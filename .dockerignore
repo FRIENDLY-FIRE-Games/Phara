@@ -1,0 +1,13 @@
+.git
+.env*
+.backup.env
+.backup.recipients
+.build
+data
+docs
+prototype
+phara
+phara.exe
+web/dist
+web/node_modules
+deploy/load/node_modules

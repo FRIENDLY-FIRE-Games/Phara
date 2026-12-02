@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Phara</title>
+    <link rel="stylesheet" href="/app.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <main id="phara">
+      <a class="skip-link" href="#workspace-main">К основному содержимому</a>
+      <div id="auth-layout" class="auth-layout">
+        <aside class="auth-brand" aria-label="Phara">
+          <div class="wordmark"><span class="brand-mark" aria-hidden="true"></span>Phara</div>
+          <div class="auth-brand-copy">
+            <p class="eyebrow">FRIENDLY FIRE Games</p>
+            <p class="auth-statement">Рабочее пространство команды</p>
+          </div>
+        </aside>
+        <div class="auth-main" id="workspace-main" tabindex="-1">
+          <div class="auth-card">
+            <div class="auth-mobile-brand wordmark"><span class="brand-mark" aria-hidden="true"></span>Phara</div>
+            <p id="status" role="status">Проверяем готовность…</p>
+            <p id="auth-message" class="feedback" role="status" aria-live="polite"></p>
+            <form id="login" hidden>
+              <h1>Вход в Phara</h1>
+              <label>Электронная почта <input name="email" type="email" autocomplete="username" maxlength="254" required></label>
+              <label>Пароль <input name="password" type="password" autocomplete="current-password" maxlength="1024" required></label>
+              <button type="submit">Продолжить</button>
+              <button id="open-registration" type="button" hidden>Зарегистрироваться</button>
+              <button id="open-password-reset" type="button">Забыли пароль?</button>
+            </form>
+            <form id="registration" hidden>
+              <h2>Регистрация</h2>
+              <label>Рабочая почта <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+              <button type="submit">Запросить ссылку</button>
+              <button id="registration-back" type="button">Вернуться ко входу</button>
+            </form>
+            <form id="totp" hidden>
+              <h2>Второй фактор</h2>
+              <label>Код из приложения <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+              <button type="submit">Войти</button>
+              <button id="back" type="button">Вернуться к паролю</button>
+            </form>
+            <form id="password-reset-request" hidden>
+              <h2>Сброс пароля</h2>
+              <label>Подтверждённая почта <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+              <button type="submit">Запросить ссылку</button>
+              <button type="button" data-back-from-recovery>Вернуться ко входу</button>
+            </form>
+            <form id="password-recovery" hidden>
+              <h2>Новый пароль</h2>
+              <label>Пароль <input name="password" type="password" autocomplete="new-password" minlength="15" maxlength="1024" required></label>
+              <label>Повторите пароль <input name="confirmation" type="password" autocomplete="new-password" minlength="15" maxlength="1024" required></label>
+              <button type="submit">Сохранить пароль</button>
+              <button type="button" data-back-from-recovery>Вернуться ко входу</button>
+            </form>
+            <form id="totp-recovery" hidden>
+              <h2>Восстановление второго фактора</h2>
+              <label>Действующий пароль <input name="password" type="password" autocomplete="current-password" maxlength="1024" required></label>
+              <div id="recovery-totp-enrollment" hidden>
+                <p>Добавьте ключ в приложение-аутентификатор и введите полученный код.</p>
+                <p><code id="recovery-secret"></code></p>
+                <label>Код нового аутентификатора <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>
+              </div>
+              <button type="submit">Подтвердить пароль</button>
+              <button type="button" data-back-from-recovery>Вернуться ко входу</button>
+            </form>
+            <form id="activation" hidden>
+              <h2 id="activation-title">Активация аккаунта</h2>
+              <p id="activation-email"></p>
+              <label>Новый пароль <input name="password" type="password" autocomplete="new-password" minlength="15" maxlength="1024" required></label>
+              <div id="activation-totp" hidden>
+                <p>Добавьте в аутентификатор учётную запись Phara. Выберите код по времени и введите ключ вручную.</p>
+                <p><code id="secret"></code></p>
+                <label>Первый код из приложения <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>
+              </div>
+              <button type="submit">Активировать аккаунт</button>
+            </form>
+          </div>
+        </div>
+      </div>
+      <section id="account" hidden>
+        <aside class="app-rail" aria-label="Навигация">
+          <div class="rail-brand">
+            <button type="button" class="wordmark brand-button" data-open-view="overview" aria-label="Phara — обзор">
+              <span class="brand-mark" aria-hidden="true"></span>Phara
+            </button>
+            <p>FRIENDLY FIRE Games</p>
+          </div>
+          <nav class="app-nav" aria-label="Разделы Phara">
+            <button type="button" data-view="overview" aria-controls="overview-view" aria-current="page"><span class="icon icon-grid" aria-hidden="true"></span>Обзор</button>
+            <button type="button" data-view="documents" aria-controls="spaces"><span class="icon icon-doc" aria-hidden="true"></span>Документы</button>
+            <button type="button" data-view="tasks" aria-controls="tasks-view"><span class="icon icon-task" aria-hidden="true"></span>Задачи</button>
+            <button type="button" data-view="agent" aria-controls="agent-view"><span class="icon icon-agent" aria-hidden="true"></span>Агент</button>
+          </nav>
+          <section class="workspace-sidebar" aria-label="Навигация по документам">
+            <div class="sidebar-heading"><h2>Пространства</h2></div>
+            <p id="empty-spaces" class="sidebar-empty" hidden>Нет доступных пространств.</p>
+            <label id="space-picker" hidden><span class="visually-hidden">Пространство</span><select id="space-select"></select></label>
+            <p id="space-access" hidden></p>
+            <details class="create-space-details">
+              <summary>Создать пространство</summary>
+              <form id="create-space" hidden>
+                <label>Название пространства <input name="name" maxlength="100" required></label>
+                <button type="submit">Создать пространство</button>
+              </form>
+            </details>
+            <section id="library" hidden>
+              <div class="library-heading">
+                <h3 id="library-folder"></h3>
+                <button type="button" class="square-button" data-create-document aria-label="Новый документ" title="Новый документ" hidden>+</button>
+              </div>
+              <button id="library-up" type="button" hidden>На уровень выше</button>
+              <ul id="library-folders" aria-label="Папки"></ul>
+              <ul id="library-documents" aria-label="Документы"></ul>
+              <p id="library-empty" hidden>Папка пуста.</p>
+              <details id="library-create" hidden>
+                <summary>Создать документ или папку</summary>
+                <form id="create-folder">
+                  <label>Название папки <input name="name" maxlength="100" required></label>
+                  <button type="submit">Создать папку</button>
+                </form>
+                <form id="create-document">
+                  <label>Название документа <input name="title" maxlength="100" required></label>
+                  <label>Режим документа
+                    <select name="mode" required>
+                      <option value="" selected disabled>Выберите режим</option>
+                      <option value="manual">Личный черновик и ручная публикация</option>
+                      <option value="collaborative">Совместное редактирование</option>
+                    </select>
+                  </label>
+                  <button type="submit">Создать документ</button>
+                </form>
+              </details>
+            </section>
+          </section>
+          <div class="app-profile">
+            <button type="button" class="profile-button" data-view="settings" aria-controls="settings-view" aria-label="Настройки и учётная запись">
+              <span class="avatar" id="account-avatar" aria-hidden="true"></span>
+              <span class="profile-label"><strong>Учётная запись</strong><small id="account-email"></small></span>
+              <span class="icon icon-chevron" aria-hidden="true"></span>
+            </button>
+          </div>
+        </aside>
+        <div class="app-body">
+          <header class="app-header">
+            <p class="breadcrumb"><span>Рабочее пространство</span><span aria-hidden="true">/</span><strong id="active-view-name">Обзор</strong></p>
+            <button type="button" class="search-shortcut" data-view="search" aria-controls="search-view">
+              <span class="icon icon-search" aria-hidden="true"></span><span>Поиск</span><kbd aria-hidden="true">Ctrl K</kbd>
+            </button>
+          </header>
+          <div id="app-feedback"></div>
+          <div id="account-main" class="app-main" tabindex="-1">
+            <section id="overview-view" class="standalone-view overview-view">
+              <div class="overview-heading">
+                <p class="eyebrow" id="workspace-name" hidden></p>
+                <h1>Рабочее пространство</h1>
+              </div>
+              <section class="overview-modules" aria-labelledby="modules-heading">
+                <h2 id="modules-heading">Модули</h2>
+                <div class="module-grid">
+                  <button class="module-card" type="button" data-open-view="documents">
+                    <span class="module-icon icon icon-doc" aria-hidden="true"></span>
+                    <span class="module-copy"><strong>Документы</strong><small>Папки, инструкции и совместное редактирование</small></span>
+                    <span class="module-arrow" aria-hidden="true">↗</span>
+                  </button>
+                  <button class="module-card" type="button" data-open-view="tasks">
+                    <span class="module-icon icon icon-task" aria-hidden="true"></span>
+                    <span class="module-copy"><strong>Задачи</strong><small>В разработке</small></span>
+                    <span class="module-arrow" aria-hidden="true">↗</span>
+                  </button>
+                  <button class="module-card" type="button" data-open-view="agent">
+                    <span class="module-icon icon icon-agent" aria-hidden="true"></span>
+                    <span class="module-copy"><strong>Агент</strong><small>Поручения и результаты по документам</small></span>
+                    <span class="module-arrow" aria-hidden="true">↗</span>
+                  </button>
+                </div>
+              </section>
+              <section id="overview-library" class="overview-library" aria-labelledby="overview-library-heading" hidden>
+                <div class="section-heading">
+                  <h2 id="overview-library-heading">Папки и документы</h2>
+                  <button class="button-quiet" type="button" data-open-view="documents">Все документы <span aria-hidden="true">→</span></button>
+                </div>
+                <ul id="overview-entries"></ul>
+              </section>
+            </section>
+            <section id="tasks-view" class="standalone-view" hidden>
+              <div class="view-heading"><h1>Задачи</h1></div>
+              <div class="surface empty-module">
+                <span class="module-icon icon icon-task" aria-hidden="true"></span>
+                <div><h2>Модуль в разработке</h2><p>Здесь появятся карточки задач, таблица, доска и связи с документами.</p></div>
+              </div>
+            </section>
+            <section id="settings-view" class="standalone-view" hidden>
+              <div class="view-heading">
+                <h1>Настройки</h1>
+                <button id="logout" type="button">Выйти</button>
+              </div>
+              <div class="settings-grid">
+                <section class="surface" id="account-settings">
+                  <h2>Учётная запись</h2>
+                  <section id="cli-approval" aria-labelledby="cli-approval-title" hidden>
+                    <h2 id="cli-approval-title">Подключение CLI</h2>
+                    <p>Разрешить этому подключению работать с документами от вашего имени?</p>
+                    <button id="cli-approve" type="button">Подтвердить подключение CLI</button>
+                    <button id="cli-decline" type="button">Отмена</button>
+                    <p id="cli-approval-status" role="status"></p>
+                  </section>
+                  <details id="cli-connections">
+                    <summary>Подключения CLI</summary>
+                    <p id="cli-connections-status" role="status"></p>
+                    <ul id="cli-connection-list"></ul>
+                  </details>
+                </section>
+                <div id="admin-settings" class="surface" hidden>
+                  <h2>Сервер</h2>
+                  <details id="server-audit">
+                    <summary>Журнал аудита сервера</summary>
+                  </details>
+                  <details id="server-agent-policy">
+                    <summary>OpenAI на сервере</summary>
+                    <form hidden>
+                      <label class="checkbox"><input type="checkbox" name="enabled"> Разрешить провайдер OpenAI</label>
+                      <label>Модели OpenAI, по одной на строку <textarea name="models" rows="3"></textarea></label>
+                      <label>Модели из списка, принимающие изображения <textarea name="imageModels" rows="2"></textarea></label>
+                      <button type="submit">Сохранить настройки</button>
+                    </form>
+                    <p role="status"></p>
+                  </details>
+                  <details id="service-accounts">
+                    <summary>Служебные учётные записи</summary>
+                    <form id="create-service-account">
+                      <label>Название <input name="name" maxlength="100" required></label>
+                      <button type="submit">Создать служебную запись</button>
+                    </form>
+                    <p id="service-accounts-status" role="status"></p>
+                    <p id="service-token" hidden>Сохраните токен в хранилище секретов. Он показывается один раз. <code></code></p>
+                    <ul id="service-account-list"></ul>
+                  </details>
+                  <form id="registration-domains">
+                    <h2>Домены для регистрации</h2>
+                    <label>Один домен на строку <textarea name="domains" rows="4" spellcheck="false" placeholder="example.org"></textarea></label>
+                    <button type="submit" disabled>Сохранить домены</button>
+                  </form>
+                  <form id="invite">
+                    <h2>Приглашение сотрудника</h2>
+                    <label>Электронная почта <input name="email" type="email" autocomplete="off" maxlength="254" required></label>
+                    <button type="submit">Отправить приглашение</button>
+                  </form>
+                </div>
+                <section id="space-settings" class="surface" hidden>
+                  <h3>Доступ к пространству</h3>
+                  <p id="space-owner"></p>
+                  <details id="space-agent-policy" hidden>
+                    <summary>Передача материалов в OpenAI</summary>
+                    <form hidden>
+                      <label>Разрешение пространства и модель <select name="model"></select></label>
+                      <button type="submit">Сохранить разрешение</button>
+                    </form>
+                    <p role="status"></p>
+                  </details>
+                  <details id="space-audit">
+                    <summary>Журнал аудита пространства</summary>
+                  </details>
+                  <details id="space-service-access">
+                    <summary>Доступ служебных записей</summary>
+                    <p id="space-service-status" role="status"></p>
+                    <ul id="space-service-list"></ul>
+                  </details>
+                  <form id="space-domains">
+                    <label>Разрешённые домены, по одному на строку <textarea name="domains" rows="3" spellcheck="false"></textarea></label>
+                    <button type="submit">Сохранить домены</button>
+                  </form>
+                  <form id="space-team" hidden>
+                    <label>Команда <select name="team"></select></label>
+                    <label>Роль
+                      <select name="role">
+                        <option value="">Без доступа</option>
+                        <option value="reader">Читатель</option>
+                        <option value="editor">Редактор</option>
+                      </select>
+                    </label>
+                    <button type="submit">Сохранить роль</button>
+                  </form>
+                  <form id="space-owner-change" hidden>
+                    <label>Почта нового владельца <input name="email" type="email" maxlength="254" required></label>
+                    <button type="submit">Назначить владельца</button>
+                  </form>
+                  <form id="space-owner-totp" hidden>
+                    <label class="checkbox"><input name="identityConfirmed" type="checkbox" required> Личность владельца подтверждена</label>
+                    <button type="submit">Отправить ссылку для настройки TOTP</button>
+                  </form>
+                </section>
+                <section id="teams" class="surface">
+                  <h2>Команды</h2>
+                  <form id="create-team" hidden>
+                    <label>Название команды <input name="name" maxlength="100" required></label>
+                    <button type="submit">Создать команду</button>
+                  </form>
+                  <p id="empty-teams" hidden>Нет доступных команд.</p>
+                  <label id="team-picker" hidden>Команда <select id="team-select"></select></label>
+                  <section id="team-roster" hidden>
+                    <h3>Участники</h3>
+                    <p id="empty-team-roster" hidden>В команде пока нет участников.</p>
+                    <ul id="team-members"></ul>
+                    <form id="add-team-member">
+                      <label>Почта сотрудника <input name="email" type="email" maxlength="254" required></label>
+                      <button type="submit">Добавить участника</button>
+                    </form>
+                  </section>
+                </section>
+              </div>
+            </section>
+            <section id="agent-view" class="standalone-view" hidden>
+              <div class="view-heading"><h1>Поручения агенту</h1></div>
+              <details id="agent-jobs" class="surface">
+                <summary>Поручения агенту</summary>
+                <form id="agent-create" hidden>
+                  <p id="agent-provider"></p>
+                  <label>Номера документов через запятую
+                    <input name="documents" required placeholder="4, 7">
+                  </label>
+                  <label>Номера источников через запятую (необязательно)
+                    <input name="sources">
+                  </label>
+                  <label>Поручение <textarea name="instruction" required maxlength="4000" rows="3"></textarea></label>
+                  <button type="submit">Запустить поручение</button>
+                </form>
+                <label id="agent-job-picker" hidden>Недавние поручения <select></select></label>
+                <button id="agent-refresh" type="button">Обновить</button>
+                <p id="agent-status" role="status"></p>
+                <div id="agent-result"></div>
+              </details>
+            </section>
+            <section id="search-view" class="standalone-view" aria-labelledby="document-search-heading" hidden>
+              <div class="view-heading"><h1 id="document-search-heading">Поиск документов</h1></div>
+              <form id="document-search" role="search" aria-labelledby="document-search-heading">
+                <div class="search-row">
+                  <label class="search-field"><span class="icon icon-search" aria-hidden="true"></span>
+                    <input type="search" name="query" aria-label="Слово, фраза или команда" placeholder="Слово, фраза или команда" maxlength="200" required>
+                  </label>
+                  <button type="submit">Найти</button>
+                </div>
+                <label class="checkbox"><input type="checkbox" name="exact"> Точное совпадение с учётом регистра</label>
+              </form>
+              <p id="document-search-status" role="status"></p>
+              <ul id="document-search-results" aria-label="Результаты поиска"></ul>
+              <button id="document-search-more" type="button" hidden>Показать ещё результаты</button>
+            </section>
+            <section id="spaces" class="workspace-grid" hidden>
+              <section class="workspace-content" aria-label="Документы пространства">
+                <p id="library-status" class="feedback" role="status"></p>
+                <section id="workspace-home">
+                  <div class="view-heading">
+                    <h1>Документы</h1>
+                    <button type="button" class="button-primary" data-create-document hidden>Новый документ</button>
+                  </div>
+                  <section id="workspace-overview" class="workspace-overview" hidden>
+                    <h2>Документы в папке</h2>
+                    <ul id="workspace-documents"></ul>
+                  </section>
+                  <p class="documents-empty">Выберите папку в боковой панели или воспользуйтесь поиском.</p>
+                </section>
+                <article id="document-panel" hidden>
+                  <div class="document-header">
+                    <button id="close-document" class="button-quiet" type="button"><span aria-hidden="true">←</span> К документам</button>
+                    <div class="document-actions">
+                      <button id="document-history-open" type="button" hidden>История версий</button>
+                      <button id="publish-document" class="button-primary" type="button" hidden>Опубликовать</button>
+                    </div>
+                  </div>
+                  <p id="document-version" class="document-version"></p>
+                  <h3 id="document-display-title" hidden></h3>
+                  <label id="document-title-field" hidden>Название документа <input id="document-title" maxlength="100"></label>
+                  <div id="document-toolbar" role="group" aria-label="Форматирование" hidden>
+                    <button type="button" data-format="heading">Заголовок</button>
+                    <button type="button" data-format="bold">Полужирный</button>
+                    <button type="button" data-format="bulletList">Список</button>
+                    <button type="button" data-format="orderedList">Нумерованный список</button>
+                    <button type="button" data-format="codeBlock">Блок кода</button>
+                    <button type="button" data-format="link">Ссылка на документ</button>
+                    <button type="button" data-format="image">Добавить скриншот</button>
+                    <button type="button" data-format="table">Таблица</button>
+                    <button type="button" data-format="checklist">Чек-лист</button>
+                    <div id="document-table-tools" role="group" aria-label="Строки и столбцы таблицы" hidden>
+                      <button type="button" data-format="addRow">Строка ниже</button>
+                      <button type="button" data-format="addColumn">Столбец справа</button>
+                      <button type="button" data-format="deleteRow">Удалить строку</button>
+                      <button type="button" data-format="deleteColumn">Удалить столбец</button>
+                      <button type="button" data-format="deleteTable">Удалить таблицу</button>
+                    </div>
+                  </div>
+                  <input id="document-image-file" type="file" accept="image/png,image/jpeg" hidden>
+                  <section id="document-link-picker" aria-label="Ссылка на документ" hidden>
+                    <label>Название документа <input id="document-link-query" type="search" maxlength="100"></label>
+                    <button id="document-link-close" type="button">Отмена</button>
+                    <p id="document-link-status" role="status"></p>
+                    <ul id="document-link-results"></ul>
+                  </section>
+                  <button id="document-recovery-open" type="button" hidden>Сравнить сохранённые правки</button>
+                  <div id="document-comparison">
+                    <section id="document-recovery" aria-labelledby="document-recovery-heading" hidden>
+                      <h4 id="document-recovery-heading">Сохранённые правки</h4>
+                      <button id="document-recovery-close" type="button">Закрыть сравнение</button>
+                      <label>Источник <select id="document-recovery-source"></select></label>
+                      <p id="document-recovery-status" role="status"></p>
+                      <h5 id="document-recovery-title"></h5>
+                      <div id="document-recovery-editor"></div>
+                      <button id="document-recovery-title-use" type="button" hidden>Перенести название</button>
+                      <button id="document-recovery-insert" type="button" hidden>Вставить выделенный фрагмент</button>
+                    </section>
+                    <div>
+                      <h4 id="document-current-heading" hidden>Текущий текст</h4>
+                      <div id="document-editor"></div>
+                    </div>
+                  </div>
+                  <button id="copy-checklist" type="button" hidden>Скопировать чек-лист</button>
+                  <p id="document-status" role="status" aria-live="polite"></p>
+                  <button id="recover-collaboration" type="button" hidden>Отправить сохранённые локальные правки</button>
+                  <button id="document-mode" type="button" hidden></button>
+                  <p id="document-transition-status" role="status"></p>
+                  <p id="document-editors" hidden></p>
+                  <form id="publication-review" aria-labelledby="publication-review-title" hidden>
+                    <h4 id="publication-review-title">Пересекающиеся правки</h4>
+                    <div id="publication-conflicts"></div>
+                    <button id="publication-review-publish" type="submit">Опубликовать выбранное</button>
+                    <button id="publication-review-close" type="button">Вернуться в черновик</button>
+                  </form>
+                  <section id="document-history" aria-labelledby="document-history-heading" hidden>
+                    <h4 id="document-history-heading">История версий</h4>
+                    <button id="document-history-close" type="button">Закрыть историю</button>
+                    <p id="document-history-status" role="status"></p>
+                    <ul id="document-history-list"></ul>
+                    <button id="document-history-more" type="button" hidden>Показать более ранние версии</button>
+                    <section id="document-history-preview" aria-labelledby="document-history-title" hidden>
+                      <h5 id="document-history-title"></h5>
+                      <div id="document-history-editor"></div>
+                      <button id="document-history-restore" type="button" hidden>Восстановить версию</button>
+                    </section>
+                  </section>
+                  <section id="document-mentions" hidden>
+                    <h4>Где упоминается</h4>
+                    <ul id="document-mention-list"></ul>
+                  </section>
+                </article>
+              </section>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

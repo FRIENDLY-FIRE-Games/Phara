@@ -1,0 +1,39 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"testing/fstest"
+)
+
+func TestBootstrapHTTP(t *testing.T) {
+	webFiles := fstest.MapFS{
+		"index.html": {Data: []byte("<h1>Phara</h1>")},
+		"app.js":     {Data: []byte("export {};")},
+		"app.css":    {Data: []byte("body {}")},
+	}
+	dependencyError := errors.New("database is unavailable")
+	handler, err := newHandler(webFiles, func(context.Context) error {
+		return dependencyError
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertResponse := func(path string, code int, body string) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != code || response.Body.String() != body {
+			t.Fatalf("%s: got %d %q, want %d %q", path, response.Code, response.Body.String(), code, body)
+		}
+	}
+	assertResponse("/", http.StatusOK, "<h1>Phara</h1>")
+	assertResponse("/app.js", http.StatusOK, "export {};")
+	assertResponse("/healthz", http.StatusOK, "ok\n")
+	assertResponse("/readyz", http.StatusServiceUnavailable, "not ready\n")
+	dependencyError = nil
+	assertResponse("/readyz", http.StatusOK, "ready\n")
+}

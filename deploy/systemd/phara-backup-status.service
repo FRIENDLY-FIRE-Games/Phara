@@ -1,0 +1,9 @@
+[Unit]
+Description=Check freshness of encrypted Phara recovery points
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/phara
+ExecStart=/usr/bin/docker compose -f compose.yaml -f deploy/backup.compose.yaml run --rm --no-deps -T backup status
+TimeoutStartSec=2min

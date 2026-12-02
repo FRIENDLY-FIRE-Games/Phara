@@ -1,0 +1,444 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const agentLeaderLock = 719780326240176
+
+var errAgentRejected = errors.New("provider explicitly rejected the request before processing")
+
+type agentClaim struct {
+	job, document, space int64
+	attempt              int
+}
+
+type agentSource struct {
+	ID      int64
+	SpaceID int64
+	Content documentContent
+}
+
+type agentRequest struct {
+	Instruction string
+	Target      documentContent
+	Sources     []agentSource
+}
+
+type agentProvider func(context.Context, agentRequest) (json.RawMessage, error)
+
+type agentPreparation struct {
+	request agentRequest
+	actor   int64
+	detail  documentDetail
+	sources []int64
+}
+
+func previewAgent(ctx context.Context, request agentRequest) (json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var body documentNode
+	if err := decodeMarkdownTree(request.Target.Body, &body); err != nil {
+		return nil, errDocumentMarkdown
+	}
+	body.Content = append(body.Content, documentNode{Type: "paragraph",
+		Content: []documentNode{{Type: "text", Text: request.Instruction}}})
+	return json.Marshal(body)
+}
+
+func (q *agentQueue) run(ctx context.Context) {
+	if q.providerName() == "" {
+		q.maintain(ctx)
+		return
+	}
+	for ctx.Err() == nil {
+		if err := q.lead(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("agent queue unavailable: %T", err)
+		}
+		if !agentWait(ctx, time.Second) {
+			return
+		}
+	}
+}
+
+func (q *agentQueue) lead(ctx context.Context) error {
+	conn, err := q.db.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	var leader bool
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", agentLeaderLock).Scan(&leader); err != nil || !leader {
+		return err
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(cleanup, "SELECT pg_advisory_unlock($1)", agentLeaderLock); err != nil {
+			_ = conn.Conn().Close(cleanup)
+		}
+	}()
+	if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE phara_agent_pages SET status=CASE WHEN status='sent' THEN 'interrupted' ELSE 'queued' END,
+			reason=CASE WHEN status='sent' THEN 'provider-interrupted' ELSE NULL END WHERE status IN ('preparing','sent')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE phara_agent_jobs j SET completed_at=$1 WHERE completed_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM phara_agent_pages p WHERE p.job_id=j.id AND p.status IN ('queued','preparing','sent'))`, q.now())
+		return err
+	}); err != nil {
+		return err
+	}
+	working, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var workers sync.WaitGroup
+	for range 2 {
+		workers.Go(func() { q.worker(working) })
+	}
+	workers.Go(func() { q.maintain(working) })
+	// A broken leader connection must stop its workers before another instance takes over.
+	for agentWait(working, time.Second) {
+		ping, stop := context.WithTimeout(working, 2*time.Second)
+		err = conn.Ping(ping)
+		stop()
+		if err != nil {
+			break
+		}
+	}
+	cancel()
+	workers.Wait()
+	return err
+}
+
+func (q *agentQueue) maintain(ctx context.Context) {
+	for ctx.Err() == nil {
+		cleanup, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err := q.db.Exec(cleanup, "DELETE FROM phara_agent_jobs WHERE completed_at<=$1", q.now().Add(-agentRetention))
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			log.Printf("agent cleanup failed: %T", err)
+		}
+		if !agentWait(ctx, time.Hour) {
+			return
+		}
+	}
+}
+
+func agentWait(ctx context.Context, duration time.Duration) bool {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (q *agentQueue) worker(ctx context.Context) {
+	for ctx.Err() == nil {
+		var claim agentClaim
+		err := q.db.QueryRow(ctx, `WITH next AS (
+			SELECT p.job_id,p.document_id FROM phara_agent_pages p JOIN phara_agent_jobs j ON j.id=p.job_id
+			WHERE p.status='queued' AND p.available_at<=$1 AND j.canceled_at IS NULL AND j.provider=$2
+			ORDER BY p.available_at,p.job_id,p.document_id LIMIT 1 FOR UPDATE OF p SKIP LOCKED
+		) UPDATE phara_agent_pages p SET status='preparing' FROM next
+			WHERE p.job_id=next.job_id AND p.document_id=next.document_id
+			RETURNING p.job_id,p.document_id,p.space_id,p.attempt`, q.now(), q.providerName()).
+			Scan(&claim.job, &claim.document, &claim.space, &claim.attempt)
+		if err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
+				log.Printf("agent claim failed: %T", err)
+			}
+			agentWait(ctx, 350*time.Millisecond)
+			continue
+		}
+		if err := q.process(ctx, claim); err != nil && ctx.Err() == nil {
+			log.Printf("agent page interrupted: %T", err)
+			for ctx.Err() == nil {
+				recovery := q.recoverClaim(ctx, claim)
+				if recovery == nil || !agentWait(ctx, time.Second) {
+					break
+				}
+			}
+		}
+	}
+}
+
+func lockAgentClaim(ctx context.Context, tx pgx.Tx, claim agentClaim) (string, error) {
+	var canceled *time.Time
+	err := tx.QueryRow(ctx, "SELECT canceled_at FROM phara_agent_jobs WHERE id=$1 FOR UPDATE", claim.job).Scan(&canceled)
+	if errors.Is(err, pgx.ErrNoRows) || canceled != nil {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var status string
+	err = tx.QueryRow(ctx, "SELECT status FROM phara_agent_pages WHERE job_id=$1 AND document_id=$2 AND attempt=$3 FOR UPDATE",
+		claim.job, claim.document, claim.attempt).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return status, err
+}
+
+func (q *agentQueue) recoverClaim(ctx context.Context, claim agentClaim) error {
+	return pgx.BeginFunc(ctx, q.db, func(tx pgx.Tx) error {
+		status, err := lockAgentClaim(ctx, tx, claim)
+		if err != nil {
+			return err
+		}
+		switch status {
+		case "preparing":
+			_, err = tx.Exec(ctx, "UPDATE phara_agent_pages SET status='queued',available_at=$3 WHERE job_id=$1 AND document_id=$2",
+				claim.job, claim.document, q.now().Add(time.Second))
+			return err
+		case "sent":
+			return q.finishPage(ctx, tx, claim, "interrupted", "provider-unknown", 0)
+		}
+		return nil
+	})
+}
+
+func (q *agentQueue) process(ctx context.Context, claim agentClaim) error {
+	prepared, err := q.prepare(ctx, claim)
+	if err != nil || prepared == nil {
+		return err
+	}
+	call, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	key := agentClaim{job: claim.job, document: claim.document, attempt: claim.attempt}
+	q.activeMu.Lock()
+	if q.active == nil {
+		q.active = make(map[agentClaim]context.CancelFunc)
+	}
+	q.active[key] = cancel
+	q.activeMu.Unlock()
+	defer func() {
+		q.activeMu.Lock()
+		delete(q.active, key)
+		q.activeMu.Unlock()
+	}()
+	var sent bool
+	err = q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM phara_agent_pages
+		WHERE job_id=$1 AND document_id=$2 AND attempt=$3 AND status='sent')`, claim.job, claim.document, claim.attempt).Scan(&sent)
+	if err != nil || !sent {
+		return err
+	}
+	var body json.RawMessage
+	var providerErr error
+	if q.openAI != nil {
+		body, providerErr = q.editWithOpenAI(call, claim, *prepared)
+	} else {
+		body, providerErr = q.provider(call, prepared.request)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return q.applyResult(ctx, claim, *prepared, body, providerErr)
+}
+
+func (q *agentQueue) cancelRunning(job int64) {
+	q.activeMu.Lock()
+	defer q.activeMu.Unlock()
+	for key, cancel := range q.active {
+		if key.job == job {
+			cancel()
+		}
+	}
+}
+
+type skippedAgentMaterial struct {
+	SourceID    int64  `json:"sourceId,omitempty"`
+	ImageNumber *int   `json:"imageNumber,omitempty"`
+	Reason      string `json:"reason"`
+}
+
+func (q *agentQueue) prepare(ctx context.Context, claim agentClaim) (*agentPreparation, error) {
+	var result *agentPreparation
+	err := pgx.BeginFunc(ctx, q.db, func(tx pgx.Tx) error {
+		status, err := lockAgentClaim(ctx, tx, claim)
+		if err != nil || status != "preparing" {
+			return err
+		}
+		prepared := &agentPreparation{}
+		if err := tx.QueryRow(ctx, "SELECT actor_id,instruction,source_ids FROM phara_agent_jobs WHERE id=$1", claim.job).
+			Scan(&prepared.actor, &prepared.request.Instruction, &prepared.sources); err != nil {
+			return err
+		}
+		space, detail, err := cliDocumentState(ctx, tx, claim.document, prepared.actor, false, true)
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errLibraryReadOnly) || (err == nil && space != claim.space) {
+			return q.finishPage(ctx, tx, claim, "failed", "write-access", 0)
+		}
+		if err != nil {
+			return err
+		}
+		prepared.detail = detail
+		prepared.request.Target = *detail.Published
+		if q.openAI != nil {
+			if _, err := tx.Exec(ctx, "UPDATE phara_agent_pages SET status='sent' WHERE job_id=$1 AND document_id=$2",
+				claim.job, claim.document); err != nil {
+				return err
+			}
+			result = prepared
+			return nil
+		}
+		skipped := []skippedAgentMaterial{}
+		for _, id := range prepared.sources {
+			if id == claim.document {
+				continue
+			}
+			var source agentSource
+			var space int64
+			source.ID = id
+			err := tx.QueryRow(ctx, `SELECT d.space_id,v.title,v.body FROM phara_documents d
+				JOIN phara_document_versions v ON v.document_id=d.id AND v.version=d.version
+				JOIN phara_space_member_access a ON a.space_id=d.space_id AND a.account_id=$2 WHERE d.id=$1`,
+				id, prepared.actor).Scan(&space, &source.Content.Title, &source.Content.Body)
+			if errors.Is(err, pgx.ErrNoRows) {
+				skipped = append(skipped, skippedAgentMaterial{SourceID: id, Reason: "source-unavailable"})
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if err := q.auditAgentDocument(ctx, tx, claim.job, prepared.actor, space, id, "document.agent.read"); err != nil {
+				return err
+			}
+			prepared.request.Sources = append(prepared.request.Sources, source)
+		}
+		if err := q.auditAgentDocument(ctx, tx, claim.job, prepared.actor, space, claim.document, "document.agent.read"); err != nil {
+			return err
+		}
+		skippedJSON, _ := json.Marshal(skipped)
+		if _, err := tx.Exec(ctx, "UPDATE phara_agent_pages SET status='sent',skipped=$3 WHERE job_id=$1 AND document_id=$2",
+			claim.job, claim.document, skippedJSON); err != nil {
+			return err
+		}
+		result = prepared
+		return nil
+	})
+	return result, err
+}
+
+func (q *agentQueue) applyResult(ctx context.Context, claim agentClaim, preparation agentPreparation, raw json.RawMessage, providerErr error) error {
+	return pgx.BeginFunc(ctx, q.db, func(tx pgx.Tx) error {
+		status, err := lockAgentClaim(ctx, tx, claim)
+		if err != nil || status != "sent" {
+			return err
+		}
+		var failure agentPageFailure
+		switch {
+		case errors.As(providerErr, &failure):
+			return q.finishPage(ctx, tx, claim, failure.status, failure.reason, 0)
+		case errors.Is(providerErr, errAgentRejected):
+			delay := time.Second
+			var limited openAIRateLimit
+			if errors.As(providerErr, &limited) {
+				delay = max(delay, limited.retryAfter)
+			}
+			retry, err := tx.Exec(ctx, `UPDATE phara_agent_pages SET status='queued',automatic_retry=true,available_at=$3
+				WHERE job_id=$1 AND document_id=$2 AND NOT automatic_retry`, claim.job, claim.document, q.now().Add(delay))
+			if err != nil || retry.RowsAffected() == 1 {
+				return err
+			}
+			return q.finishPage(ctx, tx, claim, "failed", "provider-rejected", 0)
+		case errors.Is(providerErr, errDocumentMarkdown):
+			return q.finishPage(ctx, tx, claim, "failed", "invalid-edit", 0)
+		case providerErr != nil:
+			return q.finishPage(ctx, tx, claim, "interrupted", "provider-unknown", 0)
+		}
+		if len(raw) > 1<<20 {
+			return q.finishPage(ctx, tx, claim, "failed", "invalid-edit", 0)
+		}
+		body, valid := normalizeDocumentBody(raw)
+		if !valid || len(body) > 1<<20 {
+			return q.finishPage(ctx, tx, claim, "failed", "invalid-edit", 0)
+		}
+		space, current, err := cliDocumentState(ctx, tx, claim.document, preparation.actor, false, true)
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errLibraryReadOnly) || (err == nil && space != claim.space) {
+			return q.finishPage(ctx, tx, claim, "failed", "write-access", 0)
+		}
+		if err != nil {
+			return err
+		}
+		if !sameAgentVersion(preparation.detail, current) {
+			return q.finishPage(ctx, tx, claim, "conflict", "document-version", 0)
+		}
+		if sameMarkdownBody(body, current.Published.Body) {
+			return q.finishPage(ctx, tx, claim, "unchanged", "", current.Version)
+		}
+		version, err := q.saveAgentDocument(ctx, tx, claim, preparation.actor, current, body)
+		if errors.Is(err, errDocumentMarkdown) || errors.Is(err, errDocumentImage) || errors.Is(err, errDocumentLink) ||
+			errors.Is(err, errDocumentRefs) || errors.Is(err, errCollaborationUpdate) {
+			return q.finishPage(ctx, tx, claim, "failed", "invalid-edit", 0)
+		}
+		if err != nil {
+			return err
+		}
+		return q.finishPage(ctx, tx, claim, "saved", "", version)
+	})
+}
+
+func sameAgentVersion(before, current documentDetail) bool {
+	return current.Generation == before.Generation && current.Version == before.Version && current.SyncRevision == before.SyncRevision
+}
+
+func (q *agentQueue) saveAgentDocument(ctx context.Context, tx pgx.Tx, claim agentClaim, actor int64, current documentDetail, body json.RawMessage) (int64, error) {
+	version := current.Version + 1
+	if current.Mode == collaborativeDocument {
+		state := collaborationState{Version: current.Version, Generation: current.Generation, Revision: current.SyncRevision}
+		if err := q.editSharedMarkdown(ctx, tx, actor, claim.space, claim.document, body, &state); err != nil {
+			return 0, err
+		}
+		version = state.Version
+	} else {
+		refs, err := referencesInDocument(body)
+		if err != nil {
+			return 0, err
+		}
+		if err := validateDocumentImages(ctx, tx, actor, claim.space, claim.document, refs.Images); err != nil {
+			return 0, err
+		}
+		if err := validateLinkTargets(ctx, tx, actor, claim.document, current.Version, refs.Mentions); err != nil {
+			return 0, err
+		}
+		next := documentDetail{ID: claim.document, Version: version,
+			Published: &documentContent{Title: current.Published.Title, Body: body}}
+		if err := setDocumentPublication(ctx, tx, &next, actor, refs, nil); err != nil {
+			return 0, err
+		}
+	}
+	if version == current.Version {
+		return 0, errors.New("agent save did not create a document version")
+	}
+	if _, err := tx.Exec(ctx, "UPDATE phara_document_versions SET agent_job_id=$3 WHERE document_id=$1 AND version=$2",
+		claim.document, version, claim.job); err != nil {
+		return 0, err
+	}
+	return version, q.auditAgentDocument(ctx, tx, claim.job, actor, claim.space, claim.document, "document.agent.save")
+}
+
+func (q *agentQueue) auditAgentDocument(ctx context.Context, tx pgx.Tx, job, actor, space, document int64, action string) error {
+	return recordAudit(ctx, tx, q.now(), auditEvent{actor: actor, space: space, object: document, related: job,
+		kind: "document", action: action, origin: "agent"})
+}
+
+func (q *agentQueue) finishPage(ctx context.Context, tx pgx.Tx, claim agentClaim, status, reason string, version int64) error {
+	if _, err := tx.Exec(ctx, `UPDATE phara_agent_pages SET status=$3,reason=NULLIF($4,''),version=NULLIF($5::bigint,0)
+		WHERE job_id=$1 AND document_id=$2`, claim.job, claim.document, status, reason, version); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE phara_agent_jobs SET completed_at=$2 WHERE id=$1
+		AND NOT EXISTS (SELECT 1 FROM phara_agent_pages WHERE job_id=$1 AND status IN ('queued','preparing','sent'))`, claim.job, q.now())
+	return err
+}

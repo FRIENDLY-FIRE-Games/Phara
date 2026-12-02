@@ -1,0 +1,9 @@
+[Unit]
+Description=Create encrypted Phara recovery point
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/phara
+ExecStart=/usr/bin/docker compose -f compose.yaml -f deploy/backup.compose.yaml run --rm --no-deps -T backup create
+TimeoutStartSec=6h

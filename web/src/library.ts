@@ -1,0 +1,928 @@
+import { Editor, type JSONContent } from "@tiptap/core";
+import Collaboration from "@tiptap/extension-collaboration";
+import {
+  documentHref, editorExtensions, internalDocumentHref, uploadDocumentImage,
+  type DocumentLink, type MentionLocation,
+} from "./document-media.js";
+import { checklistSelector, copyChecklist } from "./document-structures.js";
+import { DocumentHistory } from "./document-history.js";
+import { DocumentRecovery } from "./document-recovery.js";
+import { PublicationReview, type PublicationChoices } from "./publication-review.js";
+import { CollaborativeEditor, deviceRecoveryCopies, keepManualCopy } from "./collaborative-editor.js";
+
+export type Request = <T>(path: string, body?: Record<string, unknown>, method?: string) => Promise<T>;
+type Folder = { id: number; parentId: number | null; name: string };
+type FolderContents = {
+  folder: Folder | null;
+  folders: Folder[];
+  documents: { id: number; title: string; published: boolean }[];
+};
+type Content = { title: string; body: JSONContent };
+export type DocumentDetails = {
+  id: number;
+  folderId: number | null;
+  version: number;
+  mode: "manual" | "collaborative";
+  generation: number;
+  syncRevision?: number;
+  retainedDrafts?: number[];
+  merged?: boolean;
+  canEdit: boolean;
+  published: Content | null;
+  draft: (Content & { baseVersion: number; revision: number }) | null;
+};
+type Editing = {
+  detail: DocumentDetails;
+  editor: Editor;
+  base: number;
+  revision: number;
+  changed: number;
+  saved: number;
+  saving?: Promise<boolean>;
+  timer?: number;
+  publishing: boolean;
+  uploading: boolean;
+  transitioning?: boolean;
+  refreshing?: boolean;
+  presenceTimer?: number;
+  presenceLoading?: boolean;
+  waiting?: boolean;
+  collaboration?: CollaborativeEditor;
+};
+type LinkTarget = DocumentLink & { title: string; space: string };
+type LinkSearch = { doc: Editing; from: number; to: number; request: number; timer?: number };
+type Mention = DocumentLink & MentionLocation & { title: string; quote: string };
+
+const section = document.querySelector<HTMLElement>("#library")!;
+const folderName = document.querySelector<HTMLElement>("#library-folder")!;
+const up = document.querySelector<HTMLButtonElement>("#library-up")!;
+const folders = document.querySelector<HTMLElement>("#library-folders")!;
+const documents = document.querySelector<HTMLElement>("#library-documents")!;
+const empty = document.querySelector<HTMLElement>("#library-empty")!;
+const creation = document.querySelector<HTMLDetailsElement>("#library-create")!;
+const newDocumentButtons = document.querySelectorAll<HTMLButtonElement>("[data-create-document]");
+const overview = document.querySelector<HTMLElement>("#workspace-overview")!;
+const overviewDocuments = document.querySelector<HTMLElement>("#workspace-documents")!;
+const overviewLibrary = document.querySelector<HTMLElement>("#overview-library")!;
+const overviewEntries = document.querySelector<HTMLElement>("#overview-entries")!;
+const panel = document.querySelector<HTMLElement>("#document-panel")!;
+const displayTitle = document.querySelector<HTMLElement>("#document-display-title")!;
+const titleField = document.querySelector<HTMLElement>("#document-title-field")!;
+const title = document.querySelector<HTMLInputElement>("#document-title")!;
+const toolbar = document.querySelector<HTMLElement>("#document-toolbar")!;
+const tableTools = document.querySelector<HTMLElement>("#document-table-tools")!;
+const copyChecklistButton = document.querySelector<HTMLButtonElement>("#copy-checklist")!;
+const content = document.querySelector<HTMLElement>("#document-editor")!;
+const version = document.querySelector<HTMLElement>("#document-version")!;
+const status = document.querySelector<HTMLElement>("#document-status")!;
+const libraryStatus = document.querySelector<HTMLElement>("#library-status")!;
+const publishButton = document.querySelector<HTMLButtonElement>("#publish-document")!;
+const recoverCollaboration = document.querySelector<HTMLButtonElement>("#recover-collaboration")!;
+const modeButton = document.querySelector<HTMLButtonElement>("#document-mode")!;
+const transitionStatus = document.querySelector<HTMLElement>("#document-transition-status")!;
+const editors = document.querySelector<HTMLElement>("#document-editors")!;
+const imageInput = document.querySelector<HTMLInputElement>("#document-image-file")!;
+const linkPicker = document.querySelector<HTMLElement>("#document-link-picker")!;
+const linkQuery = document.querySelector<HTMLInputElement>("#document-link-query")!;
+const linkResults = document.querySelector<HTMLElement>("#document-link-results")!;
+const linkStatus = document.querySelector<HTMLElement>("#document-link-status")!;
+const mentionsPanel = document.querySelector<HTMLElement>("#document-mentions")!;
+const mentionList = document.querySelector<HTMLElement>("#document-mention-list")!;
+
+export class Library {
+  private readonly history: DocumentHistory;
+  private readonly recovery: DocumentRecovery;
+  private readonly publicationReview: PublicationReview;
+  private scope?: { id: string; writable: boolean; identity: string };
+  private folder?: Folder | null;
+  private current?: Editing;
+  private checklistElement?: Element;
+  private linkSearch?: LinkSearch;
+  private navigation = 0;
+  private editorRequest = 0;
+  private folderRequest = 0;
+
+  constructor(private readonly api: Request, private readonly showDocuments: () => void) {
+    this.history = new DocumentHistory(api,
+      () => {
+        const doc = this.current;
+        if (!doc) return;
+        if (doc.detail.mode === "collaborative") {
+          doc.waiting = true;
+          this.syncTransitionButtons(doc);
+          void this.refreshPresence(doc);
+        }
+        return this.documentPath(doc);
+      },
+      () => this.current?.collaboration?.clientId,
+      (restore, source) => this.applyRestoration(restore, source));
+    this.recovery = new DocumentRecovery(() => this.current?.editor, value => {
+      title.value = value;
+      title.dispatchEvent(new Event("input"));
+    });
+    this.publicationReview = new PublicationReview(choices => this.publish(choices), () => {
+      status.textContent = "Личный черновик сохранён.";
+      publishButton.disabled = false;
+    });
+    const createFolder = document.querySelector<HTMLFormElement>("#create-folder")!;
+    const createDocument = document.querySelector<HTMLFormElement>("#create-document")!;
+    for (const button of newDocumentButtons) {
+      button.addEventListener("click", () => {
+        creation.open = true;
+        createDocument.querySelector<HTMLInputElement>("input")!.focus();
+      });
+    }
+    this.onCreate(createFolder, async (data, scope, parent) => {
+      await this.api(`${this.path(scope.id)}/folders`, {
+        name: String(data.get("name")), parentId: parent?.id ?? null,
+      });
+      if (this.scope === scope && this.folder === parent) await this.loadFolder(parent?.id ?? null);
+    });
+    this.onCreate(createDocument, async (data, scope, parent) => {
+      const navigation = this.navigation;
+      const detail = await this.api<DocumentDetails>(`${this.path(scope.id)}/documents`, {
+        title: String(data.get("title")), folderId: parent?.id ?? null, mode: String(data.get("mode")),
+      });
+      if (this.scope !== scope || this.folder !== parent || navigation !== this.navigation || !await this.canLeave()) return;
+      if (this.scope !== scope || this.folder !== parent || navigation !== this.navigation) return;
+      this.open(detail);
+      creation.open = false;
+      await this.loadFolder(parent?.id ?? null);
+      title.focus();
+    });
+    up.addEventListener("click", () => void this.browse(this.folder?.parentId ?? null));
+    document.querySelector("#close-document")!.addEventListener("click", async () => {
+      if (await this.canLeave()) this.closeEditor();
+    });
+    title.addEventListener("input", () => {
+      const session = this.current?.collaboration;
+      if (session) session.setTitle(title.value);
+      else this.schedule();
+    });
+    title.addEventListener("blur", () => {
+      const session = this.current?.collaboration;
+      if (session) title.value = session.title;
+    });
+    recoverCollaboration.addEventListener("click", () => this.current?.collaboration?.recover());
+    modeButton.addEventListener("click", () => void this.changeMode());
+    publishButton.addEventListener("click", () => void this.publish());
+    toolbar.addEventListener("mousedown", event => event.preventDefault());
+    toolbar.addEventListener("click", event => {
+      const editor = this.current?.editor;
+      if (!editor?.isEditable || !(event.target instanceof HTMLButtonElement)) return;
+      const chain = editor.chain().focus();
+      switch (event.target.dataset.format) {
+        case "heading": chain.toggleHeading({ level: 2 }).run(); break;
+        case "bold": chain.toggleBold().run(); break;
+        case "bulletList": chain.toggleBulletList().run(); break;
+        case "orderedList": chain.toggleOrderedList().run(); break;
+        case "codeBlock": chain.toggleCodeBlock().run(); break;
+        case "link": this.openLinkPicker(); break;
+        case "image": imageInput.click(); break;
+        case "table": chain.insertTable({ rows: 3, cols: 2, withHeaderRow: true }).run(); break;
+        case "checklist": chain.toggleTaskList().run(); break;
+        case "addRow": chain.addRowAfter().run(); break;
+        case "addColumn": chain.addColumnAfter().run(); break;
+        case "deleteRow": chain.deleteRow().run(); break;
+        case "deleteColumn": chain.deleteColumn().run(); break;
+        case "deleteTable": chain.deleteTable().run(); break;
+      }
+    });
+    copyChecklistButton.addEventListener("click", () => void this.copyActiveChecklist());
+    imageInput.addEventListener("change", () => {
+      const file = imageInput.files?.[0];
+      imageInput.value = "";
+      if (file) void this.addImage(file);
+    });
+    document.querySelector("#document-link-close")!.addEventListener("click", () => this.closeLinkPicker(true));
+    linkPicker.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return;
+      this.closeLinkPicker(true);
+    });
+    linkQuery.addEventListener("input", () => {
+      const search = this.linkSearch;
+      if (!search) return;
+      const request = ++search.request;
+      window.clearTimeout(search.timer);
+      linkResults.replaceChildren();
+      search.timer = window.setTimeout(() => void this.searchLinks(search, request), 200);
+    });
+    content.addEventListener("click", event => {
+      if (!(event.target instanceof Element)) return;
+      this.checklistElement = event.target.closest(checklistSelector) ?? undefined;
+      this.syncStructureButtons();
+      const anchor = event.target.closest("a[href]");
+      const href = anchor?.getAttribute("href");
+      if (!href || !internalDocumentHref.test(href)) return;
+      if (this.current?.detail.canEdit && !event.ctrlKey && !event.metaKey) event.preventDefault();
+    });
+    window.addEventListener("beforeunload", event => {
+      if (this.current && (this.current.changed !== this.current.saved || this.current.collaboration?.canLeave === false)) {
+        event.preventDefault();
+      }
+    });
+  }
+
+  show(space: string, role: string, identity: string) {
+    if (this.scope?.id === space && this.scope.identity === identity && role && this.scope.writable === (role === "editor")) return;
+    this.clear();
+    if (!role) return;
+    this.scope = { id: space, writable: role === "editor", identity };
+    section.hidden = false;
+    void this.loadFolder(null);
+  }
+
+  clear() {
+    this.scope = undefined;
+    this.folder = undefined;
+    this.closeEditor();
+    folders.replaceChildren();
+    documents.replaceChildren();
+    overviewDocuments.replaceChildren();
+    overview.hidden = true;
+    overviewEntries.replaceChildren();
+    overviewLibrary.hidden = true;
+    folderName.textContent = "";
+    libraryStatus.textContent = "";
+    creation.hidden = true;
+    creation.open = false;
+    for (const button of newDocumentButtons) button.hidden = true;
+    up.hidden = true;
+    empty.hidden = true;
+    section.hidden = true;
+  }
+
+  async canLeave() {
+    if (this.current?.publishing || this.current?.uploading || this.current?.transitioning || this.history.restoring) return false;
+    if (this.current?.collaboration) return this.current.collaboration.finish();
+    return this.flush();
+  }
+
+  async follow(id: number, mention?: MentionLocation) {
+    await this.selectDocument(id, true, mention);
+  }
+
+  private path(space: string) { return `/api/spaces/${space}`; }
+
+  private documentPath(doc: Editing) {
+    return `${this.path(this.scope!.id)}/documents/${doc.detail.id}`;
+  }
+
+  private onCreate(
+    form: HTMLFormElement,
+    create: (data: FormData, scope: { id: string; writable: boolean }, parent: Folder | null) => Promise<void>,
+  ) {
+    const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const scope = this.scope;
+      const parent = this.folder;
+      if (!scope?.writable || parent === undefined || button.disabled) return;
+      button.disabled = true;
+      const data = new FormData(form);
+      try {
+        if (await this.canLeave() && this.scope === scope && this.folder === parent) {
+          await create(data, scope, parent);
+          form.reset();
+        }
+      } catch (error) {
+        libraryStatus.textContent = describe(error, "Не удалось создать элемент.");
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  private async browse(folderId: number | null) {
+    const scope = this.scope;
+    const navigation = ++this.navigation;
+    if (!await this.canLeave() || this.scope !== scope || this.navigation !== navigation) return;
+    this.closeEditor();
+    await this.loadFolder(folderId, navigation);
+  }
+
+  private async loadFolder(folderId: number | null, navigation = this.navigation) {
+    const scope = this.scope;
+    if (!scope) return;
+    const request = ++this.folderRequest;
+    try {
+      const query = folderId ? `?folder=${folderId}` : "";
+      const result = await this.api<FolderContents>(`${this.path(scope.id)}/library${query}`);
+      if (scope !== this.scope || request !== this.folderRequest || navigation !== this.navigation) return;
+      this.folder = result.folder;
+      folderName.textContent = result.folder?.name ?? "Документы пространства";
+      up.hidden = !result.folder;
+      creation.hidden = !scope.writable;
+      for (const button of newDocumentButtons) button.hidden = !scope.writable;
+      empty.hidden = result.folders.length > 0 || result.documents.length > 0;
+      folders.replaceChildren(...result.folders.map(item => entry(item.name, () => this.browse(item.id))));
+      const documentEntry = (item: FolderContents["documents"][number]) =>
+        entry(item.published ? item.title : `${item.title} · Черновик`, () => this.selectDocument(item.id), item.id);
+      documents.replaceChildren(...result.documents.map(documentEntry));
+      overviewDocuments.replaceChildren(...result.documents.slice(0, 6).map(documentEntry));
+      overview.hidden = overviewDocuments.childElementCount === 0;
+      const topFolders = result.folders.slice(0, 4);
+      overviewEntries.replaceChildren(
+        ...topFolders.map(folder => entry(folder.name, async () => {
+          this.showDocuments();
+          await this.browse(folder.id);
+        })),
+        ...result.documents.slice(0, 6 - topFolders.length).map(item => entry(item.title, async () => {
+          this.showDocuments();
+          await this.selectDocument(item.id);
+        }, item.id)),
+      );
+      overviewLibrary.hidden = overviewEntries.childElementCount === 0;
+      highlightDocument(this.current?.detail.id);
+      libraryStatus.textContent = "";
+    } catch (error) {
+      if (scope === this.scope && request === this.folderRequest && navigation === this.navigation) {
+        libraryStatus.textContent = describe(error, "Не удалось открыть папку.");
+      }
+    }
+  }
+
+  private async selectDocument(id: number, navigate = false, mention?: MentionLocation) {
+    const scope = this.scope;
+    const navigation = ++this.navigation;
+    if (!scope || !await this.canLeave() || this.scope !== scope || navigation !== this.navigation) return;
+    try {
+      const detail = await this.api<DocumentDetails>(`${this.path(scope.id)}/documents/${id}`);
+      if (scope !== this.scope || navigation !== this.navigation || !await this.canLeave()) return;
+      if (scope !== this.scope || navigation !== this.navigation) return;
+      if (navigate) await this.loadFolder(detail.folderId, navigation);
+      if (scope !== this.scope || navigation !== this.navigation) return;
+      if (mention && detail.published) {
+        this.open({ ...detail, canEdit: false, draft: null });
+        this.highlightMention(detail, mention);
+      } else {
+        this.open(detail);
+      }
+    } catch (error) {
+      if (scope === this.scope && navigation === this.navigation) {
+        libraryStatus.textContent = describe(error, "Не удалось открыть документ.");
+      }
+    }
+  }
+
+  private open(detail: DocumentDetails, notice = "") {
+    this.closeEditor();
+    const scope = this.scope!;
+    const path = `${this.path(scope.id)}/documents/${detail.id}`;
+    if (detail.mode === "collaborative" && detail.canEdit) {
+      const request = this.editorRequest;
+      libraryStatus.textContent = "Подключаем совместный редактор…";
+      void CollaborativeEditor.open(path, scope.identity, detail.generation).then(session => {
+        if (this.scope !== scope || request !== this.editorRequest) {
+          session.close();
+          return;
+        }
+        try {
+          this.mount(detail, path, session, notice);
+        } catch (error) {
+          session.close();
+          throw error;
+        }
+      }).catch(async error => {
+        if (this.scope !== scope || request !== this.editorRequest) return;
+        if (error instanceof Error && error.message === "collaboration-reset") {
+          try {
+            const fresh = await this.api<DocumentDetails>(path);
+            if (this.scope !== scope || request !== this.editorRequest) return;
+            if (fresh.generation !== detail.generation || fresh.mode !== detail.mode) {
+              this.open(fresh, "Общая версия или режим изменились.");
+              return;
+            }
+          } catch {
+            // The current version could also have become inaccessible.
+          }
+        }
+        if (this.scope === scope && request === this.editorRequest) libraryStatus.textContent = "Не удалось подключить совместный редактор.";
+      });
+      return;
+    }
+    this.mount(detail, path, undefined, notice);
+  }
+
+  private mount(detail: DocumentDetails, path: string, session?: CollaborativeEditor, notice = "") {
+    const source = detail.draft ?? detail.published!;
+    const extensions = editorExtensions(path, () => this.openLinkPicker(), Boolean(session));
+    if (session) extensions.push(Collaboration.configure({ document: session.document, field: "default" }));
+    const editor = new Editor({
+      element: content,
+      extensions,
+      content: session ? undefined : source.body,
+      editable: detail.canEdit && (session?.writable ?? true),
+      enableContentCheck: true,
+      editorProps: {
+        attributes: { "aria-label": "Текст документа" },
+        handlePaste: (_view, event) => {
+          const image = Array.from(event.clipboardData?.files ?? []).find(file => file.type.startsWith("image/"));
+          if (!image || !this.current?.editor.isEditable) return false;
+          event.preventDefault();
+          void this.addImage(image);
+          return true;
+        },
+      },
+      onUpdate: () => {
+        this.closeLinkPicker();
+        this.syncStructureButtons();
+        if (!session) this.schedule();
+      },
+      onSelectionUpdate: () => this.syncStructureButtons(),
+    });
+    const active: Editing = {
+      detail, editor, base: detail.draft?.baseVersion ?? detail.version,
+      revision: detail.draft?.revision ?? 0, changed: 0, saved: 0, publishing: false, uploading: false,
+      collaboration: session,
+    };
+    this.current = active;
+    highlightDocument(detail.id);
+    const identity = this.scope!.identity;
+    const retained = detail.retainedDrafts ?? [];
+    this.recovery.setup(path, detail.canEdit ? [
+      ...deviceRecoveryCopies(path, identity, detail.generation),
+      ...retained.map((generation, index) => ({
+        label: retained.length === 1 ? "Сохранённый личный черновик" : `Сохранённый личный черновик ${index + 1}`,
+        load: () => this.api<Content>(`${path}/retained-drafts/${generation}`),
+      })),
+    ] : []);
+    title.value = session?.title ?? source.title;
+    title.disabled = !detail.canEdit;
+    titleField.hidden = !detail.canEdit;
+    displayTitle.textContent = source.title;
+    displayTitle.hidden = detail.canEdit;
+    toolbar.hidden = !detail.canEdit;
+    this.syncStructureButtons();
+    publishButton.hidden = !detail.canEdit || detail.mode === "collaborative";
+    publishButton.disabled = !detail.draft;
+    modeButton.hidden = !detail.canEdit;
+    modeButton.textContent = session ? "Перейти к ручной публикации" : "Включить совместное редактирование";
+    transitionStatus.textContent = notice;
+    active.waiting = detail.mode === "collaborative";
+    this.syncTransitionButtons(active);
+    this.history.showButton(detail.version > 0);
+    version.textContent = detail.mode === "collaborative" ? `Совместный документ · версия ${detail.version}`
+      : detail.version ? `Общая версия ${detail.version}` : "Первая публикация";
+    status.textContent = detail.draft ? "Личный черновик сохранён." : "";
+    libraryStatus.textContent = "";
+    panel.hidden = false;
+    if (window.matchMedia("(max-width: 720px)").matches) panel.scrollIntoView({ block: "start" });
+    if (detail.version) void this.loadMentions(active, path);
+    if (active.waiting) void this.refreshPresence(active);
+    session?.start(state => {
+      if (this.current !== active) return;
+      title.disabled = !state.writable || Boolean(active.transitioning);
+      if (document.activeElement !== title) title.value = session.title;
+      const editable = state.writable && !active.uploading && !active.transitioning;
+      if (editor.isEditable !== editable) editor.setEditable(editable, false);
+      version.textContent = `Совместный документ · версия ${session.version}`;
+      if (!active.uploading) status.textContent = state.text;
+      recoverCollaboration.hidden = !state.recover;
+      this.syncStructureButtons();
+      this.syncTransitionButtons(active);
+      if (state.reload) void this.reloadDocument(active, "Общая версия или режим изменились. Сохранённые правки можно сравнить с текущим текстом.");
+    });
+  }
+
+  private closeEditor() {
+    this.editorRequest++;
+    this.publicationReview.clear();
+    this.history.clear();
+    this.history.showButton(false);
+    this.history.setBlocked(false);
+    this.recovery.setup("", []);
+    this.closeLinkPicker();
+    highlightDocument();
+    mentionsPanel.hidden = true;
+    mentionList.replaceChildren();
+    if (this.current) {
+      window.clearTimeout(this.current.timer);
+      window.clearTimeout(this.current.presenceTimer);
+      this.current.editor.destroy();
+      this.current.collaboration?.close();
+      this.current = undefined;
+    }
+    content.replaceChildren();
+    this.checklistElement = undefined;
+    this.syncStructureButtons();
+    title.value = "";
+    displayTitle.textContent = "";
+    status.textContent = "";
+    recoverCollaboration.hidden = true;
+    modeButton.hidden = true;
+    editors.hidden = true;
+    transitionStatus.textContent = "";
+    panel.hidden = true;
+  }
+
+  private syncTransitionButtons(doc: Editing) {
+    modeButton.disabled = Boolean(doc.waiting || doc.transitioning || doc.collaboration?.writable === false);
+    this.history.setBlocked(Boolean(doc.waiting));
+  }
+
+  private async refreshPresence(doc: Editing) {
+    if (this.current !== doc || doc.detail.mode !== "collaborative" || doc.presenceLoading) return;
+    window.clearTimeout(doc.presenceTimer);
+    doc.presenceLoading = true;
+    try {
+      const client = doc.collaboration?.clientId;
+      const query = client ? `?client=${client}` : "";
+      const others = await this.api<{ email: string; waitUntil?: string }[]>(`${this.documentPath(doc)}/editors${query}`);
+      if (this.current !== doc) return;
+      doc.waiting = Boolean(others.length);
+      const labels = others.map(({ email, waitUntil }) => waitUntil
+        ? `${email} (потеряна связь, ожидание до ${new Date(waitUntil).toLocaleTimeString("ru")})`
+        : email);
+      editors.textContent = labels.length ? `Другие редакторы: ${labels.join(", ")}` : "";
+      editors.hidden = !labels.length;
+    } catch {
+      if (this.current !== doc) return;
+      doc.waiting = true;
+      editors.hidden = false;
+      editors.textContent = "Проверяем, кто редактирует документ…";
+    } finally {
+      doc.presenceLoading = false;
+      if (this.current === doc) {
+        this.syncTransitionButtons(doc);
+        doc.presenceTimer = window.setTimeout(() => void this.refreshPresence(doc), 2500);
+      }
+    }
+  }
+
+  private async reloadDocument(doc: Editing, notice: string) {
+    if (this.current !== doc || doc.refreshing) return;
+    doc.refreshing = true;
+    try {
+      const detail = await this.api<DocumentDetails>(this.documentPath(doc));
+      if (this.current === doc) this.open(detail, notice);
+      return true;
+    } catch {
+      if (this.current === doc) transitionStatus.textContent = "Не удалось обновить документ. Повторно откройте его, когда он будет доступен.";
+    } finally {
+      doc.refreshing = false;
+    }
+    return false;
+  }
+
+  private activeChecklist(editor: Editor) {
+    if (editor.isEditable) {
+      const { $from } = editor.state.selection;
+      for (let depth = $from.depth; depth > 0; depth--) {
+        if ($from.node(depth).type.name !== "taskList") continue;
+        const element = editor.view.nodeDOM($from.before(depth));
+        if (element instanceof Element) return element;
+      }
+    }
+    if (this.checklistElement && content.contains(this.checklistElement)) return this.checklistElement;
+    const lists = Array.from(content.querySelectorAll(checklistSelector))
+      .filter(list => !list.parentElement?.closest(checklistSelector));
+    return lists.length === 1 ? lists[0] : undefined;
+  }
+
+  private syncStructureButtons() {
+    const editor = this.current?.editor;
+    tableTools.hidden = !editor?.isEditable || !editor.isActive("table");
+    copyChecklistButton.hidden = !editor || !this.activeChecklist(editor);
+  }
+
+  private async copyActiveChecklist() {
+    const doc = this.current;
+    if (!doc) return;
+    const element = this.activeChecklist(doc.editor);
+    if (!element) return;
+    try {
+      if (await copyChecklist(doc.editor, element) && this.current === doc) status.textContent = "Чек-лист скопирован.";
+    } catch {
+      if (this.current === doc) status.textContent = "Буфер обмена недоступен. Выделите и скопируйте чек-лист вручную.";
+    }
+  }
+
+  private openLinkPicker() {
+    const doc = this.current;
+    if (!doc?.editor.isEditable) return;
+    const { from, to, $from, $to } = doc.editor.state.selection;
+    if (!$to.parent.inlineContent || $to.parent.type.spec.code) return;
+    this.closeLinkPicker();
+    const search = { doc, from: $from.sameParent($to) ? from : to, to, request: 0 };
+    this.linkSearch = search;
+    linkQuery.value = "";
+    linkPicker.hidden = false;
+    linkQuery.focus();
+    void this.searchLinks(search, 0);
+  }
+
+  private closeLinkPicker(focus = false) {
+    if (!this.linkSearch) return;
+    const search = this.linkSearch;
+    this.linkSearch = undefined;
+    window.clearTimeout(search.timer);
+    linkPicker.hidden = true;
+    linkResults.replaceChildren();
+    linkStatus.textContent = "";
+    if (focus && !search.doc.editor.isDestroyed) search.doc.editor.view.focus();
+  }
+
+  private async searchLinks(search: LinkSearch, request: number) {
+    if (this.linkSearch !== search) return;
+    linkStatus.textContent = "Поиск…";
+    try {
+      const results = await this.api<LinkTarget[]>(`/api/document-link-targets?q=${encodeURIComponent(linkQuery.value)}`);
+      if (this.linkSearch !== search || search.request !== request) return;
+      linkResults.replaceChildren(...results.map(target => entry(`${target.title} · ${target.space}`, async () => {
+        if (this.linkSearch === search && this.current === search.doc) this.insertLink(search, target);
+      })));
+      linkStatus.textContent = results.length ? "" : "Документы не найдены.";
+    } catch (error) {
+      if (this.linkSearch === search && search.request === request) {
+        linkStatus.textContent = describe(error, "Не удалось найти документы.");
+      }
+    }
+  }
+
+  private insertLink(search: LinkSearch, target: LinkTarget) {
+    const { editor } = search.doc;
+    const href = documentHref(target);
+    this.closeLinkPicker();
+    const commands = editor.chain();
+    if (search.from !== search.to) {
+      commands.setTextSelection({ from: search.from, to: search.to }).setLink({ href }).setTextSelection(search.to);
+    } else {
+      commands.insertContentAt(search.to, {
+        type: "text", text: target.title, marks: [{ type: "link", attrs: { href } }],
+      });
+    }
+    commands.command(({ tr, state }) => {
+      tr.removeStoredMark(state.schema.marks.link);
+      return true;
+    }).run();
+    editor.view.focus();
+  }
+
+  private async addImage(file: File) {
+    const doc = this.current;
+    if (!doc?.editor.isEditable || doc.uploading || doc.publishing) return;
+    if (file.size > 10 * 1024 * 1024) {
+      status.textContent = "Выберите скриншот размером до 10 МБ.";
+      return;
+    }
+    this.closeLinkPicker();
+    doc.uploading = true;
+    doc.editor.setEditable(false, false);
+    publishButton.disabled = true;
+    status.textContent = "Загружаем скриншот…";
+    try {
+      const result = await uploadDocumentImage(this.documentPath(doc), file);
+      if (this.current !== doc) return;
+      if (doc.collaboration?.writable ?? true) {
+        doc.editor.setEditable(true, false);
+        doc.editor.chain().focus().setImage({ src: result.src, alt: "Скриншот" }).run();
+      }
+    } catch (error) {
+      if (this.current === doc) status.textContent = describe(error, "Не удалось загрузить скриншот.");
+    } finally {
+      if (this.current === doc) {
+        doc.uploading = false;
+        doc.editor.setEditable(doc.collaboration?.writable ?? true, false);
+        publishButton.disabled = !doc.revision && doc.changed === doc.saved;
+      }
+    }
+  }
+
+  private async loadMentions(doc: Editing, path: string) {
+    try {
+      const mentions = await this.api<Mention[]>(`${path}/mentions`);
+      if (this.current !== doc) return;
+      mentionList.replaceChildren(...mentions.map(mention => {
+        const row = document.createElement("li");
+        const anchor = document.createElement("a");
+        anchor.href = documentHref(mention, mention);
+        anchor.textContent = mention.title;
+        const quote = document.createElement("div");
+        quote.textContent = mention.quote;
+        row.append(anchor, quote);
+        return row;
+      }));
+      mentionsPanel.hidden = mentions.length === 0;
+    } catch (error) {
+      if (this.current === doc) libraryStatus.textContent = describe(error, "Не удалось загрузить упоминания.");
+    }
+  }
+
+  private highlightMention(detail: DocumentDetails, mention: MentionLocation) {
+    const sameRevision = !mention.syncRevision || detail.syncRevision === mention.syncRevision;
+    const anchor = detail.version === mention.version && sameRevision ? content.querySelectorAll("a[href]")[mention.position] : undefined;
+    if (!anchor) {
+      status.textContent = "Упоминание изменилось. Открыта текущая версия документа.";
+      return;
+    }
+    anchor.setAttribute("data-highlighted-mention", "");
+    requestAnimationFrame(() => anchor.scrollIntoView({ block: "center" }));
+  }
+
+  private schedule() {
+    const doc = this.current;
+    if (!doc || !doc.detail.canEdit || doc.publishing) return;
+    this.publicationReview.clear();
+    doc.changed++;
+    publishButton.disabled = false;
+    status.textContent = "Сохраняем личный черновик…";
+    window.clearTimeout(doc.timer);
+    doc.timer = window.setTimeout(() => void this.flush(), 700);
+  }
+
+  private async flush(): Promise<boolean> {
+    const doc = this.current;
+    if (!doc || doc.changed === doc.saved) return true;
+    if (doc.saving) {
+      if (!await doc.saving) return false;
+      return this.current !== doc || this.flush();
+    }
+    window.clearTimeout(doc.timer);
+    const name = title.value.trim();
+    if (!name) {
+      status.textContent = "Укажите название, чтобы сохранить черновик.";
+      return false;
+    }
+    const change = doc.changed;
+    const saving = this.api<{ revision: number }>(`${this.documentPath(doc)}/draft`, {
+      title: name, body: doc.editor.getJSON(), generation: doc.detail.generation, baseVersion: doc.base, revision: doc.revision,
+    }, "PUT").then(result => {
+      doc.revision = result.revision;
+      doc.saved = change;
+      if (this.current === doc && doc.changed === doc.saved) status.textContent = "Личный черновик сохранён.";
+      return true;
+    }).catch(async error => {
+      if (this.current !== doc) return false;
+      if (error instanceof Error && error.message === "collaboration-reset") {
+        const recoverable = keepManualCopy(this.documentPath(doc), this.scope!.identity, doc.detail.generation,
+          { title: title.value.trim() || name, body: doc.editor.getJSON() });
+        if (recoverable) {
+          await this.reloadDocument(doc, "Режим изменился. Личные правки сохранены на устройстве и доступны для сравнения.");
+          return false;
+        }
+      }
+      status.textContent = describe(error, "Черновик пока в этой вкладке. Нажмите «Сохранить», чтобы повторить.");
+      return false;
+    });
+    doc.saving = saving;
+    const success = await saving;
+    doc.saving = undefined;
+    return success && (this.current !== doc || this.flush());
+  }
+
+  private async publish(choices?: PublicationChoices) {
+    const doc = this.current;
+    if (!doc?.detail.canEdit || doc.collaboration || doc.publishing || doc.uploading || doc.transitioning || this.history.restoring) return;
+    this.closeLinkPicker();
+    doc.publishing = true;
+    publishButton.disabled = true;
+    title.disabled = true;
+    doc.editor.setEditable(false, false);
+    try {
+      if (!await this.flush()) return;
+      const result = await this.api<DocumentDetails>(`${this.documentPath(doc)}/publish`, {
+        generation: doc.detail.generation, baseVersion: doc.base, revision: doc.revision, ...choices,
+      });
+      if (this.current !== doc) return;
+      this.open(result);
+      status.textContent = result.merged ? "Правки объединены. Документ опубликован." : "Документ опубликован.";
+      await this.loadFolder(this.folder?.id ?? null);
+    } catch (error) {
+      if (this.current !== doc) return;
+      if (error instanceof Error && error.message === "collaboration-reset") {
+        await this.reloadDocument(doc, "Режим изменился. Сохранённый личный черновик доступен для сравнения.");
+        return;
+      }
+      if (this.publicationReview.show(error, doc.editor)) {
+        status.textContent = "Выберите вариант для каждого пересекающегося фрагмента.";
+      } else {
+        if (choices && error instanceof Error && ["publish-review-changed", "draft-conflict"].includes(error.message)) {
+          this.publicationReview.clear();
+        }
+        status.textContent = describe(error, "Не удалось опубликовать документ.");
+      }
+    } finally {
+      if (this.current === doc) {
+        doc.publishing = false;
+        title.disabled = false;
+        doc.editor.setEditable(true, false);
+        publishButton.disabled = this.publicationReview.active;
+      }
+    }
+  }
+
+  private async applyRestoration(restore: () => Promise<DocumentDetails>, source: number) {
+    const doc = this.current;
+    if (!doc || doc.publishing || doc.uploading || doc.transitioning || doc.waiting) return false;
+    this.setTransition(doc, true);
+    try {
+      const saved = doc.collaboration ? await doc.collaboration.freeze() : await this.flush();
+      if (!saved || this.current !== doc) return false;
+      const detail = await restore();
+      if (this.current !== doc) return false;
+      this.open(detail, `Версия ${source} восстановлена как версия ${detail.version}.${detail.draft ? " Личный черновик сохранён." : ""}`);
+      await this.loadFolder(this.folder?.id ?? null);
+      return true;
+    } finally {
+      if (this.current === doc) {
+        this.setTransition(doc, false);
+        void this.refreshPresence(doc);
+      }
+    }
+  }
+
+  private async changeMode() {
+    const doc = this.current;
+    if (!doc?.detail.canEdit || doc.publishing || doc.uploading || doc.transitioning || doc.waiting || this.history.restoring) return;
+    const session = doc.collaboration;
+    this.setTransition(doc, true);
+    transitionStatus.textContent = "";
+    try {
+      const saved = session ? await session.freeze() : await this.flush();
+      if (this.current !== doc) return;
+      if (!saved) {
+        transitionStatus.textContent = "Дождитесь сохранения правок перед сменой режима.";
+        return;
+      }
+      const question = session ? "Перейти к ручной публикации с последней общей версией?"
+        : doc.revision ? "Сохранить личный черновик как общую версию и включить совместное редактирование?"
+        : "Включить совместное редактирование с текущей общей версией?";
+      if (!window.confirm(question)) return;
+      const detail = await this.api<DocumentDetails>(`${this.documentPath(doc)}/mode`, {
+        mode: session ? "manual" : "collaborative", client: session?.clientId,
+        expectedVersion: session?.version ?? doc.detail.version, expectedGeneration: doc.detail.generation,
+        expectedRevision: session?.revision ?? 0, expectedDraftRevision: doc.revision,
+      });
+      if (this.current !== doc) return;
+      this.open(detail, session ? "Включена ручная публикация." : "Совместное редактирование включено.");
+      await this.loadFolder(this.folder?.id ?? null);
+    } catch (error) {
+      if (this.current !== doc) return;
+      if (error instanceof Error && error.message === "document-changed") {
+        await this.reloadDocument(doc, "Текст изменился. Проверьте актуальную версию перед сменой режима.");
+        return;
+      }
+      transitionStatus.textContent = error instanceof Error && error.message === "publish-conflict"
+        ? "Разрешите пересечения через «Сохранить» и повторите смену режима."
+        : describe(error, "Не удалось сменить режим документа.");
+      void this.refreshPresence(doc);
+    } finally {
+      if (this.current === doc) this.setTransition(doc, false);
+    }
+  }
+
+  private setTransition(doc: Editing, transitioning: boolean) {
+    doc.transitioning = transitioning;
+    if (transitioning) this.closeLinkPicker();
+    else doc.collaboration?.resume();
+    const editable = !transitioning && doc.detail.canEdit && (doc.collaboration?.writable ?? true);
+    title.disabled = !editable;
+    doc.editor.setEditable(editable, false);
+    publishButton.disabled = transitioning || this.publicationReview.active || (!doc.revision && doc.changed === doc.saved);
+    this.syncStructureButtons();
+    this.syncTransitionButtons(doc);
+  }
+}
+
+function highlightDocument(id?: number) {
+  for (const row of documents.querySelectorAll<HTMLButtonElement>("[data-document-id]")) {
+    if (row.dataset.documentId === String(id)) row.setAttribute("aria-current", "page");
+    else row.removeAttribute("aria-current");
+  }
+}
+
+function entry(label: string, open: () => Promise<void>, documentId?: number) {
+  const row = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  if (documentId !== undefined) button.dataset.documentId = String(documentId);
+  button.addEventListener("click", () => void open());
+  row.append(button);
+  return row;
+}
+
+function describe(error: unknown, fallback: string) {
+  const messages: Record<string, string> = {
+    "library-access": "Папка или документ недоступны.",
+    "library-read-only": "Для сохранения нужна роль «Редактор».",
+    "folder-exists": "В этом разделе уже есть папка с таким названием.",
+    "folder-name": "Укажите название папки до 100 символов.",
+    "document-title": "Укажите название документа до 100 символов.",
+    "document-content": "Проверьте размер и структуру документа. Правки пока в этой вкладке.",
+    "draft-conflict": "Черновик изменился в другой вкладке. Откройте сохранённый черновик отдельно и перенесите нужные правки.",
+    "publish-conflict": "Общая версия изменилась. Ваш личный черновик сохранён.",
+    "publish-review-changed": "Общая версия снова изменилась. Нажмите «Сохранить», чтобы повторить сравнение.",
+    "publish-choices": "Выберите вариант для каждого фрагмента после нового сравнения.",
+    "document-link": "Одна из страниц по ссылке недоступна. Проверьте ссылки перед сохранением.",
+    "document-image": "Один из скриншотов недоступен в этом документе.",
+    "document-image-size": "Выберите скриншот размером до 10 МБ.",
+    "document-image-type": "Используйте PNG или JPEG с допустимыми размерами.",
+    "document-references": "В документе слишком много ссылок и скриншотов.",
+    "document-mode": "Выберите режим документа.",
+    "collaboration-active-editors": "Дождитесь завершения сеансов остальных редакторов.",
+    "collaboration-reset": "Режим изменился. Скопируйте правки из этой вкладки перед повторным открытием документа.",
+  };
+  return error instanceof Error ? messages[error.message] ?? fallback : fallback;
+}

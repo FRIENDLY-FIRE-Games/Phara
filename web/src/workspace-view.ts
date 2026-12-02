@@ -1,0 +1,77 @@
+type View = "overview" | "documents" | "tasks" | "search" | "agent" | "settings";
+
+const viewNames: Record<View, string> = {
+  overview: "Обзор", documents: "Документы", tasks: "Задачи",
+  search: "Поиск", agent: "Агент", settings: "Настройки",
+};
+
+export function setupWorkspaceView() {
+  const account = document.querySelector<HTMLElement>("#account")!;
+  const auth = document.querySelector<HTMLElement>("#auth-layout")!;
+  const authFeedback = document.querySelector<HTMLElement>(".auth-card")!;
+  const appFeedback = document.querySelector<HTMLElement>("#app-feedback")!;
+  const status = document.querySelector<HTMLElement>("#status")!;
+  const message = document.querySelector<HTMLElement>("#auth-message")!;
+  const skipLink = document.querySelector<HTMLAnchorElement>(".skip-link")!;
+  const agent = document.querySelector<HTMLDetailsElement>("#agent-jobs")!;
+  const search = document.querySelector<HTMLInputElement>("#document-search input[type=search]")!;
+  const views: Record<View, HTMLElement> = {
+    overview: document.querySelector("#overview-view")!,
+    documents: document.querySelector("#spaces")!,
+    tasks: document.querySelector("#tasks-view")!,
+    search: document.querySelector("#search-view")!,
+    agent: document.querySelector("#agent-view")!,
+    settings: document.querySelector("#settings-view")!,
+  };
+  const buttons = Array.from(account.querySelectorAll<HTMLButtonElement>("[data-view]"));
+  const activeView = document.querySelector<HTMLElement>("#active-view-name")!;
+  const open = (view: View, focus = false) => {
+    for (const [name, panel] of Object.entries(views)) panel.hidden = name !== view;
+    account.dataset.activeView = view;
+    activeView.textContent = viewNames[view];
+    for (const button of buttons) {
+      if (button.dataset.view === view) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
+    if (view === "agent") agent.open = true;
+    else agent.open = false;
+    if (focus) {
+      if (view === "search") search.focus();
+      else document.querySelector<HTMLElement>("#account-main")!.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+  };
+
+  account.addEventListener("click", event => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest<HTMLButtonElement>("button[data-view], button[data-open-view]");
+    if (button) open((button.dataset.view ?? button.dataset.openView) as View, true);
+  });
+  document.addEventListener("keydown", event => {
+    if (account.hidden || event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+    event.preventDefault();
+    open("search", true);
+  });
+
+  return {
+    open,
+    showAccount(signedIn: boolean) {
+      auth.hidden = signedIn;
+      skipLink.href = signedIn ? "#account-main" : "#workspace-main";
+      if (signedIn) appFeedback.append(status, message);
+      else {
+        authFeedback.querySelector(".auth-mobile-brand")!.after(status, message);
+        open("overview");
+      }
+    },
+    identity(email: string) {
+      document.querySelector<HTMLElement>("#account-email")!.textContent = email;
+      document.querySelector<HTMLElement>("#account-avatar")!.textContent = email.slice(0, 1).toUpperCase();
+    },
+    space(name?: string) {
+      const label = document.querySelector<HTMLElement>("#workspace-name")!;
+      label.textContent = name ?? "";
+      label.hidden = !name;
+    },
+  };
+}

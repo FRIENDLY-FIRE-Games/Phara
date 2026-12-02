@@ -1,0 +1,631 @@
+import { Library } from "./library.js";
+import { documentLocation, type DocumentLocation } from "./document-media.js";
+import { setupDocumentSearch } from "./document-search.js";
+import { setupCLIAccess } from "./cli-access.js";
+import { setupAudit } from "./audit.js";
+import { setupAgentJobs } from "./agent-jobs.js";
+import { setupOpenAIPolicy } from "./agent-policy.js";
+import { setupWorkspaceView } from "./workspace-view.js";
+
+const readiness = document.querySelector<HTMLElement>("#status")!;
+const message = document.querySelector<HTMLElement>("#auth-message")!;
+const login = document.querySelector<HTMLFormElement>("#login")!;
+const registration = document.querySelector<HTMLFormElement>("#registration")!;
+const totp = document.querySelector<HTMLFormElement>("#totp")!;
+const activation = document.querySelector<HTMLFormElement>("#activation")!;
+const account = document.querySelector<HTMLElement>("#account")!;
+const logout = document.querySelector<HTMLButtonElement>("#logout")!;
+const adminSettings = document.querySelector<HTMLElement>("#admin-settings")!;
+const domains = document.querySelector<HTMLFormElement>("#registration-domains")!;
+const domainsInput = domains.querySelector<HTMLTextAreaElement>("textarea")!;
+const invite = document.querySelector<HTMLFormElement>("#invite")!;
+const openRegistration = document.querySelector<HTMLButtonElement>("#open-registration")!;
+const resetRequest = document.querySelector<HTMLFormElement>("#password-reset-request")!;
+const passwordRecovery = document.querySelector<HTMLFormElement>("#password-recovery")!;
+const totpRecovery = document.querySelector<HTMLFormElement>("#totp-recovery")!;
+const recoveryEnrollment = document.querySelector<HTMLElement>("#recovery-totp-enrollment")!;
+const recoverySecret = document.querySelector<HTMLElement>("#recovery-secret")!;
+const recoveryPassword = totpRecovery.querySelector<HTMLInputElement>("input[name=password]")!;
+const recoveryCode = totpRecovery.querySelector<HTMLInputElement>("input[name=code]")!;
+const recoverySubmit = totpRecovery.querySelector<HTMLButtonElement>("button[type=submit]")!;
+const createTeam = document.querySelector<HTMLFormElement>("#create-team")!;
+const emptyTeams = document.querySelector<HTMLElement>("#empty-teams")!;
+const teamPicker = document.querySelector<HTMLElement>("#team-picker")!;
+const teamSelect = document.querySelector<HTMLSelectElement>("#team-select")!;
+const teamRoster = document.querySelector<HTMLElement>("#team-roster")!;
+const teamMembers = document.querySelector<HTMLElement>("#team-members")!;
+const emptyTeamRoster = document.querySelector<HTMLElement>("#empty-team-roster")!;
+const addTeamMember = document.querySelector<HTMLFormElement>("#add-team-member")!;
+const createSpace = document.querySelector<HTMLFormElement>("#create-space")!;
+const emptySpaces = document.querySelector<HTMLElement>("#empty-spaces")!;
+const spacePicker = document.querySelector<HTMLElement>("#space-picker")!;
+const spaceSelect = document.querySelector<HTMLSelectElement>("#space-select")!;
+const spaceAccess = document.querySelector<HTMLElement>("#space-access")!;
+const spaceSettings = document.querySelector<HTMLElement>("#space-settings")!;
+const spaceOwner = document.querySelector<HTMLElement>("#space-owner")!;
+const spaceDomains = document.querySelector<HTMLFormElement>("#space-domains")!;
+const spaceDomainInput = spaceDomains.querySelector<HTMLTextAreaElement>("textarea")!;
+const spaceTeam = document.querySelector<HTMLFormElement>("#space-team")!;
+const spaceTeamSelect = spaceTeam.querySelector<HTMLSelectElement>("select[name=team]")!;
+const spaceRoleSelect = spaceTeam.querySelector<HTMLSelectElement>("select[name=role]")!;
+const spaceOwnerChange = document.querySelector<HTMLFormElement>("#space-owner-change")!;
+const spaceOwnerTOTP = document.querySelector<HTMLFormElement>("#space-owner-totp")!;
+type SpaceRole = "" | "reader" | "editor";
+type Space = { id: number; name: string; role: SpaceRole; canManage: boolean };
+type SpaceSettings = { ownerEmail: string; domains: string[]; teams: { id: number; name: string; role: SpaceRole }[] };
+type SpaceView = { admin: boolean; email: string; request: number; selected?: string; settings?: SpaceSettings };
+let spaceView: SpaceView | undefined;
+const roleLabels = { "": "Без доступа", reader: "Читатель", editor: "Редактор" };
+type Team = { id: number; name: string; canManage: boolean };
+type Member = { id: number; email: string; leader: boolean };
+type TeamView = { admin: boolean; teams: Team[]; rosterRequest: number };
+let teamView: TeamView | undefined;
+let activationToken = new URLSearchParams(location.hash.slice(1)).get("activate") ?? "";
+let activationRequiresTOTP = false;
+let recoveryToken = "";
+
+function clearRecovery() {
+  recoveryToken = "";
+  resetRequest.reset();
+  passwordRecovery.reset();
+  totpRecovery.reset();
+  recoveryPassword.readOnly = false;
+  recoveryCode.required = false;
+  recoveryEnrollment.hidden = true;
+  recoverySecret.textContent = "";
+  recoverySubmit.textContent = "Подтвердить пароль";
+}
+
+function show(view: HTMLElement) {
+  if (view !== account) {
+    library.clear();
+    clearDocumentSearch();
+    cliAccess.clearAccount();
+    agentJobs.clear();
+    openAIPolicy.clear();
+    serverAudit.clear();
+    spaceAudit.clear();
+    teamView = undefined;
+    spaceView = undefined;
+  }
+  for (const section of [login, registration, totp, activation, account, resetRequest, passwordRecovery, totpRecovery]) {
+    section.hidden = section !== view;
+  }
+  workspace.showAccount(view === account);
+}
+
+class APIError extends Error {
+  constructor(readonly status: number, readonly code: string, readonly payload: unknown) {
+    super(code);
+  }
+}
+
+async function api<T>(route: string, body?: Record<string, unknown>, method = body === undefined ? "GET" : "POST"): Promise<T> {
+  const response = await fetch(route.startsWith("/") ? route : `/api/auth/${route}`, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: "no-store",
+    signal: AbortSignal.timeout(10000),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new APIError(response.status, data.error, data);
+  return data as T;
+}
+
+const workspace = setupWorkspaceView();
+const library = new Library(api, () => workspace.open("documents", true));
+const clearDocumentSearch = setupDocumentSearch(api);
+const cliAccess = setupCLIAccess(api);
+const agentJobs = setupAgentJobs(api);
+const openAIPolicy = setupOpenAIPolicy(api);
+const serverAudit = setupAudit("server-audit", api);
+const spaceAudit = setupAudit("space-audit", api);
+
+function showError(error: unknown, fallback: string) {
+  if (error instanceof APIError) {
+    const text: Record<string, string> = {
+      activation: "Ссылка недействительна или больше не действует. Запросите новое письмо у оператора.",
+      password: "Выберите пароль не короче 15 символов и не длиннее 1024 байт.",
+      totp: "Код не подошёл. Проверьте настройку аутентификатора.",
+      rate: "Слишком много одновременных попыток. Повторите немного позже.",
+      origin: "Откройте Phara по настроенному адресу сервиса.",
+      email: "Проверьте адрес электронной почты.",
+      domains: "Укажите обычные домены без подстановок, по одному на строку.",
+      existing: "На этот адрес уже заведена активная учётная запись.",
+      mail: "Почтовый сервер не подтвердил отправку. Повторите позже.",
+      recovery: "Ссылка восстановления недействительна. Запросите новую ссылку.",
+      confirmation: "Пароли должны совпадать.",
+      team: "Команда недоступна или право управления отозвано.",
+      "team-name": "Укажите название команды длиной до 100 символов.",
+      "team-exists": "Команда с таким названием уже существует.",
+      "team-member": "Участник недоступен или адрес ещё не подтверждён.",
+      "team-leader": "Менять состав руководителей может только администратор.",
+      space: "Пространство недоступно или право управления отозвано.",
+      "space-name": "Укажите название пространства длиной до 100 символов.",
+      "space-exists": "Пространство с таким названием уже существует.",
+      "space-owner": "Нужен действующий владелец с подтверждённой почтой.",
+      "space-team": "Команда недоступна.",
+      "space-role": "Выберите роль команды.",
+      "owner-identity": "Сначала подтвердите личность владельца.",
+    };
+    message.textContent = text[error.code] ?? fallback;
+  } else {
+    message.textContent = "Не удалось связаться с Phara. Попробуйте снова.";
+  }
+}
+
+function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<void>, fallback: string, reset = true) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    if (button.disabled) return;
+    button.disabled = true;
+    message.textContent = "";
+    try {
+      await submit(new FormData(form));
+      if (reset) form.reset();
+    } catch (error) {
+      showError(error, fallback);
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+async function loadAccount() {
+  const session = await api<{ email: string; admin: boolean }>("session");
+  if (recoveryToken || activationToken) return;
+  workspace.identity(session.email);
+  adminSettings.hidden = !session.admin;
+  show(account);
+  cliAccess.showAccount(session.admin);
+  if (!document.querySelector<HTMLElement>("#cli-approval")!.hidden) workspace.open("settings");
+  else if (documentLocation()) workspace.open("documents");
+  agentJobs.show();
+  openAIPolicy.showServer(session.admin);
+  if (session.admin) serverAudit.show("/api/audit");
+  if (session.admin) void loadDomains();
+  const spaces: SpaceView = { ...session, request: 0 };
+  spaceView = spaces;
+  createSpace.hidden = !session.admin;
+  createSpace.reset();
+  emptySpaces.hidden = true;
+  spacePicker.hidden = true;
+  spaceAccess.hidden = true;
+  spaceSettings.hidden = true;
+  workspace.space();
+  spaceSelect.replaceChildren();
+  const link = documentLocation();
+  void loadSpaces(spaces, link?.spaceId, link).catch(error => {
+    if (spaceView === spaces) showError(error, "Не удалось загрузить пространства.");
+  });
+  const state = { admin: session.admin, teams: [], rosterRequest: 0 };
+  teamView = state;
+  createTeam.hidden = !session.admin;
+  createTeam.reset();
+  addTeamMember.reset();
+  teamPicker.hidden = true;
+  teamRoster.hidden = true;
+  emptyTeams.hidden = true;
+  teamSelect.replaceChildren();
+  teamMembers.replaceChildren();
+  void loadTeams(state).catch(error => {
+    if (teamView === state) showError(error, "Не удалось загрузить команды.");
+  });
+}
+
+async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentLocation) {
+  const spaces = await api<Space[]>("/api/spaces");
+  if (spaceView !== state) return;
+  spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
+  if (spaces.some(space => space.id === preferred)) spaceSelect.value = String(preferred);
+  emptySpaces.hidden = spaces.length > 0;
+  spacePicker.hidden = spaces.length === 0;
+  const accessible = link && spaces.some(space => space.id === link.spaceId && space.role);
+  await loadSpace(state, "", accessible ? link : undefined);
+  if (link && !accessible && spaceView === state) message.textContent = "Документ недоступен.";
+}
+
+async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLocation) {
+  const request = ++state.request;
+  const id = spaceSelect.value;
+  state.selected = id;
+  state.settings = undefined;
+  spaceAccess.hidden = true;
+  spaceSettings.hidden = true;
+  workspace.space();
+  cliAccess.clearSpace();
+  spaceAudit.clear();
+  openAIPolicy.showSpace();
+  if (!id) {
+    library.clear();
+    return;
+  }
+  try {
+    const detail = await api<Space & { settings?: SpaceSettings }>(`/api/spaces/${id}`);
+    if (spaceView !== state || request !== state.request) return;
+    workspace.space(detail.name);
+    library.show(id, detail.role, state.email);
+    if (link && detail.role) void library.follow(link.documentId, link.mention);
+    spaceAccess.textContent = detail.role ? `Роль для документов · ${roleLabels[detail.role]}` : "Доступ к документам отсутствует.";
+    spaceAccess.hidden = false;
+    const settings = detail.settings;
+    if (!settings) return;
+    state.settings = settings;
+    cliAccess.showSpace(id);
+    if (state.email === settings.ownerEmail) openAIPolicy.showSpace(id);
+    spaceAudit.show(`/api/spaces/${id}/audit`);
+    spaceOwner.textContent = `Владелец · ${settings.ownerEmail}`;
+    spaceDomainInput.value = settings.domains.join("\n");
+    spaceTeamSelect.replaceChildren(...settings.teams.map(team =>
+      new Option(`${team.name} · ${roleLabels[team.role]}`, String(team.id))));
+    if (settings.teams.some(team => String(team.id) === preferredTeam)) spaceTeamSelect.value = preferredTeam;
+    spaceRoleSelect.value = settings.teams.find(team => String(team.id) === spaceTeamSelect.value)?.role ?? "";
+    spaceTeam.hidden = settings.teams.length === 0;
+    spaceOwnerChange.reset();
+    spaceOwnerChange.hidden = !state.admin;
+    spaceOwnerTOTP.reset();
+    spaceOwnerTOTP.hidden = !state.admin || state.email === settings.ownerEmail;
+    spaceSettings.hidden = false;
+  } catch (error) {
+    if (spaceView === state && request === state.request) showError(error, "Не удалось открыть пространство.");
+  }
+}
+
+spaceSelect.addEventListener("change", async () => {
+  const state = spaceView;
+  const id = spaceSelect.value;
+  if (!state) return;
+  const saved = await library.canLeave();
+  if (state !== spaceView || spaceSelect.value !== id) return;
+  if (!saved) {
+    spaceSelect.value = state.selected ?? "";
+    return;
+  }
+  library.clear();
+  await loadSpace(state);
+});
+spaceTeamSelect.addEventListener("change", () => {
+  spaceRoleSelect.value = spaceView?.settings?.teams.find(team => String(team.id) === spaceTeamSelect.value)?.role ?? "";
+});
+
+onSubmit(createSpace, async (data) => {
+  const state = spaceView;
+  if (!await library.canLeave() || !state || spaceView !== state) return;
+  const space = await api<Space>("/api/spaces", { name: String(data.get("name")) });
+  if (!state || spaceView !== state) return;
+  message.textContent = "Пространство создано.";
+  await loadSpaces(state, await library.canLeave() ? space.id : Number(state.selected));
+}, "Не удалось создать пространство.");
+
+onSubmit(spaceDomains, async (data) => {
+  const state = spaceView;
+  const id = spaceSelect.value;
+  if (!await library.canLeave() || state !== spaceView || id !== spaceSelect.value) return;
+  const domains = String(data.get("domains")).split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+  await api(`/api/spaces/${id}/domains`, { domains }, "PUT");
+  if (!state || state !== spaceView || id !== spaceSelect.value) return;
+  message.textContent = "Домены пространства сохранены.";
+  await loadSpace(state, spaceTeamSelect.value);
+}, "Не удалось сохранить домены пространства.", false);
+
+onSubmit(spaceTeam, async (data) => {
+  const state = spaceView;
+  const id = spaceSelect.value;
+  if (!await library.canLeave() || state !== spaceView || id !== spaceSelect.value) return;
+  const team = String(data.get("team"));
+  const role = String(data.get("role"));
+  const route = `/api/spaces/${id}/teams/${team}`;
+  if (role) await api(route, { role }, "PUT");
+  else await api(route, undefined, "DELETE");
+  if (!state || state !== spaceView || id !== spaceSelect.value) return;
+  message.textContent = "Роль команды сохранена.";
+  await loadSpace(state, team);
+}, "Не удалось сохранить роль команды.", false);
+
+onSubmit(spaceOwnerChange, async (data) => {
+  const state = spaceView;
+  const id = spaceSelect.value;
+  await api(`/api/spaces/${id}/owner`, { email: String(data.get("email")) }, "PUT");
+  if (!state || state !== spaceView || id !== spaceSelect.value) return;
+  message.textContent = "Владелец назначен.";
+  await loadSpace(state, spaceTeamSelect.value);
+}, "Не удалось назначить владельца.", false);
+
+onSubmit(spaceOwnerTOTP, async (data) => {
+  const state = spaceView;
+  const ownerEmail = state?.settings?.ownerEmail;
+  if (!ownerEmail) return;
+  await api("admin/owner-totp", { email: ownerEmail, identityConfirmed: data.has("identityConfirmed") });
+  if (spaceView === state) message.textContent = "Ссылка для настройки TOTP отправлена владельцу.";
+}, "Не удалось отправить ссылку для настройки TOTP.");
+
+async function loadTeams(state: TeamView, preferredTeam?: number) {
+  const teams = await api<Team[]>("teams");
+  if (teamView !== state) return;
+  state.teams = teams;
+  teamSelect.replaceChildren(...teams.map(team => new Option(team.name, String(team.id))));
+  if (teams.some(team => team.id === preferredTeam)) teamSelect.value = String(preferredTeam);
+  teamPicker.hidden = teams.length === 0;
+  emptyTeams.hidden = teams.length > 0;
+  await loadTeamRoster(state);
+}
+
+async function loadTeamRoster(state: TeamView) {
+  const request = ++state.rosterRequest;
+  const team = state.teams.find(item => item.id === Number(teamSelect.value));
+  teamRoster.hidden = true;
+  teamMembers.replaceChildren();
+  if (!team?.canManage) return;
+  const route = `teams/${team.id}/members`;
+  try {
+    const members = await api<Member[]>(route);
+    if (teamView !== state || request !== state.rosterRequest) return;
+    emptyTeamRoster.hidden = members.length > 0;
+    for (const member of members) {
+      const row = document.createElement("li");
+      row.textContent = member.leader ? member.email + " (руководитель)" : member.email;
+      if (state.admin) {
+        row.append(teamAction(state, team, member.leader ? "Снять роль руководителя" : "Назначить руководителем",
+          () => api(route, { email: member.email, leader: !member.leader }, "PUT")));
+      }
+      if (state.admin || !member.leader) {
+        row.append(teamAction(state, team, "Исключить",
+          () => api(`${route}/${member.id}`, undefined, "DELETE")));
+      }
+      teamMembers.append(row);
+    }
+    teamRoster.hidden = false;
+  } catch (error) {
+    if (teamView === state && request === state.rosterRequest) showError(error, "Не удалось загрузить участников.");
+  }
+}
+
+function teamAction(state: TeamView, team: Team, label: string, save: () => Promise<unknown>) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.addEventListener("click", async () => {
+    message.textContent = "";
+    button.disabled = true;
+    try {
+      await save();
+      if (teamView !== state || Number(teamSelect.value) !== team.id) return;
+      message.textContent = "Состав команды обновлён.";
+      await loadTeamRoster(state);
+    } catch (error) {
+      if (teamView === state) showError(error, "Не удалось изменить состав команды.");
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return button;
+}
+
+teamSelect.addEventListener("change", () => {
+  addTeamMember.reset();
+  if (teamView) void loadTeamRoster(teamView);
+});
+
+onSubmit(createTeam, async (data) => {
+  const state = teamView;
+  const team = await api<Team>("teams", { name: String(data.get("name")) });
+  if (!state || teamView !== state) return;
+  message.textContent = "Команда создана.";
+  await loadTeams(state, team.id);
+}, "Не удалось создать команду.");
+
+onSubmit(addTeamMember, async (data) => {
+  const state = teamView;
+  const team = teamSelect.value;
+  await api(`teams/${team}/members`, { email: String(data.get("email")) }, "PUT");
+  if (!state || teamView !== state || teamSelect.value !== team) return;
+  message.textContent = "Участник добавлен.";
+  addTeamMember.reset();
+  await loadTeamRoster(state);
+}, "Не удалось добавить участника.", false);
+
+async function loadDomains() {
+  const submit = domains.querySelector<HTMLButtonElement>("button[type=submit]")!;
+  submit.disabled = true;
+  try {
+    const result = await api<{ domains: string[] }>("admin/registration-domains");
+    domainsInput.value = result.domains.join("\n");
+    submit.disabled = false;
+  } catch (error) {
+    showError(error, "Не удалось загрузить список доменов.");
+  }
+}
+
+async function showLogin() {
+  show(login);
+  try {
+    const result = await api<{ enabled: boolean }>("registration");
+    openRegistration.hidden = !result.enabled;
+  } catch {
+    openRegistration.hidden = true;
+  }
+}
+
+onSubmit(domains, async (data) => {
+  const values = String(data.get("domains")).split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+  const result = await api<{ domains: string[] }>("admin/registration-domains", { domains: values }, "PUT");
+  domainsInput.value = result.domains.join("\n");
+  message.textContent = "Домены регистрации сохранены.";
+}, "Не удалось сохранить домены.", false);
+
+onSubmit(invite, async (data) => {
+  await api("admin/invite", { email: String(data.get("email")) });
+  message.textContent = "Приглашение отправлено.";
+}, "Не удалось отправить приглашение.");
+
+onSubmit(registration, async (data) => {
+  await api("register", { email: String(data.get("email")) });
+  message.textContent = "Если для этого адреса доступна регистрация, на почту придёт ссылка подтверждения.";
+  await showLogin();
+}, "Не удалось отправить запрос на регистрацию.");
+
+onSubmit(resetRequest, async (data) => {
+  await api("password-reset", { email: String(data.get("email")) });
+  message.textContent = "Если адрес подтверждён, на почту придёт ссылка для смены пароля.";
+  await showLogin();
+}, "Не удалось отправить запрос на сброс пароля.");
+
+onSubmit(passwordRecovery, async (data) => {
+  const token = recoveryToken;
+  await api("password-reset/complete", {
+    token, password: String(data.get("password")), confirmation: String(data.get("confirmation")),
+  });
+  if (recoveryToken !== token) return;
+  clearRecovery();
+  message.textContent = "Пароль изменён. Войдите с новым паролем.";
+  await showLogin();
+}, "Не удалось сохранить новый пароль.", false);
+
+onSubmit(totpRecovery, async (data) => {
+  const token = recoveryToken;
+  const password = String(data.get("password"));
+  if (recoveryEnrollment.hidden) {
+    const details = await api<{ secret: string }>("totp-recovery/prepare", { token, password });
+    if (recoveryToken !== token) return;
+    recoverySecret.textContent = details.secret;
+    recoveryPassword.readOnly = true;
+    recoveryEnrollment.hidden = false;
+    recoveryCode.required = true;
+    recoverySubmit.textContent = "Сохранить новый TOTP";
+    recoveryCode.focus();
+  } else {
+    await api("totp-recovery/complete", { token, password, code: String(data.get("code")) });
+    if (recoveryToken !== token) return;
+    clearRecovery();
+    message.textContent = "Второй фактор обновлён. Войдите с паролем и новым кодом.";
+    await showLogin();
+  }
+}, "Действующий пароль не принят или сеанс восстановления истёк.", false);
+
+document.querySelector("#open-password-reset")!.addEventListener("click", () => {
+  clearRecovery();
+  message.textContent = "";
+  show(resetRequest);
+});
+
+document.querySelectorAll("[data-back-from-recovery]").forEach((button) => {
+  button.addEventListener("click", () => {
+    clearRecovery();
+    message.textContent = "";
+    void showLogin();
+  });
+});
+
+openRegistration.addEventListener("click", () => {
+  message.textContent = "";
+  show(registration);
+});
+document.querySelector("#registration-back")!.addEventListener("click", () => void showLogin());
+
+onSubmit(login, async (data) => {
+  const result = await api<{ totpRequired: boolean; totpEnrollmentRequired?: boolean }>("login",
+    { email: String(data.get("email")), password: String(data.get("password")) });
+  if (result.totpEnrollmentRequired) {
+    message.textContent = "Для входа настройте TOTP по ссылке от администратора.";
+    return;
+  }
+  if (result.totpRequired) show(totp);
+  else await loadAccount();
+}, "Вход не выполнен. Проверьте данные или повторите попытку позже.");
+
+onSubmit(totp, async (data) => {
+  await api("totp", { code: String(data.get("code")) });
+  await loadAccount();
+}, "Код не принят. Дождитесь нового кода. Если сеанс проверки истёк, вернитесь к паролю.");
+
+onSubmit(activation, async (data) => {
+  await api("activate", { token: activationToken, password: String(data.get("password")), code: String(data.get("code") ?? "") });
+  activationToken = "";
+  document.querySelector<HTMLElement>("#secret")!.textContent = "";
+  message.textContent = activationRequiresTOTP ? "Аккаунт активирован. Войдите с паролем и новым кодом из приложения." :
+    "Адрес подтверждён. Войдите с выбранным паролем.";
+  await showLogin();
+}, "Не удалось активировать аккаунт.");
+
+document.querySelector<HTMLButtonElement>("#back")!.addEventListener("click", () => {
+  totp.reset();
+  message.textContent = "";
+  show(login);
+});
+
+logout.addEventListener("click", async () => {
+  logout.disabled = true;
+  try {
+    if (!await library.canLeave()) return;
+    await api("logout", {});
+    await showLogin();
+  } catch (error) {
+    showError(error, "Не удалось завершить сеанс.");
+  } finally {
+    logout.disabled = false;
+  }
+});
+
+function openRecoveryLink(): boolean {
+  const fields = new URLSearchParams(location.hash.slice(1));
+  const passwordToken = fields.get("password-recovery");
+  const totpToken = fields.get("totp-recovery");
+  if (!passwordToken && !totpToken) return false;
+  clearRecovery();
+  activationToken = "";
+  recoveryToken = passwordToken ?? totpToken ?? "";
+  history.replaceState(null, "", location.pathname + location.search);
+  message.textContent = "";
+  show(passwordToken ? passwordRecovery : totpRecovery);
+  return true;
+}
+
+async function start() {
+  if (openRecoveryLink()) return;
+  if (activationToken) {
+    const token = activationToken;
+    history.replaceState(null, "", location.pathname + location.search);
+    try {
+      const details = await api<{ email: string; secret?: string; totpRequired: boolean }>("activation", { token });
+      if (token !== activationToken) return;
+      activationRequiresTOTP = details.totpRequired;
+      document.querySelector<HTMLElement>("#activation-title")!.textContent = activationRequiresTOTP ?
+        "Активация администратора" : "Подтверждение адреса";
+      document.querySelector<HTMLElement>("#activation-email")!.textContent = details.email;
+      document.querySelector<HTMLElement>("#secret")!.textContent = details.secret ?? "";
+      document.querySelector<HTMLElement>("#activation-totp")!.hidden = !activationRequiresTOTP;
+      activation.querySelector<HTMLInputElement>("input[name=code]")!.required = activationRequiresTOTP;
+      show(activation);
+    } catch (error) {
+      if (token !== activationToken) return;
+      activationToken = "";
+      await showLogin();
+      showError(error, "Не удалось открыть активацию.");
+    }
+    return;
+  }
+  try {
+    await loadAccount();
+  } catch (error) {
+    if (recoveryToken || activationToken) return;
+    await showLogin();
+    if (!(error instanceof APIError && error.status === 401)) showError(error, "Не удалось проверить сеанс.");
+  }
+}
+
+window.addEventListener("hashchange", () => {
+  if (openRecoveryLink()) return;
+  const token = new URLSearchParams(location.hash.slice(1)).get("activate");
+  if (token) {
+    clearRecovery();
+    activationToken = token;
+    void start();
+  }
+});
+
+void fetch("/readyz", { cache: "no-store", signal: AbortSignal.timeout(5000) })
+  .then((response) => { readiness.textContent = response.ok ? "" : "Сервис ещё не готов"; })
+  .catch(() => { readiness.textContent = "Не удалось проверить готовность"; });
+void start();

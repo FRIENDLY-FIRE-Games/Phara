@@ -1,0 +1,12 @@
+{
+  "Rules": [
+    {
+      "ID": "phara-recovery-points",
+      "Status": "Enabled",
+      "Filter": {"Prefix": "phara/prod/"},
+      "Expiration": {"Days": 7},
+      "NoncurrentVersionExpiration": {"NoncurrentDays": 7},
+      "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1}
+    }
+  ]
+}

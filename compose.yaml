@@ -1,0 +1,78 @@
+name: phara
+
+x-phara-environment: &phara-environment
+  PGHOST: postgres
+  PGDATABASE: phara
+  PGUSER: phara
+  PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+  PGSSLMODE: disable
+
+services:
+  postgres:
+    image: postgres:17.12
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: phara
+      POSTGRES_USER: phara
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, phara, -d, phara]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    image: ${PHARA_IMAGE:-phara:dev}
+    command: [migrate]
+    environment: *phara-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    image: ${PHARA_IMAGE:-phara:dev}
+    restart: unless-stopped
+    environment:
+      <<: *phara-environment
+      PHARA_BASE_URL: ${PHARA_BASE_URL:-http://localhost:8080}
+      PHARA_AUTH_KEY: ${PHARA_AUTH_KEY:?Set PHARA_AUTH_KEY}
+      PHARA_SMTP_ADDRESS: ${PHARA_SMTP_ADDRESS:-}
+      PHARA_SMTP_FROM: ${PHARA_SMTP_FROM:-}
+      PHARA_SMTP_USER: ${PHARA_SMTP_USER:-}
+      PHARA_SMTP_PASSWORD: ${PHARA_SMTP_PASSWORD:-}
+      PHARA_SMTP_MODE: ${PHARA_SMTP_MODE:-starttls}
+      PHARA_OPENAI_API_KEY: ${PHARA_OPENAI_API_KEY:-}
+    volumes:
+      - app-data:/var/lib/phara
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, /usr/local/bin/phara, check, "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      PHARA_SITE: ${PHARA_SITE:-http://localhost}
+    ports:
+      - "${PHARA_BIND:-127.0.0.1}:${PHARA_HTTP_PORT:-8080}:80"
+      - "${PHARA_BIND:-127.0.0.1}:${PHARA_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  app-data:
+  caddy-data:
+  caddy-config:

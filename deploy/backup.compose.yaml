@@ -1,0 +1,27 @@
+x-backup: &backup
+  image: ${PHARA_BACKUP_IMAGE:-phara-backup:dev}
+  profiles: [maintenance]
+  env_file: ${PHARA_BACKUP_ENV:-.backup.env}
+  environment:
+    PGHOST: postgres
+    PGDATABASE: phara
+    PGUSER: phara
+    PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    PGSSLMODE: disable
+
+services:
+  backup:
+    <<: *backup
+    volumes:
+      - app-data:/var/lib/phara:ro
+      - type: bind
+        source: ${PHARA_BACKUP_RECIPIENTS_PATH:-.backup.recipients}
+        target: /run/phara-backup/recipients.txt
+        read_only: true
+        bind:
+          create_host_path: false
+
+  restore:
+    <<: *backup
+    volumes:
+      - app-data:/var/lib/phara
