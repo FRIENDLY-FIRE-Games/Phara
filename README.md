@@ -19,7 +19,7 @@ docker compose up -d --wait
 
 Откройте `http://localhost:8080`. `/healthz` проверяет доступность процесса, `/readyz` проверяет подключение к PostgreSQL и версию схемы. Compose сначала запускает PostgreSQL и миграцию, затем приложение и Caddy. PostgreSQL, данные приложения и состояние Caddy хранятся в именованных томах.
 
-Для запуска на стенде укажите в `PHARA_IMAGE` тег готового образа. Задайте `PHARA_SITE` с доменным именем и `PHARA_BASE_URL=https://<домен>`, направьте DNS на сервер, установите `PHARA_BIND=0.0.0.0`, `PHARA_HTTP_PORT=80` и `PHARA_HTTPS_PORT=443`. Проверьте применение настроек и открытие `https://<домен>/readyz`. [Развёртывание пилота](docs/deployment.md)
+Для установки на VPS используйте [GitHub Actions](docs/deployment.md#деплой-из-github-actions) и настройте [поддомен и HTTPS](docs/deployment.md#поддомен-и-https).
 
 ## Сборка и проверки вне Compose
 
