@@ -5,6 +5,7 @@ import { chromium } from "playwright-core";
 
 const interval = 5000;
 const limits = { open: 1000, search: 500, mentions: 500 };
+const taskLimits = { taskSearch: 500, taskOpen: 1000, taskTable: 1000, taskBoard: 1000, taskEdit: 1000 };
 
 function integer(name, fallback, min, max) {
   const value = Number(process.env[name] ?? fallback);
@@ -56,8 +57,16 @@ function title(id) {
   return `Документ нагрузки ${String(id).padStart(5, "0")}`;
 }
 
-function operationFor(worker, slot, user) {
-  const pick = (worker + slot) % 10;
+function operationFor(worker, slot, user, mixed) {
+  const phase = mixed ? Math.floor((worker + slot) / 2) : worker + slot;
+  if (mixed && (worker + slot) % 2 !== 0) {
+    const pick = phase % 10;
+    const number = 1 + ((worker * 17 + slot * 37) % 200) * 10;
+    const kind = pick < 2 ? "taskSearch" : pick < 4 ? "taskTable" : pick < 6 ? "taskBoard"
+      : user.role === "editor" ? "taskEdit" : "taskOpen";
+    return { kind, number: `LOAD${user.space}-${number}`, worker, slot };
+  }
+  const pick = phase % 10;
   const kind = pick < 5 ? "open" : pick < 8 ? "search" : "mentions";
   const index = (worker * 17 + slot * 37) % user.count;
   const id = user.first + index;
@@ -90,6 +99,7 @@ function measure(item) {
   if (search) {
     form.elements.namedItem("query").value = item.term;
     form.elements.namedItem("exact").checked = item.exact;
+    if (item.mixed) form.elements.namedItem("type").value = "documents";
   }
   const started = performance.now();
   return new Promise(resolve => {
@@ -133,6 +143,101 @@ function measure(item) {
   });
 }
 
+async function prepareTaskAction(page, item) {
+  if (item.kind === "taskSearch") return;
+  const nav = page.locator('button[data-view="tasks"]');
+  if (await nav.getAttribute("aria-current") === null) await nav.click();
+  const refresh = page.locator("#task-refresh:not(:disabled)");
+  await refresh.waitFor();
+  const layout = page.locator("#task-layout-select");
+  if (item.kind === "taskTable" || item.kind === "taskBoard") return;
+  if (await layout.inputValue() !== "table") await layout.selectOption("table");
+  const rows = page.locator("#task-list tr");
+  await rows.first().waitFor();
+  const count = await rows.count();
+  let index = item.kind === "taskEdit" ? item.worker % count : item.slot % count;
+  if (item.kind === "taskOpen" && await rows.nth(index).getAttribute("data-selected") !== null) index = (index + 1) % count;
+  const row = rows.nth(index);
+  item.number = await row.locator(".task-number").textContent();
+  if (item.kind === "taskEdit") {
+    await row.locator("button[aria-label]").click();
+    await page.waitForFunction(number => document.querySelector("#task-number").textContent.endsWith(` · ${number}`), item.number);
+    await page.locator("#task-edit").waitFor();
+    await refresh.waitFor();
+  }
+}
+
+function measureTask(item) {
+  const find = selector => document.querySelector(selector);
+  const visible = node => node?.getClientRects().length > 0;
+  const search = find("#document-search");
+  const edit = find("#task-edit");
+  const layout = find("#task-layout-select");
+  let action, ready;
+  let feedback = find("#task-message");
+  switch (item.kind) {
+    case "taskSearch": {
+      const nav = find('button[data-view="search"]');
+      if (!nav.hasAttribute("aria-current")) nav.click();
+      search.elements.namedItem("query").value = item.number;
+      search.elements.namedItem("type").value = "tasks";
+      search.elements.namedItem("exact").checked = false;
+      action = () => search.requestSubmit();
+      ready = () => Array.from(find("#task-search-results").querySelectorAll("button")).some(button =>
+        visible(button) && button.textContent.startsWith(item.number + " "));
+      feedback = find("#task-search-status");
+      break;
+    }
+    case "taskOpen": {
+      const row = Array.from(find("#task-list").rows).find(row => row.querySelector(".task-number")?.textContent === item.number);
+      if (!row) return { error: "fixture-card-missing" };
+      action = () => row.querySelector("button[aria-label]").click();
+      ready = () => visible(find("#task-card")) && find("#task-number").textContent.endsWith(` · ${item.number}`);
+      break;
+    }
+    case "taskEdit": {
+      const description = `Нагрузка: ${item.worker}/${item.slot} (${Date.now()})`;
+      edit.elements.namedItem("description").value = description;
+      action = () => edit.requestSubmit();
+      ready = () => find("#task-description").textContent === description;
+      feedback = find("#task-edit-message");
+      break;
+    }
+    default: {
+      const target = item.kind === "taskBoard" ? "board" : "table";
+      const selector = target === "board" ? "#task-board [data-task-id]" : "#task-list tr";
+      let previous;
+      action = () => {
+        layout.value = target;
+        layout.dispatchEvent(new Event("change", { bubbles: true }));
+        previous = find(selector);
+        find("#task-refresh").click();
+      };
+      ready = () => !previous?.isConnected && visible(find(selector));
+    }
+  }
+  const started = performance.now();
+  return new Promise(resolve => {
+    const observer = new MutationObserver(check);
+    const timer = setTimeout(() => finish("ui-timeout"), 10000);
+    observer.observe(document.querySelector("main") ?? document.body,
+      { attributes: true, childList: true, subtree: true, characterData: true });
+    function finish(error) {
+      observer.disconnect();
+      clearTimeout(timer);
+      resolve(error ? { error } : { milliseconds: performance.now() - started });
+    }
+    function check() {
+      if (ready()) finish();
+      else if (/^(Не удалось|Совпадений в доступных карточках нет)/.test(feedback?.textContent.trim())) {
+        finish(feedback.textContent.trim());
+      }
+    }
+    action();
+    check();
+  });
+}
+
 function percentile(samples, ratio) {
   if (!samples.length) return null;
   const ordered = [...samples].sort((a, b) => a - b);
@@ -156,6 +261,9 @@ async function run() {
   if (fixture.documents !== 10000 || fixture.collaborative !== 2000 || fixture.users?.length !== 50) {
     throw new Error("Create the REQ-065 fixture before starting this runner");
   }
+  if (fixture.tasks !== undefined && fixture.tasks !== 10000) throw new Error("Expected 10,000 cards in the mixed fixture");
+  const mixed = fixture.tasks === 10000;
+  const goals = mixed ? { ...limits, ...taskLimits } : limits;
   const healthRequestP50Milliseconds = await probe(settings.origin);
   const selected = settings.users === 50 ? fixture.users
     : Array.from({ length: settings.users }, (_, i) => fixture.users[Math.floor(i * fixture.users.length / settings.users)]);
@@ -169,7 +277,7 @@ async function run() {
       sessions.push(...await Promise.all(selected.slice(i, i + 5).map(user => openSession(browser, settings.origin, user))));
     }
     console.log(`Prepared ${sessions.length} browser sessions. Warmup: ${settings.warmupSeconds}s. Measure: ${settings.measureSeconds}s.`);
-    const results = Object.fromEntries(Object.keys(limits).map(kind => [kind, { time: [], errors: {}, missed: 0 }]));
+    const results = Object.fromEntries(Object.keys(goals).map(kind => [kind, { time: [], errors: {}, missed: 0 }]));
     const scheduling = [];
     const startedAt = new Date().toISOString();
     const start = performance.now() + 300;
@@ -178,7 +286,8 @@ async function run() {
     const browserVersion = browser.version();
     await Promise.all(sessions.map(async ({ page, user }, worker) => {
       for (let slot = 0, due = start + worker * interval / sessions.length; due < end; slot++, due += interval) {
-        const item = operationFor(worker, slot, user);
+        const item = operationFor(worker, slot, user, mixed);
+        item.mixed = mixed;
         const group = results[item.kind];
         const recorded = due >= measured;
         await sleep(Math.max(0, due - performance.now()));
@@ -190,7 +299,12 @@ async function run() {
         if (recorded) scheduling.push(late);
         let result;
         try {
-          result = await page.evaluate(measure, item);
+          if (item.kind.startsWith("task")) {
+            await prepareTaskAction(page, item);
+            result = await page.evaluate(measureTask, item);
+          } else {
+            result = await page.evaluate(measure, item);
+          }
         } catch {
           result = { error: "browser-evaluation-failed" };
         }
@@ -209,7 +323,7 @@ async function run() {
       errors: group.errors,
       p50Milliseconds: percentile(group.time, 0.5),
       p95Milliseconds: percentile(group.time, 0.95),
-      goalMilliseconds: limits[kind],
+      goalMilliseconds: goals[kind],
     }]));
     const count = Object.values(operations).reduce((sum, row) => sum + row.success + row.failed, 0);
     const meetsLatencyAndRate = Object.values(operations).every(row =>
@@ -217,7 +331,7 @@ async function run() {
     );
     const report = {
       startedAt, origin: settings.origin, serverProfile: settings.serverProfile, browserVersion,
-      documents: fixture.documents, collaborativeDocuments: fixture.collaborative,
+      documents: fixture.documents, collaborativeDocuments: fixture.collaborative, tasks: fixture.tasks,
       users: sessions.length, warmupSeconds: settings.warmupSeconds, measureSeconds: settings.measureSeconds,
       plannedActionsPerSecond: sessions.length * 1000 / interval,
       actualActionsPerSecond: Math.round(count / settings.measureSeconds * 100) / 100,

@@ -31,6 +31,7 @@ export type DocumentDetails = {
   published: Content | null;
   draft: (Content & { baseVersion: number; revision: number }) | null;
 };
+type LinkedTask = { id: number; number: string; title: string; status: string; archived: boolean };
 type Editing = {
   detail: DocumentDetails;
   editor: Editor;
@@ -88,6 +89,8 @@ const linkResults = document.querySelector<HTMLElement>("#document-link-results"
 const linkStatus = document.querySelector<HTMLElement>("#document-link-status")!;
 const mentionsPanel = document.querySelector<HTMLElement>("#document-mentions")!;
 const mentionList = document.querySelector<HTMLElement>("#document-mention-list")!;
+const documentTasks = document.querySelector<HTMLElement>("#document-tasks")!;
+const documentTaskList = document.querySelector<HTMLElement>("#document-task-list")!;
 
 export class Library {
   private readonly history: DocumentHistory;
@@ -101,8 +104,14 @@ export class Library {
   private navigation = 0;
   private editorRequest = 0;
   private folderRequest = 0;
+  private taskLinksRequest = 0;
 
-  constructor(private readonly api: Request, private readonly showDocuments: () => void) {
+  constructor(
+    private readonly api: Request,
+    private readonly showDocuments: () => void,
+    private readonly showTask: (id: number) => void,
+    private readonly tasksEnabled: () => boolean,
+  ) {
     this.history = new DocumentHistory(api,
       () => {
         const doc = this.current;
@@ -260,6 +269,32 @@ export class Library {
 
   async follow(id: number, mention?: MentionLocation) {
     await this.selectDocument(id, true, mention);
+  }
+
+  async refreshTaskLinks() {
+    const doc = this.current;
+    if (!this.tasksEnabled() || !doc?.detail.version) return;
+    const request = ++this.taskLinksRequest;
+    try {
+      const tasks = await this.api<LinkedTask[]>(`${this.documentPath(doc)}/tasks`);
+      if (doc !== this.current || request !== this.taskLinksRequest) return;
+      documentTaskList.replaceChildren(...tasks.map(task => {
+        const row = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "button-quiet";
+        button.textContent = `${task.number} ${task.title} · ${task.status}`;
+        if (task.archived) button.textContent += " · В архиве";
+        button.addEventListener("click", () => this.showTask(task.id));
+        row.append(button);
+        return row;
+      }));
+      documentTasks.hidden = tasks.length === 0;
+    } catch (error) {
+      if (doc !== this.current || request !== this.taskLinksRequest) return;
+      documentTasks.hidden = true;
+      libraryStatus.textContent = describe(error, "Не удалось загрузить связанные задачи.");
+    }
   }
 
   private path(space: string) { return `/api/spaces/${space}`; }
@@ -468,7 +503,10 @@ export class Library {
     libraryStatus.textContent = "";
     panel.hidden = false;
     if (window.matchMedia("(max-width: 720px)").matches) panel.scrollIntoView({ block: "start" });
-    if (detail.version) void this.loadMentions(active, path);
+    if (detail.version) {
+      void this.loadMentions(active, path);
+      void this.refreshTaskLinks();
+    }
     if (active.waiting) void this.refreshPresence(active);
     session?.start(state => {
       if (this.current !== active) return;
@@ -496,6 +534,8 @@ export class Library {
     highlightDocument();
     mentionsPanel.hidden = true;
     mentionList.replaceChildren();
+    documentTasks.hidden = true;
+    documentTaskList.replaceChildren();
     if (this.current) {
       window.clearTimeout(this.current.timer);
       window.clearTimeout(this.current.presenceTimer);

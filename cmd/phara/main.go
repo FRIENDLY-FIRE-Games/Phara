@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -80,10 +81,25 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	tasksEnabled := envOr("PHARA_TASKS_ENABLED", "1")
+	if tasksEnabled != "0" && tasksEnabled != "1" {
+		return errors.New("PHARA_TASKS_ENABLED must be 0 or 1")
+	}
+	if tasksEnabled == "0" {
+		accounts.DisableTasks()
+	}
 	accounts.Register(handler)
 	accounts.RegisterDocumentImages(handler, documentImages)
+	attachmentLimit, err := strconv.ParseInt(envOr("PHARA_TASK_ATTACHMENT_MAX_BYTES", "26214400"), 10, 64)
+	if err != nil || attachmentLimit < 1 {
+		return errors.New("PHARA_TASK_ATTACHMENT_MAX_BYTES must be a positive integer")
+	}
+	accounts.RegisterTaskAttachments(handler, documentImages, attachmentLimit)
 	accounts.RegisterAccountMail(ctx, handler, smtpConfig())
 	go accounts.RunAuditCleanup(ctx)
+	if tasksEnabled == "1" {
+		go accounts.RunTaskDeadlineNotifications(ctx)
+	}
 	address := envOr("PHARA_ADDR", "127.0.0.1:8080")
 	if err := accounts.RegisterAgent(ctx, handler, address, os.Getenv("PHARA_AGENT_PREVIEW") == "1", os.Getenv("PHARA_OPENAI_API_KEY"), documentImages); err != nil {
 		return err

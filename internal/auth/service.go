@@ -24,14 +24,19 @@ const (
 var errFirstAdmin = errors.New("first administrator already assigned to another address or activated")
 
 type Service struct {
-	db            *pgxpool.Pool
-	origin        string
-	secure        bool
-	secrets       cipher.AEAD
-	passwordSlots chan struct{}
-	dummyPassword []byte
-	now           func() time.Time
+	db                  *pgxpool.Pool
+	origin              string
+	secure              bool
+	secrets             cipher.AEAD
+	passwordSlots       chan struct{}
+	dummyPassword       []byte
+	now                 func() time.Time
+	taskAttachmentLimit int64
+	tasksDisabled       bool
 }
+
+// DisableTasks closes task entry points. Call before registering HTTP handlers.
+func (s *Service) DisableTasks() { s.tasksDisabled = true }
 
 func New(db *pgxpool.Pool, baseURL, encodedKey string) (*Service, error) {
 	parsed, err := url.Parse(baseURL)

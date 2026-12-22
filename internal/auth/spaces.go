@@ -31,12 +31,14 @@ type spaceSettings struct {
 
 type spaceDetail struct {
 	spaceSummary
+	TimeZone string         `json:"timeZone"`
 	Settings *spaceSettings `json:"settings,omitempty"`
 }
 
 var (
-	errSpaceOwner = errors.New("space owner needs a confirmed account")
-	errSpaceTeam  = errors.New("team missing")
+	errSpaceOwner    = errors.New("space owner needs a confirmed account")
+	errSpaceTeam     = errors.New("team missing")
+	errSpaceTimeZone = errors.New("unknown space time zone")
 )
 
 func (s *Service) registerSpaces(mux *http.ServeMux) {
@@ -44,6 +46,7 @@ func (s *Service) registerSpaces(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/spaces", s.sameOrigin(s.createSpace))
 	mux.HandleFunc("GET /api/spaces/{space}", s.readSpace)
 	mux.HandleFunc("PUT /api/spaces/{space}/domains", s.sameOrigin(s.editSpace))
+	mux.HandleFunc("PUT /api/spaces/{space}/time-zone", s.sameOrigin(s.editSpace))
 	mux.HandleFunc("PUT /api/spaces/{space}/teams/{team}", s.sameOrigin(s.editSpace))
 	mux.HandleFunc("DELETE /api/spaces/{space}/teams/{team}", s.sameOrigin(s.editSpace))
 	mux.HandleFunc("PUT /api/spaces/{space}/owner", s.sameOrigin(s.editSpace))
@@ -124,9 +127,9 @@ func (s *Service) readSpace(w http.ResponseWriter, r *http.Request) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var ownerID int64
 		var ownerEmail string
-		err := tx.QueryRow(ctx, `SELECT p.id, p.name, p.owner_id, a.email
+		err := tx.QueryRow(ctx, `SELECT p.id, p.name, p.owner_id, a.email, p.time_zone
 			FROM phara_spaces p JOIN phara_accounts a ON a.id = p.owner_id
-			WHERE p.id = $1 FOR SHARE OF p`, spaceID).Scan(&result.ID, &result.Name, &ownerID, &ownerEmail)
+			WHERE p.id = $1 FOR SHARE OF p`, spaceID).Scan(&result.ID, &result.Name, &ownerID, &ownerEmail, &result.TimeZone)
 		if err != nil {
 			return err
 		}
@@ -179,6 +182,7 @@ func (s *Service) editSpace(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var change func(pgx.Tx, int64) error
+	changesAccess := r.PathValue("team") != "" || strings.HasSuffix(r.Pattern, "/domains")
 	event := auditEvent{actor: account.ID, space: spaceID, object: spaceID, kind: "space", origin: "web"}
 	switch {
 	case strings.HasSuffix(r.Pattern, "/owner"):
@@ -207,6 +211,30 @@ func (s *Service) editSpace(w http.ResponseWriter, r *http.Request) {
 				event.action, event.kind, event.object = "space.owner", "account", owner
 			}
 			return nil
+		}
+	case strings.HasSuffix(r.Pattern, "/time-zone"):
+		var input struct{ TimeZone string }
+		if !readRequest(w, r, &input) {
+			return
+		}
+		zone := strings.TrimSpace(input.TimeZone)
+		if zone == "" || len(zone) > 100 || strings.ContainsRune(zone, 0) {
+			spaceError(w, errSpaceTimeZone)
+			return
+		}
+		change = func(tx pgx.Tx, _ int64) error {
+			var valid bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name=$1 AND name<>'localtime')`, zone).Scan(&valid); err != nil {
+				return err
+			}
+			if !valid {
+				return errSpaceTimeZone
+			}
+			result, err := tx.Exec(ctx, `UPDATE phara_spaces SET time_zone=$2 WHERE id=$1 AND time_zone<>$2`, spaceID, zone)
+			if err == nil && result.RowsAffected() > 0 {
+				event.action = "space.time-zone"
+			}
+			return err
 		}
 	case strings.HasSuffix(r.Pattern, "/domains"):
 		var input struct{ Domains []string }
@@ -270,13 +298,24 @@ func (s *Service) editSpace(w http.ResponseWriter, r *http.Request) {
 		if !account.Admin && (!account.MFA || ownerID != account.ID) {
 			return pgx.ErrNoRows
 		}
+		if changesAccess {
+			if err := lockSpaceTeams(ctx, tx, spaceID); err != nil {
+				return err
+			}
+		}
 		if err := change(tx, ownerID); err != nil {
 			return err
 		}
 		if event.action == "" {
 			return nil
 		}
-		return recordAudit(ctx, tx, s.now(), event)
+		now := s.now()
+		if changesAccess {
+			if err := clearInvalidTaskAssignees(ctx, tx, now, account.ID, &spaceID, nil, nil); err != nil {
+				return err
+			}
+		}
+		return recordAudit(ctx, tx, now, event)
 	})
 	if err != nil {
 		spaceError(w, err)
@@ -338,6 +377,8 @@ func spaceError(w http.ResponseWriter, err error) {
 		respond(w, http.StatusNotFound, map[string]string{"error": "space-owner"})
 	case errors.Is(err, errSpaceTeam):
 		respond(w, http.StatusNotFound, map[string]string{"error": "space-team"})
+	case errors.Is(err, errSpaceTimeZone):
+		respond(w, http.StatusBadRequest, map[string]string{"error": "space-time-zone"})
 	default:
 		internalError(w, err)
 	}

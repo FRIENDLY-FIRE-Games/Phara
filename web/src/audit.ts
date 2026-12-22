@@ -37,12 +37,19 @@ const actions: Record<string, string> = {
   "space.create": "Создание пространства",
   "space.owner": "Смена владельца",
   "space.domains": "Настройка доменов пространства",
+  "space.time-zone": "Изменение часового пояса пространства",
   "space.team.grant": "Доступ команды",
   "space.team.revoke": "Отзыв доступа команды",
   "space.service.grant": "Доступ служебной записи",
   "space.service.revoke": "Отзыв доступа служебной записи",
   "document.create": "Создание документа",
   "document.read": "Открытие документа",
+  "task.read": "Открытие карточки",
+  "task.create": "Создание карточки",
+  "task.update": "Изменение карточки",
+  "task.transition": "Переход карточки",
+  "task.link": "Добавление связи карточки",
+  "task.unlink": "Снятие связи карточки",
   "document.retained.read": "Чтение сохранённого черновика",
   "document.version.read": "Чтение версии",
   "document.autosave": "Автосохранение",
@@ -53,6 +60,12 @@ const actions: Record<string, string> = {
   "document.image.upload": "Загрузка изображения",
   "document.agent.read": "Чтение агентом",
   "document.agent.save": "Сохранение агентом",
+  "task.agent.read": "Чтение карточки агентом",
+  "task.agent.save": "Сохранение карточки агентом",
+  "task.agent.create": "Создание карточки агентом",
+  "agent.creation.skip": "Подтверждение пропуска карточки",
+  "task.comment.remove": "Удаление своего комментария",
+  "task.comment.hide": "Скрытие комментария",
   "agent.create": "Запуск поручения",
   "agent.cancel": "Отмена поручения",
   "agent.retry": "Повтор правки",
@@ -61,6 +74,8 @@ const actions: Record<string, string> = {
 };
 const kinds: Record<string, string> = {
   document: "Документ", account: "Учётная запись", service: "Служебная запись", team: "Команда", space: "Пространство", job: "Поручение",
+  task: "Карточка",
+  "task-comment": "Комментарий задачи",
 };
 const roles: Record<string, string> = {
   reader: "Читатель", editor: "Редактор", leader: "Руководитель", member: "Участник",
@@ -181,8 +196,10 @@ function eventRow(event: AuditEvent) {
   }
   if (event.relatedId) {
     const label = event.action.startsWith("team.member.") ? "команда"
-      : event.action.startsWith("document.agent.") ? "поручение"
+      : (event.action.startsWith("document.agent.") || event.action.startsWith("task.agent.")) ? "поручение"
       : event.action === "agent.retry" ? "документ"
+      : event.objectKind === "task-comment" ? "задача"
+      : event.objectKind === "task" ? "связь"
       : event.objectKind === "document" ? "версия" : "подключение";
     object.append(` · ${label} №${event.relatedId}`);
   }

@@ -30,6 +30,7 @@ const (
 type fixture struct {
 	Documents     int    `json:"documents"`
 	Collaborative int    `json:"collaborative"`
+	Tasks         int    `json:"tasks,omitempty"`
 	Users         []user `json:"users"`
 }
 
@@ -45,19 +46,23 @@ type user struct {
 
 func main() {
 	output := flag.String("out", "", "path for browser fixture credentials")
+	tasks := flag.Bool("tasks", false, "include 10,000 task cards for mixed load")
 	flag.Parse()
 	if *output == "" || flag.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "usage: phara-load-fixture -out PATH (requires an empty migrated database)")
+		fmt.Fprintln(os.Stderr, "usage: phara-load-fixture -out PATH [-tasks] (requires an empty migrated database)")
 		os.Exit(2)
 	}
-	if err := prepare(*output); err != nil {
+	if err := prepare(*output, *tasks); err != nil {
 		fmt.Fprintln(os.Stderr, "phara load fixture:", err)
 		os.Exit(1)
 	}
 	fmt.Printf("Prepared %d documents and %d browser sessions.\n", documentCount, userCount)
+	if *tasks {
+		fmt.Printf("Prepared %d task cards.\n", documentCount)
+	}
 }
 
-func prepare(output string) error {
+func prepare(output string, tasks bool) error {
 	if os.Getenv("DATABASE_URL") == "" && os.Getenv("PGDATABASE") == "" {
 		return errors.New("set DATABASE_URL or PGDATABASE for an isolated test database")
 	}
@@ -93,6 +98,12 @@ func prepare(output string) error {
 		result, err := seed(ctx, tx)
 		if err != nil {
 			return err
+		}
+		if tasks {
+			if err := seedTasks(ctx, tx); err != nil {
+				return err
+			}
+			result.Tasks = documentCount
 		}
 		if err := json.NewEncoder(file).Encode(result); err != nil {
 			return err

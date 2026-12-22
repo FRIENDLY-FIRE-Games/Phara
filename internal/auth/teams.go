@@ -208,7 +208,14 @@ func removeTeamMember(ctx context.Context, tx pgx.Tx, at time.Time, teamID int64
 	if leader && !actor.Admin {
 		return errTeamLeader
 	}
+	// Removals from different teams must observe each other's changes for this account.
+	if _, err := tx.Exec(ctx, `SELECT id FROM phara_accounts WHERE id=$1 FOR NO KEY UPDATE`, accountID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM phara_team_members WHERE team_id = $1 AND account_id = $2`, teamID, accountID); err != nil {
+		return err
+	}
+	if err := clearInvalidTaskAssignees(ctx, tx, at, actor.ID, nil, &teamID, &accountID); err != nil {
 		return err
 	}
 	return auditTeamMember(ctx, tx, at, actor.ID, teamID, accountID, "team.member.remove", "")

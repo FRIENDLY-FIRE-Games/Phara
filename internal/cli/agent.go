@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 )
@@ -33,17 +34,32 @@ func (c *client) agent(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "run":
 		var input struct {
-			Documents   agentIDs `json:"documents"`
-			Sources     agentIDs `json:"sources,omitempty"`
-			Instruction string   `json:"instruction"`
-			RequestKey  string   `json:"requestKey,omitempty"`
+			Documents         agentIDs `json:"documents"`
+			Tasks             agentIDs `json:"tasks,omitempty"`
+			Sources           agentIDs `json:"sources,omitempty"`
+			AttachmentSources agentIDs `json:"attachmentSources,omitempty"`
+			AttachmentInputs  agentIDs `json:"attachmentInputs,omitempty"`
+			CreateIn          int64    `json:"createTasksIn,omitempty"`
+			SourceDoc         int64    `json:"sourceDoc,omitempty"`
+			After             []string `json:"after,omitempty"`
+			Instruction       string   `json:"instruction"`
+			RequestKey        string   `json:"requestKey,omitempty"`
 		}
 		f := flags("agent run")
 		f.Var(&input.Documents, "doc", "")
+		f.Var(&input.Tasks, "task", "")
 		f.Var(&input.Sources, "source", "")
+		f.Var(&input.AttachmentSources, "attachment-source", "")
+		f.Var(&input.AttachmentInputs, "attachment-input", "")
+		f.Int64Var(&input.CreateIn, "create-tasks-in", 0, "")
+		f.Int64Var(&input.SourceDoc, "source-doc", 0, "")
+		f.Func("after", "", func(condition string) error {
+			input.After = append(input.After, condition)
+			return nil
+		})
 		f.StringVar(&input.Instruction, "instruction", "", "")
 		f.StringVar(&input.RequestKey, "key", "", "")
-		if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || len(input.Documents) == 0 || input.Instruction == "" {
+		if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || (len(input.Documents)+len(input.Tasks) == 0 && input.CreateIn == 0) || input.Instruction == "" {
 			return usageError
 		}
 		body, _ = json.Marshal(input)
@@ -54,7 +70,7 @@ func (c *client) agent(ctx context.Context, args []string) error {
 		if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 {
 			return usageError
 		}
-	case "status", "cancel", "retry":
+	case "status", "cancel", "retry", "resolve":
 		if len(args) < 2 {
 			return usageError
 		}
@@ -75,13 +91,37 @@ func (c *client) agent(ctx context.Context, args []string) error {
 				return usageError
 			}
 			path, method = path+"/cancel", http.MethodPost
+		case "resolve":
+			f := flags("agent resolve")
+			item := f.String("item", "", "")
+			file := f.String("file", "", "")
+			if err := f.Parse(args[2:]); err != nil || f.NArg() != 0 || *item == "" {
+				return usageError
+			}
+			body, err = taskJSONFile(*file)
+			if err != nil {
+				return err
+			}
+			path, method, contentType = path+"/creation/items/"+url.PathEscape(*item), http.MethodPost, "application/json"
 		case "retry":
 			f := flags("agent retry")
 			document := f.Int64("doc", 0, "")
-			if err := f.Parse(args[2:]); err != nil || f.NArg() != 0 || *document < 1 {
+			task := f.Int64("task", 0, "")
+			create := f.Bool("create", false, "")
+			if err := f.Parse(args[2:]); err != nil || f.NArg() != 0 || *document < 0 || *task < 0 {
 				return usageError
 			}
-			path, method = fmt.Sprintf("%s/pages/%d/retry", path, *document), http.MethodPost
+			if (*create && (*document != 0 || *task != 0)) || (!*create && (*document > 0) == (*task > 0)) {
+				return usageError
+			}
+			if *create {
+				path += "/creation/retry"
+			} else if *task > 0 {
+				path = fmt.Sprintf("%s/tasks/%d/retry", path, *task)
+			} else {
+				path = fmt.Sprintf("%s/pages/%d/retry", path, *document)
+			}
+			method = http.MethodPost
 		}
 	default:
 		return usageError

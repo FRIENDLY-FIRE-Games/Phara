@@ -12,7 +12,7 @@
       <a class="skip-link" href="#workspace-main">К основному содержимому</a>
       <div id="auth-layout" class="auth-layout">
         <aside class="auth-brand" aria-label="Phara">
-          <div class="wordmark"><span class="brand-mark" aria-hidden="true"></span>Phara</div>
+          <div class="wordmark" role="img" aria-label="Phara"><span class="brand-mark" aria-hidden="true"></span>hara</div>
           <div class="auth-brand-copy">
             <p class="eyebrow">FRIENDLY FIRE Games</p>
             <p class="auth-statement">Рабочее пространство команды</p>
@@ -20,7 +20,7 @@
         </aside>
         <div class="auth-main" id="workspace-main" tabindex="-1">
           <div class="auth-card">
-            <div class="auth-mobile-brand wordmark"><span class="brand-mark" aria-hidden="true"></span>Phara</div>
+            <div class="auth-mobile-brand wordmark" role="img" aria-label="Phara"><span class="brand-mark" aria-hidden="true"></span>hara</div>
             <p id="status" role="status">Проверяем готовность…</p>
             <p id="auth-message" class="feedback" role="status" aria-live="polite"></p>
             <form id="login" hidden>
@@ -85,17 +85,18 @@
         <aside class="app-rail" aria-label="Навигация">
           <div class="rail-brand">
             <button type="button" class="wordmark brand-button" data-open-view="overview" aria-label="Phara — обзор">
-              <span class="brand-mark" aria-hidden="true"></span>Phara
+              <span class="brand-mark" aria-hidden="true"></span>hara
             </button>
             <p>FRIENDLY FIRE Games</p>
           </div>
           <nav class="app-nav" aria-label="Разделы Phara">
             <button type="button" data-view="overview" aria-controls="overview-view" aria-current="page"><span class="icon icon-grid" aria-hidden="true"></span>Обзор</button>
             <button type="button" data-view="documents" aria-controls="spaces"><span class="icon icon-doc" aria-hidden="true"></span>Документы</button>
-            <button type="button" data-view="tasks" aria-controls="tasks-view"><span class="icon icon-task" aria-hidden="true"></span>Задачи</button>
+            <button type="button" data-view="tasks" data-task-feature hidden aria-controls="tasks-view"><span class="icon icon-task" aria-hidden="true"></span>Задачи</button>
+            <button type="button" data-view="notifications" data-task-feature hidden aria-controls="task-notifications-view"><span class="icon icon-bell" aria-hidden="true"></span>Уведомления<span id="task-notification-count" class="task-notification-count" hidden></span></button>
             <button type="button" data-view="agent" aria-controls="agent-view"><span class="icon icon-agent" aria-hidden="true"></span>Агент</button>
           </nav>
-          <section class="workspace-sidebar" aria-label="Навигация по документам">
+          <section class="workspace-sidebar" aria-label="Навигация по пространствам">
             <div class="sidebar-heading"><h2>Пространства</h2></div>
             <p id="empty-spaces" class="sidebar-empty" hidden>Нет доступных пространств.</p>
             <label id="space-picker" hidden><span class="visually-hidden">Пространство</span><select id="space-select"></select></label>
@@ -166,9 +167,9 @@
                     <span class="module-copy"><strong>Документы</strong><small>Папки, инструкции и совместное редактирование</small></span>
                     <span class="module-arrow" aria-hidden="true">↗</span>
                   </button>
-                  <button class="module-card" type="button" data-open-view="tasks">
+                  <button class="module-card" type="button" data-open-view="tasks" data-task-feature hidden>
                     <span class="module-icon icon icon-task" aria-hidden="true"></span>
-                    <span class="module-copy"><strong>Задачи</strong><small>В разработке</small></span>
+                    <span class="module-copy"><strong>Задачи</strong><small>Карточки и история изменений</small></span>
                     <span class="module-arrow" aria-hidden="true">↗</span>
                   </button>
                   <button class="module-card" type="button" data-open-view="agent">
@@ -186,11 +187,369 @@
                 <ul id="overview-entries"></ul>
               </section>
             </section>
+            <section id="task-notifications-view" class="standalone-view" hidden>
+              <div class="view-heading">
+                <h1>Уведомления</h1>
+                <button id="task-notification-refresh" type="button" class="button-quiet">Обновить</button>
+              </div>
+              <p id="task-notification-feedback" class="feedback" role="status"></p>
+              <section class="surface task-notification-surface" aria-label="Уведомления о задачах">
+                <p id="task-notification-empty" hidden>Уведомлений пока нет.</p>
+                <ul id="task-notification-list" class="task-notification-list"></ul>
+                <button id="task-notification-more" type="button" class="button-quiet" hidden>Показать ещё</button>
+              </section>
+            </section>
             <section id="tasks-view" class="standalone-view" hidden>
-              <div class="view-heading"><h1>Задачи</h1></div>
-              <div class="surface empty-module">
-                <span class="module-icon icon icon-task" aria-hidden="true"></span>
-                <div><h2>Модуль в разработке</h2><p>Здесь появятся карточки задач, таблица, доска и связи с документами.</p></div>
+              <div class="view-heading">
+                <h1>Задачи</h1>
+                <button id="task-refresh" type="button" class="button-quiet" hidden>Обновить</button>
+              </div>
+              <p id="task-message" class="feedback" role="status">Выберите пространство.</p>
+              <div id="task-area" class="task-layout" hidden>
+                <section class="surface" aria-labelledby="task-list-heading">
+                  <h2 id="task-list-heading">Карточки</h2>
+                  <form id="task-settings" hidden>
+                    <label>Код пространства
+                      <input name="code" maxlength="16" pattern="[A-Za-z][A-Za-z0-9]{0,15}" placeholder="OPS" required>
+                    </label>
+                    <p class="task-note">После создания первой карточки код станет постоянным.</p>
+                    <button type="submit">Сохранить код</button>
+                  </form>
+                  <details id="task-workflow" hidden>
+                    <summary>Статусы и переходы</summary>
+                    <form id="task-workflow-form" hidden>
+                      <fieldset id="task-status-list">
+                        <legend>Названия и порядок</legend>
+                        <ol id="task-status-order"></ol>
+                        <label id="task-new-status">Новый статус <input name="newStatus" maxlength="100"></label>
+                        <p id="task-status-limit" class="task-note" hidden></p>
+                      </fieldset>
+                      <label>Стартовый статус новых задач <select name="startStatus" required></select></label>
+                      <fieldset>
+                        <legend>Завершающие статусы</legend>
+                        <div id="task-completed-options"></div>
+                      </fieldset>
+                      <label><input name="restricted" type="checkbox"> Ограничить переходы</label>
+                      <div id="task-transition-options" hidden></div>
+                      <button type="submit">Сохранить настройки статусов</button>
+                    </form>
+                    <p id="task-workflow-message" class="task-note" role="status"></p>
+                    <details id="task-status-archive" hidden>
+                      <summary>Архивировать статус</summary>
+                      <form id="task-status-archive-form">
+                        <label>Статус для архива <select name="source" required></select></label>
+                        <label>Статус для замены <select name="replacement" required></select></label>
+                        <p id="task-archive-preview" class="task-note" role="status"></p>
+                        <button type="submit">Подтвердить архивирование</button>
+                      </form>
+                      <p id="task-archive-message" class="task-note" role="status"></p>
+                    </details>
+                  </details>
+                  <details id="task-field-settings" hidden>
+                    <summary>Поля карточек и сроки</summary>
+                    <label>Поле карточки <select id="task-field-select"></select></label>
+                    <form id="task-field-form">
+                      <label>Тип поля <select name="type"><option value="date">Дата</option><option value="text">Текст</option><option value="number">Число</option><option value="checkbox">Флажок</option><option value="list">Список</option><option value="employee">Сотрудник</option></select></label>
+                      <label>Тип карточки <select name="kind"><option value="task">Задача</option><option value="epic">Эпик</option><option value="subtask">Подзадача</option></select></label>
+                      <label>Название поля <input name="name" maxlength="100" required></label>
+                      <label>Позиция <input name="position" type="number" min="1" max="10000" step="1" required></label>
+                      <label class="checkbox" hidden><input name="multiple" type="checkbox"> Разрешить несколько значений</label>
+                      <label class="checkbox" hidden><input name="watch" type="checkbox"> Добавлять выбранных сотрудников в наблюдатели</label>
+                      <fieldset id="task-list-option-settings" hidden><legend>Варианты списка</legend><div></div><button type="button">Добавить вариант</button></fieldset>
+                      <label class="checkbox"><input name="required" type="checkbox"> Обязательное поле</label>
+                      <label class="checkbox"><input name="hidden" type="checkbox"> Скрыть поле</label>
+                      <label class="checkbox"><input name="archived" type="checkbox"> Архивировать поле</label>
+                      <label class="checkbox"><input name="deadline" type="checkbox"> Использовать как срок выполнения</label>
+                      <button type="submit">Сохранить поле</button>
+                    </form>
+                    <p id="task-field-settings-message" class="feedback" role="status"></p>
+                  </details>
+                  <form id="task-create" hidden>
+                    <label>Тип карточки
+                      <select name="kind">
+                        <option value="task">Задача</option>
+                        <option value="epic">Эпик</option>
+                        <option value="subtask">Подзадача</option>
+                      </select>
+                    </label>
+                    <label>Название новой карточки <input name="title" maxlength="100" required></label>
+                    <label>Описание новой карточки <textarea name="description" rows="3" maxlength="10000"></textarea></label>
+                    <div id="task-create-fields" class="task-field-inputs"></div>
+                    <details class="task-picker">
+                      <summary>Родительская карточка</summary>
+                      <label>Номер или название родителя <input type="search" maxlength="100"></label>
+                      <button type="button" class="button-quiet">Найти родителя</button>
+                      <label>Родитель <select data-task-target name="parent"></select></label>
+                      <small class="task-note" role="status"></small>
+                    </details>
+                    <button type="submit">Создать задачу</button>
+                  </form>
+                  <section id="task-views" aria-label="Сохранённые виды задач" hidden>
+                    <label>Сохранённый вид <select id="task-view-select"></select></label>
+                    <details id="task-view-settings">
+                      <summary>Настроить виды</summary>
+                      <fieldset id="task-view-columns">
+                        <legend>Колонки таблицы</legend>
+                        <label class="checkbox"><input type="checkbox" value="status" checked> Статус</label>
+                        <label class="checkbox"><input type="checkbox" value="assignee" checked> Исполнитель</label>
+                      </fieldset>
+                      <form id="task-view-edit" hidden>
+                        <label>Название выбранного вида <input name="name" maxlength="100" required></label>
+                        <button type="submit">Сохранить изменения вида</button>
+                      </form>
+                      <form id="task-view-create">
+                        <label>Название нового вида <input name="name" maxlength="100" required></label>
+                        <label id="task-view-scope-field">Доступ
+                          <select name="scope">
+                            <option value="personal">Личный вид</option>
+                            <option value="shared">Общий вид</option>
+                          </select>
+                        </label>
+                        <button type="submit">Сохранить новый вид</button>
+                      </form>
+                      <div class="task-view-actions">
+                        <button id="task-view-default" type="button" class="button-quiet" hidden>Сделать видом по умолчанию</button>
+                        <button id="task-view-delete" type="button" class="button-quiet" hidden>Удалить выбранный вид</button>
+                      </div>
+                    </details>
+                    <p id="task-view-message" class="feedback" role="status"></p>
+                  </section>
+                  <div class="task-filters">
+                    <label id="task-layout-field" hidden>Представление
+                      <select id="task-layout-select">
+                        <option value="table">Таблица</option>
+                        <option value="board">Доска</option>
+                      </select>
+                    </label>
+                    <label id="task-archive-filter-field" hidden>Список
+                      <select id="task-archive-filter">
+                        <option value="active">Рабочие задачи</option>
+                        <option value="archived">Архив</option>
+                      </select>
+                    </label>
+                    <label id="task-filter-field" hidden>Состояние
+                      <select id="task-filter">
+                        <option value="">Все задачи</option>
+                        <option value="open">Открытые</option>
+                        <option value="completed">Завершённые</option>
+                      </select>
+                    </label>
+                    <label id="task-mine-filter-field" hidden>Личный фильтр
+                      <select id="task-mine-filter">
+                        <option value="">Все карточки</option>
+                        <option value="assigned">Назначено мне</option>
+                        <option value="created">Создано мной</option>
+                        <option value="watching">Наблюдаю</option>
+                      </select>
+                    </label>
+                    <label id="task-assignee-filter-field" class="checkbox" hidden>
+                      <input id="task-assignee-filter" type="checkbox"> Только без исполнителя
+                    </label>
+                  </div>
+                  <details id="task-field-filters" hidden>
+                    <summary>Фильтры по полям карточек</summary>
+                    <p class="task-note">Карточка должна соответствовать всем условиям. Чтобы сохранить их в виде, используйте настройки вида.</p>
+                    <p class="feedback" role="status" data-filter-warning hidden></p>
+                    <ul data-filter-conditions></ul>
+                    <form>
+                      <label>Поле <select name="field" required></select></label>
+                      <label>Условие <select name="operator"></select></label>
+                      <label data-filter-value>Значение</label>
+                      <div class="task-view-actions">
+                        <button type="submit">Добавить условие</button>
+                        <button type="button" class="button-quiet" data-filter-cancel hidden>Отменить замену</button>
+                      </div>
+                    </form>
+                    <p class="feedback" data-filter-message role="status"></p>
+                  </details>
+                  <p id="task-empty" class="task-note" hidden></p>
+                  <form id="task-filter-search" role="search" aria-label="Поиск задач в пространстве" hidden>
+                    <label>Номер, название или описание <input name="query" type="search" maxlength="200"></label>
+                    <label class="checkbox"><input type="checkbox" name="includeArchive"> Включить архив в поиск</label>
+                    <button type="submit">Найти задачи</button>
+                    <button type="reset" class="button-quiet">Сбросить поиск</button>
+                  </form>
+                  <section id="task-bulk" aria-label="Массовые действия" hidden>
+                    <form id="task-bulk-form" hidden>
+                      <label class="checkbox"><input type="checkbox" name="all"> Выбрать весь результат фильтра</label>
+                      <p id="task-bulk-selection" class="task-note" role="status"></p>
+                      <label>Массовое действие
+                        <select name="action">
+                          <option value="status">Сменить статус</option>
+                          <option value="assignee-add">Добавить исполнителя</option>
+                          <option value="assignee-remove">Снять исполнителя</option>
+                          <option value="assignee-replace">Заменить исполнителя</option>
+                          <option value="field">Изменить собственное поле</option>
+                          <option value="archive">Архивировать карточки</option>
+                        </select>
+                      </label>
+                      <label><span id="task-bulk-target-label">Статус</span> <select name="target"></select></label>
+                      <label hidden>Новая дата, пустое значение очистит поле <input type="date" name="date"></label>
+                      <label hidden>Новый текст, пустое значение очистит поле <textarea name="text" rows="2" maxlength="10000"></textarea></label>
+                      <label hidden>Новое число, пустое значение очистит поле <input name="number" inputmode="decimal" maxlength="32"></label>
+                      <label hidden>Новое значение <select name="checkbox"><option value="">Не заполнено</option><option value="true">Да</option><option value="false">Нет</option></select></label>
+                      <label hidden>Операция <select name="choice-mode"><option value="replace">Заменить</option><option value="add">Добавить</option><option value="remove">Снять</option></select></label>
+                      <label id="task-bulk-choice-values" hidden>Значения</label>
+                      <button type="submit">Предпросмотр</button>
+                    </form>
+                    <section id="task-bulk-preview" aria-label="Предпросмотр массового действия" hidden>
+                      <p tabindex="-1"></p>
+                      <ul></ul>
+                      <button id="task-bulk-confirm" type="button">Подтвердить</button>
+                      <button id="task-bulk-cancel" type="button" class="button-quiet">Отменить предпросмотр</button>
+                    </section>
+                    <details id="task-bulk-result" hidden>
+                      <summary></summary>
+                      <ul></ul>
+                    </details>
+                    <button id="task-bulk-resume" type="button" hidden>Продолжить</button>
+                    <p id="task-bulk-read-only" class="task-note" hidden>Для продолжения нужно право редактирования карточек.</p>
+                    <button id="task-bulk-reload" type="button" class="button-quiet" hidden>Обновить результат</button>
+                    <p id="task-bulk-feedback" class="feedback" role="status"></p>
+                  </section>
+                  <div id="task-table" class="task-table-scroll" hidden>
+                    <table aria-label="Карточки задач">
+                      <thead>
+                        <tr><th id="task-bulk-column" scope="col" aria-label="Выбор карточек" hidden></th><th scope="col">Номер</th><th scope="col">Карточка</th><th scope="col" data-task-column="status">Статус</th><th scope="col" data-task-column="assignee">Исполнитель</th></tr>
+                      </thead>
+                      <tbody id="task-list"></tbody>
+                    </table>
+                  </div>
+                  <p id="task-board-message" class="feedback" role="status" tabindex="-1" hidden></p>
+                  <div id="task-board" role="region" aria-label="Доска задач по статусам" tabindex="0" hidden></div>
+                  <button id="task-more" type="button" hidden>Показать ещё</button>
+                </section>
+                <section id="task-card" class="surface" aria-labelledby="task-title" hidden>
+                  <p id="task-number" class="task-number"></p>
+                  <h2 id="task-title" tabindex="-1"></h2>
+                  <p id="task-meta" class="task-note"></p>
+                  <p id="task-description" hidden></p>
+                  <p id="task-due-date" class="task-note" hidden></p>
+                  <dl id="task-field-values" hidden></dl>
+                  <button id="task-watch" type="button" class="button-quiet" aria-label="Наблюдать за карточкой" aria-pressed="false" hidden>Наблюдать</button>
+                  <label class="checkbox" hidden><input id="task-notification-mute" type="checkbox"> Отключить уведомления о комментариях и смене статуса</label>
+                  <p id="task-blocker-warning" class="task-warning" role="status" hidden></p>
+                  <form id="task-edit" hidden>
+                    <label>Название карточки <input name="title" maxlength="100" required></label>
+                    <label>Статус карточки <select name="status" required></select></label>
+                    <label>Исполнитель <select name="assignee"></select></label>
+                    <label>Описание <textarea name="description" rows="4" maxlength="10000"></textarea></label>
+                    <div id="task-edit-fields" class="task-field-inputs"></div>
+                    <button type="submit">Сохранить карточку</button>
+                  </form>
+                  <button id="task-archive-button" type="button" class="button-quiet" hidden>Архивировать задачу</button>
+                  <button id="task-agent-button" type="button" class="button-quiet" hidden>Передать карточку агенту</button>
+                  <button id="task-copy-button" type="button" class="button-quiet" hidden>Копировать в другое пространство</button>
+                  <dialog id="task-copy-dialog" aria-labelledby="task-copy-heading">
+                    <h3 id="task-copy-heading">Копирование карточки</h3>
+                    <form>
+                      <label>Целевое пространство <select name="space" required></select></label>
+                      <label>Название копии <input name="title" maxlength="100" required></label>
+                      <label>Описание копии <textarea name="description" rows="3" maxlength="10000"></textarea></label>
+                      <fieldset id="task-copy-attachments">
+                        <legend>Вложения для копии</legend>
+                        <div></div>
+                      </fieldset>
+                      <fieldset id="task-copy-target-settings" hidden>
+                        <legend>Настройки копии</legend>
+                        <p id="task-copy-status" class="task-note"></p>
+                        <label>Исполнитель копии <select name="assignee"></select></label>
+                        <details class="task-picker" hidden>
+                          <summary>Родительская задача</summary>
+                          <label>Номер или название родителя <input type="search" maxlength="100"></label>
+                          <button type="button" class="button-quiet">Найти родителя</button>
+                          <label>Родитель <select data-task-target name="parent"></select></label>
+                          <small class="task-note" role="status"></small>
+                        </details>
+                        <div id="task-copy-fields" class="task-field-inputs"></div>
+                      </fieldset>
+                      <button type="submit" disabled>Создать копию</button>
+                    </form>
+                    <p id="task-copy-feedback" class="feedback" role="status"></p>
+                    <button id="task-copy-open" type="button" hidden>Открыть копию</button>
+                    <button id="task-copy-close" type="button" class="button-quiet">Закрыть</button>
+                  </dialog>
+                  <p id="task-edit-message" class="feedback" role="status"></p>
+                  <section id="task-hierarchy" aria-labelledby="task-hierarchy-heading" hidden>
+                    <h3 id="task-hierarchy-heading">Иерархия</h3>
+                    <div id="task-parent" hidden></div>
+                    <p id="task-child-progress" class="task-note" hidden></p>
+                    <ul id="task-children" aria-label="Дочерние карточки"></ul>
+                    <button id="task-create-child" type="button" class="button-quiet" hidden>Создать подзадачу</button>
+                    <form id="task-change-parent" hidden>
+                      <details class="task-picker">
+                        <summary>Изменить родителя</summary>
+                        <label>Номер или название родителя <input type="search" maxlength="100"></label>
+                        <button type="button" class="button-quiet">Найти родителя</button>
+                        <label>Родитель <select data-task-target name="parent"></select></label>
+                        <small class="task-note" role="status"></small>
+                        <button type="submit">Сохранить родителя</button>
+                      </details>
+                    </form>
+                    <p id="task-parent-message" class="feedback" role="status"></p>
+                  </section>
+                  <section id="task-dependencies" aria-labelledby="task-dependencies-heading" hidden>
+                    <h3 id="task-dependencies-heading">Зависимости</h3>
+                    <section id="task-blockers" aria-labelledby="task-blockers-heading" hidden>
+                      <h4 id="task-blockers-heading">Зависит от</h4>
+                      <ul></ul>
+                    </section>
+                    <section id="task-dependents" aria-labelledby="task-dependents-heading" hidden>
+                      <h4 id="task-dependents-heading">Блокирует</h4>
+                      <ul></ul>
+                    </section>
+                    <form id="task-dependency-form" hidden>
+                      <details class="task-picker">
+                        <summary>Добавить зависимость</summary>
+                        <label>Направление
+                          <select name="direction">
+                            <option value="blockedBy">Эта карточка зависит от выбранной</option>
+                            <option value="blocks">Эта карточка блокирует выбранную</option>
+                          </select>
+                        </label>
+                        <label>Номер или название карточки <input type="search" maxlength="100"></label>
+                        <button type="button" class="button-quiet">Найти карточки</button>
+                        <label>Связанная карточка <select data-task-target name="target"></select></label>
+                        <small class="task-note" role="status"></small>
+                        <button type="submit">Добавить связь</button>
+                      </details>
+                    </form>
+                    <p id="task-dependency-message" class="feedback" role="status"></p>
+                  </section>
+                  <section id="task-documents" aria-labelledby="task-documents-heading">
+                    <h3 id="task-documents-heading">Связанные документы</h3>
+                    <ul id="task-document-list"></ul>
+                    <form id="task-document-search" hidden>
+                      <label>Название опубликованного документа <input type="search" maxlength="100"></label>
+                      <button type="submit">Найти документы</button>
+                    </form>
+                    <ul id="task-document-results" aria-label="Найденные документы"></ul>
+                    <p id="task-document-message" class="feedback" role="status"></p>
+                  </section>
+                  <section id="task-attachments" aria-labelledby="task-attachments-heading" hidden>
+                    <h3 id="task-attachments-heading">Вложения</h3>
+                    <div id="task-attachment-content"></div>
+                  </section>
+                  <section id="task-discussion" aria-labelledby="task-discussion-heading" hidden>
+                    <div class="task-discussion-heading">
+                      <h3 id="task-discussion-heading">Обсуждение</h3>
+                      <button id="task-discussion-refresh" type="button" class="button-quiet">Обновить обсуждение</button>
+                    </div>
+                    <p id="task-discussion-message" class="feedback" role="status"></p>
+                    <button id="task-discussion-more" type="button" class="button-quiet" hidden>Более ранние комментарии</button>
+                    <p id="task-discussion-empty" class="task-note" hidden>Комментариев пока нет.</p>
+                    <ol id="task-comment-list"></ol>
+                    <form id="task-comment-form" hidden>
+                      <label>Комментарий <textarea name="body" rows="3" maxlength="4000" required></textarea></label>
+                      <div id="task-comment-mentions"></div>
+                      <button type="submit">Отправить комментарий</button>
+                    </form>
+                  </section>
+                  <section aria-labelledby="task-history-heading">
+                    <h3 id="task-history-heading">История изменений</h3>
+                    <ol id="task-history"></ol>
+                  </section>
+                </section>
               </div>
             </section>
             <section id="settings-view" class="standalone-view" hidden>
@@ -251,8 +610,13 @@
                   </form>
                 </div>
                 <section id="space-settings" class="surface" hidden>
-                  <h3>Доступ к пространству</h3>
+                  <h3>Настройки пространства</h3>
                   <p id="space-owner"></p>
+                  <form id="space-time-zone">
+                    <label>Часовой пояс пространства <input name="timeZone" list="space-time-zones" maxlength="100" placeholder="Asia/Vladivostok" autocomplete="off" spellcheck="false" required></label>
+                    <datalist id="space-time-zones"></datalist>
+                    <button type="submit">Сохранить часовой пояс</button>
+                  </form>
                   <details id="space-agent-policy" hidden>
                     <summary>Передача материалов в OpenAI</summary>
                     <form hidden>
@@ -320,11 +684,31 @@
                 <form id="agent-create" hidden>
                   <p id="agent-provider"></p>
                   <label>Номера документов через запятую
-                    <input name="documents" required placeholder="4, 7">
+                    <input name="documents" placeholder="4, 7">
+                  </label>
+                  <label>ID карточек для правки через запятую
+                    <input name="tasks" placeholder="3, 5">
                   </label>
                   <label>Номера источников через запятую (необязательно)
                     <input name="sources">
                   </label>
+                  <label id="agent-attachment-sources" hidden>ID вложений для копирования через запятую
+                    <input name="attachmentSources" disabled>
+                  </label>
+                  <label id="agent-attachment-inputs" hidden>ID вложений для анализа содержимого через запятую
+                    <input name="attachmentInputs" disabled>
+                  </label>
+                  <label>Создать карточки в пространстве
+                    <select name="createTasksIn"><option value="">Не создавать карточки</option></select>
+                  </label>
+                  <label id="agent-creation-source" hidden>ID документа для создания карточек
+                    <input name="sourceDoc" inputmode="numeric">
+                  </label>
+                  <fieldset id="agent-conditions" hidden>
+                    <legend>Порядок правок</legend>
+                    <div id="agent-condition-rows"></div>
+                    <button id="agent-add-condition" type="button" class="button-quiet">Добавить условие</button>
+                  </fieldset>
                   <label>Поручение <textarea name="instruction" required maxlength="4000" rows="3"></textarea></label>
                   <button type="submit">Запустить поручение</button>
                 </form>
@@ -332,22 +716,45 @@
                 <button id="agent-refresh" type="button">Обновить</button>
                 <p id="agent-status" role="status"></p>
                 <div id="agent-result"></div>
+                <template id="agent-creation-parent">
+                  <form>
+                    <details class="task-picker">
+                      <summary>Выбрать родительскую карточку</summary>
+                      <label>Номер или название <input type="search" maxlength="100"></label>
+                      <button type="button" class="button-quiet">Найти родителя</button>
+                      <label>Родитель <select data-task-target></select></label>
+                      <small class="task-note" role="status"></small>
+                      <button type="submit">Выбрать родителя</button>
+                    </details>
+                  </form>
+                </template>
               </details>
             </section>
             <section id="search-view" class="standalone-view" aria-labelledby="document-search-heading" hidden>
-              <div class="view-heading"><h1 id="document-search-heading">Поиск документов</h1></div>
+              <div class="view-heading"><h1 id="document-search-heading">Поиск</h1></div>
               <form id="document-search" role="search" aria-labelledby="document-search-heading">
                 <div class="search-row">
                   <label class="search-field"><span class="icon icon-search" aria-hidden="true"></span>
-                    <input type="search" name="query" aria-label="Слово, фраза или команда" placeholder="Слово, фраза или команда" maxlength="200" required>
+                    <input type="search" name="query" aria-label="Номер, слово или фраза" placeholder="Номер, слово или фраза" maxlength="200" required>
                   </label>
                   <button type="submit">Найти</button>
                 </div>
+                <label data-task-feature hidden>Тип результатов <select name="type"><option value="all">Все результаты</option><option value="documents">Документы</option><option value="tasks">Карточки</option></select></label>
                 <label class="checkbox"><input type="checkbox" name="exact"> Точное совпадение с учётом регистра</label>
+                <label class="checkbox" data-task-feature hidden><input type="checkbox" name="archive"> Включить архивные карточки</label>
               </form>
-              <p id="document-search-status" role="status"></p>
-              <ul id="document-search-results" aria-label="Результаты поиска"></ul>
-              <button id="document-search-more" type="button" hidden>Показать ещё результаты</button>
+              <section id="document-search-group" class="search-group" aria-labelledby="document-search-results-heading" hidden>
+                <h2 id="document-search-results-heading">Документы</h2>
+                <p id="document-search-status" role="status"></p>
+                <ul id="document-search-results"></ul>
+                <button id="document-search-more" type="button" hidden>Показать ещё документы</button>
+              </section>
+              <section id="task-search-group" class="search-group" aria-labelledby="task-search-results-heading" hidden>
+                <h2 id="task-search-results-heading">Карточки</h2>
+                <p id="task-search-status" role="status"></p>
+                <ul id="task-search-results"></ul>
+                <button id="task-search-more" type="button" hidden>Показать ещё карточки</button>
+              </section>
             </section>
             <section id="spaces" class="workspace-grid" hidden>
               <section class="workspace-content" aria-label="Документы пространства">
@@ -443,6 +850,10 @@
                   <section id="document-mentions" hidden>
                     <h4>Где упоминается</h4>
                     <ul id="document-mention-list"></ul>
+                  </section>
+                  <section id="document-tasks" aria-labelledby="document-tasks-heading" hidden>
+                    <h4 id="document-tasks-heading">Связанные задачи</h4>
+                    <ul id="document-task-list"></ul>
                   </section>
                 </article>
               </section>

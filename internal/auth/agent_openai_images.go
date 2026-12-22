@@ -34,18 +34,27 @@ type openAIImageSelection struct {
 }
 
 type openAIFile struct {
-	number int
-	path   string
-	mime   string
-	size   int64
+	number       int
+	path         string
+	mime         string
+	size         int64
+	attachmentID int64
 }
 
 type openAIPayload struct {
-	prefix []byte
-	files  []openAIFile
+	taskEdit bool
+	prefix   []byte
+	files    []openAIFile
 }
 
 func (file openAIFile) prefix() string {
+	if file.attachmentID != 0 {
+		label := fmt.Sprintf(`,{"type":"input_text","text":"Attachment ID %d"}`, file.attachmentID)
+		if file.mime == "application/pdf" {
+			return label + fmt.Sprintf(`,{"type":"input_file","filename":"attachment-%d.pdf","file_data":"data:application/pdf;base64,`, file.attachmentID)
+		}
+		return label + fmt.Sprintf(`,{"type":"input_image","detail":"auto","image_url":"data:%s;base64,`, file.mime)
+	}
 	return fmt.Sprintf(`,{"type":"input_text","text":"Image %d"},{"type":"input_image","detail":"auto","image_url":"data:%s;base64,`,
 		file.number, file.mime)
 }
@@ -185,7 +194,7 @@ func appendOpenAIFiles(ctx context.Context, tx pgx.Tx, directory string, payload
 		seen[number] = true
 		pointer := offered[number]
 		row := files[pointer.ID]
-		file := openAIFile{number, filepath.Join(directory, pointer.ID), row.MIME, row.Size}
+		file := openAIFile{number: number, path: filepath.Join(directory, pointer.ID), mime: row.MIME, size: row.Size}
 		var reason string
 		switch {
 		case !allowed[pointer]:

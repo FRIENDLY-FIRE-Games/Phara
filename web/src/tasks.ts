@@ -1,0 +1,1290 @@
+import type { Request } from "./library.js";
+import { documentHref } from "./document-media.js";
+import { setupTaskWorkflow } from "./task-workflow.js";
+import {
+  setupTaskParentPicker, taskReferenceLabel,
+  type RelatedTask, type TaskKind, type TaskParentChange, type TaskReference,
+} from "./task-hierarchy.js";
+import {
+  setupTaskDependencies, type DependencyDirection, type TaskDependencies, type TaskDependencyChange,
+} from "./task-dependencies.js";
+import { setupTaskBoard, type BoardWorkflow } from "./task-board.js";
+import { setupTaskBulk } from "./task-bulk.js";
+import { setupTaskDiscussion } from "./task-comments.js";
+import { setupTaskCopy, type TaskCopyReference } from "./task-copy.js";
+import { taskAttachmentList, taskAttachmentUpload, uploadTaskAttachment, type TaskAttachment } from "./task-attachments.js";
+import {
+  setupTaskFieldSettings, taskFieldInputs, taskDateLabel, taskDeadlineLabel, taskCheckboxLabel, sameTaskFieldValue,
+  type TaskChoice, type TaskFieldChange, type TaskField, type TaskFieldInput, type TaskFieldValue, type TaskFieldType, type TypedFieldValue,
+} from "./task-fields.js";
+import {
+  setupTaskViews, standardTaskView, type TaskColumn, type TaskViewAction, type TaskViewCatalog, type TaskViewSettings,
+} from "./task-views.js";
+import { setupTaskFieldFilters, type TaskFieldFilterProblem } from "./task-field-filters.js";
+
+export type Card = {
+  id: number; number: string; title: string; statusId: number; status: string;
+  completed: boolean; version: number; assigneeId: number | null; assigneeEmail: string | null; archived: boolean;
+  kind: TaskKind; parentId: number | null;
+  assignedToMe: boolean; createdByMe: boolean; watching: boolean; watchingManually: boolean;
+  dueDate: string | null; overdue: boolean;
+};
+type LinkedDocument = { documentId: number; title: string };
+type Detail = Card & TaskDependencies & {
+  notificationsMuted: boolean;
+  attachments: TaskAttachment[];
+  attachmentMaxBytes?: number;
+  description: string;
+  dateValues: TaskFieldValue[];
+  textValues: TaskFieldValue[];
+  numberValues: TaskFieldValue[];
+  checkboxValues: TaskFieldValue[];
+  listValues: TaskFieldValue[];
+  employeeValues: TaskFieldValue[];
+  parent: RelatedTask | null;
+  children: RelatedTask[];
+  documents: LinkedDocument[];
+  statuses: { id: number; name: string }[];
+  assignees: { id: number; email: string }[];
+  history: {
+    version: number; title: string; statusId: number; status: string; author: string; createdAt: string; agent?: boolean;
+    assigneeEmail: string | null; documentChange?: LinkedDocument & { linked: boolean };
+    archiveChange?: boolean;
+    attachmentChange?: { name: string; removed: boolean };
+    copyChange?: { direction: "incoming" | "outgoing"; task?: TaskCopyReference };
+    parentChange?: TaskParentChange;
+    dependencyChange?: TaskDependencyChange;
+    dateChanges?: TaskFieldChange[];
+    textChanges?: TaskFieldChange[];
+  numberChanges?: TaskFieldChange[];
+  checkboxChanges?: TaskFieldChange[];
+  listChanges?: TaskFieldChange[];
+  employeeChanges?: TaskFieldChange[];
+    descriptionChange?: { from: string; to: string };
+  }[];
+};
+type Page = {
+  code: string; locked: boolean; canManage: boolean; role: "" | "reader" | "editor";
+  tasks: Card[]; next: number | null; workflow: BoardWorkflow | null;
+  dateFields: TaskField[];
+  textFields: TaskField[];
+  numberFields: TaskField[];
+  checkboxFields: TaskField[];
+  listFields: TaskField[];
+  employeeFields: TaskField[];
+  employeeOptions: TaskChoice[];
+  fieldFilterProblems?: TaskFieldFilterProblem[];
+};
+type TaskFilters = Pick<TaskViewSettings, "completion" | "mine" | "unassigned" | "archived" | "fieldFilters"> & {
+  query: string; searchArchive: boolean;
+};
+function taskFilterSearch({ completion, mine, unassigned, archived, fieldFilters, query, searchArchive }: TaskFilters) {
+  const search = new URLSearchParams();
+  if (completion) search.set("completion", completion);
+  if (mine) search.set("mine", mine);
+  if (unassigned) search.set("assignee", "unassigned");
+  if (query) search.set("q", query);
+  if (fieldFilters.length) search.set("fieldFilters", JSON.stringify(fieldFilters));
+  if (query && searchArchive) search.set("archive", "all");
+  else if (archived) search.set("archive", "archived");
+  return search;
+}
+
+type SpaceTasks = TaskViewSettings & {
+  id: string; route: string; busy: boolean; query: string; searchArchive: boolean;
+  page?: Page; card?: Detail; views?: TaskViewCatalog; reopenView?: boolean; documentResults?: LinkedDocument[];
+  pendingCard?: { id: number; commentId?: number };
+};
+type TaskEdits = { title?: string; description?: string; statusId?: number; assigneeId?: number; dateValues?: TaskFieldInput[]; textValues?: TaskFieldInput[]; numberValues?: TaskFieldInput[]; checkboxValues?: TaskFieldInput[]; listValues?: TaskFieldInput[]; employeeValues?: TaskFieldInput[] };
+
+const taskDefinitions = (page: Page) => [...page.dateFields, ...page.textFields, ...page.numberFields, ...page.checkboxFields, ...page.listFields,
+  ...page.employeeFields.map(field => ({ ...field, options: page.employeeOptions }))];
+const taskViewsRoute = (spaceId: string) => `/api/spaces/${spaceId}/task-views`;
+const unassignedLabel = "Без исполнителя";
+const taskKindLabels: Record<TaskKind, string> = { task: "Задача", epic: "Эпик", subtask: "Подзадача" };
+const taskKindObjects: Record<TaskKind, string> = { task: "задачу", epic: "эпик", subtask: "подзадачу" };
+
+const errors: Record<string, string> = {
+  "task-field-filter": "Проверьте значение и условие фильтра по полю.",
+  "task-field-filter-unavailable": "Поле фильтра больше недоступно. Обновите список и исправьте условие.",
+  "task-space-code": "Начните код с латинской буквы. Можно использовать до 16 букв и цифр.",
+  "task-space-code-exists": "Этот код уже используется в другом пространстве.",
+  "task-space-code-locked": "Код уже закреплён за созданными карточками. Обновите список.",
+  "task-space-not-configured": "Попросите владельца задать код пространства.",
+  "task-title": "Укажите название длиной до 100 символов.",
+  "task-update": "Проверьте название и статус задачи.",
+  "task-status": "Выберите действующий статус этого пространства.",
+  "task-transition-forbidden": "Переход запрещён текущими правилами. Выберите доступный статус.",
+  "task-assignee": "Выбранный сотрудник больше не может редактировать задачи этого пространства. Выберите исполнителя снова.",
+  "task-document": "Можно связать только опубликованный документ этого пространства.",
+  "task-archived": "Задача в архиве. Восстановите её, чтобы внести изменения.",
+  "task-parent": "Выберите родителя подходящего типа из рабочих карточек этого пространства.",
+  "task-dependency": "Выберите другую рабочую карточку этого пространства.",
+  "task-dependency-cycle": "Эта связь образует цикл зависимостей. Выберите другую карточку.",
+  "task-view-settings": "Проверьте название и настройки вида.",
+  "task-view-name-exists": "В этой группе уже есть вид с таким названием.",
+  "task-view-conflict": "Вид изменился. Проверьте актуальные настройки перед повтором.",
+  "task-view-unavailable": "Этот вид больше недоступен. Выберите другой вид.",
+  "task-view-default": "Сначала назначьте другой общий вид по умолчанию.",
+  "library-access": "Задачи этого пространства недоступны.",
+  "library-read-only": "Для этого действия недостаточно прав.",
+};
+
+export function setupTaskView(api: Request, showDocument: (id: number) => void, openRelatedTask: (card: TaskCopyReference) => void, startAgentTask: (id: number) => void) {
+  const discussion = setupTaskDiscussion(api);
+  const area = document.querySelector<HTMLElement>("#task-area")!;
+  const message = document.querySelector<HTMLElement>("#task-message")!;
+  const editMessage = document.querySelector<HTMLElement>("#task-edit-message")!;
+  const refresh = document.querySelector<HTMLButtonElement>("#task-refresh")!;
+  const more = document.querySelector<HTMLButtonElement>("#task-more")!;
+  const settings = document.querySelector<HTMLFormElement>("#task-settings")!;
+  const create = document.querySelector<HTMLFormElement>("#task-create")!;
+  const edit = document.querySelector<HTMLFormElement>("#task-edit")!;
+  const hierarchy = document.querySelector<HTMLElement>("#task-hierarchy")!;
+  const parentLink = document.querySelector<HTMLElement>("#task-parent")!;
+  const children = document.querySelector<HTMLUListElement>("#task-children")!;
+  const progress = document.querySelector<HTMLElement>("#task-child-progress")!;
+  const createChild = document.querySelector<HTMLButtonElement>("#task-create-child")!;
+  const parentForm = document.querySelector<HTMLFormElement>("#task-change-parent")!;
+  const parentMessage = document.querySelector<HTMLElement>("#task-parent-message")!;
+  const createKind = create.querySelector<HTMLSelectElement>('[name="kind"]')!;
+  const createButton = create.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const createParent = setupTaskParentPicker(create, api);
+  const editParent = setupTaskParentPicker(parentForm, api);
+  const dependencies = setupTaskDependencies(api, showCard, changeDependency);
+  const documentSearch = document.querySelector<HTMLFormElement>("#task-document-search")!;
+  const documentQuery = documentSearch.querySelector<HTMLInputElement>("input")!;
+  const documentList = document.querySelector<HTMLUListElement>("#task-document-list")!;
+  const documentResults = document.querySelector<HTMLUListElement>("#task-document-results")!;
+  const documentMessage = document.querySelector<HTMLElement>("#task-document-message")!;
+  const codeInput = settings.querySelector<HTMLInputElement>("input")!;
+  const createInput = create.querySelector<HTMLInputElement>("input")!;
+  const titleInput = edit.querySelector<HTMLInputElement>("input")!;
+  const statusInput = edit.querySelector<HTMLSelectElement>('[name="status"]')!;
+  const assigneeInput = edit.querySelector<HTMLSelectElement>('[name="assignee"]')!;
+  const filter = document.querySelector<HTMLSelectElement>("#task-filter")!;
+  const filterField = document.querySelector<HTMLElement>("#task-filter-field")!;
+  const mineFilter = document.querySelector<HTMLSelectElement>("#task-mine-filter")!;
+  const mineFilterField = document.querySelector<HTMLElement>("#task-mine-filter-field")!;
+  const watchButton = document.querySelector<HTMLButtonElement>("#task-watch")!;
+  const muteNotifications = document.querySelector<HTMLInputElement>("#task-notification-mute")!;
+  const notificationPreference = muteNotifications.closest("label")!;
+  const archiveFilter = document.querySelector<HTMLSelectElement>("#task-archive-filter")!;
+  const archiveFilterField = document.querySelector<HTMLElement>("#task-archive-filter-field")!;
+  const archiveButton = document.querySelector<HTMLButtonElement>("#task-archive-button")!;
+  const assigneeFilter = document.querySelector<HTMLInputElement>("#task-assignee-filter")!;
+  const assigneeFilterField = document.querySelector<HTMLElement>("#task-assignee-filter-field")!;
+  const layoutSelect = document.querySelector<HTMLSelectElement>("#task-layout-select")!;
+  const layoutField = document.querySelector<HTMLElement>("#task-layout-field")!;
+  const board = setupTaskBoard(showCard, moveTask, card => taskKindLabels[card.kind]);
+  const viewPanel = setupTaskViews(changeView, columns => {
+    if (!state?.views || state.busy) return;
+    state.hiddenColumns = columns;
+    render();
+  });
+  const fieldFiltersPanel = setupTaskFieldFilters(fieldFilters => {
+    void run(scope => loadPage(scope, undefined, { fieldFilters }), "Не удалось применить фильтр по полю.", fieldFiltersPanel.message);
+  });
+  const controls = [refresh, more, titleInput, statusInput, assigneeInput, filter, mineFilter, watchButton, muteNotifications, archiveFilter, archiveButton, assigneeFilter,
+    documentQuery, createKind, createChild, layoutSelect, ...viewPanel.controls, ...createParent.controls, ...editParent.controls, ...dependencies.controls,
+    ...[settings, create, edit, documentSearch, parentForm].map(form => form.querySelector<HTMLButtonElement>('button[type="submit"]')!)];
+  const table = document.querySelector<HTMLElement>("#task-table")!;
+  const tableColumns = Array.from(table.querySelectorAll<HTMLElement>("[data-task-column]"));
+  const list = document.querySelector<HTMLTableSectionElement>("#task-list")!;
+  const empty = document.querySelector<HTMLElement>("#task-empty")!;
+  const cardPanel = document.querySelector<HTMLElement>("#task-card")!;
+  const number = document.querySelector<HTMLElement>("#task-number")!;
+  const title = document.querySelector<HTMLElement>("#task-title")!;
+  const meta = document.querySelector<HTMLElement>("#task-meta")!;
+  const history = document.querySelector<HTMLOListElement>("#task-history")!;
+  const agentButton = document.querySelector<HTMLButtonElement>("#task-agent-button")!;
+  const attachments = document.querySelector<HTMLElement>("#task-attachments")!;
+  const attachmentContent = document.querySelector<HTMLElement>("#task-attachment-content")!;
+  const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
+  let state: SpaceTasks | undefined;
+  agentButton.addEventListener("click", () => {
+    if (state?.card && !state.card.archived && state.page?.role === "editor") startAgentTask(state.card.id);
+  });
+  const bulk = setupTaskBulk(api, id => showCard(id), () => void refreshTasks());
+  const copy = setupTaskCopy(api, openRelatedTask, id => {
+    void run(async scope => {
+      if (scope.card?.id === id) await reloadCardWithEdits(scope, id, taskEdits(scope.card));
+    }, "Не удалось обновить историю исходной карточки.");
+  });
+  let active = false;
+  const fieldSettings = setupTaskFieldSettings(api, () => {
+    if (state?.busy) state.reopenView = true;
+    else if (active) void refreshTasks();
+  });
+  const createFields = taskFieldInputs(document.querySelector("#task-create-fields")!);
+  const editFields = taskFieldInputs(document.querySelector("#task-edit-fields")!);
+  const fieldList = document.querySelector<HTMLElement>("#task-field-values")!;
+  const due = document.querySelector<HTMLElement>("#task-due-date")!;
+  const description = document.querySelector<HTMLElement>("#task-description")!;
+  const createDescription = create.querySelector<HTMLTextAreaElement>("textarea[name=description]")!;
+  const editDescription = edit.querySelector<HTMLTextAreaElement>("textarea[name=description]")!;
+  const searchForm = document.querySelector<HTMLFormElement>("#task-filter-search")!;
+  const searchInput = searchForm.querySelector<HTMLInputElement>("input[name=query]")!;
+  const searchArchiveInput = searchForm.querySelector<HTMLInputElement>("input[name=includeArchive]")!;
+  const searchControls = searchForm.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button");
+  const workflow = setupTaskWorkflow(api, () => {
+    const card = state?.card;
+    const changes = card ? taskEdits(card) : {};
+    void run(async scope => {
+      await loadPage(scope);
+      if (state === scope && card && scope.page?.role) await reloadCardWithEdits(scope, card.id, changes);
+    }, "Не удалось обновить задачи после сохранения настроек.");
+  });
+
+  function cardFieldValues(card: Detail): TypedFieldValue[] {
+    return [...card.dateValues.map(field => ({ ...field, type: "date" as const })),
+      ...card.textValues.map(field => ({ ...field, type: "text" as const })),
+      ...card.numberValues.map(field => ({ ...field, type: "number" as const })),
+      ...card.checkboxValues.map(field => ({ ...field, type: "checkbox" as const })),
+      ...card.listValues.map(field => ({ ...field, type: "list" as const })),
+      ...card.employeeValues.map(field => ({ ...field, type: "employee" as const }))];
+  }
+
+  function render(commentId?: number) {
+    const page = state?.page;
+    const card = state?.card;
+    const filterProblems = page?.fieldFilterProblems ?? [];
+    const blocked = filterProblems.length > 0;
+    refresh.hidden = !state;
+    area.hidden = !page;
+    settings.hidden = !page?.canManage || page.locked;
+    workflow.setRoute(state && page?.canManage && page.code ? state.route + "/transitions" : undefined);
+    fieldSettings(state && page?.canManage ? "/api/spaces/" + state.id + "/task-fields" : undefined,
+      page ? taskDefinitions(page) : []);
+    create.hidden = page?.role !== "editor" || !page.code || Boolean(state?.archived);
+    filterField.hidden = !page?.code || !(page.role || page.canManage);
+    filter.value = state?.completion ?? "";
+    mineFilterField.hidden = filterField.hidden;
+    mineFilter.value = state?.mine ?? "";
+    archiveFilterField.hidden = filterField.hidden;
+    archiveFilter.value = state?.archived ? "archived" : "active";
+    assigneeFilterField.hidden = filterField.hidden;
+    assigneeFilter.checked = state?.unassigned ?? false;
+    layoutField.hidden = filterField.hidden || Boolean(state?.archived);
+    layoutSelect.value = state?.layout ?? "table";
+    const showBoard = !layoutField.hidden && state?.layout === "board" && Boolean(page?.workflow);
+    area.dataset.layout = showBoard ? "board" : "table";
+    const hiddenColumns = state?.hiddenColumns ?? [];
+    viewPanel.render(page ? state?.views : undefined, hiddenColumns);
+    fieldFiltersPanel.render(page?.code && (page.role || page.canManage) ? taskDefinitions(page) : undefined, state?.fieldFilters ?? [], filterProblems);
+    more.hidden = !page?.next;
+    empty.hidden = blocked || !page || page.tasks.length > 0;
+    if (page) {
+      empty.textContent = !page.role ? "Назначьте роль в пространстве, чтобы открыть карточки."
+        : !page.code ? "Для создания задач нужен код пространства."
+        : state?.query ? "Совпадений в задачах нет."
+        : state?.completion || state?.unassigned || state?.mine || state?.fieldFilters.length ? "Нет задач по выбранным фильтрам."
+        : state?.archived ? "В архиве пока нет задач." : "В рабочем списке пока нет задач.";
+    }
+    const cards = blocked ? [] : page?.tasks ?? [];
+    table.hidden = showBoard || cards.length === 0;
+    for (const column of tableColumns) column.hidden = hiddenColumns.includes(column.dataset.taskColumn as TaskColumn);
+    const bulkEditor = active && !showBoard && page?.role === "editor";
+    list.replaceChildren(...(table.hidden ? [] : cards.map(item => renderTableRow(item, hiddenColumns, card?.id, bulkEditor))));
+    const bulkSearch = state ? taskFilterSearch(state) : undefined;
+    bulk.render(active && state && page?.role && page.code && !showBoard && !blocked ? {
+      route: state.route + "/bulk",
+      search: bulkSearch?.size ? "?" + bulkSearch : "",
+      editor: bulkEditor,
+      hasCards: cards.length > 0,
+      statuses: page.workflow?.statuses ?? [],
+      fields: taskDefinitions(page).filter(field => !field.hidden && !field.archived),
+    } : undefined);
+    board.render(showBoard && !blocked ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor");
+    cardPanel.hidden = !card;
+    const taskRoute = card && page?.role ? `${state!.route}/${card.id}` : undefined;
+    discussion.show(taskRoute ? taskRoute + "/comments" : undefined, card?.archived, commentId, card?.attachmentMaxBytes);
+    renderAttachments(taskRoute, card, page?.role === "editor" && !card?.archived);
+    if (taskRoute && card && page?.role === "editor") copy.render(taskRoute + "/copy", { ...card, values: cardFieldValues(card) });
+    else copy.render();
+    watchButton.hidden = !card || !page?.role;
+    watchButton.textContent = card?.watchingManually ? "Снять личное наблюдение"
+      : card?.watching ? "Наблюдаю через поле · включить личное наблюдение" : "Наблюдать";
+    watchButton.setAttribute("aria-pressed", String(Boolean(card?.watchingManually)));
+    notificationPreference.hidden = !card || !page?.role;
+    muteNotifications.checked = Boolean(card?.notificationsMuted);
+    archiveButton.hidden = !card || page?.role !== "editor";
+    agentButton.hidden = archiveButton.hidden || Boolean(card?.archived);
+    archiveButton.textContent = `${card?.archived ? "Восстановить" : "Архивировать"} ${taskKindObjects[card?.kind ?? "task"]}`;
+    edit.hidden = archiveButton.hidden || Boolean(card?.archived);
+    number.textContent = card ? `${taskKindLabels[card.kind]} · ${card.number}` : "";
+    title.textContent = card?.title ?? "";
+    meta.textContent = card ? `${card.status}${card.completed ? " · Завершена" : ""} · Версия ${card.version}` : "";
+    if (card?.archived) meta.textContent += " · В архиве";
+    if (card) meta.textContent += card.assigneeEmail ? ` · Исполнитель: ${card.assigneeEmail}` : ` · ${unassignedLabel}`;
+    searchForm.hidden = !page?.role || !page.code;
+    description.hidden = !edit.hidden || !card?.description;
+    description.textContent = card?.description ?? "";
+    due.hidden = !card?.dueDate;
+    due.textContent = card?.dueDate ? taskDeadlineLabel(card.dueDate, card.overdue) : "";
+    due.classList.toggle("task-overdue", Boolean(card?.overdue));
+    const visibleFields = card ? cardFieldValues(card).filter(field => Array.isArray(field.value) ? field.value.length : field.value !== null) : [];
+    visibleFields.sort((a, b) => a.position - b.position || a.id - b.id);
+    fieldList.hidden = visibleFields.length === 0 || !edit.hidden;
+    fieldList.replaceChildren(...visibleFields.flatMap(field => {
+      const name = document.createElement("dt");
+      name.textContent = field.name;
+      const value = document.createElement("dd");
+      if (Array.isArray(field.value)) {
+        value.textContent = field.value.map(id => {
+          const option = field.options?.find(item => item.id === id);
+          return (option?.name ?? String(id)) + (option?.excluded ? " (исключён, замените)" : "");
+        }).join(", ");
+      } else if (field.value !== null) {
+        value.textContent = field.type === "date" ? taskDateLabel(field.value)
+          : field.type === "checkbox" ? taskCheckboxLabel(field.value) : field.value;
+      }
+      return [name, value];
+    }));
+    renderHierarchy(card);
+    renderDocuments();
+    dependencies.render(state?.route, card, Boolean(card && !card.archived && page?.role === "editor"));
+    const versions = card?.history ?? [];
+    history.replaceChildren(...versions.map((version, index) => {
+      const entry = document.createElement("li");
+      const name = document.createElement("div");
+      name.textContent = version.title;
+      const attribution = document.createElement("small");
+      attribution.className = "task-note";
+      const previous = versions[index + 1];
+      const actor = version.agent ? "Агент по поручению " + version.author : version.author;
+      const status = previous && previous.statusId !== version.statusId ? `${previous.status} → ${version.status}` : version.status;
+      attribution.textContent = `Версия ${version.version} · ${status} · ${actor} · ${date.format(new Date(version.createdAt))}`;
+      entry.append(name, attribution);
+      if (previous && previous.assigneeEmail !== version.assigneeEmail) {
+        const assignment = document.createElement("div");
+        assignment.className = "task-note";
+        assignment.textContent = `Исполнитель: ${previous.assigneeEmail ?? unassignedLabel} → ${version.assigneeEmail ?? unassignedLabel}`;
+        entry.append(assignment);
+      }
+      if (version.documentChange) {
+        const change = document.createElement("div");
+        change.className = "task-note";
+        change.textContent = `${version.documentChange.linked ? "Связан документ" : "Связь с документом удалена"}: ${version.documentChange.title}`;
+        entry.append(change);
+      }
+      if (version.copyChange) {
+        const change = document.createElement("div");
+        change.className = "task-note";
+        change.textContent = version.copyChange.direction === "outgoing" ? "Создана копия карточки" : "Карточка создана копированием";
+        const related = version.copyChange.task;
+        if (related) {
+          const link = document.createElement("button");
+          link.type = "button";
+          link.className = "button-quiet";
+          link.textContent = taskReferenceLabel(related);
+          link.addEventListener("click", () => openRelatedTask(related));
+          change.append(" · ", link);
+        }
+        entry.append(change);
+      }
+      if (version.attachmentChange) {
+        const change = document.createElement("div");
+        change.className = "task-note";
+        change.textContent = (version.attachmentChange.removed ? "Вложение снято · " : "Файл прикреплён · ") + version.attachmentChange.name;
+        entry.append(change);
+      }
+      if (version.archiveChange !== undefined) {
+        const change = document.createElement("div");
+        change.className = "task-note";
+        change.textContent = version.archiveChange ? "Задача перенесена в архив" : "Задача восстановлена из архива";
+        entry.append(change);
+      }
+      if (version.parentChange) {
+        const change = document.createElement("div");
+        change.className = "task-note";
+        const { from, to } = version.parentChange;
+        const label = (parent: TaskReference | null) => parent ? taskReferenceLabel(parent) : "Без родителя";
+        change.textContent = `Родитель: ${label(from)} → ${label(to)}`;
+        entry.append(change);
+      }
+      if (version.dependencyChange) {
+        const change = document.createElement("div");
+        change.className = "task-note";
+        const dependency = version.dependencyChange;
+        const relation = dependency.direction === "blocks" ? "блокирует" : "зависит от";
+        change.textContent = `${dependency.linked ? "Добавлена связь" : "Удалена связь"} «${relation}» с карточкой ${taskReferenceLabel(dependency)}`;
+        entry.append(change);
+      }
+      if (version.descriptionChange) entry.append(renderTextChange("Описание изменено", version.descriptionChange));
+      for (const field of version.textChanges ?? []) entry.append(renderTextChange(field.name, field));
+      for (const field of [...(version.numberChanges ?? []), ...(version.listChanges ?? []), ...(version.employeeChanges ?? [])]) {
+        const change = document.createElement("div");
+        change.className = "task-note";
+        change.textContent = `${field.name} · ${field.from ?? "Пусто"} → ${field.to ?? "Пусто"}`;
+        if (field.reason === "edit-access-revoked") change.textContent += " · Снято при отзыве права редактирования";
+        entry.append(change);
+      }
+      for (const field of version.checkboxChanges ?? []) {
+        const change = document.createElement("div");
+        change.className = "task-note";
+        const label = (value: string | null) => value === null ? "Пусто" : taskCheckboxLabel(value);
+        change.textContent = `${field.name} · ${label(field.from)} → ${label(field.to)}`;
+        entry.append(change);
+      }
+      for (const date of version.dateChanges ?? []) {
+        const change = document.createElement("div");
+        change.className = "task-note";
+        const from = date.from ? taskDateLabel(date.from) : "Без даты";
+        const to = date.to ? taskDateLabel(date.to) : "Без даты";
+        change.textContent = date.name + " · " + from + " → " + to;
+        entry.append(change);
+      }
+      return entry;
+    }));
+  }
+
+  function renderTextChange(title: string, values: { from: string | null; to: string | null }) {
+    const change = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = title;
+    change.append(summary);
+    for (const [label, value] of [["Было", values.from], ["Стало", values.to]]) {
+      const caption = document.createElement("strong");
+      caption.textContent = label;
+      const text = document.createElement("p");
+      text.className = "task-description-text";
+      text.textContent = value || "Пусто";
+      change.append(caption, text);
+    }
+    return change;
+  }
+
+  function renderAttachments(route: string | undefined, card: Detail | undefined, writable: boolean) {
+    const canUpload = Boolean(writable && card?.attachmentMaxBytes);
+    attachments.hidden = !route || (!canUpload && !card?.attachments.length);
+    attachmentContent.replaceChildren();
+    if (!route || !card) return;
+    const scope = state!;
+    const files = card.attachments;
+    if (files.length) {
+      attachmentContent.append(taskAttachmentList(route, files, writable ? file => {
+        void run(async current => {
+          if (current !== scope || current.card?.id !== card.id) return;
+          const edits = taskEdits(card);
+          await api(route + "/attachments/" + file.id, undefined, "DELETE");
+          await reloadCardWithEdits(scope, card.id, edits);
+        }, "Не удалось снять вложение.");
+      } : undefined));
+    }
+    if (canUpload) {
+      attachmentContent.append(taskAttachmentUpload(card.attachmentMaxBytes!, async (file, feedback) => {
+        if (state !== scope || scope.card?.id !== card.id || scope.busy) return;
+        await run(async () => {
+          try {
+            await uploadTaskAttachment(route + "/attachments", file);
+          } catch (error) {
+            feedback.textContent = error instanceof Error ? error.message : "Не удалось прикрепить файл.";
+            return;
+          }
+          if (state === scope && scope.card?.id === card.id) {
+            await reloadCardWithEdits(scope, card.id, taskEdits(card));
+          }
+        }, "Файл прикреплён. Обновите карточку, чтобы увидеть его.");
+      }));
+    }
+  }
+
+  function renderTableRow(card: Card, hiddenColumns: TaskColumn[], selected: number | undefined, bulkEditor: boolean) {
+    const row = document.createElement("tr");
+    if (bulkEditor) row.append(bulk.selectionCell(card));
+    const number = row.insertCell();
+    number.className = "task-number";
+    number.textContent = card.number;
+    const name = row.insertCell();
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button-quiet";
+    button.textContent = card.title;
+    button.setAttribute("aria-label", `${card.number} ${card.title}`);
+    if (card.id === selected) {
+      button.setAttribute("aria-current", "true");
+      row.dataset.selected = "";
+    }
+    button.addEventListener("click", () => showCard(card.id));
+    const kind = document.createElement("small");
+    kind.className = "task-note";
+    kind.textContent = taskKindLabels[card.kind];
+    name.append(button, kind);
+    if (card.dueDate) {
+      const deadline = document.createElement("small");
+      deadline.className = card.overdue ? "task-note task-overdue" : "task-note";
+      deadline.textContent = taskDeadlineLabel(card.dueDate, card.overdue);
+      name.append(deadline);
+    }
+    if (!hiddenColumns.includes("status")) {
+      const status = row.insertCell();
+      status.textContent = card.status;
+      if (card.completed) status.textContent += " · Завершена";
+      if (card.archived) status.textContent += " · В архиве";
+    }
+    if (!hiddenColumns.includes("assignee")) row.insertCell().textContent = card.assigneeEmail ?? unassignedLabel;
+    return row;
+  }
+
+  function relationButton(card: RelatedTask, prefix = "") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button-quiet";
+    button.textContent = `${prefix}${taskReferenceLabel(card)} · ${card.status}`;
+    button.addEventListener("click", () => showCard(card.id));
+    return button;
+  }
+
+  function renderHierarchy(card?: Detail) {
+    const writable = Boolean(card && !card.archived && state?.page?.role === "editor");
+    const descendants = card?.children ?? [];
+    parentForm.hidden = !writable || card?.kind === "epic";
+    createChild.hidden = !writable || card?.kind === "subtask" || create.hidden;
+    createChild.textContent = card?.kind === "epic" ? "Добавить задачу" : "Добавить подзадачу";
+    parentLink.hidden = !card?.parent;
+    parentLink.replaceChildren(...(card?.parent ? [relationButton(card.parent, "Родитель · ")] : []));
+    children.replaceChildren(...descendants.map(child => {
+      const row = document.createElement("li");
+      row.append(relationButton(child));
+      return row;
+    }));
+    progress.hidden = descendants.length === 0;
+    progress.textContent = `Завершено ${descendants.filter(child => child.completed).length} из ${descendants.length}`;
+    hierarchy.hidden = !card || (parentForm.hidden && createChild.hidden && parentLink.hidden && progress.hidden);
+  }
+
+  function renderDocuments() {
+    const card = state?.card;
+    const writable = Boolean(card && !card.archived && state?.page?.role === "editor");
+    const linked = card?.documents ?? [];
+    documentSearch.hidden = !writable;
+    documentList.replaceChildren(...linked.map(item => {
+      const row = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = documentHref({ spaceId: Number(state!.id), documentId: item.documentId });
+      link.textContent = item.title;
+      link.addEventListener("click", event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        showDocument(item.documentId);
+      });
+      row.append(link);
+      if (writable) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "button-quiet";
+        remove.textContent = "Убрать связь";
+        remove.setAttribute("aria-label", `Убрать связь с документом «${item.title}»`);
+        remove.addEventListener("click", () => void changeDocumentLink(item.documentId, false));
+        row.append(remove);
+      }
+      return row;
+    }));
+    const linkedIDs = new Set(linked.map(item => item.documentId));
+    const results = writable ? state?.documentResults : undefined;
+    documentResults.replaceChildren(...(results ?? []).filter(item => !linkedIDs.has(item.documentId)).map(item => {
+      const row = document.createElement("li");
+      const add = document.createElement("button");
+      add.type = "button";
+      add.textContent = item.title;
+      add.setAttribute("aria-label", `Связать с документом «${item.title}»`);
+      add.addEventListener("click", () => void changeDocumentLink(item.documentId, true));
+      row.append(add);
+      return row;
+    }));
+  }
+
+  function showCard(id: number, commentId?: number) {
+    if (state?.busy) {
+      state.pendingCard = { id, commentId };
+      return;
+    }
+    void run(async scope => {
+      if (!scope.page) await loadPage(scope);
+      if (state !== scope) return;
+      await openCard(scope, id, commentId);
+      if (state === scope && active && commentId === undefined) title.focus();
+    }, "Не удалось открыть карточку.");
+  }
+
+  async function run(action: (scope: SpaceTasks) => Promise<void>, fallback: string, feedback = message) {
+    const scope = state;
+    if (!scope || scope.busy) return;
+    scope.busy = true;
+    for (const control of controls) control.disabled = true;
+    createFields.setBusy(true);
+    createDescription.disabled = true;
+    editDescription.disabled = true;
+    for (const control of searchControls) control.disabled = true;
+    editFields.setBusy(true);
+    board.setBusy(true);
+    fieldFiltersPanel.setBusy(true);
+    fieldFiltersPanel.message.textContent = "";
+    board.showMessage("");
+    message.textContent = "";
+    editMessage.textContent = "";
+    documentMessage.textContent = "";
+    parentMessage.textContent = "";
+    dependencies.feedback.textContent = "";
+    viewPanel.message.textContent = "";
+    try {
+      await action(scope);
+    } catch (error) {
+      if (state !== scope) return;
+      const code = error instanceof Error ? error.message : "";
+      if (code === "library-access") {
+        scope.page = undefined;
+        scope.card = undefined;
+        scope.views = undefined;
+        render();
+      }
+      const payload = (error as { payload?: { fieldName?: string } } | undefined)?.payload;
+      const field = payload?.fieldName ?? "Поле";
+      const text = code.endsWith("-required") ? "Заполните поле «" + field + "»."
+        : code === "task-date-value" ? "Проверьте дату в поле «" + field + "»."
+        : code === "task-text-value" ? "Проверьте длину текста в поле «" + field + "»."
+        : code === "task-number-value" ? "Проверьте число в поле «" + field + "»."
+        : code === "task-checkbox-value" ? "Выберите «Да» или «Нет» в поле «" + field + "»."
+        : code === "task-list-value" ? "Выберите действующие варианты в поле «" + field + "»."
+        : code === "task-list-limit" ? "Оставьте одно значение в поле «" + field + "»."
+        : code === "task-employee-value" ? "Выберите действующих редакторов в поле «" + field + "»."
+        : code === "task-employee-limit" ? "Оставьте одного сотрудника в поле «" + field + "»."
+        : code.endsWith("-field") ? "Набор полей изменился. Обновите карточку и проверьте введённые значения."
+        : errors[code] ?? fallback;
+      if (feedback === board.feedback && scope.page) board.showMessage(text);
+      else if (feedback === viewPanel.message && scope.views) feedback.textContent = text;
+      else if (feedback === fieldFiltersPanel.message) feedback.textContent = text;
+      else (cardPanel.hidden || feedback === board.feedback ? message : feedback).textContent = text;
+    } finally {
+      if (state === scope) {
+        scope.busy = false;
+        filter.value = scope.completion;
+        mineFilter.value = scope.mine;
+        archiveFilter.value = scope.archived ? "archived" : "active";
+        assigneeFilter.checked = scope.unassigned;
+        if (scope.views) viewPanel.render(scope.views, scope.hiddenColumns);
+        for (const control of controls) control.disabled = false;
+        createFields.setBusy(false);
+        createDescription.disabled = false;
+        editDescription.disabled = false;
+        for (const control of searchControls) control.disabled = false;
+        editFields.setBusy(false);
+        board.setBusy(false);
+        fieldFiltersPanel.setBusy(false);
+        const pending = scope.pendingCard;
+        scope.pendingCard = undefined;
+        const reopen = scope.reopenView;
+        scope.reopenView = false;
+        if (reopen && active) void refreshTasks(true);
+        if (pending) showCard(pending.id, pending.commentId);
+      }
+    }
+  }
+
+  async function loadPage(scope: SpaceTasks, before?: number, filters: Partial<TaskFilters> = {}, openedView?: TaskViewCatalog) {
+    const { completion = scope.completion, mine = scope.mine, unassigned = scope.unassigned, archived = scope.archived,
+      fieldFilters = scope.fieldFilters, query = scope.query, searchArchive = scope.searchArchive } = filters;
+    const search = taskFilterSearch({ completion, mine, unassigned, archived, fieldFilters, query, searchArchive });
+    if (before) search.set("before", String(before));
+    const page = await api<Page>(scope.route + (search.size ? "?" + search : ""));
+    if (state !== scope) return;
+    let catalog = openedView ?? scope.views;
+    if (catalog && (catalog.canRead !== Boolean(page.role) || catalog.canManage !== page.canManage || !page.code)) {
+      catalog = undefined;
+    }
+    if (!catalog && page.code && (page.role || page.canManage)) {
+      catalog = await api<TaskViewCatalog>(taskViewsRoute(scope.id));
+      if (state !== scope) return;
+      openedView = catalog;
+      const preset = viewSettings(catalog);
+      if (preset.completion !== completion || preset.mine !== mine || preset.unassigned !== unassigned || preset.archived !== archived || preset.fieldFilters.length) {
+        return loadPage(scope, undefined, { ...preset, query, searchArchive }, catalog);
+      }
+    }
+    if (before && scope.page && page.role && !page.fieldFilterProblems?.length) {
+      if (page.workflow?.version !== scope.page.workflow?.version) return loadPage(scope, undefined, filters, openedView);
+      page.tasks = [...scope.page.tasks, ...page.tasks];
+    }
+    if (!page.role) scope.card = undefined;
+    codeInput.value = page.code;
+    scope.completion = completion;
+    scope.mine = mine;
+    scope.unassigned = unassigned;
+    scope.archived = archived;
+    scope.fieldFilters = fieldFilters;
+    scope.query = query;
+    scope.searchArchive = searchArchive;
+    scope.views = catalog;
+    if (openedView && catalog) {
+      const preset = viewSettings(catalog);
+      scope.layout = preset.layout;
+      scope.hiddenColumns = preset.hiddenColumns;
+    }
+    scope.page = page;
+    renderCreateFields();
+    render();
+  }
+
+  function viewSettings(catalog: TaskViewCatalog) {
+    const preset = catalog.views.find(view => view.id === catalog.selectedId)?.settings;
+    return preset ? { ...preset, fieldFilters: preset.fieldFilters ?? [] } : standardTaskView;
+  }
+
+  function changeView(action: TaskViewAction) {
+    void run(async scope => {
+      const route = taskViewsRoute(scope.id);
+      const previous = scope.views;
+      const settings: TaskViewSettings = {
+        layout: scope.archived ? "table" : scope.layout, completion: scope.completion, archived: scope.archived,
+        mine: scope.mine, unassigned: scope.unassigned, hiddenColumns: scope.hiddenColumns,
+        fieldFilters: scope.fieldFilters,
+      };
+      let catalog: TaskViewCatalog;
+      try {
+        switch (action.kind) {
+          case "select":
+          case "default":
+            catalog = await api<TaskViewCatalog>(`${route}/${action.kind === "select" ? "current" : "default"}`, { id: action.id }, "PUT");
+            break;
+          case "create":
+            catalog = await api<TaskViewCatalog>(route, { name: action.name, shared: action.shared, settings });
+            break;
+          case "update":
+            catalog = await api<TaskViewCatalog>(`${route}/${action.view.id}`, { name: action.name, version: action.view.version, settings }, "PUT");
+            break;
+          case "delete":
+            catalog = await api<TaskViewCatalog>(`${route}/${action.view.id}`, { version: action.view.version }, "DELETE");
+            break;
+        }
+      } catch (error) {
+        const code = error instanceof Error ? error.message : "";
+        if (code !== "task-view-conflict" && code !== "task-view-unavailable") throw error;
+        catalog = await api<TaskViewCatalog>(route);
+        if (state !== scope) return;
+        if (previous?.selectedId !== catalog.selectedId || code === "task-view-conflict") {
+          await loadPage(scope, undefined, viewSettings(catalog), catalog);
+        } else {
+          scope.views = catalog;
+          render();
+        }
+        if (state === scope) viewPanel.message.textContent = errors[code];
+        return;
+      }
+      if (state !== scope) return;
+      if (action.kind === "create") viewPanel.clearNewName();
+      if (action.kind === "select" || previous?.selectedId !== catalog.selectedId) {
+        await loadPage(scope, undefined, viewSettings(catalog), catalog);
+      } else {
+        scope.views = catalog;
+        render();
+      }
+      if (state === scope && action.kind !== "select") {
+        viewPanel.message.textContent = action.kind === "delete" ? "Вид удалён."
+          : action.kind === "default" ? "Общий вид по умолчанию выбран." : "Вид сохранён.";
+      }
+    }, "Не удалось изменить вид задач.", viewPanel.message);
+  }
+
+  function matchesFilters(scope: SpaceTasks, card: Card) {
+    return (!scope.completion || card.completed === (scope.completion === "completed"))
+      && (!scope.unassigned || card.assigneeId === null) && (scope.archived === card.archived || Boolean(scope.query && scope.searchArchive))
+      && (scope.mine !== "assigned" || card.assignedToMe)
+      && (scope.mine !== "created" || card.createdByMe)
+      && (scope.mine !== "watching" || card.watching);
+  }
+
+  function updateList(scope: SpaceTasks, card: Card, created = false) {
+    if (!scope.page) return;
+    const items = scope.page.tasks;
+    const index = items.findIndex(item => item.id === card.id);
+    const matches = matchesFilters(scope, card);
+    if (index >= 0) {
+      if (matches) items[index] = card;
+      else items.splice(index, 1);
+    } else if (created && matches && !scope.query && !scope.fieldFilters.length) {
+      items.unshift(card);
+    }
+    scope.page.locked = true;
+  }
+
+  async function openCard(scope: SpaceTasks, id: number, commentId?: number) {
+    const card = await api<Detail>(`${scope.route}/${id}`);
+    if (state !== scope) return;
+    const status = scope.page?.workflow?.statuses.find(status => status.id === card.statusId);
+    if (scope.page?.workflow && (!status || status.name !== card.status || status.completed !== card.completed)) {
+      await loadPage(scope);
+      if (state !== scope || !scope.page?.role) return;
+    }
+    if (scope.card?.id !== id) {
+      scope.documentResults = undefined;
+      documentSearch.reset();
+      editParent.panel.open = false;
+    }
+    scope.card = card;
+    editParent.configure(scope.route, card.kind, card.parent);
+    titleInput.value = card.title;
+    editDescription.value = card.description;
+    statusInput.replaceChildren(...card.statuses.map(status => new Option(status.name, String(status.id))));
+    statusInput.value = String(card.statusId);
+    assigneeInput.replaceChildren(new Option(unassignedLabel, "0"),
+      ...card.assignees.map(person => new Option(person.email, String(person.id))));
+    assigneeInput.value = String(card.assigneeId ?? 0);
+    editFields.render(cardFieldValues(card).map(field => field.type === "employee"
+      ? { ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email })) } : field));
+    editFields.setBusy(scope.busy);
+    updateList(scope, card);
+    render(commentId);
+  }
+
+  async function moveTask(card: Card, statusId: number) {
+    const origin = state;
+    if (origin?.page?.role !== "editor" || origin.busy || origin.archived || card.archived || statusId === card.statusId) return;
+    const selected = origin.card;
+    const edits = selected ? taskEdits(selected) : {};
+    await run(async scope => {
+      let saved: Card;
+      try {
+        saved = await api<Card>(`${scope.route}/${card.id}`, { version: card.version, statusId }, "PUT");
+      } catch (error) {
+        if (state !== scope) return;
+        const code = error instanceof Error ? error.message : "";
+        if (!["task-version-conflict", "task-transition-forbidden", "task-status", "task-archived", "library-read-only"].includes(code)) throw error;
+        await loadPage(scope);
+        if (state !== scope) return;
+        if (selected && scope.page?.role) await reloadCardWithEdits(scope, selected.id, edits);
+        if (state !== scope) return;
+        const text = errors[code] ?? "Карточка изменилась. Доска обновлена.";
+        if (scope.page?.role) board.showMessage(text);
+        else message.textContent = text;
+        return;
+      }
+      if (state !== scope) return;
+      if (selected?.id === saved.id) {
+        scope.card = { ...selected, ...saved };
+        delete edits.statusId;
+      }
+      updateList(scope, saved);
+      render();
+      try {
+        if (matchesFilters(scope, card) !== matchesFilters(scope, saved)) await loadPage(scope);
+        if (state !== scope || !scope.page?.role) return;
+        if (selected) await reloadCardWithEdits(scope, selected.id, edits);
+        if (state === scope) board.showMessage(`${saved.number} перемещена в «${saved.status}».`);
+      } catch {
+        if (state === scope) board.showMessage("Статус сохранён. Обновите доску, чтобы увидеть актуальные данные.");
+      }
+    }, "Не удалось переместить карточку. Обновите доску перед повтором.", board.feedback);
+    if (state === origin && active) board.focusCard(card.id);
+  }
+
+  function taskEdits(card: Detail): TaskEdits {
+    const changes: TaskEdits = {};
+    const title = titleInput.value.trim();
+    const statusId = Number(statusInput.value);
+    if (title !== card.title) changes.title = title;
+    if (editDescription.value.trim() !== card.description) changes.description = editDescription.value.trim();
+    if (statusId !== card.statusId) changes.statusId = statusId;
+    const assignee = assigneeInput.value;
+    if (assignee && Number(assignee) !== (card.assigneeId ?? 0)) changes.assigneeId = Number(assignee);
+    const changed = (type: TaskFieldType, fields: TaskFieldValue[]) => editFields.values(type)
+      .filter(value => fields.some(field => field.id === value.id && !sameTaskFieldValue(field.value, value.value)));
+    const dates = changed("date", card.dateValues);
+    const text = changed("text", card.textValues);
+    const numbers = changed("number", card.numberValues);
+    const checkboxes = changed("checkbox", card.checkboxValues);
+    const lists = changed("list", card.listValues);
+    const employees = changed("employee", card.employeeValues);
+    if (dates.length) changes.dateValues = dates;
+    if (text.length) changes.textValues = text;
+    if (numbers.length) changes.numberValues = numbers;
+    if (checkboxes.length) changes.checkboxValues = checkboxes;
+    if (lists.length) changes.listValues = lists;
+    if (employees.length) changes.employeeValues = employees;
+    return changes;
+  }
+
+  async function reloadCardWithEdits(scope: SpaceTasks, id: number, changes: TaskEdits) {
+    await openCard(scope, id);
+    if (state !== scope) return;
+    if (changes.title !== undefined) titleInput.value = changes.title;
+    if (changes.description !== undefined) editDescription.value = changes.description;
+    if (changes.statusId !== undefined && scope.card?.statuses.some(status => status.id === changes.statusId)) {
+      statusInput.value = String(changes.statusId);
+    }
+    if (changes.assigneeId === 0 || scope.card?.assignees.some(person => person.id === changes.assigneeId)) {
+      assigneeInput.value = String(changes.assigneeId);
+    }
+    editFields.apply([...(changes.dateValues ?? []), ...(changes.textValues ?? []), ...(changes.numberValues ?? []), ...(changes.checkboxValues ?? []), ...(changes.listValues ?? []), ...(changes.employeeValues ?? [])]);
+  }
+
+  function changeDependency(taskId: number, direction: DependencyDirection, linked: boolean) {
+    const card = state?.card;
+    if (!card || card.archived || state?.page?.role !== "editor") return;
+    const edits = taskEdits(card);
+    void run(async scope => {
+      try {
+        const saved = await api<Card>(`${scope.route}/${card.id}/dependencies`, { version: card.version, taskId, direction, linked }, "PUT");
+        if (state !== scope) return;
+        scope.card = { ...card, ...saved };
+        updateList(scope, saved);
+      } catch (error) {
+        if (!(error instanceof Error) || !["task-version-conflict", "task-archived"].includes(error.message)) throw error;
+        if (state !== scope) return;
+        await reloadCardWithEdits(scope, card.id, edits);
+        if (state === scope) {
+          dependencies.feedback.textContent = scope.card?.archived ? errors["task-archived"] : "Карточка обновилась. Проверьте её зависимости.";
+          render();
+        }
+        return;
+      }
+      try {
+        await reloadCardWithEdits(scope, card.id, edits);
+        if (state === scope) dependencies.feedback.textContent = linked ? "Зависимость сохранена." : "Зависимость удалена.";
+      } catch {
+        if (state === scope) {
+          dependencies.feedback.textContent = "Изменение сохранено. Обновите карточку.";
+          render();
+        }
+      }
+    }, "Не удалось изменить зависимость.", dependencies.feedback);
+  }
+
+  async function changeDocumentLink(documentId: number, linked: boolean) {
+    const scope = state;
+    const card = scope?.card;
+    if (!card || card.archived || scope.busy || scope.page?.role !== "editor") return;
+    const edits = taskEdits(card);
+    await run(async scope => {
+      try {
+        await api<Card>(`${scope.route}/${card.id}`, { version: card.version, documentLink: { documentId, linked } }, "PUT");
+      } catch (error) {
+        if (!(error instanceof Error) || !["task-version-conflict", "task-archived"].includes(error.message)) throw error;
+        if (state !== scope) return;
+        await reloadCardWithEdits(scope, card.id, edits);
+        if (state === scope) {
+          documentMessage.textContent = scope.card?.archived ? errors["task-archived"] : "Карточка обновилась. Проверьте связи и повторите действие.";
+        }
+        return;
+      }
+      if (state !== scope) return;
+      await reloadCardWithEdits(scope, card.id, edits);
+      if (state === scope) {
+        documentMessage.textContent = linked ? "Документ связан с карточкой." : "Связь удалена.";
+      }
+    }, "Не удалось сохранить связь с документом.", documentMessage);
+    if (state === scope && active && !documentSearch.hidden && !documentQuery.disabled) documentQuery.focus();
+  }
+
+  documentSearch.addEventListener("submit", event => {
+    event.preventDefault();
+    const query = documentQuery.value.trim();
+    void run(async scope => {
+      const params = new URLSearchParams({ space: scope.id, q: query });
+      const results = await api<LinkedDocument[]>(`/api/document-link-targets?${params}`);
+      if (state !== scope) return;
+      scope.documentResults = results;
+      renderDocuments();
+      if (!documentResults.childElementCount) documentMessage.textContent = "Нет подходящих документов для связывания.";
+    }, "Не удалось найти документы.", documentMessage);
+  });
+
+  parentForm.addEventListener("submit", event => {
+    event.preventDefault();
+    const card = state?.card;
+    if (!card || card.archived) return;
+    const parentId = editParent.value();
+    if (parentId === (card.parentId ?? 0)) {
+      parentMessage.textContent = "Родитель уже выбран.";
+      return;
+    }
+    const edits = taskEdits(card);
+    void run(async scope => {
+      try {
+        await api<Card>(`${scope.route}/${card.id}`, { version: card.version, parentId }, "PUT");
+      } catch (error) {
+        if (!(error instanceof Error) || !["task-version-conflict", "task-archived"].includes(error.message)) throw error;
+        if (state !== scope) return;
+        await reloadCardWithEdits(scope, card.id, edits);
+        if (state === scope) parentMessage.textContent = scope.card?.archived ? errors["task-archived"] : "Карточка обновилась. Проверьте её родителя.";
+        return;
+      }
+      if (state !== scope) return;
+      await reloadCardWithEdits(scope, card.id, edits);
+      if (state === scope) {
+        editParent.panel.open = false;
+        parentMessage.textContent = "Связь с родителем сохранена.";
+      }
+    }, "Не удалось изменить родителя.", parentMessage);
+  });
+
+  function renderCreateFields(preserve = true) {
+    const page = state?.page;
+    const fields = page ? taskDefinitions(page) : [];
+    const visible = fields.filter(field => field.kind === createKind.value && !field.hidden && !field.archived);
+    createFields.render(visible.map(field => ({ ...field, value: null })), preserve ? createFields.values() : []);
+    createFields.setBusy(Boolean(state?.busy));
+  }
+
+  function setCreateKind(kind: TaskKind, parent?: TaskReference) {
+    createKind.value = kind;
+    createButton.textContent = `Создать ${taskKindObjects[kind]}`;
+    createParent.configure(state?.route, kind, parent);
+    createParent.panel.open = kind === "subtask" || Boolean(parent);
+    renderCreateFields(false);
+  }
+
+  createKind.addEventListener("change", () => setCreateKind(createKind.value as TaskKind));
+  createChild.addEventListener("click", () => {
+    const card = state?.card;
+    if (!card || createChild.hidden) return;
+    setCreateKind(card.kind === "epic" ? "task" : "subtask", card);
+    createInput.focus();
+  });
+
+  const refreshTasks = (reopenView = false) => run(async scope => {
+    if (!scope.page) message.textContent = "Загружаем задачи…";
+    const card = scope.card;
+    const edits = card ? taskEdits(card) : {};
+    let openedView: TaskViewCatalog | undefined;
+    if (scope.views) {
+      const previous = scope.views;
+      const catalog = await api<TaskViewCatalog>(taskViewsRoute(scope.id));
+      if (state !== scope) return;
+      if (reopenView || previous.selectedId !== catalog.selectedId) openedView = catalog;
+      else scope.views = catalog;
+    }
+    await loadPage(scope, undefined, openedView ? viewSettings(openedView) : {}, openedView);
+    if (state === scope && card && scope.page?.role) {
+      await reloadCardWithEdits(scope, card.id, edits);
+      if (state === scope) void discussion.refresh();
+    }
+    if (state === scope) message.textContent = "";
+  }, "Не удалось загрузить список задач.");
+  refresh.addEventListener("click", () => void refreshTasks());
+  layoutSelect.addEventListener("change", () => {
+    if (!state?.page || state.busy || state.archived) return;
+    state.layout = layoutSelect.value as TaskViewSettings["layout"];
+    render();
+  });
+  filter.addEventListener("change", () => {
+    const completion = filter.value as TaskViewSettings["completion"];
+    void run(scope => loadPage(scope, undefined, { completion }), "Не удалось применить фильтр.");
+  });
+  mineFilter.addEventListener("change", () => {
+    const mine = mineFilter.value as TaskViewSettings["mine"];
+    void run(scope => loadPage(scope, undefined, { mine, unassigned: mine === "assigned" ? false : scope.unassigned }),
+      "Не удалось применить личный фильтр.");
+  });
+  archiveFilter.addEventListener("change", () => {
+    const archived = archiveFilter.value === "archived";
+    void run(scope => loadPage(scope, undefined, { archived }), "Не удалось загрузить список задач.");
+  });
+  assigneeFilter.addEventListener("change", () => {
+    const unassigned = assigneeFilter.checked;
+    void run(scope => loadPage(scope, undefined, { unassigned, mine: unassigned && scope.mine === "assigned" ? "" : scope.mine }),
+      "Не удалось применить фильтр.");
+  });
+  more.addEventListener("click", () => {
+    const cursor = state?.page?.next;
+    if (cursor) void run(scope => loadPage(scope, cursor), "Не удалось загрузить следующие задачи.");
+  });
+  settings.addEventListener("submit", event => {
+    event.preventDefault();
+    const code = codeInput.value.trim();
+    void run(async scope => {
+      await api(scope.route + "/settings", { code }, "PUT");
+      await loadPage(scope);
+    }, "Не удалось подтвердить сохранение кода. Обновите список перед повтором.");
+  });
+  searchForm.addEventListener("submit", event => {
+    event.preventDefault();
+    const query = searchInput.value.trim();
+    const searchArchive = searchArchiveInput.checked;
+    void run(scope => loadPage(scope, undefined, { query, searchArchive }), "Не удалось выполнить поиск задач.");
+  });
+  searchForm.addEventListener("reset", () => {
+    void run(scope => loadPage(scope, undefined, { query: "", searchArchive: false }), "Не удалось сбросить поиск.");
+  });
+
+  create.addEventListener("submit", event => {
+    event.preventDefault();
+    const newTitle = createInput.value.trim();
+    const description = createDescription.value.trim();
+    const kind = createKind.value as TaskKind;
+    const parentId = createParent.value();
+    const dateValues = createFields.values("date").filter(field => field.value !== null);
+    const textValues = createFields.values("text").filter(field => field.value !== null);
+    const numberValues = createFields.values("number").filter(field => field.value !== null);
+    const checkboxValues = createFields.values("checkbox").filter(field => field.value !== null);
+    const listValues = createFields.values("list");
+    const employeeValues = createFields.values("employee");
+    void run(async scope => {
+      const card = await api<Card>(scope.route, { title: newTitle, description, kind, parentId, dateValues, textValues, numberValues, checkboxValues, listValues, employeeValues });
+      if (state !== scope) return;
+      create.reset();
+      setCreateKind("task");
+      updateList(scope, card, true);
+      render();
+      try {
+        if (scope.query || scope.fieldFilters.length) await loadPage(scope);
+        if (state !== scope) return;
+        await openCard(scope, card.id);
+        if (state === scope && active) title.focus();
+      } catch {
+        if (state === scope) message.textContent = "Карточка создана. Откройте её из списка.";
+      }
+    }, "Не удалось подтвердить создание карточки. Обновите список перед повтором.");
+  });
+  edit.addEventListener("submit", event => {
+    event.preventDefault();
+    const card = state?.card;
+    if (!card || card.archived) return;
+    const changes = taskEdits(card);
+    if (Object.keys(changes).length === 0) {
+      editMessage.textContent = "Нет изменений для сохранения.";
+      return;
+    }
+    void run(async scope => {
+      let filterChanged = false;
+      try {
+        const saved = await api<Card>(`${scope.route}/${card.id}`, { version: card.version, ...changes }, "PUT");
+        if (state !== scope) return;
+        filterChanged = matchesFilters(scope, card) !== matchesFilters(scope, saved);
+        const updated = (values: TaskFieldValue[], updates?: TaskFieldInput[]) => values.map(field => {
+          const change = updates?.find(value => value.id === field.id);
+          return change ? { ...field, value: change.value } : field;
+        });
+        scope.card = { ...card, ...saved, description: changes.description ?? card.description,
+          dateValues: updated(card.dateValues, changes.dateValues), textValues: updated(card.textValues, changes.textValues),
+          numberValues: updated(card.numberValues, changes.numberValues),
+          checkboxValues: updated(card.checkboxValues, changes.checkboxValues), listValues: updated(card.listValues, changes.listValues),
+          employeeValues: updated(card.employeeValues.map(field => ({ ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email })) })), changes.employeeValues) };
+        updateList(scope, saved);
+        render();
+      } catch (error) {
+        if (state !== scope) return;
+        const code = error instanceof Error ? error.message : "";
+        if (!["task-version-conflict", "task-transition-forbidden", "task-assignee", "task-archived"].includes(code)) throw error;
+        await reloadCardWithEdits(scope, card.id, changes);
+        if (state !== scope) return;
+        editMessage.textContent = scope.card?.archived ? errors["task-archived"] : code === "task-transition-forbidden"
+          ? "Переход запрещён текущими правилами. Выберите доступный статус."
+          : errors[code] ?? "Карточка изменилась. Сверьте внесённые правки с текущей версией и сохраните снова.";
+        return;
+      }
+      try {
+        if (filterChanged || scope.query || scope.fieldFilters.length) await loadPage(scope);
+        if (state !== scope || !scope.page?.role) return;
+        await openCard(scope, card.id);
+      } catch {
+        if (state === scope) editMessage.textContent = "Задача сохранена. Откройте карточку заново, чтобы обновить историю.";
+      }
+    }, "Не удалось сохранить задачу.", editMessage);
+  });
+
+  watchButton.addEventListener("click", async () => {
+    const origin = state;
+    const card = origin?.card;
+    if (!card || origin.busy || !origin.page?.role) return;
+    await run(async scope => {
+      const following = await api<Pick<Card, "watching" | "watchingManually">>(`${scope.route}/${card.id}/watch`, { watching: !card.watchingManually }, "PUT");
+      if (state !== scope) return;
+      scope.card = { ...card, ...following };
+      updateList(scope, scope.card);
+      render();
+      if (scope.mine === "watching") {
+        try {
+          await loadPage(scope);
+        } catch {
+          if (state === scope) editMessage.textContent = "Наблюдение изменено. Обновите список задач.";
+        }
+      }
+    }, "Не удалось изменить наблюдение за карточкой.", editMessage);
+    if (state === origin && active && !watchButton.hidden && !watchButton.disabled) watchButton.focus();
+  });
+
+  muteNotifications.addEventListener("change", async () => {
+    const origin = state;
+    const card = origin?.card;
+    if (!card || origin.busy || !origin.page?.role) return;
+    const muted = muteNotifications.checked;
+    await run(async scope => {
+      const saved = await api<{ muted: boolean }>(`${scope.route}/${card.id}/notifications`, { muted }, "PUT");
+      if (state === scope) scope.card = { ...card, notificationsMuted: saved.muted };
+    }, "Не удалось изменить личную настройку уведомлений.", editMessage);
+    if (state === origin && origin.card?.id === card.id) {
+      muteNotifications.checked = origin.card.notificationsMuted;
+      if (active && !muteNotifications.disabled) muteNotifications.focus();
+    }
+  });
+
+  archiveButton.addEventListener("click", async () => {
+    const origin = state;
+    const card = origin?.card;
+    if (!card || origin.busy || origin.page?.role !== "editor") return;
+    const archived = !card.archived;
+    const edits = taskEdits(card);
+    await run(async scope => {
+      try {
+        const saved = await api<Card>(`${scope.route}/${card.id}`, { version: card.version, archived }, "PUT");
+        if (state !== scope) return;
+        scope.card = { ...card, ...saved };
+        updateList(scope, saved);
+        render();
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "task-version-conflict") throw error;
+        if (state !== scope) return;
+        await reloadCardWithEdits(scope, card.id, edits);
+        if (state === scope) editMessage.textContent = "Карточка обновилась. Проверьте её состояние.";
+        return;
+      }
+      try {
+        await loadPage(scope);
+        if (state !== scope || !scope.page?.role) return;
+        await reloadCardWithEdits(scope, card.id, edits);
+        if (state === scope) editMessage.textContent = archived ? "Задача перемещена в архив." : "Задача возвращена в рабочий список.";
+      } catch {
+        if (state === scope) editMessage.textContent = "Состояние задачи сохранено. Обновите список и карточку.";
+      }
+    }, "Не удалось изменить состояние архива.", editMessage);
+    if (state === origin && active && !archiveButton.hidden && !archiveButton.disabled) archiveButton.focus();
+  });
+
+  return {
+    showCard,
+    setActive(next: boolean) {
+      const entered = next && !active;
+      active = next;
+      if (!next) {
+        bulk.render();
+        copy.render();
+      }
+      if (entered && state) {
+        if (state.busy) state.reopenView = true;
+        else void refreshTasks(true);
+      }
+    },
+    setSpace(id?: string) {
+      if (state?.id === id) return;
+      state = id ? { ...standardTaskView, query: "", searchArchive: false, id, route: `/api/spaces/${id}/tasks`, busy: false } : undefined;
+      for (const control of controls) control.disabled = false;
+      board.setBusy(false);
+      for (const form of [settings, create, edit, documentSearch]) form.reset();
+      editFields.render([]);
+      searchInput.value = "";
+      searchArchiveInput.checked = false;
+      for (const control of [...searchControls, createDescription, editDescription]) control.disabled = false;
+      setCreateKind("task");
+      editParent.configure(undefined, "task");
+      editMessage.textContent = "";
+      documentMessage.textContent = "";
+      parentMessage.textContent = "";
+      dependencies.feedback.textContent = "";
+      viewPanel.message.textContent = "";
+      message.textContent = id ? "" : "Выберите пространство.";
+      render();
+      if (id && active) void refreshTasks();
+    },
+  };
+}
