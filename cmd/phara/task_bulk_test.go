@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -31,6 +32,9 @@ func verifyTaskBulk(t *testing.T, ctx context.Context, db *pgxpool.Pool, request
 		History               []json.RawMessage
 		TextValues            []struct{ Value *string }
 		DateValues            []struct{ Value *string }
+		CheckboxValues        []struct{ Value *string }
+		ListValues            []struct{ Value []int64 }
+		EmployeeValues        []struct{ Value []int64 }
 	}
 	type run struct {
 		ID       int64
@@ -261,6 +265,49 @@ func verifyTaskBulk(t *testing.T, ctx context.Context, db *pgxpool.Pool, request
 	finish(selected([]int64{first.ID}, "date", dateID, &date))
 	if current := read(first.ID); len(current.DateValues) != 1 || current.DateValues[0].Value == nil || *current.DateValues[0].Value != date {
 		t.Fatalf("date field was not edited: %+v", current)
+	}
+	checkboxID := addField("Bulk flag", "checkbox", true)
+	flag := "false"
+	finish(selected([]int64{first.ID}, "checkbox", checkboxID, &flag))
+	if current := read(first.ID); len(current.CheckboxValues) != 1 || current.CheckboxValues[0].Value == nil || *current.CheckboxValues[0].Value != flag {
+		t.Fatalf("bulk edit did not save false in a required checkbox: %+v", current.CheckboxValues)
+	}
+	// Make the checkbox optional for the remaining cards in the scenario.
+	send(0, http.MethodPut, fmt.Sprintf("%s/task-fields/%d", space, checkboxID), map[string]any{
+		"name": "Bulk flag", "kind": "task", "type": "checkbox", "position": position, "version": 1}, http.StatusOK, nil)
+	var list struct {
+		ID      int64
+		Options []struct{ ID int64 }
+	}
+	position++
+	send(0, http.MethodPost, space+"/task-fields", map[string]any{
+		"name": "Bulk choices", "kind": "task", "type": "list", "multiple": true, "position": position,
+		"options": []map[string]string{{"name": "First"}, {"name": "Second"}}}, http.StatusCreated, &list)
+	employeeID := addField("Bulk reviewer", "employee", false)
+	changeChoices := func(kind string, fieldID int64, mode string, ids ...int64) {
+		t.Helper()
+		result := preview("", map[string]any{"ids": []int64{first.ID}, "action": map[string]any{
+			"kind": kind, "id": fieldID, "mode": mode, "ids": ids}})
+		finish(result)
+		if got := outcome(*latest(1), first.ID); got != "changed" {
+			t.Fatalf("%s %s: outcome = %s", kind, mode, got)
+		}
+	}
+	firstOption, secondOption := list.Options[0].ID, list.Options[1].ID
+	changeChoices("list", list.ID, "replace", firstOption)
+	changeChoices("list", list.ID, "add", secondOption)
+	if got := read(first.ID).ListValues[0].Value; !slices.Equal(got, []int64{firstOption, secondOption}) {
+		t.Fatalf("bulk add changed the previous list choice: %v", got)
+	}
+	changeChoices("list", list.ID, "remove", firstOption)
+	changeChoices("employee", employeeID, "replace", 3)
+	current := read(first.ID)
+	if !slices.Equal(current.ListValues[0].Value, []int64{secondOption}) || !slices.Equal(current.EmployeeValues[0].Value, []int64{3}) {
+		t.Fatalf("bulk choice edits were not saved: list=%v employee=%v", current.ListValues, current.EmployeeValues)
+	}
+	changeChoices("employee", employeeID, "replace")
+	if got := read(first.ID).EmployeeValues[0].Value; len(got) != 0 {
+		t.Fatalf("bulk replacement with an empty set did not clear employee: %v", got)
 	}
 
 	replacement := "Do not persist"

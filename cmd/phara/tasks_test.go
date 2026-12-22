@@ -839,6 +839,7 @@ func TestTaskCards(t *testing.T) {
 	t.Run("bulk actions", func(t *testing.T) { verifyTaskBulk(t, ctx, db, request) })
 	t.Run("attachments", func(t *testing.T) { verifyTaskAttachments(t, ctx, db, request, upload, attachmentLimit) })
 	t.Run("copy tasks", func(t *testing.T) { verifyTaskCopies(t, ctx, db, request, upload) })
+	t.Run("custom field filters", func(t *testing.T) { verifyTaskFieldFilters(t, ctx, db, request) })
 }
 
 func verifySpaceTimeZone(t *testing.T, request func(int, string, string, string) *httptest.ResponseRecorder) {

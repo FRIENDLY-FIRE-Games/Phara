@@ -46,6 +46,8 @@ func verifyTaskCopies(t *testing.T, ctx context.Context, db *pgxpool.Pool,
 		Children, Documents, Blockers  []json.RawMessage
 		Attachments                    []file
 		TextValues                     []struct{ Value *string }
+		CheckboxValues                 []struct{ Value *string }
+		ListValues, EmployeeValues     []struct{ Value []int64 }
 		History                        []struct {
 			CopyChange *struct {
 				Direction string
@@ -228,5 +230,48 @@ func verifyTaskCopies(t *testing.T, ctx context.Context, db *pgxpool.Pool,
 	send(1, http.MethodPost, subRoute, childInput, http.StatusCreated, &child)
 	if child.Number != "DEST-2" || child.ParentID == nil || *child.ParentID != copied.ID {
 		t.Fatalf("copy has wrong parent: %+v", child)
+	}
+
+	type field struct {
+		ID      int64
+		Options []struct{ ID int64 }
+	}
+	createField := func(space, kind string, position int) field {
+		t.Helper()
+		input := map[string]any{"name": kind, "kind": "task", "type": kind, "position": position}
+		if kind == "list" {
+			input["options"] = []map[string]string{{"name": "Review"}}
+		}
+		var result field
+		send(0, http.MethodPost, space+"/task-fields", input, http.StatusCreated, &result)
+		return result
+	}
+	fromList := createField(sourceRoute, "list", 2)
+	toList := createField(targetRoute, "list", 2)
+	toFlag := createField(targetRoute, "checkbox", 3)
+	toEmployee := createField(targetRoute, "employee", 4)
+	choice := func(fieldID, value int64) []map[string]any {
+		return []map[string]any{{"id": fieldID, "value": []int64{value}}}
+	}
+	var sourceCard card
+	send(1, http.MethodPost, sourceRoute+"/tasks", map[string]any{
+		"title": "Task with a list", "listValues": choice(fromList.ID, fromList.Options[0].ID)}, http.StatusCreated, &sourceCard)
+	copyRoute := taskPath(sourceRoute, sourceCard.ID) + "/copy"
+	values := map[string]any{"targetSpaceId": target, "sourceVersion": sourceCard.Version,
+		"title": "Copy with destination fields", "requestKey": "copy-choices",
+		"textValues": fieldValue(targetField, "Present"), "checkboxValues": fieldValue(toFlag.ID, "false"),
+		"listValues": choice(toList.ID, fromList.Options[0].ID), "employeeValues": choice(toEmployee.ID, 2)}
+	send(1, http.MethodPost, copyRoute, values, http.StatusBadRequest, nil)
+	values["listValues"] = choice(toList.ID, toList.Options[0].ID)
+	values["employeeValues"] = choice(toEmployee.ID, 3) // Only a reader at the destination.
+	send(1, http.MethodPost, copyRoute, values, http.StatusBadRequest, nil)
+	values["employeeValues"] = choice(toEmployee.ID, 2)
+	var created, result card
+	send(1, http.MethodPost, copyRoute, values, http.StatusCreated, &created)
+	send(2, http.MethodGet, taskPath(targetRoute, created.ID), nil, http.StatusOK, &result)
+	if result.Number != "DEST-3" || len(result.CheckboxValues) != 1 || result.CheckboxValues[0].Value == nil || *result.CheckboxValues[0].Value != "false" ||
+		len(result.ListValues) != 1 || len(result.ListValues[0].Value) != 1 || result.ListValues[0].Value[0] != toList.Options[0].ID ||
+		len(result.EmployeeValues) != 1 || len(result.EmployeeValues[0].Value) != 1 || result.EmployeeValues[0].Value[0] != 2 {
+		t.Fatalf("copy lost destination field values: %+v", result)
 	}
 }

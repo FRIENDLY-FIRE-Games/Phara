@@ -138,7 +138,10 @@ func TestOpenAIPolicyFixture(t *testing.T) {
 		}
 		if strings.Contains(input, `"task":`) {
 			gate := taskReplies
-			output = `{"title":"Title set by agent","description":null,"statusId":null,"assigneeId":null,"dateValues":[],"textValues":[{"id":1,"value":"Checked by agent"}]}`
+			output = `{"title":"Title set by agent","description":null,"statusId":null,"assigneeId":null,
+				"dateValues":[],"textValues":[{"id":1,"value":"Checked by agent"}],"numberValues":[],
+				"checkboxValues":[{"id":2,"value":"false"}],"listValues":[{"id":3,"value":[1]}],"employeeValues":[{"id":4,"value":[4]}],
+				"copyAttachmentIds":[],"removeAttachmentIds":[]}`
 			switch {
 			case strings.Contains(input, "Invalid task edit"):
 				output = `{"taskId":99,"title":"Do not change"}`
@@ -185,7 +188,9 @@ func TestOpenAIPolicyFixture(t *testing.T) {
 			if len(material.Pending) == 0 {
 				output = `{"items":[{"id":"sub","title":"Verify delivery","kind":"subtask","parent":"child"},
 					{"id":"child","title":"Deliver release","kind":"task","parent":"epic"},
-					{"id":"epic","title":"Release","kind":"epic"},{"id":"solo","title":"Independent work","kind":"task"},
+					{"id":"epic","title":"Release","kind":"epic"},
+					{"id":"solo","title":"Independent work","kind":"task","checkboxValues":[{"id":2,"value":"false"}],
+						"listValues":[{"id":3,"value":[1]}],"employeeValues":[{"id":4,"value":[4]}]},
 					{"id":"duplicate","title":"Existing work","kind":"task"}]}`
 			} else {
 				for i := range material.Pending {
@@ -426,6 +431,17 @@ func TestOpenAIPolicyFixture(t *testing.T) {
 	api(3, "PUT", spaceRoute(2), `{"model":"b-model"}`, 200)
 	api(2, "PUT", "/api/spaces/1/tasks/settings", `{"code":"AGENT"}`, 200)
 	api(2, "POST", "/api/spaces/1/task-fields", `{"type":"text","name":"Check","kind":"task","position":1}`, 201)
+	api(2, "POST", "/api/spaces/1/task-fields", `{"type":"checkbox","name":"Release flag","kind":"task","position":2}`, 201)
+	api(2, "POST", "/api/spaces/1/task-fields", `{"type":"list","name":"Release lane","kind":"task","position":3,"options":[{"name":"Review"}]}`, 201)
+	api(2, "POST", "/api/spaces/1/task-fields", `{"type":"employee","name":"Release reviewer","kind":"task","position":4}`, 201)
+	verifyChoiceValues := func(card taskDetail) {
+		t.Helper()
+		if len(card.CheckboxValues) != 1 || card.CheckboxValues[0].Value == nil || *card.CheckboxValues[0].Value != "false" ||
+			len(card.ListValues) != 1 || len(card.ListValues[0].Value) != 1 || card.ListValues[0].Value[0] != 1 ||
+			len(card.EmployeeValues) != 1 || len(card.EmployeeValues[0].Value) != 1 || card.EmployeeValues[0].Value[0] != 4 {
+			t.Fatalf("agent did not save new field values: checkbox=%v list=%v employee=%v", card.CheckboxValues, card.ListValues, card.EmployeeValues)
+		}
+	}
 	var task taskCard
 	if err := json.Unmarshal(api(4, "POST", "/api/spaces/1/tasks", `{"title":"Selected task","description":"Initial description"}`, 201), &task); err != nil {
 		t.Fatal(err)
@@ -476,6 +492,7 @@ func TestOpenAIPolicyFixture(t *testing.T) {
 		len(saved.History) != 3 || !saved.History[0].Agent || saved.History[0].Author != "editor@example.test" || saved.History[1].Agent {
 		t.Fatalf("missing agent history or changed human edit: %+v", saved)
 	}
+	verifyChoiceValues(saved)
 
 	path = create(`{"tasks":[1],"instruction":"Invalid task edit"}`, 202)
 	nextRequest()
@@ -611,6 +628,11 @@ func TestOpenAIPolicyFixture(t *testing.T) {
 		duplicate.Candidate == nil || duplicate.Candidate.ID != similar.ID || !duplicate.CanResolve {
 		t.Fatalf("wrong position states: %+v", creation.Items)
 	}
+	var createdWithChoices taskDetail
+	if err := json.Unmarshal(api(4, "GET", fmt.Sprintf("/api/spaces/1/tasks/%d", solo.Task.ID), "", 200), &createdWithChoices); err != nil {
+		t.Fatal(err)
+	}
+	verifyChoiceValues(createdWithChoices)
 	if len(dispatched) != 0 {
 		t.Fatal("edit dispatched before creation completed")
 	}
