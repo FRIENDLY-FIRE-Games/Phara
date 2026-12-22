@@ -111,30 +111,11 @@
             <section id="library" hidden>
               <div class="library-heading">
                 <h3 id="library-folder"></h3>
-                <button type="button" class="square-button" data-create-document aria-label="Новый документ" title="Новый документ" hidden>+</button>
               </div>
               <button id="library-up" type="button" hidden>На уровень выше</button>
               <ul id="library-folders" aria-label="Папки"></ul>
               <ul id="library-documents" aria-label="Документы"></ul>
               <p id="library-empty" hidden>Папка пуста.</p>
-              <details id="library-create" hidden>
-                <summary>Создать документ или папку</summary>
-                <form id="create-folder">
-                  <label>Название папки <input name="name" maxlength="100" required></label>
-                  <button type="submit">Создать папку</button>
-                </form>
-                <form id="create-document">
-                  <label>Название документа <input name="title" maxlength="100" required></label>
-                  <label>Режим документа
-                    <select name="mode" required>
-                      <option value="" selected disabled>Выберите режим</option>
-                      <option value="manual">Личный черновик и ручная публикация</option>
-                      <option value="collaborative">Совместное редактирование</option>
-                    </select>
-                  </label>
-                  <button type="submit">Создать документ</button>
-                </form>
-              </details>
             </section>
           </section>
           <div class="app-profile">
@@ -147,7 +128,7 @@
         </aside>
         <div class="app-body">
           <header class="app-header">
-            <p class="breadcrumb"><span>Рабочее пространство</span><span aria-hidden="true">/</span><strong id="active-view-name">Обзор</strong></p>
+            <p class="breadcrumb"><span id="active-space-name" hidden></span><span id="breadcrumb-divider" aria-hidden="true" hidden>/</span><strong id="active-view-name">Обзор</strong></p>
             <button type="button" class="search-shortcut" data-view="search" aria-controls="search-view">
               <span class="icon icon-search" aria-hidden="true"></span><span>Поиск</span><kbd aria-hidden="true">Ctrl K</kbd>
             </button>
@@ -156,11 +137,12 @@
           <div id="account-main" class="app-main" tabindex="-1">
             <section id="overview-view" class="standalone-view overview-view">
               <div class="overview-heading">
-                <p class="eyebrow" id="workspace-name" hidden></p>
-                <h1>Рабочее пространство</h1>
+                <p class="eyebrow">Рабочее пространство</p>
+                <h1 id="workspace-name">Обзор</h1>
+                <p class="view-description">Откройте документы команды, свои задачи или поручения агенту.</p>
               </div>
               <section class="overview-modules" aria-labelledby="modules-heading">
-                <h2 id="modules-heading">Модули</h2>
+                <h2 id="modules-heading">Быстрый переход</h2>
                 <div class="module-grid">
                   <button class="module-card" type="button" data-open-view="documents">
                     <span class="module-icon icon icon-doc" aria-hidden="true"></span>
@@ -169,12 +151,12 @@
                   </button>
                   <button class="module-card" type="button" data-open-view="tasks" data-task-feature hidden>
                     <span class="module-icon icon icon-task" aria-hidden="true"></span>
-                    <span class="module-copy"><strong>Задачи</strong><small>Карточки и история изменений</small></span>
+                    <span class="module-copy"><strong>Задачи</strong><small>Назначения, сроки и доска по статусам</small></span>
                     <span class="module-arrow" aria-hidden="true">↗</span>
                   </button>
                   <button class="module-card" type="button" data-open-view="agent">
                     <span class="module-icon icon icon-agent" aria-hidden="true"></span>
-                    <span class="module-copy"><strong>Агент</strong><small>Поручения и результаты по документам</small></span>
+                    <span class="module-copy"><strong>Агент</strong><small>Поручения по документам и карточкам</small></span>
                     <span class="module-arrow" aria-hidden="true">↗</span>
                   </button>
                 </div>
@@ -202,12 +184,16 @@
             <section id="tasks-view" class="standalone-view" hidden>
               <div class="view-heading">
                 <h1>Задачи</h1>
-                <button id="task-refresh" type="button" class="button-quiet" hidden>Обновить</button>
+                <div class="action-row">
+                  <button id="task-refresh" type="button" class="button-quiet" hidden>Обновить</button>
+                  <button id="task-create-open" type="button" class="button-primary" hidden><span aria-hidden="true">＋</span> Новая задача</button>
+                </div>
               </div>
               <p id="task-message" class="feedback" role="status">Выберите пространство.</p>
               <div id="task-area" class="task-layout" hidden>
-                <section class="surface" aria-labelledby="task-list-heading">
-                  <h2 id="task-list-heading">Карточки</h2>
+                <section id="task-list-panel" class="surface" aria-label="Карточки задач">
+                  <details id="task-admin" class="secondary-group">
+                    <summary>Настройки задач пространства</summary>
                   <form id="task-settings" hidden>
                     <label>Код пространства
                       <input name="code" maxlength="16" pattern="[A-Za-z][A-Za-z0-9]{0,15}" placeholder="OPS" required>
@@ -264,26 +250,31 @@
                     </form>
                     <p id="task-field-settings-message" class="feedback" role="status"></p>
                   </details>
-                  <form id="task-create" hidden>
-                    <label>Тип карточки
-                      <select name="kind">
-                        <option value="task">Задача</option>
-                        <option value="epic">Эпик</option>
-                        <option value="subtask">Подзадача</option>
+                  </details>
+                  <form id="task-filter-search" role="search" aria-label="Поиск задач в пространстве" hidden>
+                    <div class="search-row">
+                      <label class="search-field"><span class="icon icon-search" aria-hidden="true"></span>
+                         <input name="query" type="search" maxlength="200" aria-label="Номер, название или описание задачи" placeholder="Номер или название">
+                      </label>
+                      <button type="submit">Найти</button>
+                      <button type="reset" class="button-quiet">Сбросить</button>
+                    </div>
+                  </form>
+                  <div class="task-toolbar">
+                    <label id="task-layout-field" hidden>Представление
+                      <select id="task-layout-select">
+                        <option value="table">Таблица</option>
+                        <option value="board">Доска</option>
                       </select>
                     </label>
-                    <label>Название новой карточки <input name="title" maxlength="100" required></label>
-                    <label>Описание новой карточки <textarea name="description" rows="3" maxlength="10000"></textarea></label>
-                    <div id="task-create-fields" class="task-field-inputs"></div>
-                    <details class="task-picker">
-                      <summary>Родительская карточка</summary>
-                      <label>Номер или название родителя <input type="search" maxlength="100"></label>
-                      <button type="button" class="button-quiet">Найти родителя</button>
-                      <label>Родитель <select data-task-target name="parent"></select></label>
-                      <small class="task-note" role="status"></small>
-                    </details>
-                    <button type="submit">Создать задачу</button>
-                  </form>
+                    <label id="task-mine-filter-field" hidden>Участие
+                      <select id="task-mine-filter">
+                        <option value="">Все карточки</option>
+                        <option value="assigned">Назначено мне</option>
+                        <option value="created">Создано мной</option>
+                        <option value="watching">Наблюдаю</option>
+                      </select>
+                    </label>
                   <section id="task-views" aria-label="Сохранённые виды задач" hidden>
                     <label>Сохранённый вид <select id="task-view-select"></select></label>
                     <details id="task-view-settings">
@@ -314,13 +305,10 @@
                     </details>
                     <p id="task-view-message" class="feedback" role="status"></p>
                   </section>
+                  </div>
+                  <details id="task-filters-panel" class="secondary-group" hidden>
+                    <summary>Фильтры и архив<span id="task-filters-count" class="filter-count" hidden></span></summary>
                   <div class="task-filters">
-                    <label id="task-layout-field" hidden>Представление
-                      <select id="task-layout-select">
-                        <option value="table">Таблица</option>
-                        <option value="board">Доска</option>
-                      </select>
-                    </label>
                     <label id="task-archive-filter-field" hidden>Список
                       <select id="task-archive-filter">
                         <option value="active">Рабочие задачи</option>
@@ -334,17 +322,10 @@
                         <option value="completed">Завершённые</option>
                       </select>
                     </label>
-                    <label id="task-mine-filter-field" hidden>Личный фильтр
-                      <select id="task-mine-filter">
-                        <option value="">Все карточки</option>
-                        <option value="assigned">Назначено мне</option>
-                        <option value="created">Создано мной</option>
-                        <option value="watching">Наблюдаю</option>
-                      </select>
-                    </label>
                     <label id="task-assignee-filter-field" class="checkbox" hidden>
                       <input id="task-assignee-filter" type="checkbox"> Только без исполнителя
                     </label>
+                    <label id="task-search-archive-field" class="checkbox" hidden><input type="checkbox" name="includeArchive" form="task-filter-search"> Искать также в архиве</label>
                   </div>
                   <details id="task-field-filters" hidden>
                     <summary>Фильтры по полям карточек</summary>
@@ -362,14 +343,10 @@
                     </form>
                     <p class="feedback" data-filter-message role="status"></p>
                   </details>
+                  </details>
                   <p id="task-empty" class="task-note" hidden></p>
-                  <form id="task-filter-search" role="search" aria-label="Поиск задач в пространстве" hidden>
-                    <label>Номер, название или описание <input name="query" type="search" maxlength="200"></label>
-                    <label class="checkbox"><input type="checkbox" name="includeArchive"> Включить архив в поиск</label>
-                    <button type="submit">Найти задачи</button>
-                    <button type="reset" class="button-quiet">Сбросить поиск</button>
-                  </form>
-                  <section id="task-bulk" aria-label="Массовые действия" hidden>
+                  <details id="task-bulk" class="secondary-group" hidden>
+                    <summary>Действия с несколькими карточками</summary>
                     <form id="task-bulk-form" hidden>
                       <label class="checkbox"><input type="checkbox" name="all"> Выбрать весь результат фильтра</label>
                       <p id="task-bulk-selection" class="task-note" role="status"></p>
@@ -406,7 +383,7 @@
                     <p id="task-bulk-read-only" class="task-note" hidden>Для продолжения нужно право редактирования карточек.</p>
                     <button id="task-bulk-reload" type="button" class="button-quiet" hidden>Обновить результат</button>
                     <p id="task-bulk-feedback" class="feedback" role="status"></p>
-                  </section>
+                  </details>
                   <div id="task-table" class="task-table-scroll" hidden>
                     <table aria-label="Карточки задач">
                       <thead>
@@ -420,14 +397,16 @@
                   <button id="task-more" type="button" hidden>Показать ещё</button>
                 </section>
                 <section id="task-card" class="surface" aria-labelledby="task-title" hidden>
+                  <div class="section-heading">
+                    <button id="task-card-back" type="button" class="button-quiet"><span aria-hidden="true">←</span> К списку задач</button>
+                    <button id="task-edit-open" type="button" class="button-primary" hidden>Редактировать</button>
+                  </div>
                   <p id="task-number" class="task-number"></p>
                   <h2 id="task-title" tabindex="-1"></h2>
                   <p id="task-meta" class="task-note"></p>
                   <p id="task-description" hidden></p>
                   <p id="task-due-date" class="task-note" hidden></p>
                   <dl id="task-field-values" hidden></dl>
-                  <button id="task-watch" type="button" class="button-quiet" aria-label="Наблюдать за карточкой" aria-pressed="false" hidden>Наблюдать</button>
-                  <label class="checkbox" hidden><input id="task-notification-mute" type="checkbox"> Отключить уведомления о комментариях и смене статуса</label>
                   <p id="task-blocker-warning" class="task-warning" role="status" hidden></p>
                   <form id="task-edit" hidden>
                     <label>Название карточки <input name="title" maxlength="100" required></label>
@@ -435,11 +414,20 @@
                     <label>Исполнитель <select name="assignee"></select></label>
                     <label>Описание <textarea name="description" rows="4" maxlength="10000"></textarea></label>
                     <div id="task-edit-fields" class="task-field-inputs"></div>
-                    <button type="submit">Сохранить карточку</button>
+                    <div class="action-row">
+                      <button type="submit">Сохранить карточку</button>
+                      <button id="task-edit-cancel" type="button" class="button-quiet">Отмена</button>
+                    </div>
                   </form>
+                  <p id="task-edit-message" class="feedback" role="status"></p>
+                  <details id="task-card-actions" class="secondary-group">
+                  <summary>Уведомления и другие действия</summary>
+                  <button id="task-watch" type="button" class="button-quiet" aria-label="Наблюдать за карточкой" aria-pressed="false" hidden>Наблюдать</button>
+                  <label class="checkbox" hidden><input id="task-notification-mute" type="checkbox"> Отключить уведомления о комментариях и смене статуса</label>
                   <button id="task-archive-button" type="button" class="button-quiet" hidden>Архивировать задачу</button>
                   <button id="task-agent-button" type="button" class="button-quiet" hidden>Передать карточку агенту</button>
                   <button id="task-copy-button" type="button" class="button-quiet" hidden>Копировать в другое пространство</button>
+                  </details>
                   <dialog id="task-copy-dialog" aria-labelledby="task-copy-heading">
                     <h3 id="task-copy-heading">Копирование карточки</h3>
                     <form>
@@ -469,7 +457,6 @@
                     <button id="task-copy-open" type="button" hidden>Открыть копию</button>
                     <button id="task-copy-close" type="button" class="button-quiet">Закрыть</button>
                   </dialog>
-                  <p id="task-edit-message" class="feedback" role="status"></p>
                   <section id="task-hierarchy" aria-labelledby="task-hierarchy-heading" hidden>
                     <h3 id="task-hierarchy-heading">Иерархия</h3>
                     <div id="task-parent" hidden></div>
@@ -545,13 +532,40 @@
                       <button type="submit">Отправить комментарий</button>
                     </form>
                   </section>
-                  <section aria-labelledby="task-history-heading">
-                    <h3 id="task-history-heading">История изменений</h3>
+                  <details id="task-history-panel" class="secondary-group">
+                    <summary>История изменений</summary>
                     <ol id="task-history"></ol>
-                  </section>
+                  </details>
                 </section>
               </div>
             </section>
+            <dialog id="task-create-dialog" class="form-dialog" aria-labelledby="task-create-heading">
+              <div class="section-heading">
+                <h2 id="task-create-heading">Новая карточка</h2>
+                <button id="task-create-close" type="button" class="button-quiet">Отмена</button>
+              </div>
+              <p id="task-create-message" class="feedback" role="status"></p>
+              <form id="task-create" hidden>
+                <label>Тип карточки
+                  <select name="kind">
+                    <option value="task">Задача</option>
+                    <option value="epic">Эпик</option>
+                    <option value="subtask">Подзадача</option>
+                  </select>
+                </label>
+                <label>Название новой карточки <input name="title" maxlength="100" required></label>
+                <label>Описание новой карточки <textarea name="description" rows="3" maxlength="10000"></textarea></label>
+                <div id="task-create-fields" class="task-field-inputs"></div>
+                <details class="task-picker">
+                  <summary>Родительская карточка</summary>
+                  <label>Номер или название родителя <input type="search" maxlength="100"></label>
+                  <button type="button" class="button-quiet">Найти родителя</button>
+                  <label>Родитель <select data-task-target name="parent"></select></label>
+                  <small class="task-note" role="status"></small>
+                </details>
+                <button type="submit">Создать задачу</button>
+              </form>
+            </dialog>
             <section id="settings-view" class="standalone-view" hidden>
               <div class="view-heading">
                 <h1>Настройки</h1>
@@ -598,25 +612,29 @@
                     <p id="service-token" hidden>Сохраните токен в хранилище секретов. Он показывается один раз. <code></code></p>
                     <ul id="service-account-list"></ul>
                   </details>
-                  <form id="registration-domains">
-                    <h2>Домены для регистрации</h2>
+                   <details class="secondary-group"><summary>Домены для регистрации</summary>
+                   <form id="registration-domains">
                     <label>Один домен на строку <textarea name="domains" rows="4" spellcheck="false" placeholder="example.org"></textarea></label>
                     <button type="submit" disabled>Сохранить домены</button>
-                  </form>
-                  <form id="invite">
-                    <h2>Приглашение сотрудника</h2>
+                   </form>
+                   </details>
+                   <details class="secondary-group"><summary>Пригласить сотрудника</summary>
+                   <form id="invite">
                     <label>Электронная почта <input name="email" type="email" autocomplete="off" maxlength="254" required></label>
                     <button type="submit">Отправить приглашение</button>
-                  </form>
+                   </form>
+                   </details>
                 </div>
                 <section id="space-settings" class="surface" hidden>
                   <h3>Настройки пространства</h3>
                   <p id="space-owner"></p>
-                  <form id="space-time-zone">
+                   <details class="secondary-group"><summary>Часовой пояс</summary>
+                   <form id="space-time-zone">
                     <label>Часовой пояс пространства <input name="timeZone" list="space-time-zones" maxlength="100" placeholder="Asia/Vladivostok" autocomplete="off" spellcheck="false" required></label>
                     <datalist id="space-time-zones"></datalist>
                     <button type="submit">Сохранить часовой пояс</button>
-                  </form>
+                   </form>
+                   </details>
                   <details id="space-agent-policy" hidden>
                     <summary>Передача материалов в OpenAI</summary>
                     <form hidden>
@@ -633,11 +651,12 @@
                     <p id="space-service-status" role="status"></p>
                     <ul id="space-service-list"></ul>
                   </details>
-                  <form id="space-domains">
+                   <details class="secondary-group"><summary>Домены и права команд</summary>
+                   <form id="space-domains">
                     <label>Разрешённые домены, по одному на строку <textarea name="domains" rows="3" spellcheck="false"></textarea></label>
                     <button type="submit">Сохранить домены</button>
-                  </form>
-                  <form id="space-team" hidden>
+                   </form>
+                    <form id="space-team" hidden>
                     <label>Команда <select name="team"></select></label>
                     <label>Роль
                       <select name="role">
@@ -647,16 +666,19 @@
                       </select>
                     </label>
                     <button type="submit">Сохранить роль</button>
-                  </form>
-                  <form id="space-owner-change" hidden>
+                   </form>
+                   </details>
+                   <details class="secondary-group" id="space-owner-settings"><summary>Владелец и второй фактор</summary>
+                   <form id="space-owner-change" hidden>
                     <label>Почта нового владельца <input name="email" type="email" maxlength="254" required></label>
                     <button type="submit">Назначить владельца</button>
                   </form>
                   <form id="space-owner-totp" hidden>
                     <label class="checkbox"><input name="identityConfirmed" type="checkbox" required> Личность владельца подтверждена</label>
                     <button type="submit">Отправить ссылку для настройки TOTP</button>
-                  </form>
-                </section>
+                   </form>
+                   </details>
+                 </section>
                 <section id="teams" class="surface">
                   <h2>Команды</h2>
                   <form id="create-team" hidden>
@@ -679,16 +701,26 @@
             </section>
             <section id="agent-view" class="standalone-view" hidden>
               <div class="view-heading"><h1>Поручения агенту</h1></div>
-              <details id="agent-jobs" class="surface">
-                <summary>Поручения агенту</summary>
+              <p class="view-description">Выберите материалы, опишите нужные изменения и проверьте результат поручения.</p>
+              <div id="agent-jobs" class="agent-layout">
+                <section class="surface" aria-labelledby="agent-create-heading">
+                  <h2 id="agent-create-heading">Новое поручение</h2>
+                  <p id="agent-availability" role="status">Проверяем доступность агента…</p>
                 <form id="agent-create" hidden>
-                  <p id="agent-provider"></p>
-                  <label>Номера документов через запятую
-                    <input name="documents" placeholder="4, 7">
+                  <label>Что нужно сделать? <textarea name="instruction" required maxlength="4000" rows="4" placeholder="Например: уточни описание задачи и перечисли критерии готовности"></textarea></label>
+                  <div class="agent-targets">
+                    <label>Найти материал для правки <input id="agent-target-query" type="search" maxlength="100" placeholder="Название, № документа или номер задачи"></label>
+                    <button id="agent-target-search" type="button">Найти материалы</button>
+                    <p id="agent-target-status" class="task-note" role="status"></p>
+                    <ul id="agent-target-results" aria-label="Найденные материалы"></ul>
+                    <ul id="agent-target-selected" aria-label="Выбранные материалы"></ul>
+                  </div>
+                  <label>Создать карточки в пространстве
+                    <select name="createTasksIn"><option value="">Не создавать карточки</option></select>
                   </label>
-                  <label>ID карточек для правки через запятую
-                    <input name="tasks" placeholder="3, 5">
-                  </label>
+                  <details id="agent-extra" class="secondary-group"><summary>Источники и расширенные параметры</summary>
+                  <label>ID документов для правки через запятую <input name="documents"></label>
+                  <label>ID карточек для правки через запятую <input name="tasks"></label>
                   <label>Номера источников через запятую (необязательно)
                     <input name="sources">
                   </label>
@@ -698,9 +730,6 @@
                   <label id="agent-attachment-inputs" hidden>ID вложений для анализа содержимого через запятую
                     <input name="attachmentInputs" disabled>
                   </label>
-                  <label>Создать карточки в пространстве
-                    <select name="createTasksIn"><option value="">Не создавать карточки</option></select>
-                  </label>
                   <label id="agent-creation-source" hidden>ID документа для создания карточек
                     <input name="sourceDoc" inputmode="numeric">
                   </label>
@@ -709,11 +738,15 @@
                     <div id="agent-condition-rows"></div>
                     <button id="agent-add-condition" type="button" class="button-quiet">Добавить условие</button>
                   </fieldset>
-                  <label>Поручение <textarea name="instruction" required maxlength="4000" rows="3"></textarea></label>
+                  </details>
+                  <p id="agent-provider" class="task-note"></p>
+                  <p id="agent-create-status" class="feedback" role="status"></p>
                   <button type="submit">Запустить поручение</button>
                 </form>
-                <label id="agent-job-picker" hidden>Недавние поручения <select></select></label>
-                <button id="agent-refresh" type="button">Обновить</button>
+                </section>
+                <section class="surface" aria-labelledby="agent-recent-heading">
+                <div class="section-heading"><h2 id="agent-recent-heading">Недавние поручения</h2><button id="agent-refresh" class="button-quiet" type="button">Обновить</button></div>
+                <label id="agent-job-picker" hidden>Поручение <select></select></label>
                 <p id="agent-status" role="status"></p>
                 <div id="agent-result"></div>
                 <template id="agent-creation-parent">
@@ -728,7 +761,8 @@
                     </details>
                   </form>
                 </template>
-              </details>
+                </section>
+              </div>
             </section>
             <section id="search-view" class="standalone-view" aria-labelledby="document-search-heading" hidden>
               <div class="view-heading"><h1 id="document-search-heading">Поиск</h1></div>
@@ -739,9 +773,13 @@
                   </label>
                   <button type="submit">Найти</button>
                 </div>
-                <label data-task-feature hidden>Тип результатов <select name="type"><option value="all">Все результаты</option><option value="documents">Документы</option><option value="tasks">Карточки</option></select></label>
-                <label class="checkbox"><input type="checkbox" name="exact"> Точное совпадение с учётом регистра</label>
-                <label class="checkbox" data-task-feature hidden><input type="checkbox" name="archive"> Включить архивные карточки</label>
+                 <div class="search-options">
+                   <label data-task-feature hidden>Искать <select name="type"><option value="all">Везде</option><option value="documents">В документах</option><option value="tasks">В задачах</option></select></label>
+                   <details class="secondary-group"><summary>Настройки поиска</summary>
+                     <label class="checkbox"><input type="checkbox" name="exact"> Учитывать регистр и искать точное совпадение</label>
+                     <label class="checkbox" data-task-feature hidden><input type="checkbox" name="archive"> Включить архивные карточки</label>
+                   </details>
+                 </div>
               </form>
               <section id="document-search-group" class="search-group" aria-labelledby="document-search-results-heading" hidden>
                 <h2 id="document-search-results-heading">Документы</h2>
@@ -762,20 +800,53 @@
                 <section id="workspace-home">
                   <div class="view-heading">
                     <h1>Документы</h1>
-                    <button type="button" class="button-primary" data-create-document hidden>Новый документ</button>
+                     <div class="action-row">
+                       <button type="button" data-library-create="folder" hidden>Новая папка</button>
+                       <button type="button" class="button-primary" data-library-create="document" hidden><span aria-hidden="true">＋</span> Новый документ</button>
+                     </div>
                   </div>
                   <section id="workspace-overview" class="workspace-overview" hidden>
-                    <h2>Документы в папке</h2>
-                    <ul id="workspace-documents"></ul>
-                  </section>
-                  <p class="documents-empty">Выберите папку в боковой панели или воспользуйтесь поиском.</p>
-                </section>
-                <article id="document-panel" hidden>
+                     <div class="section-heading">
+                       <h2 id="workspace-folder-name"></h2>
+                       <button id="workspace-folder-up" class="button-quiet" type="button" hidden>↑ На уровень выше</button>
+                     </div>
+                     <ul id="workspace-documents"></ul>
+                     <p id="workspace-folder-empty" class="view-description" hidden>Папка пуста.</p>
+                   </section>
+                   <p class="documents-empty">Выберите доступное пространство или найдите документ через поиск.</p>
+                 </section>
+                 <dialog id="library-create" class="form-dialog" aria-labelledby="library-create-title">
+                   <div class="section-heading">
+                     <h2 id="library-create-title">Новый документ</h2>
+                     <button id="library-create-close" type="button" class="button-quiet">Отмена</button>
+                   </div>
+                   <p id="library-create-feedback" class="feedback" role="status"></p>
+                   <form id="create-folder" hidden>
+                     <label>Название папки <input name="name" maxlength="100" required></label>
+                     <button type="submit">Создать папку</button>
+                   </form>
+                   <form id="create-document" hidden>
+                     <label>Название документа <input name="title" maxlength="100" required></label>
+                     <label>Как будем редактировать?
+                       <select name="mode" required>
+                         <option value="collaborative">Вместе — правки видны команде</option>
+                         <option value="manual">Личный черновик — публикую сам</option>
+                       </select>
+                     </label>
+                     <button type="submit">Создать документ</button>
+                   </form>
+                 </dialog>
+                 <article id="document-panel" hidden>
                   <div class="document-header">
                     <button id="close-document" class="button-quiet" type="button"><span aria-hidden="true">←</span> К документам</button>
                     <div class="document-actions">
-                      <button id="document-history-open" type="button" hidden>История версий</button>
-                      <button id="publish-document" class="button-primary" type="button" hidden>Опубликовать</button>
+                       <button id="publish-document" class="button-primary" type="button" hidden>Опубликовать</button>
+                       <details id="document-actions-menu" class="secondary-group">
+                         <summary>Действия</summary>
+                         <button id="document-history-open" type="button" hidden>История версий</button>
+                         <button id="document-agent-button" type="button" hidden>Передать документ агенту</button>
+                         <button id="document-mode" type="button" hidden></button>
+                       </details>
                     </div>
                   </div>
                   <p id="document-version" class="document-version"></p>
@@ -826,7 +897,6 @@
                   <button id="copy-checklist" type="button" hidden>Скопировать чек-лист</button>
                   <p id="document-status" role="status" aria-live="polite"></p>
                   <button id="recover-collaboration" type="button" hidden>Отправить сохранённые локальные правки</button>
-                  <button id="document-mode" type="button" hidden></button>
                   <p id="document-transition-status" role="status"></p>
                   <p id="document-editors" hidden></p>
                   <form id="publication-review" aria-labelledby="publication-review-title" hidden>

@@ -129,20 +129,24 @@ const tasks = setupTaskView(api, (id): void => {
   void library.follow(id);
 }, card => {
   void openTaskFromView("tasks", card.spaceId, card.id).catch(error => showError(error, "Не удалось открыть карточку."));
-}, id => {
+}, (id, label) => {
   workspace.open("agent", true);
-  agentJobs.addTask(id);
+  agentJobs.addTarget({ kind: "task", id, label });
 });
 const workspace = setupWorkspaceView(view => {
   tasks.setActive(view === "tasks");
   taskNotifications.setActive(view === "notifications");
+  agentJobs.setActive(view === "agent");
   if (view === "documents") void library.refreshTaskLinks();
 });
 const taskNotifications = setupTaskNotifications(api, (space, task, comment) => openTaskFromView("notifications", space, task, comment));
 const library = new Library(api, () => workspace.open("documents", true), id => {
   workspace.open("tasks", true);
   tasks.showCard(id);
-}, () => tasksEnabled);
+}, () => tasksEnabled, (id, label) => {
+  workspace.open("agent", true);
+  agentJobs.addTarget({ kind: "document", id, label });
+});
 const clearDocumentSearch = setupDocumentSearch(api, (space, task) => openTaskFromView("search", space, task), () => tasksEnabled);
 const cliAccess = setupCLIAccess(api);
 const agentJobs = setupAgentJobs(api, (space, task) => openTaskFromView("agent", space, task));

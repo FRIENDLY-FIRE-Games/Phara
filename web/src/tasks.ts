@@ -130,7 +130,7 @@ const errors: Record<string, string> = {
   "library-read-only": "Для этого действия недостаточно прав.",
 };
 
-export function setupTaskView(api: Request, showDocument: (id: number) => void, openRelatedTask: (card: TaskCopyReference) => void, startAgentTask: (id: number) => void) {
+export function setupTaskView(api: Request, showDocument: (id: number) => void, openRelatedTask: (card: TaskCopyReference) => void, startAgentTask: (id: number, label: string) => void) {
   const discussion = setupTaskDiscussion(api);
   const area = document.querySelector<HTMLElement>("#task-area")!;
   const message = document.querySelector<HTMLElement>("#task-message")!;
@@ -138,8 +138,15 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const refresh = document.querySelector<HTMLButtonElement>("#task-refresh")!;
   const more = document.querySelector<HTMLButtonElement>("#task-more")!;
   const settings = document.querySelector<HTMLFormElement>("#task-settings")!;
+  const taskAdmin = document.querySelector<HTMLDetailsElement>("#task-admin")!;
   const create = document.querySelector<HTMLFormElement>("#task-create")!;
+  const createDialog = document.querySelector<HTMLDialogElement>("#task-create-dialog")!;
+  const createOpen = document.querySelector<HTMLButtonElement>("#task-create-open")!;
+  const createClose = document.querySelector<HTMLButtonElement>("#task-create-close")!;
+  const createMessage = document.querySelector<HTMLElement>("#task-create-message")!;
   const edit = document.querySelector<HTMLFormElement>("#task-edit")!;
+  const editOpen = document.querySelector<HTMLButtonElement>("#task-edit-open")!;
+  const editCancel = document.querySelector<HTMLButtonElement>("#task-edit-cancel")!;
   const hierarchy = document.querySelector<HTMLElement>("#task-hierarchy")!;
   const parentLink = document.querySelector<HTMLElement>("#task-parent")!;
   const children = document.querySelector<HTMLUListElement>("#task-children")!;
@@ -186,13 +193,19 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     void run(scope => loadPage(scope, undefined, { fieldFilters }), "Не удалось применить фильтр по полю.", fieldFiltersPanel.message);
   });
   const controls = [refresh, more, titleInput, statusInput, assigneeInput, filter, mineFilter, watchButton, muteNotifications, archiveFilter, archiveButton, assigneeFilter,
-    documentQuery, createKind, createChild, layoutSelect, ...viewPanel.controls, ...createParent.controls, ...editParent.controls, ...dependencies.controls,
+    documentQuery, createKind, createChild, createOpen, createClose, editOpen, editCancel, layoutSelect,
+    ...viewPanel.controls, ...createParent.controls, ...editParent.controls, ...dependencies.controls,
     ...[settings, create, edit, documentSearch, parentForm].map(form => form.querySelector<HTMLButtonElement>('button[type="submit"]')!)];
   const table = document.querySelector<HTMLElement>("#task-table")!;
   const tableColumns = Array.from(table.querySelectorAll<HTMLElement>("[data-task-column]"));
   const list = document.querySelector<HTMLTableSectionElement>("#task-list")!;
   const empty = document.querySelector<HTMLElement>("#task-empty")!;
   const cardPanel = document.querySelector<HTMLElement>("#task-card")!;
+  const listPanel = document.querySelector<HTMLElement>("#task-list-panel")!;
+  const cardBack = document.querySelector<HTMLButtonElement>("#task-card-back")!;
+  controls.push(cardBack);
+  const cardActions = document.querySelector<HTMLDetailsElement>("#task-card-actions")!;
+  const historyPanel = document.querySelector<HTMLDetailsElement>("#task-history-panel")!;
   const number = document.querySelector<HTMLElement>("#task-number")!;
   const title = document.querySelector<HTMLElement>("#task-title")!;
   const meta = document.querySelector<HTMLElement>("#task-meta")!;
@@ -202,8 +215,10 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const attachmentContent = document.querySelector<HTMLElement>("#task-attachment-content")!;
   const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
   let state: SpaceTasks | undefined;
+  let editing = false;
   agentButton.addEventListener("click", () => {
-    if (state?.card && !state.card.archived && state.page?.role === "editor") startAgentTask(state.card.id);
+    const card = state?.card;
+    if (card && !card.archived && state?.page?.role === "editor") startAgentTask(card.id, `${card.number} ${card.title}`);
   });
   const bulk = setupTaskBulk(api, id => showCard(id), () => void refreshTasks());
   const copy = setupTaskCopy(api, openRelatedTask, id => {
@@ -225,8 +240,11 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const editDescription = edit.querySelector<HTMLTextAreaElement>("textarea[name=description]")!;
   const searchForm = document.querySelector<HTMLFormElement>("#task-filter-search")!;
   const searchInput = searchForm.querySelector<HTMLInputElement>("input[name=query]")!;
-  const searchArchiveInput = searchForm.querySelector<HTMLInputElement>("input[name=includeArchive]")!;
-  const searchControls = searchForm.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button");
+  const searchArchiveField = document.querySelector<HTMLElement>("#task-search-archive-field")!;
+  const searchArchiveInput = searchArchiveField.querySelector<HTMLInputElement>("input")!;
+  const searchControls = [searchArchiveInput, ...searchForm.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button")];
+  const filtersPanel = document.querySelector<HTMLDetailsElement>("#task-filters-panel")!;
+  const filterCount = document.querySelector<HTMLElement>("#task-filters-count")!;
   const workflow = setupTaskWorkflow(api, () => {
     const card = state?.card;
     const changes = card ? taskEdits(card) : {};
@@ -256,8 +274,18 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     workflow.setRoute(state && page?.canManage && page.code ? state.route + "/transitions" : undefined);
     fieldSettings(state && page?.canManage ? "/api/spaces/" + state.id + "/task-fields" : undefined,
       page ? taskDefinitions(page) : []);
+    taskAdmin.hidden = !page?.canManage;
+    if (!settings.hidden && !page?.code) taskAdmin.open = true;
     create.hidden = page?.role !== "editor" || !page.code || Boolean(state?.archived);
+    createOpen.hidden = create.hidden || Boolean(card);
+    if (create.hidden && createDialog.open) createDialog.close();
     filterField.hidden = !page?.code || !(page.role || page.canManage);
+    filtersPanel.hidden = filterField.hidden;
+    if (blocked) filtersPanel.open = true;
+    const activeFilters = (state?.fieldFilters.length ?? 0) + Number(Boolean(state?.completion))
+      + Number(Boolean(state?.archived)) + Number(Boolean(state?.unassigned)) + Number(Boolean(state?.searchArchive));
+    filterCount.hidden = activeFilters === 0;
+    filterCount.textContent = String(activeFilters);
     filter.value = state?.completion ?? "";
     mineFilterField.hidden = filterField.hidden;
     mineFilter.value = state?.mine ?? "";
@@ -297,6 +325,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     } : undefined);
     board.render(showBoard && !blocked ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor");
     cardPanel.hidden = !card;
+    listPanel.hidden = Boolean(card);
+    if (!card || card.archived || page?.role !== "editor") editing = false;
     const taskRoute = card && page?.role ? `${state!.route}/${card.id}` : undefined;
     discussion.show(taskRoute ? taskRoute + "/comments" : undefined, card?.archived, commentId, card?.attachmentMaxBytes);
     renderAttachments(taskRoute, card, page?.role === "editor" && !card?.archived);
@@ -311,13 +341,15 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     archiveButton.hidden = !card || page?.role !== "editor";
     agentButton.hidden = archiveButton.hidden || Boolean(card?.archived);
     archiveButton.textContent = `${card?.archived ? "Восстановить" : "Архивировать"} ${taskKindObjects[card?.kind ?? "task"]}`;
-    edit.hidden = archiveButton.hidden || Boolean(card?.archived);
+    editOpen.hidden = archiveButton.hidden || Boolean(card?.archived) || editing;
+    edit.hidden = !editing;
     number.textContent = card ? `${taskKindLabels[card.kind]} · ${card.number}` : "";
     title.textContent = card?.title ?? "";
     meta.textContent = card ? `${card.status}${card.completed ? " · Завершена" : ""} · Версия ${card.version}` : "";
     if (card?.archived) meta.textContent += " · В архиве";
     if (card) meta.textContent += card.assigneeEmail ? ` · Исполнитель: ${card.assigneeEmail}` : ` · ${unassignedLabel}`;
     searchForm.hidden = !page?.role || !page.code;
+    searchArchiveField.hidden = searchForm.hidden;
     description.hidden = !edit.hidden || !card?.description;
     description.textContent = card?.description ?? "";
     due.hidden = !card?.dueDate;
@@ -500,6 +532,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const button = document.createElement("button");
     button.type = "button";
     button.className = "button-quiet";
+    button.dataset.taskId = String(card.id);
     button.textContent = card.title;
     button.setAttribute("aria-label", `${card.number} ${card.title}`);
     if (card.id === selected) {
@@ -596,6 +629,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   }
 
   function showCard(id: number, commentId?: number) {
+    if (state?.card && state.card.id !== id && !canCloseEdit()) return;
     if (state?.busy) {
       state.pendingCard = { id, commentId };
       return;
@@ -624,6 +658,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     board.showMessage("");
     message.textContent = "";
     editMessage.textContent = "";
+    createMessage.textContent = "";
     documentMessage.textContent = "";
     parentMessage.textContent = "";
     dependencies.feedback.textContent = "";
@@ -655,6 +690,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (feedback === board.feedback && scope.page) board.showMessage(text);
       else if (feedback === viewPanel.message && scope.views) feedback.textContent = text;
       else if (feedback === fieldFiltersPanel.message) feedback.textContent = text;
+      else if (feedback === createMessage && createDialog.open) feedback.textContent = text;
       else (cardPanel.hidden || feedback === board.feedback ? message : feedback).textContent = text;
     } finally {
       if (state === scope) {
@@ -817,6 +853,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (state !== scope || !scope.page?.role) return;
     }
     if (scope.card?.id !== id) {
+      editing = false;
+      cardActions.open = false;
+      historyPanel.open = false;
       scope.documentResults = undefined;
       documentSearch.reset();
       editParent.panel.open = false;
@@ -830,11 +869,15 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     assigneeInput.replaceChildren(new Option(unassignedLabel, "0"),
       ...card.assignees.map(person => new Option(person.email, String(person.id))));
     assigneeInput.value = String(card.assigneeId ?? 0);
-    editFields.render(cardFieldValues(card).map(field => field.type === "employee"
-      ? { ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email })) } : field));
-    editFields.setBusy(scope.busy);
+    renderEditFields(card, scope.busy);
     updateList(scope, card);
     render(commentId);
+  }
+
+  function renderEditFields(card: Detail, busy: boolean) {
+    editFields.render(cardFieldValues(card).map(field => field.type === "employee"
+      ? { ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email })) } : field));
+    editFields.setBusy(busy);
   }
 
   async function moveTask(card: Card, statusId: number) {
@@ -1034,11 +1077,61 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     renderCreateFields(false);
   }
 
+  function canCloseEdit() {
+    return !editing || !state?.card || !Object.keys(taskEdits(state.card)).length
+      || window.confirm("Закрыть редактирование без сохранения?");
+  }
+
+  function focusAfterUpdate(target: HTMLElement) {
+    const scope = state;
+    requestAnimationFrame(() => { if (state === scope && active) target.focus(); });
+  }
+
+  cardBack.addEventListener("click", () => {
+    if (!state?.card || state.busy || !canCloseEdit()) return;
+    const id = state.card.id;
+    state.card = undefined;
+    render();
+    const previous = list.querySelector<HTMLButtonElement>(`button[data-task-id="${id}"]`);
+    if (previous?.getClientRects().length) previous.focus();
+    else if (area.dataset.layout === "board") board.focusCard(id);
+    else searchInput.focus();
+  });
+  editOpen.addEventListener("click", () => {
+    editing = true;
+    render();
+    titleInput.focus();
+  });
+  editCancel.addEventListener("click", () => {
+    if (!canCloseEdit() || !state?.card) return;
+    const card = state.card;
+    titleInput.value = card.title;
+    editDescription.value = card.description;
+    statusInput.value = String(card.statusId);
+    assigneeInput.value = String(card.assigneeId ?? 0);
+    renderEditFields(card, false);
+    editing = false;
+    editMessage.textContent = "";
+    render();
+    editOpen.focus();
+  });
+  createOpen.addEventListener("click", () => {
+    createDialog.showModal();
+    createInput.focus();
+  });
+  createClose.addEventListener("click", () => createDialog.close());
+  createDialog.addEventListener("cancel", event => { if (state?.busy) event.preventDefault(); });
+  createDialog.addEventListener("close", () => {
+    createMessage.textContent = "";
+    create.reset();
+    setCreateKind("task");
+  });
   createKind.addEventListener("change", () => setCreateKind(createKind.value as TaskKind));
   createChild.addEventListener("click", () => {
     const card = state?.card;
     if (!card || createChild.hidden) return;
     setCreateKind(card.kind === "epic" ? "task" : "subtask", card);
+    createDialog.showModal();
     createInput.focus();
   });
 
@@ -1106,6 +1199,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   searchForm.addEventListener("reset", () => {
     void run(scope => loadPage(scope, undefined, { query: "", searchArchive: false }), "Не удалось сбросить поиск.");
   });
+  searchArchiveInput.addEventListener("change", () => searchForm.requestSubmit());
 
   create.addEventListener("submit", event => {
     event.preventDefault();
@@ -1122,8 +1216,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     void run(async scope => {
       const card = await api<Card>(scope.route, { title: newTitle, description, kind, parentId, dateValues, textValues, numberValues, checkboxValues, listValues, employeeValues });
       if (state !== scope) return;
-      create.reset();
-      setCreateKind("task");
+      createDialog.close();
       updateList(scope, card, true);
       render();
       try {
@@ -1134,7 +1227,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       } catch {
         if (state === scope) message.textContent = "Карточка создана. Откройте её из списка.";
       }
-    }, "Не удалось подтвердить создание карточки. Обновите список перед повтором.");
+    }, "Не удалось подтвердить создание карточки. Обновите список перед повтором.", createMessage);
   });
   edit.addEventListener("submit", event => {
     event.preventDefault();
@@ -1160,6 +1253,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
           numberValues: updated(card.numberValues, changes.numberValues),
           checkboxValues: updated(card.checkboxValues, changes.checkboxValues), listValues: updated(card.listValues, changes.listValues),
           employeeValues: updated(card.employeeValues.map(field => ({ ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email })) })), changes.employeeValues) };
+        editing = false;
         updateList(scope, saved);
         render();
       } catch (error) {
@@ -1177,9 +1271,11 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         if (filterChanged || scope.query || scope.fieldFilters.length) await loadPage(scope);
         if (state !== scope || !scope.page?.role) return;
         await openCard(scope, card.id);
+        if (state === scope) editMessage.textContent = "Карточка сохранена.";
       } catch {
         if (state === scope) editMessage.textContent = "Задача сохранена. Откройте карточку заново, чтобы обновить историю.";
       }
+      if (state === scope) focusAfterUpdate(title);
     }, "Не удалось сохранить задачу.", editMessage);
   });
 
@@ -1268,6 +1364,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     setSpace(id?: string) {
       if (state?.id === id) return;
       state = id ? { ...standardTaskView, query: "", searchArchive: false, id, route: `/api/spaces/${id}/tasks`, busy: false } : undefined;
+      editing = false;
+      if (createDialog.open) createDialog.close();
+      taskAdmin.open = filtersPanel.open = false;
       for (const control of controls) control.disabled = false;
       board.setBusy(false);
       for (const form of [settings, create, edit, documentSearch]) form.reset();
