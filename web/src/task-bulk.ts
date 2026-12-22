@@ -1,6 +1,6 @@
 import type { Request } from "./library.js";
 import type { TaskField } from "./task-fields.js";
-import { taskDateLabel, taskFieldValue } from "./task-fields.js";
+import { isTaskChoice, selectedTaskChoices, taskChoiceInput, taskCheckboxLabel, taskDateLabel, taskFieldValue } from "./task-fields.js";
 import type { Card } from "./tasks.js";
 
 type Choice = { id: number; name: string };
@@ -8,7 +8,8 @@ type Scope = {
   route: string; search: string; editor: boolean; hasCards: boolean;
   statuses: Choice[]; fields: TaskField[];
 };
-type Action = { kind: string; id?: number; value?: string | null };
+type Action = { kind: string; id?: number; value?: string | null; ids?: number[]; mode?: string };
+const choiceModes: Record<string, string> = { replace: "Заменить", add: "Добавить", remove: "Снять" };
 type Item = { id: number; number: string; outcome: string | null };
 type Run = { id: number; revision?: string; action: Action; items: Item[] };
 type Catalog = { run: Run | null; assignees: { id: number; email: string }[] };
@@ -23,6 +24,9 @@ const actionNames: Record<string, string> = {
   date: "Изменить собственное поле",
   text: "Изменить собственное поле",
   number: "Изменить собственное поле",
+  checkbox: "Изменить собственное поле",
+  list: "Изменить список",
+  employee: "Изменить поле «Сотрудник»",
   archive: "Архивировать карточки",
 };
 const outcomes: Record<string, string> = {
@@ -43,6 +47,17 @@ const outcomes: Record<string, string> = {
   "task-date-value": "Недопустимая дата",
   "task-text-value": "Недопустимое текстовое значение",
   "task-number-value": "Недопустимое число",
+  "task-checkbox-field": "Поле-флажок недоступно для карточки",
+  "task-checkbox-required": "В карточке не заполнен обязательный флажок",
+  "task-checkbox-value": "Выберите «Да» или «Нет»",
+  "task-list-field": "Список недоступен для карточки",
+  "task-list-required": "В карточке не заполнен обязательный список",
+  "task-list-value": "Нужно заменить исключённые или недоступные варианты",
+  "task-list-limit": "В списке допускается только один вариант",
+  "task-employee-field": "Поле сотрудника недоступно для карточки",
+  "task-employee-required": "Не заполнено обязательное поле сотрудника",
+  "task-employee-value": "Выберите действующих редакторов пространства",
+  "task-employee-limit": "Допускается только один сотрудник",
   "library-access": "Карточка недоступна",
 };
 const errors: Record<string, string> = {
@@ -64,6 +79,9 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
   const dateInput = form.querySelector<HTMLInputElement>("[name=date]")!;
   const textInput = form.querySelector<HTMLTextAreaElement>("[name=text]")!;
   const numberInput = form.querySelector<HTMLInputElement>("[name=number]")!;
+  const checkboxInput = form.querySelector<HTMLSelectElement>("[name=checkbox]")!;
+  const choiceMode = form.querySelector<HTMLSelectElement>("[name=choice-mode]")!;
+  const choiceValues = form.querySelector<HTMLElement>("#task-bulk-choice-values")!;
   const allInput = form.querySelector<HTMLInputElement>("[name=all]")!;
   const selectionLabel = form.querySelector<HTMLElement>("#task-bulk-selection")!;
   const prepare = form.querySelector<HTMLButtonElement>("[type=submit]")!;
@@ -101,8 +119,13 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
       return status ? label + " → " + status.name : label;
     }
     if (person && action.kind.startsWith("assignee-")) return label + " · " + person.email;
-    if (field && (action.kind === "date" || action.kind === "text" || action.kind === "number")) {
-      const value = action.kind === "date" && action.value ? taskDateLabel(action.value) : action.value;
+    if (field?.type === action.kind) {
+      if (isTaskChoice(field.type)) {
+        const values = action.ids?.map(id => field.options?.find(option => option.id === id)?.name ?? String(id)).join(", ");
+        return (choiceModes[action.mode ?? "replace"] ?? label) + " · " + field.name + " → " + (values || "Пусто");
+      }
+      const value = !action.value ? null : action.kind === "date" ? taskDateLabel(action.value)
+        : action.kind === "checkbox" ? taskCheckboxLabel(action.value) : action.value;
       return value ? field.name + " → " + value : "Очистить поле «" + field.name + "»";
     }
     return label;
@@ -168,6 +191,19 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
     dateInput.parentElement!.hidden = field?.type !== "date";
     textInput.parentElement!.hidden = field?.type !== "text";
     numberInput.parentElement!.hidden = field?.type !== "number";
+    checkboxInput.parentElement!.hidden = field?.type !== "checkbox";
+    renderChoiceValues(field);
+  }
+
+  function renderChoiceValues(field?: TaskField) {
+    const show = !!field && isTaskChoice(field.type);
+    choiceMode.parentElement!.hidden = choiceValues.hidden = !show;
+    choiceValues.querySelector("select")?.remove();
+    if (!show) return;
+    const remove = choiceMode.value === "remove";
+    const input = taskChoiceInput(field.options ?? [], Boolean(field.multiple || remove), [], remove);
+    input.required = choiceMode.value !== "replace";
+    choiceValues.append(input);
   }
 
   function renderControls() {
@@ -188,7 +224,7 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
     confirm.disabled = cancel.disabled = Boolean(state?.busy);
     const holdSelection = !state?.catalog || Boolean(state.busy || state.preview || waiting);
     allInput.disabled = Boolean(holdSelection);
-    actionInput.disabled = choiceInput.disabled = dateInput.disabled = textInput.disabled = numberInput.disabled = Boolean(holdSelection);
+    actionInput.disabled = choiceInput.disabled = dateInput.disabled = textInput.disabled = numberInput.disabled = checkboxInput.disabled = Boolean(holdSelection);
     selectionLabel.textContent = allInput.checked ? "Выбран весь результат фильтра" : "Отмечено: " + selected.size;
     prepare.disabled = Boolean(holdSelection || (!allInput.checked && !selected.size));
     for (const input of table.querySelectorAll<HTMLInputElement>("[data-task-bulk-choice]")) {
@@ -280,9 +316,10 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
     if (current) renderChoices(current);
   });
   choiceInput.addEventListener("change", () => {
-    dateInput.value = textInput.value = numberInput.value = "";
+    dateInput.value = textInput.value = numberInput.value = checkboxInput.value = "";
     if (current) renderChoices(current);
   });
+  choiceMode.addEventListener("change", () => renderChoiceValues(current?.scope.fields.find(field => field.id === Number(choiceInput.value))));
   form.addEventListener("submit", event => {
     event.preventDefault();
     const state = current;
@@ -295,8 +332,11 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
       const field = state.scope.fields.find(entry => entry.id === choice);
       if (!field) return;
       const value = field.type === "date" ? dateInput.value : field.type === "number"
-        ? taskFieldValue("number", numberInput.value) : textInput.value;
+        ? taskFieldValue("number", numberInput.value) : field.type === "checkbox" ? checkboxInput.value : textInput.value;
       action = { kind: field.type, id: field.id, value: value || null };
+      if (isTaskChoice(field.type)) {
+        action = { kind: field.type, id: field.id, mode: choiceMode.value, ids: selectedTaskChoices(choiceValues.querySelector("select")!) };
+      }
     }
     void preview(state, allInput.checked ? { all: true, action } : { ids: [...selected], action }, state.scope.search);
   });

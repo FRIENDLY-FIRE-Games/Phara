@@ -14,18 +14,19 @@ import { setupTaskDiscussion } from "./task-comments.js";
 import { setupTaskCopy, type TaskCopyReference } from "./task-copy.js";
 import { taskAttachmentList, taskAttachmentUpload, uploadTaskAttachment, type TaskAttachment } from "./task-attachments.js";
 import {
-  setupTaskFieldSettings, taskFieldInputs, taskDateLabel, taskDeadlineLabel,
-  type TaskFieldChange, type TaskField, type TaskFieldInput, type TaskFieldValue, type TaskFieldType, type TypedFieldValue,
+  setupTaskFieldSettings, taskFieldInputs, taskDateLabel, taskDeadlineLabel, taskCheckboxLabel, sameTaskFieldValue,
+  type TaskChoice, type TaskFieldChange, type TaskField, type TaskFieldInput, type TaskFieldValue, type TaskFieldType, type TypedFieldValue,
 } from "./task-fields.js";
 import {
   setupTaskViews, standardTaskView, type TaskColumn, type TaskViewAction, type TaskViewCatalog, type TaskViewSettings,
 } from "./task-views.js";
+import { setupTaskFieldFilters, type TaskFieldFilterProblem } from "./task-field-filters.js";
 
 export type Card = {
   id: number; number: string; title: string; statusId: number; status: string;
   completed: boolean; version: number; assigneeId: number | null; assigneeEmail: string | null; archived: boolean;
   kind: TaskKind; parentId: number | null;
-  assignedToMe: boolean; createdByMe: boolean; watching: boolean;
+  assignedToMe: boolean; createdByMe: boolean; watching: boolean; watchingManually: boolean;
   dueDate: string | null; overdue: boolean;
 };
 type LinkedDocument = { documentId: number; title: string };
@@ -37,6 +38,9 @@ type Detail = Card & TaskDependencies & {
   dateValues: TaskFieldValue[];
   textValues: TaskFieldValue[];
   numberValues: TaskFieldValue[];
+  checkboxValues: TaskFieldValue[];
+  listValues: TaskFieldValue[];
+  employeeValues: TaskFieldValue[];
   parent: RelatedTask | null;
   children: RelatedTask[];
   documents: LinkedDocument[];
@@ -53,6 +57,9 @@ type Detail = Card & TaskDependencies & {
     dateChanges?: TaskFieldChange[];
     textChanges?: TaskFieldChange[];
   numberChanges?: TaskFieldChange[];
+  checkboxChanges?: TaskFieldChange[];
+  listChanges?: TaskFieldChange[];
+  employeeChanges?: TaskFieldChange[];
     descriptionChange?: { from: string; to: string };
   }[];
 };
@@ -62,16 +69,22 @@ type Page = {
   dateFields: TaskField[];
   textFields: TaskField[];
   numberFields: TaskField[];
+  checkboxFields: TaskField[];
+  listFields: TaskField[];
+  employeeFields: TaskField[];
+  employeeOptions: TaskChoice[];
+  fieldFilterProblems?: TaskFieldFilterProblem[];
 };
-type TaskFilters = Pick<TaskViewSettings, "completion" | "mine" | "unassigned" | "archived"> & {
+type TaskFilters = Pick<TaskViewSettings, "completion" | "mine" | "unassigned" | "archived" | "fieldFilters"> & {
   query: string; searchArchive: boolean;
 };
-function taskFilterSearch({ completion, mine, unassigned, archived, query, searchArchive }: TaskFilters) {
+function taskFilterSearch({ completion, mine, unassigned, archived, fieldFilters, query, searchArchive }: TaskFilters) {
   const search = new URLSearchParams();
   if (completion) search.set("completion", completion);
   if (mine) search.set("mine", mine);
   if (unassigned) search.set("assignee", "unassigned");
   if (query) search.set("q", query);
+  if (fieldFilters.length) search.set("fieldFilters", JSON.stringify(fieldFilters));
   if (query && searchArchive) search.set("archive", "all");
   else if (archived) search.set("archive", "archived");
   return search;
@@ -82,13 +95,18 @@ type SpaceTasks = TaskViewSettings & {
   page?: Page; card?: Detail; views?: TaskViewCatalog; reopenView?: boolean; documentResults?: LinkedDocument[];
   pendingCard?: { id: number; commentId?: number };
 };
-type TaskEdits = { title?: string; description?: string; statusId?: number; assigneeId?: number; dateValues?: TaskFieldInput[]; textValues?: TaskFieldInput[]; numberValues?: TaskFieldInput[] };
+type TaskEdits = { title?: string; description?: string; statusId?: number; assigneeId?: number; dateValues?: TaskFieldInput[]; textValues?: TaskFieldInput[]; numberValues?: TaskFieldInput[]; checkboxValues?: TaskFieldInput[]; listValues?: TaskFieldInput[]; employeeValues?: TaskFieldInput[] };
+
+const taskDefinitions = (page: Page) => [...page.dateFields, ...page.textFields, ...page.numberFields, ...page.checkboxFields, ...page.listFields,
+  ...page.employeeFields.map(field => ({ ...field, options: page.employeeOptions }))];
 const taskViewsRoute = (spaceId: string) => `/api/spaces/${spaceId}/task-views`;
 const unassignedLabel = "Без исполнителя";
 const taskKindLabels: Record<TaskKind, string> = { task: "Задача", epic: "Эпик", subtask: "Подзадача" };
 const taskKindObjects: Record<TaskKind, string> = { task: "задачу", epic: "эпик", subtask: "подзадачу" };
 
 const errors: Record<string, string> = {
+  "task-field-filter": "Проверьте значение и условие фильтра по полю.",
+  "task-field-filter-unavailable": "Поле фильтра больше недоступно. Обновите список и исправьте условие.",
   "task-space-code": "Начните код с латинской буквы. Можно использовать до 16 букв и цифр.",
   "task-space-code-exists": "Этот код уже используется в другом пространстве.",
   "task-space-code-locked": "Код уже закреплён за созданными карточками. Обновите список.",
@@ -164,6 +182,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     state.hiddenColumns = columns;
     render();
   });
+  const fieldFiltersPanel = setupTaskFieldFilters(fieldFilters => {
+    void run(scope => loadPage(scope, undefined, { fieldFilters }), "Не удалось применить фильтр по полю.", fieldFiltersPanel.message);
+  });
   const controls = [refresh, more, titleInput, statusInput, assigneeInput, filter, mineFilter, watchButton, muteNotifications, archiveFilter, archiveButton, assigneeFilter,
     documentQuery, createKind, createChild, layoutSelect, ...viewPanel.controls, ...createParent.controls, ...editParent.controls, ...dependencies.controls,
     ...[settings, create, edit, documentSearch, parentForm].map(form => form.querySelector<HTMLButtonElement>('button[type="submit"]')!)];
@@ -218,18 +239,23 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   function cardFieldValues(card: Detail): TypedFieldValue[] {
     return [...card.dateValues.map(field => ({ ...field, type: "date" as const })),
       ...card.textValues.map(field => ({ ...field, type: "text" as const })),
-      ...card.numberValues.map(field => ({ ...field, type: "number" as const }))];
+      ...card.numberValues.map(field => ({ ...field, type: "number" as const })),
+      ...card.checkboxValues.map(field => ({ ...field, type: "checkbox" as const })),
+      ...card.listValues.map(field => ({ ...field, type: "list" as const })),
+      ...card.employeeValues.map(field => ({ ...field, type: "employee" as const }))];
   }
 
   function render(commentId?: number) {
     const page = state?.page;
     const card = state?.card;
+    const filterProblems = page?.fieldFilterProblems ?? [];
+    const blocked = filterProblems.length > 0;
     refresh.hidden = !state;
     area.hidden = !page;
     settings.hidden = !page?.canManage || page.locked;
     workflow.setRoute(state && page?.canManage && page.code ? state.route + "/transitions" : undefined);
     fieldSettings(state && page?.canManage ? "/api/spaces/" + state.id + "/task-fields" : undefined,
-      page ? [...page.dateFields, ...page.textFields, ...page.numberFields] : []);
+      page ? taskDefinitions(page) : []);
     create.hidden = page?.role !== "editor" || !page.code || Boolean(state?.archived);
     filterField.hidden = !page?.code || !(page.role || page.canManage);
     filter.value = state?.completion ?? "";
@@ -245,30 +271,31 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     area.dataset.layout = showBoard ? "board" : "table";
     const hiddenColumns = state?.hiddenColumns ?? [];
     viewPanel.render(page ? state?.views : undefined, hiddenColumns);
+    fieldFiltersPanel.render(page?.code && (page.role || page.canManage) ? taskDefinitions(page) : undefined, state?.fieldFilters ?? [], filterProblems);
     more.hidden = !page?.next;
-    empty.hidden = !page || page.tasks.length > 0;
+    empty.hidden = blocked || !page || page.tasks.length > 0;
     if (page) {
       empty.textContent = !page.role ? "Назначьте роль в пространстве, чтобы открыть карточки."
         : !page.code ? "Для создания задач нужен код пространства."
         : state?.query ? "Совпадений в задачах нет."
-        : state?.completion || state?.unassigned || state?.mine ? "Нет задач по выбранным фильтрам."
+        : state?.completion || state?.unassigned || state?.mine || state?.fieldFilters.length ? "Нет задач по выбранным фильтрам."
         : state?.archived ? "В архиве пока нет задач." : "В рабочем списке пока нет задач.";
     }
-    const cards = page?.tasks ?? [];
+    const cards = blocked ? [] : page?.tasks ?? [];
     table.hidden = showBoard || cards.length === 0;
     for (const column of tableColumns) column.hidden = hiddenColumns.includes(column.dataset.taskColumn as TaskColumn);
     const bulkEditor = active && !showBoard && page?.role === "editor";
     list.replaceChildren(...(table.hidden ? [] : cards.map(item => renderTableRow(item, hiddenColumns, card?.id, bulkEditor))));
     const bulkSearch = state ? taskFilterSearch(state) : undefined;
-    bulk.render(active && state && page?.role && page.code && !showBoard ? {
+    bulk.render(active && state && page?.role && page.code && !showBoard && !blocked ? {
       route: state.route + "/bulk",
       search: bulkSearch?.size ? "?" + bulkSearch : "",
       editor: bulkEditor,
       hasCards: cards.length > 0,
       statuses: page.workflow?.statuses ?? [],
-      fields: [...page.dateFields, ...page.textFields, ...page.numberFields].filter(field => !field.hidden && !field.archived),
+      fields: taskDefinitions(page).filter(field => !field.hidden && !field.archived),
     } : undefined);
-    board.render(showBoard ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor");
+    board.render(showBoard && !blocked ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor");
     cardPanel.hidden = !card;
     const taskRoute = card && page?.role ? `${state!.route}/${card.id}` : undefined;
     discussion.show(taskRoute ? taskRoute + "/comments" : undefined, card?.archived, commentId, card?.attachmentMaxBytes);
@@ -276,8 +303,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (taskRoute && card && page?.role === "editor") copy.render(taskRoute + "/copy", { ...card, values: cardFieldValues(card) });
     else copy.render();
     watchButton.hidden = !card || !page?.role;
-    watchButton.textContent = card?.watching ? "Наблюдаю" : "Наблюдать";
-    watchButton.setAttribute("aria-pressed", String(Boolean(card?.watching)));
+    watchButton.textContent = card?.watchingManually ? "Снять личное наблюдение"
+      : card?.watching ? "Наблюдаю через поле · включить личное наблюдение" : "Наблюдать";
+    watchButton.setAttribute("aria-pressed", String(Boolean(card?.watchingManually)));
     notificationPreference.hidden = !card || !page?.role;
     muteNotifications.checked = Boolean(card?.notificationsMuted);
     archiveButton.hidden = !card || page?.role !== "editor";
@@ -295,14 +323,22 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     due.hidden = !card?.dueDate;
     due.textContent = card?.dueDate ? taskDeadlineLabel(card.dueDate, card.overdue) : "";
     due.classList.toggle("task-overdue", Boolean(card?.overdue));
-    const visibleFields = card ? cardFieldValues(card).filter(field => field.value !== null) : [];
+    const visibleFields = card ? cardFieldValues(card).filter(field => Array.isArray(field.value) ? field.value.length : field.value !== null) : [];
     visibleFields.sort((a, b) => a.position - b.position || a.id - b.id);
     fieldList.hidden = visibleFields.length === 0 || !edit.hidden;
     fieldList.replaceChildren(...visibleFields.flatMap(field => {
       const name = document.createElement("dt");
       name.textContent = field.name;
       const value = document.createElement("dd");
-      value.textContent = field.type === "date" ? taskDateLabel(field.value!) : field.value;
+      if (Array.isArray(field.value)) {
+        value.textContent = field.value.map(id => {
+          const option = field.options?.find(item => item.id === id);
+          return (option?.name ?? String(id)) + (option?.excluded ? " (исключён, замените)" : "");
+        }).join(", ");
+      } else if (field.value !== null) {
+        value.textContent = field.type === "date" ? taskDateLabel(field.value)
+          : field.type === "checkbox" ? taskCheckboxLabel(field.value) : field.value;
+      }
       return [name, value];
     }));
     renderHierarchy(card);
@@ -377,10 +413,18 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       }
       if (version.descriptionChange) entry.append(renderTextChange("Описание изменено", version.descriptionChange));
       for (const field of version.textChanges ?? []) entry.append(renderTextChange(field.name, field));
-      for (const field of version.numberChanges ?? []) {
+      for (const field of [...(version.numberChanges ?? []), ...(version.listChanges ?? []), ...(version.employeeChanges ?? [])]) {
         const change = document.createElement("div");
         change.className = "task-note";
         change.textContent = `${field.name} · ${field.from ?? "Пусто"} → ${field.to ?? "Пусто"}`;
+        if (field.reason === "edit-access-revoked") change.textContent += " · Снято при отзыве права редактирования";
+        entry.append(change);
+      }
+      for (const field of version.checkboxChanges ?? []) {
+        const change = document.createElement("div");
+        change.className = "task-note";
+        const label = (value: string | null) => value === null ? "Пусто" : taskCheckboxLabel(value);
+        change.textContent = `${field.name} · ${label(field.from)} → ${label(field.to)}`;
         entry.append(change);
       }
       for (const date of version.dateChanges ?? []) {
@@ -575,6 +619,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     for (const control of searchControls) control.disabled = true;
     editFields.setBusy(true);
     board.setBusy(true);
+    fieldFiltersPanel.setBusy(true);
+    fieldFiltersPanel.message.textContent = "";
     board.showMessage("");
     message.textContent = "";
     editMessage.textContent = "";
@@ -595,14 +641,20 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       }
       const payload = (error as { payload?: { fieldName?: string } } | undefined)?.payload;
       const field = payload?.fieldName ?? "Поле";
-      const text = code === "task-date-required" || code === "task-text-required" || code === "task-number-required" ? "Заполните поле «" + field + "»."
+      const text = code.endsWith("-required") ? "Заполните поле «" + field + "»."
         : code === "task-date-value" ? "Проверьте дату в поле «" + field + "»."
         : code === "task-text-value" ? "Проверьте длину текста в поле «" + field + "»."
         : code === "task-number-value" ? "Проверьте число в поле «" + field + "»."
-        : code === "task-date-field" || code === "task-text-field" || code === "task-number-field" ? "Набор полей изменился. Обновите карточку и проверьте введённые значения."
+        : code === "task-checkbox-value" ? "Выберите «Да» или «Нет» в поле «" + field + "»."
+        : code === "task-list-value" ? "Выберите действующие варианты в поле «" + field + "»."
+        : code === "task-list-limit" ? "Оставьте одно значение в поле «" + field + "»."
+        : code === "task-employee-value" ? "Выберите действующих редакторов в поле «" + field + "»."
+        : code === "task-employee-limit" ? "Оставьте одного сотрудника в поле «" + field + "»."
+        : code.endsWith("-field") ? "Набор полей изменился. Обновите карточку и проверьте введённые значения."
         : errors[code] ?? fallback;
       if (feedback === board.feedback && scope.page) board.showMessage(text);
       else if (feedback === viewPanel.message && scope.views) feedback.textContent = text;
+      else if (feedback === fieldFiltersPanel.message) feedback.textContent = text;
       else (cardPanel.hidden || feedback === board.feedback ? message : feedback).textContent = text;
     } finally {
       if (state === scope) {
@@ -619,6 +671,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         for (const control of searchControls) control.disabled = false;
         editFields.setBusy(false);
         board.setBusy(false);
+        fieldFiltersPanel.setBusy(false);
         const pending = scope.pendingCard;
         scope.pendingCard = undefined;
         const reopen = scope.reopenView;
@@ -631,8 +684,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
 
   async function loadPage(scope: SpaceTasks, before?: number, filters: Partial<TaskFilters> = {}, openedView?: TaskViewCatalog) {
     const { completion = scope.completion, mine = scope.mine, unassigned = scope.unassigned, archived = scope.archived,
-      query = scope.query, searchArchive = scope.searchArchive } = filters;
-    const search = taskFilterSearch({ completion, mine, unassigned, archived, query, searchArchive });
+      fieldFilters = scope.fieldFilters, query = scope.query, searchArchive = scope.searchArchive } = filters;
+    const search = taskFilterSearch({ completion, mine, unassigned, archived, fieldFilters, query, searchArchive });
     if (before) search.set("before", String(before));
     const page = await api<Page>(scope.route + (search.size ? "?" + search : ""));
     if (state !== scope) return;
@@ -645,11 +698,11 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (state !== scope) return;
       openedView = catalog;
       const preset = viewSettings(catalog);
-      if (preset.completion !== completion || preset.mine !== mine || preset.unassigned !== unassigned || preset.archived !== archived) {
+      if (preset.completion !== completion || preset.mine !== mine || preset.unassigned !== unassigned || preset.archived !== archived || preset.fieldFilters.length) {
         return loadPage(scope, undefined, { ...preset, query, searchArchive }, catalog);
       }
     }
-    if (before && scope.page && page.role) {
+    if (before && scope.page && page.role && !page.fieldFilterProblems?.length) {
       if (page.workflow?.version !== scope.page.workflow?.version) return loadPage(scope, undefined, filters, openedView);
       page.tasks = [...scope.page.tasks, ...page.tasks];
     }
@@ -659,6 +712,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     scope.mine = mine;
     scope.unassigned = unassigned;
     scope.archived = archived;
+    scope.fieldFilters = fieldFilters;
     scope.query = query;
     scope.searchArchive = searchArchive;
     scope.views = catalog;
@@ -673,7 +727,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   }
 
   function viewSettings(catalog: TaskViewCatalog) {
-    return catalog.views.find(view => view.id === catalog.selectedId)?.settings ?? standardTaskView;
+    const preset = catalog.views.find(view => view.id === catalog.selectedId)?.settings;
+    return preset ? { ...preset, fieldFilters: preset.fieldFilters ?? [] } : standardTaskView;
   }
 
   function changeView(action: TaskViewAction) {
@@ -683,6 +738,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       const settings: TaskViewSettings = {
         layout: scope.archived ? "table" : scope.layout, completion: scope.completion, archived: scope.archived,
         mine: scope.mine, unassigned: scope.unassigned, hiddenColumns: scope.hiddenColumns,
+        fieldFilters: scope.fieldFilters,
       };
       let catalog: TaskViewCatalog;
       try {
@@ -746,7 +802,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (index >= 0) {
       if (matches) items[index] = card;
       else items.splice(index, 1);
-    } else if (created && matches && !scope.query) {
+    } else if (created && matches && !scope.query && !scope.fieldFilters.length) {
       items.unshift(card);
     }
     scope.page.locked = true;
@@ -774,7 +830,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     assigneeInput.replaceChildren(new Option(unassignedLabel, "0"),
       ...card.assignees.map(person => new Option(person.email, String(person.id))));
     assigneeInput.value = String(card.assigneeId ?? 0);
-    editFields.render(cardFieldValues(card));
+    editFields.render(cardFieldValues(card).map(field => field.type === "employee"
+      ? { ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email })) } : field));
     editFields.setBusy(scope.busy);
     updateList(scope, card);
     render(commentId);
@@ -831,13 +888,19 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const assignee = assigneeInput.value;
     if (assignee && Number(assignee) !== (card.assigneeId ?? 0)) changes.assigneeId = Number(assignee);
     const changed = (type: TaskFieldType, fields: TaskFieldValue[]) => editFields.values(type)
-      .filter(value => fields.some(field => field.id === value.id && field.value !== value.value));
+      .filter(value => fields.some(field => field.id === value.id && !sameTaskFieldValue(field.value, value.value)));
     const dates = changed("date", card.dateValues);
     const text = changed("text", card.textValues);
     const numbers = changed("number", card.numberValues);
+    const checkboxes = changed("checkbox", card.checkboxValues);
+    const lists = changed("list", card.listValues);
+    const employees = changed("employee", card.employeeValues);
     if (dates.length) changes.dateValues = dates;
     if (text.length) changes.textValues = text;
     if (numbers.length) changes.numberValues = numbers;
+    if (checkboxes.length) changes.checkboxValues = checkboxes;
+    if (lists.length) changes.listValues = lists;
+    if (employees.length) changes.employeeValues = employees;
     return changes;
   }
 
@@ -852,7 +915,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (changes.assigneeId === 0 || scope.card?.assignees.some(person => person.id === changes.assigneeId)) {
       assigneeInput.value = String(changes.assigneeId);
     }
-    editFields.apply([...(changes.dateValues ?? []), ...(changes.textValues ?? []), ...(changes.numberValues ?? [])]);
+    editFields.apply([...(changes.dateValues ?? []), ...(changes.textValues ?? []), ...(changes.numberValues ?? []), ...(changes.checkboxValues ?? []), ...(changes.listValues ?? []), ...(changes.employeeValues ?? [])]);
   }
 
   function changeDependency(taskId: number, direction: DependencyDirection, linked: boolean) {
@@ -957,7 +1020,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
 
   function renderCreateFields(preserve = true) {
     const page = state?.page;
-    const fields = page ? [...page.dateFields, ...page.textFields, ...page.numberFields] : [];
+    const fields = page ? taskDefinitions(page) : [];
     const visible = fields.filter(field => field.kind === createKind.value && !field.hidden && !field.archived);
     createFields.render(visible.map(field => ({ ...field, value: null })), preserve ? createFields.values() : []);
     createFields.setBusy(Boolean(state?.busy));
@@ -1053,15 +1116,18 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const dateValues = createFields.values("date").filter(field => field.value !== null);
     const textValues = createFields.values("text").filter(field => field.value !== null);
     const numberValues = createFields.values("number").filter(field => field.value !== null);
+    const checkboxValues = createFields.values("checkbox").filter(field => field.value !== null);
+    const listValues = createFields.values("list");
+    const employeeValues = createFields.values("employee");
     void run(async scope => {
-      const card = await api<Card>(scope.route, { title: newTitle, description, kind, parentId, dateValues, textValues, numberValues });
+      const card = await api<Card>(scope.route, { title: newTitle, description, kind, parentId, dateValues, textValues, numberValues, checkboxValues, listValues, employeeValues });
       if (state !== scope) return;
       create.reset();
       setCreateKind("task");
       updateList(scope, card, true);
       render();
       try {
-        if (scope.query) await loadPage(scope);
+        if (scope.query || scope.fieldFilters.length) await loadPage(scope);
         if (state !== scope) return;
         await openCard(scope, card.id);
         if (state === scope && active) title.focus();
@@ -1091,7 +1157,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         });
         scope.card = { ...card, ...saved, description: changes.description ?? card.description,
           dateValues: updated(card.dateValues, changes.dateValues), textValues: updated(card.textValues, changes.textValues),
-          numberValues: updated(card.numberValues, changes.numberValues) };
+          numberValues: updated(card.numberValues, changes.numberValues),
+          checkboxValues: updated(card.checkboxValues, changes.checkboxValues), listValues: updated(card.listValues, changes.listValues),
+          employeeValues: updated(card.employeeValues.map(field => ({ ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email })) })), changes.employeeValues) };
         updateList(scope, saved);
         render();
       } catch (error) {
@@ -1106,7 +1174,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         return;
       }
       try {
-        if (filterChanged || scope.query) await loadPage(scope);
+        if (filterChanged || scope.query || scope.fieldFilters.length) await loadPage(scope);
         if (state !== scope || !scope.page?.role) return;
         await openCard(scope, card.id);
       } catch {
@@ -1120,9 +1188,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const card = origin?.card;
     if (!card || origin.busy || !origin.page?.role) return;
     await run(async scope => {
-      const { watching } = await api<{ watching: boolean }>(`${scope.route}/${card.id}/watch`, { watching: !card.watching }, "PUT");
+      const following = await api<Pick<Card, "watching" | "watchingManually">>(`${scope.route}/${card.id}/watch`, { watching: !card.watchingManually }, "PUT");
       if (state !== scope) return;
-      scope.card = { ...card, watching };
+      scope.card = { ...card, ...following };
       updateList(scope, scope.card);
       render();
       if (scope.mine === "watching") {

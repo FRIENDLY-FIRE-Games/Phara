@@ -33,6 +33,14 @@ const errors: Record<string, string> = {
   "task-text-field": "Настройки полей изменились. Выберите пространство заново.",
   "task-number-field": "Настройки полей изменились. Выберите пространство заново.",
   "task-number-value": "Проверьте значение числового поля.",
+  "task-checkbox-field": "Настройки полей изменились. Выберите пространство заново.",
+  "task-checkbox-value": "Выберите «Да» или «Нет».",
+  "task-list-field": "Настройки полей изменились. Выберите пространство заново.",
+  "task-list-value": "Выберите действующие варианты целевого списка.",
+  "task-list-limit": "В целевом поле можно выбрать только один вариант.",
+  "task-employee-field": "Настройки полей изменились. Выберите пространство заново.",
+  "task-employee-value": "Выберите действующих редакторов целевого пространства.",
+  "task-employee-limit": "В целевом поле можно выбрать только одного сотрудника.",
 };
 
 export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) => void, refresh: (id: number) => void) {
@@ -67,7 +75,7 @@ export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) 
   function showError(error: unknown, fallback: string) {
     const code = error instanceof Error ? error.message : "";
     const name = (error as { payload?: { fieldName?: string } } | undefined)?.payload?.fieldName;
-    feedback.textContent = code === "task-date-required" || code === "task-text-required" || code === "task-number-required"
+    feedback.textContent = name && code.endsWith("-required")
       ? "Заполните обязательное поле" + (name ? " «" + name + "»." : ".")
       : errors[code] ?? fallback;
   }
@@ -75,7 +83,7 @@ export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) 
   function showFields(targetFields: TaskField[], sourceValues: TypedFieldValue[]) {
     values.render(targetFields.map(field => ({ ...field, value: null })));
     for (const field of targetFields) {
-      const earlier = sourceValues.filter(value => value.type === field.type && value.value !== null);
+      const earlier = sourceValues.filter(value => value.type === field.type && (Array.isArray(value.value) ? value.value.length : value.value !== null));
       if (!earlier.length) continue;
       const input = fields.querySelector<HTMLElement>("[data-field-id='" + field.id + "']")!;
       const label = document.createElement("label");
@@ -84,9 +92,19 @@ export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) 
       choice.replaceChildren(new Option("Ввести значение вручную", ""),
         ...earlier.map(value => new Option(value.name, String(value.id))));
       choice.addEventListener("change", () => {
-        values.apply([{ id: field.id, value: earlier.find(value => value.id === Number(choice.value))?.value ?? null }]);
+        const source = earlier.find(value => value.id === Number(choice.value));
+        if (field.type === "list") {
+          const sourceLabels = Array.isArray(source?.value) ? source.value.map(id => source.options?.find(option => option.id === id)?.name) : [];
+          const hint = sourceLabels.filter(Boolean).join(", ");
+          choice.title = hint;
+          mapping.textContent = hint ? "В источнике: " + hint + ". Выберите варианты в целевом списке." : "";
+          return;
+        }
+        values.apply([{ id: field.id, value: source?.value ?? null }]);
       });
-      label.append(choice);
+      const mapping = document.createElement("span");
+      mapping.className = "task-note";
+      label.append(choice, mapping);
       input.parentElement!.before(label);
     }
   }
@@ -146,7 +164,8 @@ export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) 
     try {
       const options = await api<CopyOptions>(run.route + "?target=" + space);
       if (draft !== run) return;
-      showFields(options.fields ?? [], run.card.values);
+      showFields((options.fields ?? []).map(field => field.type === "employee"
+        ? { ...field, options: (options.assignees ?? []).map(person => ({ id: person.id, name: person.email })) } : field), run.card.values);
       assignee.replaceChildren(new Option("Без исполнителя", ""),
         ...(options.assignees ?? []).map(person => new Option(person.email, String(person.id))));
       const needsParent = run.card.kind === "subtask";
@@ -173,6 +192,9 @@ export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) 
       targetSpaceId: Number(target.value), sourceVersion: run.card.version, title: title.value,
       description: description.value, assigneeId: Number(assignee.value), parentId: parent.value(),
       dateValues: values.values("date"), textValues: values.values("text"), numberValues: values.values("number"),
+      checkboxValues: values.values("checkbox"),
+      listValues: values.values("list"),
+      employeeValues: values.values("employee"),
       attachmentIds: new FormData(form).getAll("attachment").map(Number),
     };
     const body = JSON.stringify(payload);

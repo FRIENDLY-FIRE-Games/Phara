@@ -249,10 +249,13 @@
                     <summary>Поля карточек и сроки</summary>
                     <label>Поле карточки <select id="task-field-select"></select></label>
                     <form id="task-field-form">
-                      <label>Тип поля <select name="type"><option value="date">Дата</option><option value="text">Текст</option><option value="number">Число</option></select></label>
+                      <label>Тип поля <select name="type"><option value="date">Дата</option><option value="text">Текст</option><option value="number">Число</option><option value="checkbox">Флажок</option><option value="list">Список</option><option value="employee">Сотрудник</option></select></label>
                       <label>Тип карточки <select name="kind"><option value="task">Задача</option><option value="epic">Эпик</option><option value="subtask">Подзадача</option></select></label>
                       <label>Название поля <input name="name" maxlength="100" required></label>
                       <label>Позиция <input name="position" type="number" min="1" max="10000" step="1" required></label>
+                      <label class="checkbox" hidden><input name="multiple" type="checkbox"> Разрешить несколько значений</label>
+                      <label class="checkbox" hidden><input name="watch" type="checkbox"> Добавлять выбранных сотрудников в наблюдатели</label>
+                      <fieldset id="task-list-option-settings" hidden><legend>Варианты списка</legend><div></div><button type="button">Добавить вариант</button></fieldset>
                       <label class="checkbox"><input name="required" type="checkbox"> Обязательное поле</label>
                       <label class="checkbox"><input name="hidden" type="checkbox"> Скрыть поле</label>
                       <label class="checkbox"><input name="archived" type="checkbox"> Архивировать поле</label>
@@ -343,6 +346,22 @@
                       <input id="task-assignee-filter" type="checkbox"> Только без исполнителя
                     </label>
                   </div>
+                  <details id="task-field-filters" hidden>
+                    <summary>Фильтры по полям карточек</summary>
+                    <p class="task-note">Карточка должна соответствовать всем условиям. Чтобы сохранить их в виде, используйте настройки вида.</p>
+                    <p class="feedback" role="status" data-filter-warning hidden></p>
+                    <ul data-filter-conditions></ul>
+                    <form>
+                      <label>Поле <select name="field" required></select></label>
+                      <label>Условие <select name="operator"></select></label>
+                      <label data-filter-value>Значение</label>
+                      <div class="task-view-actions">
+                        <button type="submit">Добавить условие</button>
+                        <button type="button" class="button-quiet" data-filter-cancel hidden>Отменить замену</button>
+                      </div>
+                    </form>
+                    <p class="feedback" data-filter-message role="status"></p>
+                  </details>
                   <p id="task-empty" class="task-note" hidden></p>
                   <form id="task-filter-search" role="search" aria-label="Поиск задач в пространстве" hidden>
                     <label>Номер, название или описание <input name="query" type="search" maxlength="200"></label>
@@ -368,6 +387,9 @@
                       <label hidden>Новая дата, пустое значение очистит поле <input type="date" name="date"></label>
                       <label hidden>Новый текст, пустое значение очистит поле <textarea name="text" rows="2" maxlength="10000"></textarea></label>
                       <label hidden>Новое число, пустое значение очистит поле <input name="number" inputmode="decimal" maxlength="32"></label>
+                      <label hidden>Новое значение <select name="checkbox"><option value="">Не заполнено</option><option value="true">Да</option><option value="false">Нет</option></select></label>
+                      <label hidden>Операция <select name="choice-mode"><option value="replace">Заменить</option><option value="add">Добавить</option><option value="remove">Снять</option></select></label>
+                      <label id="task-bulk-choice-values" hidden>Значения</label>
                       <button type="submit">Предпросмотр</button>
                     </form>
                     <section id="task-bulk-preview" aria-label="Предпросмотр массового действия" hidden>

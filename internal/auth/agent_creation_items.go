@@ -129,8 +129,9 @@ func (q *agentQueue) saveCreationItem(ctx context.Context, tx pgx.Tx, claim agen
 	dates, _ := agentTaskFieldInputs(proposal.DateValues)
 	text, _ := agentTaskFieldInputs(proposal.TextValues)
 	numbers, _ := agentTaskFieldInputs(proposal.NumberValues)
+	checkboxes, _ := agentTaskFieldInputs(proposal.CheckboxValues)
 	input := taskCreateInput{Title: proposal.Title, Description: proposal.Description, Kind: proposal.Kind, ParentID: parent,
-		DateValues: dates, TextValues: text, NumberValues: numbers}
+		DateValues: dates, TextValues: text, NumberValues: numbers, CheckboxValues: checkboxes, ListValues: proposal.ListValues, EmployeeValues: proposal.EmployeeValues}
 	if proposal.AssigneeID != nil {
 		input.assigneeID = *proposal.AssigneeID
 	}
@@ -179,15 +180,18 @@ func (q *agentQueue) saveCreationItem(ctx context.Context, tx pgx.Tx, claim agen
 }
 
 type agentCreationResolution struct {
-	SkipDecision string               `json:"skipDecision"`
-	Attempt      int                  `json:"attempt"`
-	ParentTaskID int64                `json:"parentTaskId"`
-	UseTaskID    int64                `json:"useTaskId"`
-	CreateAnyway bool                 `json:"createAnyway"`
-	AssigneeID   *int64               `json:"assigneeId"`
-	DateValues   []agentTaskFieldEdit `json:"dateValues"`
-	TextValues   []agentTaskFieldEdit `json:"textValues"`
-	NumberValues []agentTaskFieldEdit `json:"numberValues"`
+	SkipDecision   string               `json:"skipDecision"`
+	Attempt        int                  `json:"attempt"`
+	ParentTaskID   int64                `json:"parentTaskId"`
+	UseTaskID      int64                `json:"useTaskId"`
+	CreateAnyway   bool                 `json:"createAnyway"`
+	AssigneeID     *int64               `json:"assigneeId"`
+	DateValues     []agentTaskFieldEdit `json:"dateValues"`
+	TextValues     []agentTaskFieldEdit `json:"textValues"`
+	NumberValues   []agentTaskFieldEdit `json:"numberValues"`
+	CheckboxValues []agentTaskFieldEdit `json:"checkboxValues"`
+	ListValues     []taskChoiceInput    `json:"listValues"`
+	EmployeeValues []taskChoiceInput    `json:"employeeValues"`
 }
 
 func mergeAgentCreationValues(existing, changes []agentTaskFieldEdit) []agentTaskFieldEdit {
@@ -215,7 +219,7 @@ func (q *agentQueue) resolveCreation(w http.ResponseWriter, r *http.Request) {
 		if !readJSON(w, r, &input, 32<<10) {
 			return errCLIResponse
 		}
-		changes := input.AssigneeID != nil || len(input.DateValues)+len(input.TextValues)+len(input.NumberValues) > 0
+		changes := input.AssigneeID != nil || len(input.DateValues)+len(input.TextValues)+len(input.NumberValues)+len(input.CheckboxValues)+len(input.ListValues)+len(input.EmployeeValues) > 0
 		skip := input.SkipDecision != ""
 		reparent := input.ParentTaskID != 0
 		if input.ParentTaskID < 0 || (skip && (input.Attempt < 1 || (input.SkipDecision != "confirm" && input.SkipDecision != "keep"))) ||
@@ -226,7 +230,7 @@ func (q *agentQueue) resolveCreation(w http.ResponseWriter, r *http.Request) {
 			(input.UseTaskID != 0 && (input.CreateAnyway || changes)) || (!input.CreateAnyway && !changes && input.UseTaskID == 0 && !skip && !reparent) {
 			return errAgentInput
 		}
-		for _, fields := range [][]agentTaskFieldEdit{input.DateValues, input.TextValues, input.NumberValues} {
+		for _, fields := range [][]agentTaskFieldEdit{input.DateValues, input.TextValues, input.NumberValues, input.CheckboxValues} {
 			if _, valid := agentTaskFieldInputs(fields); !valid {
 				return errAgentInput
 			}
@@ -341,6 +345,9 @@ func (q *agentQueue) resolveCreation(w http.ResponseWriter, r *http.Request) {
 			proposal.DateValues = mergeAgentCreationValues(proposal.DateValues, input.DateValues)
 			proposal.TextValues = mergeAgentCreationValues(proposal.TextValues, input.TextValues)
 			proposal.NumberValues = mergeAgentCreationValues(proposal.NumberValues, input.NumberValues)
+			proposal.CheckboxValues = mergeAgentCreationValues(proposal.CheckboxValues, input.CheckboxValues)
+			proposal.ListValues = mergeAgentChoices(proposal.ListValues, input.ListValues)
+			proposal.EmployeeValues = mergeAgentChoices(proposal.EmployeeValues, input.EmployeeValues)
 			if input.AssigneeID != nil {
 				proposal.AssigneeID = input.AssigneeID
 			}

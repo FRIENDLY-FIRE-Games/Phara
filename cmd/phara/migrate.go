@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const schemaVersion = 49
+const schemaVersion = 52
 
 //go:embed migrations/001_bootstrap.sql
 var migration001 string
@@ -157,6 +157,15 @@ var migration048 string
 
 //go:embed migrations/049_task_number_fields.sql
 var migration049 string
+
+//go:embed migrations/050_task_checkbox_fields.sql
+var migration050 string
+
+//go:embed migrations/051_task_list_fields.sql
+var migration051 string
+
+//go:embed migrations/052_task_employee_fields.sql
+var migration052 string
 
 func migrate(ctx context.Context, db *pgxpool.Pool) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
@@ -409,6 +418,21 @@ func migrate(ctx context.Context, db *pgxpool.Pool) error {
 		if version <= 48 {
 			if _, err := tx.Exec(ctx, migration049); err != nil {
 				return fmt.Errorf("migration 049: %w", err)
+			}
+		}
+		if version <= 49 {
+			if _, err := tx.Exec(ctx, migration050); err != nil {
+				return fmt.Errorf("migration 050: %w", err)
+			}
+		}
+		if version <= 50 {
+			if _, err := tx.Exec(ctx, migration051); err != nil {
+				return fmt.Errorf("migration 051: %w", err)
+			}
+		}
+		if version <= 51 {
+			if _, err := tx.Exec(ctx, migration052); err != nil {
+				return fmt.Errorf("migration 052: %w", err)
 			}
 		}
 		return checkSchema(ctx, tx)

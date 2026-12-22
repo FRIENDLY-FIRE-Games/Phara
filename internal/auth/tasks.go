@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -25,37 +26,41 @@ var (
 )
 
 type taskCard struct {
-	ID            int64   `json:"id"`
-	Number        string  `json:"number"`
-	Title         string  `json:"title"`
-	StatusID      int64   `json:"statusId"`
-	Status        string  `json:"status"`
-	Completed     bool    `json:"completed"`
-	Version       int64   `json:"version"`
-	AssigneeID    *int64  `json:"assigneeId"`
-	AssigneeEmail *string `json:"assigneeEmail"`
-	Archived      bool    `json:"archived"`
-	Kind          string  `json:"kind"`
-	ParentID      *int64  `json:"parentId"`
-	AssignedToMe  bool    `json:"assignedToMe"`
-	CreatedByMe   bool    `json:"createdByMe"`
-	Watching      bool    `json:"watching"`
-	DueDate       *string `json:"dueDate"`
-	Overdue       bool    `json:"overdue"`
+	ID               int64   `json:"id"`
+	Number           string  `json:"number"`
+	Title            string  `json:"title"`
+	StatusID         int64   `json:"statusId"`
+	Status           string  `json:"status"`
+	Completed        bool    `json:"completed"`
+	Version          int64   `json:"version"`
+	AssigneeID       *int64  `json:"assigneeId"`
+	AssigneeEmail    *string `json:"assigneeEmail"`
+	Archived         bool    `json:"archived"`
+	Kind             string  `json:"kind"`
+	ParentID         *int64  `json:"parentId"`
+	AssignedToMe     bool    `json:"assignedToMe"`
+	CreatedByMe      bool    `json:"createdByMe"`
+	Watching         bool    `json:"watching"`
+	WatchingManually bool    `json:"watchingManually"`
+	DueDate          *string `json:"dueDate"`
+	Overdue          bool    `json:"overdue"`
 }
 
 type taskDetailCard struct {
 	taskCard
-	Description        string           `json:"description"`
-	Documents          []taskDocument   `json:"documents"`
-	Parent             *relatedTask     `json:"parent"`
-	Children           []relatedTask    `json:"children"`
-	Blockers           []relatedTask    `json:"blockers"`
-	Dependents         []relatedTask    `json:"dependents"`
-	NotificationsMuted bool             `json:"notificationsMuted"`
-	DateValues         []taskFieldValue `json:"dateValues"`
-	TextValues         []taskFieldValue `json:"textValues"`
-	NumberValues       []taskFieldValue `json:"numberValues"`
+	Description        string            `json:"description"`
+	Documents          []taskDocument    `json:"documents"`
+	Parent             *relatedTask      `json:"parent"`
+	Children           []relatedTask     `json:"children"`
+	Blockers           []relatedTask     `json:"blockers"`
+	Dependents         []relatedTask     `json:"dependents"`
+	NotificationsMuted bool              `json:"notificationsMuted"`
+	DateValues         []taskFieldValue  `json:"dateValues"`
+	TextValues         []taskFieldValue  `json:"textValues"`
+	NumberValues       []taskFieldValue  `json:"numberValues"`
+	CheckboxValues     []taskFieldValue  `json:"checkboxValues"`
+	ListValues         []taskChoiceValue `json:"listValues"`
+	EmployeeValues     []taskChoiceValue `json:"employeeValues"`
 }
 
 type taskDescriptionChange struct {
@@ -79,6 +84,9 @@ type taskVersion struct {
 	DateChanges       []taskFieldChange      `json:"dateChanges,omitempty"`
 	TextChanges       []taskFieldChange      `json:"textChanges,omitempty"`
 	NumberChanges     []taskFieldChange      `json:"numberChanges,omitempty"`
+	CheckboxChanges   []taskFieldChange      `json:"checkboxChanges,omitempty"`
+	ListChanges       []taskFieldChange      `json:"listChanges,omitempty"`
+	EmployeeChanges   []taskFieldChange      `json:"employeeChanges,omitempty"`
 	CopyChange        *taskCopyChange        `json:"copyChange,omitempty"`
 	AttachmentChange  *taskAttachmentChange  `json:"attachmentChange,omitempty"`
 	DescriptionChange *taskDescriptionChange `json:"descriptionChange,omitempty"`
@@ -106,9 +114,11 @@ type taskStatus struct {
 	Completed bool   `json:"completed"`
 }
 
+const taskWatching = `(w.account_id IS NOT NULL OR EXISTS (SELECT 1 FROM phara_task_field_watchers fw WHERE fw.task_id=t.id AND fw.account_id=$3))`
+
 const taskCardColumns = `SELECT t.id, p.code || '-' || t.number, t.title, t.status_id, st.name, st.is_completed,
 	t.version, t.assignee_id, a.email, t.archived, t.kind, t.parent_id,
-	COALESCE(t.assignee_id=$3,false), t.author_id=$3, w.account_id IS NOT NULL,
+	COALESCE(t.assignee_id=$3,false), t.author_id=$3, ` + taskWatching + `, w.account_id IS NOT NULL,
 	to_char(due.due_date,'YYYY-MM-DD'), COALESCE(NOT t.archived AND NOT st.is_completed
 		AND due.due_date < (statement_timestamp() AT TIME ZONE sp.time_zone)::date,false)`
 const taskCardTables = `
@@ -162,6 +172,7 @@ type taskListFilter struct {
 	unassigned          bool
 	mine                string
 	term                taskSearchTerms
+	fields              []taskFieldFilter
 }
 
 func parseTaskListFilter(query url.Values) (taskListFilter, error) {
@@ -198,12 +209,21 @@ func parseTaskListFilter(query url.Values) (taskListFilter, error) {
 	if !valid {
 		return filter, taskInputError("task-search")
 	}
+	if raw := query.Get("fieldFilters"); raw != "" {
+		if len(raw) > 4000 || json.Unmarshal([]byte(raw), &filter.fields) != nil || !validTaskFieldFilters(filter.fields) {
+			return filter, taskInputError("task-field-filter")
+		}
+	}
 	return filter, nil
 }
 
 func (filter taskListFilter) args(spaceID, accountID int64, before *int64, limit *int) []any {
+	fields := filter.fields
+	if fields == nil {
+		fields = []taskFieldFilter{}
+	}
 	return []any{spaceID, before, accountID, filter.completed, filter.unassigned, filter.archived,
-		filter.mine, limit, filter.term.code, filter.term.number, filter.term.pattern}
+		filter.mine, limit, filter.term.code, filter.term.number, filter.term.pattern, fields}
 }
 
 var taskListSelection = `
@@ -212,10 +232,11 @@ var taskListSelection = `
 	AND CASE $7::text
 		WHEN 'assigned' THEN t.assignee_id=$3
 		WHEN 'created' THEN t.author_id=$3
-		WHEN 'watching' THEN w.account_id IS NOT NULL
+		WHEN 'watching' THEN ` + taskWatching + `
 		ELSE true
 	END
 	AND ` + taskSearchCondition("$9", "$10", "$11") + `
+	AND ` + taskFieldFilterSQL + `
 	ORDER BY t.number DESC LIMIT $8`
 
 func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
@@ -243,17 +264,22 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := struct {
-		Code         string             `json:"code"`
-		Locked       bool               `json:"locked"`
-		CanManage    bool               `json:"canManage"`
-		Role         string             `json:"role"`
-		Tasks        []taskListRow      `json:"tasks"`
-		Next         *int64             `json:"next"`
-		Workflow     *taskWorkflowRules `json:"workflow"`
-		DateFields   []taskField        `json:"dateFields"`
-		TextFields   []taskField        `json:"textFields"`
-		NumberFields []taskField        `json:"numberFields"`
-	}{Tasks: []taskListRow{}, DateFields: []taskField{}, TextFields: []taskField{}, NumberFields: []taskField{}}
+		Code                string                   `json:"code"`
+		Locked              bool                     `json:"locked"`
+		CanManage           bool                     `json:"canManage"`
+		Role                string                   `json:"role"`
+		Tasks               []taskListRow            `json:"tasks"`
+		Next                *int64                   `json:"next"`
+		Workflow            *taskWorkflowRules       `json:"workflow"`
+		DateFields          []taskField              `json:"dateFields"`
+		TextFields          []taskField              `json:"textFields"`
+		NumberFields        []taskField              `json:"numberFields"`
+		CheckboxFields      []taskField              `json:"checkboxFields"`
+		ListFields          []taskField              `json:"listFields"`
+		EmployeeFields      []taskField              `json:"employeeFields"`
+		EmployeeOptions     []taskChoiceOption       `json:"employeeOptions"`
+		FieldFilterProblems []taskFieldFilterProblem `json:"fieldFilterProblems,omitempty"`
+	}{Tasks: []taskListRow{}, DateFields: []taskField{}, TextFields: []taskField{}, NumberFields: []taskField{}, CheckboxFields: []taskField{}, ListFields: []taskField{}, EmployeeFields: []taskField{}, EmployeeOptions: []taskChoiceOption{}}
 	ctx := r.Context()
 	err = pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var ownerID int64
@@ -279,7 +305,33 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 					result.TextFields = append(result.TextFields, field)
 				case "number":
 					result.NumberFields = append(result.NumberFields, field)
+				case "checkbox":
+					result.CheckboxFields = append(result.CheckboxFields, field)
+				case "list":
+					result.ListFields = append(result.ListFields, field)
+				case "employee":
+					result.EmployeeFields = append(result.EmployeeFields, field)
 				}
+			}
+		}
+		if result.Role == "editor" && len(result.EmployeeFields) != 0 {
+			editors, err := listTaskAssignees(ctx, tx, spaceID)
+			if err != nil {
+				return err
+			}
+			for _, editor := range editors {
+				result.EmployeeOptions = append(result.EmployeeOptions, taskChoiceOption{ID: editor.ID, Name: editor.Email})
+			}
+		} else if result.Role == "reader" && len(result.EmployeeFields) != 0 {
+			result.EmployeeOptions, err = listTaskEmployeeFilterOptions(ctx, tx, spaceID)
+			if err != nil {
+				return err
+			}
+		}
+		if result.Role != "" || result.CanManage {
+			result.FieldFilterProblems, err = checkTaskFieldFilters(ctx, tx, spaceID, filter.fields)
+			if err != nil {
+				return err
 			}
 		}
 		if result.Role == "" {
@@ -296,6 +348,9 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		result.Workflow = &rules
+		if len(result.FieldFilterProblems) != 0 {
+			return nil
+		}
 		const pageSize = 50
 		limit := pageSize + 1
 		rows, err := tx.Query(ctx, taskCardColumns+", t.number"+taskCardTables+taskListSelection,
@@ -369,14 +424,17 @@ func (s *Service) configureTaskSpace(w http.ResponseWriter, r *http.Request) {
 const taskMutationJSONLimit = 256 << 10
 
 type taskCreateInput struct {
-	Title        string
-	Description  string
-	Kind         string
-	ParentID     int64
-	DateValues   []taskFieldInput
-	TextValues   []taskFieldInput
-	NumberValues []taskFieldInput `json:",omitempty"`
-	assigneeID   int64
+	Title          string
+	Description    string
+	Kind           string
+	ParentID       int64
+	DateValues     []taskFieldInput
+	TextValues     []taskFieldInput
+	NumberValues   []taskFieldInput  `json:",omitempty"`
+	CheckboxValues []taskFieldInput  `json:",omitempty"`
+	ListValues     []taskChoiceInput `json:",omitempty"`
+	EmployeeValues []taskChoiceInput `json:",omitempty"`
+	assigneeID     int64
 }
 
 func (s *Service) createTask(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
@@ -444,7 +502,7 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 			return card, err
 		}
 	}
-	changes, err := saveTaskFieldValues(ctx, tx, spaceID, id, input.Kind, input.DateValues, input.TextValues, input.NumberValues, false)
+	changes, err := saveTaskFieldValues(ctx, tx, spaceID, id, input.Kind, input.DateValues, input.TextValues, input.NumberValues, input.CheckboxValues, input.ListValues, input.EmployeeValues, false)
 	if err != nil {
 		return card, err
 	}
@@ -495,7 +553,7 @@ func loadTaskDetail(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64
 	result := taskDetail{Assignees: []taskAssignee{}}
 	current, err := tx.Query(ctx, taskCardColumns+`, t.description`+taskDocumentsColumn+taskHierarchyColumns+taskDependenciesColumns+`,
 			EXISTS (SELECT 1 FROM phara_task_notification_mutes m WHERE m.task_id=t.id AND m.account_id=$3)`+
-		taskFieldValuesColumn("date")+taskFieldValuesColumn("text")+taskFieldValuesColumn("number")+taskCardTables+`
+		taskFieldValuesColumn("date")+taskFieldValuesColumn("text")+taskFieldValuesColumn("number")+taskFieldValuesColumn("checkbox")+taskChoiceValuesColumn("list")+taskChoiceValuesColumn("employee")+taskCardTables+`
 			WHERE t.id=$1 AND t.space_id=$2`, id, spaceID, accountID)
 	if err != nil {
 		return result, err
@@ -528,7 +586,7 @@ func loadTaskDetail(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64
 		}
 	}
 	rows, err := tx.Query(ctx, `SELECT v.version, v.title, v.status_id, v.status, a.email, v.agent_job_id IS NOT NULL, v.created_at,
-			v.assignee_email, v.document_change, v.archive_change, v.parent_change, v.dependency_change, v.date_changes, v.text_changes, v.number_changes, `+taskCopyHistoryColumn+`, v.attachment_change, v.description_change
+			v.assignee_email, v.document_change, v.archive_change, v.parent_change, v.dependency_change, v.date_changes, v.text_changes, v.number_changes, v.checkbox_changes, v.list_changes, v.employee_changes, `+taskCopyHistoryColumn+`, v.attachment_change, v.description_change
 			FROM phara_task_versions v JOIN phara_accounts a ON a.id=v.author_id`+taskCopyHistoryJoins+`
 			WHERE v.task_id=$1 AND v.version<=$2 ORDER BY v.version DESC`, id, card.Version, accountID)
 	if err != nil {
@@ -549,7 +607,10 @@ type taskUpdateInput struct {
 	Version          int64
 	DateValues       []taskFieldInput
 	TextValues       []taskFieldInput
-	NumberValues     []taskFieldInput `json:",omitempty"`
+	NumberValues     []taskFieldInput  `json:",omitempty"`
+	CheckboxValues   []taskFieldInput  `json:",omitempty"`
+	ListValues       []taskChoiceInput `json:",omitempty"`
+	EmployeeValues   []taskChoiceInput `json:",omitempty"`
 	expectedParentID int64
 	preview          bool
 }
@@ -582,7 +643,7 @@ func (s *Service) updateTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	var card taskCard
 	editFields := input.Title != nil || input.StatusID != nil || input.AssigneeID != nil
 	editContent := editFields || input.Description != nil || input.DocumentLink != nil || input.ParentID != nil ||
-		len(input.DateValues)+len(input.TextValues)+len(input.NumberValues) > 0
+		len(input.DateValues)+len(input.TextValues)+len(input.NumberValues)+len(input.CheckboxValues)+len(input.ListValues)+len(input.EmployeeValues) > 0
 	editArchive := input.Archived != nil
 	if input.Version < 1 || editArchive == editContent {
 		return card, taskInputError("task-update")
@@ -637,7 +698,7 @@ func (s *Service) updateTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	}
 	var err error
 	if editContent {
-		change.taskFieldChanges, err = saveTaskFieldValues(ctx, tx, spaceID, id, kind, input.DateValues, input.TextValues, input.NumberValues, input.preview)
+		change.taskFieldChanges, err = saveTaskFieldValues(ctx, tx, spaceID, id, kind, input.DateValues, input.TextValues, input.NumberValues, input.CheckboxValues, input.ListValues, input.EmployeeValues, input.preview)
 		if err != nil {
 			return card, err
 		}
@@ -661,7 +722,7 @@ func (s *Service) updateTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 		change.archive = input.Archived
 	}
 	changed := editFields || change.description != nil || change.document != nil || change.archive != nil || change.parent != nil ||
-		len(change.dates)+len(change.text)+len(change.numbers) > 0
+		len(change.dates)+len(change.text)+len(change.numbers)+len(change.checkboxes)+len(change.lists)+len(change.employees) > 0
 	if input.preview {
 		card.Version = currentVersion
 		if changed {
@@ -693,16 +754,16 @@ func loadTaskCard(ctx context.Context, tx pgx.Tx, spaceID, id, accountID int64) 
 		WHERE t.id=$1 AND t.space_id=$2`, id, spaceID, accountID).
 		Scan(&card.ID, &card.Number, &card.Title, &card.StatusID, &card.Status, &card.Completed,
 			&card.Version, &card.AssigneeID, &card.AssigneeEmail, &card.Archived, &card.Kind, &card.ParentID,
-			&card.AssignedToMe, &card.CreatedByMe, &card.Watching, &card.DueDate, &card.Overdue)
+			&card.AssignedToMe, &card.CreatedByMe, &card.Watching, &card.WatchingManually, &card.DueDate, &card.Overdue)
 	return card, err
 }
 
 func (s *Service) recordTaskVersion(ctx context.Context, tx pgx.Tx, card taskCard, authorID int64, change taskVersionChange) error {
 	_, err := tx.Exec(ctx, `INSERT INTO phara_task_versions
-		(task_id, version, title, status_id, status, author_id, created_at, assignee_email, document_change, archive_change, parent_change, dependency_change, date_changes, text_changes, attachment_change, description_change, number_changes)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+		(task_id, version, title, status_id, status, author_id, created_at, assignee_email, document_change, archive_change, parent_change, dependency_change, date_changes, text_changes, attachment_change, description_change, number_changes, checkbox_changes, list_changes, employee_changes)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 		card.ID, card.Version, card.Title, card.StatusID, card.Status, authorID, s.now(), card.AssigneeEmail,
-		change.document, change.archive, change.parent, change.dependency, change.dates, change.text, change.attachment, change.description, change.numbers)
+		change.document, change.archive, change.parent, change.dependency, change.dates, change.text, change.attachment, change.description, change.numbers, change.checkboxes, change.lists, change.employees)
 	return err
 }
 

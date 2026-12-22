@@ -17,12 +17,13 @@ var (
 )
 
 type taskViewSettings struct {
-	Layout        string   `json:"layout"`
-	Completion    string   `json:"completion"`
-	Mine          string   `json:"mine"`
-	Unassigned    bool     `json:"unassigned"`
-	Archived      bool     `json:"archived"`
-	HiddenColumns []string `json:"hiddenColumns"`
+	Layout        string            `json:"layout"`
+	Completion    string            `json:"completion"`
+	Mine          string            `json:"mine"`
+	Unassigned    bool              `json:"unassigned"`
+	Archived      bool              `json:"archived"`
+	HiddenColumns []string          `json:"hiddenColumns"`
+	FieldFilters  []taskFieldFilter `json:"fieldFilters,omitempty"`
 }
 
 func (s taskViewSettings) valid() bool {
@@ -38,7 +39,7 @@ func (s taskViewSettings) valid() bool {
 		}
 		seen[column] = true
 	}
-	return true
+	return validTaskFieldFilters(s.FieldFilters)
 }
 
 type taskView struct {
@@ -243,6 +244,9 @@ func createTaskView(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, ca
 		}
 		ownerID = &accountID
 	}
+	if err := validateTaskViewFieldFilters(ctx, tx, spaceID, input.Settings.FieldFilters); err != nil {
+		return err
+	}
 	var id int64
 	if err := tx.QueryRow(ctx, `INSERT INTO phara_task_views (space_id, owner_id, name, settings)
 		VALUES ($1,$2,$3,$4) RETURNING id`, spaceID, ownerID, input.Name, input.Settings).Scan(&id); err != nil {
@@ -269,9 +273,23 @@ func editTaskView(ctx context.Context, tx pgx.Tx, spaceID, id int64, catalog tas
 		_, err := tx.Exec(ctx, `DELETE FROM phara_task_views WHERE space_id=$1 AND id=$2`, spaceID, id)
 		return err
 	}
+	if err := validateTaskViewFieldFilters(ctx, tx, spaceID, input.Settings.FieldFilters); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, `UPDATE phara_task_views SET name=$3, settings=$4, version=version+1
 		WHERE space_id=$1 AND id=$2`, spaceID, id, input.Name, input.Settings)
 	return err
+}
+
+func validateTaskViewFieldFilters(ctx context.Context, tx pgx.Tx, spaceID int64, filters []taskFieldFilter) error {
+	problems, err := checkTaskFieldFilters(ctx, tx, spaceID, filters)
+	if err != nil {
+		return err
+	}
+	if len(problems) > 0 {
+		return taskInputError("task-field-filter-unavailable")
+	}
+	return nil
 }
 
 func selectTaskView(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, catalog taskViewCatalog, id int64, changeDefault bool) error {

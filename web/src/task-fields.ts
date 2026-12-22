@@ -1,14 +1,16 @@
 import type { Request } from "./library.js";
 import type { TaskKind } from "./task-hierarchy.js";
 
-export type TaskFieldInput = { id: number; value: string | null };
-export type TaskFieldType = "date" | "text" | "number";
-export type TaskFieldValue = TaskFieldInput & { name: string; required: boolean; position: number };
+export type TaskChoice = { id: number; name: string; excluded?: boolean };
+export type TaskFieldInput = { id: number; value: string | number[] | null };
+export type TaskFieldType = "date" | "text" | "number" | "checkbox" | "list" | "employee";
+export const isTaskChoice = (type?: string) => type === "list" || type === "employee";
+export type TaskFieldValue = TaskFieldInput & { name: string; required: boolean; position: number; multiple?: boolean; options?: TaskChoice[] };
 export type TypedFieldValue = TaskFieldValue & { type: TaskFieldType };
 export type TaskField = Omit<TypedFieldValue, "value"> & {
-  kind: TaskKind; hidden: boolean; archived: boolean; deadline: boolean; version: number;
+  kind: TaskKind; hidden: boolean; archived: boolean; deadline: boolean; version: number; watch?: boolean;
 };
-export type TaskFieldChange = { id: number; name: string; from: string | null; to: string | null };
+export type TaskFieldChange = { id: number; name: string; from: string | null; to: string | null; reason?: string };
 
 export function taskFieldValue(type: string | undefined, value: string) {
   const trimmed = value.trim();
@@ -20,18 +22,73 @@ export function taskDateLabel(value: string) {
   return [day, month, year].join(".");
 }
 
+export function taskCheckboxLabel(value: string) {
+  return value === "true" ? "Да" : "Нет";
+}
+
+export function taskCheckboxSelect() {
+  const input = document.createElement("select");
+  input.append(new Option("Не заполнено", ""), new Option("Да", "true"), new Option("Нет", "false"));
+  return input;
+}
+
+export function taskChoiceInput(options: TaskChoice[], multiple: boolean, selected: number[] = [], selectableExcluded = false) {
+  const input = document.createElement("select");
+  input.multiple = multiple || selected.length > 1;
+  if (!input.multiple) input.append(new Option("Не заполнено", ""));
+  else input.size = Math.min(6, Math.max(2, options.length));
+  for (const choice of options) {
+    if (choice.excluded && !selectableExcluded && !selected.includes(choice.id)) continue;
+    const option = new Option(choice.name + (choice.excluded ? " · Исключён" : ""), String(choice.id));
+    option.dataset.excluded = String(Boolean(choice.excluded));
+    input.append(option);
+    option.selected = selected.includes(choice.id);
+    if (choice.excluded && !selectableExcluded) input.addEventListener("change", () => {
+      if (!option.selected) option.remove();
+    });
+  }
+  if (!input.multiple) input.value = String(selected[0] ?? "");
+  if (!multiple && selected.length > 1) {
+    input.addEventListener("change", () => {
+      const current = selectedTaskChoices(input);
+      if (current.length > 1) return;
+      input.multiple = false;
+      input.removeAttribute("size");
+      input.prepend(new Option("Не заполнено", ""));
+      input.value = String(current[0] ?? "");
+    });
+  }
+  return input;
+}
+
+export function selectedTaskChoices(input: HTMLSelectElement) {
+  return Array.from(input.selectedOptions, option => Number(option.value)).filter(id => id > 0).sort((a, b) => a - b);
+}
+
+export function sameTaskFieldValue(left: TaskFieldInput["value"], right: TaskFieldInput["value"]) {
+  return Array.isArray(left) && Array.isArray(right) ? left.length === right.length && left.every((id, i) => id === right[i]) : left === right;
+}
+
 export function taskDeadlineLabel(date: string, overdue: boolean) {
   return (overdue ? "Просрочено · " : "Срок · ") + taskDateLabel(date);
 }
 
 export function taskFieldInputs(box: HTMLElement) {
-  const inputs = () => box.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-field-id]");
+  type Input = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+  const inputs = () => box.querySelectorAll<Input>("[data-field-id]");
   const values = (type?: TaskFieldType) => Array.from(inputs()).filter(input => !type || input.dataset.fieldType === type)
-    .map(input => ({ id: Number(input.dataset.fieldId), value: taskFieldValue(input.dataset.fieldType, input.value) }));
+    .map(input => ({ id: Number(input.dataset.fieldId), value: isTaskChoice(input.dataset.fieldType) && input instanceof HTMLSelectElement
+      ? selectedTaskChoices(input) : taskFieldValue(input.dataset.fieldType, input.value) }));
   function apply(entries: TaskFieldInput[]) {
     for (const { id, value } of entries) {
-      const input = box.querySelector<HTMLInputElement | HTMLTextAreaElement>("[data-field-id='" + id + "']");
-      if (input) input.value = value ?? "";
+      const input = box.querySelector<Input>("[data-field-id='" + id + "']");
+      if (Array.isArray(value) && input instanceof HTMLSelectElement) {
+        const available = value.every(id => Array.from(input.options).some(option => option.value === String(id) && option.dataset.excluded !== "true"));
+        if (available && (input.multiple || value.length <= 1)) {
+          if (input.multiple) for (const option of input.options) option.selected = value.includes(Number(option.value));
+          else input.value = String(value[0] ?? "");
+        }
+      } else if (input && !Array.isArray(value)) input.value = value ?? "";
     }
   }
   return {
@@ -40,7 +97,7 @@ export function taskFieldInputs(box: HTMLElement) {
       const ordered = [...fields].sort((a, b) => a.position - b.position || a.id - b.id);
       box.replaceChildren(...ordered.map(field => {
         const label = document.createElement("label");
-        let input: HTMLInputElement | HTMLTextAreaElement;
+        let input: Input;
         if (field.type === "date") {
           input = document.createElement("input");
           input.type = "date";
@@ -51,6 +108,10 @@ export function taskFieldInputs(box: HTMLElement) {
           input.type = "text";
           input.inputMode = "decimal";
           input.maxLength = 32;
+        } else if (isTaskChoice(field.type)) {
+          input = taskChoiceInput(field.options ?? [], Boolean(field.multiple), Array.isArray(field.value) ? field.value : []);
+        } else if (field.type === "checkbox") {
+          input = taskCheckboxSelect();
         } else {
           input = document.createElement("textarea");
           input.rows = 3;
@@ -59,8 +120,14 @@ export function taskFieldInputs(box: HTMLElement) {
         input.dataset.fieldId = String(field.id);
         input.dataset.fieldType = field.type;
         input.required = field.required;
-        input.value = field.value ?? "";
+        if (!isTaskChoice(field.type) && !Array.isArray(field.value)) input.value = field.value ?? "";
         label.append(field.name, input);
+        if (isTaskChoice(field.type) && Array.isArray(field.value) && (field.value.some(id => field.options?.some(option => option.id === id && option.excluded)) || (!field.multiple && field.value.length > 1))) {
+          const hint = document.createElement("span");
+          hint.className = "task-note";
+          hint.textContent = "Замените исключённые варианты и оставьте допустимое число значений.";
+          label.append(hint);
+        }
         return label;
       }));
       apply(previous);
@@ -72,7 +139,7 @@ export function taskFieldInputs(box: HTMLElement) {
 }
 
 const kindNames: Record<TaskKind, string> = { epic: "Эпик", task: "Задача", subtask: "Подзадача" };
-const fieldTypeNames: Record<TaskFieldType, string> = { date: "Дата", text: "Текст", number: "Число" };
+export const fieldTypeNames: Record<TaskFieldType, string> = { date: "Дата", text: "Текст", number: "Число", checkbox: "Флажок", list: "Список", employee: "Сотрудник" };
 
 export function setupTaskFieldSettings(api: Request, refresh: () => void) {
   const panel = document.querySelector<HTMLDetailsElement>("#task-field-settings")!;
@@ -89,25 +156,65 @@ export function setupTaskFieldSettings(api: Request, refresh: () => void) {
   const archived = control<HTMLInputElement>("archived");
   const deadline = control<HTMLInputElement>("deadline");
   const deadlineLabel = deadline.closest("label")!;
-  const submit = form.querySelector<HTMLButtonElement>("button")!;
+  const multiple = control<HTMLInputElement>("multiple");
+  const watch = control<HTMLInputElement>("watch");
+  const optionPanel = form.querySelector<HTMLFieldSetElement>("#task-list-option-settings")!;
+  const optionRows = optionPanel.querySelector("div")!;
+  const addOption = optionPanel.querySelector<HTMLButtonElement>("button")!;
+  const submit = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
   let route: string | undefined;
   let fields: TaskField[] = [];
   let selected: TaskField | undefined;
   let epoch = 0;
   let busy = false;
 
+  function optionRow(option?: TaskChoice) {
+    const row = document.createElement("div");
+    row.dataset.optionId = String(option?.id ?? 0);
+    const nameLabel = document.createElement("label");
+    const title = document.createElement("input");
+    title.value = option?.name ?? "";
+    nameLabel.append("Вариант", title);
+    const excludedLabel = document.createElement("label");
+    excludedLabel.className = "checkbox";
+    const excluded = document.createElement("input");
+    excluded.type = "checkbox";
+    excluded.checked = Boolean(option?.excluded);
+    excludedLabel.append(excluded, " Исключён");
+    row.append(nameLabel);
+    if (option) row.append(excludedLabel);
+    else {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "Убрать вариант";
+      remove.addEventListener("click", () => row.remove());
+      row.append(remove);
+    }
+    return row;
+  }
+
+  function renderType() {
+    deadlineLabel.hidden = type.value !== "date";
+    multiple.closest("label")!.hidden = !isTaskChoice(type.value);
+    watch.closest("label")!.hidden = type.value !== "employee";
+    optionPanel.hidden = type.value !== "list";
+  }
+
   function load(field: TaskField | undefined) {
     selected = field;
     kind.value = field?.kind ?? "task";
     type.value = field?.type ?? "date";
     kind.disabled = type.disabled = Boolean(field) || busy;
-    deadlineLabel.hidden = type.value !== "date";
+    renderType();
     name.value = field?.name ?? "";
     position.value = String(field?.position ?? 1);
     required.checked = field?.required ?? false;
     hidden.checked = field?.hidden ?? false;
     archived.checked = field?.archived ?? false;
     deadline.checked = field?.deadline ?? false;
+    multiple.checked = field?.multiple ?? false;
+    watch.checked = field?.watch ?? false;
+    optionRows.replaceChildren(...(field?.options ?? []).map(optionRow));
   }
 
   function showOptions(id?: number) {
@@ -124,11 +231,16 @@ export function setupTaskFieldSettings(api: Request, refresh: () => void) {
     message.textContent = "";
     load(fields.find(field => field.id === Number(select.value)));
   });
-  type.addEventListener("change", () => { deadlineLabel.hidden = type.value !== "date"; });
+  type.addEventListener("change", renderType);
+  addOption.addEventListener("click", () => {
+    const row = optionRow();
+    optionRows.append(row);
+    row.querySelector("input")!.focus();
+  });
 
   function setBusy(value: boolean) {
     busy = value;
-    for (const item of [select, name, position, required, hidden, archived, deadline, submit]) item.disabled = value;
+    for (const item of [select, name, position, required, hidden, archived, deadline, multiple, watch, optionPanel, submit]) item.disabled = value;
     kind.disabled = type.disabled = value || Boolean(selected);
   }
 
@@ -142,8 +254,13 @@ export function setupTaskFieldSettings(api: Request, refresh: () => void) {
     }
     const request = epoch;
     const id = selected?.id;
+    const options = type.value === "list" ? Array.from(optionRows.querySelectorAll<HTMLElement>("[data-option-id]"), row => ({
+      id: Number(row.dataset.optionId), name: row.querySelector<HTMLInputElement>("input:not([type=checkbox])")!.value.trim(),
+      excluded: row.querySelector<HTMLInputElement>("[type=checkbox]")?.checked ?? false,
+    })) : undefined;
     const body = { type: type.value, kind: kind.value, name: name.value.trim(), position: Number(position.value), required: required.checked,
-      hidden: hidden.checked, archived: archived.checked, deadline: isDeadline, version: selected?.version ?? 0 };
+      hidden: hidden.checked, archived: archived.checked, deadline: isDeadline, version: selected?.version ?? 0,
+      multiple: isTaskChoice(type.value) && multiple.checked, watch: type.value === "employee" && watch.checked, options };
     setBusy(true);
     message.textContent = "";
     try {

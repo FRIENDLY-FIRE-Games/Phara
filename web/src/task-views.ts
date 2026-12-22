@@ -1,3 +1,5 @@
+import type { TaskFieldFilter } from "./task-field-filters.js";
+
 export type TaskColumn = "status" | "assignee";
 export type TaskViewSettings = {
   layout: "table" | "board";
@@ -6,11 +8,12 @@ export type TaskViewSettings = {
   unassigned: boolean;
   archived: boolean;
   hiddenColumns: TaskColumn[];
+  fieldFilters: TaskFieldFilter[];
 };
 export type TaskView = { id: number; version: number; name: string; shared: boolean; settings: TaskViewSettings };
 export type TaskViewCatalog = { views: TaskView[]; selectedId: number; defaultId: number; canManage: boolean; canRead: boolean };
 export const standardTaskView: TaskViewSettings = {
-  layout: "table", completion: "", mine: "", unassigned: false, archived: false, hiddenColumns: [],
+  layout: "table", completion: "", mine: "", unassigned: false, archived: false, hiddenColumns: [], fieldFilters: [],
 };
 export type TaskViewAction =
   | { kind: "select" | "default"; id: number }

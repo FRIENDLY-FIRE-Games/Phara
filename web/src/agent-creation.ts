@@ -1,6 +1,6 @@
 import type { Request } from "./library.js";
 import { setupTaskPicker } from "./task-hierarchy.js";
-import { taskFieldValue } from "./task-fields.js";
+import { selectedTaskChoices, taskCheckboxSelect, taskChoiceInput, taskFieldValue, type TaskChoice, type TaskField } from "./task-fields.js";
 
 export type CreationItem = {
   id: string;
@@ -81,15 +81,54 @@ export function renderAgentCreation(
       if (item.canResolve && problem.code === "task-assignee") {
         row.append(resolveButton("Создать без исполнителя", item.id, { assigneeId: 0 }));
       }
-      const fieldType = /^task-(date|text|number)-/.exec(problem.code)?.[1];
+      if (item.canResolve && problem.fieldId && /^task-(list|employee)-(required|value|limit)$/.test(problem.code)) {
+        const employee = problem.code.startsWith("task-employee-");
+        const label = document.createElement("label");
+        label.textContent = problem.fieldName ?? "Список";
+        const load = document.createElement("button");
+        load.type = "button";
+        load.textContent = "Выбрать значение";
+        row.append(load);
+        load.addEventListener("click", async () => {
+          load.disabled = true;
+          try {
+            const page = await scope.api<{ listFields: TaskField[]; employeeFields: TaskField[]; employeeOptions: TaskChoice[] }>(`/api/spaces/${scope.spaceId}/tasks`);
+            const field = (employee ? page.employeeFields : page.listFields).find(field => field.id === problem.fieldId && !field.hidden && !field.archived);
+            if (!field) {
+              load.textContent = "Поле больше недоступно";
+              return;
+            }
+            const select = taskChoiceInput(employee ? page.employeeOptions : field.options ?? [], Boolean(field.multiple));
+            select.required = field.required;
+            label.append(select);
+            const form = document.createElement("form");
+            const save = document.createElement("button");
+            save.type = "submit";
+            save.textContent = "Сохранить значение";
+            form.append(label, save);
+            form.addEventListener("submit", event => {
+              event.preventDefault();
+              resolve(save, item.id, { [employee ? "employeeValues" : "listValues"]: [{ id: field.id, value: selectedTaskChoices(select) }] });
+            });
+            load.replaceWith(form);
+            select.focus();
+          } catch {
+            load.textContent = "Повторить загрузку вариантов";
+            load.disabled = false;
+          }
+        });
+      }
+      const fieldType = /^task-(date|text|number|checkbox)-/.exec(problem.code)?.[1];
       if (item.canResolve && problem.fieldId && fieldType) {
         const label = document.createElement("label");
         label.textContent = problem.fieldName ?? "Значение поля";
-        const value = document.createElement("input");
-        value.type = fieldType === "date" ? "date" : "text";
+        const value = fieldType === "checkbox" ? taskCheckboxSelect() : document.createElement("input");
+        if (value instanceof HTMLInputElement) {
+          value.type = fieldType === "date" ? "date" : "text";
+          value.maxLength = fieldType === "number" ? 32 : 10000;
+          if (fieldType === "number") value.inputMode = "decimal";
+        }
         value.required = problem.code.endsWith("-required");
-        value.maxLength = fieldType === "number" ? 32 : 10000;
-        if (fieldType === "number") value.inputMode = "decimal";
         label.append(value);
         const form = document.createElement("form");
         const save = document.createElement("button");

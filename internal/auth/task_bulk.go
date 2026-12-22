@@ -17,15 +17,24 @@ type taskBulkAction struct {
 	Kind  string  `json:"kind"`
 	ID    int64   `json:"id,omitempty"`
 	Value *string `json:"value,omitempty"`
+	IDs   []int64 `json:"ids,omitempty"`
+	Mode  string  `json:"mode,omitempty"`
 }
 
 func (action taskBulkAction) valid() bool {
+	if action.Kind == "list" || action.Kind == "employee" {
+		return action.ID > 0 && action.Value == nil && validTaskChoiceIDs(action.IDs) &&
+			(action.Mode == "replace" || ((action.Mode == "add" || action.Mode == "remove") && len(action.IDs) > 0))
+	}
+	if len(action.IDs) != 0 || action.Mode != "" {
+		return false
+	}
 	switch action.Kind {
 	case "status", "assignee-add", "assignee-remove", "assignee-replace":
 		return action.ID > 0 && action.Value == nil
 	case "archive":
 		return action.ID == 0 && action.Value == nil
-	case "date", "text", "number":
+	case "date", "text", "number", "checkbox":
 		return action.ID > 0
 	}
 	return false
@@ -159,6 +168,13 @@ func (s *Service) previewTaskBulk(w http.ResponseWriter, r *http.Request, accoun
 				return err
 			}
 			if input.All {
+				problems, err := checkTaskFieldFilters(ctx, tx, spaceID, filter.fields)
+				if err != nil {
+					return err
+				}
+				if len(problems) != 0 {
+					return taskInputError("task-field-filter-unavailable")
+				}
 				rows, err = tx.Query(ctx, taskBulkCandidates+taskCardTables+taskListSelection, filter.args(spaceID, accountID, nil, nil)...)
 			} else {
 				rows, err = tx.Query(ctx, taskBulkCandidates+` FROM phara_tasks t WHERE t.space_id=$1 AND t.id=ANY($2)`, spaceID, input.IDs)
@@ -376,6 +392,12 @@ func (s *Service) applyTaskBulk(ctx context.Context, tx pgx.Tx, accountID, space
 		input.TextValues = []taskFieldInput{{ID: action.ID, Value: action.Value}}
 	case "number":
 		input.NumberValues = []taskFieldInput{{ID: action.ID, Value: action.Value}}
+	case "checkbox":
+		input.CheckboxValues = []taskFieldInput{{ID: action.ID, Value: action.Value}}
+	case "list":
+		input.ListValues = []taskChoiceInput{{ID: action.ID, Value: action.IDs, mode: action.Mode}}
+	case "employee":
+		input.EmployeeValues = []taskChoiceInput{{ID: action.ID, Value: action.IDs, mode: action.Mode}}
 	}
 	updated, err := s.updateTaskRecord(ctx, tx, accountID, spaceID, card.ID, input)
 	var fieldError *taskFieldValidationError

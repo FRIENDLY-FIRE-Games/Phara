@@ -30,6 +30,7 @@ func (s *Service) watchTask(w http.ResponseWriter, r *http.Request, accountID, s
 		return
 	}
 	ctx := r.Context()
+	var following bool
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		// Watching is a personal preference available to readers and editors.
 		if _, err := lockLibraryPolicy(ctx, tx, spaceID); err != nil {
@@ -46,14 +47,18 @@ func (s *Service) watchTask(w http.ResponseWriter, r *http.Request, accountID, s
 		if *input.Watching {
 			_, err := tx.Exec(ctx, `INSERT INTO phara_task_watchers (task_id, account_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
 				taskID, accountID)
+			following = err == nil
 			return err
 		}
 		_, err := tx.Exec(ctx, `DELETE FROM phara_task_watchers WHERE task_id=$1 AND account_id=$2`, taskID, accountID)
-		return err
+		if err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM phara_task_field_watchers WHERE task_id=$1 AND account_id=$2)`, taskID, accountID).Scan(&following)
 	})
 	if err != nil {
 		taskError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, map[string]bool{"watching": *input.Watching})
+	respond(w, http.StatusOK, map[string]bool{"watching": following, "watchingManually": *input.Watching})
 }

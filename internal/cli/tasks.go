@@ -115,13 +115,23 @@ func (c *client) taskGet(ctx context.Context, input string, args []string) error
 		Name  string
 		Value *string
 	}
+	type choiceField struct {
+		Name    string
+		Value   []int64
+		Options []struct {
+			ID       int64
+			Name     string
+			Excluded bool
+		}
+	}
 	var card struct {
-		ID, SpaceID, Version                 int64
-		Number, Title, Kind, Status          string
-		Description                          string
-		AssigneeEmail, DueDate               *string
-		Archived, Overdue                    bool
-		DateValues, TextValues, NumberValues []field
+		ID, SpaceID, Version                                 int64
+		Number, Title, Kind, Status                          string
+		Description                                          string
+		AssigneeEmail, DueDate                               *string
+		Archived, Overdue                                    bool
+		DateValues, TextValues, NumberValues, CheckboxValues []field
+		ListValues, EmployeeValues                           []choiceField
 	}
 	if err := json.Unmarshal(result, &card); err != nil {
 		return err
@@ -144,6 +154,34 @@ func (c *client) taskGet(ctx context.Context, input string, args []string) error
 			if field.Value != nil {
 				fmt.Fprintf(os.Stdout, "%s · %s\n", taskOutputText(field.Name), taskOutputText(*field.Value))
 			}
+		}
+	}
+	for _, field := range card.CheckboxValues {
+		if field.Value != nil {
+			label := "Нет"
+			if *field.Value == "true" {
+				label = "Да"
+			}
+			fmt.Fprintf(os.Stdout, "%s · %s\n", taskOutputText(field.Name), label)
+		}
+	}
+	for _, field := range append(card.ListValues, card.EmployeeValues...) {
+		var labels []string
+		for _, id := range field.Value {
+			for _, option := range field.Options {
+				if option.ID != id {
+					continue
+				}
+				label := taskOutputText(option.Name)
+				if option.Excluded {
+					label += " (исключён)"
+				}
+				labels = append(labels, label)
+				break
+			}
+		}
+		if len(labels) != 0 {
+			fmt.Fprintf(os.Stdout, "%s · %s\n", taskOutputText(field.Name), strings.Join(labels, ", "))
 		}
 	}
 	if card.Description != "" {

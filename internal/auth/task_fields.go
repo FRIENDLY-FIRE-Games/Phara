@@ -21,16 +21,19 @@ var (
 )
 
 type taskField struct {
-	Type     string `json:"type"`
-	ID       int64  `json:"id"`
-	Kind     string `json:"kind"`
-	Name     string `json:"name"`
-	Position int    `json:"position"`
-	Required bool   `json:"required"`
-	Hidden   bool   `json:"hidden"`
-	Archived bool   `json:"archived"`
-	Deadline bool   `json:"deadline"`
-	Version  int64  `json:"version"`
+	Type     string             `json:"type"`
+	ID       int64              `json:"id"`
+	Kind     string             `json:"kind"`
+	Name     string             `json:"name"`
+	Position int                `json:"position"`
+	Required bool               `json:"required"`
+	Hidden   bool               `json:"hidden"`
+	Archived bool               `json:"archived"`
+	Deadline bool               `json:"deadline"`
+	Version  int64              `json:"version"`
+	Multiple bool               `json:"multiple"`
+	Options  []taskChoiceOption `json:"options,omitempty"`
+	Watch    bool               `json:"watch"`
 }
 
 type taskFieldValue struct {
@@ -48,10 +51,11 @@ type taskFieldInput struct {
 }
 
 type taskFieldChange struct {
-	ID   int64   `json:"id"`
-	Name string  `json:"name"`
-	From *string `json:"from"`
-	To   *string `json:"to"`
+	ID     int64   `json:"id"`
+	Name   string  `json:"name"`
+	From   *string `json:"from"`
+	To     *string `json:"to"`
+	Reason string  `json:"reason,omitempty"`
 }
 
 type taskFieldValidationError struct {
@@ -67,8 +71,8 @@ func validTaskKind(kind string) bool {
 }
 
 func listTaskFields(ctx context.Context, tx pgx.Tx, spaceID int64, manage bool) ([]taskField, error) {
-	rows, err := tx.Query(ctx, `SELECT value_type,id,kind,name,position,required,hidden,archived,deadline,version
-		FROM phara_task_fields WHERE space_id=$1 AND ($2 OR NOT (hidden OR archived))
+	rows, err := tx.Query(ctx, `SELECT value_type,f.id,kind,f.name,position,required,hidden,archived,deadline,version,multiple,`+taskListOptionsSQL+`,watch
+		FROM phara_task_fields f WHERE space_id=$1 AND ($2 OR NOT (hidden OR archived))
 		ORDER BY kind,position,id`, spaceID, manage)
 	if err != nil {
 		return nil, err
@@ -95,7 +99,7 @@ func (s *Service) saveTaskField(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var field taskField
-	if !readRequest(w, r, &field) {
+	if !readJSON(w, r, &field, taskMutationJSONLimit) {
 		return
 	}
 	legacyDate := strings.Contains(r.Pattern, "/task-date-fields")
@@ -108,7 +112,9 @@ func (s *Service) saveTaskField(w http.ResponseWriter, r *http.Request) {
 	}
 	field.Name = strings.TrimSpace(field.Name)
 	if !validGroupName(field.Name) || !validTaskKind(field.Kind) || field.Position < 1 || field.Position > 10000 ||
-		(field.Type != "date" && field.Type != "text" && field.Type != "number") || (legacyDate && field.Type != "date") ||
+		!validTaskFieldType(field.Type) || (legacyDate && field.Type != "date") ||
+		(field.Type != "list" && len(field.Options) != 0) || (field.Multiple && field.Type != "list" && field.Type != "employee") ||
+		(field.Watch && field.Type != "employee") || !validTaskListOptions(field.Options) ||
 		(field.Required && field.Hidden) || (field.Deadline && (field.Hidden || field.Type != "date")) || (id != 0 && field.Version < 1) {
 		invalidLibraryInput(w, settingsCode)
 		return
@@ -138,13 +144,18 @@ func (s *Service) saveTaskField(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if id == 0 {
-			return tx.QueryRow(ctx, `INSERT INTO phara_task_fields (space_id,kind,name,position,required,hidden,archived,deadline,value_type)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,version`, spaceID, field.Kind, field.Name, field.Position,
-				field.Required, field.Hidden, field.Archived, field.Deadline, field.Type).Scan(&field.ID, &field.Version)
+			err = tx.QueryRow(ctx, `INSERT INTO phara_task_fields (space_id,kind,name,position,required,hidden,archived,deadline,value_type,multiple,watch)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id,version`, spaceID, field.Kind, field.Name, field.Position,
+				field.Required, field.Hidden, field.Archived, field.Deadline, field.Type, field.Multiple, field.Watch).Scan(&field.ID, &field.Version)
+		} else {
+			field.ID = id
+			err = tx.QueryRow(ctx, `UPDATE phara_task_fields SET name=$2,position=$3,required=$4,hidden=$5,archived=$6,deadline=$7,multiple=$8,watch=$9,version=version+1
+				WHERE id=$1 RETURNING version`, id, field.Name, field.Position, field.Required, field.Hidden, field.Archived, field.Deadline, field.Multiple, field.Watch).Scan(&field.Version)
 		}
-		field.ID = id
-		return tx.QueryRow(ctx, `UPDATE phara_task_fields SET name=$2,position=$3,required=$4,hidden=$5,archived=$6,deadline=$7,version=version+1
-			WHERE id=$1 RETURNING version`, id, field.Name, field.Position, field.Required, field.Hidden, field.Archived, field.Deadline).Scan(&field.Version)
+		if err != nil || field.Type != "list" {
+			return err
+		}
+		return saveTaskListOptions(ctx, tx, &field)
 	})
 	switch {
 	case errors.Is(err, errTaskFieldSettings):
@@ -165,30 +176,34 @@ func (s *Service) saveTaskField(w http.ResponseWriter, r *http.Request) {
 }
 
 const taskFieldValueSQL = `CASE f.value_type WHEN 'date' THEN to_char(d.value,'YYYY-MM-DD')
-	WHEN 'number' THEN trim_scale(n.value)::text ELSE v.value END`
+	WHEN 'number' THEN trim_scale(n.value)::text WHEN 'checkbox' THEN c.value::text ELSE v.value END`
 
 const taskFieldValuesFrom = `FROM phara_task_fields f
 	LEFT JOIN phara_task_date_values d ON d.field_id=f.id AND f.value_type='date' AND d.task_id=`
 
 const taskTextValuesJoin = ` LEFT JOIN phara_task_text_values v ON v.field_id=f.id AND f.value_type='text' AND v.task_id=`
 const taskNumberValuesJoin = ` LEFT JOIN phara_task_number_values n ON n.field_id=f.id AND f.value_type='number' AND n.task_id=`
+const taskCheckboxValuesJoin = ` LEFT JOIN phara_task_checkbox_values c ON c.field_id=f.id AND f.value_type='checkbox' AND c.task_id=`
 
 func taskFieldValuesColumn(fieldType string) string {
 	return `, COALESCE((SELECT jsonb_agg(jsonb_build_object('id',f.id,'name',f.name,'required',f.required,'position',f.position,'value',` + taskFieldValueSQL + `)
-		ORDER BY f.position,f.id) ` + taskFieldValuesFrom + `t.id` + taskTextValuesJoin + `t.id` + taskNumberValuesJoin + `t.id
+		ORDER BY f.position,f.id) ` + taskFieldValuesFrom + `t.id` + taskTextValuesJoin + `t.id` + taskNumberValuesJoin + `t.id` + taskCheckboxValuesJoin + `t.id
 		WHERE f.space_id=t.space_id AND f.kind=t.kind AND NOT (f.hidden OR f.archived) AND f.value_type='` + fieldType + `'),'[]'::jsonb)`
 }
 
 type taskFieldChanges struct {
-	dates   []taskFieldChange
-	text    []taskFieldChange
-	numbers []taskFieldChange
+	dates      []taskFieldChange
+	text       []taskFieldChange
+	numbers    []taskFieldChange
+	checkboxes []taskFieldChange
+	lists      []taskFieldChange
+	employees  []taskFieldChange
 }
 
-func saveTaskFieldValues(ctx context.Context, tx pgx.Tx, spaceID, taskID int64, kind string, dates, text, numbers []taskFieldInput, preview bool) (taskFieldChanges, error) {
+func saveTaskFieldValues(ctx context.Context, tx pgx.Tx, spaceID, taskID int64, kind string, dates, text, numbers, checkboxes []taskFieldInput, lists, employees []taskChoiceInput, preview bool) (taskFieldChanges, error) {
 	var changes taskFieldChanges
-	rows, err := tx.Query(ctx, `SELECT f.value_type,f.id,f.name,f.required,f.position,`+taskFieldValueSQL+" "+taskFieldValuesFrom+`$2`+taskTextValuesJoin+`$2`+taskNumberValuesJoin+`$2
-		WHERE f.space_id=$1 AND f.kind=$3 AND NOT (f.hidden OR f.archived) ORDER BY f.position,f.id`, spaceID, taskID, kind)
+	rows, err := tx.Query(ctx, `SELECT f.value_type,f.id,f.name,f.required,f.position,`+taskFieldValueSQL+" "+taskFieldValuesFrom+`$2`+taskTextValuesJoin+`$2`+taskNumberValuesJoin+`$2`+taskCheckboxValuesJoin+`$2
+		WHERE f.space_id=$1 AND f.kind=$3 AND f.value_type NOT IN ('list','employee') AND NOT (f.hidden OR f.archived) ORDER BY f.position,f.id`, spaceID, taskID, kind)
 	if err != nil {
 		return changes, err
 	}
@@ -200,11 +215,11 @@ func saveTaskFieldValues(ctx context.Context, tx pgx.Tx, spaceID, taskID int64, 
 		fieldType string
 		value     *string
 	}
-	updates := make(map[int64]update, len(dates)+len(text)+len(numbers))
+	updates := make(map[int64]update)
 	for _, entries := range []struct {
 		fieldType string
 		input     []taskFieldInput
-	}{{"date", dates}, {"text", text}, {"number", numbers}} {
+	}{{"date", dates}, {"text", text}, {"number", numbers}, {"checkbox", checkboxes}} {
 		for _, entry := range entries.input {
 			if _, duplicate := updates[entry.ID]; duplicate {
 				return changes, &taskFieldValidationError{code: "task-" + entries.fieldType + "-field", id: entry.ID}
@@ -250,6 +265,8 @@ func saveTaskFieldValues(ctx context.Context, tx pgx.Tx, spaceID, taskID int64, 
 				}
 			} else if field.Type == "text" && !validTaskText(*value) {
 				return changes, &taskFieldValidationError{code: "task-text-value", id: field.ID, name: field.Name}
+			} else if field.Type == "checkbox" && *value != "true" && *value != "false" {
+				return changes, &taskFieldValidationError{code: "task-checkbox-value", id: field.ID, name: field.Name}
 			}
 		}
 		change := taskFieldChange{ID: field.ID, Name: field.Name, From: field.Value, To: value}
@@ -264,6 +281,11 @@ func saveTaskFieldValues(ctx context.Context, tx pgx.Tx, spaceID, taskID int64, 
 			if !preview {
 				err = saveTaskNumberValue(ctx, tx, taskID, field.ID, value)
 			}
+		case "checkbox":
+			changes.checkboxes = append(changes.checkboxes, change)
+			if !preview {
+				err = saveTaskCheckboxValue(ctx, tx, taskID, field.ID, value)
+			}
 		case "text":
 			changes.text = append(changes.text, change)
 			if !preview {
@@ -277,7 +299,20 @@ func saveTaskFieldValues(ctx context.Context, tx pgx.Tx, spaceID, taskID int64, 
 	for id, entry := range updates {
 		return changes, &taskFieldValidationError{code: "task-" + entry.fieldType + "-field", id: id}
 	}
-	return changes, nil
+	changes.lists, err = saveTaskChoices(ctx, tx, spaceID, taskID, kind, "list", lists, preview)
+	if err == nil {
+		changes.employees, err = saveTaskChoices(ctx, tx, spaceID, taskID, kind, "employee", employees, preview)
+	}
+	return changes, err
+}
+
+func validTaskFieldType(fieldType string) bool {
+	switch fieldType {
+	case "date", "text", "number", "checkbox", "list", "employee":
+		return true
+	default:
+		return false
+	}
 }
 
 func normalizeTaskNumber(value string) (string, bool) {
@@ -308,6 +343,16 @@ func saveTaskNumberValue(ctx context.Context, tx pgx.Tx, taskID, fieldID int64, 
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO phara_task_number_values (task_id,field_id,value) VALUES ($1,$2,$3::text::numeric)
 		ON CONFLICT (task_id,field_id) DO UPDATE SET value=EXCLUDED.value`, taskID, fieldID, *value)
+	return err
+}
+
+func saveTaskCheckboxValue(ctx context.Context, tx pgx.Tx, taskID, fieldID int64, value *string) error {
+	if value == nil {
+		_, err := tx.Exec(ctx, `DELETE FROM phara_task_checkbox_values WHERE task_id=$1 AND field_id=$2`, taskID, fieldID)
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO phara_task_checkbox_values (task_id,field_id,value) VALUES ($1,$2,$3)
+		ON CONFLICT (task_id,field_id) DO UPDATE SET value=EXCLUDED.value`, taskID, fieldID, *value == "true")
 	return err
 }
 
