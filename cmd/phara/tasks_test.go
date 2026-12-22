@@ -666,6 +666,19 @@ func TestTaskCards(t *testing.T) {
 	if err := json.Unmarshal(targets.Body.Bytes(), &candidates); err != nil || len(candidates) != 1 || candidates[0].DocumentID != docID {
 		t.Fatalf("unexpected scoped link candidates: %s (%v)", targets.Body, err)
 	}
+	for _, query := range []string{"Runbook local", fmt.Sprint(docID), fmt.Sprintf("№ %d", docID)} {
+		path := "/api/document-link-targets?editable=1&q=" + url.QueryEscape(query)
+		for _, actor := range []int{1, 2} {
+			targets := request(actor, http.MethodGet, path, "")
+			expect(targets, http.StatusOK)
+			if err := json.Unmarshal(targets.Body.Bytes(), &candidates); err != nil {
+				t.Fatal(err)
+			}
+			if actor == 1 && (len(candidates) == 0 || candidates[0].DocumentID != docID) || actor == 2 && len(candidates) != 0 {
+				t.Fatalf("unexpected editable documents for actor %d, query %q: %s", actor, query, targets.Body)
+			}
+		}
+	}
 
 	createdLinkTask := request(1, http.MethodPost, tasks, `{"title":"Update runbook"}`)
 	expect(createdLinkTask, http.StatusCreated)

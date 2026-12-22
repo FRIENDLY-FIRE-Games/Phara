@@ -14,7 +14,6 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
   const status = document.querySelector<HTMLElement>("#status")!;
   const message = document.querySelector<HTMLElement>("#auth-message")!;
   const skipLink = document.querySelector<HTMLAnchorElement>(".skip-link")!;
-  const agent = document.querySelector<HTMLDetailsElement>("#agent-jobs")!;
   const search = document.querySelector<HTMLInputElement>("#document-search input[type=search]")!;
   const views: Record<View, HTMLElement> = {
     overview: document.querySelector("#overview-view")!,
@@ -37,8 +36,6 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
       if (button.dataset.view === view) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     }
-    if (view === "agent") agent.open = true;
-    else agent.open = false;
     onViewChanged(view);
     if (focus) {
       if (view === "search") search.focus();
@@ -78,9 +75,11 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
       document.querySelector<HTMLElement>("#account-avatar")!.textContent = email.slice(0, 1).toUpperCase();
     },
     space(name?: string) {
-      const label = document.querySelector<HTMLElement>("#workspace-name")!;
+      document.querySelector<HTMLElement>("#workspace-name")!.textContent = name ?? "Обзор";
+      const label = document.querySelector<HTMLElement>("#active-space-name")!;
       label.textContent = name ?? "";
       label.hidden = !name;
+      document.querySelector<HTMLElement>("#breadcrumb-divider")!.hidden = !name;
     },
   };
 }

@@ -149,6 +149,8 @@ async function prepareTaskAction(page, item) {
   if (await nav.getAttribute("aria-current") === null) await nav.click();
   const refresh = page.locator("#task-refresh:not(:disabled)");
   await refresh.waitFor();
+  const back = page.locator("#task-card-back");
+  if (await back.isVisible()) await back.click();
   const layout = page.locator("#task-layout-select");
   if (item.kind === "taskTable" || item.kind === "taskBoard") return;
   if (await layout.inputValue() !== "table") await layout.selectOption("table");
@@ -162,6 +164,7 @@ async function prepareTaskAction(page, item) {
   if (item.kind === "taskEdit") {
     await row.locator("button[aria-label]").click();
     await page.waitForFunction(number => document.querySelector("#task-number").textContent.endsWith(` · ${number}`), item.number);
+    await page.locator("#task-edit-open").click();
     await page.locator("#task-edit").waitFor();
     await refresh.waitFor();
   }
@@ -281,15 +284,18 @@ async function run() {
     const scheduling = [];
     const startedAt = new Date().toISOString();
     const start = performance.now() + 300;
-    const measured = start + settings.warmupSeconds * 1000;
-    const end = measured + settings.measureSeconds * 1000;
+    const warmup = settings.warmupSeconds * 1000;
+    const duration = warmup + settings.measureSeconds * 1000;
+    const end = start + duration;
     const browserVersion = browser.version();
     await Promise.all(sessions.map(async ({ page, user }, worker) => {
-      for (let slot = 0, due = start + worker * interval / sessions.length; due < end; slot++, due += interval) {
+      const stagger = worker * interval / sessions.length;
+      for (let slot = 0, offset = stagger; offset < duration; slot++, offset = stagger + slot * interval) {
+        const due = start + offset;
         const item = operationFor(worker, slot, user, mixed);
         item.mixed = mixed;
         const group = results[item.kind];
-        const recorded = due >= measured;
+        const recorded = offset >= warmup;
         await sleep(Math.max(0, due - performance.now()));
         const late = performance.now() - due;
         if (late >= interval || performance.now() >= end) {

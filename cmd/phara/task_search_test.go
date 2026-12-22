@@ -77,6 +77,12 @@ func verifyTaskSearch(t *testing.T, request func(int, string, string, string) *h
 			t.Fatalf("exact card number should only find the accessible matching card: %+v", found)
 		}
 	}
+	if found := search(1, primary.Number, "&editable=1"); len(found) != 1 || found[0].TaskID != primary.ID {
+		t.Fatalf("editor could not find a task to edit: %+v", found)
+	}
+	if found := search(2, primary.Number, "&editable=1"); len(found) != 0 {
+		t.Fatalf("reader could find a task to edit: %+v", found)
+	}
 	results := search(2, "НОЧНОЙ   ЗАПУСК", "")
 	if len(results) != 2 || results[0].TaskID != foreign.ID || !results[0].InTitle ||
 		results[1].TaskID != primary.ID || results[1].InTitle || results[1].Match != "ночной запуск" ||

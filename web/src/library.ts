@@ -60,10 +60,14 @@ const up = document.querySelector<HTMLButtonElement>("#library-up")!;
 const folders = document.querySelector<HTMLElement>("#library-folders")!;
 const documents = document.querySelector<HTMLElement>("#library-documents")!;
 const empty = document.querySelector<HTMLElement>("#library-empty")!;
-const creation = document.querySelector<HTMLDetailsElement>("#library-create")!;
-const newDocumentButtons = document.querySelectorAll<HTMLButtonElement>("[data-create-document]");
+const creation = document.querySelector<HTMLDialogElement>("#library-create")!;
+const createFeedback = document.querySelector<HTMLElement>("#library-create-feedback")!;
+const createControls = document.querySelectorAll<HTMLButtonElement>("[data-library-create]");
 const overview = document.querySelector<HTMLElement>("#workspace-overview")!;
 const overviewDocuments = document.querySelector<HTMLElement>("#workspace-documents")!;
+const overviewFolder = document.querySelector<HTMLElement>("#workspace-folder-name")!;
+const overviewUp = document.querySelector<HTMLButtonElement>("#workspace-folder-up")!;
+const overviewEmpty = document.querySelector<HTMLElement>("#workspace-folder-empty")!;
 const overviewLibrary = document.querySelector<HTMLElement>("#overview-library")!;
 const overviewEntries = document.querySelector<HTMLElement>("#overview-entries")!;
 const panel = document.querySelector<HTMLElement>("#document-panel")!;
@@ -80,6 +84,8 @@ const libraryStatus = document.querySelector<HTMLElement>("#library-status")!;
 const publishButton = document.querySelector<HTMLButtonElement>("#publish-document")!;
 const recoverCollaboration = document.querySelector<HTMLButtonElement>("#recover-collaboration")!;
 const modeButton = document.querySelector<HTMLButtonElement>("#document-mode")!;
+const documentActions = document.querySelector<HTMLDetailsElement>("#document-actions-menu")!;
+const agentButton = document.querySelector<HTMLButtonElement>("#document-agent-button")!;
 const transitionStatus = document.querySelector<HTMLElement>("#document-transition-status")!;
 const editors = document.querySelector<HTMLElement>("#document-editors")!;
 const imageInput = document.querySelector<HTMLInputElement>("#document-image-file")!;
@@ -111,6 +117,7 @@ export class Library {
     private readonly showDocuments: () => void,
     private readonly showTask: (id: number) => void,
     private readonly tasksEnabled: () => boolean,
+    sendToAgent: (id: number, title: string) => void,
   ) {
     this.history = new DocumentHistory(api,
       () => {
@@ -135,31 +142,43 @@ export class Library {
     });
     const createFolder = document.querySelector<HTMLFormElement>("#create-folder")!;
     const createDocument = document.querySelector<HTMLFormElement>("#create-document")!;
-    for (const button of newDocumentButtons) {
+    for (const button of createControls) {
       button.addEventListener("click", () => {
-        creation.open = true;
-        createDocument.querySelector<HTMLInputElement>("input")!.focus();
+        const folder = button.dataset.libraryCreate === "folder";
+        document.querySelector("#library-create-title")!.textContent = folder ? "Новая папка" : "Новый документ";
+        createFolder.hidden = !folder;
+        createDocument.hidden = folder;
+        createFeedback.textContent = "";
+        creation.showModal();
+        (folder ? createFolder : createDocument).querySelector("input")!.focus();
       });
     }
+    document.querySelector("#library-create-close")!.addEventListener("click", () => creation.close());
+    creation.addEventListener("cancel", event => {
+      if (creation.querySelector('form:not([hidden]) button[type="submit"]:disabled')) event.preventDefault();
+    });
     this.onCreate(createFolder, async (data, scope, parent) => {
       await this.api(`${this.path(scope.id)}/folders`, {
         name: String(data.get("name")), parentId: parent?.id ?? null,
       });
-      if (this.scope === scope && this.folder === parent) await this.loadFolder(parent?.id ?? null);
+      if (this.scope === scope && this.folder === parent) {
+        creation.close();
+        await this.loadFolder(parent?.id ?? null);
+      }
     });
     this.onCreate(createDocument, async (data, scope, parent) => {
       const navigation = this.navigation;
       const detail = await this.api<DocumentDetails>(`${this.path(scope.id)}/documents`, {
         title: String(data.get("title")), folderId: parent?.id ?? null, mode: String(data.get("mode")),
       });
-      if (this.scope !== scope || this.folder !== parent || navigation !== this.navigation || !await this.canLeave()) return;
       if (this.scope !== scope || this.folder !== parent || navigation !== this.navigation) return;
+      creation.close();
       this.open(detail);
-      creation.open = false;
       await this.loadFolder(parent?.id ?? null);
       title.focus();
     });
     up.addEventListener("click", () => void this.browse(this.folder?.parentId ?? null));
+    overviewUp.addEventListener("click", () => void this.browse(this.folder?.parentId ?? null));
     document.querySelector("#close-document")!.addEventListener("click", async () => {
       if (await this.canLeave()) this.closeEditor();
     });
@@ -174,6 +193,13 @@ export class Library {
     });
     recoverCollaboration.addEventListener("click", () => this.current?.collaboration?.recover());
     modeButton.addEventListener("click", () => void this.changeMode());
+    documentActions.addEventListener("click", event => {
+      if (event.target instanceof HTMLButtonElement) documentActions.open = false;
+    });
+    agentButton.addEventListener("click", () => {
+      const doc = this.current;
+      if (doc?.detail.canEdit && doc.detail.version) sendToAgent(doc.detail.id, title.value);
+    });
     publishButton.addEventListener("click", () => void this.publish());
     toolbar.addEventListener("mousedown", event => event.preventDefault());
     toolbar.addEventListener("click", event => {
@@ -253,9 +279,9 @@ export class Library {
     overviewLibrary.hidden = true;
     folderName.textContent = "";
     libraryStatus.textContent = "";
-    creation.hidden = true;
-    creation.open = false;
-    for (const button of newDocumentButtons) button.hidden = true;
+    if (creation.open) creation.close();
+    for (const form of creation.querySelectorAll("form")) form.reset();
+    for (const button of createControls) button.hidden = true;
     up.hidden = true;
     empty.hidden = true;
     section.hidden = true;
@@ -308,22 +334,26 @@ export class Library {
     create: (data: FormData, scope: { id: string; writable: boolean }, parent: Folder | null) => Promise<void>,
   ) {
     const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    const close = document.querySelector<HTMLButtonElement>("#library-create-close")!;
     form.addEventListener("submit", async event => {
       event.preventDefault();
       const scope = this.scope;
       const parent = this.folder;
       if (!scope?.writable || parent === undefined || button.disabled) return;
-      button.disabled = true;
+      button.disabled = close.disabled = true;
+      createFeedback.textContent = "";
       const data = new FormData(form);
       try {
         if (await this.canLeave() && this.scope === scope && this.folder === parent) {
           await create(data, scope, parent);
           form.reset();
+        } else if (creation.open && this.scope === scope) {
+          createFeedback.textContent = "Дождитесь сохранения текущего документа и попробуйте снова.";
         }
       } catch (error) {
-        libraryStatus.textContent = describe(error, "Не удалось создать элемент.");
+        if (this.scope === scope && creation.open) createFeedback.textContent = describe(error, "Не удалось создать элемент.");
       } finally {
-        button.disabled = false;
+        button.disabled = close.disabled = false;
       }
     });
   }
@@ -345,17 +375,17 @@ export class Library {
       const result = await this.api<FolderContents>(`${this.path(scope.id)}/library${query}`);
       if (scope !== this.scope || request !== this.folderRequest || navigation !== this.navigation) return;
       this.folder = result.folder;
-      folderName.textContent = result.folder?.name ?? "Документы пространства";
-      up.hidden = !result.folder;
-      creation.hidden = !scope.writable;
-      for (const button of newDocumentButtons) button.hidden = !scope.writable;
-      empty.hidden = result.folders.length > 0 || result.documents.length > 0;
-      folders.replaceChildren(...result.folders.map(item => entry(item.name, () => this.browse(item.id))));
+      folderName.textContent = overviewFolder.textContent = result.folder?.name ?? "Папки и документы";
+      up.hidden = overviewUp.hidden = !result.folder;
+      for (const button of createControls) button.hidden = !scope.writable;
+      empty.hidden = overviewEmpty.hidden = result.folders.length > 0 || result.documents.length > 0;
+      const folderEntry = (item: Folder) => entry(item.name, () => this.browse(item.id));
+      folders.replaceChildren(...result.folders.map(folderEntry));
       const documentEntry = (item: FolderContents["documents"][number]) =>
         entry(item.published ? item.title : `${item.title} · Черновик`, () => this.selectDocument(item.id), item.id);
       documents.replaceChildren(...result.documents.map(documentEntry));
-      overviewDocuments.replaceChildren(...result.documents.slice(0, 6).map(documentEntry));
-      overview.hidden = overviewDocuments.childElementCount === 0;
+      overviewDocuments.replaceChildren(...result.folders.map(folderEntry), ...result.documents.map(documentEntry));
+      overview.hidden = false;
       const topFolders = result.folders.slice(0, 4);
       overviewEntries.replaceChildren(
         ...topFolders.map(folder => entry(folder.name, async () => {
@@ -492,6 +522,7 @@ export class Library {
     publishButton.hidden = !detail.canEdit || detail.mode === "collaborative";
     publishButton.disabled = !detail.draft;
     modeButton.hidden = !detail.canEdit;
+    agentButton.hidden = !detail.canEdit || !detail.version;
     modeButton.textContent = session ? "Перейти к ручной публикации" : "Включить совместное редактирование";
     transitionStatus.textContent = notice;
     active.waiting = detail.mode === "collaborative";
@@ -551,6 +582,8 @@ export class Library {
     status.textContent = "";
     recoverCollaboration.hidden = true;
     modeButton.hidden = true;
+    agentButton.hidden = true;
+    documentActions.open = false;
     editors.hidden = true;
     transitionStatus.textContent = "";
     panel.hidden = true;

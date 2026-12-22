@@ -1,4 +1,4 @@
-import { documentHref, documentLocation } from "./document-media.js";
+import { documentHref } from "./document-media.js";
 import type { Request } from "./library.js";
 import { renderAgentCreation, type CreationItem } from "./agent-creation.js";
 
@@ -105,6 +105,8 @@ const errors: Record<string, string> = {
   "not-found": "Поручение недоступно или уже удалено.",
 };
 const active = new Set(["queued", "preparing", "sent"]);
+type Target = { kind: "document" | "task"; id: number; label: string; space?: string };
+type AgentSpace = { id: number; name: string; role: string };
 
 function targetIDs(value: FormDataEntryValue | null) {
   const text = String(value ?? "").trim();
@@ -116,7 +118,7 @@ function targetIDs(value: FormDataEntryValue | null) {
 }
 
 export function setupAgentJobs(api: Request, openTask: (space: number, task: number) => Promise<void>) {
-  const panel = document.querySelector<HTMLDetailsElement>("#agent-jobs")!;
+  const panel = document.querySelector<HTMLElement>("#agent-jobs")!;
   const form = panel.querySelector<HTMLFormElement>("form")!;
   const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   const documentsField = form.querySelector<HTMLInputElement>('[name="documents"]')!;
@@ -132,22 +134,74 @@ export function setupAgentJobs(api: Request, openTask: (space: number, task: num
   const status = panel.querySelector<HTMLElement>("#agent-status")!;
   const result = panel.querySelector<HTMLElement>("#agent-result")!;
   const providerNote = panel.querySelector<HTMLElement>("#agent-provider")!;
+  const availability = panel.querySelector<HTMLElement>("#agent-availability")!;
+  const feedback = panel.querySelector<HTMLElement>("#agent-create-status")!;
+  const instructionField = form.querySelector<HTMLTextAreaElement>("[name=instruction]")!;
+  const targetQuery = form.querySelector<HTMLInputElement>("#agent-target-query")!;
+  const targetSearch = form.querySelector<HTMLButtonElement>("#agent-target-search")!;
+  const targetStatus = form.querySelector<HTMLElement>("#agent-target-status")!;
+  const targetResults = form.querySelector<HTMLUListElement>("#agent-target-results")!;
+  const targetSelected = form.querySelector<HTMLUListElement>("#agent-target-selected")!;
+  const labels = new Map<string, Target>();
+  let activeView = false;
+  let searchRequest = 0;
+  let focusInstruction = false;
   let visible = false, available = false, busy = false;
   let tasksEnabled = false;
   let provider = "";
   let request = 0, session = 0, timer: number | undefined;
   let pending: { payload: string; key: string } | undefined;
 
+  function targetKey(kind: Target["kind"], id: number) { return `${kind}:${id}`; }
+
+  function addTarget(target: Target) {
+    const field = target.kind === "document" ? documentsField : tasksField;
+    try {
+      const ids = targetIDs(field.value);
+      if (!ids.includes(target.id)) {
+        if (targetIDs(documentsField.value).length + targetIDs(tasksField.value).length >= 20) {
+          targetStatus.textContent = "В одном поручении можно выбрать до 20 материалов.";
+          return;
+        }
+        field.value = [...ids, target.id].join(", ");
+      }
+      labels.set(targetKey(target.kind, target.id), target);
+      updateConditions();
+      targetStatus.textContent = `Добавлено: ${target.label}`;
+    } catch {
+      targetStatus.textContent = "Проверьте номера материалов в расширенных параметрах.";
+    }
+  }
+
   function updateConditions() {
-    let targets: { key: string; label: string }[] = [];
+    let targets: (Target & { key: string })[] = [];
     try {
       targets = [
-        ...targetIDs(documentsField.value).map(id => ({ key: `doc:${id}`, label: `Документ №${id}` })),
-        ...(tasksEnabled ? targetIDs(tasksField.value) : []).map(id => ({ key: `task:${id}`, label: `Карточка · ID ${id}` })),
+        ...targetIDs(documentsField.value).map(id => ({ key: `doc:${id}`, kind: "document" as const, id,
+          label: labels.get(targetKey("document", id))?.label ?? `Документ №${id}` })),
+        ...(tasksEnabled ? targetIDs(tasksField.value) : []).map(id => ({ key: `task:${id}`, kind: "task" as const, id,
+          label: labels.get(targetKey("task", id))?.label ?? `Карточка №${id}` })),
       ];
     } catch {
       // The form shows the input error on submit.
     }
+    targetSelected.replaceChildren(...targets.map(target => {
+      const row = document.createElement("li");
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "button-quiet";
+      remove.textContent = "Убрать";
+      remove.setAttribute("aria-label", `Убрать: ${target.label}`);
+      remove.addEventListener("click", () => {
+        const field = target.kind === "document" ? documentsField : tasksField;
+        field.value = targetIDs(field.value).filter(id => id !== target.id).join(", ");
+        updateConditions();
+        targetStatus.textContent = `Убрано: ${target.label}`;
+        (targetSelected.querySelector("button") ?? targetQuery).focus();
+      });
+      row.append(target.label, remove);
+      return row;
+    }));
     creationSource.hidden = !tasksEnabled || !createIn.value;
     const showAttachments = provider === "openai" && targets.some(target => target.key.startsWith("task:"));
     for (const option of attachmentOptions) {
@@ -165,6 +219,51 @@ export function setupAgentJobs(api: Request, openTask: (space: number, task: num
     }
   }
 
+  async function searchTargets() {
+    const query = targetQuery.value.trim();
+    if (!query) { targetStatus.textContent = "Введите название или номер."; return; }
+    const current = ++searchRequest;
+    targetResults.replaceChildren();
+    targetStatus.textContent = "Ищем…";
+    const params = `?${new URLSearchParams({ q: query, editable: "1" })}`;
+    try {
+      const [documents, tasks] = await Promise.all([
+        api<{ documentId: number; title: string; space: string }[]>("/api/document-link-targets" + params),
+        tasksEnabled ? api<{ results: { taskId: number; number: string; title: string; space: string }[] }>("/api/tasks/search" + params) : undefined,
+      ]);
+      if (current !== searchRequest) return;
+      const hits: Target[] = [
+        ...documents.map(hit => ({ kind: "document" as const, id: hit.documentId, label: hit.title, space: hit.space })),
+        ...(tasks?.results ?? []).map(hit => ({ kind: "task" as const, id: hit.taskId, label: `${hit.number} ${hit.title}`, space: hit.space })),
+      ];
+      targetStatus.textContent = hits.length ? "Выберите материалы из результатов." : "Нет совпадений среди материалов с доступом на правку. Уточните запрос.";
+      targetResults.replaceChildren(...hits.map(hit => {
+        const row = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = hit.label;
+        button.addEventListener("click", () => addTarget(hit));
+        const meta = document.createElement("small");
+        meta.textContent = `${hit.kind === "document" ? `Документ №${hit.id}` : "Задача"} · ${hit.space}`;
+        row.append(button, meta);
+        return row;
+      }));
+    } catch {
+      if (current === searchRequest) targetStatus.textContent = "Не удалось найти материалы. Попробуйте ещё раз.";
+    }
+  }
+
+  targetSearch.addEventListener("click", () => void searchTargets());
+  targetQuery.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    void searchTargets();
+  });
+  targetQuery.addEventListener("input", () => {
+    ++searchRequest;
+    targetResults.replaceChildren();
+    targetStatus.textContent = "";
+  });
   createIn.addEventListener("change", updateConditions);
   for (const input of [documentsField, tasksField]) input.addEventListener("input", updateConditions);
   addCondition.addEventListener("click", () => {
@@ -306,7 +405,7 @@ export function setupAgentJobs(api: Request, openTask: (space: number, task: num
   }
 
   async function load(selected?: number) {
-    if (!visible || !panel.open) return;
+    if (!visible || !activeView) return;
     window.clearTimeout(timer);
     const current = ++request;
     try {
@@ -318,20 +417,24 @@ export function setupAgentJobs(api: Request, openTask: (space: number, task: num
       providerNote.textContent = provider === "openai"
         ? "Разрешённые материалы будут переданы OpenAI для выполнения поручения."
         : "Локальный тестовый агент добавляет текст поручения в документ или описание либо создаёт одну карточку.";
-      form.hidden = !available;
-      if (available && tasksEnabled && createIn.options.length === 1) {
-        const spaces = await api<{ id: number; name: string; role: string }[]>("/api/spaces");
+      availability.textContent = available ? "" : provider === "openai" ? "OpenAI отключён в настройках сервера."
+        : "Агент не настроен. Обратитесь к администратору.";
+      if (available && tasksEnabled && form.hidden) {
+        const spaces = await api<AgentSpace[]>("/api/spaces");
         if (current !== request) return;
+        createIn.options.length = 1;
         createIn.append(...spaces.filter(space => space.role === "editor").map(space => new Option(space.name, String(space.id))));
       }
+      form.hidden = !available;
+      if (available && focusInstruction) instructionField.focus();
+      focusInstruction = false;
       const wanted = selected ?? Number(select.value);
       select.replaceChildren(...data.jobs.map(job => new Option(`№${job.id}`, String(job.id))));
       picker.hidden = !data.jobs.length;
       if (data.jobs.some(job => job.id === wanted)) select.value = String(wanted);
       if (picker.hidden) {
         result.replaceChildren();
-        status.textContent = available ? "Поручений пока нет."
-          : provider === "openai" ? "OpenAI отключён в настройках сервера." : "На сервере не включён провайдер поручений.";
+        status.textContent = "Поручений пока нет.";
         return;
       }
       const job = await api<Job>(`${route}/${select.value}`);
@@ -346,17 +449,6 @@ export function setupAgentJobs(api: Request, openTask: (space: number, task: num
     }
   }
 
-  panel.addEventListener("toggle", () => {
-    if (panel.open) {
-      const id = documentLocation()?.documentId;
-      if (id && !documentsField.value && !tasksField.value) documentsField.value = String(id);
-      updateConditions();
-      void load();
-    } else {
-      window.clearTimeout(timer);
-      ++request;
-    }
-  });
   select.addEventListener("change", () => { result.replaceChildren(); void load(); });
   panel.querySelector("#agent-refresh")!.addEventListener("click", () => void load());
 
@@ -364,6 +456,7 @@ export function setupAgentJobs(api: Request, openTask: (space: number, task: num
     event.preventDefault();
     if (!visible || busy) return;
     busy = submit.disabled = true;
+    feedback.textContent = "";
     ++request;
     window.clearTimeout(timer);
     const current = session;
@@ -389,31 +482,46 @@ export function setupAgentJobs(api: Request, openTask: (space: number, task: num
       if (current !== session) return;
       pending = undefined;
       form.reset();
+      labels.clear();
+      ++searchRequest;
+      targetResults.replaceChildren();
+      targetStatus.textContent = "";
       conditionRows.replaceChildren();
       updateConditions();
       await load(job.id);
     } catch (error) {
-      if (current === session) showError(error);
+      if (current === session) {
+        feedback.textContent = errors[error instanceof Error ? error.message : ""] ?? "Не удалось запустить поручение. Попробуйте снова.";
+      }
     } finally {
       if (current === session) busy = submit.disabled = false;
     }
   });
 
   return {
-    addTask(id: number) {
-      const ids = tasksField.value.trim().split(/[\s,]+/).filter(Boolean);
-      if (!ids.includes(String(id))) tasksField.value = [...ids, id].join(", ");
-      panel.open = true;
-      updateConditions();
-      void load();
-      tasksField.focus();
+    addTarget(target: Target) {
+      addTarget(target);
+      if (!form.hidden) instructionField.focus();
+      else focusInstruction = true;
+    },
+    setActive(value: boolean) {
+      if (value === activeView) return;
+      activeView = value;
+      if (value) void load();
+      else {
+        window.clearTimeout(timer);
+        ++request;
+        ++searchRequest;
+        focusInstruction = false;
+        targetStatus.textContent = "";
+      }
     },
     show(enabled: boolean) {
       tasksEnabled = enabled;
       for (const control of [tasksField, createIn]) control.closest("label")!.hidden = control.disabled = !enabled;
       visible = true;
       updateConditions();
-      if (panel.open) void load();
+      if (activeView) void load();
     },
     clear() {
       visible = busy = available = submit.disabled = false;
@@ -421,7 +529,11 @@ export function setupAgentJobs(api: Request, openTask: (space: number, task: num
       ++session;
       ++request;
       window.clearTimeout(timer);
-      panel.open = false;
+      ++searchRequest;
+      labels.clear();
+      targetResults.replaceChildren();
+      targetStatus.textContent = feedback.textContent = "";
+      availability.textContent = "Проверяем доступность агента…";
       form.hidden = picker.hidden = true;
       form.reset();
       createIn.replaceChildren(new Option("Не создавать карточки", ""));

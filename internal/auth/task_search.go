@@ -70,6 +70,7 @@ type taskSearchFilters struct {
 	term     taskSearchTerms
 	offset   int
 	archived bool
+	editable bool
 	complete *bool
 }
 
@@ -93,6 +94,7 @@ func readTaskSearchFilters(w http.ResponseWriter, r *http.Request) (taskSearchFi
 		return taskSearchFilters{}, false
 	}
 	filters := taskSearchFilters{term: term, offset: int(offset), archived: archive == "all" || includeArchived == "1"}
+	filters.editable = query.Get("editable") == "1"
 	if completion != "" {
 		complete := completion == "completed"
 		filters.complete = &complete
@@ -133,7 +135,7 @@ func searchTasks(ctx context.Context, db interface {
 		JOIN phara_spaces s ON s.id=t.space_id
 		JOIN phara_task_statuses st ON st.space_id=t.space_id AND st.id=t.status_id
 		JOIN phara_space_member_access a ON a.space_id=t.space_id AND a.account_id=$1
-		WHERE ($5 OR NOT t.archived) AND ($8::bigint IS NULL OR $8=t.space_id)
+		WHERE ($5 OR NOT t.archived) AND ($8::bigint IS NULL OR $8=t.space_id) AND (NOT $10 OR a.role='editor')
 		AND ($9::boolean IS NULL OR $9=st.is_completed) AND `+taskSearchCondition("$2", "$3", "$4")+`
 		ORDER BY in_title DESC,t.id DESC LIMIT $6 OFFSET $7
 	), positions AS (
@@ -160,7 +162,7 @@ func searchTasks(ctx context.Context, db interface {
 			ELSE substring(source FROM last FOR 72) ||
 				CASE WHEN char_length(source)>=last+72 THEN '…' ELSE '' END END, field_name
 	FROM positions ORDER BY in_title DESC,id DESC`,
-		accountID, term.code, term.number, term.pattern, filters.archived, searchPageSize+1, filters.offset, spaceID, filters.complete)
+		accountID, term.code, term.number, term.pattern, filters.archived, searchPageSize+1, filters.offset, spaceID, filters.complete, filters.editable)
 	if err != nil {
 		return taskSearchPage{}, err
 	}

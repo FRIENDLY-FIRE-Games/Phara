@@ -175,13 +175,21 @@ func (s *Service) findLinkTargets(w http.ResponseWriter, r *http.Request) {
 		}
 		spaceID = &id
 	}
+	editable := r.URL.Query().Get("editable") == "1"
+	var documentID *int64
+	if editable {
+		if id, err := positiveID(strings.TrimSpace(strings.TrimPrefix(query, "№"))); err == nil {
+			documentID = &id
+		}
+	}
 	rows, err := s.db.Query(r.Context(), `SELECT d.space_id, d.id, v.title, p.name
 		FROM phara_space_member_access access
 		JOIN phara_documents d ON d.space_id=access.space_id
 		JOIN phara_document_versions v ON v.document_id=d.id AND v.version=d.version
 		JOIN phara_spaces p ON p.id=d.space_id
-		WHERE access.account_id=$1 AND strpos(lower(v.title),lower($2))>0 AND ($3::bigint IS NULL OR d.space_id=$3)
-		ORDER BY v.title, p.name, d.id LIMIT 25`, account.ID, query, spaceID)
+		WHERE access.account_id=$1 AND ($3::bigint IS NULL OR d.space_id=$3)
+			AND (NOT $4 OR access.role='editor') AND (d.id=$5 OR strpos(lower(v.title),lower($2))>0)
+		ORDER BY COALESCE(d.id=$5, false) DESC, v.title, p.name, d.id LIMIT 25`, account.ID, query, spaceID, editable, documentID)
 	if err != nil {
 		internalError(w, err)
 		return
