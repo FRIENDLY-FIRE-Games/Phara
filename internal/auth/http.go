@@ -36,6 +36,9 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/auth/teams/{team}/members/{member}", s.sameOrigin(s.teamRoster))
 	s.registerSpaces(mux)
 	s.registerLibrary(mux)
+	if !s.tasksDisabled {
+		s.registerTasks(mux)
+	}
 	s.registerCLI(mux)
 	mux.HandleFunc("GET /api/audit", s.listAudit(false))
 	mux.HandleFunc("GET /api/spaces/{space}/audit", s.listAudit(true))
@@ -396,7 +399,10 @@ func (s *Service) querySession(r *http.Request, db interface {
 
 func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 	if account, ok := s.requireAccount(w, r); ok {
-		respond(w, http.StatusOK, account)
+		respond(w, http.StatusOK, struct {
+			browserSession
+			TasksEnabled bool `json:"tasksEnabled"`
+		}{account, !s.tasksDisabled})
 	}
 }
 

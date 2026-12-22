@@ -35,6 +35,7 @@ func (s *Service) registerCLI(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/spaces/{space}/service-access/{account}", s.sameOrigin(s.libraryRoute(s.setServiceAccess)))
 	mux.HandleFunc("DELETE /api/spaces/{space}/service-access/{account}", s.sameOrigin(s.libraryRoute(s.setServiceAccess)))
 	s.registerCLIDocuments(mux)
+	s.registerCLITasks(mux)
 }
 
 func validCLIRedirect(raw string) (*url.URL, bool) {

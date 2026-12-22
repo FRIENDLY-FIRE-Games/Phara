@@ -127,6 +127,8 @@ docker compose exec app /usr/local/bin/phara admin recover-totp admin@example.or
 phara search "чек-листа" --json
 phara doc get 3 --json
 phara doc get 3 --draft --json
+phara task search "OPS-12" --space 1 --json
+phara task get 42 --json
 phara doc save 3 --draft --version VERSION --file changes.md
 phara doc publish 3 --version DRAFT_VERSION
 ```

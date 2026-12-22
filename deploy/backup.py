@@ -161,7 +161,9 @@ SNAPSHOT = r"""BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SELECT json_build_object('snapshot',pg_export_snapshot(),'capturedAt',clock_timestamp(),
     'schema',(SELECT max(version) FROM phara_schema_migrations),
     'postgresMajor',current_setting('server_version_num')::integer / 10000);
-SELECT json_build_object('id',id,'size',size) FROM phara_document_images ORDER BY id;
+SELECT CASE WHEN to_regclass('phara_attachment_inventory') IS NULL
+    THEN 'phara_document_images' ELSE 'phara_attachment_inventory' END AS inventory \gset
+SELECT json_build_object('id',id,'size',size) FROM :inventory ORDER BY id;
 \echo PHARA_SNAPSHOT_END
 """
 
@@ -179,7 +181,7 @@ def dump_snapshot(destination):
             if line.strip() == "PHARA_SNAPSHOT_END":
                 break
             image = json.loads(line)
-            require(IMAGE_ID.fullmatch(image["id"]) and type(image["size"]) is int and image["size"] > 0,
+            require(IMAGE_ID.fullmatch(image["id"]) and type(image["size"]) is int and image["size"] >= 0,
                     "invalid attachment metadata in PostgreSQL")
             images.append(image)
         else:
@@ -257,7 +259,8 @@ def unpack(encrypted, stage, identity, point, marker):
         with tarfile.open(fileobj=child.stdout, mode="r|") as archive:
             for entry in archive:
                 name = entry.name
-                require(entry.isfile() and entry.size > 0, "invalid archive member")
+                require(entry.isfile() and (entry.size > 0 or entry.name.startswith("attachments/")),
+                        "invalid archive member")
                 source = archive.extractfile(entry)
                 if name == MANIFEST:
                     require(manifest is None and entry.size <= 64 * CHUNK, "invalid archive manifest")
@@ -324,7 +327,9 @@ def restore(store, data_dir, point, identity):
             sync_directory(data_dir)
             subprocess.run(["pg_restore", "--no-password", "--dbname=" + os.environ["PGDATABASE"], "--single-transaction",
                             "--exit-on-error", "--no-owner", "--no-privileges", str(stage / DATABASE)], check=True)
-            restored = query("SELECT id || ' ' || size FROM phara_document_images ORDER BY id")
+            inventory = ("phara_attachment_inventory" if query(
+                "SELECT to_regclass('phara_attachment_inventory') IS NOT NULL") == "t" else "phara_document_images")
+            restored = query(f"SELECT id || ' ' || size FROM {inventory} ORDER BY id")
             expected = "\n".join(f"{name[12:]} {files[name]['size']}" for name in sorted(files) if name.startswith("attachments/"))
             require(restored == expected and query("SELECT max(version) FROM phara_schema_migrations") == str(marker["schema"]),
                     "restored PostgreSQL inventory differs from the archive")

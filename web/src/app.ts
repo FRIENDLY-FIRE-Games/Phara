@@ -6,6 +6,8 @@ import { setupAudit } from "./audit.js";
 import { setupAgentJobs } from "./agent-jobs.js";
 import { setupOpenAIPolicy } from "./agent-policy.js";
 import { setupWorkspaceView } from "./workspace-view.js";
+import { setupTaskView } from "./tasks.js";
+import { setupTaskNotifications } from "./task-notifications.js";
 
 const readiness = document.querySelector<HTMLElement>("#status")!;
 const message = document.querySelector<HTMLElement>("#auth-message")!;
@@ -43,6 +45,11 @@ const spaceSelect = document.querySelector<HTMLSelectElement>("#space-select")!;
 const spaceAccess = document.querySelector<HTMLElement>("#space-access")!;
 const spaceSettings = document.querySelector<HTMLElement>("#space-settings")!;
 const spaceOwner = document.querySelector<HTMLElement>("#space-owner")!;
+const spaceTimeZone = document.querySelector<HTMLFormElement>("#space-time-zone")!;
+const spaceTimeZoneInput = spaceTimeZone.querySelector<HTMLInputElement>("input")!;
+const timeZoneOptions = document.querySelector<HTMLDataListElement>("#space-time-zones")!;
+const timeZones = new Set(["UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])]);
+timeZoneOptions.replaceChildren(...Array.from(timeZones, zone => new Option(zone, zone)));
 const spaceDomains = document.querySelector<HTMLFormElement>("#space-domains")!;
 const spaceDomainInput = spaceDomains.querySelector<HTMLTextAreaElement>("textarea")!;
 const spaceTeam = document.querySelector<HTMLFormElement>("#space-team")!;
@@ -52,9 +59,11 @@ const spaceOwnerChange = document.querySelector<HTMLFormElement>("#space-owner-c
 const spaceOwnerTOTP = document.querySelector<HTMLFormElement>("#space-owner-totp")!;
 type SpaceRole = "" | "reader" | "editor";
 type Space = { id: number; name: string; role: SpaceRole; canManage: boolean };
+type SpaceDetail = Space & { timeZone: string; settings?: SpaceSettings };
 type SpaceSettings = { ownerEmail: string; domains: string[]; teams: { id: number; name: string; role: SpaceRole }[] };
-type SpaceView = { admin: boolean; email: string; request: number; selected?: string; settings?: SpaceSettings };
+type SpaceView = { admin: boolean; email: string; request: number; selected?: string; loaded?: string; settings?: SpaceSettings };
 let spaceView: SpaceView | undefined;
+let tasksEnabled = false;
 const roleLabels = { "": "Без доступа", reader: "Читатель", editor: "Редактор" };
 type Team = { id: number; name: string; canManage: boolean };
 type Member = { id: number; email: string; leader: boolean };
@@ -77,8 +86,10 @@ function clearRecovery() {
 }
 
 function show(view: HTMLElement) {
+  taskNotifications.setSignedIn(view === account && tasksEnabled);
   if (view !== account) {
     library.clear();
+    tasks.setSpace();
     clearDocumentSearch();
     cliAccess.clearAccount();
     agentJobs.clear();
@@ -113,11 +124,28 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
   return data as T;
 }
 
-const workspace = setupWorkspaceView();
-const library = new Library(api, () => workspace.open("documents", true));
-const clearDocumentSearch = setupDocumentSearch(api);
+const tasks = setupTaskView(api, (id): void => {
+  workspace.open("documents", true);
+  void library.follow(id);
+}, card => {
+  void openTaskFromView("tasks", card.spaceId, card.id).catch(error => showError(error, "Не удалось открыть карточку."));
+}, id => {
+  workspace.open("agent", true);
+  agentJobs.addTask(id);
+});
+const workspace = setupWorkspaceView(view => {
+  tasks.setActive(view === "tasks");
+  taskNotifications.setActive(view === "notifications");
+  if (view === "documents") void library.refreshTaskLinks();
+});
+const taskNotifications = setupTaskNotifications(api, (space, task, comment) => openTaskFromView("notifications", space, task, comment));
+const library = new Library(api, () => workspace.open("documents", true), id => {
+  workspace.open("tasks", true);
+  tasks.showCard(id);
+}, () => tasksEnabled);
+const clearDocumentSearch = setupDocumentSearch(api, (space, task) => openTaskFromView("search", space, task), () => tasksEnabled);
 const cliAccess = setupCLIAccess(api);
-const agentJobs = setupAgentJobs(api);
+const agentJobs = setupAgentJobs(api, (space, task) => openTaskFromView("agent", space, task));
 const openAIPolicy = setupOpenAIPolicy(api);
 const serverAudit = setupAudit("server-audit", api);
 const spaceAudit = setupAudit("space-audit", api);
@@ -145,6 +173,7 @@ function showError(error: unknown, fallback: string) {
       "space-name": "Укажите название пространства длиной до 100 символов.",
       "space-exists": "Пространство с таким названием уже существует.",
       "space-owner": "Нужен действующий владелец с подтверждённой почтой.",
+      "space-time-zone": "Укажите часовой пояс из справочника, например Asia/Vladivostok или UTC.",
       "space-team": "Команда недоступна.",
       "space-role": "Выберите роль команды.",
       "owner-identity": "Сначала подтвердите личность владельца.",
@@ -174,15 +203,18 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 }
 
 async function loadAccount() {
-  const session = await api<{ email: string; admin: boolean }>("session");
+  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean }>("session");
   if (recoveryToken || activationToken) return;
+  tasksEnabled = session.tasksEnabled !== false;
+  for (const control of account.querySelectorAll<HTMLElement>("[data-task-feature]")) control.hidden = !tasksEnabled;
+  workspace.setTasksEnabled(tasksEnabled);
   workspace.identity(session.email);
   adminSettings.hidden = !session.admin;
   show(account);
   cliAccess.showAccount(session.admin);
   if (!document.querySelector<HTMLElement>("#cli-approval")!.hidden) workspace.open("settings");
   else if (documentLocation()) workspace.open("documents");
-  agentJobs.show();
+  agentJobs.show(tasksEnabled);
   openAIPolicy.showServer(session.admin);
   if (session.admin) serverAudit.show("/api/audit");
   if (session.admin) void loadDomains();
@@ -227,10 +259,37 @@ async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentL
   if (link && !accessible && spaceView === state) message.textContent = "Документ недоступен.";
 }
 
+async function openTaskFromView(view: "notifications" | "search" | "tasks" | "agent", spaceID: number, taskID: number, commentId?: number) {
+  const state = spaceView;
+  const id = String(spaceID);
+  const stillOpen = () => spaceView === state && account.dataset.activeView === view;
+  if (!tasksEnabled || !state || !stillOpen()) return;
+  if (state.loaded !== id) {
+    const request = state.request;
+    if (!await library.canLeave() || !stillOpen() || state.request !== request) return;
+    if (!Array.from(spaceSelect.options).some(option => option.value === id)) {
+      const spaces = await api<Space[]>("/api/spaces");
+      if (!stillOpen() || state.request !== request) return;
+      if (!spaces.some(space => space.id === spaceID && space.role)) throw new Error("library-access");
+      spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
+      emptySpaces.hidden = true;
+      spacePicker.hidden = false;
+    }
+    spaceSelect.value = id;
+    library.clear();
+    const loaded = await loadSpace(state);
+    if (!stillOpen() || state.request !== request + 1) return;
+    if (!loaded) throw new Error("library-access");
+  }
+  workspace.open("tasks", true);
+  tasks.showCard(taskID, commentId);
+}
+
 async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLocation) {
   const request = ++state.request;
   const id = spaceSelect.value;
   state.selected = id;
+  state.loaded = undefined;
   state.settings = undefined;
   spaceAccess.hidden = true;
   spaceSettings.hidden = true;
@@ -238,25 +297,29 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
   cliAccess.clearSpace();
   spaceAudit.clear();
   openAIPolicy.showSpace();
+  tasks.setSpace();
   if (!id) {
     library.clear();
     return;
   }
   try {
-    const detail = await api<Space & { settings?: SpaceSettings }>(`/api/spaces/${id}`);
+    const detail = await api<SpaceDetail>(`/api/spaces/${id}`);
     if (spaceView !== state || request !== state.request) return;
     workspace.space(detail.name);
     library.show(id, detail.role, state.email);
+    if (tasksEnabled) tasks.setSpace(id);
+    state.loaded = detail.role ? id : undefined;
     if (link && detail.role) void library.follow(link.documentId, link.mention);
     spaceAccess.textContent = detail.role ? `Роль для документов · ${roleLabels[detail.role]}` : "Доступ к документам отсутствует.";
     spaceAccess.hidden = false;
     const settings = detail.settings;
-    if (!settings) return;
+    if (!settings) return Boolean(detail.role);
     state.settings = settings;
     cliAccess.showSpace(id);
     if (state.email === settings.ownerEmail) openAIPolicy.showSpace(id);
     spaceAudit.show(`/api/spaces/${id}/audit`);
     spaceOwner.textContent = `Владелец · ${settings.ownerEmail}`;
+    spaceTimeZoneInput.value = detail.timeZone;
     spaceDomainInput.value = settings.domains.join("\n");
     spaceTeamSelect.replaceChildren(...settings.teams.map(team =>
       new Option(`${team.name} · ${roleLabels[team.role]}`, String(team.id))));
@@ -268,6 +331,7 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
     spaceOwnerTOTP.reset();
     spaceOwnerTOTP.hidden = !state.admin || state.email === settings.ownerEmail;
     spaceSettings.hidden = false;
+    return Boolean(detail.role);
   } catch (error) {
     if (spaceView === state && request === state.request) showError(error, "Не удалось открыть пространство.");
   }
@@ -298,6 +362,18 @@ onSubmit(createSpace, async (data) => {
   message.textContent = "Пространство создано.";
   await loadSpaces(state, await library.canLeave() ? space.id : Number(state.selected));
 }, "Не удалось создать пространство.");
+
+onSubmit(spaceTimeZone, async (data) => {
+  const state = spaceView;
+  const id = state?.selected;
+  if (!state?.settings || !id || id !== spaceSelect.value) return;
+  const request = state.request;
+  const timeZone = String(data.get("timeZone")).trim();
+  await api(`/api/spaces/${id}/time-zone`, { timeZone }, "PUT");
+  if (state !== spaceView || state.request !== request || id !== spaceSelect.value) return;
+  if (spaceTimeZoneInput.value.trim() === timeZone) spaceTimeZoneInput.value = timeZone;
+  message.textContent = "Часовой пояс пространства сохранён.";
+}, "Не удалось сохранить часовой пояс пространства.", false);
 
 onSubmit(spaceDomains, async (data) => {
   const state = spaceView;

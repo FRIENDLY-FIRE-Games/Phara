@@ -74,6 +74,13 @@ func (q *agentQueue) dispatchOpenAI(ctx context.Context, claim agentClaim, prepa
 			return err
 		}
 		spaces := []int64{claim.space}
+		creationSpace, err := agentCreationSpace(ctx, tx, claim)
+		if err != nil {
+			return err
+		}
+		if creationSpace != 0 {
+			spaces = append(spaces, creationSpace)
+		}
 		for _, source := range sources {
 			if source.SpaceID != 0 {
 				spaces = append(spaces, source.SpaceID)
@@ -83,6 +90,9 @@ func (q *agentQueue) dispatchOpenAI(ctx context.Context, claim agentClaim, prepa
 		modelsBySpace := make(map[int64]string, len(spaces))
 		for _, space := range slices.Compact(spaces) {
 			if _, err := lockLibraryPolicy(ctx, tx, space); err != nil {
+				if space == creationSpace && space != claim.space && errors.Is(err, pgx.ErrNoRows) {
+					continue
+				}
 				return err
 			}
 			var model *string
@@ -112,6 +122,11 @@ func (q *agentQueue) dispatchOpenAI(ctx context.Context, claim agentClaim, prepa
 		}
 		request := preparation.request
 		skipped := make([]skippedAgentMaterial, 0)
+		request.CreatedCards, err = q.agentCreationContext(ctx, tx, claim.job, preparation.actor, creationSpace,
+			slices.Contains(models, modelsBySpace[creationSpace]), &skipped)
+		if err != nil {
+			return err
+		}
 		for _, source := range sources {
 			content, reason, err := openAISource(ctx, tx, source, preparation.actor, slices.Contains(models, modelsBySpace[source.SpaceID]))
 			if err != nil {

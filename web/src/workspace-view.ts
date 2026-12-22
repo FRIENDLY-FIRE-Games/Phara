@@ -1,11 +1,12 @@
-type View = "overview" | "documents" | "tasks" | "search" | "agent" | "settings";
+type View = "overview" | "documents" | "tasks" | "notifications" | "search" | "agent" | "settings";
 
 const viewNames: Record<View, string> = {
   overview: "Обзор", documents: "Документы", tasks: "Задачи",
+  notifications: "Уведомления",
   search: "Поиск", agent: "Агент", settings: "Настройки",
 };
 
-export function setupWorkspaceView() {
+export function setupWorkspaceView(onViewChanged: (view: View) => void) {
   const account = document.querySelector<HTMLElement>("#account")!;
   const auth = document.querySelector<HTMLElement>("#auth-layout")!;
   const authFeedback = document.querySelector<HTMLElement>(".auth-card")!;
@@ -19,13 +20,16 @@ export function setupWorkspaceView() {
     overview: document.querySelector("#overview-view")!,
     documents: document.querySelector("#spaces")!,
     tasks: document.querySelector("#tasks-view")!,
+    notifications: document.querySelector("#task-notifications-view")!,
     search: document.querySelector("#search-view")!,
     agent: document.querySelector("#agent-view")!,
     settings: document.querySelector("#settings-view")!,
   };
   const buttons = Array.from(account.querySelectorAll<HTMLButtonElement>("[data-view]"));
   const activeView = document.querySelector<HTMLElement>("#active-view-name")!;
+  let tasksEnabled = false;
   const open = (view: View, focus = false) => {
+    if (!tasksEnabled && (view === "tasks" || view === "notifications")) return;
     for (const [name, panel] of Object.entries(views)) panel.hidden = name !== view;
     account.dataset.activeView = view;
     activeView.textContent = viewNames[view];
@@ -35,6 +39,7 @@ export function setupWorkspaceView() {
     }
     if (view === "agent") agent.open = true;
     else agent.open = false;
+    onViewChanged(view);
     if (focus) {
       if (view === "search") search.focus();
       else document.querySelector<HTMLElement>("#account-main")!.focus({ preventScroll: true });
@@ -55,6 +60,10 @@ export function setupWorkspaceView() {
 
   return {
     open,
+    setTasksEnabled(enabled: boolean) {
+      tasksEnabled = enabled;
+      if (!enabled && (account.dataset.activeView === "tasks" || account.dataset.activeView === "notifications")) open("overview");
+    },
     showAccount(signedIn: boolean) {
       auth.hidden = signedIn;
       skipLink.href = signedIn ? "#account-main" : "#workspace-main";

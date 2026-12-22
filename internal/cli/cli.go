@@ -28,8 +28,16 @@ const usage = `Phara
   phara [--server URL] doc get ID [--draft] [--json]
   phara [--server URL] doc save ID --version VERSION --file PATH [--draft] [--json]
   phara [--server URL] doc publish ID --version VERSION [--expected-common N --choice common|draft] [--json]
-  phara [--server URL] agent run --doc ID [--doc ID] [--source ID] --instruction TEXT [--key KEY]
-  phara [--server URL] agent list | status ID | cancel ID | retry ID --doc ID
+  phara [--server URL] task search QUERY --space ID [--include-archived] [--completion open|completed] [--exact] [--offset N] [--json]
+  phara [--server URL] task get ID [--json]
+  phara [--server URL] task create --space ID --file PATH [--key KEY]
+  phara [--server URL] task update ID --version N --file PATH
+  phara [--server URL] task transition ID --version N --to STATUS
+  phara [--server URL] task link|unlink ID --version N (--document ID | --parent ID | --blocks ID | --blocked-by ID)
+  phara [--server URL] agent run [--doc ID] [--task ID] [--source ID] [--attachment-source ID] [--attachment-input ID] [--after task:ID=doc:ID] --instruction TEXT [--key KEY]
+  phara [--server URL] agent run --create-tasks-in ID [--source-doc ID] --instruction TEXT
+  phara [--server URL] agent list | status ID | cancel ID | retry ID (--doc ID | --task ID | --create)
+  phara [--server URL] agent resolve ID --item ID --file PATH
   phara serve | migrate | check URL
 
 Адрес можно задать через PHARA_URL. Для автоматизации передайте PHARA_TOKEN из хранилища секретов.
@@ -54,7 +62,7 @@ func Handles(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "login", "logout", "search", "doc", "agent", "help", "--help", "-h", "--server", "-server":
+	case "login", "logout", "search", "doc", "task", "agent", "help", "--help", "-h", "--server", "-server":
 		return true
 	default:
 		return strings.HasPrefix(args[0], "--server=")
@@ -111,7 +119,7 @@ func run(ctx context.Context, args []string) error {
 			return fail("usage", "Команда logout не принимает аргументы.", 2)
 		}
 		return c.logout(ctx)
-	case "search", "doc", "agent":
+	case "search", "doc", "task", "agent":
 		token := os.Getenv("PHARA_TOKEN")
 		if token == "" {
 			token, err = keyring.Get(keyringService, origin)
@@ -125,6 +133,9 @@ func run(ctx context.Context, args []string) error {
 		}
 		if args[0] == "agent" {
 			return c.agent(ctx, args[1:])
+		}
+		if args[0] == "task" {
+			return c.task(ctx, args[1:])
 		}
 		return c.document(ctx, args[1:])
 	default:
@@ -160,6 +171,10 @@ func cliOrigin(value string) (string, error) {
 }
 
 func (c *client) call(ctx context.Context, method, path, media, version string, body []byte, output any) error {
+	return c.callWithHeaders(ctx, method, path, media, version, body, output, nil, method != http.MethodGet && version != "")
+}
+
+func (c *client) callWithHeaders(ctx context.Context, method, path, media, version string, body []byte, output any, headers http.Header, writing bool) error {
 	request, err := http.NewRequestWithContext(ctx, method, c.origin+path, bytes.NewReader(body))
 	if err != nil {
 		return fail("request", "Некорректный запрос CLI.", 2)
@@ -173,8 +188,12 @@ func (c *client) call(ctx context.Context, method, path, media, version string, 
 	if media != "" {
 		request.Header.Set("Content-Type", media)
 	}
+	for name, values := range headers {
+		for _, value := range values {
+			request.Header.Add(name, value)
+		}
+	}
 	response, err := c.http.Do(request)
-	writing := method != http.MethodGet && version != ""
 	if err != nil {
 		return connectionError(writing)
 	}
@@ -217,6 +236,18 @@ func apiFailure(status int, code string, details json.RawMessage, writing bool) 
 		return fail(code, "Действие недоступно для текущего состояния поручения. Обновите его результат.", 5)
 	case code == "agent-key":
 		return fail(code, "Этот ключ уже использован для другого поручения.", 5)
+	case code == "tasks-disabled":
+		return fail(code, "Модуль задач закрыт на сервере.", 4)
+	case writing && strings.HasPrefix(code, "task-"):
+		exit := 1
+		if status == http.StatusBadRequest {
+			exit = 2
+		} else if status == http.StatusConflict {
+			exit = 5
+		}
+		err := fail(code, fmt.Sprintf("Изменение карточки отклонено (HTTP %d).", status), exit)
+		err.Details = details
+		return err
 	case code == "agent-disabled":
 		return fail(code, "На сервере не включён провайдер поручений.", 1)
 	case code == "agent-policy":

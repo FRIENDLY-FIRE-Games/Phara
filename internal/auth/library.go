@@ -43,6 +43,9 @@ func (s *Service) registerLibrary(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/spaces/{space}/documents/{document}/draft", s.sameOrigin(s.libraryRoute(s.saveDraft)))
 	mux.HandleFunc("POST /api/spaces/{space}/documents/{document}/publish", s.sameOrigin(s.libraryRoute(s.publishDocument)))
 	mux.HandleFunc("GET /api/spaces/{space}/documents/{document}/mentions", s.libraryRoute(s.listMentions))
+	if !s.tasksDisabled {
+		mux.HandleFunc("GET /api/spaces/{space}/documents/{document}/tasks", s.libraryRoute(s.listDocumentTasks))
+	}
 	mux.HandleFunc("GET /api/spaces/{space}/documents/{document}/versions", s.libraryRoute(s.listVersions))
 	mux.HandleFunc("GET /api/spaces/{space}/documents/{document}/versions/{version}", s.libraryRoute(s.readVersion))
 	mux.HandleFunc("POST /api/spaces/{space}/documents/{document}/versions/{version}/restore", s.sameOrigin(s.libraryRoute(s.restoreVersion)))
@@ -88,9 +91,13 @@ func lockLibraryPolicy(ctx context.Context, tx pgx.Tx, spaceID int64) (int64, er
 	if err := tx.QueryRow(ctx, `SELECT owner_id FROM phara_spaces WHERE id=$1 FOR SHARE`, spaceID).Scan(&ownerID); err != nil {
 		return 0, err
 	}
+	return ownerID, lockSpaceTeams(ctx, tx, spaceID)
+}
+
+func lockSpaceTeams(ctx context.Context, tx pgx.Tx, spaceID int64) error {
 	_, err := tx.Exec(ctx, `SELECT t.id FROM phara_space_teams g JOIN phara_teams t ON t.id=g.team_id
 		WHERE g.space_id=$1 ORDER BY t.id FOR SHARE OF t`, spaceID)
-	return ownerID, err
+	return err
 }
 
 func libraryRole(ctx context.Context, tx pgx.Tx, accountID, spaceID int64) (string, error) {

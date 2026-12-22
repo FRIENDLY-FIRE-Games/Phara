@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const schemaVersion = 16
+const schemaVersion = 49
 
 //go:embed migrations/001_bootstrap.sql
 var migration001 string
@@ -58,6 +58,105 @@ var migration015 string
 
 //go:embed migrations/016_openai_agent.sql
 var migration016 string
+
+//go:embed migrations/017_task_cards.sql
+var migration017 string
+
+//go:embed migrations/018_task_status_history.sql
+var migration018 string
+
+//go:embed migrations/019_task_transitions.sql
+var migration019 string
+
+//go:embed migrations/020_task_completion.sql
+var migration020 string
+
+//go:embed migrations/021_task_status_order.sql
+var migration021 string
+
+//go:embed migrations/022_task_status_archive.sql
+var migration022 string
+
+//go:embed migrations/023_task_assignee.sql
+var migration023 string
+
+//go:embed migrations/024_task_documents.sql
+var migration024 string
+
+//go:embed migrations/025_task_archive.sql
+var migration025 string
+
+//go:embed migrations/026_task_hierarchy.sql
+var migration026 string
+
+//go:embed migrations/027_task_dependencies.sql
+var migration027 string
+
+//go:embed migrations/028_task_views.sql
+var migration028 string
+
+//go:embed migrations/029_task_personal_filters.sql
+var migration029 string
+
+//go:embed migrations/030_task_comments.sql
+var migration030 string
+
+//go:embed migrations/031_task_notifications.sql
+var migration031 string
+
+//go:embed migrations/032_task_notification_mutes.sql
+var migration032 string
+
+//go:embed migrations/033_task_comment_mentions.sql
+var migration033 string
+
+//go:embed migrations/034_space_time_zone.sql
+var migration034 string
+
+//go:embed migrations/035_task_date_fields.sql
+var migration035 string
+
+//go:embed migrations/036_task_deadline_notifications.sql
+var migration036 string
+
+//go:embed migrations/037_task_search.sql
+var migration037 string
+
+//go:embed migrations/038_task_text_fields.sql
+var migration038 string
+
+//go:embed migrations/039_cli_task_creation.sql
+var migration039 string
+
+//go:embed migrations/040_task_bulk.sql
+var migration040 string
+
+//go:embed migrations/041_task_attachments.sql
+var migration041 string
+
+//go:embed migrations/042_task_copies.sql
+var migration042 string
+
+//go:embed migrations/043_agent_task_targets.sql
+var migration043 string
+
+//go:embed migrations/044_agent_prerequisites.sql
+var migration044 string
+
+//go:embed migrations/045_agent_creation.sql
+var migration045 string
+
+//go:embed migrations/046_agent_creation_skip.sql
+var migration046 string
+
+//go:embed migrations/047_agent_attachment_sources.sql
+var migration047 string
+
+//go:embed migrations/048_agent_attachment_inputs.sql
+var migration048 string
+
+//go:embed migrations/049_task_number_fields.sql
+var migration049 string
 
 func migrate(ctx context.Context, db *pgxpool.Pool) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
@@ -145,6 +244,171 @@ func migrate(ctx context.Context, db *pgxpool.Pool) error {
 		if version <= 15 {
 			if _, err := tx.Exec(ctx, migration016); err != nil {
 				return fmt.Errorf("migration 016: %w", err)
+			}
+		}
+		if version <= 16 {
+			if _, err := tx.Exec(ctx, migration017); err != nil {
+				return fmt.Errorf("migration 017: %w", err)
+			}
+		}
+		if version <= 17 {
+			if _, err := tx.Exec(ctx, migration018); err != nil {
+				return fmt.Errorf("migration 018: %w", err)
+			}
+		}
+		if version <= 18 {
+			if _, err := tx.Exec(ctx, migration019); err != nil {
+				return fmt.Errorf("migration 019: %w", err)
+			}
+		}
+		if version <= 19 {
+			if _, err := tx.Exec(ctx, migration020); err != nil {
+				return fmt.Errorf("migration 020: %w", err)
+			}
+		}
+		if version <= 20 {
+			if _, err := tx.Exec(ctx, migration021); err != nil {
+				return fmt.Errorf("migration 021: %w", err)
+			}
+		}
+		if version <= 21 {
+			if _, err := tx.Exec(ctx, migration022); err != nil {
+				return fmt.Errorf("migration 022: %w", err)
+			}
+		}
+		if version <= 22 {
+			if _, err := tx.Exec(ctx, migration023); err != nil {
+				return fmt.Errorf("migration 023: %w", err)
+			}
+		}
+		if version <= 23 {
+			if _, err := tx.Exec(ctx, migration024); err != nil {
+				return fmt.Errorf("migration 024: %w", err)
+			}
+		}
+		if version <= 24 {
+			if _, err := tx.Exec(ctx, migration025); err != nil {
+				return fmt.Errorf("migration 025: %w", err)
+			}
+		}
+		if version <= 25 {
+			if _, err := tx.Exec(ctx, migration026); err != nil {
+				return fmt.Errorf("migration 026: %w", err)
+			}
+		}
+		if version <= 26 {
+			if _, err := tx.Exec(ctx, migration027); err != nil {
+				return fmt.Errorf("migration 027: %w", err)
+			}
+		}
+		if version <= 27 {
+			if _, err := tx.Exec(ctx, migration028); err != nil {
+				return fmt.Errorf("migration 028: %w", err)
+			}
+		}
+		if version <= 28 {
+			if _, err := tx.Exec(ctx, migration029); err != nil {
+				return fmt.Errorf("migration 029: %w", err)
+			}
+		}
+		if version <= 29 {
+			if _, err := tx.Exec(ctx, migration030); err != nil {
+				return fmt.Errorf("migration 030: %w", err)
+			}
+		}
+		if version <= 30 {
+			if _, err := tx.Exec(ctx, migration031); err != nil {
+				return fmt.Errorf("migration 031: %w", err)
+			}
+		}
+		if version <= 31 {
+			if _, err := tx.Exec(ctx, migration032); err != nil {
+				return fmt.Errorf("migration 032: %w", err)
+			}
+		}
+		if version <= 32 {
+			if _, err := tx.Exec(ctx, migration033); err != nil {
+				return fmt.Errorf("migration 033: %w", err)
+			}
+		}
+		if version <= 33 {
+			if _, err := tx.Exec(ctx, migration034); err != nil {
+				return fmt.Errorf("migration 034: %w", err)
+			}
+		}
+		if version <= 34 {
+			if _, err := tx.Exec(ctx, migration035); err != nil {
+				return fmt.Errorf("migration 035: %w", err)
+			}
+		}
+		if version <= 35 {
+			if _, err := tx.Exec(ctx, migration036); err != nil {
+				return fmt.Errorf("migration 036: %w", err)
+			}
+		}
+		if version <= 36 {
+			if _, err := tx.Exec(ctx, migration037); err != nil {
+				return fmt.Errorf("migration 037: %w", err)
+			}
+		}
+		if version <= 37 {
+			if _, err := tx.Exec(ctx, migration038); err != nil {
+				return fmt.Errorf("migration 038: %w", err)
+			}
+		}
+		if version <= 38 {
+			if _, err := tx.Exec(ctx, migration039); err != nil {
+				return fmt.Errorf("migration 039: %w", err)
+			}
+		}
+		if version <= 39 {
+			if _, err := tx.Exec(ctx, migration040); err != nil {
+				return fmt.Errorf("migration 040: %w", err)
+			}
+		}
+		if version <= 40 {
+			if _, err := tx.Exec(ctx, migration041); err != nil {
+				return fmt.Errorf("migration 041: %w", err)
+			}
+		}
+		if version <= 41 {
+			if _, err := tx.Exec(ctx, migration042); err != nil {
+				return fmt.Errorf("migration 042: %w", err)
+			}
+		}
+		if version <= 42 {
+			if _, err := tx.Exec(ctx, migration043); err != nil {
+				return fmt.Errorf("migration 043: %w", err)
+			}
+		}
+		if version <= 43 {
+			if _, err := tx.Exec(ctx, migration044); err != nil {
+				return fmt.Errorf("migration 044: %w", err)
+			}
+		}
+		if version <= 44 {
+			if _, err := tx.Exec(ctx, migration045); err != nil {
+				return fmt.Errorf("migration 045: %w", err)
+			}
+		}
+		if version <= 45 {
+			if _, err := tx.Exec(ctx, migration046); err != nil {
+				return fmt.Errorf("migration 046: %w", err)
+			}
+		}
+		if version <= 46 {
+			if _, err := tx.Exec(ctx, migration047); err != nil {
+				return fmt.Errorf("migration 047: %w", err)
+			}
+		}
+		if version <= 47 {
+			if _, err := tx.Exec(ctx, migration048); err != nil {
+				return fmt.Errorf("migration 048: %w", err)
+			}
+		}
+		if version <= 48 {
+			if _, err := tx.Exec(ctx, migration049); err != nil {
+				return fmt.Errorf("migration 049: %w", err)
 			}
 		}
 		return checkSchema(ctx, tx)
