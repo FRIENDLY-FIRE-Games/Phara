@@ -6,6 +6,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -114,6 +115,64 @@ def run(fixture_file):
     assert marker in cli(reader_cli, "doc", "get", "2", "--json")["markdown"]
     assert marker in json.dumps(web(reader_web, path)["published"])
     print("PASS real CLI draft, web visibility, stale version rejection and publication")
+
+    # Complete the revision lifecycle using the actual owner role, not a bypass.
+    sql("INSERT INTO phara_team_members(team_id,account_id) VALUES (1,1);")
+    history = web(owner_web, path + "/versions")
+    assert history["canRestore"] and history["currentVersion"] == 2
+    assert not web(editor_web, path + "/versions")["canRestore"]
+    assert not web(reader_web, path + "/versions")["canRestore"]
+    restore = {"expectedVersion": history["currentVersion"], "expectedGeneration": history["generation"],
+               "expectedRevision": history["currentRevision"]}
+    route = path + "/versions/1/restore"
+    web(editor_web, route, method="POST", body=restore, status=403)
+    web(reader_web, route, method="POST", body=restore, status=403)
+    web(owner_web, route, method="POST", body={**restore, "expectedVersion":1}, status=409)
+    result = web(owner_web, route, method="POST", body=restore)
+    assert result["version"] == 3 and marker not in json.dumps(result["published"])
+    assert marker in json.dumps(web(reader_web, path + "/versions/2"))
+    restored = web(reader_web, path + "/versions")
+    assert restored["versions"][0]["restoredFrom"] == 1 and restored["currentVersion"] == 3
+    assert sql("""SELECT count(*) FROM (
+        (SELECT position,target_id,quote FROM phara_document_mentions WHERE source_id=2 AND source_version=1
+         EXCEPT SELECT position,target_id,quote FROM phara_document_mentions WHERE source_id=2 AND source_version=3)
+        UNION ALL
+        (SELECT position,target_id,quote FROM phara_document_mentions WHERE source_id=2 AND source_version=3
+         EXCEPT SELECT position,target_id,quote FROM phara_document_mentions WHERE source_id=2 AND source_version=1)
+    ) difference;""") == "0"
+    print("PASS privileged version restore, stale version/role rejection, preserved history and mention index")
+
+    # Verify a web draft, explicit publication and grouped audit entries.
+    third = "/api/spaces/1/documents/3"
+    initial = web(editor_web, third)
+    draft_body = initial["published"]["body"]
+    content = draft_body["content"]
+    payload = {"title":initial["published"]["title"],"baseVersion":initial["version"],"revision":0,
+               "generation":initial["generation"]}
+    # Avoid a flake when the two autosaves straddle an exact five-minute boundary.
+    remaining = 300 - time.time() % 300
+    if remaining < 4:
+        time.sleep(remaining + .1)
+    for count in (1, 2):
+        text = f"CI browser autosave {count}"
+        body = {**draft_body, "content":content + [{"type":"paragraph","content":[{"type":"text","text":text}]}]}
+        payload["revision"] = web(editor_web, third + "/draft", method="PUT",
+                                  body={**payload,"body":body})["revision"]
+    assert "CI browser autosave 2" not in json.dumps(web(reader_web, third)["published"])
+    assert sql(f"""SELECT count(*) FROM phara_audit_events WHERE action='document.autosave'
+        AND origin='web' AND object_id=3 AND actor_id={editor_id};""") == "1"
+    web(editor_web, third + "/publish", method="POST", body={k:payload[k] for k in ("revision","baseVersion","generation")})
+    assert "CI browser autosave 2" in json.dumps(web(reader_web, third)["published"])
+    events = web(owner_web, "/api/spaces/1/audit")["events"]
+    assert all(event.get("spaceId") == 1 for event in events)
+    for action, origin, doc_id in (("document.save","cli",2),("document.publish","cli",2),
+                                   ("document.restore","web",2),("document.autosave","web",3),
+                                   ("document.publish","web",3)):
+        assert any(e["action"] == action and e["origin"] == origin and e.get("objectId") == doc_id for e in events), action
+    web(owner_web, "/api/audit", status=403)
+    web(editor_web, "/api/spaces/1/audit", status=403)
+    assert sql("SELECT count(*) FROM phara_audit_events WHERE action='ci.rehearsal.expired';") == "0"
+    print("PASS web draft/publication, five-minute audit grouping, owner scope and 90-day cleanup")
 
     service_access = "/api/spaces/1/service-access/53"
     cli(service_cli, "doc", "get", "2", "--json", status=4)
