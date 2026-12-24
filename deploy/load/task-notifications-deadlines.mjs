@@ -150,15 +150,23 @@ try {
 
   // Real personal filter choice in both layouts for all three relationships.
   for (const [participant, filter] of [[a, "created"],[b, "assigned"],[r, "watching"]]) {
-    await open(participant.page, card);
-    await participant.page.locator("#task-card-back").click();
-    await participant.page.locator("#task-mine-filter").selectOption(filter);
-    await participant.page.locator('#task-list tr[data-task-number="' + card.number + '"]').waitFor();
-    await participant.page.locator('[data-task-layout="board"]').click();
-    await participant.page.locator("#task-board .task-board-card").filter({hasText:card.number}).waitFor();
+    const page = participant.page;
+    await page.locator("#task-title").filter({hasText:title}).waitFor();
+    await page.locator("#task-card-back").click();
+    await page.locator('[data-task-layout="table"]').click();
+    await page.locator("#task-filter-search input").fill(card.number);
+    await page.locator("#task-filter-search button[type=submit]").click();
+    await page.locator('#task-list tr[data-task-number="' + card.number + '"]').waitFor();
+    await page.locator("#task-mine-filter").selectOption(filter);
+    await page.locator('#task-list tr[data-task-number="' + card.number + '"]').waitFor();
+    await page.locator('[data-task-layout="board"]').click();
+    await page.locator("#task-board .task-board-card").filter({hasText:card.number}).waitFor();
   }
-  await open(r.page, card);
+  await r.page.locator("#task-board .task-board-card").filter({hasText:card.number}).locator(":scope > button").click();
+  await r.page.locator("#task-title").filter({hasText:title}).waitFor();
   await watch(r.page, card, false);
+  await a.page.locator("#task-board .task-board-card").filter({hasText:card.number}).locator(":scope > button").click();
+  await a.page.locator("#task-title").filter({hasText:title}).waitFor();
   const last = await comment(a.page, "CI comment after watcher unsubscribes");
   assert.equal((await notes(r.page, card)).filter(item => item.commentId === last).length, 0);
   console.log("PASS assigned/created/watching filters work in table and board; unwatch stops ordinary delivery");
