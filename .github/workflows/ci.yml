@@ -120,6 +120,9 @@ jobs:
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/task-workflow.mjs
 
+          PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+            node deploy/load/task-bulk-browser.mjs
+
           # Use a private session bus and keyring, not a credential store on a real workstation.
           if ! command -v gnome-keyring-daemon >/dev/null; then
             sudo apt-get update -qq
