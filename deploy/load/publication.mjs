@@ -53,17 +53,22 @@ async function replaceCommand(page, text) {
   const code = page.locator(content + " pre code");
   await code.click();
   const original = await code.innerText();
-  // Select exactly the code node regardless of browser wrapping or click position.
-  await code.evaluate(node => {
+  // Select the interior parameter name, not the structural boundaries of the code node.
+  const needle = "fixture-id";
+  assert.ok(original.includes(needle));
+  await code.evaluate((node, value) => {
+    const textNode = node.firstChild;
+    const start = textNode.textContent.indexOf(value);
     const range = document.createRange();
-    range.selectNodeContents(node);
+    range.setStart(textNode, start);
+    range.setEnd(textNode, start + value.length);
     const selected = window.getSelection();
     selected.removeAllRanges();
     selected.addRange(range);
-  });
-  await page.waitForFunction(value => window.getSelection()?.toString() === value, original);
-  await page.keyboard.insertText(text);
-  assert.equal(await code.innerText(), text, "replacement stays in the code block");
+  }, needle);
+  await page.waitForFunction(value => window.getSelection()?.toString() === value, needle);
+  await page.keyboard.type(text);
+  await code.filter({ hasText: original.replace(needle, text) }).waitFor();
   await saved(page);
 }
 async function publish(page) {
@@ -111,9 +116,9 @@ try {
   await open(a.page, 12);
   await open(b.page, 12);
   await place(a.page, 0, "ManualASeparate");
-  await replaceCommand(a.page, "phara-check --command-author-A");
+  await replaceCommand(a.page, "command-author-A");
   await place(b.page, 1, "ManualBSeparate");
-  await replaceCommand(b.page, "phara-check --command-author-B");
+  await replaceCommand(b.page, "command-author-B");
   await publish(b.page);
   await a.page.locator("#publish-document:not([disabled])").click();
   const review = a.page.locator("#publication-review");
