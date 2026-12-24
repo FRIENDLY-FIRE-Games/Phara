@@ -112,3 +112,6 @@ jobs:
             node deploy/load/run.mjs --smoke
 
           python3 -B deploy/load/permissions.py "$fixture_dir/fixture.json"
+
+      - name: Account registration and recovery on fresh fixture
+        run: python3 -B deploy/load/accounts.py
