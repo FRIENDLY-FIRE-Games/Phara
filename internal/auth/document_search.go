@@ -92,19 +92,31 @@ func searchPattern(query string, exact bool) string {
 func searchDocuments(ctx context.Context, db interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }, accountID int64, pattern string, offset int) (documentSearchPage, error) {
-	// Apply access and page limits before locating and extracting any snippets.
+	// Split title hits and body-only hits into ordered, bounded searches. A broad
+	// match can use the document_id B-tree in reverse and stop at the page bound;
+	// a selective match can use its own trigram index without materializing every
+	// hit before access checks and sorting. Keep title priority and offset semantics.
 	rows, err := db.Query(ctx, `
-		WITH candidates AS MATERIALIZED (
-			SELECT document_id,title ~ $2 AS title_match
-			FROM phara_document_search
-			WHERE title ~ $2 OR body ~ $2
-		), allowed AS MATERIALIZED (
-			SELECT d.space_id,d.id,space.name,candidates.title_match
-			FROM candidates
-			JOIN phara_documents d ON d.id=candidates.document_id AND d.version>0
+		WITH title_hits AS MATERIALIZED (
+			SELECT d.space_id,d.id,space.name,true AS title_match
+			FROM phara_document_search search
+			JOIN phara_documents d ON d.id=search.document_id AND d.version>0
 			JOIN phara_space_member_access access ON access.space_id=d.space_id AND access.account_id=$1
 			JOIN phara_spaces space ON space.id=d.space_id
-			ORDER BY title_match DESC,d.id DESC
+			WHERE search.title ~ $2
+			ORDER BY search.document_id DESC LIMIT ($3::bigint+$4::bigint)
+		), body_hits AS MATERIALIZED (
+			SELECT d.space_id,d.id,space.name,false AS title_match
+			FROM phara_document_search search
+			JOIN phara_documents d ON d.id=search.document_id AND d.version>0
+			JOIN phara_space_member_access access ON access.space_id=d.space_id AND access.account_id=$1
+			JOIN phara_spaces space ON space.id=d.space_id
+			WHERE search.body ~ $2 AND NOT (search.title ~ $2)
+			ORDER BY search.document_id DESC
+			LIMIT GREATEST($3::bigint+$4::bigint-(SELECT count(*) FROM title_hits),0)
+		), allowed AS MATERIALIZED (
+			SELECT * FROM title_hits UNION ALL SELECT * FROM body_hits
+			ORDER BY title_match DESC,id DESC
 			LIMIT $3 OFFSET $4
 		), sources AS (
 			SELECT allowed.*,search.title,search.body,

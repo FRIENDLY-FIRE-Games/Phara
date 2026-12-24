@@ -51,6 +51,23 @@ async function search(page, query) {
 try {
   const a = await session(author);
   const r = await session(reader);
+  // Broad body and title searches must retain descending order, page boundaries,
+  // title priority and access filtering even when many documents match.
+  for (const term of ["Процедура дежурства", "Документ нагрузки"]) {
+    const searchPath = origin + "/api/documents/search?q=" + encodeURIComponent(term);
+    const first = await (await r.page.request.get(searchPath)).json();
+    assert.equal(first.results.length, 20);
+    assert.equal(first.nextOffset, 20);
+    const second = await (await r.page.request.get(searchPath + "&offset=20")).json();
+    assert.equal(second.results.length, 20);
+    const hits = [...first.results, ...second.results];
+    assert.equal(new Set(hits.map(hit => hit.documentId)).size, 40);
+    assert.ok(hits.every(hit => hit.spaceId <= 3));
+    const titleMatch = hit => hit.title.toLocaleLowerCase("ru").includes(term.toLocaleLowerCase("ru"));
+    const ordered = [...hits].sort((a,b) => Number(titleMatch(b))-Number(titleMatch(a)) || b.documentId-a.documentId);
+    assert.deepEqual(hits.map(hit => hit.documentId), ordered.map(hit => hit.documentId));
+  }
+  console.log("PASS broad title/body search retains authorization and non-overlapping ordered pages");
   await parentFolder(a.page, true);
   await a.page.locator('button[data-library-create="folder"]').click();
   await a.page.locator('#create-folder input[name="name"]').fill(folder);
