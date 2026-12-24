@@ -1,0 +1,221 @@
+"""Account lifecycle acceptance on a fresh synthetic CI instance and local mail sink."""
+import base64
+import email
+import email.policy
+import hashlib
+import hmac
+import http.cookiejar
+import json
+import os
+import queue
+import re
+import secrets
+import socketserver
+import struct
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+
+ORIGIN = "http://127.0.0.1:8082"
+MAIL = queue.Queue()
+ADMIN = "admin@example.test"
+EMPLOYEE = "employee@example.test"
+INVITED = "manual@outside.test"
+PASSWORD = "Synthetic-Phara-Password-1!"
+NEW_PASSWORD = "Synthetic-Phara-Password-2!"
+NAME = "phara-accounts-ci"
+
+
+class MailSink(socketserver.StreamRequestHandler):
+    def handle(self):
+        def reply(line):
+            self.wfile.write(line + b"\r\n")
+        reply(b"220 phara-ci.test ESMTP")
+        while raw := self.rfile.readline():
+            command = raw.strip().upper()
+            if command.startswith((b"EHLO ", b"HELO ")):
+                reply(b"250 phara-ci.test")
+            elif command.startswith((b"MAIL FROM:", b"RCPT TO:")):
+                reply(b"250 OK")
+            elif command == b"DATA":
+                reply(b"354 end with dot")
+                lines = []
+                while data := self.rfile.readline():
+                    if data in (b".\r\n", b".\n"):
+                        break
+                    lines.append(data[1:] if data.startswith(b"..") else data)
+                MAIL.put(email.message_from_bytes(b"".join(lines), policy=email.policy.default))
+                reply(b"250 queued")
+            elif command == b"QUIT":
+                reply(b"221 bye")
+                return
+            else:
+                reply(b"502 unsupported command")
+
+
+def token_from_mail(recipient, action):
+    message = MAIL.get(timeout=15)
+    assert str(message["To"]) == recipient
+    found = re.search(re.escape(ORIGIN + "/#" + action + "=") + r"([A-Za-z0-9_-]{43})", message.get_content())
+    assert found, "expected synthetic activation or recovery link"
+    return found.group(1)
+
+
+def browser():
+    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+
+def request(client, path, body=None, status=200, method=None):
+    req = urllib.request.Request(ORIGIN + path, method=method or ("POST" if body is not None else "GET"),
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Origin": ORIGIN, "Content-Type": "application/json"})
+    try:
+        response = client.open(req, timeout=15)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        result = json.load(response)
+        assert response.code == status, (path, response.code, status, result.get("error"))
+        return result
+
+
+def code(secret, step):
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    digest = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    n = digest[-1] & 15
+    return f"{(struct.unpack('>I', digest[n:n+4])[0] & 0x7fffffff) % 1000000:06d}"
+
+
+def login(client, address, password, status=200):
+    return request(client, "/api/auth/login", {"email": address, "password": password}, status=status)
+
+
+def activate_employee(recipient):
+    token = token_from_mail(recipient, "activate")
+    info = request(browser(), "/api/auth/activation", {"token": token})
+    assert info["email"] == recipient and not info["totpRequired"]
+    data = {"token": token, "password": PASSWORD, "code": ""}
+    request(browser(), "/api/auth/activate", data)
+    request(browser(), "/api/auth/activate", data, status=400)
+    client = browser()
+    assert not login(client, recipient, PASSWORD)["totpRequired"]
+    assert request(client, "/api/auth/session")["email"] == recipient
+    return client
+
+
+def run():
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise RuntimeError("account acceptance requires the disposable GitHub CI runner")
+    subprocess.run(["docker", "run", "--rm", "--network", "host", "-e", "PGPASSWORD=fixture",
+                    "postgres:17.12", "createdb", "-h", "127.0.0.1", "-U", "phara", "phara_auth_fixture"], check=True)
+    env = {**os.environ,
+        "DATABASE_URL": "postgres://phara:fixture@127.0.0.1:5432/phara_auth_fixture?sslmode=disable",
+        "PHARA_AUTH_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
+        "PHARA_BASE_URL": ORIGIN, "PHARA_ADDR": "127.0.0.1:8082",
+        "PHARA_SMTP_ADDRESS": "127.0.0.1:2525", "PHARA_SMTP_MODE": "loopback",
+        "PHARA_SMTP_FROM": "no-reply@example.test", "PHARA_SMTP_USER": "", "PHARA_SMTP_PASSWORD": ""}
+    flags = sum((["-e", key] for key in ("DATABASE_URL", "PHARA_AUTH_KEY", "PHARA_BASE_URL",
+        "PHARA_ADDR", "PHARA_SMTP_ADDRESS", "PHARA_SMTP_MODE", "PHARA_SMTP_FROM",
+        "PHARA_SMTP_USER", "PHARA_SMTP_PASSWORD")), [])
+
+    def phara(*args, detached=False):
+        docker_args = ["-d", "--name", NAME] if detached else ["--rm"]
+        subprocess.run(["docker", "run", *docker_args, "--network", "host", *flags, "phara:ci", *args],
+                       env=env, check=True)
+
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 2525), MailSink) as smtp:
+        smtp.daemon_threads = True
+        threading.Thread(target=smtp.serve_forever, daemon=True).start()
+        try:
+            phara("migrate")
+            phara("serve", detached=True)
+            for _ in range(60):
+                try:
+                    with urllib.request.urlopen(ORIGIN + "/readyz", timeout=1) as r:
+                        if r.status == 200:
+                            break
+                except (OSError, urllib.error.URLError):
+                    time.sleep(.5)
+            else:
+                raise RuntimeError("synthetic authentication server not ready")
+
+            phara("admin", "init", ADMIN)
+            token = token_from_mail(ADMIN, "activate")
+            admin = browser()
+            info = request(admin, "/api/auth/activation", {"token": token})
+            assert info["totpRequired"] and info["email"] == ADMIN
+            secret = info["secret"]
+            step = int(time.time()) // 30
+            activation_code = code(secret, step)
+            request(admin, "/api/auth/activate", {"token": token, "password": PASSWORD, "code": activation_code})
+            request(admin, "/api/auth/activation", {"token": token}, status=400)
+            assert login(admin, ADMIN, PASSWORD)["totpRequired"]
+            request(admin, "/api/auth/session", status=401)
+            request(admin, "/api/auth/totp", {"code": activation_code}, status=401)
+            request(admin, "/api/auth/totp", {"code": code(secret, step + 1)})
+            assert request(admin, "/api/auth/session")["admin"]
+            print("PASS first admin email, activation, mandatory TOTP, expired token and replay rejection")
+
+            assert not request(admin, "/api/auth/registration")["enabled"]
+            request(admin, "/api/auth/admin/registration-domains", {"domains":["example.test"]}, method="PUT")
+            assert request(admin, "/api/auth/registration")["enabled"]
+            request(browser(), "/api/auth/register", {"email":"blocked@outside.test"}, status=202)
+            request(browser(), "/api/auth/register", {"email":EMPLOYEE}, status=202)
+            employee = activate_employee(EMPLOYEE)
+            assert MAIL.empty()
+            request(admin, "/api/auth/admin/invite", {"email":INVITED})
+            invited = activate_employee(INVITED)
+            print("PASS permitted self-registration, blocked domain and manual invitation with one-use links")
+
+            space = request(admin, "/api/spaces", {"name":"Synthetic ownership"}, status=201)["id"]
+            request(admin, f"/api/spaces/{space}/owner", {"email":INVITED}, method="PUT")
+            request(invited, "/api/auth/session", status=401)
+            invited = browser()
+            assert login(invited, INVITED, PASSWORD)["totpEnrollmentRequired"]
+            request(admin, "/api/auth/admin/owner-totp", {"email":INVITED, "identityConfirmed":True})
+            owner_recovery = token_from_mail(INVITED, "totp-recovery")
+            owner_payload = {"token":owner_recovery,"password":PASSWORD}
+            owner_secret = request(browser(), "/api/auth/totp-recovery/prepare", owner_payload)["secret"]
+            owner_step = int(time.time()) // 30
+            request(browser(), "/api/auth/totp-recovery/complete",
+                    {**owner_payload,"code":code(owner_secret, owner_step)})
+            assert login(invited, INVITED, PASSWORD)["totpRequired"]
+            request(invited, "/api/auth/totp", {"code":code(owner_secret, owner_step+1)})
+            assert request(invited, f"/api/spaces/{space}")["canManage"]
+            print("PASS space ownership requires TOTP and admin-initiated owner recovery")
+
+            request(browser(), "/api/auth/password-reset", {"email":EMPLOYEE}, status=202)
+            reset_token = token_from_mail(EMPLOYEE, "password-recovery")
+            reset = {"token":reset_token, "password":NEW_PASSWORD, "confirmation":NEW_PASSWORD}
+            request(browser(), "/api/auth/password-reset/complete", reset)
+            request(employee, "/api/auth/session", status=401)
+            login(browser(), EMPLOYEE, PASSWORD, status=401)
+            replacement = browser()
+            assert not login(replacement, EMPLOYEE, NEW_PASSWORD)["totpRequired"]
+            request(browser(), "/api/auth/password-reset/complete", reset, status=400)
+            print("PASS password reset, old credential/session revocation and one-time recovery token")
+
+            phara("admin", "recover-totp", ADMIN)
+            recovery = token_from_mail(ADMIN, "totp-recovery")
+            payload = {"token":recovery, "password":PASSWORD}
+            new_secret = request(browser(), "/api/auth/totp-recovery/prepare", payload)["secret"]
+            assert new_secret != secret
+            recovery_step = int(time.time()) // 30
+            complete = {**payload, "code":code(new_secret, recovery_step)}
+            request(browser(), "/api/auth/totp-recovery/complete", complete)
+            request(admin, "/api/auth/session", status=401)
+            request(browser(), "/api/auth/totp-recovery/prepare", payload, status=400)
+            admin = browser()
+            assert login(admin, ADMIN, PASSWORD)["totpRequired"]
+            request(admin, "/api/auth/totp", {"code":code(new_secret, recovery_step+1)})
+            assert request(admin, "/api/auth/session")["admin"]
+            print("PASS console TOTP recovery and login with replacement secret")
+        finally:
+            subprocess.run(["docker", "rm", "-f", NAME], check=False, stdout=subprocess.DEVNULL)
+            smtp.shutdown()
+
+
+if __name__ == "__main__":
+    run()
