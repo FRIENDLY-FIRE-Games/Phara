@@ -85,7 +85,6 @@ const publishButton = document.querySelector<HTMLButtonElement>("#publish-docume
 const recoverCollaboration = document.querySelector<HTMLButtonElement>("#recover-collaboration")!;
 const modeButton = document.querySelector<HTMLButtonElement>("#document-mode")!;
 const documentActions = document.querySelector<HTMLDetailsElement>("#document-actions-menu")!;
-const agentButton = document.querySelector<HTMLButtonElement>("#document-agent-button")!;
 const transitionStatus = document.querySelector<HTMLElement>("#document-transition-status")!;
 const editors = document.querySelector<HTMLElement>("#document-editors")!;
 const imageInput = document.querySelector<HTMLInputElement>("#document-image-file")!;
@@ -117,7 +116,6 @@ export class Library {
     private readonly showDocuments: () => void,
     private readonly showTask: (id: number) => void,
     private readonly tasksEnabled: () => boolean,
-    sendToAgent: (id: number, title: string) => void,
   ) {
     this.history = new DocumentHistory(api,
       () => {
@@ -195,10 +193,6 @@ export class Library {
     modeButton.addEventListener("click", () => void this.changeMode());
     documentActions.addEventListener("click", event => {
       if (event.target instanceof HTMLButtonElement) documentActions.open = false;
-    });
-    agentButton.addEventListener("click", () => {
-      const doc = this.current;
-      if (doc?.detail.canEdit && doc.detail.version) sendToAgent(doc.detail.id, title.value);
     });
     publishButton.addEventListener("click", () => void this.publish());
     toolbar.addEventListener("mousedown", event => event.preventDefault());
@@ -522,7 +516,6 @@ export class Library {
     publishButton.hidden = !detail.canEdit || detail.mode === "collaborative";
     publishButton.disabled = !detail.draft;
     modeButton.hidden = !detail.canEdit;
-    agentButton.hidden = !detail.canEdit || !detail.version;
     modeButton.textContent = session ? "Перейти к ручной публикации" : "Включить совместное редактирование";
     transitionStatus.textContent = notice;
     active.waiting = detail.mode === "collaborative";
@@ -582,7 +575,6 @@ export class Library {
     status.textContent = "";
     recoverCollaboration.hidden = true;
     modeButton.hidden = true;
-    agentButton.hidden = true;
     documentActions.open = false;
     editors.hidden = true;
     transitionStatus.textContent = "";

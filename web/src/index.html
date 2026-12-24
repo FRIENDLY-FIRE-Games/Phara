@@ -94,7 +94,6 @@
             <button type="button" data-view="documents" aria-controls="spaces"><span class="icon icon-doc" aria-hidden="true"></span>Документы</button>
             <button type="button" data-view="tasks" data-task-feature hidden aria-controls="tasks-view"><span class="icon icon-task" aria-hidden="true"></span>Задачи</button>
             <button type="button" data-view="notifications" data-task-feature hidden aria-controls="task-notifications-view"><span class="icon icon-bell" aria-hidden="true"></span>Уведомления<span id="task-notification-count" class="task-notification-count" hidden></span></button>
-            <button type="button" data-view="agent" aria-controls="agent-view"><span class="icon icon-agent" aria-hidden="true"></span>Агент</button>
           </nav>
           <section class="workspace-sidebar" aria-label="Навигация по пространствам">
             <div class="sidebar-heading"><h2>Пространства</h2></div>
@@ -139,7 +138,7 @@
               <div class="overview-heading">
                 <p class="eyebrow">Рабочее пространство</p>
                 <h1 id="workspace-name">Обзор</h1>
-                <p class="view-description">Откройте документы команды, свои задачи или поручения агенту.</p>
+                <p class="view-description">Откройте документы команды, свои задачи или подключение внешних инструментов.</p>
               </div>
               <section class="overview-modules" aria-labelledby="modules-heading">
                 <h2 id="modules-heading">Быстрый переход</h2>
@@ -154,9 +153,9 @@
                     <span class="module-copy"><strong>Задачи</strong><small>Назначения, сроки и доска по статусам</small></span>
                     <span class="module-arrow" aria-hidden="true">↗</span>
                   </button>
-                  <button class="module-card" type="button" data-open-view="agent">
-                    <span class="module-icon icon icon-agent" aria-hidden="true"></span>
-                    <span class="module-copy"><strong>Агент</strong><small>Поручения по документам и карточкам</small></span>
+                  <button class="module-card" type="button" data-open-view="settings">
+                    <span class="module-icon icon icon-terminal" aria-hidden="true"></span>
+                    <span class="module-copy"><strong>Подключения CLI</strong><small>Доступ для внешних агентов и автоматизации</small></span>
                     <span class="module-arrow" aria-hidden="true">↗</span>
                   </button>
                 </div>
@@ -443,7 +442,6 @@
                   <button id="task-watch" type="button" class="button-quiet" aria-label="Наблюдать за карточкой" aria-pressed="false" hidden>Наблюдать</button>
                   <label class="checkbox" hidden><input id="task-notification-mute" type="checkbox"> Отключить уведомления о комментариях и смене статуса</label>
                   <button id="task-archive-button" type="button" class="button-quiet" hidden>Архивировать задачу</button>
-                  <button id="task-agent-button" type="button" class="button-quiet" hidden>Передать карточку агенту</button>
                   <button id="task-copy-button" type="button" class="button-quiet" hidden>Копировать в другое пространство</button>
                   </details>
                   <dialog id="task-copy-dialog" aria-labelledby="task-copy-heading">
@@ -601,6 +599,7 @@
                   </section>
                   <details id="cli-connections">
                     <summary>Подключения CLI</summary>
+                    <p class="task-note">Внешние агенты и скрипты работают с Phara через CLI или HTTP API. Встроенный агент пока не используется.</p>
                     <p id="cli-connections-status" role="status"></p>
                     <ul id="cli-connection-list"></ul>
                   </details>
@@ -609,16 +608,6 @@
                   <h2>Сервер</h2>
                   <details id="server-audit">
                     <summary>Журнал аудита сервера</summary>
-                  </details>
-                  <details id="server-agent-policy">
-                    <summary>OpenAI на сервере</summary>
-                    <form hidden>
-                      <label class="checkbox"><input type="checkbox" name="enabled"> Разрешить провайдер OpenAI</label>
-                      <label>Модели OpenAI, по одной на строку <textarea name="models" rows="3"></textarea></label>
-                      <label>Модели из списка, принимающие изображения <textarea name="imageModels" rows="2"></textarea></label>
-                      <button type="submit">Сохранить настройки</button>
-                    </form>
-                    <p role="status"></p>
                   </details>
                   <details id="service-accounts">
                     <summary>Служебные учётные записи</summary>
@@ -653,14 +642,6 @@
                     <button type="submit">Сохранить часовой пояс</button>
                    </form>
                    </details>
-                  <details id="space-agent-policy" hidden>
-                    <summary>Передача материалов в OpenAI</summary>
-                    <form hidden>
-                      <label>Разрешение пространства и модель <select name="model"></select></label>
-                      <button type="submit">Сохранить разрешение</button>
-                    </form>
-                    <p role="status"></p>
-                  </details>
                   <details id="space-audit">
                     <summary>Журнал аудита пространства</summary>
                   </details>
@@ -714,71 +695,6 @@
                       <button type="submit">Добавить участника</button>
                     </form>
                   </section>
-                </section>
-              </div>
-            </section>
-            <section id="agent-view" class="standalone-view" hidden>
-              <div class="view-heading"><h1>Поручения агенту</h1></div>
-              <p class="view-description">Выберите материалы, опишите нужные изменения и проверьте результат поручения.</p>
-              <div id="agent-jobs" class="agent-layout">
-                <section class="surface" aria-labelledby="agent-create-heading">
-                  <h2 id="agent-create-heading">Новое поручение</h2>
-                  <p id="agent-availability" role="status">Проверяем доступность агента…</p>
-                <form id="agent-create" hidden>
-                  <label>Что нужно сделать? <textarea name="instruction" required maxlength="4000" rows="4" placeholder="Например: уточни описание задачи и перечисли критерии готовности"></textarea></label>
-                  <div class="agent-targets">
-                    <label>Найти материал для правки <input id="agent-target-query" type="search" maxlength="100" placeholder="Название, № документа или номер задачи"></label>
-                    <button id="agent-target-search" type="button">Найти материалы</button>
-                    <p id="agent-target-status" class="task-note" role="status"></p>
-                    <ul id="agent-target-results" aria-label="Найденные материалы"></ul>
-                    <ul id="agent-target-selected" aria-label="Выбранные материалы"></ul>
-                  </div>
-                  <label>Создать карточки в пространстве
-                    <select name="createTasksIn"><option value="">Не создавать карточки</option></select>
-                  </label>
-                  <details id="agent-extra" class="secondary-group"><summary>Источники и расширенные параметры</summary>
-                  <label>ID документов для правки через запятую <input name="documents"></label>
-                  <label>ID карточек для правки через запятую <input name="tasks"></label>
-                  <label>Номера источников через запятую (необязательно)
-                    <input name="sources">
-                  </label>
-                  <label id="agent-attachment-sources" hidden>ID вложений для копирования через запятую
-                    <input name="attachmentSources" disabled>
-                  </label>
-                  <label id="agent-attachment-inputs" hidden>ID вложений для анализа содержимого через запятую
-                    <input name="attachmentInputs" disabled>
-                  </label>
-                  <label id="agent-creation-source" hidden>ID документа для создания карточек
-                    <input name="sourceDoc" inputmode="numeric">
-                  </label>
-                  <fieldset id="agent-conditions" hidden>
-                    <legend>Порядок правок</legend>
-                    <div id="agent-condition-rows"></div>
-                    <button id="agent-add-condition" type="button" class="button-quiet">Добавить условие</button>
-                  </fieldset>
-                  </details>
-                  <p id="agent-provider" class="task-note"></p>
-                  <p id="agent-create-status" class="feedback" role="status"></p>
-                  <button type="submit">Запустить поручение</button>
-                </form>
-                </section>
-                <section class="surface" aria-labelledby="agent-recent-heading">
-                <div class="section-heading"><h2 id="agent-recent-heading">Недавние поручения</h2><button id="agent-refresh" class="button-quiet" type="button">Обновить</button></div>
-                <label id="agent-job-picker" hidden>Поручение <select></select></label>
-                <p id="agent-status" role="status"></p>
-                <div id="agent-result"></div>
-                <template id="agent-creation-parent">
-                  <form>
-                    <details class="task-picker">
-                      <summary>Выбрать родительскую карточку</summary>
-                      <label>Номер или название <input type="search" maxlength="100"></label>
-                      <button type="button" class="button-quiet">Найти родителя</button>
-                      <label>Родитель <select data-task-target></select></label>
-                      <small class="task-note" role="status"></small>
-                      <button type="submit">Выбрать родителя</button>
-                    </details>
-                  </form>
-                </template>
                 </section>
               </div>
             </section>
@@ -862,7 +778,6 @@
                        <details id="document-actions-menu" class="secondary-group">
                          <summary>Действия</summary>
                          <button id="document-history-open" type="button" hidden>История версий</button>
-                         <button id="document-agent-button" type="button" hidden>Передать документ агенту</button>
                          <button id="document-mode" type="button" hidden></button>
                        </details>
                     </div>

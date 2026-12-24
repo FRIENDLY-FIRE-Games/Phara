@@ -131,7 +131,7 @@ const errors: Record<string, string> = {
   "library-read-only": "Для этого действия недостаточно прав.",
 };
 
-export function setupTaskView(api: Request, showDocument: (id: number) => void, openRelatedTask: (card: TaskCopyReference) => void, startAgentTask: (id: number, label: string) => void) {
+export function setupTaskView(api: Request, showDocument: (id: number) => void, openRelatedTask: (card: TaskCopyReference) => void) {
   const discussion = setupTaskDiscussion(api);
   const area = document.querySelector<HTMLElement>("#task-area")!;
   const message = document.querySelector<HTMLElement>("#task-message")!;
@@ -219,16 +219,11 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const title = document.querySelector<HTMLElement>("#task-title")!;
   const meta = document.querySelector<HTMLElement>("#task-meta")!;
   const history = document.querySelector<HTMLOListElement>("#task-history")!;
-  const agentButton = document.querySelector<HTMLButtonElement>("#task-agent-button")!;
   const attachments = document.querySelector<HTMLElement>("#task-attachments")!;
   const attachmentContent = document.querySelector<HTMLElement>("#task-attachment-content")!;
   const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
   let state: SpaceTasks | undefined;
   let editing = false;
-  agentButton.addEventListener("click", () => {
-    const card = state?.card;
-    if (card && !card.archived && state?.page?.role === "editor") startAgentTask(card.id, `${card.number} ${card.title}`);
-  });
   const bulk = setupTaskBulk(api, id => showCard(id), () => void refreshTasks());
   const copy = setupTaskCopy(api, openRelatedTask, id => {
     void run(async scope => {
@@ -352,7 +347,6 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     notificationPreference.hidden = !card || !page?.role;
     muteNotifications.checked = Boolean(card?.notificationsMuted);
     archiveButton.hidden = !card || page?.role !== "editor";
-    agentButton.hidden = archiveButton.hidden || Boolean(card?.archived);
     archiveButton.textContent = `${card?.archived ? "Восстановить" : "Архивировать"} ${taskKindObjects[card?.kind ?? "task"]}`;
     editOpen.hidden = archiveButton.hidden || Boolean(card?.archived) || editing;
     edit.hidden = !editing;
