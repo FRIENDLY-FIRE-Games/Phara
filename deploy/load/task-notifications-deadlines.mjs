@@ -31,6 +31,20 @@ async function session(user) {
   await page.locator("#account").waitFor();
   await page.locator('button[data-view="tasks"]').click();
   await page.locator("#task-area").waitFor();
+  // Another acceptance case saves a personal view for this same fixture editor.
+  // Start this independent scenario from the standard view without a saved field filter.
+  const view = page.locator("#task-view-select");
+  await view.waitFor();
+  await page.locator("#task-view-select:enabled").waitFor();
+  if (await view.inputValue() !== "0") {
+    const [selected] = await Promise.all([
+      page.waitForResponse(response => response.url().endsWith("/task-views/current") && response.request().method() === "PUT"),
+      view.selectOption("0"),
+    ]);
+    assert.ok(selected.ok());
+    assert.equal((await selected.json()).selectedId, 0);
+    await page.locator("#task-view-select:enabled").waitFor();
+  }
   await page.locator('[data-task-layout="table"]').click();
   return { context, page };
 }
