@@ -46,12 +46,12 @@ jobs:
             golang:1.27-bookworm \
             sh -ec 'go test ./... && go vet ./...'
 
-      - name: Browser workspace smoke with isolated mixed fixture
+      - name: Encrypted recovery, migration and browser workspace smoke
         shell: bash
         run: |
           set -euo pipefail
           fixture_dir="$RUNNER_TEMP/phara-workspace-fixture"
-          mkdir -p "$fixture_dir"
+          mkdir -m 700 -p "$fixture_dir"
           cleanup() {
             if [ "$?" -ne 0 ]; then
               docker logs phara-workspace-ci 2>/dev/null || true
@@ -60,18 +60,37 @@ jobs:
           }
           trap cleanup EXIT
 
-          docker run --rm --network host -e PGPASSWORD=fixture \
-            postgres:17.12 createdb -h 127.0.0.1 -U phara phara_load_fixture
-          export DATABASE_URL="postgres://phara:fixture@127.0.0.1:5432/phara_load_fixture?sslmode=disable"
+          docker build --file deploy/backup.Dockerfile --tag phara-backup:ci .
+          for database in phara_load_source phara_load_fixture; do
+            docker run --rm --network host -e PGPASSWORD=fixture \
+              postgres:17.12 createdb -h 127.0.0.1 -U phara "$database"
+          done
+          # Rebuild the old schema from its original migration files, not current ones.
+          cat cmd/phara/migrations/0{01..49}_*.sql | docker run --rm -i --network host \
+            -e PGPASSWORD=fixture postgres:17.12 psql -h 127.0.0.1 -U phara -d phara_load_source \
+              -X --single-transaction --set=ON_ERROR_STOP=1 >/dev/null
+          export DATABASE_URL="postgres://phara:fixture@127.0.0.1:5432/phara_load_source?sslmode=disable"
           export PHARA_AUTH_KEY
           PHARA_AUTH_KEY="$(openssl rand -base64 32)"
-          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate
           docker run --rm --network host -e DATABASE_URL \
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$fixture_dir:/fixture" -w /src \
             golang:1.27-bookworm go run ./cmd/phara-load-fixture -tasks -out /fixture/fixture.json
           sudo chown "$(id -u):$(id -g)" "$fixture_dir/fixture.json"
 
+          rehearsal=(docker run --rm --network host --user "$(id -u):$(id -g)"
+            -e PGHOST=127.0.0.1 -e PGUSER=phara -e PGPASSWORD=fixture -e PGDATABASE
+            -e PYTHONDONTWRITEBYTECODE=1 -v "$GITHUB_WORKSPACE:/src:ro" -v "$fixture_dir:/fixture"
+            --entrypoint python3 phara-backup:ci /src/deploy/load/rehearse.py)
+          PGDATABASE=phara_load_source "${rehearsal[@]}" restore /fixture
+          export DATABASE_URL="postgres://phara:fixture@127.0.0.1:5432/phara_load_fixture?sslmode=disable"
+          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate
+          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate
+          PGDATABASE=phara_load_fixture "${rehearsal[@]}" verify-db /fixture
+          PGDATABASE=phara_load_source "${rehearsal[@]}" verify-source /fixture
+          sudo chown -R 10001:10001 "$fixture_dir/restore-data"
+
           docker run -d --name phara-workspace-ci --network host \
+            -v "$fixture_dir/restore-data:/var/lib/phara" \
             -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TASKS_ENABLED=1 \
             -e PHARA_ADDR=127.0.0.1:8081 -e PHARA_BASE_URL=http://127.0.0.1:8081 phara:ci serve
           for i in $(seq 1 30); do
@@ -79,6 +98,8 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8081/readyz >/dev/null
+
+          python3 -B deploy/load/rehearse.py verify-http "$fixture_dir"
 
           npm ci --prefix deploy/load --ignore-scripts --no-audit --no-fund
           browser="$(command -v google-chrome || command -v chromium || true)"
