@@ -28,17 +28,18 @@ type documentDraft struct {
 }
 
 type documentDetail struct {
-	ID           int64            `json:"id"`
-	FolderID     *int64           `json:"folderId"`
-	Version      int64            `json:"version"`
-	Mode         string           `json:"mode"`
-	Generation   int64            `json:"generation"`
-	SyncRevision int64            `json:"syncRevision,omitempty"`
-	Retained     []int64          `json:"retainedDrafts,omitempty"`
-	Merged       bool             `json:"merged,omitempty"`
-	CanEdit      bool             `json:"canEdit"`
-	Published    *documentContent `json:"published"`
-	Draft        *documentDraft   `json:"draft"`
+	ID           int64              `json:"id"`
+	FolderID     *int64             `json:"folderId"`
+	Version      int64              `json:"version"`
+	Mode         string             `json:"mode"`
+	Generation   int64              `json:"generation"`
+	SyncRevision int64              `json:"syncRevision,omitempty"`
+	Retained     []int64            `json:"retainedDrafts,omitempty"`
+	Merged       bool               `json:"merged,omitempty"`
+	CanEdit      bool               `json:"canEdit"`
+	Published    *documentContent   `json:"published"`
+	Draft        *documentDraft     `json:"draft"`
+	Mentions     *[]incomingMention `json:"mentions,omitempty"`
 }
 
 func (s *Service) createDocument(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
@@ -115,7 +116,7 @@ func (s *Service) readDocument(w http.ResponseWriter, r *http.Request, accountID
 	ctx := r.Context()
 	err = s.withLibraryRole(ctx, accountID, spaceID, false, func(tx pgx.Tx, role string) error {
 		var err error
-		result, err = documentState(ctx, tx, id, spaceID, accountID, role)
+		result, err = documentStateWithMentions(ctx, tx, id, spaceID, accountID, role, r.URL.Query().Get("include") == "mentions")
 		if err != nil || r.Method == http.MethodHead {
 			return err
 		}
@@ -129,22 +130,30 @@ func (s *Service) readDocument(w http.ResponseWriter, r *http.Request, accountID
 }
 
 func documentState(ctx context.Context, tx pgx.Tx, id, spaceID, accountID int64, role string) (documentDetail, error) {
+	return documentStateWithMentions(ctx, tx, id, spaceID, accountID, role, false)
+}
+
+func documentStateWithMentions(ctx context.Context, tx pgx.Tx, id, spaceID, accountID int64, role string, includeMentions bool) (documentDetail, error) {
 	result := documentDetail{ID: id, CanEdit: role == "editor"}
 	var common, own documentContent
 	var commonTitle, ownTitle *string
 	var base, revision int64
+	var mentions []incomingMention
 	err := tx.QueryRow(ctx, `SELECT d.version, d.folder_id, d.mode,d.generation,COALESCE(sync.revision,0), p.title, p.body, own.title, own.body,
 		COALESCE(own.base_version,0), COALESCE(own.revision,0), ARRAY(
 			SELECT generation FROM phara_retained_document_drafts
-			WHERE document_id=d.id AND author_id=$3 AND $4 ORDER BY generation DESC)
+			WHERE document_id=d.id AND author_id=$3 AND $4 ORDER BY generation DESC),
+		CASE WHEN $5 AND d.version>0 AND EXISTS (
+			SELECT 1 FROM phara_space_member_access access WHERE access.space_id=d.space_id AND access.account_id=$3
+		) THEN (`+documentMentionsSQL+`) ELSE '[]'::jsonb END
 		FROM phara_documents d
 		LEFT JOIN phara_collaborative_documents sync ON sync.document_id=d.id AND d.mode='collaborative'
 		LEFT JOIN phara_document_versions p ON p.document_id=d.id AND p.version=d.version
 		LEFT JOIN phara_document_drafts own ON own.document_id=d.id AND own.author_id=$3 AND $4 AND d.mode='manual'
 		WHERE d.id=$1 AND d.space_id=$2 AND (p.document_id IS NOT NULL OR own.document_id IS NOT NULL)`,
-		id, spaceID, accountID, result.CanEdit).
+		id, spaceID, accountID, result.CanEdit, includeMentions).
 		Scan(&result.Version, &result.FolderID, &result.Mode, &result.Generation, &result.SyncRevision,
-			&commonTitle, &common.Body, &ownTitle, &own.Body, &base, &revision, &result.Retained)
+			&commonTitle, &common.Body, &ownTitle, &own.Body, &base, &revision, &result.Retained, &mentions)
 	if err != nil {
 		return result, err
 	}
@@ -155,6 +164,9 @@ func documentState(ctx context.Context, tx pgx.Tx, id, spaceID, accountID int64,
 	if ownTitle != nil {
 		own.Title = *ownTitle
 		result.Draft = &documentDraft{documentContent: own, BaseVersion: base, Revision: revision}
+	}
+	if includeMentions {
+		result.Mentions = &mentions
 	}
 	return result, nil
 }

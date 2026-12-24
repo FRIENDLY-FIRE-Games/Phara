@@ -26,6 +26,7 @@ export type DocumentDetails = {
   generation: number;
   syncRevision?: number;
   retainedDrafts?: number[];
+  mentions?: Mention[];
   merged?: boolean;
   canEdit: boolean;
   published: Content | null;
@@ -408,9 +409,10 @@ export class Library {
     if (!scope || !await this.canLeave() || this.scope !== scope || navigation !== this.navigation) return;
     try {
       const path = `${this.path(scope.id)}/documents/${id}`;
-      const detailRequest = this.api<DocumentDetails>(path);
-      const mentions = this.requestMentions(path);
-      const detail = await detailRequest;
+      // One authorized read returns the document and its backlinks. Keep a
+      // fallback during a rolling update against an older API.
+      const detail = await this.api<DocumentDetails>(path + "?include=mentions");
+      const mentions = detail.mentions === undefined ? this.requestMentions(path) : Promise.resolve(detail.mentions);
       if (scope !== this.scope || navigation !== this.navigation || !await this.canLeave()) return;
       if (scope !== this.scope || navigation !== this.navigation) return;
       if (navigate) await this.loadFolder(detail.folderId, navigation);

@@ -172,6 +172,9 @@ def run(fixture_file):
         assert any(m["documentId"] == 6001 and m["position"] == 99 for m in web(editor_web, path + "/mentions"))
         visible = web(reader_web, path + "/mentions")
         assert visible and all(m["documentId"] != 6001 for m in visible)
+        assert web(editor_web, path + "?include=mentions")["mentions"] == web(editor_web, path + "/mentions")
+        assert web(reader_web, path + "?include=mentions")["mentions"] == visible
+        web(outsider_web, path + "?include=mentions", status=404)
         web(outsider_web, path + "/mentions", status=404)
         web(owner_web, path + "/mentions", status=404)
         web(editor_web, "/api/spaces/2/documents/2/mentions", status=404)

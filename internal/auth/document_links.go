@@ -212,26 +212,28 @@ type incomingMention struct {
 	Quote        string `json:"quote"`
 }
 
+// Fixed SQL shared by standalone mentions and the combined document read. The
+// parameters are always document ID ($1) and account ID ($3); never user SQL.
+const documentMentionsSQL = `SELECT COALESCE(jsonb_agg(jsonb_build_object(
+	'spaceId',source.space_id,'documentId',source.id,'version',source.version,
+	'position',m.position,'syncRevision',COALESCE(sync.revision,0),
+	'title',v.title,'quote',m.quote) ORDER BY v.title,source.id,m.position), '[]'::jsonb)
+	FROM phara_document_mentions m
+	JOIN phara_documents source ON source.id=m.source_id AND source.version=m.source_version
+	LEFT JOIN phara_collaborative_documents sync ON sync.document_id=source.id
+	JOIN phara_document_versions v ON v.document_id=source.id AND v.version=source.version
+	JOIN phara_space_member_access access ON access.space_id=source.space_id AND access.account_id=$3
+	WHERE m.target_id=$1`
+
 func (s *Service) listMentions(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
 	id, err := positiveID(r.PathValue("document"))
 	if err != nil {
 		libraryError(w, err)
 		return
 	}
-	// Check access to the target and each source in one database snapshot. This
-	// also avoids opening a transaction and issuing separate access/existence queries.
+	// Both the target and each source must be accessible in this snapshot.
 	var mentions []incomingMention
-	err = s.db.QueryRow(r.Context(), `SELECT COALESCE((
-		SELECT jsonb_agg(jsonb_build_object('spaceId',d.space_id,'documentId',d.id,
-			'version',d.version,'position',m.position,'syncRevision',COALESCE(sync.revision,0),
-			'title',v.title,'quote',m.quote) ORDER BY v.title,d.id,m.position)
-		FROM phara_document_mentions m
-		JOIN phara_documents d ON d.id=m.source_id AND d.version=m.source_version
-		LEFT JOIN phara_collaborative_documents sync ON sync.document_id=d.id
-		JOIN phara_document_versions v ON v.document_id=d.id AND v.version=d.version
-		JOIN phara_space_member_access access ON access.space_id=d.space_id AND access.account_id=$3
-		WHERE m.target_id=target.id
-	), '[]'::jsonb)
+	err = s.db.QueryRow(r.Context(), `SELECT (`+documentMentionsSQL+`)
 	FROM phara_documents target
 	WHERE target.id=$1 AND target.space_id=$2 AND target.version>0
 	AND EXISTS (SELECT 1 FROM phara_space_member_access access WHERE access.space_id=target.space_id AND access.account_id=$3)`,

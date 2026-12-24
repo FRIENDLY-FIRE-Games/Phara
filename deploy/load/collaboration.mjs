@@ -43,32 +43,22 @@ async function contains(page, ...markers) {
 }
 
 try {
-  // Hold the detail response and require the mentions request to start independently.
+  // Initial editor mount receives document and backlinks from a single read.
   const probeContext = await browser.newContext();
   await probeContext.addCookies([{ url: origin, name: "phara_session", value: reader.token, httpOnly: true, sameSite: "Strict" }]);
   const probe = await probeContext.newPage();
   const detailURL = origin + "/api/spaces/1/documents/5";
-  let releaseDetail;
-  let detailIntercepted = false;
-  const gate = new Promise(resolve => { releaseDetail = resolve; });
-  await probe.route(detailURL, async route => {
-    detailIntercepted = true;
-    await gate;
-    await route.continue();
-  });
-  const mentionStarted = probe.waitForRequest(request => request.url() === detailURL + "/mentions", {timeout: 15000});
-  const navigation = probe.goto(documentURL);
-  try {
-    await mentionStarted;
-    assert.ok(detailIntercepted, "detail request must be in flight while mentions start");
-  } finally {
-    releaseDetail();
-  }
-  await navigation;
+  let separateMentions = 0;
+  probe.on("request", request => { if (request.url() === detailURL + "/mentions") separateMentions++; });
+  const response = probe.waitForResponse(result => result.url() === detailURL + "?include=mentions" && result.ok());
+  await probe.goto(documentURL);
+  const detail = await (await response).json();
+  assert.ok(Array.isArray(detail.mentions) && detail.mentions.length > 0);
   await probe.locator("#document-mention-list a").first().waitFor();
   await probe.locator(`${content}[contenteditable="false"]`).waitFor();
+  assert.equal(separateMentions, 0);
   await probeContext.close();
-  console.log("PASS mentions are requested before the document response and displayed after mount");
+  console.log("PASS initial document and authorized backlinks arrive in a single request and display after mount");
 
   const a = await session(editors[0], true);
   const b = await session(editors[1], true);
