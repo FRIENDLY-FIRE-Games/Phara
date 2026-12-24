@@ -37,9 +37,13 @@ def cli(token, *args, status=0, input_data=None):
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
-def web(token, path, status=200, method="GET", body=None):
-    req = urllib.request.Request(ORIGIN + path, method=method,
-        headers={"Cookie": "phara_session=" + token, "Origin": ORIGIN, "Content-Type": "application/json"},
+def web(token, path, status=200, method="GET", body=None, origin=ORIGIN):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Cookie"] = "phara_session=" + token
+    if origin is not None:
+        headers["Origin"] = origin
+    req = urllib.request.Request(ORIGIN + path, method=method, headers=headers,
         data=json.dumps(body).encode() if body is not None else None)
     try:
         response = urllib.request.urlopen(req, timeout=15)
@@ -48,6 +52,54 @@ def web(token, path, status=200, method="GET", body=None):
     with response:
         assert response.code == status, (method, path, response.code, status)
         return json.load(response)
+
+
+def verify_http_security(editor_web, editor_id):
+    """Exercise the actual release boundary, never the deployed service."""
+    path = "/api/spaces/1/documents/2"
+    with urllib.request.urlopen(ORIGIN + "/", timeout=15) as page:
+        assert page.headers["X-Content-Type-Options"] == "nosniff"
+        assert page.headers["Referrer-Policy"] == "no-referrer"
+        policy = page.headers["Content-Security-Policy"]
+        for directive in ("default-src 'self'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"):
+            assert directive in policy
+    req = urllib.request.Request(ORIGIN + path, headers={"Cookie": "phara_session=" + editor_web})
+    with urllib.request.urlopen(req, timeout=15) as response:
+        assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert not response.headers.get("Access-Control-Allow-Origin")
+        initial = json.load(response)
+    web(None, path, status=401)
+    web(None, path + "/mentions", status=401)
+    web(None, "/api/spaces/1/tasks/2", status=401)
+    assert initial.get("draft") is None
+    payload = {"title": initial["published"]["title"], "body": initial["published"]["body"],
+               "baseVersion": initial["version"], "revision": 0, "generation": initial["generation"]}
+    title = "CI rejected cross-origin card"
+    for origin in (None, "null", "https://untrusted.invalid"):
+        assert web(editor_web, path + "/draft", status=403, method="PUT", body=payload, origin=origin)["error"] == "origin"
+        assert web(editor_web, "/api/spaces/1/tasks", status=403, method="POST", body={"title":title}, origin=origin)["error"] == "origin"
+        web(editor_web, "/api/auth/logout", status=403, method="POST", origin=origin)
+    assert web(editor_web, path)["canEdit"]
+    web(None, path + "/draft", status=401, method="PUT", body=payload)
+    web(None, "/api/spaces/1/tasks", status=401, method="POST", body={"title":title})
+    # Reject active content and external image resources even from an authorized author.
+    paragraph = lambda children: {"type":"doc", "content":[{"type":"paragraph", "content":children}]}
+    bodies = [
+        paragraph([{"type":"text","text":"unsafe link","marks":[{"type":"link","attrs":{"href":"javascript:alert(1)"}}]}]),
+        {"type":"doc","content":[{"type":"image","attrs":{"src":"https://untrusted.invalid/image.png"}}]},
+        {"type":"doc","content":[{"type":"paragraph","attrs":{"onclick":"alert(1)"}}]},
+        {"type":"doc","content":[{"type":"script","text":"alert(1)"}]},
+    ]
+    for body in bodies:
+        assert web(editor_web, path + "/draft", status=400, method="PUT", body={**payload,"body":body})["error"] == "document-content"
+    huge = paragraph([{"type":"text","text":"x"*(1<<20)}])
+    web(editor_web, path + "/draft", status=400, method="PUT", body={**payload,"body":huge})
+    after = web(editor_web, path)
+    assert after.get("draft") is None and after["version"] == initial["version"]
+    assert sql(f"SELECT count(*) FROM phara_document_drafts WHERE document_id=2 AND author_id={editor_id}") == "0"
+    assert sql("SELECT count(*) FROM phara_tasks WHERE title='CI rejected cross-origin card'") == "0"
+    print("PASS release CSP, no-store, anonymous rejection, CSRF, unsafe document content and body limits; no state change")
 
 
 def verify_domain_and_leader(owner_web, editor_web, editor, editor_id):
@@ -150,6 +202,7 @@ def run(fixture_file):
         (53,decode('{hash_token(service_cli)}','hex'),NULL);
         INSERT INTO phara_team_members(team_id,account_id) VALUES(2,{editor_id});
     """)
+    verify_http_security(editor_web, editor_id)
     verify_domain_and_leader(owner_web, editor_web, editor, editor_id)
     assert web(owner_web, "/api/spaces/1")["canManage"]
     web(owner_web, "/api/spaces/1/documents/2", status=404)  # owner is not implicitly a reader
