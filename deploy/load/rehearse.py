@@ -93,7 +93,9 @@ def rehearse(work):
         INSERT INTO phara_task_attachments(task_id,file_id) VALUES(2,'{TASK_FILE}');
         INSERT INTO phara_task_attachments(task_id,comment_id,file_id) VALUES(2,1,'{COMMENT_FILE}');
         INSERT INTO phara_audit_events(occurred_at,actor_id,space_id,action,origin,outcome)
-        VALUES(now()-interval '91 days',1,1,'ci.rehearsal.expired','web','success');
+        VALUES(now()-interval '91 days',1,1,'ci.rehearsal.expired','web','success'),
+              (now()-interval '90 days 1 hour',1,1,'ci.rehearsal.expired_boundary','web','success'),
+              (now()-interval '89 days 23 hours',1,1,'ci.rehearsal.retained_boundary','web','success');
     """)
     expected = verify_legacy_rows()
     assert expected["phara_tasks"].startswith("10000:")

@@ -241,6 +241,7 @@ def run():
             events = request(admin, "/api/audit")["events"]
             assert any(event["action"] == "account.activate" for event in events)
             assert any(event["action"] == "login" and event["outcome"] == "denied" for event in events)
+            assert any(event["action"] == "login" and event["outcome"] == "success" for event in events)
             assert any(event["action"] == "space.owner" for event in events)
             assert len({event["objectId"] for event in events if event["action"] == "password_changed"}) == 3
             print("PASS administrator server audit of activation, denied login and ownership")
