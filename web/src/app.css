@@ -191,8 +191,8 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
   justify-content: space-between;
   align-items: center;
   min-block-size: var(--header-height);
-  gap: .75rem;
-  padding: 0 clamp(1rem, 4vw, 2.4rem);
+  gap: .6rem;
+  padding: 0 clamp(.85rem, 2vw, 1.75rem);
   border-block-end: 1px solid var(--edge);
   background: var(--canvas);
 }
@@ -201,19 +201,43 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
 #active-space-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-shortcut { display: inline-flex; flex: none; align-items: center; gap: .6rem; color: var(--muted); background: transparent; padding: .32rem .55rem; }
 .search-shortcut kbd { color: var(--muted); font: inherit; font-size: .69rem; border: 1px solid var(--edge); border-radius: .25rem; padding: 0 .28rem; }
-.brand-button, .profile-button, .app-nav button {
+.brand-button, .app-nav button {
   border-color: transparent;
   background: transparent;
 }
 .brand-button { display: inline-flex; padding: .25rem .35rem; min-block-size: 2rem; }
 .app-nav { display: grid; gap: .18rem; }
-.app-nav button, .profile-button { display: inline-flex; align-items: center; gap: .58rem; white-space: nowrap; }
+.app-nav button { display: inline-flex; align-items: center; gap: .58rem; white-space: nowrap; }
 .app-nav button { padding: .42rem .65rem; color: var(--muted); min-block-size: 2.3rem; inline-size: 100%; }
-.app-nav button[aria-current], .profile-button[aria-current], .search-shortcut[aria-current] { color: var(--accent-hover); background: var(--accent-soft); }
-.task-notification-count { margin-inline-start: auto; padding: 0 .4rem; border-radius: 1rem; background: var(--accent); color: var(--canvas); font-size: .75rem; font-weight: 750; }
-.app-profile { margin-block-start: auto; padding-block-start: .8rem; }
-.profile-button { inline-size: 100%; text-align: start; padding: .38rem .48rem; }
-.profile-button .icon-chevron { margin-inline-start: auto; }
+.app-nav button[aria-current], .header-icon-button[aria-current], .search-shortcut[aria-current] { color: var(--accent-hover); background: var(--accent-soft); }
+.header-actions { display: flex; flex: none; align-items: center; gap: .4rem; }
+.header-action-divider { flex: none; block-size: 1.6rem; inline-size: 1px; background: var(--edge); margin-inline: .15rem; }
+.header-icon-button {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  inline-size: 2.25rem; block-size: 2.25rem; min-block-size: 2.25rem; padding: 0;
+  background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: .4rem;
+}
+.header-icon-button:hover, .header-icon-button[aria-expanded="true"] { color: var(--ink); background: var(--raised); border-color: var(--edge); }
+.header-icon { inline-size: 1.25rem; block-size: 1.25rem; flex: none; }
+.task-notification-count {
+  position: absolute; inset: -.12rem -.15rem auto auto; min-inline-size: 1.1rem; padding: .05rem .25rem;
+  border: 1px solid var(--canvas); border-radius: 1rem; background: var(--accent); color: var(--action-ink);
+  text-align: center; font-size: .65rem; line-height: 1.1; font-weight: 750;
+}
+.header-profile { position: relative; }
+.profile-toggle { border-radius: 50%; }
+.profile-menu {
+  position: absolute; z-index: 20; inset: calc(100% + .5rem) 0 auto auto;
+  inline-size: min(17rem, calc(100vw - 1.5rem)); padding: .4rem;
+  border: 1px solid var(--edge); border-radius: .5rem; background: var(--surface);
+  box-shadow: 0 10px 24px #0006;
+}
+.profile-menu-identity { display: grid; gap: .2rem; padding: .6rem .65rem .75rem; border-block-end: 1px solid var(--edge); margin-block-end: .3rem; }
+.profile-menu-identity strong { font-size: .85rem; }
+#account-email { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.profile-menu button { display: block; width: 100%; text-align: start; border-radius: .3rem; font-weight: 550; }
+.profile-menu button:hover { background: var(--raised); }
+.profile-menu #logout { color: var(--accent-hover); }
 .avatar {
   display: grid;
   place-items: center;
@@ -225,8 +249,6 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
   color: var(--accent-hover);
   font-weight: 750;
 }
-.profile-label { display: grid; line-height: 1.25; min-inline-size: 0; }
-.profile-label small { color: var(--muted); font-weight: 450; overflow: hidden; text-overflow: ellipsis; }
 .icon { display: inline-block; flex: none; position: relative; inline-size: 1rem; block-size: 1rem; }
 .icon-grid { border: 1.5px solid currentColor; border-radius: .22rem; background: linear-gradient(currentColor,currentColor) center / 1px 100% no-repeat, linear-gradient(currentColor,currentColor) center / 100% 1px no-repeat; }
 .icon-task { border: 1.5px solid currentColor; border-radius: .22rem; }
@@ -553,17 +575,24 @@ mark { background: #61371f; border-radius: .16rem; padding: 0 .08em; color: var(
   .auth-layout { grid-template-columns: 1fr; }
   .auth-brand { display: none; }
   .auth-mobile-brand { display: inline-flex; margin-block-end: .9rem; }
-  #account { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .app-rail { position: static; block-size: auto; padding: .45rem .7rem 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; border: 0; }
+  #account { grid-template-columns: 1fr; grid-template-rows: auto auto auto minmax(0, 1fr); }
+  .app-body { display: contents; }
+  .app-header { grid-column: 1; grid-row: 1; }
+  #app-feedback { grid-column: 1; grid-row: 3; }
+  #account-main { grid-column: 1; grid-row: 4; min-inline-size: 0; }
+  .app-rail { grid-column: 1; grid-row: 2; position: static; block-size: auto; padding: .45rem .7rem 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; border: 0; }
   .rail-brand { padding: 0; display: flex; align-items: center; gap: .55rem; }
   .rail-brand p { margin: 0; font-size: .65rem; }
-  .app-header { padding-inline: .85rem; }
-  .search-shortcut kbd { display: none; }
-  .app-profile { grid-column: 2; grid-row: 1; margin: 0; padding: 0; }
+  .app-header { padding-inline: .65rem; gap: .35rem; }
+  .header-actions { gap: .22rem; }
+  .header-icon-button { inline-size: 2rem; block-size: 2rem; min-block-size: 2rem; }
+  .header-icon-button .avatar { inline-size: 1.8rem; block-size: 1.8rem; }
+  .header-action-divider { margin-inline: 0; block-size: 1.4rem; }
+  .search-shortcut { inline-size: 2rem; min-block-size: 2rem; justify-content: center; padding: 0; }
+  .search-shortcut :is(kbd, .header-search-label) { display: none; }
+  .breadcrumb { gap: .3rem; font-size: .75rem; }
   .app-nav { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: .18rem; padding-block: .4rem; }
   .app-nav button { inline-size: auto; flex: 1 0 auto; justify-content: center; padding-inline: .45rem; font-size: .81rem; }
-  .profile-label { display: none; }
-  .profile-button .icon-chevron { display: none; }
   .workspace-sidebar { grid-column: 1 / -1; margin: 0; padding: .55rem .25rem .25rem; }
   #account:not([data-active-view="overview"], [data-active-view="documents"], [data-active-view="tasks"], [data-active-view="settings"]) .workspace-sidebar { display: none; }
   #account:has(#document-panel:not([hidden]))[data-active-view="documents"] .workspace-sidebar { display: none; }
@@ -1014,13 +1043,12 @@ code {
 @media (max-width: 720px) {
   #tasks-view.standalone-view { padding: .9rem .75rem 1.4rem; }
   #tasks-view h1 { font-size: 1.5rem; }
-  #account[data-active-view="tasks"] .app-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .1rem; }
+  #account[data-active-view="tasks"] .app-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr)); gap: .1rem; }
   #account[data-active-view="tasks"] .app-nav button {
     position: relative; flex-direction: column; white-space: normal; gap: .25rem;
     font-size: .67rem; text-align: center; line-height: 1.15; min-block-size: 2.85rem; padding: .24rem .12rem;
     inline-size: 100%; min-inline-size: 0; overflow-wrap: anywhere;
   }
-  #account[data-active-view="tasks"] .task-notification-count { position: absolute; inset: .1rem .1rem auto auto; }
   #account[data-active-view="tasks"] .workspace-sidebar { padding-block-start: .35rem; }
   #account[data-active-view="tasks"] .rail-brand p { display: none; }
   #task-filter-search .search-row { flex-wrap: nowrap; }

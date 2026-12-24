@@ -25,9 +25,34 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
   };
   const buttons = Array.from(account.querySelectorAll<HTMLButtonElement>("[data-view]"));
   const activeView = document.querySelector<HTMLElement>("#active-view-name")!;
+  const profile = document.querySelector<HTMLElement>("#header-profile")!;
+  const profileToggle = document.querySelector<HTMLButtonElement>("#profile-toggle")!;
+  const profileMenu = document.querySelector<HTMLElement>("#profile-menu")!;
+  function closeProfile(restoreFocus = false) {
+    if (profileMenu.hidden) return;
+    profileMenu.hidden = true;
+    profileToggle.setAttribute("aria-expanded", "false");
+    if (restoreFocus) profileToggle.focus();
+  }
+  profileToggle.addEventListener("click", () => {
+    if (!profileMenu.hidden) {
+      closeProfile();
+      return;
+    }
+    profileMenu.hidden = false;
+    profileToggle.setAttribute("aria-expanded", "true");
+    profileMenu.querySelector<HTMLButtonElement>("button")?.focus();
+  });
+  document.addEventListener("click", event => {
+    if (event.target instanceof Node && !profile.contains(event.target)) closeProfile();
+  });
+  profile.addEventListener("focusout", event => {
+    if (event.relatedTarget instanceof Node && !profile.contains(event.relatedTarget)) closeProfile();
+  });
   let tasksEnabled = false;
   const open = (view: View, focus = false) => {
     if (!tasksEnabled && (view === "tasks" || view === "notifications")) return;
+    closeProfile();
     for (const [name, panel] of Object.entries(views)) panel.hidden = name !== view;
     account.dataset.activeView = view;
     activeView.textContent = viewNames[view];
@@ -49,6 +74,11 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     if (button) open((button.dataset.view ?? button.dataset.openView) as View, true);
   });
   document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !profileMenu.hidden) {
+      event.preventDefault();
+      closeProfile(true);
+      return;
+    }
     if (account.hidden || event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey) || event.altKey) return;
     event.preventDefault();
     open("search", true);

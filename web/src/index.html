@@ -93,7 +93,6 @@
             <button type="button" data-view="overview" aria-controls="overview-view" aria-current="page"><span class="icon icon-grid" aria-hidden="true"></span>Обзор</button>
             <button type="button" data-view="documents" aria-controls="spaces"><span class="icon icon-doc" aria-hidden="true"></span>Документы</button>
             <button type="button" data-view="tasks" data-task-feature hidden aria-controls="tasks-view"><span class="icon icon-task" aria-hidden="true"></span>Задачи</button>
-            <button type="button" data-view="notifications" data-task-feature hidden aria-controls="task-notifications-view"><span class="icon icon-bell" aria-hidden="true"></span>Уведомления<span id="task-notification-count" class="task-notification-count" hidden></span></button>
           </nav>
           <section class="workspace-sidebar" aria-label="Навигация по пространствам">
             <div class="sidebar-heading"><h2>Пространства</h2></div>
@@ -117,20 +116,36 @@
               <p id="library-empty" hidden>Папка пуста.</p>
             </section>
           </section>
-          <div class="app-profile">
-            <button type="button" class="profile-button" data-view="settings" aria-controls="settings-view" aria-label="Настройки и учётная запись">
-              <span class="avatar" id="account-avatar" aria-hidden="true"></span>
-              <span class="profile-label"><strong>Учётная запись</strong><small id="account-email"></small></span>
-              <span class="icon icon-chevron" aria-hidden="true"></span>
-            </button>
-          </div>
         </aside>
         <div class="app-body">
           <header class="app-header">
             <p class="breadcrumb"><span id="active-space-name" hidden></span><span id="breadcrumb-divider" aria-hidden="true" hidden>/</span><strong id="active-view-name">Обзор</strong></p>
-            <button type="button" class="search-shortcut" data-view="search" aria-controls="search-view">
-              <span class="icon icon-search" aria-hidden="true"></span><span>Поиск</span><kbd aria-hidden="true">Ctrl K</kbd>
-            </button>
+            <div class="header-actions" role="group" aria-label="Быстрые действия">
+              <button type="button" class="search-shortcut" data-view="search" aria-controls="search-view" aria-label="Поиск" title="Поиск · Ctrl K">
+                <span class="icon icon-search" aria-hidden="true"></span><span class="header-search-label">Поиск</span><kbd aria-hidden="true">Ctrl K</kbd>
+              </button>
+              <span class="header-action-divider" aria-hidden="true"></span>
+              <button type="button" class="header-icon-button" data-view="notifications" data-task-feature hidden aria-controls="task-notifications-view" aria-label="Уведомления" title="Уведомления">
+                <svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
+                <span id="task-notification-count" class="task-notification-count" aria-hidden="true" hidden></span>
+              </button>
+              <button type="button" class="header-icon-button" data-view="settings" aria-controls="settings-view" aria-label="Настройки" title="Настройки">
+                <svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8h2.3l.6 2.4 1.8 1 2.4-.7 1.6 2.8-1.6 1.8v2.1l1.6 1.8-1.6 2.8-2.4-.7-1.8 1-.6 2.4H9.7l-.6-2.4-1.8-1-2.4.7-1.6-2.8L5 12.2v-2.1L3.3 8.3l1.6-2.8 2.4.7 1.8-1 .6-2.4H12z" transform="translate(0 1)"/><circle cx="12" cy="12" r="3.1"/></svg>
+              </button>
+              <div class="header-profile" id="header-profile">
+                <button type="button" id="profile-toggle" class="header-icon-button profile-toggle" aria-label="Профиль" title="Профиль" aria-expanded="false" aria-controls="profile-menu">
+                  <span class="avatar" id="account-avatar" aria-hidden="true"></span>
+                </button>
+                <div id="profile-menu" class="profile-menu" role="group" aria-label="Профиль" hidden>
+                  <div class="profile-menu-identity">
+                    <strong>Учётная запись</strong>
+                    <span id="account-email"></span>
+                  </div>
+                  <button type="button" class="button-quiet" data-open-view="settings">Настройки учётной записи</button>
+                  <button id="logout" type="button" class="button-quiet">Выйти</button>
+                </div>
+              </div>
+            </div>
           </header>
           <div id="app-feedback"></div>
           <div id="account-main" class="app-main" tabindex="-1">
@@ -585,7 +600,6 @@
             <section id="settings-view" class="standalone-view" hidden>
               <div class="view-heading">
                 <h1>Настройки</h1>
-                <button id="logout" type="button">Выйти</button>
               </div>
               <div class="settings-grid">
                 <section class="surface" id="account-settings">
