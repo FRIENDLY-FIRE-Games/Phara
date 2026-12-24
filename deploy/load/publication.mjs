@@ -161,8 +161,15 @@ try {
   await target.press("Enter");
   const savedParagraph = b.page.locator("#document-recovery-editor .tiptap p").filter({ hasText: "ManualModePeerDraft" });
   await savedParagraph.click();
-  await b.page.keyboard.press("Home");
-  await b.page.keyboard.press("Shift+End");
+  // Use the actual browser selection, independent of line wrapping/focus in the read-only editor.
+  await savedParagraph.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selected = window.getSelection();
+    selected.removeAllRanges();
+    selected.addRange(range);
+  });
+  await b.page.waitForFunction(() => window.getSelection()?.toString() === "ManualModePeerDraft");
   await b.page.locator("#document-recovery-insert").click();
   await b.page.locator("#document-recovery-status").filter({ hasText: "Фрагмент перенесён." }).waitFor();
   await has(a.page, "ManualModePeerDraft", "ManualModeAuthorDraft");
