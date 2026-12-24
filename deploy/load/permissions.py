@@ -165,6 +165,22 @@ def run(fixture_file):
     web(outsider_web, "/api/spaces/1/tasks/2", status=404)
     web(reader_web, "/api/spaces/4/tasks/6001", status=404)
 
+    # Backlinks must enforce access on both sides, including hidden source spaces.
+    sql("""INSERT INTO phara_document_mentions(source_id,source_version,position,target_id,quote)
+        SELECT id,version,99,2,'synthetic cross-space mention' FROM phara_documents WHERE id=6001;""")
+    try:
+        assert any(m["documentId"] == 6001 and m["position"] == 99 for m in web(editor_web, path + "/mentions"))
+        visible = web(reader_web, path + "/mentions")
+        assert visible and all(m["documentId"] != 6001 for m in visible)
+        web(outsider_web, path + "/mentions", status=404)
+        web(owner_web, path + "/mentions", status=404)
+        web(editor_web, "/api/spaces/2/documents/2/mentions", status=404)
+        web(reader_web, "/api/spaces/4/documents/6001/mentions", status=404)
+        assert visible == sorted(visible, key=lambda m: (m["title"], m["documentId"], m["position"]))
+    finally:
+        sql("DELETE FROM phara_document_mentions WHERE source_id=6001 AND position=99;")
+    print("PASS backlinks enforce both target and source space access")
+
     assert cli(editor_cli, "doc", "get", "2", "--json")["id"] == 2
     assert cli(reader_cli, "task", "get", "2", "--json")["id"] == 2
     cli(outsider_cli, "doc", "get", "2", "--json", status=4)
