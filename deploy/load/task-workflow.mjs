@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { chromium } from "playwright-core";
 
 const origin = process.env.PHARA_LOAD_URL ?? "http://127.0.0.1:8081";
@@ -16,6 +18,16 @@ const title = "Synthetic task browser acceptance";
 const note = "Synthetic discussion from the browser";
 const docTitle = "Документ нагрузки 00005";
 const filename = "synthetic-acceptance.txt";
+const ownerToken = randomBytes(32).toString("base64url");
+const ownerDigest = createHash("sha256").update(ownerToken).digest("hex");
+let ownerSeeded = false;
+function sql(statement) {
+  const result = spawnSync("docker",["run","--rm","-i","--network","host","-e","PGPASSWORD=fixture",
+    "postgres:17.12","psql","-XAtq","-h","127.0.0.1","-U","phara","-d","phara_load_fixture","--set=ON_ERROR_STOP=1"],
+    {input:statement,encoding:"utf8",timeout:15000});
+  assert.equal(result.status,0,"fixture DB operation failed");
+  return result.stdout.trim();
+}
 
 async function session(user) {
   const context = await browser.newContext();
@@ -109,6 +121,69 @@ try {
   assert.equal(await r.locator("#task-comment-form").isVisible(), false);
   assert.equal(await r.locator("#task-attachment-content input[type=file]").count(), 0);
 
+  // Author can edit their own comment; reader and another editor cannot edit or hide it.
+  const sourceRow = a.locator("#task-comment-list > li").filter({hasText:note});
+  const sourceComment = await sourceRow.getAttribute("data-comment-id");
+  assert.ok(sourceComment);
+  const own = a.locator('[data-comment-id="' + sourceComment + '"]');
+  const other = b.locator('[data-comment-id="' + sourceComment + '"]');
+  assert.equal(await other.getByRole("button",{name:"Изменить комментарий"}).count(),0);
+  assert.equal(await other.getByRole("button",{name:"Скрыть комментарий"}).count(),0);
+  assert.equal(await r.locator('[data-comment-id="' + sourceComment + '"] button').count(),0);
+  await own.getByRole("button",{name:"Изменить комментарий"}).click();
+  const updatedNote = "CI author edited discussion";
+  await own.getByRole("textbox",{name:"Редактировать комментарий"}).fill(updatedNote);
+  await own.getByRole("button",{name:"Сохранить комментарий"}).click();
+  await own.locator(".task-comment-body").filter({hasText:updatedNote}).waitFor();
+  await own.locator("time").filter({hasText:"Изменён"}).waitFor();
+  await r.locator("#task-discussion-refresh").click();
+  await r.locator('[data-comment-id="' + sourceComment + '"] .task-comment-body').filter({hasText:updatedNote}).waitFor();
+
+  // Owner moderation uses the actual MFA owner role in the disposable fixture.
+  assert.equal(sql("SELECT count(*) FROM phara_team_members WHERE team_id=1 AND account_id=1"),"0");
+  sql("INSERT INTO phara_team_members(team_id,account_id) VALUES(1,1); " +
+    "INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES(decode('" + ownerDigest + "','hex'),1,now()+interval '1 hour',true)");
+  ownerSeeded = true;
+  const peerNote = "CI peer comment to moderate";
+  await b.locator("#task-comment-form textarea").fill(peerNote);
+  await b.locator("#task-comment-form button[type=submit]").click();
+  const peerRow = b.locator("#task-comment-list > li").filter({hasText:peerNote});
+  await peerRow.waitFor();
+  const peerComment = await peerRow.getAttribute("data-comment-id");
+  assert.ok(peerComment);
+  const owner = await session({token:ownerToken});
+  await searchCard(owner,number);
+  const moderation = owner.locator('[data-comment-id="' + peerComment + '"]');
+  await moderation.filter({hasText:peerNote}).waitFor();
+  assert.equal(await moderation.getByRole("button",{name:"Изменить комментарий"}).count(),0);
+  owner.once("dialog", dialog => dialog.accept());
+  await moderation.getByRole("button",{name:"Скрыть комментарий"}).click();
+  await moderation.filter({hasText:"Комментарий скрыт владельцем."}).waitFor();
+
+  a.once("dialog", dialog => dialog.accept());
+  await own.getByRole("button",{name:"Удалить комментарий"}).click();
+  await own.filter({hasText:"Комментарий удалён автором."}).waitFor();
+  const [refreshed] = await Promise.all([
+    r.waitForResponse(response => response.url().endsWith("/comments") && response.request().method() === "GET"),
+    r.locator("#task-discussion-refresh").click(),
+  ]);
+  assert.ok(refreshed.ok());
+  const discussion = (await refreshed.json()).comments;
+  const removed = discussion.find(comment => String(comment.id) === sourceComment);
+  const hidden = discussion.find(comment => String(comment.id) === peerComment);
+  assert.equal(removed.state,"removed");
+  assert.equal(hidden.state,"hidden");
+  assert.ok(!removed.body && !hidden.body, "removed or hidden body must not leak to reader");
+  await r.locator('[data-comment-id="' + sourceComment + '"]').filter({hasText:"Комментарий удалён автором."}).waitFor();
+  await r.locator('[data-comment-id="' + peerComment + '"]').filter({hasText:"Комментарий скрыт владельцем."}).waitFor();
+  const audit = await owner.request.get(origin + "/api/spaces/1/audit");
+  assert.ok(audit.ok());
+  const events = (await audit.json()).events;
+  assert.ok(events.some(e => e.action === "task.comment.remove" && String(e.objectId) === sourceComment));
+  assert.ok(events.some(e => e.action === "task.comment.hide" && String(e.objectId) === peerComment));
+  console.log("PASS author edit/remove and owner hide in real browser; other users cannot edit; hidden content not returned and moderation audit retained");
+  await owner.context().close();
+
   await a.locator("#task-card-actions summary").click();
   await a.locator("#task-archive-button").click();
   await a.locator("#task-archive-button").filter({hasText:"Восстановить"}).waitFor();
@@ -119,5 +194,6 @@ try {
   await a.locator("#task-history").filter({hasText:filename}).waitFor();
   console.log("PASS reader permissions, archive/restore and attachment history");
 } finally {
+  if (ownerSeeded) sql("DELETE FROM phara_web_sessions WHERE token_hash=decode('" + ownerDigest + "','hex'); DELETE FROM phara_team_members WHERE team_id=1 AND account_id=1;");
   await browser.close();
 }
