@@ -1,14 +1,16 @@
 """CI-only recovery rehearsal using the real encrypted archive implementation."""
 import base64
-from contextlib import contextmanager, redirect_stdout
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import urllib.request
+import time
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import backup
@@ -20,26 +22,6 @@ TASK_FILE = "B" * 43
 COMMENT_FILE = "C" * 43
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==")
 TASK_BYTES = b"Phara recovery attachment\n"
-
-
-class LocalStore(backup.Store):
-    """Use a temporary local directory; never contact S3 in CI."""
-
-    def __init__(self, path):
-        self.path = path
-        path.mkdir()
-
-    def uri(self, point, suffix):
-        backup.point_time(point)
-        return self.path / (point + suffix)
-
-    def upload(self, path, uri):
-        shutil.copyfile(path, uri)
-
-    @contextmanager
-    def download(self, uri):
-        with uri.open("rb") as stream:
-            yield stream
 
 
 def sql(statement):
@@ -104,13 +86,42 @@ def rehearse(work):
     identity, recipients = work / "identity.txt", work / "recipients.txt"
     subprocess.run(["age-keygen", "-o", str(identity)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     recipients.write_bytes(subprocess.check_output(["age-keygen", "-y", str(identity)]))
-    store = LocalStore(work / "objects")
-    with redirect_stdout(io.StringIO()) as output:
-        backup.create(store, source, recipients)
-    point = output.getvalue().strip()
-    assert store.marker(point)["schema"] == 49
+    if (os.environ.get("PHARA_BACKUP_ENDPOINT"), os.environ.get("PHARA_BACKUP_BUCKET")) != (
+            "http://127.0.0.1:19090", "phara-ci-fixture"):
+        raise RuntimeError("rehearsal requires the CI-only S3 service")
+    store = backup.Store()
+    # Generate seven distinct daily fixture points through the actual archive/upload path.
+    # Only the clock in the exported snapshot is synthetic; hashes, manifests and bytes are real.
+    points = []
+    original_dump = backup.dump_snapshot
+    for days in range(6, -1, -1):
+        def dated_snapshot(destination):
+            snapshot, images = original_dump(destination)
+            if days:
+                captured = datetime.fromisoformat(snapshot["capturedAt"]) - timedelta(days=days)
+                snapshot["capturedAt"] = captured.isoformat()
+            return snapshot, images
+        with patch.object(backup, "dump_snapshot", dated_snapshot), redirect_stdout(io.StringIO()) as output:
+            backup.create(store, source, recipients)
+        point = output.getvalue().strip()
+        assert store.marker(point)["schema"] == 49
+        points.append(point)
+    listed = store.points()
+    assert list(listed) == sorted(points, reverse=True)
+    assert len({backup.point_time(p).date() for p in points}) == 7
+    assert timedelta(0) <= datetime.now(timezone.utc) - backup.point_time(points[-1]) < backup.MAX_AGE
+    # An uploaded archive without a verified ready marker must never be selectable.
+    incomplete = backup.point_time(points[-1]).strftime(backup.POINT_FORMAT) + "-000000000000"
+    incomplete_file = work / "incomplete.age"
+    incomplete_file.write_bytes(b"not a completed backup")
+    store.upload(incomplete_file, store.uri(incomplete, backup.OBJECT_SUFFIX))
+    assert incomplete not in store.points()
+    print("PASS S3 API encrypted uploads, seven daily selectable points, fresh RPO and incomplete upload exclusion")
 
-    # Restore to a separate, empty database and volume; the source is preserved.
+    # Restore the oldest selected point to an independent empty database and volume;
+    # the source remains untouched. Measure through ready HTTP verification below.
+    point = points[0]
+    (work / "restore-start.txt").write_text(str(time.monotonic()))
     os.environ["PGDATABASE"] = TARGET
     backup.restore(store, target, point, str(identity))
     assert sql("SELECT max(version) FROM phara_schema_migrations") == "49"
@@ -167,7 +178,9 @@ def verify_http(work):
     assert get(f"/api/spaces/1/documents/1/images/{IMAGE_ID}") == PNG
     assert get("/api/spaces/1/tasks/2/attachments/1") == TASK_BYTES
     assert get("/api/spaces/1/tasks/2/attachments/2") == b""
-    print("PASS HTTP reads of restored numeric value, history, archive, link, view, comment and both attachment types")
+    elapsed = time.monotonic() - float((work / "restore-start.txt").read_text())
+    assert 0 < elapsed < 8 * 3600, f"Synthetic recovery exceeded RTO: {elapsed:.1f}s"
+    print(f"PASS HTTP reads of restored numeric value, history, archive, link, view, comment and both attachment types; synthetic restoration through HTTP: {elapsed:.1f}s")
 
 
 if __name__ == "__main__":
