@@ -760,12 +760,12 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     }
   }
 
-  async function loadPage(scope: SpaceTasks, before?: number, filters: Partial<TaskFilters> = {}, openedView?: TaskViewCatalog) {
+  async function loadPage(scope: SpaceTasks, before?: number, filters: Partial<TaskFilters> = {}, openedView?: TaskViewCatalog, prefetched?: Page) {
     const { completion = scope.completion, mine = scope.mine, unassigned = scope.unassigned, archived = scope.archived,
       fieldFilters = scope.fieldFilters, query = scope.query, searchArchive = scope.searchArchive } = filters;
     const search = taskFilterSearch({ completion, mine, unassigned, archived, fieldFilters, query, searchArchive });
     if (before) search.set("before", String(before));
-    const page = await api<Page>(scope.route + (search.size ? "?" + search : ""));
+    const page = prefetched ?? await api<Page>(scope.route + (search.size ? "?" + search : ""));
     if (state !== scope) return;
     let catalog = openedView ?? scope.views;
     if (catalog && (catalog.canRead !== Boolean(page.role) || catalog.canManage !== page.canManage || !page.code)) {
@@ -1203,14 +1203,24 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const card = scope.card;
     const edits = card ? taskEdits(card) : {};
     let openedView: TaskViewCatalog | undefined;
+    let prefetched: Page | undefined;
     if (scope.views) {
       const previous = scope.views;
-      const catalog = await api<TaskViewCatalog>(taskViewsRoute(scope.id));
+      const search = taskFilterSearch(scope);
+      // A regular refresh can load the current filter and catalog concurrently.
+      // Discard the page if a different saved view was selected in the meantime.
+      const [catalog, page] = await Promise.all([
+        api<TaskViewCatalog>(taskViewsRoute(scope.id)),
+        reopenView ? undefined : api<Page>(scope.route + (search.size ? "?" + search : "")),
+      ]);
       if (state !== scope) return;
       if (reopenView || previous.selectedId !== catalog.selectedId) openedView = catalog;
-      else scope.views = catalog;
+      else {
+        scope.views = catalog;
+        prefetched = page;
+      }
     }
-    await loadPage(scope, undefined, openedView ? viewSettings(openedView) : {}, openedView);
+    await loadPage(scope, undefined, openedView ? viewSettings(openedView) : {}, openedView, prefetched);
     if (state === scope && card && scope.page?.role) {
       await reloadCardWithEdits(scope, card.id, edits);
       if (state === scope) void discussion.refresh();
