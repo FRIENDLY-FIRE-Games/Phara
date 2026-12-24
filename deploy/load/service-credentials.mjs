@@ -91,6 +91,9 @@ try {
   assert.equal(baseline.id, 2002);
   cli(token, 4, ["doc","save","2002","--draft","--version",baseline.version,"--file","-","--json"], baseline.markdown);
   cli(token, 4, ["doc","get","2","--json"]);
+  assert.equal(cli(token,0,["task","get","2002","--json"]).id,2002);
+  cli(token,4,["task","get","2","--json"]);
+  cli(token,4,["task","create","--space","2","--file","-","--key","ci-forbidden-reader"],JSON.stringify({title:"CI forbidden reader create"}));
   console.log("PASS real browser credential issue, no implicit access, per-space reader grant and write denial");
 
   await grant(page, "editor");
@@ -101,11 +104,44 @@ try {
   cli(token, 0, ["doc","publish","2002","--version",saved.version,"--json"]);
   await a.page.goto(origin + "/?space=2&document=2002");
   await a.page.locator("#document-editor .tiptap").filter({hasText:marker}).waitFor();
+  // Service credentials use the same actual task commands that external agents run.
+  const taskTitle = "CI external service task";
+  const request = JSON.stringify({title:taskTitle,description:"Initial service task"});
+  const createArgs = ["task","create","--space","2","--file","-","--key","ci-service-task-create"];
+  const task = cli(token,0,createArgs,request);
+  assert.equal(cli(token,0,createArgs,request).id,task.id,"retrying the same key must not create another task");
+  const taskID = String(task.id);
+  assert.ok(task.number.startsWith("LOAD2-"));
+  const search = cli(token,0,["task","search",task.number,"--space","2","--json"]);
+  assert.ok(search.results.some(hit => hit.taskId === task.id));
+  const updated = cli(token,0,["task","update",taskID,"--version",String(task.version),"--file","-"],
+    JSON.stringify({description:"Updated from real external CLI"}));
+  cli(token,5,["task","update",taskID,"--version",String(task.version),"--file","-"],
+    JSON.stringify({description:"Stale change must not persist"}));
+  const nextStatus = sql("SELECT id FROM phara_task_statuses WHERE space_id=2 AND position=2");
+  const transitioned = cli(token,0,["task","transition",taskID,"--version",String(updated.version),"--to",nextStatus]);
+  assert.equal(String(transitioned.statusId),nextStatus);
+  cli(token,0,["task","link",taskID,"--version",String(transitioned.version),"--document","2002"]);
+  const taskDetail = cli(token,0,["task","get",taskID,"--json"]);
+  assert.equal(taskDetail.description,"Updated from real external CLI");
+  await a.page.locator('button[data-view="tasks"]').click();
+  await a.page.locator("#task-area").waitFor();
+  await a.page.locator('[data-task-layout="table"]').click();
+  await a.page.locator("#task-filter-search input").fill(task.number);
+  await a.page.locator("#task-filter-search button[type=submit]").click();
+  await a.page.locator('#task-list tr[data-task-number="' + task.number + '"] button[aria-label]').click();
+  await a.page.locator("#task-title").filter({hasText:taskTitle}).waitFor();
+  await a.page.locator("#task-description").filter({hasText:"Updated from real external CLI"}).waitFor();
+  await a.page.locator("#task-meta").filter({hasText:"В работе"}).waitFor();
+  await a.page.locator("#task-document-list").filter({hasText:"Документ нагрузки 02002"}).waitFor();
+  console.log("PASS real service task CLI read/search/create/idempotent retry/update/stale rejection/transition/link visible in Chromium");
   await revoke(page,row);
   cli(token,3,["doc","get","2002","--json"]);
+  cli(token,3,["task","get",taskID,"--json"]);
   await grant(page,"");
   const replacement = await issue(page,row);
   cli(replacement,4,["doc","get","2002","--json"]);
+  cli(replacement,4,["task","get",taskID,"--json"]);
   await revoke(page,row);
   const server = await read(page,"/api/audit");
   for (const action of ["service.create","service.credential.issue","service.credential.revoke"]) {
