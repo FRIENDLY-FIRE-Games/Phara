@@ -218,27 +218,24 @@ func (s *Service) listMentions(w http.ResponseWriter, r *http.Request, accountID
 		libraryError(w, err)
 		return
 	}
-	ctx := r.Context()
+	// Check access to the target and each source in one database snapshot. This
+	// also avoids opening a transaction and issuing separate access/existence queries.
 	var mentions []incomingMention
-	err = s.withLibraryRole(ctx, accountID, spaceID, false, func(tx pgx.Tx, _ string) error {
-		var publishedID int64
-		if err := tx.QueryRow(ctx, `SELECT id FROM phara_documents WHERE id=$1 AND space_id=$2 AND version>0`,
-			id, spaceID).Scan(&publishedID); err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx, `SELECT d.space_id, d.id, d.version, m.position,COALESCE(sync.revision,0), v.title, m.quote
-			FROM phara_document_mentions m
-			JOIN phara_documents d ON d.id=m.source_id AND d.version=m.source_version
-			LEFT JOIN phara_collaborative_documents sync ON sync.document_id=d.id
-			JOIN phara_document_versions v ON v.document_id=d.id AND v.version=d.version
-			JOIN phara_space_member_access access ON access.space_id=d.space_id AND access.account_id=$2
-			WHERE m.target_id=$1 ORDER BY v.title, d.id, m.position`, id, accountID)
-		if err != nil {
-			return err
-		}
-		mentions, err = pgx.CollectRows(rows, pgx.RowToStructByPos[incomingMention])
-		return err
-	})
+	err = s.db.QueryRow(r.Context(), `SELECT COALESCE((
+		SELECT jsonb_agg(jsonb_build_object('spaceId',d.space_id,'documentId',d.id,
+			'version',d.version,'position',m.position,'syncRevision',COALESCE(sync.revision,0),
+			'title',v.title,'quote',m.quote) ORDER BY v.title,d.id,m.position)
+		FROM phara_document_mentions m
+		JOIN phara_documents d ON d.id=m.source_id AND d.version=m.source_version
+		LEFT JOIN phara_collaborative_documents sync ON sync.document_id=d.id
+		JOIN phara_document_versions v ON v.document_id=d.id AND v.version=d.version
+		JOIN phara_space_member_access access ON access.space_id=d.space_id AND access.account_id=$3
+		WHERE m.target_id=target.id
+	), '[]'::jsonb)
+	FROM phara_documents target
+	WHERE target.id=$1 AND target.space_id=$2 AND target.version>0
+	AND EXISTS (SELECT 1 FROM phara_space_member_access access WHERE access.space_id=target.space_id AND access.account_id=$3)`,
+		id, spaceID, accountID).Scan(&mentions)
 	if err != nil {
 		libraryError(w, err)
 		return

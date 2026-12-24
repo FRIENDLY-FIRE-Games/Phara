@@ -154,7 +154,34 @@ try {
   await a.page.locator('[data-task-layout="board"]').click();
   await a.page.locator("#task-board .task-board-card").filter({ hasText: high.number }).waitFor();
   assert.equal(await a.page.locator("#task-board .task-board-card").filter({ hasText: blank.number }).count(), 0);
-  console.log("PASS personal view returns in new visit, filtered table and board use the same cards");
+  // Hold the catalog response until the parallel task list request has started.
+  // Refresh must keep unsaved layout and the selected view's filtered cards.
+  let releaseCatalog;
+  const listStarted = new Promise(resolve => { releaseCatalog = resolve; });
+  const waitForList = request => {
+    if (new URL(request.url()).pathname === "/api/spaces/1/tasks" && request.method() === "GET") releaseCatalog();
+  };
+  const catalogRoute = origin + "/api/spaces/1/task-views";
+  await a.page.route(catalogRoute, async route => { await listStarted; await route.continue(); });
+  a.page.on("request", waitForList);
+  try {
+    await a.page.locator("#task-refresh").click();
+    let timer;
+    try {
+      await Promise.race([listStarted, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Task list refresh did not start in parallel")), 5000);
+      })]);
+    } finally { clearTimeout(timer); }
+    await a.page.locator("#task-refresh:not(:disabled)").waitFor();
+    await a.page.locator("#task-board .task-board-card").filter({ hasText: high.number }).waitFor();
+    assert.equal(await a.page.locator("#task-board .task-board-card").filter({ hasText: blank.number }).count(), 0);
+    await selectedView(a.page, personal);
+  } finally {
+    releaseCatalog();
+    a.page.off("request", waitForList);
+    await a.page.unroute(catalogRoute);
+  }
+  console.log("PASS personal view returns in new visit, filtered table and board use the same cards; refresh loads list and catalog concurrently");
 
   // Archive a field used by the saved filter: it remains in the view but suspends selection.
   await fieldForm.locator('[name="archived"]').check();
