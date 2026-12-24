@@ -56,11 +56,26 @@ jobs:
             if [ "$?" -ne 0 ]; then
               docker logs phara-workspace-ci 2>/dev/null || true
             fi
-            docker rm -f phara-workspace-ci >/dev/null 2>&1 || true
+            docker rm -f phara-workspace-ci phara-s3-ci >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
 
           docker build --file deploy/backup.Dockerfile --tag phara-backup:ci .
+          # A disposable HTTP S3-compatible implementation exercises the real AWS CLI path.
+          docker run -d --name phara-s3-ci -p 127.0.0.1:19090:9090 \
+            adobe/s3mock@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+          export PHARA_BACKUP_ENDPOINT=http://127.0.0.1:19090
+          export PHARA_BACKUP_BUCKET=phara-ci-fixture PHARA_BACKUP_PREFIX=ci/recovery
+          export AWS_ACCESS_KEY_ID=fixture AWS_SECRET_ACCESS_KEY=fixture AWS_DEFAULT_REGION=us-east-1
+          export AWS_EC2_METADATA_DISABLED=true AWS_PAGER=""
+          s3=(docker run --rm --network host -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY
+              -e AWS_DEFAULT_REGION -e AWS_EC2_METADATA_DISABLED -e AWS_PAGER
+              --entrypoint aws phara-backup:ci --endpoint-url "$PHARA_BACKUP_ENDPOINT")
+          for i in $(seq 1 30); do
+            if "${s3[@]}" s3api list-buckets >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          "${s3[@]}" s3api create-bucket --bucket "$PHARA_BACKUP_BUCKET"
           for database in phara_load_source phara_load_fixture; do
             docker run --rm --network host -e PGPASSWORD=fixture \
               postgres:17.12 createdb -h 127.0.0.1 -U phara "$database"
@@ -79,6 +94,8 @@ jobs:
 
           rehearsal=(docker run --rm --network host --user "$(id -u):$(id -g)"
             -e PGHOST=127.0.0.1 -e PGUSER=phara -e PGPASSWORD=fixture -e PGDATABASE
+            -e PHARA_BACKUP_ENDPOINT -e PHARA_BACKUP_BUCKET -e PHARA_BACKUP_PREFIX
+            -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_DEFAULT_REGION -e AWS_EC2_METADATA_DISABLED -e AWS_PAGER
             -e PYTHONDONTWRITEBYTECODE=1 -v "$GITHUB_WORKSPACE:/src:ro" -v "$fixture_dir:/fixture"
             --entrypoint python3 phara-backup:ci /src/deploy/load/rehearse.py)
           PGDATABASE=phara_load_source "${rehearsal[@]}" restore /fixture
