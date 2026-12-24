@@ -58,6 +58,25 @@ try {
   await a.locator("#task-field-values").filter({hasText:"42.5"}).waitFor();
   console.log("PASS task creation, status transition, assignee and numeric custom field");
 
+  // Closed board cards must stay lightweight; status selection remains keyboard accessible.
+  await a.locator("#task-card-back").click();
+  await a.locator('[data-task-layout="board"]').click();
+  const boardCard = a.locator("#task-board .task-board-card").filter({hasText:number});
+  await boardCard.waitFor();
+  assert.ok(await a.locator("#task-board .task-board-card").count() > 1);
+  assert.equal(await a.locator("#task-board .task-board-move form").count(), 0);
+  assert.equal(await boardCard.getAttribute("draggable"), "true");
+  await boardCard.locator(".task-board-move > summary").press("Enter");
+  const boardStatus = boardCard.locator(".task-board-move select");
+  await boardStatus.waitFor();
+  await boardStatus.selectOption({index:1});
+  const targetStatus = await boardStatus.inputValue();
+  await boardCard.locator(".task-board-move button[type=submit]").click();
+  await a.locator(`#task-board [data-status-id="${targetStatus}"] .task-board-card`).filter({hasText:number}).waitFor();
+  await boardCard.locator(":scope > button").click();
+  await a.locator("#task-title").filter({hasText:title}).waitFor();
+  console.log("PASS lazy board status control, keyboard move and draggable card");
+
   await a.locator("#task-document-search input").fill(docTitle);
   await a.locator("#task-document-search button[type=submit]").click();
   await a.locator("#task-document-results").getByRole("button",{name:`Связать с документом «${docTitle}»`}).click();

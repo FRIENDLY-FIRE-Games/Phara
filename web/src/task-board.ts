@@ -81,28 +81,33 @@ export function setupTaskBoard(
         dragged = undefined;
         clearHighlight();
       });
-      const form = document.createElement("form");
-      const select = document.createElement("select");
-      select.required = true;
-      select.disabled = busy;
-      select.setAttribute("aria-label", `Новый статус для ${card.number}`);
-      select.append(new Option("Новый статус", ""), ...targets.map(status => new Option(status.name, String(status.id))));
-      const submit = document.createElement("button");
-      submit.type = "submit";
-      submit.disabled = busy;
-      submit.textContent = "Переместить";
-      submit.setAttribute("aria-label", `Переместить ${card.number}`);
-      form.append(select, submit);
-      form.addEventListener("submit", event => {
-        event.preventDefault();
-        const status = Number(select.value);
-        if (!busy && targets.some(target => target.id === status)) moveCard(card, status);
-      });
       const move = document.createElement("details");
       move.className = "task-board-move";
       const summary = document.createElement("summary");
       summary.textContent = "Сменить статус";
-      move.append(summary, form);
+      move.append(summary);
+      // The board can contain many cards; build the keyboard move controls only when requested.
+      move.addEventListener("toggle", () => {
+        if (!move.open || move.querySelector("form")) return;
+        const form = document.createElement("form");
+        const select = document.createElement("select");
+        select.required = true;
+        select.disabled = busy;
+        select.setAttribute("aria-label", `Новый статус для ${card.number}`);
+        select.append(new Option("Новый статус", ""), ...targets.map(status => new Option(status.name, String(status.id))));
+        const submit = document.createElement("button");
+        submit.type = "submit";
+        submit.disabled = busy;
+        submit.textContent = "Переместить";
+        submit.setAttribute("aria-label", `Переместить ${card.number}`);
+        form.append(select, submit);
+        form.addEventListener("submit", event => {
+          event.preventDefault();
+          const status = Number(select.value);
+          if (!busy && targets.some(target => target.id === status)) moveCard(card, status);
+        });
+        move.append(form);
+      });
       row.append(move);
     }
     return row;
