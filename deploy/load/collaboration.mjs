@@ -43,6 +43,33 @@ async function contains(page, ...markers) {
 }
 
 try {
+  // Hold the detail response and require the mentions request to start independently.
+  const probeContext = await browser.newContext();
+  await probeContext.addCookies([{ url: origin, name: "phara_session", value: reader.token, httpOnly: true, sameSite: "Strict" }]);
+  const probe = await probeContext.newPage();
+  const detailURL = origin + "/api/spaces/1/documents/5";
+  let releaseDetail;
+  let detailIntercepted = false;
+  const gate = new Promise(resolve => { releaseDetail = resolve; });
+  await probe.route(detailURL, async route => {
+    detailIntercepted = true;
+    await gate;
+    await route.continue();
+  });
+  const mentionStarted = probe.waitForRequest(request => request.url() === detailURL + "/mentions", {timeout: 15000});
+  const navigation = probe.goto(documentURL);
+  try {
+    await mentionStarted;
+    assert.ok(detailIntercepted, "detail request must be in flight while mentions start");
+  } finally {
+    releaseDetail();
+  }
+  await navigation;
+  await probe.locator("#document-mention-list a").first().waitFor();
+  await probe.locator(`${content}[contenteditable="false"]`).waitFor();
+  await probeContext.close();
+  console.log("PASS mentions are requested before the document response and displayed after mount");
+
   const a = await session(editors[0], true);
   const b = await session(editors[1], true);
   const first = "Phara online shared marker";
