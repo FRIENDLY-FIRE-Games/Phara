@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { chromium } from "playwright-core";
 
 const origin = process.env.PHARA_LOAD_URL;
@@ -13,6 +15,20 @@ assert.ok(author && reader);
 const browser = await chromium.launch({ executablePath: process.env.PHARA_LOAD_BROWSER, headless: true });
 const content = "#document-editor .tiptap";
 const url = id => origin + "/?space=1&document=" + id;
+function sql(statement) {
+  const result = spawnSync("docker",["run","--rm","-i","--network","host","-e","PGPASSWORD=fixture",
+    "postgres:17.12","psql","-XAtq","-h","127.0.0.1","-U","phara","-d","phara_load_fixture","--set=ON_ERROR_STOP=1"],
+    {input:statement,encoding:"utf8",timeout:15000});
+  assert.equal(result.status,0,"fixture DB operation failed");
+  return result.stdout.trim();
+}
+function cli(token,args,input) {
+  const result = spawnSync("docker",["exec","-i","-e","PHARA_TOKEN","-e","PHARA_URL=" + origin,
+    "phara-workspace-ci","/usr/local/bin/phara",...args],
+    {input,env:{...process.env,PHARA_TOKEN:token},encoding:"utf8",timeout:20000});
+  assert.equal(result.status,0,"real CLI " + args[1] + " failed");
+  return JSON.parse(result.stdout);
+}
 async function session(user) {
   const context = await browser.newContext();
   await context.addCookies([{ url: origin, name: "phara_session", value: user.token, httpOnly: true, sameSite: "Strict" }]);
@@ -204,6 +220,44 @@ try {
     assert.ok((await row.innerText()).includes(query));
   }
   console.log("PASS reader searches prose, table parameter and exact code");
+  // Round-trip a real structured collaborative document through the release CLI.
+  const structured = ids[1];
+  await open(a.page, structured, true);
+  const marker = "Editorcollaborative";
+  await a.page.locator(content + ' ul[data-type="taskList"] input[type="checkbox"]').check();
+  await persist(a.page,"collaborative");
+  await open(r.page,structured,false);
+  const readerBox = r.page.locator(content + ' ul[data-type="taskList"] input[type="checkbox"]');
+  await r.page.waitForFunction(() => document.querySelector('#document-editor .tiptap ul[data-type="taskList"] input[type="checkbox"]')?.checked === true);
+  const token = randomBytes(32).toString("base64url");
+  const digest = createHash("sha256").update(token).digest("hex");
+  const account = Number(/^load-(\d+)@example\.test$/.exec(author.email)[1]) + 1;
+  sql("INSERT INTO phara_cli_connections(account_id,token_hash,expires_at) VALUES (" + account +
+    ",decode('" + digest + "','hex'),now()+interval '1 hour')");
+  try {
+    const baseline = cli(token,["doc","get",String(structured),"--json"]);
+    const sentence = marker + " instruction sentence";
+    const updated = sentence + " verified via CLI";
+    assert.equal(baseline.markdown.split(sentence).length,2);
+    const changed = baseline.markdown.replace(sentence,updated);
+    const saved = cli(token,["doc","save",String(structured),"--version",String(baseline.version),"--file","-","--json"],changed);
+    assert.ok(saved.version > baseline.version);
+    await a.page.locator(content).filter({hasText:updated}).waitFor();
+    await checkStructure(a.page,marker);
+    assert.ok(await a.page.locator(content + ' ul[data-type="taskList"] input[type="checkbox"]').isChecked());
+    await open(r.page,structured,false);
+    await r.page.locator(content).filter({hasText:updated}).waitFor();
+    await checkStructure(r.page,marker);
+    assert.ok(await readerBox.isChecked());
+    assert.equal(await r.page.locator(content + " img").evaluate(img => img.naturalWidth),16);
+    assert.equal(await r.page.locator(content + " table tr").nth(1).locator("td").first().innerText(),"42");
+    const roundtrip = cli(token,["doc","get",String(structured),"--json"]);
+    assert.equal(roundtrip.markdown,changed,"only the intended prose changes in the canonical Markdown");
+    console.log("PASS real browser structured document survives actual release CLI edit, checked item, table, code, image and internal link retained");
+  } finally {
+    sql("DELETE FROM phara_cli_connections WHERE token_hash=decode('" + digest + "','hex')");
+  }
+
   await a.context.close();
   await r.context.close();
 } finally {
