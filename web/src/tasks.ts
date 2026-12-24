@@ -549,6 +549,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
 
   function renderTableRow(card: Card, hiddenColumns: TaskColumn[], selected: number | undefined, bulkEditor: boolean) {
     const row = document.createElement("tr");
+    row.dataset.taskNumber = card.number;
     if (bulkEditor) {
       const selection = bulk.selectionCell(card);
       selection.className = "task-selection-cell";
