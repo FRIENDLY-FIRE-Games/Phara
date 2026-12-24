@@ -3,8 +3,6 @@ import { documentLocation, type DocumentLocation } from "./document-media.js";
 import { setupDocumentSearch } from "./document-search.js";
 import { setupCLIAccess } from "./cli-access.js";
 import { setupAudit } from "./audit.js";
-import { setupAgentJobs } from "./agent-jobs.js";
-import { setupOpenAIPolicy } from "./agent-policy.js";
 import { setupWorkspaceView } from "./workspace-view.js";
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
@@ -92,8 +90,6 @@ function show(view: HTMLElement) {
     tasks.setSpace();
     clearDocumentSearch();
     cliAccess.clearAccount();
-    agentJobs.clear();
-    openAIPolicy.clear();
     serverAudit.clear();
     spaceAudit.clear();
     teamView = undefined;
@@ -129,28 +125,19 @@ const tasks = setupTaskView(api, (id): void => {
   void library.follow(id);
 }, card => {
   void openTaskFromView("tasks", card.spaceId, card.id).catch(error => showError(error, "Не удалось открыть карточку."));
-}, (id, label) => {
-  workspace.open("agent", true);
-  agentJobs.addTarget({ kind: "task", id, label });
 });
 const workspace = setupWorkspaceView(view => {
   tasks.setActive(view === "tasks");
   taskNotifications.setActive(view === "notifications");
-  agentJobs.setActive(view === "agent");
   if (view === "documents") void library.refreshTaskLinks();
 });
 const taskNotifications = setupTaskNotifications(api, (space, task, comment) => openTaskFromView("notifications", space, task, comment));
 const library = new Library(api, () => workspace.open("documents", true), id => {
   workspace.open("tasks", true);
   tasks.showCard(id);
-}, () => tasksEnabled, (id, label) => {
-  workspace.open("agent", true);
-  agentJobs.addTarget({ kind: "document", id, label });
-});
+}, () => tasksEnabled);
 const clearDocumentSearch = setupDocumentSearch(api, (space, task) => openTaskFromView("search", space, task), () => tasksEnabled);
 const cliAccess = setupCLIAccess(api);
-const agentJobs = setupAgentJobs(api, (space, task) => openTaskFromView("agent", space, task));
-const openAIPolicy = setupOpenAIPolicy(api);
 const serverAudit = setupAudit("server-audit", api);
 const spaceAudit = setupAudit("space-audit", api);
 
@@ -218,8 +205,6 @@ async function loadAccount() {
   cliAccess.showAccount(session.admin);
   if (!document.querySelector<HTMLElement>("#cli-approval")!.hidden) workspace.open("settings");
   else if (documentLocation()) workspace.open("documents");
-  agentJobs.show(tasksEnabled);
-  openAIPolicy.showServer(session.admin);
   if (session.admin) serverAudit.show("/api/audit");
   if (session.admin) void loadDomains();
   const spaces: SpaceView = { ...session, request: 0 };
@@ -263,7 +248,7 @@ async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentL
   if (link && !accessible && spaceView === state) message.textContent = "Документ недоступен.";
 }
 
-async function openTaskFromView(view: "notifications" | "search" | "tasks" | "agent", spaceID: number, taskID: number, commentId?: number) {
+async function openTaskFromView(view: "notifications" | "search" | "tasks", spaceID: number, taskID: number, commentId?: number) {
   const state = spaceView;
   const id = String(spaceID);
   const stillOpen = () => spaceView === state && account.dataset.activeView === view;
@@ -300,7 +285,6 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
   workspace.space();
   cliAccess.clearSpace();
   spaceAudit.clear();
-  openAIPolicy.showSpace();
   tasks.setSpace();
   if (!id) {
     library.clear();
@@ -320,7 +304,6 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
     if (!settings) return Boolean(detail.role);
     state.settings = settings;
     cliAccess.showSpace(id);
-    if (state.email === settings.ownerEmail) openAIPolicy.showSpace(id);
     spaceAudit.show(`/api/spaces/${id}/audit`);
     spaceOwner.textContent = `Владелец · ${settings.ownerEmail}`;
     spaceTimeZoneInput.value = detail.timeZone;

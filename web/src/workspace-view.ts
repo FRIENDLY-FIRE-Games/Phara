@@ -1,9 +1,9 @@
-type View = "overview" | "documents" | "tasks" | "notifications" | "search" | "agent" | "settings";
+type View = "overview" | "documents" | "tasks" | "notifications" | "search" | "settings";
 
 const viewNames: Record<View, string> = {
   overview: "Обзор", documents: "Документы", tasks: "Задачи",
   notifications: "Уведомления",
-  search: "Поиск", agent: "Агент", settings: "Настройки",
+  search: "Поиск", settings: "Настройки",
 };
 
 export function setupWorkspaceView(onViewChanged: (view: View) => void) {
@@ -21,7 +21,6 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     tasks: document.querySelector("#tasks-view")!,
     notifications: document.querySelector("#task-notifications-view")!,
     search: document.querySelector("#search-view")!,
-    agent: document.querySelector("#agent-view")!,
     settings: document.querySelector("#settings-view")!,
   };
   const buttons = Array.from(account.querySelectorAll<HTMLButtonElement>("[data-view]"));
@@ -76,6 +75,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     },
     space(name?: string) {
       document.querySelector<HTMLElement>("#workspace-name")!.textContent = name ?? "Обзор";
+      document.querySelector<HTMLElement>("#task-space-context")!.textContent = name ?? "Рабочее пространство";
       const label = document.querySelector<HTMLElement>("#active-space-name")!;
       label.textContent = name ?? "";
       label.hidden = !name;

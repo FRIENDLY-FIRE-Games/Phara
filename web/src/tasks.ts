@@ -9,6 +9,7 @@ import {
   setupTaskDependencies, type DependencyDirection, type TaskDependencies, type TaskDependencyChange,
 } from "./task-dependencies.js";
 import { setupTaskBoard, type BoardWorkflow } from "./task-board.js";
+import { taskAssignee, taskStatusBadge, taskTypeIcon } from "./task-presentation.js";
 import { setupTaskBulk } from "./task-bulk.js";
 import { setupTaskDiscussion } from "./task-comments.js";
 import { setupTaskCopy, type TaskCopyReference } from "./task-copy.js";
@@ -130,7 +131,7 @@ const errors: Record<string, string> = {
   "library-read-only": "Для этого действия недостаточно прав.",
 };
 
-export function setupTaskView(api: Request, showDocument: (id: number) => void, openRelatedTask: (card: TaskCopyReference) => void, startAgentTask: (id: number, label: string) => void) {
+export function setupTaskView(api: Request, showDocument: (id: number) => void, openRelatedTask: (card: TaskCopyReference) => void) {
   const discussion = setupTaskDiscussion(api);
   const area = document.querySelector<HTMLElement>("#task-area")!;
   const message = document.querySelector<HTMLElement>("#task-message")!;
@@ -168,6 +169,10 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const createInput = create.querySelector<HTMLInputElement>("input")!;
   const titleInput = edit.querySelector<HTMLInputElement>("input")!;
   const statusInput = edit.querySelector<HTMLSelectElement>('[name="status"]')!;
+  const quickStatus = document.createElement("select");
+  quickStatus.className = "task-quick-status";
+  quickStatus.id = "task-quick-status";
+  quickStatus.setAttribute("aria-label", "Изменить статус карточки");
   const assigneeInput = edit.querySelector<HTMLSelectElement>('[name="assignee"]')!;
   const filter = document.querySelector<HTMLSelectElement>("#task-filter")!;
   const filterField = document.querySelector<HTMLElement>("#task-filter-field")!;
@@ -183,6 +188,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const assigneeFilterField = document.querySelector<HTMLElement>("#task-assignee-filter-field")!;
   const layoutSelect = document.querySelector<HTMLSelectElement>("#task-layout-select")!;
   const layoutField = document.querySelector<HTMLElement>("#task-layout-field")!;
+  const layoutButtons = Array.from(layoutField.querySelectorAll<HTMLButtonElement>("[data-task-layout]"));
+  const resultCount = document.querySelector<HTMLElement>("#task-result-count")!;
+  const boardTip = document.querySelector<HTMLElement>("#task-board-tip")!;
   const board = setupTaskBoard(showCard, moveTask, card => taskKindLabels[card.kind]);
   const viewPanel = setupTaskViews(changeView, columns => {
     if (!state?.views || state.busy) return;
@@ -192,8 +200,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const fieldFiltersPanel = setupTaskFieldFilters(fieldFilters => {
     void run(scope => loadPage(scope, undefined, { fieldFilters }), "Не удалось применить фильтр по полю.", fieldFiltersPanel.message);
   });
-  const controls = [refresh, more, titleInput, statusInput, assigneeInput, filter, mineFilter, watchButton, muteNotifications, archiveFilter, archiveButton, assigneeFilter,
-    documentQuery, createKind, createChild, createOpen, createClose, editOpen, editCancel, layoutSelect,
+  const controls = [refresh, more, titleInput, statusInput, quickStatus, assigneeInput, filter, mineFilter, watchButton, muteNotifications, archiveFilter, archiveButton, assigneeFilter,
+    documentQuery, createKind, createChild, createOpen, createClose, editOpen, editCancel, layoutSelect, ...layoutButtons,
     ...viewPanel.controls, ...createParent.controls, ...editParent.controls, ...dependencies.controls,
     ...[settings, create, edit, documentSearch, parentForm].map(form => form.querySelector<HTMLButtonElement>('button[type="submit"]')!)];
   const table = document.querySelector<HTMLElement>("#task-table")!;
@@ -203,23 +211,19 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const cardPanel = document.querySelector<HTMLElement>("#task-card")!;
   const listPanel = document.querySelector<HTMLElement>("#task-list-panel")!;
   const cardBack = document.querySelector<HTMLButtonElement>("#task-card-back")!;
-  controls.push(cardBack);
+  const cardJumps = Array.from(cardPanel.querySelectorAll<HTMLButtonElement>("[data-task-jump]"));
+  controls.push(cardBack, ...cardJumps);
   const cardActions = document.querySelector<HTMLDetailsElement>("#task-card-actions")!;
   const historyPanel = document.querySelector<HTMLDetailsElement>("#task-history-panel")!;
   const number = document.querySelector<HTMLElement>("#task-number")!;
   const title = document.querySelector<HTMLElement>("#task-title")!;
   const meta = document.querySelector<HTMLElement>("#task-meta")!;
   const history = document.querySelector<HTMLOListElement>("#task-history")!;
-  const agentButton = document.querySelector<HTMLButtonElement>("#task-agent-button")!;
   const attachments = document.querySelector<HTMLElement>("#task-attachments")!;
   const attachmentContent = document.querySelector<HTMLElement>("#task-attachment-content")!;
   const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
   let state: SpaceTasks | undefined;
   let editing = false;
-  agentButton.addEventListener("click", () => {
-    const card = state?.card;
-    if (card && !card.archived && state?.page?.role === "editor") startAgentTask(card.id, `${card.number} ${card.title}`);
-  });
   const bulk = setupTaskBulk(api, id => showCard(id), () => void refreshTasks());
   const copy = setupTaskCopy(api, openRelatedTask, id => {
     void run(async scope => {
@@ -277,7 +281,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     taskAdmin.hidden = !page?.canManage;
     if (!settings.hidden && !page?.code) taskAdmin.open = true;
     create.hidden = page?.role !== "editor" || !page.code || Boolean(state?.archived);
-    createOpen.hidden = create.hidden || Boolean(card);
+    createOpen.hidden = create.hidden;
     if (create.hidden && createDialog.open) createDialog.close();
     filterField.hidden = !page?.code || !(page.role || page.canManage);
     filtersPanel.hidden = filterField.hidden;
@@ -297,6 +301,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     layoutSelect.value = state?.layout ?? "table";
     const showBoard = !layoutField.hidden && state?.layout === "board" && Boolean(page?.workflow);
     area.dataset.layout = showBoard ? "board" : "table";
+    for (const button of layoutButtons) button.setAttribute("aria-pressed", String(button.dataset.taskLayout === area.dataset.layout));
     const hiddenColumns = state?.hiddenColumns ?? [];
     viewPanel.render(page ? state?.views : undefined, hiddenColumns);
     fieldFiltersPanel.render(page?.code && (page.role || page.canManage) ? taskDefinitions(page) : undefined, state?.fieldFilters ?? [], filterProblems);
@@ -310,6 +315,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         : state?.archived ? "В архиве пока нет задач." : "В рабочем списке пока нет задач.";
     }
     const cards = blocked ? [] : page?.tasks ?? [];
+    resultCount.textContent = page?.role && page.code && !blocked ? `Показано карточек: ${cards.length}${page.next ? " · есть ещё" : ""}` : "";
+    boardTip.hidden = !showBoard || page?.role !== "editor";
     table.hidden = showBoard || cards.length === 0;
     for (const column of tableColumns) column.hidden = hiddenColumns.includes(column.dataset.taskColumn as TaskColumn);
     const bulkEditor = active && !showBoard && page?.role === "editor";
@@ -325,7 +332,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     } : undefined);
     board.render(showBoard && !blocked ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor");
     cardPanel.hidden = !card;
-    listPanel.hidden = Boolean(card);
+    listPanel.hidden = false;
+    area.toggleAttribute("data-card-open", Boolean(card));
     if (!card || card.archived || page?.role !== "editor") editing = false;
     const taskRoute = card && page?.role ? `${state!.route}/${card.id}` : undefined;
     discussion.show(taskRoute ? taskRoute + "/comments" : undefined, card?.archived, commentId, card?.attachmentMaxBytes);
@@ -339,18 +347,35 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     notificationPreference.hidden = !card || !page?.role;
     muteNotifications.checked = Boolean(card?.notificationsMuted);
     archiveButton.hidden = !card || page?.role !== "editor";
-    agentButton.hidden = archiveButton.hidden || Boolean(card?.archived);
     archiveButton.textContent = `${card?.archived ? "Восстановить" : "Архивировать"} ${taskKindObjects[card?.kind ?? "task"]}`;
     editOpen.hidden = archiveButton.hidden || Boolean(card?.archived) || editing;
     edit.hidden = !editing;
     number.textContent = card ? `${taskKindLabels[card.kind]} · ${card.number}` : "";
     title.textContent = card?.title ?? "";
-    meta.textContent = card ? `${card.status}${card.completed ? " · Завершена" : ""} · Версия ${card.version}` : "";
-    if (card?.archived) meta.textContent += " · В архиве";
-    if (card) meta.textContent += card.assigneeEmail ? ` · Исполнитель: ${card.assigneeEmail}` : ` · ${unassignedLabel}`;
+    meta.replaceChildren();
+    if (card) {
+      const version = document.createElement("span");
+      version.className = "task-note task-version";
+      version.textContent = `Версия ${card.version}`;
+      const rules = page?.workflow;
+      const available = rules?.statuses.filter(status => status.id === card.statusId ||
+        (!rules.restricted || rules.transitions.some(transition => transition.from === card.statusId && transition.to === status.id))) ?? [];
+      if (page?.role === "editor" && !card.archived && !state?.archived && !editing && available.length > 1 &&
+          available.some(status => status.id === card.statusId)) {
+        quickStatus.replaceChildren(...available.map(status => new Option(status.name, String(status.id))));
+        quickStatus.value = String(card.statusId);
+        quickStatus.disabled = Boolean(state?.busy);
+        quickStatus.dataset.state = card.completed ? "completed" : card.statusId === rules?.statuses[0]?.id ? "initial" : "active";
+        meta.append(quickStatus);
+      } else {
+        meta.append(taskStatusBadge(card, rules?.statuses[0]?.id));
+      }
+      meta.append(taskAssignee(card.assigneeEmail), version);
+    }
     searchForm.hidden = !page?.role || !page.code;
     searchArchiveField.hidden = searchForm.hidden;
     description.hidden = !edit.hidden || !card?.description;
+    description.parentElement!.hidden = description.hidden;
     description.textContent = card?.description ?? "";
     due.hidden = !card?.dueDate;
     due.textContent = card?.dueDate ? taskDeadlineLabel(card.dueDate, card.overdue) : "";
@@ -524,10 +549,18 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
 
   function renderTableRow(card: Card, hiddenColumns: TaskColumn[], selected: number | undefined, bulkEditor: boolean) {
     const row = document.createElement("tr");
-    if (bulkEditor) row.append(bulk.selectionCell(card));
+    if (bulkEditor) {
+      const selection = bulk.selectionCell(card);
+      selection.className = "task-selection-cell";
+      row.append(selection);
+    }
+    row.addEventListener("click", event => {
+      if (!(event.target instanceof Element) || event.target.closest("button, input, a, label, select")) return;
+      showCard(card.id);
+    });
     const number = row.insertCell();
     number.className = "task-number";
-    number.textContent = card.number;
+    number.append(taskTypeIcon(card.kind, taskKindLabels[card.kind]), document.createTextNode(card.number));
     const name = row.insertCell();
     const button = document.createElement("button");
     button.type = "button";
@@ -543,6 +576,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const kind = document.createElement("small");
     kind.className = "task-note";
     kind.textContent = taskKindLabels[card.kind];
+    name.className = "task-summary-cell";
     name.append(button, kind);
     if (card.dueDate) {
       const deadline = document.createElement("small");
@@ -552,11 +586,14 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     }
     if (!hiddenColumns.includes("status")) {
       const status = row.insertCell();
-      status.textContent = card.status;
-      if (card.completed) status.textContent += " · Завершена";
-      if (card.archived) status.textContent += " · В архиве";
+      status.className = "task-status-cell";
+      status.append(taskStatusBadge(card, state?.page?.workflow?.statuses[0]?.id));
     }
-    if (!hiddenColumns.includes("assignee")) row.insertCell().textContent = card.assigneeEmail ?? unassignedLabel;
+    if (!hiddenColumns.includes("assignee")) {
+      const assignee = row.insertCell();
+      assignee.className = "task-assignee-cell";
+      assignee.append(taskAssignee(card.assigneeEmail));
+    }
     return row;
   }
 
@@ -629,6 +666,10 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   }
 
   function showCard(id: number, commentId?: number) {
+    if (state?.card?.id === id && commentId === undefined) {
+      (editing ? titleInput : title).focus();
+      return;
+    }
     if (state?.card && state.card.id !== id && !canCloseEdit()) return;
     if (state?.busy) {
       state.pendingCard = { id, commentId };
@@ -638,7 +679,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (!scope.page) await loadPage(scope);
       if (state !== scope) return;
       await openCard(scope, id, commentId);
-      if (state === scope && active && commentId === undefined) title.focus();
+      if (state === scope && active && commentId === undefined) title.focus({ preventScroll: window.matchMedia("(min-width: 80rem)").matches });
     }, "Не удалось открыть карточку.");
   }
 
@@ -853,6 +894,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (state !== scope || !scope.page?.role) return;
     }
     if (scope.card?.id !== id) {
+      cardPanel.scrollTop = 0;
       editing = false;
       cardActions.open = false;
       historyPanel.open = false;
@@ -880,11 +922,16 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     editFields.setBusy(busy);
   }
 
-  async function moveTask(card: Card, statusId: number) {
+  async function moveTask(card: Card, statusId: number, fromCard = false) {
     const origin = state;
     if (origin?.page?.role !== "editor" || origin.busy || origin.archived || card.archived || statusId === card.statusId) return;
     const selected = origin.card;
     const edits = selected ? taskEdits(selected) : {};
+    const feedback = fromCard ? editMessage : board.feedback;
+    const report = (text: string) => {
+      if (fromCard) editMessage.textContent = text;
+      else board.showMessage(text);
+    };
     await run(async scope => {
       let saved: Card;
       try {
@@ -898,7 +945,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         if (selected && scope.page?.role) await reloadCardWithEdits(scope, selected.id, edits);
         if (state !== scope) return;
         const text = errors[code] ?? "Карточка изменилась. Доска обновлена.";
-        if (scope.page?.role) board.showMessage(text);
+        if (scope.page?.role) report(text);
         else message.textContent = text;
         return;
       }
@@ -913,12 +960,17 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         if (matchesFilters(scope, card) !== matchesFilters(scope, saved)) await loadPage(scope);
         if (state !== scope || !scope.page?.role) return;
         if (selected) await reloadCardWithEdits(scope, selected.id, edits);
-        if (state === scope) board.showMessage(`${saved.number} перемещена в «${saved.status}».`);
+        if (state === scope) report(`${saved.number} перемещена в «${saved.status}».`);
       } catch {
-        if (state === scope) board.showMessage("Статус сохранён. Обновите доску, чтобы увидеть актуальные данные.");
+        if (state === scope) report("Статус сохранён. Обновите задачи, чтобы увидеть актуальные данные.");
       }
-    }, "Не удалось переместить карточку. Обновите доску перед повтором.", board.feedback);
-    if (state === origin && active) board.focusCard(card.id);
+    }, "Не удалось переместить карточку. Обновите задачи перед повтором.", feedback);
+    if (state === origin && active) {
+      if (fromCard) {
+        quickStatus.value = String(origin.card?.statusId ?? card.statusId);
+        (quickStatus.isConnected ? quickStatus : title).focus({ preventScroll: true });
+      } else board.focusCard(card.id);
+    }
   }
 
   function taskEdits(card: Detail): TaskEdits {
@@ -1087,6 +1139,15 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     requestAnimationFrame(() => { if (state === scope && active) target.focus(); });
   }
 
+  for (const jump of cardJumps) jump.addEventListener("click", () => {
+    const target = document.getElementById(jump.dataset.taskJump!);
+    if (!target || target.hidden) return;
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    const heading = target.querySelector<HTMLElement>("h3, summary") ?? target;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "start" });
+  });
   cardBack.addEventListener("click", () => {
     if (!state?.card || state.busy || !canCloseEdit()) return;
     const id = state.card.id;
@@ -1116,6 +1177,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     editOpen.focus();
   });
   createOpen.addEventListener("click", () => {
+    if (!canCloseEdit()) return;
     createDialog.showModal();
     createInput.focus();
   });
@@ -1155,6 +1217,15 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (state === scope) message.textContent = "";
   }, "Не удалось загрузить список задач.");
   refresh.addEventListener("click", () => void refreshTasks());
+  quickStatus.addEventListener("change", () => {
+    const card = state?.card;
+    if (card && !state?.busy) void moveTask(card, Number(quickStatus.value), true);
+  });
+  for (const button of layoutButtons) button.addEventListener("click", () => {
+    if (!state?.page || state.busy || state.archived) return;
+    layoutSelect.value = button.dataset.taskLayout!;
+    layoutSelect.dispatchEvent(new Event("change"));
+  });
   layoutSelect.addEventListener("change", () => {
     if (!state?.page || state.busy || state.archived) return;
     state.layout = layoutSelect.value as TaskViewSettings["layout"];
