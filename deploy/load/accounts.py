@@ -212,6 +212,11 @@ def run():
             request(admin, "/api/auth/totp", {"code":code(new_secret, recovery_step+1)})
             assert request(admin, "/api/auth/session")["admin"]
             print("PASS console TOTP recovery and login with replacement secret")
+            events = request(admin, "/api/audit")["events"]
+            assert any(event["action"] == "account.activate" for event in events)
+            assert any(event["action"] == "login" and event["outcome"] == "denied" for event in events)
+            assert any(event["action"] == "space.owner" for event in events)
+            print("PASS administrator server audit of activation, denied login and ownership")
         finally:
             subprocess.run(["docker", "rm", "-f", NAME], check=False, stdout=subprocess.DEVNULL)
             smtp.shutdown()

@@ -92,6 +92,8 @@ def rehearse(work):
         ('{TASK_FILE}','legacy.txt',{len(TASK_BYTES)},false),('{COMMENT_FILE}','empty.dat',0,false);
         INSERT INTO phara_task_attachments(task_id,file_id) VALUES(2,'{TASK_FILE}');
         INSERT INTO phara_task_attachments(task_id,comment_id,file_id) VALUES(2,1,'{COMMENT_FILE}');
+        INSERT INTO phara_audit_events(occurred_at,actor_id,space_id,action,origin,outcome)
+        VALUES(now()-interval '91 days',1,1,'ci.rehearsal.expired','web','success');
     """)
     expected = verify_legacy_rows()
     assert expected["phara_tasks"].startswith("10000:")
