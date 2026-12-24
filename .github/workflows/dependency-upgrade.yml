@@ -1,0 +1,104 @@
+name: Phara dependency upgrade rehearsal
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/dependency-upgrade.yml'
+      - 'deploy/load/dependency-upgrade.py'
+      - 'compose.yaml'
+      - 'deploy/Caddyfile'
+      - 'Dockerfile'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Separate PostgreSQL and HTTPS proxy maintenance windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/phara-dependency-ci"
+          mkdir -m 700 -p "$work/deploy"
+          cp compose.yaml "$work/compose.yaml"
+          cp deploy/Caddyfile "$work/deploy/Caddyfile"
+          cat > "$work/fixture.env" <<EOF
+          POSTGRES_PASSWORD=fixture
+          PHARA_AUTH_KEY=$(openssl rand -base64 32)
+          PHARA_IMAGE=phara:dependency-ci
+          PHARA_BASE_URL=https://localhost:18443
+          PHARA_SITE=https://localhost
+          PHARA_BIND=127.0.0.1
+          PHARA_HTTP_PORT=18080
+          PHARA_HTTPS_PORT=18443
+          PHARA_TASKS_ENABLED=1
+          EOF
+          cat > "$work/old.yaml" <<'EOF'
+          services:
+            postgres:
+              image: postgres:17.11@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+            caddy:
+              image: caddy:2.11.8-alpine@sha256:f6228111e5fafa1a5238258d0858e103f10599b8d1659a146e7726681a002bb9
+          EOF
+          cat > "$work/old-caddy.yaml" <<'EOF'
+          services:
+            caddy:
+              image: caddy:2.11.8-alpine@sha256:f6228111e5fafa1a5238258d0858e103f10599b8d1659a146e7726681a002bb9
+          EOF
+          compose=(docker compose --project-name phara-dependency-ci --project-directory "$work" --env-file "$work/fixture.env" -f "$work/compose.yaml")
+          cleanup() {
+            if [ "$?" -ne 0 ]; then "${compose[@]}" logs --tail 100 || true; fi
+            "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker build --platform linux/amd64 --tag phara:dependency-ci .
+          "${compose[@]}" -f "$work/old.yaml" up -d --wait
+          "${compose[@]}" -f "$work/old.yaml" exec -T postgres psql -U phara -d phara -Atc 'SHOW server_version' | grep -q '^17.11'
+          "${compose[@]}" -f "$work/old.yaml" exec -T caddy caddy version | grep -q '^v2.11.8'
+          for i in $(seq 1 30); do
+            if "${compose[@]}" cp caddy:/data/caddy/pki/authorities/local/root.crt "$work/root.crt" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          test -s "$work/root.crt"
+          wait_ready() {
+            for i in $(seq 1 45); do
+              if curl --cacert "$work/root.crt" -fsS https://localhost:18443/readyz >/dev/null; then return; fi
+              sleep 1
+            done
+            curl --cacert "$work/root.crt" -fsS https://localhost:18443/readyz >/dev/null
+          }
+          wait_ready
+          docker run --rm --network phara-dependency-ci_default \
+            -e DATABASE_URL=postgres://phara:fixture@postgres:5432/phara?sslmode=disable \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$work:/fixture" -w /src \
+            golang:1.27-bookworm go run ./cmd/phara-load-fixture -tasks -out /fixture/fixture.json
+          sudo chown "$(id -u):$(id -g)" "$work/fixture.json"
+          python3 -B deploy/load/dependency-upgrade.py "$work" before
+
+          # PostgreSQL patch upgrade: same disposable database volume and current
+          # app, old proxy remains running, measure from first stopped dependency.
+          start=$(date +%s)
+          "${compose[@]}" -f "$work/old.yaml" stop postgres
+          "${compose[@]}" -f "$work/old-caddy.yaml" up -d --no-deps --wait postgres
+          "${compose[@]}" -f "$work/old-caddy.yaml" exec -T postgres psql -U phara -d phara -Atc 'SHOW server_version' | grep -q '^17.12'
+          wait_ready
+          python3 -B deploy/load/dependency-upgrade.py "$work" postgres
+          echo "PASS synthetic PostgreSQL maintenance window: $(( $(date +%s) - start ))s"
+
+          # Caddy patch upgrade: retain its local certificate/config volumes and
+          # trust the original CA; never disable TLS certificate validation.
+          start=$(date +%s)
+          "${compose[@]}" -f "$work/old-caddy.yaml" stop caddy
+          "${compose[@]}" up -d --no-deps --wait caddy
+          "${compose[@]}" exec -T caddy caddy version | grep -q '^v2.11.9'
+          wait_ready
+          python3 -B deploy/load/dependency-upgrade.py "$work" proxy
+          echo "PASS synthetic HTTPS proxy maintenance window: $(( $(date +%s) - start ))s"
