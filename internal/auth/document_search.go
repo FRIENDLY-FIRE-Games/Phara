@@ -96,6 +96,9 @@ func searchDocuments(ctx context.Context, db interface {
 	// match can use the document_id B-tree in reverse and stop at the page bound;
 	// a selective match can use its own trigram index without materializing every
 	// hit before access checks and sorting. Keep title priority and offset semantics.
+	// Selectivity changes drastically between broad phrases and rare identifiers.
+	// An unnamed extended-protocol query plans each pattern independently: a
+	// generic cached plan otherwise scans the document-id index for rare hits.
 	rows, err := db.Query(ctx, `
 		WITH title_hits AS MATERIALIZED (
 			SELECT d.space_id,d.id,space.name,true AS title_match
@@ -138,7 +141,7 @@ func searchDocuments(ctx context.Context, db interface {
 			CASE WHEN in_title THEN substring(source FROM last)
 				ELSE substring(source FROM last FOR 72) ||
 					CASE WHEN char_length(source)>=last+72 THEN '…' ELSE '' END END
-		FROM positions ORDER BY title_match DESC,id DESC`, accountID, pattern, searchPageSize+1, offset)
+		FROM positions ORDER BY title_match DESC,id DESC`, pgx.QueryExecModeExec, accountID, pattern, searchPageSize+1, offset)
 	if err != nil {
 		return documentSearchPage{}, err
 	}
