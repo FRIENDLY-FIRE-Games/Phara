@@ -67,6 +67,9 @@ async function restore(page, source, state, client, error) {
   assert.equal((await response.json()).error,error);
 }
 async function selectVersion(page, version) {
+  if (!await page.locator("#document-actions-menu").evaluate(node => node.open)) {
+    await page.locator("#document-actions-menu > summary").click();
+  }
   await page.locator("#document-history-open").click();
   await page.locator("#document-history-list button").filter({hasText:new RegExp("^Версия " + version + " ·")}).click();
   await page.locator("#document-history-preview").waitFor();
