@@ -147,30 +147,62 @@ function measure(item) {
 
 async function prepareTaskAction(page, item) {
   if (item.kind === "taskSearch") return;
-  const nav = page.locator('button[data-view="tasks"]');
-  if (await nav.getAttribute("aria-current") === null) await nav.click();
-  const refresh = page.locator("#task-refresh:not(:disabled)");
-  await refresh.waitFor();
-  const back = page.locator("#task-card-back");
-  if (await back.isVisible()) await back.click();
-  if (item.kind === "taskTable" || item.kind === "taskBoard") return;
-  const listTab = page.locator('button[data-task-layout="table"]');
-  if (await listTab.getAttribute("aria-pressed") !== "true") await listTab.click();
-  const rows = page.locator("#task-list tr");
-  await rows.first().waitFor();
-  const count = await rows.count();
-  let index = item.kind === "taskEdit" ? item.worker % count : item.slot % count;
-  if (item.kind === "taskOpen" && await rows.nth(index).getAttribute("data-selected") !== null) index = (index + 1) % count;
-  const row = rows.nth(index);
-  item.number = await row.getAttribute("data-task-number");
-  if (!item.number) throw new Error("Missing task number on list row");
-  if (item.kind === "taskEdit") {
-    await row.locator("button[aria-label]").click();
-    await page.waitForFunction(number => document.querySelector("#task-number").textContent.endsWith(` · ${number}`), item.number);
-    await page.locator("#task-edit-open").click();
-    await page.locator("#task-edit").waitFor();
-    await refresh.waitFor();
-  }
+  // Prepare the same UI state in one browser call. Do not spend the scheduled
+  // user's time in multiple transport round trips before the measured action.
+  item.number = await page.evaluate(async item => {
+    const find = selector => document.querySelector(selector);
+    const visible = element => element?.getClientRects().length > 0;
+    function waitFor(test) {
+      return new Promise((resolve, reject) => {
+        const observer = new MutationObserver(check);
+        const timer = setTimeout(() => finish(undefined), 20000);
+        function finish(value) {
+          observer.disconnect();
+          clearTimeout(timer);
+          if (value) resolve(value);
+          else reject(new Error("Task preparation timed out"));
+        }
+        function check() {
+          const value = test();
+          if (value) finish(value);
+        }
+        observer.observe(document.querySelector("main") ?? document.body,
+          { attributes: true, childList: true, subtree: true, characterData: true });
+        check();
+      });
+    }
+    const enabled = selector => {
+      const element = find(selector);
+      return visible(element) && !element.disabled ? element : undefined;
+    };
+    const nav = await waitFor(() => enabled('button[data-view="tasks"]'));
+    if (!nav.hasAttribute("aria-current")) nav.click();
+    const refresh = () => enabled("#task-refresh");
+    await waitFor(refresh);
+    const back = find("#task-card-back");
+    if (visible(back)) back.click();
+    if (item.kind === "taskTable" || item.kind === "taskBoard") return item.number;
+    const listTab = await waitFor(() => enabled('button[data-task-layout="table"]'));
+    if (listTab.getAttribute("aria-pressed") !== "true") listTab.click();
+    const rows = await waitFor(() => {
+      const list = find("#task-list");
+      return visible(list) && list.rows.length ? list.rows : undefined;
+    });
+    const count = rows.length;
+    let index = item.kind === "taskEdit" ? item.worker % count : item.slot % count;
+    if (item.kind === "taskOpen" && rows[index].hasAttribute("data-selected")) index = (index + 1) % count;
+    const row = rows[index];
+    const number = row.dataset.taskNumber;
+    if (!number) throw new Error("Missing task number on list row");
+    if (item.kind === "taskEdit") {
+      row.querySelector("button[aria-label]").click();
+      await waitFor(() => find("#task-number").textContent.endsWith(` · ${number}`));
+      const edit = await waitFor(() => enabled("#task-edit-open"));
+      edit.click();
+      await waitFor(() => visible(find("#task-edit")) && refresh());
+    }
+    return number;
+  }, item);
 }
 
 function measureTask(item) {
