@@ -34,6 +34,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+          fetch-depth: 0 # build the exact historical schema-049 release for the rollback rehearsal
 
       - name: Build release (includes TypeScript checks)
         run: docker build --platform linux/amd64 --tag phara:ci .
@@ -56,10 +57,16 @@ jobs:
             if [ "$?" -ne 0 ]; then
               docker logs phara-workspace-ci 2>/dev/null || true
             fi
-            docker rm -f phara-workspace-ci phara-s3-ci >/dev/null 2>&1 || true
+            docker rm -f phara-workspace-ci phara-legacy-ci phara-s3-ci >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
 
+          legacy_commit=51c725c9b5693cd9128b3261a17116b557a1108d601e88675399b8ea653915e7
+          legacy_dir="$RUNNER_TEMP/phara-legacy-source"
+          mkdir -m 700 -p "$legacy_dir"
+          git merge-base --is-ancestor "$legacy_commit" HEAD
+          git archive "$legacy_commit" | tar -x -C "$legacy_dir"
+          docker build --platform linux/amd64 --tag phara:legacy "$legacy_dir"
           docker build --file deploy/backup.Dockerfile --tag phara-backup:ci .
           # A disposable HTTP S3-compatible implementation exercises the real AWS CLI path.
           docker run -d --name phara-s3-ci -p 127.0.0.1:19090:9090 \
@@ -100,6 +107,23 @@ jobs:
             --entrypoint python3 phara-backup:ci /src/deploy/load/rehearse.py)
           PGDATABASE=phara_load_source "${rehearsal[@]}" restore /fixture
           export DATABASE_URL="postgres://phara:fixture@127.0.0.1:5432/phara_load_fixture?sslmode=disable"
+          sudo chown -R 10001:10001 "$fixture_dir/restore-data"
+          # Run the actual historical release against the recovered schema-049 database.
+          docker run -d --name phara-legacy-ci --network host \
+            -v "$fixture_dir/restore-data:/var/lib/phara" \
+            -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TASKS_ENABLED=1 \
+            -e PHARA_ADDR=127.0.0.1:8082 -e PHARA_BASE_URL=http://127.0.0.1:8082 phara:legacy serve
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8082/readyz >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8082/readyz >/dev/null
+          python3 -B deploy/load/rehearse.py verify-legacy-http "$fixture_dir"
+          python3 -B deploy/load/rehearse.py save-legacy-draft "$fixture_dir"
+          # Time the interruption from stopping the old instance through the new
+          # release's verified read and publication, not just its readiness probe.
+          python3 -c 'import time; print(time.monotonic())' > "$fixture_dir/upgrade-start.txt"
+          docker rm -f phara-legacy-ci >/dev/null
           docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate
           docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate
           PGDATABASE=phara_load_fixture "${rehearsal[@]}" verify-db /fixture
@@ -117,6 +141,23 @@ jobs:
           curl -fsS http://127.0.0.1:8081/readyz >/dev/null
 
           python3 -B deploy/load/rehearse.py verify-http "$fixture_dir"
+          python3 -B deploy/load/rehearse.py verify-upgrade-write "$fixture_dir"
+
+          # Independently validate the unmodified pre-upgrade source on the old
+          # release again; this represents rollback to the preserved recovery data.
+          sudo chown -R 10001:10001 "$fixture_dir/source-data"
+          docker run -d --name phara-legacy-ci --network host \
+            -v "$fixture_dir/source-data:/var/lib/phara" \
+            -e DATABASE_URL=postgres://phara:fixture@127.0.0.1:5432/phara_load_source?sslmode=disable \
+            -e PHARA_AUTH_KEY -e PHARA_TASKS_ENABLED=1 \
+            -e PHARA_ADDR=127.0.0.1:8082 -e PHARA_BASE_URL=http://127.0.0.1:8082 phara:legacy serve
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8082/readyz >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8082/readyz >/dev/null
+          python3 -B deploy/load/rehearse.py verify-legacy-http "$fixture_dir"
+          docker rm -f phara-legacy-ci >/dev/null
 
           npm ci --prefix deploy/load --ignore-scripts --no-audit --no-fund
           browser="$(command -v google-chrome || command -v chromium || true)"
