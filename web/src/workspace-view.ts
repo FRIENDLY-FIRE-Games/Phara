@@ -76,6 +76,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     },
     space(name?: string) {
       document.querySelector<HTMLElement>("#workspace-name")!.textContent = name ?? "Обзор";
+      document.querySelector<HTMLElement>("#task-space-context")!.textContent = name ?? "Рабочее пространство";
       const label = document.querySelector<HTMLElement>("#active-space-name")!;
       label.textContent = name ?? "";
       label.hidden = !name;

@@ -1,5 +1,6 @@
 import type { Card } from "./tasks.js";
 import { taskDeadlineLabel } from "./task-fields.js";
+import { taskAssignee, taskTypeIcon } from "./task-presentation.js";
 
 type BoardStatus = { id: number; name: string; completed: boolean };
 export type BoardWorkflow = {
@@ -40,21 +41,26 @@ export function setupTaskBoard(
     label.className = "task-number";
     label.textContent = card.number;
     const name = document.createElement("span");
+    name.className = "task-board-title";
     name.textContent = card.title;
-    const detail = document.createElement("small");
-    detail.className = "task-note";
-    detail.textContent = [kindLabel(card), card.assigneeEmail].filter(Boolean).join(" · ");
+    const detail = document.createElement("span");
+    detail.className = "task-board-card-footer";
+    const key = document.createElement("span");
+    key.className = "task-board-card-key";
+    key.append(taskTypeIcon(card.kind, kindLabel(card)), label);
+    detail.append(key, taskAssignee(card.assigneeEmail, true));
     const open = document.createElement("button");
     open.type = "button";
     open.className = "button-quiet";
     if (selected === card.id) open.setAttribute("aria-current", "true");
-    open.append(label, name, detail);
+    open.append(name);
     if (card.dueDate) {
       const deadline = document.createElement("small");
       deadline.className = card.overdue ? "task-note task-overdue" : "task-note";
       deadline.textContent = taskDeadlineLabel(card.dueDate, card.overdue);
       open.append(deadline);
     }
+    open.append(detail);
     open.addEventListener("click", () => openCard(card.id));
     row.append(open);
 
@@ -92,18 +98,29 @@ export function setupTaskBoard(
         const status = Number(select.value);
         if (!busy && targets.some(target => target.id === status)) moveCard(card, status);
       });
-      row.append(form);
+      const move = document.createElement("details");
+      move.className = "task-board-move";
+      const summary = document.createElement("summary");
+      summary.textContent = "Сменить статус";
+      move.append(summary, form);
+      row.append(move);
     }
     return row;
   }
 
-  function makeColumn(status: BoardStatus) {
+  function makeColumn(status: BoardStatus, count: number) {
     const column = document.createElement("section");
     column.className = "task-board-column";
     column.dataset.statusId = String(status.id);
     const heading = document.createElement("h3");
     heading.id = `task-board-status-${status.id}`;
     heading.textContent = status.name;
+    const badge = document.createElement("span");
+    badge.className = "task-column-count";
+    badge.textContent = String(count);
+    badge.title = "Загруженные карточки";
+    heading.append(badge);
+    column.dataset.completed = String(status.completed);
     column.setAttribute("aria-labelledby", heading.id);
     column.append(heading);
     column.addEventListener("dragover", event => {
@@ -168,11 +185,18 @@ export function setupTaskBoard(
       const transitions = new Set(rules.transitions.map(transition => `${transition.from}:${transition.to}`));
       const scroll = board.scrollLeft;
       board.replaceChildren(...rules.statuses.map(status => {
-        const column = makeColumn(status);
+        const group = grouped.get(status.id) ?? [];
+        const column = makeColumn(status, group.length);
         const allowed = writable ? rules.statuses.filter(target => target.id !== status.id &&
           (!rules.restricted || transitions.has(`${status.id}:${target.id}`))) : [];
         const list = document.createElement("ul");
-        list.append(...(grouped.get(status.id) ?? []).map(card => renderCard(card, allowed, selected)));
+        list.append(...group.map(card => renderCard(card, allowed, selected)));
+        if (!group.length) {
+          const empty = document.createElement("li");
+          empty.className = "task-board-empty";
+          empty.textContent = "Нет карточек";
+          list.append(empty);
+        }
         column.append(list);
         return column;
       }));
