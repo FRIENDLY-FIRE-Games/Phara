@@ -155,12 +155,12 @@ def verify_migrated(work):
     print("PASS 049-to-052 migration preserves legacy documents, cards, history, fields, views, comments and inventory")
 
 
-def verify_http(work):
+def verify_http(work, origin="http://127.0.0.1:8081"):
     fixture = json.loads((work / "fixture.json").read_text())
     reader = next(user for user in fixture["users"] if user["role"] == "reader" and user["space"] == 1)
 
     def get(path):
-        req = urllib.request.Request("http://127.0.0.1:8081" + path,
+        req = urllib.request.Request(origin + path,
                                      headers={"Cookie": "phara_session=" + reader["token"]})
         with urllib.request.urlopen(req, timeout=15) as response:
             return response.read()
@@ -178,10 +178,66 @@ def verify_http(work):
     assert get(f"/api/spaces/1/documents/1/images/{IMAGE_ID}") == PNG
     assert get("/api/spaces/1/tasks/2/attachments/1") == TASK_BYTES
     assert get("/api/spaces/1/tasks/2/attachments/2") == b""
-    elapsed = time.monotonic() - float((work / "restore-start.txt").read_text())
-    assert 0 < elapsed < 8 * 3600, f"Synthetic recovery exceeded RTO: {elapsed:.1f}s"
-    print(f"PASS HTTP reads of restored numeric value, history, archive, link, view, comment and both attachment types; synthetic restoration through HTTP: {elapsed:.1f}s")
+    if origin.endswith(":8082"):
+        print("PASS actual historical schema-049 release reads recovered document and task data, history, comments and attachments")
+    else:
+        elapsed = time.monotonic() - float((work / "restore-start.txt").read_text())
+        assert 0 < elapsed < 8 * 3600, f"Synthetic recovery exceeded RTO: {elapsed:.1f}s"
+        print(f"PASS HTTP reads of restored numeric value, history, archive, link, view, comment and both attachment types; synthetic restoration through HTTP: {elapsed:.1f}s")
+
+
+def upgrade_request(origin, user, path, method="GET", body=None):
+    headers = {"Cookie": "phara_session=" + user["token"], "Origin": origin, "Content-Type": "application/json"}
+    req = urllib.request.Request(origin + path, headers=headers, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None)
+    with urllib.request.urlopen(req, timeout=15) as response:
+        return json.load(response)
+
+
+def save_legacy_draft(work):
+    fixture = json.loads((work / "fixture.json").read_text())
+    editor = next(user for user in fixture["users"] if user["role"] == "editor" and user["space"] == 1)
+    origin = "http://127.0.0.1:8082"
+    path = "/api/spaces/1/documents/1807"
+    initial = upgrade_request(origin, editor, path)
+    assert initial["mode"] == "manual" and initial["draft"] is None
+    body = initial["published"]["body"]
+    body["content"].append({"type":"paragraph", "content":[{"type":"text", "text":"CI saved in schema-049 release"}]})
+    payload = {"title": initial["published"]["title"], "body": body,
+               "baseVersion": initial["version"], "generation": initial["generation"], "revision":0}
+    saved = upgrade_request(origin, editor, path + "/draft", "PUT", payload)
+    assert saved["revision"] == 1
+    assert "CI saved in schema-049 release" in json.dumps(upgrade_request(origin, editor, path)["draft"])
+    (work / "upgrade-draft.json").write_text(json.dumps({"path":path, "revision":saved["revision"], "version":initial["version"]}))
+    print("PASS historical release accepts a real document draft write before upgrade")
+
+
+def verify_upgrade_write(work):
+    fixture = json.loads((work / "fixture.json").read_text())
+    editor = next(user for user in fixture["users"] if user["role"] == "editor" and user["space"] == 1)
+    reader = next(user for user in fixture["users"] if user["role"] == "reader" and user["space"] == 1)
+    origin = "http://127.0.0.1:8081"
+    record = json.loads((work / "upgrade-draft.json").read_text())
+    path = record["path"]
+    current = upgrade_request(origin, editor, path)
+    assert current["version"] == record["version"] and current["draft"]["revision"] == record["revision"]
+    assert "CI saved in schema-049 release" in json.dumps(current["draft"])
+    assert "CI saved in schema-049 release" not in json.dumps(upgrade_request(origin, reader, path)["published"])
+    draft = current["draft"]
+    draft["body"]["content"].append({"type":"paragraph", "content":[{"type":"text", "text":"CI saved after upgrade"}]})
+    payload = {"title":draft["title"], "body":draft["body"], "generation":current["generation"],
+               "baseVersion":draft["baseVersion"], "revision":draft["revision"]}
+    saved = upgrade_request(origin, editor, path + "/draft", "PUT", payload)
+    upgrade_request(origin, editor, path + "/publish", "POST", {"generation":payload["generation"],
+                    "baseVersion":payload["baseVersion"], "revision":saved["revision"]})
+    published = json.dumps(upgrade_request(origin, reader, path)["published"])
+    assert "CI saved in schema-049 release" in published and "CI saved after upgrade" in published
+    elapsed = time.monotonic() - float((work / "upgrade-start.txt").read_text())
+    assert 0 < elapsed < 1800, f"Synthetic app upgrade exceeded maintenance window: {elapsed:.1f}s"
+    print(f"PASS real pre-upgrade draft survived; new release saves and publishes to reader; synthetic maintenance window {elapsed:.1f}s")
 
 
 if __name__ == "__main__":
-    {"restore": rehearse, "verify-source": verify_source, "verify-db": verify_migrated, "verify-http": verify_http}[sys.argv[1]](Path(sys.argv[2]))
+    {"restore": rehearse, "verify-source": verify_source, "verify-db": verify_migrated, "verify-http": verify_http,
+     "verify-legacy-http": lambda work: verify_http(work, "http://127.0.0.1:8082"),
+     "save-legacy-draft": save_legacy_draft, "verify-upgrade-write": verify_upgrade_write}[sys.argv[1]](Path(sys.argv[2]))
