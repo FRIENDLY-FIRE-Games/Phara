@@ -50,12 +50,20 @@ async function append(page, marker) {
   await saved(page);
 }
 async function replaceCommand(page, text) {
-  const code = page.locator(content + " pre");
+  const code = page.locator(content + " pre code");
   await code.click();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("Shift+End");
+  const original = await code.innerText();
+  // Select exactly the code node regardless of browser wrapping or click position.
+  await code.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selected = window.getSelection();
+    selected.removeAllRanges();
+    selected.addRange(range);
+  });
+  await page.waitForFunction(value => window.getSelection()?.toString() === value, original);
   await page.keyboard.insertText(text);
-  await code.filter({ hasText: text }).waitFor();
+  assert.equal(await code.innerText(), text, "replacement stays in the code block");
   await saved(page);
 }
 async function publish(page) {
