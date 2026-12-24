@@ -96,7 +96,7 @@ try {
   assert.equal(await a.locator("#task-edit-open").isVisible(), false);
   await a.locator("#task-archive-button").click();
   await a.locator("#task-archive-button").filter({hasText:"Архивировать"}).waitFor();
-  await a.locator("#task-history-panel summary").click();
+  await a.locator("#task-history-panel > summary").click();
   await a.locator("#task-history").filter({hasText:filename}).waitFor();
   console.log("PASS reader permissions, archive/restore and attachment history");
 } finally {
