@@ -111,6 +111,9 @@ jobs:
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/run.mjs --smoke
 
+          PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+            node deploy/load/collaboration.mjs
+
           python3 -B deploy/load/permissions.py "$fixture_dir/fixture.json"
 
       - name: Account registration and recovery on fresh fixture
