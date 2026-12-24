@@ -147,6 +147,63 @@ try {
   assert.equal(await event.getByRole("button",{name:new RegExp(copy.number)}).count(),0);
   assert.equal((await r.page.request.get(origin + "/api/spaces/4/tasks/" + copy.id)).status(), 404);
   console.log("PASS attachment removal is local; source survives; copy history redacts inaccessible target");
+  // Subtask copy requires a different, valid parent from the chosen destination.
+  await a.page.locator("#task-create-child").click();
+  assert.equal(await a.page.locator('#task-create select[name="kind"]').inputValue(),"subtask");
+  assert.equal(await a.page.locator('#task-create select[name="parent"]').inputValue(),String(source.id));
+  const childTitle = "CI Source Subtask";
+  await a.page.locator('#task-create input[name="title"]').fill(childTitle);
+  const [childResponse] = await Promise.all([
+    a.page.waitForResponse(response => response.url() === base && response.request().method() === "POST"),
+    a.page.locator("#task-create button[type=submit]").click(),
+  ]);
+  assert.ok(childResponse.ok());
+  const child = await childResponse.json();
+  assert.equal(child.parentId,source.id);
+  await a.page.locator("#task-title").filter({hasText:childTitle}).waitFor();
+  await actions(a.page);
+  await a.page.locator("#task-copy-button").click();
+  await dialog.locator('select[name="space"] option[value="4"]').waitFor({state:"attached"});
+  await dialog.locator('select[name="space"]').selectOption("4");
+  await dialog.locator("#task-copy-target-settings").waitFor();
+  const picker = dialog.locator(".task-picker");
+  const parent = picker.locator('select[name="parent"]');
+  await parent.waitFor();
+  assert.equal(await parent.inputValue(),"");
+  assert.ok(await parent.evaluate(node => node.required && !node.validity.valid));
+  await picker.locator('input[type="search"]').fill(source.number);
+  await picker.getByRole("button",{name:"Найти родителя"}).click();
+  await picker.locator('[role="status"]').filter({hasText:"Подходящих карточек нет."}).waitFor();
+  assert.equal(await parent.locator('option[value="' + source.id + '"]').count(),0);
+  await picker.locator('input[type="search"]').fill(copy.number);
+  await picker.getByRole("button",{name:"Найти родителя"}).click();
+  await parent.locator('option[value="' + copy.id + '"]').waitFor({state:"attached"});
+  await parent.selectOption(String(copy.id));
+  assert.ok(await parent.evaluate(node => node.validity.valid));
+  const subcopyTitle = "CI Target Subtask";
+  await dialog.locator('input[name="title"]').fill(subcopyTitle);
+  const [subResponse] = await Promise.all([
+    a.page.waitForResponse(response => response.url() === base + "/" + child.id + "/copy" && response.request().method() === "POST"),
+    dialog.locator('button[type="submit"]').click(),
+  ]);
+  assert.ok(subResponse.ok());
+  const subcopy = await subResponse.json();
+  assert.equal(subcopy.spaceId,4);
+  assert.notEqual(subcopy.id,child.id);
+  await dialog.locator("#task-copy-open").click();
+  await a.page.locator("#task-title").filter({hasText:subcopyTitle}).waitFor();
+  await a.page.locator("#task-parent button").filter({hasText:copy.number}).waitFor();
+  const readTask = async (space,id) => {
+    const response = await a.page.request.get(origin + "/api/spaces/" + space + "/tasks/" + id);
+    assert.ok(response.ok());
+    return await response.json();
+  };
+  assert.equal((await readTask(4,subcopy.id)).parentId,copy.id);
+  assert.equal((await readTask(4,subcopy.id)).kind,"subtask");
+  assert.equal((await readTask(1,child.id)).parentId,source.id);
+  assert.deepEqual((await readTask(1,source.id)).children.map(item => item.id),[child.id]);
+  assert.deepEqual((await readTask(4,copy.id)).children.map(item => item.id),[subcopy.id]);
+  console.log("PASS subtask copy requires destination parent; source-parent search is rejected, selected target receives exactly one child and original remains unchanged");
   await a.context.close();
   await r.context.close();
 } finally {
