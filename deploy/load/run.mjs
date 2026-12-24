@@ -47,7 +47,9 @@ async function openSession(browser, origin, user) {
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
   await page.goto(`${origin}/?space=${user.space}&document=${user.first}`, { waitUntil: "domcontentloaded" });
-  await page.locator("#account-email").filter({ hasText: user.email }).waitFor();
+  await page.locator("#account").waitFor();
+  // Identity lives in a closed profile popover. Wait for its data, not its visibility.
+  await page.locator("#account-email").filter({ hasText: user.email }).waitFor({ state: "attached" });
   await page.locator("#library-folder").filter({ hasText: user.folder }).waitFor();
   await page.locator("#library-documents").getByRole("button", { name: title(user.first), exact: true }).waitFor();
   return { page, user };
@@ -151,16 +153,17 @@ async function prepareTaskAction(page, item) {
   await refresh.waitFor();
   const back = page.locator("#task-card-back");
   if (await back.isVisible()) await back.click();
-  const layout = page.locator("#task-layout-select");
   if (item.kind === "taskTable" || item.kind === "taskBoard") return;
-  if (await layout.inputValue() !== "table") await layout.selectOption("table");
+  const listTab = page.locator('button[data-task-layout="table"]');
+  if (await listTab.getAttribute("aria-pressed") !== "true") await listTab.click();
   const rows = page.locator("#task-list tr");
   await rows.first().waitFor();
   const count = await rows.count();
   let index = item.kind === "taskEdit" ? item.worker % count : item.slot % count;
   if (item.kind === "taskOpen" && await rows.nth(index).getAttribute("data-selected") !== null) index = (index + 1) % count;
   const row = rows.nth(index);
-  item.number = await row.locator(".task-number").textContent();
+  item.number = await row.getAttribute("data-task-number");
+  if (!item.number) throw new Error("Missing task number on list row");
   if (item.kind === "taskEdit") {
     await row.locator("button[aria-label]").click();
     await page.waitForFunction(number => document.querySelector("#task-number").textContent.endsWith(` · ${number}`), item.number);
@@ -175,7 +178,6 @@ function measureTask(item) {
   const visible = node => node?.getClientRects().length > 0;
   const search = find("#document-search");
   const edit = find("#task-edit");
-  const layout = find("#task-layout-select");
   let action, ready;
   let feedback = find("#task-message");
   switch (item.kind) {
@@ -192,7 +194,7 @@ function measureTask(item) {
       break;
     }
     case "taskOpen": {
-      const row = Array.from(find("#task-list").rows).find(row => row.querySelector(".task-number")?.textContent === item.number);
+      const row = Array.from(find("#task-list").rows).find(row => row.dataset.taskNumber === item.number);
       if (!row) return { error: "fixture-card-missing" };
       action = () => row.querySelector("button[aria-label]").click();
       ready = () => visible(find("#task-card")) && find("#task-number").textContent.endsWith(` · ${item.number}`);
@@ -209,10 +211,11 @@ function measureTask(item) {
     default: {
       const target = item.kind === "taskBoard" ? "board" : "table";
       const selector = target === "board" ? "#task-board [data-task-id]" : "#task-list tr";
+      const tab = find(`button[data-task-layout="${target}"]`);
+      if (!visible(tab) || tab.disabled) return { error: "task-layout-control-unavailable" };
       let previous;
       action = () => {
-        layout.value = target;
-        layout.dispatchEvent(new Event("change", { bubbles: true }));
+        if (tab.getAttribute("aria-pressed") !== "true") tab.click();
         previous = find(selector);
         find("#task-refresh").click();
       };
@@ -258,14 +261,56 @@ async function probe(origin) {
   return percentile(samples, 0.5);
 }
 
+// Exercise all measured paths once on an isolated mixed fixture. This is a functional
+// smoke test, deliberately not a measurement of REQ-203/204 capacity.
+async function smoke(browser, settings, fixture) {
+  const editor = fixture.users.find(user => user.role === "editor");
+  const reader = fixture.users.find(user => user.role === "reader");
+  if (!editor || !reader) throw new Error("Mixed smoke fixture requires an editor and a reader");
+  const sessions = await Promise.all([editor, reader].map(user => openSession(browser, settings.origin, user)));
+  let passed = 0;
+  async function check(page, user, item) {
+    item.mixed = true;
+    if (item.kind.startsWith("task")) await prepareTaskAction(page, item);
+    const result = await page.evaluate(item.kind.startsWith("task") ? measureTask : measure, item);
+    if (result.error) throw new Error(`${user.role} ${item.kind}: ${result.error}`);
+    passed++;
+    console.log(`PASS ${user.role} ${item.kind}`);
+  }
+  for (const { page, user } of sessions) {
+    for (const [worker, slot] of [[3, 1], [1, 4], [0, 8]]) {
+      await check(page, user, operationFor(worker, slot, user, false));
+    }
+    const number = `LOAD${user.space}-1`;
+    for (const [slot, kind] of ["taskSearch", "taskTable", "taskBoard", "taskOpen"].entries()) {
+      await check(page, user, { kind, number, worker: user.role === "editor" ? 0 : 1, slot });
+    }
+    if (user.role === "editor") {
+      await check(page, user, { kind: "taskEdit", number, worker: 0, slot: 1 });
+    } else {
+      if (await page.locator("#task-edit-open").isVisible()) throw new Error("Reader can edit a task");
+      passed++;
+      console.log("PASS reader editing is unavailable");
+    }
+  }
+  console.log(`Passed ${passed} functional browser checks; no latency or production acceptance claim.`);
+}
+
 async function run() {
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 1 || args[0] !== "--smoke")) throw new Error("Usage: node deploy/load/run.mjs [--smoke]");
+  const smokeOnly = args[0] === "--smoke";
   const settings = config();
+  if (smokeOnly && !["localhost", "127.0.0.1", "[::1]"].includes(new URL(settings.origin).hostname)) {
+    throw new Error("Smoke check must target a loopback-only synthetic fixture");
+  }
   const fixture = JSON.parse(await readFile(settings.fixture, "utf8"));
   if (fixture.documents !== 10000 || fixture.collaborative !== 2000 || fixture.users?.length !== 50) {
     throw new Error("Create the REQ-065 fixture before starting this runner");
   }
   if (fixture.tasks !== undefined && fixture.tasks !== 10000) throw new Error("Expected 10,000 cards in the mixed fixture");
   const mixed = fixture.tasks === 10000;
+  if (smokeOnly && !mixed) throw new Error("Create the mixed fixture with -tasks before running smoke");
   const goals = mixed ? { ...limits, ...taskLimits } : limits;
   const healthRequestP50Milliseconds = await probe(settings.origin);
   const selected = settings.users === 50 ? fixture.users
@@ -275,6 +320,10 @@ async function run() {
     args: ["--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"],
   });
   try {
+    if (smokeOnly) {
+      await smoke(browser, settings, fixture);
+      return;
+    }
     const sessions = [];
     for (let i = 0; i < selected.length; i += 5) {
       sessions.push(...await Promise.all(selected.slice(i, i + 5).map(user => openSession(browser, settings.origin, user))));

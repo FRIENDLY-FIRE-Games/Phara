@@ -45,3 +45,47 @@ jobs:
             -e PHARA_TEST_TASKS_DATABASE_URL=postgres://phara:fixture@127.0.0.1:5432/phara_tasks_fixture?sslmode=disable \
             golang:1.27-bookworm \
             sh -ec 'go test ./... && go vet ./...'
+
+      - name: Browser workspace smoke with isolated mixed fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_dir="$RUNNER_TEMP/phara-workspace-fixture"
+          mkdir -p "$fixture_dir"
+          cleanup() {
+            if [ "$?" -ne 0 ]; then
+              docker logs phara-workspace-ci 2>/dev/null || true
+            fi
+            docker rm -f phara-workspace-ci >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run --rm --network host -e PGPASSWORD=fixture \
+            postgres:17.12 createdb -h 127.0.0.1 -U phara phara_load_fixture
+          export DATABASE_URL="postgres://phara:fixture@127.0.0.1:5432/phara_load_fixture?sslmode=disable"
+          export PHARA_AUTH_KEY
+          PHARA_AUTH_KEY="$(openssl rand -base64 32)"
+          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate
+          docker run --rm --network host -e DATABASE_URL \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$fixture_dir:/fixture" -w /src \
+            golang:1.27-bookworm go run ./cmd/phara-load-fixture -tasks -out /fixture/fixture.json
+          sudo chown "$(id -u):$(id -g)" "$fixture_dir/fixture.json"
+
+          docker run -d --name phara-workspace-ci --network host \
+            -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TASKS_ENABLED=1 \
+            -e PHARA_ADDR=127.0.0.1:8081 -e PHARA_BASE_URL=http://127.0.0.1:8081 phara:ci serve
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8081/readyz >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8081/readyz >/dev/null
+
+          npm ci --prefix deploy/load --ignore-scripts --no-audit --no-fund
+          browser="$(command -v google-chrome || command -v chromium || true)"
+          if [ -n "$browser" ]; then
+            export PHARA_LOAD_BROWSER="$browser"
+          else
+            npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+          fi
+          PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+            node deploy/load/run.mjs --smoke
