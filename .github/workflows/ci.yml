@@ -117,6 +117,20 @@ jobs:
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/task-workflow.mjs
 
+          # Use a private session bus and keyring, not a credential store on a real workstation.
+          if ! command -v gnome-keyring-daemon >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends gnome-keyring
+          fi
+          docker cp phara-workspace-ci:/usr/local/bin/phara "$fixture_dir/phara"
+          mkdir -m 700 "$fixture_dir/keyring-home" "$fixture_dir/keyring-runtime"
+          HOME="$fixture_dir/keyring-home" XDG_RUNTIME_DIR="$fixture_dir/keyring-runtime" \
+            PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+            PHARA_CLI_BIN="$fixture_dir/phara" dbus-run-session -- bash -ec '
+              printf "%s" "ephemeral-synthetic-keyring" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+              node deploy/load/cli-login.mjs
+            '
+
           python3 -B deploy/load/permissions.py "$fixture_dir/fixture.json"
 
       - name: Account registration and recovery on fresh fixture
