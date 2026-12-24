@@ -224,7 +224,7 @@ def run(fixture_file):
                "generation":initial["generation"]}
     # Avoid a flake when the two autosaves straddle an exact five-minute boundary.
     remaining = 300 - time.time() % 300
-    if remaining < 4:
+    if remaining < 12:
         time.sleep(remaining + .1)
     for count in (1, 2):
         text = f"CI browser autosave {count}"
@@ -236,6 +236,20 @@ def run(fixture_file):
         AND origin='web' AND object_id=3 AND actor_id={editor_id};""") == "1"
     web(editor_web, third + "/publish", method="POST", body={k:payload[k] for k in ("revision","baseVersion","generation")})
     assert "CI browser autosave 2" in json.dumps(web(reader_web, third)["published"])
+    # Grouping is per author as well as document: the second editor's draft gets a separate audit point.
+    peer = next(u for u in fixture["users"] if u["role"] == "editor" and u["space"] == 1 and u["email"] != editor["email"])
+    peer_id = 1 + int(peer["email"].split("-")[1].split("@")[0])
+    peer_current = web(peer["token"], third)
+    peer_body = peer_current["published"]["body"]
+    peer_payload = {"title":peer_current["published"]["title"],"baseVersion":peer_current["version"],
+                    "revision":0,"generation":peer_current["generation"]}
+    for step in (1, 2):
+        body = {**peer_body,"content":peer_body["content"] + [{"type":"paragraph","content":[{"type":"text","text":f"CI peer autosave {step}"}]}]}
+        peer_payload["revision"] = web(peer["token"], third + "/draft", method="PUT",
+                                        body={**peer_payload,"body":body})["revision"]
+    assert sql(f"""SELECT count(*) || ':' || count(DISTINCT actor_id) || ':' || count(DISTINCT window_start)
+        FROM phara_audit_events WHERE action='document.autosave' AND origin='web' AND object_id=3
+        AND actor_id IN ({editor_id},{peer_id});""") == "2:2:1"
     events = web(owner_web, "/api/spaces/1/audit")["events"]
     assert all(event.get("spaceId") == 1 for event in events)
     for action, origin, doc_id in (("document.save","cli",2),("document.publish","cli",2),
@@ -245,6 +259,10 @@ def run(fixture_file):
     web(owner_web, "/api/audit", status=403)
     web(editor_web, "/api/spaces/1/audit", status=403)
     assert sql("SELECT count(*) FROM phara_audit_events WHERE action='ci.rehearsal.expired';") == "0"
+    # A marker just inside the 90-day window remains in storage and is visible in the owner's API.
+    kept_id = int(sql("SELECT id FROM phara_audit_events WHERE action='ci.rehearsal.retained_boundary';"))
+    assert sql("SELECT count(*) FROM phara_audit_events WHERE action='ci.rehearsal.expired_boundary';") == "0"
+    assert any(event["id"] == kept_id for event in web(owner_web, f"/api/spaces/1/audit?before={kept_id+1}")["events"])
     print("PASS web draft/publication, five-minute audit grouping, owner scope and 90-day cleanup")
 
     service_access = "/api/spaces/1/service-access/53"
@@ -269,6 +287,38 @@ def run(fixture_file):
     cli(editor_cli, "doc", "get", "2", "--json", status=4)
     assert web(owner_web, "/api/spaces/1")["canManage"]
     print("PASS access downgrade and full revocation in already authenticated clients")
+
+    # All categories are read through the real admin API, using a cursor for each specific event.
+    # Do not rely on the newest 50 entries retaining the earlier CLI login events.
+    sql("UPDATE phara_accounts SET is_first_admin=true WHERE id=1;")
+    try:
+        cases = [
+            ("document.read", "web", f"actor_id={editor_id} AND object_id=2"),
+            ("document.read", "cli", f"actor_id={editor_id} AND object_id=2"),
+            ("document.read", "cli", "actor_id=53 AND object_id=2"),
+            ("document.save", "cli", f"actor_id={editor_id} AND object_id=2"),
+            ("document.publish", "web", f"actor_id={editor_id} AND object_id=3"),
+            ("space.team.grant", "web", "space_id=5"),
+            ("space.team.revoke", "web", "space_id=1"),
+            ("space.domains", "web", "space_id=1"),
+            ("team.member.set", "web", "related_id=1"),
+            ("team.member.remove", "web", "related_id=1"),
+            ("cli.issue", "cli", "true"),
+            ("cli.revoke", "web", "true"),
+            ("cli.revoke", "cli", "true"),
+            ("space.service.grant", "web", "space_id=1"),
+            ("space.service.revoke", "web", "space_id=1"),
+        ]
+        for action, origin, condition in cases:
+            event_id = int(sql(f"SELECT max(id) FROM phara_audit_events WHERE action='{action}' AND origin='{origin}' AND ({condition});"))
+            events = web(owner_web, f"/api/audit?before={event_id+1}")["events"]
+            event = next(e for e in events if e["id"] == event_id)
+            assert event["action"] == action and event["origin"] == origin and event["actorId"] > 0
+            if condition.startswith("actor_id=53"):
+                assert event["actor"] == "Permissions acceptance"
+    finally:
+        sql("UPDATE phara_accounts SET is_first_admin=false WHERE id=1;")
+    print("PASS audit categories, scoped service identity, per-author grouping and retained/expired boundary markers")
 
 
 if __name__ == "__main__":
