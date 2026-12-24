@@ -105,6 +105,27 @@ def activate_employee(recipient):
     return client
 
 
+def reset_privileged(client, address, secret, last_step):
+    request(browser(), "/api/auth/password-reset", {"email": address}, status=202)
+    token = token_from_mail(address, "password-recovery")
+    payload = {"token": token, "password": NEW_PASSWORD, "confirmation": NEW_PASSWORD}
+    request(browser(), "/api/auth/password-reset/complete", payload)
+    request(browser(), "/api/auth/password-reset/complete", payload, status=400)
+    request(client, "/api/auth/session", status=401)
+    login(browser(), address, PASSWORD, status=401)
+    replacement = browser()
+    assert login(replacement, address, NEW_PASSWORD)["totpRequired"]
+    request(replacement, "/api/auth/session", status=401)
+    request(replacement, "/api/auth/totp", {"code": code(secret, last_step)}, status=401)
+    # A previously accepted future-window code must not become reusable after reset.
+    # Wait until a new code is within the normal +/- one-step verification window.
+    time.sleep(max(0, last_step * 30 + .2 - time.time()))
+    fresh = max(last_step + 1, int(time.time()) // 30)
+    request(replacement, "/api/auth/totp", {"code": code(secret, fresh)})
+    assert request(replacement, "/api/auth/session")["email"] == address
+    return replacement
+
+
 def run():
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise RuntimeError("account acceptance requires the disposable GitHub CI runner")
@@ -212,10 +233,16 @@ def run():
             request(admin, "/api/auth/totp", {"code":code(new_secret, recovery_step+1)})
             assert request(admin, "/api/auth/session")["admin"]
             print("PASS console TOTP recovery and login with replacement secret")
+            invited = reset_privileged(invited, INVITED, owner_secret, owner_step+1)
+            assert request(invited, f"/api/spaces/{space}")["canManage"]
+            admin = reset_privileged(admin, ADMIN, new_secret, recovery_step+1)
+            assert request(admin, "/api/auth/session")["admin"]
+            print("PASS password reset preserves mandatory TOTP for space owner and administrator; old sessions, passwords and replay rejected")
             events = request(admin, "/api/audit")["events"]
             assert any(event["action"] == "account.activate" for event in events)
             assert any(event["action"] == "login" and event["outcome"] == "denied" for event in events)
             assert any(event["action"] == "space.owner" for event in events)
+            assert len({event["objectId"] for event in events if event["action"] == "password_changed"}) == 3
             print("PASS administrator server audit of activation, denied login and ownership")
         finally:
             subprocess.run(["docker", "rm", "-f", NAME], check=False, stdout=subprocess.DEVNULL)
