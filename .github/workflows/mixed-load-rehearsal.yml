@@ -1,0 +1,90 @@
+name: Phara preliminary mixed load
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-mixed-load-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_DB: phara_load_fixture
+          POSTGRES_USER: phara
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --cpus 1 --memory 2g
+          --health-cmd "pg_isready -U phara -d phara_load_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Build release
+        run: docker build --platform linux/amd64 --tag phara:load .
+
+      - name: Full synthetic mixed workload (not formal acceptance)
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_dir="$RUNNER_TEMP/phara-mixed-load"
+          mkdir -m 700 -p "$fixture_dir"
+          cleanup() {
+            if [ -f "$fixture_dir/report.json" ]; then
+              {
+                echo '## Preliminary mixed load, shared CI runner'
+                echo 'This is not the REQ-065/203/204 dedicated-server acceptance.'
+                echo '```json'
+                cat "$fixture_dir/report.json"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            docker rm -f phara-load-rehearsal >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          export DATABASE_URL="postgres://phara:fixture@127.0.0.1:5432/phara_load_fixture?sslmode=disable"
+          export PHARA_AUTH_KEY
+          PHARA_AUTH_KEY="$(openssl rand -base64 32)"
+          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:load migrate
+          docker run --rm --network host -e DATABASE_URL \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$fixture_dir:/fixture" -w /src \
+            golang:1.27-bookworm go run ./cmd/phara-load-fixture -tasks -out /fixture/fixture.json
+          sudo chown "$(id -u):$(id -g)" "$fixture_dir/fixture.json"
+          docker run --rm --network host -e PGPASSWORD=fixture postgres:17.12 \
+            psql -h 127.0.0.1 -U phara -d phara_load_fixture -X -v ON_ERROR_STOP=1 -c 'VACUUM (ANALYZE)'
+          docker run -d --name phara-load-rehearsal --network host --cpus 1 --memory 2g \
+            -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TASKS_ENABLED=1 \
+            -e PHARA_ADDR=127.0.0.1:8081 -e PHARA_BASE_URL=http://127.0.0.1:8081 phara:load serve
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8081/readyz >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8081/readyz >/dev/null
+
+          npm ci --prefix deploy/load --ignore-scripts --no-audit --no-fund
+          browser="$(command -v google-chrome || command -v chromium || true)"
+          if [ -n "$browser" ]; then
+            export PHARA_LOAD_BROWSER="$browser"
+          else
+            npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+          fi
+          export PHARA_LOAD_SERVER_PROFILE="GitHub Actions ubuntu-24.04, shared host $(nproc) logical CPUs, $(awk '/MemTotal/ {printf "%.1f GiB RAM",$2/1024/1024}' /proc/meminfo); app and PostgreSQL independently capped at 1 CPU/2 GiB each; browsers share the same host; disk type unverified"
+          export PHARA_LOAD_URL=http://127.0.0.1:8081
+          export PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json"
+          export PHARA_LOAD_REPORT="$fixture_dir/report.json"
+          export PHARA_LOAD_USERS=50 PHARA_LOAD_WARMUP=60 PHARA_LOAD_SECONDS=600
+          node deploy/load/run.mjs
