@@ -53,6 +53,7 @@ type Editing = {
 type LinkTarget = DocumentLink & { title: string; space: string };
 type LinkSearch = { doc: Editing; from: number; to: number; request: number; timer?: number };
 type Mention = DocumentLink & MentionLocation & { title: string; quote: string };
+type MentionsRequest = Promise<Mention[] | Error>;
 
 const section = document.querySelector<HTMLElement>("#library")!;
 const folderName = document.querySelector<HTMLElement>("#library-folder")!;
@@ -406,16 +407,19 @@ export class Library {
     const navigation = ++this.navigation;
     if (!scope || !await this.canLeave() || this.scope !== scope || navigation !== this.navigation) return;
     try {
-      const detail = await this.api<DocumentDetails>(`${this.path(scope.id)}/documents/${id}`);
+      const path = `${this.path(scope.id)}/documents/${id}`;
+      const detailRequest = this.api<DocumentDetails>(path);
+      const mentions = this.requestMentions(path);
+      const detail = await detailRequest;
       if (scope !== this.scope || navigation !== this.navigation || !await this.canLeave()) return;
       if (scope !== this.scope || navigation !== this.navigation) return;
       if (navigate) await this.loadFolder(detail.folderId, navigation);
       if (scope !== this.scope || navigation !== this.navigation) return;
       if (mention && detail.published) {
-        this.open({ ...detail, canEdit: false, draft: null });
+        this.open({ ...detail, canEdit: false, draft: null }, "", mentions);
         this.highlightMention(detail, mention);
       } else {
-        this.open(detail);
+        this.open(detail, "", mentions);
       }
     } catch (error) {
       if (scope === this.scope && navigation === this.navigation) {
@@ -424,10 +428,11 @@ export class Library {
     }
   }
 
-  private open(detail: DocumentDetails, notice = "") {
+  private open(detail: DocumentDetails, notice = "", prefetched?: MentionsRequest) {
     this.closeEditor();
     const scope = this.scope!;
     const path = `${this.path(scope.id)}/documents/${detail.id}`;
+    const mentions = detail.version ? prefetched ?? this.requestMentions(path) : undefined;
     if (detail.mode === "collaborative" && detail.canEdit) {
       const request = this.editorRequest;
       libraryStatus.textContent = "Подключаем совместный редактор…";
@@ -437,7 +442,7 @@ export class Library {
           return;
         }
         try {
-          this.mount(detail, path, session, notice);
+          this.mount(detail, path, session, notice, mentions);
         } catch (error) {
           session.close();
           throw error;
@@ -460,10 +465,10 @@ export class Library {
       });
       return;
     }
-    this.mount(detail, path, undefined, notice);
+    this.mount(detail, path, undefined, notice, mentions);
   }
 
-  private mount(detail: DocumentDetails, path: string, session?: CollaborativeEditor, notice = "") {
+  private mount(detail: DocumentDetails, path: string, session?: CollaborativeEditor, notice = "", mentions?: MentionsRequest) {
     const source = detail.draft ?? detail.published!;
     const extensions = editorExtensions(path, () => this.openLinkPicker(), Boolean(session));
     if (session) extensions.push(Collaboration.configure({ document: session.document, field: "default" }));
@@ -528,7 +533,7 @@ export class Library {
     panel.hidden = false;
     if (window.matchMedia("(max-width: 720px)").matches) panel.scrollIntoView({ block: "start" });
     if (detail.version) {
-      void this.loadMentions(active, path);
+      void this.loadMentions(active, path, mentions);
       void this.refreshTaskLinks();
     }
     if (active.waiting) void this.refreshPresence(active);
@@ -754,9 +759,16 @@ export class Library {
     }
   }
 
-  private async loadMentions(doc: Editing, path: string) {
+  private requestMentions(path: string): MentionsRequest {
+    // Settle even if navigation changes before the editor mounts.
+    return this.api<Mention[]>(`${path}/mentions`).catch((error: unknown) =>
+      error instanceof Error ? error : new Error("mentions"));
+  }
+
+  private async loadMentions(doc: Editing, path: string, pending?: MentionsRequest) {
     try {
-      const mentions = await this.api<Mention[]>(`${path}/mentions`);
+      const mentions = await (pending ?? this.requestMentions(path));
+      if (mentions instanceof Error) throw mentions;
       if (this.current !== doc) return;
       mentionList.replaceChildren(...mentions.map(mention => {
         const row = document.createElement("li");
