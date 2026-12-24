@@ -50,6 +50,78 @@ def web(token, path, status=200, method="GET", body=None):
         return json.load(response)
 
 
+def verify_domain_and_leader(owner_web, editor_web, editor, editor_id):
+    """Prepare synthetic accounts, then exercise actual owner/administrator/team routes."""
+    domain_web, domain_cli = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    sql(f"""
+        INSERT INTO phara_accounts(id,email,activated_at,totp_secret) OVERRIDING SYSTEM VALUE
+        VALUES (54,'domain-user@other.test',now(),''),(55,'inactive-user@other.test',NULL,'');
+        SELECT setval(pg_get_serial_sequence('phara_accounts','id'),55);
+        INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified)
+        VALUES (decode('{hash_token(domain_web)}','hex'),54,now()+interval '1 hour',false);
+        INSERT INTO phara_cli_connections(account_id,token_hash,expires_at)
+        VALUES (54,decode('{hash_token(domain_cli)}','hex'),now()+interval '1 hour');
+    """)
+    team1, team2 = "/api/auth/teams/1/members", "/api/auth/teams/2/members"
+    domains = "/api/spaces/1/domains"
+    doc = "/api/spaces/1/documents/2"
+    assert sql(f"SELECT is_leader FROM phara_team_members WHERE team_id=1 AND account_id={editor_id}") == "f"
+    web(editor_web, team1, status=404)
+    # Bootstrap the fixture administrator role only for the actual leader designation.
+    sql("UPDATE phara_accounts SET is_first_admin=true WHERE id=1;")
+    try:
+        assert web(owner_web, team2)
+        web(owner_web, team1, method="PUT", body={"email":editor["email"],"leader":True})
+    finally:
+        sql("UPDATE phara_accounts SET is_first_admin=false WHERE id=1;")
+    assert any(member["id"] == editor_id and member["leader"] for member in web(editor_web, team1))
+    web(editor_web, team2, status=404)
+    web(editor_web, team2, method="PUT", body={"email":"domain-user@other.test"}, status=404)
+    web(editor_web, team1, method="PUT", body={"email":"inactive-user@other.test"}, status=404)
+    web(editor_web, team1, method="PUT", body={"email":"domain-user@other.test","leader":True}, status=403)
+    web(editor_web, team1 + f"/{editor_id}", method="DELETE", status=403)
+    web(editor_web, team1, method="PUT", body={"email":"domain-user@other.test"})
+    assert any(member["email"] == "domain-user@other.test" and not member["leader"] for member in web(editor_web, team1))
+    print("PASS administrator sets leader; leader manages only own team and confirmed non-leader accounts")
+    # Team membership without the allowed domain cannot expose documents or tasks.
+    web(domain_web, doc, status=404)
+    web(domain_web, "/api/spaces/1/tasks/2", status=404)
+    cli(domain_cli, "doc", "get", "2", "--json", status=4)
+    assert not any(item["documentId"] == 2 for item in
+                   cli(domain_cli, "search", "--fixture-id=00002", "--exact", "--json")["results"])
+    web(editor_web, domains, method="PUT", body={"domains":["example.test","other.test"]}, status=404)
+    web(owner_web, domains, method="PUT", body={"domains":["example.test","other.test"]})
+    assert web(domain_web, doc)["canEdit"]
+    web(domain_web, "/api/spaces/1/tasks/2")
+    assert cli(domain_cli, "doc", "get", "2", "--json")["id"] == 2
+    web(domain_web, "/api/spaces/4/documents/6001", status=404)
+    cli(domain_cli, "doc", "get", "6001", "--json", status=4)
+    # Domain without a granted team must also deny access, including an already-open session.
+    web(editor_web, team1 + "/54", method="DELETE")
+    web(domain_web, doc, status=404)
+    cli(domain_cli, "doc", "get", "2", "--json", status=4)
+    web(editor_web, team1, method="PUT", body={"email":"domain-user@other.test"})
+    assert web(domain_web, doc)["canEdit"]
+    web(owner_web, domains, method="PUT", body={"domains":["example.test"]})
+    web(domain_web, doc, status=404)
+    web(domain_web, "/api/spaces/1/tasks/2", status=404)
+    cli(domain_cli, "doc", "get", "2", "--json", status=4)
+    assert not any(item["documentId"] == 2 for item in
+                   cli(domain_cli, "search", "--fixture-id=00002", "--exact", "--json")["results"])
+    # The leader cannot change the space policy. The owner can, without acquiring read access.
+    assert web(owner_web, "/api/spaces/1")["settings"]["domains"] == ["example.test"]
+    web(owner_web, doc, status=404)
+    # Restore the original fixture leader membership via actual administrative API.
+    sql("UPDATE phara_accounts SET is_first_admin=true WHERE id=1;")
+    try:
+        web(owner_web, team1, method="PUT", body={"email":editor["email"],"leader":False})
+    finally:
+        sql("UPDATE phara_accounts SET is_first_admin=false WHERE id=1;")
+    web(editor_web, team1, status=404)
+    print("PASS domain and granted team are both required; scoped domain grant, membership and domain revocation take effect in current web/CLI sessions")
+
+
+
 def run(fixture_file):
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise RuntimeError("permissions rehearsal may only run on the isolated GitHub CI release")
@@ -78,6 +150,7 @@ def run(fixture_file):
         (53,decode('{hash_token(service_cli)}','hex'),NULL);
         INSERT INTO phara_team_members(team_id,account_id) VALUES(2,{editor_id});
     """)
+    verify_domain_and_leader(owner_web, editor_web, editor, editor_id)
     assert web(owner_web, "/api/spaces/1")["canManage"]
     web(owner_web, "/api/spaces/1/documents/2", status=404)  # owner is not implicitly a reader
     web(owner_web, "/api/spaces/5/teams/2", method="PUT", body={"role":"reader"})
