@@ -9,8 +9,8 @@ root=${3:?missing release directory}
 exec 9>"$root/.publish.lock"
 flock -x 9
 # Authenticate the content of both platform packages and the latest pointer before publication.
-python3 - "$stage" "$version" "$root" <<'PYTHON'
-import hashlib, json, pathlib, sys
+python3 -I - "$stage" "$version" "$root" <<'PYTHON'
+import base64, hashlib, json, pathlib, sys
 stage, version, root = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3])
 build = int(version.rsplit(".", 1)[1])
 assert 0 < build <= 2100000000
@@ -28,6 +28,7 @@ for platform, filename in (("windows","Phara-Setup.exe"), ("android","Phara.apk"
     meta = catalog[platform]
     assert set(meta) == {"platform","version","build","size","sha256","signature"}
     assert meta["platform"] == platform and meta["version"] == version and meta["build"] == build
+    assert len(base64.b64decode(meta["signature"], validate=True)) in {256,384,512}
     file = stage / filename
     assert file.is_file() and not file.is_symlink() and 0 < meta["size"] <= 512 * 1024 * 1024
     assert file.stat().st_size == meta["size"] and digest(file) == meta["sha256"]
