@@ -6,14 +6,6 @@ const handleChar=(value:string|undefined)=>Boolean(value&&/^[a-zA-Z0-9_]$/.test(
 function valid(text:string[],a:DescriptionAnchor) {
   return a.start>=0 && a.end>a.start && a.end<=text.length && text.slice(a.start,a.end).join("")==="@"+a.handleSnapshot && !handleChar(text[a.end]) && !handleChar(text[a.start-1]) && text[a.start-1]!=="@";
 }
-export function moveDescriptionAnchors(oldValue:string,newValue:string,anchors:DescriptionAnchor[]):DescriptionAnchor[] {
-  if(oldValue===newValue)return anchors;
-  const old=[...oldValue],next=[...newValue];let start=0,endOld=old.length,endNew=next.length;
-  while(start<old.length&&start<next.length&&old[start]===next[start])start++;
-  while(endOld>start&&endNew>start&&old[endOld-1]===next[endNew-1]){endOld--;endNew--;}
-  const delta=endNew-endOld;
-  return anchors.flatMap(a=> a.end<=start ? [a] : a.start>=endOld ? [{...a,start:a.start+delta,end:a.end+delta}] : []).filter(a=>valid(next,a));
-}
 export function sameDescriptionAnchors(a:DescriptionAnchor[]|undefined,b:DescriptionAnchor[]|undefined){return JSON.stringify(a??[])===JSON.stringify(b??[]);}
 function fragments(value:string,anchors:DescriptionAnchor[]|undefined,people:DescriptionPeople|undefined){
   const chars=[...value],result:{text:string;mention?:DescriptionAnchor;person?:PersonRef}[]=[];let at=0;

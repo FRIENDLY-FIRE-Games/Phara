@@ -118,6 +118,8 @@ const taskKindLabels: Record<TaskKind, string> = { task: "Задача", epic: "
 const taskKindObjects: Record<TaskKind, string> = { task: "задачу", epic: "эпик", subtask: "подзадачу" };
 
 const errors: Record<string, string> = {
+  "task-rich-text":"Проверьте форматирование описания задачи.",
+  "task-rich-text-reference":"Упомянутая задача недоступна.",
   "task-field-filter": "Проверьте значение и условие фильтра по полю.",
   "task-field-filter-unavailable": "Поле фильтра больше недоступно. Обновите список и исправьте условие.",
   "task-space-code": "Начните код с латинской буквы. Можно использовать до 16 букв и цифр.",

@@ -1,11 +1,12 @@
 import { Editor,type JSONContent } from "@tiptap/core";
 import {richEditorExtensions,mountRichToolbar,type RichEditorActions} from "./rich-editor.js";
+import {editorMediaExtensions,externalMediaURL,openExternalMedia,internalLinkPattern} from "./editor-media.js";
 import { personMentionExtension,type PeopleDirectory,type PersonMentionAttrs } from "./document-person-mentions.js";
 import { richTaskDirectory, taskMentionExtension,taskMentionAttrs,type TaskMentionRef } from "./task-mentions.js";
 import { type PersonRef,personLabel } from "./person.js";
 
 export type RichBody=JSONContent;
-export function equalRichBody(a?:RichBody|null,b?:RichBody|null){const stable=(v:unknown):unknown=>Array.isArray(v)?v.map(stable):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>[k,stable(x)])):v;return JSON.stringify(stable(a??null))===JSON.stringify(stable(b??null));}
+export function equalRichBody(a?:RichBody|null,b?:RichBody|null){const stable=(v:unknown):unknown=>Array.isArray(v)?v.map(stable):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).filter(([k,x])=>!(["content","marks"].includes(k)&&Array.isArray(x)&&!x.length)&&!(k==="attrs"&&x&&typeof x==="object"&&!Object.keys(x).length)).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>[k,stable(x)])):v;return JSON.stringify(stable(a??null))===JSON.stringify(stable(b??null));}
 export type CompactAnchor={start:number;end:number;accountId:number;handleSnapshot:string};
 export type CompactPeople=Record<string,PersonRef>;
 const empty:JSONContent={type:"doc",content:[{type:"paragraph"}]};
@@ -45,10 +46,10 @@ export function setupCompactEditor(input:HTMLTextAreaElement,space:()=>string|un
  const tasks=richTaskDirectory(space),people=personDirectory(tasks,lookup);let generation=0,dead=false,initial:{text:string;anchors:CompactAnchor[]}|undefined;
   const insert=(editor:Editor,trigger:string)=>{const {$from}=editor.state.selection;const previous=$from.parent.textBetween(0,$from.parentOffset,"\n","\uFFFC");editor.chain().focus().insertContent((previous&&!/[\s(\[{]$/.test(previous)?" ":"")+trigger).run();};
  const actions:RichEditorActions={mentionPerson:editor=>insert(editor,"@"),mentionTask:editor=>insert(editor,"#")};
- const editor=new Editor({element:surface,extensions:richEditorExtensions({profile:"compact",actions,extra:[personMentionExtension(people,tasks),taskMentionExtension(tasks)]}),content:empty,editorProps:{attributes:{class:"compact-prosemirror",role:"textbox","aria-multiline":"true","aria-label":accessibleLabel}},onUpdate(){if(dead)return;initial=undefined;const p=compactProjection(editor.getJSON());input.value=p.text;input.dispatchEvent(new Event("input",{bubbles:true}));}});
+ const editor=new Editor({element:surface,extensions:richEditorExtensions({profile:"compact",actions,link:false,extra:[...editorMediaExtensions(),personMentionExtension(people,tasks),taskMentionExtension(tasks)]}),content:empty,editorProps:{attributes:{class:"compact-prosemirror",role:"textbox","aria-multiline":"true","aria-label":accessibleLabel}},onUpdate({transaction}){if(dead||!transaction.docChanged)return;initial=undefined;const p=compactProjection(editor.getJSON());input.value=p.text;input.dispatchEvent(new Event("input",{bubbles:true}));}});
  const richToolbar=mountRichToolbar(toolbar,()=>editor,{profile:"compact",actions});
- editor.on("selectionUpdate",richToolbar.refresh);editor.on("transaction",richToolbar.refresh);
- const syncBusy=()=>{editor.setEditable(!input.disabled&&!initial);host.classList.toggle("readonly",input.disabled);richToolbar.refresh();};
+
+ const syncBusy=()=>{editor.setEditable(!input.disabled&&!initial,false);host.classList.toggle("readonly",input.disabled);richToolbar.refresh();};
  const monitor=new MutationObserver(syncBusy);monitor.observe(input,{attributes:true,attributeFilter:["disabled"]});
  function set(text:string,anchors:CompactAnchor[]=[],refs?:CompactPeople,body?:RichBody|null){
   const serial=++generation;initial=undefined;people.reset(refs);input.value=text;
@@ -72,7 +73,7 @@ export function renderCompactBody(container:HTMLElement,body:RichBody,people:Com
    let result:Node=document.createTextNode(node.text??"");for(const m of [...(node.marks??[])].reverse()){
     const tag=({bold:"strong",italic:"em",strike:"s",underline:"u",code:"code",highlight:"mark",textStyle:"span",link:"a"} as Record<string,string>)[m.type];if(!tag)continue;const element=document.createElement(tag);if(m.type==="textStyle"&&/^#[a-f0-9]{6}$/i.test(m.attrs?.color??""))element.style.color=m.attrs!.color;
     if(m.type==="highlight"&&/^#[a-f0-9]{6}$/i.test(m.attrs?.color??""))element.style.backgroundColor=m.attrs!.color;
-    if(element instanceof HTMLAnchorElement){const href=m.attrs?.href??"";if(/^\/\?space=\d+&document=\d+$/.test(href)||/^https?:\/\/[^\s]+$/i.test(href)){element.href=href;element.rel="noopener noreferrer";}}
+    if(element instanceof HTMLAnchorElement){const href=m.attrs?.href??"",external=externalMediaURL(href);if(internalLinkPattern.test(href)){element.href=href;}else if(external){element.href=external;element.rel="noopener noreferrer";element.target="_blank";element.title=external;element.dataset.externalLink="";if(["page","image","video"].includes(m.attrs?.preview)){element.dataset.mediaPreview=m.attrs!.preview;element.dataset.mediaHost=new URL(external).hostname;}element.addEventListener("click",event=>{event.preventDefault();openExternalMedia(external,event);});}}
     element.append(result);result=element;
    }return result;
   }

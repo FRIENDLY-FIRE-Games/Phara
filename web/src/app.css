@@ -1720,3 +1720,6 @@ code {
 .editor-media-tools button[aria-pressed="true"] { background:var(--accent-soft); color:var(--accent-hover); border-color:var(--accent); }
 .editor-media-tools button[data-suggested]:not([aria-pressed="true"]) { color:var(--accent-hover); }
 .editor-media-message { color:var(--muted); font-size:.75rem; overflow-wrap:anywhere; }
+
+.compact-rich-render a[data-media-preview] { display:inline-flex; gap:.3em; flex-wrap:wrap; padding:.15em .35em; border-radius:.3em; background:var(--raised); max-width:100%; overflow-wrap:anywhere; }
+.compact-rich-render a[data-media-preview]::after { content:attr(data-media-host); color:var(--muted); font-size:.8em; }

@@ -2,7 +2,7 @@ import { setupCompactEditor,renderCompactBody,type RichBody,type CompactPeople }
 import { personAvatar, personLabel, type PersonRef } from "./person.js";
 import type { Request } from "./library.js";
 import { taskAttachmentList, taskAttachmentUpload, uploadTaskAttachment, type TaskAttachment } from "./task-attachments.js";
-import { taskCommentMentionPicker, mentionLabel, mentionPerson, type MentionRecipient } from "./task-comment-mentions.js";
+import { taskCommentMentionPicker, mentionLabel, type MentionRecipient } from "./task-comment-mentions.js";
 
 type Comment = {
   id: number;
@@ -24,8 +24,6 @@ type Page = { comments: Comment[]; previous: number | null; canWrite: boolean };
 type Discussion = Page & {
   route: string; archived: boolean; loaded: boolean; busy: boolean;
   mentions: MentionRecipient[];
-  draftBody: string;
-  anchors: CommentAnchor[];
   attachmentLimit?: number;
   post?: { body: string; requestId: string; mentionIds: number[]; bodyMentions:CommentAnchor[];bodyRich?:RichBody|null };
   edit?: { id: number; body: string; mentions: MentionRecipient[]; anchors:CommentAnchor[];bodyRich?:RichBody|null };
@@ -34,6 +32,8 @@ type Discussion = Page & {
 };
 
 const errors: Record<string, string> = {
+  "task-rich-text":"Проверьте форматирование комментария и повторите сохранение.",
+  "task-rich-text-reference":"Упомянутая задача недоступна.",
   "task-comment": "Введите непустой комментарий длиной до 4000 символов.",
   "task-comment-conflict": "Комментарий обновился. Проверьте текущий текст перед повторным сохранением.",
   "task-comment-unavailable": "Комментарий уже убран из обсуждения.",
@@ -324,7 +324,7 @@ export function setupTaskDiscussion(api: Request) {
       keepComment(current, comment);
       current.post = undefined;
       create.reset();
-      current.mentions = [];current.anchors=[];current.draftBody="";inlinePicker.clear();
+      current.mentions = [];inlinePicker.clear();
       mentions.replaceChildren(taskCommentMentionPicker(api, current.route, current.mentions));
       message.textContent = "Комментарий отправлен.";
     }, "Не удалось подтвердить отправку. Повторите отправку комментария.");
@@ -339,7 +339,7 @@ export function setupTaskDiscussion(api: Request) {
         if (state && mention !== undefined) void openMention(state, mention);
         return;
       }
-      state = route ? { route, archived, attachmentLimit, loaded: false, busy: false, comments: [], mentions: [], anchors:[],draftBody:"", previous: null, canWrite: false } : undefined;
+      state = route ? { route, archived, attachmentLimit, loaded: false, busy: false, comments: [], mentions: [], previous: null, canWrite: false } : undefined;
       message.textContent = "";
       create.reset();inlinePicker.clear();
       mentions.replaceChildren(...(state ? [taskCommentMentionPicker(api, state.route, state.mentions)] : []));

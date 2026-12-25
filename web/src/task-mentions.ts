@@ -27,7 +27,7 @@ export function richTaskDirectory(space:()=>string|undefined){
   }catch{return;}
  }
  async function batch(){timer=0;resetIfNeeded();const ids=[...pending].slice(0,100);ids.forEach(id=>pending.delete(id));if(!ids.length)return;
-  const data=await request("ids="+ids.join(","));if(destroyed)return;
+  const seq=ticket;const data=await request("ids="+ids.join(","));if(destroyed||seq!==ticket)return;
   for(const id of ids){const task=data?.find(t=>t.id===id);if(task)cache.set(id,task);else cache.delete(id);listeners.get(id)?.forEach(fn=>fn(task));}
   if(pending.size)queue();
  }
