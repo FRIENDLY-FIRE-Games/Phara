@@ -185,6 +185,9 @@ func requireDocumentPeopleClient(ctx context.Context, tx pgx.Tx, r *http.Request
 	if err := requireDocumentTaskClient(ctx, tx, r, id, version, actor); err != nil {
 		return err
 	}
+	if err := requireRichEditorClient(ctx, tx, r, id, version, actor); err != nil {
+		return err
+	}
 	if r.Header.Get("X-Phara-Document-People") == "1" {
 		return nil
 	}

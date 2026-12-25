@@ -1,9 +1,8 @@
 import { nativeSessionHeaders } from "./native-session.js";
 import { Extension, InputRule } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
-import StarterKit from "@tiptap/starter-kit";
 import { documentMentionExtensions } from "./document-person-mentions.js";
-import { documentStructures } from "./document-structures.js";
+import { richEditorExtensions, type RichEditorActions } from "./rich-editor.js";
 
 export type DocumentLink = { spaceId: number; documentId: number };
 export type MentionLocation = { position: number; version: number; syncRevision?: number };
@@ -43,7 +42,7 @@ function parseInteger(value: string | null) {
   return Number.isSafeInteger(number) ? number : undefined;
 }
 
-export function editorExtensions(path: string, openLinks: () => void, collaborative = false) {
+export function editorExtensions(path: string, openLinks: () => void, collaborative = false, actions: RichEditorActions = {}) {
   const imagePrefix = `${path}/images/`;
   const DocumentImage = Image.extend({
     parseHTML() {
@@ -73,22 +72,10 @@ export function editorExtensions(path: string, openLinks: () => void, collaborat
     },
   });
 
-  return [
-    StarterKit.configure({
-      undoRedo: collaborative ? false : {},
-      link: {
-        autolink: false,
-        openOnClick: false,
-        linkOnPaste: false,
-        HTMLAttributes: { target: null, rel: null },
-        isAllowedUri: url => internalDocumentHref.test(url),
-      },
-    }),
-    DocumentImage,
-    LinkShortcut,
-    ...documentMentionExtensions(path),
-    ...documentStructures,
-  ];
+  return richEditorExtensions({profile:"document", collaborative,
+    actions:{...actions,openLink:actions.openLink??openLinks},linkAllowed:url=>internalDocumentHref.test(url),
+    extra:[DocumentImage,LinkShortcut,...documentMentionExtensions(path)],
+  });
 }
 
 export async function uploadDocumentImage(path: string, image: File): Promise<{ src: string }> {
