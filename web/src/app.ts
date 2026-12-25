@@ -9,6 +9,7 @@ import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
 import { setupClientUpdates } from "./client-updates.js";
 import { setupSettingsPages } from "./settings-pages.js";
+import { setupSidebarLayout } from "./sidebar-layout.js";
 import { setupNativeShell } from "./native-shell.js";
 import { bindNativeAccount, nativeAccountID, nativeSessionHeaders } from "./native-session.js";
 
@@ -93,6 +94,7 @@ function show(view: HTMLElement) {
   taskNotifications.setSignedIn(view === account && tasksEnabled);
   if (view !== account) {
     settingsPages.clear();
+    sidebarLayout.clear();
     workspace.identity("");
     workspace.setAdmin(false);
     spaceNavigation.clear();
@@ -152,6 +154,7 @@ const workspace = setupWorkspaceView(view => {
   if (view === "documents") void library.refreshTaskLinks();
 });
 const settingsPages = setupSettingsPages();
+const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
 const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current));
 const library = new Library(api, () => workspace.open("documents", true), id => {
@@ -266,6 +269,7 @@ async function loadAccount() {
   workspace.setTasksEnabled(tasksEnabled);
   workspace.identity(session.email);
   settingsPages.showAccount(session.email, session.admin);
+  sidebarLayout.showAccount(session.email, session.accountId);
   workspace.setAdmin(session.admin);
   show(account);
   cliAccess.showAccount(session.admin);

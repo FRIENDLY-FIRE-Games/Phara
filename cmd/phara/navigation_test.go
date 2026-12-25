@@ -46,9 +46,26 @@ func verifyNavigationPreferences(t *testing.T, ctx context.Context, db *pgxpool.
 	if p := get(1); !reflect.DeepEqual(p.VisibleTabs, []string{"overview", "documents", "tasks"}) || len(p.RecentSpaces) != 0 {
 		t.Fatalf("default navigation: %+v", p)
 	}
-	req(1, "PUT", "/api/auth/navigation/tabs", `{"visibleTabs":["overview","search"]}`, 200)
-	if p := get(1); !reflect.DeepEqual(p.VisibleTabs, []string{"overview", "search"}) {
+	// Legacy persisted preferences can have enabled or disabled top-bar duplicates.
+	// Keep exactly the remaining choices, never re-enable a hidden workspace tab.
+	if _, err := db.Exec(ctx, `INSERT INTO phara_navigation_preferences (account_id,visible_tabs)
+		VALUES (2,ARRAY['documents','notifications','settings']::text[])`); err != nil {
+		t.Fatal(err)
+	}
+	if p := get(1); !reflect.DeepEqual(p.VisibleTabs, []string{"documents"}) {
+		t.Fatalf("legacy tabs were not normalized: %+v", p)
+	}
+	req(1, "PUT", "/api/auth/navigation/tabs", `{"visibleTabs":["overview","search","tasks"]}`, 200)
+	if p := get(1); !reflect.DeepEqual(p.VisibleTabs, []string{"overview", "tasks"}) {
 		t.Fatalf("saved tabs: %+v", p)
+	}
+	var persisted []string
+	if err := db.QueryRow(ctx, `SELECT visible_tabs FROM phara_navigation_preferences WHERE account_id=2`).Scan(&persisted); err != nil || !reflect.DeepEqual(persisted, []string{"overview", "tasks"}) {
+		t.Fatalf("obsolete duplicates were persisted: %v, %v", persisted, err)
+	}
+	req(1, "PUT", "/api/auth/navigation/tabs", `{"visibleTabs":["notifications","search","settings"]}`, 200)
+	if p := get(1); len(p.VisibleTabs) != 0 || p.VisibleTabs == nil {
+		t.Fatalf("legacy-only choices should remain empty: %+v", p)
 	}
 	if p := get(2); !reflect.DeepEqual(p.VisibleTabs, []string{"overview", "documents", "tasks"}) {
 		t.Fatalf("account isolation: %+v", p)

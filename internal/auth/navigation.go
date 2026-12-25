@@ -34,6 +34,19 @@ func validSidebarTabs(tabs []string) bool {
 	return true
 }
 
+// Keep old clients and stored arrays compatible while the top-bar actions are
+// now permanent: only workspace modules belong in configurable sidebar tabs.
+func normalizeSidebarTabs(tabs []string) []string {
+	result := make([]string, 0, len(defaultSidebarTabs))
+	for _, tab := range tabs {
+		switch tab {
+		case "overview", "documents", "tasks":
+			result = append(result, tab)
+		}
+	}
+	return result
+}
+
 func (s *Service) registerNavigation(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth/navigation", s.readNavigation)
 	mux.HandleFunc("PUT /api/auth/navigation/tabs", s.sameOrigin(s.setNavigationTabs))
@@ -57,9 +70,7 @@ func (s *Service) readNavigation(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	if result.VisibleTabs == nil {
-		result.VisibleTabs = []string{}
-	}
+	result.VisibleTabs = normalizeSidebarTabs(result.VisibleTabs)
 	if len(ids) > 0 {
 		rows, err := s.db.Query(ctx, `SELECT p.id FROM unnest($1::bigint[]) WITH ORDINALITY r(id,ord)
             JOIN phara_spaces p ON p.id=r.id
@@ -97,6 +108,7 @@ func (s *Service) setNavigationTabs(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusBadRequest, map[string]string{"error": "navigation-tabs"})
 		return
 	}
+	input.VisibleTabs = normalizeSidebarTabs(input.VisibleTabs)
 	_, err := s.db.Exec(r.Context(), `INSERT INTO phara_navigation_preferences (account_id,visible_tabs)
         VALUES ($1,$2) ON CONFLICT (account_id) DO UPDATE SET visible_tabs=EXCLUDED.visible_tabs`, account.ID, input.VisibleTabs)
 	if err != nil {

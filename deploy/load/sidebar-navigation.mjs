@@ -61,27 +61,120 @@ try {
   await page.keyboard.press("Escape");
   assert.equal(await page.locator("#space-switcher-menu").isVisible(),false);
 
+  // The wide desktop rail can be resized, reduced to icons and restored without
+  // changing the current space or losing access to its menus and configurable modules.
+  const rail=page.locator("#app-rail"), collapse=page.locator("#sidebar-collapse-toggle"), divider=page.locator("#sidebar-resize");
+  const width=async()=>Math.round((await rail.boundingBox()).width);
+  assert.equal(await width(),240);
+  assert.equal(await rail.locator(".rail-brand p").count(),0,"team label must not duplicate the server name");
+  assert.equal(await page.locator(".app-nav [data-sidebar-tab]").count(),3);
+  assert.equal(await page.locator('#sidebar-settings-panel input[name="sidebar-tab"]').count(),3);
+  assert.ok(await page.locator('[data-view="search"]').isVisible());
+  assert.ok(await page.locator("#task-notification-toggle").isVisible());
+  assert.ok(await page.locator('#overview-view [data-open-view="settings"]').isVisible());
+  const grip=await divider.boundingBox();
+  await page.mouse.move(grip.x+grip.width/2,300);
+  await page.mouse.down();
+  await page.mouse.move(grip.x+grip.width/2+80,300,{steps:10});
+  await page.mouse.up();
+  assert.ok(await width()>=319 && await width()<=321,"pointer resize must move the rail boundary");
+  const dragged=await width();
+  await divider.focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await width(),dragged+16);
+  const preferred=await width();
+  assert.equal(Number(await divider.getAttribute("aria-valuenow")),preferred);
+  await page.keyboard.press("End");
+  assert.equal(await width(),Number(await divider.getAttribute("aria-valuemax")));
+  await page.keyboard.press("Home");
+  assert.equal(await width(),Number(await divider.getAttribute("aria-valuemin")));
+  // Reset the preference to the custom width with a drag; clamp without losing it on a narrow window.
+  const minimumGrip=await divider.boundingBox();
+  await page.mouse.move(minimumGrip.x+minimumGrip.width/2,300);
+  await page.mouse.down();
+  await page.mouse.move(minimumGrip.x+minimumGrip.width/2+preferred-Number(await divider.getAttribute("aria-valuemin")),300,{steps:10});
+  await page.mouse.up();
+  assert.equal(await width(),preferred);
+  await collapse.click();
+  assert.ok(await width()<=64);
+  assert.equal(await collapse.getAttribute("aria-expanded"),"false");
+  assert.equal(await divider.isVisible(),false);
+  assert.equal(await page.locator('#space-switcher-toggle #current-space-label').isVisible(),false);
+  assert.ok(await page.locator('#space-switcher-toggle #current-space-emoji').isVisible());
+  assert.equal(await page.locator('.app-nav .rail-label').first().isVisible(),false);
+  assert.ok(await page.getByRole("button",{name:"Документы",exact:true}).isVisible());
+  await nav.click();
+  const menuBounds=await page.locator("#space-switcher-menu").boundingBox();
+  assert.ok(menuBounds && menuBounds.x>await width() && menuBounds.x+menuBounds.width<=1280,"compact spaces menu opens beside the rail");
+  await page.locator(`[data-recent-space="${a.id}"]`).click();
+  await page.locator("#space-switcher-menu").waitFor({state:"hidden"});
+  assert.equal(await current.textContent(),a.name);
+  await config.click();
+  const configBounds=await page.locator("#sidebar-settings-panel").boundingBox();
+  assert.ok(configBounds && configBounds.x>await width() && configBounds.y+configBounds.height<=850,"compact configuration is not clipped");
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await page.locator('#account[data-sidebar-collapsed="true"]:not([hidden])').waitFor();
+  assert.ok(await width()<=64);
+  await collapse.click();
+  assert.equal(await width(),preferred,"expanding restores the previous custom size after reload");
+  await page.setViewportSize({width:760,height:850});
+  await page.waitForFunction(()=>document.querySelector("#app-rail").getBoundingClientRect().width<=280);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"narrow desktop/split window must fit");
+  const [crumbBounds, quickBounds]=await Promise.all([page.locator(".breadcrumb").boundingBox(),page.locator(".header-actions").boundingBox()]);
+  assert.ok(crumbBounds.x+crumbBounds.width<=quickBounds.x+1,"narrow desktop toolbar must not overlap the breadcrumb");
+  await page.setViewportSize({width:1280,height:850});
+  await page.waitForFunction(expected=>Math.round(document.querySelector("#app-rail").getBoundingClientRect().width)===expected,preferred);
+  await collapse.click();
+  await page.setViewportSize({width:390,height:844});
+  await collapse.waitFor({state:"hidden"});
+  await current.waitFor();
+  assert.ok(await page.locator('.app-nav .rail-label').first().isVisible());
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"mobile top navigation remains usable");
+  await page.setViewportSize({width:1280,height:850});
+  await collapse.waitFor();
+  assert.equal(await collapse.getAttribute("aria-expanded"),"false","mobile layout should not overwrite desktop state");
+  await collapse.click();
+  assert.equal(await width(),preferred);
+
+  // The layout is device-local and belongs to the account, not to the underlying session.
+  const otherUser=fixture.users.find(item=>item.role==="editor"&&item.token!==user.token);
+  assert.ok(otherUser);
+  const other=await browser.newContext({viewport:{width:1280,height:850},storageState:await context.storageState()});
+  await other.addCookies([{name:"phara_session",value:otherUser.token,url:origin,httpOnly:true,sameSite:"Strict"}]);
+  const otherPage=await other.newPage();
+  await otherPage.goto(origin);
+  await otherPage.locator('#account:not([hidden])').waitFor();
+  assert.equal(Math.round((await otherPage.locator("#app-rail").boundingBox()).width),240,"stored layout must not leak into another account");
+  await other.close();
+  console.log("PASS pointer and keyboard resize, compact menus, reload, narrow/mobile bounds and account isolation");
+
   await config.click();
   await page.locator('input[name="sidebar-tab"][value="documents"]').uncheck();
-  await page.locator('input[name="sidebar-tab"][value="search"]').check();
+  await page.locator('input[name="sidebar-tab"][value="tasks"]').uncheck();
   await page.waitForFunction(() => document.querySelector("#sidebar-settings-status").textContent === "Сохранено.");
   assert.equal(await page.locator('[data-sidebar-tab="documents"]').isVisible(),false);
-  assert.equal(await page.locator('[data-sidebar-tab="search"]').isVisible(),true);
+  assert.equal(await page.locator('[data-sidebar-tab="tasks"]').isVisible(),false);
+  assert.ok(await page.locator('[data-view="search"]').isVisible());
+  assert.ok(await page.locator("#task-notification-toggle").isVisible());
   await page.waitForFunction(async ids => {
     const response=await fetch("/api/auth/navigation");
     const data=await response.json();
     return JSON.stringify(data.recentSpaces.slice(0,2))===JSON.stringify(ids);
   },[a.id,b.id]);
   const stored=await (await page.request.get(origin+"/api/auth/navigation")).json();
-  assert.ok(!stored.visibleTabs.includes("documents")&&stored.visibleTabs.includes("search"));
+  assert.deepEqual(stored.visibleTabs,["overview"]);
   assert.deepEqual(stored.recentSpaces.slice(0,2),[a.id,b.id]);
   // New browser context simulates another signed-in client, not local storage.
   const second=await browser.newContext({viewport:{width:390,height:844}});
   await second.addCookies([{name:"phara_session",value:user.token,url:origin,httpOnly:true,sameSite:"Strict"}]);
   const mobile=await second.newPage();
   await mobile.goto(origin);
-  await mobile.locator('[data-sidebar-tab="search"]:not([hidden])').waitFor();
+  await mobile.locator('[data-sidebar-tab="overview"]:not([hidden])').waitFor();
   assert.equal(await mobile.locator('[data-sidebar-tab="documents"]').isVisible(),false);
+  assert.equal(await mobile.locator('[data-sidebar-tab="tasks"]').isVisible(),false);
+  assert.ok(await mobile.locator('[data-view="search"]').isVisible());
+  assert.ok(await mobile.locator("#task-notification-toggle").isVisible());
   await mobile.waitForFunction(name=>document.querySelector("#current-space-label").textContent===name,a.name);
   await mobile.locator("#space-switcher-toggle").click();
   assert.equal(await mobile.locator("[data-recent-space]").first().getAttribute("data-recent-space"),String(a.id));
@@ -92,6 +185,16 @@ try {
   await mobile.goto(origin+`/?space=${b.id}`);
   await mobile.waitForFunction(name=>document.querySelector("#current-space-label").textContent===name,b.name);
   await second.close();
+  // An old client saving removed checkboxes must not reintroduce duplicate navigation.
+  const legacy=await context.request.put(origin+"/api/auth/navigation/tabs",{headers:{Origin:origin},data:{visibleTabs:["documents","notifications","settings"]}});
+  assert.ok(legacy.ok());assert.deepEqual((await legacy.json()).visibleTabs,["documents"]);
+  await page.reload();
+  await page.locator('[data-sidebar-tab="documents"]:not([hidden])').waitFor();
+  assert.equal(await page.locator('[data-sidebar-tab="overview"]').isVisible(),false);
+  assert.equal(await page.locator('[data-sidebar-tab="tasks"]').isVisible(),false);
+  assert.equal(await page.locator('.app-nav [data-sidebar-tab]').count(),3);
+  assert.ok(await page.locator('[data-view="search"]').isVisible());
+  assert.ok(await page.locator("#task-notification-toggle").isVisible());
   console.log("PASS sidebar settings persisted across clients, recent spaces order, directory filter and mobile width");
 } finally {
   // Restore fixture navigation so independent browser tests do not inherit custom tabs.

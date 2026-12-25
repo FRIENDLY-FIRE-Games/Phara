@@ -1,5 +1,5 @@
-export type SidebarTab = "overview" | "documents" | "tasks" | "notifications" | "search" | "settings";
-export type View = SidebarTab | "spaces-directory" | "profile" | "account-settings" | "appearance" | "system-console";
+export type SidebarTab = "overview" | "documents" | "tasks";
+export type View = SidebarTab | "notifications" | "search" | "settings" | "spaces-directory" | "profile" | "account-settings" | "appearance" | "system-console";
 export const defaultSidebarTabs: SidebarTab[] = ["overview", "documents", "tasks"];
 
 const viewNames: Record<View, string> = {
@@ -65,7 +65,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
   function applySidebarTabs() {
     for (const button of buttons) {
       const tab = button.dataset.sidebarTab as SidebarTab | undefined;
-      if (tab) button.hidden = !sidebarTabs.has(tab) || (!tasksEnabled && (tab === "tasks" || tab === "notifications"));
+      if (tab) button.hidden = !sidebarTabs.has(tab) || (!tasksEnabled && tab === "tasks");
     }
   }
   const open = (view: View, focus = false) => {
