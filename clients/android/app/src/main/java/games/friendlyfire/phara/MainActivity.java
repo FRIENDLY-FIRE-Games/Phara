@@ -64,7 +64,6 @@ public final class MainActivity extends Activity {
     private LinearLayout toolbar,tabs;
     private HorizontalScrollView tabScroll;
     private Button appMenu,serverMenu,plus;
-    private TextView originLabel;
     private LiveTab visible;
     private LiveTab pickerTab;
     private ValueCallback<Uri[]> chooseFiles;
@@ -122,10 +121,7 @@ public final class MainActivity extends Activity {
         toolbar.addView(appMenu,new LinearLayout.LayoutParams(dp(42),dp(44)));
         serverMenu.setSingleLine(true);serverMenu.setEllipsize(android.text.TextUtils.TruncateAt.END);
         toolbar.addView(serverMenu,new LinearLayout.LayoutParams(0,dp(44),1));
-        toolbar.addView(plus,new LinearLayout.LayoutParams(dp(42),dp(44)));
         root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(44)));
-        originLabel=new TextView(this);originLabel.setTextColor(TEXT);originLabel.setTextSize(11);originLabel.setSingleLine(true);originLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);originLabel.setPadding(dp(12),0,dp(12),dp(4));originLabel.setBackgroundColor(BAR);
-        root.addView(originLabel,new LinearLayout.LayoutParams(-1,-2));
         tabs=new LinearLayout(this);tabs.setGravity(Gravity.CENTER_VERTICAL);tabs.setPadding(dp(4),0,dp(4),0);
         tabScroll=new HorizontalScrollView(this);tabScroll.setHorizontalScrollBarEnabled(false);tabScroll.setBackgroundColor(BAR);tabScroll.addView(tabs,new FrameLayout.LayoutParams(-2,-2));
         root.addView(tabScroll,new LinearLayout.LayoutParams(-1,dp(42)));
@@ -149,7 +145,7 @@ public final class MainActivity extends Activity {
     private void chooser(){registry.active=null;screen("Выберите сервер Phara\n\nСначала добавьте адрес сервера, затем войдите в свой аккаунт.","Добавить сервер",this::promptServer);save();}
     private void renderToolbar(){
         NativeRegistry.Server server=registry.server(registry.active);
-        serverMenu.setText(server==null?"Сервер ▾":server.label+" ▾");originLabel.setText(server==null?"":server.origin);originLabel.setVisibility(server==null?View.GONE:View.VISIBLE);
+        serverMenu.setText(server==null?"Сервер ▾":server.label+" ▾");
         plus.setEnabled(!preparing&&!probing&&!installGuard&&server!=null&&supported(server)&&server.tabs.size()<NativeRegistry.MAX_TABS);
         appMenu.setEnabled(!preparing&&!probing&&!installGuard);serverMenu.setEnabled(!preparing&&!installGuard);
         tabs.removeAllViews();tabScroll.setVisibility(server==null?View.GONE:View.VISIBLE);
@@ -163,6 +159,7 @@ public final class MainActivity extends Activity {
             Button close=button("×","Закрыть "+tab.title);close.setEnabled(!preparing&&!probing&&!installGuard);close.setTextSize(17);close.setOnClickListener(v->closeTab(server,tab));row.addView(close,new LinearLayout.LayoutParams(dp(35),dp(40)));
             tabs.addView(row,new LinearLayout.LayoutParams(-2,dp(40)));
         }
+        tabs.addView(plus,new LinearLayout.LayoutParams(dp(42),dp(40)));
     }
     private void showApplicationMenu(){
         String[] actions={"Обновить активную вкладку","Проверить обновления приложения","О приложении"};

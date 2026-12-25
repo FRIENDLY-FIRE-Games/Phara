@@ -23,11 +23,12 @@ function setWorking(value){working=value;document.body.dataset.shellBusy=String(
 async function run(action){if(working)return;setWorking(true);showMessage("");try{return await action();}catch(error){showMessage(human(error));if(!panel&&!hasPage())await choosePanel("connection");$("connection-error").textContent=human(error);}finally{setWorking(false);}}
 async function choosePanel(next){
   panel=next;
+  $("shell-surface").dataset.panel=next||"";
   $("app-panel").hidden=next!=="app";
   $("server-panel").hidden=next!=="servers";
   $("connection-panel").hidden=next!=="connection";
   $("layout-panel").hidden=next!=="layout";
-  $("app-menu").setAttribute("aria-expanded",String(next==="app"));
+  $("app-menu").setAttribute("aria-expanded",String(next==="app"||next==="layout"));
   $("server-menu").setAttribute("aria-expanded",String(next==="servers"));
   $("layout-menu").setAttribute("aria-expanded",String(next==="layout"));
   const canShowPage=hasPage();
@@ -186,13 +187,12 @@ function render(){
   const server=active();document.documentElement.dataset.theme=state.theme==="light"?"light":"dark";
   if(state.prepareFocus&&gesture)cancelGesture();
   if(state.prepareFocus&&panel){
-    panel=null;$("app-panel").hidden=$("server-panel").hidden=$("connection-panel").hidden=$("layout-panel").hidden=true;
+    panel=null;$("shell-surface").dataset.panel="";$("app-panel").hidden=$("server-panel").hidden=$("connection-panel").hidden=$("layout-panel").hidden=true;
     $("app-menu").setAttribute("aria-expanded","false");$("server-menu").setAttribute("aria-expanded","false");$("layout-menu").setAttribute("aria-expanded","false");
     $("shell-surface").hidden=true;$("dock-canvas").hidden=false;
   }
   $("server-name").textContent=server?.label||"Сервер";
-  $("server-origin").textContent=server?.origin||"Не выбран";
-  $("server-menu").title=server?.origin||"Выберите сервер";
+  $("server-menu").title=server?.label||"Выберите сервер";
   $("app-menu").disabled=$("server-menu").disabled=Boolean(state.prepareFocus);
   $("layout-menu").disabled=!server||state.busy;
   $("add-tab").disabled=!server||state.busy;

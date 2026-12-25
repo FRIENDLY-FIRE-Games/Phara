@@ -1306,7 +1306,12 @@ code {
 /* Resizable desktop rail. Narrow/mobile screens retain their existing top navigation. */
 .sidebar-collapse-toggle, .sidebar-resize { display: none; }
 @media (min-width: 721px) {
-  .app-rail { z-index: 4; min-inline-size: 0; }
+  .app-rail { z-index: 4; min-inline-size: 0; padding-block-start: 0; }
+  /* Continue the app-header divider across the logo rail at the same height. */
+  .rail-brand { display: flex; align-items: center; flex: 0 0 var(--header-height);
+    margin-inline: -.7rem; padding: 0 1.05rem; border-block-end: 1px solid var(--edge);
+  }
+  .rail-content { padding-block-start: .45rem; }
   .sidebar-resize {
     position: absolute; z-index: 1; inset-block: 0; inset-inline-end: -.3rem;
     display: block; inline-size: .6rem; cursor: col-resize; touch-action: none;
@@ -1336,7 +1341,7 @@ code {
   #account[data-sidebar-collapsed="true"] { --rail-width: 3.75rem; }
   #account[data-sidebar-collapsed="true"] .app-rail { padding-inline: .35rem; }
   #account[data-sidebar-collapsed="true"] .sidebar-collapse-toggle svg { transform: rotate(180deg); }
-  #account[data-sidebar-collapsed="true"] .rail-brand { display: grid; place-items: center; padding: .15rem 0 .45rem; }
+  #account[data-sidebar-collapsed="true"] .rail-brand { display: grid; place-items: center; margin-inline: -.35rem; padding: 0 .35rem; }
   #account[data-sidebar-collapsed="true"] .brand-button { justify-content: center; inline-size: 100%; padding: .28rem 0; min-block-size: 2.3rem; font-size: 1.55rem; }
   #account[data-sidebar-collapsed="true"] :is(.rail-brand-text, .rail-label, .space-switcher-label strong, #current-space-label, #space-switcher-toggle > .icon-chevron) { display: none; }
   #account[data-sidebar-collapsed="true"] #space-switcher-toggle { display: grid; place-items: center; grid-template-columns: minmax(0,1fr); min-block-size: 2.65rem; padding: .45rem 0; }
