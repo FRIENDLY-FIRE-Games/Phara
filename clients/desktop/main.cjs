@@ -271,6 +271,9 @@ shellHandler("remove",id=>runExclusive(async()=>{
   registry.removeServer(server);
   try{await persist();}catch(error){registry.state.servers=before;registry.state.retiredProfiles=retired;registry.state.activeServerId=active;throw error;}
   validated.delete(server.id);epochs.delete(server.id);
+  // The retired profile is durable now. Hide its guests immediately and keep the
+  // exclusive operation busy until every WebContents has closed and cleanup succeeds.
+  layout();
   for(const entry of list)await destroyEntry(entry);
   // Exactly the removed profile; the durable tombstone retries cleanup after a crash/failure.
   try{await clearRetired(server);}

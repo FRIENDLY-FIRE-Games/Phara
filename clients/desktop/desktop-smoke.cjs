@@ -201,8 +201,19 @@ async function run(){
   assert.equal(restoredLayout.splitters[0].axis,"y");assert.equal(restoredLayout.splitters[0].ratio,.5);assert.equal(restoredLayout.primaryGroupId,retainedLayout.primaryGroupId);
   const restoredAlpha=await guestFor(a,2);for(const g of restoredAlpha)await waitFor(()=>guestEval(g.id,"window.__bridge"));
   await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Beta"}).click();await waitActive(betaState.id,betaState.activeTabId);
-  await shell.locator("#server-menu").click();await shell.locator('button[aria-label="Удалить Alpha"]').click();await waitFor(async()=>!(await readState()).servers.some(s=>s.origin===a));assert.equal((await readState()).servers.length,1);
+  await shell.locator("#server-menu").click();await shell.locator('button[aria-label="Удалить Alpha"]').click();
+  // Registry removal/tombstone precede asynchronous native closure and profile cleanup.
+  // Do not mistake this transient state for completion of the exclusive remove request.
+  const removed=await waitFor(async()=>{
+    const state=await readState();return !state.busy&&!state.dragging&&state.servers.length===1&&state.activeServerId===betaState.id&&state.servers[0].activeTabId===betaState.activeTabId&&state.servers[0].ready&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")?state:null;
+  });
+  assert.equal(removed.error,"");assert.equal(removed.servers.length,1);assert.equal(removed.servers[0].origin,b);
+  const closed=await app.evaluate(({webContents},ids)=>ids.every(id=>!webContents.fromId(id)||webContents.fromId(id).isDestroyed()),restoredAlpha.map(g=>g.id));
+  assert.equal(closed,true,"remove must complete only after every retired guest is destroyed");
   assert.ok((await guests()).every(g=>!g.url.startsWith(a)));
+  assert.equal((await guestFor(b,1))[0].id,restoredBeta.id,"removal must keep the other server guest alive");
+  const persisted=JSON.parse(await fs.readFile(path.join(profile,"multi-server-v1.json"),"utf8"));
+  assert.deepEqual(persisted.servers.map(server=>server.origin),[b]);assert.equal(persisted.activeServerId,betaState.id);assert.deepEqual(persisted.retiredProfiles,[],"completed remove must include durable profile cleanup");
   console.log("PASS real Electron chooser, exact-origin TLS probes, same-host/different-port profiles, tab and dock-layout restore/close guards, scoped session invalidation, update action, local removal");
  }catch(error){console.error("Failed Electron smoke",error);if(app)try{app.process().kill();}catch{};throw error;}
  finally{if(app)await Promise.race([app.close().catch(()=>{}),new Promise(resolve=>setTimeout(()=>{try{app.process().kill();}catch{};resolve();},4000))]);for(const server of servers){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}await fs.rm(temp,{recursive:true,force:true}).catch(()=>{});clearTimeout(hardDeadline);}
