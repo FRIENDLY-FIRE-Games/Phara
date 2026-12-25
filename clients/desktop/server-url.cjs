@@ -34,6 +34,7 @@ async function probeServer(raw,{fetcher=fetch, signal=AbortSignal.timeout(10000)
   try {
     response=await fetcher(`${origin}/api/client-info`,{method:"GET",headers:{Accept:"application/json"},credentials:"omit",redirect:"error",cache:"no-store",signal});
   } catch { throw new Error("server-unreachable"); }
+  if (response.status>=500 || response.status===429) throw new Error("server-unreachable");
   if (response.status===404) throw new Error("server-protocol-missing");
   if (!response.ok || response.redirected || !response.body || !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type")||"")) throw new Error("server-unsupported");
   const parts=[];

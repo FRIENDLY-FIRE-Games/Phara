@@ -322,6 +322,8 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
   function focusCard(id: number) { if (!root.hidden) (surface.querySelector<HTMLElement>(`[data-timeline-open="${id}"]`) ?? feedback).focus({preventScroll:true}); }
   return {
     feedback, showMessage, focusCard,
+    location() { return initialized ? { expanded: [...expanded], origin, scale } : undefined; },
+    restoreLocation(value: {expanded: number[]; origin: number; scale: number}) { expanded = new Set(value.expanded); scale = value.scale; zoom.value = String(scale); initialized = true; jump(value.origin); },
     setBusy(value: boolean) { busy=value; if(value)cancelDrag(); updateControls(); },
     render(value?: TimelineScope) {
       root.hidden = !value;

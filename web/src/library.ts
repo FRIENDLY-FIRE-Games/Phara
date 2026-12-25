@@ -288,6 +288,10 @@ export class Library {
     return this.flush();
   }
 
+  location() { return { document: this.current?.detail.id, folder: this.folder?.id }; }
+
+  async restoreFolder(id: number) { await this.browse(id); }
+
   async follow(id: number, mention?: MentionLocation) {
     await this.selectDocument(id, true, mention);
   }

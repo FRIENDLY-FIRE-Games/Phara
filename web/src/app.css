@@ -1550,3 +1550,19 @@ code {
 #task-inline-create .task-create-chips { order:-1; display:flex; flex-wrap:wrap; gap:.3rem; }
 #task-inline-create .task-create-chip { max-inline-size:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:.12rem .38rem; min-block-size:1.55rem; background:var(--raised); border:1px solid var(--edge); color:var(--muted); }
 #task-inline-create .task-create-chip[aria-expanded="true"] { border-color:var(--accent); color:var(--accent-hover); }
+
+/* Never render a prior account or private workspace content before session validation. */
+.boot-shell { display:grid; grid-template-columns:15rem minmax(0,1fr); min-height:100svh; color:var(--ink); background:var(--surface); }
+.boot-shell[hidden],#boot-retry[hidden] { display:none; }
+.boot-rail { background:var(--sidebar); padding:1.6rem; border-inline-end:1px solid var(--edge); }
+.boot-main { padding:0 2rem 2rem; min-width:0; }
+.boot-header { height:3.75rem; border-block-end:1px solid var(--edge); margin-bottom:2rem; }
+.boot-main h1 { font-size:1.4rem; margin-bottom:1.6rem; }
+.boot-line { height:1rem; margin-block:1.2rem; border-radius:.3rem; background:var(--raised); opacity:.65; }
+.boot-line.short { width:48%; margin-block-start:2rem; }
+.boot-lines { max-width:32rem; }
+.boot-lines .boot-line:nth-child(2) { width:78%; }
+.boot-lines .boot-line:nth-child(3) { width:56%; }
+#boot-retry { position:fixed; z-index:12; left:50%; bottom:1.6rem; transform:translateX(-50%); width:min(30rem,calc(100vw - 2rem)); padding:1rem; border:1px solid var(--edge); border-radius:.5rem; background:var(--surface); box-shadow:0 .4rem 1.5rem #0005; }
+#boot-retry p { margin:0 0 .6rem; }
+@media (max-width:720px) { .boot-shell { grid-template-columns:1fr; } .boot-rail { display:none; } .boot-main { padding-inline:1rem; } }
