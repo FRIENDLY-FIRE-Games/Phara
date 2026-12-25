@@ -1,7 +1,7 @@
 "use strict";
 const api=window.pharaDesktop;
 const $=id=>document.getElementById(id);
-let state={servers:[],activeServerId:null}, panel=null, confirmToken=null, renameId=null, working=false, gesture=null, suppressClickUntil=0;
+let state={servers:[],activeServerId:null}, panel=null, confirmToken=null, renameId=null, working=false, gesture=null, suppressClickUntil=0, headerKey=null, dockKey=null;
 const errors={
   "invalid-address":"Укажите HTTPS-адрес сервера без пути, логина, параметров или фрагмента.",
   "server-unreachable":"Сервер недоступен. Проверьте адрес, сеть и HTTPS-сертификат.",
@@ -55,7 +55,11 @@ function renderTab(server,group,tab){
 }
 async function moveBack(server,tab){const primary=server.geometry.groups.find(group=>group.primary);await choosePanel(null);await api.moveTab(server.id,tab.id,primary.id,"center",primary.tabs.length);}
 function renderDock(server){
-  const canvas=$("dock-canvas"),geometry=server?.geometry;canvas.replaceChildren();canvas.hidden=Boolean(panel)||!geometry;
+  const canvas=$("dock-canvas"),geometry=server?.geometry;canvas.hidden=Boolean(panel)||!geometry;
+  // Unrelated notifications (theme, updates, duplicate resize) must not detach
+  // a live pointer/focused control before pointerdown or during keyboard input.
+  const key=JSON.stringify([server?.id,geometry,server?.tabs,state.busy]);
+  if(key===dockKey)return;dockKey=key;canvas.replaceChildren();
   if(!geometry)return;
   for(const pane of geometry.panes){
     const area=document.createElement("section");area.className=`dock-pane${pane.focused?" focused":""}`;area.dataset.paneId=pane.id;rectStyle(area,pane.rect);
@@ -181,8 +185,9 @@ function recoverCapture(g,event){
   return true;
 }
 function beginGesture(event){
-  if(event.button!==0||gesture||working||state.busy||panel)return;
-  const grip=event.target.closest("[data-dock-tab]"),handle=event.target.closest("[data-split-id]"),server=active();if(!server||(!grip&&!handle))return;
+  const grip=event.target.closest("[data-dock-tab]"),handle=event.target.closest("[data-split-id]"),server=active();if(!grip&&!handle)return;
+  if(event.button!==0||gesture||working||state.busy||panel||!server){document.body.dataset.dockStartIgnored=JSON.stringify({button:event.button,gesture:Boolean(gesture),working,busy:state.busy,panel,server:Boolean(server)});return;}
+  delete document.body.dataset.dockStartIgnored;
   const split=handle?server.geometry.splitters.find(item=>item.id===handle.dataset.splitId):null;if(handle&&!split)return;
   event.preventDefault();
   const g={kind:grip?"tab":"split",token:crypto.randomUUID(),width:innerWidth,height:innerHeight,serverId:server.id,tabId:grip?.dataset.dockTab,splitId:split?.id,pointerId:event.pointerId,x:event.clientX,y:event.clientY,moved:false,target:null,ratio:split?.ratio,trace:[]};
@@ -249,11 +254,14 @@ function render(){
   $("add-tab").disabled=!server||state.busy;
   $("reload").disabled=!server||state.busy;
   $("check-updates").disabled=!server?.ready||state.busy;
-  const tabs=$("tab-strip"),plus=$("add-tab"),scroll=tabs.scrollLeft;tabs.replaceChildren();
-  const primary=server?.geometry?.groups.find(group=>group.primary);
-  tabs.dataset.groupId=primary?.id||"";
-  if(primary)for(const id of primary.tabs){const tab=tabById(server,id);if(tab)tabs.append(renderTab(server,primary,tab));}
-  tabs.append(plus);tabs.scrollLeft=scroll;renderDock(server);renderLayoutPanel(server);
+  const tabs=$("tab-strip"),plus=$("add-tab"),primary=server?.geometry?.groups.find(group=>group.primary);
+  const key=JSON.stringify([server?.id,primary?.id,primary?.activeTabId,primary?.tabs.map(id=>tabById(server,id)),state.busy]);
+  if(key!==headerKey){
+    headerKey=key;const scroll=tabs.scrollLeft;tabs.replaceChildren();tabs.dataset.groupId=primary?.id||"";
+    if(primary)for(const id of primary.tabs){const tab=tabById(server,id);if(tab)tabs.append(renderTab(server,primary,tab));}
+    tabs.append(plus);tabs.scrollLeft=scroll;
+  }
+  renderDock(server);renderLayoutPanel(server);
   const list=$("server-list"); list.replaceChildren();
   for(const item of state.servers){
     const row=document.createElement("div");row.className="server-row";
