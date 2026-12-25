@@ -60,6 +60,10 @@ async function run(){
   await waitFor(()=>shell.locator(".native-tab-emoji").count().then(n=>n===0));
   console.log("PASS real Electron native custom emoji thumbnail and Unicode fallback");
   await shell.locator("#add-tab").click();const alpha=await guestFor(a,2);const second=alpha.find(g=>g.id!==first.id);await waitFor(()=>guestEval(second.id,"window.__bridge"));assert.equal(await guestEval(second.id,"localStorage.getItem('canary')"),"Alpha");
+  assert.equal(await guestEval(second.id,"new URL(location.href).searchParams.get('service')"),"launcher","native + opens the launcher route, legacy guest may still open its directory");
+  await guestEval(second.id,"window.pharaShell.reportContext({signedIn:true,service:'launcher',spaceId:9,title:'Private',emoji:'📁'})");
+  await waitFor(async()=>{const state=await readState();const tab=state.servers.find(s=>s.origin===a).tabs[1];return tab.title==="Приложения"&&tab.spaceId===null&&!tab.emojiPNG;});
+  await guestEval(second.id,"window.pharaShell.reportContext({signedIn:true,service:'workspace',spaceId:9,title:'Alpha Space',emoji:'📁'})");
   console.log("Adding Beta");await add(b);console.log("Beta opened");const beta=(await guestFor(b,1))[0];assert.equal(await guestEval(beta.id,"localStorage.getItem('canary')"),"Beta");
   assert.equal(await shell.locator("#tab-strip .tab").count(),1,"foreign tabs are not mixed into current server");
   assert.ok(traffic.filter(r=>r.path==="/api/client-info").every(r=>!r.cookie),"probes never send cookies");

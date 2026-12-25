@@ -1,9 +1,10 @@
 import { emojiImageURL,isCustomEmoji } from "./emoji-picker.js";
 import { nativeSessionHeaders } from "./native-session.js";
+import { launcherRequested, type ServiceSurface } from "./service-launcher.js";
 
 // Optional, narrow bridge supplied by the sandboxed native shell. Plain browsers
 // and older installed clients continue to run without this integration.
-type TabContext = { signedIn: boolean; spaceId?: number; title?: string; emoji?: string; emojiPNG?:string };
+type TabContext = { signedIn: boolean; service?: ServiceSurface; spaceId?: number; title?: string; emoji?: string; emojiPNG?:string };
 type ShellSpace = { id: number; name: string; emoji?: string };
 type DesktopShell = {
   reportContext(context: TabContext): void | Promise<void>;
@@ -22,7 +23,7 @@ export function setupNativeShell(callbacks: Callbacks) {
   const desktop = native.pharaShell;
   const android = !desktop ? native.pharaShellAndroid : undefined;
   const available = Boolean(desktop || android);
-  let signedIn = false;
+  let signedIn = false; let service: ServiceSurface = launcherRequested() ? "launcher" : "workspace";
   let space: ShellSpace | undefined;
   let last = "";
   let iconKey="",iconPNG:string|undefined,iconGeneration=0;
@@ -55,7 +56,7 @@ export function setupNativeShell(callbacks: Callbacks) {
     }finally{image.close();}
   }
   function refreshIcon(){
-    const next=available&&signedIn&&space?emojiImageURL(space.emoji??"")??"":"";
+    const next=available&&signedIn&&service==="workspace"&&space?emojiImageURL(space.emoji??"")??"":"";
     if(next===iconKey)return;
     iconKey=next;iconPNG=undefined;const generation=++iconGeneration;
     if(next)void thumbnail(next).then(value=>{if(generation===iconGeneration&&signedIn&&iconKey===next){iconPNG=value;report();}}).catch(()=>{});
@@ -64,7 +65,9 @@ export function setupNativeShell(callbacks: Callbacks) {
     if (!available) return;
     const context: TabContext = {
       signedIn,
-      ...(signedIn && space ? {spaceId: space.id, title: space.name, emoji: isCustomEmoji(space.emoji??"") ? "🖼️" : space.emoji || "📁",...(iconPNG?{emojiPNG:iconPNG}:{})} : {}),
+      ...(signedIn && service === "launcher" ? {service, title:"Приложения", emoji:""} : {}),
+      ...(signedIn && service === "workspace" ? {service} : {}),
+      ...(signedIn && service === "workspace" && space ? {spaceId: space.id, title: space.name, emoji: isCustomEmoji(space.emoji??"") ? "🖼️" : space.emoji || "📁",...(iconPNG?{emojiPNG:iconPNG}:{})} : {}),
     };
     const key = JSON.stringify(context);
     if (last === key) return;
@@ -114,7 +117,8 @@ export function setupNativeShell(callbacks: Callbacks) {
     available,
     get newTab() { return available && new URLSearchParams(location.search).get("nativeTab") === "new"; },
     setSignedIn(value: boolean) { signedIn = value; space = undefined; refreshIcon(); report(); },
-    setSpace(value?: ShellSpace) { space = value; refreshIcon(); if (signedIn && value) restoreRoute(value.id); report(); },
+    setService(value: ServiceSurface) { service = value; refreshIcon(); report(); },
+    setSpace(value?: ShellSpace) { space = value; refreshIcon(); if (signedIn && value && service === "workspace") restoreRoute(value.id); report(); },
     async prepareSessionEnd() {
       if (!available) return true;
       try {

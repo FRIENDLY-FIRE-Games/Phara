@@ -7,7 +7,7 @@ const SCHEMA=1, MAX_SERVERS=20, MAX_TABS=24, MAX_LIVE=8;
 const uuid=value=>typeof value==="string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value);
 const safeSpace=value=>Number.isSafeInteger(value)&&value>0;
 function makeRegistry(){return {schemaVersion:SCHEMA,activeServerId:null,servers:[],retiredProfiles:[]};}
-function makeTab(){return {id:randomUUID(),title:"Новое пространство",emoji:"",spaceId:null};}
+function makeTab(launcher=false){return {id:randomUUID(),title:launcher?"Приложения":"Новое пространство",emoji:"",spaceId:null,...(launcher?{service:"launcher"}:{})};}
 function partition(server){
   if (server.profileId==="legacy") {
     if (server.origin!==OFFICIAL_ORIGIN) throw new Error("invalid-legacy-profile");
@@ -29,7 +29,7 @@ function sanitizeState(value){
     for(const tab of record.tabs){
       if(!tab||!uuid(tab.id)||tabs.has(tab.id)||tabs.size>=MAX_SERVERS*MAX_TABS)throw new Error("invalid-registry");
       tabs.add(tab.id);
-      server.tabs.push({id:tab.id,spaceId:safeSpace(tab.spaceId)?tab.spaceId:null,title:cleanText(tab.title,100)||"Новое пространство",emoji:cleanText(tab.emoji,16)});
+      server.tabs.push({id:tab.id,spaceId:tab.service==="launcher"?null:safeSpace(tab.spaceId)?tab.spaceId:null,title:tab.service==="launcher"?"Приложения":cleanText(tab.title,100)||"Новое пространство",emoji:tab.service==="launcher"?"":cleanText(tab.emoji,16),...(tab.service==="launcher"?{service:"launcher"}:{})});
     }
     if(!server.tabs.length)server.tabs.push(makeTab());
     server.activeTabId=server.tabs.some(t=>t.id===record.activeTabId)?record.activeTabId:server.tabs[0].id;
@@ -77,10 +77,10 @@ class Registry{
   get(id){return uuid(id)?this.state.servers.find(s=>s.id===id):undefined;}
   tab(server,id){return uuid(id)?server?.tabs.find(t=>t.id===id):undefined;}
   activate(server,tab){if(!this.get(server.id)||!this.tab(server,tab.id))throw new Error("unknown-tab");this.state.activeServerId=server.id;server.activeTabId=tab.id;Dock.setActive(server.layout,tab.id);server.lastUsed=Date.now();}
-  addTab(server){if(server.tabs.length>=MAX_TABS)throw new Error("tab-limit");const tab=makeTab();server.tabs.push(tab);Dock.addTab(server.layout,tab.id);return tab;}
+  addTab(server){if(server.tabs.length>=MAX_TABS)throw new Error("tab-limit");const tab=makeTab(true);server.tabs.push(tab);Dock.addTab(server.layout,tab.id);return tab;}
   removeTab(server,tab){
     const group=Dock.removeTab(server.layout,tab.id);server.tabs=server.tabs.filter(t=>t.id!==tab.id);
-    if(!server.tabs.length){const fresh=makeTab();server.tabs.push(fresh);server.layout=Dock.defaultLayout([fresh.id],fresh.id);server.activeTabId=fresh.id;}
+    if(!server.tabs.length){const fresh=makeTab(true);server.tabs.push(fresh);server.layout=Dock.defaultLayout([fresh.id],fresh.id);server.activeTabId=fresh.id;}
     else if(server.activeTabId===tab.id){server.activeTabId=group.activeTabId||Dock.groupById(server.layout,server.layout.primaryGroupId).activeTabId||server.tabs[0].id;Dock.setActive(server.layout,server.activeTabId);}
   }
   removeServer(server){
@@ -100,5 +100,5 @@ class Registry{
     this.writes=next;return next;
   }
 }
-function restoreUrl(server,tab){return `${server.origin}/${safeSpace(tab.spaceId)?`?space=${tab.spaceId}`:"?nativeTab=new"}&nativeInstance=${tab.id}`;}
+function restoreUrl(server,tab){return `${server.origin}/${tab.service==="launcher"?"?nativeTab=new&service=launcher":safeSpace(tab.spaceId)?`?space=${tab.spaceId}`:"?nativeTab=new"}&nativeInstance=${tab.id}`;}
 module.exports={Registry,partition,restoreUrl,sanitizeState,uuid,safeSpace,MAX_LIVE};

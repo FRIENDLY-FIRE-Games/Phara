@@ -322,7 +322,8 @@ ipcMain.on("phara:tab-context",(event,input)=>{
   // While signed out preserve the last safe workspace route for re-login; the displayed tab is still a login tab.
   const title=context.signedIn?(context.title||"Новое пространство"):"Вход",emoji=context.signedIn?context.emoji:"";
   const spaceId=context.signedIn?context.spaceId:entry.tab.spaceId;
-  if(entry.tab.title!==title||entry.tab.emoji!==emoji||entry.tab.spaceId!==spaceId){Object.assign(entry.tab,{title,emoji,spaceId});persistContext();notify();}
+  const service=context.signedIn?context.service:entry.tab.service;
+  if(entry.tab.title!==title||entry.tab.emoji!==emoji||entry.tab.spaceId!==spaceId||entry.tab.service!==service){Object.assign(entry.tab,{title,emoji,spaceId,service});persistContext();notify();}
   else if(imageChanged)notify();
   // Login is revalidated by the web UI on focus. Broadcast only explicit logout; startup context can be transient.
 });

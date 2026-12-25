@@ -7,6 +7,7 @@ import { setupDocumentSearch } from "./document-search.js";
 import { setupCLIAccess } from "./cli-access.js";
 import { setupAudit } from "./audit.js";
 import { setupWorkspaceView, type View } from "./workspace-view.js";
+import { launcherRequested, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
@@ -185,12 +186,22 @@ window.addEventListener("phara-open-rich-task",event=>{
 });
 const clientUpdates = setupClientUpdates(api, () => library.canLeave());
 const workspace = setupWorkspaceView(view => {
+  nativeShell.setService(view === "launcher" ? "launcher" : "workspace");
   if (view === "account-settings") clientUpdates.openSettings();
   if (view === "profile") profileIdentity.open();
   if (view === "system-console") settingsPages.openConsole();
   tasks.setActive(view === "tasks");
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
+});
+setupServiceLauncher(() => { workspace.open("spaces-directory", true); rememberWorkspace(); });
+document.querySelector<HTMLButtonElement>("#services-launcher-button")!.addEventListener("click", () => {
+  const epoch = sessionEpoch;
+  void prepareCurrentTab().then(allowed => {
+    if (!allowed || account.hidden || epoch !== sessionEpoch) return;
+    workspace.open("launcher", true);
+    rememberWorkspace();
+  });
 });
 const settingsPages = setupSettingsPages();
 const profileIdentity = setupProfileIdentity(api);
@@ -255,13 +266,13 @@ const nativeShell = setupNativeShell({
   },
 });
 const sessionCache = workspaceSession(nativeShell.available);
-const skeletonTitles = { overview: "Обзор", documents: "Документы", tasks: "Задачи", notifications: "Уведомления", search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы", profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид", "system-console": "Настройки" };
+const skeletonTitles = { launcher: "Приложения", overview: "Обзор", documents: "Документы", tasks: "Задачи", notifications: "Уведомления", search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы", profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид", "system-console": "Настройки" };
 const cachedView = sessionCache.hint();
 if (cachedView) document.querySelector<HTMLElement>("#boot-title")!.textContent = skeletonTitles[cachedView];
 function rememberWorkspace() {
   if (!confirmedAccount || restoringWorkspace || account.hidden || !spaceView) return;
   const view = account.dataset.activeView as WorkspaceLocation["view"];
-  const space = Number(spaceView.loaded ?? spaceView.selected) || undefined;
+  const space = view === "launcher" ? undefined : Number(spaceView.loaded ?? spaceView.selected) || undefined;
   // Avoid overwriting a valid location during an unresolved space transition.
   if (space && spaceView.selected && !spaceView.loaded && !spaceView.settings) return;
   const location: WorkspaceLocation = { view, space };
@@ -276,6 +287,7 @@ function rememberWorkspace() {
   // supplies the account-scoped module, task tab and folder/card selection.
   const url = new URL(window.location.href);
   const oldSpace=url.searchParams.get("space"), oldDocument=url.searchParams.get("document");
+  writeServiceRoute(url, view === "launcher" ? "launcher" : "workspace");
   if (space) url.searchParams.set("space",String(space)); else url.searchParams.delete("space");
   if (location.document) url.searchParams.set("document",String(location.document)); else url.searchParams.delete("document");
   if (oldSpace !== (space ? String(space) : null) || oldDocument !== (location.document ? String(location.document) : null)) for (const key of ["mention","version","revision"]) url.searchParams.delete(key);
@@ -363,7 +375,9 @@ async function loadAccount() {
   if ((Number.isSafeInteger(routeOwner) && routeOwner !== session.accountId) || (nativeShell.available && previous && previous !== session.accountId)) clearPrivateRoute();
   const link = documentLocation();
   const explicitSpace = spaceLocation();
-  const restore = !link && !nativeShell.newTab && (!explicitSpace || explicitSpace === saved?.space) ? saved : undefined;
+  const launcher = launcherRequested();
+  const restore = !launcher && !link && !nativeShell.newTab && (!explicitSpace || explicitSpace === saved?.space) ? saved : undefined;
+  const restoredLauncher = restore?.view === "launcher";
   restoringWorkspace = true;
   tasksEnabled = session.tasksEnabled !== false;
   for (const control of account.querySelectorAll<HTMLElement>("[data-task-feature]")) control.hidden = !tasksEnabled;
@@ -378,6 +392,7 @@ async function loadAccount() {
   cliAccess.showAccount(session.admin);
   if (!document.querySelector<HTMLElement>("#cli-approval")!.hidden) workspace.open("account-settings");
   else if (documentLocation()) workspace.open("documents");
+  else if (launcher || restoredLauncher) workspace.open("launcher");
   else if (nativeShell.newTab) workspace.open("spaces-directory");
   else if (restore) workspace.open(restore.view);
   if (session.admin) serverAudit.show("/api/audit");
@@ -395,7 +410,7 @@ async function loadAccount() {
   settingsPages.setSpace(false, true);
   workspace.space();
   spaceSelect.replaceChildren();
-  void loadSpaces(spaces, explicitSpace ?? restore?.space, link, nativeShell.newTab && !link, restore).catch(error => {
+  void loadSpaces(spaces, explicitSpace ?? restore?.space, link, (launcher || restoredLauncher || nativeShell.newTab) && !link, restore).catch(error => {
     if (spaceView === spaces) {
       settingsPages.setSpace(false);
       showError(error, "Не удалось загрузить пространства.");

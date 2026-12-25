@@ -33,12 +33,22 @@ try {
   assert.ok(info.serverName&&info.capabilities.includes("native-tabs-v1"));
   const session=await(await page.request.get(origin+"/api/auth/session")).json();
   assert.ok(Number.isSafeInteger(session.accountId));
-  await page.goto(origin+"/?nativeTab=new");
+  await page.goto(origin+"/?nativeTab=new&service=launcher");
+  await page.locator("#service-launcher:not([hidden])").waitFor();
+  assert.equal(await page.locator("#app-rail").isVisible(),false);
+  assert.equal(await page.locator('[data-service="messenger"]').isDisabled(),true);
+  assert.equal(await page.locator('[data-service="workspace"]').isEnabled(),true);
+  await page.waitForFunction(()=>window.__shellTest.contexts.at(-1)?.service==="launcher");
+  assert.equal(await page.evaluate(()=>window.__shellTest.contexts.at(-1).spaceId),undefined);
+  await page.reload();await page.locator("#service-launcher:not([hidden])").waitFor();
+  await page.locator('[data-service="workspace"]').click();
   await page.locator("#spaces-directory:not([hidden])").waitFor();
   await page.locator('[data-directory-space]').first().waitFor();
   assert.equal(await page.locator("#space-select").inputValue(),"");
   assert.equal(await page.evaluate(()=>window.__shellTest.contexts.at(-1).spaceId),undefined,"new tab cannot silently select a recent space");
   const spaces=await(await page.request.get(origin+'/api/spaces')).json();
+  const legacy=await ctx.newPage();await legacy.goto(origin+"/?nativeTab=new");
+  await legacy.locator("#spaces-directory:not([hidden])").waitFor();await legacy.close();
   const id=spaces.find(space=>space.role==='editor').id;
   const first=page.locator(`[data-directory-space="${id}"]`);
   await first.click();
@@ -79,7 +89,13 @@ try {
   });
   const mobile=await android.newPage();
   await mobile.setViewportSize({width:390,height:844});
-  await mobile.goto(origin+"/?nativeTab=new");
+  await mobile.goto(origin+"/?nativeTab=new&service=launcher");
+  await mobile.locator("#service-launcher:not([hidden])").waitFor();
+  assert.equal(await mobile.locator("#app-rail").isVisible(),false);
+  assert.equal(await mobile.locator('[data-service="messenger"]').isDisabled(),true);
+  assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth),390);
+  await mobile.waitForFunction(()=>window.__shellTest.messages.some(m=>m.action==='context'&&m.context.service==='launcher'&&!m.context.spaceId));
+  await mobile.locator('[data-service="workspace"]').click();
   await mobile.locator("#spaces-directory:not([hidden])").waitFor();
   await mobile.locator('[data-directory-space]').first().click();
   await mobile.waitForFunction(()=>window.__shellTest.messages.some(m=>m.action==='context'&&m.context.spaceId));
@@ -92,5 +108,25 @@ try {
   await mobile.waitForFunction(()=>document.querySelector("#auth-message").textContent.includes("Не удалось сохранить все вкладки"));
   assert.ok((await mobile.request.get(origin+"/api/auth/session")).ok());
   await android.close();
+  // Ordinary browsers have the same launcher, but no native bridge or implicit
+  // native recent-space behaviour. Its URL must yield to explicit deep links.
+  const web=await context(editor);const publicPage=await web.newPage();
+  await publicPage.goto(origin+"/?service=launcher");
+  await publicPage.locator("#service-launcher:not([hidden])").waitFor();
+  assert.equal(await publicPage.locator("#app-rail").isVisible(),false);
+  await publicPage.locator('[data-service="workspace"]').click();
+  await publicPage.locator('[data-directory-space]').first().waitFor();
+  await publicPage.locator('#services-launcher-button').click();
+  await publicPage.locator("#service-launcher:not([hidden])").waitFor();
+  await publicPage.waitForURL(/service=launcher/);
+  await publicPage.goto(origin+`/?space=${id}&service=launcher`);
+  await publicPage.locator("#account:not([hidden])").waitFor();
+  await publicPage.waitForFunction(value=>document.querySelector('#space-select').value===String(value)&&!document.querySelector('#active-space-name').hidden,id);
+  assert.equal(await publicPage.locator("#service-launcher").isVisible(),false);
+  await web.close();
+  const loggedOut=await browser.newContext();const guest=await loggedOut.newPage();
+  await guest.goto(origin+"/?service=launcher");await guest.locator('#login:not([hidden])').waitFor();
+  assert.equal(await guest.locator('#service-launcher').isVisible(),false);
+  await loggedOut.close();
   console.log("PASS native shell discovery, tab context, new-tab catalogue, safe leave and logout, identity guard and Android bridge");
 } finally { await browser.close(); }

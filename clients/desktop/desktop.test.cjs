@@ -40,7 +40,12 @@ test("registry clean chooser, independent profiles/ports/tabs, atomic restore an
   const root=await isolated(t),r=new Registry(root);await r.load();assert.deepEqual(r.state.servers,[]);
   const a=r.add({origin:"https://localhost:8443",name:"A"}),b=r.add({origin:"https://localhost:8444",name:"B"});
   assert.notEqual(partition(a),partition(b));assert.equal(r.add({origin:a.origin,name:"duplicate"}),a);
-  const tab=r.addTab(a);Object.assign(tab,{spaceId:42,title:"Дизайн",emoji:"📁",url:"https://localhost:8443/reset#SECRET",token:"SECRET"});r.activate(a,tab);await r.save();
+  const tab=r.addTab(a);
+  assert.equal(restoreUrl(a,tab),`https://localhost:8443/?nativeTab=new&service=launcher&nativeInstance=${tab.id}`);
+  await r.save();
+  const launcherRestore=new Registry(root);await launcherRestore.load();
+  assert.equal(launcherRestore.tab(launcherRestore.get(a.id),tab.id).service,"launcher");
+  Object.assign(tab,{service:undefined,spaceId:42,title:"Дизайн",emoji:"📁",url:"https://localhost:8443/reset#SECRET",token:"SECRET"});r.activate(a,tab);await r.save();
   const saved=await fs.readFile(r.file,"utf8");assert.ok(!saved.includes("SECRET"));
   const restored=new Registry(root);await restored.load();assert.equal(restored.state.activeServerId,a.id);assert.equal(restored.get(a.id).activeTabId,tab.id);
   assert.equal(restoreUrl(restored.get(a.id),restored.tab(restored.get(a.id),tab.id)),`https://localhost:8443/?space=42&nativeInstance=${tab.id}`);
@@ -65,6 +70,9 @@ test("exact sender and frame, stale tab and context validation",async t=>{
   assert.throws(()=>verifyShell(event,contents));const shellFrame={processId:22,routingId:1,url:SHELL_URL},shell={mainFrame:shellFrame,isDestroyed:()=>false};verifyShell({sender:shell,senderFrame:shellFrame},shell);assert.throws(()=>verifyShell({sender:shell,senderFrame:{...shellFrame,url:SHELL_URL+"#other"}},shell));
   r.removeTab(server,tab);assert.throws(()=>verifyGuest(event,entry,r));
   assert.deepEqual(tabContext({signedIn:true,spaceId:7,title:"Name\u202e",emoji:"📁"}),{signedIn:true,spaceId:7,title:"Name",emoji:"📁"});
+  assert.deepEqual(tabContext({signedIn:true,service:"launcher",spaceId:7,title:"private",emoji:"📁",emojiPNG:"private"}),{signedIn:true,service:"launcher",spaceId:null,title:"Приложения",emoji:""});
+  assert.deepEqual(tabContext({signedIn:false,service:"launcher",spaceId:7,title:"private"}),{signedIn:false,spaceId:null,title:"",emoji:""});
+  assert.equal(tabContext({signedIn:true,service:"https://attacker.invalid",spaceId:7}).service,undefined);
   assert.deepEqual(tabContext({signedIn:false,spaceId:7,title:"private",emoji:"📁"}),{signedIn:false,spaceId:null,title:"",emoji:""});assert.throws(()=>tabContext({signedIn:"true"}));
 });
 test("native emoji thumbnail must be a bounded static PNG and is never carried for a logged-out tab",()=>{

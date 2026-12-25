@@ -30,6 +30,7 @@ function validEmojiPNG(value){
 }
 function tabContext(value){
   if(!value||typeof value!=="object"||typeof value.signedIn!=="boolean")throw new Error("invalid-context");
+  if(value.signedIn&&value.service==="launcher")return {signedIn:true,service:"launcher",spaceId:null,title:"Приложения",emoji:""};
   return {signedIn:value.signedIn,spaceId:value.signedIn&&safeSpace(value.spaceId)?value.spaceId:null,
     title:value.signedIn?cleanText(value.title,100):"",emoji:value.signedIn?cleanText(value.emoji,16):"",
     ...(value.signedIn&&safeSpace(value.spaceId)&&validEmojiPNG(value.emojiPNG)?{emojiPNG:value.emojiPNG}:{})};
