@@ -575,7 +575,10 @@ mark { background: #61371f; border-radius: .16rem; padding: 0 .08em; color: var(
   .auth-layout { grid-template-columns: 1fr; }
   .auth-brand { display: none; }
   .auth-mobile-brand { display: inline-flex; margin-block-end: .9rem; }
-  #account { grid-template-columns: 1fr; grid-template-rows: auto auto auto minmax(0, 1fr); }
+  #account { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); }
+  .app-rail, .app-header, .workspace-sidebar, #workspace-home, #workspace-documents li, #workspace-documents button { min-inline-size: 0; max-inline-size: 100%; }
+  #space-select { min-inline-size: 0; max-inline-size: 100%; }
+  .view-heading, .document-actions { flex-wrap: wrap; }
   .app-body { display: contents; }
   .app-header { grid-column: 1; grid-row: 1; }
   #app-feedback { grid-column: 1; grid-row: 3; }
@@ -1083,3 +1086,21 @@ code {
   #task-card { padding: .75rem; }
   .task-card-header { position: static; }
 }
+
+#client-update-notice {
+  position: fixed;
+  inset-inline-start: max(.8rem, env(safe-area-inset-left));
+  inset-block-end: max(.8rem, env(safe-area-inset-bottom));
+  z-index: 20;
+  inline-size: min(21rem, calc(100vw - 1.6rem));
+  padding: .8rem 1rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: .7rem;
+  box-shadow: 0 .45rem 1.4rem #0005;
+}
+#client-update-versions { margin-block: .45rem; color: var(--muted); }
+.client-update-actions { display: flex; gap: .45rem; flex-wrap: wrap; }
+#client-installers:not([hidden]) { display: grid; gap: .45rem; }
+#client-update-status { margin-block: .4rem; }
