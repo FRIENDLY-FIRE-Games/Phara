@@ -37,13 +37,65 @@ test("streams exact authenticated installer and removes invalid package",async (
       assert.equal(url,ORIGIN+release.downloadPath);
       return new Response(data,{headers:{"content-length":String(data.length)}});
     };
-    const file = await downloadVerified(fetcher,release,root);
+    const reports = [];
+    const file = await downloadVerified(fetcher,release,root,value => reports.push(value));
+    assert.deepEqual(reports,[{stage:"downloading",received:0,total:data.length},
+      {stage:"downloading",received:data.length,total:data.length},{stage:"verifying"}]);
     assert.deepEqual(await fs.readFile(file),data);
     await fs.rm(file);
+    // The signed size remains authoritative even without Content-Length.
+    const chunks = [data.subarray(0,4),data.subarray(4,11),data.subarray(11)];
+    const chunked = async () => new Response(new ReadableStream({pull(controller) {
+      if (chunks.length) controller.enqueue(chunks.shift()); else controller.close();
+    }}));
+    reports.length=0;
+    const streamed = await downloadVerified(chunked,release,root,value=>reports.push(value));
+    assert.deepEqual(reports,[{stage:"downloading",received:0,total:data.length},
+      ...[4,11,data.length].map(received => ({stage:"downloading",received,total:data.length})),{stage:"verifying"}]);
+    assert.deepEqual(await fs.readFile(streamed),data);
+    await fs.rm(streamed);
     await assert.rejects(downloadVerified(async () => new Response(Buffer.alloc(data.length)),release,root));
     await assert.rejects(fs.stat(file));
     await assert.rejects(downloadVerified(async () => new Response(Buffer.alloc(data.length+1)),release,root));
     await assert.rejects(fs.stat(file));
     await assert.rejects(downloadVerified(async () => new Response("",{status:401}),release,root));
   } finally { await fs.rm(root,{recursive:true,force:true}); }
+});
+
+
+test("preload reports progress only to the requesting renderer callback and removes listeners",async () => {
+  const { EventEmitter } = require("node:events");
+  const { webcrypto } = require("node:crypto");
+  const vm = require("node:vm");
+  const ipcRenderer = new EventEmitter();
+  let api, request, finish, fail;
+  ipcRenderer.invoke = (...args) => {
+    request=args;
+    return new Promise((resolve,reject) => { finish=resolve; fail=reject; });
+  };
+  const source = await fs.readFile(path.join(__dirname,"preload.cjs"),"utf8");
+  vm.runInNewContext(source,{location:{origin:ORIGIN},process:{isMainFrame:true},crypto:webcrypto,
+    require:name => { assert.equal(name,"electron"); return {ipcRenderer,contextBridge:{exposeInMainWorld(name,value) {
+      assert.equal(name,"pharaNative"); api=value;
+    }}}; }});
+  const reports=[];
+  const install=api.install("1.0.7",value => reports.push(value));
+  assert.deepEqual(request.slice(0,2),["phara:install","1.0.7"]);
+  const requestId=request[2];
+  assert.match(requestId,/^[0-9a-f-]{36}$/);
+  ipcRenderer.emit("phara:install-progress",{},"previous-request",{stage:"downloading"});
+  ipcRenderer.emit("phara:install-progress",{},requestId,{stage:"downloading",received:2,total:5});
+  assert.deepEqual(reports,[{stage:"downloading",received:2,total:5}]);
+  finish({status:"cancelled"});
+  await install;
+  assert.equal(ipcRenderer.listenerCount("phara:install-progress"),0);
+  const failed=api.install("1.0.7",value=>reports.push(value));
+  fail(new Error("download-failed"));
+  await assert.rejects(failed);
+  assert.equal(ipcRenderer.listenerCount("phara:install-progress"),0);
+  const legacy=api.install("1.0.7");
+  assert.deepEqual(request,["phara:install","1.0.7"]);
+  finish({status:"cancelled"});
+  await legacy;
+  assert.equal(ipcRenderer.listenerCount("phara:install-progress"),0);
 });

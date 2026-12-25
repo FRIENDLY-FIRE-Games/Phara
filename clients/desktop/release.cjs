@@ -41,8 +41,9 @@ async function jsonResponse(response) {
   return JSON.parse(Buffer.concat(parts).toString("utf8"));
 }
 
-async function downloadVerified(fetcher, release, directory) {
+async function downloadVerified(fetcher, release, directory, report = () => {}) {
   const output = path.join(directory, "Phara-Setup.exe");
+  report({stage:"downloading",received:0,total:release.size});
   const response = await fetcher(ORIGIN + release.downloadPath);
   if (response.status !== 200 || !response.body) throw new Error("download-failed");
   const length = response.headers.get("content-length");
@@ -53,10 +54,12 @@ async function downloadVerified(fetcher, release, directory) {
     size += chunk.length;
     if (size > release.size) return done(new Error("invalid-size"));
     sha.update(chunk);
+    report({stage:"downloading",received:size,total:release.size});
     done(null,chunk);
   } });
   try {
     await pipeline(Readable.fromWeb(response.body),guard,createWriteStream(output,{flags:"wx",mode:0o600}));
+    report({stage:"verifying"});
     if (size !== release.size || sha.digest("hex") !== release.sha256) throw new Error("invalid-package");
     return output;
   } catch (error) {

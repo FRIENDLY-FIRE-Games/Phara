@@ -50,10 +50,20 @@ ipcMain.handle("phara:info", event => {
   verifySender(event);
   return { platform:"windows", version:currentVersion, build:currentBuild };
 });
-ipcMain.handle("phara:install", async (event, version) => {
+ipcMain.handle("phara:install", async (event, version, requestId) => {
   const session = verifySender(event);
   if (installing || typeof version !== "string" || !/^1\.0\.[1-9]\d{0,9}$/.test(version)) throw new Error("invalid-version");
+  if (requestId !== undefined && (typeof requestId !== "string" || !/^[0-9a-f-]{36}$/.test(requestId))) throw new Error("invalid-request");
   installing = true;
+  let lastReport = 0;
+  const report = progress => {
+    if (!requestId) return;
+    const now = Date.now();
+    if (progress.stage === "downloading" && progress.received !== 0 && progress.received !== progress.total && now - lastReport < 100) return;
+    lastReport = now;
+    try { verifySender(event); event.senderFrame.send("phara:install-progress",requestId,progress); }
+    catch { /* The original frame may have navigated; never interrupt verification. */ }
+  };
   let directory;
   let launched = false;
   const fetcher = async url => {
@@ -62,12 +72,16 @@ ipcMain.handle("phara:install", async (event, version) => {
     const cookie = cookies.find(item => item.secure && item.httpOnly && /^[A-Za-z0-9_-]{43}$/.test(item.value));
     if (!cookie) throw new Error("session-expired");
     // Only the first-party session is sent to the fixed HTTPS origin. It never crosses IPC.
-    return fetch(url,{headers:{Cookie:`__Host-phara_session=${cookie.value}`},
+    const response = await fetch(url,{headers:{Cookie:`__Host-phara_session=${cookie.value}`},
       redirect:"error",cache:"no-store",signal:AbortSignal.timeout(600000)});
+    if (response.status === 401 || response.status === 403) throw new Error("session-expired");
+    return response;
   };
   try {
+    report({stage:"checking"});
     const keyPath = app.isPackaged ? path.join(process.resourcesPath,"release-key.spki") : path.join(__dirname,"build","release-key.spki");
     const release = validateRelease(await jsonResponse(await fetcher(ORIGIN+"/api/client-releases/windows")),version,currentBuild,await fs.readFile(keyPath));
+    report({stage:"confirming"});
     const choice = await dialog.showMessageBox(window, {
       type:"question", title:"Обновление Phara", message:`Установить Phara ${release.version}?`,
       detail:`Текущая версия: ${currentVersion}. Приложение перезапустится после установки.`,
@@ -75,12 +89,14 @@ ipcMain.handle("phara:install", async (event, version) => {
     });
     if (choice.response !== 0) return {status:"cancelled"};
     directory = await fs.mkdtemp(path.join(app.getPath("temp"),"phara-update-"));
-    const installer = await downloadVerified(fetcher,release,directory);
+    const installer = await downloadVerified(fetcher,release,directory,report);
     // Recheck authentication after the potentially long download, before execution.
     verifySender(event);
     const auth = await fetcher(ORIGIN+"/api/auth/session");
     if (!auth.ok) throw new Error("session-expired");
     await session.cookies.flushStore();
+    report({stage:"ready"});
+    report({stage:"installing"});
     const child = spawn(installer,[],{detached:true,stdio:"ignore"});
     await new Promise((resolve,reject) => { child.once("spawn",resolve); child.once("error",reject); });
     child.unref();

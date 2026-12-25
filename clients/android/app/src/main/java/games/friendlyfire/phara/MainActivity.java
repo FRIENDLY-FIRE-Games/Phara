@@ -121,17 +121,45 @@ public final class MainActivity extends Activity {
                     respond(reply,id,null,"invalid-version"); return;
                 }
                 installing = true;
-                executor.execute(() -> prepare(expected,id,reply));
+                UpdateReporter reporter = new UpdateReporter(id,reply,request.optBoolean("progress",false));
+                executor.execute(() -> prepare(expected,id,reply,reporter));
             }
         } catch (Exception ignored) { /* Malformed messages cannot trigger installation. */ }
     }
 
-    private void prepare(String expected,String id,JavaScriptReplyProxy reply) {
+    private final class UpdateReporter {
+        private final String id;
+        private final JavaScriptReplyProxy reply;
+        private final boolean enabled;
+        private long lastReport;
+        UpdateReporter(String id,JavaScriptReplyProxy reply,boolean enabled) {
+            this.id=id; this.reply=reply; this.enabled=enabled;
+        }
+        void stage(String stage) { report(stage,-1,-1); }
+        void report(String stage,long received,long total) {
+            if (!enabled) return; // Old web clients expect one terminal response only.
+            long now=System.nanoTime();
+            if ("downloading".equals(stage) && received!=0 && received!=total && now-lastReport<100_000_000L) return;
+            lastReport=now;
+            runOnUiThread(() -> {
+                try {
+                    if (isFinishing() || isDestroyed()) return;
+                    JSONObject progress=new JSONObject().put("stage",stage);
+                    if (total>0) progress.put("received",received).put("total",total);
+                    reply.postMessage(new JSONObject().put("id",id).put("progress",progress).toString());
+                } catch (Exception ignored) { /* Stale frame; verification continues. */ }
+            });
+        }
+    }
+
+    private void prepare(String expected,String id,JavaScriptReplyProxy reply,UpdateReporter reporter) {
         try {
+            reporter.stage("checking");
             JSONObject meta = new JSONObject(readBounded("/api/client-releases/android"));
             ReleaseVerifier release = new ReleaseVerifier(meta.getString("platform"),meta.getString("version"),meta.getInt("build"),
                 meta.getLong("size"),meta.getString("sha256"),meta.getString("signature"),meta.getString("downloadPath"));
             release.validate(expected,BuildConfig.VERSION_CODE,BuildConfig.RELEASE_PUBLIC_KEY);
+            reporter.stage("confirming");
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) { installing=false; return; }
                 new AlertDialog.Builder(this).setTitle("Обновление Phara")
@@ -142,12 +170,12 @@ public final class MainActivity extends Activity {
                                 startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));
                                 finishUpdate(reply,id,"permission",null);
                             } catch (Exception error) { finishUpdate(reply,id,null,"permission"); }
-                        } else executor.execute(() -> download(release,id,reply));
+                        } else executor.execute(() -> download(release,id,reply,reporter));
                     })
                     .setNegativeButton("Позже",(dialog,which) -> finishUpdate(reply,id,"cancelled",null))
                     .setOnCancelListener(dialog -> finishUpdate(reply,id,"cancelled",null)).show();
             });
-        } catch (Exception error) { runOnUiThread(() -> finishUpdate(reply,id,null,"release-unavailable")); }
+        } catch (Exception error) { runOnUiThread(() -> finishUpdate(reply,id,null,sessionError(error,"release-unavailable"))); }
     }
 
     private HttpURLConnection request(String path) throws Exception {
@@ -160,14 +188,18 @@ public final class MainActivity extends Activity {
             String value = cookie.trim();
             if (value.matches("__Host-phara_session=[A-Za-z0-9_-]{43}")) { session=value; break; }
         }
-        if (session == null) throw new SecurityException("session expired");
+        if (session == null) throw new SecurityException("session-expired");
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(15000); conn.setReadTimeout(60000);
         conn.setRequestProperty("Cookie",session);
         conn.setRequestProperty("Cache-Control","no-store");
         conn.setRequestProperty("Accept-Encoding","identity");
-        if (conn.getResponseCode() != 200) { conn.disconnect(); throw new SecurityException("release unavailable"); }
+        int status=conn.getResponseCode();
+        if (status != 200) {
+            conn.disconnect();
+            throw new SecurityException(status == 401 || status == 403 ? "session-expired" : "release unavailable");
+        }
         return conn;
     }
     private String readBounded(String path) throws Exception {
@@ -182,22 +214,24 @@ public final class MainActivity extends Activity {
         } finally { conn.disconnect(); }
     }
 
-    private void download(ReleaseVerifier release,String id,JavaScriptReplyProxy reply) {
+    private void download(ReleaseVerifier release,String id,JavaScriptReplyProxy reply,UpdateReporter reporter) {
         File apk=null;
         try {
             File dir=new File(getCacheDir(),"updates");
             if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("cache unavailable");
             apk=File.createTempFile("phara-",".apk",dir);
+            reporter.report("downloading",0,release.size);
             HttpURLConnection conn=request(release.downloadPath);
             try {
                 long length=conn.getContentLengthLong();
                 if(length!=-1 && length!=release.size) throw new SecurityException("invalid size");
                 try(InputStream input=conn.getInputStream(); FileOutputStream output=new FileOutputStream(apk)) {
-                    release.copyVerified(input,output);
+                    release.copyVerified(input,output,received -> reporter.report("downloading",received,release.size),() -> reporter.stage("verifying"));
                 }
             } finally { conn.disconnect(); }
             verifyPackage(apk,release.build);
             readBounded("/api/auth/session");
+            reporter.stage("ready");
             final File downloaded=apk;
             runOnUiThread(() -> {
                 try {
@@ -206,13 +240,14 @@ public final class MainActivity extends Activity {
                     Uri uri=FileProvider.getUriForFile(this,getPackageName()+".updates",downloaded);
                     Intent install=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    reporter.stage("installing");
                     startActivity(install);
                     finishUpdate(reply,id,"started",null);
                 } catch(Exception error) { downloaded.delete(); finishUpdate(reply,id,null,"install-failed"); }
             });
         } catch(Exception error) {
             if(apk!=null) apk.delete();
-            runOnUiThread(() -> finishUpdate(reply,id,null,"download-failed"));
+            runOnUiThread(() -> finishUpdate(reply,id,null,sessionError(error,"download-failed")));
         }
     }
 
@@ -228,6 +263,9 @@ public final class MainActivity extends Activity {
         if(a==null || b==null || !Arrays.equals(a,b)) throw new SecurityException("signer mismatch");
     }
 
+    private static String sessionError(Exception error,String fallback) {
+        return "session-expired".equals(error.getMessage()) ? "session-expired" : fallback;
+    }
     private void finishUpdate(JavaScriptReplyProxy reply,String id,String status,String error) {
         installing=false;
         try { respond(reply,id,status==null?null:new JSONObject().put("status",status),error); }

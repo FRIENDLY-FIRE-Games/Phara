@@ -1198,6 +1198,9 @@ code {
 .client-update-actions { display: flex; gap: .45rem; flex-wrap: wrap; }
 #client-installers:not([hidden]) { display: grid; gap: .45rem; }
 #client-update-status { margin-block: .4rem; }
+.client-update-progress { display: grid; gap: .3rem; margin-block: .55rem .7rem; }
+.client-update-progress progress { display: block; inline-size: 100%; block-size: .55rem; accent-color: var(--accent); }
+.client-update-progress span { font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Account pages and Mattermost-style system settings. */
 .profile-menu-divider { border-block-start: 1px solid var(--edge); margin-block: .35rem; }
