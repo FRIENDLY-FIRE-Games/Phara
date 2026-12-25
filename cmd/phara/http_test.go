@@ -11,9 +11,10 @@ import (
 
 func TestBootstrapHTTP(t *testing.T) {
 	webFiles := fstest.MapFS{
-		"index.html": {Data: []byte("<h1>Phara</h1>")},
-		"app.js":     {Data: []byte("export {};")},
-		"app.css":    {Data: []byte("body {}")},
+		"index.html":     {Data: []byte("<h1>Phara</h1>")},
+		"app.js":         {Data: []byte("export {};")},
+		"app.css":        {Data: []byte("body {}")},
+		"phara-icon.svg": {Data: []byte("<svg/>")},
 	}
 	dependencyError := errors.New("database is unavailable")
 	handler, err := newHandler(webFiles, func(context.Context) error {
@@ -32,6 +33,12 @@ func TestBootstrapHTTP(t *testing.T) {
 	}
 	assertResponse("/", http.StatusOK, "<h1>Phara</h1>")
 	assertResponse("/app.js", http.StatusOK, "export {};")
+	assertResponse("/phara-icon.svg", http.StatusOK, "<svg/>")
+	icon := httptest.NewRecorder()
+	handler.ServeHTTP(icon, httptest.NewRequest(http.MethodGet, "/phara-icon.svg", nil))
+	if got := icon.Header().Get("Content-Type"); got != "image/svg+xml" {
+		t.Fatalf("icon content type: %s", got)
+	}
 	assertResponse("/healthz", http.StatusOK, "ok\n")
 	assertResponse("/readyz", http.StatusServiceUnavailable, "not ready\n")
 	dependencyError = nil
