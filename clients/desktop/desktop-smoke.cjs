@@ -40,13 +40,13 @@ async function run(){
   // while activate() persists the new tab or an earlier command is busy.
   const waitActive=(serverId,tabId)=>waitFor(async()=>{
     const state=await readState(),current=state.servers.find(s=>s.id===serverId);
-    return !state.busy&&current?.ready&&state.activeServerId===serverId&&current.activeTabId===tabId?state:null;
+    return !state.busy&&!state.dragging&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&current?.ready&&state.activeServerId===serverId&&current.activeTabId===tabId?state:null;
   });
   async function add(origin){
     if(!await shell.locator("#server-panel").isVisible())await shell.locator("#server-menu").click();
     await shell.locator("#show-add").click();await shell.locator("#address").fill(origin);await shell.locator("#probe").click();
     await shell.locator("#confirm-form:not([hidden])").waitFor();assert.equal(await shell.locator("#confirmed-origin").textContent(),origin);
-    await shell.locator("#confirm").click();await waitFor(async()=>{const state=await readState();return !state.busy&&state.servers.find(s=>s.origin===origin&&s.id===state.activeServerId&&s.ready&&s.tabs[0].title.endsWith(" Space"));});
+    await shell.locator("#confirm").click();await waitFor(async()=>{const state=await readState();return !state.busy&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&state.servers.find(s=>s.origin===origin&&s.id===state.activeServerId&&s.ready&&s.tabs[0].title.endsWith(" Space"));});
   }
   const guests=()=>app.evaluate(({webContents})=>webContents.getAllWebContents().filter(c=>c.getURL().startsWith("https://127.0.0.1:")).map(c=>({id:c.id,url:c.getURL()})));
   async function guestEval(id,script){return app.evaluate(async({webContents},{id,script})=>webContents.fromId(id).executeJavaScript(script),{id,script});}
@@ -61,6 +61,105 @@ async function run(){
   const alphaState=(await readState()).servers.find(s=>s.origin===a),[firstTab,secondTab]=alphaState.tabs;
   await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Alpha"}).click();
   await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#tab-strip .tab").count(),2);
+  async function titlebarCheck(){
+    const result=await shell.evaluate(()=>{
+      const toolbar=document.querySelector("#toolbar"),plus=document.querySelector("#add-tab"),last=toolbar.querySelector("#tab-strip > .tab:last-of-type"),overlay=navigator.windowControlsOverlay;
+      const bar=toolbar.getBoundingClientRect(),native=overlay?.getTitlebarAreaRect(),add=plus.getBoundingClientRect(),tab=last?.getBoundingClientRect();
+      return {title:document.querySelector("#app-title").textContent,plusLast:plus===document.querySelector("#tab-strip").lastElementChild,
+        overlayVisible:overlay?.visible,overlayWidth:native?.width||0,overlayRight:native?native.x+native.width:0,barRight:bar.right,
+        plusGap:tab?add.left-tab.right:0,sameLine:!tab||Math.abs(add.top-tab.top)<4,
+        controlsClear:[...toolbar.querySelectorAll("button")].every(button=>{const r=button.getBoundingClientRect();return r.width===0||r.right<=bar.right+1||button.closest("#tab-strip")!==null;}),
+        accent:getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()};
+    });
+    assert.equal(result.title,"Phara");assert.equal(result.plusLast,true);assert.ok(result.plusGap>=0&&result.plusGap<=8);assert.ok(result.sameLine);assert.ok(result.controlsClear);
+    if(process.platform==="win32"){assert.equal(result.overlayVisible,true,"real native window-controls overlay must be present");assert.ok(result.overlayWidth>0&&result.barRight<=result.overlayRight+1,"tab bar must clear native caption buttons");}
+    return result;
+  }
+  assert.equal((await titlebarCheck()).accent,"#ff914d");
+  await guestEval(second.id,"document.documentElement.dataset.theme='light'");await waitFor(()=>shell.evaluate(()=>document.documentElement.dataset.theme==="light"));assert.equal((await titlebarCheck()).accent,"#b94a0a");
+  await guestEval(second.id,"document.documentElement.dataset.theme='dark'");await waitFor(()=>shell.evaluate(()=>document.documentElement.dataset.theme==="dark"));
+  console.log("PASS native titlebar overlay, Phara theme and plus adjacent to tabs");
+  console.log("Docking, reordering and resizing live views");
+  const waitGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return !state.busy&&!state.dragging&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
+  const topOrder=geometry=>geometry.groups.find(group=>group.primary).tabs;
+  const orderIs=(geometry,order)=>JSON.stringify(topOrder(geometry))===JSON.stringify(order);
+  async function drag(from,x,y,preview){
+    const box=await from.boundingBox();assert.ok(box,"drag control is visible");
+    await shell.mouse.move(box.x+box.width/2,box.y+box.height/2);await shell.mouse.down();
+    try{
+      await waitFor(async()=>(await readState()).dragging);await shell.mouse.move(x,y,{steps:7});
+      await shell.locator("#drop-preview:not([hidden])").waitFor();
+      if(preview)await preview();
+    }finally{await shell.mouse.up();}
+  }
+  const topGrip=id=>shell.locator(`#tab-strip [data-tab-id="${id}"] .tab-grip`);
+  const firstBox=await shell.locator(`#tab-strip [data-tab-id="${firstTab.id}"]`).boundingBox();
+  await drag(topGrip(secondTab.id),firstBox.x+2,firstBox.y+firstBox.height/2,async()=>assert.ok(await shell.locator("#drop-preview.insert").isVisible()));
+  await waitGeometry(g=>orderIs(g,[secondTab.id,firstTab.id]));
+  // The keyboard/menu reorder path is equally real and must preserve both live pages.
+  await shell.locator("#layout-menu").click();await shell.locator("#layout-later").click();await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
+  async function assertBounds(geometry){
+    const viewData=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children.filter(v=>v.webContents).map(v=>({id:v.webContents.id,bounds:v.getBounds(),visible:v.getVisible()})));
+    for(const [tab,guest] of [[firstTab,first],[secondTab,second]]){const pane=geometry.panes.find(item=>item.activeTabId===tab.id);const view=viewData.find(item=>item.id===guest.id);assert.ok(view,"existing guest view retained");if(pane){assert.deepEqual(view.bounds,pane.content);assert.equal(view.visible,true);}else assert.equal(view.visible,false);}
+  }
+  async function dockEdge(edge,tabId=secondTab.id){
+    const before=await waitGeometry(g=>g.groups.length===1),r=before.panes[0].rect;
+    const x=edge==="left"?r.x+12:edge==="right"?r.x+r.width-12:r.x+r.width/2;
+    const y=edge==="top"?r.y+12:edge==="bottom"?r.y+r.height-12:r.y+r.height/2;
+    await drag(topGrip(tabId),x,y,async()=>assert.ok(await shell.locator("#drop-preview:not(.blocked)").isVisible()));
+    const after=await waitGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));
+    const pane=after.panes.find(p=>p.activeTabId===tabId),other=after.panes.find(p=>p!==pane);
+    assert.equal(after.splitters[0].ratio,.5);assert.equal(after.splitters[0].axis,edge==="left"||edge==="right"?"x":"y");
+    if(edge==="left")assert.ok(pane.rect.x<other.rect.x);if(edge==="right")assert.ok(pane.rect.x>other.rect.x);
+    if(edge==="top")assert.ok(pane.rect.y<other.rect.y);if(edge==="bottom")assert.ok(pane.rect.y>other.rect.y);
+    return after;
+  }
+  await guestEval(second.id,"window.__dirty=true");
+  let docked=await dockEdge("left");await assertBounds(docked);
+  assert.equal(await guestEval(second.id,"window.__dirty"),true,"docking must not recreate or discard the live document");
+  // Closing a dirty docked pane must not collapse its area or lose its WebContents.
+  await shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-close`).click();
+  const refusedDock=await waitActive(alphaState.id,secondTab.id);assert.equal(refusedDock.error,"leave-denied");
+  assert.equal((await waitGeometry(g=>g.groups.length===2)).panes.length,2);assert.equal(await guestEval(second.id,"window.__dirty"),true);
+  // Account logout must guard the *other* live pane on the same origin as well.
+  await guestEval(first.id,"window.__dirty=true");assert.equal(await guestEval(second.id,"window.pharaShell.prepareSessionEnd()"),false);
+  assert.equal((await waitActive(alphaState.id,firstTab.id)).error,"leave-denied");await guestEval(first.id,"window.__dirty=false");
+  await shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-select`).click();await waitActive(alphaState.id,secondTab.id);
+  assert.equal(await guestEval(second.id,"window.pharaShell.prepareSessionEnd()"),true);await waitActive(alphaState.id,secondTab.id);
+  // A real native splitter changes both guest view bounds while preserving the original views.
+  const split=docked.splitters[0],resize=shell.locator(`[data-split-id="${split.id}"]`);
+  await drag(resize,split.rect.x+100,split.rect.y+split.rect.height/2,async()=>{
+    assert.ok(await shell.locator("#drop-preview.resize").isVisible());
+    if(process.env.PHARA_DOCK_SMOKE_SCREENSHOT)await shell.screenshot({path:process.env.PHARA_DOCK_SMOKE_SCREENSHOT});
+  });
+  const resized=await waitGeometry(g=>g.splitters[0]?.ratio>.55);await assertBounds(resized);
+  await shell.locator(`[data-split-id="${split.id}"]`).focus();await shell.keyboard.press("ArrowLeft");
+  const keyboardResized=await waitGeometry(g=>g.splitters[0]?.ratio<resized.splitters[0].ratio);await assertBounds(keyboardResized);
+  // The layout is not destroyed at a narrow window; it displays just the focused area until there is room again.
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(430,540));
+  const compact=await waitGeometry(g=>g.collapsed&&g.groups.length===2&&g.panes.length===1);await assertBounds(compact);
+  const narrowChrome=await shell.evaluate(()=>{const r=navigator.windowControlsOverlay?.getTitlebarAreaRect();return {bar:document.querySelector("#toolbar").getBoundingClientRect().right,right:r?r.x+r.width:innerWidth};});assert.ok(narrowChrome.bar<=narrowChrome.right+1,"narrow titlebar must avoid caption controls");
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(1280,850));
+  const expanded=await waitGeometry(g=>!g.collapsed&&g.panes.length===2);await assertBounds(expanded);
+  // A tab can be returned with its visible handle, or with a drag to the top strip.
+  await shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-undock`).click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
+  assert.equal(await guestEval(second.id,"window.__dirty"),true);await guestEval(second.id,"window.__dirty=false");
+  docked=await dockEdge("right");await assertBounds(docked);
+  const topBox=await shell.locator("#tab-strip").boundingBox();await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-grip`),topBox.x+topBox.width-10,topBox.y+topBox.height/2);
+  await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
+  for(const edge of ["top","bottom"]){
+    docked=await dockEdge(edge);await assertBounds(docked);
+    const targetPane=docked.panes.find(p=>p.primary),rect=targetPane.content;
+    // Drop in the centre of the primary pane to merge the groups (not close either document).
+    await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-grip`),rect.x+rect.width/2,rect.y+rect.height/2,async()=>assert.match(await shell.locator("#drop-preview").textContent(),/Объединить/));
+    await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
+  }
+  await shell.locator("#layout-menu").click();await shell.locator('[data-dock-placement="right"]').click();
+  const keyboardDock=await waitGeometry(g=>g.groups.length===2&&g.splitters[0]?.axis==="x");await assertBounds(keyboardDock);
+  await shell.locator("#layout-menu").click();await shell.locator("#layout-undock").click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
+  assert.deepEqual((await guestFor(a,2)).map(g=>g.id).sort(),[first.id,second.id].sort(),"all docking operations keep original WebContents alive");
+  console.log("PASS native drag reorder, four docking edges, real view bounds, min-size resize, keyboard resize, undock, merge and responsive restoration");
+
   // Active second tab tries to log out; the other tab's dirty editor denies the operation.
   const prepared=await guestEval(first.id,"window.__prepared");await guestEval(first.id,"window.__dirty=true");
   assert.equal(await guestEval(second.id,"window.pharaShell.prepareSessionEnd()"),false);
@@ -79,12 +178,20 @@ async function run(){
   await shell.locator("#tab-strip .tab-close").first().click();await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#tab-strip .tab").count(),1);
   // The actual Electron profile must keep different host:port cookie jars.
   const jar=await app.evaluate(async({webContents},ids)=>{const out=[];for(const id of ids){const c=webContents.fromId(id);out.push((await c.session.cookies.get({name:"__Host-phara_session"})).map(x=>x.value));}return out;},[second.id,beta.id]);assert.deepEqual(jar,[[tokenA],[tokenB]]);
+  await shell.locator("#add-tab").click();const withThird=await waitGeometry(g=>g.groups.length===1&&topOrder(g).length===2);const thirdTab=topOrder(withThird)[1];
+  const third=(await guestFor(a,2)).find(g=>g.id!==second.id);await waitFor(()=>guestEval(third.id,"window.__bridge"));
+  const retainedLayout=await dockEdge("bottom",thirdTab);assert.equal(retainedLayout.groups.length,2);
   const betaState=(await readState()).servers.find(s=>s.origin===b);await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Beta"}).click();await waitActive(betaState.id,betaState.activeTabId);
   // Restart using only safe workspace routes and retained independent profiles.
-  console.log("Restarting isolated Electron");await app.close();app=await launch();shell=await app.firstWindow({timeout:15000});shell.setDefaultTimeout(8000);await waitFor(async()=>await shell.locator("#server-name").textContent()==="Beta");const restoredBeta=(await guestFor(b,1))[0];await waitFor(()=>guestEval(restoredBeta.id,"window.__bridge"));const restored=await readState();assert.equal(restored.servers.length,2);assert.equal(restored.servers.find(s=>s.origin===a).tabs.length,1);
+  console.log("Restarting isolated Electron");await app.close();app=await launch();shell=await app.firstWindow({timeout:15000});shell.setDefaultTimeout(8000);await waitFor(async()=>await shell.locator("#server-name").textContent()==="Beta");const restoredBeta=(await guestFor(b,1))[0];await waitFor(()=>guestEval(restoredBeta.id,"window.__bridge"));const restored=await readState();assert.equal(restored.servers.length,2);assert.equal(restored.servers.find(s=>s.origin===a).tabs.length,2);
+  await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Alpha"}).click();
+  const restoredLayout=await waitGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));
+  assert.equal(restoredLayout.splitters[0].axis,"y");assert.equal(restoredLayout.splitters[0].ratio,.5);assert.equal(restoredLayout.primaryGroupId,retainedLayout.primaryGroupId);
+  const restoredAlpha=await guestFor(a,2);for(const g of restoredAlpha)await waitFor(()=>guestEval(g.id,"window.__bridge"));
+  await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Beta"}).click();await waitActive(betaState.id,betaState.activeTabId);
   await shell.locator("#server-menu").click();await shell.locator('button[aria-label="Удалить Alpha"]').click();await waitFor(async()=>!(await readState()).servers.some(s=>s.origin===a));assert.equal((await readState()).servers.length,1);
   assert.ok((await guests()).every(g=>!g.url.startsWith(a)));
-  console.log("PASS real Electron chooser, exact-origin TLS probes, same-host/different-port profiles, tab restore/close guards, scoped session invalidation, update action, local removal");
+  console.log("PASS real Electron chooser, exact-origin TLS probes, same-host/different-port profiles, tab and dock-layout restore/close guards, scoped session invalidation, update action, local removal");
  }catch(error){console.error("Failed Electron smoke",error);if(app)try{app.process().kill();}catch{};throw error;}
  finally{if(app)await Promise.race([app.close().catch(()=>{}),new Promise(resolve=>setTimeout(()=>{try{app.process().kill();}catch{};resolve();},4000))]);for(const server of servers){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}await fs.rm(temp,{recursive:true,force:true}).catch(()=>{});clearTimeout(hardDeadline);}
 }

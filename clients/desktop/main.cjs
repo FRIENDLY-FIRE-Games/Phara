@@ -8,27 +8,45 @@ const {Registry,partition,restoreUrl,uuid,MAX_LIVE}=require("./registry.cjs");
 const {SHELL_URL,verifyShell,verifyGuest,tabContext}=require("./ipc-security.cjs");
 const {validateRelease,jsonResponse,downloadVerified}=require("./release.cjs");
 const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
+const Dock=require("./dock-layout.cjs");
 
 app.setAppUserModelId("games.friendlyfire.phara");
 app.enableSandbox();
 protocol.registerSchemesAsPrivileged([{scheme:"phara-shell",privileges:{standard:true,secure:true}}]);
 const currentVersion=app.getVersion(), currentBuild=Number(currentVersion.split(".").at(-1));
-const HEADER=58, LEAVE_TIMEOUT=60000;
+const HEADER=46, LEAVE_TIMEOUT=60000;
+const OVERLAY={dark:{color:"#17191d",symbolColor:"#f4f1ed",height:HEADER},light:{color:"#f7f6f3",symbolColor:"#292621",height:HEADER}};
 const profiles=new Map(), entries=new Map(), guestIds=new Map(), validated=new Set(), epochs=new Map();
-let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater;
+let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragTimer, shellTheme="dark";
 
 function activeServer(){return registry?.get(registry.state.activeServerId);}
 function activeModel(){const server=activeServer();return {server,tab:registry?.tab(server,server?.activeTabId)};}
 function activeEntry(){return entries.get(activeModel().tab?.id);}
 function epoch(server){return epochs.get(server.id)||0;}
 function setError(error){errorCode=typeof error==="string"?error:cleanText(error?.message,150)||"operation-failed";notify();}
-function state(){
-  return {activeServerId:registry.state.activeServerId,busy,prepareFocus,error:errorCode,update:updater?.progress||null,
-    servers:registry.state.servers.map(server=>({id:server.id,origin:server.origin,label:server.label,activeTabId:server.activeTabId,
-      ready:Boolean(entries.get(server.activeTabId)&&!entries.get(server.activeTabId).error),
-      tabs:server.tabs.map(tab=>({id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji}))}))};
+function geometryFor(server){
+  if(!server||!window||window.isDestroyed())return null;
+  const [width,height]=window.getContentSize();return Dock.computeLayout(server.layout,width,height,HEADER,server.activeTabId);
 }
-function notify(){if(window&&!window.isDestroyed()&&registry)window.webContents.send("phara-shell:changed",state());}
+function state(){
+  const current=activeServer();
+  return {activeServerId:registry.state.activeServerId,busy,prepareFocus,dragging,theme:activeEntry()?.theme||"dark",error:errorCode,update:updater?.progress||null,
+    servers:registry.state.servers.map(server=>{
+      const geometry=server===current?geometryFor(server):null;
+      if(geometry)for(const pane of geometry.panes){const entry=entries.get(pane.activeTabId);pane.loaded=Boolean(entry&&!entry.error);pane.error=entry?.error||"";}
+      return {id:server.id,origin:server.origin,label:server.label,activeTabId:server.activeTabId,geometry,
+        ready:Boolean(entries.get(server.activeTabId)&&!entries.get(server.activeTabId).error),visibleReady:Boolean(geometry?.panes.some(pane=>pane.loaded)),
+        tabs:server.tabs.map(tab=>({id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji}))};
+    })};
+}
+function notify(){
+  if(!window||window.isDestroyed()||!registry)return;
+  const next=state();
+  if(next.theme!==shellTheme){shellTheme=next.theme;
+    if(process.platform==="win32")try{window.setTitleBarOverlay(OVERLAY[shellTheme]);}catch{/* Native controls remain usable. */}
+  }
+  window.webContents.send("phara-shell:changed",next);
+}
 function persist(){return registry.save();}
 function persistContext(){void persist().catch(()=>setError("registry-write-failed"));}
 function configurePermissions(ses){
@@ -66,12 +84,26 @@ async function probeRegistered(server){
 }
 function layout(){
   if(!window||window.isDestroyed())return;
-  const [width,height]=window.getContentSize(), selected=activeEntry();
+  const server=activeServer(),geometry=geometryFor(server);
+  const visiblePanes=new Map((geometry?.panes||[]).filter(pane=>pane.activeTabId).map(pane=>[pane.activeTabId,pane]));
   for(const entry of entries.values()){
-    const visible=!panelOpen&&entry===selected&&!entry.error;
-    entry.view.setBounds({x:0,y:HEADER,width,height:Math.max(0,height-HEADER)});
+    const pane=entry.server===server?visiblePanes.get(entry.tab.id):undefined;
+    const visible=!panelOpen&&!dragging&&Boolean(pane)&&!entry.error;
+    if(pane)entry.view.setBounds(pane.content);
     entry.view.setVisible(visible);
   }
+}
+function hydrateVisible(server){
+  if(!server||!validated.has(server.id)||closing)return;
+  for(const pane of geometryFor(server)?.panes||[]){
+    if(entries.size>=MAX_LIVE)break;
+    if(pane.activeTabId&&!entries.has(pane.activeTabId)){const tab=registry.tab(server,pane.activeTabId);if(tab)openView(server,tab);}
+  }
+}
+function stopDrag(){dragging=false;clearTimeout(dragTimer);dragTimer=undefined;}
+function setDrag(value){
+  stopDrag();if(value){dragging=true;dragTimer=setTimeout(()=>{stopDrag();layout();notify();},60000);}
+  layout();notify();
 }
 async function clearRetired(record){
   const ses=profile(record);
@@ -105,7 +137,7 @@ function openView(server,tab){
     allowRunningInsecureContent:false,webviewTag:false,backgroundThrottling:true,
   }});
   const contents=view.webContents;
-  const entry={view,server,tab,contentsId:contents.id,documentGeneration:0,everLoaded:false,ready:false,crashed:false,context:undefined,pending:null,error:""};
+  const entry={view,server,tab,contentsId:contents.id,documentGeneration:0,everLoaded:false,ready:false,crashed:false,context:undefined,pending:null,error:"",theme:"dark"};
   entries.set(tab.id,entry); guestIds.set(contents.id,entry);window.contentView.addChildView(view);
   view.setBackgroundColor("#111317");view.setVisible(false);
   configureNavigation(contents,url=>sameOrigin(url,server.origin));
@@ -113,13 +145,14 @@ function openView(server,tab){
     if(details.isMainFrame&&!details.isSameDocument){entry.documentGeneration++;entry.ready=false;entry.context=undefined;entry.error="";cancelPending(entry);}
   });
   contents.on("dom-ready",()=>{entry.everLoaded=true;});
+  contents.on("focus",()=>focusGuest(entry));
   contents.on("did-fail-load",(_event,code,_description,_url,isMain)=>{
-    if(isMain&&code!==-3){entry.error="server-unreachable";if(activeEntry()===entry){errorCode=entry.error;layout();notify();}}
+    if(isMain&&code!==-3){entry.error="server-unreachable";if(activeEntry()===entry)errorCode=entry.error;layout();notify();}
   });
-  contents.on("render-process-gone",()=>{entry.error="tab-crashed";entry.crashed=true;entry.ready=false;cancelPending(entry);if(activeEntry()===entry){errorCode=entry.error;layout();notify();}});
+  contents.on("render-process-gone",()=>{entry.error="tab-crashed";entry.crashed=true;entry.ready=false;cancelPending(entry);if(activeEntry()===entry)errorCode=entry.error;layout();notify();});
   contents.on("destroyed",()=>{cancelPending(entry);entries.delete(tab.id);guestIds.delete(entry.contentsId);layout();notify();});
   void contents.loadURL(restoreUrl(server,tab)).catch(()=>{
-    if(entries.get(tab.id)===entry){entry.error="server-unreachable";if(activeEntry()===entry){errorCode=entry.error;layout();notify();}}
+    if(entries.get(tab.id)===entry){entry.error="server-unreachable";if(activeEntry()===entry)errorCode=entry.error;layout();notify();}
   });
   return entry;
 }
@@ -132,10 +165,16 @@ async function activate(server,tab){
     catch(error){errorCode=error.message;layout();notify();throw error;}
   }
   if(entry.error)errorCode=entry.error;
-  layout();notify();if(!panelOpen&&!entry.error)entry.view.webContents.focus();return entry;
+  hydrateVisible(server);layout();notify();if(!panelOpen&&!dragging&&!entry.error)entry.view.webContents.focus();return entry;
+}
+function focusGuest(entry){
+  const {server,tab}=entry;
+  if(busy||closing||panelOpen||dragging||activeServer()!==server||server.activeTabId===tab.id||entry.error)return;
+  if(!geometryFor(server)?.panes.some(pane=>pane.activeTabId===tab.id))return;
+  registry.activate(server,tab);errorCode="";persistContext();layout();notify();
 }
 function currentFocus(){const {server,tab}=activeModel();return server&&tab?{server,tab}:null;}
-function reveal(entry){registry.activate(entry.server,entry.tab);panelOpen=false;prepareFocus=true;errorCode="";layout();notify();entry.view.webContents.focus();}
+function reveal(entry){stopDrag();registry.activate(entry.server,entry.tab);panelOpen=false;prepareFocus=true;errorCode="";layout();notify();entry.view.webContents.focus();}
 async function prepareLeave(entry){
   if(!entry||entry.view.webContents.isDestroyed()||entry.crashed)return true;
   if(!entry.ready){
@@ -152,12 +191,12 @@ async function prepareLeave(entry){
   });
 }
 async function prepareEntries(list){
-  const original=currentFocus();
+  const original=currentFocus(),prior=registry.state.servers.map(server=>({server,activeTabId:server.activeTabId,selections:Dock.selections(server.layout)}));
   for(const entry of list){if(!await prepareLeave(entry)){errorCode="leave-denied";notify();return false;}}
-  if(original&&registry.get(original.server.id)&&registry.tab(original.server,original.tab.id)){
-    registry.activate(original.server,original.tab);layout();notify();
-  }
-  await persist();return true;
+  for(const {server,activeTabId,selections} of prior)if(registry.get(server.id)){Dock.restoreSelections(server.layout,selections);server.activeTabId=activeTabId;}
+  if(original&&registry.get(original.server.id)&&registry.tab(original.server,original.tab.id))registry.activate(original.server,original.tab);
+  else registry.state.activeServerId=null;
+  layout();notify();await persist();return true;
 }
 function invalidateServer(server,source){
   epochs.set(server.id,epoch(server)+1);
@@ -174,7 +213,8 @@ async function runExclusive(action){
 function shellHandler(channel,handler){ipcMain.handle(`phara-shell:${channel}`,async(event,...args)=>{verifyShell(event,window?.webContents);return handler(...args);});}
 
 shellHandler("state",()=>state());
-shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");if(prepareFocus&&open)return;panelOpen=open;layout();});
+shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");if(prepareFocus&&open)return;if(open)stopDrag();panelOpen=open;layout();});
+shellHandler("drag",value=>{if(typeof value!=="boolean")throw new Error("invalid-dock");if(value&&(busy||closing||panelOpen||!activeServer()))throw new Error("busy");setDrag(value);});
 shellHandler("probe",async raw=>runExclusive(async()=>{
   const info=await probeServer(raw);const token=randomUUID();pendingProbe={...info,token,expires:Date.now()+120000};return {token,origin:info.origin,name:info.name};
 }));
@@ -190,6 +230,17 @@ shellHandler("select-tab",(id,tab)=>runExclusive(()=>activate(serverFor(id),tabF
 shellHandler("add-tab",id=>runExclusive(async()=>{
   const server=serverFor(id);if(entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
   const tab=registry.addTab(server);await activate(server,tab);
+}));
+shellHandler("move-tab",(serverId,tabId,targetId,placement,index)=>runExclusive(async()=>{
+  const server=serverFor(serverId),tab=tabFor(server,tabId);if(server!==activeServer())throw new Error("invalid-dock");
+  if(!entries.has(tab.id)&&entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
+  const next=Dock.moveTab(server.layout,tab.id,targetId,placement,index);
+  const [width,height]=window.getContentSize();if(placement!=="center"&&!Dock.fits(next,width,height-HEADER))throw new Error("dock-small-window");
+  server.layout=next;await activate(server,tab);
+}));
+shellHandler("resize-split",(serverId,id,ratio)=>runExclusive(async()=>{
+  const server=serverFor(serverId);if(server!==activeServer())throw new Error("invalid-dock");
+  Dock.resizeSplit(server.layout,id,ratio,geometryFor(server));await persist();layout();notify();
 }));
 shellHandler("close-tab",(id,tabId)=>runExclusive(async()=>{
   const server=serverFor(id),tab=tabFor(server,tabId),entry=entries.get(tab.id);
@@ -229,6 +280,11 @@ shellHandler("remove",id=>runExclusive(async()=>{
 shellHandler("updates",()=>{const entry=activeEntry();if(!entry||!entry.ready||!validated.has(entry.server.id))throw new Error("not-ready");sendTo(entry,"phara:check-updates");});
 shellHandler("about",()=>dialog.showMessageBox(window,{type:"info",title:"Phara",message:`Phara ${currentVersion}`,detail:"Рабочие пространства и задачи.\nFRIENDLY FIRE Games",buttons:["OK"]}).then(()=>undefined));
 
+ipcMain.on("phara:focus-tab",event=>{const entry=maybeGuest(event);if(entry)focusGuest(entry);});
+ipcMain.on("phara:theme",(event,theme)=>{
+  const entry=maybeGuest(event);if(!entry||!['dark','light'].includes(theme)||entry.theme===theme)return;
+  entry.theme=theme;if(entry===activeEntry())notify();
+});
 ipcMain.on("phara:tab-context",(event,input)=>{
   const entry=maybeGuest(event);if(!entry)return;
   let context;try{context=tabContext(input);}catch{return;}
@@ -292,7 +348,7 @@ ipcMain.handle("phara:install",async(event,version,requestId)=>{
 
 async function closeWindow(event){
   if(closeAllowed){for(const entry of [...entries.values()])void destroyEntry(entry);return;}
-  event.preventDefault();if(closing||busy)return;
+  event.preventDefault();if(closing||busy)return;stopDrag();
   if(updater){setError("busy");return;}
   closing=true;busy=true;notify();
   try{
@@ -316,10 +372,11 @@ async function createWindow(){
     return new Response(body,{headers:{"Content-Type":type,"Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; frame-src 'none'; form-action 'none'; frame-ancestors 'none'","X-Content-Type-Options":"nosniff"}});
   });
   shellSession.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>callback({cancel:!details.url.startsWith("phara-shell://app/")}));
-  window=new BrowserWindow({width:1280,height:850,minWidth:430,minHeight:540,backgroundColor:"#111317",title:"Phara",
+  window=new BrowserWindow({width:1280,height:850,minWidth:430,minHeight:540,backgroundColor:"#17191d",title:"Phara",
+    ...(process.platform==="win32"?{titleBarStyle:"hidden",titleBarOverlay:OVERLAY.dark}:{}),
     webPreferences:{preload:path.join(__dirname,"shell-preload.cjs"),session:shellSession,contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false}});
   Menu.setApplicationMenu(null);configureNavigation(window.webContents,url=>url===SHELL_URL);
-  window.on("resize",layout);window.on("close",event=>void closeWindow(event));
+  window.on("resize",()=>{if(!busy&&!dragging&&!panelOpen)hydrateVisible(activeServer());layout();notify();});window.on("close",event=>void closeWindow(event));
   await window.loadURL(SHELL_URL);
   const {server,tab}=activeModel();
   if(server&&tab)await runExclusive(()=>activate(server,tab)).catch(()=>{});else{panelOpen=true;notify();}

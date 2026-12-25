@@ -3,6 +3,19 @@ const { contextBridge, ipcRenderer } = require("electron");
 const expected = process.argv?.find(arg=>arg.startsWith("--phara-guest-origin="))?.slice("--phara-guest-origin=".length);
 if(expected && location.origin===expected && location.protocol==="https:" && process.isMainFrame){
   const idPattern=/^[0-9a-f-]{36}$/;
+  // Native child views may not emit a main-process focus event consistently on
+  // every platform. A user interaction in a guest also selects that visible pane.
+  if(typeof window!=="undefined"){
+    for(const event of ["pointerdown","focus"])window.addEventListener(event,()=>ipcRenderer.send("phara:focus-tab"),{capture:true});
+    // The local title bar mirrors only the resolved Phara appearance token, never account data or custom CSS.
+    const watchTheme=()=>{
+      const root=document.documentElement;if(!root)return;
+      let previous;
+      const report=()=>{const theme=root.dataset.theme==="light"?"light":"dark";if(theme!==previous){previous=theme;ipcRenderer.send("phara:theme",theme);}};
+      report();new MutationObserver(report).observe(root,{attributes:true,attributeFilter:["data-theme"]});
+    };
+    if(document.documentElement)watchTheme();else window.addEventListener("DOMContentLoaded",watchTheme,{once:true});
+  }
   contextBridge.exposeInMainWorld("pharaNative", Object.freeze({
     getInfo: () => ipcRenderer.invoke("phara:info"),
     install: async (version,onProgress) => {
