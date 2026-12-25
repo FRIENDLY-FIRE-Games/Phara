@@ -114,11 +114,12 @@ async function run(){
   const topOrder=geometry=>geometry.groups.find(group=>group.primary).tabs;
   const orderIs=(geometry,order)=>JSON.stringify(topOrder(geometry))===JSON.stringify(order);
   let staleReleaseChecked=false;
-  async function drag(from,x,y,preview){
+  async function drag(from,x,y,preview,viaCaption=false){
     const origin=await from.elementHandle(),box=await origin.boundingBox();assert.ok(box,"drag control is visible");
+    if(viaCaption)await shell.evaluate(()=>document.addEventListener("pointerdown",event=>{window.__smokePointerId=event.pointerId;},{once:true,capture:true}));
     await shell.mouse.move(box.x+box.width/2,box.y+box.height/2);await shell.mouse.down();
     try{
-      const token=await waitFor(async()=>{const state=await readState(),capture=await shell.evaluate(()=>({ready:document.body.dataset.dockCapture,token:document.body.dataset.dockToken}));return state.dragging&&capture.ready==="ready"&&state.dragToken===capture.token?capture.token:null;});
+      const token=await waitFor(async()=>{const state=await readState(),capture=await shell.evaluate(()=>({ready:document.body.dataset.dockNativeReady,token:document.body.dataset.dockToken}));return state.dragging&&capture.ready==="true"&&state.dragToken===capture.token?capture.token:null;});
       if(!staleReleaseChecked){
         // A delayed release from the prior operation cannot cancel this real pointer gesture.
         await shell.evaluate(()=>window.pharaDesktop.setDrag(false,"11111111-1111-4111-8111-111111111111"));
@@ -128,12 +129,38 @@ async function run(){
       }
       assert.ok(await origin.evaluate(element=>element.isConnected),"native state notification must not detach the captured grip");
       assert.ok(await shell.evaluate(({x,y})=>x>=0&&y>=0&&x<innerWidth&&y<innerHeight,{x,y}),`drop coordinates ${x},${y} must be inside native content`);
+      if(viaCaption){
+        // A held native pointer crosses the real draggable window chrome
+        // before docking at the top. Only the tab gesture may own this path.
+        const title=await shell.locator("#title-drag-space").boundingBox();assert.ok(title&&title.width>10);
+        assert.equal(await shell.locator("#title-drag-space").evaluate(element=>getComputedStyle(element).getPropertyValue("-webkit-app-region")),"no-drag");
+        // Force actual Chromium pointer-capture release during the real held
+        // mouse gesture, reproducing the Windows lostpointercapture event.
+        // No synthetic pointer events or alternate drop path are injected.
+        await shell.mouse.move(box.x+box.width/2+2,box.y+box.height/2,{steps:2});
+        await shell.evaluate(()=>{const id=window.__smokePointerId;if(!document.body.hasPointerCapture(id))throw Error("expected initial pointer capture");document.body.releasePointerCapture(id);});
+        await shell.mouse.move(title.x+title.width/2,title.y+title.height/2,{steps:5});
+        const trace=await shell.evaluate(()=>JSON.parse(document.body.dataset.dockTrace||"[]"));
+        assert.ok(trace.some(item=>item.event==="capture-lost"&&item.reason==="lostpointercapture"),"browser emitted real lostpointercapture");
+        assert.ok(trace.some(item=>item.event==="capture-recovered"),"real held pointermove recovered capture");
+        assert.equal((await readState()).dragToken,token,"crossing title bar must retain the same native drag");console.log("PASS real pointer capture release/recovery across temporarily non-draggable native caption");
+      }
       await shell.mouse.move(x,y,{steps:7});
       await shell.locator("#drop-preview:not([hidden])").waitFor();
       if(preview)await preview();
-    }catch(error){console.error("Drag failure",{from:box,target:{x,y},state:(await readState()).dragging,renderer:await shell.evaluate(()=>({capture:document.body.dataset.dockCapture,cancelReason:document.body.dataset.dockCancelReason,token:document.body.dataset.dockToken,classes:document.body.className,viewport:[innerWidth,innerHeight]}))});throw error;}finally{await shell.mouse.up();await origin.dispose();}
+    }catch(error){console.error("Drag failure",{from:box,target:{x,y},state:(await readState()).dragging,renderer:await shell.evaluate(()=>({capture:document.body.dataset.dockCapture,cancelReason:document.body.dataset.dockCancelReason,token:document.body.dataset.dockToken,trace:document.body.dataset.dockTrace,classes:document.body.className,viewport:[innerWidth,innerHeight]}))});throw error;}finally{await shell.mouse.up();await origin.dispose();}
   }
   const topGrip=id=>shell.locator(`#tab-strip [data-tab-id="${id}"] .tab-grip`);
+  // Escape cancels a real held gesture and restores guests/window movement.
+  const cancelGrip=await topGrip(secondTab.id).boundingBox();assert.ok(cancelGrip);
+  await shell.mouse.move(cancelGrip.x+cancelGrip.width/2,cancelGrip.y+cancelGrip.height/2);await shell.mouse.down();
+  await waitFor(async()=>(await readState()).dragging&&await shell.evaluate(()=>document.body.dataset.dockNativeReady==="true"));
+  await shell.mouse.move(cancelGrip.x+cancelGrip.width/2+20,cancelGrip.y+cancelGrip.height/2+45,{steps:5});
+  await shell.keyboard.press("Escape");await shell.mouse.up();
+  await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
+  assert.equal(await shell.locator("#drop-preview").isVisible(),false);
+  assert.equal(await shell.locator("#title-drag-space").evaluate(element=>getComputedStyle(element).getPropertyValue("-webkit-app-region")),"drag");
+  console.log("PASS Escape cancels a real held tab gesture without moving its layout");
   const firstBox=await shell.locator(`#tab-strip [data-tab-id="${firstTab.id}"]`).boundingBox();
   await drag(topGrip(secondTab.id),firstBox.x+2,firstBox.y+firstBox.height/2,async()=>assert.ok(await shell.locator("#drop-preview.insert").isVisible()));
   await waitGeometry(g=>orderIs(g,[secondTab.id,firstTab.id]));
@@ -147,9 +174,10 @@ async function run(){
     const before=await waitGeometry(g=>g.groups.length===1),r=before.panes[0].rect;
     const x=edge==="left"?r.x+12:edge==="right"?r.x+r.width-12:r.x+r.width/2;
     const y=edge==="top"?r.y+12:edge==="bottom"?r.y+r.height-12:r.y+r.height/2;
-    await drag(topGrip(tabId),x,y,async()=>assert.ok(await shell.locator("#drop-preview:not(.blocked)").isVisible()));
+    await drag(topGrip(tabId),x,y,async()=>assert.ok(await shell.locator("#drop-preview:not(.blocked)").isVisible()),edge==="top");
     const after=await waitGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));
     const pane=after.panes.find(p=>p.activeTabId===tabId),other=after.panes.find(p=>p!==pane);
+    assert.equal(await shell.locator("#title-drag-space").evaluate(element=>getComputedStyle(element).getPropertyValue("-webkit-app-region")),"drag","native window drag must be restored after tab drop");
     assert.equal(after.splitters[0].ratio,.5);assert.equal(after.splitters[0].axis,edge==="left"||edge==="right"?"x":"y");
     if(edge==="left")assert.ok(pane.rect.x<other.rect.x);if(edge==="right")assert.ok(pane.rect.x>other.rect.x);
     if(edge==="top")assert.ok(pane.rect.y<other.rect.y);if(edge==="bottom")assert.ok(pane.rect.y>other.rect.y);
