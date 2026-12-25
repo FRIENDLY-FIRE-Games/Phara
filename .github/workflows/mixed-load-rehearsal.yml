@@ -12,7 +12,8 @@ concurrency:
 
 jobs:
   rehearsal:
-    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_CI == 'true' && format('["self-hosted","phara-linux","phara-ci","phara-{0}-{1}-rehearsal"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     services:
       postgres:
@@ -79,10 +80,12 @@ jobs:
           browser="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$browser" ]; then
             export PHARA_LOAD_BROWSER="$browser"
+          elif [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            bash deploy/load/install-self-hosted-browser.sh
           else
             npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
           fi
-          export PHARA_LOAD_SERVER_PROFILE="GitHub Actions ubuntu-24.04, shared host $(nproc) logical CPUs, $(awk '/MemTotal/ {printf "%.1f GiB RAM",$2/1024/1024}' /proc/meminfo); app and PostgreSQL independently capped at 1 CPU/2 GiB each; browsers share the same host; disk type unverified"
+          export PHARA_LOAD_SERVER_PROFILE="Phara GitHub Actions ${RUNNER_ENVIRONMENT:-unknown} Linux runner, shared workload host $(nproc) logical CPUs, $(awk '/MemTotal/ {printf "%.1f GiB RAM",$2/1024/1024}' /proc/meminfo); app and PostgreSQL independently capped at 1 CPU/2 GiB each; browsers share the same host; disk type unverified"
           export PHARA_LOAD_URL=http://127.0.0.1:8081
           export PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json"
           export PHARA_LOAD_REPORT="$fixture_dir/report.json"
