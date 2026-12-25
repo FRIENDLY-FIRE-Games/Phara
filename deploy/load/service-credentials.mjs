@@ -36,7 +36,25 @@ async function session(token) {
   page.setDefaultTimeout(20000);
   return { context, page };
 }
+async function openServiceAccounts(page) {
+  await page.locator("#system-console-button").click();
+  await page.locator('[data-console-section="service-accounts"]').click();
+  await page.locator("#service-accounts[open]").waitFor();
+}
+async function openSpaceSettings(page) {
+  if (await page.locator("#system-console-view").isVisible()) {
+    await page.locator(".console-back").click();
+  } else {
+    await page.locator('button[data-view="overview"]').click();
+  }
+  await page.locator('#overview-view [data-open-view="settings"]').click();
+  await page.locator("#space-settings").waitFor();
+  if (!await page.locator("#space-service-access").evaluate(details => details.open)) {
+    await page.locator("#space-service-access > summary").click();
+  }
+}
 async function issue(page, row) {
+  await openServiceAccounts(page);
   await row.getByRole("button",{name:"Выпустить токен",exact:true}).click();
   const field = page.locator("#service-token code");
   await field.waitFor();
@@ -44,6 +62,7 @@ async function issue(page, row) {
   return await field.innerText();
 }
 async function grant(page, role) {
+  await openSpaceSettings(page);
   const row = page.locator("#space-service-list li").filter({hasText:name});
   await row.waitFor();
   await row.locator("select").selectOption(role);
@@ -51,6 +70,7 @@ async function grant(page, role) {
   await page.locator("#space-service-status").filter({hasText:"Доступ сохранён."}).waitFor();
 }
 async function revoke(page, row) {
+  await openServiceAccounts(page);
   await row.getByRole("button",{name:/Отозвать токен №/}).click();
   await page.locator("#service-token").waitFor({state:"hidden"});
   await row.getByRole("button",{name:/Отозвать токен №/}).waitFor({state:"detached"});
@@ -104,9 +124,8 @@ try {
   }
   await page.locator('[data-directory-space="2"]').click();
   await page.waitForFunction(() => document.querySelector("#space-select").value === "2");
-  await page.getByRole("button",{name:"Настройки",exact:true}).click();
+  await openServiceAccounts(page);
   await page.locator("#admin-settings").waitFor();
-  await page.locator("#service-accounts > summary").click();
   await page.locator('#create-service-account input[name="name"]').fill(name);
   const [created] = await Promise.all([
     page.waitForResponse(response => response.url() === origin + "/api/auth/service-accounts" && response.request().method() === "POST"),
@@ -118,7 +137,6 @@ try {
   await row.waitFor();
   const token = await issue(page, row);
   cli(token, 4, ["doc","get","2002","--json"]);
-  await page.locator("#space-service-access > summary").click();
   await grant(page, "reader");
   const baseline = cli(token, 0, ["doc","get","2002","--json"]);
   assert.equal(baseline.id, 2002);

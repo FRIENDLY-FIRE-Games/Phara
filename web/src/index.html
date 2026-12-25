@@ -111,7 +111,7 @@
               <button type="button" data-view="tasks" data-sidebar-tab="tasks" data-task-feature hidden aria-controls="tasks-view"><span class="icon icon-task" aria-hidden="true"></span>Задачи</button>
               <button type="button" data-open-view="notifications" data-sidebar-tab="notifications" data-task-feature hidden aria-controls="task-notifications-view"><span class="icon icon-bell" aria-hidden="true"></span>Уведомления</button>
               <button type="button" data-open-view="search" data-sidebar-tab="search" hidden aria-controls="search-view"><span class="icon icon-search" aria-hidden="true"></span>Поиск</button>
-              <button type="button" data-open-view="settings" data-sidebar-tab="settings" hidden aria-controls="settings-view" aria-label="Настройки (боковая панель)"><span class="icon icon-terminal" aria-hidden="true"></span>Настройки</button>
+              <button type="button" data-open-view="settings" data-sidebar-tab="settings" hidden aria-controls="settings-view" aria-label="Настройки пространства (боковая панель)"><span class="icon icon-terminal" aria-hidden="true"></span>Настройки пространства</button>
             </nav>
             <section class="workspace-sidebar" aria-label="Текущее пространство">
               <p id="space-access" hidden></p>
@@ -135,7 +135,7 @@
                 <label class="checkbox" data-task-feature hidden><input type="checkbox" name="sidebar-tab" value="tasks" checked> Задачи</label>
                 <label class="checkbox" data-task-feature hidden><input type="checkbox" name="sidebar-tab" value="notifications"> Уведомления</label>
                 <label class="checkbox"><input type="checkbox" name="sidebar-tab" value="search"> Поиск</label>
-                <label class="checkbox"><input type="checkbox" name="sidebar-tab" value="settings"> Настройки</label>
+                <label class="checkbox"><input type="checkbox" name="sidebar-tab" value="settings"> Настройки пространства</label>
               </fieldset>
               <p id="sidebar-settings-status" role="status"></p>
             </div>
@@ -157,20 +157,25 @@
                 <svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
                 <span id="task-notification-count" class="task-notification-count" aria-hidden="true" hidden></span>
               </button>
-              <button type="button" class="header-icon-button" data-view="settings" aria-controls="settings-view" aria-label="Настройки" title="Настройки">
+              <button type="button" id="system-console-button" class="header-icon-button" data-view="system-console" aria-controls="system-console-view" aria-label="Системная консоль" title="Системная консоль" hidden>
                 <svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8h2.3l.6 2.4 1.8 1 2.4-.7 1.6 2.8-1.6 1.8v2.1l1.6 1.8-1.6 2.8-2.4-.7-1.8 1-.6 2.4H9.7l-.6-2.4-1.8-1-2.4.7-1.6-2.8L5 12.2v-2.1L3.3 8.3l1.6-2.8 2.4.7 1.8-1 .6-2.4H12z" transform="translate(0 1)"/><circle cx="12" cy="12" r="3.1"/></svg>
+                <span class="system-console-label">Системная консоль</span>
               </button>
               <div class="header-profile" id="header-profile">
-                <button type="button" id="profile-toggle" class="header-icon-button profile-toggle" aria-label="Профиль" title="Профиль" aria-expanded="false" aria-controls="profile-menu">
+                <button type="button" id="profile-toggle" class="header-icon-button profile-toggle" aria-label="Аккаунт" title="Аккаунт" aria-expanded="false" aria-controls="profile-menu">
                   <span class="avatar" id="account-avatar" aria-hidden="true"></span>
                 </button>
-                <div id="profile-menu" class="profile-menu" role="group" aria-label="Профиль" hidden>
+                <div id="profile-menu" class="profile-menu" role="group" aria-label="Действия аккаунта" hidden>
                   <div class="profile-menu-identity">
                     <strong>Учётная запись</strong>
                     <span id="account-email"></span>
                   </div>
-                  <button type="button" class="button-quiet" data-open-view="settings">Настройки учётной записи</button>
-                  <button id="logout" type="button" class="button-quiet">Выйти</button>
+                  <button type="button" class="button-quiet" data-open-view="profile">Профиль</button>
+                  <button type="button" class="button-quiet" data-open-view="account-settings">Настройки аккаунта</button>
+                  <button type="button" class="button-quiet" data-open-view="appearance">Внешний вид</button>
+                  <div class="profile-menu-divider" aria-hidden="true"></div>
+                  <button id="switch-account" type="button" class="button-quiet">Сменить аккаунт</button>
+                  <button id="logout" type="button" class="button-quiet">Выйти из аккаунта</button>
                 </div>
               </div>
             </div>
@@ -226,9 +231,14 @@
                     <span class="module-copy"><strong>Задачи</strong><small>Назначения, сроки и доска по статусам</small></span>
                     <span class="module-arrow" aria-hidden="true">↗</span>
                   </button>
-                  <button class="module-card" type="button" data-open-view="settings">
+                  <button class="module-card" type="button" data-open-view="account-settings">
                     <span class="module-icon icon icon-terminal" aria-hidden="true"></span>
                     <span class="module-copy"><strong>Подключения CLI</strong><small>Доступ для внешних агентов и автоматизации</small></span>
+                    <span class="module-arrow" aria-hidden="true">↗</span>
+                  </button>
+                  <button class="module-card" type="button" data-open-view="settings">
+                    <span class="module-icon icon icon-grid" aria-hidden="true"></span>
+                    <span class="module-copy"><strong>Настройки пространства</strong><small>Доступ, управление и команды</small></span>
                     <span class="module-arrow" aria-hidden="true">↗</span>
                   </button>
                 </div>
@@ -655,13 +665,19 @@
                 <button type="submit">Создать задачу</button>
               </form>
             </dialog>
-            <section id="settings-view" class="standalone-view" hidden>
-              <div class="view-heading">
-                <h1>Настройки</h1>
-              </div>
-              <div class="settings-grid">
+            <section id="profile-view" class="standalone-view personal-view" hidden>
+              <div class="view-heading"><div><h1>Профиль</h1><p class="view-description">Информация о вашей учётной записи.</p></div></div>
+              <section class="surface profile-card" aria-label="Ваш профиль">
+                <div class="profile-card-identity"><span id="profile-avatar" class="avatar profile-avatar" aria-hidden="true"></span><div><h2 id="profile-email"></h2><p id="profile-role" class="muted"></p></div></div>
+                <dl class="profile-details"><div><dt>Электронная почта</dt><dd id="profile-email-detail"></dd></div><div><dt>Роль</dt><dd id="profile-role-detail"></dd></div></dl>
+                <button type="button" data-open-view="account-settings">Настройки аккаунта</button>
+              </section>
+            </section>
+            <section id="account-settings-view" class="standalone-view personal-view" hidden>
+              <div class="view-heading"><div><h1>Настройки аккаунта</h1><p class="view-description">Личные подключения, приложения и обновления.</p></div></div>
+              <div class="personal-settings-stack">
                 <section class="surface" id="account-settings">
-                  <h2>Учётная запись</h2>
+                  <h2>Подключения к аккаунту</h2>
                   <section id="cli-approval" aria-labelledby="cli-approval-title" hidden>
                     <h2 id="cli-approval-title">Подключение CLI</h2>
                     <p>Разрешить этому подключению работать с документами от вашего имени?</p>
@@ -685,41 +701,25 @@
                     <button id="client-install-update" type="button" hidden>Обновить</button>
                   </div>
                 </section>
-                <div id="admin-settings" class="surface" hidden>
-                  <h2>Сервер</h2>
-                  <details class="secondary-group"><summary>Вход и сеансы</summary>
-                    <form id="session-settings">
-                      <label>Срок «Запомнить меня» (дней) <input name="rememberDays" type="number" min="1" max="365" step="1" required></label>
-                      <p class="muted">Для новых входов с отмеченной галочкой. Обычный вход действует 12 часов.</p>
-                      <button type="submit" disabled>Сохранить срок</button>
-                    </form>
-                  </details>
-                  <details id="server-audit">
-                    <summary>Журнал аудита сервера</summary>
-                  </details>
-                  <details id="service-accounts">
-                    <summary>Служебные учётные записи</summary>
-                    <form id="create-service-account">
-                      <label>Название <input name="name" maxlength="100" required></label>
-                      <button type="submit">Создать служебную запись</button>
-                    </form>
-                    <p id="service-accounts-status" role="status"></p>
-                    <p id="service-token" hidden>Сохраните токен в хранилище секретов. Он показывается один раз. <code></code></p>
-                    <ul id="service-account-list"></ul>
-                  </details>
-                   <details class="secondary-group"><summary>Домены для регистрации</summary>
-                   <form id="registration-domains">
-                    <label>Один домен на строку <textarea name="domains" rows="4" spellcheck="false" placeholder="example.org"></textarea></label>
-                    <button type="submit" disabled>Сохранить домены</button>
-                   </form>
-                   </details>
-                   <details class="secondary-group"><summary>Пригласить сотрудника</summary>
-                   <form id="invite">
-                    <label>Электронная почта <input name="email" type="email" autocomplete="off" maxlength="254" required></label>
-                    <button type="submit">Отправить приглашение</button>
-                   </form>
-                   </details>
-                </div>
+              </div>
+            </section>
+            <section id="appearance-view" class="standalone-view personal-view" hidden>
+              <div class="view-heading"><div><h1>Внешний вид</h1><p class="view-description">Настройте оформление Phara.</p></div></div>
+              <section class="surface">
+                <h2>Цветовая тема</h2>
+                <p class="muted">Выбор сохраняется на этом устройстве для вашего аккаунта.</p>
+                <fieldset class="theme-options" aria-label="Цветовая тема">
+                  <label class="theme-option"><input type="radio" name="theme" value="dark" checked><span class="theme-preview theme-preview-dark" aria-hidden="true"><i></i><i></i><i></i></span><strong>Тёмная</strong></label>
+                  <label class="theme-option"><input type="radio" name="theme" value="light"><span class="theme-preview theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span><strong>Светлая</strong></label>
+                  <label class="theme-option"><input type="radio" name="theme" value="system"><span class="theme-preview theme-preview-system" aria-hidden="true"><i></i><i></i><i></i></span><strong>Как в системе</strong></label>
+                </fieldset>
+                <p id="appearance-status" role="status" class="muted"></p>
+              </section>
+            </section>
+            <section id="settings-view" class="standalone-view" hidden>
+              <div class="view-heading"><div><h1>Настройки пространства</h1><p class="view-description">Управление выбранным пространством и командами.</p></div></div>
+              <div class="settings-grid">
+                <p id="space-settings-unavailable" class="surface muted">Нет доступных настроек выбранного пространства.</p>
                 <section id="space-settings" class="surface" hidden>
                   <h3>Настройки пространства</h3>
                   <p id="space-owner"></p>
@@ -766,6 +766,7 @@
                    </form>
                    </details>
                  </section>
+                <div id="workspace-teams-slot">
                 <section id="teams" class="surface">
                   <h2>Команды</h2>
                   <form id="create-team" hidden>
@@ -784,6 +785,75 @@
                     </form>
                   </section>
                 </section>
+                </div>
+              </div>
+            </section>
+            <section id="system-console-view" class="standalone-view system-console-view" hidden>
+              <div id="admin-settings" hidden>
+                <div class="console-shell">
+                  <aside class="console-navigation" aria-label="Навигация системной консоли">
+                    <button class="console-back button-quiet" type="button" data-open-view="overview"><span aria-hidden="true">←</span> Вернуться в Phara</button>
+                    <h2 class="console-brand">Системная консоль</h2>
+                    <nav aria-label="Настройки сервиса">
+                      <div class="console-nav-group"><h3>Пользователи</h3>
+                        <button type="button" data-console-section="invite" aria-controls="console-invite">Приглашения</button>
+                        <button type="button" data-console-section="teams" aria-controls="console-teams">Команды</button>
+                      </div>
+                      <div class="console-nav-group"><h3>Доступ и безопасность</h3>
+                        <button type="button" data-console-section="sessions" aria-current="page" aria-controls="console-sessions">Вход и сеансы</button>
+                        <button type="button" data-console-section="domains" aria-controls="console-domains">Домены регистрации</button>
+                        <button type="button" data-console-section="service-accounts" aria-controls="console-service-accounts">Служебные записи</button>
+                      </div>
+                      <div class="console-nav-group"><h3>Мониторинг</h3>
+                        <button type="button" data-console-section="audit" aria-controls="console-audit">Журнал аудита</button>
+                      </div>
+                    </nav>
+                  </aside>
+                  <div class="console-content" aria-label="Параметры сервиса">
+                    <section class="surface console-panel" id="console-sessions" data-console-panel="sessions" aria-labelledby="console-sessions-title">
+                      <h1 id="console-sessions-title">Вход и сеансы</h1>
+                    <form id="session-settings">
+                      <label>Срок «Запомнить меня» (дней) <input name="rememberDays" type="number" min="1" max="365" step="1" required></label>
+                      <p class="muted">Для новых входов с отмеченной галочкой. Обычный вход действует 12 часов.</p>
+                      <button type="submit" disabled>Сохранить срок</button>
+                    </form>
+                    </section>
+                    <section class="surface console-panel" id="console-domains" data-console-panel="domains" aria-labelledby="console-domains-title" hidden>
+                      <h1 id="console-domains-title">Домены регистрации</h1>
+                   <form id="registration-domains">
+                    <label>Один домен на строку <textarea name="domains" rows="4" spellcheck="false" placeholder="example.org"></textarea></label>
+                    <button type="submit" disabled>Сохранить домены</button>
+                   </form>
+                    </section>
+                    <section class="surface console-panel" id="console-invite" data-console-panel="invite" aria-labelledby="console-invite-title" hidden>
+                      <h1 id="console-invite-title">Приглашения</h1>
+                   <form id="invite">
+                    <label>Электронная почта <input name="email" type="email" autocomplete="off" maxlength="254" required></label>
+                    <button type="submit">Отправить приглашение</button>
+                   </form>
+                    </section>
+                    <section class="surface console-panel" id="console-service-accounts" data-console-panel="service-accounts" aria-labelledby="console-service-accounts-title" hidden>
+                      <h1 id="console-service-accounts-title">Служебные учётные записи</h1>
+                  <details class="console-data-details" id="service-accounts">
+                    <summary>Служебные учётные записи</summary>
+                    <form id="create-service-account">
+                      <label>Название <input name="name" maxlength="100" required></label>
+                      <button type="submit">Создать служебную запись</button>
+                    </form>
+                    <p id="service-accounts-status" role="status"></p>
+                    <p id="service-token" hidden>Сохраните токен в хранилище секретов. Он показывается один раз. <code></code></p>
+                    <ul id="service-account-list"></ul>
+                  </details>
+                    </section>
+                    <section class="surface console-panel" id="console-audit" data-console-panel="audit" aria-labelledby="console-audit-title" hidden>
+                      <h1 id="console-audit-title">Журнал аудита сервера</h1>
+                  <details class="console-data-details" id="server-audit">
+                    <summary>Журнал аудита сервера</summary>
+                  </details>
+                    </section>
+                    <section class="surface console-panel" id="console-teams" data-console-panel="teams" aria-label="Команды" hidden></section>
+                  </div>
+                </div>
               </div>
             </section>
             <section id="search-view" class="standalone-view" aria-labelledby="document-search-heading" hidden>

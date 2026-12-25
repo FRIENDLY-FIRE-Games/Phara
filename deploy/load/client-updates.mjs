@@ -26,6 +26,10 @@ try {
       downloadPath:`/api/client-releases/${platform}/1.0.3/download` } });
   });
   const page = await context.newPage();
+  async function accountSettings() {
+    await page.locator("#profile-toggle").click();
+    await page.locator('#profile-menu [data-open-view="account-settings"]').click();
+  }
   await page.goto(origin);
   await page.locator('#login:not([hidden])').waitFor();
   assert.equal(await page.locator('#client-update-notice').isVisible(),false);
@@ -39,17 +43,21 @@ try {
   assert.ok(box && box.x >= 0 && box.x + box.width <= 390 && box.y + box.height <= 844,"notice must fit mobile viewport");
   await page.locator('#client-update-later').click();
   assert.equal(await notice.isVisible(),false);
-  await page.locator('button[data-view="settings"]').click();
+  await accountSettings();
   await page.locator('#client-install-update:not([hidden])').waitFor();
   await page.locator('#client-install-update').click();
   await page.waitForFunction(() => window.__pharaTestInstall === "1.0.3");
   await page.reload();
   await page.locator('#account:not([hidden])').waitFor();
-  await page.locator('button[data-view="settings"]').click();
+  await accountSettings();
   await page.locator('#client-install-update:not([hidden])').waitFor();
   assert.equal(await notice.isVisible(),false,"later must persist across reload while settings remain usable");
-  for (const view of ["overview","documents","tasks","settings"]) {
-    await page.locator(`button[data-view="${view}"]`).click();
+  for (const view of ["overview","documents","tasks","account-settings","settings"]) {
+    if (view === "account-settings") await accountSettings();
+    else if (view === "settings") {
+      await page.locator('button[data-view="overview"]').click();
+      await page.locator('#overview-view [data-open-view="settings"]').click();
+    } else await page.locator(`button[data-view="${view}"]`).click();
     const bounds = await page.evaluate(() => ({
       width: innerWidth, scroll: document.documentElement.scrollWidth,
       overflow: [...document.querySelectorAll("body *")].filter(element => {

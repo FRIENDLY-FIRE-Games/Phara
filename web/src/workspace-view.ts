@@ -1,11 +1,13 @@
 export type SidebarTab = "overview" | "documents" | "tasks" | "notifications" | "search" | "settings";
-export type View = SidebarTab | "spaces-directory";
+export type View = SidebarTab | "spaces-directory" | "profile" | "account-settings" | "appearance" | "system-console";
 export const defaultSidebarTabs: SidebarTab[] = ["overview", "documents", "tasks"];
 
 const viewNames: Record<View, string> = {
   overview: "Обзор", documents: "Документы", tasks: "Задачи",
   notifications: "Уведомления",
-  search: "Поиск", settings: "Настройки", "spaces-directory": "Все разделы",
+  search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы",
+  profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид",
+  "system-console": "Системная консоль",
 };
 
 export function setupWorkspaceView(onViewChanged: (view: View) => void) {
@@ -25,6 +27,10 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     search: document.querySelector("#search-view")!,
     settings: document.querySelector("#settings-view")!,
     "spaces-directory": document.querySelector("#spaces-directory")!,
+    profile: document.querySelector("#profile-view")!,
+    "account-settings": document.querySelector("#account-settings-view")!,
+    appearance: document.querySelector("#appearance-view")!,
+    "system-console": document.querySelector("#system-console-view")!,
   };
   const buttons = Array.from(account.querySelectorAll<HTMLButtonElement>("[data-view], [data-sidebar-tab]"));
   const activeView = document.querySelector<HTMLElement>("#active-view-name")!;
@@ -53,6 +59,8 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     if (event.relatedTarget instanceof Node && !profile.contains(event.relatedTarget)) closeProfile();
   });
   let tasksEnabled = false;
+  let admin = false;
+  const consoleButton = document.querySelector<HTMLButtonElement>("#system-console-button")!;
   let sidebarTabs = new Set<SidebarTab>(defaultSidebarTabs);
   function applySidebarTabs() {
     for (const button of buttons) {
@@ -62,6 +70,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
   }
   const open = (view: View, focus = false) => {
     if (!tasksEnabled && (view === "tasks" || view === "notifications")) return;
+    if (view === "system-console" && !admin) return;
     closeProfile();
     for (const [name, panel] of Object.entries(views)) panel.hidden = name !== view;
     account.dataset.activeView = view;
@@ -96,6 +105,11 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
 
   return {
     open,
+    setAdmin(value: boolean) {
+      admin = value;
+      consoleButton.hidden = !value;
+      if (!value && account.dataset.activeView === "system-console") open("overview");
+    },
     setSidebarTabs(tabs: SidebarTab[]) {
       sidebarTabs = new Set(tabs);
       applySidebarTabs();
