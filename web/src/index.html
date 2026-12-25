@@ -288,6 +288,13 @@
               <p id="task-message" class="feedback" role="status">Выберите пространство.</p>
               <div id="task-area" class="task-layout" hidden>
                 <section id="task-list-panel" class="surface" aria-label="Карточки задач">
+                  <div id="task-layout-field" class="task-layout-tabs" role="group" aria-label="Представление задач" hidden>
+                    <div id="task-tab-row">
+                      <div id="task-tab-strip"></div>
+                      <button id="task-tab-add" type="button" aria-label="Настроить вкладки задач" title="Открыть или переместить вкладки" aria-expanded="false" aria-controls="task-tab-menu">＋</button>
+                    </div>
+                    <div id="task-tab-menu" class="task-tab-menu" hidden></div>
+                  </div>
                   <form id="task-filter-search" role="search" aria-label="Поиск задач в пространстве" hidden>
                     <div class="search-row">
                       <label class="search-field"><span class="icon icon-search" aria-hidden="true"></span>
@@ -298,14 +305,6 @@
                     </div>
                   </form>
                   <div class="task-toolbar">
-                    <div id="task-layout-field" class="task-layout-tabs" role="group" aria-label="Представление задач" hidden>
-                      <button type="button" data-task-layout="table" aria-pressed="true"><span class="icon icon-list" aria-hidden="true"></span> Список</button>
-                      <button type="button" data-task-layout="board" aria-pressed="false"><span class="icon icon-board" aria-hidden="true"></span> Доска</button>
-                      <select id="task-layout-select" hidden aria-label="Представление">
-                        <option value="table">Список</option>
-                        <option value="board">Доска</option>
-                      </select>
-                    </div>
                     <label id="task-mine-filter-field" hidden>Участие
                       <select id="task-mine-filter">
                         <option value="">Все карточки</option>

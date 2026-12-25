@@ -51,6 +51,38 @@ async function searchCard(page, number) {
 
 try {
   const a = await session(editors[0]);
+  const tabOrder = page => page.locator("#task-tab-strip [data-task-layout]").evaluateAll(buttons => buttons.map(button => button.dataset.taskLayout));
+  await a.locator('[data-task-layout="table"]').click();
+  assert.deepEqual((await tabOrder(a)).slice(0, 2), ["table", "board"]);
+  await a.locator('[data-tab-id="board"]').dragTo(a.locator('[data-tab-id="table"]'));
+  assert.deepEqual((await tabOrder(a)).slice(0, 2), ["board", "table"]);
+  await a.locator('[data-task-layout="table"]').focus();
+  await a.keyboard.press("Alt+ArrowLeft");
+  assert.deepEqual((await tabOrder(a)).slice(0, 2), ["table", "board"]);
+  await a.locator('[data-task-layout="board"]').click();
+  await a.locator("#task-board").waitFor();
+  await a.locator('[data-tab-id="board"] .task-tab-close').click();
+  assert.equal(await a.locator('[data-task-layout="board"]').count(), 0);
+  assert.equal(await a.locator('#task-tab-strip [aria-pressed="true"]').count(), 1);
+  await a.reload();
+  await a.locator('button[data-view="tasks"]').click();
+  await a.locator('[data-task-layout="table"]').waitFor();
+  assert.equal(await a.locator('[data-task-layout="board"]').count(), 0, "closed tabs remain closed after reload");
+  await a.locator("#task-tab-add").click();
+  await a.locator('[data-task-tab-open="board"]').click();
+  await a.locator("#task-board").waitFor();
+  assert.equal(await a.locator('[data-task-layout="board"]').getAttribute("aria-pressed"), "true");
+  await a.locator("#task-tab-add").click();
+  await a.keyboard.press("Escape");
+  assert.equal(await a.locator("#task-tab-menu").isVisible(), false);
+  await a.locator('[data-task-layout="table"]').click();
+  await a.setViewportSize({width:390,height:844});
+  assert.ok(await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
+  await a.locator("#task-tab-add").click();
+  await a.locator("#task-tab-menu").waitFor();
+  await a.keyboard.press("Escape");
+  await a.setViewportSize({width:1280,height:850});
+  console.log("PASS modular task tab order, drag, keyboard, closing/restoring, reload and mobile");
   await a.locator("#task-create-open").click();
   await a.locator("#task-create").waitFor();
   await a.locator('#task-create input[name="title"]').fill(title);

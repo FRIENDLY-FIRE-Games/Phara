@@ -100,6 +100,7 @@ function show(view: HTMLElement) {
     spaceNavigation.clear();
     navigationSelection++;
     library.clear();
+    tasks.showAccount();
     tasks.setSpace();
     clearDocumentSearch();
     cliAccess.clearAccount();
@@ -270,6 +271,7 @@ async function loadAccount() {
   workspace.identity(session.email);
   settingsPages.showAccount(session.email, session.admin);
   sidebarLayout.showAccount(session.email, session.accountId);
+  tasks.showAccount(session.email, session.accountId);
   workspace.setAdmin(session.admin);
   show(account);
   cliAccess.showAccount(session.admin);
