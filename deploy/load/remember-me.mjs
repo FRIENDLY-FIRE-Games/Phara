@@ -14,8 +14,8 @@ try {
   const settings = await admin.newPage();
   await settings.goto(origin);
   await settings.locator('#account:not([hidden])').waitFor();
-  await settings.locator('button[data-view="settings"]').click();
-  await settings.getByText("Вход и сеансы", { exact: true }).click();
+  await settings.locator("#system-console-button").click();
+  await settings.locator('[data-console-section="sessions"]').click();
   const field = settings.locator('#session-settings input');
   await settings.locator('#session-settings button:not([disabled])').waitFor();
   assert.equal(await field.inputValue(), "30");
@@ -24,10 +24,25 @@ try {
   await settings.getByText("Срок сохранения входа обновлён.", {exact: true}).waitFor();
   await settings.reload();
   await settings.locator('#account:not([hidden])').waitFor();
-  await settings.locator('button[data-view="settings"]').click();
-  await settings.getByText("Вход и сеансы", { exact: true }).click();
+  await settings.locator("#system-console-button").click();
+  await settings.locator('[data-console-section="sessions"]').click();
   await settings.locator('#session-settings button:not([disabled])').waitFor();
   assert.equal(await field.inputValue(), "7");
+  // Every system console navigation entry shows its own real settings surface.
+  for (const [section, selector] of [["domains", "#registration-domains"], ["invite", "#invite"], ["teams", "#create-team"],
+    ["service-accounts", "#create-service-account"], ["audit", "#server-audit"], ["sessions", "#session-settings"]]) {
+    await settings.locator(`[data-console-section="${section}"]`).click();
+    await settings.locator(selector).waitFor();
+    assert.equal(await settings.locator('[data-console-panel]:not([hidden])').count(), 1);
+    assert.equal(await settings.locator(`[data-console-section="${section}"]`).getAttribute("aria-current"), "page");
+  }
+  assert.equal(await settings.locator(".app-rail").isVisible(), false);
+  const [navBounds, panelBounds] = await Promise.all([settings.locator(".console-navigation").boundingBox(), settings.locator("#console-sessions").boundingBox()]);
+  assert.ok(navBounds.x + navBounds.width <= panelBounds.x + 1, "system navigation must sit left of the active settings panel");
+  await settings.setViewportSize({width:390,height:844});
+  assert.ok(await settings.evaluate(() => document.documentElement.scrollWidth <= innerWidth+2),"system console must fit mobile viewport");
+  await settings.locator(".console-back").click();
+  await settings.locator("#overview-view:not([hidden])").waitFor();
 
   const user = await browser.newContext();
   const page = await user.newPage();
@@ -48,6 +63,51 @@ try {
   await resumed.goto(origin);
   await resumed.locator('#account:not([hidden])').waitFor();
   assert.equal(await resumed.locator('#account-email').textContent(), fixture.email);
+  assert.equal(await resumed.locator("#system-console-button").isVisible(),false,"non-administrator must not have a system console");
+  assert.equal(await resumed.locator("#admin-settings").isVisible(),false);
+  async function accountPage(view) {
+    await resumed.locator("#profile-toggle").click();
+    await resumed.locator(`#profile-menu [data-open-view="${view}"]`).click();
+    await resumed.locator(`#${view}-view:not([hidden])`).waitFor();
+  }
+  await accountPage("profile");
+  assert.equal(await resumed.locator("#profile-email").textContent(),fixture.email);
+  assert.equal(await resumed.locator("#profile-role").textContent(),"Пользователь");
+  await accountPage("account-settings");
+  await resumed.locator("#cli-connections > summary").waitFor();
+  await resumed.locator("#client-updates").waitFor();
+  assert.equal(await resumed.locator("#space-settings").isVisible(),false);
+  assert.equal(await resumed.locator("#admin-settings").isVisible(),false);
+  await accountPage("appearance");
+  await resumed.locator('input[name="theme"][value="light"]').check();
+  assert.equal(await resumed.locator("html").getAttribute("data-theme"),"light");
+  await resumed.reload();
+  await resumed.locator("#account:not([hidden])").waitFor();
+  await accountPage("appearance");
+  assert.equal(await resumed.locator('input[name="theme"][value="light"]').isChecked(),true,"appearance must persist after reload");
+  await resumed.emulateMedia({colorScheme:"dark"});
+  await resumed.locator('input[name="theme"][value="system"]').check();
+  assert.equal(await resumed.locator("html").getAttribute("data-theme"),"dark");
+  await resumed.emulateMedia({colorScheme:"light"});
+  await resumed.waitForFunction(() => document.documentElement.dataset.theme === "light");
+  await resumed.setViewportSize({width:390,height:844});
+  assert.ok(await resumed.evaluate(() => document.documentElement.scrollWidth <= innerWidth+2),"appearance must fit mobile viewport");
+  await resumed.locator("#profile-toggle").click();
+  await resumed.locator("#switch-account").click();
+  await resumed.locator("#login:not([hidden])").waitFor();
+  assert.equal(await resumed.locator('#login input[name="email"]').inputValue(),"");
+  assert.equal(await resumed.locator('#login input[name="password"]').inputValue(),"");
+  assert.equal((await resumed.request.get(origin+"/api/auth/session")).status(),401);
+  assert.equal((await page.request.get(origin+"/api/auth/session")).status(),401,"switch must revoke the old shared session, not merely hide the account");
+  await resumed.locator('#login input[name="email"]').fill(fixture.email);
+  await resumed.locator('#login input[name="password"]').fill(fixture.password);
+  await resumed.locator('#login button[type="submit"]').click();
+  await resumed.locator("#account:not([hidden])").waitFor();
+  await resumed.locator("#profile-toggle").click();
+  await resumed.locator("#logout").click();
+  await resumed.locator("#login:not([hidden])").waitFor();
+  assert.equal((await resumed.request.get(origin+"/api/auth/session")).status(),401);
+  console.log("PASS separate personal pages, role-protected system console, live theme and secure account switching/logout");
 } finally {
   await browser.close();
 }

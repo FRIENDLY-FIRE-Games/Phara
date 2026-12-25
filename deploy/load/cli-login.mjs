@@ -87,7 +87,8 @@ try {
   await page.goto(origin);
   await login(page);
   await page.goto(origin);
-  await page.locator('button[data-view="settings"]').click();
+  await page.locator("#profile-toggle").click();
+  await page.locator('#profile-menu [data-open-view="account-settings"]').click();
   await page.locator("#cli-connections > summary").click();
   const revoke = page.locator("#cli-connection-list button");
   await revoke.waitFor();
@@ -95,7 +96,7 @@ try {
   await revoke.click();
   await page.locator("#cli-connections-status").filter({ hasText: "Активных подключений нет." }).waitFor();
   cli(3, "doc", "get", "2", "--json");
-  await page.locator("button[data-view='settings']").waitFor();
+  await page.locator("#account-settings-view:not([hidden])").waitFor();
   console.log("PASS browser revocation disables the stored credential without signing out the web user");
   await context.close();
 } finally {

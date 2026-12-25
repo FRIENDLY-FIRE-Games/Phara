@@ -8,6 +8,7 @@ import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
 import { setupClientUpdates } from "./client-updates.js";
+import { setupSettingsPages } from "./settings-pages.js";
 
 const readiness = document.querySelector<HTMLElement>("#status")!;
 const message = document.querySelector<HTMLElement>("#auth-message")!;
@@ -17,7 +18,7 @@ const totp = document.querySelector<HTMLFormElement>("#totp")!;
 const activation = document.querySelector<HTMLFormElement>("#activation")!;
 const account = document.querySelector<HTMLElement>("#account")!;
 const logout = document.querySelector<HTMLButtonElement>("#logout")!;
-const adminSettings = document.querySelector<HTMLElement>("#admin-settings")!;
+const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account")!;
 const domains = document.querySelector<HTMLFormElement>("#registration-domains")!;
 const domainsInput = domains.querySelector<HTMLTextAreaElement>("textarea")!;
 const sessionSettings = document.querySelector<HTMLFormElement>("#session-settings")!;
@@ -88,6 +89,9 @@ function show(view: HTMLElement) {
   clientUpdates.setSignedIn(view === account);
   taskNotifications.setSignedIn(view === account && tasksEnabled);
   if (view !== account) {
+    settingsPages.clear();
+    workspace.identity("");
+    workspace.setAdmin(false);
     spaceNavigation.clear();
     navigationSelection++;
     library.clear();
@@ -132,11 +136,13 @@ const tasks = setupTaskView(api, (id): void => {
 });
 const clientUpdates = setupClientUpdates(api, () => library.canLeave());
 const workspace = setupWorkspaceView(view => {
-  if (view === "settings") clientUpdates.openSettings();
+  if (view === "account-settings") clientUpdates.openSettings();
+  if (view === "system-console") settingsPages.openConsole();
   tasks.setActive(view === "tasks");
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
 });
+const settingsPages = setupSettingsPages();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs);
 const taskNotifications = setupTaskNotifications(api, (space, task, comment) => openTaskFromView("notifications", space, task, comment));
 const library = new Library(api, () => workspace.open("documents", true), id => {
@@ -208,10 +214,11 @@ async function loadAccount() {
   for (const control of account.querySelectorAll<HTMLElement>("[data-task-feature]")) control.hidden = !tasksEnabled;
   workspace.setTasksEnabled(tasksEnabled);
   workspace.identity(session.email);
-  adminSettings.hidden = !session.admin;
+  settingsPages.showAccount(session.email, session.admin);
+  workspace.setAdmin(session.admin);
   show(account);
   cliAccess.showAccount(session.admin);
-  if (!document.querySelector<HTMLElement>("#cli-approval")!.hidden) workspace.open("settings");
+  if (!document.querySelector<HTMLElement>("#cli-approval")!.hidden) workspace.open("account-settings");
   else if (documentLocation()) workspace.open("documents");
   if (session.admin) serverAudit.show("/api/audit");
   if (session.admin) {
@@ -225,11 +232,15 @@ async function loadAccount() {
   spaceNavigation.startAccount(session.admin, tasksEnabled);
   spaceAccess.hidden = true;
   spaceSettings.hidden = true;
+  settingsPages.setSpace(false, true);
   workspace.space();
   spaceSelect.replaceChildren();
   const link = documentLocation();
   void loadSpaces(spaces, spaceLocation(), link).catch(error => {
-    if (spaceView === spaces) showError(error, "Не удалось загрузить пространства.");
+    if (spaceView === spaces) {
+      settingsPages.setSpace(false);
+      showError(error, "Не удалось загрузить пространства.");
+    }
   });
   const state = { admin: session.admin, teams: [], rosterRequest: 0 };
   teamView = state;
@@ -291,11 +302,13 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
   state.settings = undefined;
   spaceAccess.hidden = true;
   spaceSettings.hidden = true;
+  settingsPages.setSpace(false, true);
   workspace.space();
   cliAccess.clearSpace();
   spaceAudit.clear();
   tasks.setSpace();
   if (!id) {
+    settingsPages.setSpace(false);
     spaceNavigation.selected();
     library.clear();
     return;
@@ -313,7 +326,10 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
     spaceAccess.textContent = detail.role ? `Роль для документов · ${roleLabels[detail.role]}` : "Доступ к документам отсутствует.";
     spaceAccess.hidden = false;
     const settings = detail.settings;
-    if (!settings) return Boolean(detail.role);
+    if (!settings) {
+      settingsPages.setSpace(false);
+      return Boolean(detail.role);
+    }
     state.settings = settings;
     cliAccess.showSpace(id);
     spaceAudit.show(`/api/spaces/${id}/audit`);
@@ -330,10 +346,12 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
     spaceOwnerTOTP.reset();
     spaceOwnerTOTP.hidden = !state.admin || state.email === settings.ownerEmail;
     spaceSettings.hidden = false;
+    settingsPages.setSpace(true);
     return Boolean(detail.role);
   } catch (error) {
     if (spaceView === state && request === state.request) {
       spaceNavigation.selected();
+      settingsPages.setSpace(false);
       showError(error, "Не удалось открыть пространство.");
     }
   }
@@ -662,18 +680,31 @@ document.querySelector<HTMLButtonElement>("#back")!.addEventListener("click", ()
   show(login);
 });
 
-logout.addEventListener("click", async () => {
-  logout.disabled = true;
+async function endAccount(switching: boolean) {
+  if (logout.disabled || switchAccount.disabled) return;
+  logout.disabled = switchAccount.disabled = true;
   try {
     if (!await library.canLeave()) return;
     await api("logout", {});
+    // Never retain another account's password or session when returning to login.
+    login.reset();
+    totp.reset();
+    if (switching) {
+      const url = new URL(location.href);
+      for (const key of ["space", "document", "mention", "version", "revision"]) url.searchParams.delete(key);
+      history.replaceState(null, "", url);
+    }
+    message.textContent = switching ? "Войдите под другим аккаунтом." : "";
     await showLogin();
+    if (switching) login.querySelector<HTMLInputElement>("input[name=email]")!.focus();
   } catch (error) {
     showError(error, "Не удалось завершить сеанс.");
   } finally {
-    logout.disabled = false;
+    logout.disabled = switchAccount.disabled = false;
   }
-});
+}
+logout.addEventListener("click", () => void endAccount(false));
+switchAccount.addEventListener("click", () => void endAccount(true));
 
 function openRecoveryLink(): boolean {
   const fields = new URLSearchParams(location.hash.slice(1));
