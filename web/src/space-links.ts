@@ -1,3 +1,4 @@
+import {attachEmojiInput,emojiText} from "./emoji-picker.js";
 import type { Request } from "./library.js";
 
 type SpaceLink = { id: number; name: string; url: string; version: number };
@@ -27,6 +28,7 @@ export function setupSpaceLinks(api: Request) {
   const form = dialog.querySelector<HTMLFormElement>("form")!;
   const title = dialog.querySelector<HTMLElement>("h2")!;
   const name = form.elements.namedItem("name") as HTMLInputElement;
+  attachEmojiInput(name,api);
   const url = form.elements.namedItem("url") as HTMLInputElement;
   const fields = form.querySelector<HTMLElement>("#space-link-fields")!;
   const confirm = form.querySelector<HTMLElement>("#space-link-confirm")!;
@@ -61,7 +63,7 @@ export function setupSpaceLinks(api: Request) {
       text.className = "space-link-text";
       const href = safeURL(link.url);
       const label = href ? document.createElement("a") : document.createElement("span");
-      label.textContent = link.name;
+      emojiText(label,link.name);
       if (label instanceof HTMLAnchorElement && href) {
         label.href = href;
         label.target = "_blank";

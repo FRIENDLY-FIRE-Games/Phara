@@ -50,13 +50,14 @@ export function attachEmojiInput(input:HTMLInputElement,api:EmojiAPI):HTMLElemen
   input.addEventListener("input",()=>input.setCustomValidity(""));
   control.addEventListener("click",()=>{
     if(input.disabled||input.readOnly)return;
-    const start=input.selectionStart??input.value.length,end=input.selectionEnd??start;
+    const original=input.value,start=input.selectionStart??original.length,end=input.selectionEnd??start;
     openEmojiPicker({anchor:control,api,onSelect(value){
       if(!input.isConnected||input.disabled||input.readOnly)return;
       input.focus();
-      const next=input.value.slice(0,start)+value+input.value.slice(end);
+      const from=input.value===original?start:input.selectionStart??input.value.length,to=input.value===original?end:input.selectionEnd??from;
+      const next=input.value.slice(0,from)+value+input.value.slice(to);
       if(input.maxLength>=0&&next.length>input.maxLength){input.setCustomValidity("Недостаточно места для эмодзи.");input.reportValidity();return;}
-      input.setRangeText(value,start,end,"end");input.dispatchEvent(new Event("input",{bubbles:true}));
+      input.setRangeText(value,from,to,"end");input.dispatchEvent(new Event("input",{bubbles:true}));
     }});
   });
   return group;

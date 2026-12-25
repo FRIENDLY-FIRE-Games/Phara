@@ -31,4 +31,4 @@ CREATE TABLE phara_emoji_usage (
     last_used timestamptz NOT NULL,
     PRIMARY KEY (account_id, value)
 );
-INSERT INTO phara_schema_migrations(version) VALUES (66);
+INSERT INTO phara_schema_migrations(version) VALUES (64);

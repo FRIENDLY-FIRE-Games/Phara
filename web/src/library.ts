@@ -1,3 +1,5 @@
+import { pickEditorEmoji } from "./emoji-rich-text.js";
+import { attachEmojiInput,emojiText } from "./emoji-picker.js";
 import { setupDocumentTree, type TreeRef } from "./document-tree.js";
 import { personLabel,personAvatar,type PersonRef } from "./person.js";
 import { Editor, type JSONContent } from "@tiptap/core";
@@ -147,6 +149,9 @@ export class Library {
     });
     const createFolder = document.querySelector<HTMLFormElement>("#create-folder")!;
     const createDocument = document.querySelector<HTMLFormElement>("#create-document")!;
+    attachEmojiInput(createFolder.querySelector<HTMLInputElement>("input[name=name]")!,api);
+    attachEmojiInput(createDocument.querySelector<HTMLInputElement>("input[name=title]")!,api);
+    attachEmojiInput(title,api);
     this.tree = setupDocumentTree(api, {
       open: node => { this.showDocuments(); if (node.kind === "folder") void this.browse(node.id); else void this.selectDocument(node.id,true); },
       create: (kind,parent) => this.openCreate(kind,parent),
@@ -300,7 +305,7 @@ export class Library {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "button-quiet";
-        button.textContent = `${task.number} ${task.title} · ${task.status}`;
+        emojiText(button,`${task.number} ${task.title} · ${task.status}`);
         if (task.archived) button.textContent += " · В архиве";
         button.addEventListener("click", () => this.showTask(task.id));
         row.append(button);
@@ -404,7 +409,7 @@ export class Library {
       if (scope !== this.scope || request !== this.folderRequest || navigation !== this.navigation) return;
       this.folder = result.folder;
       folderName.textContent = "Документы";
-      overviewFolder.textContent = result.folder?.name ?? "Папки и документы";
+      emojiText(overviewFolder,result.folder?.name ?? "Папки и документы");
       overviewUp.hidden = !result.folder;
       for (const button of createControls) button.hidden = !scope.writable;
       overviewEmpty.hidden = result.folders.length > 0 || result.documents.length > 0;
@@ -502,7 +507,7 @@ export class Library {
 
   private richActions(): RichEditorActions {
     return {
-      openLink:()=>this.openLinkPicker(), uploadImage:()=>imageInput.click(),
+      openLink:()=>this.openLinkPicker(), uploadImage:()=>imageInput.click(), pickEmoji:(editor,anchor)=>pickEditorEmoji(editor,this.api,anchor),
       mentionPerson:editor=>{ const {$from}=editor.state.selection; const previous=$from.parent.textBetween(0,$from.parentOffset,"\n","\uFFFC"); editor.chain().focus().insertContent(previous && !/[\s(\[{]$/.test(previous)?" @":"@").run(); },
       mentionTask:editor=>{if(!this.tasksEnabled())return;const {$from}=editor.state.selection;const previous=$from.parent.textBetween(0,$from.parentOffset,"\n","\uFFFC");editor.chain().focus().insertContent(previous&&!/[\s(\[{]$/.test(previous)?" #":"#").run();},
       createChildPage:editor=>this.createChildPage(editor),
@@ -556,7 +561,7 @@ export class Library {
     title.value = session?.title ?? source.title;
     title.disabled = !detail.canEdit;
     titleField.hidden = !detail.canEdit;
-    displayTitle.textContent = source.title;
+    emojiText(displayTitle,source.title);
     displayTitle.hidden = detail.canEdit;
     toolbar.hidden = !detail.canEdit;
     this.syncStructureButtons();
@@ -841,7 +846,7 @@ export class Library {
         const row = document.createElement("li");
         const anchor = document.createElement("a");
         anchor.href = documentHref(mention, mention);
-        anchor.textContent = mention.title;
+        emojiText(anchor,mention.title);
         const quote = document.createElement("div");
         quote.textContent = mention.quote;
         row.append(anchor, quote);
@@ -1043,7 +1048,7 @@ function entry(label: string, open: () => Promise<void>, documentId?: number) {
   const row = document.createElement("li");
   const button = document.createElement("button");
   button.type = "button";
-  button.textContent = label;
+  emojiText(button,label);
   if (documentId !== undefined) button.dataset.documentId = String(documentId);
   button.addEventListener("click", () => void open());
   row.append(button);

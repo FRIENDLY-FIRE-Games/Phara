@@ -1,3 +1,5 @@
+import { pickEditorEmoji } from "./emoji-rich-text.js";
+import { appendEmojiText,emojiText,type EmojiAPI } from "./emoji-picker.js";
 import { Editor,type JSONContent } from "@tiptap/core";
 import {richEditorExtensions,mountRichToolbar,type RichEditorActions} from "./rich-editor.js";
 import {editorMediaExtensions,externalMediaURL,openExternalMedia,internalLinkPattern} from "./editor-media.js";
@@ -40,12 +42,12 @@ function personDirectory(tasks:ReturnType<typeof richTaskDirectory>,lookup:(q:st
 
 // Keep the original hidden textarea as a form adapter (value, disabled, reset),
 // not a second editor. The rich editor provides the sole user-editable surface.
-export function setupCompactEditor(input:HTMLTextAreaElement,space:()=>string|undefined,lookup:(q:string)=>Promise<PersonRef[]>){
+export function setupCompactEditor(input:HTMLTextAreaElement,space:()=>string|undefined,lookup:(q:string)=>Promise<PersonRef[]>,api:EmojiAPI){
  const accessibleLabel=input.closest("label")?.textContent?.trim()||(input.name==="description"?"Описание":"Комментарий");
  const host=document.createElement("div"),toolbar=document.createElement("div"),surface=document.createElement("div");host.className="compact-rich-editor";toolbar.className="compact-rich-toolbar";surface.className="compact-rich-content";host.append(toolbar,surface);input.insertAdjacentElement("afterend",host);input.hidden=true;input.required=false;
  const tasks=richTaskDirectory(space),people=personDirectory(tasks,lookup);let generation=0,dead=false,initial:{text:string;anchors:CompactAnchor[]}|undefined;
   const insert=(editor:Editor,trigger:string)=>{const {$from}=editor.state.selection;const previous=$from.parent.textBetween(0,$from.parentOffset,"\n","\uFFFC");editor.chain().focus().insertContent((previous&&!/[\s(\[{]$/.test(previous)?" ":"")+trigger).run();};
- const actions:RichEditorActions={mentionPerson:editor=>insert(editor,"@"),mentionTask:editor=>insert(editor,"#")};
+ const actions:RichEditorActions={mentionPerson:editor=>insert(editor,"@"),mentionTask:editor=>insert(editor,"#"),pickEmoji:(editor,anchor)=>pickEditorEmoji(editor,api,anchor)};
  const editor=new Editor({element:surface,extensions:richEditorExtensions({profile:"compact",actions,link:false,extra:[...editorMediaExtensions(),personMentionExtension(people,tasks),taskMentionExtension(tasks)]}),content:empty,editorProps:{attributes:{class:"compact-prosemirror",role:"textbox","aria-multiline":"true","aria-label":accessibleLabel}},onUpdate({transaction}){if(dead||!transaction.docChanged)return;initial=undefined;const p=compactProjection(editor.getJSON());input.value=p.text;input.dispatchEvent(new Event("input",{bubbles:true}));}});
  const richToolbar=mountRichToolbar(toolbar,()=>editor,{profile:"compact",actions});
 
@@ -68,9 +70,10 @@ export function setupCompactEditor(input:HTMLTextAreaElement,space:()=>string|un
 // marks are created explicitly; no untrusted innerHTML or external image URLs.
 export function renderCompactBody(container:HTMLElement,body:RichBody,people:CompactPeople|undefined,space:()=>string|undefined){
  const ids=new Map<number,{attrs:ReturnType<typeof taskMentionAttrs>;els:HTMLElement[]}>();
- function render(node:JSONContent):Node{
+ function render(node:JSONContent,literal=false):Node{
   if(node.type==="text"){
-   let result:Node=document.createTextNode(node.text??"");for(const m of [...(node.marks??[])].reverse()){
+   const fragment=document.createDocumentFragment();if(literal||node.marks?.some(mark=>mark.type==="code"))fragment.append(document.createTextNode(node.text??""));else appendEmojiText(fragment,node.text??"");
+   let result:Node=fragment;for(const m of [...(node.marks??[])].reverse()){
     const tag=({bold:"strong",italic:"em",strike:"s",underline:"u",code:"code",highlight:"mark",textStyle:"span",link:"a"} as Record<string,string>)[m.type];if(!tag)continue;const element=document.createElement(tag);if(m.type==="textStyle"&&/^#[a-f0-9]{6}$/i.test(m.attrs?.color??""))element.style.color=m.attrs!.color;
     if(m.type==="highlight"&&/^#[a-f0-9]{6}$/i.test(m.attrs?.color??""))element.style.backgroundColor=m.attrs!.color;
     if(element instanceof HTMLAnchorElement){const href=m.attrs?.href??"",external=externalMediaURL(href);if(internalLinkPattern.test(href)){element.href=href;}else if(external){element.href=external;element.rel="noopener noreferrer";element.target="_blank";element.title=external;element.dataset.externalLink="";if(["page","image","video"].includes(m.attrs?.preview)){element.dataset.mediaPreview=m.attrs!.preview;element.dataset.mediaHost=new URL(external).hostname;}element.addEventListener("click",event=>{event.preventDefault();openExternalMedia(external,event);});}}
@@ -88,12 +91,12 @@ export function renderCompactBody(container:HTMLElement,body:RichBody,people:Com
   const tag=({doc:"div",paragraph:"p",heading:"h3",blockquote:"blockquote",bulletList:"ul",orderedList:"ol",listItem:"li",taskList:"ul",taskItem:"li",codeBlock:"pre",table:"table",tableRow:"tr",tableCell:"td",tableHeader:"th"} as Record<string,string>)[node.type??""]??"span";const el=document.createElement(tag);
   if(["left","right","center","justify"].includes(node.attrs?.textAlign))el.style.textAlign=node.attrs!.textAlign;
   if(node.type==="taskItem")el.append(document.createTextNode(node.attrs?.checked?"☑ ":"☐ "));
-  el.append(...(node.content??[]).map(render));return el;
+  el.append(...(node.content??[]).map(child=>render(child,literal||node.type==="codeBlock")));return el;
  }
  container.replaceChildren(render(body));container.classList.add("compact-rich-render");if(!ids.size)return;
  const id=space();if(!id)return;void import("./native-session.js").then(async({nativeSessionHeaders})=>{
   const response=await fetch(`/api/spaces/${id}/rich-task-targets?ids=${[...ids.keys()].join(",")}`,{cache:"no-store",headers:nativeSessionHeaders(),signal:AbortSignal.timeout(10000)});if(!response.ok||space()!==id)return;
-  const data=await response.json() as {scope:string;tasks:{id:number;spaceId:number;number:string;title:string}[]};for(const task of data.tasks){const group=ids.get(task.id);if(group?.attrs?.serverScope!==data.scope||group.attrs.spaceId!==task.spaceId)continue;for(const span of group.els){if(!span.isConnected)continue;const button=document.createElement("button");button.type="button";button.className="button-quiet rich-task-reference";button.textContent=task.title;button.title="#"+task.number;button.addEventListener("click",()=>window.dispatchEvent(new CustomEvent("phara-open-rich-task",{detail:{taskId:task.id,spaceId:task.spaceId}})));span.replaceChildren(button);}}
+  const data=await response.json() as {scope:string;tasks:{id:number;spaceId:number;number:string;title:string}[]};for(const task of data.tasks){const group=ids.get(task.id);if(group?.attrs?.serverScope!==data.scope||group.attrs.spaceId!==task.spaceId)continue;for(const span of group.els){if(!span.isConnected)continue;const button=document.createElement("button");button.type="button";button.className="button-quiet rich-task-reference";emojiText(button,task.title);button.title="#"+task.number;button.addEventListener("click",()=>window.dispatchEvent(new CustomEvent("phara-open-rich-task",{detail:{taskId:task.id,spaceId:task.spaceId}})));span.replaceChildren(button);}}
  }).catch(()=>{});
 }
 export function compactDisplayText(body:RichBody,people?:CompactPeople,tasks?:Record<string,TaskMentionRef>){

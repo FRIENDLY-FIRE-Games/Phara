@@ -1,3 +1,4 @@
+import { appendEmojiText,emojiText } from "./emoji-picker.js";
 import { documentHref, type DocumentLink } from "./document-media.js";
 import type { Request } from "./library.js";
 
@@ -138,11 +139,11 @@ export function setupDocumentSearch(api: Request, openTask: (space: number, task
 function searchResult(hit: SearchSnippet, control: HTMLElement, metadata: string) {
   const row = document.createElement("li");
   const space = document.createElement("span");
-  space.textContent = " · " + metadata;
+  emojiText(space," · "+metadata);
   const match = document.createElement("mark");
-  match.textContent = hit.match;
-  if (hit.inTitle) control.append(hit.before, match, hit.after);
-  else control.append(hit.title);
+  emojiText(match,hit.match);
+  if (hit.inTitle) {appendEmojiText(control,hit.before);control.append(match);appendEmojiText(control,hit.after);}
+  else appendEmojiText(control,hit.title);
   row.append(control, space);
   if (!hit.inTitle && hit.match) {
     const snippet = document.createElement("p");
@@ -152,7 +153,7 @@ function searchResult(hit: SearchSnippet, control: HTMLElement, metadata: string
       field.textContent = hit.fieldName + " · ";
       snippet.append(field);
     }
-    snippet.append(hit.before, match, hit.after);
+    appendEmojiText(snippet,hit.before);snippet.append(match);appendEmojiText(snippet,hit.after);
     row.append(snippet);
   }
   return row;

@@ -1,3 +1,4 @@
+import {emojiText} from "./emoji-picker.js";
 import { personLabel,personAvatar,type PersonRef } from "./person.js";
 import { Editor, type JSONContent } from "@tiptap/core";
 import { editorExtensions } from "./document-media.js";
@@ -163,7 +164,7 @@ export class DocumentHistory {
         enableContentCheck: true,
         editorProps: { attributes: { "aria-label": "Текст сохранённой версии" } },
       });
-      title.textContent = `Версия ${detail.version} · ${detail.title}`;
+      emojiText(title,`Версия ${detail.version} · ${detail.title}`);
       restoreButton.hidden = !state.page?.canRestore || version >= state.page.currentVersion;
       preview.hidden = false;
       status.textContent = "";

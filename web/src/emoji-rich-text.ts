@@ -69,9 +69,12 @@ export function pickEditorEmoji(editor:Editor,api:EmojiAPI,anchor?:HTMLElement){
     virtual.style.left=rect.left+"px";virtual.style.top=rect.top+"px";virtual.style.height=Math.max(1,rect.bottom-rect.top)+"px";
     (editor.view.dom.closest("dialog[open]")??document.body).append(virtual);anchor=virtual;
   }
-  openEmojiPicker({anchor,api,onClose(focus){
+  let dispose=()=>{};const destroy=()=>dispose();
+  dispose=openEmojiPicker({anchor,api,onClose(focus){
+    editor.off("destroy",destroy);
     virtual?.remove();if(virtual&&focus&&!editor.isDestroyed)editor.commands.focus(undefined,{scrollIntoView:false});
   },onSelect(value){
     if(!editor.isDestroyed&&editor.isEditable)editor.chain().focus().insertContent(value).run();
   }});
+  editor.on("destroy",destroy);
 }

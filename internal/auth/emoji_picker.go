@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"image"
 	"image/color"
@@ -243,11 +242,8 @@ func (s *Service) uploadEmoji(w http.ResponseWriter, r *http.Request) {
 			return errEmojiLimit
 		}
 		var id int64
-		var publicID [16]byte
-		if _, err := rand.Read(publicID[:]); err != nil {
-			return err
-		}
-		stableID := base64.RawURLEncoding.EncodeToString(publicID[:])
+		// 110 random bits, alphanumeric so literal tokens survive Markdown syntax.
+		stableID := rand.Text()[:22]
 		if err := tx.QueryRow(ctx, `INSERT INTO phara_custom_emojis(public_id,owner_id,name,image_bytes,created_at) VALUES($1,$2,$3,$4,$5) RETURNING id`, stableID, account.ID, name, data, s.now()).Scan(&id); err != nil {
 			return err
 		}

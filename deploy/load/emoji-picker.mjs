@@ -49,6 +49,79 @@ async function save(page){
   await page.locator("#space-emoji-form button[type=submit]").click();
   await page.locator("#space-emoji-dialog").waitFor({state:"hidden"});
 }
+
+async function chooseCustom(page,name){
+  const picker=page.getByRole("dialog",{name:"Выбор эмодзи",exact:true});
+  await picker.getByRole("button",{name:"Свои эмодзи",exact:true}).click();
+  await picker.getByRole("button",{name:":"+name+":",exact:true}).click();
+  await picker.waitFor({state:"detached"});
+}
+async function verifyEditors(page,slug,value,id){
+  const imageSelector='img[src="/api/emojis/'+id+'/image"]';
+  const docRoute="/api/spaces/2/documents";
+  const created=await request(page,"POST",docRoute,{title:"CI emoji document",mode:"manual"});
+  await page.goto(origin+"/?space=2&document="+created.id);
+  const editor=page.locator("#document-editor .tiptap[contenteditable=true]");await editor.waitFor();
+  await editor.click();await page.keyboard.insertText("Emoji text ");
+  await page.locator('#document-toolbar [data-format="emoji"]').click();await chooseCustom(page,slug);
+  await editor.locator(".emoji-token-widget "+imageSelector).waitFor();
+  await editor.press("Backspace");
+  await editor.locator(".emoji-token-widget "+imageSelector).waitFor({state:"detached"});
+  assert.ok(!(await editor.textContent()).includes(value),"Backspace deletes the entire custom token");
+  await page.keyboard.insertText("/emoji");
+  await page.locator('.rich-slash-menu [data-command="emoji"]').click();
+  await chooseCustom(page,slug);await editor.locator(".emoji-token-widget "+imageSelector).waitFor();
+  const titleField=page.locator("#document-title");await titleField.fill("CI emoji document ");
+  await titleField.press("End");
+  await page.locator("#document-title-field .emoji-input-button").click();await chooseCustom(page,slug);
+  assert.ok((await titleField.inputValue()).includes(value),"emoji available in ordinary document title field");
+  await page.locator("#document-status").filter({hasText:"Черновик сохранён."}).waitFor();
+  const draft=await request(page,"GET",docRoute+"/"+created.id);
+  assert.ok(JSON.stringify(draft.draft.body).includes(value));assert.ok(draft.draft.title.includes(value));
+  await page.locator("#publish-document:not([disabled])").click();
+  await page.locator("#document-status").filter({hasText:"Документ опубликован."}).waitFor();
+  await page.reload();await editor.waitFor();await editor.locator(".emoji-token-widget "+imageSelector).waitFor();
+  await page.locator('[data-tree-id="'+created.id+'"] '+imageSelector).waitFor();
+  const peer=fixture.users.find(user=>user.role==="editor"&&user.space===2&&user.token!==editorUserToken);
+  assert.ok(peer,"second editor for Yjs");
+  const shared=await request(page,"POST",docRoute,{title:"CI shared emoji",mode:"collaborative"});
+  const colleague=await session(peer.token);
+  try{
+    await Promise.all([page.goto(origin+"/?space=2&document="+shared.id),colleague.page.goto(origin+"/?space=2&document="+shared.id)]);
+    const left=page.locator("#document-editor .tiptap[contenteditable=true]"),right=colleague.page.locator("#document-editor .tiptap[contenteditable=true]");
+    await Promise.all([left.waitFor(),right.waitFor()]);await left.click();await page.keyboard.insertText("Collaborative ");
+    await page.locator('#document-toolbar [data-format="emoji"]').click();await chooseCustom(page,slug);
+    await left.locator(".emoji-token-widget "+imageSelector).waitFor();await right.locator(".emoji-token-widget "+imageSelector).waitFor();
+    await page.locator("#document-status").filter({hasText:"Изменения сохранены."}).waitFor();
+  }finally{await colleague.context.close();}
+  await page.goto(origin+"/?space=2");
+  await page.locator('button[data-view="tasks"]').click();await page.locator('[data-task-layout="table"]').click();
+  await page.locator("#task-create-open").click();
+  const form=page.locator("#task-create"),taskTitle=form.locator('input[name="title"]'),description=form.locator(".compact-prosemirror");
+  await taskTitle.fill("CI emoji task ");await taskTitle.press("End");
+  await form.locator("label:has(input[name=title]) .emoji-input-button").click();await chooseCustom(page,slug);
+  await description.fill("Compact emoji ");await description.press("End");
+  await form.locator('[data-format="bold"]').click();
+  await form.locator('[data-format="emoji"]').click();await chooseCustom(page,slug);
+  await description.locator(".emoji-token-widget "+imageSelector).waitFor();
+  const tasks="/api/spaces/2/tasks";
+  const createdTask=page.waitForResponse(res=>res.url()===origin+tasks&&res.request().method()==="POST");
+  await form.locator("button[type=submit]").click();
+  const response=await createdTask;assert.equal(response.status(),201,await response.text());const task=await response.json();
+  const detail=await request(page,"GET",tasks+"/"+task.id);assert.ok(detail.title.includes(value)&&detail.description.includes(value));assert.ok(JSON.stringify(detail.descriptionBody).includes(value),"formatted compact JSON retains shortcode");
+  await page.locator("#task-title "+imageSelector).waitFor();await page.locator("#task-description "+imageSelector).waitFor();
+  const comment=page.locator("#task-comment-form .compact-prosemirror");await comment.fill("Plain comment ");await comment.press("End");
+  await page.locator('#task-comment-form [data-format="emoji"]').click();await chooseCustom(page,slug);
+  await comment.locator(".emoji-token-widget "+imageSelector).waitFor();
+  const posted=page.waitForResponse(res=>res.url()===origin+tasks+"/"+task.id+"/comments"&&res.request().method()==="POST");
+  await page.locator("#task-comment-form button[type=submit]").click();
+  const noteResponse=await posted;assert.ok(noteResponse.ok());const note=await noteResponse.json();assert.ok(note.body.includes(value));
+  await page.locator('[data-comment-id="'+note.id+'"] '+imageSelector).waitFor();
+  await page.reload();await page.locator("#task-description "+imageSelector).waitFor();
+  await page.locator('[data-comment-id="'+note.id+'"] '+imageSelector).waitFor();
+  console.log("PASS reusable picker in document/slash/Yjs, custom title, atomic Backspace, compact rich description and plain comment; raw stable token persists");
+}
+const editorUserToken=editor.token;
 let owner,member,original,uploaded,category;
 try{
   sql("INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES(decode('"+digest+"','hex'),1,now()+interval '1 hour',true)");
@@ -120,6 +193,7 @@ try{
       await native.page.waitForFunction(()=>window.__emojiNative.contexts.at(-1)?.signedIn===false&&!window.__emojiNative.contexts.at(-1)?.emojiPNG);
     }finally{await native.context.close();}
   }
+  await verifyEditors(other,slug,value,uploaded);
   picker=await open(page);await picker.getByRole("button",{name:"Свои эмодзи",exact:true}).click();
   await picker.getByRole("button",{name:"Управление эмодзи",exact:true}).click();
   await picker.getByLabel("Имя "+slug,{exact:true}).fill(slug+"_new");

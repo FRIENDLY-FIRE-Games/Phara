@@ -1,3 +1,4 @@
+import {emojiText} from "./emoji-picker.js";
 import type { Card } from "./tasks.js";
 
 export type BoardStatus = { id: number; name: string; completed: boolean; start?: boolean };
@@ -37,7 +38,7 @@ export function setupTaskBoard(
     row.dataset.taskId = String(card.id);
     const name = document.createElement("span");
     name.className = "task-board-title";
-    name.textContent = card.title;
+    emojiText(name,card.title);
     const open = document.createElement("button");
     open.type = "button";
     open.className = "button-quiet";

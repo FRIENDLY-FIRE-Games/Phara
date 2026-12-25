@@ -1,3 +1,4 @@
+import {attachEmojiInput} from "./emoji-picker.js";
 import type {RichBody} from "./compact-editor.js";
 import { setupDescriptionMentions, type DescriptionAnchor, type DescriptionPeople } from "./task-description-mentions.js";
 import type { PersonRef } from "./person.js";
@@ -66,12 +67,13 @@ export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) 
   const settings = form.querySelector<HTMLFieldSetElement>("#task-copy-target-settings")!;
   const target = form.elements.namedItem("space") as HTMLSelectElement;
   const title = form.elements.namedItem("title") as HTMLInputElement;
+  attachEmojiInput(title,api);
   const description = form.elements.namedItem("description") as HTMLTextAreaElement;
   const mentionEditor=setupDescriptionMentions(description,async query=>{
     const chosen=target.value;if(!chosen)return [];
     const people=await api<PersonRef[]>(`/api/spaces/${chosen}/people/mention-targets?q=${encodeURIComponent(query)}`);
     return target.value===chosen&&panel.open?people:[];
-  },()=>target.value||current?.route.match(/\/spaces\/(\d+)/)?.[1]);
+  },()=>target.value||current?.route.match(/\/spaces\/(\d+)/)?.[1],api);
   const assignee = form.elements.namedItem("assignee") as HTMLSelectElement;
   const parent = setupTaskParentPicker(form, api);
   const values = taskFieldInputs(fields);
