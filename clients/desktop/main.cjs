@@ -1,116 +1,328 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain } = require("electron");
-const fs = require("node:fs/promises");
-const path = require("node:path");
-const { spawn } = require("node:child_process");
-const { ORIGIN, validateRelease, jsonResponse, downloadVerified } = require("./release.cjs");
+const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol}=require("electron");
+const fs=require("node:fs/promises");
+const path=require("node:path");
+const {spawn}=require("node:child_process");
+const {randomUUID}=require("node:crypto");
+const {OFFICIAL_ORIGIN,sameOrigin,requestAllowed,cleanText,probeServer}=require("./server-url.cjs");
+const {Registry,partition,restoreUrl,uuid,MAX_LIVE}=require("./registry.cjs");
+const {SHELL_URL,verifyShell,verifyGuest,tabContext}=require("./ipc-security.cjs");
+const {validateRelease,jsonResponse,downloadVerified}=require("./release.cjs");
+const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
 
 app.setAppUserModelId("games.friendlyfire.phara");
 app.enableSandbox();
-const currentVersion = app.getVersion();
-const currentBuild = Number(currentVersion.split(".").at(-1));
-let window, installing = false;
+protocol.registerSchemesAsPrivileged([{scheme:"phara-shell",privileges:{standard:true,secure:true}}]);
+const currentVersion=app.getVersion(), currentBuild=Number(currentVersion.split(".").at(-1));
+const HEADER=58, LEAVE_TIMEOUT=60000;
+const profiles=new Map(), entries=new Map(), guestIds=new Map(), validated=new Set(), epochs=new Map();
+let window,registry, panelOpen=false, busy=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater;
 
-function allowed(url) {
-  try { return new URL(url).origin === ORIGIN; } catch { return false; }
+function activeServer(){return registry?.get(registry.state.activeServerId);}
+function activeModel(){const server=activeServer();return {server,tab:registry?.tab(server,server?.activeTabId)};}
+function activeEntry(){return entries.get(activeModel().tab?.id);}
+function epoch(server){return epochs.get(server.id)||0;}
+function setError(error){errorCode=typeof error==="string"?error:cleanText(error?.message,150)||"operation-failed";notify();}
+function state(){
+  return {activeServerId:registry.state.activeServerId,busy,error:errorCode,update:updater?.progress||null,
+    servers:registry.state.servers.map(server=>({id:server.id,origin:server.origin,label:server.label,activeTabId:server.activeTabId,
+      ready:Boolean(entries.get(server.activeTabId)&&!entries.get(server.activeTabId).error),
+      tabs:server.tabs.map(tab=>({id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji}))}))};
 }
-function verifySender(event) {
-  const sender = window?.webContents;
-  const frame = event.senderFrame;
-  if (!sender || event.sender !== sender || !frame ||
-      frame.processId !== sender.mainFrame.processId || frame.routingId !== sender.mainFrame.routingId || !allowed(frame.url)) {
-    throw new Error("untrusted-frame");
+function notify(){if(window&&!window.isDestroyed()&&registry)window.webContents.send("phara-shell:changed",state());}
+function persist(){return registry.save();}
+function persistContext(){void persist().catch(()=>setError("registry-write-failed"));}
+function configurePermissions(ses){
+  ses.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
+  ses.setPermissionCheckHandler(()=>false);
+  ses.setDevicePermissionHandler?.(()=>false);
+}
+function configureNavigation(contents,allowed){
+  contents.setWindowOpenHandler(()=>({action:"deny"}));
+  contents.on("will-frame-navigate",details=>{if(!allowed(details.url))details.preventDefault();});
+  contents.on("will-redirect",details=>{if(!allowed(details.url))details.preventDefault();});
+  contents.on("will-attach-webview",event=>event.preventDefault());
+}
+function profile(server){
+  const key=partition(server);
+  let ses=profiles.get(key);
+  if(!ses){
+    ses=session.fromPartition(key);
+    configurePermissions(ses);
+    // Same-host/different-port servers are still separate browser profiles.
+    ses.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>callback({cancel:!requestAllowed(details.url,server.origin,details.resourceType)}));
+    profiles.set(key,ses);
   }
-  return sender.session;
+  return ses;
 }
-function createWindow() {
-  window = new BrowserWindow({
-    width: 1280, height: 850, minWidth: 430, minHeight: 540,
-    backgroundColor: "#111317", title: "Phara",
-    webPreferences: {
-      preload: path.join(__dirname,"preload.cjs"),
-      contextIsolation: true, sandbox: true, nodeIntegration: false,
-      nodeIntegrationInSubFrames: false, webSecurity: true,
-      allowRunningInsecureContent: false, webviewTag: false,
-      partition: "persist:phara"
-    },
+async function probeRegistered(server){
+  try{await probeServer(server.origin);validated.add(server.id);}
+  catch(error){
+    // A transitional legacy server without discovery is allowed only for a retained official session.
+    if(error.message==="server-protocol-missing"&&server.profileId==="legacy"&&server.origin===OFFICIAL_ORIGIN&&await getSessionCookie(profile(server),server.origin)){
+      validated.delete(server.id);return;
+    }
+    validated.delete(server.id);throw error;
+  }
+}
+function layout(){
+  if(!window||window.isDestroyed())return;
+  const [width,height]=window.getContentSize(), selected=activeEntry();
+  for(const entry of entries.values()){
+    const visible=!panelOpen&&entry===selected&&!entry.error;
+    entry.view.setBounds({x:0,y:HEADER,width,height:Math.max(0,height-HEADER)});
+    entry.view.setVisible(visible);
+  }
+}
+async function clearRetired(record){
+  const ses=profile(record);
+  try{await ses.clearStorageData();await ses.clearCache();ses.flushStorageData();await ses.cookies.flushStore();}
+  finally{profiles.delete(partition(record));}
+  registry.cleaned(record.profileId);await persist();
+}
+function serverFor(id){const server=registry.get(id);if(!server)throw new Error("unknown-server");return server;}
+function tabFor(server,id){const tab=registry.tab(server,id);if(!tab)throw new Error("unknown-tab");return tab;}
+function guest(event){return verifyGuest(event,guestIds.get(event.sender.id),registry);}
+function maybeGuest(event){try{return guest(event);}catch{return undefined;}}
+function sendTo(entry,channel,...args){
+  try{const contents=entry.view.webContents;if(!contents.isDestroyed()&&sameOrigin(contents.mainFrame.url,entry.server.origin))contents.mainFrame.send(channel,...args);}catch{/* stale frame */}
+}
+function cancelPending(entry){
+  if(entry.pending){clearTimeout(entry.pending.timer);entry.pending.resolve(false);entry.pending=null;}
+}
+function destroyEntry(entry){
+  cancelPending(entry);entries.delete(entry.tab.id);guestIds.delete(entry.contentsId);
+  if(window&&!window.isDestroyed())window.contentView.removeChildView(entry.view);
+  const contents=entry.view.webContents;
+  if(contents.isDestroyed())return Promise.resolve();
+  return new Promise(resolve=>{contents.once("destroyed",resolve);contents.close({waitForBeforeUnload:false});});
+}
+function openView(server,tab){
+  if(entries.has(tab.id))return entries.get(tab.id);
+  if(entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
+  const view=new WebContentsView({webPreferences:{
+    preload:path.join(__dirname,"preload.cjs"),additionalArguments:[`--phara-guest-origin=${server.origin}`],session:profile(server),
+    contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,webSecurity:true,
+    allowRunningInsecureContent:false,webviewTag:false,backgroundThrottling:true,
+  }});
+  const contents=view.webContents;
+  const entry={view,server,tab,contentsId:contents.id,documentGeneration:0,everLoaded:false,ready:false,crashed:false,context:undefined,pending:null,error:""};
+  entries.set(tab.id,entry); guestIds.set(contents.id,entry);window.contentView.addChildView(view);
+  view.setBackgroundColor("#111317");view.setVisible(false);
+  configureNavigation(contents,url=>sameOrigin(url,server.origin));
+  contents.on("did-start-navigation",details=>{
+    if(details.isMainFrame&&!details.isSameDocument){entry.documentGeneration++;entry.ready=false;entry.context=undefined;entry.error="";cancelPending(entry);}
   });
-  Menu.setApplicationMenu(null);
-  const contents = window.webContents;
-  contents.session.setPermissionRequestHandler((_contents,_permission,callback) => callback(false));
-  contents.session.setPermissionCheckHandler(() => false);
-  contents.setWindowOpenHandler(() => ({action:"deny"}));
-  contents.on("will-frame-navigate", details => { if (!allowed(details.url)) details.preventDefault(); });
-  contents.on("will-redirect", details => { if (!allowed(details.url)) details.preventDefault(); });
-  contents.on("will-attach-webview", event => event.preventDefault());
-  window.loadURL(ORIGIN + "/").catch(() => {
-    if (!window?.isDestroyed()) dialog.showErrorBox("Phara","Не удалось подключиться к Phara. Проверьте интернет и запустите приложение снова.");
+  contents.on("dom-ready",()=>{entry.everLoaded=true;});
+  contents.on("did-fail-load",(_event,code,_description,_url,isMain)=>{
+    if(isMain&&code!==-3){entry.error="server-unreachable";if(activeEntry()===entry){errorCode=entry.error;layout();notify();}}
+  });
+  contents.on("render-process-gone",()=>{entry.error="tab-crashed";entry.crashed=true;entry.ready=false;cancelPending(entry);if(activeEntry()===entry){errorCode=entry.error;layout();notify();}});
+  contents.on("destroyed",()=>{cancelPending(entry);entries.delete(tab.id);guestIds.delete(entry.contentsId);layout();notify();});
+  void contents.loadURL(restoreUrl(server,tab)).catch(()=>{
+    if(entries.get(tab.id)===entry){entry.error="server-unreachable";if(activeEntry()===entry){errorCode=entry.error;layout();notify();}}
+  });
+  return entry;
+}
+async function activate(server,tab){
+  registry.activate(server,tab);errorCode="";await persist();
+  let entry=entries.get(tab.id);
+  if(!entry){
+    try{if(!validated.has(server.id))await probeRegistered(server);entry=openView(server,tab);}
+    catch(error){errorCode=error.message;layout();notify();throw error;}
+  }
+  if(entry.error)errorCode=entry.error;
+  layout();notify();if(!panelOpen&&!entry.error)entry.view.webContents.focus();return entry;
+}
+function currentFocus(){const {server,tab}=activeModel();return server&&tab?{server,tab}:null;}
+function reveal(entry){registry.activate(entry.server,entry.tab);panelOpen=false;errorCode="";layout();notify();entry.view.webContents.focus();}
+async function prepareLeave(entry){
+  if(!entry||entry.view.webContents.isDestroyed()||entry.crashed)return true;
+  if(!entry.ready){
+    // An unloaded failed view cannot hold edits. A reported signed-out UI is also a verified clean screen.
+    const clean=(!entry.everLoaded&&Boolean(entry.error))||entry.context?.signedIn===false;
+    if(!clean)reveal(entry);
+    return clean;
+  }
+  reveal(entry);
+  const requestId=randomUUID(),generation=entry.documentGeneration;
+  return new Promise(resolve=>{
+    const timer=setTimeout(()=>{if(entry.pending?.id===requestId){entry.pending=null;resolve(false);}},LEAVE_TIMEOUT);
+    cancelPending(entry);entry.pending={id:requestId,generation,resolve,timer};sendTo(entry,"phara:prepare-leave",requestId);
   });
 }
-ipcMain.handle("phara:info", event => {
-  verifySender(event);
-  return { platform:"windows", version:currentVersion, build:currentBuild };
+async function prepareEntries(list){
+  const original=currentFocus();
+  for(const entry of list){if(!await prepareLeave(entry)){errorCode="leave-denied";notify();return false;}}
+  if(original&&registry.get(original.server.id)&&registry.tab(original.server,original.tab.id)){
+    registry.activate(original.server,original.tab);layout();notify();
+  }
+  await persist();return true;
+}
+function invalidateServer(server,source){
+  epochs.set(server.id,epoch(server)+1);
+  if(updater?.server===server)updater.controller.abort(new Error("session-expired"));
+  for(const item of entries.values())if(item.server===server&&item!==source)sendTo(item,"phara:session-invalidated");
+}
+async function runExclusive(action){
+  if(busy||closing)throw new Error("busy");
+  busy=true;errorCode="";notify();
+  try{return await action();}
+  catch(error){setError(error);throw error;}
+  finally{busy=false;layout();notify();}
+}
+function shellHandler(channel,handler){ipcMain.handle(`phara-shell:${channel}`,async(event,...args)=>{verifyShell(event,window?.webContents);return handler(...args);});}
+
+shellHandler("state",()=>state());
+shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");panelOpen=open;layout();});
+shellHandler("probe",async raw=>runExclusive(async()=>{
+  const info=await probeServer(raw);const token=randomUUID();pendingProbe={...info,token,expires:Date.now()+120000};return {token,origin:info.origin,name:info.name};
+}));
+shellHandler("add",(token,label)=>runExclusive(async()=>{
+  const probe=pendingProbe;pendingProbe=null;
+  if(!probe||probe.token!==token||probe.expires<Date.now())throw new Error("probe-expired");
+  const server=registry.add(probe);if(cleanText(label,100))server.label=cleanText(label,100);
+  validated.add(server.id);return Boolean(await activate(server,tabFor(server,server.activeTabId)));
+}));
+shellHandler("select-server",id=>runExclusive(async()=>{const server=serverFor(id);await activate(server,tabFor(server,server.activeTabId));}));
+shellHandler("rename",(id,label)=>runExclusive(async()=>{const server=serverFor(id);const text=cleanText(label,100);if(!text)throw new Error("invalid-label");server.label=text;await persist();notify();}));
+shellHandler("select-tab",(id,tab)=>runExclusive(()=>activate(serverFor(id),tabFor(serverFor(id),tab)).then(()=>undefined)));
+shellHandler("add-tab",id=>runExclusive(async()=>{
+  const server=serverFor(id);if(entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
+  const tab=registry.addTab(server);await activate(server,tab);
+}));
+shellHandler("close-tab",(id,tabId)=>runExclusive(async()=>{
+  const server=serverFor(id),tab=tabFor(server,tabId),entry=entries.get(tab.id);
+  const original=currentFocus();
+  if(!await prepareLeave(entry))throw new Error("leave-denied");
+  if(entry)await destroyEntry(entry);
+  registry.removeTab(server,tab);
+  if(original&&original.tab.id!==tab.id)await activate(original.server,original.tab);
+  else await activate(server,tabFor(server,server.activeTabId));
+}));
+shellHandler("reload",()=>runExclusive(async()=>{
+  const {server,tab}=activeModel();if(!server||!tab)throw new Error("no-tab");
+  const entry=entries.get(tab.id);
+  if(entry&&!await prepareLeave(entry))throw new Error("leave-denied");
+  await probeRegistered(server);
+  if(entry&&!entry.error){entry.view.webContents.reload();layout();notify();return;}
+  if(entry)await destroyEntry(entry);
+  await activate(server,tab);
+}));
+shellHandler("remove",id=>runExclusive(async()=>{
+  const server=serverFor(id);
+  const answer=await dialog.showMessageBox(window,{type:"warning",title:"Удалить сервер?",message:`Удалить ${server.label} из приложения?`,detail:`${server.origin}\nЛокальные данные и сессия сервера будут очищены. Данные на сервере не удаляются.`,buttons:["Удалить","Отмена"],defaultId:1,cancelId:1});
+  if(answer.response!==0)return;
+  const list=[...entries.values()].filter(entry=>entry.server===server);
+  if(!await prepareEntries(list))throw new Error("leave-denied");
+  if(updater?.server===server)updater.controller.abort(new Error("server-removed"));
+  const before=registry.state.servers,retired=registry.state.retiredProfiles.slice(),active=registry.state.activeServerId;
+  registry.removeServer(server);
+  try{await persist();}catch(error){registry.state.servers=before;registry.state.retiredProfiles=retired;registry.state.activeServerId=active;throw error;}
+  validated.delete(server.id);epochs.delete(server.id);
+  for(const entry of list)await destroyEntry(entry);
+  // Exactly the removed profile; the durable tombstone retries cleanup after a crash/failure.
+  try{await clearRetired(server);}
+  catch{throw new Error("profile-cleanup-failed");}
+  if(!activeServer()){panelOpen=true;notify();}
+}));
+shellHandler("updates",()=>{const entry=activeEntry();if(!entry||!entry.ready||!validated.has(entry.server.id))throw new Error("not-ready");sendTo(entry,"phara:check-updates");});
+shellHandler("about",()=>dialog.showMessageBox(window,{type:"info",title:"Phara",message:`Phara ${currentVersion}`,detail:"Рабочие пространства и задачи.\nFRIENDLY FIRE Games",buttons:["OK"]}).then(()=>undefined));
+
+ipcMain.on("phara:tab-context",(event,input)=>{
+  const entry=maybeGuest(event);if(!entry)return;
+  let context;try{context=tabContext(input);}catch{return;}
+  const previous=entry.context;entry.context=context;
+  // While signed out preserve the last safe workspace route for re-login; the displayed tab is still a login tab.
+  const title=context.signedIn?(context.title||"Новое пространство"):"Вход",emoji=context.signedIn?context.emoji:"";
+  const spaceId=context.signedIn?context.spaceId:entry.tab.spaceId;
+  if(entry.tab.title!==title||entry.tab.emoji!==emoji||entry.tab.spaceId!==spaceId){Object.assign(entry.tab,{title,emoji,spaceId});persistContext();notify();}
+  if(previous?.signedIn===false&&context.signedIn===true)invalidateServer(entry.server,entry);
 });
-ipcMain.handle("phara:install", async (event, version, requestId) => {
-  const session = verifySender(event);
-  if (installing || typeof version !== "string" || !/^1\.0\.[1-9]\d{0,9}$/.test(version)) throw new Error("invalid-version");
-  if (requestId !== undefined && (typeof requestId !== "string" || !/^[0-9a-f-]{36}$/.test(requestId))) throw new Error("invalid-request");
-  installing = true;
-  let lastReport = 0;
-  const report = progress => {
-    if (!requestId) return;
-    const now = Date.now();
-    if (progress.stage === "downloading" && progress.received !== 0 && progress.received !== progress.total && now - lastReport < 100) return;
-    lastReport = now;
-    try { verifySender(event); event.senderFrame.send("phara:install-progress",requestId,progress); }
-    catch { /* The original frame may have navigated; never interrupt verification. */ }
+ipcMain.on("phara:prepare-leave-ready",event=>{const entry=maybeGuest(event);if(entry)entry.ready=true;});
+ipcMain.on("phara:prepare-leave-result",(event,id,answer)=>{
+  const entry=maybeGuest(event),pending=entry?.pending;
+  if(!pending||pending.id!==id||pending.generation!==entry.documentGeneration||typeof answer!=="boolean")return;
+  clearTimeout(pending.timer);entry.pending=null;pending.resolve(answer);
+});
+ipcMain.handle("phara:prepare-session-end",async event=>{
+  const entry=guest(event);if(entry!==activeEntry()||busy||closing)return false;
+  return runExclusive(()=>prepareEntries([...entries.values()].filter(item=>item.server===entry.server&&item!==entry)));
+});
+ipcMain.on("phara:session-ended",event=>{const entry=maybeGuest(event);if(entry)invalidateServer(entry.server,entry);});
+ipcMain.handle("phara:info",event=>{guest(event);return {platform:"windows",version:currentVersion,build:currentBuild};});
+ipcMain.handle("phara:install",async(event,version,requestId)=>{
+  const entry=guest(event),server=entry.server;
+  if(entry!==activeEntry()||!validated.has(server.id)||updater||busy||typeof version!=="string"||!/^1\.0\.[1-9]\d{0,9}$/.test(version))throw new Error("invalid-version");
+  if(requestId!==undefined&&!uuid(requestId))throw new Error("invalid-request");
+  const controller=new AbortController(),startEpoch=epoch(server),sessionAtStart=profile(server);
+  updater={server,controller,progress:null};let lastReport=0,directory,launched=false;
+  const assertSource=()=>{if(controller.signal.aborted||registry.get(server.id)!==server||epoch(server)!==startEpoch||profile(server)!==sessionAtStart||!validated.has(server.id))throw new Error("session-expired");};
+  const fetcher=authenticatedFetcher({session:sessionAtStart,origin:server.origin,assertSource,signal:controller.signal});
+  const report=progress=>{
+    const now=Date.now();if(progress.stage==="downloading"&&progress.received!==0&&progress.received!==progress.total&&now-lastReport<100)return;
+    lastReport=now;if(updater)updater.progress=progress;notify();
+    if(requestId&&entries.get(entry.tab.id)===entry)sendTo(entry,"phara:install-progress",requestId,progress);
   };
-  let directory;
-  let launched = false;
-  const fetcher = async url => {
-    if (!allowed(url)) throw new Error("untrusted-release-origin");
-    const cookies = await session.cookies.get({url:ORIGIN,name:"__Host-phara_session"});
-    const cookie = cookies.find(item => item.secure && item.httpOnly && /^[A-Za-z0-9_-]{43}$/.test(item.value));
-    if (!cookie) throw new Error("session-expired");
-    // Only the first-party session is sent to the fixed HTTPS origin. It never crosses IPC.
-    const response = await fetch(url,{headers:{Cookie:`__Host-phara_session=${cookie.value}`},
-      redirect:"error",cache:"no-store",signal:AbortSignal.timeout(600000)});
-    if (response.status === 401 || response.status === 403) throw new Error("session-expired");
-    return response;
-  };
-  try {
+  try{
     report({stage:"checking"});
-    const keyPath = app.isPackaged ? path.join(process.resourcesPath,"release-key.spki") : path.join(__dirname,"build","release-key.spki");
-    const release = validateRelease(await jsonResponse(await fetcher(ORIGIN+"/api/client-releases/windows")),version,currentBuild,await fs.readFile(keyPath));
+    const keyPath=app.isPackaged?path.join(process.resourcesPath,"release-key.spki"):path.join(__dirname,"build","release-key.spki");
+    const release=validateRelease(await jsonResponse(await fetcher(`${server.origin}/api/client-releases/windows`)),version,currentBuild,await fs.readFile(keyPath));
     report({stage:"confirming"});
-    const choice = await dialog.showMessageBox(window, {
-      type:"question", title:"Обновление Phara", message:`Установить Phara ${release.version}?`,
-      detail:`Текущая версия: ${currentVersion}. Приложение перезапустится после установки.`,
-      buttons:["Установить","Позже"], defaultId:1, cancelId:1,
+    const choice=await dialog.showMessageBox(window,{type:"question",title:"Обновление Phara",message:`Установить Phara ${release.version}?`,detail:`Текущая версия: ${currentVersion}. Источник: ${server.origin}.\nПеред установкой будут сохранены все открытые вкладки.`,buttons:["Установить","Позже"],defaultId:1,cancelId:1});
+    if(choice.response!==0)return {status:"cancelled"};
+    assertSource();directory=await fs.mkdtemp(path.join(app.getPath("temp"),"phara-update-"));
+    const installer=await downloadVerified(fetcher,release,directory,report,server.origin);
+    assertSource();await fetcher(`${server.origin}/api/auth/session`);
+    return await runExclusive(async()=>{
+      if(!await prepareEntries([...entries.values()]))throw new Error("leave-denied");
+      assertSource();await fetcher(`${server.origin}/api/auth/session`);await persist();
+      for(const ses of profiles.values()){ses.flushStorageData();await ses.cookies.flushStore();}
+      assertSource();report({stage:"ready"});report({stage:"installing"});
+      const child=spawn(installer,[],{detached:true,stdio:"ignore"});
+      await new Promise((resolve,reject)=>{child.once("spawn",resolve);child.once("error",reject);});child.unref();launched=true;
+      setTimeout(()=>{closeAllowed=true;app.quit();},300);return {status:"started"};
     });
-    if (choice.response !== 0) return {status:"cancelled"};
-    directory = await fs.mkdtemp(path.join(app.getPath("temp"),"phara-update-"));
-    const installer = await downloadVerified(fetcher,release,directory,report);
-    // Recheck authentication after the potentially long download, before execution.
-    verifySender(event);
-    const auth = await fetcher(ORIGIN+"/api/auth/session");
-    if (!auth.ok) throw new Error("session-expired");
-    await session.cookies.flushStore();
-    report({stage:"ready"});
-    report({stage:"installing"});
-    const child = spawn(installer,[],{detached:true,stdio:"ignore"});
-    await new Promise((resolve,reject) => { child.once("spawn",resolve); child.once("error",reject); });
-    child.unref();
-    launched = true;
-    setTimeout(() => app.quit(),300);
-    return {status:"started"};
-  } finally {
-    installing = false;
-    if (directory && !launched) await fs.rm(directory,{recursive:true,force:true});
-  }
+  }finally{updater=null;notify();if(directory&&!launched)await fs.rm(directory,{recursive:true,force:true});}
 });
-if (!app.requestSingleInstanceLock()) app.quit();
-else {
-  app.on("second-instance", () => { if(window?.isMinimized()) window.restore(); window?.focus(); });
-  app.whenReady().then(createWindow);
-  app.on("window-all-closed", () => app.quit());
+
+async function closeWindow(event){
+  if(closeAllowed){for(const entry of [...entries.values()])void destroyEntry(entry);return;}
+  event.preventDefault();if(closing||busy)return;
+  if(updater){setError("busy");return;}
+  closing=true;busy=true;notify();
+  try{
+    if(!await prepareEntries([...entries.values()]))return;
+    await persist();for(const ses of profiles.values()){ses.flushStorageData();await ses.cookies.flushStore();}
+    for(const entry of [...entries.values()])await destroyEntry(entry);
+    closeAllowed=true;window.close();
+  }catch{setError("leave-denied");}finally{closing=false;busy=false;notify();}
+}
+async function createWindow(){
+  registry=new Registry(app.getPath("userData"));await registry.load();
+  let cleanupFailed=false;
+  for(const record of [...registry.state.retiredProfiles])try{await clearRetired(record);}catch{cleanupFailed=true;}
+  const shellSession=session.fromPartition("phara-shell-ui");configurePermissions(shellSession);
+  const files=new Map([["/shell.html","text/html; charset=utf-8"],["/shell.css","text/css; charset=utf-8"],["/shell.js","text/javascript; charset=utf-8"]]);
+  shellSession.protocol.handle("phara-shell",async request=>{
+    const url=new URL(request.url),type=files.get(url.pathname);
+    if(request.method!=="GET"||url.host!=="app"||url.username||url.password||url.search||url.hash||!type)return new Response("Not found",{status:404});
+    const body=await fs.readFile(path.join(__dirname,path.basename(url.pathname)));
+    return new Response(body,{headers:{"Content-Type":type,"Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; frame-src 'none'; form-action 'none'; frame-ancestors 'none'","X-Content-Type-Options":"nosniff"}});
+  });
+  shellSession.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>callback({cancel:!details.url.startsWith("phara-shell://app/")}));
+  window=new BrowserWindow({width:1280,height:850,minWidth:430,minHeight:540,backgroundColor:"#111317",title:"Phara",
+    webPreferences:{preload:path.join(__dirname,"shell-preload.cjs"),session:shellSession,contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false}});
+  Menu.setApplicationMenu(null);configureNavigation(window.webContents,url=>url===SHELL_URL);
+  window.on("resize",layout);window.on("close",event=>void closeWindow(event));
+  await window.loadURL(SHELL_URL);
+  if(registry.recoveryError){errorCode="registry-recovered";notify();}
+  else if(cleanupFailed){errorCode="profile-cleanup-failed";notify();}
+  const {server,tab}=activeModel();
+  if(server&&tab)await runExclusive(()=>activate(server,tab)).catch(()=>{});else{panelOpen=true;notify();}
+}
+if(!app.requestSingleInstanceLock())app.quit();
+else{
+  app.on("second-instance",()=>{if(window?.isMinimized())window.restore();window?.focus();});
+  app.whenReady().then(createWindow).catch(()=>{dialog.showErrorBox("Phara","Не удалось открыть приложение. Проверьте локальное хранилище и запустите Phara снова.");app.quit();});
+  app.on("window-all-closed",()=>app.quit());
 }

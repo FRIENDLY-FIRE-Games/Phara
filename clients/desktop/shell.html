@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phara</title><link rel="stylesheet" href="shell.css"><script src="shell.js" defer></script>
+</head>
+<body>
+  <header id="toolbar">
+    <button id="app-menu" type="button" class="icon" aria-label="Меню приложения" aria-expanded="false">⋮</button>
+    <button id="server-menu" type="button" aria-expanded="false" aria-label="Выбрать сервер"><span><strong id="server-name">Сервер</strong><small id="server-origin">Не выбран</small></span><span aria-hidden="true">⌄</span></button>
+    <div id="tab-strip" aria-label="Вкладки текущего сервера" role="tablist"></div>
+    <button id="add-tab" class="icon" type="button" aria-label="Новая вкладка" disabled>+</button>
+    <span id="action-status" role="status" hidden></span>
+    <div id="native-progress" hidden><span id="native-progress-label"></span><progress aria-label="Скачивание обновления"></progress></div>
+  </header>
+  <main id="shell-surface">
+    <section id="app-panel" class="panel" hidden>
+      <div class="panel-heading"><h2>Приложение</h2><button class="quiet dismiss-panel" aria-label="Закрыть меню" type="button">×</button></div>
+      <button id="reload" type="button">Обновить активную вкладку</button>
+      <button id="check-updates" type="button">Проверить обновления приложения</button>
+      <button id="about" type="button">О приложении</button>
+    </section>
+    <section id="server-panel" class="panel" hidden>
+      <div class="panel-heading"><h1>Выберите сервер</h1><button class="quiet dismiss-panel" type="button" aria-label="Закрыть список серверов">×</button></div>
+      <p class="muted">Войдите на нужный сервер Phara. Ваши аккаунты, сессии и пространства разделены по серверам.</p>
+      <div id="server-list"></div>
+      <button id="show-add" type="button" class="primary">＋ Добавить сервер</button>
+      <form id="add-form" hidden>
+        <label for="address">Адрес сервера (HTTPS)</label>
+        <input id="address" type="url" placeholder="https://phara.example.org" required maxlength="2048" autocomplete="off" spellcheck="false">
+        <button id="probe" type="submit">Проверить адрес</button>
+      </form>
+      <form id="confirm-form" hidden>
+        <h3 id="confirmed-name"></h3><p class="origin" id="confirmed-origin"></p>
+        <p class="muted">Это отдельный сервер. Вы будете вводить пароль только на указанном адресе. Продолжайте, если доверяете ему.</p>
+        <label for="label">Название в приложении</label><input id="label" maxlength="100" required>
+        <button id="confirm" type="submit" class="primary">Добавить и открыть</button>
+      </form>
+      <form id="rename-form" hidden>
+        <label for="rename-label">Название сервера в приложении</label><input id="rename-label" maxlength="100" required>
+        <button type="submit">Сохранить</button>
+      </form>
+    </section>
+    <section id="connection-panel" class="panel" hidden>
+      <h2>Не удалось открыть сервер</h2><p id="connection-error" role="alert"></p>
+      <button id="retry" type="button" class="primary">Повторить</button>
+      <button id="open-chooser" type="button">Выбрать другой сервер</button>
+    </section>
+    <p id="message" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

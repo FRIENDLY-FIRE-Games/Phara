@@ -1,0 +1,98 @@
+const fs=require("node:fs/promises");
+const path=require("node:path");
+const {randomUUID}=require("node:crypto");
+const {OFFICIAL_ORIGIN,canonicalOrigin,cleanText}=require("./server-url.cjs");
+const SCHEMA=1, MAX_SERVERS=20, MAX_TABS=24, MAX_LIVE=8;
+const uuid=value=>typeof value==="string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value);
+const safeSpace=value=>Number.isSafeInteger(value)&&value>0;
+function makeRegistry(){return {schemaVersion:SCHEMA,activeServerId:null,servers:[],retiredProfiles:[]};}
+function makeTab(){return {id:randomUUID(),title:"Новое пространство",emoji:"",spaceId:null};}
+function partition(server){
+  if (server.profileId==="legacy") {
+    if (server.origin!==OFFICIAL_ORIGIN) throw new Error("invalid-legacy-profile");
+    return "persist:phara";
+  }
+  if(!uuid(server.profileId)) throw new Error("invalid-profile");
+  return `persist:phara-server-${server.profileId}`;
+}
+function sanitizeState(value){
+  if(!value||value.schemaVersion!==SCHEMA||!Array.isArray(value.servers)||value.servers.length>MAX_SERVERS) throw new Error("invalid-registry");
+  const state=makeRegistry(), ids=new Set(), origins=new Set(), profiles=new Set(), tabs=new Set();
+  for(const record of value.servers){
+    if(!record||!uuid(record.id)||ids.has(record.id))throw new Error("invalid-registry");
+    const origin=canonicalOrigin(record.origin);
+    if(origin!==record.origin||origins.has(origin)||profiles.has(record.profileId)||!Array.isArray(record.tabs)||record.tabs.length>MAX_TABS)throw new Error("invalid-registry");
+    partition(record);
+    ids.add(record.id); origins.add(origin); profiles.add(record.profileId);
+    const server={id:record.id,origin,profileId:record.profileId,label:cleanText(record.label,100)||new URL(origin).hostname,lastUsed:Number.isSafeInteger(record.lastUsed)&&record.lastUsed>=0?record.lastUsed:0,activeTabId:null,tabs:[]};
+    for(const tab of record.tabs){
+      if(!tab||!uuid(tab.id)||tabs.has(tab.id)||tabs.size>=MAX_SERVERS*MAX_TABS)throw new Error("invalid-registry");
+      tabs.add(tab.id);
+      server.tabs.push({id:tab.id,spaceId:safeSpace(tab.spaceId)?tab.spaceId:null,title:cleanText(tab.title,100)||"Новое пространство",emoji:cleanText(tab.emoji,16)});
+    }
+    if(!server.tabs.length)server.tabs.push(makeTab());
+    server.activeTabId=server.tabs.some(t=>t.id===record.activeTabId)?record.activeTabId:server.tabs[0].id;
+    state.servers.push(server);
+  }
+  if(value.retiredProfiles!==undefined){
+    if(!Array.isArray(value.retiredProfiles)||value.retiredProfiles.length>1000)throw new Error("invalid-registry");
+    for(const retired of value.retiredProfiles){
+      if(!retired||canonicalOrigin(retired.origin)!==retired.origin||profiles.has(retired.profileId))throw new Error("invalid-registry");
+      partition(retired);profiles.add(retired.profileId);
+      state.retiredProfiles.push({origin:retired.origin,profileId:retired.profileId});
+    }
+  }
+  state.activeServerId=state.servers.some(s=>s.id===value.activeServerId)?value.activeServerId:null;
+  return state;
+}
+class Registry{
+  constructor(directory){this.directory=directory;this.file=path.join(directory,"multi-server-v1.json");this.state=makeRegistry();this.writes=Promise.resolve();this.recoveryError=false;}
+  async load(){
+    try{const meta=await fs.stat(this.file);if(meta.size>1024*1024)throw new Error("invalid-registry");this.state=sanitizeState(JSON.parse(await fs.readFile(this.file,"utf8")));}
+    catch(error){
+      if(error.code==="ENOENT"){
+        const legacyDir=path.join(this.directory,"Partitions","phara");
+        let legacy=false;
+        try{legacy=(await fs.stat(legacyDir)).isDirectory();}catch(error){if(error.code!=="ENOENT")throw error;}
+        if(legacy){const server=this.add({origin:OFFICIAL_ORIGIN,name:"Phara"},true);this.state.activeServerId=server.id;}
+        await this.save();
+      }else{
+        // Never reinterpret a corrupt existing registry as a first install; in particular, do not resurrect deleted legacy credentials.
+        this.recoveryError=true; this.state=makeRegistry();
+        await this.save();
+      }
+    }
+    return this.state;
+  }
+  add({origin,name},legacy=false){
+    if(canonicalOrigin(origin)!==origin||legacy&&origin!==OFFICIAL_ORIGIN)throw new Error("invalid-address");
+    const existing=this.state.servers.find(s=>s.origin===origin); if(existing)return existing;
+    if(this.state.servers.length>=MAX_SERVERS)throw new Error("server-limit");
+    const tab=makeTab();
+    const server={id:randomUUID(),origin,profileId:legacy?"legacy":randomUUID(),label:cleanText(name,100)||new URL(origin).hostname,lastUsed:Date.now(),activeTabId:tab.id,tabs:[tab]};
+    this.state.servers.push(server);return server;
+  }
+  get(id){return uuid(id)?this.state.servers.find(s=>s.id===id):undefined;}
+  tab(server,id){return uuid(id)?server?.tabs.find(t=>t.id===id):undefined;}
+  activate(server,tab){if(!this.get(server.id)||!this.tab(server,tab.id))throw new Error("unknown-tab");this.state.activeServerId=server.id;server.activeTabId=tab.id;server.lastUsed=Date.now();}
+  addTab(server){if(server.tabs.length>=MAX_TABS)throw new Error("tab-limit");const tab=makeTab();server.tabs.push(tab);return tab;}
+  removeTab(server,tab){server.tabs=server.tabs.filter(t=>t.id!==tab.id);if(!server.tabs.length)server.tabs.push(makeTab());if(server.activeTabId===tab.id)server.activeTabId=server.tabs[0].id;}
+  removeServer(server){
+    this.state.servers=this.state.servers.filter(s=>s.id!==server.id);
+    this.state.retiredProfiles.push({origin:server.origin,profileId:server.profileId});
+    if(this.state.activeServerId===server.id)this.state.activeServerId=null;
+  }
+  cleaned(profileId){this.state.retiredProfiles=this.state.retiredProfiles.filter(s=>s.profileId!==profileId);}
+  save(){
+    // Capture only the whitelisted schema; no URL fragments, auth or page content.
+    const snapshot=JSON.stringify(sanitizeState(this.state));
+    const next=this.writes.catch(()=>{}).then(async()=>{
+      const tmp=`${this.file}.${randomUUID()}.tmp`;
+      try{await fs.writeFile(tmp,snapshot,{flag:"wx",mode:0o600});await fs.rename(tmp,this.file);}
+      finally{await fs.rm(tmp,{force:true});}
+    });
+    this.writes=next;return next;
+  }
+}
+function restoreUrl(server,tab){return `${server.origin}/${safeSpace(tab.spaceId)?`?space=${tab.spaceId}`:"?nativeTab=new"}`;}
+module.exports={Registry,partition,restoreUrl,sanitizeState,uuid,safeSpace,MAX_LIVE};

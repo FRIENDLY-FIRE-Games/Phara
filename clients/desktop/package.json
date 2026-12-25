@@ -7,7 +7,7 @@
   "author": "FRIENDLY FIRE Games",
   "main": "main.cjs",
   "scripts": {
-    "test": "node --test release.test.cjs",
+    "test": "node --test *.test.cjs",
     "start": "electron .",
     "package": "node prepare-build.cjs && electron-builder --win nsis --x64 --publish never"
   },
@@ -27,6 +27,14 @@
       "main.cjs",
       "preload.cjs",
       "release.cjs",
+      "registry.cjs",
+      "server-url.cjs",
+      "ipc-security.cjs",
+      "update-source.cjs",
+      "shell-preload.cjs",
+      "shell.html",
+      "shell.css",
+      "shell.js",
       "package.json"
     ],
     "extraResources": [
