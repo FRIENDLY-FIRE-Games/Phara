@@ -74,9 +74,9 @@ test("preload reports progress only to the requesting renderer callback and remo
     return new Promise((resolve,reject) => { finish=resolve; fail=reject; });
   };
   const source = await fs.readFile(path.join(__dirname,"preload.cjs"),"utf8");
-  vm.runInNewContext(source,{location:{origin:ORIGIN},process:{isMainFrame:true},crypto:webcrypto,
+  vm.runInNewContext(source,{location:{origin:ORIGIN,protocol:"https:"},process:{isMainFrame:true,argv:[`--phara-guest-origin=${ORIGIN}`]},crypto:webcrypto,
     require:name => { assert.equal(name,"electron"); return {ipcRenderer,contextBridge:{exposeInMainWorld(name,value) {
-      assert.equal(name,"pharaNative"); api=value;
+      if(name==="pharaNative")api=value;else assert.equal(name,"pharaShell");
     }}}; }});
   const reports=[];
   const install=api.install("1.0.7",value => reports.push(value));

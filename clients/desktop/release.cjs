@@ -5,7 +5,7 @@ const path = require("node:path");
 const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 
-const ORIGIN = "https://phara.friendlyfire.games";
+const { OFFICIAL_ORIGIN: ORIGIN, canonicalOrigin } = require("./server-url.cjs");
 const MAX_SIZE = 512 * 1024 * 1024;
 
 function signedPayload(release) {
@@ -41,10 +41,11 @@ async function jsonResponse(response) {
   return JSON.parse(Buffer.concat(parts).toString("utf8"));
 }
 
-async function downloadVerified(fetcher, release, directory, report = () => {}) {
+async function downloadVerified(fetcher, release, directory, report = () => {}, origin = ORIGIN) {
+  if (canonicalOrigin(origin) !== origin || release.downloadPath !== `/api/client-releases/windows/${release.version}/download`) throw new Error("invalid-download-origin");
   const output = path.join(directory, "Phara-Setup.exe");
   report({stage:"downloading",received:0,total:release.size});
-  const response = await fetcher(ORIGIN + release.downloadPath);
+  const response = await fetcher(origin + release.downloadPath);
   if (response.status !== 200 || !response.body) throw new Error("download-failed");
   const length = response.headers.get("content-length");
   if (length !== null && Number(length) !== release.size) throw new Error("invalid-size");
