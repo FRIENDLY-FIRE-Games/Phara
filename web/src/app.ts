@@ -74,7 +74,7 @@ const spaceOwnerChange = document.querySelector<HTMLFormElement>("#space-owner-c
 const spaceOwnerTOTP = document.querySelector<HTMLFormElement>("#space-owner-totp")!;
 type SpaceDetail = Space & { timeZone: string; settings?: SpaceSettings };
 type SpaceSettings = { ownerEmail: string; domains: string[]; teams: { id: number; name: string; role: SpaceRole }[] };
-type SpaceView = { admin: boolean; email: string; request: number; selected?: string; loaded?: string; settings?: SpaceSettings };
+type SpaceView = { admin: boolean; email: string; accountId?:number; request: number; selected?: string; loaded?: string; settings?: SpaceSettings };
 let spaceView: SpaceView | undefined;
 let navigationSelection = 0;
 let tasksEnabled = false;
@@ -498,7 +498,7 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
     workspace.space(detail.name);
     spaceNavigation.selected(detail.id);
     spaceNavigation.visited(detail.id);
-    library.show(id, detail.role, state.email);
+    library.show(id, detail.role, state.email, state.accountId);
     if (tasksEnabled) tasks.setSpace(id);
     state.loaded = detail.role ? id : undefined;
     if (link && detail.role) await library.follow(link.documentId, link.mention);

@@ -1,0 +1,102 @@
+import type {Request} from "./library.js";
+import {documentHref} from "./document-media.js";
+export type TreeKind="root"|"folder"|"document";
+export type TreeRef={kind:TreeKind;id:number};
+export type TreeNode=TreeRef & {kind:"folder"|"document";title:string;published:boolean;parentKind:TreeKind;parentId:number;hasChildren:boolean};
+type Page={nodes:TreeNode[];next:string|null};
+type Branch={nodes:TreeNode[];next:string|null;loading:boolean};
+type Scope={space:string;writable:boolean;accountId?:number};
+const root:TreeRef={kind:"root",id:0};
+const key=(r:TreeRef)=>r.kind+":"+r.id;
+const parent=(n:TreeNode):TreeRef=>({kind:n.parentKind,id:n.parentId});
+const same=(a:TreeRef|undefined,b:TreeRef|undefined)=>Boolean(a&&b&&key(a)===key(b));
+const label=(n:TreeNode)=>n.title;
+const refFromKey=(value:string):TreeRef|undefined=>{const [kind,id]=value.split(":");return (kind==="folder"||kind==="document")&&Number.isSafeInteger(Number(id))&&Number(id)>0?{kind,id:Number(id)}:undefined;};
+const msg=(error:unknown)=>({"tree-cycle":"Нельзя вложить раздел в самого себя или его потомка.","tree-conflict":"Структура изменилась в другой вкладке. Обновите дерево и повторите.","library-access":"Документ или папка больше недоступны.","library-read-only":"Нужно право редактора.","folder-name":"Введите название до 100 символов."}[error instanceof Error?error.message:""]??"Не удалось обновить дерево. Повторите попытку.");
+function el<K extends keyof HTMLElementTagNameMap>(tag:K,cls="",text=""){const node=document.createElement(tag);node.className=cls;node.textContent=text;return node;}
+function button(text:string,label:string,action:()=>void,cls=""){const node=el("button",cls,text);node.type="button";node.setAttribute("aria-label",label);node.title=label;node.addEventListener("click",action);return node;}
+
+export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>void;create:(kind:"folder"|"document",parent:TreeRef)=>void;renameDocument:(node:TreeNode)=>void;moved:(node:TreeNode)=>void}){
+ const list=document.querySelector<HTMLUListElement>("#library-documents")!,empty=document.querySelector<HTMLElement>("#library-empty")!;
+ const feedback=document.querySelector<HTMLElement>("#library-tree-feedback")!,toggle=document.querySelector<HTMLButtonElement>("#library-tree-toggle")!,body=document.querySelector<HTMLElement>("#library-tree-body")!;
+ const menu=el("div","document-tree-menu");menu.hidden=true;menu.setAttribute("role","group");document.body.append(menu);
+ const moveDialog=el("dialog","form-dialog document-tree-dialog"),moveHeading=el("h2","","Переместить"),moveCrumb=el("p","task-note"),moveFeedback=el("p","feedback"),moveList=el("ul","tree-move-list");moveFeedback.setAttribute("role","status");
+ const moveHere=button("Переместить сюда","Переместить в выбранное место",()=>void submitMove(),"button-primary"),moveUp=button("↑ Выше","На уровень выше",()=>void moveBack()),moveCancel=button("Отмена","Отменить перемещение",()=>moveDialog.close(),"button-quiet"),moveActions=el("div","action-row");moveActions.append(moveCancel,moveHere);moveDialog.append(moveHeading,moveCrumb,moveUp,moveList,moveFeedback,moveActions);document.body.append(moveDialog);
+ const renameDialog=el("dialog","form-dialog document-tree-dialog"),renameHeading=el("h2","","Переименовать папку"),renameForm=el("form"),renameInput=el("input"),renameLabel=el("label","","Название"),renameError=el("p","feedback"),renameActions=el("div","action-row");renameInput.required=true;renameInput.maxLength=100;renameLabel.append(renameInput);renameError.setAttribute("role","status");const renameSave=el("button","button-primary","Сохранить");renameSave.type="submit";renameActions.append(button("Отмена","Отмена",()=>renameDialog.close(),"button-quiet"),renameSave);renameForm.append(renameLabel,renameError,renameActions);renameDialog.append(renameHeading,renameForm);document.body.append(renameDialog);
+ let scope:Scope|undefined,generation=0,expanded=new Set<string>(),selected:TreeRef|undefined,focused:TreeRef|undefined,branches=new Map<string,Branch>(),nodes=new Map<string,TreeNode>(),menuAnchor:HTMLElement|undefined,menuNode:TreeNode|undefined;
+ let dragging:TreeNode|undefined;let moveSource:TreeNode|undefined,moveTrail:TreeRef[]=[root],moveTicket=0,moveNext:string|null=null,moveBusy=false,renameNode:TreeNode|undefined;
+ const url=()=>`/api/spaces/${scope!.space}/library/tree`;
+ const query=(ref:TreeRef,after?:string|null)=>`?${new URLSearchParams({kind:ref.kind,...(ref.id?{id:String(ref.id)}:{}),...(after?{after}:{})})}`;
+ const storageKey=()=>scope?.accountId?`phara:document-tree:v1:${scope.accountId}:${scope.space}`:undefined;
+ function save(){const k=storageKey();if(k)try{localStorage.setItem(k,JSON.stringify([...expanded].slice(0,1000)));}catch{}}
+ function restore(){expanded.clear();const k=storageKey();if(k)try{const data:unknown=JSON.parse(localStorage.getItem(k)??"[]");if(Array.isArray(data))for(const item of data.slice(0,1000)){if(typeof item==="string"&&refFromKey(item))expanded.add(item);}}catch{}}
+ function info(text:string){feedback.hidden=!text;feedback.textContent=text;}
+ function closeMenu(){menu.hidden=true;menu.replaceChildren();if(menuAnchor)menuAnchor.setAttribute("aria-expanded","false");menuAnchor=undefined;menuNode=undefined;}
+ function closeDialogs(){closeMenu();if(moveDialog.open)moveDialog.close();if(renameDialog.open)renameDialog.close();moveSource=undefined;renameNode=undefined;moveTicket++;dragging=undefined;}
+ function toggleBody(){const hidden=!body.hidden;body.hidden=hidden;toggle.setAttribute("aria-expanded",String(!hidden));toggle.textContent=hidden?"Показать дерево":"Свернуть дерево";}
+ toggle.addEventListener("click",toggleBody);
+ document.addEventListener("pointerdown",e=>{if(menuAnchor&&e.target instanceof Node&&!menu.contains(e.target)&&!menuAnchor.contains(e.target))closeMenu();});
+ document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){e.preventDefault();const previous=menuAnchor;closeMenu();previous?.focus();}});
+ window.addEventListener("resize",closeMenu);document.addEventListener("scroll",e=>{if(menuAnchor&&e.target instanceof Node&&!menu.contains(e.target))closeMenu();},true);
+ function menuFor(node:TreeNode,anchor:HTMLElement){
+  if(menuAnchor===anchor){closeMenu();return;}closeMenu();menuAnchor=anchor;menuNode=node;anchor.setAttribute("aria-expanded","true");menu.hidden=false;
+  const item=(text:string,action:()=>void)=>button(text,text,()=>{closeMenu();action();},"button-quiet");
+  if(scope?.writable){menu.append(item("Новый документ внутри",()=>callbacks.create("document",node)),item("Новая папка внутри",()=>callbacks.create("folder",node)),item("Переименовать",()=>{if(node.kind==="document")callbacks.renameDocument(node);else{renameNode=node;renameHeading.textContent="Переименовать папку";renameInput.value=node.title;renameError.textContent="";renameDialog.showModal();renameInput.select();}}),item("Переместить…",()=>void openMove(node)));}
+  if(node.kind==="document")menu.append(item("Копировать ссылку",()=>{const href=new URL(documentHref({spaceId:Number(scope!.space),documentId:node.id}),location.origin).href;void navigator.clipboard.writeText(href).then(()=>info("Ссылка скопирована.")).catch(()=>info(href));}));
+  if(!menu.childElementCount){closeMenu();return;}
+  const rect=anchor.getBoundingClientRect(),width=menu.offsetWidth,height=menu.offsetHeight;menu.style.left=Math.max(8,Math.min(innerWidth-width-8,rect.right-width))+"px";menu.style.top=Math.max(8,Math.min(innerHeight-height-8,rect.bottom+4))+"px";menu.querySelector("button")?.focus();
+ }
+ function wantedBranch(ref:TreeRef){let branch=branches.get(key(ref));if(!branch){branch={nodes:[],next:null,loading:false};branches.set(key(ref),branch);}return branch;}
+ async function load(ref:TreeRef,append=false,force=false){
+  if(!scope)return;const ticket=generation,branch=wantedBranch(ref);
+  if(branch.loading||(!append&&!force&&branch.nodes.length))return;if(append&&!branch.next)return;
+  branch.loading=true;const original=new Set(branch.nodes.map(key));render();
+  try{const response=await api<Page>(url()+query(ref,append?branch.next:null));if(ticket!==generation||branches.get(key(ref))!==branch)return;
+   const old=append?branch.nodes:branch.nodes.filter(node=>!original.has(key(node)));const map=new Map(old.map(node=>[key(node),node]));for(const node of response.nodes??[]){nodes.set(key(node),node);map.set(key(node),node);}branch.nodes=[...map.values()];branch.next=response.next;if(ref.kind!=="root"){const owner=nodes.get(key(ref));if(owner)owner.hasChildren=Boolean(branch.nodes.length||branch.next);}
+  }catch(error){if(ticket===generation)info(msg(error));}
+  finally{if(ticket===generation&&branches.get(key(ref))===branch){branch.loading=false;render();}}
+  if(ticket!==generation)return;
+  for(const node of branch.nodes)if(expanded.has(key(node))&&node.hasChildren&&!branches.has(key(node)))void load(node);
+ }
+ function expandedState(node:TreeNode){return expanded.has(key(node));}
+ async function expand(node:TreeNode){expanded.add(key(node));save();if(!branches.has(key(node)))await load(node);else render();}
+ function collapse(node:TreeNode){expanded.delete(key(node));save();render();}
+ function rowNode(node:TreeNode,level:number):HTMLLIElement{
+  const li=el("li","document-tree-item");li.dataset.treeKind=node.kind;li.dataset.treeId=String(node.id);li.setAttribute("role","treeitem");li.setAttribute("aria-level",String(level));li.setAttribute("aria-selected",String(same(selected,node)));if(node.hasChildren)li.setAttribute("aria-expanded",String(expandedState(node)));
+  const row=el("div","document-tree-row");row.style.setProperty("--tree-depth",String(Math.min(level-1,12)));if(!node.published&&node.kind==="document")row.classList.add("tree-draft");if(same(selected,node))row.classList.add("tree-current");
+  const disclosure=button(node.hasChildren?(expandedState(node)?"▾":"▸"):"",`${expandedState(node)?"Свернуть":"Развернуть"} ${label(node)}`,()=>{if(expandedState(node))collapse(node);else void expand(node);},"tree-disclosure");disclosure.disabled=!node.hasChildren;disclosure.tabIndex=-1;row.append(disclosure);
+  const open=button(node.title,node.title,()=>{focused=node;callbacks.open(node);if(node.kind==="folder")void expand(node);},"tree-node-name");open.dataset.treeOpen=key(node);open.dataset[node.kind==="document"?"documentId":"folderId"]=String(node.id);if(same(selected,node))open.setAttribute("aria-current","page");open.tabIndex=same(focused??selected,node)?0:-1;open.addEventListener("focus",()=>{focused=node;for(const btn of list.querySelectorAll<HTMLButtonElement>("[data-tree-open]"))btn.tabIndex=btn===open?0:-1;});row.append(open);
+  if(scope?.writable){row.append(button("+",`Создать вложенный документ: ${node.title}`,()=>callbacks.create("document",node),"tree-add"));}
+  if(scope?.writable||node.kind==="document"){const more=button("⋯",`Действия: ${node.title}`,()=>menuFor(node,more),"tree-more");more.setAttribute("aria-expanded","false");row.append(more);}
+  if(scope?.writable){open.draggable=true;open.addEventListener("dragstart",event=>{closeMenu();dragging=node;event.dataTransfer?.setData("application/x-phara-tree-node",key(node));if(event.dataTransfer)event.dataTransfer.effectAllowed="move";row.classList.add("tree-dragging");});open.addEventListener("dragend",()=>{dragging=undefined;rootDrop.classList.remove("tree-drop");for(const target of list.querySelectorAll(".tree-drop,.tree-dragging"))target.classList.remove("tree-drop","tree-dragging");render();});row.addEventListener("dragover",event=>{if(!dragging||same(dragging,node))return;event.preventDefault();row.classList.add("tree-drop");if(event.dataTransfer)event.dataTransfer.dropEffect="move";});row.addEventListener("dragleave",event=>{if(!(event.relatedTarget instanceof Node)||!row.contains(event.relatedTarget))row.classList.remove("tree-drop");});row.addEventListener("drop",event=>{event.preventDefault();row.classList.remove("tree-drop");const source=dragging;dragging=undefined;if(source&&!same(source,node))void move(source,node);});}
+  li.append(row);if(expandedState(node)&&node.hasChildren){const children=el("ul","document-tree-children");children.setAttribute("role","group");renderBranch(children,node,level+1);li.append(children);}return li;
+ }
+ function renderBranch(target:HTMLElement,ref:TreeRef,level:number){const branch=branches.get(key(ref));if(!branch)return;target.replaceChildren(...branch.nodes.map(node=>rowNode(node,level)));if(branch.loading)target.append(el("li","tree-note","Загрузка…"));if(branch.next){const row=el("li");row.append(button("Показать ещё","Показать ещё документы",()=>void load(ref,true),"tree-load-more"));target.append(row);}}
+ function render(){if(!scope||dragging)return;const active=document.activeElement instanceof HTMLElement?document.activeElement.dataset.treeOpen:undefined;renderBranch(list,root,1);const branch=branches.get(key(root));empty.hidden=Boolean(!branch||branch.loading||branch.nodes.length);if(!list.querySelector('[data-tree-open][tabindex="0"]'))list.querySelector<HTMLButtonElement>("[data-tree-open]")?.setAttribute("tabindex","0");if(active){const next=Array.from(list.querySelectorAll<HTMLButtonElement>("[data-tree-open]")).find(button=>button.dataset.treeOpen===active);next?.focus({preventScroll:true});}}
+ function focus(ref:TreeRef){focused=ref;const control=Array.from(list.querySelectorAll<HTMLButtonElement>("[data-tree-open]")).find(btn=>btn.dataset.treeOpen===key(ref));control?.focus({preventScroll:true});}
+ list.addEventListener("keydown",event=>{const source=event.target instanceof HTMLElement?event.target.closest<HTMLButtonElement>("[data-tree-open]"):undefined;if(!source)return;const node=nodes.get(source.dataset.treeOpen??"");if(!node)return;const all=Array.from(list.querySelectorAll<HTMLButtonElement>("[data-tree-open]")),index=all.indexOf(source);switch(event.key){case "ArrowDown":all[index+1]?.focus();break;case "ArrowUp":all[index-1]?.focus();break;case "Home":all[0]?.focus();break;case "End":all.at(-1)?.focus();break;case "ArrowRight":if(node.hasChildren&&!expandedState(node))void expand(node);else if(branches.get(key(node))?.nodes[0])focus(branches.get(key(node))!.nodes[0]);break;case "ArrowLeft":if(expandedState(node))collapse(node);else if(node.parentKind!=="root")focus(parent(node));break;default:return;}event.preventDefault();});
+ const rootDrop=document.querySelector<HTMLElement>("#library-tree-root-drop")!;rootDrop.addEventListener("dragover",e=>{if(dragging){e.preventDefault();rootDrop.classList.add("tree-drop");}});rootDrop.addEventListener("dragleave",()=>rootDrop.classList.remove("tree-drop"));rootDrop.addEventListener("drop",e=>{e.preventDefault();rootDrop.classList.remove("tree-drop");const source=dragging;dragging=undefined;if(source)void move(source,root);});
+ async function reveal(ref:TreeRef){
+  if(!scope)return;const ticket=generation;let known=nodes.get(key(ref)),path:TreeNode[]=[];
+  if(known){let current:TreeNode|undefined=known;const seen=new Set<string>();while(current&&!seen.has(key(current))){path.unshift(current);seen.add(key(current));if(current.parentKind==="root")break;current=nodes.get(key(parent(current)));}if(path[0]?.parentKind!=="root")path=[];}
+  try{if(!path.length)path=await api<TreeNode[]>(url()+"/path"+query(ref));if(ticket!==generation)return;
+   for(const node of path){nodes.set(key(node),node);const p=parent(node);if(p.kind!=="root")expanded.add(key(p));if(!branches.has(key(p)))await load(p);if(ticket!==generation)return;const branch=wantedBranch(p);if(!branch.nodes.some(item=>same(item,node)))branch.nodes.push(node);else branch.nodes=branch.nodes.map(item=>same(item,node)?node:item);}
+   save();render();
+  }catch(error){if(ticket===generation)info(msg(error));}
+ }
+ async function move(node:TreeNode,destination:TreeRef){if(!scope?.writable)return false;const ticket=generation;if(same(parent(node),destination))return true;try{const result=await api<TreeNode>(url()+"/move",{node:{kind:node.kind,id:node.id},parent:{kind:destination.kind,id:destination.id},expectedParent:parent(node)},"PUT");if(ticket!==generation)return false;
+   const from=wantedBranch(parent(node));from.nodes=from.nodes.filter(item=>!same(item,node));nodes.delete(key(node));if(destination.kind!=="root"){const dest=nodes.get(key(destination));if(dest){dest.hasChildren=true;}expanded.add(key(destination));}save();await load(parent(node),false,true);await load(destination,false,true);if(ticket!==generation)return false;nodes.set(key(result),result);callbacks.moved(result);await reveal(result);info("Перемещено.");return true;
+  }catch(error){if(ticket===generation){info(msg(error));if(error instanceof Error&&error.message==="tree-conflict")await refresh();}return false;}}
+ async function openMove(node:TreeNode){moveSource=node;moveTrail=[root];moveNext=null;moveFeedback.textContent="";moveHeading.textContent=`Переместить: ${node.title}`;moveDialog.showModal();await moveBrowse();}
+ async function moveBrowse(append=false){if(!scope||!moveSource)return;const ticket=++moveTicket,destination=moveTrail.at(-1)!;moveBusy=true;moveHere.disabled=true;moveUp.disabled=moveTrail.length<=1;moveFeedback.textContent="Загрузка…";
+  moveCrumb.textContent=moveTrail.map(ref=>ref.kind==="root"?"Корень":nodes.get(key(ref))?.title??"Раздел").join(" / ");if(!append)moveList.replaceChildren();else moveList.querySelector("[data-more]")?.remove();
+  try{const response=await api<Page>(url()+query(destination,append?moveNext:null));if(ticket!==moveTicket||!moveDialog.open)return;moveNext=response.next;for(const node of response.nodes){nodes.set(key(node),node);if(same(node,moveSource))continue;const row=el("li");row.append(button((node.kind==="folder"?"📁 ":"▤ ")+node.title,`Открыть ${node.title}`,()=>{moveTrail.push(node);void moveBrowse();},"button-quiet"));moveList.append(row);}if(moveNext){const more=button("Показать ещё","Показать ещё",()=>void moveBrowse(true));const row=el("li");row.dataset.more="true";row.append(more);moveList.append(row);}moveFeedback.textContent="";}
+  catch(error){if(ticket===moveTicket)moveFeedback.textContent=msg(error);}finally{if(ticket===moveTicket){moveBusy=false;moveHere.disabled=same(destination,moveSource)||same(destination,parent(moveSource));}}
+ }
+ async function moveBack(){if(moveTrail.length>1){moveTrail.pop();await moveBrowse();}}
+ async function submitMove(){if(moveBusy||!moveSource)return;moveBusy=true;moveHere.disabled=true;const source=moveSource,destination=moveTrail.at(-1)!;if(await move(source,destination)){moveDialog.close();}else{moveFeedback.textContent=feedback.textContent;moveHere.disabled=false;}moveBusy=false;}
+ moveDialog.addEventListener("close",()=>{moveTicket++;moveSource=undefined;moveBusy=false;});
+ renameForm.addEventListener("submit",async e=>{e.preventDefault();const node=renameNode,ticket=generation;if(!node||!scope)return;renameSave.disabled=true;try{const result=await api<TreeNode>(`/api/spaces/${scope.space}/folders/${node.id}/name`,{name:renameInput.value.trim()},"PUT");if(ticket!==generation)return;nodes.set(key(result),result);const branch=wantedBranch(parent(result));branch.nodes=branch.nodes.map(item=>same(item,result)?result:item);renameDialog.close();await load(parent(result),false,true);}catch(error){if(ticket===generation)renameError.textContent=msg(error);}finally{renameSave.disabled=false;}});
+ async function refresh(){if(!scope)return;const old=selected,ticket=generation;branches.clear();nodes.clear();await load(root,false,true);if(ticket===generation&&old)await reveal(old);}
+ return {setScope(value?:Scope){generation++;closeDialogs();scope=value;branches.clear();nodes.clear();selected=focused=undefined;list.replaceChildren();info("");if(scope){restore();rootDrop.hidden=!scope.writable;void load(root);}},select(value?:TreeRef){selected=value;if(value)void reveal(value);else render();},refresh,async created(value:TreeRef,parentRef:TreeRef){const ticket=generation;if(parentRef.kind!=="root"){expanded.add(key(parentRef));const node=nodes.get(key(parentRef));if(node)node.hasChildren=true;}save();await load(parentRef,false,true);if(ticket===generation)await reveal(value);},updateTitle(id:number,title:string,published:boolean){const node=nodes.get(key({kind:"document",id}));if(node&&(node.title!==title||node.published!==published)){node.title=title;node.published=published;render();}},reveal,};
+}
