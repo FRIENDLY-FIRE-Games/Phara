@@ -59,7 +59,7 @@ try {
   const r = await session(reader);
   await a.page.locator("#task-create-open").click();
   await a.page.locator("#task-create input[name=title]").fill(sourceTitle);
-  await a.page.locator("#task-create textarea[name=description]").fill("Original copy description.");
+  await a.page.locator("#task-create .compact-prosemirror").fill("Original copy description.");
   await a.page.locator("#task-create-fields").getByLabel("Релиз", { exact:true }).fill("CI mapped release");
   const [created] = await Promise.all([
     a.page.waitForResponse(response => response.url() === base && response.request().method() === "POST"),
@@ -79,7 +79,7 @@ try {
   await sourceImage.getByText("Предпросмотр изображения").click();
   await sourceImage.locator("img").evaluate(img => img.decode());
   assert.equal(await sourceImage.locator("img").evaluate(img => img.naturalWidth), 1);
-  await a.page.locator("#task-comment-form textarea").fill("Only on original card");
+  await a.page.locator("#task-comment-form .compact-prosemirror").fill("Only on original card");
   await a.page.locator("#task-comment-form button[type=submit]").click();
   const comment = a.page.locator("#task-comment-list > li").filter({ hasText: "Only on original card" });
   await comment.waitFor();
@@ -94,7 +94,7 @@ try {
   await dialog.locator('select[name="space"]').selectOption("4");
   await dialog.locator("#task-copy-target-settings").waitFor();
   await dialog.locator('input[name="title"]').fill(targetTitle);
-  await dialog.locator('textarea[name="description"]').fill("Checked replacement description.");
+  await dialog.locator('.compact-prosemirror').fill("Checked replacement description.");
   await dialog.getByLabel("Источник для поля «Релиз»").selectOption({ label: "Релиз" });
   assert.equal(await dialog.getByLabel("Релиз", { exact:true }).inputValue(), "CI mapped release");
   await dialog.locator("#task-copy-attachments").getByLabel(image.name, {exact:true}).check();

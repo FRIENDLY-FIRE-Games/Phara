@@ -5,6 +5,7 @@ import { richTaskDirectory, taskMentionExtension,taskMentionAttrs } from "./task
 import { type PersonRef,personLabel } from "./person.js";
 
 export type RichBody=JSONContent;
+export function equalRichBody(a?:RichBody|null,b?:RichBody|null){const stable=(v:unknown):unknown=>Array.isArray(v)?v.map(stable):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>[k,stable(x)])):v;return JSON.stringify(stable(a??null))===JSON.stringify(stable(b??null));}
 export type CompactAnchor={start:number;end:number;accountId:number;handleSnapshot:string};
 export type CompactPeople=Record<string,PersonRef>;
 const empty:JSONContent={type:"doc",content:[{type:"paragraph"}]};
@@ -39,11 +40,12 @@ function personDirectory(tasks:ReturnType<typeof richTaskDirectory>,lookup:(q:st
 // Keep the original hidden textarea as a form adapter (value, disabled, reset),
 // not a second editor. The rich editor provides the sole user-editable surface.
 export function setupCompactEditor(input:HTMLTextAreaElement,space:()=>string|undefined,lookup:(q:string)=>Promise<PersonRef[]>){
+ const accessibleLabel=input.closest("label")?.textContent?.trim()||(input.name==="description"?"Описание":"Комментарий");
  const host=document.createElement("div"),toolbar=document.createElement("div"),surface=document.createElement("div");host.className="compact-rich-editor";toolbar.className="compact-rich-toolbar";surface.className="compact-rich-content";host.append(toolbar,surface);input.insertAdjacentElement("afterend",host);input.hidden=true;input.required=false;
  const tasks=richTaskDirectory(space),people=personDirectory(tasks,lookup);let generation=0,dead=false,initial:{text:string;anchors:CompactAnchor[]}|undefined;
   const insert=(editor:Editor,trigger:string)=>{const {$from}=editor.state.selection;const previous=$from.parent.textBetween(0,$from.parentOffset,"\n","\uFFFC");editor.chain().focus().insertContent((previous&&!/[\s(\[{]$/.test(previous)?" ":"")+trigger).run();};
  const actions:RichEditorActions={mentionPerson:editor=>insert(editor,"@"),mentionTask:editor=>insert(editor,"#")};
- const editor=new Editor({element:surface,extensions:richEditorExtensions({profile:"compact",actions,extra:[personMentionExtension(people,tasks),taskMentionExtension(tasks)]}),content:empty,editorProps:{attributes:{class:"compact-prosemirror",role:"textbox","aria-multiline":"true","aria-label":input.name==="description"?"Описание":"Комментарий"}},onUpdate(){if(dead)return;initial=undefined;const p=compactProjection(editor.getJSON());input.value=p.text;input.dispatchEvent(new Event("input",{bubbles:true}));}});
+ const editor=new Editor({element:surface,extensions:richEditorExtensions({profile:"compact",actions,extra:[personMentionExtension(people,tasks),taskMentionExtension(tasks)]}),content:empty,editorProps:{attributes:{class:"compact-prosemirror",role:"textbox","aria-multiline":"true","aria-label":accessibleLabel}},onUpdate(){if(dead)return;initial=undefined;const p=compactProjection(editor.getJSON());input.value=p.text;input.dispatchEvent(new Event("input",{bubbles:true}));}});
  const richToolbar=mountRichToolbar(toolbar,()=>editor,{profile:"compact",actions});
  editor.on("selectionUpdate",richToolbar.refresh);editor.on("transaction",richToolbar.refresh);
  const syncBusy=()=>{editor.setEditable(!input.disabled&&!initial);host.classList.toggle("readonly",input.disabled);richToolbar.refresh();};
@@ -56,7 +58,7 @@ export function setupCompactEditor(input:HTMLTextAreaElement,space:()=>string|un
   void tasks.ensureScope().then(scope=>{if(dead||generation!==serial||!scope)return;editor.commands.setContent(fromPlain(text,anchors,scope),{emitUpdate:false});initial=undefined;syncBusy();});
  }
  const reset=()=>set("",[]);input.form?.addEventListener("reset",reset);
- const disposeWatch=new MutationObserver(()=>{if(!host.isConnected&&attached)destroy();else if(host.isConnected)attached=true;});let attached=host.isConnected;if(!attached||!input.form)disposeWatch.observe(document.body,{childList:true,subtree:true});
+ const disposeWatch=new MutationObserver(()=>{if(!host.isConnected&&attached)destroy();else if(host.isConnected)attached=true;});let attached=host.isConnected;if(!attached)disposeWatch.observe(document.body,{childList:true,subtree:true});
  function destroy(){if(dead)return;dead=true;monitor.disconnect();disposeWatch.disconnect();input.form?.removeEventListener("reset",reset);richToolbar.destroy();editor.destroy();host.remove();}
  return {set,clear:reset,focus(){editor.commands.focus();},destroy,value(){if(initial)return {description:initial.text,descriptionMentions:initial.anchors,descriptionBody:undefined};const p=compactProjection(editor.getJSON());return {description:p.text,descriptionMentions:p.anchors,descriptionBody:p.body};}};
 }

@@ -109,6 +109,7 @@ function picker(directory: PeopleDirectory) {
     view.focus();
   }
   function render(view: EditorView, data: PersonRef[]) {
+    const layer=view.dom.closest("dialog[open]")??document.body;if(popup.parentElement!==layer)layer.append(popup);
     results = data; popup.replaceChildren(...data.map((person, i) => {
       const row = document.createElement("button"); row.type = "button"; row.tabIndex = -1; row.setAttribute("role", "option");
       const label = document.createElement("span"), name = document.createElement("strong"), handle = document.createElement("small");

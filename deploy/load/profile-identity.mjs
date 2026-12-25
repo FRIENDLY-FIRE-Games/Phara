@@ -90,7 +90,7 @@ try{
   await a.page.locator("#task-create input[name=title]").fill("CI profile identity mention");
   await a.page.locator("#task-create button[type=submit]").click();
   await a.page.locator("#task-title").filter({hasText:"CI profile identity mention"}).waitFor();
-  const comment=a.page.locator("#task-comment-form textarea");
+  const comment=a.page.locator("#task-comment-form .compact-prosemirror");
   await comment.fill("😀 @"+initialR.handle);await a.page.locator(".person-mention-picker:not([hidden]) [role=option][aria-selected=true]").filter({has:a.page.locator("small").and(a.page.getByText("@"+initialR.handle,{exact:true}))}).waitFor();
   await a.page.keyboard.press("Enter");
   await a.page.locator("#task-comment-form button[type=submit]").click();

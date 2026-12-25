@@ -1,4 +1,4 @@
-import type { RichBody } from "./compact-editor.js";
+import {equalRichBody,type RichBody} from "./compact-editor.js";
 import { setupDescriptionMentions, sameDescriptionAnchors, renderTaskDescription, descriptionDisplayText, type DescriptionAnchor, type DescriptionPeople } from "./task-description-mentions.js";
 import { personLabel, personAvatar, type PersonRef } from "./person.js";
 import type { TaskLocation } from "./workspace-session.js";
@@ -1202,7 +1202,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const statusId = Number(statusInput.value);
     if (title !== card.title) changes.title = title;
     const editedDescription=editMentions.value();
-    if (editedDescription.description!==card.description || !sameDescriptionAnchors(editedDescription.descriptionMentions,card.descriptionMentions)||editedDescription.descriptionBody!==undefined&&JSON.stringify(editedDescription.descriptionBody??null)!==JSON.stringify(card.descriptionBody??null)) Object.assign(changes,editedDescription);
+    if (editedDescription.description!==card.description || !sameDescriptionAnchors(editedDescription.descriptionMentions,card.descriptionMentions)||editedDescription.descriptionBody!==undefined&&!equalRichBody(editedDescription.descriptionBody,card.descriptionBody)) Object.assign(changes,editedDescription);
     if (statusId !== card.statusId) changes.statusId = statusId;
     const assignee = assigneeInput.value;
     if (assignee && Number(assignee) !== (card.assigneeId ?? 0)) changes.assigneeId = Number(assignee);
