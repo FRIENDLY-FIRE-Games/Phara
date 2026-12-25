@@ -90,6 +90,7 @@ type taskVersion struct {
 	CopyChange        *taskCopyChange        `json:"copyChange,omitempty"`
 	AttachmentChange  *taskAttachmentChange  `json:"attachmentChange,omitempty"`
 	DescriptionChange *taskDescriptionChange `json:"descriptionChange,omitempty"`
+	TimelineChange    *taskTimelineChange    `json:"timelineChange,omitempty"`
 }
 
 type taskVersionChange struct {
@@ -99,6 +100,7 @@ type taskVersionChange struct {
 	archive     *bool
 	parent      *taskParentChange
 	dependency  *taskDependencyChange
+	timeline    *taskTimelineChange
 	taskFieldChanges
 }
 
@@ -133,6 +135,7 @@ const taskCardTables = `
 func (s *Service) registerTasks(mux *http.ServeMux) {
 	s.registerTaskCopies(mux)
 	s.registerSpaceLinks(mux)
+	s.registerTaskTimeline(mux)
 	mux.HandleFunc("GET /api/tasks/search", s.findTasks)
 	mux.HandleFunc("GET /api/task-notifications", s.listTaskNotifications)
 	mux.HandleFunc("PUT /api/task-notifications/{notification}/read", s.sameOrigin(s.markTaskNotificationRead))
@@ -588,7 +591,7 @@ func loadTaskDetail(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64
 		}
 	}
 	rows, err := tx.Query(ctx, `SELECT v.version, v.title, v.status_id, v.status, a.email, v.agent_job_id IS NOT NULL, v.created_at,
-			v.assignee_email, v.document_change, v.archive_change, v.parent_change, v.dependency_change, v.date_changes, v.text_changes, v.number_changes, v.checkbox_changes, v.list_changes, v.employee_changes, `+taskCopyHistoryColumn+`, v.attachment_change, v.description_change
+			v.assignee_email, v.document_change, v.archive_change, v.parent_change, v.dependency_change, v.date_changes, v.text_changes, v.number_changes, v.checkbox_changes, v.list_changes, v.employee_changes, `+taskCopyHistoryColumn+`, v.attachment_change, v.description_change, v.timeline_change
 			FROM phara_task_versions v JOIN phara_accounts a ON a.id=v.author_id`+taskCopyHistoryJoins+`
 			WHERE v.task_id=$1 AND v.version<=$2 ORDER BY v.version DESC`, id, card.Version, accountID)
 	if err != nil {
@@ -705,6 +708,9 @@ func (s *Service) updateTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 			return card, err
 		}
 	}
+	if err := validateTimelineDateChanges(ctx, tx, spaceID, id, kind, change.dates); err != nil {
+		return card, err
+	}
 	if input.expectedParentID != 0 && (parentID == nil || *parentID != input.expectedParentID) {
 		return card, errTaskParent
 	}
@@ -762,10 +768,10 @@ func loadTaskCard(ctx context.Context, tx pgx.Tx, spaceID, id, accountID int64) 
 
 func (s *Service) recordTaskVersion(ctx context.Context, tx pgx.Tx, card taskCard, authorID int64, change taskVersionChange) error {
 	_, err := tx.Exec(ctx, `INSERT INTO phara_task_versions
-		(task_id, version, title, status_id, status, author_id, created_at, assignee_email, document_change, archive_change, parent_change, dependency_change, date_changes, text_changes, attachment_change, description_change, number_changes, checkbox_changes, list_changes, employee_changes)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+		(task_id, version, title, status_id, status, author_id, created_at, assignee_email, document_change, archive_change, parent_change, dependency_change, date_changes, text_changes, attachment_change, description_change, number_changes, checkbox_changes, list_changes, employee_changes, timeline_change)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
 		card.ID, card.Version, card.Title, card.StatusID, card.Status, authorID, s.now(), card.AssigneeEmail,
-		change.document, change.archive, change.parent, change.dependency, change.dates, change.text, change.attachment, change.description, change.numbers, change.checkboxes, change.lists, change.employees)
+		change.document, change.archive, change.parent, change.dependency, change.dates, change.text, change.attachment, change.description, change.numbers, change.checkboxes, change.lists, change.employees, change.timeline)
 	return err
 }
 

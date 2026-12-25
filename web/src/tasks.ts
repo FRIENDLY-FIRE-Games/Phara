@@ -11,6 +11,7 @@ import {
   setupTaskDependencies, type DependencyDirection, type TaskDependencies, type TaskDependencyChange,
 } from "./task-dependencies.js";
 import { setupTaskBoard, type BoardWorkflow } from "./task-board.js";
+import { setupTaskTimeline, type TimelineAction } from "./task-timeline.js";
 import { taskAssignee, taskStatusBadge, taskTypeIcon } from "./task-presentation.js";
 import { setupTaskBulk } from "./task-bulk.js";
 import { setupTaskDiscussion } from "./task-comments.js";
@@ -64,6 +65,7 @@ type Detail = Card & TaskDependencies & {
   listChanges?: TaskFieldChange[];
   employeeChanges?: TaskFieldChange[];
     descriptionChange?: { from: string; to: string };
+    timelineChange?: { from: { start: string | null; end: string | null }; to: { start: string | null; end: string | null } };
   }[];
 };
 type Page = {
@@ -123,6 +125,7 @@ const errors: Record<string, string> = {
   "task-archived": "Задача в архиве. Восстановите её, чтобы внести изменения.",
   "task-parent": "Выберите родителя подходящего типа из рабочих карточек этого пространства.",
   "task-dependency": "Выберите другую рабочую карточку этого пространства.",
+  "task-timeline-range": "Дата окончания не может быть раньше начала. Проверьте сроки на таймлайне.",
   "task-dependency-cycle": "Эта связь образует цикл зависимостей. Выберите другую карточку.",
   "task-view-settings": "Проверьте название и настройки вида.",
   "task-view-name-exists": "В этой группе уже есть вид с таким названием.",
@@ -211,6 +214,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const resultCount = document.querySelector<HTMLElement>("#task-result-count")!;
   const boardTip = document.querySelector<HTMLElement>("#task-board-tip")!;
   const board = setupTaskBoard(showCard, moveTask, card => taskKindLabels[card.kind]);
+  tabs.register({ id: "timeline", label: "Таймлайн", icon: "icon-timeline", defaultVisible: true });
+  const timeline = setupTaskTimeline(api, showCard, changeTimeline);
+  let timelineRevision = 0;
   const viewPanel = setupTaskViews(changeView, columns => {
     if (!state?.views || state.busy) return;
     state.hiddenColumns = columns;
@@ -375,6 +381,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (column) column.append(createOpen);
     }
 
+    timeline.render(active && state && page?.role && area.dataset.layout === "timeline" ? { route: state.route, search: "", revision: String(timelineRevision), selected: card?.id } : undefined);
     cardPanel.hidden = !card;
     listPanel.hidden = false;
     area.toggleAttribute("data-card-open", Boolean(card));
@@ -513,6 +520,10 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         entry.append(change);
       }
       if (version.descriptionChange) entry.append(renderTextChange("Описание изменено", version.descriptionChange));
+      if (version.timelineChange) {
+        const format = (range: { start: string | null; end: string | null }) => range.start || range.end ? `${range.start ? taskDateLabel(range.start) : "—"} — ${range.end ? taskDateLabel(range.end) : "—"}` : "Без дат";
+        entry.append(renderTextChange("Сроки таймлайна", { from: format(version.timelineChange.from), to: format(version.timelineChange.to) }));
+      }
       for (const field of version.textChanges ?? []) entry.append(renderTextChange(field.name, field));
       for (const field of [...(version.numberChanges ?? []), ...(version.listChanges ?? []), ...(version.employeeChanges ?? [])]) {
         const change = document.createElement("div");
@@ -745,9 +756,11 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     for (const control of searchControls) control.disabled = true;
     editFields.setBusy(true);
     board.setBusy(true);
+    timeline.setBusy(true);
     fieldFiltersPanel.setBusy(true);
     fieldFiltersPanel.message.textContent = "";
     board.showMessage("");
+    timeline.showMessage("");
     message.textContent = "";
     editMessage.textContent = "";
     createMessage.textContent = "";
@@ -780,6 +793,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         : code.endsWith("-field") ? "Набор полей изменился. Обновите карточку и проверьте введённые значения."
         : errors[code] ?? fallback;
       if (feedback === board.feedback && scope.page) board.showMessage(text);
+      else if (feedback === timeline.feedback && scope.page) timeline.showMessage(text);
       else if (feedback === viewPanel.message && scope.views) feedback.textContent = text;
       else if (feedback === fieldFiltersPanel.message) feedback.textContent = text;
       else if (feedback === createMessage && createDialog.open) feedback.textContent = text;
@@ -801,6 +815,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         for (const control of searchControls) control.disabled = false;
         editFields.setBusy(false);
         board.setBusy(false);
+        timeline.setBusy(false);
         fieldFiltersPanel.setBusy(false);
         const pending = scope.pendingCard;
         scope.pendingCard = undefined;
@@ -853,6 +868,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       scope.hiddenColumns = preset.hiddenColumns;
     }
     scope.page = page;
+    timelineRevision++;
     renderCreateFields();
     render();
   }
@@ -938,6 +954,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       items.unshift(card);
     }
     scope.page.locked = true;
+    timelineRevision++;
   }
 
   async function openCard(scope: SpaceTasks, id: number, commentId?: number) {
@@ -1067,6 +1084,38 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       assigneeInput.value = String(changes.assigneeId);
     }
     editFields.apply([...(changes.dateValues ?? []), ...(changes.textValues ?? []), ...(changes.numberValues ?? []), ...(changes.checkboxValues ?? []), ...(changes.listValues ?? []), ...(changes.employeeValues ?? [])]);
+  }
+
+  async function changeTimeline(action: TimelineAction) {
+    const origin = state;
+    if (!origin || origin.busy || origin.page?.role !== "editor" || action.task.archived) return;
+    const selected = origin.card;
+    const changes = selected && editing ? taskEdits(selected) : {};
+    await run(async scope => {
+      try {
+        const route = `${scope.route}/${action.task.id}`;
+        if (action.kind === "range") await api<Card>(`${route}/timeline`, { version: action.task.version, start: action.start, end: action.end, clear: action.start === null && action.end === null }, "PUT");
+        else await api<Card>(`${route}/dependencies`, { version: action.task.version, taskId: action.target, direction: action.direction, linked: action.linked }, "PUT");
+      } catch (error) {
+        if (state !== scope) return;
+        const code = error instanceof Error ? error.message : "";
+        if (!["task-version-conflict", "task-archived", "task-dependency", "task-dependency-cycle", "library-read-only"].includes(code)) throw error;
+        await loadPage(scope);
+        if (state !== scope) return;
+        if (selected && scope.page?.role) await reloadCardWithEdits(scope, selected.id, changes);
+        if (state === scope) timeline.showMessage(errors[code] ?? "Карточка изменилась. Таймлайн обновлён; повторите действие.");
+        return;
+      }
+      if (state !== scope) return;
+      try {
+        await loadPage(scope);
+        if (state === scope && selected && scope.page?.role) await reloadCardWithEdits(scope, selected.id, changes);
+      } catch {
+        if (state === scope) timeline.showMessage("Изменение сохранено. Обновите список задач, если карточка ещё не изменилась.");
+        return;
+      }
+      if (state === scope) timeline.showMessage(action.kind === "range" ? "Сроки сохранены." : action.linked ? "Связь создана." : "Связь удалена.");
+    }, "Не удалось изменить таймлайн. Проверьте данные и повторите.", timeline.feedback);
   }
 
   function changeDependency(taskId: number, direction: DependencyDirection, linked: boolean) {
@@ -1212,6 +1261,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const previous = list.querySelector<HTMLButtonElement>(`button[data-task-id="${id}"]`);
     if (previous?.getClientRects().length) previous.focus();
     else if (area.dataset.layout === "board") board.focusCard(id);
+    else if (area.dataset.layout === "timeline") timeline.focusCard(id);
     else searchInput.focus();
   });
   editOpen.addEventListener("click", () => {
@@ -1519,6 +1569,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       filtersPanel.open = false;
       for (const control of controls) control.disabled = false;
       board.setBusy(false);
+      timeline.setBusy(false);
       for (const form of [settings, create, edit, documentSearch]) form.reset();
       editFields.render([]);
       searchInput.value = "";
