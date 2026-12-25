@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 
@@ -63,6 +63,99 @@ function cli(token, status, args, input) {
 async function manager(page, method, path, data) {
   const response = await page.request.fetch(origin + path, { method, headers: { Origin: origin }, data });
   assert.equal(response.status(), 200, "team membership change must succeed");
+}
+
+async function verifyGenerationRaces(a, b) {
+  // Use untouched collaborative documents well outside the smoke-test folder.
+  for (const [id, order] of [[1805, "connect-first"], [1810, "switch-first"], [1815, "concurrent"]]) {
+    const path = route(id);
+    const original = await (await a.page.request.get(path)).json();
+    assert.equal(original.mode, "collaborative");
+    const oldGeneration = original.generation;
+    const aClient = randomUUID(), bClient = randomUUID();
+    const aSync = path + `/sync?client=${aClient}&generation=${oldGeneration}`;
+    const bSync = path + `/sync?client=${bClient}&generation=${oldGeneration}`;
+    const start = await a.page.request.get(aSync);
+    assert.equal(start.status(), 200);
+    const state = await start.json();
+    const transition = () => a.page.request.post(path + "/mode", {
+      headers: { Origin: origin }, data: { mode: "manual", client: aClient,
+        expectedVersion: state.version, expectedGeneration: state.generation,
+        expectedRevision: state.revision, expectedDraftRevision: 0 },
+    });
+    const connect = () => b.page.request.get(bSync);
+    let connected, switched;
+    if (order === "connect-first") { connected = await connect(); switched = await transition(); }
+    else if (order === "switch-first") { switched = await transition(); connected = await connect(); }
+    else [connected, switched] = await Promise.all([connect(), transition()]);
+    if (connected.status() === 200) {
+      assert.equal(switched.status(), 409);
+      assert.equal((await switched.json()).error, "collaboration-active-editors");
+      assert.equal(order === "switch-first", false);
+      assert.equal((await b.page.request.delete(bSync, { headers: { Origin: origin } })).status(), 204);
+      switched = await transition();
+    } else {
+      assert.equal(order === "connect-first", false);
+      assert.equal(connected.status(), 409);
+      assert.equal((await connected.json()).error, "collaboration-reset");
+    }
+    assert.equal(switched.status(), 200);
+    const next = await switched.json();
+    assert.equal(next.mode, "manual");
+    assert.ok(next.generation > oldGeneration);
+    assert.equal(next.version, original.version);
+    assert.deepEqual(next.published, original.published);
+    const late = await b.page.request.get(bSync);
+    assert.equal(late.status(), 409);
+    assert.equal((await late.json()).error, "collaboration-reset");
+    assert.equal(sql(`SELECT count(*) FROM phara_collaboration_sessions WHERE document_id=${id}`), "0");
+  }
+  console.log("PASS both ordered and concurrent connection/transition races serialize; stale generation cannot reconnect");
+}
+
+async function verifyFinalSaveGate(a, r) {
+  const id = 1806, path = route(id);
+  await open(a.page, id);
+  const initial = await (await a.page.request.get(path)).json();
+  assert.equal(initial.mode, "manual");
+  let release, intercepted;
+  const held = new Promise(resolve => { release = resolve; });
+  const draftStarted = new Promise(resolve => { intercepted = resolve; });
+  let modeRequests = 0;
+  const observeMode = request => { if (request.url() === path + "/mode" && request.method() === "POST") modeRequests++; };
+  const blockDraft = async route => {
+    if (route.request().method() !== "PUT") return route.continue();
+    intercepted();
+    await held;
+    await route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"server"}' });
+  };
+  a.page.on("request", observeMode);
+  await a.page.route(path + "/draft", blockDraft);
+  try {
+    await append(a.page, "PendingFinalSaveMarker");
+    await a.page.locator("#document-actions-menu > summary").click();
+    await a.page.locator("#document-mode").click();
+    await Promise.race([draftStarted, sleep(10000).then(() => { throw new Error("Final draft save did not start"); })]);
+    assert.equal(await a.page.locator("#document-mode").isEnabled(), false);
+    assert.equal(modeRequests, 0);
+    assert.equal((await (await a.page.request.get(path)).json()).draft, null);
+  } finally { release(); }
+  await a.page.locator("#document-transition-status").filter({ hasText: "Дождитесь сохранения правок перед сменой режима." }).waitFor();
+  await a.page.unroute(path + "/draft", blockDraft);
+  const afterFailure = await (await a.page.request.get(path)).json();
+  assert.equal(afterFailure.mode, "manual");
+  assert.equal(afterFailure.generation, initial.generation);
+  assert.equal(modeRequests, 0);
+  await has(a.page, "PendingFinalSaveMarker");
+  if (!await a.page.locator("#document-actions-menu").evaluate(node => node.open)) await a.page.locator("#document-actions-menu > summary").click();
+  a.page.once("dialog", dialog => dialog.accept());
+  await a.page.locator("#document-mode").click();
+  await a.page.locator("#document-transition-status").filter({ hasText: "Совместное редактирование включено." }).waitFor();
+  assert.equal(modeRequests, 1);
+  a.page.off("request", observeMode);
+  await open(r.page, id, false);
+  await has(r.page, "PendingFinalSaveMarker");
+  console.log("PASS delayed and failed final draft save prevents transition; retry saves the marker before switching mode");
 }
 
 try {
@@ -217,6 +310,8 @@ try {
   } finally {
     sql("DELETE FROM phara_cli_connections WHERE token_hash=decode('" + digest + "','hex')");
   }
+  await verifyGenerationRaces(a, b);
+  await verifyFinalSaveGate(a, r);
   await a.context.close();
   await b.context.close();
   await r.context.close();
