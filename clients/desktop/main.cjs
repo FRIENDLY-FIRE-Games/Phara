@@ -17,7 +17,7 @@ const currentVersion=app.getVersion(), currentBuild=Number(currentVersion.split(
 const HEADER=46, LEAVE_TIMEOUT=60000;
 const OVERLAY={dark:{color:"#17191d",symbolColor:"#f4f1ed",height:HEADER},light:{color:"#f7f6f3",symbolColor:"#292621",height:HEADER}};
 const profiles=new Map(), entries=new Map(), guestIds=new Map(), validated=new Set(), epochs=new Map();
-let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragTimer, shellTheme="dark";
+let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, shellTheme="dark";
 
 function activeServer(){return registry?.get(registry.state.activeServerId);}
 function activeModel(){const server=activeServer();return {server,tab:registry?.tab(server,server?.activeTabId)};}
@@ -30,7 +30,7 @@ function geometryFor(server){
 }
 function state(){
   const current=activeServer();
-  return {activeServerId:registry.state.activeServerId,busy,prepareFocus,dragging,theme:activeEntry()?.theme||"dark",error:errorCode,update:updater?.progress||null,
+  return {activeServerId:registry.state.activeServerId,busy,prepareFocus,dragging,dragToken,theme:activeEntry()?.theme||"dark",error:errorCode,update:updater?.progress||null,
     servers:registry.state.servers.map(server=>{
       const geometry=server===current?geometryFor(server):null;
       if(geometry)for(const pane of geometry.panes){const entry=entries.get(pane.activeTabId);pane.loaded=Boolean(entry&&!entry.error);pane.error=entry?.error||"";}
@@ -100,9 +100,16 @@ function hydrateVisible(server){
     if(pane.activeTabId&&!entries.has(pane.activeTabId)){const tab=registry.tab(server,pane.activeTabId);if(tab)openView(server,tab);}
   }
 }
-function stopDrag(){dragging=false;clearTimeout(dragTimer);dragTimer=undefined;}
-function setDrag(value){
-  stopDrag();if(value){dragging=true;dragTimer=setTimeout(()=>{stopDrag();layout();notify();},60000);}
+function stopDrag(){dragging=false;dragToken=null;clearTimeout(dragTimer);dragTimer=undefined;}
+function setDrag(value,token){
+  // A cancelled or completed older gesture must never reveal native guests
+  // under the pointer of a newer gesture.
+  if(!value&&dragToken!==token)return;
+  stopDrag();
+  if(value){
+    dragging=true;dragToken=token;
+    dragTimer=setTimeout(()=>{if(dragToken===token){stopDrag();layout();notify();}},60000);
+  }
   layout();notify();
 }
 async function clearRetired(record){
@@ -214,7 +221,7 @@ function shellHandler(channel,handler){ipcMain.handle(`phara-shell:${channel}`,a
 
 shellHandler("state",()=>state());
 shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");if(prepareFocus&&open)return;if(open)stopDrag();panelOpen=open;layout();});
-shellHandler("drag",value=>{if(typeof value!=="boolean")throw new Error("invalid-dock");if(value&&(busy||closing||panelOpen||!activeServer()))throw new Error("busy");setDrag(value);});
+shellHandler("drag",(value,token)=>{if(typeof value!=="boolean"||!uuid(token))throw new Error("invalid-dock");if(value&&(busy||closing||panelOpen||!activeServer()))throw new Error("busy");setDrag(value,token);});
 shellHandler("probe",async raw=>runExclusive(async()=>{
   const info=await probeServer(raw);const token=randomUUID();pendingProbe={...info,token,expires:Date.now()+120000};return {token,origin:info.origin,name:info.name};
 }));

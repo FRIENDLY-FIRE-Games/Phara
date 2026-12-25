@@ -144,48 +144,99 @@ function showPreview(target){
   preview.className=target.blocked?"blocked":target.kind==="insert"?"insert":target.kind==="resize"?"resize":"";rectStyle(preview,target.rect);
   const labels={left:"Слева",right:"Справа",top:"Сверху",bottom:"Снизу",center:"Объединить"};preview.firstElementChild.textContent=target.blocked?"Недостаточно места":target.kind==="pane"?labels[target.placement]:"";
 }
-function releaseGesture(g){
-  try{if(document.body.hasPointerCapture(g.pointerId))document.body.releasePointerCapture(g.pointerId);}catch{}
-  document.body.classList.remove("dock-dragging","dock-resizing");delete document.body.dataset.resizeAxis;delete document.body.dataset.dockCapture;showPreview(null);
+function traceGesture(g,event,details={}){
+  g.trace.push({event,...details});
+  if(g.trace.length>12)g.trace.shift();
+  document.body.dataset.dockTrace=JSON.stringify(g.trace);
 }
-function cancelGesture(){const g=gesture;if(!g)return;gesture=null;releaseGesture(g);void g.ready.catch(()=>{}).then(()=>api.setDrag(false)).catch(()=>{});}
+function releaseGesture(g){
+  clearTimeout(g.recoveryTimer);
+  try{if(document.body.hasPointerCapture(g.pointerId))document.body.releasePointerCapture(g.pointerId);}catch{}
+  document.body.classList.remove("dock-dragging","dock-resizing");delete document.body.dataset.resizeAxis;delete document.body.dataset.dockCapture;delete document.body.dataset.dockToken;delete document.body.dataset.dockNativeReady;showPreview(null);
+}
+function cancelGesture(reason="cancelled"){
+  const g=gesture;if(!g)return;
+  gesture=null;traceGesture(g,"cancel",{reason});document.body.dataset.dockCancelReason=reason;
+  releaseGesture(g);void g.ready.catch(()=>{}).then(()=>api.setDrag(false,g.token)).catch(()=>{});
+}
+function awaitCaptureRecovery(g,reason){
+  if(gesture!==g)return;
+  traceGesture(g,"capture-lost",{reason});
+  // Electron/Windows can release DOM capture when a pointer crosses native
+  // non-client chrome or the hidden guest child view loses focus. The shell
+  // covers the content; keep it visible briefly for the next real held move.
+  document.body.dataset.dockCapture="recovering";
+  if(!g.recoveryTimer)g.recoveryTimer=setTimeout(()=>{if(gesture===g)cancelGesture("capture-timeout");},700);
+}
+function recoverCapture(g,event){
+  if(!(event.buttons&1)){cancelGesture("button-released");return false;}
+  if(g.recoveryTimer||!document.body.hasPointerCapture(g.pointerId)){
+    clearTimeout(g.recoveryTimer);g.recoveryTimer=undefined;
+    try{document.body.setPointerCapture(g.pointerId);}catch{}
+    // A real pointermove still reaches this shell (all guests remain hidden).
+    // If recapture fails, keep the same gesture, not a synthetic drag.
+    const captured=document.body.hasPointerCapture(g.pointerId);document.body.dataset.dockCapture="ready";traceGesture(g,"capture-recovered",{x:event.clientX,y:event.clientY,captured});
+    if(!captured)awaitCaptureRecovery(g,"recapture-pending");
+  }
+  return true;
+}
 function beginGesture(event){
   if(event.button!==0||gesture||working||state.busy||panel)return;
   const grip=event.target.closest("[data-dock-tab]"),handle=event.target.closest("[data-split-id]"),server=active();if(!server||(!grip&&!handle))return;
   const split=handle?server.geometry.splitters.find(item=>item.id===handle.dataset.splitId):null;if(handle&&!split)return;
-  event.preventDefault();document.body.setPointerCapture(event.pointerId);
-  const g={kind:grip?"tab":"split",serverId:server.id,tabId:grip?.dataset.dockTab,splitId:split?.id,pointerId:event.pointerId,x:event.clientX,y:event.clientY,moved:false,target:null,ratio:split?.ratio};
-  gesture=g;
+  event.preventDefault();
+  const g={kind:grip?"tab":"split",token:crypto.randomUUID(),width:innerWidth,height:innerHeight,serverId:server.id,tabId:grip?.dataset.dockTab,splitId:split?.id,pointerId:event.pointerId,x:event.clientX,y:event.clientY,moved:false,target:null,ratio:split?.ratio,trace:[]};
+  gesture=g;delete document.body.dataset.dockCancelReason;document.body.dataset.dockToken=g.token;
   document.body.classList.add(grip?"dock-dragging":"dock-resizing");if(split)document.body.dataset.resizeAxis=split.axis;
+  // Remove the native titlebar drag region before the pointer moves. Force a
+  // style/layout read before acknowledging the gesture, rather than letting
+  // Windows interpret the held pointer on blank chrome as window movement.
+  const region=getComputedStyle($("title-drag-space")).getPropertyValue("-webkit-app-region");
+  try{document.body.setPointerCapture(event.pointerId);}catch{}
+  traceGesture(g,"begin",{x:event.clientX,y:event.clientY,region,captured:document.body.hasPointerCapture(g.pointerId)});
   // Native guests occupy independent child views, so hide them during capture.
   // Their webContents, DOM, sessions and unsaved edits remain alive.
-  g.ready=api.setDrag(true);void g.ready.then(()=>{if(gesture===g)document.body.dataset.dockCapture="ready";}).catch(error=>{if(gesture===g){cancelGesture();showMessage(human(error));}});
+  g.ready=api.setDrag(true,g.token);void g.ready.then(()=>{
+    if(gesture===g){document.body.dataset.dockNativeReady="true";document.body.dataset.dockCapture=g.recoveryTimer?"recovering":"ready";traceGesture(g,"native-ready");}
+  }).catch(error=>{if(gesture===g){cancelGesture("native-ack");showMessage(human(error));}});
 }
-function moveGesture(event){
-  const g=gesture;if(!g||event.pointerId!==g.pointerId)return;event.preventDefault();
-  if(Math.hypot(event.clientX-g.x,event.clientY-g.y)>5)g.moved=true;if(!g.moved)return;
-  if(g.kind==="tab"){g.target=tabTarget(event.clientX,event.clientY);showPreview(g.target);return;}
-  const geometry=active()?.geometry,split=geometry?.splitters.find(item=>item.id===g.splitId);if(!split)return cancelGesture();
+function updateGestureTarget(g,event){
+  if(Math.hypot(event.clientX-g.x,event.clientY-g.y)>5)g.moved=true;if(!g.moved)return true;
+  if(g.kind==="tab"){g.target=tabTarget(event.clientX,event.clientY);showPreview(g.target);return true;}
+  const geometry=active()?.geometry,split=geometry?.splitters.find(item=>item.id===g.splitId);if(!split){cancelGesture("split-removed");return false;}
   const horizontal=split.axis==="x",r=split.container,gap=geometry.gap,extent=(horizontal?r.width:r.height)-gap;
   g.ratio=Math.max(split.minRatio,Math.min(split.maxRatio,((horizontal?event.clientX-r.x:event.clientY-r.y)-gap/2)/extent));
   const pos=Math.round(extent*g.ratio);showPreview({kind:"resize",rect:horizontal?{x:r.x+pos,y:r.y,width:gap,height:r.height}:{x:r.x,y:r.y+pos,width:r.width,height:gap}});
+  return true;
+}
+function moveGesture(event){
+  const g=gesture;if(!g||event.pointerId!==g.pointerId)return;event.preventDefault();
+  if(!recoverCapture(g,event))return;
+  updateGestureTarget(g,event);
 }
 async function finishGesture(event){
-  const g=gesture;if(!g||event.pointerId!==g.pointerId)return;event.preventDefault();gesture=null;releaseGesture(g);suppressClickUntil=performance.now()+150;setWorking(true);
+  const g=gesture;if(!g||event.pointerId!==g.pointerId)return;event.preventDefault();
+  // Only release at the real final pointer coordinates can commit a drop.
+  // Never reuse a stale preview after temporary loss of capture.
+  if(!updateGestureTarget(g,event))return;
+  traceGesture(g,"finish",{x:event.clientX,y:event.clientY});
+  gesture=null;releaseGesture(g);suppressClickUntil=performance.now()+150;setWorking(true);
   try{
     await g.ready;
+    if((await api.getState()).dragToken!==g.token)return;
     if(g.kind==="tab"&&g.moved&&g.target&&!g.target.blocked)await api.moveTab(g.serverId,g.tabId,g.target.group,g.target.placement,g.target.index);
     else if(g.kind==="split"&&g.moved)await api.resizeSplit(g.serverId,g.splitId,g.ratio);
-  }catch(error){showMessage(human(error));}finally{await api.setDrag(false).catch(()=>{});setWorking(false);}
+  }catch(error){showMessage(human(error));}finally{await api.setDrag(false,g.token).catch(()=>{});setWorking(false);}
   if(g.kind==="tab"&&!g.moved)void run(async()=>{await api.selectTab(g.serverId,g.tabId);await choosePanel("layout");});
 }
 document.addEventListener("pointerdown",beginGesture);document.addEventListener("pointermove",moveGesture);document.addEventListener("pointerup",event=>void finishGesture(event));
-document.addEventListener("pointercancel",event=>{if(gesture?.pointerId===event.pointerId)cancelGesture();});
-document.addEventListener("lostpointercapture",event=>{if(event.target===document.body&&gesture?.pointerId===event.pointerId)cancelGesture();});
+document.addEventListener("pointercancel",event=>{if(gesture?.pointerId===event.pointerId)cancelGesture("pointercancel");});
+document.addEventListener("lostpointercapture",event=>{const g=gesture;if(event.target===document.body&&g?.pointerId===event.pointerId&&!document.body.hasPointerCapture(event.pointerId))awaitCaptureRecovery(g,"lostpointercapture");});
+window.addEventListener("blur",()=>{if(gesture)awaitCaptureRecovery(gesture,"blur");});
 document.addEventListener("click",event=>{if(event.detail>0&&performance.now()<suppressClickUntil&&event.target.closest("[data-dock-tab],[data-split-id]")){event.preventDefault();event.stopImmediatePropagation();}},true);
 function render(){
   const server=active();document.documentElement.dataset.theme=state.theme==="light"?"light":"dark";
-  if(state.prepareFocus&&gesture)cancelGesture();
+  if(state.prepareFocus&&gesture)cancelGesture("prepare-focus");
   if(state.prepareFocus&&panel){
     panel=null;$("shell-surface").dataset.panel="";$("app-panel").hidden=$("server-panel").hidden=$("connection-panel").hidden=$("layout-panel").hidden=true;
     $("app-menu").setAttribute("aria-expanded","false");$("server-menu").setAttribute("aria-expanded","false");$("layout-menu").setAttribute("aria-expanded","false");
@@ -230,8 +281,8 @@ function render(){
 // here can cause Windows to lose the captured pointer when focus is transferred.
 api.onState(value=>{
   state=value;
-  if(gesture&&(value.prepareFocus||(gesture.confirmed&&!value.dragging)))cancelGesture();
-  if(gesture&&value.dragging)gesture.confirmed=true;
+  if(gesture&&(value.prepareFocus||(gesture.confirmed&&value.dragToken!==gesture.token)))cancelGesture("native-ended");
+  if(gesture&&value.dragToken===gesture.token)gesture.confirmed=true;
   if(!gesture)render();
 });
 $("app-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="app"?null:"app")));
@@ -249,12 +300,12 @@ $("address").addEventListener("input",()=>{confirmToken=null;$("confirm-form").h
 $("add-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{const result=await api.probe($("address").value);confirmToken=result.token;$("confirmed-name").textContent=result.name;$("confirmed-origin").textContent=result.origin;$("label").value=result.name;$("confirm-form").hidden=false;$("label").focus();});});
 $("confirm-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{if(!confirmToken)throw new Error("probe-expired");await choosePanel(null);await api.addServer(confirmToken,$("label").value);confirmToken=null;$("add-form").hidden=true;$("confirm-form").hidden=true;$("address").value="";});});
 $("rename-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{await api.renameServer(renameId,$("rename-label").value);$("rename-form").hidden=true;renameId=null;});});
-window.addEventListener("keydown",event=>{if(event.key==="Escape"&&gesture){cancelGesture();event.preventDefault();}else if(event.key==="Escape"&&panel&&active())void run(()=>choosePanel(null));});
+window.addEventListener("keydown",event=>{if(event.key==="Escape"&&gesture){cancelGesture("escape");event.preventDefault();}else if(event.key==="Escape"&&panel&&active())void run(()=>choosePanel(null));});
 // Electron's native overlay provides the actual usable title bar rectangle. The CSS
 // fallback conservatively reserves the standard Windows caption area until geometry arrives.
 function captionGeometry(){
   const rect=navigator.windowControlsOverlay?.getTitlebarAreaRect();
   if(rect?.width>0){$("toolbar").style.width=`${rect.width}px`;$("toolbar").style.marginLeft=`${rect.x}px`;}
 }
-navigator.windowControlsOverlay?.addEventListener("geometrychange",captionGeometry);window.addEventListener("resize",()=>{if(gesture)cancelGesture();captionGeometry();});captionGeometry();
+navigator.windowControlsOverlay?.addEventListener("geometrychange",captionGeometry);window.addEventListener("resize",()=>{if(gesture&&(gesture.width!==innerWidth||gesture.height!==innerHeight))cancelGesture("viewport-resize");captionGeometry();});captionGeometry();
 api.getState().then(value=>{state=value;render();}).catch(error=>showMessage(human(error)));

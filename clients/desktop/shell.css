@@ -15,9 +15,11 @@ button.primary:hover:not(:disabled) { background:var(--accent-hover); }
 button.quiet { background:transparent;border-color:transparent; }
 button.icon { flex:none;display:inline-flex;align-items:center;justify-content:center; font-size:19px;width:29px;height:30px;min-height:30px;min-width:29px; padding:1px 3px;border-color:transparent;background:transparent;color:var(--muted);border-radius:.4rem; }
 button.icon:hover:not(:disabled),button.icon[aria-expanded="true"] { color:var(--ink);background:var(--raised);border-color:var(--edge); }
-#toolbar { position:relative;z-index:2;display:flex;align-items:center;gap:4px;padding:4px 6px;height:var(--header-height);width:calc(100% - 150px);min-width:0;background:var(--canvas);border-bottom:1px solid var(--edge);-webkit-app-region:drag;app-region:drag; }
+#toolbar { position:relative;z-index:2;display:flex;align-items:center;gap:4px;padding:4px 6px;height:var(--header-height);width:calc(100% - 150px);min-width:0;background:var(--canvas);border-bottom:1px solid var(--edge); }
 #toolbar button,#toolbar #tab-strip,#toolbar #native-progress,#toolbar #action-status { -webkit-app-region:no-drag;app-region:no-drag; }
 #title-drag-space { flex:1 1 25px;min-width:12px;align-self:stretch;-webkit-app-region:drag;app-region:drag; }
+/* The blank titlebar is a native non-client drag region only at rest. During a tab/split drag it must receive ordinary captured pointer events, not window-move hit tests. */
+body:is(.dock-dragging,.dock-resizing) #title-drag-space { -webkit-app-region:no-drag;app-region:no-drag; }
 #server-menu { display:flex;align-items:center;text-align:left;gap:7px;min-width:0;max-width:180px;flex:0 1 auto;height:34px;padding:2px 7px;background:transparent;border-color:transparent;color:var(--muted); }
 #server-menu:hover,#server-menu[aria-expanded="true"] { background:var(--raised);color:var(--ink);border-color:var(--edge); }
 #server-name { display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
