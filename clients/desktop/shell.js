@@ -1,7 +1,7 @@
 "use strict";
 const api=window.pharaDesktop;
 const $=id=>document.getElementById(id);
-let state={servers:[],activeServerId:null}, panel=null, confirmToken=null, renameId=null, working=false, gesture=null, suppressClickUntil=0;
+let state={servers:[],activeServerId:null}, panel=null, confirmToken=null, renameId=null, working=false, gesture=null, suppressClickUntil=0, cancelledPointerId=null, headerKey=null, dockKey=null;
 const errors={
   "invalid-address":"Укажите HTTPS-адрес сервера без пути, логина, параметров или фрагмента.",
   "server-unreachable":"Сервер недоступен. Проверьте адрес, сеть и HTTPS-сертификат.",
@@ -55,7 +55,11 @@ function renderTab(server,group,tab){
 }
 async function moveBack(server,tab){const primary=server.geometry.groups.find(group=>group.primary);await choosePanel(null);await api.moveTab(server.id,tab.id,primary.id,"center",primary.tabs.length);}
 function renderDock(server){
-  const canvas=$("dock-canvas"),geometry=server?.geometry;canvas.replaceChildren();canvas.hidden=Boolean(panel)||!geometry;
+  const canvas=$("dock-canvas"),geometry=server?.geometry;canvas.hidden=Boolean(panel)||!geometry;
+  // Unrelated notifications (theme, updates, duplicate resize) must not detach
+  // a live pointer/focused control before pointerdown or during keyboard input.
+  const key=JSON.stringify([server?.id,geometry,server?.tabs,state.busy]);
+  if(key===dockKey)return;dockKey=key;canvas.replaceChildren();
   if(!geometry)return;
   for(const pane of geometry.panes){
     const area=document.createElement("section");area.className=`dock-pane${pane.focused?" focused":""}`;area.dataset.paneId=pane.id;rectStyle(area,pane.rect);
@@ -152,11 +156,11 @@ function traceGesture(g,event,details={}){
 function releaseGesture(g){
   clearTimeout(g.recoveryTimer);
   try{if(document.body.hasPointerCapture(g.pointerId))document.body.releasePointerCapture(g.pointerId);}catch{}
-  document.body.classList.remove("dock-dragging","dock-resizing");delete document.body.dataset.resizeAxis;delete document.body.dataset.dockCapture;delete document.body.dataset.dockToken;delete document.body.dataset.dockNativeReady;showPreview(null);
+  document.body.classList.remove("dock-dragging","dock-resizing");delete document.body.dataset.resizeAxis;delete document.body.dataset.dockCapture;delete document.body.dataset.dockToken;delete document.body.dataset.dockNativeReady;delete document.body.dataset.dockHeld;showPreview(null);
 }
 function cancelGesture(reason="cancelled"){
   const g=gesture;if(!g)return;
-  gesture=null;traceGesture(g,"cancel",{reason});document.body.dataset.dockCancelReason=reason;
+  gesture=null;cancelledPointerId=g.pointerId;suppressClickUntil=performance.now()+150;traceGesture(g,"cancel",{reason});document.body.dataset.dockCancelReason=reason;
   releaseGesture(g);void g.ready.catch(()=>{}).then(()=>api.setDrag(false,g.token)).catch(()=>{});
 }
 function awaitCaptureRecovery(g,reason){
@@ -169,7 +173,15 @@ function awaitCaptureRecovery(g,reason){
   if(!g.recoveryTimer)g.recoveryTimer=setTimeout(()=>{if(gesture===g)cancelGesture("capture-timeout");},700);
 }
 function recoverCapture(g,event){
-  if(!(event.buttons&1)){cancelGesture("button-released");return false;}
+  if(!(event.buttons&1)){
+    // Windows can deliver a queued hover (buttons=0) while the native child
+    // views are being hidden after pointerdown. Never move or commit from it.
+    // A real held move must prove the gesture; an actual release still ends it.
+    traceGesture(g,"unheld-move",{x:event.clientX,y:event.clientY,buttons:event.buttons,trusted:event.isTrusted,held:Boolean(g.held)});
+    g.unheld=true;g.target=null;showPreview(null);awaitCaptureRecovery(g,g.held?"unheld-during-drag":"startup-unheld");return false;
+  }
+  g.unheld=false;
+  if(!g.held){g.held=true;document.body.dataset.dockHeld="true";traceGesture(g,"held-move",{x:event.clientX,y:event.clientY,buttons:event.buttons,trusted:event.isTrusted});}
   if(g.recoveryTimer||!document.body.hasPointerCapture(g.pointerId)){
     clearTimeout(g.recoveryTimer);g.recoveryTimer=undefined;
     try{document.body.setPointerCapture(g.pointerId);}catch{}
@@ -181,8 +193,10 @@ function recoverCapture(g,event){
   return true;
 }
 function beginGesture(event){
-  if(event.button!==0||gesture||working||state.busy||panel)return;
-  const grip=event.target.closest("[data-dock-tab]"),handle=event.target.closest("[data-split-id]"),server=active();if(!server||(!grip&&!handle))return;
+  if(event.button===0&&!gesture){cancelledPointerId=null;suppressClickUntil=0;}
+  const grip=event.target.closest("[data-dock-tab]"),handle=event.target.closest("[data-split-id]"),server=active();if(!grip&&!handle)return;
+  if(event.button!==0||gesture||working||state.busy||panel||!server){document.body.dataset.dockStartIgnored=JSON.stringify({button:event.button,gesture:Boolean(gesture),working,busy:state.busy,panel,server:Boolean(server)});return;}
+  delete document.body.dataset.dockStartIgnored;
   const split=handle?server.geometry.splitters.find(item=>item.id===handle.dataset.splitId):null;if(handle&&!split)return;
   event.preventDefault();
   const g={kind:grip?"tab":"split",token:crypto.randomUUID(),width:innerWidth,height:innerHeight,serverId:server.id,tabId:grip?.dataset.dockTab,splitId:split?.id,pointerId:event.pointerId,x:event.clientX,y:event.clientY,moved:false,target:null,ratio:split?.ratio,trace:[]};
@@ -218,7 +232,12 @@ async function finishGesture(event){
   const g=gesture;if(!g||event.pointerId!==g.pointerId)return;event.preventDefault();
   // Only release at the real final pointer coordinates can commit a drop.
   // Never reuse a stale preview after temporary loss of capture.
-  if(!updateGestureTarget(g,event))return;
+  if(g.held&&g.unheld){cancelGesture("unheld-release");return;}
+  if(!g.held){
+    // A genuine short click may finish even if the native startup emitted a
+    // queued hover; without any held movement it must never move a tab.
+    if(Math.hypot(event.clientX-g.x,event.clientY-g.y)>5){cancelGesture("startup-released");return;}
+  }else if(!updateGestureTarget(g,event))return;
   traceGesture(g,"finish",{x:event.clientX,y:event.clientY});
   gesture=null;releaseGesture(g);suppressClickUntil=performance.now()+150;setWorking(true);
   try{
@@ -229,7 +248,10 @@ async function finishGesture(event){
   }catch(error){showMessage(human(error));}finally{await api.setDrag(false,g.token).catch(()=>{});setWorking(false);}
   if(g.kind==="tab"&&!g.moved)void run(async()=>{await api.selectTab(g.serverId,g.tabId);await choosePanel("layout");});
 }
-document.addEventListener("pointerdown",beginGesture);document.addEventListener("pointermove",moveGesture);document.addEventListener("pointerup",event=>void finishGesture(event));
+document.addEventListener("pointerdown",beginGesture);document.addEventListener("pointermove",moveGesture);document.addEventListener("pointerup",event=>{
+  if(!gesture&&event.pointerId===cancelledPointerId){cancelledPointerId=null;suppressClickUntil=performance.now()+150;event.preventDefault();return;}
+  void finishGesture(event);
+});
 document.addEventListener("pointercancel",event=>{if(gesture?.pointerId===event.pointerId)cancelGesture("pointercancel");});
 document.addEventListener("lostpointercapture",event=>{const g=gesture;if(event.target===document.body&&g?.pointerId===event.pointerId&&!document.body.hasPointerCapture(event.pointerId))awaitCaptureRecovery(g,"lostpointercapture");});
 window.addEventListener("blur",()=>{if(gesture)awaitCaptureRecovery(gesture,"blur");});
@@ -249,11 +271,14 @@ function render(){
   $("add-tab").disabled=!server||state.busy;
   $("reload").disabled=!server||state.busy;
   $("check-updates").disabled=!server?.ready||state.busy;
-  const tabs=$("tab-strip"),plus=$("add-tab"),scroll=tabs.scrollLeft;tabs.replaceChildren();
-  const primary=server?.geometry?.groups.find(group=>group.primary);
-  tabs.dataset.groupId=primary?.id||"";
-  if(primary)for(const id of primary.tabs){const tab=tabById(server,id);if(tab)tabs.append(renderTab(server,primary,tab));}
-  tabs.append(plus);tabs.scrollLeft=scroll;renderDock(server);renderLayoutPanel(server);
+  const tabs=$("tab-strip"),plus=$("add-tab"),primary=server?.geometry?.groups.find(group=>group.primary);
+  const key=JSON.stringify([server?.id,primary?.id,primary?.activeTabId,primary?.tabs.map(id=>tabById(server,id)),state.busy]);
+  if(key!==headerKey){
+    headerKey=key;const scroll=tabs.scrollLeft;tabs.replaceChildren();tabs.dataset.groupId=primary?.id||"";
+    if(primary)for(const id of primary.tabs){const tab=tabById(server,id);if(tab)tabs.append(renderTab(server,primary,tab));}
+    tabs.append(plus);tabs.scrollLeft=scroll;
+  }
+  renderDock(server);renderLayoutPanel(server);
   const list=$("server-list"); list.replaceChildren();
   for(const item of state.servers){
     const row=document.createElement("div");row.className="server-row";
