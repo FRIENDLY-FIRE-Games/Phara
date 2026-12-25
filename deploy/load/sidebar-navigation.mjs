@@ -65,6 +65,15 @@ try {
   // changing the current space or losing access to its menus and configurable modules.
   const rail=page.locator("#app-rail"), collapse=page.locator("#sidebar-collapse-toggle"), divider=page.locator("#sidebar-resize");
   const width=async()=>Math.round((await rail.boundingBox()).width);
+  async function checkIntersection() {
+    const [railBounds, headerBounds, toggleBounds]=await Promise.all([rail.boundingBox(),page.locator(".app-header").boundingBox(),collapse.boundingBox()]);
+    assert.ok(railBounds&&headerBounds&&toggleBounds);
+    assert.ok(Math.abs(toggleBounds.x+toggleBounds.width/2-(railBounds.x+railBounds.width-.5))<=1,"toggle center must lie on the vertical rail divider");
+    assert.ok(Math.abs(toggleBounds.y+toggleBounds.height/2-(headerBounds.y+headerBounds.height-.5))<=1,"toggle center must lie on the actual horizontal header divider");
+    const emoji=await page.locator("#current-space-emoji").boundingBox();
+    assert.ok(emoji&&(toggleBounds.x>=emoji.x+emoji.width || toggleBounds.y+toggleBounds.height<=emoji.y || toggleBounds.y>=emoji.y+emoji.height),"the toggle must not overlap the current space icon");
+  }
+  await checkIntersection();
   assert.equal(await width(),240);
   assert.equal(await rail.locator(".rail-brand p").count(),0,"team label must not duplicate the server name");
   assert.equal(await page.locator(".app-nav [data-sidebar-tab]").count(),3);
@@ -95,8 +104,11 @@ try {
   await page.mouse.move(minimumGrip.x+minimumGrip.width/2+preferred-Number(await divider.getAttribute("aria-valuemin")),300,{steps:10});
   await page.mouse.up();
   assert.equal(await width(),preferred);
-  await collapse.click();
+  await checkIntersection();
+  await collapse.focus();
+  await page.keyboard.press("Enter");
   assert.ok(await width()<=64);
+  await checkIntersection();
   assert.equal(await collapse.getAttribute("aria-expanded"),"false");
   assert.equal(await divider.isVisible(),false);
   assert.equal(await page.locator('#space-switcher-toggle #current-space-label').isVisible(),false);
@@ -118,6 +130,7 @@ try {
   assert.ok(await width()<=64);
   await collapse.click();
   assert.equal(await width(),preferred,"expanding restores the previous custom size after reload");
+  await checkIntersection();
   await page.setViewportSize({width:760,height:850});
   await page.waitForFunction(()=>document.querySelector("#app-rail").getBoundingClientRect().width<=280);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"narrow desktop/split window must fit");
