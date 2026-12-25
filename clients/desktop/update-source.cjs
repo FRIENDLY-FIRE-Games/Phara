@@ -8,6 +8,7 @@ async function getSessionCookie(session,origin){
   return cookies.find(sessionCookie);
 }
 function authenticatedFetcher({session,origin,assertSource,signal,fetcher=fetch}){
+  let pinnedCookie;
   return async url=>{
     assertSource();
     if(!sameOrigin(url,origin))throw new Error("untrusted-release-origin");
@@ -15,7 +16,8 @@ function authenticatedFetcher({session,origin,assertSource,signal,fetcher=fetch}
     if(new URL(url).search||new URL(url).hash||!/^\/api\/(?:auth\/session|client-releases\/windows(?:\/1\.0\.[1-9]\d{0,9}\/download)?)$/.test(path))throw new Error("invalid-release-path");
     const cookie=await getSessionCookie(session,origin);
     assertSource();
-    if(!cookie)throw new Error("session-expired");
+    if(!cookie||pinnedCookie!==undefined&&pinnedCookie!==cookie.value)throw new Error("session-expired");
+    pinnedCookie=cookie.value;
     const timeout=AbortSignal.timeout(600000), combined=signal?AbortSignal.any([signal,timeout]):timeout;
     const response=await fetcher(url,{headers:{Cookie:`${SESSION_COOKIE}=${cookie.value}`},credentials:"omit",redirect:"error",cache:"no-store",signal:combined});
     assertSource();

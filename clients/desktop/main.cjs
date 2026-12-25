@@ -15,7 +15,7 @@ protocol.registerSchemesAsPrivileged([{scheme:"phara-shell",privileges:{standard
 const currentVersion=app.getVersion(), currentBuild=Number(currentVersion.split(".").at(-1));
 const HEADER=58, LEAVE_TIMEOUT=60000;
 const profiles=new Map(), entries=new Map(), guestIds=new Map(), validated=new Set(), epochs=new Map();
-let window,registry, panelOpen=false, busy=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater;
+let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater;
 
 function activeServer(){return registry?.get(registry.state.activeServerId);}
 function activeModel(){const server=activeServer();return {server,tab:registry?.tab(server,server?.activeTabId)};}
@@ -23,7 +23,7 @@ function activeEntry(){return entries.get(activeModel().tab?.id);}
 function epoch(server){return epochs.get(server.id)||0;}
 function setError(error){errorCode=typeof error==="string"?error:cleanText(error?.message,150)||"operation-failed";notify();}
 function state(){
-  return {activeServerId:registry.state.activeServerId,busy,error:errorCode,update:updater?.progress||null,
+  return {activeServerId:registry.state.activeServerId,busy,prepareFocus,error:errorCode,update:updater?.progress||null,
     servers:registry.state.servers.map(server=>({id:server.id,origin:server.origin,label:server.label,activeTabId:server.activeTabId,
       ready:Boolean(entries.get(server.activeTabId)&&!entries.get(server.activeTabId).error),
       tabs:server.tabs.map(tab=>({id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji}))}))};
@@ -124,6 +124,7 @@ function openView(server,tab){
   return entry;
 }
 async function activate(server,tab){
+  if(!entries.has(tab.id)&&entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
   registry.activate(server,tab);errorCode="";await persist();
   let entry=entries.get(tab.id);
   if(!entry){
@@ -134,7 +135,7 @@ async function activate(server,tab){
   layout();notify();if(!panelOpen&&!entry.error)entry.view.webContents.focus();return entry;
 }
 function currentFocus(){const {server,tab}=activeModel();return server&&tab?{server,tab}:null;}
-function reveal(entry){registry.activate(entry.server,entry.tab);panelOpen=false;errorCode="";layout();notify();entry.view.webContents.focus();}
+function reveal(entry){registry.activate(entry.server,entry.tab);panelOpen=false;prepareFocus=true;errorCode="";layout();notify();entry.view.webContents.focus();}
 async function prepareLeave(entry){
   if(!entry||entry.view.webContents.isDestroyed()||entry.crashed)return true;
   if(!entry.ready){
@@ -168,12 +169,12 @@ async function runExclusive(action){
   busy=true;errorCode="";notify();
   try{return await action();}
   catch(error){setError(error);throw error;}
-  finally{busy=false;layout();notify();}
+  finally{busy=false;prepareFocus=false;layout();notify();}
 }
 function shellHandler(channel,handler){ipcMain.handle(`phara-shell:${channel}`,async(event,...args)=>{verifyShell(event,window?.webContents);return handler(...args);});}
 
 shellHandler("state",()=>state());
-shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");panelOpen=open;layout();});
+shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");if(prepareFocus&&open)return;panelOpen=open;layout();});
 shellHandler("probe",async raw=>runExclusive(async()=>{
   const info=await probeServer(raw);const token=randomUUID();pendingProbe={...info,token,expires:Date.now()+120000};return {token,origin:info.origin,name:info.name};
 }));
@@ -231,12 +232,12 @@ shellHandler("about",()=>dialog.showMessageBox(window,{type:"info",title:"Phara"
 ipcMain.on("phara:tab-context",(event,input)=>{
   const entry=maybeGuest(event);if(!entry)return;
   let context;try{context=tabContext(input);}catch{return;}
-  const previous=entry.context;entry.context=context;
+  entry.context=context;
   // While signed out preserve the last safe workspace route for re-login; the displayed tab is still a login tab.
   const title=context.signedIn?(context.title||"Новое пространство"):"Вход",emoji=context.signedIn?context.emoji:"";
   const spaceId=context.signedIn?context.spaceId:entry.tab.spaceId;
   if(entry.tab.title!==title||entry.tab.emoji!==emoji||entry.tab.spaceId!==spaceId){Object.assign(entry.tab,{title,emoji,spaceId});persistContext();notify();}
-  if(previous?.signedIn===false&&context.signedIn===true)invalidateServer(entry.server,entry);
+  // Login is revalidated by the web UI on focus. Broadcast only explicit logout; startup context can be transient.
 });
 ipcMain.on("phara:prepare-leave-ready",event=>{const entry=maybeGuest(event);if(entry)entry.ready=true;});
 ipcMain.on("phara:prepare-leave-result",(event,id,answer)=>{
@@ -245,8 +246,10 @@ ipcMain.on("phara:prepare-leave-result",(event,id,answer)=>{
   clearTimeout(pending.timer);entry.pending=null;pending.resolve(answer);
 });
 ipcMain.handle("phara:prepare-session-end",async event=>{
-  const entry=guest(event);if(entry!==activeEntry()||busy||closing)return false;
-  return runExclusive(()=>prepareEntries([...entries.values()].filter(item=>item.server===entry.server&&item!==entry)));
+  const entry=guest(event),generation=entry.documentGeneration;
+  if(entry!==activeEntry()||busy||closing)return false;
+  const allowed=await runExclusive(()=>prepareEntries([...entries.values()].filter(item=>item.server===entry.server&&item!==entry)));
+  return allowed&&entry.documentGeneration===generation&&maybeGuest(event)===entry;
 });
 ipcMain.on("phara:session-ended",event=>{const entry=maybeGuest(event);if(entry)invalidateServer(entry.server,entry);});
 ipcMain.handle("phara:info",event=>{guest(event);return {platform:"windows",version:currentVersion,build:currentBuild};});
@@ -275,6 +278,8 @@ ipcMain.handle("phara:install",async(event,version,requestId)=>{
     assertSource();await fetcher(`${server.origin}/api/auth/session`);
     return await runExclusive(async()=>{
       if(!await prepareEntries([...entries.values()]))throw new Error("leave-denied");
+      // Do not allow fresh edits during the final session recheck/installer launch.
+      panelOpen=true;layout();window.webContents.focus();
       assertSource();await fetcher(`${server.origin}/api/auth/session`);await persist();
       for(const ses of profiles.values()){ses.flushStorageData();await ses.cookies.flushStore();}
       assertSource();report({stage:"ready"});report({stage:"installing"});
@@ -282,7 +287,7 @@ ipcMain.handle("phara:install",async(event,version,requestId)=>{
       await new Promise((resolve,reject)=>{child.once("spawn",resolve);child.once("error",reject);});child.unref();launched=true;
       setTimeout(()=>{closeAllowed=true;app.quit();},300);return {status:"started"};
     });
-  }finally{updater=null;notify();if(directory&&!launched)await fs.rm(directory,{recursive:true,force:true});}
+  }catch(error){panelOpen=false;layout();setError(error);throw error;}finally{updater=null;notify();if(directory&&!launched)await fs.rm(directory,{recursive:true,force:true});}
 });
 
 async function closeWindow(event){
@@ -292,10 +297,11 @@ async function closeWindow(event){
   closing=true;busy=true;notify();
   try{
     if(!await prepareEntries([...entries.values()]))return;
+    panelOpen=true;layout();window.webContents.focus();
     await persist();for(const ses of profiles.values()){ses.flushStorageData();await ses.cookies.flushStore();}
     for(const entry of [...entries.values()])await destroyEntry(entry);
     closeAllowed=true;window.close();
-  }catch{setError("leave-denied");}finally{closing=false;busy=false;notify();}
+  }catch{panelOpen=false;layout();setError("leave-denied");}finally{closing=false;busy=false;prepareFocus=false;notify();}
 }
 async function createWindow(){
   registry=new Registry(app.getPath("userData"));await registry.load();
@@ -315,10 +321,10 @@ async function createWindow(){
   Menu.setApplicationMenu(null);configureNavigation(window.webContents,url=>url===SHELL_URL);
   window.on("resize",layout);window.on("close",event=>void closeWindow(event));
   await window.loadURL(SHELL_URL);
-  if(registry.recoveryError){errorCode="registry-recovered";notify();}
-  else if(cleanupFailed){errorCode="profile-cleanup-failed";notify();}
   const {server,tab}=activeModel();
   if(server&&tab)await runExclusive(()=>activate(server,tab)).catch(()=>{});else{panelOpen=true;notify();}
+  if(registry.recoveryError){errorCode="registry-recovered";notify();}
+  else if(cleanupFailed&&!errorCode){errorCode="profile-cleanup-failed";notify();}
 }
 if(!app.requestSingleInstanceLock())app.quit();
 else{

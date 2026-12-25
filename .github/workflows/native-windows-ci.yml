@@ -19,6 +19,16 @@ jobs:
           node-version: '24'
       - name: Test release signature and package verification
         run: npm --prefix clients/desktop test
+      - name: Smoke isolated Electron shell with two HTTPS fixtures
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          npm --prefix deploy/load ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
+          node clients/desktop/node_modules/electron/install.js
+          if ($LASTEXITCODE -ne 0) { throw 'Electron install failed' }
+          node clients/desktop/desktop-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'desktop smoke failed' }
       - name: Assemble test-only Windows installer (ephemeral key)
         shell: pwsh
         run: |

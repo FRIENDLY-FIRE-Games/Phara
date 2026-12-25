@@ -7,7 +7,7 @@ function canonicalOrigin(raw) {
   const match = /^https:\/\/([^/?#]+)\/?$/i.exec(raw);
   if (!match || !/^(?:\[[a-f0-9:.]+\]|[^\[\]:@%]+)(?::[0-9]+)?$/i.test(match[1])) throw new Error("invalid-address");
   const url = new URL(raw);
-  if (url.protocol !== "https:" || !url.hostname || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("invalid-address");
+  if (url.protocol !== "https:" || !url.hostname || url.port === "0" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("invalid-address");
   return url.origin;
 }
 function sameOrigin(url, origin) {

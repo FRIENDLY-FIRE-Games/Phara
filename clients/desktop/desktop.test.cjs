@@ -69,14 +69,15 @@ test("exact sender and frame, stale tab and context validation",async t=>{
 });
 test("update fetch pinned to original profile, strict cookie/path and no redirect",async()=>{
   const cookieA={secure:true,httpOnly:true,hostOnly:true,path:"/",value:"A".repeat(43)},cookieB={...cookieA,value:"B".repeat(43)};
-  let active=true;const urls=[],requests=[];
-  const ses={cookies:{get:async query=>{requests.push(query);return [cookieA];}}},other={cookies:{get:async()=>[cookieB]}};
+  let active=true,rotated=false;const urls=[],requests=[];
+  const ses={cookies:{get:async query=>{requests.push(query);return [rotated?cookieB:cookieA];}}},other={cookies:{get:async()=>[cookieB]}};
   const origin="https://same.example:8443";
   const fetcher=authenticatedFetcher({session:ses,origin,assertSource:()=>{if(!active)throw new Error("session-expired");},fetcher:async(url,options)=>{urls.push({url,options});return json({});}});
   await fetcher(origin+"/api/client-releases/windows");
   assert.equal(requests[0].url,origin);assert.equal(urls[0].options.headers.Cookie,`__Host-phara_session=${cookieA.value}`);assert.equal(urls[0].options.redirect,"error");assert.equal(urls[0].options.credentials,"omit");
   for(const invalid of ["https://same.example:8444/api/client-releases/windows",origin+"/api/client-releases/windows?x=1",origin+"/api/other",origin+"/api/client-releases/android"])await assert.rejects(fetcher(invalid));assert.equal(urls.length,1);
   const fetchOther=authenticatedFetcher({session:other,origin:"https://same.example:8444",assertSource:()=>{},fetcher:async(url,options)=>{assert.match(options.headers.Cookie,/B{43}$/);return json({});}});await fetchOther("https://same.example:8444/api/auth/session");
+  rotated=true;await assert.rejects(fetcher(origin+"/api/auth/session"),/session-expired/);assert.equal(urls.length,1);rotated=false;
   active=false;await assert.rejects(fetcher(origin+"/api/auth/session"),/session-expired/);
   const invalid=authenticatedFetcher({session:{cookies:{get:async()=>[{...cookieA,hostOnly:false}]}},origin,assertSource:()=>{},fetcher:async()=>{throw new Error("must not fetch");}});await assert.rejects(invalid(origin+"/api/auth/session"),/session-expired/);
 });

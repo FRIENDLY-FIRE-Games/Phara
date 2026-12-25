@@ -3,11 +3,12 @@ const assert=require("node:assert/strict"),fs=require("node:fs/promises"),path=r
 const {execFileSync}=require("node:child_process"),{X509Certificate}=require("node:crypto");
 const { _electron }=require(process.env.PHARA_SMOKE_PLAYWRIGHT_PATH||"../../deploy/load/node_modules/playwright-core");
 const electronPath=require("electron");
-const rootDir=path.resolve(__dirname,"../.."),mainPath=path.join(__dirname,"main.cjs");
+const mainPath=path.join(__dirname,"main.cjs");
 const tokenA="A".repeat(43),tokenB="B".repeat(43),caps=["native-tabs-v1","native-prepare-leave-v1","native-session-v1"];
-async function waitFor(fn,timeout=14000){const deadline=Date.now()+timeout;while(Date.now()<deadline){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,80));}throw new Error("smoke timeout");}
+async function waitFor(fn,timeout=10000){const deadline=Date.now()+timeout;while(Date.now()<deadline){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,80));}throw new Error("smoke timeout");}
 async function run(){
  const temp=await fs.mkdtemp(path.join(os.tmpdir(),"phara-electron-smoke-"));let app;const servers=[];const traffic=[];
+ const hardDeadline=setTimeout(()=>{console.error("Electron smoke exceeded 95s hard timeout");try{app?.process().kill();}catch{};process.exit(1);},95000);
  try{
   const openssl=process.env.PHARA_SMOKE_OPENSSL||(process.platform==="win32"?"C:/Program Files/Git/usr/bin/openssl.exe":"openssl");
   const cert=path.join(temp,"cert.pem"),key=path.join(temp,"key.pem");
@@ -29,9 +30,9 @@ async function run(){
   }
   const a=await fixture("Alpha",tokenA),b=await fixture("Beta",tokenB),profile=path.join(temp,"profile");await fs.mkdir(profile);
   const harness=path.join(temp,"fixture-main.cjs");
-  await fs.writeFile(harness,`const {app,dialog}=require('electron');app.setPath('userData',${JSON.stringify(profile)});app.setPath('sessionData',${JSON.stringify(profile)});app.on('browser-window-created',(_e,w)=>w.hide());app.on('certificate-error',(event,_contents,url,_error,certificate,callback)=>{const expected=${JSON.stringify([a,b])}.includes(new URL(url).origin)&&certificate.fingerprint.replaceAll(':','').toLowerCase().endsWith(${JSON.stringify(fingerprint)});if(expected){event.preventDefault();callback(true);}else callback(false);});const oldDialog=dialog.showMessageBox;dialog.showMessageBox=(win,opts)=>opts?.title==='Удалить сервер?'?Promise.resolve({response:0}):oldDialog(win,opts);require(${JSON.stringify(mainPath)});`);
-  const launch=()=>_electron.launch({executablePath:electronPath,args:[harness],env:{...process.env,NODE_EXTRA_CA_CERTS:cert},timeout:35000});
-  app=await launch();let shell=await app.firstWindow();
+  await fs.writeFile(harness,`const {app,dialog}=require('electron');app.setPath('userData',${JSON.stringify(profile)});app.setPath('sessionData',${JSON.stringify(profile)});app.on('browser-window-created',(_e,w)=>w.hide());app.on('certificate-error',(event,_contents,url,_error,certificate,callback)=>{let expected=false;try{expected=${JSON.stringify([a,b])}.includes(new URL(url).origin)&&new (require('node:crypto').X509Certificate)(certificate.data).fingerprint256.replaceAll(':','').toLowerCase()===${JSON.stringify(fingerprint)};}catch(error){console.error('test certificate parse',error.message);}if(expected){event.preventDefault();callback(true);}else callback(false);});const oldDialog=dialog.showMessageBox;dialog.showMessageBox=(win,opts)=>opts?.title==='Удалить сервер?'?Promise.resolve({response:0}):oldDialog(win,opts);require(${JSON.stringify(mainPath)});`);
+  const launch=()=>_electron.launch({executablePath:electronPath,args:[harness],env:{...process.env,NODE_EXTRA_CA_CERTS:cert},timeout:20000});
+  console.log("Launching isolated Electron shell",a,b);app=await launch();console.log("Electron launched");let shell=await app.firstWindow({timeout:15000});shell.setDefaultTimeout(8000);console.log("Shell ready",shell.url());
   shell.on("pageerror",error=>console.error("SHELL ERROR",error.message));
   await shell.locator("#server-panel:not([hidden])").waitFor();assert.equal(await shell.locator("#server-list .server-row").count(),0,"clean chooser must not connect automatically");
   const readState=()=>shell.evaluate(()=>window.pharaDesktop.getState());
@@ -44,9 +45,9 @@ async function run(){
   const guests=()=>app.evaluate(({webContents})=>webContents.getAllWebContents().filter(c=>c.getURL().startsWith("https://127.0.0.1:")).map(c=>({id:c.id,url:c.getURL()})));
   async function guestEval(id,script){return app.evaluate(async({webContents},{id,script})=>webContents.fromId(id).executeJavaScript(script),{id,script});}
   async function guestFor(origin,count){return waitFor(async()=>{const list=(await guests()).filter(c=>c.url.startsWith(origin));return list.length===count?list:null;});}
-  await add(a);const first=(await guestFor(a,1))[0];assert.equal(await guestEval(first.id,"window.__bridge"),true);assert.equal(await guestEval(first.id,"localStorage.getItem('canary')"),"Alpha");assert.equal(await guestEval(first.id,"typeof window.pharaDesktop"),"undefined");
+  console.log("Adding Alpha");await add(a);console.log("Alpha opened");const first=(await guestFor(a,1))[0];assert.equal(await guestEval(first.id,"window.__bridge"),true);assert.equal(await guestEval(first.id,"localStorage.getItem('canary')"),"Alpha");assert.equal(await guestEval(first.id,"typeof window.pharaDesktop"),"undefined");
   await shell.locator("#add-tab").click();const alpha=await guestFor(a,2);const second=alpha.find(g=>g.id!==first.id);await waitFor(()=>guestEval(second.id,"window.__bridge"));assert.equal(await guestEval(second.id,"localStorage.getItem('canary')"),"Alpha");
-  await add(b);const beta=(await guestFor(b,1))[0];assert.equal(await guestEval(beta.id,"localStorage.getItem('canary')"),"Beta");
+  console.log("Adding Beta");await add(b);console.log("Beta opened");const beta=(await guestFor(b,1))[0];assert.equal(await guestEval(beta.id,"localStorage.getItem('canary')"),"Beta");
   assert.equal(await shell.locator("#tab-strip .tab").count(),1,"foreign tabs are not mixed into current server");
   assert.ok(traffic.filter(r=>r.path==="/api/client-info").every(r=>!r.cookie),"probes never send cookies");
   assert.ok(traffic.filter(r=>r.name==="Alpha").every(r=>!r.cookie.includes(tokenB)));assert.ok(traffic.filter(r=>r.name==="Beta").every(r=>!r.cookie.includes(tokenA)));
@@ -65,10 +66,11 @@ async function run(){
   const jar=await app.evaluate(async({webContents},ids)=>{const out=[];for(const id of ids){const c=webContents.fromId(id);out.push((await c.session.cookies.get({name:"__Host-phara_session"})).map(x=>x.value));}return out;},[second.id,beta.id]);assert.deepEqual(jar,[[tokenA],[tokenB]]);
   await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Beta"}).click();await waitFor(async()=>await shell.locator("#server-name").textContent()==="Beta");
   // Restart using only safe workspace routes and retained independent profiles.
-  await app.close();app=await launch();shell=await app.firstWindow();await waitFor(async()=>await shell.locator("#server-name").textContent()==="Beta");await guestFor(b,1);const restored=await readState();assert.equal(restored.servers.length,2);assert.equal(restored.servers.find(s=>s.origin===a).tabs.length,1);
+  console.log("Restarting isolated Electron");await app.close();app=await launch();shell=await app.firstWindow({timeout:15000});shell.setDefaultTimeout(8000);await waitFor(async()=>await shell.locator("#server-name").textContent()==="Beta");const restoredBeta=(await guestFor(b,1))[0];await waitFor(()=>guestEval(restoredBeta.id,"window.__bridge"));const restored=await readState();assert.equal(restored.servers.length,2);assert.equal(restored.servers.find(s=>s.origin===a).tabs.length,1);
   await shell.locator("#server-menu").click();await shell.locator('button[aria-label="Удалить Alpha"]').click();await waitFor(async()=>!(await readState()).servers.some(s=>s.origin===a));assert.equal((await readState()).servers.length,1);
   assert.ok((await guests()).every(g=>!g.url.startsWith(a)));
   console.log("PASS real Electron chooser, exact-origin TLS probes, same-host/different-port profiles, tab restore/close guards, scoped session invalidation, update action, local removal");
- }finally{if(app)await app.close().catch(()=>{});for(const server of servers)await new Promise(resolve=>server.close(resolve));await fs.rm(temp,{recursive:true,force:true});}
+ }catch(error){console.error("Failed Electron smoke",error);if(app)try{app.process().kill();}catch{};throw error;}
+ finally{if(app)await Promise.race([app.close().catch(()=>{}),new Promise(resolve=>setTimeout(()=>{try{app.process().kill();}catch{};resolve();},4000))]);for(const server of servers){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}await fs.rm(temp,{recursive:true,force:true}).catch(()=>{});clearTimeout(hardDeadline);}
 }
-run().catch(error=>{console.error(error);process.exitCode=1;});
+run().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});

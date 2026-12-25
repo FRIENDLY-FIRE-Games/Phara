@@ -11,7 +11,7 @@ const errors={
   "live-tab-limit":"Закройте одну из открытых вкладок перед созданием новой.",
   "leave-denied":"Не удалось сохранить рабочую вкладку. Проверьте её и попробуйте ещё раз.",
   "no-tab":"Выберите и откройте сервер.","not-ready":"Дождитесь загрузки сервера.",
-  "busy":"Дождитесь завершения текущего действия.","profile-cleanup-failed":"Сервер удалён. Локальную очистку профиля повторим при следующем запуске.","tab-crashed":"Страница завершилась неожиданно. Попробуйте открыть её снова.","probe-expired":"Проверка адреса устарела. Проверьте адрес снова.",
+  "busy":"Дождитесь завершения текущего действия.","session-expired":"Сессия исходного сервера изменилась. Войдите заново и повторите обновление.","invalid-signature":"Подпись пакета обновления не подтверждена.","invalid-package":"Пакет обновления повреждён. Установка отменена.","release-unavailable":"Релиз приложения на этом сервере недоступен.","profile-cleanup-failed":"Сервер удалён. Локальную очистку профиля повторим при следующем запуске.","tab-crashed":"Страница завершилась неожиданно. Попробуйте открыть её снова.","probe-expired":"Проверка адреса устарела. Проверьте адрес снова.",
   "registry-recovered":"Не удалось прочитать список серверов. Добавьте их заново; профили не переиспользуются.",
 };
 function human(error){const text=String(error?.message||error||"");return Object.entries(errors).find(([key])=>text.includes(key))?.[1]||"Не удалось выполнить действие. Попробуйте ещё раз.";}
@@ -32,9 +32,15 @@ async function choosePanel(next){
 function button(text,classes,action,label){const element=document.createElement("button");element.type="button";element.textContent=text;element.className=classes;if(label)element.setAttribute("aria-label",label);element.addEventListener("click",()=>void run(action));return element;}
 function render(){
   const server=active();
+  if(state.prepareFocus&&panel){
+    panel=null;$("app-panel").hidden=$("server-panel").hidden=$("connection-panel").hidden=true;
+    $("app-menu").setAttribute("aria-expanded","false");$("server-menu").setAttribute("aria-expanded","false");
+    $("shell-surface").hidden=true;
+  }
   $("server-name").textContent=server?.label||"Сервер";
   $("server-origin").textContent=server?.origin||"Не выбран";
   $("server-menu").title=server?.origin||"Выберите сервер";
+  $("app-menu").disabled=$("server-menu").disabled=Boolean(state.prepareFocus);
   $("add-tab").disabled=!server||state.busy;
   $("reload").disabled=!server||state.busy;
   $("check-updates").disabled=!server?.ready||state.busy;
@@ -65,7 +71,7 @@ function render(){
     $("native-progress-label").textContent=known?`Обновление ${Math.floor(progress.received/progress.total*100)}%`:descriptions[progress.stage]||"Обновление…";
   }
   const actionStatus=$("action-status");actionStatus.hidden=!state.error;actionStatus.textContent=state.error?human(state.error):"";actionStatus.title=actionStatus.textContent;
-  if(state.error){$("connection-error").textContent=human(state.error);showMessage(human(state.error));if(!panel&&!server?.ready)void choosePanel("connection");}
+  if(state.error){$("connection-error").textContent=human(state.error);showMessage(human(state.error));if(!panel&&!server?.ready)void choosePanel(server?"connection":"servers");}
   else if(!server&&!panel)void choosePanel("servers");
   else if(server&&!server.ready&&!panel)void choosePanel("connection");
   else if(server?.ready&&panel==="connection")void choosePanel(null);
