@@ -21,8 +21,8 @@ async function run(){
     if(url.pathname==="/logout"){res.setHeader("Set-Cookie","__Host-phara_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0");res.end("ok");return;}
     res.setHeader("Set-Cookie",`__Host-phara_session=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600`);
     res.setHeader("Content-Type","text/html; charset=utf-8");res.end(`<!doctype html><meta charset=utf-8><title>${name}</title><h1>${name}</h1><script>
-      window.__dirty=false;window.__invalidated=0;window.__checked=0;window.__bridge=Boolean(window.pharaShell&&window.pharaNative);
-      if(window.__bridge){window.pharaShell.onPrepareLeave(()=>!window.__dirty);window.pharaShell.onSessionInvalidated(()=>window.__invalidated++);window.pharaShell.onCheckUpdates(()=>window.__checked++);
+      window.__dirty=false;window.__prepared=0;window.__invalidated=0;window.__checked=0;window.__bridge=Boolean(window.pharaShell&&window.pharaNative);
+      if(window.__bridge){window.pharaShell.onPrepareLeave(()=>{window.__prepared++;return !window.__dirty;});window.pharaShell.onSessionInvalidated(()=>window.__invalidated++);window.pharaShell.onCheckUpdates(()=>window.__checked++);
       window.pharaShell.reportContext({signedIn:true,spaceId:9,title:${JSON.stringify(name+" Space")},emoji:"📁"});}
       if(!localStorage.getItem('canary'))localStorage.setItem('canary',${JSON.stringify(name)});
     </script>`);
@@ -36,11 +36,17 @@ async function run(){
   shell.on("pageerror",error=>console.error("SHELL ERROR",error.message));
   await shell.locator("#server-panel:not([hidden])").waitFor();assert.equal(await shell.locator("#server-list .server-row").count(),0,"clean chooser must not connect automatically");
   const readState=()=>shell.evaluate(()=>window.pharaDesktop.getState());
+  // Shell IPC updates are asynchronous. A selected DOM row can still be stale
+  // while activate() persists the new tab or an earlier command is busy.
+  const waitActive=(serverId,tabId)=>waitFor(async()=>{
+    const state=await readState(),current=state.servers.find(s=>s.id===serverId);
+    return !state.busy&&current?.ready&&state.activeServerId===serverId&&current.activeTabId===tabId?state:null;
+  });
   async function add(origin){
     if(!await shell.locator("#server-panel").isVisible())await shell.locator("#server-menu").click();
     await shell.locator("#show-add").click();await shell.locator("#address").fill(origin);await shell.locator("#probe").click();
     await shell.locator("#confirm-form:not([hidden])").waitFor();assert.equal(await shell.locator("#confirmed-origin").textContent(),origin);
-    await shell.locator("#confirm").click();await waitFor(async()=>{const state=await readState();return state.servers.find(s=>s.origin===origin&&s.ready&&s.tabs[0].title.endsWith(" Space"));});
+    await shell.locator("#confirm").click();await waitFor(async()=>{const state=await readState();return !state.busy&&state.servers.find(s=>s.origin===origin&&s.id===state.activeServerId&&s.ready&&s.tabs[0].title.endsWith(" Space"));});
   }
   const guests=()=>app.evaluate(({webContents})=>webContents.getAllWebContents().filter(c=>c.getURL().startsWith("https://127.0.0.1:")).map(c=>({id:c.id,url:c.getURL()})));
   async function guestEval(id,script){return app.evaluate(async({webContents},{id,script})=>webContents.fromId(id).executeJavaScript(script),{id,script});}
@@ -52,19 +58,28 @@ async function run(){
   assert.ok(traffic.filter(r=>r.path==="/api/client-info").every(r=>!r.cookie),"probes never send cookies");
   assert.ok(traffic.filter(r=>r.name==="Alpha").every(r=>!r.cookie.includes(tokenB)));assert.ok(traffic.filter(r=>r.name==="Beta").every(r=>!r.cookie.includes(tokenA)));
   const blocked=await guestEval(beta.id,`fetch(${JSON.stringify(a+"/?cross=1")}).then(()=>false,()=>true)`);assert.equal(blocked,true);
-  await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Alpha"}).click();await waitFor(async()=>await shell.locator("#tab-strip .tab").count()===2);
+  const alphaState=(await readState()).servers.find(s=>s.origin===a),[firstTab,secondTab]=alphaState.tabs;
+  await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Alpha"}).click();
+  await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#tab-strip .tab").count(),2);
   // Active second tab tries to log out; the other tab's dirty editor denies the operation.
-  await guestEval(first.id,"window.__dirty=true");assert.equal(await guestEval(second.id,"window.pharaShell.prepareSessionEnd()"),false);await guestEval(first.id,"window.__dirty=false");
+  const prepared=await guestEval(first.id,"window.__prepared");await guestEval(first.id,"window.__dirty=true");
+  assert.equal(await guestEval(second.id,"window.pharaShell.prepareSessionEnd()"),false);
+  const denied=await waitActive(alphaState.id,firstTab.id);assert.equal(denied.error,"leave-denied");
+  assert.equal(await guestEval(first.id,"window.__prepared"),prepared+1,"denial must come from the dirty peer, not a stale/hidden caller");
+  await guestEval(first.id,"window.__dirty=false");
   // Denial intentionally reveals the dirty first tab. Select second again, then broadcast successful logout.
-  await shell.locator("#tab-strip .tab-select").nth(1).click();await waitFor(()=>shell.locator("#tab-strip .tab.selected").count());assert.equal(await guestEval(second.id,"window.pharaShell.prepareSessionEnd()"),true);
+  await shell.locator("#tab-strip .tab-select").nth(1).click();await waitActive(alphaState.id,secondTab.id);
+  assert.equal(await guestEval(second.id,"window.pharaShell.prepareSessionEnd()"),true);
+  assert.equal(await guestEval(first.id,"window.__prepared"),prepared+2,"clean peer must actually be checked");
   await guestEval(second.id,"window.pharaShell.sessionEnded()");await waitFor(()=>guestEval(first.id,"window.__invalidated===1"));assert.equal(await guestEval(beta.id,"window.__invalidated"),0);
   await shell.locator("#app-menu").click();await shell.locator("#check-updates").click();await waitFor(()=>guestEval(second.id,"window.__checked===1"));
   // Refused close must retain two tabs. Afterwards close clean tab.
-  await guestEval(first.id,"window.__dirty=true");await shell.locator("#tab-strip .tab-close").first().click();await waitFor(async()=>Boolean((await readState()).error));assert.equal(await shell.locator("#tab-strip .tab").count(),2);await guestEval(first.id,"window.__dirty=false");
-  await shell.locator("#tab-strip .tab-close").first().click();await waitFor(async()=>await shell.locator("#tab-strip .tab").count()===1);
+  await guestEval(first.id,"window.__dirty=true");await shell.locator("#tab-strip .tab-close").first().click();const refused=await waitActive(alphaState.id,firstTab.id);
+  assert.equal(refused.error,"leave-denied");assert.equal(await shell.locator("#tab-strip .tab").count(),2);await guestEval(first.id,"window.__dirty=false");
+  await shell.locator("#tab-strip .tab-close").first().click();await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#tab-strip .tab").count(),1);
   // The actual Electron profile must keep different host:port cookie jars.
   const jar=await app.evaluate(async({webContents},ids)=>{const out=[];for(const id of ids){const c=webContents.fromId(id);out.push((await c.session.cookies.get({name:"__Host-phara_session"})).map(x=>x.value));}return out;},[second.id,beta.id]);assert.deepEqual(jar,[[tokenA],[tokenB]]);
-  await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Beta"}).click();await waitFor(async()=>await shell.locator("#server-name").textContent()==="Beta");
+  const betaState=(await readState()).servers.find(s=>s.origin===b);await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Beta"}).click();await waitActive(betaState.id,betaState.activeTabId);
   // Restart using only safe workspace routes and retained independent profiles.
   console.log("Restarting isolated Electron");await app.close();app=await launch();shell=await app.firstWindow({timeout:15000});shell.setDefaultTimeout(8000);await waitFor(async()=>await shell.locator("#server-name").textContent()==="Beta");const restoredBeta=(await guestFor(b,1))[0];await waitFor(()=>guestEval(restoredBeta.id,"window.__bridge"));const restored=await readState();assert.equal(restored.servers.length,2);assert.equal(restored.servers.find(s=>s.origin===a).tabs.length,1);
   await shell.locator("#server-menu").click();await shell.locator('button[aria-label="Удалить Alpha"]').click();await waitFor(async()=>!(await readState()).servers.some(s=>s.origin===a));assert.equal((await readState()).servers.length,1);
