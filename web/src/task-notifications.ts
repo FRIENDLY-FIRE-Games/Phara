@@ -9,7 +9,7 @@ type TaskNotification = {
   commentId?: number;
   number?: string;
   title: string;
-  kind: "assigned" | "status" | "comment" | "mention" | "deadline-soon" | "deadline-overdue" | "document-mention";
+  kind: "assigned" | "status" | "comment" | "mention" | "deadline-soon" | "deadline-overdue" | "document-mention" | "description-mention";
   deadlineDate?: string;
   createdAt: string;
   readAt: string | null;
@@ -31,6 +31,7 @@ type Surface = {
 const route = "/api/content-notifications";
 const noteKey = (note: TaskNotification) => `${note.source}:${note.id}`;
 const labels: Record<TaskNotification["kind"], string> = {
+  "description-mention": "Вас упомянули в описании задачи",
   "document-mention": "Вас упомянули в документе",
   assigned: "Вас назначили исполнителем",
   status: "Изменился статус",
@@ -40,7 +41,7 @@ const labels: Record<TaskNotification["kind"], string> = {
   "deadline-overdue": "Срок просрочен",
 };
 const symbols: Record<TaskNotification["kind"], string> = {
-  assigned: "→", status: "↔", comment: "≡", mention: "@", "deadline-soon": "◷", "deadline-overdue": "!", "document-mention": "@",
+  assigned: "→", status: "↔", comment: "≡", mention: "@", "deadline-soon": "◷", "deadline-overdue": "!", "document-mention": "@", "description-mention": "@",
 };
 const dateFormat = new Intl.DateTimeFormat("ru", { dateStyle: "medium", timeStyle: "short" });
 
