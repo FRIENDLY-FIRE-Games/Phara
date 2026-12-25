@@ -1641,3 +1641,6 @@ code {
 .emoji-token-text { font-size: 0 !important; color: transparent; line-height: 0; }
 .emoji-token-widget { display: inline-block; line-height: 1; vertical-align: baseline; }
 .emoji-virtual-anchor { position: fixed; width: 1px; opacity: 0; pointer-events: none; }
+.emoji-input-group { display:flex; align-items:center; gap:.3rem; min-width:0; width:100%; }
+.emoji-input-group > input { flex:1; min-width:0; width:0; }
+.emoji-input-button { flex:none; padding:.25rem .4rem; min-width:2rem; font-size:1rem; color:var(--muted); }

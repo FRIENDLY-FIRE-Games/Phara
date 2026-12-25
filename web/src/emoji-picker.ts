@@ -35,6 +35,32 @@ export function appendEmojiText(target:HTMLElement|DocumentFragment,text:string)
   }
   target.append(document.createTextNode(text.slice(index)));
 }
+export function emojiText(target:HTMLElement,text:string){target.replaceChildren();appendEmojiText(target,text);}
+export function emojiTextFallback(text:string){return text.replace(/:emoji:[A-Za-z0-9_-]{22}:/g,"🖼️");}
+export function attachEmojiInput(input:HTMLInputElement,api:EmojiAPI):HTMLElement{
+  const existing=input.closest<HTMLElement>(".emoji-input-group");if(existing)return existing;
+  const label=input.labels?.[0]?.textContent?.trim();
+  if(label&&!input.getAttribute("aria-label")&&!input.getAttribute("aria-labelledby"))input.setAttribute("aria-label",label);
+  const group=document.createElement("span");group.className="emoji-input-group";
+  const control=document.createElement("button");control.type="button";control.className="button-quiet emoji-input-button";control.textContent="☺";
+  control.title="Вставить эмодзи";control.setAttribute("aria-label","Вставить эмодзи");
+  control.disabled=input.disabled||input.readOnly;
+  const sync=()=>{control.disabled=input.disabled||input.readOnly;};new MutationObserver(sync).observe(input,{attributes:true,attributeFilter:["disabled","readonly"]});
+  if(input.parentNode)input.replaceWith(group);group.append(input,control);
+  input.addEventListener("input",()=>input.setCustomValidity(""));
+  control.addEventListener("click",()=>{
+    if(input.disabled||input.readOnly)return;
+    const start=input.selectionStart??input.value.length,end=input.selectionEnd??start;
+    openEmojiPicker({anchor:control,api,onSelect(value){
+      if(!input.isConnected||input.disabled||input.readOnly)return;
+      input.focus();
+      const next=input.value.slice(0,start)+value+input.value.slice(end);
+      if(input.maxLength>=0&&next.length>input.maxLength){input.setCustomValidity("Недостаточно места для эмодзи.");input.reportValidity();return;}
+      input.setRangeText(value,start,end,"end");input.dispatchEvent(new Event("input",{bubbles:true}));
+    }});
+  });
+  return group;
+}
 const groups = [
   ["Недавние","◷",-2],["Свои эмодзи","✦",-1],["Лица","☺",0],["Люди","👋",1],
   ["Природа","🌿",3],["Еда и напитки","🍔",4],["Путешествия","🌍",5],["Занятия","⚽",6],
