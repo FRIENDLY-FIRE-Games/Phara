@@ -1,7 +1,7 @@
 import { personLabel, setupMentionPicker, type PersonRef } from "./person.js";
 export type DescriptionAnchor = { start:number; end:number; accountId:number; handleSnapshot:string };
 export type DescriptionPeople = Record<string,PersonRef>;
-const handleChar=(value:string|undefined)=>Boolean(value&&/^[a-zA-Z0-9._-]$/.test(value));
+const handleChar=(value:string|undefined)=>Boolean(value&&/^[a-zA-Z0-9_]$/.test(value));
 function valid(text:string[],a:DescriptionAnchor) {
   return a.start>=0 && a.end>a.start && a.end<=text.length && text.slice(a.start,a.end).join("")==="@"+a.handleSnapshot && !handleChar(text[a.end]) && !handleChar(text[a.start-1]) && text[a.start-1]!=="@";
 }
