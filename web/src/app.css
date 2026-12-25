@@ -1436,7 +1436,7 @@ code {
    sticky tree aligned with calendar bars and the dependency overlay. */
 #task-timeline { display: grid; gap: .75rem; min-width: 0; }
 #task-timeline[hidden] { display: none; }
-#task-area[data-layout="timeline"] #task-more, #task-area[data-layout="timeline"] #task-empty { display: none; }
+#task-area[data-layout="timeline"] #task-more, #task-area[data-layout="timeline"] #task-empty, #task-area[data-layout="timeline"] .task-results-heading { display: none; }
 .timeline-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .45rem .8rem; }
 .timeline-heading, .timeline-date-controls, .timeline-tree-controls, .timeline-dialog-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; }
 .timeline-caption { font-size: .88rem; padding-right: .4rem; text-transform: capitalize; }

@@ -220,8 +220,8 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
     const ruler = el("div", "timeline-ruler");
     for (let i = 0; i < config().days; i++) {
       const date = new Date((origin + i) * DAY); if (i % config().tick !== 0 && date.getUTCDate() !== 1) continue;
-      const tick = el("span", "timeline-tick", scale === 2 ? (date.getUTCDate() === 1 || i === 0 ? monthFormatter.format(date) : "") : labelDate(origin + i));
-      tick.style.left = `${i * config().unit}px`; if (date.getUTCDate() === 1) tick.classList.add("timeline-month"); ruler.append(tick);
+      const tick = el("span", "timeline-tick", scale === 2 ? (date.getUTCDate() === 1 || i === 0 ? monthFormatter.format(date) : "") : scale === 0 ? String(date.getUTCDate()) : labelDate(origin + i));
+      tick.title = labelDate(origin + i); tick.style.left = `${i * config().unit}px`; if (date.getUTCDate() === 1) tick.classList.add("timeline-month"); ruler.append(tick);
     }
     header.append(ruler); body = el("div", "timeline-grid-body"); positioned = [];
     const rows = visibleRows();
