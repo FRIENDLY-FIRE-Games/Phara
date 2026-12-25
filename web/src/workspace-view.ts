@@ -1,9 +1,11 @@
-type View = "overview" | "documents" | "tasks" | "notifications" | "search" | "settings";
+export type SidebarTab = "overview" | "documents" | "tasks" | "notifications" | "search" | "settings";
+export type View = SidebarTab | "spaces-directory";
+export const defaultSidebarTabs: SidebarTab[] = ["overview", "documents", "tasks"];
 
 const viewNames: Record<View, string> = {
   overview: "Обзор", documents: "Документы", tasks: "Задачи",
   notifications: "Уведомления",
-  search: "Поиск", settings: "Настройки",
+  search: "Поиск", settings: "Настройки", "spaces-directory": "Все разделы",
 };
 
 export function setupWorkspaceView(onViewChanged: (view: View) => void) {
@@ -22,8 +24,9 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     notifications: document.querySelector("#task-notifications-view")!,
     search: document.querySelector("#search-view")!,
     settings: document.querySelector("#settings-view")!,
+    "spaces-directory": document.querySelector("#spaces-directory")!,
   };
-  const buttons = Array.from(account.querySelectorAll<HTMLButtonElement>("[data-view]"));
+  const buttons = Array.from(account.querySelectorAll<HTMLButtonElement>("[data-view], [data-sidebar-tab]"));
   const activeView = document.querySelector<HTMLElement>("#active-view-name")!;
   const profile = document.querySelector<HTMLElement>("#header-profile")!;
   const profileToggle = document.querySelector<HTMLButtonElement>("#profile-toggle")!;
@@ -50,6 +53,13 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     if (event.relatedTarget instanceof Node && !profile.contains(event.relatedTarget)) closeProfile();
   });
   let tasksEnabled = false;
+  let sidebarTabs = new Set<SidebarTab>(defaultSidebarTabs);
+  function applySidebarTabs() {
+    for (const button of buttons) {
+      const tab = button.dataset.sidebarTab as SidebarTab | undefined;
+      if (tab) button.hidden = !sidebarTabs.has(tab) || (!tasksEnabled && (tab === "tasks" || tab === "notifications"));
+    }
+  }
   const open = (view: View, focus = false) => {
     if (!tasksEnabled && (view === "tasks" || view === "notifications")) return;
     closeProfile();
@@ -57,7 +67,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     account.dataset.activeView = view;
     activeView.textContent = viewNames[view];
     for (const button of buttons) {
-      if (button.dataset.view === view) button.setAttribute("aria-current", "page");
+      if ((button.dataset.sidebarTab ?? button.dataset.view) === view) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     }
     onViewChanged(view);
@@ -86,8 +96,13 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
 
   return {
     open,
+    setSidebarTabs(tabs: SidebarTab[]) {
+      sidebarTabs = new Set(tabs);
+      applySidebarTabs();
+    },
     setTasksEnabled(enabled: boolean) {
       tasksEnabled = enabled;
+      applySidebarTabs();
       if (!enabled && (account.dataset.activeView === "tasks" || account.dataset.activeView === "notifications")) open("overview");
     },
     showAccount(signedIn: boolean) {

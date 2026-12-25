@@ -1,0 +1,96 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func verifyNavigationPreferences(t *testing.T, ctx context.Context, db *pgxpool.Pool, mux *http.ServeMux, tokens []string) {
+	t.Helper()
+	type prefs struct {
+		VisibleTabs  []string
+		RecentSpaces []int64
+	}
+	req := func(actor int, method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, method, "http://127.0.0.1:8080"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "http://127.0.0.1:8080")
+		if actor >= 0 {
+			r.AddCookie(&http.Cookie{Name: "phara_session", Value: tokens[actor]})
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("navigation %s %s: got %d want %d %s", method, path, w.Code, status, w.Body.String())
+		}
+		return w
+	}
+	get := func(actor int) prefs {
+		var p prefs
+		if err := json.Unmarshal(req(actor, "GET", "/api/auth/navigation", "", 200).Body.Bytes(), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	req(-1, "GET", "/api/auth/navigation", "", 401)
+	req(-1, "PUT", "/api/auth/navigation/tabs", `{"visibleTabs":[]}`, 401)
+	if p := get(1); !reflect.DeepEqual(p.VisibleTabs, []string{"overview", "documents", "tasks"}) || len(p.RecentSpaces) != 0 {
+		t.Fatalf("default navigation: %+v", p)
+	}
+	req(1, "PUT", "/api/auth/navigation/tabs", `{"visibleTabs":["overview","search"]}`, 200)
+	if p := get(1); !reflect.DeepEqual(p.VisibleTabs, []string{"overview", "search"}) {
+		t.Fatalf("saved tabs: %+v", p)
+	}
+	if p := get(2); !reflect.DeepEqual(p.VisibleTabs, []string{"overview", "documents", "tasks"}) {
+		t.Fatalf("account isolation: %+v", p)
+	}
+	req(1, "PUT", "/api/auth/navigation/tabs", `{"visibleTabs":["overview","overview"]}`, 400)
+	req(1, "PUT", "/api/auth/navigation/tabs", `{"visibleTabs":["invalid"]}`, 400)
+	req(1, "PUT", "/api/auth/navigation/tabs", `{"visibleTabs":[]}`, 200)
+	if p := get(1); len(p.VisibleTabs) != 0 || p.VisibleTabs == nil {
+		t.Fatalf("empty tabs not retained: %+v", p)
+	}
+	req(2, "POST", "/api/spaces/2/visit", `{}`, 404)
+	req(3, "POST", "/api/spaces/1/visit", `{}`, 404)
+	req(1, "POST", "/api/spaces/1/visit", `{}`, 200)
+	req(1, "POST", "/api/spaces/2/visit", `{}`, 200)
+	req(1, "POST", "/api/spaces/1/visit", `{}`, 200)
+	if p := get(1); !reflect.DeepEqual(p.RecentSpaces, []int64{1, 2}) {
+		t.Fatalf("recent order: %+v", p)
+	}
+	if p := get(2); len(p.RecentSpaces) != 0 {
+		t.Fatalf("recent leak: %+v", p)
+	}
+	// Seed temporary manage-only spaces using explicit IDs, leaving the fixture identity sequence untouched.
+	if _, err := db.Exec(ctx, `INSERT INTO phara_spaces(id,name,owner_id) OVERRIDING SYSTEM VALUE
+        SELECT n,'Navigation fixture '||n,1 FROM generate_series(10001,10006) n`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := db.Exec(ctx, `DELETE FROM phara_spaces WHERE id BETWEEN 10001 AND 10006;
+        DELETE FROM phara_navigation_preferences WHERE account_id IN (1,2)`); err != nil {
+			t.Error(err)
+		}
+	}()
+	for id := 10001; id <= 10006; id++ {
+		req(0, "POST", fmt.Sprintf("/api/spaces/%d/visit", id), `{}`, 200)
+	}
+	if p := get(0); !reflect.DeepEqual(p.RecentSpaces, []int64{10006, 10005, 10004, 10003, 10002}) {
+		t.Fatalf("recent limit: %+v", p)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM phara_spaces WHERE id=10006`); err != nil {
+		t.Fatal(err)
+	}
+	if p := get(0); !reflect.DeepEqual(p.RecentSpaces, []int64{10005, 10004, 10003, 10002}) {
+		t.Fatalf("deleted space leaked: %+v", p)
+	}
+}

@@ -70,7 +70,11 @@ try {
   const page = admin.page;
   await page.goto(origin + "/");
   await page.locator("#account").waitFor();
-  await page.locator("#space-select").selectOption("2");
+  await page.locator("#space-switcher-toggle").click();
+  await page.locator("#all-spaces").click();
+  await page.locator("#space-create-surface:not([hidden]) #create-space:not([hidden])").waitFor();
+  await page.locator('[data-directory-space="2"]').click();
+  await page.waitForFunction(() => document.querySelector("#space-select").value === "2");
   await page.getByRole("button",{name:"Настройки",exact:true}).click();
   await page.locator("#admin-settings").waitFor();
   await page.locator("#service-accounts > summary").click();

@@ -37,6 +37,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/auth/teams/{team}/members", s.sameOrigin(s.teamRoster))
 	mux.HandleFunc("DELETE /api/auth/teams/{team}/members/{member}", s.sameOrigin(s.teamRoster))
 	s.registerSpaces(mux)
+	s.registerNavigation(mux)
 	s.registerLibrary(mux)
 	if !s.tasksDisabled {
 		s.registerTasks(mux)
