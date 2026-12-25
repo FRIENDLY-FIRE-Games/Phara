@@ -1607,11 +1607,11 @@ code {
 .rich-toolbar .rich-tool:disabled { opacity:.42; }
 .rich-icon { flex:none; inline-size:1rem; block-size:1rem; }
 .rich-tool .rich-icon:last-child:not(:first-child) { inline-size:.65rem; block-size:.65rem; }
-.rich-heading-icon { font-size:.78rem; min-inline-size:1rem; font-weight:750; text-align:center; }
+.rich-heading-icon { flex:none; inline-size:1rem; font-size:.78rem; min-inline-size:1rem; font-weight:750; text-align:center; }
 .rich-type-label { min-inline-size:2rem; color:var(--ink); font-size:.76rem; }
 .rich-popup { position:fixed; z-index:1000; inline-size:max-content; max-inline-size:min(21rem,calc(100vw - 1rem)); max-block-size:min(24rem,calc(100dvh - 2rem)); overflow:auto; padding:.35rem; background:var(--surface); color:var(--ink); border:0; border-radius:.6rem; box-shadow:0 .55rem 2rem #0005,0 0 0 1px var(--edge); }
 .rich-popup .rich-menu-row { display:flex; align-items:center; gap:.6rem; inline-size:100%; background:transparent; border:0; border-radius:.35rem; text-align:start; color:var(--ink); min-block-size:2.1rem; padding:.42rem .5rem; box-shadow:none; }
-.rich-popup .rich-menu-row > span { flex:1; display:grid; gap:.15rem; min-inline-size:0; }
+.rich-popup .rich-menu-row > span:not(.rich-heading-icon) { flex:1; display:grid; gap:.15rem; min-inline-size:0; }
 .rich-popup .rich-menu-row strong { font-size:.86rem; font-weight:620; overflow-wrap:anywhere; }
 .rich-popup .rich-menu-row small { font-size:.73rem; line-height:1.2; color:var(--muted); overflow-wrap:anywhere; }
 .rich-popup .rich-menu-row .rich-icon { color:var(--muted); }
