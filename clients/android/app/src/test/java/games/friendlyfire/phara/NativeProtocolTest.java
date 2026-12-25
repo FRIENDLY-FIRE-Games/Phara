@@ -55,4 +55,12 @@ public class NativeProtocolTest {
         assertNull(NativeProtocol.sessionCookie("__Host-phara_session=bad; other=private"));
         assertNull(NativeProtocol.sessionCookie(null));
     }
+    @Test public void messengerServiceRequiresExactRouteAndRestoresWithoutWorkspaceMetadata(){
+        assertTrue(NativeProtocol.messengerContext(ORIGIN,ORIGIN+"/messenger/",true,true,"messenger"));
+        assertFalse(NativeProtocol.messengerContext(ORIGIN,ORIGIN+"/messenger/",true,true,"workspace"));
+        assertFalse(NativeProtocol.messengerContext(ORIGIN,ORIGIN+"/",true,true,"messenger"));
+        assertFalse(NativeProtocol.messengerContext(ORIGIN,ORIGIN+"/%6dessenger/",true,true,"messenger"));
+        assertFalse(NativeProtocol.messengerContext(ORIGIN,ORIGIN+"/messenger/",false,true,"messenger"));
+        NativeRegistry.Tab tab=new NativeRegistry.Tab("11111111-2222-3333-4444-555555555555");tab.spaceId=9;tab.messenger=true;assertEquals("/messenger/?nativeInstance="+tab.id,tab.route());
+    }
 }

@@ -4,7 +4,8 @@ import { launcherRequested, type ServiceSurface } from "./service-launcher.js";
 
 // Optional, narrow bridge supplied by the sandboxed native shell. Plain browsers
 // and older installed clients continue to run without this integration.
-type TabContext = { signedIn: boolean; service?: ServiceSurface; spaceId?: number; title?: string; emoji?: string; emojiPNG?:string };
+type NativeTabService=ServiceSurface|"messenger";
+type TabContext = { signedIn: boolean; service?: NativeTabService; spaceId?: number; title?: string; emoji?: string; emojiPNG?:string };
 type ShellSpace = { id: number; name: string; emoji?: string };
 type DesktopShell = {
   reportContext(context: TabContext): void | Promise<void>;
@@ -23,7 +24,7 @@ export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:b
   const desktop = native.pharaShell;
   const android = !desktop ? native.pharaShellAndroid : undefined;
   const available = Boolean(desktop || android);
-  let signedIn = false; let service: ServiceSurface = launcherRequested() ? "launcher" : "workspace";
+  let signedIn = false; let service: NativeTabService = launcherRequested() ? "launcher" : "workspace";
   let space: ShellSpace | undefined;
   let last = "";
   let iconKey="",iconPNG:string|undefined,iconGeneration=0;
@@ -66,6 +67,7 @@ export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:b
     const context: TabContext = {
       signedIn,
       ...(signedIn && service === "launcher" ? {service, title:"Приложения", emoji:""} : {}),
+      ...(signedIn && service === "messenger" ? {service, title:"Мессенджер", emoji:""} : {}),
       ...(signedIn && service === "workspace" ? {service} : {}),
       ...(signedIn && service === "workspace" && space ? {spaceId: space.id, title: space.name, emoji: isCustomEmoji(space.emoji??"") ? "🖼️" : space.emoji || "📁",...(iconPNG?{emojiPNG:iconPNG}:{})} : {}),
     };
@@ -117,7 +119,7 @@ export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:b
     available,
     get newTab() { return available && new URLSearchParams(location.search).get("nativeTab") === "new"; },
     setSignedIn(value: boolean) { signedIn = value; space = undefined; refreshIcon(); report(); },
-    setService(value: ServiceSurface) { service = value; refreshIcon(); report(); },
+    setService(value: NativeTabService) { service = value; refreshIcon(); report(); },
     setSpace(value?: ShellSpace) { space = value; refreshIcon(); if (signedIn && value && service === "workspace") restoreRoute(value.id); report(); },
     async prepareSessionEnd() {
       if (!available) return true;

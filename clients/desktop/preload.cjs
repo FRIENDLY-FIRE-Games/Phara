@@ -59,7 +59,7 @@ if(expected && location.origin===expected && location.protocol==="https:" && pro
   contextBridge.exposeInMainWorld("pharaShell",Object.freeze({
     reportContext:context=>{
       if(!context||typeof context.signedIn!=="boolean")return;
-      ipcRenderer.send("phara:tab-context",{signedIn:context.signedIn,...(context.signedIn&&context.service==="launcher"?{service:"launcher"}:{}),spaceId:Number.isSafeInteger(context.spaceId)?context.spaceId:undefined,
+      ipcRenderer.send("phara:tab-context",{signedIn:context.signedIn,...(context.signedIn&&["launcher","messenger"].includes(context.service)?{service:context.service}:{}),spaceId:Number.isSafeInteger(context.spaceId)?context.spaceId:undefined,
         title:typeof context.title==="string"?context.title.slice(0,400):undefined,emoji:typeof context.emoji==="string"?context.emoji.slice(0,64):undefined,
         emojiPNG:typeof context.emojiPNG==="string"&&context.emojiPNG.length<=8192?context.emojiPNG:undefined});
     },

@@ -336,7 +336,7 @@ ipcMain.on("phara:theme",(event,theme)=>{
 });
 ipcMain.on("phara:tab-context",(event,input)=>{
   const entry=maybeGuest(event);if(!entry)return;
-  let context;try{context=tabContext(input);}catch{return;}
+  let context;try{context=tabContext(input,event.senderFrame.url);}catch{return;}
   const imageChanged=entry.context?.emojiPNG!==context.emojiPNG;
   entry.context=context;if(!context.signedIn){revokeNativeVoice(entry);}
   // While signed out preserve the last safe workspace route for re-login; the displayed tab is still a login tab.
