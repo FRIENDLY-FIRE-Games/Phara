@@ -3,296 +3,403 @@ package games.friendlyfire.phara;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
-import android.content.pm.Signature;
 import android.graphics.Color;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
-import android.provider.Settings;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
-import android.webkit.WebResourceRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.ValueCallback;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
-import androidx.core.content.FileProvider;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.ProfileStore;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import org.json.JSONObject;
-import java.io.ByteArrayOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
+/** Trusted native chrome. Every WebView belongs to one validated server profile for its lifetime. */
 public final class MainActivity extends Activity {
-    private static final String ORIGIN = "https://phara.friendlyfire.games";
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private WebView web;
-    private boolean installing;
+    private static final int PICK_FILES=100,MAX_LIVE=12;
+    private static final int BACKGROUND=Color.rgb(17,19,23),BAR=Color.rgb(37,39,45),TEXT=Color.rgb(221,224,230),ACCENT=Color.rgb(83,143,255);
+    private final ExecutorService discovery=Executors.newSingleThreadExecutor();
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private final HashMap<String,LiveTab> live=new HashMap<>();
+    private final HashSet<String> validated=new HashSet<>();
+    private NativeRegistry registry;
+    private NativeUpdater updater;
+    private boolean multiProfile,preparing,probing,installGuard,legacyClearing;
+    private View installShield;
+    private long selectionGeneration;
+    private volatile boolean disposed;
+    private FrameLayout content;
+    private LinearLayout toolbar,tabs;
+    private HorizontalScrollView tabScroll;
+    private Button appMenu,serverMenu,plus;
+    private TextView originLabel;
+    private LiveTab visible;
+    private LiveTab pickerTab;
     private ValueCallback<Uri[]> chooseFiles;
-    private static final int PICK_FILES=100;
+    private long pickerGeneration;
+
+    private final class LiveTab {
+        final NativeRegistry.Server server;
+        final NativeRegistry.Tab tab;
+        final WebView view;
+        final CookieManager cookies;
+        volatile boolean alive=true;
+        volatile long generation;
+        volatile boolean signedIn;
+        boolean started,failed,knownContext;
+        JavaScriptReplyProxy shell;
+        String pending;
+        Consumer<Boolean> leave;
+        LiveTab(NativeRegistry.Server server,NativeRegistry.Tab tab,WebView view,CookieManager cookies){this.server=server;this.tab=tab;this.view=view;this.cookies=cookies;}
+        NativeUpdater.Source updateSource() {
+            long frame=generation;
+            return new NativeUpdater.Source() {
+                public String origin(){return server.origin;}
+                public CookieManager cookies(){return cookies;}
+                public boolean live(){return alive&&!disposed&&generation==frame;}
+                public boolean active(){return live()&&visible==LiveTab.this&&!preparing;}
+            };
+        }
+        void invalidate() {
+            generation++;signedIn=false;knownContext=false;shell=null;
+            completeLeave(false);
+        }
+        void completeLeave(boolean result) {
+            Consumer<Boolean> callback=leave;leave=null;pending=null;
+            if(callback!=null)callback.accept(result);
+        }
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.rgb(17,19,23));
-        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
-            androidx.core.graphics.Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.ime());
-            view.setPadding(bars.left,bars.top,bars.right,bars.bottom);
-            return insets;
-        });
-        web = new WebView(this);
-        web.setBackgroundColor(Color.rgb(17,19,23));
-        root.addView(web, new FrameLayout.LayoutParams(-1,-1));
-        setContentView(root);
-        WebSettings settings = web.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setJavaScriptCanOpenWindowsAutomatically(false);
-        settings.setSupportMultipleWindows(false);
-        settings.setSafeBrowsingEnabled(true);
+        // Observe the existing installation before querying any WebView feature or creating a view.
+        boolean previous=new File(getApplicationInfo().dataDir,"app_webview").isDirectory();
+        registry=new NativeRegistry(getSharedPreferences("native-servers",MODE_PRIVATE),previous);
+        updater=new NativeUpdater(this);
+        multiProfile=WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);
+        retryProfileDeletion();
+        if(registry.legacyClearPending)clearLegacy();
         WebView.setWebContentsDebuggingEnabled(false);
-        CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web,false);
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (chooseFiles != null) chooseFiles.onReceiveValue(null);
-                chooseFiles=callback;
-                try { startActivityForResult(params.createIntent(),PICK_FILES); }
-                catch(Exception error) { chooseFiles=null; callback.onReceiveValue(null); }
-                return true;
-            }
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BACKGROUND);
+        ViewCompat.setOnApplyWindowInsetsListener(root,(view,insets)-> {
+            androidx.core.graphics.Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.ime());
+            view.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;
         });
-        web.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return !allowed(request.getUrl());
-            }
-            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                root.removeView(view); view.destroy(); finish(); return true;
-            }
+        toolbar=new LinearLayout(this);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setBackgroundColor(BAR);toolbar.setPadding(dp(4),0,dp(4),0);
+        appMenu=button("⋮","Меню приложения");serverMenu=button("Сервер ▾","Выбрать сервер");plus=button("+","Новая вкладка");
+        toolbar.addView(appMenu,new LinearLayout.LayoutParams(dp(42),dp(44)));
+        serverMenu.setSingleLine(true);serverMenu.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        toolbar.addView(serverMenu,new LinearLayout.LayoutParams(0,dp(44),1));
+        toolbar.addView(plus,new LinearLayout.LayoutParams(dp(42),dp(44)));
+        root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(44)));
+        originLabel=new TextView(this);originLabel.setTextColor(TEXT);originLabel.setTextSize(11);originLabel.setSingleLine(true);originLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);originLabel.setPadding(dp(12),0,dp(12),dp(4));originLabel.setBackgroundColor(BAR);
+        root.addView(originLabel,new LinearLayout.LayoutParams(-1,-2));
+        tabs=new LinearLayout(this);tabs.setGravity(Gravity.CENTER_VERTICAL);tabs.setPadding(dp(4),0,dp(4),0);
+        tabScroll=new HorizontalScrollView(this);tabScroll.setHorizontalScrollBarEnabled(false);tabScroll.setBackgroundColor(BAR);tabScroll.addView(tabs,new FrameLayout.LayoutParams(-2,-2));
+        root.addView(tabScroll,new LinearLayout.LayoutParams(-1,dp(42)));
+        content=new FrameLayout(this);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+        appMenu.setOnClickListener(v->showApplicationMenu());serverMenu.setOnClickListener(v->showServerMenu());plus.setOnClickListener(v->newTab());
+        NativeRegistry.Server selected=registry.server(registry.active);
+        if(selected==null)chooser();else selectServer(selected);
+    }
+    private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
+    private Button button(String text,String description){Button b=new Button(this);b.setText(text);b.setContentDescription(description);b.setAllCaps(false);b.setTextColor(TEXT);b.setBackgroundColor(Color.TRANSPARENT);b.setPadding(dp(7),0,dp(7),0);b.setMinWidth(0);b.setMinimumWidth(0);return b;}
+    private void toast(String message){if(!disposed)Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
+    private void save(){if(!registry.save())toast("Не удалось записать список серверов.");}
+    private boolean supported(NativeRegistry.Server server){return NativeProtocol.profileSupported(multiProfile,server.origin,server.profile);}
+    private void detachVisible(){if(visible!=null){content.removeView(visible.view);visible.view.onPause();visible=null;}content.removeAllViews();}
+    private void screen(String message,String label,Runnable retry){
+        detachVisible();LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setGravity(Gravity.CENTER);box.setPadding(dp(24),dp(24),dp(24),dp(24));
+        TextView text=new TextView(this);text.setTextColor(TEXT);text.setTextSize(18);text.setGravity(Gravity.CENTER);text.setText(message);box.addView(text,new LinearLayout.LayoutParams(-1,-2));
+        if(retry!=null){Button b=button(label,label);b.setTextColor(ACCENT);b.setOnClickListener(v->retry.run());box.addView(b,new LinearLayout.LayoutParams(-1,dp(50)));}
+        content.addView(box,new FrameLayout.LayoutParams(-1,-1));renderToolbar();
+    }
+    private void chooser(){registry.active=null;screen("Выберите сервер Phara\n\nСначала добавьте адрес сервера, затем войдите в свой аккаунт.","Добавить сервер",this::promptServer);save();}
+    private void renderToolbar(){
+        NativeRegistry.Server server=registry.server(registry.active);
+        serverMenu.setText(server==null?"Сервер ▾":server.label+" ▾");originLabel.setText(server==null?"":server.origin);originLabel.setVisibility(server==null?View.GONE:View.VISIBLE);
+        plus.setEnabled(!preparing&&!probing&&!installGuard&&server!=null&&supported(server)&&server.tabs.size()<NativeRegistry.MAX_TABS);
+        appMenu.setEnabled(!preparing&&!probing&&!installGuard);serverMenu.setEnabled(!preparing&&!installGuard);
+        tabs.removeAllViews();tabScroll.setVisibility(server==null?View.GONE:View.VISIBLE);
+        if(server==null)return;
+        for(NativeRegistry.Tab tab:server.tabs) {
+            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+            boolean active=tab.id.equals(server.activeTab);row.setBackgroundColor(active?Color.rgb(55,58,66):BAR);
+            String title=tab.emoji.isEmpty()?tab.title:tab.emoji+" "+tab.title;
+            Button label=button(title,"Открыть "+tab.title);label.setTextSize(13);label.setMaxWidth(dp(190));label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setEnabled(!preparing&&!probing&&!installGuard);
+            label.setOnClickListener(v->activate(server,tab));row.addView(label,new LinearLayout.LayoutParams(-2,dp(40)));
+            Button close=button("×","Закрыть "+tab.title);close.setEnabled(!preparing&&!probing&&!installGuard);close.setTextSize(17);close.setOnClickListener(v->closeTab(server,tab));row.addView(close,new LinearLayout.LayoutParams(dp(35),dp(40)));
+            tabs.addView(row,new LinearLayout.LayoutParams(-2,dp(40)));
+        }
+    }
+    private void showApplicationMenu(){
+        String[] actions={"Обновить активную вкладку","Проверить обновления приложения","О приложении"};
+        new AlertDialog.Builder(this).setTitle("Phara").setItems(actions,(dialog,which)->{
+            if(which==2)new AlertDialog.Builder(this).setTitle("Phara").setMessage("Версия "+BuildConfig.VERSION_NAME).setPositiveButton("OK",null).show();
+            else if(visible==null)toast("Сначала откройте сервер.");
+            else if(which==1){if(!send(visible,newMessage("checkUpdates")))toast("Дождитесь загрузки страницы.");}
+            else {LiveTab tab=visible;prepareTabs(Collections.singletonList(tab),allowed->{if(allowed&&tab.alive){tab.failed=false;tab.view.reload();}else toast("Вкладка не готова к перезагрузке.");});}
+        }).show();
+    }
+    private void showServerMenu(){
+        ArrayList<String> labels=new ArrayList<>();ArrayList<NativeRegistry.Server> entries=new ArrayList<>(registry.servers);
+        for(NativeRegistry.Server server:entries)labels.add((server.id.equals(registry.active)?"✓ ":"")+server.label+"\n"+server.origin);
+        labels.add("+ Добавить сервер");if(registry.active!=null)labels.add("Удалить активный сервер");
+        new AlertDialog.Builder(this).setTitle("Серверы").setItems(labels.toArray(new String[0]),(dialog,which)->{
+            if(which<entries.size())selectServer(entries.get(which));else if(which==entries.size())promptServer();else removeServer(registry.server(registry.active));
+        }).show();
+    }
+    private void promptServer(){
+        if(preparing||probing||installGuard)return;
+        if(registry.servers.size()>=NativeRegistry.MAX_SERVERS){toast("Достигнут предел списка серверов.");return;}
+        EditText input=new EditText(this);input.setSingleLine(true);input.setHint("https://phara.example.com");input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        LinearLayout holder=new LinearLayout(this);holder.setPadding(dp(24),0,dp(24),0);holder.addView(input,new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Добавить сервер").setMessage("Введите HTTPS-адрес. Почту и пароль вы введёте только после проверки сервера.").setView(holder).setPositiveButton("Проверить",null).setNegativeButton("Отмена",null).create();
+        dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            final String origin;
+            try{origin=ServerAddress.canonical(input.getText().toString());}catch(Exception error){input.setError("Нужен корректный HTTPS-адрес без пути");return;}
+            NativeRegistry.Server existing=registry.origin(origin);if(existing!=null){dialog.dismiss();selectServer(existing);return;}
+            if(!multiProfile&&registry.legacyClearPending){input.setError("Подождите завершения очистки старой сессии");return;}
+            if(!multiProfile&&!ServerAddress.OFFICIAL.equals(origin)){input.setError("Обновите Android System WebView: изолированные профили не поддерживаются");return;}
+            dialog.dismiss();probeNew(origin);
+        }));dialog.show();
+
+    }
+    private void probeNew(String origin){
+        if(probing)return;probing=true;long request=++selectionGeneration;renderToolbar();toast("Проверяем сервер…");
+        discovery.execute(()->{
+            try{String label=ServerProbe.check(origin);runOnUiThread(()->{
+                if(disposed||request!=selectionGeneration)return;probing=false;renderToolbar();
+                new AlertDialog.Builder(this).setTitle("Подключиться к серверу?").setMessage(label+"\n"+origin+"\n\nПроверьте адрес перед вводом учётных данных.")
+                    .setPositiveButton("Подключиться",(d,w)->{NativeRegistry.Server server=registry.add(origin,label,!multiProfile);if(server==null){toast("Сервер уже добавлен или достигнут предел.");return;}validated.add(server.id);save();selectServer(server);})
+                    .setNegativeButton("Отмена",null).show();
+            });}catch(Exception error){runOnUiThread(()->{if(!disposed&&request==selectionGeneration){probing=false;renderToolbar();toast("Не удалось подтвердить HTTPS-сервер Phara. Проверьте адрес и сеть.");}});}
         });
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            WebViewCompat.addWebMessageListener(web,"pharaAndroid", Collections.singleton(ORIGIN),
-                (view,message,source,isMainFrame,reply) -> {
-                    if (!isMainFrame || !allowed(source) || view != web) return;
-                    handle(message.getData(),reply);
+    }
+    private void selectServer(NativeRegistry.Server server){
+        if(preparing||installGuard||disposed)return;registry.active=server.id;save();
+        if(!supported(server)){probing=false;++selectionGeneration;screen("Для этого сервера нужны изолированные профили. Обновите Android System WebView.",null,null);return;}
+        if(validated.contains(server.id)){probing=false;++selectionGeneration;activate(server,server.selected());return;}
+        probing=true;long request=++selectionGeneration;screen("Проверяем "+server.origin+"…",null,null);
+        discovery.execute(()->{
+            try{String label=ServerProbe.check(server.origin);runOnUiThread(()->{
+                if(disposed||request!=selectionGeneration)return;validated.add(server.id);server.label=label;probing=false;activate(server,server.selected());
+            });}catch(Exception error){runOnUiThread(()->{
+                if(disposed||request!=selectionGeneration)return;probing=false;
+                if(error instanceof ServerProbe.LegacyNotFound&&NativeRegistry.LEGACY.equals(server.profile)&&ServerAddress.OFFICIAL.equals(server.origin)&&NativeProtocol.sessionCookie(CookieManager.getInstance().getCookie(server.origin))!=null){
+                    // Existing installed client may encounter an older official server; only that exact origin has this exception.
+                    validated.add(server.id);activate(server,server.selected());
+                }else screen("Сервер недоступен или несовместим.\n"+server.origin,"Повторить",()->selectServer(server));
+            });}
+        });
+    }
+    private void activate(NativeRegistry.Server server,NativeRegistry.Tab tab){
+        if(tab==null||disposed||installGuard||!supported(server)||!validated.contains(server.id))return;
+        registry.active=server.id;server.activeTab=tab.id;save();
+        LiveTab item=live.get(tab.id);
+        if(item==null){
+            if(live.size()>=MAX_LIVE){screen("Слишком много открытых страниц. Закройте несколько вкладок и повторите.","Повторить",()->activate(server,tab));return;}
+            try{item=createView(server,tab);}catch(Exception error){screen("Не удалось открыть изолированный профиль сервера.","Повторить",()->activate(server,tab));return;}
+        }
+        if(item.failed){failedTab(item,"Сервер недоступен. Проверьте подключение.");return;}
+        showLive(item);renderToolbar();
+    }
+    private void failedTab(LiveTab item,String message){
+        screen(message+"\n"+item.server.origin,"Повторить",()->{
+            if(!item.alive){activate(item.server,item.tab);return;}
+            item.failed=false;activate(item.server,item.tab);item.view.loadUrl(item.server.origin+item.tab.route());
+        });
+    }
+    private void showLive(LiveTab item){
+        if(visible==item)return;detachVisible();visible=item;content.addView(item.view,new FrameLayout.LayoutParams(-1,-1));item.view.onResume();
+    }
+    private void newTab(){NativeRegistry.Server s=registry.server(registry.active);if(s==null||preparing||probing||installGuard)return;if(live.size()>=MAX_LIVE){toast("Закройте несколько открытых вкладок.");return;}NativeRegistry.Tab tab=s.addTab(true);if(tab!=null)activate(s,tab);}
+    private LiveTab createView(NativeRegistry.Server server,NativeRegistry.Tab tab) throws Exception {
+        WebView view=new WebView(this);
+        try {
+            boolean legacy=NativeRegistry.LEGACY.equals(server.profile);
+            if(legacy&&registry.legacyClearPending)throw new SecurityException("legacy cleanup pending");
+            if(!legacy){if(!multiProfile)throw new SecurityException("profile unsupported");WebViewCompat.setProfile(view,server.profile);}
+            CookieManager cookies=multiProfile?WebViewCompat.getProfile(view).getCookieManager():CookieManager.getInstance();
+            LiveTab item=new LiveTab(server,tab,view,cookies);
+            cookies.setAcceptCookie(true);cookies.setAcceptThirdPartyCookies(view,false);
+            view.setBackgroundColor(BACKGROUND);WebSettings settings=view.getSettings();
+            settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+            settings.setJavaScriptCanOpenWindowsAutomatically(false);settings.setSupportMultipleWindows(false);settings.setSafeBrowsingEnabled(true);
+            view.setWebChromeClient(new WebChromeClient(){
+                @Override public boolean onShowFileChooser(WebView sender,ValueCallback<Uri[]> callback,FileChooserParams params){
+                    if(!item.alive||visible!=item||!ServerAddress.sameOrigin(server.origin,sender.getUrl())){callback.onReceiveValue(null);return true;}
+                    if(chooseFiles!=null)chooseFiles.onReceiveValue(null);chooseFiles=callback;pickerTab=item;pickerGeneration=item.generation;
+                    try{startActivityForResult(params.createIntent(),PICK_FILES);}catch(Exception error){chooseFiles=null;pickerTab=null;callback.onReceiveValue(null);}return true;
+                }
+            });
+            view.setWebViewClient(new WebViewClient(){
+                @Override public boolean shouldOverrideUrlLoading(WebView sender,WebResourceRequest request){return !ServerAddress.sameOrigin(server.origin,request.getUrl().toString());}
+                @Override public WebResourceResponse shouldInterceptRequest(WebView sender,WebResourceRequest request){
+                    String url=request.getUrl().toString();
+                    // Allow only local transient blob/data, never an HTTP request to another origin.
+                    if(!ServerAddress.sameOrigin(server.origin,url)&&!url.startsWith("blob:")&&!url.startsWith("data:"))
+                        return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
+                    return null;
+                }
+                @Override public void onPageStarted(WebView sender,String url,android.graphics.Bitmap icon){
+                    item.invalidate();item.started=true;item.failed=false;
+                    if(!ServerAddress.sameOrigin(server.origin,url)){sender.stopLoading();item.failed=true;if(visible==item)failedTab(item,"Переход за пределы сервера заблокирован.");}
+                }
+                @Override public void onReceivedError(WebView sender,WebResourceRequest request,WebResourceError error){if(request.isForMainFrame()){item.failed=true;item.invalidate();if(visible==item)failedTab(item,"Сервер недоступен. Проверьте подключение.");}}
+                @Override public boolean onRenderProcessGone(WebView sender,RenderProcessGoneDetail detail){
+                    boolean wasVisible=visible==item;destroyView(item);
+                    if(wasVisible)screen("Страница остановлена. Остальные вкладки сохранены.","Восстановить",()->activate(server,tab));return true;
+                }
+            });
+            if(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)){
+                WebViewCompat.addWebMessageListener(view,"pharaAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
+                    if(validFrame(item,sender,origin,main))updater.handle(item.updateSource(),message.getData(),reply);
                 });
-        } else {
-            new AlertDialog.Builder(this).setTitle("Phara").setMessage("Обновите Android System WebView для поддержки обновлений приложения.")
-                    .setPositiveButton("OK",null).show();
-        }
-        web.loadUrl(ORIGIN + "/");
+                WebViewCompat.addWebMessageListener(view,"pharaShellAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
+                    if(validFrame(item,sender,origin,main))handleShell(item,message.getData(),reply);
+                });
+            }else toast("Обновите Android System WebView для вкладок и обновлений.");
+            live.put(tab.id,item);view.loadUrl(server.origin+tab.route());return item;
+        }catch(Exception error){view.destroy();throw error;}
     }
-
-    private static boolean allowed(Uri uri) {
-        return uri != null && "https".equals(uri.getScheme()) && "phara.friendlyfire.games".equals(uri.getHost()) &&
-                (uri.getPort() == -1 || uri.getPort() == 443) && uri.getUserInfo() == null;
-    }
-
-    private void handle(String data, JavaScriptReplyProxy reply) {
-        if (data == null || data.length() > 4096) return;
+    private boolean validFrame(LiveTab item,WebView view,Uri source,boolean main){return item.alive&&view==item.view&&source!=null&&NativeProtocol.validFrame(item.server.origin,source.toString(),view.getUrl(),main);}
+    private static JSONObject newMessage(String action){try{return new JSONObject().put("action",action);}catch(Exception ignored){return new JSONObject();}}
+    private boolean send(LiveTab tab,JSONObject message){try{if(!tab.alive||tab.shell==null)return false;tab.shell.postMessage(message.toString());return true;}catch(Exception ignored){return false;}}
+    private void handleShell(LiveTab item,String data,JavaScriptReplyProxy reply){
+        if(data==null||data.length()>4096)return;
         try {
-            JSONObject request = new JSONObject(data);
-            String id = request.getString("id"), action = request.getString("action");
-            if (!id.matches("[0-9a-f-]{36}")) return;
-            if ("info".equals(action)) {
-                respond(reply,id,new JSONObject().put("platform","android").put("version",BuildConfig.VERSION_NAME)
-                    .put("build",BuildConfig.VERSION_CODE),null);
-            } else if ("install".equals(action)) {
-                String expected = request.getString("version");
-                if (!expected.matches("1[.]0[.][1-9][0-9]{0,9}") || installing) {
-                    respond(reply,id,null,"invalid-version"); return;
-                }
-                installing = true;
-                UpdateReporter reporter = new UpdateReporter(id,reply,request.optBoolean("progress",false));
-                executor.execute(() -> prepare(expected,id,reply,reporter));
+            JSONObject request=new JSONObject(data);String action=request.optString("action");
+            if("context".equals(action)){
+                JSONObject context=request.getJSONObject("context");if(!(context.opt("signedIn") instanceof Boolean))return;
+                boolean now=context.getBoolean("signedIn");
+                boolean newLogin=item.knownContext&&!item.signedIn&&now;
+                if(item.knownContext&&item.signedIn&&!now)item.generation++;
+                item.shell=reply;item.signedIn=now;item.knownContext=true;
+                if(newLogin)for(LiveTab other:live.values())if(other!=item&&other.server==item.server){other.generation++;send(other,newMessage("sessionInvalidated"));}
+                item.tab.title=item.signedIn?ServerProbe.label(context.optString("title"),"Новая вкладка"):"Вход";
+                if(item.signedIn)item.tab.spaceId=Math.max(0,context.optLong("spaceId",0));
+                item.tab.emoji=item.signedIn?NativeRegistry.boundedEmoji(context.optString("emoji")):"";
+                if(item.tab.spaceId>0)item.tab.directory=false;save();if(item.server.id.equals(registry.active))renderToolbar();
+            }else if("prepareLeaveResult".equals(action)){
+                if(item.shell!=null&&item.pending!=null&&item.pending.equals(request.optString("id"))&&request.opt("allowed") instanceof Boolean)item.completeLeave(request.getBoolean("allowed"));
+            }else if("prepareSessionEnd".equals(action)){
+                String id=request.optString("id");if(!ServerAddress.validId(id)||item.shell==null)return;long generation=item.generation;
+                ArrayList<LiveTab> other=new ArrayList<>();for(LiveTab tab:live.values())if(tab!=item&&tab.server==item.server)other.add(tab);
+                prepareTabs(other,allowed->{if(item.alive&&item.generation==generation)try{reply.postMessage(new JSONObject().put("action","prepareSessionEndResult").put("id",id).put("allowed",allowed).toString());}catch(Exception ignored){}});
+            }else if("sessionEnded".equals(action)&&item.shell!=null){
+                item.signedIn=false;item.generation++;save();
+                for(LiveTab other:live.values())if(other!=item&&other.server==item.server){other.generation++;send(other,newMessage("sessionInvalidated"));}
             }
-        } catch (Exception ignored) { /* Malformed messages cannot trigger installation. */ }
+        }catch(Exception ignored){/* Reject unexpected guest inputs. */}
     }
-
-    private final class UpdateReporter {
-        private final String id;
-        private final JavaScriptReplyProxy reply;
-        private final boolean enabled;
-        private long lastReport;
-        UpdateReporter(String id,JavaScriptReplyProxy reply,boolean enabled) {
-            this.id=id; this.reply=reply; this.enabled=enabled;
-        }
-        void stage(String stage) { report(stage,-1,-1); }
-        void report(String stage,long received,long total) {
-            if (!enabled) return; // Old web clients expect one terminal response only.
-            long now=System.nanoTime();
-            if ("downloading".equals(stage) && received!=0 && received!=total && now-lastReport<100_000_000L) return;
-            lastReport=now;
-            runOnUiThread(() -> {
-                try {
-                    if (isFinishing() || isDestroyed()) return;
-                    JSONObject progress=new JSONObject().put("stage",stage);
-                    if (total>0) progress.put("received",received).put("total",total);
-                    reply.postMessage(new JSONObject().put("id",id).put("progress",progress).toString());
-                } catch (Exception ignored) { /* Stale frame; verification continues. */ }
-            });
-        }
+    private void prepareOne(LiveTab tab,Consumer<Boolean> result){
+        if(!tab.alive||!tab.started||tab.failed){result.accept(true);return;}
+        if(tab.shell==null){result.accept(false);return;}
+        if(tab.leave!=null){result.accept(false);return;}
+        String id=UUID.randomUUID().toString();tab.pending=id;tab.leave=result;
+        try{
+            if(!send(tab,new JSONObject().put("action","prepareLeave").put("id",id))){tab.completeLeave(false);return;}
+            handler.postDelayed(()->{if(id.equals(tab.pending))tab.completeLeave(false);},30000);
+        }catch(Exception error){tab.completeLeave(false);}
     }
-
-    private void prepare(String expected,String id,JavaScriptReplyProxy reply,UpdateReporter reporter) {
+    private void prepareTabs(java.util.List<LiveTab> targets,Consumer<Boolean> result){
+        if(preparing||installGuard||disposed){result.accept(false);return;}preparing=true;renderToolbar();
+        LiveTab original=visible;
+        Consumer<Boolean> complete=allowed->{preparing=false;if(!disposed){if(original!=null&&original.alive)showLive(original);renderToolbar();}result.accept(allowed&&!disposed);};
+        prepareNext(targets,0,complete);
+    }
+    private void prepareNext(java.util.List<LiveTab> targets,int index,Consumer<Boolean> result){
+        if(index==targets.size()){result.accept(true);return;}LiveTab tab=targets.get(index);
+        if(tab.alive)showLive(tab);
+        prepareOne(tab,allowed->{if(allowed)prepareNext(targets,index+1,result);else result.accept(false);});
+    }
+    void prepareAllForInstall(Consumer<Boolean> result){prepareTabs(new ArrayList<>(live.values()),allowed->{
+        if(allowed&&!disposed){
+            installGuard=true;installShield=new View(this);installShield.setClickable(true);installShield.setFocusable(true);
+            content.addView(installShield,new FrameLayout.LayoutParams(-1,-1));renderToolbar();
+        }
+        result.accept(allowed&&!disposed);
+    });}
+    void releaseInstallGuard(){if(!installGuard)return;installGuard=false;if(installShield!=null){content.removeView(installShield);installShield=null;}if(!disposed)renderToolbar();}
+    private void closeTab(NativeRegistry.Server server,NativeRegistry.Tab tab){
+        LiveTab item=live.get(tab.id);prepareTabs(item==null?Collections.emptyList():Collections.singletonList(item),allowed->{
+            if(!allowed){toast("Сначала сохраните изменения вкладки.");return;}boolean selected=tab.id.equals(server.activeTab);
+            if(item!=null)destroyView(item);server.tabs.remove(tab);save();if(selected)activate(server,server.selected());else renderToolbar();
+        });
+    }
+    private void removeServer(NativeRegistry.Server server){
+        if(server==null)return;
+        new AlertDialog.Builder(this).setTitle("Удалить сервер?").setMessage(server.label+"\n"+server.origin+"\nЛокальные вкладки и сессия сервера будут удалены. Данные на сервере останутся.")
+            .setPositiveButton("Удалить",(d,w)->{
+                ArrayList<LiveTab> targets=new ArrayList<>();for(LiveTab item:live.values())if(item.server==server)targets.add(item);
+                prepareTabs(targets,allowed->{if(!allowed){toast("Сначала сохраните изменения.");return;}
+                    boolean legacy=NativeRegistry.LEGACY.equals(server.profile);
+                    if(legacy){registry.legacyClearPending=true;save();for(LiveTab target:targets)target.view.clearCache(true);}
+                    for(LiveTab target:targets)destroyView(target);registry.servers.remove(server);validated.remove(server.id);
+                    if(!legacy)registry.deletePending.add(server.profile);registry.active=registry.servers.isEmpty()?null:registry.servers.get(0).id;save();retryProfileDeletion();if(legacy)clearLegacy();
+                    NativeRegistry.Server next=registry.server(registry.active);if(next==null)chooser();else selectServer(next);
+                });
+            }).setNegativeButton("Отмена",null).show();
+    }
+    private void clearLegacy(){
+        if(legacyClearing||!registry.legacyClearPending)return;
+        legacyClearing=true;
         try {
-            reporter.stage("checking");
-            JSONObject meta = new JSONObject(readBounded("/api/client-releases/android"));
-            ReleaseVerifier release = new ReleaseVerifier(meta.getString("platform"),meta.getString("version"),meta.getInt("build"),
-                meta.getLong("size"),meta.getString("sha256"),meta.getString("signature"),meta.getString("downloadPath"));
-            release.validate(expected,BuildConfig.VERSION_CODE,BuildConfig.RELEASE_PUBLIC_KEY);
-            reporter.stage("confirming");
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) { installing=false; return; }
-                new AlertDialog.Builder(this).setTitle("Обновление Phara")
-                    .setMessage("Установить Phara " + release.version + "? Текущая версия: " + BuildConfig.VERSION_NAME + ".")
-                    .setPositiveButton("Установить",(dialog,which) -> {
-                        if (!getPackageManager().canRequestPackageInstalls()) {
-                            try {
-                                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));
-                                finishUpdate(reply,id,"permission",null);
-                            } catch (Exception error) { finishUpdate(reply,id,null,"permission"); }
-                        } else executor.execute(() -> download(release,id,reply,reporter));
-                    })
-                    .setNegativeButton("Позже",(dialog,which) -> finishUpdate(reply,id,"cancelled",null))
-                    .setOnCancelListener(dialog -> finishUpdate(reply,id,"cancelled",null)).show();
+            // Default profile was exclusively reserved for the official server; it is never used for another origin.
+            WebStorage.getInstance().deleteAllData();WebView cleanup=new WebView(this);cleanup.clearCache(true);cleanup.destroy();
+            CookieManager manager=CookieManager.getInstance();manager.removeAllCookies(ignored->{
+                try{manager.flush();registry.legacyClearPending=false;save();}catch(Exception error){toast("Очистка старого профиля будет продолжена после перезапуска.");}finally{legacyClearing=false;}
             });
-        } catch (Exception error) { runOnUiThread(() -> finishUpdate(reply,id,null,sessionError(error,"release-unavailable"))); }
+        }catch(Exception error){legacyClearing=false;toast("Очистка старого профиля будет продолжена после перезапуска.");}
     }
-
-    private HttpURLConnection request(String path) throws Exception {
-        if (!path.startsWith("/api/")) throw new SecurityException("invalid path");
-        URL url = new URL(ORIGIN+path);
-        if (!allowed(Uri.parse(url.toString()))) throw new SecurityException("invalid origin");
-        String raw = CookieManager.getInstance().getCookie(ORIGIN);
-        String session = null;
-        if (raw != null) for (String cookie : raw.split(";")) {
-            String value = cookie.trim();
-            if (value.matches("__Host-phara_session=[A-Za-z0-9_-]{43}")) { session=value; break; }
-        }
-        if (session == null) throw new SecurityException("session-expired");
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setInstanceFollowRedirects(false);
-        conn.setConnectTimeout(15000); conn.setReadTimeout(60000);
-        conn.setRequestProperty("Cookie",session);
-        conn.setRequestProperty("Cache-Control","no-store");
-        conn.setRequestProperty("Accept-Encoding","identity");
-        int status=conn.getResponseCode();
-        if (status != 200) {
-            conn.disconnect();
-            throw new SecurityException(status == 401 || status == 403 ? "session-expired" : "release unavailable");
-        }
-        return conn;
+    private void retryProfileDeletion(){
+        if(!multiProfile)return;
+        for(String profile:new ArrayList<>(registry.deletePending))try{
+            if(ProfileStore.getInstance().deleteProfile(profile)||!ProfileStore.getInstance().getAllProfileNames().contains(profile))registry.deletePending.remove(profile);
+        }catch(Exception ignored){/* Profile may still be loaded until the next process start; never reuse this ID. */}
+        save();if(!registry.deletePending.isEmpty())toast("Удалённые профили недоступны; очистка продолжится после перезапуска приложения.");
     }
-    private String readBounded(String path) throws Exception {
-        HttpURLConnection conn = request(path);
-        try (InputStream input=conn.getInputStream(); ByteArrayOutputStream output=new ByteArrayOutputStream()) {
-            byte[] buffer=new byte[4096]; int n;
-            while((n=input.read(buffer))!=-1) {
-                if(output.size()+n>16384) throw new SecurityException("metadata too large");
-                output.write(buffer,0,n);
-            }
-            return output.toString("UTF-8");
-        } finally { conn.disconnect(); }
+    private void destroyView(LiveTab item){
+        item.alive=false;item.invalidate();if(pickerTab==item&&chooseFiles!=null){chooseFiles.onReceiveValue(null);chooseFiles=null;pickerTab=null;}
+        if(visible==item)detachVisible();live.remove(item.tab.id);try{item.cookies.flush();}catch(Exception ignored){}item.view.destroy();
     }
-
-    private void download(ReleaseVerifier release,String id,JavaScriptReplyProxy reply,UpdateReporter reporter) {
-        File apk=null;
-        try {
-            File dir=new File(getCacheDir(),"updates");
-            if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("cache unavailable");
-            apk=File.createTempFile("phara-",".apk",dir);
-            reporter.report("downloading",0,release.size);
-            HttpURLConnection conn=request(release.downloadPath);
-            try {
-                long length=conn.getContentLengthLong();
-                if(length!=-1 && length!=release.size) throw new SecurityException("invalid size");
-                try(InputStream input=conn.getInputStream(); FileOutputStream output=new FileOutputStream(apk)) {
-                    release.copyVerified(input,output,received -> reporter.report("downloading",received,release.size),() -> reporter.stage("verifying"));
-                }
-            } finally { conn.disconnect(); }
-            verifyPackage(apk,release.build);
-            readBounded("/api/auth/session");
-            reporter.stage("ready");
-            final File downloaded=apk;
-            runOnUiThread(() -> {
-                try {
-                    if (isFinishing() || isDestroyed() || !allowed(Uri.parse(web.getUrl()))) throw new SecurityException("view closed");
-                    CookieManager.getInstance().flush();
-                    Uri uri=FileProvider.getUriForFile(this,getPackageName()+".updates",downloaded);
-                    Intent install=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    reporter.stage("installing");
-                    startActivity(install);
-                    finishUpdate(reply,id,"started",null);
-                } catch(Exception error) { downloaded.delete(); finishUpdate(reply,id,null,"install-failed"); }
-            });
-        } catch(Exception error) {
-            if(apk!=null) apk.delete();
-            runOnUiThread(() -> finishUpdate(reply,id,null,sessionError(error,"download-failed")));
-        }
-    }
-
-    @SuppressWarnings("deprecation") private void verifyPackage(File apk,int build) throws Exception {
-        PackageManager manager=getPackageManager();
-        int flags=Build.VERSION.SDK_INT>=28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
-        PackageInfo archive=manager.getPackageArchiveInfo(apk.getAbsolutePath(),flags);
-        PackageInfo current=manager.getPackageInfo(getPackageName(),flags);
-        if (archive==null || !getPackageName().equals(archive.packageName) ||
-            (Build.VERSION.SDK_INT>=28 ? archive.getLongVersionCode() : archive.versionCode)!=build) throw new SecurityException("invalid package");
-        Signature[] a=Build.VERSION.SDK_INT>=28 ? archive.signingInfo.getApkContentsSigners() : archive.signatures;
-        Signature[] b=Build.VERSION.SDK_INT>=28 ? current.signingInfo.getApkContentsSigners() : current.signatures;
-        if(a==null || b==null || !Arrays.equals(a,b)) throw new SecurityException("signer mismatch");
-    }
-
-    private static String sessionError(Exception error,String fallback) {
-        return "session-expired".equals(error.getMessage()) ? "session-expired" : fallback;
-    }
-    private void finishUpdate(JavaScriptReplyProxy reply,String id,String status,String error) {
-        installing=false;
-        try { respond(reply,id,status==null?null:new JSONObject().put("status",status),error); }
-        catch(Exception ignored) { }
-    }
-    private void respond(JavaScriptReplyProxy reply,String id,JSONObject result,String error) {
-        try {
-            JSONObject out=new JSONObject().put("id",id);
-            if(error!=null) out.put("error",error); else out.put("result",result);
-            reply.postMessage(out.toString());
-        } catch(Exception ignored) { /* The original frame may have navigated. */ }
-    }
-
-    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
-        super.onActivityResult(requestCode,resultCode,data);
-        if(requestCode==PICK_FILES && chooseFiles!=null) {
-            ValueCallback<Uri[]> callback=chooseFiles; chooseFiles=null;
-            callback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode,data));
-        }
-    }
-
-    @Override protected void onPause() { CookieManager.getInstance().flush(); super.onPause(); }
-    @Override public void onBackPressed() {
-        if (web!=null && web.canGoBack()) web.goBack(); else super.onBackPressed();
-    }
-    @Override protected void onDestroy() {
-        if(chooseFiles!=null) { chooseFiles.onReceiveValue(null); chooseFiles=null; }
-        executor.shutdownNow(); super.onDestroy();
-    }
+    void flushProfiles(){HashSet<CookieManager> managers=new HashSet<>();for(LiveTab item:live.values())if(managers.add(item.cookies))try{item.cookies.flush();}catch(Exception ignored){}}
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(requestCode==PICK_FILES&&chooseFiles!=null){ValueCallback<Uri[]> callback=chooseFiles;boolean valid=pickerTab!=null&&pickerTab.alive&&pickerGeneration==pickerTab.generation;chooseFiles=null;pickerTab=null;callback.onReceiveValue(valid?WebChromeClient.FileChooserParams.parseResult(resultCode,data):null);}}
+    @Override protected void onPause(){flushProfiles();save();if(visible!=null)visible.view.onPause();super.onPause();}
+    @Override protected void onResume(){super.onResume();if(visible!=null)visible.view.onResume();}
+    @Override public void onBackPressed(){if(preparing||probing||installGuard)return;LiveTab active=visible;if(active!=null&&active.view.canGoBack()){prepareTabs(Collections.singletonList(active),allowed->{if(allowed&&active.alive)active.view.goBack();});}else prepareTabs(new ArrayList<>(live.values()),allowed->{if(allowed)finish();else toast("Сначала сохраните изменения вкладок.");});}
+    @Override protected void onDestroy(){disposed=true;selectionGeneration++;handler.removeCallbacksAndMessages(null);save();discovery.shutdownNow();updater.destroy();for(LiveTab tab:new ArrayList<>(live.values()))destroyView(tab);releaseInstallGuard();super.onDestroy();}
 }
