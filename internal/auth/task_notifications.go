@@ -53,7 +53,8 @@ func (s *Service) listTaskNotifications(w http.ResponseWriter, r *http.Request) 
 		}
 		rows, err := tx.Query(ctx, `SELECT id, space_id, task_id, number, title, kind, created_at, read_at, comment_id, to_char(deadline_date,'YYYY-MM-DD')
 			FROM phara_visible_task_notifications WHERE account_id=$1 AND ($2::bigint IS NULL OR id<$2)
-			ORDER BY id DESC LIMIT $3`, account.ID, before, taskNotificationPageSize+1)
+			AND (NOT $3::boolean OR read_at IS NULL)
+			ORDER BY id DESC LIMIT $4`, account.ID, before, query.Get("unread") == "1", taskNotificationPageSize+1)
 		if err != nil {
 			return err
 		}
@@ -94,6 +95,24 @@ func (s *Service) markTaskNotificationRead(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	respond(w, http.StatusOK, map[string]bool{"read": true})
+}
+
+// Bulk marking uses the same visibility predicate as a single notification; it
+// also covers unread rows beyond the current page and never touches other users.
+func (s *Service) markAllTaskNotificationsRead(w http.ResponseWriter, r *http.Request) {
+	account, ok := s.requireAccount(w, r)
+	if !ok {
+		return
+	}
+	result, err := s.db.Exec(r.Context(), `UPDATE phara_task_notifications n SET read_at=$2
+		WHERE n.account_id=$1 AND n.read_at IS NULL AND EXISTS (
+			SELECT 1 FROM phara_visible_task_notifications v WHERE v.id=n.id AND v.account_id=n.account_id
+		)`, account.ID, s.now())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	respond(w, http.StatusOK, map[string]int64{"read": result.RowsAffected()})
 }
 
 func (s *Service) setTaskNotificationPreference(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {

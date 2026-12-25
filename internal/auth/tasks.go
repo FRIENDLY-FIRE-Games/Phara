@@ -135,6 +135,7 @@ func (s *Service) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/tasks/search", s.findTasks)
 	mux.HandleFunc("GET /api/task-notifications", s.listTaskNotifications)
 	mux.HandleFunc("PUT /api/task-notifications/{notification}/read", s.sameOrigin(s.markTaskNotificationRead))
+	mux.HandleFunc("PUT /api/task-notifications/read-all", s.sameOrigin(s.markAllTaskNotificationsRead))
 	mux.HandleFunc("GET /api/spaces/{space}/tasks", s.listTasks)
 	s.registerTaskBulk(mux)
 	mux.HandleFunc("POST /api/spaces/{space}/task-date-fields", s.sameOrigin(s.saveTaskField))

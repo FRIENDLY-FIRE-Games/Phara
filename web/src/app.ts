@@ -144,7 +144,7 @@ const workspace = setupWorkspaceView(view => {
 });
 const settingsPages = setupSettingsPages();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs);
-const taskNotifications = setupTaskNotifications(api, (space, task, comment) => openTaskFromView("notifications", space, task, comment));
+const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current));
 const library = new Library(api, () => workspace.open("documents", true), id => {
   workspace.open("tasks", true);
   tasks.showCard(id);
@@ -269,10 +269,10 @@ async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentL
   if (link && !accessible && spaceView === state) message.textContent = "Документ недоступен.";
 }
 
-async function openTaskFromView(view: "notifications" | "search" | "tasks", spaceID: number, taskID: number, commentId?: number) {
+async function openTaskFromView(view: View, spaceID: number, taskID: number, commentId?: number, current = () => true) {
   const state = spaceView;
   const id = String(spaceID);
-  const stillOpen = () => spaceView === state && account.dataset.activeView === view;
+  const stillOpen = () => current() && spaceView === state && account.dataset.activeView === view;
   if (!tasksEnabled || !state || !stillOpen()) return;
   if (state.loaded !== id) {
     const request = state.request;

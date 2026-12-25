@@ -15,6 +15,16 @@ type TaskNotification = {
 
 type NotificationPage = { unread: number; notifications?: TaskNotification[]; next: number | null };
 type API = <T>(route: string, body?: Record<string, unknown>, method?: string) => Promise<T>;
+type Surface = {
+  root: HTMLElement;
+  list: HTMLUListElement;
+  filter: HTMLInputElement;
+  readAll: HTMLButtonElement;
+  refresh: HTMLButtonElement;
+  more: HTMLButtonElement;
+  empty: HTMLElement;
+  feedback: HTMLElement;
+};
 
 const route = "/api/task-notifications";
 const labels: Record<TaskNotification["kind"], string> = {
@@ -25,135 +35,280 @@ const labels: Record<TaskNotification["kind"], string> = {
   "deadline-soon": "Напоминание о сроке",
   "deadline-overdue": "Срок просрочен",
 };
+const symbols: Record<TaskNotification["kind"], string> = {
+  assigned: "→", status: "↔", comment: "≡", mention: "@", "deadline-soon": "◷", "deadline-overdue": "!",
+};
 const dateFormat = new Intl.DateTimeFormat("ru", { dateStyle: "medium", timeStyle: "short" });
 
-export function setupTaskNotifications(api: API, openTask: (space: number, task: number, comment?: number) => Promise<void>) {
+export function setupTaskNotifications(api: API, openTask: (space: number, task: number, comment: number | undefined, current: () => boolean) => Promise<void>) {
   const badge = document.querySelector<HTMLElement>("#task-notification-count")!;
-  const shortcut = badge.closest("button")!;
-  const empty = document.querySelector<HTMLElement>("#task-notification-empty")!;
-  const feedback = document.querySelector<HTMLElement>("#task-notification-feedback")!;
-  const list = document.querySelector<HTMLUListElement>("#task-notification-list")!;
-  const more = document.querySelector<HTMLButtonElement>("#task-notification-more")!;
-  const refresh = document.querySelector<HTMLButtonElement>("#task-notification-refresh")!;
+  const shortcut = document.querySelector<HTMLButtonElement>("#task-notification-toggle")!;
+  const control = document.querySelector<HTMLElement>("#task-notification-control")!;
+  const popup = document.querySelector<HTMLElement>("#task-notification-popover")!;
+  const surfaces: Surface[] = Array.from(document.querySelectorAll<HTMLElement>("[data-notification-surface]")).map(root => ({
+    root,
+    list: root.querySelector("[data-notification-list]")!,
+    filter: root.querySelector("[data-notification-filter]")!,
+    readAll: root.querySelector("[data-notification-read-all]")!,
+    refresh: root.querySelector("[data-notification-refresh]")!,
+    more: root.querySelector("[data-notification-more]")!,
+    empty: root.querySelector("[data-notification-empty]")!,
+    feedback: root.querySelector("[data-notification-feedback]")!,
+  }));
+  // One model and request lifecycle for both the compact inbox and the full page.
   let signedIn = false;
-  let visible = false;
+  let pageActive = false;
   let session = 0;
-  let view = 0;
+  let interaction = 0;
   let countRequest = 0;
   let listRequest = 0;
+  let unread = 0;
+  let unreadOnly = false;
+  let notes: TaskNotification[] = [];
   let next: number | null = null;
+  let loaded = false;
+  let loading = false;
+  let mutating = false;
+  let feedback = "";
+  const visible = () => pageActive || !popup.hidden;
 
-  function showCount(unread: number) {
+  function renderControls() {
     badge.hidden = unread === 0;
     badge.textContent = unread > 99 ? "99+" : String(unread);
     shortcut.setAttribute("aria-label", unread ? `Уведомления, непрочитанных ${unread}` : "Уведомления");
+    for (const surface of surfaces) {
+      surface.filter.checked = unreadOnly;
+      surface.filter.disabled = mutating;
+      surface.readAll.disabled = mutating || loading || unread === 0;
+      surface.refresh.disabled = mutating || loading;
+      surface.more.disabled = mutating || loading;
+      surface.more.hidden = next === null;
+      surface.feedback.textContent = feedback;
+      surface.empty.hidden = notes.length !== 0 || (!loaded && !loading);
+      surface.empty.textContent = loading ? "Загружаем уведомления…" : unreadOnly ? "Непрочитанных уведомлений нет." : "Уведомлений пока нет.";
+      surface.list.setAttribute("aria-busy", String(loading));
+      for (const button of surface.list.querySelectorAll<HTMLButtonElement>("button")) button.disabled = mutating;
+    }
   }
+
+  function renderList() {
+    for (const surface of surfaces) surface.list.replaceChildren(...notes.map(render));
+    renderControls();
+  }
+
+  function invalidateLoad() { listRequest++; loading = false; }
 
   async function refreshCount() {
     if (!signedIn || document.hidden) return;
     const request = ++countRequest;
     try {
-      const { unread } = await api<NotificationPage>(route + "?summary=1");
-      if (countRequest === request) showCount(unread);
+      const page = await api<NotificationPage>(route + "?summary=1");
+      if (countRequest === request) { unread = page.unread; renderControls(); }
     } catch { /* The full list has its own error message and retry. */ }
   }
 
-  async function load(before?: number) {
+  async function load(before?: number, source?: Surface) {
+    if (!signedIn || !visible() || mutating) return;
     const request = ++listRequest;
     const counter = ++countRequest;
-    more.disabled = true;
-    refresh.disabled = true;
-    feedback.textContent = "";
+    loading = true;
+    feedback = "";
+    if (before === undefined) { notes = []; next = null; loaded = false; renderList(); }
+    else renderControls();
     try {
-      const page = await api<NotificationPage>(route + (before ? `?before=${before}` : ""));
+      const query = new URLSearchParams();
+      if (before !== undefined) query.set("before", String(before));
+      if (unreadOnly) query.set("unread", "1");
+      const page = await api<NotificationPage>(route + (query.size ? `?${query}` : ""));
       if (listRequest !== request) return;
-      if (countRequest === counter) showCount(page.unread);
-      const rows = (page.notifications ?? []).map(render);
-      if (before) list.append(...rows);
-      else list.replaceChildren(...rows);
+      if (countRequest === counter) unread = page.unread;
+      const items = page.notifications ?? [];
+      if (before !== undefined) {
+        const existing = new Set(notes.map(note => note.id));
+        notes = [...notes, ...items.filter(note => !existing.has(note.id))];
+      } else notes = items;
       next = page.next;
-      more.hidden = next === null;
-      empty.hidden = list.childElementCount > 0;
-      if (before) rows[0]?.querySelector("button")?.focus();
-    } catch {
-      if (listRequest === request) feedback.textContent = "Не удалось загрузить уведомления.";
-    } finally {
-      if (listRequest === request) {
-        more.disabled = false;
-        refresh.disabled = false;
+      loaded = true;
+      loading = false;
+      renderList();
+      if (before !== undefined && source && items.length && !source.root.hidden) {
+        source.list.querySelector<HTMLButtonElement>(`[data-notification-id="${items[0].id}"] button`)?.focus();
       }
+    } catch {
+      if (listRequest === request) feedback = "Не удалось загрузить уведомления.";
+    } finally {
+      if (listRequest === request) { loading = false; renderControls(); }
     }
   }
 
   function render(note: TaskNotification) {
     const row = document.createElement("li");
     const button = document.createElement("button");
+    const icon = document.createElement("span");
+    const content = document.createElement("span");
     const task = document.createElement("strong");
+    const taskNumber = document.createElement("span");
     const event = document.createElement("span");
     const time = document.createElement("time");
+    row.dataset.notificationId = String(note.id);
+    row.dataset.kind = note.kind;
     row.classList.toggle("unread", note.readAt === null);
     button.type = "button";
-    task.textContent = `${note.number} ${note.title}`;
+    icon.className = "notification-kind";
+    icon.textContent = symbols[note.kind];
+    icon.setAttribute("aria-hidden", "true");
+    content.className = "notification-copy";
+    taskNumber.className = "notification-task-number";
+    taskNumber.textContent = `${note.number} `;
+    task.append(taskNumber, note.title);
+    event.className = "notification-event";
     const label = note.deadlineDate ? labels[note.kind] + " · " + taskDateLabel(note.deadlineDate) : labels[note.kind];
     event.textContent = note.readAt ? label : "Непрочитано · " + label;
     time.dateTime = note.createdAt;
     time.textContent = dateFormat.format(new Date(note.createdAt));
-    button.append(task, event, time);
-    button.addEventListener("click", async () => {
-      const account = session;
-      const openedView = view;
-      button.disabled = true;
-      feedback.textContent = "";
-      try {
-        await api(`${route}/${note.id}/read`, undefined, "PUT");
-        if (session !== account) return;
-        row.classList.remove("unread");
-        event.textContent = label;
-        void refreshCount();
-        if (view === openedView) await openTask(note.spaceId, note.taskId, note.commentId);
-      } catch (error) {
-        if (session !== account || view !== openedView) return;
-        if (error instanceof Error && error.message === "task-notification-missing") {
-          await load();
-          if (session === account && view === openedView) feedback.textContent = "Уведомление больше недоступно.";
-        } else feedback.textContent = "Не удалось открыть задачу из уведомления.";
-      } finally {
-        button.disabled = false;
-      }
-    });
+    content.append(task, event, time);
+    button.append(icon, content);
+    button.addEventListener("click", () => { void read(note); });
     row.append(button);
     return row;
   }
 
-  refresh.addEventListener("click", () => { void load(); });
-  more.addEventListener("click", () => { if (next !== null) void load(next); });
+  async function read(note: TaskNotification) {
+    if (!signedIn || !visible() || mutating) return;
+    const account = session;
+    const openedView = interaction;
+    const current = () => signedIn && session === account && interaction === openedView;
+    invalidateLoad();
+    countRequest++;
+    mutating = true;
+    feedback = "";
+    renderControls();
+    let missing = false;
+    try {
+      // Even read notifications are rechecked with the server before navigation.
+      await api(`${route}/${note.id}/read`, undefined, "PUT");
+      if (session !== account) return;
+      if (unreadOnly) notes = notes.filter(item => item.id !== note.id);
+      else notes = notes.map(item => item.id === note.id ? {...item, readAt: item.readAt ?? new Date().toISOString()} : item);
+      renderList();
+      void refreshCount();
+      if (current()) await openTask(note.spaceId, note.taskId, note.commentId, current);
+    } catch (error) {
+      if (!current()) return;
+      if (error instanceof Error && error.message === "task-notification-missing") missing = true;
+      else feedback = "Не удалось открыть задачу из уведомления.";
+    } finally {
+      if (session === account) {
+        mutating = false;
+        renderControls();
+        if (missing && current()) {
+          await load();
+          if (current()) { feedback = "Уведомление больше недоступно."; renderControls(); }
+        } else if (visible() && !loaded) void load();
+      }
+    }
+  }
+
+  async function markAll() {
+    if (!signedIn || !visible() || mutating || unread === 0) return;
+    const account = session;
+    const openedView = interaction;
+    invalidateLoad();
+    countRequest++;
+    mutating = true;
+    feedback = "";
+    renderControls();
+    let success = false;
+    try {
+      await api(`${route}/read-all`, undefined, "PUT");
+      success = true;
+    } catch {
+      if (session === account) feedback = "Не удалось отметить уведомления прочитанными. Повторите ещё раз.";
+    } finally {
+      if (session === account) {
+        mutating = false;
+        renderControls();
+        if (success) {
+          if (visible()) {
+            await load();
+            if (session === account && interaction === openedView && loaded) {
+              feedback = "Все уведомления отмечены прочитанными.";
+              renderControls();
+            }
+          } else void refreshCount();
+        }
+      }
+    }
+  }
+
+  function closePopup(restoreFocus = false, preserveLoad = false) {
+    if (popup.hidden) return;
+    popup.hidden = true;
+    shortcut.setAttribute("aria-expanded", "false");
+    interaction++;
+    if (!preserveLoad && !pageActive) invalidateLoad();
+    if (restoreFocus) shortcut.focus();
+  }
+
+  shortcut.addEventListener("click", () => {
+    if (!signedIn) return;
+    if (!popup.hidden) { closePopup(true); return; }
+    popup.hidden = false;
+    shortcut.setAttribute("aria-expanded", "true");
+    interaction++;
+    if (!pageActive || (!loaded && !loading)) void load();
+    popup.querySelector<HTMLButtonElement>("#task-notification-open-page")?.focus();
+  });
+  document.addEventListener("click", event => {
+    if (!popup.hidden && event.target instanceof Node && !control.contains(event.target)) closePopup();
+  });
+  control.addEventListener("focusout", event => {
+    if (!popup.hidden && event.relatedTarget instanceof Node && !control.contains(event.relatedTarget)) closePopup();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !popup.hidden) { event.preventDefault(); closePopup(true); }
+  });
+  for (const surface of surfaces) {
+    surface.filter.addEventListener("change", () => {
+      unreadOnly = surface.filter.checked;
+      void load();
+    });
+    surface.readAll.addEventListener("click", () => { void markAll(); });
+    surface.refresh.addEventListener("click", () => { void load(); });
+    surface.more.addEventListener("click", () => { if (next !== null) void load(next, surface); });
+  }
   window.setInterval(() => { void refreshCount(); }, 30_000);
   document.addEventListener("visibilitychange", () => { void refreshCount(); });
 
   return {
     setActive(active: boolean) {
-      if (visible === active) return;
-      view++;
-      visible = active;
-      if (visible && signedIn) void load();
-      else listRequest++;
+      const wasVisible = visible();
+      interaction++;
+      pageActive = active;
+      closePopup(false, active);
+      if (active && signedIn) {
+        if (!wasVisible || (!loaded && !loading)) void load();
+      } else if (!visible()) invalidateLoad();
     },
     setSignedIn(active: boolean) {
       if (signedIn === active) return;
       session++;
       signedIn = active;
       if (signedIn) {
-        if (visible) void load();
+        if (visible()) void load();
         else void refreshCount();
       } else {
-        listRequest++;
+        pageActive = false;
+        closePopup();
+        invalidateLoad();
         countRequest++;
+        unread = 0;
+        unreadOnly = false;
+        notes = [];
         next = null;
-        list.replaceChildren();
-        feedback.textContent = "";
-        empty.hidden = true;
-        more.hidden = true;
-        showCount(0);
+        loaded = mutating = false;
+        feedback = "";
+        renderList();
       }
     },
   };

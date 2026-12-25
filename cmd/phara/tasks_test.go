@@ -1130,6 +1130,17 @@ func verifyTaskNotifications(t *testing.T, request func(int, string, string, str
 		t.Fatalf("wrong notification or read marker on the older page: %+v", previous)
 	}
 
+	unreadPage := load(2, "?unread=1")
+	if len(unreadPage.Notifications) != 30 || unreadPage.Unread != latest.Unread || slices.ContainsFunc(unreadPage.Notifications, func(n notification) bool { return n.ReadAt != nil }) {
+		t.Fatalf("unread filter returned incorrect results: %+v", unreadPage)
+	}
+	if unreadPage.Next != nil {
+		unreadPrevious := load(2, fmt.Sprintf("?unread=1&before=%d", *unreadPage.Next))
+		if slices.ContainsFunc(unreadPrevious.Notifications, func(n notification) bool { return n.ReadAt != nil }) {
+			t.Fatalf("unread filter lost on older page: %+v", unreadPrevious)
+		}
+	}
+
 	type preferenceCard struct {
 		Version            int
 		Watching           bool
@@ -1178,6 +1189,37 @@ func verifyTaskNotifications(t *testing.T, request func(int, string, string, str
 	if resumed := load(2, ""); resumed.Unread != latest.Unread+2 || resumed.Notifications[0].Kind != "status" || resumed.Notifications[1].Kind != "comment" {
 		t.Fatalf("unmuting did not resume future events or backfilled an older event: %+v", resumed)
 	}
+	// Mark all is personal and covers every unread page, but cannot alter records
+	// hidden by revoked space access. Restoring access reveals the same unread rows.
+	readerBeforeBulk := load(2, "?summary=1").Unread
+	otherBeforeBulk := load(3, "?summary=1").Unread
+	send(0, http.MethodDelete, readerGrant, "", http.StatusOK, nil)
+	visibleBeforeBulk := load(2, "?summary=1").Unread
+	var bulk struct{ Read int }
+	send(2, http.MethodPut, inbox+"/read-all", "", http.StatusOK, &bulk)
+	if bulk.Read != visibleBeforeBulk || load(2, "?summary=1").Unread != 0 || load(3, "?summary=1").Unread != otherBeforeBulk {
+		t.Fatalf("bulk marking affected a hidden or other account's notification: %+v", bulk)
+	}
+	send(0, http.MethodPut, readerGrant, `{"role":"reader"}`, http.StatusOK, nil)
+	hiddenBeforeBulk := readerBeforeBulk - visibleBeforeBulk
+	if hiddenBeforeBulk <= 30 || load(2, "?summary=1").Unread != hiddenBeforeBulk {
+		t.Fatalf("hidden notifications were marked without access: %d", hiddenBeforeBulk)
+	}
+	send(2, http.MethodPut, inbox+"/read-all", "", http.StatusOK, &bulk)
+	if bulk.Read != hiddenBeforeBulk || load(2, "?summary=1").Unread != 0 || load(3, "?summary=1").Unread != otherBeforeBulk {
+		t.Fatalf("bulk marking failed to cover all pages or changed another user: %+v", bulk)
+	}
+	if remaining := load(2, "?unread=1"); len(remaining.Notifications) != 0 || remaining.Next != nil || remaining.Unread != 0 {
+		t.Fatalf("unread filter remained populated after bulk marking: %+v", remaining)
+	}
+	if all := load(2, ""); len(all.Notifications) == 0 || slices.ContainsFunc(all.Notifications, func(n notification) bool { return n.ReadAt == nil }) {
+		t.Fatalf("read notifications must remain visible in the unfiltered list: %+v", all)
+	}
+	send(2, http.MethodPut, inbox+"/read-all", "", http.StatusOK, &bulk)
+	if bulk.Read != 0 {
+		t.Fatalf("repeated mark-all was not idempotent: %+v", bulk)
+	}
+
 }
 
 func verifyTaskComments(t *testing.T, request func(int, string, string, string) *httptest.ResponseRecorder) {
