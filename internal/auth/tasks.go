@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -64,8 +65,10 @@ type taskDetailCard struct {
 }
 
 type taskDescriptionChange struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From         string                  `json:"from"`
+	To           string                  `json:"to"`
+	FromMentions []taskDescriptionAnchor `json:"fromMentions,omitempty"`
+	ToMentions   []taskDescriptionAnchor `json:"toMentions,omitempty"`
 }
 
 type taskVersion struct {
@@ -453,19 +456,22 @@ func (s *Service) configureTaskSpace(w http.ResponseWriter, r *http.Request) {
 const taskMutationJSONLimit = 256 << 10
 
 type taskCreateInput struct {
-	Title          string
-	Description    string
-	Kind           string
-	ParentID       int64
-	DateValues     []taskFieldInput
-	TextValues     []taskFieldInput
-	NumberValues   []taskFieldInput  `json:",omitempty"`
-	CheckboxValues []taskFieldInput  `json:",omitempty"`
-	ListValues     []taskChoiceInput `json:",omitempty"`
-	EmployeeValues []taskChoiceInput `json:",omitempty"`
-	AssigneeID     int64             `json:",omitempty"`
-	TimelineStart  *string           `json:",omitempty"`
-	TimelineEnd    *string           `json:",omitempty"`
+	DescriptionMentions   []taskDescriptionAnchor `json:"descriptionMentions,omitempty"`
+	copyDescriptionSource []taskDescriptionAnchor
+	copyingDescription    bool
+	Title                 string
+	Description           string
+	Kind                  string
+	ParentID              int64
+	DateValues            []taskFieldInput
+	TextValues            []taskFieldInput
+	NumberValues          []taskFieldInput  `json:",omitempty"`
+	CheckboxValues        []taskFieldInput  `json:",omitempty"`
+	ListValues            []taskChoiceInput `json:",omitempty"`
+	EmployeeValues        []taskChoiceInput `json:",omitempty"`
+	AssigneeID            int64             `json:",omitempty"`
+	TimelineStart         *string           `json:",omitempty"`
+	TimelineEnd           *string           `json:",omitempty"`
 }
 
 func (s *Service) createTask(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
@@ -499,6 +505,10 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	input.Description = strings.TrimSpace(input.Description)
 	if !validTaskText(input.Description) {
 		return card, taskInputError("task-description")
+	}
+	mentions, err := validateDescriptionAnchors(ctx, tx, spaceID, input.Description, input.DescriptionMentions, input.copyDescriptionSource, input.copyingDescription)
+	if err != nil {
+		return card, err
 	}
 	if input.Kind == "" {
 		input.Kind = taskKindTask
@@ -574,7 +584,7 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 		}
 	}
 	if input.Description != "" {
-		change.description = &taskDescriptionChange{To: input.Description}
+		change.description = &taskDescriptionChange{To: input.Description, ToMentions: mentions}
 	}
 	if parent != nil {
 		change.parent = &taskParentChange{To: parent}
@@ -584,11 +594,13 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 
 type taskDetail struct {
 	taskDetailCard
-	Statuses           []taskStatus     `json:"statuses"`
-	History            []taskVersion    `json:"history"`
-	Assignees          []taskAssignee   `json:"assignees"`
-	Attachments        []taskAttachment `json:"attachments"`
-	AttachmentMaxBytes int64            `json:"attachmentMaxBytes,omitempty"`
+	DescriptionMentions []taskDescriptionAnchor `json:"descriptionMentions"`
+	DescriptionPeople   map[int64]PersonRef     `json:"descriptionPeople,omitempty"`
+	Statuses            []taskStatus            `json:"statuses"`
+	History             []taskVersion           `json:"history"`
+	Assignees           []taskAssignee          `json:"assignees"`
+	Attachments         []taskAttachment        `json:"attachments"`
+	AttachmentMaxBytes  int64                   `json:"attachmentMaxBytes,omitempty"`
 }
 
 func (s *Service) readTask(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
@@ -655,26 +667,41 @@ func loadTaskDetail(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64
 		return result, err
 	}
 	result.History, err = pgx.CollectRows(rows, pgx.RowToStructByPos[taskVersion])
+	if err != nil {
+		return result, err
+	}
+	result.DescriptionMentions, err = loadDescriptionAnchors(ctx, tx, id)
+	if err != nil {
+		return result, err
+	}
+	groups := [][]taskDescriptionAnchor{result.DescriptionMentions}
+	for _, version := range result.History {
+		if version.DescriptionChange != nil {
+			groups = append(groups, version.DescriptionChange.FromMentions, version.DescriptionChange.ToMentions)
+		}
+	}
+	result.DescriptionPeople, err = descriptionPeople(ctx, tx, spaceID, groups...)
 	return result, err
 }
 
 type taskUpdateInput struct {
-	Title            *string
-	Description      *string
-	StatusID         *int64
-	AssigneeID       *int64
-	DocumentLink     *taskDocumentEdit
-	ParentID         *int64
-	Archived         *bool
-	Version          int64
-	DateValues       []taskFieldInput
-	TextValues       []taskFieldInput
-	NumberValues     []taskFieldInput  `json:",omitempty"`
-	CheckboxValues   []taskFieldInput  `json:",omitempty"`
-	ListValues       []taskChoiceInput `json:",omitempty"`
-	EmployeeValues   []taskChoiceInput `json:",omitempty"`
-	expectedParentID int64
-	preview          bool
+	DescriptionMentions []taskDescriptionAnchor `json:"descriptionMentions,omitempty"`
+	Title               *string
+	Description         *string
+	StatusID            *int64
+	AssigneeID          *int64
+	DocumentLink        *taskDocumentEdit
+	ParentID            *int64
+	Archived            *bool
+	Version             int64
+	DateValues          []taskFieldInput
+	TextValues          []taskFieldInput
+	NumberValues        []taskFieldInput  `json:",omitempty"`
+	CheckboxValues      []taskFieldInput  `json:",omitempty"`
+	ListValues          []taskChoiceInput `json:",omitempty"`
+	EmployeeValues      []taskChoiceInput `json:",omitempty"`
+	expectedParentID    int64
+	preview             bool
 }
 
 func (s *Service) editTask(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
@@ -707,7 +734,7 @@ func (s *Service) updateTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	editContent := editFields || input.Description != nil || input.DocumentLink != nil || input.ParentID != nil ||
 		len(input.DateValues)+len(input.TextValues)+len(input.NumberValues)+len(input.CheckboxValues)+len(input.ListValues)+len(input.EmployeeValues) > 0
 	editArchive := input.Archived != nil
-	if input.Version < 1 || editArchive == editContent {
+	if input.Version < 1 || editArchive == editContent || (input.DescriptionMentions != nil && input.Description == nil) {
 		return card, taskInputError("task-update")
 	}
 	if input.DocumentLink != nil && (input.DocumentLink.DocumentID < 1 || input.DocumentLink.Linked == nil) {
@@ -755,8 +782,24 @@ func (s *Service) updateTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 		}
 	}
 	change := taskVersionChange{}
-	if input.Description != nil && *input.Description != description {
-		change.description = &taskDescriptionChange{From: description, To: *input.Description}
+	if input.Description != nil {
+		prior, err := loadDescriptionAnchors(ctx, tx, id)
+		if err != nil {
+			return card, err
+		}
+		if input.DescriptionMentions == nil && *input.Description != description && len(prior) > 0 {
+			return card, errTaskDescriptionUpgrade
+		}
+		next := prior
+		if input.DescriptionMentions != nil {
+			next, err = validateDescriptionAnchors(ctx, tx, spaceID, *input.Description, input.DescriptionMentions, prior, false)
+			if err != nil {
+				return card, err
+			}
+		}
+		if *input.Description != description || !slices.Equal(prior, next) {
+			change.description = &taskDescriptionChange{From: description, To: *input.Description, FromMentions: prior, ToMentions: next}
+		}
 	}
 	var err error
 	if editContent {
@@ -829,7 +872,10 @@ func (s *Service) recordTaskVersion(ctx context.Context, tx pgx.Tx, card taskCar
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
 		card.ID, card.Version, card.Title, card.StatusID, card.Status, authorID, s.now(), card.AssigneeEmail,
 		change.document, change.archive, change.parent, change.dependency, change.dates, change.text, change.attachment, change.description, change.numbers, change.checkboxes, change.lists, change.employees, change.timeline)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.recordDescriptionAnchors(ctx, tx, card, authorID, change.description)
 }
 
 func validTaskText(text string) bool {
@@ -859,6 +905,8 @@ func taskError(w http.ResponseWriter, err error) {
 		respond(w, http.StatusConflict, map[string]string{"error": "task-request-key-conflict"})
 	case errors.Is(err, errTaskCopyAttachment):
 		respond(w, http.StatusConflict, map[string]string{"error": "task-copy-attachment"})
+	case errors.Is(err, errTaskDescriptionUpgrade):
+		respond(w, http.StatusConflict, map[string]string{"error": "task-description-mentions-upgrade"})
 	case errors.Is(err, errTaskConflict):
 		respond(w, http.StatusConflict, map[string]string{"error": "task-version-conflict"})
 	case errors.Is(err, errTaskArchived):

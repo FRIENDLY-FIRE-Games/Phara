@@ -10,16 +10,17 @@ import (
 const taskNotificationPageSize = 30
 
 type taskNotification struct {
-	ID           int64      `json:"id"`
-	SpaceID      int64      `json:"spaceId"`
-	TaskID       int64      `json:"taskId"`
-	Number       string     `json:"number"`
-	Title        string     `json:"title"`
-	Kind         string     `json:"kind"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	ReadAt       *time.Time `json:"readAt"`
-	CommentID    *int64     `json:"commentId,omitempty"`
-	DeadlineDate *string    `json:"deadlineDate,omitempty"`
+	ID                 int64      `json:"id"`
+	SpaceID            int64      `json:"spaceId"`
+	TaskID             int64      `json:"taskId"`
+	Number             string     `json:"number"`
+	Title              string     `json:"title"`
+	Kind               string     `json:"kind"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	ReadAt             *time.Time `json:"readAt"`
+	CommentID          *int64     `json:"commentId,omitempty"`
+	DeadlineDate       *string    `json:"deadlineDate,omitempty"`
+	DescriptionVersion *int64     `json:"descriptionVersion,omitempty"`
 }
 
 func (s *Service) listTaskNotifications(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +52,7 @@ func (s *Service) listTaskNotifications(w http.ResponseWriter, r *http.Request) 
 		if query.Get("summary") == "1" {
 			return nil
 		}
-		rows, err := tx.Query(ctx, `SELECT id, space_id, task_id, number, title, kind, created_at, read_at, comment_id, to_char(deadline_date,'YYYY-MM-DD')
+		rows, err := tx.Query(ctx, `SELECT id, space_id, task_id, number, title, kind, created_at, read_at, comment_id, to_char(deadline_date,'YYYY-MM-DD'),description_version
 			FROM phara_visible_task_notifications WHERE account_id=$1 AND ($2::bigint IS NULL OR id<$2)
 			AND (NOT $3::boolean OR read_at IS NULL)
 			ORDER BY id DESC LIMIT $4`, account.ID, before, query.Get("unread") == "1", taskNotificationPageSize+1)

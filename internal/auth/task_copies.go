@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -147,6 +148,9 @@ func (s *Service) copyTask(w http.ResponseWriter, r *http.Request, accountID, sp
 		taskError(w, err)
 		return
 	}
+	if input.DescriptionMentions != nil && len(input.DescriptionMentions) == 0 {
+		body = append(body, []byte("|explicit-description-mentions-empty")...)
+	}
 	fingerprint := sha256.Sum256(body)
 	ctx := r.Context()
 	var copy taskCard
@@ -167,9 +171,9 @@ func (s *Service) copyTask(w http.ResponseWriter, r *http.Request, accountID, sp
 		}
 		// Serialize confirmations for the same source, including retries after a lost response.
 		var version int64
-		var kind string
-		if err := tx.QueryRow(ctx, `SELECT version,kind FROM phara_tasks WHERE id=$1 AND space_id=$2 FOR UPDATE`,
-			sourceID, spaceID).Scan(&version, &kind); err != nil {
+		var kind, sourceDescription string
+		if err := tx.QueryRow(ctx, `SELECT version,kind,description FROM phara_tasks WHERE id=$1 AND space_id=$2 FOR UPDATE`,
+			sourceID, spaceID).Scan(&version, &kind, &sourceDescription); err != nil {
 			return err
 		}
 		var previous []byte
@@ -198,6 +202,18 @@ func (s *Service) copyTask(w http.ResponseWriter, r *http.Request, accountID, sp
 		}
 
 		create := input.taskCreateInput
+		prior, err := loadDescriptionAnchors(ctx, tx, sourceID)
+		if err != nil {
+			return err
+		}
+		if create.DescriptionMentions == nil && len(prior) > 0 {
+			if strings.TrimSpace(create.Description) != sourceDescription {
+				return errTaskDescriptionUpgrade
+			}
+			create.DescriptionMentions = prior
+		}
+		create.copyDescriptionSource = prior
+		create.copyingDescription = true
 		create.Kind = kind
 		create.AssigneeID = input.AssigneeID
 		copy, err = s.createTaskRecord(ctx, tx, accountID, target, create)
