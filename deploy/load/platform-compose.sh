@@ -75,6 +75,21 @@ for i in $(seq 1 30); do
   sleep 1
 done
 [[ "$(msql "SELECT count(*)>0 FROM messenger_webhook_inbox WHERE aggregate_id='account:$account'")" == t ]]
+# Real browser scenario on the already-running isolated gateway and service DBs.
+# Synthetic human accounts only; never print session tokens or attach to a live site.
+peer_account="$(sql "INSERT INTO phara_accounts(email,totp_secret,activated_at) VALUES('platform-compose-peer@example.invalid',decode('aa','hex'),clock_timestamp()) RETURNING id")"
+third_account="$(sql "INSERT INTO phara_accounts(email,totp_secret,activated_at) VALUES('platform-compose-third@example.invalid',decode('aa','hex'),clock_timestamp()) RETURNING id")"
+sql "UPDATE phara_account_profiles SET display_name=CASE account_id WHEN $account THEN 'Compose Owner' WHEN $peer_account THEN 'Compose Peer' ELSE 'Compose Third' END WHERE account_id IN ($account,$peer_account,$third_account)" >/dev/null
+fixture_session(){
+  local user="$1" value hash
+  value="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+  hash="$(printf %s "$value" | openssl dgst -sha256 -r | cut -d' ' -f1)"
+  sql "INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES(decode('$hash','hex'),$user,clock_timestamp()+interval '1 hour',false)" >/dev/null
+  printf %s "$value"
+}
+peer_token="$(fixture_session "$peer_account")"
+third_token="$(fixture_session "$third_account")"
+PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" PHARA_MESSENGER_THIRD_TOKEN="$third_token" node deploy/load/messenger-gateway.mjs
 sql "DELETE FROM phara_web_sessions WHERE token_hash=decode('$digest','hex')" >/dev/null
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$cookie" "$origin/api/messenger/session")" == 401 ]]
 echo "PASS Compose isolated platform/messenger role/network/gateway, workspace outage, durable outbox and cookie revocation"

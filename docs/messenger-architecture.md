@@ -229,6 +229,8 @@ Messenger хранит разрешения и выдаёт короткий SFU
 
 После каждого PR обновить эту таблицу и acceptance evidence: commit/CI/deploy version, что реально проверено на Web/Windows/Android, фактические показатели/ограничения. Не снимать возможность доступа к задачам/документам и их CLI/MCP на любом промежуточном этапе. Release feature flags `MESSENGER_ENABLED`, `VOICE_ENABLED` независимы; пока сервис не готов, launcher не предлагает неработающие пустые плитки в production. Нативные обновления остаются через существующую GitHub releases цепочку.
 
+Этап C: [каналы и frontend integration](messenger-channels.md), [точный backend API и разрешения](messenger-channel-api.md).
+
 ### Контракт этапа A для этапа B
 
 - Launcher - самостоятельный authenticated view `/?service=launcher` без панели пространства. Для нового native `+` маршрут `/?nativeTab=new&service=launcher&nativeInstance=<uuid>`; legacy-клиент/старый сервер сохраняют выбор пространства по `nativeTab=new`. `space` и `document` имеют приоритет над launcher. После выбора workspace существующий route/cache/API продолжают работать, отдельного хранилища рабочих данных нет.

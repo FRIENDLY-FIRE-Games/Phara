@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test task-dock-model.test.mjs",
-    "build": "tsc --noEmit && esbuild src/app.ts --bundle --minify --format=esm --outfile=dist/app.js && node copy-assets.mjs"
+    "test": "node --test task-dock-model.test.mjs messenger-model.test.mjs",
+    "build": "tsc --noEmit && esbuild src/app.ts --bundle --minify --format=esm --outfile=dist/app.js && esbuild src/messenger/app.ts --bundle --minify --format=esm --outfile=dist/messenger/app.js && node copy-assets.mjs"
   },
   "devDependencies": {
     "@fontsource/noto-color-emoji": "5.3.4",

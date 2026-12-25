@@ -12,7 +12,7 @@ import (
 	"phara/internal/platform"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 const migration001 = `
 CREATE TABLE messenger_schema_migrations(version integer PRIMARY KEY);
 CREATE TABLE messenger_platform_config(singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),server_scope uuid NOT NULL UNIQUE);
@@ -62,6 +62,19 @@ func (s Store) Migrate(ctx context.Context) error {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO messenger_platform_config(server_scope) VALUES($1::uuid)`, s.Scope); err != nil {
+				return err
+			}
+		}
+		var version int
+		var scope string
+		if err := tx.QueryRow(ctx, `SELECT (SELECT COALESCE(max(version),0) FROM messenger_schema_migrations),server_scope::text FROM messenger_platform_config WHERE singleton`).Scan(&version, &scope); err != nil {
+			return err
+		}
+		if scope != s.Scope || version < 1 || version > schemaVersion {
+			return errors.New("messenger database scope or schema mismatch")
+		}
+		if version == 1 {
+			if _, err := tx.Exec(ctx, migration002); err != nil {
 				return err
 			}
 		}

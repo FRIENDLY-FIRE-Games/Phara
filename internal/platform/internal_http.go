@@ -22,7 +22,7 @@ func InternalEndpoint(origin, service, path string) (string, error) {
 	if portErr != nil || port < 1 || port > 65535 {
 		return "", errors.New("invalid internal service port")
 	}
-	paths := map[string]map[string]bool{"messenger": {"/internal/webhooks/v1/events": true, "/readyz": true}, "platform": {"/internal/platform/introspect": true, "/readyz": true}, "app": {"/readyz": true}}
+	paths := map[string]map[string]bool{"messenger": {"/internal/webhooks/v1/events": true, "/readyz": true}, "platform": {"/internal/platform/introspect": true, "/internal/platform/people": true, "/readyz": true}, "app": {"/readyz": true}}
 	if !paths[service][path] && !(service == "platform" && validSnapshotPath(path)) {
 		return "", errors.New("unknown internal service path")
 	}

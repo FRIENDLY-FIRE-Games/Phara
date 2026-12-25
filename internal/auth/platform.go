@@ -181,6 +181,7 @@ func (f *PlatformFacade) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/platform/v1/service-session", f.serviceSession)
 	mux.HandleFunc("GET /internal/platform/ticket", f.ticket)
 	mux.HandleFunc("POST /internal/platform/introspect", f.introspect)
+	mux.HandleFunc("POST /internal/platform/people", f.people)
 	mux.HandleFunc("GET /internal/platform/snapshot/{kind}/{id}", f.snapshot)
 	mux.HandleFunc("GET /internal/platform/outbox/stats", f.stats)
 }

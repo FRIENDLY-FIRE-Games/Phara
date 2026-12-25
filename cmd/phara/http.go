@@ -16,6 +16,9 @@ func newHandler(webFiles fs.FS, readiness func(context.Context) error) (*http.Se
 		file  string
 	}{
 		{"/{$}", "index.html"},
+		{"/messenger/{$}", "messenger/index.html"},
+		{"/messenger/app.js", "messenger/app.js"},
+		{"/messenger/messenger.css", "messenger/messenger.css"},
 		{"/app.css", "app.css"},
 		{"/app.js", "app.js"},
 		{"/emoji-catalog.json", "emoji-catalog.json"},

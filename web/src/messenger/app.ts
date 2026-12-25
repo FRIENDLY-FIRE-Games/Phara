@@ -1,0 +1,210 @@
+import { renderEmoji, openEmojiPicker, type EmojiAPI } from "../emoji-picker.js";
+import { MessengerAPI, MessengerError, type ChannelInput } from "./api.js";
+import { channelEmoji, channelName, defaultCategories, deleteCategory, emptyPreferences, moveCategory, moveChannel, personName, reconcile, shiftBefore, type Category, type Channel, type Person, type Preferences, type Session } from "./model.js";
+const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
+const button=(text:string,action:()=>void,label?:string)=>{const b=document.createElement("button");b.type="button";b.textContent=text;if(label){b.title=label;b.setAttribute("aria-label",label);}b.addEventListener("click",action);return b;};
+const api=new MessengerAPI();
+const shell=$("messenger-shell"), sidebar=$("messenger-sidebar"), categoriesHost=$("messenger-categories"), directHost=$("messenger-direct-list"), feedback=$("messenger-feedback");
+const channelDialog=$<HTMLDialogElement>("messenger-channel-dialog"), channelForm=$<HTMLFormElement>("messenger-channel-form"), categoryDialog=$<HTMLDialogElement>("messenger-category-dialog"), categoryForm=$<HTMLFormElement>("messenger-category-form"), orderDialog=$<HTMLDialogElement>("messenger-order-dialog"), lookupDialog=$<HTMLDialogElement>("messenger-lookup-dialog");
+let session:Session|undefined,channels:Channel[]=[],prefs:Preferences=emptyPreferences(),selected:string|undefined,editingChannel:Channel|undefined,editingCategory:Category|undefined,emoji="",closeEmoji:(()=>void)|undefined;
+let epoch=0,refreshAbort:AbortController|undefined,lookupAbort:AbortController|undefined,refreshing=false,pending=false,feedbackTimer=0;
+function note(message:string){feedback.textContent=message;window.clearTimeout(feedbackTimer);feedbackTimer=window.setTimeout(()=>feedback.textContent="",6000);}
+function errorMessage(e:unknown){if(e instanceof MessengerError){if(e.status===401)return "Сеанс завершён. Войдите снова.";if(e.status===403||e.status===404)return "Доступ к каналу или действию отсутствует.";if(e.status===409)return "Данные изменились на другом устройстве. Список обновлён.";if(e.status===429)return "Слишком много запросов. Повторите позже.";if(e.status===400)return "Проверьте название, параметры и эмодзи.";}return "Не удалось выполнить действие. Повторите позже.";}
+function authFailure(e:unknown){return e instanceof MessengerError&&e.status===401;}
+function readChannelURL(){return new URLSearchParams(location.search).get("channel")||undefined;}
+function writeChannelURL(id?:string){const url=new URL(location.href);if(id)url.searchParams.set("channel",id);else url.searchParams.delete("channel");if(url.href!==location.href)history.replaceState(null,"",url);}
+function resetView(message:string,login=false){
+  epoch++;refreshAbort?.abort();lookupAbort?.abort();api.clear();session=undefined;channels=[];prefs=emptyPreferences();selected=undefined;editingChannel=undefined;editingCategory=undefined;closeEmoji?.();closeEmoji=undefined;pending=false;
+  for(const dialog of [channelDialog,categoryDialog,orderDialog,lookupDialog])if(dialog.open)dialog.close();
+  categoriesHost.replaceChildren();directHost.replaceChildren();$("messenger-lookup-results").replaceChildren();$("messenger-member-list").replaceChildren();$("messenger-channel-name").textContent="";$("messenger-channel-description").textContent="";$("messenger-channel-icon").replaceChildren();
+  channelForm.reset();categoryForm.reset();$("messenger-emoji-pick").textContent="☺";$("messenger-order-title").textContent="Действия";$("messenger-order-actions").replaceChildren();$("messenger-lookup-title").textContent="";$("messenger-lookup-status").textContent="";$<HTMLInputElement>("messenger-lookup-query").value="";memberRows=[];memberChannel=undefined;feedback.textContent="";shell.hidden=true;$("messenger-unavailable").hidden=false;$("messenger-unavailable").querySelector("h1")!.textContent=login?"Войдите в Phara":"Мессенджер недоступен";$("messenger-connection-message").textContent=message;$("messenger-retry").hidden=login;$("messenger-signin").hidden=!login;writeChannelURL();
+}
+function applyTheme(s:Session){const key=`phara:messenger:theme:${s.serverScope}:${s.accountId}`;let theme=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";try{const saved=localStorage.getItem(key);if(saved==="light"||saved==="dark")theme=saved;}catch{}document.documentElement.dataset.theme=theme;}
+function channel(id?:string){return channels.find(c=>c.id===id&&c.member);}
+function choose(id?:string,focus=false){const c=channel(id);selected=c?.id;writeChannelURL(selected);shell.dataset.mobileChannel=String(Boolean(c));render();if(focus&&c)$("messenger-content").focus();}
+async function refresh(){
+  if(refreshing||pending)return;refreshing=true;shell.setAttribute("aria-busy","true");refreshAbort?.abort();const controller=new AbortController();refreshAbort=controller;const current=epoch;
+  try{
+    const identity=await api.session(controller.signal);
+    const [list,preferences]=await Promise.all([api.channels(controller.signal),api.preferences(controller.signal)]);
+    if(current!==epoch||controller.signal.aborted)return;
+    const first=!session;session=identity;channels=list.filter(c=>c.member);prefs=reconcile(preferences,channels);applyTheme(identity);
+    const target=channel(selected??readChannelURL());selected=target?.id;writeChannelURL(selected);
+    if(editingChannel&&!channel(editingChannel.id)&&channelDialog.open)channelDialog.close();
+    if(lookupMode==="members"&&lookupDialog.open&&!channel(memberChannel))lookupDialog.close();
+    if(first)shell.dataset.mobileChannel=String(Boolean(selected));else if(!selected)shell.dataset.mobileChannel="false";
+    $("messenger-unavailable").hidden=true;shell.hidden=false;render();
+  }catch(e){if(!controller.signal.aborted&&current===epoch)resetView(errorMessage(e),authFailure(e));}
+  finally{if(refreshAbort===controller){refreshing=false;shell.removeAttribute("aria-busy");}}
+}
+function avatar(person:Person|undefined,fallback:string){
+  const node=document.createElement("span");node.className="messenger-row-icon messenger-avatar";node.setAttribute("aria-hidden","true");const initial=[...personName(person,fallback)].find(ch=>/[\p{L}\p{N}]/u.test(ch))?.toUpperCase()||"?";node.textContent=initial;
+  if(person?.avatarUrl&&Number.isSafeInteger(person.accountId)&&person.accountId>0&&new RegExp(`^/api/messenger/v1/people/${person.accountId}/avatar\\?rev=\\d+$`).test(person.avatarUrl)){const image=document.createElement("img");image.alt="";image.loading="lazy";image.addEventListener("error",()=>node.textContent=initial,{once:true});image.src=person.avatarUrl;node.replaceChildren(image);}
+  return node;
+}
+function icon(c:Channel){if(c.kind==="direct")return avatar(c.peer,c.name);const node=document.createElement("span");node.className="messenger-row-icon";node.setAttribute("aria-hidden","true");renderEmoji(node,channelEmoji(c));return node;}
+function quiet(text:string,action:()=>void,label:string){const b=button(text,action,label);b.classList.add("messenger-quiet");return b;}
+function moveHandle(kind:"category"|"channel",id:string,action:()=>void,label:string){const b=quiet("⠿",action,label);b.classList.add("messenger-drag");b.addEventListener("pointerdown",e=>startDrag(e,b,kind,id));return b;}
+function renderChannel(c:Channel,group:string){
+  const row=document.createElement("div");row.className="messenger-row";row.dataset.channelId=c.id;row.dataset.group=group;row.dataset.selected=String(selected===c.id);
+  const control=button("",()=>choose(c.id,true));control.className="messenger-row-select";control.dataset.focusKey=`channel:${c.id}`;if(selected===c.id)control.setAttribute("aria-current","page");
+  const label=document.createElement("span");label.className="messenger-row-label";label.textContent=channelName(c);control.title=channelName(c);control.append(icon(c),label);
+  const action=()=>openChannelActions(c.id,group);const more=quiet("…",action,`Действия: ${channelName(c)}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`channel-actions:${c.id}`;
+  row.append(moveHandle("channel",c.id,action,`Переместить ${channelName(c)}`),control,more);row.addEventListener("contextmenu",e=>{e.preventDefault();action();});return row;
+}
+function renderCategory(cat:Category){
+  const wrap=document.createElement("section");wrap.className="messenger-category";wrap.dataset.categoryId=cat.id;
+  const head=document.createElement("div");head.className="messenger-category-heading";head.dataset.categoryHead=cat.id;
+  const toggle=button("",()=>void savePrefs({...prefs,categories:prefs.categories.map(c=>c.id===cat.id?{...c,collapsed:!c.collapsed}:c)}));toggle.className="messenger-category-toggle";toggle.dataset.focusKey=`category:${cat.id}`;toggle.setAttribute("aria-expanded",String(!cat.collapsed));const chevron=document.createElement("span");chevron.textContent=cat.collapsed?"▸":"▾";chevron.setAttribute("aria-hidden","true");const name=document.createElement("strong");name.textContent=cat.name;toggle.append(chevron,name);
+  const action=()=>openCategoryActions(cat.id);const more=quiet("…",action,`Действия категории ${cat.name}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`category-actions:${cat.id}`;head.append(moveHandle("category",cat.id,action,`Переместить категорию ${cat.name}`),toggle,more);wrap.append(head);
+  if(!cat.collapsed)for(const id of cat.channelIds){const c=channel(id);if(c)wrap.append(renderChannel(c,cat.id));}return wrap;
+}
+function render(){
+  if(!session)return;
+  const focusKey=sidebar.contains(document.activeElement)?(document.activeElement as HTMLElement)?.dataset.focusKey:undefined;
+  categoriesHost.replaceChildren(...prefs.categories.map(renderCategory));directHost.replaceChildren(...prefs.directOrder.flatMap(id=>{const c=channel(id);return c?[renderChannel(c,"direct")]:[];}));
+  if(!prefs.directOrder.length){const empty=document.createElement("p");empty.className="messenger-dm-empty";empty.textContent="Нет личных диалогов";directHost.append(empty);}
+  const c=channel(selected);$("messenger-no-channel").hidden=Boolean(c);$("messenger-channel-detail").hidden=!c;
+  if(c){renderEmoji($("messenger-channel-icon"),c.kind==="direct"?"💬":channelEmoji(c));$("messenger-channel-name").textContent=channelName(c);$("messenger-channel-description").textContent=c.description||({public:"Публичный канал",private:"Приватный канал",direct:"Личные сообщения"}[c.visibility]);$("messenger-channel-edit").hidden=!c.canManage||c.kind==="direct";$("messenger-channel-members").hidden=c.kind==="direct";$("messenger-channel-status").textContent=c.kind==="voice"?"Голосовое подключение появится на следующем этапе.":"История и отправка сообщений появятся на следующем этапе.";}
+  const origin=focusKey&&Array.from(sidebar.querySelectorAll<HTMLElement>("[data-focus-key]")).find(el=>el.dataset.focusKey===focusKey);if(origin)origin.focus({preventScroll:true});
+}
+async function savePrefs(next:Preferences){
+  if(!session||pending||next===prefs)return false;if(refreshing){note("Список обновляется. Повторите действие.");return false;}const before=prefs,current=epoch;pending=true;shell.setAttribute("aria-busy","true");prefs=reconcile(next,channels);render();
+  try{const saved=await api.savePreferences(prefs);if(current!==epoch)return false;prefs=reconcile(saved,channels);render();return true;}
+  catch(e){if(current!==epoch)return false;if(authFailure(e)){resetView(errorMessage(e),true);return false;}prefs=before;render();note(errorMessage(e));if(e instanceof MessengerError&&e.status===409){pending=false;await refresh();}return false;}
+  finally{if(current===epoch){pending=false;if(!refreshing)shell.removeAttribute("aria-busy");}}
+}
+async function mutation<T>(action:()=>Promise<T>,after:(value:T)=>void|Promise<void>,dialog?:HTMLDialogElement){
+  if(!session||pending)return;if(refreshing){note("Список обновляется. Повторите действие.");return;}const current=epoch;pending=true;shell.setAttribute("aria-busy","true");const status=dialog?.querySelector<HTMLElement>(".messenger-dialog-status");if(status)status.textContent="";
+  const controls=dialog?Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).filter(b=>!b.disabled&&!b.hasAttribute("data-cancel")):[];controls.forEach(b=>b.disabled=true);
+  try{const value=await action();if(current===epoch){pending=false;await after(value);}}
+  catch(e){if(current===epoch){if(authFailure(e))resetView(errorMessage(e),true);else{if(status)status.textContent=errorMessage(e);else note(errorMessage(e));if(e instanceof MessengerError&&(e.status===403||e.status===409||e.status===404)){pending=false;await refresh();}}}}
+  finally{if(current===epoch){pending=false;if(!refreshing)shell.removeAttribute("aria-busy");}controls.forEach(b=>b.disabled=false);}
+}
+async function upsert(c:Channel){
+  if(!c.member)return;selected=c.id;writeChannelURL(c.id);
+  // Membership commits bump the server navigation version. Fetch it before
+  // accepting another reorder, not after a needless 409.
+  await refresh();if(channel(c.id))choose(c.id,true);
+}
+function showDialog(d:HTMLDialogElement){if(!session||pending)return;for(const dialog of [channelDialog,categoryDialog,orderDialog,lookupDialog])if(dialog!==d&&dialog.open)dialog.close();if(!d.open)d.showModal();}
+for(const el of Array.from(document.querySelectorAll<HTMLButtonElement>("[data-cancel]")))el.addEventListener("click",()=>el.closest("dialog")?.close());
+
+function field(form:HTMLFormElement,name:string){return form.elements.namedItem(name) as HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement;}
+function showChannelForm(c?:Channel){
+  if(c&&!c.canManage)return;editingChannel=c;channelForm.reset();field(channelForm,"name").value=c?.name??"";field(channelForm,"description").value=c?.description??"";field(channelForm,"kind").value=c?.kind??"text";field(channelForm,"visibility").value=c?.visibility??"public";emoji=c?.emoji??"";renderEmoji($("messenger-emoji-pick"),emoji||"☺");$("messenger-channel-new-fields").hidden=Boolean(c);$("messenger-channel-dialog-title").textContent=c?"Настройки канала":"Новый канал";channelForm.querySelector<HTMLElement>(".messenger-dialog-status")!.textContent="";showDialog(channelDialog);field(channelForm,"name").focus();
+}
+const emojiAPI:EmojiAPI=async<T>(route:string,body?:Record<string,unknown>,method=body===undefined?"GET":"POST")=>{
+  // Shared identity/platform emoji catalog, not a workspace product data API.
+  if(!session||!/^\/api\/emojis(?:\/[^/?#]+)*$/.test(route))throw new Error("Unavailable emoji route");
+  const headers=new Headers({"X-Phara-Account":String(session.accountId)});if(body!==undefined)headers.set("Content-Type","application/json");const r=await fetch(route,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:"same-origin",cache:"no-store",redirect:"error"});if(!r.ok)throw new MessengerError(r.status,"emoji");return await r.json() as T;
+};
+$("messenger-emoji-pick").addEventListener("click",()=>{closeEmoji?.();closeEmoji=openEmojiPicker({anchor:$("messenger-emoji-pick"),api:emojiAPI,accountId:session?.accountId,onSelect:value=>{emoji=value;renderEmoji($("messenger-emoji-pick"),value);},onClose:()=>closeEmoji=undefined});});
+$("messenger-emoji-clear").addEventListener("click",()=>{emoji="";renderEmoji($("messenger-emoji-pick"),"☺");});
+channelDialog.addEventListener("close",()=>{closeEmoji?.();closeEmoji=undefined;});
+channelForm.addEventListener("submit",e=>{
+  e.preventDefault();const c=editingChannel;
+  const name=field(channelForm,"name").value.trim(),description=field(channelForm,"description").value.trim();if(!name){field(channelForm,"name").focus();return;}
+  const data={name,description,emoji};const kind=field(channelForm,"kind").value as ChannelInput["kind"],visibility=field(channelForm,"visibility").value as ChannelInput["visibility"];
+  void mutation(()=>c?api.edit(c.id,{...data,version:c.version}):api.create({...data,kind,visibility}),async value=>{channelDialog.close();await upsert(value);if(!c&&value.visibility==="private")openLookup("members",value.id);},channelDialog);
+});
+function showCategoryForm(c?:Category){editingCategory=c;categoryForm.reset();field(categoryForm,"name").value=c?.name??"";$("messenger-category-dialog-title").textContent=c?"Переименовать категорию":"Новая категория";showDialog(categoryDialog);field(categoryForm,"name").focus();}
+categoryForm.addEventListener("submit",e=>{e.preventDefault();const name=field(categoryForm,"name").value.trim();if(!name)return;const cat=editingCategory;const next={...prefs,categories:cat?prefs.categories.map(c=>c.id===cat.id?{...c,name}:c):[...prefs.categories,{id:crypto.randomUUID(),name,collapsed:false,channelIds:[]}]};categoryDialog.close();void savePrefs(next);});
+function item(text:string,action:()=>void,disabled=false){const b=button(text,()=>{orderDialog.close();action();});b.disabled=disabled;return b;}
+function orderDialogContent(title:string){$("messenger-order-title").textContent=title;const host=$("messenger-order-actions");host.replaceChildren();return host;}
+function openCategoryActions(id:string){const c=prefs.categories.find(cat=>cat.id===id);if(!c||pending)return;const host=orderDialogContent(c.name),ids=prefs.categories.map(cat=>cat.id);for(const direction of [-1,1] as const){const before=shiftBefore(ids,id,direction);host.append(item(direction===-1?"Переместить выше":"Переместить ниже",()=>{if(before!==null)void savePrefs(moveCategory(prefs,id,before));},before===null));}
+  host.append(item("Переименовать",()=>showCategoryForm(c)));if(!defaultCategories().some(cat=>cat.id===id))host.append(item("Удалить категорию (каналы сохранятся)",()=>void savePrefs(deleteCategory(prefs,id,channels))));showDialog(orderDialog);}
+function openChannelActions(id:string,group:string){const c=channel(id);if(!c||pending)return;const host=orderDialogContent(channelName(c)),ids=group==="direct"?prefs.directOrder:prefs.categories.find(cat=>cat.id===group)?.channelIds??[];for(const direction of [-1,1] as const){const before=shiftBefore(ids,id,direction);host.append(item(direction===-1?"Переместить выше":"Переместить ниже",()=>{if(before!==null)void savePrefs(moveChannel(prefs,id,group,before));},before===null));}
+  if(c.kind!=="direct"){
+    const label=document.createElement("label"),select=document.createElement("select");label.textContent="Переместить в категорию";select.append(new Option("Выберите категорию",""),...prefs.categories.filter(cat=>cat.id!==group).map(cat=>new Option(cat.name,cat.id)));select.addEventListener("change",()=>{if(select.value){orderDialog.close();void savePrefs(moveChannel(prefs,id,select.value));}});label.append(select);host.append(label);
+    host.append(item("Участники",()=>openLookup("members",id)));if(c.canManage)host.append(item("Настройки канала",()=>showChannelForm(c)));
+    if(c.visibility==="public"&&session?.accountId!==c.creatorId)host.append(item("Покинуть канал",()=>{
+      if(!session||!confirm(`Покинуть ${c.name}?`))return;const account=session.accountId;
+      void mutation(()=>api.remove(c.id,account),async()=>{channels=channels.filter(item=>item.id!==c.id);prefs=reconcile(prefs,channels);if(selected===c.id)choose();else render();await refresh();});
+    }));
+  }showDialog(orderDialog);
+}
+type Drag={pointer:number;kind:"category"|"channel";id:string;handle:HTMLButtonElement;x:number;y:number;active:boolean;drop?:{target:string;before?:string;node:HTMLElement;position:string}};
+let drag:Drag|undefined;
+function clearDrop(){if(drag?.drop)delete drag.drop.node.dataset.drop;if(drag)drag.drop=undefined;}
+function startDrag(e:PointerEvent,handle:HTMLButtonElement,kind:Drag["kind"],id:string){
+  if(e.button!==0||pending||refreshing||drag)return;
+  drag={pointer:e.pointerId,kind,id,handle,x:e.clientX,y:e.clientY,active:false};handle.setPointerCapture(e.pointerId);
+}
+sidebar.addEventListener("pointermove",e=>{
+  if(!drag||drag.pointer!==e.pointerId)return;if(!drag.active&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;drag.active=true;e.preventDefault();clearDrop();
+  const hover=document.elementFromPoint(e.clientX,e.clientY) as HTMLElement|null;if(!hover||!sidebar.contains(hover))return;
+  const row=hover.closest<HTMLElement>("[data-channel-id]"),head=hover.closest<HTMLElement>("[data-category-head]");
+  const d=drag;
+  if(d.kind==="category"){
+    const target=head??hover.closest<HTMLElement>("[data-category-id]")?.querySelector<HTMLElement>("[data-category-head]");if(!target)return;
+    const id=target.dataset.categoryHead!,ids=prefs.categories.map(c=>c.id);if(id===d.id)return;const after=e.clientY>target.getBoundingClientRect().top+target.offsetHeight/2;
+    d.drop={target:id,before:after?ids[ids.indexOf(id)+1]:id,node:target,position:after?"after":"before"};
+  }else if(row){
+    const id=row.dataset.channelId!,group=row.dataset.group!,source=channel(d.id);if(!source||id===d.id||(source.kind==="direct")!==(group==="direct"))return;
+    const ids=group==="direct"?prefs.directOrder:prefs.categories.find(c=>c.id===group)?.channelIds??[];const after=e.clientY>row.getBoundingClientRect().top+row.offsetHeight/2;d.drop={target:group,before:after?ids[ids.indexOf(id)+1]:id,node:row,position:after?"after":"before"};
+  }else if(head&&channel(d.id)?.kind!=="direct")d.drop={target:head.dataset.categoryHead!,node:head,position:"inside"};
+  if(d.drop)d.drop.node.dataset.drop=d.drop.position;
+});
+function endDrag(e:PointerEvent,cancelled=false){
+  if(!drag||drag.pointer!==e.pointerId)return;const d=drag,drop=d.drop;clearDrop();drag=undefined;if(d.handle.hasPointerCapture(e.pointerId))d.handle.releasePointerCapture(e.pointerId);
+  if(!d.active)return; // A tap opens the accessible action menu instead.
+  e.preventDefault();if(!cancelled){const suppress=(event:Event)=>{event.preventDefault();event.stopImmediatePropagation();};d.handle.addEventListener("click",suppress,{capture:true,once:true});window.setTimeout(()=>d.handle.removeEventListener("click",suppress,true),0);}
+  if(!cancelled&&drop)void savePrefs(d.kind==="category"?moveCategory(prefs,d.id,drop.before):moveChannel(prefs,d.id,drop.target,drop.before));
+}
+sidebar.addEventListener("pointerup",e=>endDrag(e));sidebar.addEventListener("pointercancel",e=>endDrag(e,true));sidebar.addEventListener("lostpointercapture",e=>endDrag(e,true));
+
+type LookupMode="directory"|"direct"|"members";
+let lookupMode:LookupMode="directory",memberChannel:string|undefined,memberRows:Person[]=[],lookupTimer=0;
+const lookupQuery=$<HTMLInputElement>("messenger-lookup-query"),lookupStatus=$("messenger-lookup-status"),lookupResults=$("messenger-lookup-results");
+function openLookup(mode:LookupMode,id?:string){
+  if(!session||pending)return;const c=mode==="members"?channel(id):undefined;if(mode==="members"&&!c)return;
+  lookupAbort?.abort();lookupMode=mode;memberChannel=id;memberRows=[];lookupQuery.value="";lookupResults.replaceChildren();$("messenger-member-list").replaceChildren();lookupStatus.textContent="";$("messenger-lookup-title").textContent=mode==="directory"?"Все публичные каналы":mode==="direct"?"Новый личный диалог":`Участники · ${channelName(c!)}`;
+  $("messenger-lookup-members").hidden=mode!=="members";$("messenger-lookup-label").hidden=mode==="members"&&!(c?.canManage&&c.visibility==="private");lookupQuery.placeholder=mode==="directory"?"Название канала":"Имя или @тег";
+  showDialog(lookupDialog);if(!$("messenger-lookup-label").hidden)lookupQuery.focus();void runLookup();
+}
+function lookupRow(image:HTMLElement,title:string,subtitle:string,action?:HTMLButtonElement){const row=document.createElement("div");row.className="messenger-lookup-row";const text=document.createElement("div"),name=document.createElement("strong");name.textContent=title;text.append(name);if(subtitle){const small=document.createElement("small");small.textContent=subtitle;text.append(small);}row.append(image,text);if(action)row.append(action);return row;}
+function renderMembers(c:Channel){$("messenger-member-list").replaceChildren(...memberRows.map(person=>{
+  const canRemove=c.canManage&&c.kind!=="direct"&&person.accountId!==c.creatorId;
+  const action=canRemove?button("Удалить",()=>{if(!confirm(`Удалить ${personName(person)} из канала?`))return;void mutation(()=>api.remove(c.id,person.accountId),()=>void runLookup());},`Удалить ${personName(person)}`):undefined;
+  return lookupRow(avatar(person,personName(person)),personName(person),person.handle?"@"+person.handle:"",action);
+}));}
+async function runLookup(){
+  if(!lookupDialog.open||!session)return;lookupAbort?.abort();const controller=new AbortController();lookupAbort=controller;const current=epoch,mode=lookupMode,id=memberChannel,query=lookupQuery.value.trim();lookupStatus.textContent="Загрузка…";lookupResults.replaceChildren();
+  const alive=()=>lookupDialog.open&&lookupAbort===controller&&!controller.signal.aborted&&epoch===current;
+  try{
+    if(mode==="directory"){
+      const list=await api.directory(query,controller.signal);if(!alive())return;
+      const rows=list.filter(c=>c.visibility==="public"&&c.kind!=="direct");lookupResults.replaceChildren(...rows.map(c=>lookupRow(icon(c),c.name,c.description|| (c.kind==="voice"?"Голосовой канал":"Текстовый канал"),button(c.member?"Открыть":"Вступить",()=>{
+        if(c.member){lookupDialog.close();void upsert(c);return;}
+        void mutation(()=>api.join(c.id),async value=>{lookupDialog.close();await upsert(value);});
+      },`${c.member?"Открыть":"Вступить в"} ${c.name}`))));lookupStatus.textContent=rows.length?"":"Каналы не найдены";return;
+    }
+    let c:Channel|undefined;
+    if(mode==="members"){
+      c=channel(id);if(!c){lookupDialog.close();return;}
+      const list=await api.members(c.id,controller.signal);if(!alive())return;memberRows=list;renderMembers(c);
+      if(!c.canManage||c.visibility!=="private"){lookupStatus.textContent="";return;}
+    }
+    const list=await api.people(query,controller.signal);if(!alive())return;
+    const people=list.filter(p=>p.accountId!==session!.accountId&&!(mode==="members"&&memberRows.some(member=>member.accountId===p.accountId)));
+    lookupResults.replaceChildren(...people.map(person=>lookupRow(avatar(person,personName(person)),personName(person),person.handle?"@"+person.handle:"",button(mode==="direct"?"Открыть":"Добавить",()=>{
+      if(mode==="direct")void mutation(()=>api.direct(person.accountId),async value=>{lookupDialog.close();await upsert(value);});
+      else if(c)void mutation(()=>api.invite(c!.id,person.accountId),()=>void runLookup());
+    },`${mode==="direct"?"Открыть диалог с":"Добавить"} ${personName(person)}`))));lookupStatus.textContent=people.length?"":mode==="members"?"Нет других подходящих сотрудников":"Сотрудники не найдены";
+  }catch(e){if(!alive())return;if(authFailure(e)){resetView(errorMessage(e),true);return;}lookupStatus.textContent=errorMessage(e);if(e instanceof MessengerError&&(e.status===403||e.status===404)&&mode==="members"){lookupDialog.close();void refresh();}}
+}
+lookupQuery.addEventListener("input",()=>{lookupAbort?.abort();lookupResults.replaceChildren();window.clearTimeout(lookupTimer);lookupTimer=window.setTimeout(()=>void runLookup(),180);});
+lookupDialog.addEventListener("close",()=>{lookupAbort?.abort();window.clearTimeout(lookupTimer);lookupResults.replaceChildren();$("messenger-member-list").replaceChildren();memberRows=[];});
+$("messenger-create").addEventListener("click",()=>showChannelForm());$("messenger-directory").addEventListener("click",()=>openLookup("directory"));$("messenger-direct-create").addEventListener("click",()=>openLookup("direct"));$("messenger-category-create").addEventListener("click",()=>showCategoryForm());
+$("messenger-channel-edit").addEventListener("click",()=>{const c=channel(selected);if(c)showChannelForm(c);});$("messenger-channel-members").addEventListener("click",()=>openLookup("members",selected));
+$("messenger-back").addEventListener("click",()=>{shell.dataset.mobileChannel="false";sidebar.querySelector<HTMLElement>('[aria-current="page"]')?.focus();});
+$("messenger-refresh").addEventListener("click",()=>void refresh());$("messenger-retry").addEventListener("click",()=>void refresh());
+window.addEventListener("focus",()=>{if(session&&!pending)void refresh();});
+window.setInterval(()=>{if(session&&!document.hidden&&!pending)void refresh();},60_000);
+window.addEventListener("online",()=>void refresh());
+// No message or channel data is cached across a changed identity or BFCache navigation.
+window.addEventListener("pagehide",e=>{if(e.persisted){shell.hidden=true;$("messenger-unavailable").hidden=false;}});
+window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
+window.addEventListener("popstate",()=>{if(session)choose(readChannelURL());});
+void refresh();

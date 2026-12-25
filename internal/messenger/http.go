@@ -105,6 +105,7 @@ func (s Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/messenger/session", s.session)
 	mux.HandleFunc("GET /api/messenger/v1/session", s.session)
 	mux.HandleFunc("POST /internal/webhooks/v1/events", s.webhook)
+	s.registerChannels(mux)
 	return mux
 }
 func (s Server) authorize(w http.ResponseWriter, r *http.Request) (platform.Capability, bool) {
@@ -165,7 +166,7 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 		ServerScope  string   `json:"serverScope"`
 		Admin        bool     `json:"platformAdmin"`
 		Capabilities []string `json:"capabilities"`
-	}{capability.Subject, capability.ServerScope, capability.Has("platform:admin"), []string{"platform-session-v1", "webhook-v1"}})
+	}{capability.Subject, capability.ServerScope, capability.Has("platform:admin"), []string{"platform-session-v1", "webhook-v1", "channels-v1"}})
 }
 func (s Server) webhook(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, platform.MaxEventBytes))
