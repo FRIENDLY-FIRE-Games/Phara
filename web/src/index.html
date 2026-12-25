@@ -485,6 +485,15 @@
                     </form>
                     <p id="task-field-settings-message" class="feedback" role="status"></p>
                   </details>
+                  <details id="task-board-field-settings" hidden>
+                    <summary>Поля карточек на доске</summary>
+                    <p class="task-note">Выберите поля, которые видят все участники этого пространства. Название карточки всегда видно. Приоритет можно настроить полем «Список» в настройках полей.</p>
+                    <form>
+                      <div class="task-board-field-options"></div>
+                      <button type="submit">Сохранить вид карточек</button>
+                    </form>
+                    <p class="feedback" role="status"></p>
+                  </details>
                   </section>
                   <div class="task-results-heading">
                     <p id="task-result-count" class="task-note" aria-live="polite"></p>
@@ -696,6 +705,9 @@
                 </label>
                 <label>Название новой карточки <input name="title" maxlength="100" required></label>
                 <label>Описание новой карточки <textarea name="description" rows="3" maxlength="10000"></textarea></label>
+                <label id="task-create-assignee-field">Исполнитель <select name="assignee"><option value="0">Без исполнителя</option></select></label>
+                <label id="task-create-start-field">Начало <input type="date" name="timelineStart"></label>
+                <label id="task-create-end-field">Срок <input type="date" name="timelineEnd"></label>
                 <div id="task-create-fields" class="task-field-inputs"></div>
                 <details class="task-picker">
                   <summary>Родительская карточка</summary>

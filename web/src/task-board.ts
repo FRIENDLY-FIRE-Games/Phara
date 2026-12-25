@@ -1,8 +1,6 @@
 import type { Card } from "./tasks.js";
-import { taskDeadlineLabel } from "./task-fields.js";
-import { taskAssignee, taskTypeIcon } from "./task-presentation.js";
 
-type BoardStatus = { id: number; name: string; completed: boolean; start?: boolean };
+export type BoardStatus = { id: number; name: string; completed: boolean; start?: boolean };
 export type BoardWorkflow = {
   version: number;
   restricted: boolean;
@@ -15,7 +13,7 @@ const forbiddenMove = "Переход запрещён текущими прав
 export function setupTaskBoard(
   openCard: (id: number) => void,
   moveCard: (card: Card, status: number) => void,
-  kindLabel: (card: Card) => string,
+  renderFields: (row: HTMLElement, card: Card, targets: BoardStatus[], writable: boolean) => void,
 ) {
   const board = document.querySelector<HTMLElement>("#task-board")!;
   const feedback = document.querySelector<HTMLElement>("#task-board-message")!;
@@ -33,36 +31,21 @@ export function setupTaskBoard(
     if (feedback.textContent !== text) feedback.textContent = text;
   }
 
-  function renderCard(card: Card, targets: BoardStatus[], selected: number | undefined) {
+  function renderCard(card: Card, targets: BoardStatus[], selected: number | undefined, writable: boolean) {
     const row = document.createElement("li");
     row.className = "task-board-card";
     row.dataset.taskId = String(card.id);
-    const label = document.createElement("span");
-    label.className = "task-number";
-    label.textContent = card.number;
     const name = document.createElement("span");
     name.className = "task-board-title";
     name.textContent = card.title;
-    const detail = document.createElement("span");
-    detail.className = "task-board-card-footer";
-    const key = document.createElement("span");
-    key.className = "task-board-card-key";
-    key.append(taskTypeIcon(card.kind, kindLabel(card)), label);
-    detail.append(key, taskAssignee(card.assigneeEmail, true));
     const open = document.createElement("button");
     open.type = "button";
     open.className = "button-quiet";
     if (selected === card.id) open.setAttribute("aria-current", "true");
     open.append(name);
-    if (card.dueDate) {
-      const deadline = document.createElement("small");
-      deadline.className = card.overdue ? "task-note task-overdue" : "task-note";
-      deadline.textContent = taskDeadlineLabel(card.dueDate, card.overdue);
-      open.append(deadline);
-    }
-    open.append(detail);
     open.addEventListener("click", () => openCard(card.id));
     row.append(open);
+    renderFields(row, card, targets, writable);
 
     if (targets.length > 0) {
       row.dataset.movable = "";
@@ -168,7 +151,7 @@ export function setupTaskBoard(
     setBusy(next: boolean) {
       busy = next;
       for (const row of board.querySelectorAll<HTMLElement>("[data-movable]")) row.draggable = !busy;
-      for (const control of board.querySelectorAll<HTMLSelectElement | HTMLButtonElement>("form select, form button")) {
+      for (const control of board.querySelectorAll<HTMLSelectElement | HTMLButtonElement>("form select, form button, form input, form textarea, .task-board-field-chip:is(button)")) {
         control.disabled = busy;
       }
     },
@@ -195,7 +178,7 @@ export function setupTaskBoard(
         const allowed = writable ? rules.statuses.filter(target => target.id !== status.id &&
           (!rules.restricted || transitions.has(`${status.id}:${target.id}`))) : [];
         const list = document.createElement("ul");
-        list.append(...group.map(card => renderCard(card, allowed, selected)));
+        list.append(...group.map(card => renderCard(card, allowed, selected, writable)));
         if (!group.length) {
           const empty = document.createElement("li");
           empty.className = "task-board-empty";

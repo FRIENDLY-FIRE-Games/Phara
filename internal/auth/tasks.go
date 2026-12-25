@@ -136,6 +136,8 @@ func (s *Service) registerTasks(mux *http.ServeMux) {
 	s.registerTaskCopies(mux)
 	s.registerSpaceLinks(mux)
 	s.registerTaskTimeline(mux)
+	mux.HandleFunc("GET /api/spaces/{space}/task-board-fields", s.taskBoardSettings)
+	mux.HandleFunc("PUT /api/spaces/{space}/task-board-fields", s.sameOrigin(s.taskBoardSettings))
 	mux.HandleFunc("GET /api/tasks/search", s.findTasks)
 	mux.HandleFunc("GET /api/task-notifications", s.listTaskNotifications)
 	mux.HandleFunc("PUT /api/task-notifications/{notification}/read", s.sameOrigin(s.markTaskNotificationRead))
@@ -284,6 +286,7 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 		EmployeeFields      []taskField              `json:"employeeFields"`
 		EmployeeOptions     []taskChoiceOption       `json:"employeeOptions"`
 		FieldFilterProblems []taskFieldFilterProblem `json:"fieldFilterProblems,omitempty"`
+		Board               *taskBoardData           `json:"board,omitempty"`
 	}{Tasks: []taskListRow{}, DateFields: []taskField{}, TextFields: []taskField{}, NumberFields: []taskField{}, CheckboxFields: []taskField{}, ListFields: []taskField{}, EmployeeFields: []taskField{}, EmployeeOptions: []taskChoiceOption{}}
 	ctx := r.Context()
 	err = pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -316,6 +319,20 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 					result.ListFields = append(result.ListFields, field)
 				case "employee":
 					result.EmployeeFields = append(result.EmployeeFields, field)
+				}
+			}
+		}
+		if r.URL.Query().Get("board") == "1" && (result.Role != "" || result.CanManage) {
+			fields := append(append(append(append(append(append([]taskField{}, result.DateFields...), result.TextFields...), result.NumberFields...), result.CheckboxFields...), result.ListFields...), result.EmployeeFields...)
+			settings, err := loadBoardSettings(ctx, tx, spaceID, fields)
+			if err != nil {
+				return err
+			}
+			result.Board = &taskBoardData{taskBoardSettings: settings, Assignees: []taskAssignee{}, Cards: []taskBoardCard{}}
+			if result.Role == "editor" {
+				result.Board.Assignees, err = listTaskAssignees(ctx, tx, spaceID)
+				if err != nil {
+					return err
 				}
 			}
 		}
@@ -368,6 +385,13 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 			next := result.Tasks[pageSize-1].Sequence
 			result.Next = &next
 			result.Tasks = result.Tasks[:pageSize]
+		}
+		if err == nil && result.Board != nil {
+			ids := make([]int64, 0, len(result.Tasks))
+			for _, card := range result.Tasks {
+				ids = append(ids, card.ID)
+			}
+			result.Board.Cards, err = loadBoardCards(ctx, tx, spaceID, account.ID, ids, result.Board.taskBoardSettings)
 		}
 		return err
 	})
@@ -439,7 +463,9 @@ type taskCreateInput struct {
 	CheckboxValues []taskFieldInput  `json:",omitempty"`
 	ListValues     []taskChoiceInput `json:",omitempty"`
 	EmployeeValues []taskChoiceInput `json:",omitempty"`
-	assigneeID     int64
+	AssigneeID     int64             `json:",omitempty"`
+	TimelineStart  *string           `json:",omitempty"`
+	TimelineEnd    *string           `json:",omitempty"`
 }
 
 func (s *Service) createTask(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
@@ -467,6 +493,9 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	if !validGroupName(title) {
 		return card, taskInputError("task-title")
 	}
+	if !validTimelineDate(input.TimelineStart) || !validTimelineDate(input.TimelineEnd) {
+		return card, taskInputError("task-timeline-range")
+	}
 	input.Description = strings.TrimSpace(input.Description)
 	if !validTaskText(input.Description) {
 		return card, taskInputError("task-description")
@@ -481,8 +510,8 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	if err != nil {
 		return card, err
 	}
-	if input.assigneeID != 0 {
-		if err := requireTaskAssignee(ctx, tx, spaceID, input.assigneeID); err != nil {
+	if input.AssigneeID != 0 {
+		if err := requireTaskAssignee(ctx, tx, spaceID, input.AssigneeID); err != nil {
 			return card, err
 		}
 	}
@@ -502,8 +531,8 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	if err != nil {
 		return card, err
 	}
-	if input.assigneeID != 0 {
-		if _, err := tx.Exec(ctx, `UPDATE phara_tasks SET assignee_id=$2 WHERE id=$1`, id, input.assigneeID); err != nil {
+	if input.AssigneeID != 0 {
+		if _, err := tx.Exec(ctx, `UPDATE phara_tasks SET assignee_id=$2 WHERE id=$1`, id, input.AssigneeID); err != nil {
 			return card, err
 		}
 	}
@@ -516,6 +545,34 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 		return card, err
 	}
 	change := taskVersionChange{taskFieldChanges: changes}
+	if input.TimelineStart != nil || input.TimelineEnd != nil {
+		var hasDeadline bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM phara_task_fields WHERE space_id=$1 AND kind=$2 AND value_type='date' AND deadline AND NOT(hidden OR archived))`, spaceID, input.Kind).Scan(&hasDeadline); err != nil {
+			return card, err
+		}
+		end := input.TimelineEnd
+		if hasDeadline {
+			if end != nil && !sameTimelineDate(end, card.DueDate) {
+				return card, taskInputError("task-timeline-range")
+			}
+			end = card.DueDate
+		}
+		if input.TimelineStart != nil && (end == nil || *input.TimelineStart > *end) {
+			return card, taskInputError("task-timeline-range")
+		}
+		var fallbackEnd *string
+		if !hasDeadline {
+			fallbackEnd = end
+		}
+		if _, err := tx.Exec(ctx, `UPDATE phara_tasks SET timeline_start=$3::text::date,timeline_end=$4::text::date WHERE id=$1 AND space_id=$2`, id, spaceID, input.TimelineStart, fallbackEnd); err != nil {
+			return card, err
+		}
+		change.timeline = &taskTimelineChange{To: timelineRange{Start: input.TimelineStart, End: end}}
+		card, err = loadTaskCard(ctx, tx, spaceID, id, accountID)
+		if err != nil {
+			return card, err
+		}
+	}
 	if input.Description != "" {
 		change.description = &taskDescriptionChange{To: input.Description}
 	}

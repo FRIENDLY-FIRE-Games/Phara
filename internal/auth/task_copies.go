@@ -199,7 +199,7 @@ func (s *Service) copyTask(w http.ResponseWriter, r *http.Request, accountID, sp
 
 		create := input.taskCreateInput
 		create.Kind = kind
-		create.assigneeID = input.AssigneeID
+		create.AssigneeID = input.AssigneeID
 		copy, err = s.createTaskRecord(ctx, tx, accountID, target, create)
 		if err != nil {
 			return err

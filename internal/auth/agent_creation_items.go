@@ -133,7 +133,7 @@ func (q *agentQueue) saveCreationItem(ctx context.Context, tx pgx.Tx, claim agen
 	input := taskCreateInput{Title: proposal.Title, Description: proposal.Description, Kind: proposal.Kind, ParentID: parent,
 		DateValues: dates, TextValues: text, NumberValues: numbers, CheckboxValues: checkboxes, ListValues: proposal.ListValues, EmployeeValues: proposal.EmployeeValues}
 	if proposal.AssigneeID != nil {
-		input.assigneeID = *proposal.AssigneeID
+		input.AssigneeID = *proposal.AssigneeID
 	}
 	change, err := tx.Begin(ctx)
 	if err != nil {

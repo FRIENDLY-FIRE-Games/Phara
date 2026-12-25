@@ -96,10 +96,13 @@ try {
   await a.keyboard.press("Escape");
   assert.equal(await a.locator("#task-mine-filter").isVisible(), false);
   await a.locator("#task-create-open").click();
-  await a.locator("#task-create").waitFor();
+  await a.locator("#task-inline-create #task-create").waitFor();
+  assert.equal(await a.locator("#task-create-dialog").evaluate(dialog=>dialog.open),false);
+  await a.locator("#task-inline-create button").filter({hasText:"Все поля"}).click();
   await a.locator('#task-create input[name="title"]').fill(title);
   await a.locator('#task-create textarea[name="description"]').fill("A task created in the actual browser.");
   await a.locator("#task-create button[type=submit]").click();
+  await a.locator("#task-board .task-board-card").filter({hasText:title}).locator(":scope > button").click();
   await a.locator("#task-title").filter({hasText:title}).waitFor();
   const number = (await a.locator("#task-number").innerText()).match(/LOAD1-\d+/)?.[0];
   assert.ok(number);
@@ -228,7 +231,7 @@ try {
   assert.ok(events.some(e => e.action === "task.comment.remove" && String(e.objectId) === sourceComment));
   assert.ok(events.some(e => e.action === "task.comment.hide" && String(e.objectId) === peerComment));
   console.log("PASS author edit/remove and owner hide in real browser; other users cannot edit; hidden content not returned and moderation audit retained");
-  await owner.context().close();
+
 
   await a.locator("#task-card-actions summary").click();
   await a.locator("#task-archive-button").click();
@@ -239,6 +242,78 @@ try {
   await a.locator("#task-history-panel > summary").click();
   await a.locator("#task-history").filter({hasText:filename}).waitFor();
   console.log("PASS reader permissions, archive/restore and attachment history");
+  // Workspace manager configures the same card fields for every member; editor changes
+  // a custom numeric value directly on the board, no card details navigation.
+  const layoutRoute=origin+"/api/spaces/1/task-board-fields";
+  const originalLayout=await (await owner.request.get(layoutRoute)).json();
+  const taskPage=await (await owner.request.get(origin+"/api/spaces/1/tasks")).json();
+  const estimate=taskPage.numberFields.find(field=>field.name==="Legacy estimate");assert.ok(estimate);
+  await owner.locator("#task-admin-tab").click();
+  await owner.locator("#task-board-field-settings summary").click();
+  await owner.locator('#task-board-field-settings input[value="field:'+estimate.id+'"]').check();
+  await owner.locator('#task-board-field-settings input[value="status"]').check();
+  const [layoutSaved]=await Promise.all([owner.waitForResponse(response=>response.url()===layoutRoute&&response.request().method()==="PUT"),owner.locator("#task-board-field-settings button[type=submit]").click()]);
+  assert.ok(layoutSaved.ok());const newLayout=await layoutSaved.json();assert.ok(newLayout.fields.includes("field:"+estimate.id));
+  await a.locator("#task-card-back").click();
+  await a.locator("#task-refresh").click();
+  await a.locator('[data-task-layout="board"]').click();
+  const editableCard=a.locator(".task-board-card").filter({hasText:number});
+  const chip=editableCard.locator('[data-board-field="field:'+estimate.id+'"]');
+  await chip.filter({hasText:"42.5"}).waitFor();await chip.click();
+  await editableCard.locator('[data-edit-field="field:'+estimate.id+'"] [data-field-id="'+estimate.id+'"]').fill("43.5");
+  await editableCard.locator('[data-edit-field="field:'+estimate.id+'"] button[type=submit]').click();
+  await chip.filter({hasText:"43.5"}).waitFor();
+  assert.equal(await a.locator("#task-card").isVisible(),false);
+  await r.reload();await r.locator('button[data-view="tasks"]').click();await r.locator('[data-task-layout="board"]').click();
+  const readOnlyCard=r.locator(".task-board-card").filter({hasText:number});
+  // Reload clears the search and newest cards remain in the first page.
+  await readOnlyCard.locator('[data-board-field="field:'+estimate.id+'"]').filter({hasText:"43.5"}).waitFor();
+  assert.equal(await readOnlyCard.locator('button[data-board-field="field:'+estimate.id+'"]').count(),0);
+  // The board itself may scroll horizontally; accessible avatar labels inside
+  // its offscreen columns must never expand the entire mobile document.
+  const mobileWidth = async page => {
+    const dimensions = await page.evaluate(() => ({width:innerWidth, scroll:document.documentElement.scrollWidth}));
+    assert.ok(dimensions.scroll <= dimensions.width + 2, `mobile document overflow: ${JSON.stringify(dimensions)}`);
+  };
+  await a.setViewportSize({width:390,height:844});await mobileWidth(a);
+  const board = a.locator("#task-board");
+  assert.ok(await board.evaluate(el => el.scrollWidth > el.clientWidth));
+  assert.ok(await board.locator(".task-person .visually-hidden").count() > 0);
+  assert.ok(await board.locator(".task-person .visually-hidden").evaluateAll(labels => labels.every(label => label.offsetParent && label.closest("#task-board").contains(label.offsetParent))));
+  await board.evaluate(el => {el.scrollLeft=el.scrollWidth;});
+  assert.ok(await board.evaluate(el=>el.scrollLeft>0));await mobileWidth(a);
+  await r.setViewportSize({width:390,height:844});await mobileWidth(r);
+  await r.locator("#task-board").evaluate(el=>{el.scrollLeft=el.scrollWidth;});await mobileWidth(r);
+  // Long unbroken titles, inline editing, and the quick-create form must fit
+  // their board column without introducing a second document scrollbar.
+  const longTitle = "W".repeat(100);
+  async function editBoardTitle(value) {
+    await editableCard.locator('[data-board-field="title"]').click();
+    await editableCard.locator('[data-edit-field="title"] input').fill(value);
+    await mobileWidth(a);
+    await editableCard.locator('[data-edit-field="title"] button[type=submit]').click();
+    await editableCard.locator(".task-board-title").filter({hasText:value}).waitFor();
+    await mobileWidth(a);
+  }
+  await editBoardTitle(longTitle);
+  assert.ok(await editableCard.evaluate(el => el.scrollWidth <= el.clientWidth+2),"long title must wrap inside its card");
+  await editBoardTitle(title);
+  await a.locator("#task-create-open").click();
+  const quickCreate = a.locator("#task-inline-create");
+  await quickCreate.locator('input[name="title"]').fill(longTitle);
+  await quickCreate.locator('[data-quick-field="assignee"]').click();
+  await quickCreate.locator('select[name="assignee"]').selectOption({label:editors[1].email});
+  await quickCreate.locator('[data-quick-field="field:'+estimate.id+'"]').click();
+  await quickCreate.locator('[data-field-id="'+estimate.id+'"]').fill("123456789.5");
+  await mobileWidth(a);
+  assert.ok(await quickCreate.evaluate(el=>el.scrollWidth<=el.clientWidth+2),"mobile quick-create fields must fit the column");
+  await quickCreate.locator('input[name="title"]').press("Escape");
+  await quickCreate.waitFor({state:"hidden"});await mobileWidth(a);
+  await a.locator('[data-task-layout="table"]').click();await mobileWidth(a);
+  await a.setViewportSize({width:1280,height:850});
+  const restored=await owner.request.put(layoutRoute,{headers:{Origin:origin},data:{fields:originalLayout.fields,version:newLayout.version}});assert.ok(restored.ok());
+  await owner.context().close();
+  console.log("PASS shared board field settings, inline custom field edit, read-only view and mobile");
 } finally {
   if (ownerSeeded) sql("DELETE FROM phara_web_sessions WHERE token_hash=decode('" + ownerDigest + "','hex'); DELETE FROM phara_team_members WHERE team_id=1 AND account_id=1;");
   await browser.close();

@@ -11,6 +11,7 @@ import {
   setupTaskDependencies, type DependencyDirection, type TaskDependencies, type TaskDependencyChange,
 } from "./task-dependencies.js";
 import { setupTaskBoard, type BoardWorkflow } from "./task-board.js";
+import { setupBoardCardFields, setupBoardFieldSettings, type BoardData, type BoardChange } from "./task-board-fields.js";
 import { setupTaskTimeline, type TimelineAction } from "./task-timeline.js";
 import { taskAssignee, taskStatusBadge, taskTypeIcon } from "./task-presentation.js";
 import { setupTaskBulk } from "./task-bulk.js";
@@ -69,7 +70,7 @@ type Detail = Card & TaskDependencies & {
   }[];
 };
 type Page = {
-  code: string; locked: boolean; canManage: boolean; role: "" | "reader" | "editor";
+  code: string; locked: boolean; canManage: boolean; board?: BoardData; role: "" | "reader" | "editor";
   tasks: Card[]; next: number | null; workflow: BoardWorkflow | null;
   dateFields: TaskField[];
   textFields: TaskField[];
@@ -153,6 +154,22 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const createOpen = document.querySelector<HTMLButtonElement>("#task-create-open")!;
   const createClose = document.querySelector<HTMLButtonElement>("#task-create-close")!;
   const createMessage = document.querySelector<HTMLElement>("#task-create-message")!;
+  const createAssignee = create.elements.namedItem("assignee") as HTMLSelectElement;
+  const createStart = create.elements.namedItem("timelineStart") as HTMLInputElement;
+  const createEnd = create.elements.namedItem("timelineEnd") as HTMLInputElement;
+  const inlinePanel = document.createElement("section");
+  inlinePanel.id = "task-inline-create";
+  inlinePanel.hidden = true;
+  const inlineActions = document.createElement("div");inlineActions.className="action-row";
+  const inlineMore = document.createElement("button");inlineMore.type="button";inlineMore.className="button-quiet";inlineMore.textContent="Все поля";
+  const inlineCancel = document.createElement("button");inlineCancel.type="button";inlineCancel.className="button-quiet";inlineCancel.textContent="Отмена";
+  inlineActions.append(inlineMore,inlineCancel);inlinePanel.append(inlineActions);
+  let inlineCreating = false, inlineAll = false;
+  const inlineExpanded = new Set<string>();
+  const inlineChips = document.createElement("div");
+  inlineChips.className = "task-create-chips";
+  inlineChips.hidden = true;
+  create.append(inlineChips);
   const edit = document.querySelector<HTMLFormElement>("#task-edit")!;
   const editOpen = document.querySelector<HTMLButtonElement>("#task-edit-open")!;
   const editCancel = document.querySelector<HTMLButtonElement>("#task-edit-cancel")!;
@@ -195,12 +212,14 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const assigneeFilter = document.querySelector<HTMLInputElement>("#task-assignee-filter")!;
   const assigneeFilterField = document.querySelector<HTMLElement>("#task-assignee-filter-field")!;
   const links = setupSpaceLinks(api);
+  const boardFields = setupBoardCardFields(api, applyBoardChange, () => Boolean(state?.page?.role && !state.busy && !editing && !inlineCreating && !createDialog.open && discussion.canLeave()), draft => tabs.setBusy(draft||inlineCreating||Boolean(state?.busy)));
+  const boardSettings = setupBoardFieldSettings(saveBoardSettings);
   let extraLayout: string | undefined;
   let settingsOpen = false;
   let accountKey: string | undefined;
   const tabs = setupTaskWorkspaceTabs(id => {
     if (!state?.page || state.busy || state.archived) return;
-    if (!links.canLeave()) return;
+    if (!links.canLeave() || inlineCreating || !boardFields.canLeave()) return;
     if (id === "links" && state.card) {
       if (!discussion.canLeave() || !canCloseEdit()) return;
       state.card = undefined;
@@ -213,7 +232,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   tabs.register({id: "links", label: "Ссылки", icon: "icon-links", defaultVisible: true});
   const resultCount = document.querySelector<HTMLElement>("#task-result-count")!;
   const boardTip = document.querySelector<HTMLElement>("#task-board-tip")!;
-  const board = setupTaskBoard(showCard, moveTask, card => taskKindLabels[card.kind]);
+  const board = setupTaskBoard(showCard, moveTask, boardFields.render);
   tabs.register({ id: "timeline", label: "Таймлайн", icon: "icon-timeline", defaultVisible: true });
   const timeline = setupTaskTimeline(api, showCard, changeTimeline);
   let timelineRevision = 0;
@@ -225,8 +244,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const fieldFiltersPanel = setupTaskFieldFilters(fieldFilters => {
     void run(scope => loadPage(scope, undefined, { fieldFilters }), "Не удалось применить фильтр по полю.", fieldFiltersPanel.message);
   });
-  const controls = [refresh, more, titleInput, statusInput, quickStatus, assigneeInput, filter, mineFilter, watchButton, muteNotifications, archiveFilter, archiveButton, assigneeFilter,
-    documentQuery, createKind, createChild, createOpen, createClose, editOpen, editCancel,
+  const controls = [refresh, more, createInput, titleInput, statusInput, quickStatus, assigneeInput, filter, mineFilter, watchButton, muteNotifications, archiveFilter, archiveButton, assigneeFilter,
+    documentQuery, createKind, createChild, createOpen, createClose, createAssignee, createStart, createEnd, inlineMore, inlineCancel, editOpen, editCancel,
     ...viewPanel.controls, ...createParent.controls, ...editParent.controls, ...dependencies.controls,
     ...[settings, create, edit, documentSearch, parentForm].map(form => form.querySelector<HTMLButtonElement>('button[type="submit"]')!)];
   const table = document.querySelector<HTMLElement>("#task-table")!;
@@ -303,6 +322,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     workflow.setRoute(state && page?.canManage && page.code ? state.route + "/transitions" : undefined);
     fieldSettings(state && page?.canManage ? "/api/spaces/" + state.id + "/task-fields" : undefined,
       page ? taskDefinitions(page) : []);
+    boardSettings.configure(Boolean(page?.canManage), page ? taskDefinitions(page) : [], page?.board, Boolean(state?.busy));
     if (!page?.canManage) settingsOpen = false;
     if (!settings.hidden && !page?.code) settingsOpen = true;
     taskAdmin.hidden = !settingsOpen;
@@ -311,6 +331,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     create.hidden = page?.role !== "editor" || !page.code || Boolean(state?.archived);
     createOpen.hidden = create.hidden || settingsOpen;
     createSlot.append(createOpen);
+    if (inlineCreating) createSlot.append(inlinePanel);
     if (create.hidden && createDialog.open) createDialog.close();
     filterField.hidden = !page?.code || !(page.role || page.canManage);
     filtersPanel.hidden = filterField.hidden;
@@ -329,7 +350,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const tabsVisible = !filterField.hidden && !state?.archived;
     const selectedLayout = tabs.render({
       scopeKey: accountKey && state ? `phara.task-tabs.v1:${accountKey}:${state.id}` : undefined,
-      activeId: extraLayout ?? state?.layout ?? "table", disabled: Boolean(state?.busy), visible: tabsVisible || Boolean(page?.canManage), suppressActive: settingsOpen,
+      activeId: extraLayout ?? state?.layout ?? "table", disabled: Boolean(state?.busy || inlineCreating), visible: tabsVisible || Boolean(page?.canManage), suppressActive: settingsOpen,
       // Board is available only when the workflow is configured.
       availableIds: page?.workflow ? (page.role ? undefined : ["table", "board"]) : ["table"],
     });
@@ -372,14 +393,20 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       statuses: page.workflow?.statuses ?? [],
       fields: taskDefinitions(page).filter(field => !field.hidden && !field.archived),
     } : undefined);
+    boardFields.configure(state?.route ?? "", page ? taskDefinitions(page) : [], page?.board);
     board.render(showBoard && !blocked ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor");
     links.setSpace(active && area.dataset.layout === "links" && page?.role ? state?.id : undefined);
     if (showBoard && !create.hidden && !blocked) {
       // The server always creates cards in the configured starting status.
       const start = page?.workflow?.statuses.find(status => status.start) ?? page?.workflow?.statuses[0];
       const column = start && document.querySelector<HTMLElement>(`#task-board [data-status-id="${start.id}"]`);
-      if (column) column.append(createOpen);
-    }
+      if (column) {
+        column.append(createOpen);
+        createOpen.hidden = inlineCreating;
+        if (inlineCreating) column.append(inlinePanel);
+      }
+      updateInlineFields();
+    } else if (inlineCreating) finishInline();
 
     timeline.render(active && state && page?.role && area.dataset.layout === "timeline" ? { route: state.route, search: "", revision: String(timelineRevision), selected: card?.id } : undefined);
     cardPanel.hidden = !card;
@@ -722,7 +749,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   }
 
   function showCard(id: number, commentId?: number) {
-    if (!links.canLeave()) return;
+    if (!links.canLeave() || inlineCreating || !boardFields.canLeave()) return;
     if (state && (extraLayout === "links" || area.dataset.layout === "links")) {
       extraLayout = undefined; state.layout = "table"; tabs.reveal("table");
     }
@@ -743,9 +770,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     }, "Не удалось открыть карточку.");
   }
 
-  async function run(action: (scope: SpaceTasks) => Promise<void>, fallback: string, feedback = message) {
+  async function run(action: (scope: SpaceTasks) => Promise<void>, fallback: string, feedback = message, allowBoardDraft = false) {
     const scope = state;
-    if (!scope || scope.busy) return;
+    if (!scope || scope.busy || (!allowBoardDraft && (inlineCreating || !boardFields.canLeave()))) return;
     scope.busy = true;
     adminTab.disabled = true;
     tabs.setBusy(true);
@@ -795,14 +822,14 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (feedback === board.feedback && scope.page) board.showMessage(text);
       else if (feedback === timeline.feedback && scope.page) timeline.showMessage(text);
       else if (feedback === viewPanel.message && scope.views) feedback.textContent = text;
-      else if (feedback === fieldFiltersPanel.message) feedback.textContent = text;
-      else if (feedback === createMessage && createDialog.open) feedback.textContent = text;
+      else if (feedback === fieldFiltersPanel.message || feedback === boardSettings.message) feedback.textContent = text;
+      else if (feedback === createMessage && (createDialog.open || inlineCreating)) feedback.textContent = text;
       else (cardPanel.hidden || feedback === board.feedback ? message : feedback).textContent = text;
     } finally {
       if (state === scope) {
         scope.busy = false;
         adminTab.disabled = false;
-        tabs.setBusy(false);
+        tabs.setBusy(inlineCreating||!boardFields.canLeave());
         filter.value = scope.completion;
         mineFilter.value = scope.mine;
         archiveFilter.value = scope.archived ? "archived" : "active";
@@ -832,6 +859,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       fieldFilters = scope.fieldFilters, query = scope.query, searchArchive = scope.searchArchive } = filters;
     const search = taskFilterSearch({ completion, mine, unassigned, archived, fieldFilters, query, searchArchive });
     if (before) search.set("before", String(before));
+    search.set("board", "1");
     const page = prefetched ?? await api<Page>(scope.route + (search.size ? "?" + search : ""));
     if (state !== scope) return;
     let catalog = openedView ?? scope.views;
@@ -850,6 +878,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (before && scope.page && page.role && !page.fieldFilterProblems?.length) {
       if (page.workflow?.version !== scope.page.workflow?.version) return loadPage(scope, undefined, filters, openedView);
       page.tasks = [...scope.page.tasks, ...page.tasks];
+      if (page.board && scope.page.board) page.board.cards = [...scope.page.board.cards, ...page.board.cards];
     }
     if (!page.role) scope.card = undefined;
     codeInput.value = page.code;
@@ -868,6 +897,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       scope.hiddenColumns = preset.hiddenColumns;
     }
     scope.page = page;
+    const priorAssignee = createAssignee.value;
+    createAssignee.replaceChildren(new Option(unassignedLabel, "0"), ...(page.board?.assignees ?? []).map(person => new Option(person.email, String(person.id))));
+    if (Array.from(createAssignee.options).some(option => option.value === priorAssignee)) createAssignee.value = priorAssignee;
     timelineRevision++;
     renderCreateFields();
     render();
@@ -953,6 +985,11 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     } else if (created && matches && !scope.query && !scope.fieldFilters.length) {
       items.unshift(card);
     }
+    if (scope.page.board && "dateValues" in card) {
+      const detail=card as Detail;
+      const meta=scope.page.board.cards.find(item=>item.id===card.id);
+      if(meta)Object.assign(meta,{version:card.version,parent:detail.parent,description:detail.description,dateValues:detail.dateValues,textValues:detail.textValues,numberValues:detail.numberValues,checkboxValues:detail.checkboxValues,listValues:detail.listValues,employeeValues:detail.employeeValues,notificationsMuted:detail.notificationsMuted});
+    }
     scope.page.locked = true;
     timelineRevision++;
   }
@@ -995,8 +1032,101 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     editFields.setBusy(busy);
   }
 
+  function saveBoardSettings(fields: string[], version: number) {
+    void run(async scope => {
+      try { await api("/api/spaces/" + scope.id + "/task-board-fields",{fields,version},"PUT"); }
+      catch(error) {
+        if (String(error).includes("task-board-fields-conflict")) await loadPage(scope);
+        throw error;
+      }
+      await loadPage(scope);
+      if(state===scope)boardSettings.message.textContent="Вид карточек сохранён для пространства.";
+    },"Не удалось сохранить вид карточек. Обновите настройки и повторите.",boardSettings.message);
+  }
+
+  async function applyBoardChange(card: Card, change: BoardChange) {
+    const origin=state;
+    if(!origin?.page?.role||origin.busy||editing||inlineCreating||(!change.suffix&&origin.page.role!=="editor")||
+      (change.suffix==="/timeline"&&origin.page.role!=="editor"))return false;
+    let saved=false;
+    await run(async scope=>{
+      try {
+        await api(scope.route+"/"+card.id+(change.suffix??""),{
+          ...change.body,...(!change.suffix||change.suffix==="/timeline"?{version:card.version}:{})
+        },"PUT");
+      }catch(error){
+        if(String(error).includes("task-version-conflict")){
+          boardFields.close();
+          await loadPage(scope);
+          if(state===scope)board.showMessage("Карточка уже изменена. Актуальные данные загружены.");
+          return;
+        }
+        throw error;
+      }
+      if(state!==scope)return;
+      saved=true;
+      boardFields.close();
+      await loadPage(scope);
+      if(scope.card&&scope.page?.role)await openCard(scope,scope.card.id);
+      if(state===scope){board.showMessage("Карточка обновлена.");board.focusCard(card.id);}
+    },"Не удалось изменить поле. Проверьте значение и права доступа.",board.feedback,true);
+    return saved;
+  }
+
+  function updateInlineFields(){
+    const page=state?.page;
+    const visible=new Set(page?.board?.fields??["parent","dueDate","number","kind","assignee"]);
+    const fieldDefinitions=page?taskDefinitions(page):[];
+    const deadline=fieldDefinitions.find(field=>field.kind===createKind.value&&field.type==="date"&&field.deadline&&!field.hidden&&!field.archived);
+    inlineChips.hidden=!inlineCreating;
+    const chips: HTMLButtonElement[]=[];
+    const currentChips=new Map(Array.from(inlineChips.querySelectorAll<HTMLButtonElement>("button")).map(chip=>[chip.dataset.quickField,chip]));
+    const fieldChip=(key:string,label:string,control:HTMLElement,input:HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement|undefined,available:boolean,required=false)=>{
+      control.toggleAttribute("data-quick-hidden",inlineCreating&&!inlineAll&&!required&&(!available||!inlineExpanded.has(key)));
+      if(!inlineCreating||!available)return;
+      const chip=currentChips.get(key)??document.createElement("button");chip.type="button";chip.className="button-quiet task-create-chip";chip.dataset.quickField=key;
+      const value=input instanceof HTMLSelectElement?Array.from(input.selectedOptions).filter(option=>option.value&&option.value!=="0").map(option=>option.textContent).join(", "):input?.value;
+      chip.textContent=label+(value?": "+value:"");
+      chip.title=label;chip.setAttribute("aria-expanded",String(inlineAll||required||inlineExpanded.has(key)));
+      chip.disabled=Boolean(state?.busy);
+      chip.onclick=()=>{
+        if(inlineExpanded.has(key))inlineExpanded.delete(key);else inlineExpanded.add(key);
+        updateInlineFields();
+        if(inlineExpanded.has(key)){if(control instanceof HTMLDetailsElement)control.open=true;input?.focus();}
+        else inlineChips.querySelector<HTMLButtonElement>('[data-quick-field="'+key+'"]')?.focus();
+      };
+      chips.push(chip);
+    };
+    for(const input of create.querySelectorAll<HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>("[data-field-id]")){
+      const def=fieldDefinitions.find(field=>String(field.id)===input.dataset.fieldId);
+      const label=input.closest("label");
+      if(label&&def)fieldChip("field:"+def.id,def.name,label,input,visible.has("field:"+def.id)||Boolean(def.deadline&&visible.has("dueDate")),def.required);
+    }
+    fieldChip("description","Описание",createDescription.closest("label")!,createDescription,visible.has("description"));
+    fieldChip("assignee","Исполнитель",createAssignee.closest("label")!,createAssignee,visible.has("assignee"));
+    fieldChip("timelineStart","Начало",createStart.closest("label")!,createStart,visible.has("timelineStart"));
+    createEnd.closest("label")!.hidden=Boolean(deadline);
+    if(!deadline)fieldChip("dueDate","Срок",createEnd.closest("label")!,createEnd,visible.has("dueDate")||visible.has("timelineStart"));
+    fieldChip("parent","Родитель",createParent.panel,createParent.controls[2] as HTMLSelectElement,visible.has("parent")&&createKind.value!=="epic",createKind.value==="subtask");
+    // Updating a title or a select on blur must not detach the chip the user is clicking.
+    if(chips.length!==inlineChips.children.length||chips.some((chip,index)=>chip!==inlineChips.children[index]))inlineChips.replaceChildren(...chips);
+    inlineMore.textContent=inlineAll?"Только видимые поля":"Все поля";
+  }
+  create.addEventListener("input",()=>{if(inlineCreating)updateInlineFields();});
+  create.addEventListener("change",()=>{if(inlineCreating)updateInlineFields();});
+  function finishInline(reset=true){
+    inlineCreating=false;inlineAll=false;inlineExpanded.clear();
+    inlinePanel.hidden=true;createDialog.append(createMessage,create);
+    create.classList.remove("task-create-inline");
+    if(reset){create.reset();setCreateKind("task");createMessage.textContent="";}
+    updateInlineFields();
+  }
+  inlineCancel.addEventListener("click",()=>{if(!state?.busy){finishInline();render();createOpen.focus();}});
+  inlineMore.addEventListener("click",()=>{inlineAll=!inlineAll;updateInlineFields();});
+  inlinePanel.addEventListener("keydown",event=>{if(event.key==="Escape"&&!state?.busy){event.stopPropagation();finishInline();render();createOpen.focus();}});
   async function moveTask(card: Card, statusId: number, fromCard = false) {
     const origin = state;
+    if (inlineCreating || !boardFields.canLeave()) return;
     if (origin?.page?.role !== "editor" || origin.busy || origin.archived || card.archived || statusId === card.statusId) return;
     const selected = origin.card;
     const edits = selected ? taskEdits(selected) : {};
@@ -1224,6 +1354,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const visible = fields.filter(field => field.kind === createKind.value && !field.hidden && !field.archived);
     createFields.render(visible.map(field => ({ ...field, value: null })), preserve ? createFields.values() : []);
     createFields.setBusy(Boolean(state?.busy));
+    updateInlineFields();
   }
 
   function setCreateKind(kind: TaskKind, parent?: TaskReference) {
@@ -1283,7 +1414,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     editOpen.focus();
   });
   adminTab.addEventListener("click", () => {
-    if (!state?.page?.canManage || state.busy || !links.canLeave() || !canCloseEdit() || !discussion.canLeave() || !workflow.canLeave()) return;
+    if (!state?.page?.canManage || state.busy || inlineCreating || !boardFields.canLeave() || !links.canLeave() || !canCloseEdit() || !discussion.canLeave() || !workflow.canLeave()) return;
     if (!settingsOpen) { state.card = undefined; editing = false; }
     settingsOpen = !settingsOpen;
     render();
@@ -1299,9 +1430,12 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     }
   });
   createOpen.addEventListener("click", () => {
-    if (!canCloseEdit()) return;
-    createDialog.showModal();
-    createInput.focus();
+    if (!canCloseEdit() || !boardFields.canLeave()) return;
+    if (area.dataset.layout === "board") {
+      inlineCreating=true;inlineAll=false;inlineExpanded.clear();
+      inlinePanel.hidden=false;inlinePanel.append(createMessage,create);create.classList.add("task-create-inline");
+      updateInlineFields();render();createInput.focus();
+    } else { createDialog.showModal();createInput.focus(); }
   });
   createClose.addEventListener("click", () => createDialog.close());
   createDialog.addEventListener("cancel", event => { if (state?.busy) event.preventDefault(); });
@@ -1320,6 +1454,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   });
 
   const refreshTasks = (reopenView = false) => run(async scope => {
+    if (inlineCreating || !boardFields.canLeave()) return;
     if (!scope.page) message.textContent = "Загружаем задачи…";
     const card = scope.card;
     const edits = card ? taskEdits(card) : {};
@@ -1328,6 +1463,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (scope.views) {
       const previous = scope.views;
       const search = taskFilterSearch(scope);
+      search.set("board", "1");
       // A regular refresh can load the current filter and catalog concurrently.
       // Discard the page if a different saved view was selected in the meantime.
       const [catalog, page] = await Promise.all([
@@ -1397,6 +1533,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   create.addEventListener("submit", event => {
     event.preventDefault();
     const newTitle = createInput.value.trim();
+    const inline = inlineCreating;
     const description = createDescription.value.trim();
     const kind = createKind.value as TaskKind;
     const parentId = createParent.value();
@@ -1407,20 +1544,21 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const listValues = createFields.values("list");
     const employeeValues = createFields.values("employee");
     void run(async scope => {
-      const card = await api<Card>(scope.route, { title: newTitle, description, kind, parentId, dateValues, textValues, numberValues, checkboxValues, listValues, employeeValues });
+      const card = await api<Card>(scope.route, { title: newTitle, description, kind, parentId, assigneeId:Number(createAssignee.value), timelineStart:createStart.value||null, timelineEnd:createEnd.closest("label")!.hidden?null:createEnd.value||null, dateValues, textValues, numberValues, checkboxValues, listValues, employeeValues });
       if (state !== scope) return;
-      createDialog.close();
+      if (inline) finishInline(); else createDialog.close();
       updateList(scope, card, true);
       render();
       try {
-        if (scope.query || scope.fieldFilters.length) await loadPage(scope);
+        if (inline || scope.query || scope.fieldFilters.length) await loadPage(scope);
         if (state !== scope) return;
+        if (inline) { board.showMessage("Карточка создана.");createOpen.focus();return; }
         await openCard(scope, card.id);
         if (state === scope && active) title.focus();
       } catch {
         if (state === scope) message.textContent = "Карточка создана. Откройте её из списка.";
       }
-    }, "Не удалось подтвердить создание карточки. Обновите список перед повтором.", createMessage);
+    }, "Не удалось подтвердить создание карточки. Обновите список перед повтором.", createMessage, true);
   });
   edit.addEventListener("submit", event => {
     event.preventDefault();
@@ -1541,12 +1679,13 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   });
 
   return {
-    canLeave: () => links.canLeave() && !state?.busy && !editing && !createDialog.open && discussion.canLeave() && workflow.canLeave(),
+    canLeave: () => links.canLeave() && boardFields.canLeave() && !inlineCreating && !state?.busy && !editing && !createDialog.open && discussion.canLeave() && workflow.canLeave(),
     showCard,
     setActive(next: boolean) {
       const entered = next && !active;
       active = next;
       if (!next) {
+        boardFields.close();if(inlineCreating)finishInline();
         links.setSpace();
         bulk.render();
         copy.render();
@@ -1561,6 +1700,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     },
     setSpace(id?: string) {
       if (state?.id === id) return;
+      boardFields.close();if(inlineCreating)finishInline();
       extraLayout = undefined;
       state = id ? { ...standardTaskView, query: "", searchArchive: false, id, route: `/api/spaces/${id}/tasks`, busy: false } : undefined;
       editing = false;
