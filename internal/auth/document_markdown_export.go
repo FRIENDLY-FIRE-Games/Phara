@@ -196,7 +196,11 @@ func renderMarkdownInline(nodes []documentNode) string {
 				}
 			case "link":
 				href, _ := mark.Attrs["href"].(string)
-				value = "[" + value + "](<" + href + ">)"
+				destination := "<" + href + ">"
+				if kind, ok := mark.Attrs["preview"].(string); ok && validDocumentPreview(kind) {
+					destination += ` "phara-preview:` + kind + `"`
+				}
+				value = "[" + value + "](" + destination + ")"
 			case "code":
 				fence := markdownFence(child.Text, 1)
 				value = fence + " " + child.Text + " " + fence
