@@ -618,6 +618,15 @@
                     <ul id="cli-connection-list"></ul>
                   </details>
                 </section>
+                <section id="client-updates" class="surface" hidden>
+                  <h2>Приложения и обновления</h2>
+                  <p id="client-update-status" role="status"></p>
+                  <div id="client-installers"></div>
+                  <div class="client-update-actions">
+                    <button id="client-check-updates" type="button" hidden>Проверить обновления</button>
+                    <button id="client-install-update" type="button" hidden>Обновить</button>
+                  </div>
+                </section>
                 <div id="admin-settings" class="surface" hidden>
                   <h2>Сервер</h2>
                   <details id="server-audit">
@@ -877,6 +886,15 @@
             </section>
           </div>
         </div>
+        <aside id="client-update-notice" aria-label="Обновление Phara" hidden>
+          <strong>Доступно обновление Phara</strong>
+          <p id="client-update-versions" aria-live="polite"></p>
+          <p id="client-update-notice-status" role="status"></p>
+          <div class="client-update-actions">
+            <button id="client-update-now" type="button">Обновить</button>
+            <button id="client-update-later" type="button" class="button-quiet">Позже</button>
+          </div>
+        </aside>
       </section>
     </main>
   </body>

@@ -1082,3 +1082,21 @@ code {
   #task-card { padding: .75rem; }
   .task-card-header { position: static; }
 }
+
+#client-update-notice {
+  position: fixed;
+  inset-inline-start: max(.8rem, env(safe-area-inset-left));
+  inset-block-end: max(.8rem, env(safe-area-inset-bottom));
+  z-index: 20;
+  inline-size: min(21rem, calc(100vw - 1.6rem));
+  padding: .8rem 1rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: .7rem;
+  box-shadow: 0 .45rem 1.4rem #0005;
+}
+#client-update-versions { margin-block: .45rem; color: var(--muted); }
+.client-update-actions { display: flex; gap: .45rem; flex-wrap: wrap; }
+#client-installers:not([hidden]) { display: grid; gap: .45rem; }
+#client-update-status { margin-block: .4rem; }
