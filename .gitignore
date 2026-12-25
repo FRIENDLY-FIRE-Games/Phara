@@ -20,3 +20,7 @@
 /deploy/load/node_modules/
 /prototype/editor/dist/
 /prototype/editor/node_modules/
+
+/clients/desktop/node_modules/
+/clients/desktop/build/
+/clients/desktop/dist/
