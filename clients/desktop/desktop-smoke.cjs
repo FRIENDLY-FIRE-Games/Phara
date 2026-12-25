@@ -30,7 +30,7 @@ async function run(){
   }
   const a=await fixture("Alpha",tokenA),b=await fixture("Beta",tokenB),profile=path.join(temp,"profile");await fs.mkdir(profile);
   const harness=path.join(temp,"fixture-main.cjs");
-  await fs.writeFile(harness,`const {app,dialog}=require('electron');app.setPath('userData',${JSON.stringify(profile)});app.setPath('sessionData',${JSON.stringify(profile)});app.on('browser-window-created',(_e,w)=>w.hide());app.on('certificate-error',(event,_contents,url,_error,certificate,callback)=>{let expected=false;try{expected=${JSON.stringify([a,b])}.includes(new URL(url).origin)&&new (require('node:crypto').X509Certificate)(certificate.data).fingerprint256.replaceAll(':','').toLowerCase()===${JSON.stringify(fingerprint)};}catch(error){console.error('test certificate parse',error.message);}if(expected){event.preventDefault();callback(true);}else callback(false);});const oldDialog=dialog.showMessageBox;dialog.showMessageBox=(win,opts)=>opts?.title==='Удалить сервер?'?Promise.resolve({response:0}):oldDialog(win,opts);require(${JSON.stringify(mainPath)});`);
+  await fs.writeFile(harness,`const {app,dialog}=require('electron');app.setPath('userData',${JSON.stringify(profile)});app.setPath('sessionData',${JSON.stringify(profile)});app.on('browser-window-created',(_e,w)=>w.hide());app.on('certificate-error',(event,_contents,url,_error,certificate,callback)=>{let expected=false;try{expected=${JSON.stringify([a,b])}.includes(new URL(url).origin)&&new (require('node:crypto').X509Certificate)(certificate.data).fingerprint256.replaceAll(':','').toLowerCase()===${JSON.stringify(fingerprint)};}catch(error){console.error('test certificate parse',error.message);}if(expected){event.preventDefault();callback(true);}else callback(false);});const oldDialog=dialog.showMessageBox;dialog.showMessageBox=(win,opts)=>opts?.title==='Удалить сервер?'?Promise.resolve({response:0}):oldDialog(win,opts);globalThis.__externalOpened=[];globalThis.__externalApproved=false;const oldExternalDialog=dialog.showMessageBox;dialog.showMessageBox=(win,opts)=>opts?.title==="Открыть внешнюю ссылку?"?Promise.resolve({response:globalThis.__externalApproved?0:1}):oldExternalDialog(win,opts);require("electron").shell.openExternal=async url=>{globalThis.__externalOpened.push(url);};require(${JSON.stringify(mainPath)});`);
   const launch=()=>_electron.launch({executablePath:electronPath,args:[harness],env:{...process.env,NODE_EXTRA_CA_CERTS:cert},timeout:20000});
   console.log("Launching isolated Electron shell",a,b);app=await launch();console.log("Electron launched");let shell=await app.firstWindow({timeout:15000});shell.setDefaultTimeout(8000);console.log("Shell ready",shell.url());
   shell.on("pageerror",error=>console.error("SHELL ERROR",error.message));
@@ -61,6 +61,19 @@ async function run(){
   const alphaState=(await readState()).servers.find(s=>s.origin===a),[firstTab,secondTab]=alphaState.tabs;
   await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Alpha"}).click();
   await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#tab-strip .tab").count(),2);
+  // Drive the real exact-frame IPC with a synthetic user activation, but intercept
+  // the OS browser handoff/confirmation in the isolated test harness only.
+  const external=(id,url,gesture=true)=>app.evaluate(({webContents},{id,url,gesture})=>
+    webContents.fromId(id).executeJavaScript("window.pharaShell.openExternal("+JSON.stringify(url)+")",gesture),{id,url,gesture});
+  assert.equal(await external(second.id,"file:///C:/test"),false);
+  assert.equal(await external(second.id,"javascript:alert(1)"),false);
+  assert.equal(await external(beta.id,"https://example.test/"),false,"hidden other-server guest cannot launch a browser");
+  assert.equal(await external(second.id,"https://example.test/declined"),false,"native cancellation denies handoff");
+  await app.evaluate(()=>{globalThis.__externalApproved=true;});
+  assert.equal(await external(second.id,"https://example.test/wiki?q=1#anchor"),true);
+  assert.deepEqual(await app.evaluate(()=>globalThis.__externalOpened),["https://example.test/wiki?q=1#anchor"]);
+  await app.evaluate(()=>{globalThis.__externalApproved=false;});
+  console.log("PASS native external URL confirmation, active exact-origin guest, schemes and OS browser handoff");
   async function titlebarCheck(){
     const result=await shell.evaluate(()=>{
       const toolbar=document.querySelector("#toolbar"),plus=document.querySelector("#add-tab"),last=toolbar.querySelector("#tab-strip > .tab:last-of-type"),overlay=navigator.windowControlsOverlay;

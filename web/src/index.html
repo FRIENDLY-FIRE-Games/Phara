@@ -497,6 +497,33 @@
                   </div>
                   <p id="task-board-message" class="feedback" role="status" tabindex="-1" hidden></p>
                   <div id="task-board" role="region" aria-label="Доска задач по статусам" tabindex="0" hidden></div>
+                  <section id="task-links" aria-labelledby="space-links-heading" hidden>
+                    <div class="section-heading">
+                      <div><h2 id="space-links-heading">Ссылки</h2><p class="task-note">Полезные адреса для участников пространства.</p></div>
+                      <div class="action-row">
+                        <button id="space-links-refresh" type="button" class="button-quiet">Обновить</button>
+                        <button id="space-links-add" type="button" class="button-primary" hidden>+ Добавить ссылку</button>
+                      </div>
+                    </div>
+                    <p id="space-links-message" class="task-note" role="status"></p>
+                    <p id="space-links-empty" class="task-note task-empty-state"></p>
+                    <ul id="space-links-list" aria-label="Сохранённые ссылки"></ul>
+                    <dialog id="space-link-dialog" class="form-dialog" aria-labelledby="space-link-heading">
+                      <h2 id="space-link-heading">Добавить ссылку</h2>
+                      <form>
+                        <div id="space-link-fields">
+                          <label>Название <input name="name" maxlength="150" required></label>
+                          <label>URL <input name="url" type="url" maxlength="2048" placeholder="https://example.com" required></label>
+                        </div>
+                        <p id="space-link-confirm" hidden></p>
+                        <p id="space-link-feedback" class="feedback" role="alert"></p>
+                        <div class="action-row">
+                          <button id="space-link-cancel" type="button" class="button-quiet">Отмена</button>
+                          <button type="submit" class="button-primary">Сохранить</button>
+                        </div>
+                      </form>
+                    </dialog>
+                  </section>
                   <button id="task-more" type="button" hidden>Показать ещё</button>
                 </section>
                 <section id="task-card" class="surface" aria-labelledby="task-title" hidden>

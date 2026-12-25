@@ -51,6 +51,15 @@ func verifySpaceLinks(t *testing.T, ctx context.Context, mux *http.ServeMux, tok
 	if got := request(2, "GET", route, "", 200); got.CanEdit || got.Links == nil || len(got.Links) != 0 {
 		t.Fatalf("reader empty catalog: %+v", got)
 	}
+	crossOrigin := httptest.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:8080"+route, strings.NewReader(data))
+	crossOrigin.Header.Set("Origin", "https://unrelated.example.test")
+	crossOrigin.Header.Set("Content-Type", "application/json")
+	crossOrigin.AddCookie(&http.Cookie{Name: "phara_session", Value: tokens[1]})
+	denied := httptest.NewRecorder()
+	mux.ServeHTTP(denied, crossOrigin)
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin write: %d", denied.Code)
+	}
 	request(2, "POST", route, data, 403)
 	request(3, "POST", route, data, 404)
 	request(1, "POST", route, `{"name":"unsafe","url":"javascript:alert(1)"}`, 400)
