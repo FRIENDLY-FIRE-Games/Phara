@@ -321,6 +321,9 @@ func (s *Service) publishDocument(w http.ResponseWriter, r *http.Request, accoun
 		if err != nil {
 			return err
 		}
+		if err := requireRichEditorClient(ctx, tx, r, id, version, accountID); err != nil {
+			return err
+		}
 		if err := requireDocumentMediaClient(ctx, tx, r, id, version, accountID); err != nil {
 			return err
 		}

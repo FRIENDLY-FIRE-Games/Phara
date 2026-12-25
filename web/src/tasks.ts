@@ -796,6 +796,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const scope = state;
     if (!scope || scope.busy || (!allowBoardDraft && (inlineCreating || !boardFields.canLeave()))) return;
     scope.busy = true;
+    bulk.setBusy(true);
     adminTab.disabled = true;
     tabs.setBusy(true);
     for (const control of controls) control.disabled = true;
@@ -850,6 +851,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     } finally {
       if (state === scope) {
         scope.busy = false;
+        bulk.setBusy(false);
         adminTab.disabled = false;
         tabs.setBusy(inlineCreating||!boardFields.canLeave());
         filter.value = scope.completion;
@@ -1757,6 +1759,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       for (const control of controls) control.disabled = false;
       board.setBusy(false);
       timeline.setBusy(false);
+      bulk.setBusy(false);
       for (const form of [settings, create, edit, documentSearch]) form.reset();
       editFields.render([]);
       searchInput.value = "";
