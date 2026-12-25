@@ -46,8 +46,10 @@ services:
       PHARA_OPENAI_API_KEY: ${PHARA_OPENAI_API_KEY:-}
       PHARA_TASKS_ENABLED: ${PHARA_TASKS_ENABLED:-0}
       PHARA_TASK_ATTACHMENT_MAX_BYTES: ${PHARA_TASK_ATTACHMENT_MAX_BYTES:-26214400}
+      PHARA_CLIENT_RELEASE_DIR: /var/lib/phara-releases
     volumes:
       - app-data:/var/lib/phara
+      - ./client-releases:/var/lib/phara-releases:ro
     depends_on:
       migrate:
         condition: service_completed_successfully

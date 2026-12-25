@@ -13,6 +13,7 @@
 .codex/
 .build/
 /data/
+/client-releases/
 /phara
 /phara.exe
 /web/dist/
