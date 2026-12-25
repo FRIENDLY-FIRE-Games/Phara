@@ -1,3 +1,5 @@
+import { setupDescriptionMentions, type DescriptionAnchor, type DescriptionPeople } from "./task-description-mentions.js";
+import type { PersonRef } from "./person.js";
 import type { Request } from "./library.js";
 import type { TaskAttachment } from "./task-attachments.js";
 import { taskFieldInputs, type TaskField, type TypedFieldValue } from "./task-fields.js";
@@ -5,7 +7,7 @@ import { setupTaskParentPicker, taskReferenceLabel, type TaskKind, type TaskRefe
 
 export type TaskCopyReference = TaskReference & { spaceId: number };
 type Source = {
-  id: number; version: number; kind: TaskKind; title: string; description: string;
+  id: number; version: number; kind: TaskKind; title: string; description: string; descriptionMentions?: DescriptionAnchor[]; descriptionPeople?: DescriptionPeople;
   number: string; attachments: TaskAttachment[]; values: TypedFieldValue[];
 };
 type CopyOptions = {
@@ -26,6 +28,9 @@ const errors: Record<string, string> = {
   "task-copy-attachment": "Одно из вложений недоступно. Проверьте вложения исходной карточки.",
   "task-title": "Укажите название новой карточки.",
   "task-description": "Описание должно содержать до 10 000 символов.",
+  "task-description-mentions-upgrade":"Обновите клиент, чтобы скопировать описание с упоминаниями.",
+  "task-description-mention-recipient":"Обновите упоминание: сотрудник недоступен или тег изменился.",
+  "task-description-mentions":"Проверьте положение упоминаний в описании.",
   "task-parent": "Выберите действующую родительскую задачу в целевом пространстве.",
   "task-assignee": "Выбранный сотрудник больше не может редактировать карточки в целевом пространстве.",
   "task-space-not-configured": "В целевом пространстве нужно настроить карточки.",
@@ -59,6 +64,11 @@ export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) 
   const target = form.elements.namedItem("space") as HTMLSelectElement;
   const title = form.elements.namedItem("title") as HTMLInputElement;
   const description = form.elements.namedItem("description") as HTMLTextAreaElement;
+  const mentionEditor=setupDescriptionMentions(description,async query=>{
+    const chosen=target.value;if(!chosen)return [];
+    const people=await api<PersonRef[]>(`/api/spaces/${chosen}/people/mention-targets?q=${encodeURIComponent(query)}`);
+    return target.value===chosen&&panel.open?people:[];
+  });
   const assignee = form.elements.namedItem("assignee") as HTMLSelectElement;
   const parent = setupTaskParentPicker(form, api);
   const values = taskFieldInputs(fields);
@@ -121,7 +131,7 @@ export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) 
     close.textContent = "Закрыть";
     target.replaceChildren(new Option("Выберите пространство", ""));
     title.value = card.title;
-    description.value = card.description;
+    mentionEditor.set(card.description,card.descriptionMentions,card.descriptionPeople);
     settings.hidden = true;
     attachments.hidden = !card.attachments.length;
     attachmentList.replaceChildren(...card.attachments.map(file => {
@@ -190,7 +200,7 @@ export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) 
     if (!run || run.busy || settings.hidden) return;
     const payload = {
       targetSpaceId: Number(target.value), sourceVersion: run.card.version, title: title.value,
-      description: description.value, assigneeId: Number(assignee.value), parentId: parent.value(),
+      ...mentionEditor.value(), assigneeId: Number(assignee.value), parentId: parent.value(),
       dateValues: values.values("date"), textValues: values.values("text"), numberValues: values.values("number"),
       checkboxValues: values.values("checkbox"),
       listValues: values.values("list"),
@@ -221,6 +231,7 @@ export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) 
   function dismiss() {
     draft = undefined;
     created = undefined;
+    mentionEditor.clear();
     if (panel.open) panel.close();
   }
 

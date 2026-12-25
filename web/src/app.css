@@ -1574,3 +1574,7 @@ code {
 .person-mention-picker button:where(:hover,[aria-selected="true"]) { background: var(--raised); color: var(--ink); }
 .person-mention-picker button > span:last-child { display: grid; min-width: 0; }
 .person-mention-picker small { color: var(--muted); font-size: .75rem; }
+
+.task-description-person { color:var(--accent-hover); background:var(--accent-soft); padding:.08rem .25rem; border-radius:.25rem; overflow-wrap:anywhere; }
+.task-description-mention-summary { display:flex; flex-wrap:wrap; gap:.3rem; padding:.3rem 0; color:var(--muted); }
+.task-description-mention-summary[hidden] { display:none; }

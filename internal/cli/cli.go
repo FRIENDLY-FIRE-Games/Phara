@@ -30,6 +30,7 @@ const usage = `Phara
   phara [--server URL] doc publish ID --version VERSION [--expected-common N --choice common|draft] [--json]
   phara [--server URL] task search QUERY --space ID [--include-archived] [--completion open|completed] [--exact] [--offset N] [--json]
   phara [--server URL] task get ID [--json]
+  phara [--server URL] task people QUERY --space ID [--json]
   phara [--server URL] task create --space ID --file PATH [--key KEY]
   phara [--server URL] task update ID --version N --file PATH
   phara [--server URL] task transition ID --version N --to STATUS
