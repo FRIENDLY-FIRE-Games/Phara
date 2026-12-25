@@ -41,6 +41,7 @@ const activeSpacePeople = `FROM phara_account_profiles p JOIN phara_space_member
     WHERE a.space_id=$1 AND NOT EXISTS (SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=p.account_id)`
 
 var profileHandlePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
+var profileHandleInput = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`)
 var profileReserved = map[string]bool{"all": true, "everyone": true, "here": true, "channel": true, "system": true, "admin": true, "phara": true}
 var errProfileConflict = errors.New("profile version changed")
 var errAvatarRate = errors.New("avatar updated too frequently")
@@ -50,13 +51,17 @@ const maxAvatarBytes = 5 << 20
 var avatarDecodeSlots = make(chan struct{}, 2)
 
 func normalizeProfile(handle, name string) (string, string, bool) {
-	handle = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(handle), "@"))
+	handle = strings.TrimPrefix(strings.TrimSpace(handle), "@")
+	if !profileHandleInput.MatchString(handle) {
+		return "", "", false
+	}
+	handle = strings.ToLower(handle)
 	name = norm.NFC.String(strings.TrimSpace(name))
 	if !profileHandlePattern.MatchString(handle) || profileReserved[handle] || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 80 {
 		return "", "", false
 	}
 	for _, r := range name {
-		if unicode.IsControl(r) || unicode.In(r, unicode.Cf) {
+		if unicode.IsControl(r) || r == 0x061c || r == 0x200e || r == 0x200f || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
 			return "", "", false
 		}
 	}
@@ -328,6 +333,15 @@ func (s *Service) updateAvatar(w http.ResponseWriter, r *http.Request) {
 	}
 	var imageBytes []byte
 	if r.Method == http.MethodPost {
+		var tooSoon bool
+		if err := s.db.QueryRow(ctx, `SELECT COALESCE(avatar_updated_at > $2 - interval '1 second',false) FROM phara_account_profiles WHERE account_id=$1`, account.ID, s.now()).Scan(&tooSoon); err != nil {
+			profileError(w, err)
+			return
+		}
+		if tooSoon {
+			profileError(w, errAvatarRate)
+			return
+		}
 		if r.ContentLength > maxAvatarBytes {
 			respond(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "avatar-size"})
 			return
@@ -391,18 +405,19 @@ func (s *Service) updateAvatar(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, p)
 }
 
-func serveAvatar(w http.ResponseWriter, r *http.Request, db profileQuerier, id int64) {
+func readAvatar(r *http.Request, db profileQuerier, id int64) ([]byte, error) {
 	var data []byte
 	var revision int64
 	err := db.QueryRow(r.Context(), `SELECT av.image_bytes,p.avatar_revision FROM phara_account_avatars av JOIN phara_account_profiles p USING(account_id) WHERE account_id=$1`, id).Scan(&data, &revision)
 	if err != nil {
-		profileError(w, err)
-		return
+		return nil, err
 	}
 	if raw := r.URL.Query().Get("rev"); raw != "" && raw != strconv.FormatInt(revision, 10) {
-		profileError(w, pgx.ErrNoRows)
-		return
+		return nil, pgx.ErrNoRows
 	}
+	return data, nil
+}
+func serveAvatar(w http.ResponseWriter, data []byte) {
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -414,7 +429,12 @@ func (s *Service) getOwnAvatar(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	serveAvatar(w, r, s.db, account.ID)
+	data, err := readAvatar(r, s.db, account.ID)
+	if err != nil {
+		profileError(w, err)
+		return
+	}
+	serveAvatar(w, data)
 }
 func (s *Service) getSpaceAvatar(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
 	id, err := positiveID(r.PathValue("person"))
@@ -422,6 +442,7 @@ func (s *Service) getSpaceAvatar(w http.ResponseWriter, r *http.Request, account
 		libraryError(w, err)
 		return
 	}
+	var data []byte
 	err = s.withLibraryRole(r.Context(), accountID, spaceID, false, func(tx pgx.Tx, _ string) error {
 		visible, err := loadSpacePeople(r.Context(), tx, spaceID, []int64{id})
 		if err != nil {
@@ -430,10 +451,12 @@ func (s *Service) getSpaceAvatar(w http.ResponseWriter, r *http.Request, account
 		if _, ok := visible[id]; !ok {
 			return pgx.ErrNoRows
 		}
-		serveAvatar(w, r, tx, id)
-		return nil
+		data, err = readAvatar(r, tx, id)
+		return err
 	})
 	if err != nil {
 		libraryError(w, err)
+		return
 	}
+	serveAvatar(w, data)
 }

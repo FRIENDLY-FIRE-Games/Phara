@@ -152,7 +152,8 @@ def verify_migrated(work):
         raise RuntimeError("verification requires the CI-only upgraded restore database")
     assert sql("SELECT max(version) FROM phara_schema_migrations") == "59"
     assert verify_legacy_rows() == json.loads((work / "legacy.json").read_text())
-    print("PASS 049-to-058 migration preserves legacy documents, cards, history, fields, views, comments and inventory")
+    assert sql("SELECT count(*) FROM phara_account_profiles") == sql("SELECT count(*) FROM phara_accounts WHERE activated_at IS NOT NULL AND id NOT IN (SELECT account_id FROM phara_service_accounts)")
+    print("PASS 049-to-059 migration preserves legacy documents, cards, history, fields, views, comments and inventory")
 
 
 def verify_http(work, origin="http://127.0.0.1:8081"):

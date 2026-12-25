@@ -1,3 +1,4 @@
+import type { PersonRef } from "./person.js";
 import type { TaskLocation } from "./workspace-session.js";
 import { setupTaskWorkspaceTabs } from "./task-workspace-tabs.js";
 import type { Request } from "./library.js";
@@ -14,7 +15,7 @@ import {
 import { setupTaskBoard, type BoardWorkflow } from "./task-board.js";
 import { setupBoardCardFields, setupBoardFieldSettings, type BoardData, type BoardChange } from "./task-board-fields.js";
 import { setupTaskTimeline, type TimelineAction } from "./task-timeline.js";
-import { taskAssignee, taskStatusBadge, taskTypeIcon } from "./task-presentation.js";
+import { taskAssignee, assigneeOptionLabel, taskStatusBadge, taskTypeIcon } from "./task-presentation.js";
 import { setupTaskBulk } from "./task-bulk.js";
 import { setupTaskDiscussion } from "./task-comments.js";
 import { setupTaskCopy, type TaskCopyReference } from "./task-copy.js";
@@ -30,7 +31,7 @@ import { setupTaskFieldFilters, type TaskFieldFilterProblem } from "./task-field
 
 export type Card = {
   id: number; number: string; title: string; statusId: number; status: string;
-  completed: boolean; version: number; assigneeId: number | null; assigneeEmail: string | null; archived: boolean;
+  completed: boolean; version: number; assigneeId: number | null; assigneeEmail: string | null; assigneePerson?:PersonRef|null; archived: boolean;
   kind: TaskKind; parentId: number | null;
   assignedToMe: boolean; createdByMe: boolean; watching: boolean; watchingManually: boolean;
   dueDate: string | null; overdue: boolean;
@@ -51,7 +52,7 @@ type Detail = Card & TaskDependencies & {
   children: RelatedTask[];
   documents: LinkedDocument[];
   statuses: { id: number; name: string }[];
-  assignees: { id: number; email: string }[];
+  assignees: { id: number; email: string;person?:PersonRef|null }[];
   history: {
     version: number; title: string; statusId: number; status: string; author: string; createdAt: string; agent?: boolean;
     assigneeEmail: string | null; documentChange?: LinkedDocument & { linked: boolean };
@@ -450,7 +451,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       } else {
         meta.append(taskStatusBadge(card, rules?.statuses[0]?.id));
       }
-      meta.append(taskAssignee(card.assigneeEmail), version);
+      meta.append(taskAssignee(card.assigneeEmail,false,card.assigneePerson), version);
     }
     searchForm.hidden = !standardLayout || !page?.role || !page.code;
     searchArchiveField.hidden = searchForm.hidden;
@@ -677,7 +678,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (!hiddenColumns.includes("assignee")) {
       const assignee = row.insertCell();
       assignee.className = "task-assignee-cell";
-      assignee.append(taskAssignee(card.assigneeEmail));
+      assignee.append(taskAssignee(card.assigneeEmail,false,card.assigneePerson));
     }
     return row;
   }
@@ -901,7 +902,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     }
     scope.page = page;
     const priorAssignee = createAssignee.value;
-    createAssignee.replaceChildren(new Option(unassignedLabel, "0"), ...(page.board?.assignees ?? []).map(person => new Option(person.email, String(person.id))));
+    createAssignee.replaceChildren(new Option(unassignedLabel, "0"), ...(page.board?.assignees ?? []).map(person => new Option(assigneeOptionLabel(person), String(person.id))));
     if (Array.from(createAssignee.options).some(option => option.value === priorAssignee)) createAssignee.value = priorAssignee;
     timelineRevision++;
     renderCreateFields();
@@ -1022,7 +1023,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     statusInput.replaceChildren(...card.statuses.map(status => new Option(status.name, String(status.id))));
     statusInput.value = String(card.statusId);
     assigneeInput.replaceChildren(new Option(unassignedLabel, "0"),
-      ...card.assignees.map(person => new Option(person.email, String(person.id))));
+      ...card.assignees.map(person => new Option(assigneeOptionLabel(person), String(person.id))));
     assigneeInput.value = String(card.assigneeId ?? 0);
     renderEditFields(card, scope.busy);
     updateList(scope, card);

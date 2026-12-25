@@ -1,3 +1,5 @@
+import { setupProfileIdentity } from "./profile-identity.js";
+import type { AccountProfile } from "./person.js";
 import { workspaceSession, type WorkspaceLocation } from "./workspace-session.js";
 import { Library } from "./library.js";
 import { documentLocation, spaceLocation, type DocumentLocation } from "./document-media.js";
@@ -111,6 +113,7 @@ function show(view: HTMLElement) {
     restoringWorkspace = false;
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     settingsPages.clear();
+    profileIdentity.clear();
     sidebarLayout.clear();
     workspace.identity("");
     workspace.setAdmin(false);
@@ -173,12 +176,14 @@ const tasks = setupTaskView(api, (id): void => {
 const clientUpdates = setupClientUpdates(api, () => library.canLeave());
 const workspace = setupWorkspaceView(view => {
   if (view === "account-settings") clientUpdates.openSettings();
+  if (view === "profile") profileIdentity.open();
   if (view === "system-console") settingsPages.openConsole();
   tasks.setActive(view === "tasks");
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
 });
 const settingsPages = setupSettingsPages();
+const profileIdentity = setupProfileIdentity(api);
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
 const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current));
@@ -333,7 +338,7 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 }
 
 async function loadAccount() {
-  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number }>("session");
+  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile }>("session");
   if (recoveryToken || activationToken) return;
   sessionEpoch++;
   verifiedSession = true;
@@ -354,6 +359,7 @@ async function loadAccount() {
   workspace.setTasksEnabled(tasksEnabled);
   workspace.identity(session.email);
   settingsPages.showAccount(session.email, session.admin);
+  profileIdentity.show(session.email,session.accountId,session.profile);
   sidebarLayout.showAccount(session.email, session.accountId);
   tasks.showAccount(session.email, session.accountId);
   workspace.setAdmin(session.admin);

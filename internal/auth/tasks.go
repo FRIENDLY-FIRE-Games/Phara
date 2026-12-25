@@ -26,24 +26,25 @@ var (
 )
 
 type taskCard struct {
-	ID               int64   `json:"id"`
-	Number           string  `json:"number"`
-	Title            string  `json:"title"`
-	StatusID         int64   `json:"statusId"`
-	Status           string  `json:"status"`
-	Completed        bool    `json:"completed"`
-	Version          int64   `json:"version"`
-	AssigneeID       *int64  `json:"assigneeId"`
-	AssigneeEmail    *string `json:"assigneeEmail"`
-	Archived         bool    `json:"archived"`
-	Kind             string  `json:"kind"`
-	ParentID         *int64  `json:"parentId"`
-	AssignedToMe     bool    `json:"assignedToMe"`
-	CreatedByMe      bool    `json:"createdByMe"`
-	Watching         bool    `json:"watching"`
-	WatchingManually bool    `json:"watchingManually"`
-	DueDate          *string `json:"dueDate"`
-	Overdue          bool    `json:"overdue"`
+	ID               int64      `json:"id"`
+	Number           string     `json:"number"`
+	Title            string     `json:"title"`
+	StatusID         int64      `json:"statusId"`
+	Status           string     `json:"status"`
+	Completed        bool       `json:"completed"`
+	Version          int64      `json:"version"`
+	AssigneeID       *int64     `json:"assigneeId"`
+	AssigneeEmail    *string    `json:"assigneeEmail"`
+	Archived         bool       `json:"archived"`
+	Kind             string     `json:"kind"`
+	ParentID         *int64     `json:"parentId"`
+	AssignedToMe     bool       `json:"assignedToMe"`
+	CreatedByMe      bool       `json:"createdByMe"`
+	Watching         bool       `json:"watching"`
+	WatchingManually bool       `json:"watchingManually"`
+	DueDate          *string    `json:"dueDate"`
+	Overdue          bool       `json:"overdue"`
+	AssigneePerson   *PersonRef `json:"assigneePerson"`
 }
 
 type taskDetailCard struct {
@@ -122,7 +123,7 @@ const taskCardColumns = `SELECT t.id, p.code || '-' || t.number, t.title, t.stat
 	t.version, t.assignee_id, a.email, t.archived, t.kind, t.parent_id,
 	COALESCE(t.assignee_id=$3,false), t.author_id=$3, ` + taskWatching + `, w.account_id IS NOT NULL,
 	to_char(due.due_date,'YYYY-MM-DD'), COALESCE(NOT t.archived AND NOT st.is_completed
-		AND due.due_date < (statement_timestamp() AT TIME ZONE sp.time_zone)::date,false)`
+		AND due.due_date < (statement_timestamp() AT TIME ZONE sp.time_zone)::date,false), phara_space_person_json(t.space_id,t.assignee_id)`
 const taskCardTables = `
 	FROM phara_tasks t
 	JOIN phara_task_spaces p ON p.space_id=t.space_id
@@ -819,7 +820,7 @@ func loadTaskCard(ctx context.Context, tx pgx.Tx, spaceID, id, accountID int64) 
 		WHERE t.id=$1 AND t.space_id=$2`, id, spaceID, accountID).
 		Scan(&card.ID, &card.Number, &card.Title, &card.StatusID, &card.Status, &card.Completed,
 			&card.Version, &card.AssigneeID, &card.AssigneeEmail, &card.Archived, &card.Kind, &card.ParentID,
-			&card.AssignedToMe, &card.CreatedByMe, &card.Watching, &card.WatchingManually, &card.DueDate, &card.Overdue)
+			&card.AssignedToMe, &card.CreatedByMe, &card.Watching, &card.WatchingManually, &card.DueDate, &card.Overdue, &card.AssigneePerson)
 	return card, err
 }
 

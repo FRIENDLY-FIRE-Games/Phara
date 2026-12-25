@@ -1574,3 +1574,13 @@ code {
 .person-mention-picker button:where(:hover,[aria-selected="true"]) { background: var(--raised); color: var(--ink); }
 .person-mention-picker button > span:last-child { display: grid; min-width: 0; }
 .person-mention-picker small { color: var(--muted); font-size: .75rem; }
+
+#profile-editing { display: grid; gap: .8rem; }
+#profile-editing form { display: grid; gap: .65rem; border-block-start: 1px solid var(--edge); padding-block-start: .8rem; }
+#profile-editing form > button { justify-self: start; }
+#profile-avatar-preview { width: 7rem; aspect-ratio: 1; border-radius: 50%; object-fit: cover; background: var(--raised); }
+#profile-handle { color: var(--accent-hover); }
+
+.person-mention-chip { display: inline; border-radius: .25rem; padding: 0 .2rem; background: var(--raised); color: var(--accent-hover); font-weight: 600; }
+.task-comment-mentions button { display: inline-flex; gap: .35rem; align-items: center; }
+#task-comment-list li > div:first-child > .person-avatar { margin-inline-end: .4rem; vertical-align: middle; }

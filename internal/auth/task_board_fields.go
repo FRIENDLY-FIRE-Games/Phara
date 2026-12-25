@@ -35,6 +35,7 @@ type taskBoardCard struct {
 	Attachments        int64             `json:"attachments"`
 	Comments           int64             `json:"comments"`
 	Author             string            `json:"author"`
+	AuthorPerson       *PersonRef        `json:"authorPerson"`
 	CreatedAt          *time.Time        `json:"createdAt"`
 	UpdatedAt          *time.Time        `json:"updatedAt"`
 	NotificationsMuted bool              `json:"notificationsMuted"`
@@ -203,7 +204,7 @@ func loadBoardCards(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, id
         (SELECT count(*) FROM phara_task_dependencies dep WHERE dep.space_id=t.space_id AND (dep.blocker_id=t.id OR dep.blocked_id=t.id)),
         (SELECT count(*) FROM phara_task_attachments att WHERE att.task_id=t.id AND att.comment_id IS NULL),
         (SELECT count(*) FROM phara_task_comments c WHERE c.task_id=t.id AND c.removed_kind IS NULL),
-        author.email,
+        author.email,phara_space_person_json(t.space_id,t.author_id),
         (SELECT v.created_at FROM phara_task_versions v WHERE v.task_id=t.id ORDER BY v.version LIMIT 1),
         (SELECT v.created_at FROM phara_task_versions v WHERE v.task_id=t.id ORDER BY v.version DESC LIMIT 1),
         EXISTS (SELECT 1 FROM phara_task_notification_mutes m WHERE m.task_id=t.id AND m.account_id=$5)` +

@@ -182,8 +182,8 @@
                 </button>
                 <div id="profile-menu" class="profile-menu" role="group" aria-label="Действия аккаунта" hidden>
                   <div class="profile-menu-identity">
-                    <strong>Учётная запись</strong>
-                    <span id="account-email"></span>
+                    <strong id="account-display-name"></strong>
+                    <span id="account-handle"></span><span id="account-email" hidden></span>
                   </div>
                   <button type="button" class="button-quiet" data-open-view="profile">Профиль</button>
                   <button type="button" class="button-quiet" data-open-view="account-settings">Настройки аккаунта</button>
@@ -727,8 +727,24 @@
             <section id="profile-view" class="standalone-view personal-view" hidden>
               <div class="view-heading"><div><h1>Профиль</h1><p class="view-description">Информация о вашей учётной записи.</p></div></div>
               <section class="surface profile-card" aria-label="Ваш профиль">
-                <div class="profile-card-identity"><span id="profile-avatar" class="avatar profile-avatar" aria-hidden="true"></span><div><h2 id="profile-email"></h2><p id="profile-role" class="muted"></p></div></div>
+                <div class="profile-card-identity"><span id="profile-avatar" class="avatar profile-avatar" aria-hidden="true"></span><div><h2 id="profile-display-name"></h2><p id="profile-handle" class="muted"></p><span id="profile-email" hidden></span><p id="profile-role" class="muted"></p></div></div>
                 <dl class="profile-details"><div><dt>Электронная почта</dt><dd id="profile-email-detail"></dd></div><div><dt>Роль</dt><dd id="profile-role-detail"></dd></div></dl>
+                <div id="profile-editing" hidden>
+                  <form id="profile-identity-form">
+                    <label>Отображаемое имя <input name="displayName" maxlength="160" required autocomplete="nickname"></label>
+                    <label>Тег (@) <input name="handle" maxlength="33" required autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="profile-handle-hint"></label>
+                    <p id="profile-handle-hint" class="muted">Уникальный тег для упоминаний. Используйте латинские буквы, цифры, точку, дефис и подчёркивание.</p>
+                    <button type="submit">Сохранить профиль</button>
+                  </form>
+                  <form id="profile-avatar-form">
+                    <label>Аватарка <input type="file" accept="image/png,image/jpeg" required></label>
+                    <img id="profile-avatar-preview" alt="Предварительный просмотр обрезки" hidden>
+                    <p class="muted">PNG или JPEG до 5 МБ. Изображение обрезается по центру.</p>
+                    <div class="action-row"><button type="submit">Сохранить аватарку</button><button type="button" id="profile-avatar-delete" class="button-quiet" hidden>Удалить аватарку</button></div>
+                  </form>
+                  <p id="profile-edit-status" role="status" class="feedback"></p>
+                  <button type="button" id="profile-reload" class="button-quiet">Обновить данные профиля</button>
+                </div>
                 <button type="button" data-open-view="account-settings">Настройки аккаунта</button>
               </section>
             </section>

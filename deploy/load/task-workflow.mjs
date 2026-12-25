@@ -110,10 +110,10 @@ try {
   await a.locator("#task-edit-open").click();
   await a.locator("#task-edit").waitFor();
   await a.locator('#task-edit select[name="status"]').selectOption({index:1});
-  await a.locator('#task-edit select[name="assignee"]').selectOption({label:editors[1].email});
+  await a.locator('#task-edit select[name="assignee"]').selectOption({label:editors[1].email.split("@")[0]+" (@"+editors[1].email.split("@")[0]+")"});
   await a.locator("#task-edit-fields").getByLabel("Legacy estimate", {exact:false}).fill("42.5");
   await a.locator("#task-edit button[type=submit]").click();
-  await a.locator("#task-meta").filter({hasText:editors[1].email}).waitFor();
+  await a.locator("#task-meta").filter({hasText:editors[1].email.split("@")[0]}).waitFor();
   await a.locator("#task-field-values").filter({hasText:"42.5"}).waitFor();
   console.log("PASS task creation, status transition, assignee and numeric custom field");
 

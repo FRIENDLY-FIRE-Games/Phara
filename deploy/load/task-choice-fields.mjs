@@ -183,7 +183,7 @@ try {
   await edit(a.page,card,400,"task-list-value");
   await listEdit.selectOption({label:"CI Beta"});
   assert.equal(await listEdit.locator("option").filter({hasText:"CI Alpha"}).count(),0);
-  await a.page.locator('#task-edit select[name="assignee"]').selectOption({label:peer.email});
+  await a.page.locator('#task-edit select[name="assignee"]').selectOption({label:peer.email.split("@")[0]+" (@"+peer.email.split("@")[0]+")"});
   await edit(a.page,card);
   card.title = "CI Choice repair";
   await a.page.locator("#task-title").filter({hasText:card.title}).waitFor();

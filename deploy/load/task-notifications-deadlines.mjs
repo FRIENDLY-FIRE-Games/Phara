@@ -86,9 +86,9 @@ async function comment(page, text, person) {
   if (person) {
     const picker = page.locator("#task-comment-mentions");
     await picker.locator("summary").click();
-    await picker.locator('input[type="search"]').fill(person.email);
+    await picker.locator('input[type="search"]').fill(person.email.split("@")[0]);
     await picker.getByRole("button",{name:"Найти сотрудника"}).click();
-    await picker.getByRole("button",{name:"Упомянуть " + person.email}).click();
+    await picker.getByRole("button",{name:"Упомянуть @" + person.email.split("@")[0]}).click();
   }
   const [response] = await Promise.all([
     page.waitForResponse(response => response.url().endsWith("/comments") && response.request().method() === "POST"),
@@ -127,9 +127,9 @@ try {
   const card = await response.json();
   await a.page.locator("#task-title").filter({hasText:title}).waitFor();
   await a.page.locator("#task-edit-open").click();
-  await a.page.locator('#task-edit select[name="assignee"]').selectOption({label:editors[1].email});
+  await a.page.locator('#task-edit select[name="assignee"]').selectOption({label:editors[1].email.split("@")[0]+" (@"+editors[1].email.split("@")[0]+")"});
   await a.page.locator("#task-edit button[type=submit]").click();
-  await a.page.locator("#task-meta").filter({hasText:editors[1].email}).waitFor();
+  await a.page.locator("#task-meta").filter({hasText:editors[1].email.split("@")[0]}).waitFor();
   await clickNote(b.page, "Вас назначили исполнителем", card);
   // The compact inbox stays over the current task; read rows can be filtered on
   // the server and the same filter follows the user into the full notification page.
