@@ -150,9 +150,9 @@ def verify_source(work):
 def verify_migrated(work):
     if (os.environ.get("PGHOST"), os.environ.get("PGDATABASE")) != ("127.0.0.1", TARGET):
         raise RuntimeError("verification requires the CI-only upgraded restore database")
-    assert sql("SELECT max(version) FROM phara_schema_migrations") == "56"
+    assert sql("SELECT max(version) FROM phara_schema_migrations") == "57"
     assert verify_legacy_rows() == json.loads((work / "legacy.json").read_text())
-    print("PASS 049-to-055 migration preserves legacy documents, cards, history, fields, views, comments and inventory")
+    print("PASS 049-to-057 migration preserves legacy documents, cards, history, fields, views, comments and inventory")
 
 
 def verify_http(work, origin="http://127.0.0.1:8081"):

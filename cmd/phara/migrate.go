@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const schemaVersion = 56
+const schemaVersion = 57
 
 //go:embed migrations/001_bootstrap.sql
 var migration001 string
@@ -178,6 +178,9 @@ var migration055 string
 
 //go:embed migrations/056_space_links.sql
 var migration056 string
+
+//go:embed migrations/057_task_timeline.sql
+var migration057 string
 
 func migrate(ctx context.Context, db *pgxpool.Pool) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
@@ -465,6 +468,11 @@ func migrate(ctx context.Context, db *pgxpool.Pool) error {
 		if version <= 55 {
 			if _, err := tx.Exec(ctx, migration056); err != nil {
 				return fmt.Errorf("migration 056: %w", err)
+			}
+		}
+		if version <= 56 {
+			if _, err := tx.Exec(ctx, migration057); err != nil {
+				return fmt.Errorf("migration 057: %w", err)
 			}
 		}
 		return checkSchema(ctx, tx)
