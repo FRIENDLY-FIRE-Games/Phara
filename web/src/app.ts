@@ -3,7 +3,8 @@ import { documentLocation, type DocumentLocation } from "./document-media.js";
 import { setupDocumentSearch } from "./document-search.js";
 import { setupCLIAccess } from "./cli-access.js";
 import { setupAudit } from "./audit.js";
-import { setupWorkspaceView } from "./workspace-view.js";
+import { setupWorkspaceView, type View } from "./workspace-view.js";
+import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
 import { setupClientUpdates } from "./client-updates.js";
@@ -40,8 +41,6 @@ const teamMembers = document.querySelector<HTMLElement>("#team-members")!;
 const emptyTeamRoster = document.querySelector<HTMLElement>("#empty-team-roster")!;
 const addTeamMember = document.querySelector<HTMLFormElement>("#add-team-member")!;
 const createSpace = document.querySelector<HTMLFormElement>("#create-space")!;
-const emptySpaces = document.querySelector<HTMLElement>("#empty-spaces")!;
-const spacePicker = document.querySelector<HTMLElement>("#space-picker")!;
 const spaceSelect = document.querySelector<HTMLSelectElement>("#space-select")!;
 const spaceAccess = document.querySelector<HTMLElement>("#space-access")!;
 const spaceSettings = document.querySelector<HTMLElement>("#space-settings")!;
@@ -58,12 +57,11 @@ const spaceTeamSelect = spaceTeam.querySelector<HTMLSelectElement>("select[name=
 const spaceRoleSelect = spaceTeam.querySelector<HTMLSelectElement>("select[name=role]")!;
 const spaceOwnerChange = document.querySelector<HTMLFormElement>("#space-owner-change")!;
 const spaceOwnerTOTP = document.querySelector<HTMLFormElement>("#space-owner-totp")!;
-type SpaceRole = "" | "reader" | "editor";
-type Space = { id: number; name: string; role: SpaceRole; canManage: boolean };
 type SpaceDetail = Space & { timeZone: string; settings?: SpaceSettings };
 type SpaceSettings = { ownerEmail: string; domains: string[]; teams: { id: number; name: string; role: SpaceRole }[] };
 type SpaceView = { admin: boolean; email: string; request: number; selected?: string; loaded?: string; settings?: SpaceSettings };
 let spaceView: SpaceView | undefined;
+let navigationSelection = 0;
 let tasksEnabled = false;
 const roleLabels = { "": "Без доступа", reader: "Читатель", editor: "Редактор" };
 type Team = { id: number; name: string; canManage: boolean };
@@ -90,6 +88,8 @@ function show(view: HTMLElement) {
   clientUpdates.setSignedIn(view === account);
   taskNotifications.setSignedIn(view === account && tasksEnabled);
   if (view !== account) {
+    spaceNavigation.clear();
+    navigationSelection++;
     library.clear();
     tasks.setSpace();
     clearDocumentSearch();
@@ -137,6 +137,7 @@ const workspace = setupWorkspaceView(view => {
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
 });
+const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs);
 const taskNotifications = setupTaskNotifications(api, (space, task, comment) => openTaskFromView("notifications", space, task, comment));
 const library = new Library(api, () => workspace.open("documents", true), id => {
   workspace.open("tasks", true);
@@ -221,8 +222,7 @@ async function loadAccount() {
   spaceView = spaces;
   createSpace.hidden = !session.admin;
   createSpace.reset();
-  emptySpaces.hidden = true;
-  spacePicker.hidden = true;
+  spaceNavigation.startAccount(session.admin, tasksEnabled);
   spaceAccess.hidden = true;
   spaceSettings.hidden = true;
   workspace.space();
@@ -247,12 +247,12 @@ async function loadAccount() {
 }
 
 async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentLocation) {
-  const spaces = await api<Space[]>("/api/spaces");
+  const [spaces, recent] = await Promise.all([api<Space[]>("/api/spaces"), spaceNavigation.preferredSpace()]);
   if (spaceView !== state) return;
   spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
-  if (spaces.some(space => space.id === preferred)) spaceSelect.value = String(preferred);
-  emptySpaces.hidden = spaces.length > 0;
-  spacePicker.hidden = spaces.length === 0;
+  const candidate = preferred ?? recent;
+  if (spaces.some(space => space.id === candidate)) spaceSelect.value = String(candidate);
+  spaceNavigation.setSpaces(spaces);
   const accessible = link && spaces.some(space => space.id === link.spaceId && space.role);
   await loadSpace(state, "", accessible ? link : undefined);
   if (link && !accessible && spaceView === state) message.textContent = "Документ недоступен.";
@@ -271,8 +271,7 @@ async function openTaskFromView(view: "notifications" | "search" | "tasks", spac
       if (!stillOpen() || state.request !== request) return;
       if (!spaces.some(space => space.id === spaceID && space.role)) throw new Error("library-access");
       spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
-      emptySpaces.hidden = true;
-      spacePicker.hidden = false;
+      spaceNavigation.setSpaces(spaces);
     }
     spaceSelect.value = id;
     library.clear();
@@ -297,6 +296,7 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
   spaceAudit.clear();
   tasks.setSpace();
   if (!id) {
+    spaceNavigation.selected();
     library.clear();
     return;
   }
@@ -304,6 +304,8 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
     const detail = await api<SpaceDetail>(`/api/spaces/${id}`);
     if (spaceView !== state || request !== state.request) return;
     workspace.space(detail.name);
+    spaceNavigation.selected(detail.id);
+    spaceNavigation.visited(detail.id);
     library.show(id, detail.role, state.email);
     if (tasksEnabled) tasks.setSpace(id);
     state.loaded = detail.role ? id : undefined;
@@ -330,23 +332,36 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
     spaceSettings.hidden = false;
     return Boolean(detail.role);
   } catch (error) {
-    if (spaceView === state && request === state.request) showError(error, "Не удалось открыть пространство.");
+    if (spaceView === state && request === state.request) {
+      spaceNavigation.selected();
+      showError(error, "Не удалось открыть пространство.");
+    }
   }
 }
 
-spaceSelect.addEventListener("change", async () => {
+async function switchSpace(spaceID: number, view: View) {
   const state = spaceView;
-  const id = spaceSelect.value;
-  if (!state) return;
-  const saved = await library.canLeave();
-  if (state !== spaceView || spaceSelect.value !== id) return;
-  if (!saved) {
-    spaceSelect.value = state.selected ?? "";
+  const id = String(spaceID);
+  const selection = ++navigationSelection;
+  if (!state || !Array.from(spaceSelect.options).some(option => option.value === id)) return;
+  if (state.selected === id && (state.loaded === id || state.settings)) {
+    spaceNavigation.visited(spaceID, true);
+    workspace.open(state.loaded === id || view === "settings" ? view : "settings", true);
     return;
   }
+  const request = state.request;
+  if (!await library.canLeave() || state !== spaceView || oldSelection(selection, request, state)) return;
+  spaceSelect.value = id;
   library.clear();
-  await loadSpace(state);
-});
+  const accessible = await loadSpace(state);
+  if (state !== spaceView || selection !== navigationSelection || state.request !== request + 1) return;
+  if (accessible) workspace.open(view, true);
+  else if (state.settings) workspace.open("settings", true);
+}
+
+function oldSelection(selection: number, request: number, state: SpaceView) {
+  return selection !== navigationSelection || request !== state.request;
+}
 spaceTeamSelect.addEventListener("change", () => {
   spaceRoleSelect.value = spaceView?.settings?.teams.find(team => String(team.id) === spaceTeamSelect.value)?.role ?? "";
 });
@@ -357,6 +372,7 @@ onSubmit(createSpace, async (data) => {
   const space = await api<Space>("/api/spaces", { name: String(data.get("name")) });
   if (!state || spaceView !== state) return;
   message.textContent = "Пространство создано.";
+  spaceNavigation.clearFilter();
   await loadSpaces(state, await library.canLeave() ? space.id : Number(state.selected));
 }, "Не удалось создать пространство.");
 
