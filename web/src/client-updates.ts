@@ -6,6 +6,7 @@ const progressLabels = {
   checking: "Проверяем доступное обновление…",
   confirming: "Ожидаем подтверждения установки…",
   downloading: "Скачиваем обновление…",
+  retrying: "Связь прервалась. Восстанавливаем загрузку…",
   verifying: "Проверяем целостность и подпись пакета…",
   ready: "Пакет проверен. Всё готово к установке.",
   installing: "Запускаем системный установщик…",
@@ -110,7 +111,7 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
     progressStage = progress.stage;
     setStatus(progressLabels[progress.stage]);
     const {received,total} = progress;
-    const determinate = progress.stage === "downloading" && typeof received === "number" && typeof total === "number" &&
+    const determinate = (progress.stage === "downloading" || progress.stage === "retrying") && typeof received === "number" && typeof total === "number" &&
       Number.isSafeInteger(received) && Number.isSafeInteger(total) && total > 0 && received >= 0 && received <= total;
     for (const {container,meter,label} of meters) {
       container.hidden = false;
@@ -233,9 +234,13 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
     } catch (error) {
       if (active && generation === run) {
         showFailure = true;
-        setStatus(error instanceof Error && error.message.includes("session-expired") ? "Войдите в аккаунт снова, чтобы обновить приложение."
-          : progressStage === "verifying" ? "Не удалось проверить пакет обновления. Установка не запущена. Попробуйте ещё раз."
-          : progressStage === "downloading" ? "Не удалось загрузить обновление. Проверьте подключение и повторите."
+        const code = error instanceof Error ? error.message : "";
+        setStatus(code.includes("session-expired") ? "Войдите в аккаунт снова, чтобы обновить приложение."
+          : code.includes("release-unavailable") ? "Версия обновления больше недоступна. Проверьте обновления ещё раз."
+          : code.includes("download-retries-exhausted") ? "Соединение прерывалось, повторные попытки загрузки исчерпаны. Проверьте подключение и повторите."
+          : code.includes("download-timeout") ? "Превышено время загрузки. Повторите при стабильном подключении."
+          : progressStage === "verifying" || /invalid-(?:package|size|download-range|download-encoding|signature)/.test(code) ? "Не удалось проверить пакет обновления. Установка не запущена. Попробуйте ещё раз."
+          : progressStage === "downloading" || progressStage === "retrying" ? "Не удалось загрузить обновление. Проверьте подключение и повторите."
           : progressStage === "ready" || progressStage === "installing" ? "Не удалось запустить установщик. Попробуйте ещё раз."
           : "Не удалось установить обновление. Проверьте подключение и повторите.");
       }

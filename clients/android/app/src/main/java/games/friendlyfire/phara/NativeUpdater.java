@@ -14,7 +14,6 @@ import androidx.webkit.JavaScriptReplyProxy;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -108,7 +107,15 @@ final class NativeUpdater {
     }
 
     private HttpURLConnection request(Source source,String expectedSession,String path) throws Exception {
-        if (!path.startsWith("/api/")) throw new SecurityException("invalid path");
+        HttpURLConnection conn=openRequest(source,expectedSession,path,0);
+        try {
+            int status=conn.getResponseCode();
+            if(status!=200)throw new SecurityException(status==401||status==403?"session-expired":"release-unavailable");
+            return conn;
+        }catch(Exception error){conn.disconnect();throw error;}
+    }
+    private HttpURLConnection openRequest(Source source,String expectedSession,String path,long offset) throws Exception {
+        if (!path.matches("/api/(auth/session|client-releases/android(/1[.]0[.][1-9][0-9]{0,9}/download)?)") || offset<0 || offset>ReleaseVerifier.MAX_SIZE || (offset>0&&!path.endsWith("/download"))) throw new SecurityException("invalid path");
         if(!source.live()) throw new SecurityException("session-expired");
         URL url = new URL(source.origin()+path);
         if (!ServerAddress.sameOrigin(source.origin(),url.toString())) throw new SecurityException("invalid origin");
@@ -120,11 +127,7 @@ final class NativeUpdater {
         conn.setRequestProperty("Cookie",session);
         conn.setRequestProperty("Cache-Control","no-store");
         conn.setRequestProperty("Accept-Encoding","identity");
-        int status=conn.getResponseCode();
-        if (status != 200) {
-            conn.disconnect();
-            throw new SecurityException(status == 401 || status == 403 ? "session-expired" : "release unavailable");
-        }
+        if(offset>0)conn.setRequestProperty("Range","bytes="+offset+"-");
         return conn;
     }
     private static String sessionCookie(Source source){
@@ -154,15 +157,10 @@ final class NativeUpdater {
             File dir=new File(host.getCacheDir(),"updates");
             if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("cache unavailable");
             apk=File.createTempFile("phara-",".apk",dir);
-            reporter.report("downloading",0,release.size);
-            HttpURLConnection conn=request(source,session,release.downloadPath);
-            try {
-                long length=conn.getContentLengthLong();
-                if(length!=-1 && length!=release.size) throw new SecurityException("invalid size");
-                try(InputStream input=conn.getInputStream(); FileOutputStream output=new FileOutputStream(apk)) {
-                    release.copyVerified(input,output,received -> {if(!source.live())throw new SecurityException("session-expired");reporter.report("downloading",received,release.size); },() -> reporter.stage("verifying"));
-                }
-            } finally { conn.disconnect(); }
+            ResumableDownload.copy(release,apk,offset -> openRequest(source,session,release.downloadPath,offset),
+                () -> {if(!source.live())throw new SecurityException("session-expired");},
+                received -> reporter.report("downloading",received,release.size),
+                received -> reporter.report("retrying",received,release.size),() -> reporter.stage("verifying"));
             verifyPackage(apk,release.build);
             requireSession(source,session);
             reporter.stage("ready");
@@ -206,7 +204,8 @@ final class NativeUpdater {
     }
 
     private static String sessionError(Exception error,String fallback) {
-        return "session-expired".equals(error.getMessage()) ? "session-expired" : fallback;
+        String code=error.getMessage();
+        return code!=null&&Arrays.asList("session-expired","release-unavailable","download-retries-exhausted","download-timeout","invalid-package","invalid-download-range","invalid-download-encoding","invalid-size").contains(code) ? code : fallback;
     }
     private void finishUpdate(JavaScriptReplyProxy reply,String id,String status,String error) {
         INSTALLER.compareAndSet(this,null);host.releaseInstallGuard();
