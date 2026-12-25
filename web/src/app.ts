@@ -6,6 +6,7 @@ import { setupAudit } from "./audit.js";
 import { setupWorkspaceView } from "./workspace-view.js";
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
+import { setupClientUpdates } from "./client-updates.js";
 
 const readiness = document.querySelector<HTMLElement>("#status")!;
 const message = document.querySelector<HTMLElement>("#auth-message")!;
@@ -86,6 +87,7 @@ function clearRecovery() {
 }
 
 function show(view: HTMLElement) {
+  clientUpdates.setSignedIn(view === account);
   taskNotifications.setSignedIn(view === account && tasksEnabled);
   if (view !== account) {
     library.clear();
@@ -128,7 +130,9 @@ const tasks = setupTaskView(api, (id): void => {
 }, card => {
   void openTaskFromView("tasks", card.spaceId, card.id).catch(error => showError(error, "Не удалось открыть карточку."));
 });
+const clientUpdates = setupClientUpdates(api, () => library.canLeave());
 const workspace = setupWorkspaceView(view => {
+  if (view === "settings") clientUpdates.openSettings();
   tasks.setActive(view === "tasks");
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
