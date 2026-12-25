@@ -88,7 +88,7 @@ async function comment(page, text, person) {
     await picker.locator("summary").click();
     await picker.locator('input[type="search"]').fill(person.email.split("@")[0]);
     await picker.getByRole("button",{name:"Найти сотрудника"}).click();
-    await picker.getByRole("button",{name:"Упомянуть @" + person.email.split("@")[0]}).click();
+    await picker.getByRole("button",{name:"Упомянуть @" + person.email.split("@")[0],exact:true}).click();
   }
   const [response] = await Promise.all([
     page.waitForResponse(response => response.url().endsWith("/comments") && response.request().method() === "POST"),

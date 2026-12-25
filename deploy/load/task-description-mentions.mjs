@@ -15,7 +15,7 @@ try{
  await request(b,"GET","/api/spaces/1/people/mention-targets?q="+encodeURIComponent(target.handle),undefined,403);
  const page=await a.newPage();page.setDefaultTimeout(20000);await page.goto(origin+"/?space=1");await page.locator("#account:not([hidden])").waitFor();await page.locator('button[data-view="tasks"]').click();await page.locator('[data-task-layout="table"]').click();
  await page.locator("#task-create-open").click();await page.locator('#task-create input[name="title"]').fill("CI description person");const text=page.locator('#task-create textarea[name="description"]');
- await text.fill("К🙂 @"+target.handle);await page.locator(".person-mention-picker:not([hidden]) [role=option]").filter({hasText:"@"+target.handle}).click();
+ await text.fill("К🙂 @"+target.handle);await page.locator(".person-mention-picker:not([hidden]) [role=option]").filter({has:page.locator("small").and(page.getByText("@"+target.handle,{exact:true}))}).click();
  const created=page.waitForResponse(r=>r.url()===origin+"/api/spaces/1/tasks"&&r.request().method()==="POST");await page.locator("#task-create button[type=submit]").click();const response=await created;assert.ok(response.ok());const card=await response.json();
  const anchors=[{start:3,end:4+[...target.handle].length,accountId:target.id,handleSnapshot:target.handle}];assert.deepEqual(response.request().postDataJSON().descriptionMentions,anchors);
  const base=`/api/spaces/1/tasks/${card.id}`;await page.locator("#task-description .task-description-person").filter({hasText:target.displayName}).waitFor();

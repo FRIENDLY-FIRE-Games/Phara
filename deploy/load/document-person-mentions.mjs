@@ -32,9 +32,9 @@ async function pick(page,profile,touch=false) {
   await page.locator(content).click();
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText("@"+profile.handle);
-  const candidate = page.locator(".document-person-picker button").filter({hasText:"@"+profile.handle});
+  const candidate = page.locator(".document-person-picker button").filter({has:page.locator("small").and(page.getByText("@"+profile.handle,{exact:true}))});
   await candidate.waitFor();
-  if (touch) await candidate.click(); else await page.keyboard.press("Enter");
+  if (touch) await candidate.click(); else { assert.equal(await candidate.getAttribute("aria-selected"),"true"); await page.keyboard.press("Enter"); }
   await page.locator(atom).filter({hasText:profile.displayName}).waitFor();
 }
 async function inbox(page,doc) {
