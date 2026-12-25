@@ -8,7 +8,9 @@ permissions:
   contents: read
 jobs:
   windows-installer:
-    runs-on: windows-2025
+    if: >-
+      (github.event_name == 'pull_request') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('["self-hosted","phara-windows","phara-ci","phara-{0}-{1}-windows-installer"]', github.run_id, github.run_attempt) || '"windows-2025"') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -48,9 +50,3 @@ jobs:
           $app = Get-Item clients/desktop/dist/win-unpacked/Phara.exe
           if ($app.VersionInfo.ProductName -ne 'Phara') { throw 'wrong product name' }
           Get-FileHash $installer.FullName -Algorithm SHA256
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: phara-windows-test-only
-          path: clients/desktop/dist/Phara-Setup.exe
-          if-no-files-found: error
-          retention-days: 7

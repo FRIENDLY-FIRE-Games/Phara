@@ -14,7 +14,9 @@ concurrency:
 
 jobs:
   checks:
-    runs-on: ubuntu-24.04
+    if: >-
+      github.event_name == 'pull_request'
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('["self-hosted","phara-linux","phara-ci","phara-{0}-{1}-checks"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     services:
       postgres:

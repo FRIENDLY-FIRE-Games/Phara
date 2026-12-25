@@ -15,21 +15,26 @@ permissions:
   contents: read
 jobs:
   test-catalog:
-    runs-on: ubuntu-24.04
+    if: >-
+      (github.event_name == 'pull_request') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('["self-hosted","phara-linux","phara-ci","phara-{0}-{1}-test-catalog"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      - run: node --test clients/release/manifest.test.cjs && bash clients/release/publish.test.sh
+      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs && bash clients/release/publish.test.sh
   prepare:
     if: >-
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     needs: test-catalog
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-prepare"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
     permissions:
       contents: read
       actions: read
@@ -56,7 +61,10 @@ jobs:
           printf 'sha=%s\nbuild=%s\nversion=1.0.%s\n' "$RELEASE_SHA" "$build" "$build" >> "$GITHUB_OUTPUT"
   windows:
     needs: prepare
-    runs-on: windows-2025
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_name: phara-windows-${{ github.run_attempt }}
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-windows","phara-production","phara-{0}-{1}-windows"]', github.run_id, github.run_attempt) || '"windows-2025"') }}
     timeout-minutes: 30
     env:
       PHARA_VERSION: ${{ needs.prepare.outputs.version }}
@@ -80,14 +88,19 @@ jobs:
           npm --prefix clients/desktop run package
           if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
           Get-Item clients/desktop/dist/Phara-Setup.exe
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: phara-windows
+          name: phara-windows-${{ github.run_attempt }}
           path: clients/desktop/dist/Phara-Setup.exe
           if-no-files-found: error
+          retention-days: 7
   android:
     needs: prepare
-    runs-on: ubuntu-24.04
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_name: phara-android-${{ github.run_attempt }}
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-android"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     env:
       PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
@@ -120,14 +133,16 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
           cp "$apk" "$RUNNER_TEMP/Phara.apk"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: phara-android
+          name: phara-android-${{ github.run_attempt }}
           path: ${{ runner.temp }}/Phara.apk
           if-no-files-found: error
+          retention-days: 7
   publish:
     needs: [prepare, windows, android]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-publish"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
     timeout-minutes: 20
     permissions:
       contents: write
@@ -143,11 +158,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: phara-windows
+          name: ${{ needs.windows.outputs.artifact_name }}
           path: release
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: phara-android
+          name: ${{ needs.android.outputs.artifact_name }}
           path: release
       - name: Sign release manifest and publish GitHub Release
         env:
@@ -182,6 +197,7 @@ jobs:
           trap 'rm -rf -- "$credentials"' EXIT
           printf '%s\n' "$VPS_SSH_KEY" > "$credentials/key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$credentials/known_hosts"
+          expected_sums=$(sha256sum release/Phara-Setup.exe release/Phara.apk release/latest.json | sed 's@  release/@  @')
           remote_command=$(cat <<'REMOTE'
           set -eu
           umask 077
@@ -190,13 +206,90 @@ jobs:
           tar -xf - -C "$stage"
           install -d -m 0755 /opt/phara/client-releases
           bash "$stage/publish-client-release.sh" "$stage" "$version" /opt/phara/client-releases
+          cmp -s "$stage/latest.json" /opt/phara/client-releases/latest.json
+          cd "/opt/phara/client-releases/builds/$version"
+          sha256sum Phara-Setup.exe Phara.apk latest.json
           REMOTE
           )
           cp deploy/publish-client-release.sh release/
-          tar -C release -cf - Phara-Setup.exe Phara.apk latest.json publish-client-release.sh |
+          actual_sums=$(tar -C release -cf - Phara-Setup.exe Phara.apk latest.json publish-client-release.sh |
             ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$credentials/key" \
               -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$credentials/known_hosts" -o GlobalKnownHostsFile=/dev/null \
               -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
               -- "$VPS_HOST" "version='$PHARA_VERSION'
-          $remote_command"
+          $remote_command" | tail -n 3)
+          test "$actual_sums" = "$expected_sums"
+
+  cleanup-artifacts:
+    needs: [prepare, windows, android, publish]
+    if: ${{ needs.publish.result == 'success' }}
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-cleanup-artifacts"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WINDOWS_ARTIFACT_ID: ${{ needs.windows.outputs.artifact_id }}
+      WINDOWS_ARTIFACT_NAME: ${{ needs.windows.outputs.artifact_name }}
+      ANDROID_ARTIFACT_ID: ${{ needs.android.outputs.artifact_id }}
+      ANDROID_ARTIFACT_NAME: ${{ needs.android.outputs.artifact_name }}
+    steps:
+      - name: Delete only verified artifacts from this successful run
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pair in "$WINDOWS_ARTIFACT_ID:$WINDOWS_ARTIFACT_NAME" "$ANDROID_ARTIFACT_ID:$ANDROID_ARTIFACT_NAME"; do
+            id=${pair%%:*}
+            name=${pair#*:}
+            [[ "$id" =~ ^[1-9][0-9]*$ && "$name" =~ ^phara-(windows|android)-[1-9][0-9]*$ ]]
+            listed=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100")
+            if ! jq -e --argjson id "$id" 'any(.[].artifacts[]; .id == $id)' <<< "$listed" >/dev/null; then
+              echo "Artifact $id already absent from this run."
+              continue
+            fi
+            metadata=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id")
+            jq -e --arg name "$name" --argjson run "$GITHUB_RUN_ID" '.name == $name and .workflow_run.id == $run' <<< "$metadata" >/dev/null
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done
+
+  prune-releases:
+    needs: [prepare, publish]
+    if: ${{ needs.publish.result == 'success' }}
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-prune-releases"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PHARA_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Retain the five newest generated stable releases (keep tags)
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PHARA_VERSION" =~ ^1[.]0[.][1-9][0-9]{0,9}$ ]]
+          tag="v$PHARA_VERSION"
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$work/releases.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$work/latest.json"
+          node clients/release/retention.cjs "$work/releases.json" "$work/latest.json" "$tag" > "$work/prune.json"
+          jq -c '.[]' "$work/prune.json" | while IFS= read -r candidate; do
+            id=$(jq -er '.id' <<< "$candidate")
+            old_tag=$(jq -er '.tag' <<< "$candidate")
+            [[ "$id" =~ ^[1-9][0-9]*$ && "$old_tag" =~ ^v1[.]0[.][1-9][0-9]{0,9}$ && "$old_tag" != "$tag" ]]
+            # Refetch latest and release list before deletion; preserve anything
+            # that has since been marked latest, pinned, draft or modified.
+            gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$work/latest.json"
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$work/releases.json"
+            node clients/release/retention.cjs "$work/releases.json" "$work/latest.json" "$tag" > "$work/recheck.json"
+            if jq -e --argjson id "$id" --arg tag "$old_tag" 'any(.[]; .id == $id and .tag == $tag)' "$work/recheck.json" >/dev/null; then
+              # DELETE /releases/{id} deletes only the release, never its Git tag.
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+            fi
+          done
