@@ -14,7 +14,9 @@ concurrency:
 
 jobs:
   checks:
-    runs-on: ubuntu-24.04
+    if: >-
+      github.event_name == 'pull_request'
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('["self-hosted","phara-linux","phara-ci","phara-{0}-{1}-checks"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     services:
       postgres:
@@ -35,6 +37,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # build the exact historical schema-049 release for the rollback rehearsal
+
+      - name: Test isolated runner admission and coordinator (synthetic only)
+        run: node --test deploy/runner/*.test.cjs
 
       - name: Build release (includes TypeScript checks)
         run: docker build --platform linux/amd64 --tag phara:ci .
@@ -163,6 +168,8 @@ jobs:
           browser="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$browser" ]; then
             export PHARA_LOAD_BROWSER="$browser"
+          elif [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            bash deploy/load/install-self-hosted-browser.sh
           else
             npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
           fi
