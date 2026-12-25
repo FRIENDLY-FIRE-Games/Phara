@@ -1,0 +1,60 @@
+name: Phara isolated runner canary
+
+# One-time bootstrap only. This branch is explicitly named: it cannot run
+# on main, a pull request, a normal branch push or with a hosted runner.
+on:
+  push:
+    branches: [ops/self-hosted-actions]
+    paths: ['.github/workflows/self-hosted-canary.yml']
+
+permissions: {}
+
+jobs:
+  linux-canary:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/ops/self-hosted-actions'
+    runs-on: ${{ fromJSON(format('["self-hosted","phara-linux","phara-ci","phara-{0}-{1}-linux-canary"]', github.run_id, github.run_attempt)) }}
+    timeout-minutes: 5
+    steps:
+      - name: Verify isolated Linux runner tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+          test "$(uname -m)" = x86_64
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = 24.04
+          bash --version
+          git --version
+          python3 --version
+          node -e 'if (Number(process.versions.node.split(".")[0]) < 24) process.exit(1); console.log("Node",process.version)'
+          npm --version
+          docker info --format '{{.ServerVersion}}'
+          docker compose version
+          gh --version
+          jq --version
+          openssl version
+          flock --version
+          echo "PASS Linux guest and local Docker tooling"
+
+  windows-canary:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/ops/self-hosted-actions'
+    runs-on: ${{ fromJSON(format('["self-hosted","phara-windows","phara-ci","phara-{0}-{1}-windows-canary"]', github.run_id, github.run_attempt)) }}
+    timeout-minutes: 5
+    steps:
+      - name: Verify isolated Windows runner tooling
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Unexpected runner platform' }
+          if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') { throw 'Expected Windows x64' }
+          if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required' }
+          Write-Host "PowerShell $($PSVersionTable.PSVersion)"
+          git --version
+          if ($LASTEXITCODE -ne 0) { throw 'Git unavailable' }
+          node -e "if (Number(process.versions.node.split('.')[0]) < 24) process.exit(1); console.log('Node',process.version)"
+          if ($LASTEXITCODE -ne 0) { throw 'Node 24 unavailable' }
+          npm.cmd --version
+          if ($LASTEXITCODE -ne 0) { throw 'npm unavailable' }
+          Write-Host 'PASS Windows guest and local build tooling'
