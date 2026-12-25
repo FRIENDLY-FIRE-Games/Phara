@@ -388,6 +388,16 @@ def run(fixture_file):
     finally:
         sql("UPDATE phara_accounts SET is_first_admin=false WHERE id=1;")
     print("PASS audit categories, scoped service identity, per-author grouping and retained/expired boundary markers")
+    # The revocation scenario above deliberately removes both space grants. Restore
+    # the fixture's original roles through the same owner API before later browser
+    # acceptance cases (notably scoped people/avatars); never bypass authorization.
+    web(owner_web, "/api/spaces/1/teams/1", method="PUT", body={"role":"editor"})
+    web(owner_web, "/api/spaces/1/teams/2", method="PUT", body={"role":"reader"})
+    assert web(editor_web, path)["canEdit"]
+    assert not web(reader_web, path)["canEdit"]
+    assert cli(editor_cli, "doc", "get", "2", "--json")["id"] == 2
+    assert cli(reader_cli, "doc", "get", "2", "--json")["id"] == 2
+    print("PASS original workspace grants restored for subsequent acceptance cases")
 
 
 if __name__ == "__main__":

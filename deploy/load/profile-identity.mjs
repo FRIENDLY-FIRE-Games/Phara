@@ -58,7 +58,7 @@ try{
   await same.locator("#account-avatar img").waitFor();
   const updated=await profile(a.page);assert.ok(updated.avatarUrl);
   const scoped=await r.page.request.get(origin+"/api/spaces/1/people/"+updated.id+"/avatar?rev="+updated.avatarRevision);
-  assert.ok(scoped.ok());assert.equal(scoped.headers()["cache-control"],"private, no-store");
+  assert.ok(scoped.ok(),`scoped avatar: ${scoped.status()} ${scoped.statusText()}`);assert.equal(scoped.headers()["cache-control"],"private, no-store");
   await a.page.reload();await a.page.locator("#account-avatar img").waitFor();await openProfile(a.page);
   assert.equal(await a.page.locator("#profile-handle").textContent(),"@ci.profile-author");
   // The actual card uses the same scoped user profile, not an email-derived initial.
