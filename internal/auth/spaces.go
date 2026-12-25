@@ -227,6 +227,11 @@ func (s *Service) editSpace(w http.ResponseWriter, r *http.Request) {
 		}
 		emoji := strings.TrimSpace(*input.Emoji)
 		change = func(tx pgx.Tx, _ int64) error {
+			if emoji != "" {
+				if err := validateEmojiValue(ctx, tx, emoji, true); err != nil {
+					return err
+				}
+			}
 			result, err := tx.Exec(ctx, `UPDATE phara_spaces SET emoji=$2 WHERE id=$1 AND emoji<>$2`, spaceID, emoji)
 			if err == nil && result.RowsAffected() > 0 {
 				event.action = "space.emoji"
@@ -398,6 +403,8 @@ func spaceError(w http.ResponseWriter, err error) {
 		respond(w, http.StatusNotFound, map[string]string{"error": "space-owner"})
 	case errors.Is(err, errSpaceTeam):
 		respond(w, http.StatusNotFound, map[string]string{"error": "space-team"})
+	case errors.Is(err, errEmojiInvalid):
+		respond(w, http.StatusBadRequest, map[string]string{"error": "space-emoji"})
 	case errors.Is(err, errSpaceTimeZone):
 		respond(w, http.StatusBadRequest, map[string]string{"error": "space-time-zone"})
 	default:
@@ -407,11 +414,12 @@ func spaceError(w http.ResponseWriter, err error) {
 
 // A space icon is a single Unicode symbol or joined emoji sequence, not arbitrary text or markup.
 // This also permits flags and keycap emoji and has a conservative size bound.
-const emojiComponent = `(?:[\p{So}\x{2600}-\x{27BF}]\x{FE0F}?[\x{1F3FB}-\x{1F3FF}]?)`
+const emojiComponent = `(?:[\p{So}\x{2600}-\x{27BF}\x{1F300}-\x{1FAFF}\x{203C}\x{2049}\x{2139}\x{2194}\x{25FB}-\x{25FE}\x{2934}\x{2935}\x{3030}\x{303D}]\x{FE0F}?[\x{1F3FB}-\x{1F3FF}]?)`
 
-var spaceEmojiPattern = regexp.MustCompile(`^(?:[\x{1F1E6}-\x{1F1FF}]{2}|[0-9#*]\x{FE0F}?\x{20E3}|` + emojiComponent + `(?:\x{200D}` + emojiComponent + `)*)$`)
+var spaceEmojiPattern = regexp.MustCompile(`^(?:\x{1F3F4}(?:\x{E0067}\x{E0062}\x{E0065}\x{E006E}\x{E0067}|\x{E0067}\x{E0062}\x{E0073}\x{E0063}\x{E0074}|\x{E0067}\x{E0062}\x{E0077}\x{E006C}\x{E0073})\x{E007F}|[\x{1F1E6}-\x{1F1FF}]{2}|[0-9#*]\x{FE0F}?\x{20E3}|` + emojiComponent + `(?:\x{200D}` + emojiComponent + `)*)$`)
 
 func validSpaceEmoji(value string) bool {
 	value = strings.TrimSpace(value)
-	return value == "" || (utf8.RuneCountInString(value) <= 32 && spaceEmojiPattern.MatchString(value))
+	_, custom := customEmojiID(value)
+	return value == "" || custom || (utf8.RuneCountInString(value) <= 32 && spaceEmojiPattern.MatchString(value))
 }

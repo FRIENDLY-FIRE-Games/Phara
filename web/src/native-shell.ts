@@ -1,3 +1,5 @@
+import { isCustomEmoji } from "./emoji-picker.js";
+
 // Optional, narrow bridge supplied by the sandboxed native shell. Plain browsers
 // and older installed clients continue to run without this integration.
 type TabContext = { signedIn: boolean; spaceId?: number; title?: string; emoji?: string };
@@ -39,7 +41,7 @@ export function setupNativeShell(callbacks: Callbacks) {
     if (!available) return;
     const context: TabContext = {
       signedIn,
-      ...(signedIn && space ? {spaceId: space.id, title: space.name, emoji: space.emoji || "📁"} : {}),
+      ...(signedIn && space ? {spaceId: space.id, title: space.name, emoji: isCustomEmoji(space.emoji??"") ? "🖼️" : space.emoji || "📁"} : {}),
     };
     const key = JSON.stringify(context);
     if (last === key) return;

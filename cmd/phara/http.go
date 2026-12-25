@@ -18,6 +18,7 @@ func newHandler(webFiles fs.FS, readiness func(context.Context) error) (*http.Se
 		{"/{$}", "index.html"},
 		{"/app.css", "app.css"},
 		{"/app.js", "app.js"},
+		{"/emoji-catalog.json", "emoji-catalog.json"},
 		{"/phara-icon.svg", "phara-icon.svg"},
 		{"/workspace-shell-worker.js", "workspace-shell-worker.js"},
 	} {
@@ -35,6 +36,19 @@ func newHandler(webFiles fs.FS, readiness func(context.Context) error) (*http.Se
 			http.ServeFileFS(w, r, webFiles, asset.file)
 		})
 	}
+	// Locally bundled emoji font subsets are public static assets. Restrict the
+	// path to the exact emitted subset names rather than expose the directory.
+	mux.HandleFunc("GET /emoji-font/{subset}", func(w http.ResponseWriter, r *http.Request) {
+		subset := r.PathValue("subset")
+		switch subset {
+		case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10":
+			w.Header().Set("Content-Type", "font/woff2")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			http.ServeFileFS(w, r, webFiles, "emoji-font-"+subset+".woff2")
+		default:
+			http.NotFound(w, r)
+		}
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeStatus(w, http.StatusOK, "ok\n")
 	})
