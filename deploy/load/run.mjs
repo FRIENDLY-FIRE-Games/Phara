@@ -50,7 +50,7 @@ async function openSession(browser, origin, user) {
   await page.locator("#account").waitFor();
   // Identity lives in a closed profile popover. Wait for its data, not its visibility.
   await page.locator("#account-email").filter({ hasText: user.email }).waitFor({ state: "attached" });
-  await page.locator("#library-folder").filter({ hasText: user.folder }).waitFor();
+  await page.locator("#library-documents .tree-node-name[data-folder-id]").filter({ hasText: user.folder }).waitFor();
   await page.locator("#library-documents").getByRole("button", { name: title(user.first), exact: true }).waitFor();
   return { page, user };
 }
