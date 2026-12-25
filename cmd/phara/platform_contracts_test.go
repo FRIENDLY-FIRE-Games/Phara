@@ -30,7 +30,11 @@ func TestPlatformContracts(t *testing.T) {
 	if identityDSN == "" || messengerDSN == "" {
 		t.Skip("requires explicit disposable local platform and messenger databases")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	budget := 2 * time.Minute
+	if os.Getenv("PHARA_MESSENGER_LOAD") == "1" {
+		budget = 7 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	defer cancel()
 	parse := func(dsn, name string) *pgxpool.Config {
 		t.Helper()
@@ -433,6 +437,12 @@ func TestPlatformContracts(t *testing.T) {
 		testMessengerActions(t, ctx, identityAdmin, messengerDB, platformHTTP.URL, messengerHTTP.URL, gateway, account, fresh, request)
 
 	})
+
+	if os.Getenv("PHARA_MESSENGER_LOAD") == "1" {
+		t.Run("messenger-synthetic-text-load", func(t *testing.T) {
+			testMessengerTextLoad(t, ctx, identityAdmin, messengerDB, platformHTTP.URL, messengerHTTP.URL, restartServer.URL, gateway)
+		})
+	}
 	platformHTTP.Close()
 	if code, _, _ := request("GET", messengerHTTP.URL+"/api/messenger/session", guest, nil); code != 401 {
 		t.Fatal("local revoke did not fail closed during identity outage", code)
