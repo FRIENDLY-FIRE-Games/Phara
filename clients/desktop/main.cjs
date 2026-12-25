@@ -16,7 +16,7 @@ protocol.registerSchemesAsPrivileged([{scheme:"phara-shell",privileges:{standard
 const currentVersion=app.getVersion(), currentBuild=Number(currentVersion.split(".").at(-1));
 const HEADER=46, LEAVE_TIMEOUT=60000;
 const OVERLAY={dark:{color:"#17191d",symbolColor:"#f4f1ed",height:HEADER},light:{color:"#f7f6f3",symbolColor:"#292621",height:HEADER}};
-const profiles=new Map(), entries=new Map(), guestIds=new Map(), validated=new Set(), epochs=new Map();
+const profiles=new Map(), entries=new Map(), guestIds=new Map(), validated=new Set(), checkingRegistered=new Map(), epochs=new Map();
 let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, shellTheme="dark";
 
 function activeServer(){return registry?.get(registry.state.activeServerId);}
@@ -82,6 +82,18 @@ async function probeRegistered(server){
     validated.delete(server.id);throw error;
   }
 }
+// New servers are still verified before registration. A previously approved
+// exact HTTPS origin can restore its isolated guest while discovery rechecks
+// capabilities; update and external actions retain their validated guard.
+function recheckRegistered(server){
+  if(checkingRegistered.has(server.id))return;
+  const pending=probeRegistered(server).then(()=>{if(registry.get(server.id)===server){hydrateVisible(server);layout();notify();}}).catch(error=>{
+    if(registry.get(server.id)!==server||error.message==="server-unreachable")return;
+    for(const entry of [...entries.values()])if(entry.server===server)destroyEntry(entry);
+    if(activeServer()===server){errorCode=error.message;layout();notify();}
+  }).finally(()=>checkingRegistered.delete(server.id));
+  checkingRegistered.set(server.id,pending);
+}
 function layout(){
   if(!window||window.isDestroyed())return;
   const server=activeServer(),geometry=geometryFor(server);
@@ -94,7 +106,7 @@ function layout(){
   }
 }
 function hydrateVisible(server){
-  if(!server||!validated.has(server.id)||closing)return;
+  if(!server||registry.get(server.id)!==server||closing)return;
   for(const pane of geometryFor(server)?.panes||[]){
     if(entries.size>=MAX_LIVE)break;
     if(pane.activeTabId&&!entries.has(pane.activeTabId)){const tab=registry.tab(server,pane.activeTabId);if(tab)openView(server,tab);}
@@ -168,9 +180,10 @@ async function activate(server,tab){
   registry.activate(server,tab);errorCode="";await persist();
   let entry=entries.get(tab.id);
   if(!entry){
-    try{if(!validated.has(server.id))await probeRegistered(server);entry=openView(server,tab);}
+    try{entry=openView(server,tab);}
     catch(error){errorCode=error.message;layout();notify();throw error;}
   }
+  if(!validated.has(server.id))recheckRegistered(server);
   if(entry.error)errorCode=entry.error;
   hydrateVisible(server);layout();notify();if(!panelOpen&&!dragging&&!entry.error)entry.view.webContents.focus();return entry;
 }
@@ -262,7 +275,7 @@ shellHandler("reload",()=>runExclusive(async()=>{
   const {server,tab}=activeModel();if(!server||!tab)throw new Error("no-tab");
   const entry=entries.get(tab.id);
   if(entry&&!await prepareLeave(entry))throw new Error("leave-denied");
-  await probeRegistered(server);
+  recheckRegistered(server);
   if(entry&&!entry.error){entry.view.webContents.reload();layout();notify();return;}
   if(entry)await destroyEntry(entry);
   await activate(server,tab);

@@ -11,7 +11,12 @@
   <body>
     <main id="phara">
       <a class="skip-link" href="#workspace-main">К основному содержимому</a>
-      <div id="auth-layout" class="auth-layout">
+      <div id="boot-shell" class="boot-shell" inert aria-hidden="true">
+        <aside class="boot-rail"><div class="wordmark"><span class="brand-mark" aria-hidden="true"></span>hara</div><div class="boot-line short"></div><div class="boot-line"></div><div class="boot-line"></div><div class="boot-line"></div></aside>
+        <div class="boot-main"><div class="boot-header"></div><h1 id="boot-title">Рабочее пространство</h1><div class="boot-lines"><div class="boot-line"></div><div class="boot-line"></div><div class="boot-line"></div></div></div>
+      </div>
+      <section id="boot-retry" hidden aria-live="polite"><p>Нет связи с сервером. Восстановим рабочее пространство, когда подключение появится.</p><button id="boot-retry-button" type="button">Повторить подключение</button></section>
+      <div id="auth-layout" class="auth-layout" hidden>
         <aside class="auth-brand" aria-label="Phara">
           <div class="wordmark" role="img" aria-label="Phara"><span class="brand-mark" aria-hidden="true"></span>hara</div>
           <div class="auth-brand-copy">
@@ -22,7 +27,7 @@
         <div class="auth-main" id="workspace-main" tabindex="-1">
           <div class="auth-card">
             <div class="auth-mobile-brand wordmark" role="img" aria-label="Phara"><span class="brand-mark" aria-hidden="true"></span>hara</div>
-            <p id="status" role="status">Проверяем готовность…</p>
+            <p id="status" role="status"></p>
             <p id="auth-message" class="feedback" role="status" aria-live="polite"></p>
             <form id="login" hidden>
               <h1>Вход в Phara</h1>

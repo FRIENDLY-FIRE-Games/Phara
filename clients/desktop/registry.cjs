@@ -100,5 +100,5 @@ class Registry{
     this.writes=next;return next;
   }
 }
-function restoreUrl(server,tab){return `${server.origin}/${safeSpace(tab.spaceId)?`?space=${tab.spaceId}`:"?nativeTab=new"}`;}
+function restoreUrl(server,tab){return `${server.origin}/${safeSpace(tab.spaceId)?`?space=${tab.spaceId}`:"?nativeTab=new"}&nativeInstance=${tab.id}`;}
 module.exports={Registry,partition,restoreUrl,sanitizeState,uuid,safeSpace,MAX_LIVE};

@@ -43,8 +43,8 @@ test("registry clean chooser, independent profiles/ports/tabs, atomic restore an
   const tab=r.addTab(a);Object.assign(tab,{spaceId:42,title:"Дизайн",emoji:"📁",url:"https://localhost:8443/reset#SECRET",token:"SECRET"});r.activate(a,tab);await r.save();
   const saved=await fs.readFile(r.file,"utf8");assert.ok(!saved.includes("SECRET"));
   const restored=new Registry(root);await restored.load();assert.equal(restored.state.activeServerId,a.id);assert.equal(restored.get(a.id).activeTabId,tab.id);
-  assert.equal(restoreUrl(restored.get(a.id),restored.tab(restored.get(a.id),tab.id)),"https://localhost:8443/?space=42");
-  assert.equal(restoreUrl(restored.get(b.id),restored.get(b.id).tabs[0]),"https://localhost:8444/?nativeTab=new");
+  assert.equal(restoreUrl(restored.get(a.id),restored.tab(restored.get(a.id),tab.id)),`https://localhost:8443/?space=42&nativeInstance=${tab.id}`);
+  assert.equal(restoreUrl(restored.get(b.id),restored.get(b.id).tabs[0]),`https://localhost:8444/?nativeTab=new&nativeInstance=${restored.get(b.id).tabs[0].id}`);
   assert.notEqual(restored.get(a.id).tabs[0].id,restored.get(a.id).tabs[1].id);
   assert.throws(()=>sanitizeState({...restored.state,servers:[restored.get(a.id),{...restored.get(b.id),profileId:a.profileId}]}));
 });

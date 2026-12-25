@@ -1,3 +1,4 @@
+import type { TaskLocation } from "./workspace-session.js";
 import { setupTaskWorkspaceTabs } from "./task-workspace-tabs.js";
 import type { Request } from "./library.js";
 import { setupSpaceLinks } from "./space-links.js";
@@ -215,6 +216,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const boardFields = setupBoardCardFields(api, applyBoardChange, () => Boolean(state?.page?.role && !state.busy && !editing && !inlineCreating && !createDialog.open && discussion.canLeave()), draft => tabs.setBusy(draft||inlineCreating||Boolean(state?.busy)));
   const boardSettings = setupBoardFieldSettings(saveBoardSettings);
   let extraLayout: string | undefined;
+  let pendingLocation: TaskLocation | undefined;
   let settingsOpen = false;
   let accountKey: string | undefined;
   const tabs = setupTaskWorkspaceTabs(id => {
@@ -850,6 +852,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         scope.reopenView = false;
         if (reopen && active) void refreshTasks(true);
         if (pending) showCard(pending.id, pending.commentId);
+        if (pendingLocation && scope.page && active) applyLocation(pendingLocation);
       }
     }
   }
@@ -1678,7 +1681,28 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (state === origin && active && !archiveButton.hidden && !archiveButton.disabled) archiveButton.focus();
   });
 
+  function applyLocation(value: TaskLocation) {
+    if (!state?.page?.role || state.busy || !active) { pendingLocation = value; return; }
+    pendingLocation = undefined;
+    // Restore the unsaved presentation only within the same saved view. An
+    // explicit selection or a newer shared/personal preset on the server
+    // takes priority over an older device snapshot.
+    const viewId=state.views?.selectedId??0;
+    const viewVersion=state.views?.views.find(view=>view.id===viewId)?.version??0;
+    if ((value.viewId!==undefined && value.viewId!==viewId) || (value.viewVersion!==undefined && value.viewVersion!==viewVersion)) return;
+    if (value.layout === "settings" && state.page.canManage) { settingsOpen = true; render(); return; }
+    if (!state.archived && value.layout && ["table", "board", "links", "timeline"].includes(value.layout)) {
+      extraLayout = value.layout === "table" || value.layout === "board" ? undefined : value.layout;
+      if (!extraLayout) state.layout = value.layout as TaskViewSettings["layout"];
+      tabs.reveal(value.layout);
+      render();
+      if (value.layout === "timeline" && value.timeline) timeline.restoreLocation(value.timeline);
+    }
+    if (value.card && value.layout !== "links") showCard(value.card);
+  }
   return {
+    location(): TaskLocation | undefined { return state?.page?.role && !state.busy && !pendingLocation ? { layout: area.dataset.layout, card: state.card?.id, viewId: state.views?.selectedId??0, viewVersion: state.views?.views.find(view=>view.id===state?.views?.selectedId)?.version??0, timeline: area.dataset.layout === "timeline" ? timeline.location() : undefined } : undefined; },
+    restoreLocation: applyLocation,
     canLeave: () => links.canLeave() && boardFields.canLeave() && !inlineCreating && !state?.busy && !editing && !createDialog.open && discussion.canLeave() && workflow.canLeave(),
     showCard,
     setActive(next: boolean) {
@@ -1702,6 +1726,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (state?.id === id) return;
       boardFields.close();if(inlineCreating)finishInline();
       extraLayout = undefined;
+      pendingLocation = undefined;
       state = id ? { ...standardTaskView, query: "", searchArchive: false, id, route: `/api/spaces/${id}/tasks`, busy: false } : undefined;
       editing = false;
       if (createDialog.open) createDialog.close();

@@ -1,3 +1,4 @@
+import { workspaceSession, type WorkspaceLocation } from "./workspace-session.js";
 import { Library } from "./library.js";
 import { documentLocation, spaceLocation, type DocumentLocation } from "./document-media.js";
 import { setupDocumentSearch } from "./document-search.js";
@@ -11,9 +12,17 @@ import { setupClientUpdates } from "./client-updates.js";
 import { setupSettingsPages } from "./settings-pages.js";
 import { setupSidebarLayout } from "./sidebar-layout.js";
 import { setupNativeShell } from "./native-shell.js";
-import { bindNativeAccount, nativeAccountID, nativeSessionHeaders } from "./native-session.js";
+import { bindNativeAccount, nativeSessionHeaders } from "./native-session.js";
 
 const readiness = document.querySelector<HTMLElement>("#status")!;
+const bootShell = document.querySelector<HTMLElement>("#boot-shell")!;
+const bootRetry = document.querySelector<HTMLElement>("#boot-retry")!;
+let confirmedAccount: number | undefined;
+let verifiedSession = false;
+let restoringWorkspace = false;
+let sessionEpoch = 0;
+let booting = false;
+let bootRetryTimer = 0;
 const message = document.querySelector<HTMLElement>("#auth-message")!;
 const login = document.querySelector<HTMLFormElement>("#login")!;
 const registration = document.querySelector<HTMLFormElement>("#registration")!;
@@ -89,10 +98,18 @@ function clearRecovery() {
 }
 
 function show(view: HTMLElement) {
+  bootShell.hidden = true;
+  bootRetry.hidden = true;
+  window.clearTimeout(bootRetryTimer);
   nativeShell.setSignedIn(view === account);
   clientUpdates.setSignedIn(view === account);
   taskNotifications.setSignedIn(view === account && tasksEnabled);
   if (view !== account) {
+    sessionEpoch++;
+    confirmedAccount = undefined;
+    verifiedSession = false;
+    restoringWorkspace = false;
+    for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     settingsPages.clear();
     sidebarLayout.clear();
     workspace.identity("");
@@ -108,6 +125,9 @@ function show(view: HTMLElement) {
     spaceAudit.clear();
     teamView = undefined;
     spaceView = undefined;
+    teamMembers.replaceChildren(); teamSelect.replaceChildren(); spaceSelect.replaceChildren();
+    spaceOwner.textContent = ""; spaceDomainInput.value = ""; spaceTeamSelect.replaceChildren();
+    spaceAccess.hidden = true; spaceSettings.hidden = true;
     bindNativeAccount();
   }
   for (const section of [login, registration, totp, activation, account, resetRequest, passwordRecovery, totpRecovery]) {
@@ -124,6 +144,9 @@ class APIError extends Error {
 
 async function api<T>(route: string, body?: Record<string, unknown>, method = body === undefined ? "GET" : "POST"): Promise<T> {
   const sessionCheck = route === "session" || route === "/api/auth/session";
+  const publicRoute = sessionCheck || ["registration", "login", "totp", "activation", "activate", "register", "password-reset", "password-reset/complete", "totp-recovery/prepare", "totp-recovery/complete"].includes(route);
+  const epoch = sessionEpoch;
+  if (!publicRoute && !verifiedSession) throw new APIError(401,"auth",null);
   const headers = body === undefined ? undefined : { "Content-Type": "application/json" };
   const response = await fetch(route.startsWith("/") ? route : `/api/auth/${route}`, {
     method,
@@ -132,9 +155,10 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
     cache: "no-store",
     signal: AbortSignal.timeout(10000),
   });
-  const data = await response.json();
+  const data = await response.json().catch(error => { if(response.ok) throw error; return {error:[401,403].includes(response.status)?"auth":"request-failed"}; });
+  if (!publicRoute && epoch !== sessionEpoch) throw new APIError(401,"auth",null);
   if (!response.ok) {
-    if (!sessionCheck && response.status === 401 && nativeAccountID() !== undefined) void revalidateNativeSession();
+    if (!sessionCheck && response.status === 401 && verifiedSession) void revalidateSession();
     throw new APIError(response.status, data.error, data);
   }
   return data as T;
@@ -175,38 +199,85 @@ async function prepareCurrentTab() {
   if (!allowed) message.textContent = "Дождитесь сохранения документа, прежде чем закрыть или обновить вкладку.";
   return allowed;
 }
-let checkingNativeSession = false;
-async function revalidateNativeSession() {
-  if (checkingNativeSession || account.hidden || nativeAccountID() === undefined) return;
-  checkingNativeSession = true;
-  const expected = nativeAccountID();
+let checkingSession = false;
+function clearPrivateRoute() {
+  const url = new URL(location.href);
+  for (const key of ["space", "document", "mention", "version", "revision"]) url.searchParams.delete(key);
+  history.replaceState(null, "", url);
+}
+function forgetWorkspace() {
+  sessionCache.clear(confirmedAccount);
+  clearPrivateRoute();
+}
+async function revalidateSession() {
+  if (checkingSession || account.hidden || !verifiedSession) return;
+  checkingSession = true;
+  const expected = confirmedAccount, epoch = sessionEpoch;
   try {
     const session = await api<{accountId: number}>("session");
-    if (expected !== nativeAccountID() || account.hidden || session.accountId === expected) return;
-    if (await prepareCurrentTab()) window.location.reload();
-    else message.textContent = "Сеанс сменился в другой вкладке. Скопируйте несохранённый текст и отмените редактирование перед обновлением.";
+    if (epoch !== sessionEpoch || account.hidden || session.accountId === expected) return;
+    // A cookie changed in another tab. Never submit the old account's data as
+    // the new account, or display the old account while reloading.
+    forgetWorkspace();
+    show(login);
+    window.location.reload();
   } catch (error) {
-    if (error instanceof APIError && error.status === 401 && expected === nativeAccountID() && !account.hidden) {
-      if (await prepareCurrentTab()) {
-        login.reset(); totp.reset();
-        message.textContent = "Сеанс завершён. Войдите снова.";
-        await showLogin();
-      } else message.textContent = "Сеанс завершён. Сохраните копию незавершённых изменений перед выходом.";
+    if (error instanceof APIError && [401,403].includes(error.status) && epoch === sessionEpoch && !account.hidden) {
+      forgetWorkspace(); login.reset(); totp.reset();
+      message.textContent = "Сеанс завершён. Войдите снова.";
+      await showLogin();
     }
-  } finally { checkingNativeSession = false; }
+    // Transport failures aren't proof of revocation; retry on reconnect/focus.
+  } finally { checkingSession = false; }
 }
 const nativeShell = setupNativeShell({
   prepareLeave: prepareCurrentTab,
-  sessionInvalidated: () => void revalidateNativeSession(),
+  sessionInvalidated: () => void revalidateSession(),
   checkUpdates() {
     if (!account.hidden) workspace.open("account-settings", true);
     else message.textContent = "Войдите на сервер, чтобы проверить обновления приложения.";
   },
 });
-if (nativeShell.available) {
-  window.addEventListener("focus", () => void revalidateNativeSession());
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) void revalidateNativeSession(); });
+const sessionCache = workspaceSession(nativeShell.available);
+const skeletonTitles = { overview: "Обзор", documents: "Документы", tasks: "Задачи", notifications: "Уведомления", search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы", profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид", "system-console": "Настройки" };
+const cachedView = sessionCache.hint();
+if (cachedView) document.querySelector<HTMLElement>("#boot-title")!.textContent = skeletonTitles[cachedView];
+function rememberWorkspace() {
+  if (!confirmedAccount || restoringWorkspace || account.hidden || !spaceView) return;
+  const view = account.dataset.activeView as WorkspaceLocation["view"];
+  const space = Number(spaceView.loaded ?? spaceView.selected) || undefined;
+  // Avoid overwriting a valid location during an unresolved space transition.
+  if (space && spaceView.selected && !spaceView.loaded && !spaceView.settings) return;
+  const location: WorkspaceLocation = { view, space };
+  if (view === "documents") Object.assign(location, library.location());
+  if (view === "tasks") {
+    const context = tasks.location();
+    if (space && !context) return;
+    location.tasks = context;
+  }
+  sessionCache.save(confirmedAccount,location);
+  // The URL remains a meaningful reload/deep-link target, while the cache
+  // supplies the account-scoped module, task tab and folder/card selection.
+  const url = new URL(window.location.href);
+  const oldSpace=url.searchParams.get("space"), oldDocument=url.searchParams.get("document");
+  if (space) url.searchParams.set("space",String(space)); else url.searchParams.delete("space");
+  if (location.document) url.searchParams.set("document",String(location.document)); else url.searchParams.delete("document");
+  if (oldSpace !== (space ? String(space) : null) || oldDocument !== (location.document ? String(location.document) : null)) for (const key of ["mention","version","revision"]) url.searchParams.delete(key);
+  if (url.href !== window.location.href || history.state?.pharaWorkspaceAccount !== confirmedAccount) history.replaceState({pharaWorkspaceAccount: confirmedAccount},"",url);
 }
+window.addEventListener("focus", () => void revalidateSession());
+window.addEventListener("online", () => { if (!bootShell.hidden) void start(); else void revalidateSession(); });
+window.addEventListener("pagehide", event => {
+  rememberWorkspace();
+  // BFCache retains a live DOM. Never flash the prior user's private view on
+  // a back/forward navigation before the cookie is validated again.
+  if (event.persisted && verifiedSession) { account.hidden = true; bootShell.hidden = false; }
+});
+window.addEventListener("pageshow", event => { if (event.persisted && verifiedSession) window.location.reload(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) rememberWorkspace(); else void revalidateSession(); });
+window.setInterval(() => { if (!document.hidden) { rememberWorkspace(); } }, 1500);
+window.setInterval(() => { if (!document.hidden) void revalidateSession(); }, 60000);
+document.querySelector<HTMLButtonElement>("#boot-retry-button")!.addEventListener("click", () => void start());
 
 function showError(error: unknown, fallback: string) {
   if (error instanceof APIError) {
@@ -264,7 +335,20 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 async function loadAccount() {
   const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number }>("session");
   if (recoveryToken || activationToken) return;
-  bindNativeAccount(nativeShell.available ? session.accountId : undefined);
+  sessionEpoch++;
+  verifiedSession = true;
+  confirmedAccount = session.accountId;
+  bindNativeAccount(session.accountId);
+  const saved = session.accountId ? sessionCache.load(session.accountId) : undefined;
+  const previous = sessionCache.previousAccount();
+  // An internally-generated URL belongs to its verified account, unlike a
+  // fresh explicit deep link. Native restart URLs likewise identify old tabs.
+  const routeOwner = history.state?.pharaWorkspaceAccount;
+  if ((Number.isSafeInteger(routeOwner) && routeOwner !== session.accountId) || (nativeShell.available && previous && previous !== session.accountId)) clearPrivateRoute();
+  const link = documentLocation();
+  const explicitSpace = spaceLocation();
+  const restore = !link && !nativeShell.newTab && (!explicitSpace || explicitSpace === saved?.space) ? saved : undefined;
+  restoringWorkspace = true;
   tasksEnabled = session.tasksEnabled !== false;
   for (const control of account.querySelectorAll<HTMLElement>("[data-task-feature]")) control.hidden = !tasksEnabled;
   workspace.setTasksEnabled(tasksEnabled);
@@ -278,6 +362,7 @@ async function loadAccount() {
   if (!document.querySelector<HTMLElement>("#cli-approval")!.hidden) workspace.open("account-settings");
   else if (documentLocation()) workspace.open("documents");
   else if (nativeShell.newTab) workspace.open("spaces-directory");
+  else if (restore) workspace.open(restore.view);
   if (session.admin) serverAudit.show("/api/audit");
   if (session.admin) {
     void loadDomains();
@@ -293,13 +378,12 @@ async function loadAccount() {
   settingsPages.setSpace(false, true);
   workspace.space();
   spaceSelect.replaceChildren();
-  const link = documentLocation();
-  void loadSpaces(spaces, spaceLocation(), link, nativeShell.newTab && !link).catch(error => {
+  void loadSpaces(spaces, explicitSpace ?? restore?.space, link, nativeShell.newTab && !link, restore).catch(error => {
     if (spaceView === spaces) {
       settingsPages.setSpace(false);
       showError(error, "Не удалось загрузить пространства.");
     }
-  });
+  }).finally(() => { if (spaceView === spaces) { restoringWorkspace = false; rememberWorkspace(); } });
   const state = { admin: session.admin, teams: [], rosterRequest: 0 };
   teamView = state;
   createTeam.hidden = !session.admin;
@@ -315,7 +399,7 @@ async function loadAccount() {
   });
 }
 
-async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentLocation, chooseSpace = false) {
+async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentLocation, chooseSpace = false, restore?: WorkspaceLocation) {
   const [spaces, recent] = await Promise.all([api<Space[]>("/api/spaces"), spaceNavigation.preferredSpace()]);
   if (spaceView !== state) return;
   spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
@@ -324,7 +408,13 @@ async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentL
   else if (spaces.some(space => space.id === candidate)) spaceSelect.value = String(candidate);
   spaceNavigation.setSpaces(spaces);
   const accessible = link && spaces.some(space => space.id === link.spaceId && space.role);
-  await loadSpace(state, "", accessible ? link : undefined);
+  const loaded = await loadSpace(state, "", accessible ? link : undefined);
+  if (restore?.space && String(restore.space) === state.loaded && loaded && spaceView === state && account.dataset.activeView === restore.view) {
+    if (restore.view === "documents" && !link) {
+      if (restore.document) await library.follow(restore.document);
+      else if (restore.folder) await library.restoreFolder(restore.folder);
+    } else if (restore.view === "tasks" && restore.tasks) tasks.restoreLocation(restore.tasks);
+  }
   if (link && !accessible && spaceView === state) message.textContent = "Документ недоступен.";
 }
 
@@ -381,7 +471,7 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
     library.show(id, detail.role, state.email);
     if (tasksEnabled) tasks.setSpace(id);
     state.loaded = detail.role ? id : undefined;
-    if (link && detail.role) void library.follow(link.documentId, link.mention);
+    if (link && detail.role) await library.follow(link.documentId, link.mention);
     spaceAccess.textContent = detail.role ? `Роль для документов · ${roleLabels[detail.role]}` : "Доступ к документам отсутствует.";
     spaceAccess.hidden = false;
     const settings = detail.settings;
@@ -753,11 +843,7 @@ async function endAccount(switching: boolean) {
     // Never retain another account's password or session when returning to login.
     login.reset();
     totp.reset();
-    if (switching) {
-      const url = new URL(location.href);
-      for (const key of ["space", "document", "mention", "version", "revision"]) url.searchParams.delete(key);
-      history.replaceState(null, "", url);
-    }
+    forgetWorkspace();
     message.textContent = switching ? "Войдите под другим аккаунтом." : "";
     await showLogin();
     if (switching) login.querySelector<HTMLInputElement>("input[name=email]")!.focus();
@@ -808,13 +894,23 @@ async function start() {
     }
     return;
   }
+  if (booting || bootShell.hidden) return;
+  booting = true;
+  window.clearTimeout(bootRetryTimer);
   try {
     await loadAccount();
   } catch (error) {
     if (recoveryToken || activationToken) return;
-    await showLogin();
-    if (!(error instanceof APIError && error.status === 401)) showError(error, "Не удалось проверить сеанс.");
-  }
+    if (error instanceof APIError && [401,403].includes(error.status)) {
+      if (Number.isSafeInteger(history.state?.pharaWorkspaceAccount) || (nativeShell.available && sessionCache.previousAccount())) clearPrivateRoute();
+      sessionCache.clear();
+      await showLogin();
+    } else {
+      // Do not turn a temporary connection failure into a logout.
+      bootRetry.hidden = false;
+      bootRetryTimer = window.setTimeout(() => void start(), 5000);
+    }
+  } finally { booting = false; }
 }
 
 window.addEventListener("hashchange", () => {
@@ -827,7 +923,6 @@ window.addEventListener("hashchange", () => {
   }
 });
 
-void fetch("/readyz", { cache: "no-store", signal: AbortSignal.timeout(5000) })
-  .then((response) => { readiness.textContent = response.ok ? "" : "Сервис ещё не готов"; })
-  .catch(() => { readiness.textContent = "Не удалось проверить готовность"; });
 void start();
+
+if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/workspace-shell-worker.js", { updateViaCache: "none" }).catch(() => { /* Online startup remains available. */ });

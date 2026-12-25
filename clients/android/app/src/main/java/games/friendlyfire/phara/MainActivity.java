@@ -53,7 +53,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService discovery=Executors.newSingleThreadExecutor();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final HashMap<String,LiveTab> live=new HashMap<>();
-    private final HashSet<String> validated=new HashSet<>();
+    private final HashSet<String> validated=new HashSet<>(), checkingRegistered=new HashSet<>();
     private NativeRegistry registry;
     private NativeUpdater updater;
     private boolean multiProfile,preparing,probing,installGuard,legacyClearing,externalPrompt;
@@ -209,22 +209,31 @@ public final class MainActivity extends Activity {
     private void selectServer(NativeRegistry.Server server){
         if(preparing||installGuard||disposed)return;registry.active=server.id;save();
         if(!supported(server)){probing=false;++selectionGeneration;screen("Для этого сервера нужны изолированные профили. Обновите Android System WebView.",null,null);return;}
-        if(validated.contains(server.id)){probing=false;++selectionGeneration;activate(server,server.selected());return;}
-        probing=true;long request=++selectionGeneration;screen("Проверяем "+server.origin+"…",null,null);
+        probing=false;++selectionGeneration;activate(server,server.selected());
+        if(!validated.contains(server.id))recheckRegistered(server);
+    }
+    private void recheckRegistered(NativeRegistry.Server server){
+        // New addresses still require a successful probe before registration.
+        // Only a previously approved HTTPS server can restore a guest early.
+        if(!checkingRegistered.add(server.id))return;
         discovery.execute(()->{
             try{String label=ServerProbe.check(server.origin);runOnUiThread(()->{
-                if(disposed||request!=selectionGeneration)return;validated.add(server.id);server.label=label;probing=false;activate(server,server.selected());
+                checkingRegistered.remove(server.id);
+                if(disposed||registry.server(server.id)!=server)return;
+                validated.add(server.id);server.label=label;save();renderToolbar();
             });}catch(Exception error){runOnUiThread(()->{
-                if(disposed||request!=selectionGeneration)return;probing=false;
-                if(error instanceof ServerProbe.LegacyNotFound&&NativeRegistry.LEGACY.equals(server.profile)&&ServerAddress.OFFICIAL.equals(server.origin)&&NativeProtocol.sessionCookie(CookieManager.getInstance().getCookie(server.origin))!=null){
-                    // Existing installed client may encounter an older official server; only that exact origin has this exception.
-                    validated.add(server.id);activate(server,server.selected());
-                }else screen("Сервер недоступен или несовместим.\n"+server.origin,"Повторить",()->selectServer(server));
+                checkingRegistered.remove(server.id);
+                if(disposed||registry.server(server.id)!=server)return;
+                if(error instanceof ServerProbe.LegacyNotFound&&NativeRegistry.LEGACY.equals(server.profile)&&ServerAddress.OFFICIAL.equals(server.origin)&&NativeProtocol.sessionCookie(CookieManager.getInstance().getCookie(server.origin))!=null){validated.add(server.id);renderToolbar();return;}
+                validated.remove(server.id);
+                if(error instanceof java.io.IOException)return; // Offline; the guest may show its cached public shell.
+                for(LiveTab item:new ArrayList<>(live.values()))if(item.server==server)destroyView(item);
+                if(server.id.equals(registry.active))screen("Сервер несовместим.\n"+server.origin,"Повторить",()->selectServer(server));
             });}
         });
     }
     private void activate(NativeRegistry.Server server,NativeRegistry.Tab tab){
-        if(tab==null||disposed||installGuard||!supported(server)||!validated.contains(server.id))return;
+        if(tab==null||disposed||installGuard||!supported(server)||registry.server(server.id)!=server)return;
         registry.active=server.id;server.activeTab=tab.id;save();
         LiveTab item=live.get(tab.id);
         if(item==null){

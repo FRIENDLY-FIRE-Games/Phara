@@ -18,6 +18,7 @@ final class ServerProbe {
         conn.setRequestProperty("Accept-Encoding","identity");
         try {
             int status=conn.getResponseCode();if(status==404)throw new LegacyNotFound();
+            if(status>=500||status==429)throw new java.io.IOException("server unavailable");
             if(status!=HttpURLConnection.HTTP_OK) throw new SecurityException("incompatible server");
             String type=conn.getContentType();
             if(type==null || !type.toLowerCase(java.util.Locale.ROOT).startsWith("application/json")) throw new SecurityException("incompatible server");

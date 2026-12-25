@@ -11,10 +11,11 @@ import (
 
 func TestBootstrapHTTP(t *testing.T) {
 	webFiles := fstest.MapFS{
-		"index.html":     {Data: []byte("<h1>Phara</h1>")},
-		"app.js":         {Data: []byte("export {};")},
-		"app.css":        {Data: []byte("body {}")},
-		"phara-icon.svg": {Data: []byte("<svg/>")},
+		"index.html":                {Data: []byte("<h1>Phara</h1>")},
+		"app.js":                    {Data: []byte("export {};")},
+		"app.css":                   {Data: []byte("body {}")},
+		"phara-icon.svg":            {Data: []byte("<svg/>")},
+		"workspace-shell-worker.js": {Data: []byte("/* shell worker */")},
 	}
 	dependencyError := errors.New("database is unavailable")
 	handler, err := newHandler(webFiles, func(context.Context) error {

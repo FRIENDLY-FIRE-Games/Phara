@@ -92,6 +92,12 @@ async function selectedView(page, id) {
   await page.waitForFunction(value => document.querySelector("#task-view-select")?.value === String(value), id);
 }
 function row(page, card) { return page.locator('#task-list tr[data-task-number="' + card.number + '"]'); }
+async function cachedTaskLayout(page,viewId,viewVersion,layout){
+  await page.waitForFunction(({viewId,viewVersion,layout})=>Object.keys(sessionStorage).some(key=>{
+    if(!key.startsWith("phara:workspace:v1:")||!key.includes(":account:"))return false;
+    try{const task=JSON.parse(sessionStorage.getItem(key))?.tasks;return task?.viewId===viewId&&task?.viewVersion===viewVersion&&task?.layout===layout;}catch{return false;}
+  }),{viewId:Number(viewId),viewVersion,layout});
+}
 
 let ownerMember = false;
 try {
@@ -200,7 +206,46 @@ try {
   await saveField(owner.page);
   await tasks(a.page);
   await selectedView(a.page, personal);
+  // Re-entry restores the last unsaved Board presentation, while the saved
+  // personal view still owns the filter and columns.
+  await a.page.locator('[data-task-layout="board"][aria-pressed="true"]').waitFor();
+  await a.page.locator("#task-board .task-board-card").filter({ hasText: high.number }).waitFor();
+  assert.equal(await a.page.locator("#task-board .task-board-card").filter({ hasText: blank.number }).count(),0);
+  // Simulate a saved-preset edit and selection from another tab by updating
+  // the server catalog without modifying the live tab's cached Board state.
+  const previousCatalog = await (await a.page.request.get(catalogRoute)).json();
+  const previousView = previousCatalog.views.find(view=>String(view.id)===personal);
+  assert.equal(previousView.settings.layout,"table");
+  await cachedTaskLayout(a.page,personal,previousView.version,"board");
+  const changed = await a.page.request.put(catalogRoute+"/"+personal,{headers:{Origin:origin},data:{name:previousView.name,version:previousView.version,settings:previousView.settings}});
+  assert.ok(changed.ok());
+  const changedCatalog=await changed.json();
+  assert.equal(changedCatalog.views.find(view=>String(view.id)===personal).version,previousView.version+1);
+  await tasks(a.page);
+  await selectedView(a.page,personal);
+  await a.page.locator('[data-task-layout="table"][aria-pressed="true"]').waitFor();
+  await row(a.page,high).waitFor();
+  await row(a.page,blank).waitFor({state:"detached"});
+  await cachedTaskLayout(a.page,personal,previousView.version+1,"table");
+  assert.equal(await row(a.page,blank).count(),0);
+  await a.page.locator('[data-task-layout="board"]').click();
+  await a.page.locator("#task-board .task-board-card").filter({hasText:high.number}).waitFor();
+  await cachedTaskLayout(a.page,personal,previousView.version+1,"board");
+  const changedSelection=await a.page.request.put(catalogRoute+"/current",{headers:{Origin:origin},data:{id:0}});
+  assert.ok(changedSelection.ok());
+  await tasks(a.page);
+  await selectedView(a.page,"0");
+  await a.page.locator('[data-task-layout="table"][aria-pressed="true"]').waitFor();
+  await cachedTaskLayout(a.page,0,0,"table");
+  // An explicit choice of a saved view still applies its stored layout and filter.
+  if (!await a.page.locator("#task-filters-panel").evaluate(node=>node.open)) await a.page.locator("#task-filters-panel > summary").click();
+  await a.page.locator("#task-view-select:not(:disabled)").waitFor();
+  await a.page.locator("#task-view-select").selectOption(personal);
+  await selectedView(a.page, personal);
+  await a.page.locator("#task-view-select:not(:disabled)").waitFor();
+  await a.page.locator('[data-task-layout="table"][aria-pressed="true"]').waitFor();
   await row(a.page, high).waitFor();
+  await row(a.page,blank).waitFor({state:"detached"});
   assert.equal(await row(a.page, blank).count(), 0);
   await openCard(a.page, high);
   await a.page.locator("#task-field-values").filter({ hasText: fieldName }).filter({ hasText: "7" }).waitFor();

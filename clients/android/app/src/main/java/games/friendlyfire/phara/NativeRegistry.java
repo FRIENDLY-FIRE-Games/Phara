@@ -17,7 +17,7 @@ final class NativeRegistry {
         String title="Новая вкладка",emoji="";
         boolean directory;
         Tab(String id) {this.id=id;}
-        String route() { return spaceId>0 ? "/?space="+spaceId : directory ? "/?nativeTab=new" : "/"; }
+        String route() { return (spaceId>0 ? "/?space="+spaceId+"&" : directory ? "/?nativeTab=new&" : "/?")+"nativeInstance="+id; }
     }
     static final class Server {
         final String id,origin,profile;
