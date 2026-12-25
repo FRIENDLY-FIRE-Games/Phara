@@ -21,6 +21,8 @@ flock -n 9
 compose=(docker compose --project-name phara --project-directory "$PWD" --env-file .env)
 release=("${compose[@]}" --file "$stage/compose.yaml")
 export PHARA_IMAGE="phara:$commit"
+# The immutable client packages are published separately, outside application backups.
+install -d -m 0755 client-releases
 "${release[@]}" config --quiet
 sed -E '/^[[:space:]]*(export[[:space:]]+)?PHARA_IMAGE[[:space:]]*[:=]/d' .env > "$stage/next.env"
 printf '\nPHARA_IMAGE=%s\n' "$PHARA_IMAGE" >> "$stage/next.env"

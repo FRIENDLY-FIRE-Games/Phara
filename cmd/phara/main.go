@@ -89,6 +89,7 @@ func run(ctx context.Context, args []string) error {
 		accounts.DisableTasks()
 	}
 	accounts.Register(handler)
+	accounts.RegisterClientReleases(handler, os.DirFS(envOr("PHARA_CLIENT_RELEASE_DIR", "client-releases")))
 	accounts.RegisterDocumentImages(handler, documentImages)
 	attachmentLimit, err := strconv.ParseInt(envOr("PHARA_TASK_ATTACHMENT_MAX_BYTES", "26214400"), 10, 64)
 	if err != nil || attachmentLimit < 1 {

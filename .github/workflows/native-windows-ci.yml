@@ -1,0 +1,40 @@
+name: Phara Windows client CI
+on:
+  pull_request:
+    branches: [main]
+    paths: ['clients/desktop/**', 'web/src/phara-icon.svg', '.github/workflows/native-windows-ci.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-installer:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Test release signature and package verification
+        run: npm --prefix clients/desktop test
+      - name: Assemble test-only Windows installer (ephemeral key)
+        shell: pwsh
+        run: |
+          npm --prefix clients/desktop ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+          $env:PHARA_RELEASE_PUBLIC_KEY = node -e "process.stdout.write(require('node:crypto').generateKeyPairSync('rsa',{modulusLength:2048}).publicKey.export({format:'der',type:'spki'}).toString('base64'))"
+          npm --prefix clients/desktop run package
+          if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
+          $installer = Get-Item clients/desktop/dist/Phara-Setup.exe
+          if ($installer.Length -lt 1000000) { throw 'invalid installer size' }
+          $app = Get-Item clients/desktop/dist/win-unpacked/Phara.exe
+          if ($app.VersionInfo.ProductName -ne 'Phara') { throw 'wrong product name' }
+          Get-FileHash $installer.FullName -Algorithm SHA256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-windows-test-only
+          path: clients/desktop/dist/Phara-Setup.exe
+          if-no-files-found: error
+          retention-days: 7

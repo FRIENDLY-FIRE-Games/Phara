@@ -1,0 +1,105 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"phara/internal/auth"
+)
+
+func verifyClientReleaseDelivery(t *testing.T, ctx context.Context, app *auth.Service, mux *http.ServeMux, token string) {
+	t.Helper()
+	root := t.TempDir()
+	build := filepath.Join(root, "builds", "1.0.7")
+	if err := os.MkdirAll(build, 0750); err != nil {
+		t.Fatal(err)
+	}
+	windows := []byte("synthetic signed Windows package")
+	android := []byte("synthetic signed Android package")
+	for name, data := range map[string][]byte{"Phara-Setup.exe": windows, "Phara.apk": android} {
+		if err := os.WriteFile(filepath.Join(build, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := func(platform string, data []byte) map[string]any {
+		return map[string]any{"platform": platform, "version": "1.0.7", "build": 7, "size": len(data),
+			"sha256":    fmt.Sprintf("%x", sha256.Sum256(data)),
+			"signature": base64.StdEncoding.EncodeToString(make([]byte, 256))}
+	}
+	catalog, err := json.Marshal(map[string]any{"windows": manifest("windows", windows), "android": manifest("android", android)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "latest.json"), catalog, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app.RegisterClientReleases(mux, os.DirFS(root))
+	request := func(path, cookie, rangeHeader string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:8080"+path, nil)
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: "phara_session", Value: cookie})
+		}
+		if rangeHeader != "" {
+			req.Header.Set("Range", rangeHeader)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	const route = "/api/client-releases/"
+	for _, path := range []string{"windows", "android", "windows/1.0.7/download", "android/1.0.7/download"} {
+		if got := request(route+path, "", "").Code; got != http.StatusUnauthorized {
+			t.Fatalf("anonymous %s: %d", path, got)
+		}
+		if got := request(route+path, strings.Repeat("Z", 43), "").Code; got != http.StatusUnauthorized {
+			t.Fatalf("invalid session %s: %d", path, got)
+		}
+	}
+	for platform, expected := range map[string][]byte{"windows": windows, "android": android} {
+		rec := request(route+platform, token, "")
+		if rec.Code != 200 {
+			t.Fatalf("metadata %s: %d", platform, rec.Code)
+		}
+		var meta struct {
+			Version, DownloadPath, SHA256 string
+			Size                          int64
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil {
+			t.Fatal(err)
+		}
+		if meta.Version != "1.0.7" || meta.DownloadPath != route+platform+"/1.0.7/download" ||
+			meta.Size != int64(len(expected)) || meta.SHA256 != fmt.Sprintf("%x", sha256.Sum256(expected)) {
+			t.Fatalf("unexpected metadata: %#v", meta)
+		}
+		rec = request(meta.DownloadPath, token, "")
+		if rec.Code != 200 || rec.Body.String() != string(expected) || rec.Header().Get("Cache-Control") != "private, no-store" ||
+			rec.Header().Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(rec.Header().Get("Content-Disposition"), "attachment;") {
+			t.Fatalf("download %s: %d %q", platform, rec.Code, rec.Body.String())
+		}
+		rec = request(meta.DownloadPath, token, "bytes=0-3")
+		if rec.Code != 206 || rec.Body.String() != string(expected[:4]) {
+			t.Fatalf("range %s: %d", platform, rec.Code)
+		}
+	}
+	for _, path := range []string{"linux", "windows/1.0.6/download", "windows/invalid/download", "android/1.0.8/download"} {
+		if got := request(route+path, token, "").Code; got != 404 {
+			t.Fatalf("unexpected %s: %d", path, got)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(build, "Phara.apk"), []byte("wrong size"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := request(route+"android", token, "").Code; got != 404 {
+		t.Fatalf("truncated release exposed: %d", got)
+	}
+}

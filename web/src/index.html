@@ -28,6 +28,7 @@
               <h1>Вход в Phara</h1>
               <label>Электронная почта <input name="email" type="email" autocomplete="username" maxlength="254" required></label>
               <label>Пароль <input name="password" type="password" autocomplete="current-password" maxlength="1024" required></label>
+              <label class="checkbox remember-me"><input name="rememberMe" type="checkbox"> Запомнить меня</label>
               <button type="submit">Продолжить</button>
               <button id="open-registration" type="button" hidden>Зарегистрироваться</button>
               <button id="open-password-reset" type="button">Забыли пароль?</button>
@@ -621,6 +622,13 @@
                 </section>
                 <div id="admin-settings" class="surface" hidden>
                   <h2>Сервер</h2>
+                  <details class="secondary-group"><summary>Вход и сеансы</summary>
+                    <form id="session-settings">
+                      <label>Срок «Запомнить меня» (дней) <input name="rememberDays" type="number" min="1" max="365" step="1" required></label>
+                      <p class="muted">Для новых входов с отмеченной галочкой. Обычный вход действует 12 часов.</p>
+                      <button type="submit" disabled>Сохранить срок</button>
+                    </form>
+                  </details>
                   <details id="server-audit">
                     <summary>Журнал аудита сервера</summary>
                   </details>

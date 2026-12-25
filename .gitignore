@@ -26,3 +26,7 @@
 /clients/android/local.properties
 *.jks
 *.keystore
+/client-releases/
+/clients/desktop/node_modules/
+/clients/desktop/build/
+/clients/desktop/dist/

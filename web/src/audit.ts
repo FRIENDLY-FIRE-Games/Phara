@@ -30,6 +30,7 @@ const actions: Record<string, string> = {
   "service.create": "Создание служебной записи",
   "service.credential.issue": "Выпуск служебного токена",
   "service.credential.revoke": "Отзыв служебного токена",
+  "settings.remember-me": "Настройка срока сохранения входа",
   "registration.domains": "Настройка доменов регистрации",
   "team.create": "Создание команды",
   "team.member.set": "Назначение участника команды",
