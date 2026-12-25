@@ -5,7 +5,7 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { documentStructures } from "./document-structures.js";
 
-export type RichEditorProfile = "document" | "compact";
+export type RichEditorProfile = "document" | "compact" | "message";
 export type RichEditorActions = {
   openLink?: () => void;
   uploadImage?: () => void;
@@ -61,12 +61,13 @@ const TextAlignment = Extension.create({
 
 const defaultLinkAllowed = (url:string) => /^\/\?space=[1-9]\d*&document=[1-9]\d*$/.test(url);
 export function richEditorExtensions(options: RichEditorOptions = {}): Extensions {
-  const actions=options.actions??{};
+  const actions=options.actions??{},message=options.profile==="message";
   return [StarterKit.configure({
     undoRedo: options.collaborative ? false : {},
+    ...(message?{heading:false as const,horizontalRule:false as const}:{}),
     link:options.link===false?false:{autolink:false, openOnClick:false, linkOnPaste:false,
       HTMLAttributes:{target:null,rel:null},isAllowedUri:options.linkAllowed??defaultLinkAllowed},
-  }),TextColor,Highlight,TextAlignment,CustomEmojiText,...documentStructures,richCommands(actions,options.profile??"document"),...(options.extra??[])];
+  }),...(message?[]:[TextColor,Highlight,TextAlignment]),CustomEmojiText,...(message?[]:documentStructures),richCommands(actions,options.profile??"document"),...(options.extra??[])];
 }
 
 type Category = "Текст" | "Списки" | "Вставка" | "Навигация" | "Редактирование";
@@ -109,6 +110,8 @@ const commands:Command[]=[
  {id:"help",title:"Горячие клавиши и Markdown",description:"Справочник форматирования",category:"Редактирование",icon:"help",shortcut:"Ctrl+Shift+/",key:"Mod-Shift-/",run:(_e,a)=>showRichHelp(a),slash:false},
 ];
 const commandMap=new Map(commands.map(c=>[c.id,c]));
+const messageCommands=new Set(["paragraph","bold","italic","underline","strike","code","quote","codeBlock","clear","bulletList","orderedList","link","mentionPerson","emoji","undo","redo"]);
+const commandInProfile=(command:Command,profile:RichEditorProfile)=>profile!=="message"||messageCommands.has(command.id);
 function enabled(command:Command,editor:Editor,actions:RichEditorActions){return editor.isEditable&&(!command.available||command.available(editor,actions));}
 function runCommand(command:Command,editor:Editor,actions:RichEditorActions){if(!enabled(command,editor,actions))return false;command.run(editor,actions);return true;}
 
@@ -169,7 +172,11 @@ export function mountRichToolbar(host:HTMLElement,getEditor:()=>Editor|undefined
  };return button;}
  const type=dropdown("Тип текста","paragraph",["paragraph","heading1","heading","heading3","heading4","heading5","heading6"],"textType");type.classList.add("rich-text-type");const typeLabel=document.createElement("span");typeLabel.className="rich-type-label";typeLabel.textContent="Текст";type.insertBefore(typeLabel,type.lastChild);
  const palette=(mark:"textStyle"|"highlight",label:string)=>{const button=makeButton(label,mark==="textStyle"?"color":"highlight");button.dataset.format=mark;button.append(icon("chevron"));button.setAttribute("aria-haspopup","listbox");button.setAttribute("aria-expanded","false");bindings.push({button,availability:()=>true});button.onclick=()=>{const editor=getEditor();if(editor?.isEditable){if(button.getAttribute("aria-expanded")==="true")floatingClose?.();else openColors(button,editor,mark);}};return button;};
- if(profile==="compact"){
+ if(profile==="message"){
+  group(action("bold"),action("italic"),action("underline"),dropdown("Дополнительно","more",["strike","code","quote","codeBlock","clear"],"more"));
+  group(action("bulletList"),action("orderedList"));
+  group(...(actions.mentionPerson?[action("mentionPerson")]:[]),...(actions.openLink?[action("link")]:[]),...(actions.pickEmoji?[action("emoji")]:[]));
+ }else if(profile==="compact"){
   group(action("bold"),action("italic"),action("underline"),dropdown("Дополнительно","more",["strike","code","clear","quote","heading","codeBlock"],"more"));
   group(action("bulletList"),action("orderedList"),action("checklist"));
   group(...(actions.mentionPerson?[action("mentionPerson")]:[]),...(actions.mentionTask?[action("mentionTask")]:[]),action("emoji"),...(actions.openLink?[action("link")]:[]));
@@ -193,14 +200,14 @@ function slashQuery(view:EditorView):{from:number;to:number;query:string}|undefi
 }
 let slashMenuSequence=0;
 function richCommands(actions:RichEditorActions,profile:RichEditorProfile){
- return Extension.create({name:"pharaRichCommands",priority:1100,addKeyboardShortcuts(){const editor=this.editor;const bindings:Record<string,()=>boolean>={};for(const command of commands){if(command.key)bindings[command.key]=()=>runCommand(command,editor,actions);}return bindings;},addProseMirrorPlugins(){
+ return Extension.create({name:"pharaRichCommands",priority:1100,addKeyboardShortcuts(){const editor=this.editor;const bindings:Record<string,()=>boolean>={};for(const command of commands){if(command.key&&commandInProfile(command,profile))bindings[command.key]=()=>runCommand(command,editor,actions);}return bindings;},addProseMirrorPlugins(){
  const editor=this.editor,key=new PluginKey("pharaSlashMenu");let popup:HTMLElement|undefined,results:Command[]=[],active=0,query:ReturnType<typeof slashQuery>,dismissed="",activeView:EditorView|undefined;const menuID=`rich-slash-${++slashMenuSequence}`;
  const id=(value:ReturnType<typeof slashQuery>)=>value?`${value.from}:${value.to}:${value.query}`:"";
  function hide(){popup?.remove();popup=undefined;results=[];query=undefined;if(activeView){activeView.dom.removeAttribute("aria-controls");activeView.dom.removeAttribute("aria-activedescendant");activeView.dom.removeAttribute("aria-expanded");}}
  function select(index:number){active=index;const rows=popup?.querySelectorAll<HTMLButtonElement>(".rich-menu-row");rows?.forEach((row,i)=>row.setAttribute("aria-selected",String(i===index)));rows?.[index]?.scrollIntoView({block:"nearest"});if(rows?.[index])activeView?.dom.setAttribute("aria-activedescendant",rows[index].id);}
  function accept(view:EditorView,index:number){const command=results[index],range=query;if(!command||!range||id(range)!==id(slashQuery(view))){hide();return;}hide();editor.chain().focus().deleteRange({from:range.from,to:range.to}).run();runCommand(command,editor,actions);}
  function update(view:EditorView){activeView=view;const next=slashQuery(view);if(!next){dismissed="";hide();return;}const identity=id(next);if(identity===dismissed||identity===id(query))return;hide();query=next;
- const terms=next.query;const featured=new Set(["paragraph","heading1","heading","heading3","quote","codeBlock","horizontalRule","bulletList","orderedList","checklist","table","image","link","mentionPerson","mentionTask","emoji"]);results=commands.filter(command=>command.slash!==false&&(terms||featured.has(command.id))&&enabled(command,editor,actions)&&(profile==="document"||!['horizontalRule','table','image','childPage'].includes(command.id))&&terms.split(/\s+/).every(term=>`${command.title} ${command.description} ${command.id} ${command.aliases??""}`.toLowerCase().includes(term)));
+ const terms=next.query;const featured=new Set(["paragraph","heading1","heading","heading3","quote","codeBlock","horizontalRule","bulletList","orderedList","checklist","table","image","link","mentionPerson","mentionTask","emoji"]);results=commands.filter(command=>commandInProfile(command,profile)&&command.slash!==false&&(terms||featured.has(command.id))&&enabled(command,editor,actions)&&(profile==="document"||!['horizontalRule','table','image','childPage'].includes(command.id))&&terms.split(/\s+/).every(term=>`${command.title} ${command.description} ${command.id} ${command.aliases??""}`.toLowerCase().includes(term)));
  if(!results.length)return;const categoryOrder=terms?["Текст","Списки","Вставка","Навигация","Редактирование"]:["Вставка","Навигация","Списки","Текст","Редактирование"];results.sort((a,b)=>categoryOrder.indexOf(a.category)-categoryOrder.indexOf(b.category));popup=document.createElement("div");popup.id=menuID;popup.className="rich-popup rich-slash-menu";view.dom.setAttribute("aria-controls",menuID);view.dom.setAttribute("aria-expanded","true");popup.setAttribute("role","listbox");popup.setAttribute("aria-label","Команды редактора");const label=document.createElement("div");label.className="rich-popup-caption";label.textContent=terms?`Поиск: /${terms}`:"Вставить или форматировать";popup.append(label);let category="";
  results.forEach((command,index)=>{if(command.category!==category){category=command.category;const heading=document.createElement("div");heading.className="rich-command-category";heading.textContent=category;popup!.append(heading);}const row=commandRow(command,true);row.id=`${menuID}-${index}`;row.dataset.command=command.id;row.addEventListener("pointerdown",event=>event.preventDefault());row.onclick=()=>accept(view,index);popup!.append(row);});(view.dom.closest("dialog[open]")??document.body).append(popup);placePopup(popup,view.coordsAtPos(next.from));select(0);}
  return [new Plugin({key,props:{handleKeyDown(view,event){if(!popup||!results.length)return false;if(event.key==="Escape"){dismissed=id(query);hide();return true;}if(event.key==="ArrowDown"||event.key==="ArrowUp"){select((active+(event.key==="ArrowDown"?1:results.length-1))%results.length);return true;}if(event.key==="Enter"||event.key==="Tab"){accept(view,active);return true;}return false;}},view(view){const blur=()=>hide();view.dom.addEventListener("blur",blur);return {update,destroy(){hide();view.dom.removeEventListener("blur",blur);floatingClose?.();}};}})];},});

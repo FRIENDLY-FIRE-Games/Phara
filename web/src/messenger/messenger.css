@@ -66,3 +66,55 @@ button.messenger-quiet:hover,.messenger-drag:hover{background:var(--raised);}
 @media (max-width:640px){.messenger-shell:not([hidden]){grid-template-columns:minmax(0,1fr);}.messenger-shell:not([data-mobile-channel="true"]) .messenger-content{display:none;}.messenger-shell[data-mobile-channel="true"] #messenger-sidebar{display:none;}.messenger-back{display:block;}.messenger-row-actions,.messenger-drag{opacity:1;}.messenger-row-select,.messenger-category-toggle{min-height:2.75rem;}.messenger-row-actions,.messenger-drag{min-width:2.4rem;min-height:2.75rem;}.messenger-direct{max-height:44%;}}
 @media (prefers-reduced-motion: reduce){.messenger-body *{scroll-behavior:auto!important;}}
 .messenger-dm-empty {font-size:.77rem;color:var(--muted);padding:.35rem .7rem;}
+
+/* Message viewport is a bounded scroll area. Only visible rows are mounted. */
+#messenger-channel-detail:not([hidden]){min-height:0;}
+.messenger-chat-host{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;position:relative;overflow:hidden;}
+.messenger-chat-status{display:flex;align-items:center;justify-content:space-between;gap:.45rem;padding:.28rem .8rem;flex:none;color:var(--muted);font-size:.77rem;min-height:1.9rem;}
+.messenger-chat-small{border:0;background:transparent;color:var(--accent-hover);font-size:.82rem;padding:.22rem .45rem;min-height:1.8rem;}
+.messenger-timeline{flex:1;min-height:0;overflow:auto;overflow-anchor:none;scrollbar-width:thin;padding-inline:clamp(.65rem,2.3vw,1.8rem);}
+.messenger-timeline-spacer{height:0;pointer-events:none;}
+.messenger-timeline-rows{display:block;min-width:0;}
+.messenger-message-row{position:relative;display:block;padding:.16rem 0;min-width:0;}
+.messenger-message-day{display:flex;align-items:center;gap:.75rem;color:var(--muted);font-size:.78rem;margin:.5rem 0;}
+.messenger-message-day::before,.messenger-message-day::after{content:"";flex:1;height:1px;background:var(--edge);}
+.messenger-message-line{display:flex;align-items:flex-start;gap:.62rem;min-width:0;padding:.2rem .25rem;border-radius:.35rem;}
+.messenger-message-line:hover{background:color-mix(in srgb,var(--raised) 45%,transparent);}
+.messenger-message-avatar{display:grid;place-items:center;flex:0 0 2rem;width:2rem;height:2rem;margin-top:.18rem;border-radius:50%;background:var(--raised);font-size:.86rem;font-weight:650;color:var(--ink);}
+.messenger-avatar-placeholder{visibility:hidden;}
+.messenger-message-content{min-width:0;flex:1;position:relative;}
+.messenger-message-meta{display:flex;align-items:baseline;gap:.48rem;flex-wrap:wrap;font-size:.81rem;min-height:1.25rem;color:var(--muted);}
+.messenger-message-meta strong{color:var(--ink);font-weight:650;font-size:.86rem;}
+.messenger-message-meta time{font-size:.72rem;}
+.messenger-send-state{font-size:.72rem;}
+.messenger-message-row[data-pending="failed"] .messenger-send-state{color:var(--accent-hover);font-weight:650;}
+.messenger-message-row[data-pending="pending"],.messenger-message-row[data-pending="queued"]{opacity:.78;}
+.messenger-message-body{overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.45;font-size:.94rem;}
+.messenger-message-body p{margin:0 0 .25em;}
+.messenger-message-body p:last-child{margin-bottom:0;}
+.messenger-message-body :is(ul,ol){padding-inline-start:1.35rem;margin:.2rem 0;}
+.messenger-message-body blockquote{margin:.25rem 0;padding-inline-start:.65rem;border-inline-start:3px solid var(--edge);color:var(--muted);}
+.messenger-message-body pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:.65rem;background:var(--surface);border-radius:.35rem;max-width:100%;margin:.3rem 0;}
+.messenger-message-body code{font-family:Consolas,monospace;font-size:.86em;}
+.messenger-message-body :not(pre)>code{background:var(--raised);padding:.08rem .22rem;border-radius:.2rem;}
+.messenger-message-body img.phara-custom-emoji{width:1.1em;height:1.1em;object-fit:contain;vertical-align:-.14em;}
+.messenger-mention{color:var(--accent-hover);background:var(--accent-soft);padding:.05rem .2rem;border-radius:.2rem;font-weight:600;}
+.messenger-send-failure{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem;color:var(--muted);font-size:.8rem;margin-top:.25rem;}
+.messenger-send-failure button{font-size:.8rem;padding:.24rem .45rem;}
+.messenger-chat-empty{pointer-events:none;text-align:center;padding:1rem;color:var(--muted);}
+.messenger-chat-note:not(:empty){font-size:.8rem;color:var(--muted);padding:.25rem .8rem;}
+.messenger-new-messages{align-self:center;border:0;background:var(--accent-soft);color:var(--accent-hover);font-size:.82rem;padding:.34rem .72rem;border-radius:1rem;margin:.3rem;}
+.messenger-compose-host{flex:none;padding:.35rem clamp(.55rem,2.2vw,1.8rem) .6rem;}
+.messenger-composer{border:1px solid var(--edge);border-radius:.65rem;background:var(--surface);min-width:0;}
+.messenger-compose-toolbar{padding:.25rem .45rem;border-bottom:1px solid var(--edge);}
+.messenger-compose-surface{min-width:0;}
+.messenger-message-editor{min-height:2.7rem;max-height:min(28vh,12rem);overflow:auto;}
+.messenger-message-editor[data-empty="true"] > p:first-child::before{content:"Написать сообщение…";color:var(--muted);pointer-events:none;}
+.messenger-compose-actions{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding:.3rem .55rem .5rem;font-size:.75rem;color:var(--muted);}
+.messenger-enter-pref{display:flex;align-items:center;gap:.25rem;}
+.messenger-enter-pref input{width:auto;min-width:0;}
+.messenger-compose-warning{min-width:0;flex:1;overflow-wrap:anywhere;}
+.messenger-send{margin-inline-start:auto;color:var(--action-ink);background:var(--accent);border:0;border-radius:.4rem;font-weight:650;padding:.42rem .85rem;}
+.messenger-send:disabled{opacity:.45;}
+.messenger-link-dialog{max-width:min(28rem,calc(100vw - 1.5rem));}
+@media (max-width:640px){.messenger-content{overflow:hidden;}.messenger-message-avatar{flex-basis:1.55rem;width:1.55rem;height:1.55rem;}.messenger-message-line{gap:.42rem;}.messenger-chat-status{padding-inline:.45rem;}.messenger-compose-host{padding-inline:.45rem;}.messenger-compose-actions{gap:.35rem;}.messenger-message-editor{min-height:2.4rem;max-height:24vh;}.messenger-send{min-height:2.5rem;}.messenger-channel-header{padding:.55rem .65rem;}}

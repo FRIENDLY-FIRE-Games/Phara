@@ -12,7 +12,7 @@ import (
 	"phara/internal/platform"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 const migration001 = `
 CREATE TABLE messenger_schema_migrations(version integer PRIMARY KEY);
 CREATE TABLE messenger_platform_config(singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),server_scope uuid NOT NULL UNIQUE);
@@ -75,6 +75,11 @@ func (s Store) Migrate(ctx context.Context) error {
 		}
 		if version == 1 {
 			if _, err := tx.Exec(ctx, migration002); err != nil {
+				return err
+			}
+		}
+		if version <= 2 {
+			if _, err := tx.Exec(ctx, migration003); err != nil {
 				return err
 			}
 		}
@@ -170,11 +175,14 @@ func (s Store) Receive(ctx context.Context, v platform.VerifiedEvent, now time.T
 }
 
 func (s Store) Revoked(ctx context.Context, c platform.Capability) (bool, error) {
+	return s.revoked(ctx, s.DB, c)
+}
+func (s Store) revoked(ctx context.Context, q queryer, c platform.Capability) (bool, error) {
 	if c.ServerScope != s.Scope {
 		return true, nil
 	}
 	var denied bool
-	err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM messenger_session_revocations WHERE session_id=$1::uuid AND (account_id<>$2 OR session_epoch >= $3))
+	err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM messenger_session_revocations WHERE session_id=$1::uuid AND (account_id<>$2 OR session_epoch >= $3))
  OR EXISTS(SELECT 1 FROM messenger_identity_projection WHERE aggregate_id='account:'||$2::text AND event_type='identity.account.disabled')`, c.SessionID, c.Subject, c.SessionEpoch).Scan(&denied)
 	return denied, err
 }

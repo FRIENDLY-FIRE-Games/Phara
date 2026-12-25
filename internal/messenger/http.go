@@ -69,6 +69,7 @@ type Server struct {
 	Webhooks     platform.WebhookVerifier
 	Identity     Introspector
 	PublicOrigin string
+	Hub          *MessageHub
 	Now          func() time.Time
 }
 
@@ -93,6 +94,9 @@ func unavailable(w http.ResponseWriter) {
 }
 
 func (s Server) Handler() http.Handler {
+	if s.Hub == nil {
+		s.Hub = NewMessageHub()
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { response(w, http.StatusOK, map[string]bool{"ok": true}) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +110,7 @@ func (s Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/messenger/v1/session", s.session)
 	mux.HandleFunc("POST /internal/webhooks/v1/events", s.webhook)
 	s.registerChannels(mux)
+	s.registerMessages(mux)
 	return mux
 }
 func (s Server) authorize(w http.ResponseWriter, r *http.Request) (platform.Capability, bool) {
@@ -187,6 +192,20 @@ func (s Server) webhook(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		unavailable(w)
 		return
+	}
+	if s.Hub != nil {
+		switch verified.Event.Type {
+		case "identity.session.revoked":
+			var payload platform.SessionPayload
+			if json.Unmarshal(verified.Event.Payload, &payload) == nil {
+				s.Hub.WakeAccount(payload.AccountID)
+			}
+		case "identity.account.disabled":
+			var payload platform.AccountPayload
+			if json.Unmarshal(verified.Event.Payload, &payload) == nil {
+				s.Hub.WakeAccount(payload.AccountID)
+			}
+		}
 	}
 	response(w, http.StatusOK, receipt)
 }

@@ -137,7 +137,7 @@ func (v Verifier) Verify(ticket string, now time.Time) (Capability, error) {
 	if err != nil || len(signature) != ed25519.SignatureSize {
 		return c, ErrUnauthorized
 	}
-	if !strictJSON(body, &c) {
+	if !DecodeStrictJSON(body, &c) {
 		return Capability{}, ErrUnauthorized
 	}
 	key := v.Keys[c.KeyID]

@@ -1,0 +1,163 @@
+package messenger
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"phara/internal/platform"
+)
+
+type messageSubscription struct {
+	channel string
+	account int64
+	wake    chan struct{}
+}
+type messageRate struct {
+	tokens float64
+	at     time.Time
+}
+
+// An in-memory coalescing wake bus, not a content queue. Persistent replay
+// is always from the transactional PostgreSQL event log. Multiple devices
+// and process restarts use their own cursor; NOTIFY only reduces latency.
+type MessageHub struct {
+	mu       sync.Mutex
+	channels map[string]map[*messageSubscription]struct{}
+	accounts map[int64]int
+	rates    map[int64]messageRate
+	total    int
+}
+
+func NewMessageHub() *MessageHub {
+	return &MessageHub{channels: map[string]map[*messageSubscription]struct{}{}, accounts: map[int64]int{}, rates: map[int64]messageRate{}}
+}
+func wakeSubscription(sub *messageSubscription) {
+	select {
+	case sub.wake <- struct{}{}:
+	default:
+	}
+}
+func (h *MessageHub) Wake(channel string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sub := range h.channels[channel] {
+		wakeSubscription(sub)
+	}
+}
+func (h *MessageHub) WakeAccount(account int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, group := range h.channels {
+		for sub := range group {
+			if sub.account == account {
+				wakeSubscription(sub)
+			}
+		}
+	}
+}
+func (h *MessageHub) Subscribe(channel string, account int64) (*messageSubscription, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.total >= 256 || h.accounts[account] >= 8 {
+		return nil, false
+	}
+	sub := &messageSubscription{channel: channel, account: account, wake: make(chan struct{}, 1)}
+	if h.channels[channel] == nil {
+		h.channels[channel] = map[*messageSubscription]struct{}{}
+	}
+	h.channels[channel][sub] = struct{}{}
+	h.total++
+	h.accounts[account]++
+	for item := range h.channels[channel] {
+		wakeSubscription(item)
+	}
+	return sub, true
+}
+func (h *MessageHub) Unsubscribe(sub *messageSubscription) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	group := h.channels[sub.channel]
+	if _, exists := group[sub]; !exists {
+		return
+	}
+	delete(group, sub)
+	h.total--
+	h.accounts[sub.account]--
+	if h.accounts[sub.account] == 0 {
+		delete(h.accounts, sub.account)
+	}
+	if len(group) == 0 {
+		delete(h.channels, sub.channel)
+	} else {
+		for item := range group {
+			wakeSubscription(item)
+		}
+	}
+}
+func (h *MessageHub) Presence(channel string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	seen := map[int64]bool{}
+	for sub := range h.channels[channel] {
+		seen[sub.account] = true
+	}
+	return len(seen)
+}
+func (h *MessageHub) AllowSend(account int64, now time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.rates) >= 4096 {
+		for id, rate := range h.rates {
+			if now.Sub(rate.at) > 2*time.Minute {
+				delete(h.rates, id)
+			}
+		}
+	}
+	rate, ok := h.rates[account]
+	if !ok {
+		if len(h.rates) >= 4096 {
+			return false
+		}
+		rate = messageRate{tokens: 12, at: now}
+	}
+	rate.tokens = min(12, rate.tokens+max(0, now.Sub(rate.at).Seconds()*5))
+	rate.at = now
+	allowed := rate.tokens >= 1
+	if allowed {
+		rate.tokens--
+	}
+	h.rates[account] = rate
+	return allowed
+}
+func (h *MessageHub) Run(ctx context.Context, db *pgxpool.Pool) {
+	for ctx.Err() == nil {
+		connection, err := db.Acquire(ctx)
+		if err == nil {
+			if _, err = connection.Exec(ctx, `LISTEN messenger_channel_events`); err == nil {
+				for ctx.Err() == nil {
+					notice, err := connection.Conn().WaitForNotification(ctx)
+					if err != nil {
+						break
+					}
+					if notice.Channel == "messenger_channel_events" && platform.ValidID(notice.Payload) {
+						h.Wake(notice.Payload)
+					}
+				}
+			}
+			// A LISTEN connection must never be returned subscribed to a shared pool.
+			raw := connection.Hijack()
+			closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+			_ = raw.Close(closeCtx)
+			cancel()
+		}
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}

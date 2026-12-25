@@ -94,7 +94,9 @@ func uniqueJSON(raw []byte) bool {
 	_, err := dec.Token()
 	return err == io.EOF
 }
-func strictJSON(raw []byte, target any) bool {
+
+// DecodeStrictJSON rejects unknown and duplicate fields, trailing values and excessive nesting.
+func DecodeStrictJSON(raw []byte, target any) bool {
 	if !uniqueJSON(raw) {
 		return false
 	}
@@ -109,16 +111,16 @@ func (e Event) Valid(scope string, now time.Time) bool {
 	switch e.Type {
 	case "identity.profile.updated", "identity.account.disabled":
 		var p AccountPayload
-		return strictJSON(e.Payload, &p) && p.AccountID > 0 && e.AggregateID == "account:"+strconv.FormatInt(p.AccountID, 10)
+		return DecodeStrictJSON(e.Payload, &p) && p.AccountID > 0 && e.AggregateID == "account:"+strconv.FormatInt(p.AccountID, 10)
 	case "identity.session.revoked":
 		var p SessionPayload
-		return strictJSON(e.Payload, &p) && p.AccountID > 0 && p.SessionEpoch > 0 && ValidID(p.SessionID) && e.AggregateID == "session:"+p.SessionID
+		return DecodeStrictJSON(e.Payload, &p) && p.AccountID > 0 && p.SessionEpoch > 0 && ValidID(p.SessionID) && e.AggregateID == "session:"+p.SessionID
 	case "identity.team.updated":
 		var p TeamPayload
-		return strictJSON(e.Payload, &p) && p.TeamID > 0 && e.AggregateID == "team:"+strconv.FormatInt(p.TeamID, 10)
+		return DecodeStrictJSON(e.Payload, &p) && p.TeamID > 0 && e.AggregateID == "team:"+strconv.FormatInt(p.TeamID, 10)
 	case "platform.emoji.updated":
 		var p EmojiPayload
-		return strictJSON(e.Payload, &p) && len(p.EmojiID) == 22 && keyPattern.MatchString(p.EmojiID) && e.AggregateID == "emoji:"+p.EmojiID
+		return DecodeStrictJSON(e.Payload, &p) && len(p.EmojiID) == 22 && keyPattern.MatchString(p.EmojiID) && e.AggregateID == "emoji:"+p.EmojiID
 	default:
 		return false
 	}
@@ -204,7 +206,7 @@ func (v WebhookVerifier) Verify(h http.Header, body []byte, now time.Time) (Veri
 		return verified, ErrEvent
 	}
 	var event Event
-	if !strictJSON(body, &event) || !event.Valid(v.Scope, now) {
+	if !DecodeStrictJSON(body, &event) || !event.Valid(v.Scope, now) {
 		return verified, ErrEvent
 	}
 	return VerifiedEvent{Event: event, Body: append([]byte(nil), body...), KeyID: kid, Nonce: nonce, Timestamp: t}, nil

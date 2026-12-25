@@ -23,7 +23,7 @@ func testMessengerChannels(t *testing.T, ctx context.Context, identityDB, messen
 	const prefix = "/api/messenger/v1"
 	const origin = "http://127.0.0.1:8080"
 	var versions string
-	if err := messengerDB.QueryRow(ctx, `SELECT string_agg(version::text,',' ORDER BY version) FROM messenger_schema_migrations`).Scan(&versions); err != nil || versions != "1,2" {
+	if err := messengerDB.QueryRow(ctx, `SELECT string_agg(version::text,',' ORDER BY version) FROM messenger_schema_migrations`).Scan(&versions); err != nil || versions != "1,2,3" {
 		t.Fatalf("M002 migration missing: %s %v", versions, err)
 	}
 	makeAccount := func(name string, activated bool, seed byte) (int64, http.Header) {

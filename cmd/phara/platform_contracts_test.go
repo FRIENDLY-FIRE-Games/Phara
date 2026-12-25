@@ -419,6 +419,11 @@ func TestPlatformContracts(t *testing.T) {
 	t.Run("messenger-channel-membership-navigation", func(t *testing.T) {
 		testMessengerChannels(t, ctx, identityAdmin, messengerDB, store, platformHTTP.URL, messengerHTTP.URL, gateway, account, fresh, request)
 	})
+	restartServer := httptest.NewServer((messenger.Server{Store: store, Identity: identity, PublicOrigin: "http://127.0.0.1:8080", Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: keys}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: map[string][]byte{hookKey.ID: webhook}}}).Handler())
+	defer restartServer.Close()
+	t.Run("messenger-durable-messages-websocket", func(t *testing.T) {
+		testMessengerMessages(t, ctx, identityAdmin, messengerDB, scope, platformHTTP.URL, messengerHTTP.URL, restartServer.URL, gateway, request)
+	})
 	platformHTTP.Close()
 	if code, _, _ := request("GET", messengerHTTP.URL+"/api/messenger/session", guest, nil); code != 401 {
 		t.Fatal("local revoke did not fail closed during identity outage", code)
