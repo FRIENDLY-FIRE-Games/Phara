@@ -269,7 +269,47 @@ try {
   // Reload clears the search and newest cards remain in the first page.
   await readOnlyCard.locator('[data-board-field="field:'+estimate.id+'"]').filter({hasText:"43.5"}).waitFor();
   assert.equal(await readOnlyCard.locator('button[data-board-field="field:'+estimate.id+'"]').count(),0);
-  await a.setViewportSize({width:390,height:844});assert.ok(await a.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+  // The board itself may scroll horizontally; accessible avatar labels inside
+  // its offscreen columns must never expand the entire mobile document.
+  const mobileWidth = async page => {
+    const dimensions = await page.evaluate(() => ({width:innerWidth, scroll:document.documentElement.scrollWidth}));
+    assert.ok(dimensions.scroll <= dimensions.width + 2, `mobile document overflow: ${JSON.stringify(dimensions)}`);
+  };
+  await a.setViewportSize({width:390,height:844});await mobileWidth(a);
+  const board = a.locator("#task-board");
+  assert.ok(await board.evaluate(el => el.scrollWidth > el.clientWidth));
+  assert.ok(await board.locator(".task-person .visually-hidden").count() > 0);
+  assert.ok(await board.locator(".task-person .visually-hidden").evaluateAll(labels => labels.every(label => label.offsetParent && label.closest("#task-board").contains(label.offsetParent))));
+  await board.evaluate(el => {el.scrollLeft=el.scrollWidth;});
+  assert.ok(await board.evaluate(el=>el.scrollLeft>0));await mobileWidth(a);
+  await r.setViewportSize({width:390,height:844});await mobileWidth(r);
+  await r.locator("#task-board").evaluate(el=>{el.scrollLeft=el.scrollWidth;});await mobileWidth(r);
+  // Long unbroken titles, inline editing, and the quick-create form must fit
+  // their board column without introducing a second document scrollbar.
+  const longTitle = "W".repeat(100);
+  async function editBoardTitle(value) {
+    await editableCard.locator('[data-board-field="title"]').click();
+    await editableCard.locator('[data-edit-field="title"] input').fill(value);
+    await mobileWidth(a);
+    await editableCard.locator('[data-edit-field="title"] button[type=submit]').click();
+    await editableCard.locator(".task-board-title").filter({hasText:value}).waitFor();
+    await mobileWidth(a);
+  }
+  await editBoardTitle(longTitle);
+  assert.ok(await editableCard.evaluate(el => el.scrollWidth <= el.clientWidth+2),"long title must wrap inside its card");
+  await editBoardTitle(title);
+  await a.locator("#task-create-open").click();
+  const quickCreate = a.locator("#task-inline-create");
+  await quickCreate.locator('input[name="title"]').fill(longTitle);
+  await quickCreate.locator('[data-quick-field="assignee"]').click();
+  await quickCreate.locator('select[name="assignee"]').selectOption({label:editors[1].email});
+  await quickCreate.locator('[data-quick-field="field:'+estimate.id+'"]').click();
+  await quickCreate.locator('[data-field-id="'+estimate.id+'"]').fill("123456789.5");
+  await mobileWidth(a);
+  assert.ok(await quickCreate.evaluate(el=>el.scrollWidth<=el.clientWidth+2),"mobile quick-create fields must fit the column");
+  await quickCreate.locator('input[name="title"]').press("Escape");
+  await quickCreate.waitFor({state:"hidden"});await mobileWidth(a);
+  await a.locator('[data-task-layout="table"]').click();await mobileWidth(a);
   await a.setViewportSize({width:1280,height:850});
   const restored=await owner.request.put(layoutRoute,{headers:{Origin:origin},data:{fields:originalLayout.fields,version:newLayout.version}});assert.ok(restored.ok());
   await owner.context().close();

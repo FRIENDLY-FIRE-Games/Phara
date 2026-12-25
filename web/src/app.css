@@ -1106,7 +1106,8 @@ code {
 .task-status-badge[data-state="initial"] { background: var(--raised); color: var(--ink); }
 .task-status-badge[data-state="completed"] { background: #253f35; color: #a4e6ba; }
 .task-status-badge[data-state="archived"] { background: var(--raised); color: var(--muted); }
-.task-person { display: inline-flex; max-inline-size: 100%; align-items: center; gap: .4rem; min-inline-size: 0; }
+/* Keep screen-reader-only avatar labels inside horizontally scrolling board cards. */
+.task-person { position: relative; display: inline-flex; max-inline-size: 100%; align-items: center; gap: .4rem; min-inline-size: 0; }
 .task-person-avatar {
   display: inline-grid; place-items: center; flex: none; inline-size: 1.55rem; block-size: 1.55rem;
   border-radius: 50%; background: #3a4454; color: #e3eaf5; font-size: .72rem; font-weight: 700;
