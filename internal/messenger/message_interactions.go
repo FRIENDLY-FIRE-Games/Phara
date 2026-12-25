@@ -62,10 +62,7 @@ func messageByID(ctx context.Context, tx pgx.Tx, account int64, id string, write
 	if err != nil {
 		return Message{}, access, err
 	}
-	m, err := scanMessage(tx.QueryRow(ctx, `SELECT `+messageColumns+` FROM messenger_messages m WHERE m.channel_id=$1::uuid AND m.id=$2::uuid`, channel, id), account)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && !access.allows(m.CreatedAt) {
-		return Message{}, access, errChannelNotFound
-	}
+	m, err := actionVisible(ctx, tx, account, channel, id, access, false)
 	return m, access, err
 }
 func (s Store) ChangeReaction(ctx context.Context, account int64, id, emoji string, add bool) (string, bool, error) {
@@ -285,7 +282,7 @@ func (s Store) SearchMessages(ctx context.Context, account int64, channel, query
 		if nodes == 0 {
 			predicate = `strpos(lower(m.plain_text),lower($5))>0`
 		}
-		rows, e := tx.Query(ctx, `SELECT `+messageColumns+` FROM messenger_messages m WHERE m.channel_id=$1::uuid AND ($2::bigint=0 OR m.message_seq<$2) AND (NOT $3::boolean OR m.created_at >= $4) AND `+predicate+` ORDER BY m.message_seq DESC LIMIT $6`, channel, before, a.Visibility == "private", a.JoinedAt, query, limit+1)
+		rows, e := tx.Query(ctx, `SELECT `+messageColumns+` FROM messenger_messages m WHERE m.channel_id=$1::uuid AND ($2::bigint=0 OR m.message_seq<$2) AND (NOT $3::boolean OR m.created_at >= $4) AND `+predicate+` AND `+visibleMessageSQL("$7", "$3::boolean", "$4")+` ORDER BY m.message_seq DESC LIMIT $6`, channel, before, a.Visibility == "private", a.JoinedAt, query, limit+1, account)
 		if e != nil {
 			return e
 		}
@@ -333,7 +330,7 @@ func (s Store) UnreadCounts(ctx context.Context, account int64) (UnreadCounts, e
 	out := UnreadCounts{Channels: []ChannelUnread{}}
 	rows, err := s.DB.Query(ctx, `SELECT cm.channel_id::text,count(m.id) FROM messenger_channel_members cm JOIN messenger_channels c ON c.id=cm.channel_id AND c.archived_at IS NULL
   LEFT JOIN messenger_receipt_checkpoints r ON r.membership_id=cm.id
-  LEFT JOIN messenger_messages m ON m.channel_id=cm.channel_id AND m.created_at>=cm.joined_at AND m.author_id<>cm.account_id AND NOT COALESCE(r.read_ranges @> m.message_seq,false)
+  LEFT JOIN messenger_messages m ON m.channel_id=cm.channel_id AND m.created_at>=cm.joined_at AND m.author_id<>cm.account_id AND NOT COALESCE(r.read_ranges @> m.message_seq,false) AND `+visibleMessageSQL("cm.account_id", "(c.visibility='private')", "cm.joined_at")+`
   WHERE cm.account_id=$1 AND cm.left_at IS NULL GROUP BY cm.channel_id ORDER BY cm.channel_id`, account)
 	if err != nil {
 		return out, err

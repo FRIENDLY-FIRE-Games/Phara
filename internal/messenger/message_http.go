@@ -12,7 +12,7 @@ import (
 
 func messageError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, ErrReceiptProof), errors.Is(err, ErrMessageBody), errors.Is(err, ErrMessageMention), errors.Is(err, ErrMessageEmoji):
+	case errors.Is(err, ErrMessageReference), errors.Is(err, ErrReceiptProof), errors.Is(err, ErrMessageBody), errors.Is(err, ErrMessageMention), errors.Is(err, ErrMessageEmoji):
 		response(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case errors.Is(err, ErrMessageConflict), errors.Is(err, ErrMessageCursor):
 		response(w, http.StatusConflict, map[string]string{"error": err.Error()})

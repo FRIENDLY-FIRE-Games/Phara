@@ -2,6 +2,7 @@ package messenger
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"time"
 
@@ -142,7 +143,7 @@ func (h *MessageHub) Run(ctx context.Context, db *pgxpool.Pool) {
 	for ctx.Err() == nil {
 		connection, err := db.Acquire(ctx)
 		if err == nil {
-			if _, err = connection.Exec(ctx, `LISTEN messenger_channel_events`); err == nil {
+			if _, err = connection.Exec(ctx, `LISTEN messenger_channel_events; LISTEN messenger_context_revision`); err == nil {
 				for ctx.Err() == nil {
 					notice, err := connection.Conn().WaitForNotification(ctx)
 					if err != nil {
@@ -150,6 +151,10 @@ func (h *MessageHub) Run(ctx context.Context, db *pgxpool.Pool) {
 					}
 					if notice.Channel == "messenger_channel_events" && platform.ValidID(notice.Payload) {
 						h.Wake(notice.Payload)
+					} else if notice.Channel == "messenger_context_revision" {
+						if account, err := strconv.ParseInt(notice.Payload, 10, 64); err == nil && account > 0 {
+							h.WakeAccount(account)
+						}
 					}
 				}
 			}

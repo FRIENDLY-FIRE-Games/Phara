@@ -426,6 +426,12 @@ func TestPlatformContracts(t *testing.T) {
 	})
 	t.Run("messenger-recipient-receipts-reactions-search", func(t *testing.T) {
 		testMessengerReceipts(t, ctx, identityAdmin, messengerDB, platformHTTP.URL, messengerHTTP.URL, restartServer.URL, gateway, account, fresh, request)
+
+	})
+
+	t.Run("messenger-message-actions", func(t *testing.T) {
+		testMessengerActions(t, ctx, identityAdmin, messengerDB, platformHTTP.URL, messengerHTTP.URL, gateway, account, fresh, request)
+
 	})
 	platformHTTP.Close()
 	if code, _, _ := request("GET", messengerHTTP.URL+"/api/messenger/session", guest, nil); code != 401 {

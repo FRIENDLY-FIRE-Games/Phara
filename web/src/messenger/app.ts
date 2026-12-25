@@ -108,7 +108,7 @@ async function refreshUnread(){if(!session?.capabilities.includes("receipts-v1")
   catch(e){if(current===epoch&&!ctrl.signal.aborted&&authFailure(e))resetView(errorMessage(e),true);}
   finally{if(unreadAbort===ctrl)unreadAbort=undefined;}
 }
-const chat=setupMessengerChat({host:$("messenger-chat-host"),request:(route,method,body,signal)=>api.requestJSON(route,method,body,signal),session:()=>session,verifySession:()=>api.session(),emojiAPI,onAuthLost:()=>resetView("Сеанс завершён. Войдите снова.",true),onUnreadChanged:()=>scheduleUnread(),onChannelLost:id=>{channels=channels.filter(c=>c.id!==id);prefs=reconcile(prefs,channels);if(selected===id)choose();else render();note("Доступ к каналу отозван.");void refresh();}});
+const chat=setupMessengerChat({host:$("messenger-chat-host"),request:(route,method,body,signal)=>api.requestJSON(route,method,body,signal),channels:()=>channels,onOpenChannel:id=>choose(id,true),session:()=>session,verifySession:()=>api.session(),emojiAPI,onAuthLost:()=>resetView("Сеанс завершён. Войдите снова.",true),onUnreadChanged:()=>scheduleUnread(),onChannelLost:id=>{channels=channels.filter(c=>c.id!==id);prefs=reconcile(prefs,channels);if(selected===id)choose();else render();note("Доступ к каналу отозван.");void refresh();}});
 $("messenger-emoji-pick").addEventListener("click",()=>{closeEmoji?.();closeEmoji=openEmojiPicker({anchor:$("messenger-emoji-pick"),api:emojiAPI,accountId:session?.accountId,onSelect:value=>{emoji=value;renderEmoji($("messenger-emoji-pick"),value);},onClose:()=>closeEmoji=undefined});});
 $("messenger-emoji-clear").addEventListener("click",()=>{emoji="";renderEmoji($("messenger-emoji-pick"),"☺");});
 channelDialog.addEventListener("close",()=>{closeEmoji?.();closeEmoji=undefined;});

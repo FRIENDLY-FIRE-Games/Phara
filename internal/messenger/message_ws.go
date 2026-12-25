@@ -160,6 +160,7 @@ func (s Server) messageSocket(w http.ResponseWriter, r *http.Request) {
 	boundaries := make([]ackBoundary, 0, 8)
 	inflight := 0
 	presence := -1
+	contextRevision := int64(-1)
 	var pendingSince time.Time
 	sendPage := func(page EventPage, initial bool) error {
 		if err := s.decorateEvents(ctx, cap, channel, &page); err != nil {
@@ -187,6 +188,16 @@ func (s Server) messageSocket(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			presence = nextPresence
+		}
+		revision, err := s.Store.ContextRevision(ctx, cap.Subject)
+		if err != nil {
+			return err
+		}
+		if revision != contextRevision {
+			if err := writeSocket(conn, map[string]any{"type": "context.changed", "channelId": channel, "revision": revision}); err != nil {
+				return err
+			}
+			contextRevision = revision
 		}
 		if page.More {
 			wakeSubscription(sub)

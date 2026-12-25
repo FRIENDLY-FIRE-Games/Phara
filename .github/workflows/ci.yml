@@ -215,6 +215,8 @@ jobs:
           PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-navigation.mjs
           PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-chat.mjs
           PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-receipts.mjs
+          PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-actions.mjs
+          node deploy/load/messenger-actions-component.mjs
 
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/collaboration.mjs

@@ -1,0 +1,272 @@
+import {MessengerError} from "./api.js";
+import {channelName,personName,type Channel,type Person,type Session} from "./model.js";
+import {UUID,sequence,type Message} from "./message-model.js";
+
+export type QuoteRange={start:number;end:number};
+export type MessageReferenceInput={kind:"reply"|"quote"|"forward";channelId:string;messageId:string;version:number;quote?:QuoteRange};
+export type SourceReference={unavailable:true}|{kind:"reply"|"quote"|"forward";messageId:string;channelId:string;channelName:string;authorId:number;version:number;text:string};
+export type MessageContext={messageId:string;reference?:SourceReference;threadCount:number;threadLastAt?:string};
+export type ActionMessage=Message & {threadRootId?:string};
+type Pin={id:string;channelId:string;plainText:string;pinnedAt:string};
+type Mutation="pin"|"hide"|"delete";
+export type MessageActionOptions={
+  request:<T>(route:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<T>;
+  channel:()=>Channel|undefined;channels:()=>readonly Channel[];session:()=>Session|undefined;
+  people:()=>ReadonlyMap<number,Person>;
+  quoteRange:(body:HTMLElement,range:Range,plainText:string)=>QuoteRange|undefined;
+  onReference:(reference:MessageReferenceInput,targetChannelId:string,source:ActionMessage)=>void|Promise<void>;
+  onForward:(reference:MessageReferenceInput,targetChannelIds:string[],source:ActionMessage)=>void|Promise<void>;
+  onThread:(rootId:string)=>void;
+  onJump:(channelId:string,messageId:string)=>void;
+  onMutation:(ids:string[],action:Mutation)=>void;
+  onContextInvalidated?:()=>void;
+  onReaction?:(message:ActionMessage,anchor:HTMLElement)=>void;
+  onError:(e:unknown)=>boolean;note:(text:string)=>void;
+};
+const id=(value:unknown):value is string=>typeof value==="string"&&UUID.test(value);
+const bounded=(value:unknown,max:number):value is string=>typeof value==="string"&&[...value].length<=max;
+export function validQuote(range:QuoteRange|undefined,plainText:string):range is QuoteRange{
+ return !!range&&sequence(range.start)&&sequence(range.end,1)&&range.start<range.end&&range.end<=[...plainText].length;
+}
+export function makeReference(message:ActionMessage,kind:MessageReferenceInput["kind"],quote?:QuoteRange):MessageReferenceInput|undefined{
+ if(!id(message.id)||!id(message.channelId)||!sequence(message.version,1))return;
+ if(kind==="quote"){if(!validQuote(quote,message.plainText))return;return{kind,channelId:message.channelId,messageId:message.id,version:message.version,quote:{...quote}};}
+ if(quote!==undefined)return;
+ return{kind,channelId:message.channelId,messageId:message.id,version:message.version};
+}
+export function normalizeContext(raw:unknown,requested:ReadonlySet<string>):MessageContext|undefined{
+ if(!raw||typeof raw!=="object")return;
+ const value=raw as Record<string,unknown>;
+ if(!id(value.messageId)||!requested.has(value.messageId)||!sequence(value.threadCount))return;
+ const context:MessageContext={messageId:value.messageId,threadCount:value.threadCount};
+ if(typeof value.threadLastAt==="string"&&Number.isFinite(Date.parse(value.threadLastAt)))context.threadLastAt=value.threadLastAt;
+ if(value.reference!==undefined){
+  if(!value.reference||typeof value.reference!=="object")return;
+  const r=value.reference as Record<string,unknown>;
+  // The unavailable marker is normalized, even if an older/malformed API
+  // accidentally includes origin metadata. Never expose a hidden origin.
+  if(r.unavailable===true)context.reference={unavailable:true};
+  else if((r.kind==="reply"||r.kind==="quote"||r.kind==="forward")&&id(r.messageId)&&id(r.channelId)&&bounded(r.channelName,100)&&sequence(r.authorId,1)&&sequence(r.version,1)&&bounded(r.text,4001)){
+    context.reference={kind:r.kind,messageId:r.messageId,channelId:r.channelId,channelName:r.channelName,authorId:r.authorId,version:r.version,text:r.text};
+  }else context.reference={unavailable:true};
+ }
+ return context;
+}
+export function eligibleTargets(channels:readonly Channel[]):Channel[]{
+ const seen=new Set<string>();return channels.filter(c=>c.member&&id(c.id)&&!seen.has(c.id)&&!!seen.add(c.id));
+}
+export function normalizePins(raw:unknown,channel:string):Pin[]{
+ if(!Array.isArray(raw))return [];const seen=new Set<string>(),out:Pin[]=[];
+ for(const p of raw.slice(0,100)){
+  if(!p||typeof p!=="object")continue;const m=p.message;
+  if(!m||!id(m.id)||m.channelId!==channel||seen.has(m.id)||!bounded(m.plainText,241)||typeof p.pinnedAt!=="string"||!Number.isFinite(Date.parse(p.pinnedAt)))continue;
+  seen.add(m.id);out.push({id:m.id,channelId:channel,plainText:m.plainText,pinnedAt:p.pinnedAt});
+ }
+ return out;
+}
+const el=<K extends keyof HTMLElementTagNameMap>(tag:K,cls="",text=""):HTMLElementTagNameMap[K]=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
+const btn=(label:string,action:()=>void,cls="messenger-action-button")=>{const b=el("button",cls,label);b.type="button";b.addEventListener("click",action);return b;};
+const blocked=(target:EventTarget|null)=>target instanceof Element&&!!target.closest("button,input,textarea,select,[contenteditable=true]");
+const sourceUnavailable=(r:SourceReference):r is {unavailable:true}=>"unavailable" in r;
+const copyKeys=(ids:readonly string[])=>[...new Set(ids.filter(id))].slice(0,100);
+type RowSlot={row:HTMLElement,message:ActionMessage,body:HTMLElement,reference:HTMLElement,thread:HTMLElement,menu:HTMLButtonElement;painted?:MessageContext|null;savedQuote?:QuoteRange};
+export function setupMessageActions(options:MessageActionOptions){
+ const pinsElement=el("section","messenger-pins-strip");pinsElement.setAttribute("aria-label","Закреплённые сообщения");pinsElement.hidden=true;
+ let scope="",generation=0,fetchGeneration=0,connected=false,rev:number|undefined,visible:string[]=[],contexts=new Map<string,MessageContext|null>();
+ let fetchAbort:AbortController|undefined,pinAbort:AbortController|undefined,mutationAbort=new AbortController(),timer=0,pins:Pin[]=[],pinsLoaded=false,pinsBusy=false;
+ let menu:HTMLElement|undefined,menuAnchor:HTMLElement|undefined,dialog:HTMLDialogElement|undefined,dialogAnchor:HTMLElement|undefined;
+ const rows=new Set<RowSlot>();const mutating=new Set<string>();
+ const channel=()=>options.channel()&&options.channel()!.member?options.channel():undefined;
+ const key=()=>{const c=channel(),s=options.session();return c&&s&&id(c.id)&&id(s.serverScope)&&sequence(s.accountId,1)?s.serverScope+":"+s.accountId+":"+c.id:"";};
+ const live=(g:number)=>g===generation&&scope!==""&&scope===key();
+ function closeMenu(restore=false){const anchor=menuAnchor;menu?.remove();menu=undefined;menuAnchor=undefined;anchor?.setAttribute("aria-expanded","false");if(restore&&anchor?.isConnected)anchor.focus();}
+ function closeDialog(restore=false){const anchor=dialogAnchor,d=dialog;dialog=undefined;dialogAnchor=undefined;if(d){if(d.open)d.close();d.remove();}if(restore&&anchor?.isConnected)anchor.focus();}
+ function clearFetch(){fetchGeneration++;window.clearTimeout(timer);timer=0;fetchAbort?.abort();fetchAbort=undefined;pinAbort?.abort();pinAbort=undefined;pinsBusy=false;contexts.clear();pins=[];pinsLoaded=false;paintRows();paintPins();}
+ function clear(){generation++;scope="";connected=false;visible=[];rev=undefined;closeMenu();closeDialog();clearFetch();mutationAbort.abort();mutationAbort=new AbortController();mutating.clear();rows.clear();options.onContextInvalidated?.();}
+ function ensure(){const next=key();if(next!==scope){clear();scope=next;}return !!scope;}
+ function failure(e:unknown){if(e instanceof MessengerError&&e.status===401&&options.onError(e))return;options.note(e instanceof MessengerError&&[403,404].includes(e.status)?"Сообщение или действие недоступно.":e instanceof MessengerError&&e.status===409?"Сообщение изменилось. Обновите список.":"Не удалось выполнить действие. Попробуйте ещё раз.");}
+ function paintReference(slot:RowSlot){
+  const c=contexts.get(slot.message.id);if(slot.painted===c)return;slot.painted=c;slot.reference.replaceChildren();slot.reference.hidden=!c?.reference;
+  if(c?.reference){
+    const r=c.reference;
+    if(sourceUnavailable(r))slot.reference.append(el("span","messenger-source-unavailable","Исходное сообщение недоступно"));
+    else {
+      const source=btn("",()=>options.onJump(r.channelId,r.messageId),"messenger-source-preview");source.setAttribute("aria-label","Перейти к исходному сообщению");
+      const heading=el("span","messenger-source-label",r.kind==="forward"?"Переслано":r.kind==="quote"?"Цитата":"Ответ");
+      const label=personName(options.people().get(r.authorId),"Пользователь");
+      heading.append(document.createTextNode(" · "+(r.channelName?r.channelName+" · ":"")+label));
+      source.append(heading,el("span","messenger-source-text",r.text||"Сообщение"));slot.reference.append(source);
+    }
+  }
+  slot.thread.replaceChildren();slot.thread.hidden=!!slot.message.threadRootId||!c?.threadCount;
+  if(!slot.thread.hidden&&c){const count=c.threadCount;slot.thread.append(btn(`Обсуждение · ${count}`,()=>options.onThread(slot.message.id),"messenger-thread-count"));}
+ }
+ function paintRows(){for(const slot of rows)paintReference(slot);}
+ function paintPins(){
+   pinsElement.replaceChildren();pinsElement.hidden=pins.length===0;
+   if(!pins.length)return;
+   const latest=pins[0];const link=btn("",()=>options.onJump(latest.channelId,latest.id),"messenger-pin-preview");
+   link.append(el("strong","","Закреплено"),el("span","",latest.plainText||"Сообщение"));
+   const list=btn(`Все (${pins.length})`,()=>void showPins(),"messenger-pin-list-button");list.setAttribute("aria-label",`Все закреплённые сообщения (${pins.length})`);
+   pinsElement.append(link,list);
+ }
+ function stashRefresh(){
+  if(!connected||!scope||timer||fetchAbort)return;
+  timer=window.setTimeout(()=>{timer=0;void fetchContexts();},20);
+ }
+ async function fetchContexts(){
+  const c=channel();if(!connected||!c||fetchAbort||!ensure())return;
+  const ask=visible.filter(x=>!contexts.has(x));if(!ask.length)return;
+  const g=generation,f=fetchGeneration,current=new AbortController();fetchAbort=current;let success=false;
+  try{
+   const response=await options.request<{contexts:unknown[];revision:number}>(`/channels/${c.id}/message-contexts?ids=${encodeURIComponent(ask.join(","))}`,"GET",undefined,current.signal);
+   if(!live(g)||f!==fetchGeneration||current.signal.aborted||!connected)return;
+   if(!sequence(response?.revision)||!Array.isArray(response.contexts))throw Error("Некорректный контекст сообщений");
+   if(rev!==undefined&&response.revision<rev)return;
+   // A newer HTTP revision can arrive before the socket notification. Clear
+   // every older projection before accepting this response.
+   if(rev!==undefined&&response.revision>rev){contexts.clear();paintRows();closeMenu();closeDialog();pinAbort?.abort();pinAbort=undefined;pinsBusy=false;pins=[];pinsLoaded=false;paintPins();void refreshPins();options.onContextInvalidated?.();}
+   rev=response.revision;
+   const wanted=new Set(ask);for(const x of ask)contexts.set(x,null);
+   for(const raw of response.contexts){const next=normalizeContext(raw,wanted);if(next)contexts.set(next.messageId,next);}
+   // Never cache or display detached messages' private previews.
+   const keep=new Set(visible);for(const x of contexts.keys())if(!keep.has(x))contexts.delete(x);
+   paintRows();success=true;
+  }catch(e){if(live(g)&&f===fetchGeneration&&!current.signal.aborted){contexts.clear();paintRows();if(e instanceof MessengerError&&e.status===401)options.onError(e);}}
+  finally{if(fetchAbort===current){fetchAbort=undefined;if(success)stashRefresh();}}
+ }
+ function syncVisible(ids:readonly string[],isConnected:boolean){
+  if(!ensure())return;const next=copyKeys(ids);for(const slot of rows)if(!slot.row.isConnected)rows.delete(slot);
+  visible=next;
+  if(!isConnected){if(connected){connected=false;rev=undefined;closeMenu();closeDialog();clearFetch();options.onContextInvalidated?.();}return;}
+  connected=true;const keep=new Set(visible);for(const x of contexts.keys())if(!keep.has(x))contexts.delete(x);paintRows();
+  stashRefresh();if(!pinsLoaded&&!pinsBusy)void refreshPins(false);
+ }
+ function invalidate(){
+  for(const slot of rows)slot.savedQuote=undefined;
+  if(!ensure())return;
+  closeMenu();closeDialog();clearFetch();options.onContextInvalidated?.();if(connected){stashRefresh();void refreshPins();}
+ }
+ function contextChanged(revision:number){
+  if(!ensure()||!sequence(revision)||rev!==undefined&&revision<=rev)return;
+  rev=revision;invalidate();
+ }
+ function refreshContext(ids:readonly string[]){
+  if(!ensure())return;
+  // A thread-count change is not a new account invalidation revision. Abort
+  // an older response before dropping only the affected destination rows.
+  fetchGeneration++;fetchAbort?.abort();fetchAbort=undefined;for(const x of ids)contexts.delete(x);paintRows();stashRefresh();
+ }
+ async function refreshPins(force=true){
+  const c=channel();if(!ensure()||!connected||!c||pinsBusy&&!force)return;
+  pinAbort?.abort();const g=generation,ctrl=new AbortController();pinAbort=ctrl;pinsBusy=true;
+  try{const response=await options.request<{pins:unknown[]}>(`/channels/${c.id}/pins`,"GET",undefined,ctrl.signal);if(!live(g)||pinAbort!==ctrl||ctrl.signal.aborted||!connected)return;pins=normalizePins(response?.pins,c.id);pinsLoaded=true;paintPins();}
+  catch(e){if(live(g)&&pinAbort===ctrl&&!ctrl.signal.aborted){pins=[];pinsLoaded=false;paintPins();if(e instanceof MessengerError&&e.status===401)options.onError(e);}}
+  finally{if(pinAbort===ctrl){pinAbort=undefined;pinsBusy=false;}}
+ }
+ function openDialog(title:string,anchor?:HTMLElement){
+  closeMenu();closeDialog();const d=el("dialog","messenger-action-dialog"),header=el("header","messenger-action-dialog-heading"),heading=el("h2","",title);
+  const titleID="message-action-"+crypto.randomUUID();heading.id=titleID;d.setAttribute("aria-labelledby",titleID);const close=btn("×",()=>closeDialog(true),"messenger-action-close");close.setAttribute("aria-label","Закрыть");
+  header.append(heading,close);d.append(header);document.body.append(d);dialog=d;dialogAnchor=anchor;
+  d.addEventListener("cancel",e=>{e.preventDefault();closeDialog(true);});d.addEventListener("click",e=>{if(e.target===d)closeDialog(true);});
+  try{d.showModal();}catch{closeDialog(true);options.note("Сначала закройте другое окно.");}
+  return d;
+ }
+ async function mutation(action:Mutation,message:Pick<ActionMessage,"channelId"|"id"|"version">,unpin=false){
+  if(!ensure()||!connected||!id(message.id)||message.channelId!==channel()?.id)return;
+  const current=channel(),s=options.session();if(action==="delete"&&!s?.platformAdmin||action==="pin"&&!(current?.canManage||current?.kind==="direct"))return;
+  const mark=action+":"+message.id;if(mutating.has(mark))return;mutating.add(mark);
+  const g=generation,ctrl=mutationAbort;const route=`/channels/${message.channelId}`;
+  try{
+   if(action==="pin")await options.request<void>(`${route}/pins/${message.id}`,unpin?"DELETE":"PUT",undefined,ctrl.signal);
+   if(action==="hide")await options.request<void>(`${route}/messages/${message.id}/hide`,"POST",undefined,ctrl.signal);
+   if(action==="delete"){if(!sequence(message.version,1))return;await options.request<void>(`${route}/messages/${message.id}?version=${message.version}`,"DELETE",undefined,ctrl.signal);}
+   if(!live(g)||ctrl.signal.aborted)return;
+   if(action!=="pin")contexts.delete(message.id);options.onMutation([message.id],action);paintRows();pinAbort?.abort();pinAbort=undefined;pinsBusy=false;pinsLoaded=false;if(action!=="pin"){pins=pins.filter(p=>p.id!==message.id);paintPins();}await refreshPins();
+  }catch(e){if(live(g)&&!ctrl.signal.aborted)failure(e);}
+  finally{if(live(g))mutating.delete(mark);}
+ }
+ function confirmDelete(message:ActionMessage,global:boolean,anchor:HTMLElement){
+  if(global&&!options.session()?.platformAdmin)return;
+  const d=openDialog(global?"Удалить для всех?":"Скрыть для себя?",anchor);
+  d.append(el("p","messenger-action-description",global?"Сообщение исчезнет для всех участников. Восстановить его нельзя.":"Сообщение пропадёт из вашей истории на всех устройствах. Остальные участники продолжат его видеть."));
+  const footer=el("div","messenger-action-dialog-footer"),cancel=btn("Отмена",()=>closeDialog(true)),confirm=btn(global?"Удалить для всех":"Скрыть",()=>{closeDialog();void mutation(global?"delete":"hide",message);},global?"messenger-action-danger":"messenger-action-primary");
+  footer.append(cancel,confirm);d.append(footer);cancel.focus();
+ }
+ async function showPins(){
+  if(!ensure()||!connected)return;const g=generation;
+  if(!pinsLoaded)await refreshPins(false);if(!live(g)||!connected)return;
+  const d=openDialog("Закреплённые сообщения",pinsElement.querySelector("button")??undefined),list=el("div","messenger-pin-dialog-list");d.append(list);
+  if(!pins.length)list.append(el("p","messenger-action-description","Нет закреплённых сообщений."));
+  for(const p of pins){const row=el("div","messenger-pin-dialog-row"),link=btn(p.plainText||"Сообщение",()=>{closeDialog();options.onJump(p.channelId,p.id);},"messenger-pin-dialog-link");row.append(link);
+   const c=channel();if(c?.canManage||c?.kind==="direct"){const remove=btn("Снять",()=>{closeDialog();void mutation("pin",{id:p.id,channelId:p.channelId,version:1},true);});row.append(remove);}
+   list.append(row);}
+ }
+ function chooseTargets(message:ActionMessage,quote:QuoteRange|undefined,forward:boolean,anchor:HTMLElement){
+  const channelList=eligibleTargets(options.channels()),d=openDialog(forward?"Переслать сообщение":"Ответить в другом канале",anchor);const list=el("div","messenger-target-list"),search=el("input","messenger-target-search");
+  search.type="search";search.placeholder="Найти канал";search.setAttribute("aria-label","Поиск каналов");d.append(search);
+  const selected=new Set<string>();let useQuote=false;
+  if(!forward&&quote){const label=el("label","messenger-target-option"),check=el("input");check.type="checkbox";check.addEventListener("change",()=>useQuote=check.checked);label.append(check,document.createTextNode("С выбранной цитатой"));d.append(label);}
+  const submit=btn(forward?"Переслать":"Ответить",()=>void finalize(),"messenger-action-primary");submit.disabled=true;
+  const render=()=>{list.replaceChildren();const q=search.value.toLocaleLowerCase().trim();for(const c of channelList){if(!channelName(c).toLocaleLowerCase().includes(q)||!forward&&c.id===message.channelId)continue;
+   const label=el("label","messenger-target-option"),check=el("input");check.type=forward?"checkbox":"radio";check.name=forward?"forward-"+c.id:"reply-target";check.checked=selected.has(c.id);check.addEventListener("change",()=>{if(!forward)selected.clear();if(check.checked)selected.add(c.id);else selected.delete(c.id);submit.disabled=selected.size===0;if(!forward)render();});label.append(check,document.createTextNode(channelName(c)||"Канал"));list.append(label);}
+   if(!list.children.length)list.append(el("p","messenger-action-description","Нет доступных каналов."));
+  };
+  async function finalize(){if(submit.disabled||!ensure()||!connected)return;const current=new Set(eligibleTargets(options.channels()).map(c=>c.id)),targets=[...selected].filter(x=>current.has(x));if(!targets.length){options.note("Выбранные каналы больше недоступны.");return;}
+   const ref=makeReference(message,forward?"forward":useQuote?"quote":"reply",!forward&&useQuote?quote:undefined);if(!ref)return;
+   const g=generation;submit.disabled=true;closeDialog();try{if(forward)await options.onForward(ref,targets,message);else await options.onReference(ref,targets[0],message);}catch(e){if(live(g))failure(e);}
+  }
+  search.addEventListener("input",render);render();d.append(list);const footer=el("div","messenger-action-dialog-footer");footer.append(btn("Отмена",()=>closeDialog(true)),submit);d.append(footer);search.focus();
+ }
+ function selection(message:ActionMessage,body:HTMLElement):QuoteRange|undefined{
+  const s=window.getSelection();if(!s||s.rangeCount!==1||s.isCollapsed)return;
+  const r=s.getRangeAt(0);if(!body.contains(r.startContainer)||!body.contains(r.endContainer))return;
+  const range=options.quoteRange(body,r,message.plainText);return validQuote(range,message.plainText)?range:undefined;
+ }
+ function openMenu(slot:RowSlot,point?:{x:number;y:number}){
+  if(!ensure()||!connected||slot.message.channelId!==channel()?.id)return;
+  closeMenu();const message=slot.message,quote=selection(message,slot.body)??slot.savedQuote;slot.savedQuote=undefined;
+  const m=el("div","messenger-message-action-menu");m.setAttribute("role","menu");m.setAttribute("aria-label","Действия с сообщением");menu=m;menuAnchor=slot.menu;slot.menu.setAttribute("aria-expanded","true");
+  const item=(text:string,action:()=>void,danger=false)=>{const b=btn(text,()=>{closeMenu();action();},danger?"messenger-menu-item messenger-menu-danger":"messenger-menu-item");b.setAttribute("role","menuitem");m.append(b);};
+  const reference=(kind:"reply"|"quote")=>{const r=makeReference(message,kind,kind==="quote"?quote:undefined);if(r){const g=generation;try{Promise.resolve(options.onReference(r,message.channelId,message)).catch(e=>{if(live(g))failure(e);});}catch(e){if(live(g))failure(e);}}};
+  item("Ответить",()=>reference("reply"));
+  if(quote)item("Ответить с цитатой",()=>reference("quote"));
+  item("Ответить в другом канале",()=>chooseTargets(message,quote,false,slot.menu));
+  item("Переслать",()=>chooseTargets(message,undefined,true,slot.menu));
+  item("Обсудить в треде",()=>options.onThread(message.threadRootId||message.id));
+  if(options.onReaction)item("Реакция",()=>options.onReaction?.(message,slot.menu));
+  if(!message.threadRootId&&(channel()?.canManage||channel()?.kind==="direct")){
+    const pinned=pins.some(p=>p.id===message.id);item(pinned?"Снять закрепление":"Закрепить",()=>void mutation("pin",message,pinned));
+  }
+  item("Скрыть для себя",()=>confirmDelete(message,false,slot.menu));
+  if(options.session()?.platformAdmin)item("Удалить для всех",()=>confirmDelete(message,true,slot.menu),true);
+  document.body.append(m);const rect=slot.menu.getBoundingClientRect(),width=m.offsetWidth,height=m.offsetHeight;
+  m.style.left=Math.max(8,Math.min(point?.x??rect.right-width,window.innerWidth-width-8))+"px";
+  m.style.top=Math.max(8,Math.min(point?.y??rect.bottom,window.innerHeight-height-8))+"px";
+  const items=Array.from(m.querySelectorAll<HTMLButtonElement>("[role=menuitem]"));
+  m.addEventListener("keydown",e=>{const at=items.indexOf(document.activeElement as HTMLButtonElement);if(e.key==="Escape"){e.preventDefault();closeMenu(true);return;}if(e.key==="Tab"){closeMenu(true);return;}const target=e.key==="ArrowDown"?(at+1)%items.length:e.key==="ArrowUp"?(at<1?items.length-1:at-1):e.key==="Home"?0:e.key==="End"?items.length-1:-1;if(target>=0){e.preventDefault();items[target].focus();}});
+  items[0]?.focus();
+ }
+ function attachRow(row:HTMLElement,message:ActionMessage,bodyEl:HTMLElement){
+  if(!ensure()||!id(message.id)||message.channelId!==channel()?.id)return;
+  // Row instances are virtualized. Contexts are weakly scoped by active row;
+  // syncVisible prunes detached rows and bounds the fetch set.
+  const ref=el("div","messenger-message-reference"),thread=el("div","messenger-thread-action");
+  const button=btn("⋯",()=>openMenu(slot),"messenger-message-actions-button");button.title="Действия с сообщением";button.setAttribute("aria-label",button.title);button.setAttribute("aria-haspopup","menu");button.setAttribute("aria-expanded","false");
+  const slot:RowSlot={row,message,body:bodyEl,reference:ref,thread,menu:button};rows.add(slot);row.classList.add("messenger-action-row");row.append(button);ref.hidden=thread.hidden=true;bodyEl.before(ref);bodyEl.after(thread);paintReference(slot);button.addEventListener("pointerdown",()=>{slot.savedQuote=selection(message,bodyEl);});
+  row.addEventListener("contextmenu",e=>{if(blocked(e.target))return;e.preventDefault();openMenu(slot,{x:e.clientX,y:e.clientY});});
+  row.addEventListener("keydown",e=>{if(e.key==="ContextMenu"||e.shiftKey&&e.key==="F10"){e.preventDefault();openMenu(slot);}});
+  let hold=0,origin: {x:number;y:number}|undefined;
+  const stop=()=>{window.clearTimeout(hold);hold=0;origin=undefined;};
+  row.addEventListener("pointerdown",e=>{if(e.pointerType!=="touch"||blocked(e.target))return;stop();origin={x:e.clientX,y:e.clientY};hold=window.setTimeout(()=>{hold=0;if(row.isConnected&&origin)openMenu(slot,origin);},550);});
+  row.addEventListener("pointermove",e=>{if(origin&&Math.hypot(e.clientX-origin.x,e.clientY-origin.y)>12)stop();});
+  row.addEventListener("pointerup",stop);row.addEventListener("pointercancel",stop);row.addEventListener("pointerleave",stop);
+ }
+ function outside(e:PointerEvent){if(menu&&e.target instanceof Node&&!menu.contains(e.target)&&!menuAnchor?.contains(e.target))closeMenu();}
+ function outsideKey(e:KeyboardEvent){if(menu&&e.key==="Escape"){e.preventDefault();closeMenu(true);}}
+ document.addEventListener("pointerdown",outside,true);document.addEventListener("keydown",outsideKey);
+
+ const onResize=()=>closeMenu();
+ window.addEventListener("resize",onResize);
+ return {pinsElement,attachRow,syncVisible,contextChanged,refreshContext,refreshPins,showPins,invalidate,clear,clearSelection(){closeMenu();window.getSelection()?.removeAllRanges();},destroy(){clear();document.removeEventListener("pointerdown",outside,true);document.removeEventListener("keydown",outsideKey);window.removeEventListener("resize",onResize);pinsElement.remove();}};
+}

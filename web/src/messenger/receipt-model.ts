@@ -35,6 +35,7 @@ export class ReceiptQueue {
   next(kind:"delivery"|"read"):ReceiptProof[]{return [...(kind==="delivery"?this.delivery:this.reads).entries()].slice(0,100).map(([messageId,token])=>({messageId,token}));}
   confirmed(kind:"delivery"|"read",proofs:readonly ReceiptProof[]){for(const p of proofs){this.delivered.add(p.messageId);this.delivery.delete(p.messageId);if(kind==="read"){this.read.add(p.messageId);this.reads.delete(p.messageId);}}}
   discard(kind:"delivery"|"read",proofs:readonly ReceiptProof[]){const queue=kind==="delivery"?this.delivery:this.reads;for(const p of proofs)if(queue.get(p.messageId)===p.token)queue.delete(p.messageId);}
+  forget(ids:readonly string[]){for(const id of ids){this.issued.delete(id);this.delivery.delete(id);this.reads.delete(id);this.delivered.delete(id);this.read.delete(id);}}
   clear(){this.issued.clear();this.delivery.clear();this.reads.clear();this.delivered.clear();this.read.clear();}
   get pending(){return this.delivery.size+this.reads.size>0;}
   hasRead(id:string){return this.read.has(id);}

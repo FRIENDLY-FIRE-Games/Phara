@@ -153,7 +153,7 @@ func (s Store) RecordReceipts(ctx context.Context, cap platform.Capability, key 
 		if e != nil {
 			return e
 		}
-		rows, e := tx.Query(ctx, `SELECT `+messageColumns+` FROM messenger_messages m WHERE m.channel_id=$1::uuid AND m.id=ANY($2::uuid[]) AND (NOT $3::boolean OR m.created_at >= $4)`, channel, ids, access.Visibility == "private", access.JoinedAt)
+		rows, e := tx.Query(ctx, `SELECT `+messageColumns+` FROM messenger_messages m WHERE m.channel_id=$1::uuid AND m.id=ANY($2::uuid[]) AND (NOT $3::boolean OR m.created_at >= $4) AND `+visibleMessageSQL("$5", "$3::boolean", "$4"), channel, ids, access.Visibility == "private", access.JoinedAt, cap.Subject)
 		if e != nil {
 			return e
 		}
@@ -230,11 +230,10 @@ func (s Store) ReceiptStatus(ctx context.Context, account int64, channel string,
 		rows, e := tx.Query(ctx, `SELECT m.id::text,
    count(cm.id),count(cm.id) FILTER(WHERE r.delivered @> m.message_seq),count(cm.id) FILTER(WHERE r.read_ranges @> m.message_seq)
    FROM messenger_messages m
-   LEFT JOIN messenger_channel_members cm ON cm.channel_id=m.channel_id AND cm.left_at IS NULL AND cm.account_id<>m.author_id AND cm.joined_at<=m.created_at
+   LEFT JOIN messenger_channel_members cm ON cm.channel_id=m.channel_id AND cm.left_at IS NULL AND cm.account_id<>m.author_id AND cm.joined_at<=m.created_at AND (NOT $3::boolean OR m.thread_root_id IS NULL OR EXISTS(SELECT 1 FROM messenger_messages root WHERE root.id=m.thread_root_id AND root.created_at>=cm.joined_at))
     AND NOT EXISTS(SELECT 1 FROM messenger_identity_projection p WHERE p.aggregate_id='account:'||cm.account_id::text AND p.event_type='identity.account.disabled')
    LEFT JOIN messenger_receipt_checkpoints r ON r.membership_id=cm.id
-   WHERE m.channel_id=$1::uuid AND m.id=ANY($2::uuid[]) AND (NOT $3::boolean OR m.created_at >= $4)
-   GROUP BY m.id`, channel, ids, access.Visibility == "private", access.JoinedAt)
+   WHERE m.channel_id=$1::uuid AND m.id=ANY($2::uuid[]) AND (NOT $3::boolean OR m.created_at >= $4) AND `+visibleMessageSQL("$5", "$3::boolean", "$4")+` GROUP BY m.id`, channel, ids, access.Visibility == "private", access.JoinedAt, account)
 		if e != nil {
 			return e
 		}

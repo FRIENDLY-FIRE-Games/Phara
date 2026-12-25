@@ -24,9 +24,11 @@ var (
 )
 
 type MessageInput struct {
-	ClientMessageID string          `json:"clientMessageId"`
-	SchemaVersion   int             `json:"schemaVersion"`
-	Body            json.RawMessage `json:"body"`
+	ClientMessageID string                 `json:"clientMessageId"`
+	SchemaVersion   int                    `json:"schemaVersion"`
+	Body            json.RawMessage        `json:"body"`
+	Reference       *MessageReferenceInput `json:"reference,omitempty"`
+	ThreadRootID    string                 `json:"threadRootId,omitempty"`
 }
 type Message struct {
 	ID              string          `json:"id"`
@@ -38,6 +40,7 @@ type Message struct {
 	Version         int64           `json:"version"`
 	SchemaVersion   int             `json:"schemaVersion"`
 	Body            json.RawMessage `json:"body"`
+	ThreadRootID    string          `json:"threadRootId,omitempty"`
 	PlainText       string          `json:"plainText"`
 	ReceiptToken    string          `json:"receiptToken,omitempty"`
 	ReceiptSummary  *ReceiptSummary `json:"receiptSummary,omitempty"`
@@ -107,12 +110,12 @@ func (a messageAccess) allows(created time.Time) bool {
 	return a.Visibility != "private" || !created.Before(a.JoinedAt)
 }
 
-const messageColumns = `m.id::text,m.channel_id::text,m.message_seq,m.author_id,m.client_message_id::text,m.created_at,m.version,m.schema_version,m.body_json,m.plain_text`
+const messageColumns = `m.id::text,m.channel_id::text,m.message_seq,m.author_id,m.client_message_id::text,m.created_at,m.version,m.schema_version,m.body_json,m.plain_text,COALESCE(m.thread_root_id::text,'')`
 
 type messageScanner interface{ Scan(...any) error }
 
 func (m *Message) scanFields() []any {
-	return []any{&m.ID, &m.ChannelID, &m.Seq, &m.AuthorID, &m.ClientMessageID, &m.CreatedAt, &m.Version, &m.SchemaVersion, &m.Body, &m.PlainText}
+	return []any{&m.ID, &m.ChannelID, &m.Seq, &m.AuthorID, &m.ClientMessageID, &m.CreatedAt, &m.Version, &m.SchemaVersion, &m.Body, &m.PlainText, &m.ThreadRootID}
 }
 func (m *Message) forViewer(viewer int64) {
 	m.CreatedAt = m.CreatedAt.UTC()
@@ -144,6 +147,9 @@ func existingMessage(ctx context.Context, tx pgx.Tx, account int64, channel, cli
 	}
 	result.Duplicate = true
 	result.Message.forViewer(account)
+	if _, err := actionVisible(ctx, tx, account, channel, result.Message.ID, access, false); err != nil {
+		return MessageResult{}, false, err
+	}
 	return result, true, nil
 }
 func mentionIDs(body MessageBody) []int64 {
@@ -226,22 +232,32 @@ func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket,
 	if cap.ServerScope != s.Scope || cap.Subject <= 0 || !platform.ValidID(channel) || !platform.ValidID(input.ClientMessageID) || input.SchemaVersion != MessageSchemaVersion {
 		return result, ErrMessageBody
 	}
+	if !input.Reference.valid() || (input.ThreadRootID != "" && !platform.ValidID(input.ThreadRootID)) {
+		return result, ErrMessageReference
+	}
 	body, err := NormalizeMessageBody(input.Body, s.Scope)
+	if err != nil && input.Reference != nil && input.Reference.Kind == "forward" && emptyForwardBody(input.Body) {
+		body = MessageBody{JSON: json.RawMessage(`{"type":"doc","content":[{"type":"paragraph"}]}`)}
+		err = nil
+	}
 	if err != nil {
 		return result, err
 	}
-	hash := body.RequestHash()
+	hash := messageRequestHash(body, input)
 	ids := mentionIDs(body)
 	var found bool
 	if recheck == nil {
 		return result, errors.New("identity facade unavailable")
 	}
-	if len(ids) > 0 || len(body.EmojiIDs) > 0 {
+	if len(ids) > 0 || len(body.EmojiIDs) > 0 || input.Reference != nil {
 		// Resolve an idempotent retry before any mention/emoji network lookups.
 		// Authorization is required even for the retry.
 		err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 			access, err := messageChannelAccess(ctx, tx, cap.Subject, channel, false)
 			if err != nil {
+				return err
+			}
+			if err = s.checkActionSession(ctx, tx, cap); err != nil {
 				return err
 			}
 			result, found, err = existingMessage(ctx, tx, cap.Subject, channel, input.ClientMessageID, access, hash)
@@ -266,6 +282,18 @@ func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket,
 		}
 	}
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if input.Reference != nil && input.Reference.ChannelID != channel {
+			first, second := channel, input.Reference.ChannelID
+			if second < first {
+				first, second = second, first
+			}
+			if err := lockChannel(ctx, tx, first); err != nil {
+				return err
+			}
+			if err := lockChannel(ctx, tx, second); err != nil {
+				return err
+			}
+		}
 		access, err := messageChannelAccess(ctx, tx, cap.Subject, channel, true)
 		if err != nil {
 			return err
@@ -287,6 +315,9 @@ func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket,
 		if err = validateMemberIDs(ctx, tx, channel, ids); err != nil {
 			return err
 		}
+		if err = validateMessageActionInput(ctx, tx, cap.Subject, channel, access, input); err != nil {
+			return err
+		}
 		if _, err = tx.Exec(ctx, `INSERT INTO messenger_channel_streams(channel_id) VALUES($1::uuid) ON CONFLICT DO NOTHING`, channel); err != nil {
 			return err
 		}
@@ -294,9 +325,9 @@ func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket,
 		if err = tx.QueryRow(ctx, `UPDATE messenger_channel_streams SET message_seq=message_seq+1,event_seq=event_seq+1 WHERE channel_id=$1::uuid RETURNING message_seq,event_seq`, channel).Scan(&seq, &event); err != nil {
 			return err
 		}
-		row := tx.QueryRow(ctx, `INSERT INTO messenger_messages AS m(channel_id,message_seq,author_id,client_message_id,schema_version,body_json,plain_text,request_hash)
-    VALUES($1::uuid,$2,$3,$4::uuid,$5,$6,$7,$8) ON CONFLICT(author_id,client_message_id) DO NOTHING RETURNING `+messageColumns,
-			channel, seq, cap.Subject, input.ClientMessageID, input.SchemaVersion, body.JSON, body.PlainText, hash[:])
+		row := tx.QueryRow(ctx, `INSERT INTO messenger_messages AS m(channel_id,message_seq,author_id,client_message_id,schema_version,body_json,plain_text,request_hash,thread_root_id)
+    VALUES($1::uuid,$2,$3,$4::uuid,$5,$6,$7,$8,NULLIF($9,'')::uuid) ON CONFLICT(author_id,client_message_id) DO NOTHING RETURNING `+messageColumns,
+			channel, seq, cap.Subject, input.ClientMessageID, input.SchemaVersion, body.JSON, body.PlainText, hash[:], input.ThreadRootID)
 		result.Message, err = scanMessage(row, cap.Subject)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrMessageConflict
@@ -305,6 +336,9 @@ func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket,
 			return err
 		}
 		result.EventSeq = event
+		if err = insertMessageReference(ctx, tx, result.Message.ID, input.Reference); err != nil {
+			return err
+		}
 		if _, err = tx.Exec(ctx, `INSERT INTO messenger_channel_event_log(channel_id,event_seq,event_type,message_id) VALUES($1::uuid,$2,'message.created',$3::uuid)`, channel, event, result.Message.ID); err != nil {
 			return err
 		}
@@ -346,7 +380,7 @@ func (s Store) MessageHistory(ctx context.Context, account int64, channel string
 		}
 		rows, err := tx.Query(ctx, `SELECT `+messageColumns+` FROM messenger_messages m
     WHERE m.channel_id=$1::uuid AND ($2::bigint=0 OR m.message_seq<$2) AND (NOT $3::boolean OR m.created_at >= $4)
-    ORDER BY m.message_seq DESC LIMIT $5`, channel, before, access.Visibility == "private", access.JoinedAt, limit+1)
+    AND m.thread_root_id IS NULL AND `+visibleMessageSQL("$6", "$3::boolean", "$4")+` ORDER BY m.message_seq DESC LIMIT $5`, channel, before, access.Visibility == "private", access.JoinedAt, limit+1, account)
 		if err != nil {
 			return err
 		}
@@ -413,13 +447,20 @@ func (s Store) MessageReplay(ctx context.Context, account int64, channel string,
 		// Select only events with at least one currently visible message. Batch
 		// interaction IDs are individually filtered for the active private
 		// membership interval; the omitted IDs and actors never leave storage.
+		visible := visibleMessageSQL("$6", "$3::boolean", "$4")
 		rows, err := tx.Query(ctx, `SELECT e.event_seq,e.event_type,e.message_id::text,
-          ARRAY(SELECT m.id::text FROM unnest(e.message_ids) WITH ORDINALITY AS x(id,position)
-           JOIN messenger_messages m ON m.id=x.id AND m.channel_id=e.channel_id WHERE NOT $3::boolean OR m.created_at >= $4 ORDER BY x.position)
-          FROM messenger_channel_event_log e WHERE e.channel_id=$1::uuid AND e.event_seq>$2 AND
-          ((e.event_type='message.created' AND EXISTS(SELECT 1 FROM messenger_messages m WHERE m.channel_id=e.channel_id AND m.id=e.message_id AND (NOT $3::boolean OR m.created_at >= $4))) OR
-           (e.event_type IN ('receipt.advanced','reaction.changed') AND EXISTS(SELECT 1 FROM messenger_messages m WHERE m.channel_id=e.channel_id AND m.id=ANY(e.message_ids) AND (NOT $3::boolean OR m.created_at >= $4))))
-          ORDER BY e.event_seq LIMIT $5`, channel, after, access.Visibility == "private", access.JoinedAt, limit+1)
+ CASE WHEN e.event_type IN ('pin.changed','message.deleted','message.hidden') THEN ARRAY[e.message_id::text]
+ ELSE ARRAY(SELECT m.id::text FROM unnest(e.message_ids) WITH ORDINALITY AS x(id,position)
+ JOIN messenger_messages m ON m.id=x.id AND m.channel_id=e.channel_id WHERE (NOT $3::boolean OR m.created_at >= $4) AND `+visible+` ORDER BY x.position) END
+ FROM messenger_channel_event_log e WHERE e.channel_id=$1::uuid AND e.event_seq>$2 AND
+ (e.viewer_account_id IS NULL OR e.viewer_account_id=$6) AND
+ ((e.event_type IN ('message.created','pin.changed') AND EXISTS(SELECT 1 FROM messenger_messages m WHERE m.channel_id=e.channel_id AND m.id=e.message_id AND (NOT $3::boolean OR m.created_at >= $4) AND `+visible+`))
+ OR (e.event_type IN ('receipt.advanced','reaction.changed') AND EXISTS(SELECT 1 FROM messenger_messages m WHERE m.channel_id=e.channel_id AND m.id=ANY(e.message_ids) AND (NOT $3::boolean OR m.created_at >= $4) AND `+visible+`))
+ OR (e.event_type='message.deleted' AND EXISTS(SELECT 1 FROM messenger_messages m WHERE m.channel_id=e.channel_id AND m.id=e.message_id AND (NOT $3::boolean OR m.created_at >= $4)
+ AND NOT EXISTS(SELECT 1 FROM messenger_message_hides h WHERE h.message_id=m.id AND h.account_id=$6)
+ AND (m.thread_root_id IS NULL OR EXISTS(SELECT 1 FROM messenger_messages root WHERE root.id=m.thread_root_id AND (NOT $3::boolean OR root.created_at >= $4) AND NOT EXISTS(SELECT 1 FROM messenger_message_hides h WHERE h.message_id=root.id AND h.account_id=$6)))))
+ OR (e.event_type='message.hidden' AND e.viewer_account_id=$6 AND EXISTS(SELECT 1 FROM messenger_messages m WHERE m.channel_id=e.channel_id AND m.id=e.message_id AND (NOT $3::boolean OR m.created_at >= $4))))
+ ORDER BY e.event_seq LIMIT $5`, channel, after, access.Visibility == "private", access.JoinedAt, limit+1, account)
 		if err != nil {
 			return err
 		}
