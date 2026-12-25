@@ -7,17 +7,17 @@ import { setupTaskParentPicker, taskReferenceLabel, type TaskReference } from ".
 
 export type BoardSettings = { fields: string[]; version: number };
 export type BoardCardData = {
-  id: number; version: number; description: string; parent: TaskReference | null;
+  id: number; version: number; description: string; timelineStart: string | null; parent: TaskReference | null;
   children: number; documents: number; dependencies: number; attachments: number; comments: number;
   author: string; createdAt: string | null; updatedAt: string | null; notificationsMuted: boolean;
   dateValues: TaskFieldValue[]; textValues: TaskFieldValue[]; numberValues: TaskFieldValue[];
   checkboxValues: TaskFieldValue[]; listValues: TaskFieldValue[]; employeeValues: TaskFieldValue[];
 };
 export type BoardData = BoardSettings & { assignees: {id:number;email:string}[]; cards: BoardCardData[] };
-export type BoardChange = { body: Record<string, unknown>; suffix?: "/watch" | "/notifications" };
+export type BoardChange = { body: Record<string, unknown>; suffix?: "/watch" | "/notifications" | "/timeline" };
 const defaults = ["parent","dueDate","number","kind","assignee"];
 const labels: Record<string,string> = {
-  number:"Номер",kind:"Тип",status:"Статус",parent:"Родитель",assignee:"Исполнитель",dueDate:"Срок",
+  number:"Номер",kind:"Тип",status:"Статус",parent:"Родитель",assignee:"Исполнитель",dueDate:"Срок",timelineStart:"Начало",
   description:"Описание",author:"Автор",createdAt:"Создано",updatedAt:"Обновлено",watching:"Отслеживание",
   notificationsMuted:"Уведомления",completed:"Завершено",archived:"Архив",version:"Версия",children:"Дочерние задачи",
   documents:"Документы",dependencies:"Зависимости",attachments:"Вложения",comments:"Комментарии",
@@ -65,10 +65,10 @@ export function setupBoardFieldSettings(save: (fields: string[], version: number
   };
 }
 
-export function setupBoardCardFields(api:Request,save:(card:Card,change:BoardChange)=>Promise<boolean>,canEdit:()=>boolean) {
+export function setupBoardCardFields(api:Request,save:(card:Card,change:BoardChange)=>Promise<boolean>,canEdit:()=>boolean, draftChanged:(active:boolean)=>void) {
   let route="",fields:TaskField[]=[],data:BoardData|undefined;
   let metadata=new Map<number,BoardCardData>(),opened:HTMLElement|undefined,origin:HTMLButtonElement|undefined;
-  const close=()=>{opened?.remove();opened=undefined;if(origin?.isConnected)origin.focus({preventScroll:true});origin=undefined;};
+  const close=()=>{opened?.remove();opened=undefined;draftChanged(false);if(origin?.isConnected)origin.focus({preventScroll:true});origin=undefined;};
   function render(row:HTMLElement,card:Card,targets:BoardStatus[],writable:boolean) {
     const extra=metadata.get(card.id);
     const visible=data?.fields??defaults;
@@ -83,6 +83,7 @@ export function setupBoardCardFields(api:Request,save:(card:Card,change:BoardCha
     const footer=document.createElement("div");footer.className="task-board-card-footer task-board-field-footer";
     const keybox=document.createElement("span");keybox.className="task-board-card-key";
     const canWrite=writable&&!card.archived;
+    const freshExtra=extra?.version===card.version;
     const chip=(key:string,label:string,content:string|Node,editor?:()=>{node:HTMLElement;read:()=>BoardChange})=>{
       const control=editor?document.createElement("button"):document.createElement("span");
       control.className="task-board-field-chip";control.dataset.boardField=key;
@@ -111,7 +112,7 @@ export function setupBoardCardFields(api:Request,save:(card:Card,change:BoardCha
             if(complete)close();
             else if(form.isConnected)apply.disabled=cancel.disabled=false;
           });
-          opened=form;origin=control;row.append(form);
+          opened=form;origin=control;row.append(form);draftChanged(true);
           form.querySelector<HTMLElement>("input,select,textarea")?.focus({preventScroll:true});
         });
       }
@@ -143,6 +144,15 @@ export function setupBoardCardFields(api:Request,save:(card:Card,change:BoardCha
       details.open=true;
       return {node,read:()=>({body:{parentId:picker.value()}})};
     }
+    function rangeEditor(){
+      const node=document.createElement("div");
+      const date=(label:string,value:string|null|undefined)=>{
+        const field=document.createElement("label"),input=document.createElement("input");input.type="date";input.value=value??"";
+        field.append(label,input);node.append(field);return input;
+      };
+      const start=date("Начало",extra?.timelineStart),end=date("Срок",card.dueDate);
+      return {node,read:()=>({suffix:"/timeline" as const,body:{start:start.value||end.value||null,end:end.value||start.value||null,clear:!start.value&&!end.value}})};
+    }
     function customEditor(field:TaskField,value:TaskFieldValue["value"]){
       const node=document.createElement("div"),inputs=taskFieldInputs(node);
       const known=byID.get(field.id);
@@ -169,19 +179,20 @@ export function setupBoardCardFields(api:Request,save:(card:Card,change:BoardCha
         const value=byID.get(field.id)?.value??null;
         const text=customLabel(field,value);
         const priority=/^(priority|приоритет)$/i.test(field.name);
-        const node=chip(key,field.name,priority?"↕ "+text:field.name+": "+text,canWrite&&extra?()=>customEditor(field,value):undefined);
+        const node=chip(key,field.name,priority?"↕ "+text:field.name+": "+text,canWrite&&freshExtra?()=>customEditor(field,value):undefined);
         if(priority)node.dataset.priority="";
         grid.append(node);continue;
       }
       switch(key){
         case "number":{const n=document.createElement("span");n.className="task-number";n.textContent=card.number;keybox.append(n);break;}
         case "kind":keybox.prepend(taskTypeIcon(card.kind,kindLabels[card.kind]));break;
-        case "parent":if(card.kind!=="epic")grid.append(chip(key,labels[key],extra?.parent?taskReferenceLabel(extra.parent):"Родитель: —",canWrite&&extra?parentEditor:undefined));break;
-        case "assignee":footer.append(chip(key,labels[key],taskAssignee(card.assigneeEmail,true),canWrite&&data?()=>selectEditor([new Option("Без исполнителя","0"),...(data.assignees??[]).map(person=>new Option(person.email,String(person.id)))],String(card.assigneeId??0),"assigneeId"):undefined));break;
-        case "dueDate":if(deadline||card.dueDate){const node=chip(key,labels[key],card.dueDate?"Срок: "+taskDateLabel(card.dueDate):"Срок: —",canWrite&&deadline?()=>customEditor(deadline,card.dueDate):undefined);if(card.overdue)node.classList.add("task-overdue");grid.append(node);}break;
+        case "parent":if(card.kind!=="epic")grid.append(chip(key,labels[key],extra?.parent?taskReferenceLabel(extra.parent):"Родитель: —",canWrite&&freshExtra?parentEditor:undefined));break;
+        case "assignee":footer.append(chip(key,labels[key],taskAssignee(card.assigneeEmail,true),canWrite&&data?()=>selectEditor([new Option("Без исполнителя","0"),...(data?.assignees??[]).map(person=>new Option(person.email,String(person.id)))],String(card.assigneeId??0),"assigneeId"):undefined));break;
+        case "dueDate":{const node=chip(key,labels[key],card.dueDate?"Срок: "+taskDateLabel(card.dueDate):"Срок: —",canWrite?(deadline?()=>customEditor(deadline,card.dueDate):rangeEditor):undefined);if(card.overdue)node.classList.add("task-overdue");grid.append(node);break;}
+        case "timelineStart":grid.append(chip(key,labels[key],extra?.timelineStart?"Начало: "+taskDateLabel(extra.timelineStart):"Начало: —",canWrite&&freshExtra?rangeEditor:undefined));break;
         case "status":grid.append(chip(key,labels[key],taskStatusBadge(card),canWrite&&targets.length?()=>selectEditor([new Option(card.status,String(card.statusId)),...targets.map(status=>new Option(status.name,String(status.id)))],String(card.statusId),"statusId"):undefined));break;
-        case "description":grid.append(chip(key,labels[key],extra?.description||"Описание: —",canWrite&&extra?()=>textEditor(extra.description,true):undefined));break;
-        case "watching":grid.append(chip(key,labels[key],card.watching?"Отслеживается":"Не отслеживается",()=>({node:document.createTextNode("") as unknown as HTMLElement,read:()=>({suffix:"/watch",body:{watching:!card.watchingManually}})})));break;
+        case "description":grid.append(chip(key,labels[key],extra?.description||"Описание: —",canWrite&&freshExtra?()=>textEditor(extra!.description,true):undefined));break;
+        case "watching":grid.append(chip(key,labels[key],card.watching?"Отслеживается":"Не отслеживается",()=>({node:document.createElement("span"),read:()=>({suffix:"/watch",body:{watching:!card.watchingManually}})})));break;
         case "notificationsMuted":if(extra)grid.append(chip(key,labels[key],extra.notificationsMuted?"Уведомления выключены":"Уведомления включены",()=>({node:document.createElement("span"),read:()=>({suffix:"/notifications",body:{muted:!extra.notificationsMuted}})})));break;
         case "completed":grid.append(chip(key,labels[key],"Завершено: "+yesNo(card.completed)));break;
         case "archived":grid.append(chip(key,labels[key],"Архив: "+yesNo(card.archived)));break;

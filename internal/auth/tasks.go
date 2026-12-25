@@ -463,7 +463,9 @@ type taskCreateInput struct {
 	CheckboxValues []taskFieldInput  `json:",omitempty"`
 	ListValues     []taskChoiceInput `json:",omitempty"`
 	EmployeeValues []taskChoiceInput `json:",omitempty"`
-	AssigneeID     int64
+	AssigneeID     int64             `json:",omitempty"`
+	TimelineStart  *string           `json:",omitempty"`
+	TimelineEnd    *string           `json:",omitempty"`
 }
 
 func (s *Service) createTask(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
@@ -490,6 +492,9 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	title := strings.TrimSpace(input.Title)
 	if !validGroupName(title) {
 		return card, taskInputError("task-title")
+	}
+	if !validTimelineDate(input.TimelineStart) || !validTimelineDate(input.TimelineEnd) {
+		return card, taskInputError("task-timeline-range")
 	}
 	input.Description = strings.TrimSpace(input.Description)
 	if !validTaskText(input.Description) {
@@ -540,6 +545,34 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 		return card, err
 	}
 	change := taskVersionChange{taskFieldChanges: changes}
+	if input.TimelineStart != nil || input.TimelineEnd != nil {
+		var hasDeadline bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM phara_task_fields WHERE space_id=$1 AND kind=$2 AND value_type='date' AND deadline AND NOT(hidden OR archived))`, spaceID, input.Kind).Scan(&hasDeadline); err != nil {
+			return card, err
+		}
+		end := input.TimelineEnd
+		if hasDeadline {
+			if end != nil && !sameTimelineDate(end, card.DueDate) {
+				return card, taskInputError("task-timeline-range")
+			}
+			end = card.DueDate
+		}
+		if input.TimelineStart != nil && (end == nil || *input.TimelineStart > *end) {
+			return card, taskInputError("task-timeline-range")
+		}
+		var fallbackEnd *string
+		if !hasDeadline {
+			fallbackEnd = end
+		}
+		if _, err := tx.Exec(ctx, `UPDATE phara_tasks SET timeline_start=$3::text::date,timeline_end=$4::text::date WHERE id=$1 AND space_id=$2`, id, spaceID, input.TimelineStart, fallbackEnd); err != nil {
+			return card, err
+		}
+		change.timeline = &taskTimelineChange{To: timelineRange{Start: input.TimelineStart, End: end}}
+		card, err = loadTaskCard(ctx, tx, spaceID, id, accountID)
+		if err != nil {
+			return card, err
+		}
+	}
 	if input.Description != "" {
 		change.description = &taskDescriptionChange{To: input.Description}
 	}

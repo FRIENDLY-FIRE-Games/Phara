@@ -26,6 +26,7 @@ type taskBoardData struct {
 type taskBoardCard struct {
 	ID                 int64             `json:"id"`
 	Version            int64             `json:"version"`
+	TimelineStart      *string           `json:"timelineStart"`
 	Description        string            `json:"description"`
 	Parent             *relatedTask      `json:"parent"`
 	Children           int64             `json:"children"`
@@ -45,7 +46,7 @@ type taskBoardCard struct {
 	EmployeeValues     []taskChoiceValue `json:"employeeValues"`
 }
 
-var boardBuiltinFields = []string{"number", "kind", "status", "parent", "assignee", "dueDate", "description", "author", "createdAt", "updatedAt", "watching", "notificationsMuted", "completed", "archived", "version", "children", "documents", "dependencies", "attachments", "comments"}
+var boardBuiltinFields = []string{"number", "kind", "status", "parent", "assignee", "dueDate", "timelineStart", "description", "author", "createdAt", "updatedAt", "watching", "notificationsMuted", "completed", "archived", "version", "children", "documents", "dependencies", "attachments", "comments"}
 var errBoardSettingsConflict = errors.New("board card settings changed")
 
 func boardFieldOptions(fields []taskField) map[string]bool {
@@ -197,7 +198,7 @@ func loadBoardCards(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, id
 	fieldColumn := func(column string) string {
 		return strings.Replace(column, "AND f.value_type=", "AND f.id=ANY($3::bigint[]) AND f.value_type=", 1)
 	}
-	query := `SELECT t.id,t.version,CASE WHEN $4 THEN t.description ELSE '' END,
+	query := `SELECT t.id,t.version,to_char(t.timeline_start,'YYYY-MM-DD'),CASE WHEN $4 THEN t.description ELSE '' END,
         (SELECT ` + relatedTaskJSON + relatedTaskTables + ` WHERE r.space_id=t.space_id AND r.id=t.parent_id),
         (SELECT count(*) FROM phara_tasks c WHERE c.space_id=t.space_id AND c.parent_id=t.id),
         (SELECT count(*) FROM phara_task_documents d WHERE d.task_id=t.id),
@@ -205,8 +206,8 @@ func loadBoardCards(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, id
         (SELECT count(*) FROM phara_task_attachments att WHERE att.task_id=t.id AND att.comment_id IS NULL),
         (SELECT count(*) FROM phara_task_comments c WHERE c.task_id=t.id AND c.removed_kind IS NULL),
         author.email,
-        (SELECT min(v.created_at) FROM phara_task_versions v WHERE v.task_id=t.id),
-        (SELECT max(v.created_at) FROM phara_task_versions v WHERE v.task_id=t.id),
+        (SELECT v.created_at FROM phara_task_versions v WHERE v.task_id=t.id ORDER BY v.version LIMIT 1),
+        (SELECT v.created_at FROM phara_task_versions v WHERE v.task_id=t.id ORDER BY v.version DESC LIMIT 1),
         EXISTS (SELECT 1 FROM phara_task_notification_mutes m WHERE m.task_id=t.id AND m.account_id=$5)` +
 		fieldColumn(taskFieldValuesColumn("date")) + fieldColumn(taskFieldValuesColumn("text")) +
 		fieldColumn(taskFieldValuesColumn("number")) + fieldColumn(taskFieldValuesColumn("checkbox")) +
