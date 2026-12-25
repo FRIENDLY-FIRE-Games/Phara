@@ -35,6 +35,7 @@ try {
   await directory();
   assert.equal(await page.locator("[data-directory-space]").count(),spaces.length);
   assert.equal(await page.locator("#space-create-surface").isVisible(),false,"regular editor cannot create spaces");
+  assert.equal(await page.locator("[data-space-emoji]").count(),0,"regular editor cannot edit emoji");
   const filter=page.locator("#space-directory-filter");
   await filter.fill(b.name);
   await page.locator(`[data-directory-space="${b.id}"]`).waitFor();
@@ -45,9 +46,10 @@ try {
   await nav.click();
   const first=page.locator("[data-recent-space]").first();
   assert.equal(await first.getAttribute("data-recent-space"),String(b.id));
-  const child=page.locator(`#space-tree-children-${b.id} [data-space-child-view="documents"]`);
-  await child.waitFor({state:"visible"});
-  await child.click();
+  assert.equal(await page.locator("[data-space-child-view], .space-tree-children").count(),0,"recent spaces contain no workspace tabs");
+  await first.click();
+  await page.locator("#overview-view:not([hidden])").waitFor();
+  await page.locator('button[data-view="documents"]').click();
   await page.locator("#spaces:not([hidden])").waitFor();
   await directory();
   await filter.fill("");
@@ -90,7 +92,7 @@ try {
   await mobile.goto(origin+`/?space=${b.id}`);
   await mobile.waitForFunction(name=>document.querySelector("#current-space-label").textContent===name,b.name);
   await second.close();
-  console.log("PASS sidebar settings persisted across clients, recent tree order, directory filter and mobile width");
+  console.log("PASS sidebar settings persisted across clients, recent spaces order, directory filter and mobile width");
 } finally {
   // Restore fixture navigation so independent browser tests do not inherit custom tabs.
   await context.request.put(origin+"/api/auth/navigation/tabs",{headers:{Origin:origin},data:{visibleTabs:["overview","documents","tasks"]}});

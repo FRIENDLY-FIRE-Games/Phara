@@ -59,6 +59,19 @@ func verifyNavigationPreferences(t *testing.T, ctx context.Context, db *pgxpool.
 	if p := get(1); len(p.VisibleTabs) != 0 || p.VisibleTabs == nil {
 		t.Fatalf("empty tabs not retained: %+v", p)
 	}
+	// Space emoji belong to the space, are readable by its members, and are writable only by managers.
+	req(-1, "PUT", "/api/spaces/1/emoji", `{"emoji":"🚀"}`, 401)
+	req(1, "PUT", "/api/spaces/1/emoji", `{"emoji":"🚀"}`, 404)
+	req(2, "PUT", "/api/spaces/1/emoji", `{"emoji":"🚀"}`, 404)
+	req(0, "PUT", "/api/spaces/1/emoji", `{"emoji":"<img>"}`, 400)
+	req(0, "PUT", "/api/spaces/1/emoji", `{}`, 400)
+	req(0, "PUT", "/api/spaces/1/emoji", `{"emoji":"👩🏽‍💻"}`, 200)
+	for _, route := range []string{"/api/spaces", "/api/spaces/1"} {
+		if contents := req(2, "GET", route, "", 200).Body.String(); !strings.Contains(contents, `"emoji":"👩🏽‍💻"`) {
+			t.Fatalf("space emoji missing in %s: %s", route, contents)
+		}
+	}
+	req(0, "PUT", "/api/spaces/1/emoji", `{"emoji":""}`, 200)
 	req(2, "POST", "/api/spaces/2/visit", `{}`, 404)
 	req(3, "POST", "/api/spaces/1/visit", `{}`, 404)
 	req(1, "POST", "/api/spaces/1/visit", `{}`, 200)

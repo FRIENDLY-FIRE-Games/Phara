@@ -94,13 +94,12 @@
           </div>
             <section class="space-switcher" aria-label="Разделы">
               <button id="space-switcher-toggle" type="button" aria-expanded="false" aria-controls="space-switcher-menu">
-                <span class="space-switcher-icon icon icon-grid" aria-hidden="true"></span>
-                <span class="space-switcher-label"><strong>Разделы</strong><small id="current-space-label">Выбрать пространство</small></span>
+                <span class="space-switcher-label"><strong>Разделы</strong><span class="space-current-name"><span id="current-space-emoji" class="space-emoji" aria-hidden="true">📁</span><small id="current-space-label">Выберите пространство</small></span></span>
                 <span class="icon-chevron" aria-hidden="true"></span>
               </button>
               <div id="space-switcher-menu" class="space-switcher-menu" hidden>
                 <p id="recent-spaces-title" class="space-menu-caption">Недавние разделы</p>
-                <p id="empty-spaces" class="sidebar-empty" hidden>Нет доступных пространств.</p>
+                <p id="empty-spaces" class="sidebar-empty" hidden>Нет недавних пространств.</p>
                 <ul id="recent-spaces" aria-labelledby="recent-spaces-title"></ul>
                 <button id="all-spaces" type="button" data-open-view="spaces-directory">Все разделы <span aria-hidden="true">→</span></button>
               </div>
@@ -198,6 +197,16 @@
                 </form>
               </section>
             </section>
+            <dialog id="space-emoji-dialog" class="form-dialog" aria-labelledby="space-emoji-title">
+              <h2 id="space-emoji-title">Эмодзи пространства</h2>
+              <form id="space-emoji-form">
+                <div id="space-emoji-presets" class="space-emoji-presets" aria-label="Стандартные эмодзи"></div>
+                <label>Свой эмодзи <span class="space-emoji-custom"><span id="space-emoji-preview" aria-hidden="true">📁</span><input id="space-emoji-input" maxlength="64" placeholder="Вставьте эмодзи" autocomplete="off" spellcheck="false"></span></label>
+                <small>Выберите готовый эмодзи или вставьте свой из клавиатуры.</small>
+                <div class="space-emoji-actions"><button type="button" class="button-quiet" id="space-emoji-reset">По умолчанию</button><button type="button" class="button-quiet" id="space-emoji-cancel">Отмена</button><button type="submit">Сохранить</button></div>
+                <p id="space-emoji-status" role="status"></p>
+              </form>
+            </dialog>
             <section id="overview-view" class="standalone-view overview-view">
               <div class="overview-heading">
                 <p class="eyebrow">Рабочее пространство</p>

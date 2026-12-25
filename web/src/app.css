@@ -184,38 +184,29 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
 .rail-brand { padding: .15rem .35rem .45rem; }
 .space-switcher { min-inline-size: 0; position: relative; }
 #space-switcher-toggle {
-  display: grid; grid-template-columns: 1.65rem minmax(0, 1fr) .65rem; align-items: center;
-  gap: .55rem; inline-size: 100%; padding: .55rem .65rem; text-align: start;
-  background: var(--surface); border: 1px solid var(--edge); border-radius: .5rem;
+  display: grid; grid-template-columns: minmax(0, 1fr) .65rem; align-items: center;
+  gap: .45rem; inline-size: 100%; padding: .35rem .65rem; text-align: start;
+  background: transparent; border: 1px solid transparent; border-radius: .35rem; color: var(--muted);
 }
-#space-switcher-toggle:hover, #space-switcher-toggle[aria-expanded="true"] { border-color: var(--accent); background: var(--raised); }
-.space-switcher-label { display: grid; gap: .16rem; min-inline-size: 0; }
-.space-switcher-label strong { color: var(--ink); font-size: .85rem; }
-.space-switcher-label small { color: var(--muted); font-size: .74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.space-switcher-icon { color: var(--accent); inline-size: 1.3rem; block-size: 1.3rem; }
+#space-switcher-toggle:hover, #space-switcher-toggle[aria-expanded="true"] { background: var(--raised); color: var(--ink); }
+.space-switcher-label { display: grid; gap: .22rem; min-inline-size: 0; }
+.space-switcher-label strong { color: var(--muted); font-size: .72rem; font-weight: 600; }
+.space-current-name { display: flex; align-items: center; gap: .38rem; min-inline-size: 0; }
+.space-switcher-label small { color: var(--ink); font-size: .84rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-emoji { font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; font-size: 1.05rem; line-height: 1.2; flex: none; text-align: center; }
 #space-switcher-toggle[aria-expanded="true"] > .icon-chevron { transform: translateY(.1rem) rotate(225deg); }
 .space-switcher-menu {
-  margin-block-start: .35rem; padding: .45rem; border: 1px solid var(--edge);
-  border-radius: .5rem; background: var(--surface); box-shadow: 0 6px 16px #0003;
+  margin-block-start: .2rem; padding: .3rem; border: 1px solid var(--edge);
+  border-radius: .4rem; background: var(--sidebar);
 }
-.space-menu-caption { padding: .2rem .4rem .42rem; color: var(--muted); font-size: .7rem; font-weight: 650; }
-#recent-spaces, .space-tree-children { list-style: none; padding: 0; margin: 0; }
-#recent-spaces { display: grid; gap: .12rem; max-block-size: 20rem; overflow: auto; scrollbar-width: thin; }
-.space-tree-item { min-inline-size: 0; border-radius: .3rem; }
-.space-tree-head { display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); align-items: center; gap: .1rem; }
-.space-tree-head button, .space-tree-link, #all-spaces {
-  min-inline-size: 0; min-block-size: 2rem; background: transparent; border: 1px solid transparent;
-  border-radius: .3rem; color: var(--muted); font-size: .81rem;
-}
-.space-tree-head button:hover, .space-tree-link:hover, #all-spaces:hover { color: var(--ink); background: var(--raised); }
-.space-tree-disclosure { display: grid; place-items: center; padding: .2rem; }
-.space-tree-disclosure .icon-chevron { transform: rotate(-45deg); }
-.space-tree-disclosure[aria-expanded="true"] .icon-chevron { transform: rotate(45deg); }
-.space-tree-select { inline-size: 100%; justify-self: stretch; padding: .3rem .3rem; text-align: start; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-.space-tree-select[aria-current] { color: var(--accent-hover); background: var(--accent-soft); font-weight: 700; }
-.space-tree-children { margin-inline-start: .82rem; padding-inline-start: .8rem; border-inline-start: 1px solid var(--edge); }
-.space-tree-link { display: block; inline-size: 100%; min-block-size: 1.9rem; text-align: start; padding: .28rem .4rem; }
-#all-spaces { display: flex; justify-content: space-between; align-items: center; inline-size: 100%; text-align: start; margin-block-start: .45rem; padding: .35rem .45rem; border-block-start: 1px solid var(--edge); color: var(--accent-hover); font-weight: 650; }
+.space-menu-caption { padding: .2rem .4rem .3rem; color: var(--muted); font-size: .7rem; font-weight: 600; }
+#recent-spaces { display: grid; gap: .1rem; list-style: none; padding: 0; margin: 0; max-block-size: 12rem; overflow: auto; scrollbar-width: thin; }
+.space-recent-select, #all-spaces { min-inline-size: 0; min-block-size: 2rem; background: transparent; border: 1px solid transparent; border-radius: .3rem; color: var(--muted); font-size: .81rem; }
+.space-recent-select { display: flex; align-items: center; gap: .4rem; inline-size: 100%; padding: .32rem .4rem; text-align: start; }
+.space-recent-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-recent-select:hover, #all-spaces:hover, .space-recent-select[aria-current] { color: var(--ink); background: var(--raised); }
+.space-recent-select[aria-current] { font-weight: 700; }
+#all-spaces { display: flex; justify-content: space-between; align-items: center; inline-size: 100%; text-align: start; margin-block-start: .3rem; padding: .35rem .4rem; border-block-start: 1px solid var(--edge); font-weight: 600; }
 .sidebar-config { flex: 0 0 auto; margin-block-start: .55rem; padding-block-start: .45rem; border-block-start: 1px solid var(--edge); }
 #sidebar-settings-toggle { display: flex; align-items: center; gap: .55rem; inline-size: 100%; padding: .45rem .6rem; color: var(--muted); background: transparent; border-color: transparent; text-align: start; }
 #sidebar-settings-toggle:hover, #sidebar-settings-toggle[aria-expanded="true"] { background: var(--raised); color: var(--ink); }
@@ -233,12 +224,23 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
 .space-directory-tools p { font-size: .8rem; color: var(--muted); }
 #space-directory-list { list-style: none; padding: 0; margin: .8rem 0 0; }
 .space-directory-row {
-  display: grid; grid-template-columns: 1.8rem minmax(0,1fr) auto; gap: .6rem; align-items: center;
+  display: grid; grid-template-columns: 2.2rem minmax(0,1fr) auto; gap: .6rem; align-items: center;
   padding: .65rem .5rem; border-block-end: 1px solid var(--edge); min-inline-size: 0;
 }
 .space-directory-row:last-child { border-block-end: 0; }
 .space-directory-row[data-current] { background: var(--accent-soft); border-radius: .35rem; }
-.space-directory-icon { color: var(--accent); inline-size: 1.4rem; block-size: 1.4rem; }
+.space-directory-icon { font-size: 1.22rem; }
+.space-emoji-edit { display: grid; place-items: center; padding: .25rem; inline-size: 2.2rem; min-block-size: 2.2rem; background: transparent; border-color: var(--edge); }
+.space-emoji-edit:hover { background: var(--raised); }
+.space-emoji-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(2.4rem, 1fr)); gap: .3rem; }
+.space-emoji-preset { font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; font-size: 1.4rem; min-inline-size: 0; padding: .3rem; background: transparent; border-color: var(--edge); }
+.space-emoji-preset[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.space-emoji-custom { display: flex; align-items: center; gap: .55rem; }
+.space-emoji-custom input { min-inline-size: 0; flex: 1; }
+#space-emoji-preview { font-size: 1.6rem; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; max-inline-size: 3rem; overflow: hidden; }
+.space-emoji-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .4rem; }
+#space-emoji-status { color: var(--muted); font-size: .8rem; }
+#space-emoji-status:empty { display: none; }
 .space-directory-name { display: grid; gap: .15rem; min-inline-size: 0; }
 .space-directory-open { background: transparent; border: 0; padding: 0; text-align: start; min-block-size: 0; font-weight: 650; color: var(--ink); overflow-wrap: anywhere; white-space: normal; }
 .space-directory-open:hover { color: var(--accent-hover); }
