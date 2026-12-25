@@ -195,9 +195,7 @@ func loadBoardCards(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, id
 		}
 	}
 	// Only selected field values are transmitted; no per-card HTTP calls or full histories.
-	fieldColumn := func(column string) string {
-		return strings.Replace(column, "AND f.value_type=", "AND f.id=ANY($3::bigint[]) AND f.value_type=", 1)
-	}
+	const selectedWhere = " AND f.id=ANY($3::bigint[])"
 	query := `SELECT t.id,t.version,to_char(t.timeline_start,'YYYY-MM-DD'),CASE WHEN $4 THEN t.description ELSE '' END,
         (SELECT ` + relatedTaskJSON + relatedTaskTables + ` WHERE r.space_id=t.space_id AND r.id=t.parent_id),
         (SELECT count(*) FROM phara_tasks c WHERE c.space_id=t.space_id AND c.parent_id=t.id),
@@ -209,9 +207,9 @@ func loadBoardCards(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, id
         (SELECT v.created_at FROM phara_task_versions v WHERE v.task_id=t.id ORDER BY v.version LIMIT 1),
         (SELECT v.created_at FROM phara_task_versions v WHERE v.task_id=t.id ORDER BY v.version DESC LIMIT 1),
         EXISTS (SELECT 1 FROM phara_task_notification_mutes m WHERE m.task_id=t.id AND m.account_id=$5)` +
-		fieldColumn(taskFieldValuesColumn("date")) + fieldColumn(taskFieldValuesColumn("text")) +
-		fieldColumn(taskFieldValuesColumn("number")) + fieldColumn(taskFieldValuesColumn("checkbox")) +
-		fieldColumn(taskChoiceValuesColumn("list")) + fieldColumn(taskChoiceValuesColumn("employee")) +
+		taskFieldValuesColumnWhere("date", selectedWhere) + taskFieldValuesColumnWhere("text", selectedWhere) +
+		taskFieldValuesColumnWhere("number", selectedWhere) + taskFieldValuesColumnWhere("checkbox", selectedWhere) +
+		taskChoiceValuesColumnWhere("list", selectedWhere) + taskChoiceValuesColumnWhere("employee", selectedWhere) +
 		` FROM phara_tasks t JOIN phara_task_spaces p ON p.space_id=t.space_id JOIN phara_accounts author ON author.id=t.author_id
         WHERE t.space_id=$1 AND t.id=ANY($2::bigint[])`
 	rows, err := tx.Query(ctx, query, spaceID, ids, selected, hasDescription, accountID)

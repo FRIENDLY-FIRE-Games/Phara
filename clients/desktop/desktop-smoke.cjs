@@ -106,24 +106,32 @@ async function run(){
   // Keep the actual native content within its display when testing pointer capture.
   const fullSize=await app.evaluate(({BrowserWindow,screen})=>{
     const win=BrowserWindow.getAllWindows()[0],work=screen.getDisplayMatching(win.getBounds()).workAreaSize;
-    const size=[Math.min(984,work.width-40),Math.min(688,work.height-80)];win.setContentSize(...size);win.center();return size;
+    const size=[Math.min(984,work.width-40),Math.min(640,work.height-80)];win.setContentSize(...size);win.center();return size;
   });
   console.log("Native viewport",fullSize,await shell.evaluate(()=>[innerWidth,innerHeight]));
   await waitFor(()=>shell.evaluate(([width,height])=>Math.abs(innerWidth-width)<=2&&Math.abs(innerHeight-height)<=2,fullSize));
   const waitGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return !state.busy&&!state.dragging&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
   const topOrder=geometry=>geometry.groups.find(group=>group.primary).tabs;
   const orderIs=(geometry,order)=>JSON.stringify(topOrder(geometry))===JSON.stringify(order);
+  let staleReleaseChecked=false;
   async function drag(from,x,y,preview){
     const origin=await from.elementHandle(),box=await origin.boundingBox();assert.ok(box,"drag control is visible");
     await shell.mouse.move(box.x+box.width/2,box.y+box.height/2);await shell.mouse.down();
     try{
-      await waitFor(async()=>(await readState()).dragging&&await shell.evaluate(()=>document.body.dataset.dockCapture==="ready"));
+      const token=await waitFor(async()=>{const state=await readState(),capture=await shell.evaluate(()=>({ready:document.body.dataset.dockCapture,token:document.body.dataset.dockToken}));return state.dragging&&capture.ready==="ready"&&state.dragToken===capture.token?capture.token:null;});
+      if(!staleReleaseChecked){
+        // A delayed release from the prior operation cannot cancel this real pointer gesture.
+        await shell.evaluate(()=>window.pharaDesktop.setDrag(false,"11111111-1111-4111-8111-111111111111"));
+        assert.equal((await readState()).dragToken,token);
+        assert.equal((await readState()).dragging,true);
+        staleReleaseChecked=true;console.log("PASS stale native drag release cannot cancel a different captured gesture");
+      }
       assert.ok(await origin.evaluate(element=>element.isConnected),"native state notification must not detach the captured grip");
       assert.ok(await shell.evaluate(({x,y})=>x>=0&&y>=0&&x<innerWidth&&y<innerHeight,{x,y}),`drop coordinates ${x},${y} must be inside native content`);
       await shell.mouse.move(x,y,{steps:7});
       await shell.locator("#drop-preview:not([hidden])").waitFor();
       if(preview)await preview();
-    }catch(error){console.error("Drag failure",{from:box,target:{x,y},state:(await readState()).dragging,renderer:await shell.evaluate(()=>({capture:document.body.dataset.dockCapture,classes:document.body.className,viewport:[innerWidth,innerHeight]}))});throw error;}finally{await shell.mouse.up();await origin.dispose();}
+    }catch(error){console.error("Drag failure",{from:box,target:{x,y},state:(await readState()).dragging,renderer:await shell.evaluate(()=>({capture:document.body.dataset.dockCapture,cancelReason:document.body.dataset.dockCancelReason,token:document.body.dataset.dockToken,classes:document.body.className,viewport:[innerWidth,innerHeight]}))});throw error;}finally{await shell.mouse.up();await origin.dispose();}
   }
   const topGrip=id=>shell.locator(`#tab-strip [data-tab-id="${id}"] .tab-grip`);
   const firstBox=await shell.locator(`#tab-strip [data-tab-id="${firstTab.id}"]`).boundingBox();

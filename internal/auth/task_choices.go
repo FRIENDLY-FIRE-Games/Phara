@@ -101,10 +101,14 @@ func taskChoiceSQL(fieldType, taskID string) (options, values string) {
 }
 
 func taskChoiceValuesColumn(fieldType string) string {
+	return taskChoiceValuesColumnWhere(fieldType, "")
+}
+
+func taskChoiceValuesColumnWhere(fieldType, extraWhere string) string {
 	options, values := taskChoiceSQL(fieldType, "t.id")
 	return `, COALESCE((SELECT jsonb_agg(jsonb_build_object('id',f.id,'name',f.name,'required',f.required,'position',f.position,
 		'multiple',f.multiple,'options',` + options + `,'value',` + values + `) ORDER BY f.position,f.id)
-		FROM phara_task_fields f WHERE f.space_id=t.space_id AND f.kind=t.kind AND NOT (f.hidden OR f.archived) AND f.value_type='` + fieldType + `'),'[]'::jsonb)`
+		FROM phara_task_fields f WHERE f.space_id=t.space_id AND f.kind=t.kind AND NOT (f.hidden OR f.archived)` + extraWhere + ` AND f.value_type='` + fieldType + `'),'[]'::jsonb)`
 }
 
 func saveTaskChoices(ctx context.Context, tx pgx.Tx, spaceID, taskID int64, kind, fieldType string, inputs []taskChoiceInput, preview bool) ([]taskFieldChange, error) {

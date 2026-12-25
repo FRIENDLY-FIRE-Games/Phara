@@ -186,9 +186,13 @@ const taskNumberValuesJoin = ` LEFT JOIN phara_task_number_values n ON n.field_i
 const taskCheckboxValuesJoin = ` LEFT JOIN phara_task_checkbox_values c ON c.field_id=f.id AND f.value_type='checkbox' AND c.task_id=`
 
 func taskFieldValuesColumn(fieldType string) string {
+	return taskFieldValuesColumnWhere(fieldType, "")
+}
+
+func taskFieldValuesColumnWhere(fieldType, extraWhere string) string {
 	return `, COALESCE((SELECT jsonb_agg(jsonb_build_object('id',f.id,'name',f.name,'required',f.required,'position',f.position,'value',` + taskFieldValueSQL + `)
 		ORDER BY f.position,f.id) ` + taskFieldValuesFrom + `t.id` + taskTextValuesJoin + `t.id` + taskNumberValuesJoin + `t.id` + taskCheckboxValuesJoin + `t.id
-		WHERE f.space_id=t.space_id AND f.kind=t.kind AND NOT (f.hidden OR f.archived) AND f.value_type='` + fieldType + `'),'[]'::jsonb)`
+		WHERE f.space_id=t.space_id AND f.kind=t.kind AND NOT (f.hidden OR f.archived)` + extraWhere + ` AND f.value_type='` + fieldType + `'),'[]'::jsonb)`
 }
 
 type taskFieldChanges struct {
