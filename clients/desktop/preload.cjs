@@ -46,6 +46,10 @@ if(expected && location.origin===expected && location.protocol==="https:" && pro
     },
     onPrepareLeave:handler=>{if(typeof handler==="function"){prepareLeave=handler;ipcRenderer.send("phara:prepare-leave-ready");}},
     prepareSessionEnd:()=>ipcRenderer.invoke("phara:prepare-session-end"),
+    openExternal:url=>{
+      if(typeof url!=="string"||url.length>2048||navigator.userActivation?.isActive!==true)return Promise.resolve(false);
+      return ipcRenderer.invoke("phara:open-external",url);
+    },
     sessionEnded:()=>ipcRenderer.send("phara:session-ended"),
     onSessionInvalidated:handler=>{if(typeof handler==="function")invalidated=handler;},
     onCheckUpdates:handler=>{if(typeof handler==="function")checkUpdates=handler;},

@@ -1,5 +1,6 @@
 import { setupTaskWorkspaceTabs } from "./task-workspace-tabs.js";
 import type { Request } from "./library.js";
+import { setupSpaceLinks } from "./space-links.js";
 import { documentHref } from "./document-media.js";
 import { setupTaskWorkflow } from "./task-workflow.js";
 import {
@@ -187,14 +188,21 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const archiveButton = document.querySelector<HTMLButtonElement>("#task-archive-button")!;
   const assigneeFilter = document.querySelector<HTMLInputElement>("#task-assignee-filter")!;
   const assigneeFilterField = document.querySelector<HTMLElement>("#task-assignee-filter-field")!;
+  const links = setupSpaceLinks(api);
   let extraLayout: string | undefined;
   let accountKey: string | undefined;
   const tabs = setupTaskWorkspaceTabs(id => {
     if (!state?.page || state.busy || state.archived) return;
+    if (!links.canLeave()) return;
+    if (id === "links" && state.card) {
+      if (!discussion.canLeave() || !canCloseEdit()) return;
+      state.card = undefined;
+    }
     extraLayout = id === "table" || id === "board" ? undefined : id;
     if (!extraLayout) state.layout = id as TaskViewSettings["layout"];
     render();
   });
+  tabs.register({id: "links", label: "Ссылки", icon: "icon-links", defaultVisible: true});
   const resultCount = document.querySelector<HTMLElement>("#task-result-count")!;
   const boardTip = document.querySelector<HTMLElement>("#task-board-tip")!;
   const board = setupTaskBoard(showCard, moveTask, card => taskKindLabels[card.kind]);
@@ -308,7 +316,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       scopeKey: accountKey && state ? `phara.task-tabs.v1:${accountKey}:${state.id}` : undefined,
       activeId: extraLayout ?? state?.layout ?? "table", disabled: Boolean(state?.busy), visible: tabsVisible,
       // Board is available only when the workflow is configured.
-      availableIds: page?.workflow ? undefined : ["table"],
+      availableIds: page?.workflow ? (page.role ? undefined : ["table", "board"]) : ["table"],
     });
     const showBoard = tabsVisible && selectedLayout === "board" && Boolean(page?.workflow);
     const showTable = !tabsVisible || selectedLayout === "table";
@@ -342,6 +350,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       fields: taskDefinitions(page).filter(field => !field.hidden && !field.archived),
     } : undefined);
     board.render(showBoard && !blocked ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor");
+    links.setSpace(active && area.dataset.layout === "links" && page?.role ? state?.id : undefined);
     cardPanel.hidden = !card;
     listPanel.hidden = false;
     area.toggleAttribute("data-card-open", Boolean(card));
@@ -678,6 +687,10 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   }
 
   function showCard(id: number, commentId?: number) {
+    if (!links.canLeave()) return;
+    if (state && (extraLayout === "links" || area.dataset.layout === "links")) {
+      extraLayout = undefined; state.layout = "table"; tabs.reveal("table");
+    }
     if (state?.card?.id === id && commentId === undefined) {
       (editing ? titleInput : title).focus();
       return;
@@ -1435,12 +1448,13 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   });
 
   return {
-    canLeave: () => !state?.busy && !editing && !createDialog.open && discussion.canLeave() && workflow.canLeave(),
+    canLeave: () => links.canLeave() && !state?.busy && !editing && !createDialog.open && discussion.canLeave() && workflow.canLeave(),
     showCard,
     setActive(next: boolean) {
       const entered = next && !active;
       active = next;
       if (!next) {
+        links.setSpace();
         bulk.render();
         copy.render();
       }
