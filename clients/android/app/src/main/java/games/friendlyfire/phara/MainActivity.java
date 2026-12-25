@@ -49,7 +49,7 @@ import java.util.function.Consumer;
 /** Trusted native chrome. Every WebView belongs to one validated server profile for its lifetime. */
 public final class MainActivity extends Activity {
     private static final int PICK_FILES=100,MAX_LIVE=12;
-    private static final int BACKGROUND=Color.rgb(17,19,23),BAR=Color.rgb(37,39,45),TEXT=Color.rgb(221,224,230),ACCENT=Color.rgb(83,143,255);
+    private static final int BACKGROUND=Color.rgb(17,19,23),BAR=Color.rgb(37,39,45),EDGE=Color.rgb(58,62,69),TEXT=Color.rgb(221,224,230),ACCENT=Color.rgb(83,143,255);
     private final ExecutorService discovery=Executors.newSingleThreadExecutor();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final HashMap<String,LiveTab> live=new HashMap<>();
@@ -125,6 +125,7 @@ public final class MainActivity extends Activity {
         tabs=new LinearLayout(this);tabs.setGravity(Gravity.CENTER_VERTICAL);tabs.setPadding(dp(4),0,dp(4),0);
         tabScroll=new HorizontalScrollView(this);tabScroll.setHorizontalScrollBarEnabled(false);tabScroll.setBackgroundColor(BAR);tabScroll.addView(tabs,new FrameLayout.LayoutParams(-2,-2));
         root.addView(tabScroll,new LinearLayout.LayoutParams(-1,dp(42)));
+        View divider=new View(this);divider.setBackgroundColor(EDGE);root.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
         content=new FrameLayout(this);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         appMenu.setOnClickListener(v->showApplicationMenu());serverMenu.setOnClickListener(v->showServerMenu());plus.setOnClickListener(v->newTab());
         NativeRegistry.Server selected=registry.server(registry.active);

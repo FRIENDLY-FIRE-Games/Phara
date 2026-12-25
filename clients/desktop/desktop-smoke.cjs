@@ -82,9 +82,9 @@ async function run(){
         overlayVisible:overlay?.visible,overlayWidth:native?.width||0,overlayRight:native?native.x+native.width:0,barRight:bar.right,
         plusGap:tab?add.left-tab.right:0,sameLine:!tab||Math.abs(add.top-tab.top)<4,
         controlsClear:[...toolbar.querySelectorAll("button")].every(button=>{const r=button.getBoundingClientRect();return r.width===0||r.right<=bar.right+1||button.closest("#tab-strip")!==null;}),
-        accent:getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()};
+        divider:getComputedStyle(toolbar).borderBottom,captionDivider:getComputedStyle(document.body,"::before").borderBottom,accent:getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()};
     });
-    assert.equal(result.title,"Phara");assert.equal(result.duplicateTitle,false);assert.equal(result.standaloneLayout,false);assert.equal(result.serverOrigin,false);assert.equal(result.serverName,"Alpha");assert.equal(result.plusLast,true);assert.ok(result.plusGap>=0&&result.plusGap<=8);assert.ok(result.sameLine);assert.ok(result.controlsClear);
+    assert.equal(result.divider,result.captionDivider);assert.ok(parseFloat(result.divider)>0&&parseFloat(result.divider)<=1);assert.match(result.divider,/px solid /);assert.equal(result.title,"Phara");assert.equal(result.duplicateTitle,false);assert.equal(result.standaloneLayout,false);assert.equal(result.serverOrigin,false);assert.equal(result.serverName,"Alpha");assert.equal(result.plusLast,true);assert.ok(result.plusGap>=0&&result.plusGap<=8);assert.ok(result.sameLine);assert.ok(result.controlsClear);
     if(process.platform==="win32"){assert.equal(result.overlayVisible,true,"real native window-controls overlay must be present");assert.ok(result.overlayWidth>0&&result.barRight<=result.overlayRight+1,"tab bar must clear native caption buttons");}
     return result;
   }
