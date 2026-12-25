@@ -1701,6 +1701,12 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   function applyLocation(value: TaskLocation) {
     if (!state?.page?.role || state.busy || !active) { pendingLocation = value; return; }
     pendingLocation = undefined;
+    // Restore the unsaved presentation only within the same saved view. An
+    // explicit selection or a newer shared/personal preset on the server
+    // takes priority over an older device snapshot.
+    const viewId=state.views?.selectedId??0;
+    const viewVersion=state.views?.views.find(view=>view.id===viewId)?.version??0;
+    if ((value.viewId!==undefined && value.viewId!==viewId) || (value.viewVersion!==undefined && value.viewVersion!==viewVersion)) return;
     if (value.layout === "settings" && state.page.canManage) { settingsOpen = true; render(); return; }
     if (!state.archived && value.layout && ["table", "board", "links", "timeline"].includes(value.layout)) {
       extraLayout = value.layout === "table" || value.layout === "board" ? undefined : value.layout;
@@ -1712,7 +1718,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (value.card && value.layout !== "links") showCard(value.card);
   }
   return {
-    location(): TaskLocation | undefined { return state?.page?.role && !state.busy && !pendingLocation ? { layout: area.dataset.layout, card: state.card?.id, timeline: area.dataset.layout === "timeline" ? timeline.location() : undefined } : undefined; },
+    location(): TaskLocation | undefined { return state?.page?.role && !state.busy && !pendingLocation ? { layout: area.dataset.layout, card: state.card?.id, viewId: state.views?.selectedId??0, viewVersion: state.views?.views.find(view=>view.id===state?.views?.selectedId)?.version??0, timeline: area.dataset.layout === "timeline" ? timeline.location() : undefined } : undefined; },
     restoreLocation: applyLocation,
     canLeave: () => links.canLeave() && boardFields.canLeave() && !inlineCreating && !state?.busy && !editing && !createDialog.open && discussion.canLeave() && workflow.canLeave(),
     showCard,
