@@ -59,7 +59,7 @@ async function run(){
   assert.ok(traffic.filter(r=>r.name==="Alpha").every(r=>!r.cookie.includes(tokenB)));assert.ok(traffic.filter(r=>r.name==="Beta").every(r=>!r.cookie.includes(tokenA)));
   const blocked=await guestEval(beta.id,`fetch(${JSON.stringify(a+"/?cross=1")}).then(()=>false,()=>true)`);assert.equal(blocked,true);
   const alphaState=(await readState()).servers.find(s=>s.origin===a),[firstTab,secondTab]=alphaState.tabs;
-  await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Alpha"}).click();
+  await shell.locator("#server-menu").click();assert.ok(await shell.locator(".server-select").filter({hasText:"Alpha"}).locator("small").filter({hasText:a}).isVisible());await shell.locator(".server-select").filter({hasText:"Alpha"}).click();
   await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#tab-strip .tab").count(),2);
   // Drive the real exact-frame IPC with a synthetic user activation, but intercept
   // the OS browser handoff/confirmation in the isolated test harness only.
@@ -78,20 +78,29 @@ async function run(){
     const result=await shell.evaluate(()=>{
       const toolbar=document.querySelector("#toolbar"),plus=document.querySelector("#add-tab"),last=toolbar.querySelector("#tab-strip > .tab:last-of-type"),overlay=navigator.windowControlsOverlay;
       const bar=toolbar.getBoundingClientRect(),native=overlay?.getTitlebarAreaRect(),add=plus.getBoundingClientRect(),tab=last?.getBoundingClientRect();
-      return {title:document.querySelector("#app-title").textContent,plusLast:plus===document.querySelector("#tab-strip").lastElementChild,
+      return {duplicateTitle:!!document.querySelector("#app-title"),standaloneLayout:!!toolbar.querySelector("#layout-menu"),serverName:toolbar.querySelector("#server-name").textContent,serverOrigin:!!toolbar.querySelector("#server-origin"),title:document.title,plusLast:plus===document.querySelector("#tab-strip").lastElementChild,
         overlayVisible:overlay?.visible,overlayWidth:native?.width||0,overlayRight:native?native.x+native.width:0,barRight:bar.right,
         plusGap:tab?add.left-tab.right:0,sameLine:!tab||Math.abs(add.top-tab.top)<4,
         controlsClear:[...toolbar.querySelectorAll("button")].every(button=>{const r=button.getBoundingClientRect();return r.width===0||r.right<=bar.right+1||button.closest("#tab-strip")!==null;}),
-        accent:getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()};
+        divider:getComputedStyle(toolbar).borderBottom,captionDivider:getComputedStyle(document.body,"::before").borderBottom,accent:getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()};
     });
-    assert.equal(result.title,"Phara");assert.equal(result.plusLast,true);assert.ok(result.plusGap>=0&&result.plusGap<=8);assert.ok(result.sameLine);assert.ok(result.controlsClear);
+    assert.equal(result.divider,result.captionDivider);assert.ok(parseFloat(result.divider)>0&&parseFloat(result.divider)<=1);assert.match(result.divider,/px solid /);assert.equal(result.title,"Phara");assert.equal(result.duplicateTitle,false);assert.equal(result.standaloneLayout,false);assert.equal(result.serverOrigin,false);assert.equal(result.serverName,"Alpha");assert.equal(result.plusLast,true);assert.ok(result.plusGap>=0&&result.plusGap<=8);assert.ok(result.sameLine);assert.ok(result.controlsClear);
     if(process.platform==="win32"){assert.equal(result.overlayVisible,true,"real native window-controls overlay must be present");assert.ok(result.overlayWidth>0&&result.barRight<=result.overlayRight+1,"tab bar must clear native caption buttons");}
     return result;
   }
   assert.equal((await titlebarCheck()).accent,"#ff914d");
+  const screenshotDir=process.env.PHARA_SMOKE_SCREENSHOT_DIR;
+  if(screenshotDir)await shell.screenshot({path:path.join(screenshotDir,"compact-native-header-dark.png")});
   await guestEval(second.id,"document.documentElement.dataset.theme='light'");await waitFor(()=>shell.evaluate(()=>document.documentElement.dataset.theme==="light"));assert.equal((await titlebarCheck()).accent,"#b94a0a");
+  if(screenshotDir)await shell.screenshot({path:path.join(screenshotDir,"compact-native-header-light.png")});
   await guestEval(second.id,"document.documentElement.dataset.theme='dark'");await waitFor(()=>shell.evaluate(()=>document.documentElement.dataset.theme==="dark"));
-  console.log("PASS native titlebar overlay, Phara theme and plus adjacent to tabs");
+  console.log("PASS compact native titlebar, server name only, Phara theme and plus adjacent to tabs");
+  if(screenshotDir){
+    await shell.locator("#app-menu").click();
+    await shell.locator("#app-panel").waitFor();
+    await shell.screenshot({path:path.join(screenshotDir,"compact-native-header-menu.png")});
+    await shell.locator("#app-menu").click();
+  }
   console.log("Docking, reordering and resizing live views");
   // A hosted Windows runner may have a much smaller display than a developer's PC.
   // Keep the actual native content within its display when testing pointer capture.
@@ -121,7 +130,7 @@ async function run(){
   await drag(topGrip(secondTab.id),firstBox.x+2,firstBox.y+firstBox.height/2,async()=>assert.ok(await shell.locator("#drop-preview.insert").isVisible()));
   await waitGeometry(g=>orderIs(g,[secondTab.id,firstTab.id]));
   // The keyboard/menu reorder path is equally real and must preserve both live pages.
-  await shell.locator("#layout-menu").click();await shell.locator("#layout-later").click();await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
+  await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator("#layout-later").click();await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
   async function assertBounds(geometry){
     const viewData=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children.filter(v=>v.webContents).map(v=>({id:v.webContents.id,bounds:v.getBounds(),visible:v.getVisible()})));
     for(const [tab,guest] of [[firstTab,first],[secondTab,second]]){const pane=geometry.panes.find(item=>item.activeTabId===tab.id);const view=viewData.find(item=>item.id===guest.id);assert.ok(view,"existing guest view retained");if(pane){assert.deepEqual(view.bounds,pane.content);assert.equal(view.visible,true);}else assert.equal(view.visible,false);}
@@ -179,9 +188,9 @@ async function run(){
     await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-grip`),rect.x+rect.width/2,rect.y+rect.height/2,async()=>assert.match(await shell.locator("#drop-preview").textContent(),/Объединить/));
     await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
   }
-  await shell.locator("#layout-menu").click();await shell.locator('[data-dock-placement="right"]').click();
+  await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator('[data-dock-placement="right"]').click();
   const keyboardDock=await waitGeometry(g=>g.groups.length===2&&g.splitters[0]?.axis==="x");await assertBounds(keyboardDock);
-  await shell.locator("#layout-menu").click();await shell.locator("#layout-undock").click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
+  await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator("#layout-undock").click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
   assert.deepEqual((await guestFor(a,2)).map(g=>g.id).sort(),[first.id,second.id].sort(),"all docking operations keep original WebContents alive");
   console.log("PASS native drag reorder, four docking edges, real view bounds, min-size resize, keyboard resize, undock, merge and responsive restoration");
 

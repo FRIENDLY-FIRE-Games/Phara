@@ -70,6 +70,12 @@ try {
     assert.ok(railBounds&&headerBounds&&toggleBounds);
     assert.ok(Math.abs(toggleBounds.x+toggleBounds.width/2-(railBounds.x+railBounds.width-.5))<=1,"toggle center must lie on the vertical rail divider");
     assert.ok(Math.abs(toggleBounds.y+toggleBounds.height/2-(headerBounds.y+headerBounds.height-.5))<=1,"toggle center must lie on the actual horizontal header divider");
+    const brand=await page.locator(".rail-brand").boundingBox();
+    assert.ok(brand&&Math.abs(brand.y+brand.height-headerBounds.y-headerBounds.height)<=1,"logo line continues the real header divider");
+    assert.ok(Math.abs(brand.x-railBounds.x)<=1&&Math.abs(brand.width-(railBounds.width-1))<=1,"logo divider spans the complete rail");
+    const logoLine=await page.locator(".rail-brand").evaluate(brand=>getComputedStyle(brand).borderBottom);
+    const headerLine=await page.locator(".app-header").evaluate(header=>getComputedStyle(header).borderBottom);
+    assert.equal(logoLine,headerLine,"divider uses the same palette and thickness");
     const emoji=await page.locator("#current-space-emoji").boundingBox();
     assert.ok(emoji&&(toggleBounds.x>=emoji.x+emoji.width || toggleBounds.y+toggleBounds.height<=emoji.y || toggleBounds.y>=emoji.y+emoji.height),"the toggle must not overlap the current space icon");
   }
