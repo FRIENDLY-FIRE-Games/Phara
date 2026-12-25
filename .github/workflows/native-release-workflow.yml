@@ -83,9 +83,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'version failed' }
           npm --prefix clients/desktop ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+          if ($env:RUNNER_ENVIRONMENT -eq 'self-hosted') {
+            pwsh -NoLogo -NoProfile -NonInteractive -File clients/desktop/self-hosted-windows.ps1 -Action prepare-electron
+            if ($LASTEXITCODE -ne 0) { throw 'Verified Electron preparation failed' }
+          }
           npm --prefix clients/desktop test
           if ($LASTEXITCODE -ne 0) { throw 'signature tests failed' }
-          npm --prefix clients/desktop run package
+          if ($env:RUNNER_ENVIRONMENT -eq 'self-hosted') {
+            pwsh -NoLogo -NoProfile -NonInteractive -File clients/desktop/self-hosted-windows.ps1 -Action package
+          } else {
+            npm --prefix clients/desktop run package
+          }
           if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
           Get-Item clients/desktop/dist/Phara-Setup.exe
       - id: upload
