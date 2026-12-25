@@ -1430,6 +1430,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   });
 
   return {
+    canLeave: () => !state?.busy && !editing && !createDialog.open && discussion.canLeave() && workflow.canLeave(),
     showCard,
     setActive(next: boolean) {
       const entered = next && !active;

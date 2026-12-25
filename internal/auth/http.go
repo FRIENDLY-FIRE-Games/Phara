@@ -8,6 +8,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,7 @@ const activationEligibility = ` WHERE activation_hash = $1 AND activation_expire
 	))`
 
 func (s *Service) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/client-info", s.clientInfo)
 	for route, handler := range map[string]http.HandlerFunc{
 		"/api/auth/activation": s.activationDetails,
 		"/api/auth/activate":   s.activate,
@@ -410,6 +412,13 @@ func (s *Service) querySession(r *http.Request, db interface {
 	err := db.QueryRow(r.Context(), `SELECT a.id, a.email, a.is_first_admin AND w.mfa_verified, w.mfa_verified FROM phara_web_sessions w
 		JOIN phara_accounts a ON a.id = w.account_id WHERE w.token_hash = $1 AND w.expires_at > $2`,
 		hashToken(token), s.now()).Scan(&account.ID, &account.Email, &account.Admin, &account.MFA)
+	// An older native tab must not use a newer account's cookie after a
+	// different tab logs in. Omitted by legacy web/native clients.
+	if err == nil {
+		if bound := r.Header.Get("X-Phara-Account"); bound != "" && bound != strconv.FormatInt(account.ID, 10) {
+			return browserSession{}, pgx.ErrNoRows
+		}
+	}
 	return account, err
 }
 
@@ -417,8 +426,9 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 	if account, ok := s.requireAccount(w, r); ok {
 		respond(w, http.StatusOK, struct {
 			browserSession
-			TasksEnabled bool `json:"tasksEnabled"`
-		}{account, !s.tasksDisabled})
+			TasksEnabled bool  `json:"tasksEnabled"`
+			AccountID    int64 `json:"accountId"`
+		}{account, !s.tasksDisabled, account.ID})
 	}
 }
 
@@ -436,6 +446,11 @@ func (s *Service) requireAccount(w http.ResponseWriter, r *http.Request) (browse
 }
 
 func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Phara-Account") != "" {
+		if _, ok := s.requireAccount(w, r); !ok {
+			return
+		}
+	}
 	ctx := r.Context()
 	if token := s.cookieToken(r, "phara_session"); token != "" {
 		if _, err := s.db.Exec(ctx, `DELETE FROM phara_web_sessions WHERE token_hash = $1`, hashToken(token)); err != nil {

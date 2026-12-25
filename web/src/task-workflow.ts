@@ -302,6 +302,7 @@ export function setupTaskWorkflow(api: Request, onSaved: () => void) {
   });
 
   return {
+    canLeave: () => !state || (!state.busy && !state.dirty),
     setRoute(route?: string) {
       if (route === state?.route) return;
       state = route ? { route, busy: false, dirty: false } : undefined;

@@ -26,6 +26,7 @@ var errFirstAdmin = errors.New("first administrator already assigned to another 
 type Service struct {
 	db                  *pgxpool.Pool
 	origin              string
+	serverName          string
 	secure              bool
 	secrets             cipher.AEAD
 	passwordSlots       chan struct{}

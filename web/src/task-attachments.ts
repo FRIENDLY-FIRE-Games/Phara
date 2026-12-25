@@ -1,3 +1,4 @@
+import { nativeSessionHeaders } from "./native-session.js";
 export type TaskAttachment = { id: number; name: string; size: number; preview: boolean };
 
 function sizeLabel(size: number) {
@@ -45,7 +46,7 @@ export function taskAttachmentUpload(limit: number, submit: (file: File, feedbac
 export async function uploadTaskAttachment(route: string, file: File) {
   const response = await fetch(route, {
     method: "POST",
-    headers: { "X-Phara-Filename": encodeURIComponent(file.name) },
+    headers: nativeSessionHeaders({ "X-Phara-Filename": encodeURIComponent(file.name) }),
     body: file,
   });
   if (!response.ok) {

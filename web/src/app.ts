@@ -9,6 +9,8 @@ import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
 import { setupClientUpdates } from "./client-updates.js";
 import { setupSettingsPages } from "./settings-pages.js";
+import { setupNativeShell } from "./native-shell.js";
+import { bindNativeAccount, nativeAccountID, nativeSessionHeaders } from "./native-session.js";
 
 const readiness = document.querySelector<HTMLElement>("#status")!;
 const message = document.querySelector<HTMLElement>("#auth-message")!;
@@ -86,6 +88,7 @@ function clearRecovery() {
 }
 
 function show(view: HTMLElement) {
+  nativeShell.setSignedIn(view === account);
   clientUpdates.setSignedIn(view === account);
   taskNotifications.setSignedIn(view === account && tasksEnabled);
   if (view !== account) {
@@ -102,6 +105,7 @@ function show(view: HTMLElement) {
     spaceAudit.clear();
     teamView = undefined;
     spaceView = undefined;
+    bindNativeAccount();
   }
   for (const section of [login, registration, totp, activation, account, resetRequest, passwordRecovery, totpRecovery]) {
     section.hidden = section !== view;
@@ -116,15 +120,20 @@ class APIError extends Error {
 }
 
 async function api<T>(route: string, body?: Record<string, unknown>, method = body === undefined ? "GET" : "POST"): Promise<T> {
+  const sessionCheck = route === "session" || route === "/api/auth/session";
+  const headers = body === undefined ? undefined : { "Content-Type": "application/json" };
   const response = await fetch(route.startsWith("/") ? route : `/api/auth/${route}`, {
     method,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    headers: sessionCheck ? headers : nativeSessionHeaders(headers),
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
     signal: AbortSignal.timeout(10000),
   });
   const data = await response.json();
-  if (!response.ok) throw new APIError(response.status, data.error, data);
+  if (!response.ok) {
+    if (!sessionCheck && response.status === 401 && nativeAccountID() !== undefined) void revalidateNativeSession();
+    throw new APIError(response.status, data.error, data);
+  }
   return data as T;
 }
 
@@ -143,7 +152,7 @@ const workspace = setupWorkspaceView(view => {
   if (view === "documents") void library.refreshTaskLinks();
 });
 const settingsPages = setupSettingsPages();
-const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs);
+const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
 const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current));
 const library = new Library(api, () => workspace.open("documents", true), id => {
   workspace.open("tasks", true);
@@ -153,6 +162,47 @@ const clearDocumentSearch = setupDocumentSearch(api, (space, task) => openTaskFr
 const cliAccess = setupCLIAccess(api);
 const serverAudit = setupAudit("server-audit", api);
 const spaceAudit = setupAudit("space-audit", api);
+async function prepareCurrentTab() {
+  if (!tasks.canLeave()) {
+    message.textContent = "Сохраните или отмените незавершённые изменения задачи перед закрытием, выходом или обновлением.";
+    return false;
+  }
+  const allowed = await library.canLeave();
+  if (!allowed) message.textContent = "Дождитесь сохранения документа, прежде чем закрыть или обновить вкладку.";
+  return allowed;
+}
+let checkingNativeSession = false;
+async function revalidateNativeSession() {
+  if (checkingNativeSession || account.hidden || nativeAccountID() === undefined) return;
+  checkingNativeSession = true;
+  const expected = nativeAccountID();
+  try {
+    const session = await api<{accountId: number}>("session");
+    if (expected !== nativeAccountID() || account.hidden || session.accountId === expected) return;
+    if (await prepareCurrentTab()) window.location.reload();
+    else message.textContent = "Сеанс сменился в другой вкладке. Скопируйте несохранённый текст и отмените редактирование перед обновлением.";
+  } catch (error) {
+    if (error instanceof APIError && error.status === 401 && expected === nativeAccountID() && !account.hidden) {
+      if (await prepareCurrentTab()) {
+        login.reset(); totp.reset();
+        message.textContent = "Сеанс завершён. Войдите снова.";
+        await showLogin();
+      } else message.textContent = "Сеанс завершён. Сохраните копию незавершённых изменений перед выходом.";
+    }
+  } finally { checkingNativeSession = false; }
+}
+const nativeShell = setupNativeShell({
+  prepareLeave: prepareCurrentTab,
+  sessionInvalidated: () => void revalidateNativeSession(),
+  checkUpdates() {
+    if (!account.hidden) workspace.open("account-settings", true);
+    else message.textContent = "Войдите на сервер, чтобы проверить обновления приложения.";
+  },
+});
+if (nativeShell.available) {
+  window.addEventListener("focus", () => void revalidateNativeSession());
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) void revalidateNativeSession(); });
+}
 
 function showError(error: unknown, fallback: string) {
   if (error instanceof APIError) {
@@ -208,8 +258,9 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 }
 
 async function loadAccount() {
-  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean }>("session");
+  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number }>("session");
   if (recoveryToken || activationToken) return;
+  bindNativeAccount(nativeShell.available ? session.accountId : undefined);
   tasksEnabled = session.tasksEnabled !== false;
   for (const control of account.querySelectorAll<HTMLElement>("[data-task-feature]")) control.hidden = !tasksEnabled;
   workspace.setTasksEnabled(tasksEnabled);
@@ -220,6 +271,7 @@ async function loadAccount() {
   cliAccess.showAccount(session.admin);
   if (!document.querySelector<HTMLElement>("#cli-approval")!.hidden) workspace.open("account-settings");
   else if (documentLocation()) workspace.open("documents");
+  else if (nativeShell.newTab) workspace.open("spaces-directory");
   if (session.admin) serverAudit.show("/api/audit");
   if (session.admin) {
     void loadDomains();
@@ -236,7 +288,7 @@ async function loadAccount() {
   workspace.space();
   spaceSelect.replaceChildren();
   const link = documentLocation();
-  void loadSpaces(spaces, spaceLocation(), link).catch(error => {
+  void loadSpaces(spaces, spaceLocation(), link, nativeShell.newTab && !link).catch(error => {
     if (spaceView === spaces) {
       settingsPages.setSpace(false);
       showError(error, "Не удалось загрузить пространства.");
@@ -257,12 +309,13 @@ async function loadAccount() {
   });
 }
 
-async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentLocation) {
+async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentLocation, chooseSpace = false) {
   const [spaces, recent] = await Promise.all([api<Space[]>("/api/spaces"), spaceNavigation.preferredSpace()]);
   if (spaceView !== state) return;
   spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
   const candidate = preferred ?? recent;
-  if (spaces.some(space => space.id === candidate)) spaceSelect.value = String(candidate);
+  if (chooseSpace) spaceSelect.value = "";
+  else if (spaces.some(space => space.id === candidate)) spaceSelect.value = String(candidate);
   spaceNavigation.setSpaces(spaces);
   const accessible = link && spaces.some(space => space.id === link.spaceId && space.role);
   await loadSpace(state, "", accessible ? link : undefined);
@@ -684,8 +737,13 @@ async function endAccount(switching: boolean) {
   if (logout.disabled || switchAccount.disabled) return;
   logout.disabled = switchAccount.disabled = true;
   try {
-    if (!await library.canLeave()) return;
+    if (!await (nativeShell.available ? prepareCurrentTab() : library.canLeave())) return;
+    if (!await nativeShell.prepareSessionEnd()) {
+      message.textContent = "Не удалось сохранить все вкладки этого сервера. Завершите редактирование и повторите выход.";
+      return;
+    }
     await api("logout", {});
+    nativeShell.sessionEnded();
     // Never retain another account's password or session when returning to login.
     login.reset();
     totp.reset();

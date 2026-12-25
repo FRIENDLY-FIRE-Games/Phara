@@ -1,3 +1,4 @@
+import { nativeAccountID, nativeSessionHeaders } from "./native-session.js";
 import * as Y from "yjs";
 import { yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import type { JSONContent } from "@tiptap/core";
@@ -33,7 +34,7 @@ export class CollaborativeEditor {
   private timer?: number;
   private notify?: (status: SyncStatus) => void;
 
-  private constructor(private readonly url: string, readonly clientId: string, prefix: string, readonly generation: number, initial: Checkpoint) {
+  private constructor(private readonly url: string, readonly clientId: string, prefix: string, readonly generation: number, initial: Checkpoint, private readonly boundAccount?: number) {
     const update = decode(initial.update!);
     Y.applyUpdate(this.document, update, remote);
     this.serverVector = Y.encodeStateVectorFromUpdate(update);
@@ -47,9 +48,10 @@ export class CollaborativeEditor {
   static async open(path: string, identity: string, generation: number) {
     const client = crypto.randomUUID();
     const url = `${path}/sync?client=${client}&generation=${generation}`;
-    const initial = await fetchCheckpoint(url);
+    const boundAccount = nativeAccountID();
+    const initial = await fetchCheckpoint(url,undefined,boundAccount);
     if (!initial.update) throw new Error("sync");
-    return new CollaborativeEditor(url, client, devicePrefix(path, identity), generation, initial);
+    return new CollaborativeEditor(url, client, devicePrefix(path, identity), generation, initial, boundAccount);
   }
 
   get title() { return this.metadata.get("title") ?? ""; }
@@ -115,7 +117,7 @@ export class CollaborativeEditor {
 
   private releaseIfIdle = () => {
     if (this.dirty || this.reset || this.pending) return;
-    void fetch(this.url, { method: "DELETE", keepalive: true }).catch(() => {});
+    void fetch(this.url, { method: "DELETE", headers:nativeSessionHeaders(undefined,this.boundAccount), keepalive: true }).catch(() => {});
   };
 
   private readDeviceUpdates(prefix: string) {
@@ -214,7 +216,7 @@ export class CollaborativeEditor {
     try {
       const update = send ? Y.encodeStateAsUpdate(this.document, this.serverVector) : undefined;
       const query = send ? "" : `&after=${this.revision}`;
-      const snapshot = await fetchCheckpoint(this.url + query, update);
+      const snapshot = await fetchCheckpoint(this.url + query, update, this.boundAccount);
       if (this.closed) return false;
       if (snapshot.update) {
         const bytes = decode(snapshot.update);
@@ -246,7 +248,7 @@ export class CollaborativeEditor {
         this.report();
       } else if (error instanceof SyncError && error.status === 400) {
         this.report(false, "Сервер не принял изменение.");
-        await fetchCheckpoint(`${this.url}&after=${this.revision}`).catch(() => {});
+        await fetchCheckpoint(`${this.url}&after=${this.revision}`,undefined,this.boundAccount).catch(() => {});
       } else if (error instanceof SyncError && error.status === 429) {
         this.report(false, "Сервер занят. Повторяем сохранение.");
       } else {
@@ -316,11 +318,11 @@ export function deviceRecoveryCopies(path: string, identity: string, generation:
   return copies.sort((first, second) => second.savedAt - first.savedAt);
 }
 
-async function fetchCheckpoint(path: string, update?: Uint8Array): Promise<Checkpoint> {
+async function fetchCheckpoint(path: string, update?: Uint8Array, boundAccount?:number): Promise<Checkpoint> {
   const response = await fetch(path, {
     method: update ? "POST" : "GET",
     body: update ? new Uint8Array(update) : undefined,
-    headers: update ? { "Content-Type": "application/octet-stream" } : undefined,
+    headers: nativeSessionHeaders(update ? { "Content-Type": "application/octet-stream" } : undefined,boundAccount),
     cache: "no-store",
     signal: AbortSignal.timeout(3500),
   });
