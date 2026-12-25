@@ -860,6 +860,7 @@ func TestTaskCards(t *testing.T) {
 	t.Run("custom field filters", func(t *testing.T) { verifyTaskFieldFilters(t, ctx, db, request) })
 	t.Run("task timeline", func(t *testing.T) { verifyTaskTimeline(t, ctx, db, request) })
 	t.Run("task board fields", func(t *testing.T) { verifyTaskBoardFields(t, ctx, db, request) })
+	t.Run("task description mentions", func(t *testing.T) { verifyTaskDescriptionMentions(t, ctx, db, mux, request) })
 }
 
 func verifySpaceTimeZone(t *testing.T, request func(int, string, string, string) *httptest.ResponseRecorder) {

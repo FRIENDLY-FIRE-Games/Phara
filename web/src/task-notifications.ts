@@ -7,7 +7,7 @@ type TaskNotification = {
   commentId?: number;
   number: string;
   title: string;
-  kind: "assigned" | "status" | "comment" | "mention" | "deadline-soon" | "deadline-overdue";
+  kind: "assigned" | "status" | "comment" | "mention" | "description-mention" | "deadline-soon" | "deadline-overdue";
   deadlineDate?: string;
   createdAt: string;
   readAt: string | null;
@@ -32,11 +32,12 @@ const labels: Record<TaskNotification["kind"], string> = {
   status: "Изменился статус",
   comment: "Новый комментарий",
   mention: "Вас упомянули в комментарии",
+  "description-mention": "Вас упомянули в описании задачи",
   "deadline-soon": "Напоминание о сроке",
   "deadline-overdue": "Срок просрочен",
 };
 const symbols: Record<TaskNotification["kind"], string> = {
-  assigned: "→", status: "↔", comment: "≡", mention: "@", "deadline-soon": "◷", "deadline-overdue": "!",
+  assigned: "→", status: "↔", comment: "≡", mention: "@", "description-mention": "@", "deadline-soon": "◷", "deadline-overdue": "!",
 };
 const dateFormat = new Intl.DateTimeFormat("ru", { dateStyle: "medium", timeStyle: "short" });
 

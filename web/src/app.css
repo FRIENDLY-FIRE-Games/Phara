@@ -1584,3 +1584,6 @@ code {
 .person-mention-chip { display: inline; border-radius: .25rem; padding: 0 .2rem; background: var(--raised); color: var(--accent-hover); font-weight: 600; }
 .task-comment-mentions button { display: inline-flex; gap: .35rem; align-items: center; }
 #task-comment-list li > div:first-child > .person-avatar { margin-inline-end: .4rem; vertical-align: middle; }
+.task-description-person { color:var(--accent-hover); background:var(--accent-soft); padding:.08rem .25rem; border-radius:.25rem; overflow-wrap:anywhere; }
+.task-description-mention-summary { display:flex; flex-wrap:wrap; gap:.3rem; padding:.3rem 0; color:var(--muted); }
+.task-description-mention-summary[hidden] { display:none; }
