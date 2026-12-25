@@ -246,7 +246,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const fieldFiltersPanel = setupTaskFieldFilters(fieldFilters => {
     void run(scope => loadPage(scope, undefined, { fieldFilters }), "Не удалось применить фильтр по полю.", fieldFiltersPanel.message);
   });
-  const controls = [refresh, more, titleInput, statusInput, quickStatus, assigneeInput, filter, mineFilter, watchButton, muteNotifications, archiveFilter, archiveButton, assigneeFilter,
+  const controls = [refresh, more, createInput, titleInput, statusInput, quickStatus, assigneeInput, filter, mineFilter, watchButton, muteNotifications, archiveFilter, archiveButton, assigneeFilter,
     documentQuery, createKind, createChild, createOpen, createClose, createAssignee, createStart, createEnd, inlineMore, inlineCancel, editOpen, editCancel,
     ...viewPanel.controls, ...createParent.controls, ...editParent.controls, ...dependencies.controls,
     ...[settings, create, edit, documentSearch, parentForm].map(form => form.querySelector<HTMLButtonElement>('button[type="submit"]')!)];
