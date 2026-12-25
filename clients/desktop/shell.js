@@ -145,7 +145,7 @@ function showPreview(target){
 }
 function releaseGesture(g){
   try{if(document.body.hasPointerCapture(g.pointerId))document.body.releasePointerCapture(g.pointerId);}catch{}
-  document.body.classList.remove("dock-dragging","dock-resizing");delete document.body.dataset.resizeAxis;showPreview(null);
+  document.body.classList.remove("dock-dragging","dock-resizing");delete document.body.dataset.resizeAxis;delete document.body.dataset.dockCapture;showPreview(null);
 }
 function cancelGesture(){const g=gesture;if(!g)return;gesture=null;releaseGesture(g);void g.ready.catch(()=>{}).then(()=>api.setDrag(false)).catch(()=>{});}
 function beginGesture(event){
@@ -158,7 +158,7 @@ function beginGesture(event){
   document.body.classList.add(grip?"dock-dragging":"dock-resizing");if(split)document.body.dataset.resizeAxis=split.axis;
   // Native guests occupy independent child views, so hide them during capture.
   // Their webContents, DOM, sessions and unsaved edits remain alive.
-  g.ready=api.setDrag(true);void g.ready.catch(error=>{if(gesture===g){cancelGesture();showMessage(human(error));}});
+  g.ready=api.setDrag(true);void g.ready.then(()=>{if(gesture===g)document.body.dataset.dockCapture="ready";}).catch(error=>{if(gesture===g){cancelGesture();showMessage(human(error));}});
 }
 function moveGesture(event){
   const g=gesture;if(!g||event.pointerId!==g.pointerId)return;event.preventDefault();
@@ -175,11 +175,12 @@ async function finishGesture(event){
     await g.ready;
     if(g.kind==="tab"&&g.moved&&g.target&&!g.target.blocked)await api.moveTab(g.serverId,g.tabId,g.target.group,g.target.placement,g.target.index);
     else if(g.kind==="split"&&g.moved)await api.resizeSplit(g.serverId,g.splitId,g.ratio);
-  }catch(error){showMessage(human(error));}finally{setWorking(false);await api.setDrag(false).catch(()=>{});}
+  }catch(error){showMessage(human(error));}finally{await api.setDrag(false).catch(()=>{});setWorking(false);}
   if(g.kind==="tab"&&!g.moved)void run(async()=>{await api.selectTab(g.serverId,g.tabId);await choosePanel("layout");});
 }
 document.addEventListener("pointerdown",beginGesture);document.addEventListener("pointermove",moveGesture);document.addEventListener("pointerup",event=>void finishGesture(event));
-document.addEventListener("pointercancel",cancelGesture);document.addEventListener("lostpointercapture",()=>{if(gesture)cancelGesture();});
+document.addEventListener("pointercancel",event=>{if(gesture?.pointerId===event.pointerId)cancelGesture();});
+document.addEventListener("lostpointercapture",event=>{if(event.target===document.body&&gesture?.pointerId===event.pointerId)cancelGesture();});
 document.addEventListener("click",event=>{if(event.detail>0&&performance.now()<suppressClickUntil&&event.target.closest("[data-dock-tab],[data-split-id]")){event.preventDefault();event.stopImmediatePropagation();}},true);
 function render(){
   const server=active();document.documentElement.dataset.theme=state.theme==="light"?"light":"dark";
@@ -224,7 +225,15 @@ function render(){
   else if(server&&!hasPage()&&!panel)void choosePanel("connection");
   else if(hasPage()&&panel==="connection")void choosePanel(null);
 }
-api.onState(value=>{state=value;render();});
+// Keep the gesture's originating DOM, including the focused grip, attached while
+// native guest visibility changes publish new shell state. Rebuilding the dock
+// here can cause Windows to lose the captured pointer when focus is transferred.
+api.onState(value=>{
+  state=value;
+  if(gesture&&(value.prepareFocus||(gesture.confirmed&&!value.dragging)))cancelGesture();
+  if(gesture&&value.dragging)gesture.confirmed=true;
+  if(!gesture)render();
+});
 $("app-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="app"?null:"app")));
 $("server-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="servers"&&active()?null:"servers")));
 $("layout-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="layout"?null:"layout")));
@@ -247,5 +256,5 @@ function captionGeometry(){
   const rect=navigator.windowControlsOverlay?.getTitlebarAreaRect();
   if(rect?.width>0){$("toolbar").style.width=`${rect.width}px`;$("toolbar").style.marginLeft=`${rect.x}px`;}
 }
-navigator.windowControlsOverlay?.addEventListener("geometrychange",captionGeometry);window.addEventListener("resize",captionGeometry);captionGeometry();
+navigator.windowControlsOverlay?.addEventListener("geometrychange",captionGeometry);window.addEventListener("resize",()=>{if(gesture)cancelGesture();captionGeometry();});captionGeometry();
 api.getState().then(value=>{state=value;render();}).catch(error=>showMessage(human(error)));

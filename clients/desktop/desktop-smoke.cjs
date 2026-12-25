@@ -80,17 +80,28 @@ async function run(){
   await guestEval(second.id,"document.documentElement.dataset.theme='dark'");await waitFor(()=>shell.evaluate(()=>document.documentElement.dataset.theme==="dark"));
   console.log("PASS native titlebar overlay, Phara theme and plus adjacent to tabs");
   console.log("Docking, reordering and resizing live views");
+  // A hosted Windows runner may have a much smaller display than a developer's PC.
+  // Keep the actual native content within its display when testing pointer capture.
+  const fullSize=await app.evaluate(({BrowserWindow,screen})=>{
+    const win=BrowserWindow.getAllWindows()[0],work=screen.getDisplayMatching(win.getBounds()).workAreaSize;
+    const size=[Math.min(984,work.width-40),Math.min(688,work.height-80)];win.setContentSize(...size);win.center();return size;
+  });
+  console.log("Native viewport",fullSize,await shell.evaluate(()=>[innerWidth,innerHeight]));
+  await waitFor(()=>shell.evaluate(([width,height])=>Math.abs(innerWidth-width)<=2&&Math.abs(innerHeight-height)<=2,fullSize));
   const waitGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return !state.busy&&!state.dragging&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
   const topOrder=geometry=>geometry.groups.find(group=>group.primary).tabs;
   const orderIs=(geometry,order)=>JSON.stringify(topOrder(geometry))===JSON.stringify(order);
   async function drag(from,x,y,preview){
-    const box=await from.boundingBox();assert.ok(box,"drag control is visible");
+    const origin=await from.elementHandle(),box=await origin.boundingBox();assert.ok(box,"drag control is visible");
     await shell.mouse.move(box.x+box.width/2,box.y+box.height/2);await shell.mouse.down();
     try{
-      await waitFor(async()=>(await readState()).dragging);await shell.mouse.move(x,y,{steps:7});
+      await waitFor(async()=>(await readState()).dragging&&await shell.evaluate(()=>document.body.dataset.dockCapture==="ready"));
+      assert.ok(await origin.evaluate(element=>element.isConnected),"native state notification must not detach the captured grip");
+      assert.ok(await shell.evaluate(({x,y})=>x>=0&&y>=0&&x<innerWidth&&y<innerHeight,{x,y}),`drop coordinates ${x},${y} must be inside native content`);
+      await shell.mouse.move(x,y,{steps:7});
       await shell.locator("#drop-preview:not([hidden])").waitFor();
       if(preview)await preview();
-    }finally{await shell.mouse.up();}
+    }catch(error){console.error("Drag failure",{from:box,target:{x,y},state:(await readState()).dragging,renderer:await shell.evaluate(()=>({capture:document.body.dataset.dockCapture,classes:document.body.className,viewport:[innerWidth,innerHeight]}))});throw error;}finally{await shell.mouse.up();await origin.dispose();}
   }
   const topGrip=id=>shell.locator(`#tab-strip [data-tab-id="${id}"] .tab-grip`);
   const firstBox=await shell.locator(`#tab-strip [data-tab-id="${firstTab.id}"]`).boundingBox();
@@ -139,7 +150,7 @@ async function run(){
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(430,540));
   const compact=await waitGeometry(g=>g.collapsed&&g.groups.length===2&&g.panes.length===1);await assertBounds(compact);
   const narrowChrome=await shell.evaluate(()=>{const r=navigator.windowControlsOverlay?.getTitlebarAreaRect();return {bar:document.querySelector("#toolbar").getBoundingClientRect().right,right:r?r.x+r.width:innerWidth};});assert.ok(narrowChrome.bar<=narrowChrome.right+1,"narrow titlebar must avoid caption controls");
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(1280,850));
+  await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setContentSize(...size),fullSize);
   const expanded=await waitGeometry(g=>!g.collapsed&&g.panes.length===2);await assertBounds(expanded);
   // A tab can be returned with its visible handle, or with a drag to the top strip.
   await shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-undock`).click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
@@ -148,6 +159,7 @@ async function run(){
   const topBox=await shell.locator("#tab-strip").boundingBox();await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-grip`),topBox.x+topBox.width-10,topBox.y+topBox.height/2);
   await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
   for(const edge of ["top","bottom"]){
+    console.log(`Docking ${edge} and dragging back to the primary pane`);
     docked=await dockEdge(edge);await assertBounds(docked);
     const targetPane=docked.panes.find(p=>p.primary),rect=targetPane.content;
     // Drop in the centre of the primary pane to merge the groups (not close either document).
