@@ -106,6 +106,7 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
   let current: State | undefined;
   let pageVisible = true;
   let showResult = false;
+  let workspaceBusy = false;
 
   const isCurrent = (state: State) => pageVisible && current === state;
 
@@ -225,12 +226,12 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
     previewPanel.hidden = !state?.preview;
     resultPanel.hidden = !run;
     resume.hidden = !waiting || !state?.scope.editor || Boolean(state.preview);
-    resume.disabled = Boolean(state?.busy);
+    resume.disabled = workspaceBusy || Boolean(state?.busy);
     reload.hidden = !state?.failed || Boolean(state.preview);
     readOnly.hidden = !waiting || Boolean(state?.scope.editor);
-    reload.disabled = Boolean(state?.busy);
-    confirm.disabled = cancel.disabled = Boolean(state?.busy);
-    const holdSelection = !state?.catalog || Boolean(state.busy || state.preview || waiting);
+    reload.disabled = workspaceBusy || Boolean(state?.busy);
+    confirm.disabled = cancel.disabled = workspaceBusy || Boolean(state?.busy);
+    const holdSelection = workspaceBusy || !state?.catalog || Boolean(state.busy || state.preview || waiting);
     allInput.disabled = Boolean(holdSelection);
     selectAll.disabled = !canChoose || Boolean(holdSelection);
     selectAll.checked = allInput.checked;
@@ -420,5 +421,5 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
     }
   });
 
-  return { render, selectionCell, renderControls };
+  return { render, selectionCell, renderControls, setBusy(value: boolean) { workspaceBusy = value; renderControls(); } };
 }
