@@ -6,6 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.ArrayList;
+import java.util.List;
 
 public class ReleaseVerifierTest {
     @Test public void signedManifestAndExactPackage() throws Exception {
@@ -21,7 +23,15 @@ public class ReleaseVerifierTest {
         ReleaseVerifier valid=new ReleaseVerifier("android","1.0.7",7,data.length,hash,sig,path);
         valid.validate("1.0.7",6,pub);
         ByteArrayOutputStream out=new ByteArrayOutputStream();
-        valid.copyVerified(new ByteArrayInputStream(data),out);
+        List<String> stages=new ArrayList<>();
+        // Force irregular short reads to represent bytes actually downloaded.
+        InputStream chunked=new ByteArrayInputStream(data) {
+            @Override public synchronized int read(byte[] b,int off,int len) {
+                return super.read(b,off,Math.min(4,len));
+            }
+        };
+        valid.copyVerified(chunked,out,read -> stages.add("bytes:"+read),() -> stages.add("verifying"));
+        assertEquals(List.of("bytes:4","bytes:8","bytes:12","bytes:13","verifying"),stages);
         assertArrayEquals(data,out.toByteArray());
         assertThrows(SecurityException.class, () -> valid.validate("1.0.7",7,pub));
         assertThrows(SecurityException.class, () -> valid.validate("1.0.8",6,pub));

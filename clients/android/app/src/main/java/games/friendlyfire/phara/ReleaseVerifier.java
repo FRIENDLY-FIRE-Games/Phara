@@ -7,6 +7,7 @@ import java.security.MessageDigest;
 import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
+import java.util.function.LongConsumer;
 
 final class ReleaseVerifier {
     static final long MAX_SIZE = 512L * 1024 * 1024;
@@ -33,6 +34,9 @@ final class ReleaseVerifier {
         if (!verifier.verify(Base64.getDecoder().decode(signature))) throw new SecurityException("invalid signature");
     }
     void copyVerified(InputStream from, OutputStream to) throws Exception {
+        copyVerified(from,to,received -> {},() -> {});
+    }
+    void copyVerified(InputStream from, OutputStream to, LongConsumer progress, Runnable verifying) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         byte[] buffer = new byte[64 * 1024];
         long read = 0;
@@ -42,7 +46,9 @@ final class ReleaseVerifier {
             if (read > size) throw new SecurityException("oversized package");
             digest.update(buffer, 0, n);
             to.write(buffer, 0, n);
+            progress.accept(read);
         }
+        verifying.run();
         if (read != size || !MessageDigest.isEqual(digest.digest(), parseHex(sha256))) throw new SecurityException("invalid package");
     }
     private static byte[] parseHex(String hex) {

@@ -2,9 +2,29 @@ type Platform = "windows" | "android";
 type NativeInfo = { platform: Platform; version: string; build: number };
 type Release = NativeInfo & { downloadPath: string };
 type InstallResult = { status: "started" | "cancelled" | "permission" };
+const progressLabels = {
+  checking: "Проверяем доступное обновление…",
+  confirming: "Ожидаем подтверждения установки…",
+  downloading: "Скачиваем обновление…",
+  verifying: "Проверяем целостность и подпись пакета…",
+  ready: "Пакет проверен. Всё готово к установке.",
+  installing: "Запускаем системный установщик…",
+} as const;
+type Stage = keyof typeof progressLabels;
+type InstallProgress = { stage: Stage; received?: number; total?: number };
+function progressEvent(value: unknown): value is InstallProgress {
+  if (!value || typeof value !== "object") return false;
+  const stage = (value as InstallProgress).stage;
+  return typeof stage === "string" && Object.prototype.hasOwnProperty.call(progressLabels,stage);
+}
+function byteLabel(value: number) {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toLocaleString("ru",{maximumFractionDigits:1})} МБ`;
+  if (value >= 1_000) return `${(value / 1_000).toLocaleString("ru",{maximumFractionDigits:1})} КБ`;
+  return `${value} Б`;
+}
 type NativeBridge = {
   getInfo(): Promise<NativeInfo>;
-  install(version: string): Promise<InstallResult>;
+  install(version: string, onProgress?: (progress: unknown) => void): Promise<InstallResult>;
 };
 type AndroidBridge = { postMessage(message: string): void; onmessage?: (event: MessageEvent<string>) => void };
 type API = <T>(route: string) => Promise<T>;
@@ -14,27 +34,38 @@ function bridge(): NativeBridge | undefined {
   if (native.pharaNative) return native.pharaNative;
   const android = native.pharaAndroid;
   if (!android) return;
-  const pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void; timer: number }>();
+  const pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void; timer: number; onProgress?: (progress: unknown) => void; refreshTimeout(): void }>();
   android.onmessage = event => {
     try {
-      const response = JSON.parse(event.data) as { id: string; result?: unknown; error?: string };
+      const response = JSON.parse(event.data) as { id: string; result?: unknown; error?: string; progress?: unknown };
       const entry = pending.get(response.id);
       if (!entry) return;
+      if (response.progress !== undefined) {
+        if (progressEvent(response.progress)) {
+          entry.refreshTimeout();
+          entry.onProgress?.(response.progress);
+        }
+        return; // A progress update is not the final install response.
+      }
       pending.delete(response.id);
       window.clearTimeout(entry.timer);
       if (response.error) entry.reject(new Error(response.error));
       else entry.resolve(response.result);
     } catch { /* An invalid response cannot launch an installation. */ }
   };
-  function call<T>(action: string, version?: string): Promise<T> {
+  function call<T>(action: string, version?: string, onProgress?: (progress: unknown) => void): Promise<T> {
     return new Promise((resolve, reject) => {
       const id = crypto.randomUUID();
-      const timer = window.setTimeout(() => { pending.delete(id); reject(new Error("timeout")); }, action === "install" ? 600_000 : 5_000);
-      pending.set(id, { resolve: value => resolve(value as T), reject, timer });
-      android!.postMessage(JSON.stringify({ id, action, version }));
+      const timeout = () => window.setTimeout(() => { pending.delete(id); reject(new Error("timeout")); }, action === "install" ? 600_000 : 5_000);
+      const entry = {
+        resolve: (value: unknown) => resolve(value as T), reject, timer: timeout(), onProgress,
+        refreshTimeout() { window.clearTimeout(entry.timer); entry.timer = timeout(); },
+      };
+      pending.set(id,entry);
+      android!.postMessage(JSON.stringify({ id, action, version, progress: Boolean(onProgress) }));
     });
   }
-  return { getInfo: () => call<NativeInfo>("info"), install: version => call<InstallResult>("install", version) };
+  return { getInfo: () => call<NativeInfo>("info"), install: (version,onProgress) => call<InstallResult>("install", version,onProgress) };
 }
 
 function validRelease(value: Release, platform: Platform) {
@@ -55,6 +86,10 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
   const noticeStatus = document.querySelector<HTMLElement>("#client-update-notice-status")!;
   const noticeInstall = document.querySelector<HTMLButtonElement>("#client-update-now")!;
   const later = document.querySelector<HTMLButtonElement>("#client-update-later")!;
+  const meters = ["#client-update-progress", "#client-update-notice-progress"].map(selector => {
+    const container = document.querySelector<HTMLElement>(selector)!;
+    return {container, meter: container.querySelector<HTMLProgressElement>("progress")!, label: container.querySelector<HTMLElement>("span")!};
+  });
   let active = false;
   let generation = 0;
   let checking = false;
@@ -63,6 +98,44 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
   let info: NativeInfo | undefined;
   let release: Release | undefined;
   let dismissed = "";
+  let showFailure = false;
+  let attempt = 0;
+  let progressStage: Stage | undefined;
+
+  function setStatus(message: string) {
+    if (status.textContent !== message) status.textContent = message;
+    if (noticeStatus.textContent !== message) noticeStatus.textContent = message;
+  }
+  function showProgress(progress: InstallProgress) {
+    progressStage = progress.stage;
+    setStatus(progressLabels[progress.stage]);
+    const {received,total} = progress;
+    const determinate = progress.stage === "downloading" && typeof received === "number" && typeof total === "number" &&
+      Number.isSafeInteger(received) && Number.isSafeInteger(total) && total > 0 && received >= 0 && received <= total;
+    for (const {container,meter,label} of meters) {
+      container.hidden = false;
+      if (determinate) {
+        meter.max = total;
+        meter.value = received;
+        const percent = Math.floor(received / total * 100);
+        label.textContent = `${percent}% · ${byteLabel(received)} / ${byteLabel(total)}`;
+        meter.setAttribute("aria-valuetext",label.textContent);
+      } else {
+        meter.removeAttribute("value");
+        meter.removeAttribute("aria-valuetext");
+        label.textContent = "";
+      }
+    }
+  }
+  function clearProgress() {
+    progressStage = undefined;
+    for (const {container,meter,label} of meters) {
+      container.hidden = true;
+      meter.removeAttribute("value");
+      meter.removeAttribute("aria-valuetext");
+      label.textContent = "";
+    }
+  }
 
   function dismissalKey() { return `phara-update-later:${info?.platform ?? ""}:${info?.version ?? ""}`; }
   function isDismissed(version: string) {
@@ -72,13 +145,14 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
   function render() {
     panel.hidden = !active;
     checkButton.hidden = !native;
+    checkButton.disabled = checking || installing;
     installers.hidden = Boolean(native);
     const available = active && info && release && release.build > info.build;
     settingsInstall.hidden = !native || !available;
     settingsInstall.disabled = installing;
     noticeInstall.disabled = installing;
     later.disabled = installing;
-    notice.hidden = !available || isDismissed(release!.version);
+    notice.hidden = !available || (!installing && !showFailure && isDismissed(release!.version));
     if (available) noticeVersion.textContent = `${info!.version} → ${release!.version}`;
   }
   async function getRelease(platform: Platform) {
@@ -133,25 +207,42 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
     installing = true;
     const run = generation;
     const version = release.version;
-    noticeStatus.textContent = status.textContent = `Проверяем и загружаем версию ${version}…`;
+    const currentAttempt = ++attempt;
+    showFailure = false;
+    // Older clients cannot send progress yet. Keep the indicator indeterminate
+    // until the native bridge reports actual received bytes and a signed size.
+    showProgress({stage:"checking"});
+    setStatus(`Подготавливаем обновление ${version}…`);
     render();
     try {
-      if (!await canInstall()) {
-        noticeStatus.textContent = status.textContent = "Сначала сохраните изменения в документе.";
+      const allowed = await canInstall();
+      if (!active || generation !== run) return;
+      if (!allowed) {
+        setStatus("Сначала сохраните изменения в документе.");
         return;
       }
+      const result = await native.install(version, progress => {
+        if (active && generation === run && installing && currentAttempt === attempt && progressEvent(progress)) showProgress(progress);
+      });
       if (!active || generation !== run) return;
-      const result = await native.install(version);
-      if (!active || generation !== run) return;
-      noticeStatus.textContent = status.textContent = result.status === "started" ? "Следуйте указаниям установщика."
+      if (!["started","permission","cancelled"].includes(result?.status)) throw new Error("invalid-install-result");
+      setStatus(result.status === "started" ? "Установщик открыт. Следуйте его указаниям."
         : result.status === "permission" ? "Разрешите установку приложений из Phara и повторите обновление."
-        : "Обновление отложено.";
+        : "Обновление отложено.");
       if (result.status === "started") dismissed = version;
-    } catch {
-      if (active && generation === run) noticeStatus.textContent = status.textContent = "Не удалось установить обновление. Проверьте подключение и повторите.";
+    } catch (error) {
+      if (active && generation === run) {
+        showFailure = true;
+        setStatus(error instanceof Error && error.message.includes("session-expired") ? "Войдите в аккаунт снова, чтобы обновить приложение."
+          : progressStage === "verifying" ? "Не удалось проверить пакет обновления. Установка не запущена. Попробуйте ещё раз."
+          : progressStage === "downloading" ? "Не удалось загрузить обновление. Проверьте подключение и повторите."
+          : progressStage === "ready" || progressStage === "installing" ? "Не удалось запустить установщик. Попробуйте ещё раз."
+          : "Не удалось установить обновление. Проверьте подключение и повторите.");
+      }
     } finally {
       if (generation === run) {
         installing = false;
+        clearProgress();
         render();
       }
     }
@@ -162,6 +253,7 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
   later.addEventListener("click", () => {
     if (!release || installing) return;
     dismissed = release.version;
+    showFailure = false;
     try { localStorage.setItem(dismissalKey(), release.version); } catch { /* The current session still remembers. */ }
     render();
   });
@@ -175,6 +267,8 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
       window.clearInterval(timer);
       release = info = undefined;
       dismissed = "";
+      showFailure = false;
+      clearProgress();
       installers.replaceChildren();
       noticeStatus.textContent = status.textContent = "";
       render();

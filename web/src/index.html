@@ -695,6 +695,9 @@
                 <section id="client-updates" class="surface" hidden>
                   <h2>Приложения и обновления</h2>
                   <p id="client-update-status" role="status"></p>
+                  <div id="client-update-progress" class="client-update-progress" hidden>
+                    <progress aria-label="Ход обновления"></progress><span></span>
+                  </div>
                   <div id="client-installers"></div>
                   <div class="client-update-actions">
                     <button id="client-check-updates" type="button" hidden>Проверить обновления</button>
@@ -1025,6 +1028,9 @@
           <strong>Доступно обновление Phara</strong>
           <p id="client-update-versions" aria-live="polite"></p>
           <p id="client-update-notice-status" role="status"></p>
+          <div id="client-update-notice-progress" class="client-update-progress" hidden>
+            <progress aria-label="Ход обновления"></progress><span></span>
+          </div>
           <div class="client-update-actions">
             <button id="client-update-now" type="button">Обновить</button>
             <button id="client-update-later" type="button" class="button-quiet">Позже</button>
