@@ -72,7 +72,7 @@ func validDocumentNode(node documentNode, depth int) bool {
 				return false
 			}
 		}
-	case "horizontalRule", "image":
+	case "horizontalRule", "image", "userMention":
 		return len(node.Content) == 0
 	case "doc", "blockquote", "bulletList", "orderedList", "listItem",
 		"table", "tableCell", "tableHeader", "taskList", "taskItem":
@@ -87,7 +87,7 @@ func validDocumentNode(node documentNode, depth int) bool {
 		var allowed bool
 		switch node.Type {
 		case "paragraph", "heading":
-			allowed = child.Type == "text" || child.Type == "hardBreak"
+			allowed = child.Type == "text" || child.Type == "hardBreak" || child.Type == "userMention"
 		case "codeBlock":
 			allowed = child.Type == "text" && len(child.Marks) == 0
 		case "bulletList", "orderedList":
@@ -117,6 +117,9 @@ func validDocumentNode(node documentNode, depth int) bool {
 }
 
 func validNodeAttributes(node documentNode) bool {
+	if node.Type == "userMention" {
+		return validPersonMentionAttrs(node.Attrs)
+	}
 	if node.Type == "tableCell" || node.Type == "tableHeader" {
 		return validTableCellAttributes(node)
 	}

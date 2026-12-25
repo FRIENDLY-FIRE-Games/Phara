@@ -154,7 +154,7 @@ try {
   const bounds = await popup.boundingBox();
   assert.ok(bounds && bounds.x>=0 && bounds.x+bounds.width<=390 && bounds.y+bounds.height<=844,"popup must fit mobile viewport");
   const [unreadResponse] = await Promise.all([
-    b.page.waitForResponse(item => item.url().includes("/api/task-notifications?unread=1")),
+    b.page.waitForResponse(item => item.url().includes("/api/content-notifications?unread=1")),
     b.page.locator("#task-notification-popup-filter").check(),
   ]);
   assert.ok(unreadResponse.ok());
@@ -237,7 +237,7 @@ try {
   await b.page.locator("#task-notification-popup-filter").check();
   await b.page.locator("#task-notification-popover-list .unread button").filter({hasText:card.number}).first().waitFor();
   const [bulkRead] = await Promise.all([
-    b.page.waitForResponse(result => result.url() === origin+"/api/task-notifications/read-all" && result.request().method()==="PUT"),
+    b.page.waitForResponse(result => result.url() === origin+"/api/content-notifications/read-all" && result.request().method()==="PUT"),
     b.page.locator("#task-notification-popup-read-all").click(),
   ]);
   assert.ok(bulkRead.ok());

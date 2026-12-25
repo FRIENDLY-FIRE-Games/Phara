@@ -3,17 +3,19 @@ import { taskDateLabel } from "./task-fields.js";
 type TaskNotification = {
   id: number;
   spaceId: number;
-  taskId: number;
+  source: "task" | "document";
+  taskId?: number;
+  documentId?: number;
   commentId?: number;
-  number: string;
+  number?: string;
   title: string;
-  kind: "assigned" | "status" | "comment" | "mention" | "deadline-soon" | "deadline-overdue";
+  kind: "assigned" | "status" | "comment" | "mention" | "deadline-soon" | "deadline-overdue" | "document-mention";
   deadlineDate?: string;
   createdAt: string;
   readAt: string | null;
 };
 
-type NotificationPage = { unread: number; notifications?: TaskNotification[]; next: number | null };
+type NotificationPage = { unread: number; notifications?: TaskNotification[]; next: string | null };
 type API = <T>(route: string, body?: Record<string, unknown>, method?: string) => Promise<T>;
 type Surface = {
   root: HTMLElement;
@@ -26,8 +28,10 @@ type Surface = {
   feedback: HTMLElement;
 };
 
-const route = "/api/task-notifications";
+const route = "/api/content-notifications";
+const noteKey = (note: TaskNotification) => `${note.source}:${note.id}`;
 const labels: Record<TaskNotification["kind"], string> = {
+  "document-mention": "Вас упомянули в документе",
   assigned: "Вас назначили исполнителем",
   status: "Изменился статус",
   comment: "Новый комментарий",
@@ -36,11 +40,11 @@ const labels: Record<TaskNotification["kind"], string> = {
   "deadline-overdue": "Срок просрочен",
 };
 const symbols: Record<TaskNotification["kind"], string> = {
-  assigned: "→", status: "↔", comment: "≡", mention: "@", "deadline-soon": "◷", "deadline-overdue": "!",
+  assigned: "→", status: "↔", comment: "≡", mention: "@", "deadline-soon": "◷", "deadline-overdue": "!", "document-mention": "@",
 };
 const dateFormat = new Intl.DateTimeFormat("ru", { dateStyle: "medium", timeStyle: "short" });
 
-export function setupTaskNotifications(api: API, openTask: (space: number, task: number, comment: number | undefined, current: () => boolean) => Promise<void>) {
+export function setupTaskNotifications(api: API, openTask: (space: number, task: number, comment: number | undefined, current: () => boolean) => Promise<void>, openDocument: (space: number, id: number, current: () => boolean) => Promise<void>) {
   const badge = document.querySelector<HTMLElement>("#task-notification-count")!;
   const shortcut = document.querySelector<HTMLButtonElement>("#task-notification-toggle")!;
   const control = document.querySelector<HTMLElement>("#task-notification-control")!;
@@ -65,7 +69,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
   let unread = 0;
   let unreadOnly = false;
   let notes: TaskNotification[] = [];
-  let next: number | null = null;
+  let next: string | null = null;
   let loaded = false;
   let loading = false;
   let mutating = false;
@@ -107,7 +111,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
     } catch { /* The full list has its own error message and retry. */ }
   }
 
-  async function load(before?: number, source?: Surface) {
+  async function load(before?: string, source?: Surface) {
     if (!signedIn || !visible() || mutating) return;
     const request = ++listRequest;
     const counter = ++countRequest;
@@ -124,15 +128,15 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
       if (countRequest === counter) unread = page.unread;
       const items = page.notifications ?? [];
       if (before !== undefined) {
-        const existing = new Set(notes.map(note => note.id));
-        notes = [...notes, ...items.filter(note => !existing.has(note.id))];
+        const existing = new Set(notes.map(noteKey));
+        notes = [...notes, ...items.filter(note => !existing.has(noteKey(note)))];
       } else notes = items;
       next = page.next;
       loaded = true;
       loading = false;
       renderList();
       if (before !== undefined && source && items.length && !source.root.hidden) {
-        source.list.querySelector<HTMLButtonElement>(`[data-notification-id="${items[0].id}"] button`)?.focus();
+        source.list.querySelector<HTMLButtonElement>(`[data-notification-id="${noteKey(items[0])}"] button`)?.focus();
       }
     } catch {
       if (listRequest === request) feedback = "Не удалось загрузить уведомления.";
@@ -150,7 +154,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
     const taskNumber = document.createElement("span");
     const event = document.createElement("span");
     const time = document.createElement("time");
-    row.dataset.notificationId = String(note.id);
+    row.dataset.notificationId = noteKey(note);
     row.dataset.kind = note.kind;
     row.classList.toggle("unread", note.readAt === null);
     button.type = "button";
@@ -159,7 +163,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
     icon.setAttribute("aria-hidden", "true");
     content.className = "notification-copy";
     taskNumber.className = "notification-task-number";
-    taskNumber.textContent = `${note.number} `;
+    taskNumber.textContent = note.number ? `${note.number} ` : "";
     task.append(taskNumber, note.title);
     event.className = "notification-event";
     const label = note.deadlineDate ? labels[note.kind] + " · " + taskDateLabel(note.deadlineDate) : labels[note.kind];
@@ -186,16 +190,19 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
     let missing = false;
     try {
       // Even read notifications are rechecked with the server before navigation.
-      await api(`${route}/${note.id}/read`, undefined, "PUT");
+      await api(`${route}/${note.source}/${note.id}/read`, undefined, "PUT");
       if (session !== account) return;
-      if (unreadOnly) notes = notes.filter(item => item.id !== note.id);
-      else notes = notes.map(item => item.id === note.id ? {...item, readAt: item.readAt ?? new Date().toISOString()} : item);
+      if (unreadOnly) notes = notes.filter(item => noteKey(item) !== noteKey(note));
+      else notes = notes.map(item => noteKey(item) === noteKey(note) ? {...item, readAt: item.readAt ?? new Date().toISOString()} : item);
       renderList();
       void refreshCount();
-      if (current()) await openTask(note.spaceId, note.taskId, note.commentId, current);
+      if (current()) {
+        if (note.source === "document" && note.documentId) await openDocument(note.spaceId, note.documentId, current);
+        else if (note.taskId) await openTask(note.spaceId, note.taskId, note.commentId, current);
+      }
     } catch (error) {
       if (!current()) return;
-      if (error instanceof Error && error.message === "task-notification-missing") missing = true;
+      if (error instanceof Error && ["task-notification-missing", "notification-missing"].includes(error.message)) missing = true;
       else feedback = "Не удалось открыть задачу из уведомления.";
     } finally {
       if (session === account) {

@@ -214,6 +214,9 @@ func copyPublicationIndex(ctx context.Context, tx pgx.Tx, id, source, version in
 		WHERE source_id=$1 AND source_version=$2`, id, source, version); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `INSERT INTO phara_document_person_mentions(document_id,version,position,account_id,handle_snapshot) SELECT document_id,$3,position,account_id,handle_snapshot FROM phara_document_person_mentions WHERE document_id=$1 AND version=$2`, id, source, version); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO phara_document_version_images (document_id,version,image_id)
 		SELECT document_id,$3,image_id FROM phara_document_version_images
 		WHERE document_id=$1 AND version=$2`, id, source, version)

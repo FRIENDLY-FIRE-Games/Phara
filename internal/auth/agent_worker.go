@@ -426,7 +426,7 @@ func (q *agentQueue) applyResult(ctx context.Context, claim agentClaim, preparat
 		}
 		version, err := q.saveAgentDocument(ctx, tx, claim, preparation.actor, current, body)
 		if errors.Is(err, errDocumentMarkdown) || errors.Is(err, errDocumentImage) || errors.Is(err, errDocumentLink) ||
-			errors.Is(err, errDocumentRefs) || errors.Is(err, errCollaborationUpdate) {
+			errors.Is(err, errDocumentRefs) || errors.Is(err, errDocumentPersonMention) || errors.Is(err, errCollaborationUpdate) {
 			return q.finishPage(ctx, tx, claim, "failed", "invalid-edit", 0)
 		}
 		if err != nil {
@@ -457,6 +457,9 @@ func (q *agentQueue) saveAgentDocument(ctx context.Context, tx pgx.Tx, claim age
 			return 0, err
 		}
 		if err := validateLinkTargets(ctx, tx, actor, claim.document, current.Version, refs.Mentions); err != nil {
+			return 0, err
+		}
+		if err := validateDocumentPeople(ctx, tx, claim.space, claim.document, current.Version, refs.PersonMentions, nil); err != nil {
 			return 0, err
 		}
 		next := documentDetail{ID: claim.document, Version: version,

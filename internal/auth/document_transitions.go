@@ -194,6 +194,9 @@ func enableCollaboration(ctx context.Context, tx pgx.Tx, id, spaceID, accountID,
 		if err := validateLinkTargets(ctx, tx, accountID, id, version, refs.Mentions); err != nil {
 			return err
 		}
+		if err := validateDocumentPeople(ctx, tx, spaceID, id, version, refs.PersonMentions, nil); err != nil {
+			return err
+		}
 		if err := setDocumentPublication(ctx, tx, &documentDetail{ID: id, Version: version + 1, Published: &start}, accountID, refs, nil); err != nil {
 			return err
 		}

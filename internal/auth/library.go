@@ -35,6 +35,8 @@ type libraryDocument struct {
 
 func (s *Service) registerLibrary(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/document-link-targets", s.findLinkTargets)
+	mux.HandleFunc("GET /api/spaces/{space}/documents/{document}/people", s.libraryRoute(s.documentPeople))
+	s.registerContentNotifications(mux)
 	mux.HandleFunc("GET /api/documents/search", s.findDocuments)
 	mux.HandleFunc("GET /api/spaces/{space}/library", s.libraryRoute(s.listFolder))
 	mux.HandleFunc("POST /api/spaces/{space}/folders", s.sameOrigin(s.libraryRoute(s.createFolder)))
@@ -249,6 +251,10 @@ func libraryError(w http.ResponseWriter, err error) {
 		invalidLibraryInput(w, "document-link")
 	case errors.Is(err, errDocumentImage):
 		invalidLibraryInput(w, "document-image")
+	case errors.Is(err, errDocumentPersonMention):
+		invalidLibraryInput(w, "document-person-mention")
+	case errors.Is(err, errDocumentPersonClient):
+		respond(w, http.StatusConflict, map[string]string{"error": "document-person-client-update"})
 	case errors.Is(err, errDocumentRefs):
 		invalidLibraryInput(w, "document-references")
 	default:
