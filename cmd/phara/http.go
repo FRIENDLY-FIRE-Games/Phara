@@ -20,6 +20,7 @@ func newHandler(webFiles fs.FS, readiness func(context.Context) error) (*http.Se
 		{"/messenger/app.js", "messenger/app.js"},
 		{"/messenger/voice-shell.js", "messenger/voice-shell.js"},
 		{"/messenger/voice-panel.css", "messenger/voice-panel.css"},
+		{"/messenger/voice-social.css", "messenger/voice-social.css"},
 		{"/messenger/messenger.css", "messenger/messenger.css"},
 		{"/messenger/message-actions.css", "messenger/message-actions.css"},
 		{"/app.css", "app.css"},

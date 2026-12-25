@@ -1,0 +1,15 @@
+/* Transient voice-only signals. The tile overlay never intercepts input. */
+.messenger-voice-tile[data-participant]{position:relative}
+.messenger-voice-emoji{position:absolute;inset:auto .45rem .45rem auto;pointer-events:none;display:grid;place-items:center;min-width:2.1rem;min-height:2.1rem;padding:.2rem;background:var(--raised);border-radius:1rem;font-size:1.55rem;box-shadow:0 .2rem .7rem #0003;z-index:1}
+.messenger-voice-emoji img{width:1.5rem;height:1.5rem;object-fit:contain}
+.messenger-voice-social-notice{display:flex;align-items:center;justify-content:space-between;gap:.45rem;min-width:0;padding:.4rem .7rem;background:var(--accent-soft);color:var(--ink);border-radius:.5rem}
+.messenger-voice-social-notice[hidden]{display:none}
+.messenger-voice-social-notice span{min-width:0;overflow-wrap:anywhere}
+.messenger-voice-social-notice button{flex:none;background:transparent;border:0}
+.messenger-voice-social-dialog{max-width:min(28rem,calc(100vw - 1rem));max-height:calc(100dvh - 1rem);overflow:auto;background:var(--surface);color:var(--ink);border:1px solid var(--edge);border-radius:.7rem;padding:1rem}
+.messenger-voice-social-dialog form,.messenger-voice-social-dialog fieldset{display:grid;gap:.55rem;min-width:0}
+.messenger-voice-social-dialog fieldset{margin:.5rem 0;border:1px solid var(--edge);border-radius:.4rem}
+.messenger-voice-social-dialog label{display:flex;align-items:center;gap:.5rem}
+.messenger-voice-social-help{font-size:.8rem;color:var(--muted)}
+
+.messenger-voice-social-notice{position:fixed;inset:3.5rem .6rem auto auto;z-index:2400;max-width:min(25rem,calc(100vw - 1.2rem));box-shadow:0 .4rem 1rem #0005}

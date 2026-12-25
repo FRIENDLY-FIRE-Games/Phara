@@ -130,7 +130,7 @@ func run(ctx context.Context, args []string) error {
 				return
 			case now := <-ticker.C:
 				if err := store.CleanupNonces(ctx, now); err != nil {
-					log.Print("messenger nonce cleanup deferred")
+					log.Print("messenger maintenance cleanup deferred")
 				}
 			}
 		}

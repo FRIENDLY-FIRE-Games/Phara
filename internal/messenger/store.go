@@ -12,7 +12,7 @@ import (
 	"phara/internal/platform"
 )
 
-const schemaVersion = 6
+const schemaVersion = 7
 const migration001 = `
 CREATE TABLE messenger_schema_migrations(version integer PRIMARY KEY);
 CREATE TABLE messenger_platform_config(singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),server_scope uuid NOT NULL UNIQUE);
@@ -95,6 +95,11 @@ func (s Store) Migrate(ctx context.Context) error {
 		}
 		if version <= 5 {
 			if _, err := tx.Exec(ctx, migration006); err != nil {
+				return err
+			}
+		}
+		if version <= 6 {
+			if _, err := tx.Exec(ctx, migration007); err != nil {
 				return err
 			}
 		}
@@ -203,5 +208,8 @@ func (s Store) revoked(ctx context.Context, q queryer, c platform.Capability) (b
 }
 func (s Store) CleanupNonces(ctx context.Context, now time.Time) error {
 	_, err := s.DB.Exec(ctx, `DELETE FROM messenger_webhook_nonces WHERE expires_at < $1`, now)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.cleanupVoiceRings(ctx, now)
 }

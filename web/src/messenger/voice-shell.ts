@@ -4,14 +4,16 @@ import {MessengerError} from "./api.js";
 import {VoiceClient,makeLiveKitVoiceTransport,type VoiceState,type VoiceAPI} from "./voice-client.js";
 import {mountVoicePanel} from "./voice-panel.js";
 import {VoiceGainPreferences} from "./voice-audio.js";
+import {setupVoiceSocialUI} from "./voice-social-ui.js";
+import type {EmojiAPI} from "../emoji-picker.js";
 
-type Options={api:VoiceAPI;session:()=>Session|undefined;channel:(id:string)=>Channel|undefined;open:(id:string)=>void;onAuthLost:()=>void;onNote:(message:string)=>void;audioHost:HTMLElement;voiceHost:HTMLElement;body:HTMLElement;chatToggle:HTMLButtonElement;activeHost:HTMLElement};
+type Options={api:VoiceAPI;session:()=>Session|undefined;channel:(id:string)=>Channel|undefined;open:(id:string)=>void;onAuthLost:()=>void;onNote:(message:string)=>void;audioHost:HTMLElement;voiceHost:HTMLElement;body:HTMLElement;chatToggle:HTMLButtonElement;activeHost:HTMLElement;emojiAPI:EmojiAPI;socialNoticeHost:HTMLElement};
 const button=(text:string,fn:()=>void,label?:string)=>{const b=document.createElement("button");b.type="button";b.textContent=text;if(label)b.setAttribute("aria-label",label);b.onclick=fn;return b;};
 const keyOf=(s?:Session)=>s?s.serverScope+":"+s.accountId:"";
 export function setupVoiceShell(options:Options){
   const {voiceHost,body,chatToggle,activeHost,audioHost}=options;
-  let client:VoiceClient|undefined,scope="",panelID="",panelModerate=false,panelClose:(()=>void)|undefined,unsubscribe:(()=>void)|undefined,selected="",intent=0,memberAbort:AbortController|undefined;
-  let people=new Map<number,Person>(),disposed=false;
+  let client:VoiceClient|undefined,scope="",panelID="",panelModerate=false,panelSocial=false,panelClose:(()=>void)|undefined,unsubscribe:(()=>void)|undefined,selected="",intent=0,memberAbort:AbortController|undefined;
+  let people=new Map<number,Person>(),disposed=false,boundVoiceAPI:VoiceAPI|undefined,social:ReturnType<typeof setupVoiceSocialUI>|undefined;
   const activeLabel=button("",()=>{const id=client?.snapshot().channelId;if(id&&options.channel(id))options.open(id);},"Открыть активный голосовой канал");
   activeLabel.className="messenger-active-voice-label";
   const mic=button("Микрофон",()=>{const c=client;if(c)void c.setMuted(!c.snapshot().muted);});
@@ -29,8 +31,8 @@ export function setupVoiceShell(options:Options){
     mic.textContent=state.adminMuted?"Микрофон запрещён":state.muted?"Вкл. микрофон":"Выкл. микрофон";mic.setAttribute("aria-pressed",String(!state.muted));mic.disabled=state.phase!=="connected"||state.deafened||state.adminMuted||!state.media.deviceCaptureSupported;
     deaf.textContent=state.deafened?"Вкл. звук":"Без звука";deaf.setAttribute("aria-pressed",String(state.deafened));deaf.disabled=state.phase!=="connected";
   }
-  function hidePanel(){panelClose?.();panelClose=undefined;panelID="";panelModerate=false;voiceHost.replaceChildren();voiceHost.hidden=true;chatToggle.hidden=true;body.dataset.voice="false";body.dataset.voiceChat="true";}
-  function clear(){intent++;hidePanel();selected="";memberAbort?.abort();memberAbort=undefined;people.clear();const previous=client;client=undefined;scope="";unsubscribe?.();unsubscribe=undefined;paintActive();if(previous)void previous.dispose();audioHost.replaceChildren();}
+  function hidePanel(){panelClose?.();panelClose=undefined;panelID="";panelModerate=false;panelSocial=false;voiceHost.replaceChildren();voiceHost.hidden=true;chatToggle.hidden=true;body.dataset.voice="false";body.dataset.voiceChat="true";}
+  function clear(){intent++;social?.dispose();social=undefined;boundVoiceAPI=undefined;hidePanel();selected="";memberAbort?.abort();memberAbort=undefined;people.clear();const previous=client;client=undefined;scope="";unsubscribe?.();unsubscribe=undefined;paintActive();if(previous)void previous.dispose();audioHost.replaceChildren();}
   function makeClient(identity:Session){
     const owner=keyOf(identity);
     const boundAPI:VoiceAPI={requestJSON:async<T>(route:string,method?:string,data?:unknown,signal?:AbortSignal)=>{
@@ -38,7 +40,19 @@ export function setupVoiceShell(options:Options){
       try{return await options.api.requestJSON<T>(route,method,data,signal);}catch(e){if(scope===owner&&e instanceof MessengerError&&e.status===401)queueMicrotask(()=>{if(scope===owner)options.onAuthLost();});throw e;}
     }};
     let storage:Storage|undefined;try{storage=localStorage;}catch{}const gainPrefs=new VoiceGainPreferences(identity.serverScope,identity.accountId,storage);
-    const current=new VoiceClient(boundAPI,(cb,media)=>makeLiveKitVoiceTransport(audioHost,cb,media),location.origin,15000,gainPrefs);client=current;scope=owner;unsubscribe=current.subscribe(state=>{if(client!==current)return;paintActive(state);if(state.phase==="error"&&state.error==="voice-session-unavailable")options.onNote("Голосовой сеанс завершён или доступ отозван.");});return current;
+    const current=new VoiceClient(boundAPI,(cb,media)=>makeLiveKitVoiceTransport(audioHost,cb,media),location.origin,15000,gainPrefs);client=current;scope=owner;boundVoiceAPI=boundAPI;ensureSocial(identity,current);unsubscribe=current.subscribe(state=>{if(client!==current)return;paintActive(state);syncSocial(current);if(state.phase==="error"&&state.error==="voice-session-unavailable")options.onNote("Голосовой сеанс завершён или доступ отозван.");});return current;
+  }
+  function syncSocial(current:VoiceClient){
+    if(!social||client!==current)return;const own=current.socialIdentity(),identity=options.session(),state=current.snapshot();
+    // The local SFU transport alone is not enough: wait for authoritative ACTIVE presence.
+    const active=own&&identity&&state.participants.some(p=>p.connected&&p.accountId===own.accountId&&p.participantId===own.participantId);
+    social.setScope(active&&own&&identity?{...own,serverScope:identity.serverScope}:undefined);social.sync();
+  }
+  function ensureSocial(identity:Session,current:VoiceClient){
+    const enabled=identity.capabilities.includes("voice-social-v1");if(!enabled){social?.dispose();social=undefined;return;}if(social||!boundVoiceAPI)return;
+    social=setupVoiceSocialUI({api:boundVoiceAPI,origin:location.origin,emojiAPI:options.emojiAPI,tileHost:voiceHost,noticeHost:options.socialNoticeHost,label:account=>personName(people.get(account),"Участник"),participants:()=>new Map(current.snapshot().participants.map(p=>[p.participantId,p])),deafened:()=>current.snapshot().deafened,onAuthLost:options.onAuthLost,note:options.onNote,onReady:ready=>{
+      for(const b of voiceHost.querySelectorAll<HTMLButtonElement>(".messenger-voice-social-action"))b.disabled=!ready||b.dataset.eligible!=="true";
+    }});social.setIdentity({serverScope:identity.serverScope,accountId:identity.accountId});syncSocial(current);
   }
   function reloadPeople(id:string,current:VoiceClient){memberAbort?.abort();const abort=new AbortController();memberAbort=abort;people=new Map();void options.api.requestJSON<{people:Person[]}>(`/channels/${id}/members`,"GET",undefined,abort.signal).then(result=>{if(client===current&&!abort.signal.aborted&&panelID===id&&Array.isArray(result.people))people=new Map(result.people.filter(p=>Number.isSafeInteger(p.accountId)&&p.accountId>0).map(p=>[p.accountId,p]));}).catch(()=>{});}
   const compact=matchMedia("(max-width:900px)");
@@ -49,9 +63,9 @@ export function setupVoiceShell(options:Options){
   async function select(channel?:Channel,identity?:Session,explicit=false){
     if(disposed)return;const owner=keyOf(identity);if(scope&&scope!==owner)clear();const id=channel?.member?channel.id:"";if(selected!==id){selected=id;intent++;}
     if(!identity||!supported(identity)){if(client)clear();else hidePanel();return;}if(!channel?.member||channel.kind!=="voice"){hidePanel();return;}
-    const current=client??makeClient(identity);
-    const canModerate=channel.canManage||identity.platformAdmin;
-    if(panelID!==id||panelModerate!==canModerate){const preserveChat=panelID===id?body.dataset.voiceChat==="true":!compact.matches;hidePanel();panelID=id;panelModerate=canModerate;body.dataset.voice="true";voiceHost.hidden=false;chatToggle.hidden=false;panelClose=mountVoicePanel(voiceHost,current,{channelId:id,accountId:identity.accountId,canModerate,label:account=>personName(people.get(account),"Участник"),onOpenChat:()=>setChatVisible(true)});setChatVisible(preserveChat);reloadPeople(id,current);}
+    const current=client??makeClient(identity);ensureSocial(identity,current);
+    const canModerate=channel.canManage||identity.platformAdmin,hasSocial=!!social;
+    if(panelID!==id||panelModerate!==canModerate||panelSocial!==hasSocial){const preserveChat=panelID===id?body.dataset.voiceChat==="true":!compact.matches;hidePanel();panelID=id;panelModerate=canModerate;panelSocial=hasSocial;body.dataset.voice="true";voiceHost.hidden=false;chatToggle.hidden=false;panelClose=mountVoicePanel(voiceHost,current,{channelId:id,accountId:identity.accountId,canModerate,label:account=>personName(people.get(account),"Участник"),onOpenChat:()=>setChatVisible(true),...(social?{onRing:(accountId:number,participantId:string)=>void social?.ring(accountId,participantId),onEmoji:(anchor:HTMLElement)=>social?.openEmoji(anchor),onOpenSocialPreferences:()=>void social?.openPreferences(),socialReady:()=>!!social?.ready()}: {})});setChatVisible(preserveChat);reloadPeople(id,current);}
     if(!explicit)return;
     const generation=++intent;const alive=()=>!disposed&&scope===owner&&client===current&&intent===generation&&selected===id&&options.channel(id)?.member===true;
     if(!await current.availability()||!alive())return;
