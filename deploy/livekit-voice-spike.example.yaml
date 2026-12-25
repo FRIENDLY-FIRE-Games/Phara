@@ -1,0 +1,22 @@
+# Example for a local loopback-only synthetic spike. Copy OUTSIDE the project,
+# replace the placeholder key/secret with fresh synthetic values, do not commit.
+# Never use --dev, never publish signalling/API port, never change VPS here.
+port: 7880
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+  node_ip: 127.0.0.1
+room:
+  auto_create: false
+  max_participants: 8
+  empty_timeout: 60
+  departure_timeout: 15
+turn:
+  enabled: true
+  udp_port: 3478
+  tls_port: 0
+keys:
+  REPLACE_SYNTHETIC_KEY: REPLACE_WITH_RANDOM_SYNTHETIC_SECRET_AT_LEAST_32_BYTES
+logging:
+  level: warn

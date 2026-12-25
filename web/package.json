@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test task-dock-model.test.mjs messenger-model.test.mjs messenger-chat-model.test.mjs messenger-receipts-model.test.mjs messenger-message-actions.test.mjs",
-    "build": "tsc --noEmit && esbuild src/app.ts --bundle --minify --format=esm --outfile=dist/app.js && esbuild src/messenger/app.ts --bundle --minify --format=esm --outfile=dist/messenger/app.js && node copy-assets.mjs"
+    "test": "node --test task-dock-model.test.mjs messenger-model.test.mjs messenger-chat-model.test.mjs messenger-receipts-model.test.mjs messenger-message-actions.test.mjs messenger-voice-client.test.mjs",
+    "build": "tsc --noEmit && esbuild src/app.ts --bundle --minify --format=esm --outfile=dist/app.js && esbuild src/messenger/app.ts --bundle --minify --format=esm --outfile=dist/messenger/app.js --external:./voice-shell.js && esbuild src/messenger/voice-shell.ts --bundle --minify --format=esm --outfile=dist/messenger/voice-shell.js && node copy-assets.mjs"
   },
   "devDependencies": {
     "@fontsource/noto-color-emoji": "5.3.4",
@@ -22,6 +22,7 @@
     "@tiptap/pm": "3.35.1",
     "@tiptap/starter-kit": "3.35.1",
     "@tiptap/y-tiptap": "3.3.1",
+    "livekit-client": "2.26.3",
     "yjs": "13.6.31"
   }
 }

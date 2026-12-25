@@ -1,14 +1,18 @@
 import { renderEmoji, openEmojiPicker, type EmojiAPI } from "../emoji-picker.js";
 import { MessengerAPI, MessengerError, type ChannelInput } from "./api.js";
 import { setupMessengerChat } from "./chat.js";
+import {setupNativeShell} from "../native-shell.js";
+import type {setupVoiceShell} from "./voice-shell.js";
 import {validatedUnread} from "./receipt-model.js";
 import { channelEmoji, channelName, defaultCategories, deleteCategory, emptyPreferences, moveCategory, moveChannel, personName, reconcile, shiftBefore, type Category, type Channel, type Person, type Preferences, type Session } from "./model.js";
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const button=(text:string,action:()=>void,label?:string)=>{const b=document.createElement("button");b.type="button";b.textContent=text;if(label){b.title=label;b.setAttribute("aria-label",label);}b.addEventListener("click",action);return b;};
 const api=new MessengerAPI();
+const nativeShell=setupNativeShell({prepareLeave:async()=>{if(voice?.hasActive()){note("Выйдите из голосового канала перед закрытием или обновлением.");return false;}if(chat.hasUnsent()){note("Отправьте или завершите черновики перед закрытием.");return false;}return true;},sessionInvalidated:()=>resetView("Сеанс завершён. Войдите снова.",true),checkUpdates:()=>note("Обновления доступны в настройках аккаунта Phara.")},{reportContext:false});
 const shell=$("messenger-shell"), sidebar=$("messenger-sidebar"), categoriesHost=$("messenger-categories"), directHost=$("messenger-direct-list"), feedback=$("messenger-feedback");
 const channelDialog=$<HTMLDialogElement>("messenger-channel-dialog"), channelForm=$<HTMLFormElement>("messenger-channel-form"), categoryDialog=$<HTMLDialogElement>("messenger-category-dialog"), categoryForm=$<HTMLFormElement>("messenger-category-form"), orderDialog=$<HTMLDialogElement>("messenger-order-dialog"), lookupDialog=$<HTMLDialogElement>("messenger-lookup-dialog");
 let session:Session|undefined,channels:Channel[]=[],prefs:Preferences=emptyPreferences(),selected:string|undefined,editingChannel:Channel|undefined,editingCategory:Category|undefined,emoji="",closeEmoji:(()=>void)|undefined;
+let voice:ReturnType<typeof setupVoiceShell>|undefined,voiceLoad:Promise<typeof import("./voice-shell.js")>|undefined,voiceSelection=0;
 let unreadTimer=0,unreadAbort:AbortController|undefined;let epoch=0,refreshAbort:AbortController|undefined,lookupAbort:AbortController|undefined,refreshing=false,pending=false,feedbackTimer=0;
 function note(message:string){feedback.textContent=message;window.clearTimeout(feedbackTimer);feedbackTimer=window.setTimeout(()=>feedback.textContent="",6000);}
 function errorMessage(e:unknown){if(e instanceof MessengerError){if(e.status===401)return "Сеанс завершён. Войдите снова.";if(e.status===403||e.status===404)return "Доступ к каналу или действию отсутствует.";if(e.status===409)return "Данные изменились на другом устройстве. Список обновлён.";if(e.status===429)return "Слишком много запросов. Повторите позже.";if(e.status===400)return "Проверьте название, параметры и эмодзи.";}return "Не удалось выполнить действие. Повторите позже.";}
@@ -16,21 +20,22 @@ function authFailure(e:unknown){return e instanceof MessengerError&&e.status===4
 function readChannelURL(){return new URLSearchParams(location.search).get("channel")||undefined;}
 function writeChannelURL(id?:string){const url=new URL(location.href);if(id)url.searchParams.set("channel",id);else url.searchParams.delete("channel");if(url.href!==location.href)history.replaceState(null,"",url);}
 function resetView(message:string,login=false){
-  epoch++;window.clearTimeout(unreadTimer);unreadTimer=0;unreadAbort?.abort();unreadAbort=undefined;chat.clear();refreshAbort?.abort();lookupAbort?.abort();api.clear();session=undefined;channels=[];prefs=emptyPreferences();selected=undefined;editingChannel=undefined;editingCategory=undefined;closeEmoji?.();closeEmoji=undefined;pending=false;
+  epoch++;voiceSelection++;voice?.clear();nativeShell.setSignedIn(false);window.clearTimeout(unreadTimer);unreadTimer=0;unreadAbort?.abort();unreadAbort=undefined;chat.clear();refreshAbort?.abort();lookupAbort?.abort();api.clear();session=undefined;channels=[];prefs=emptyPreferences();selected=undefined;editingChannel=undefined;editingCategory=undefined;closeEmoji?.();closeEmoji=undefined;pending=false;
   for(const dialog of [channelDialog,categoryDialog,orderDialog,lookupDialog])if(dialog.open)dialog.close();
   categoriesHost.replaceChildren();directHost.replaceChildren();$("messenger-lookup-results").replaceChildren();$("messenger-member-list").replaceChildren();$("messenger-channel-name").textContent="";$("messenger-channel-description").textContent="";$("messenger-channel-icon").replaceChildren();
   channelForm.reset();categoryForm.reset();$("messenger-emoji-pick").textContent="☺";$("messenger-order-title").textContent="Действия";$("messenger-order-actions").replaceChildren();$("messenger-lookup-title").textContent="";$("messenger-lookup-status").textContent="";$<HTMLInputElement>("messenger-lookup-query").value="";memberRows=[];memberChannel=undefined;feedback.textContent="";shell.hidden=true;$("messenger-unavailable").hidden=false;$("messenger-unavailable").querySelector("h1")!.textContent=login?"Войдите в Phara":"Мессенджер недоступен";$("messenger-connection-message").textContent=message;$("messenger-retry").hidden=login;$("messenger-signin").hidden=!login;writeChannelURL();
 }
 function applyTheme(s:Session){const key=`phara:messenger:theme:${s.serverScope}:${s.accountId}`;let theme=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";try{const saved=localStorage.getItem(key);if(saved==="light"||saved==="dark")theme=saved;}catch{}document.documentElement.dataset.theme=theme;}
 function channel(id?:string){return channels.find(c=>c.id===id&&c.member);}
-function choose(id?:string,focus=false){const c=channel(id);selected=c?.id;writeChannelURL(selected);shell.dataset.mobileChannel=String(Boolean(c));render();if(focus&&c)$("messenger-content").focus();}
+function choose(id?:string,focus=false,joinVoice=false){const c=channel(id);selected=c?.id;writeChannelURL(selected);shell.dataset.mobileChannel=String(Boolean(c));render();if(joinVoice&&c?.kind==="voice")void configureVoice(c,true);if(focus&&c)$("messenger-content").focus();}
+async function configureVoice(c?:Channel,explicit=false){const identity=session,current=epoch; if(!identity||!c?.member||c.kind!=="voice"||!identity.capabilities.includes("voice-v1")){voiceSelection++;void voice?.select(c,identity);return;}const generation=explicit?++voiceSelection:voiceSelection;try{if(!voice){voiceLoad??=import("./voice-shell.js");const module=await voiceLoad;if(epoch!==current||selected!==c.id||session?.accountId!==identity.accountId||session.serverScope!==identity.serverScope)return;voice??=module.setupVoiceShell({api,session:()=>session,channel,open:id=>choose(id,true),onAuthLost:()=>resetView("Сеанс завершён. Войдите снова.",true),onNote:note,audioHost:$("messenger-voice-audio"),voiceHost:$("messenger-voice-host"),body:$("messenger-channel-body"),chatToggle:$<HTMLButtonElement>("messenger-voice-chat-toggle"),activeHost:$("messenger-active-voice")});}if(epoch===current&&selected===c.id&&(!explicit||generation===voiceSelection))await voice.select(c,identity,explicit);}catch{if(epoch===current){voiceLoad=undefined;note("Голосовой модуль недоступен. Текстовый чат работает.");}}}
 async function refresh(){
   if(refreshing||pending)return;refreshing=true;shell.setAttribute("aria-busy","true");refreshAbort?.abort();const controller=new AbortController();refreshAbort=controller;const current=epoch;
   try{
     const identity=await api.session(controller.signal);
     const [list,preferences]=await Promise.all([api.channels(controller.signal),api.preferences(controller.signal)]);
     if(current!==epoch||controller.signal.aborted)return;
-    const first=!session;session=identity;channels=list.filter(c=>c.member);prefs=reconcile(preferences,channels);applyTheme(identity);
+    const first=!session;session=identity;nativeShell.setSignedIn(true);channels=list.filter(c=>c.member);prefs=reconcile(preferences,channels);applyTheme(identity);
     const target=channel(selected??readChannelURL());selected=target?.id;writeChannelURL(selected);
     if(editingChannel&&!channel(editingChannel.id)&&channelDialog.open)channelDialog.close();
     if(lookupMode==="members"&&lookupDialog.open&&!channel(memberChannel))lookupDialog.close();
@@ -49,7 +54,7 @@ function quiet(text:string,action:()=>void,label:string){const b=button(text,act
 function moveHandle(kind:"category"|"channel",id:string,action:()=>void,label:string){const b=quiet("⠿",action,label);b.classList.add("messenger-drag");b.addEventListener("pointerdown",e=>startDrag(e,b,kind,id));return b;}
 function renderChannel(c:Channel,group:string){
   const row=document.createElement("div");row.className="messenger-row";row.dataset.channelId=c.id;row.dataset.group=group;row.dataset.selected=String(selected===c.id);
-  const control=button("",()=>choose(c.id,true));control.className="messenger-row-select";control.dataset.focusKey=`channel:${c.id}`;if(selected===c.id)control.setAttribute("aria-current","page");
+  const control=button("",()=>choose(c.id,true,true));control.className="messenger-row-select";control.dataset.focusKey=`channel:${c.id}`;if(selected===c.id)control.setAttribute("aria-current","page");
   const label=document.createElement("span");label.className="messenger-row-label";label.textContent=channelName(c);control.title=channelName(c);control.append(icon(c),label);if(Number.isSafeInteger(c.unread)&&c.unread!>0){const badge=document.createElement("span");badge.className="messenger-unread-badge";badge.textContent=c.unread!>99?"99+":String(c.unread);badge.setAttribute("aria-hidden","true");control.setAttribute("aria-label",`${channelName(c)} · ${c.unread} непрочитанных`);control.append(badge);}
   const action=()=>openChannelActions(c.id,group);const more=quiet("…",action,`Действия: ${channelName(c)}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`channel-actions:${c.id}`;
   row.append(moveHandle("channel",c.id,action,`Переместить ${channelName(c)}`),control,more);row.addEventListener("contextmenu",e=>{e.preventDefault();action();});return row;
@@ -68,7 +73,7 @@ function render(){
   if(!prefs.directOrder.length){const empty=document.createElement("p");empty.className="messenger-dm-empty";empty.textContent="Нет личных диалогов";directHost.append(empty);}
   const c=channel(selected);$("messenger-no-channel").hidden=Boolean(c);$("messenger-channel-detail").hidden=!c;
   if(c){renderEmoji($("messenger-channel-icon"),c.kind==="direct"?"💬":channelEmoji(c));$("messenger-channel-name").textContent=channelName(c);$("messenger-channel-description").textContent=c.description||({public:"Публичный канал",private:"Приватный канал",direct:"Личные сообщения"}[c.visibility]);$("messenger-channel-edit").hidden=!c.canManage||c.kind==="direct";$("messenger-channel-members").hidden=c.kind==="direct";if(c.kind==="voice")$("messenger-channel-description").textContent=(c.description?c.description+" · ":"")+"Текстовый чат голосового канала";}
-  chat.prune(new Set(channels.filter(item=>item.member).map(item=>item.id)));chat.setChannel(c);
+  const accessible=new Set(channels.filter(item=>item.member).map(item=>item.id));chat.prune(accessible);voice?.prune(accessible);chat.setChannel(c);void configureVoice(c);
   const origin=focusKey&&Array.from(sidebar.querySelectorAll<HTMLElement>("[data-focus-key]")).find(el=>el.dataset.focusKey===focusKey);if(origin)origin.focus({preventScroll:true});
 }
 async function savePrefs(next:Preferences){
@@ -213,9 +218,9 @@ $("messenger-refresh").addEventListener("click",()=>void refresh());$("messenger
 window.addEventListener("focus",()=>{if(session&&!pending){void refresh();chat.refreshPeople();}});
 window.setInterval(()=>{if(session&&!document.hidden&&!pending)void refresh();},60_000);window.setInterval(scheduleUnread,5000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)scheduleUnread();});
 window.addEventListener("online",()=>void refresh());
-window.addEventListener("beforeunload",event=>{if(chat.hasUnsent()){event.preventDefault();event.returnValue="";}});
+window.addEventListener("beforeunload",event=>{if(chat.hasUnsent()||voice?.hasActive()){ event.preventDefault();event.returnValue="";}});
 // No message or channel data is cached across a changed identity or BFCache navigation.
-window.addEventListener("pagehide",e=>{if(e.persisted){shell.hidden=true;$("messenger-unavailable").hidden=false;}});
+window.addEventListener("pagehide",e=>{voiceSelection++;voice?.clear();if(e.persisted){shell.hidden=true;$("messenger-unavailable").hidden=false;}});
 window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
 window.addEventListener("popstate",()=>{if(session)choose(readChannelURL());});
 void refresh();

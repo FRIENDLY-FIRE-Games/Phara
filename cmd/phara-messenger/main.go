@@ -104,6 +104,22 @@ func run(ctx context.Context, args []string) error {
 	hub := messenger.NewMessageHub()
 	go hub.Run(ctx, db)
 	server := messenger.Server{Store: store, Identity: identity, Hub: hub, ReceiptKey: messenger.ReceiptKey(secret), PublicOrigin: publicOrigin, Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: ticketKeys, KeyNotAfter: ticketLimits}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: webhookKeys, KeyNotAfter: webhookLimits}}
+	// Voice is opt-in and must never prevent text service startup. The media
+	// endpoint is private; all browser signalling passes the messenger gateway.
+	if os.Getenv("PHARA_VOICE_ENABLED") == "true" {
+		voiceKey := os.Getenv("PHARA_VOICE_SFU_KEY")
+		voiceSecret := []byte(os.Getenv("PHARA_VOICE_SFU_SECRET"))
+		media, voiceErr := messenger.NewLiveKitVoice(platform.Env("PHARA_VOICE_SFU_ORIGIN", "http://livekit:7880"), voiceKey, voiceSecret)
+		if voiceErr == nil {
+			server.Voice, voiceErr = messenger.NewVoiceController(scope, voiceKey, voiceSecret, server.AuthorizeVoice, media, 2, 8)
+		}
+		if voiceErr != nil {
+			log.Print("voice disabled: configuration unavailable")
+		} else {
+			server.VoiceMedia = media
+			go server.Voice.Run(ctx)
+		}
+	}
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()

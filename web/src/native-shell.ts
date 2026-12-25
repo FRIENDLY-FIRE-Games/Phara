@@ -18,7 +18,7 @@ type AndroidShell = { postMessage(message: string): void; onmessage?: (event: Me
 type Callbacks = { prepareLeave(): Promise<boolean>; sessionInvalidated(): void; checkUpdates(): void };
 const requestPattern = /^[a-zA-Z0-9_-]{1,100}$/;
 
-export function setupNativeShell(callbacks: Callbacks) {
+export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:boolean}={}) {
   const native = window as Window & { pharaShell?: DesktopShell; pharaShellAndroid?: AndroidShell };
   const desktop = native.pharaShell;
   const android = !desktop ? native.pharaShellAndroid : undefined;
@@ -62,7 +62,7 @@ export function setupNativeShell(callbacks: Callbacks) {
     if(next)void thumbnail(next).then(value=>{if(generation===iconGeneration&&signedIn&&iconKey===next){iconPNG=value;report();}}).catch(()=>{});
   }
   function report() {
-    if (!available) return;
+    if (!available || options.reportContext===false) return;
     const context: TabContext = {
       signedIn,
       ...(signedIn && service === "launcher" ? {service, title:"Приложения", emoji:""} : {}),

@@ -1,0 +1,33 @@
+# Explicit LOCAL SYNTHETIC spike only. Not part of deployment or default compose.
+# Requires compose.yaml + compose.messenger.yaml and a temporary generated
+# LiveKit config with a synthetic API key/secret, outside the checkout.
+services:
+  messenger:
+    environment:
+      PHARA_VOICE_ENABLED: "true"
+      PHARA_VOICE_SFU_ORIGIN: http://livekit:7880
+      PHARA_VOICE_SFU_KEY: ${PHARA_VOICE_SFU_KEY:?Set synthetic voice key}
+      PHARA_VOICE_SFU_SECRET: ${PHARA_VOICE_SFU_SECRET:?Set synthetic voice secret}
+    networks: [messenger-control, messenger-data, voice-control]
+  livekit:
+    image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+    command: ["--config", "/etc/livekit/voice.yaml"]
+    restart: "no"
+    # The control/API/signalling port 7880 is NEVER published. Only the local
+    # synthetic browser's media ports may reach the isolated test instance.
+    ports:
+      - "127.0.0.1:7881:7881/tcp"
+      - "127.0.0.1:7882:7882/udp"
+      - "127.0.0.1:3478:3478/udp"
+    volumes:
+      - ${PHARA_VOICE_SPIKE_CONFIG:?Set absolute temporary synthetic LiveKit config}:/etc/livekit/voice.yaml:ro
+    networks: [voice-control, voice-media]
+    cpus: 2.0
+    mem_limit: 512m
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+networks:
+  voice-control:
+    internal: true
+  voice-media:
+    driver: bridge

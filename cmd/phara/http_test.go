@@ -14,6 +14,8 @@ func TestBootstrapHTTP(t *testing.T) {
 		"index.html":                    {Data: []byte("<h1>Phara</h1>")},
 		"messenger/index.html":          {Data: []byte("<h1>Messenger</h1>")},
 		"messenger/app.js":              {Data: []byte("export {};")},
+		"messenger/voice-shell.js":      {Data: []byte("voice")},
+		"messenger/voice-panel.css":     {Data: []byte("voice css")},
 		"messenger/messenger.css":       {Data: []byte("body {}")},
 		"messenger/message-actions.css": {Data: []byte("body {}")},
 		"app.js":                        {Data: []byte("export {};")},
@@ -43,6 +45,8 @@ func TestBootstrapHTTP(t *testing.T) {
 	assertResponse("/messenger/app.js", http.StatusOK, "export {};")
 	assertResponse("/messenger/messenger.css", http.StatusOK, "body {}")
 	assertResponse("/messenger/message-actions.css", http.StatusOK, "body {}")
+	assertResponse("/messenger/voice-shell.js", http.StatusOK, "voice")
+	assertResponse("/messenger/voice-panel.css", http.StatusOK, "voice css")
 	assertResponse("/messenger/private.json", http.StatusNotFound, "404 page not found\n")
 	assertResponse("/app.js", http.StatusOK, "export {};")
 	assertResponse("/emoji-catalog.json", http.StatusOK, "{}")

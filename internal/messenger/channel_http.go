@@ -276,6 +276,9 @@ func (s Server) changeChannelMember(w http.ResponseWriter, r *http.Request) {
 		channelError(w, err)
 		return
 	}
+	if !add && s.Voice != nil {
+		s.Voice.Invalidate(target, id, "", 0)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
 }

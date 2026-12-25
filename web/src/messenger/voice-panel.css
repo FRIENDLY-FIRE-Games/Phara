@@ -1,0 +1,13 @@
+.messenger-voice-panel { display:grid; gap: .75rem; min-width: 0; padding: 1rem; }
+.messenger-voice-status { font-weight: 600; }
+.messenger-voice-notice:empty { display:none; }
+.messenger-voice-notice { color:var(--danger, #ef7770); }
+.messenger-voice-controls { display:flex; flex-wrap:wrap; gap:.4rem; }
+.messenger-voice-controls button { min-height:2.4rem; }
+.messenger-voice-devices { display:flex; flex-wrap:wrap; gap:.75rem; }
+.messenger-voice-devices[hidden] { display:none; }
+.messenger-voice-devices label { display:grid; gap:.3rem; min-width:0; }
+.messenger-voice-devices select { max-width:100%; }
+.messenger-voice-people { list-style:none; margin:0; padding:0; display:grid; gap:.3rem; }
+.messenger-voice-people li { display:flex; align-items:center; justify-content:space-between; gap:.75rem; min-height:2rem; }
+.messenger-voice-people small { opacity:.72; }

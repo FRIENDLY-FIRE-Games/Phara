@@ -71,6 +71,8 @@ type Server struct {
 	PublicOrigin string
 	Hub          *MessageHub
 	ReceiptKey   []byte
+	Voice        *VoiceController
+	VoiceMedia   *LiveKitVoice
 	Now          func() time.Time
 }
 
@@ -114,6 +116,7 @@ func (s Server) Handler() http.Handler {
 	s.registerMessages(mux)
 	s.registerMessageActions(mux)
 	s.registerInteractions(mux)
+	s.registerVoice(mux)
 	return mux
 }
 func (s Server) authorize(w http.ResponseWriter, r *http.Request) (platform.Capability, bool) {
@@ -169,12 +172,16 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	capabilities := []string{"platform-session-v1", "webhook-v1", "channels-v1", "durable-chat-v1", "receipts-v1", "message-actions-v1"}
+	if s.Voice != nil && s.VoiceMedia != nil {
+		capabilities = append(capabilities, "voice-v1")
+	}
 	response(w, http.StatusOK, struct {
 		AccountID    int64    `json:"accountId"`
 		ServerScope  string   `json:"serverScope"`
 		Admin        bool     `json:"platformAdmin"`
 		Capabilities []string `json:"capabilities"`
-	}{capability.Subject, capability.ServerScope, capability.Has("platform:admin"), []string{"platform-session-v1", "webhook-v1", "channels-v1", "durable-chat-v1", "receipts-v1", "message-actions-v1"}})
+	}{capability.Subject, capability.ServerScope, capability.Has("platform:admin"), capabilities})
 }
 func (s Server) webhook(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, platform.MaxEventBytes))
@@ -207,6 +214,20 @@ func (s Server) webhook(w http.ResponseWriter, r *http.Request) {
 			var payload platform.AccountPayload
 			if json.Unmarshal(verified.Event.Payload, &payload) == nil {
 				s.Hub.WakeAccount(payload.AccountID)
+			}
+		}
+	}
+	if s.Voice != nil && receipt.Applied {
+		switch verified.Event.Type {
+		case "identity.session.revoked":
+			var payload platform.SessionPayload
+			if json.Unmarshal(verified.Event.Payload, &payload) == nil {
+				s.Voice.Invalidate(payload.AccountID, "", payload.SessionID, payload.SessionEpoch)
+			}
+		case "identity.account.disabled":
+			var payload platform.AccountPayload
+			if json.Unmarshal(verified.Event.Payload, &payload) == nil {
+				s.Voice.Invalidate(payload.AccountID, "", "", 0)
 			}
 		}
 	}
