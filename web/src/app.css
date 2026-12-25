@@ -1594,3 +1594,26 @@ code {
 
 .document-person-presence { display:inline-flex; align-items:center; gap:.3rem; }
 .document-person-presence .person-avatar { inline-size:1.35rem; block-size:1.35rem; }
+
+/* External previews intentionally render only local text, never third-party
+   pixels or iframes. A user action opens the address in a separate browser. */
+.tiptap a[data-media-preview] {
+  display:inline-block; vertical-align:middle; inline-size:min(100%,26rem);
+  max-inline-size:100%; min-inline-size:0; margin:.25rem .25rem .25rem 0; padding:.75rem .9rem;
+  border:1px solid var(--edge); border-inline-start:3px solid var(--accent); border-radius:.55rem;
+  background:var(--raised); color:var(--ink); text-decoration:none; overflow-wrap:anywhere; white-space:normal;
+  font-weight:600; line-height:1.45;
+}
+.tiptap a[data-media-preview]::before { display:block; margin-block-end:.3rem; content:"▤  " attr(data-media-caption); color:var(--muted); font-size:.75rem; font-weight:550; }
+.tiptap a[data-media-preview="video"]::before { content:"▶  " attr(data-media-caption); }
+.tiptap a[data-media-preview="image"]::before { content:"▧  " attr(data-media-caption); }
+.tiptap a[data-media-preview]::after { display:block; margin-block-start:.3rem; content:"Открыть страницу ↗"; color:var(--accent-hover); font-size:.75rem; font-weight:500; }
+.tiptap a[data-media-preview="video"]::after { content:"Смотреть видео ↗"; }
+.tiptap a[data-media-preview="image"]::after { content:"Открыть изображение ↗"; }
+.tiptap a[data-media-preview]:hover { border-color:var(--accent); }
+.editor-media-tools { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem; padding:.35rem .45rem; margin-block-end:.35rem; background:var(--sidebar); border:1px solid var(--edge); border-radius:.42rem; min-inline-size:0; }
+.editor-media-tools-caption { color:var(--muted); font-size:.76rem; overflow-wrap:anywhere; min-inline-size:0; max-inline-size:100%; padding-inline:.25rem; }
+.editor-media-tools button { padding:.28rem .48rem; min-block-size:1.75rem; font-size:.76rem; white-space:normal; }
+.editor-media-tools button[aria-pressed="true"] { background:var(--accent-soft); color:var(--accent-hover); border-color:var(--accent); }
+.editor-media-tools button[data-suggested]:not([aria-pressed="true"]) { color:var(--accent-hover); }
+.editor-media-message { color:var(--muted); font-size:.75rem; overflow-wrap:anywhere; }
