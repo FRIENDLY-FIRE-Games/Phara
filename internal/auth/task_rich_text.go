@@ -48,10 +48,10 @@ func projectCompactBody(raw json.RawMessage) (compactText, bool) {
 				chars = append(chars, '\n')
 			}
 			blocks++
-			if node.Type != "paragraph" || len(node.Attrs) > 0 {
+			if node.Type != "paragraph" || node.Attrs["textAlign"] != nil {
 				meaningful = true
 			}
-		case "blockquote", "bulletList", "orderedList", "listItem", "taskList", "taskItem":
+		case "blockquote", "bulletList", "orderedList", "listItem", "taskList", "taskItem", "horizontalRule", "table", "tableRow", "tableCell", "tableHeader":
 			meaningful = true
 		case "text":
 			if len(node.Marks) > 0 {

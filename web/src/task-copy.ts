@@ -1,3 +1,4 @@
+import type {RichBody} from "./compact-editor.js";
 import { setupDescriptionMentions, type DescriptionAnchor, type DescriptionPeople } from "./task-description-mentions.js";
 import type { PersonRef } from "./person.js";
 import type { Request } from "./library.js";
@@ -7,7 +8,7 @@ import { setupTaskParentPicker, taskReferenceLabel, type TaskKind, type TaskRefe
 
 export type TaskCopyReference = TaskReference & { spaceId: number };
 type Source = {
-  id: number; version: number; kind: TaskKind; title: string; description: string; descriptionMentions?: DescriptionAnchor[]; descriptionPeople?: DescriptionPeople;
+  id: number; version: number; kind: TaskKind; title: string; description: string; descriptionMentions?: DescriptionAnchor[]; descriptionBody?: RichBody|null; descriptionPeople?: DescriptionPeople;
   number: string; attachments: TaskAttachment[]; values: TypedFieldValue[];
 };
 type CopyOptions = {
@@ -68,7 +69,7 @@ export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) 
     const chosen=target.value;if(!chosen)return [];
     const people=await api<PersonRef[]>(`/api/spaces/${chosen}/people/mention-targets?q=${encodeURIComponent(query)}`);
     return target.value===chosen&&panel.open?people:[];
-  });
+  },()=>target.value||current?.route.match(/\/spaces\/(\d+)/)?.[1]);
   const assignee = form.elements.namedItem("assignee") as HTMLSelectElement;
   const parent = setupTaskParentPicker(form, api);
   const values = taskFieldInputs(fields);
@@ -131,7 +132,7 @@ export function setupTaskCopy(api: Request, openTask: (task: TaskCopyReference) 
     close.textContent = "Закрыть";
     target.replaceChildren(new Option("Выберите пространство", ""));
     title.value = card.title;
-    mentionEditor.set(card.description,card.descriptionMentions,card.descriptionPeople);
+    mentionEditor.set(card.description,card.descriptionMentions,card.descriptionPeople,card.descriptionBody);
     settings.hidden = true;
     attachments.hidden = !card.attachments.length;
     attachmentList.replaceChildren(...card.attachments.map(file => {

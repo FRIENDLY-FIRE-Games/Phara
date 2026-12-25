@@ -1,5 +1,5 @@
 import { Editor,type JSONContent } from "@tiptap/core";
-import StarterKit from "@tiptap/starter-kit";
+import {richEditorExtensions,mountRichToolbar,type RichEditorActions} from "./rich-editor.js";
 import { personMentionExtension,type PeopleDirectory,type PersonMentionAttrs } from "./document-person-mentions.js";
 import { richTaskDirectory, taskMentionExtension,taskMentionAttrs } from "./task-mentions.js";
 import { type PersonRef,personLabel } from "./person.js";
@@ -13,7 +13,7 @@ export function compactProjection(body:JSONContent){
  function walk(node:JSONContent){
   switch(node.type){
    case "paragraph":case "heading":case "codeBlock":if(blocks++)text+="\n";if(node.type!=="paragraph"||Object.values(node.attrs??{}).some(v=>v!=null))meaningful=true;break;
-   case "blockquote":case "bulletList":case "orderedList":case "listItem":case "taskList":case "taskItem": meaningful=true;break;
+   case "blockquote":case "bulletList":case "orderedList":case "listItem":case "taskList":case "taskItem":case "horizontalRule":case "table":case "tableRow":case "tableCell":case "tableHeader": meaningful=true;break;
    case "text":if(node.marks?.length)meaningful=true;text+=node.text??"";break;
    case "hardBreak":text+="\n";meaningful=true;break;
    case "userMention":{const a=node.attrs,start=[...text].length;if(!a)break;text+="@"+a.handleSnapshot;anchors.push({start,end:[...text].length,accountId:a.accountId,handleSnapshot:a.handleSnapshot});break;}
@@ -41,10 +41,12 @@ function personDirectory(tasks:ReturnType<typeof richTaskDirectory>,lookup:(q:st
 export function setupCompactEditor(input:HTMLTextAreaElement,space:()=>string|undefined,lookup:(q:string)=>Promise<PersonRef[]>){
  const host=document.createElement("div"),toolbar=document.createElement("div"),surface=document.createElement("div");host.className="compact-rich-editor";toolbar.className="compact-rich-toolbar";surface.className="compact-rich-content";host.append(toolbar,surface);input.insertAdjacentElement("afterend",host);input.hidden=true;input.required=false;
  const tasks=richTaskDirectory(space),people=personDirectory(tasks,lookup);let generation=0,dead=false,initial:{text:string;anchors:CompactAnchor[]}|undefined;
- const editor=new Editor({element:surface,extensions:[StarterKit.configure({link:false,heading:{levels:[1,2,3]},horizontalRule:false}),personMentionExtension(people,tasks),taskMentionExtension(tasks)],content:empty,editorProps:{attributes:{class:"compact-prosemirror",role:"textbox","aria-multiline":"true","aria-label":input.name==="description"?"Описание":"Комментарий"}},onUpdate(){if(dead)return;initial=undefined;const p=compactProjection(editor.getJSON());input.value=p.text;input.dispatchEvent(new Event("input",{bubbles:true}));}});
- function button(label:string,action:()=>void){const b=document.createElement("button");b.type="button";b.className="button-quiet";b.textContent=label;b.addEventListener("pointerdown",e=>e.preventDefault());b.addEventListener("click",action);toolbar.append(b);}
- button("B",()=>editor.chain().focus().toggleBold().run());button("I",()=>editor.chain().focus().toggleItalic().run());button("•",()=>editor.chain().focus().toggleBulletList().run());button("@",()=>editor.chain().focus().insertContent("@").run());button("#",()=>editor.chain().focus().insertContent("#").run());
- const syncBusy=()=>{editor.setEditable(!input.disabled&&!initial);host.classList.toggle("readonly",input.disabled);for(const b of toolbar.querySelectorAll("button"))b.disabled=input.disabled;};
+  const insert=(editor:Editor,trigger:string)=>{const {$from}=editor.state.selection;const previous=$from.parent.textBetween(0,$from.parentOffset,"\n","\uFFFC");editor.chain().focus().insertContent((previous&&!/[\s(\[{]$/.test(previous)?" ":"")+trigger).run();};
+ const actions:RichEditorActions={mentionPerson:editor=>insert(editor,"@"),mentionTask:editor=>insert(editor,"#")};
+ const editor=new Editor({element:surface,extensions:richEditorExtensions({profile:"compact",actions,extra:[personMentionExtension(people,tasks),taskMentionExtension(tasks)]}),content:empty,editorProps:{attributes:{class:"compact-prosemirror",role:"textbox","aria-multiline":"true","aria-label":input.name==="description"?"Описание":"Комментарий"}},onUpdate(){if(dead)return;initial=undefined;const p=compactProjection(editor.getJSON());input.value=p.text;input.dispatchEvent(new Event("input",{bubbles:true}));}});
+ const richToolbar=mountRichToolbar(toolbar,()=>editor,{profile:"compact",actions});
+ editor.on("selectionUpdate",richToolbar.refresh);editor.on("transaction",richToolbar.refresh);
+ const syncBusy=()=>{editor.setEditable(!input.disabled&&!initial);host.classList.toggle("readonly",input.disabled);richToolbar.refresh();};
  const monitor=new MutationObserver(syncBusy);monitor.observe(input,{attributes:true,attributeFilter:["disabled"]});
  function set(text:string,anchors:CompactAnchor[]=[],refs?:CompactPeople,body?:RichBody|null){
   const serial=++generation;initial=undefined;people.reset(refs);input.value=text;
@@ -55,7 +57,7 @@ export function setupCompactEditor(input:HTMLTextAreaElement,space:()=>string|un
  }
  const reset=()=>set("",[]);input.form?.addEventListener("reset",reset);
  const disposeWatch=new MutationObserver(()=>{if(!host.isConnected&&attached)destroy();else if(host.isConnected)attached=true;});let attached=host.isConnected;if(!attached||!input.form)disposeWatch.observe(document.body,{childList:true,subtree:true});
- function destroy(){if(dead)return;dead=true;monitor.disconnect();disposeWatch.disconnect();input.form?.removeEventListener("reset",reset);editor.destroy();host.remove();}
+ function destroy(){if(dead)return;dead=true;monitor.disconnect();disposeWatch.disconnect();input.form?.removeEventListener("reset",reset);richToolbar.destroy();editor.destroy();host.remove();}
  return {set,clear:reset,focus(){editor.commands.focus();},destroy,value(){if(initial)return {description:initial.text,descriptionMentions:initial.anchors,descriptionBody:undefined};const p=compactProjection(editor.getJSON());return {description:p.text,descriptionMentions:p.anchors,descriptionBody:p.body};}};
 }
 
@@ -79,8 +81,8 @@ export function renderCompactBody(container:HTMLElement,body:RichBody,people:Com
    const span=document.createElement("span"),attrs=node.attrs&&taskMentionAttrs(node.attrs);span.className="rich-task-mention";span.textContent="Задача недоступна";
    if(attrs){const group=ids.get(attrs.taskId)??{attrs,els:[]};group.els.push(span);ids.set(attrs.taskId,group);}return span;
   }
-  if(node.type==="hardBreak")return document.createElement("br");
-  const tag=({doc:"div",paragraph:"p",heading:"h3",blockquote:"blockquote",bulletList:"ul",orderedList:"ol",listItem:"li",taskList:"ul",taskItem:"li",codeBlock:"pre"} as Record<string,string>)[node.type??""]??"span";const el=document.createElement(tag);
+  if(node.type==="hardBreak")return document.createElement("br");if(node.type==="horizontalRule")return document.createElement("hr");
+  const tag=({doc:"div",paragraph:"p",heading:"h3",blockquote:"blockquote",bulletList:"ul",orderedList:"ol",listItem:"li",taskList:"ul",taskItem:"li",codeBlock:"pre",table:"table",tableRow:"tr",tableCell:"td",tableHeader:"th"} as Record<string,string>)[node.type??""]??"span";const el=document.createElement(tag);
   if(["left","right","center","justify"].includes(node.attrs?.textAlign))el.style.textAlign=node.attrs!.textAlign;
   if(node.type==="taskItem")el.append(document.createTextNode(node.attrs?.checked?"☑ ":"☐ "));
   el.append(...(node.content??[]).map(render));return el;

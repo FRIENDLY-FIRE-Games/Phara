@@ -1642,3 +1642,24 @@ code {
 .tiptap mark[style] { padding:.06em .1em; border-radius:.16rem; }
 .tiptap span[style*="color"] mark[style] { color:inherit!important; }
 @media (max-width:720px) { #document-toolbar.rich-toolbar { inset-block-start:var(--header-height); } .rich-toolbar-main { gap:.15rem; } .rich-tool-group { gap:0; padding-inline-end:.15rem; } .rich-toolbar button.rich-tool { min-inline-size:1.7rem; min-block-size:2rem; } .rich-emoji-grid { grid-template-columns:repeat(7,1.85rem); } }
+
+/* Compact task editor: same text engine, reduced controls and local scroll. */
+.compact-rich-editor { min-width:0; max-width:100%; border:1px solid var(--edge); border-radius:8px; background:var(--surface); }
+.compact-rich-editor:focus-within { border-color:var(--accent); }
+.compact-rich-editor .rich-toolbar { position:static; padding:2px 6px; border:0; border-bottom:1px solid var(--edge); border-radius:8px 8px 0 0; min-width:0; }
+.compact-rich-editor .rich-toolbar-main { flex-wrap:wrap; gap:3px; }
+.compact-rich-editor .rich-tool-group { gap:1px; }
+.compact-rich-editor .rich-toolbar button { min-width:27px; min-height:27px; padding:3px; }
+.compact-rich-content { min-width:0; padding:7px 9px; }
+.compact-prosemirror { min-height:70px; max-height:220px; overflow:auto; overflow-wrap:anywhere; outline:none; white-space:pre-wrap; font:inherit; }
+.compact-prosemirror p,.compact-rich-render p { margin:0 0 .4em; }
+.compact-prosemirror p:last-child,.compact-rich-render p:last-child { margin-bottom:0; }
+.compact-prosemirror ul,.compact-prosemirror ol,.compact-rich-render ul,.compact-rich-render ol { padding-left:1.5em; margin:.25em 0; }
+.compact-prosemirror pre,.compact-rich-render pre { overflow:auto; white-space:pre-wrap; padding:6px; background:var(--raised); }
+.compact-rich-render { overflow-wrap:anywhere; min-width:0; }
+.rich-task-mention { display:inline; color:var(--accent); }
+.rich-task-reference { display:inline; padding:1px 3px; min-height:0; font:inherit; font-weight:600; color:var(--accent); max-width:100%; overflow-wrap:anywhere; border:0; }
+.rich-task-reference:hover { text-decoration:underline; }
+.task-comment-body.compact-rich-render { white-space:normal; }
+#task-comment-form .compact-prosemirror { min-height:52px; }
+.task-board-inline-editor .compact-rich-editor { max-width:100%; }
