@@ -42,7 +42,7 @@ func validateDescriptionAnchorShape(text string, anchors []taskDescriptionAnchor
 	return nil
 }
 func descriptionHandleChar(r rune) bool {
-	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-'
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_'
 }
 
 type anchorIdentity struct {

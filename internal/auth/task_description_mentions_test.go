@@ -24,6 +24,9 @@ func TestDescriptionAnchorsUnicode(t *testing.T) {
 	if validateDescriptionAnchorShape("@anna", []taskDescriptionAnchor{{Start: 0, End: 4, AccountID: 7, HandleSnapshot: "ann"}}) == nil {
 		t.Fatal("partial token accepted")
 	}
+	if err := validateDescriptionAnchorShape("@anna.", []taskDescriptionAnchor{{Start: 0, End: 5, AccountID: 7, HandleSnapshot: "anna"}}); err != nil {
+		t.Fatal("selected mention followed by punctuation must remain valid", err)
+	}
 	if err := validateDescriptionAnchorShape("@anna plain", nil); err != nil {
 		t.Fatal(err)
 	}
