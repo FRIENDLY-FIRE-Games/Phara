@@ -51,8 +51,8 @@ async function get(page, path) {
   return await response.json();
 }
 async function openBulk(page) {
-  await page.locator("#task-bulk > summary").click();
   await page.locator("#task-bulk").waitFor();
+  if (!await page.locator("#task-bulk").evaluate(node => node.open)) await page.locator("#task-bulk > summary").click();
 }
 async function status(page, id) {
   return (await get(page, "/" + id)).statusId;
@@ -72,8 +72,10 @@ try {
   assert.equal(await status(a.page, other.id), original);
   await search(a.page, title);
   for (const card of cards) await a.page.locator('#task-list tr[data-task-number="' + card.number + '"]').waitFor();
+  assert.equal(await a.page.locator("#task-bulk").isVisible(), false);
+  await a.page.locator("#task-bulk-select-all").check();
   await openBulk(a.page);
-  await a.page.locator('#task-bulk-form [name="all"]').check();
+  assert.ok(await a.page.locator('#task-bulk-form [name="all"]').isChecked());
   await a.page.locator('#task-bulk-form [name="action"]').selectOption("status");
   const statuses = a.page.locator('#task-bulk-form [name="target"]');
   await statuses.selectOption({ label: "В работе" });

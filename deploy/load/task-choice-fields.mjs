@@ -33,6 +33,7 @@ async function tasks(page) {
   await page.locator("#account").waitFor();
   await page.locator('button[data-view="tasks"]').click();
   await page.locator("#task-area").waitFor();
+  await page.locator("#task-filters-panel > summary").click();
   const view = page.locator("#task-view-select");
   await page.locator("#task-view-select:enabled").waitFor();
   if (await view.inputValue() !== "0") {
@@ -54,7 +55,8 @@ async function session(value) {
   return {context,page};
 }
 async function openFields(page) {
-  for (const id of ["#task-admin","#task-field-settings"]) {
+  if (!await page.locator("#task-admin").isVisible()) await page.locator("#task-admin-tab").click();
+  for (const id of ["#task-field-settings"]) {
     if (!await page.locator(id).evaluate(node => node.open)) await page.locator(id + " > summary").click();
   }
   await page.locator(formSelector).waitFor();

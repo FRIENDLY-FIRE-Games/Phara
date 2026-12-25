@@ -1,6 +1,6 @@
 export type TaskWorkspaceTab = { id: string; label: string; icon: string; defaultVisible?: boolean };
 type Preferences = { order: string[]; closed: string[] };
-type Context = { scopeKey?: string; activeId: string; disabled: boolean; visible: boolean; availableIds?: string[] };
+type Context = { scopeKey?: string; activeId: string; disabled: boolean; visible: boolean; availableIds?: string[]; suppressActive?: boolean };
 
 const builtins: TaskWorkspaceTab[] = [
   { id: "table", label: "Список", icon: "icon-list", defaultVisible: true },
@@ -62,7 +62,7 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void) {
     active = visible.includes(id) ? id : visible[0] ?? "table";
     root.hidden = !context.visible;
     if (!context.visible || context.disabled) closeMenu();
-    const next = JSON.stringify([key, visible, available, active, context.disabled]);
+    const next = JSON.stringify([key, visible, available, active, context.disabled, context.suppressActive]);
     if (next === signature) return active;
     signature = next;
     const elements = visible.map(tabId => {
@@ -70,11 +70,11 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void) {
       const item = document.createElement("div");
       item.className = "task-workspace-tab";
       item.dataset.tabId = tabId;
-      item.toggleAttribute("data-active", active === tabId);
+      item.toggleAttribute("data-active", active === tabId && !context.suppressActive);
       item.draggable = !context.disabled;
       const select = button(tab.label);
       select.dataset.taskLayout = tabId;
-      select.setAttribute("aria-pressed", String(active === tabId));
+      select.setAttribute("aria-pressed", String(active === tabId && !context.suppressActive));
       select.disabled = context.disabled;
       const icon = document.createElement("span");
       icon.className = "icon " + tab.icon;

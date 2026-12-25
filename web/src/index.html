@@ -281,8 +281,7 @@
                   <h1>Задачи</h1>
                 </div>
                 <div class="action-row">
-                  <button id="task-refresh" type="button" class="button-quiet" hidden>Обновить</button>
-                  <button id="task-create-open" type="button" class="button-primary" hidden><span aria-hidden="true">＋</span> Новая задача</button>
+                  <button id="task-refresh" type="button" class="task-icon-button" aria-label="Обновить задачи" title="Обновить задачи" hidden><span aria-hidden="true">↻</span></button>
                 </div>
               </div>
               <p id="task-message" class="feedback" role="status">Выберите пространство.</p>
@@ -292,19 +291,25 @@
                     <div id="task-tab-row">
                       <div id="task-tab-strip"></div>
                       <button id="task-tab-add" type="button" aria-label="Настроить вкладки задач" title="Открыть или переместить вкладки" aria-expanded="false" aria-controls="task-tab-menu">＋</button>
+                      <button id="task-admin-tab" type="button" aria-label="Настройки задач пространства" title="Настройки задач пространства" aria-pressed="false" hidden><span aria-hidden="true">⚙</span></button>
                     </div>
                     <div id="task-tab-menu" class="task-tab-menu" hidden></div>
                   </div>
+                  <div id="task-contextual-toolbar" class="task-contextual-toolbar">
+                    <div id="task-list-create-slot"><button id="task-create-open" type="button" class="task-icon-button" aria-label="Новая задача" title="Новая задача" hidden>＋</button></div>
                   <form id="task-filter-search" role="search" aria-label="Поиск задач в пространстве" hidden>
                     <div class="search-row">
                       <label class="search-field"><span class="icon icon-search" aria-hidden="true"></span>
-                         <input name="query" type="search" maxlength="200" aria-label="Номер, название или описание задачи" placeholder="Номер или название">
+                         <input name="query" type="search" maxlength="200" aria-label="Номер, название или описание задачи" placeholder="Поиск задач">
                       </label>
-                      <button type="submit">Найти</button>
-                      <button type="reset" class="button-quiet">Сбросить</button>
+                      <button type="submit" class="task-icon-button" aria-label="Найти" title="Найти"><span class="icon icon-search" aria-hidden="true"></span></button>
+                      <button type="reset" class="task-icon-button" aria-label="Сбросить поиск" title="Сбросить поиск">×</button>
                     </div>
                   </form>
-                  <div class="task-toolbar">
+                  <details id="task-filters-panel" class="secondary-group" hidden>
+                    <summary aria-label="Фильтры задач"><span aria-hidden="true" class="icon icon-task-filter"></span> Фильтры<span id="task-filters-count" class="filter-count" hidden></span></summary>
+                  <div class="task-filter-popover">
+                  <div class="task-filter-fields">
                     <label id="task-mine-filter-field" hidden>Участие
                       <select id="task-mine-filter">
                         <option value="">Все карточки</option>
@@ -351,9 +356,7 @@
                     <p id="task-view-message" class="feedback" role="status"></p>
                   </section>
                   </div>
-                  <div class="task-secondary-controls">
-                  <details id="task-filters-panel" class="secondary-group" hidden>
-                    <summary>Дополнительные фильтры<span id="task-filters-count" class="filter-count" hidden></span></summary>
+
                   <div class="task-filters">
                     <label id="task-archive-filter-field" hidden>Список
                       <select id="task-archive-filter">
@@ -382,7 +385,9 @@
                     </form>
                     <p class="feedback" data-filter-message role="status"></p>
                   </details>
+                  </div>
                   </details>
+                  </div>
                   <details id="task-bulk" class="secondary-group" hidden>
                     <summary>Действия с несколькими карточками</summary>
                     <form id="task-bulk-form" hidden>
@@ -422,8 +427,8 @@
                     <button id="task-bulk-reload" type="button" class="button-quiet" hidden>Обновить результат</button>
                     <p id="task-bulk-feedback" class="feedback" role="status"></p>
                   </details>
-                  <details id="task-admin" class="secondary-group task-admin-menu">
-                    <summary>Настройки задач пространства</summary>
+                  <section id="task-admin" class="task-admin-menu" aria-label="Настройки задач пространства" hidden>
+                    <h2>Настройки задач пространства</h2>
                   <form id="task-settings" hidden>
                     <label>Код пространства
                       <input name="code" maxlength="16" pattern="[A-Za-z][A-Za-z0-9]{0,15}" placeholder="OPS" required>
@@ -480,8 +485,7 @@
                     </form>
                     <p id="task-field-settings-message" class="feedback" role="status"></p>
                   </details>
-                  </details>
-                  </div>
+                  </section>
                   <div class="task-results-heading">
                     <p id="task-result-count" class="task-note" aria-live="polite"></p>
                     <p id="task-board-tip" class="task-note" hidden>Перетащите карточку между статусами</p>
@@ -490,7 +494,7 @@
                   <div id="task-table" class="task-table-scroll" hidden>
                     <table aria-label="Карточки задач">
                       <thead>
-                        <tr><th id="task-bulk-column" scope="col" aria-label="Выбор карточек" hidden></th><th scope="col">Ключ</th><th scope="col">Название</th><th scope="col" data-task-column="status">Статус</th><th scope="col" data-task-column="assignee">Исполнитель</th></tr>
+                        <tr><th id="task-bulk-column" scope="col" aria-label="Выбор карточек" hidden><input type="checkbox" id="task-bulk-select-all" aria-label="Выбрать весь результат фильтра" title="Выбрать весь результат фильтра"></th><th scope="col">Ключ</th><th scope="col">Название</th><th scope="col" data-task-column="status">Статус</th><th scope="col" data-task-column="assignee">Исполнитель</th></tr>
                       </thead>
                       <tbody id="task-list"></tbody>
                     </table>

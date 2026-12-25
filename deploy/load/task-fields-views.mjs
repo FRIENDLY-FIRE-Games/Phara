@@ -41,7 +41,7 @@ async function tasks(page) {
   await page.locator("#task-area").waitFor();
 }
 async function openFields(page) {
-  if (!await page.locator("#task-admin").evaluate(node => node.open)) await page.locator("#task-admin > summary").click();
+  if (!await page.locator("#task-admin").isVisible()) await page.locator("#task-admin-tab").click();
   if (!await page.locator("#task-field-settings").evaluate(node => node.open)) await page.locator("#task-field-settings > summary").click();
   await page.locator("#task-field-form").waitFor();
 }
@@ -71,6 +71,7 @@ async function openCard(page, card) {
   await page.locator("#task-title").filter({ hasText: card.title }).waitFor();
 }
 async function openViewSettings(page) {
+  if (!await page.locator("#task-filters-panel").evaluate(node => node.open)) await page.locator("#task-filters-panel > summary").click();
   if (!await page.locator("#task-view-settings").evaluate(node => node.open)) await page.locator("#task-view-settings > summary").click();
 }
 async function saveView(page, name, shared) {
@@ -101,6 +102,9 @@ try {
   const owner = await session({ token });
   const a = await session(author);
   await openFields(owner.page);
+  assert.equal(await owner.page.locator("#task-admin-tab").getAttribute("aria-pressed"), "true");
+  assert.equal(await owner.page.locator("#task-contextual-toolbar").isVisible(), false);
+  assert.equal(await a.page.locator("#task-admin-tab").isVisible(), false);
   const fieldForm = owner.page.locator("#task-field-form");
   await owner.page.locator("#task-field-select").selectOption("");
   await fieldForm.locator('[name="type"]').selectOption("number");
@@ -216,6 +220,7 @@ try {
   console.log("PASS new reader starts in shared default board and cannot see another person's private view");
 
   // Return isolated fixture defaults before other acceptance scripts.
+  if (!await owner.page.locator("#task-filters-panel").evaluate(node => node.open)) await owner.page.locator("#task-filters-panel > summary").click();
   await owner.page.locator("#task-view-select").selectOption("0");
   await openViewSettings(owner.page);
   await owner.page.locator("#task-view-default").click();
