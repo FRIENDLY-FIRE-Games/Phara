@@ -24,7 +24,7 @@ const (
 
 var (
 	errDocumentMarkdown = errors.New("markdown cannot be represented as a Phara document")
-	documentMarkdown    = goldmark.New(goldmark.WithExtensions(extension.Table, extension.TaskList, extension.Strikethrough))
+	documentMarkdown    = goldmark.New(goldmark.WithExtensions(extension.Table, extension.TaskList, extension.Strikethrough, &documentHighlightExtension{}))
 )
 
 func parseDocumentMarkdown(body []byte) (json.RawMessage, error) {
@@ -247,6 +247,8 @@ func markdownInline(parent ast.Node, source []byte, marks []documentMark, depth 
 			}
 		case *xast.Strikethrough:
 			style.Type = "strike"
+		case *markdownHighlightNode:
+			style = documentMark{Type: "highlight", Attrs: map[string]any{"color": defaultDocumentHighlight}}
 		case *ast.Link:
 			if len(value.Title) != 0 {
 				return nil, errDocumentMarkdown
