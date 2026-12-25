@@ -13,6 +13,7 @@ const errors={
   "leave-denied":"Не удалось сохранить рабочую вкладку. Проверьте её и попробуйте ещё раз.",
   "no-tab":"Выберите и откройте сервер.","not-ready":"Дождитесь загрузки сервера.",
   "busy":"Дождитесь завершения текущего действия.","session-expired":"Сессия исходного сервера изменилась. Войдите заново и повторите обновление.","invalid-signature":"Подпись пакета обновления не подтверждена.","invalid-package":"Пакет обновления повреждён. Установка отменена.","release-unavailable":"Релиз приложения на этом сервере недоступен.","profile-cleanup-failed":"Сервер удалён. Локальную очистку профиля повторим при следующем запуске.","tab-crashed":"Страница завершилась неожиданно. Попробуйте открыть её снова.","probe-expired":"Проверка адреса устарела. Проверьте адрес снова.",
+  "download-retries-exhausted":"Соединение прерывалось. Повторные попытки исчерпаны.","download-timeout":"Превышено время загрузки.",
   "registry-recovered":"Не удалось прочитать список серверов. Добавьте их заново; профили не переиспользуются.",
 };
 function human(error){const text=String(error?.message||error||"");return Object.entries(errors).find(([key])=>text.includes(key))?.[1]||"Не удалось выполнить действие. Попробуйте ещё раз.";}
@@ -290,11 +291,11 @@ function render(){
   }
   const progress=state.update;const native=$("native-progress");native.hidden=!progress;
   if(progress){
-    const descriptions={checking:"Проверка обновления…",confirming:"Подтвердите обновление",downloading:"Скачивание…",verifying:"Проверка пакета…",ready:"Готово к установке",installing:"Запуск установщика…"};
-    const known=progress.stage==="downloading"&&Number.isFinite(progress.received)&&Number.isFinite(progress.total)&&progress.total>0;
+    const descriptions={checking:"Проверка обновления…",confirming:"Подтвердите обновление",downloading:"Скачивание…",retrying:"Восстановление связи…",verifying:"Проверка пакета…",ready:"Готово к установке",installing:"Запуск установщика…"};
+    const known=(progress.stage==="downloading"||progress.stage==="retrying")&&Number.isFinite(progress.received)&&Number.isFinite(progress.total)&&progress.total>0;
     const meter=native.querySelector("progress");
     if(known){meter.max=progress.total;meter.value=progress.received;}else meter.removeAttribute("value");
-    $("native-progress-label").textContent=known?`Обновление ${Math.floor(progress.received/progress.total*100)}%`:descriptions[progress.stage]||"Обновление…";
+    $("native-progress-label").textContent=known?`${progress.stage==="retrying"?"Повтор":"Обновление"} ${Math.floor(progress.received/progress.total*100)}%`:descriptions[progress.stage]||"Обновление…";
   }
   const actionStatus=$("action-status");actionStatus.hidden=!state.error;actionStatus.textContent=state.error?human(state.error):"";actionStatus.title=actionStatus.textContent;
   if(state.error){$("connection-error").textContent=human(state.error);showMessage(human(state.error));if(!panel&&!hasPage())void choosePanel(server?"connection":"servers");}

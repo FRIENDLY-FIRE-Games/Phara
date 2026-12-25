@@ -375,7 +375,7 @@ ipcMain.handle("phara:install",async(event,version,requestId)=>{
     const choice=await dialog.showMessageBox(window,{type:"question",title:"Обновление Phara",message:`Установить Phara ${release.version}?`,detail:`Текущая версия: ${currentVersion}. Источник: ${server.origin}.\nПеред установкой будут сохранены все открытые вкладки.`,buttons:["Установить","Позже"],defaultId:1,cancelId:1});
     if(choice.response!==0)return {status:"cancelled"};
     assertSource();directory=await fs.mkdtemp(path.join(app.getPath("temp"),"phara-update-"));
-    const installer=await downloadVerified(fetcher,release,directory,report,server.origin);
+    const installer=await downloadVerified(fetcher,release,directory,report,server.origin,{signal:controller.signal});
     assertSource();await fetcher(`${server.origin}/api/auth/session`);
     return await runExclusive(async()=>{
       if(!await prepareEntries([...entries.values()]))throw new Error("leave-denied");

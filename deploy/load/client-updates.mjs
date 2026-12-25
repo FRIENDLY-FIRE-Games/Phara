@@ -63,6 +63,14 @@ try {
     assert.equal(await page.locator(`${id} progress`).getAttribute("max"),"2000");
     assert.match(await page.locator(`${id} span`).textContent(),/^25%/);
   }
+  await page.evaluate(() => window.__pharaTestProgress({stage:"retrying",received:500,total:2000,attempt:2,maxAttempts:4}));
+  for(const id of ["#client-update-progress","#client-update-notice-progress"]){
+    assert.equal(await page.locator(`${id} progress`).getAttribute("value"),"500");
+    assert.match(await page.locator(`${id} span`).textContent(),/^25%/);
+  }
+  assert.match(await page.locator('#client-update-status').textContent(),/Восстанавливаем загрузку/);
+  await page.evaluate(() => window.__pharaTestProgress({stage:"downloading",received:1000,total:2000}));
+  assert.match(await page.locator('#client-update-progress span').textContent(),/^50%/);
   await page.evaluate(() => window.__pharaTestProgress({stage:"verifying"}));
   assert.match(await page.locator('#client-update-status').textContent(),/целостность/);
   assert.equal(await page.locator('#client-update-progress progress').getAttribute("value"),null);
@@ -119,6 +127,10 @@ try {
   await app.evaluate(() => window.__androidReply({id:"stale",progress:{stage:"downloading",received:800,total:1000}}));
   assert.equal(await app.locator('#client-update-notice-progress progress').getAttribute("value"),null);
   await app.evaluate(id=>window.__androidReply({id,progress:{stage:"downloading",received:750,total:1000}}),id);
+  assert.match(await app.locator('#client-update-notice-progress span').textContent(),/^75%/);
+  assert.equal(await app.locator('#client-update-now').isDisabled(),true);
+  await app.evaluate(id=>window.__androidReply({id,progress:{stage:"retrying",received:750,total:1000}}),id);
+  assert.match(await app.locator('#client-update-notice-status').textContent(),/Восстанавливаем загрузку/);
   assert.match(await app.locator('#client-update-notice-progress span').textContent(),/^75%/);
   assert.equal(await app.locator('#client-update-now').isDisabled(),true);
   await app.evaluate(id=>window.__androidReply({id,progress:{stage:"verifying"}}),id);
