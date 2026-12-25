@@ -1,9 +1,9 @@
-const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol}=require("electron");
+const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol,shell}=require("electron");
 const fs=require("node:fs/promises");
 const path=require("node:path");
 const {spawn}=require("node:child_process");
 const {randomUUID}=require("node:crypto");
-const {OFFICIAL_ORIGIN,sameOrigin,requestAllowed,cleanText,probeServer}=require("./server-url.cjs");
+const {OFFICIAL_ORIGIN,sameOrigin,requestAllowed,cleanText,probeServer,externalHttpURL}=require("./server-url.cjs");
 const {Registry,partition,restoreUrl,uuid,MAX_LIVE}=require("./registry.cjs");
 const {SHELL_URL,verifyShell,verifyGuest,tabContext}=require("./ipc-security.cjs");
 const {validateRelease,jsonResponse,downloadVerified}=require("./release.cjs");
@@ -311,6 +311,25 @@ ipcMain.handle("phara:prepare-session-end",async event=>{
   return allowed&&entry.documentGeneration===generation&&maybeGuest(event)===entry;
 });
 ipcMain.on("phara:session-ended",event=>{const entry=maybeGuest(event);if(entry)invalidateServer(entry.server,entry);});
+let externalPrompt=false;
+ipcMain.handle("phara:open-external",async(event,raw)=>{
+  const entry=guest(event),server=entry.server,url=externalHttpURL(raw),generation=entry.documentGeneration,startEpoch=epoch(server);
+  const current=()=>maybeGuest(event)===entry&&entry===activeEntry()&&entry.context?.signedIn===true&&
+    validated.has(server.id)&&!closing&&!busy&&generation===entry.documentGeneration&&startEpoch===epoch(server);
+  if(!url||!current()||externalPrompt)return false;
+  externalPrompt=true;
+  try {
+    const cookie=await getSessionCookie(profile(server),server.origin);
+    if(!cookie||!current())return false;
+    const answer=await dialog.showMessageBox(window,{type:"question",title:"Открыть внешнюю ссылку?",message:"Открыть в браузере?",detail:url,buttons:["Открыть","Отмена"],defaultId:1,cancelId:1});
+    if(answer.response!==0||!current())return false;
+    const after=await getSessionCookie(profile(server),server.origin);
+    if(!after||after.value!==cookie.value||!current())return false;
+    // Open only the validated URL outside the isolated WebContentsView, with no cookies or referrer copied by Phara.
+    await shell.openExternal(url);
+    return true;
+  }catch{return false;}finally{externalPrompt=false;}
+});
 ipcMain.handle("phara:info",event=>{guest(event);return {platform:"windows",version:currentVersion,build:currentBuild};});
 ipcMain.handle("phara:install",async(event,version,requestId)=>{
   const entry=guest(event),server=entry.server;

@@ -1,7 +1,7 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os"),vm=require("node:vm");
 const {randomUUID,webcrypto}=require("node:crypto");const {EventEmitter}=require("node:events");
-const {OFFICIAL_ORIGIN,canonicalOrigin,sameOrigin,requestAllowed,probeServer}=require("./server-url.cjs");
+const {OFFICIAL_ORIGIN,canonicalOrigin,sameOrigin,requestAllowed,probeServer,externalHttpURL}=require("./server-url.cjs");
 const {Registry,partition,restoreUrl,sanitizeState}=require("./registry.cjs");
 const {SHELL_URL,verifyShell,verifyGuest,tabContext}=require("./ipc-security.cjs");
 const {authenticatedFetcher}=require("./update-source.cjs");
@@ -83,13 +83,22 @@ test("update fetch pinned to original profile, strict cookie/path and no redirec
 });
 test("guest bridge lifecycle is narrowly scoped and never exposed to a mismatched origin or subframe",async()=>{
   const source=await fs.readFile(path.join(__dirname,"preload.cjs"),"utf8"),origin="https://a.test:8443";
-  let exposeCount=0; const ipcRenderer=new EventEmitter(),sent=[];ipcRenderer.send=(...args)=>sent.push(args);ipcRenderer.invoke=(...args)=>{sent.push(args);return Promise.resolve(true);};const apis={};
-  const sandbox=(actual,main)=>({location:{origin:actual,protocol:"https:"},process:{isMainFrame:main,argv:[`--phara-guest-origin=${origin}`]},crypto:webcrypto,require:()=>({ipcRenderer,contextBridge:{exposeInMainWorld(name,value){exposeCount++;apis[name]=value;}}})});
+  const navigator={userActivation:{isActive:false}};let exposeCount=0; const ipcRenderer=new EventEmitter(),sent=[];ipcRenderer.send=(...args)=>sent.push(args);ipcRenderer.invoke=(...args)=>{sent.push(args);return Promise.resolve(true);};const apis={};
+  const sandbox=(actual,main)=>({location:{origin:actual,protocol:"https:"},process:{isMainFrame:main,argv:[`--phara-guest-origin=${origin}`]},crypto:webcrypto,navigator,require:()=>({ipcRenderer,contextBridge:{exposeInMainWorld(name,value){exposeCount++;apis[name]=value;}}})});
   vm.runInNewContext(source,sandbox("https://a.test:8444",true));vm.runInNewContext(source,sandbox(origin,false));assert.equal(exposeCount,0);
   vm.runInNewContext(source,sandbox(origin,true));assert.equal(exposeCount,2);
   const shell=apis.pharaShell;assert.equal(shell.addServer,undefined);shell.onPrepareLeave(()=>false);assert.equal(sent[0][0],"phara:prepare-leave-ready");
   const id=randomUUID();ipcRenderer.emit("phara:prepare-leave",{},id);await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(sent.at(-1),["phara:prepare-leave-result",id,false]);
   shell.onPrepareLeave(()=>true);ipcRenderer.emit("phara:prepare-leave",{},id);await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(sent.at(-1),["phara:prepare-leave-result",id,true]);
   assert.equal(await shell.prepareSessionEnd(),true);shell.sessionEnded();assert.deepEqual(sent.at(-1),["phara:session-ended"]);
+  assert.equal(await shell.openExternal("https://example.test/"),false);
+  navigator.userActivation.isActive=true;assert.equal(await shell.openExternal("https://example.test/"),true);
+  assert.deepEqual(sent.at(-1),["phara:open-external","https://example.test/"]);
   let invalidated=0;let checks=0;shell.onSessionInvalidated(()=>invalidated++);shell.onCheckUpdates(()=>checks++);ipcRenderer.emit("phara:session-invalidated",{});ipcRenderer.emit("phara:check-updates",{});assert.equal(invalidated,1);assert.equal(checks,1);
+});
+
+test("external URL opening allows only absolute HTTP(S) without credentials or control characters",()=>{
+  assert.equal(externalHttpURL("https://example.test/a?q=1#x"),"https://example.test/a?q=1#x");
+  assert.equal(externalHttpURL("http://localhost:3000/"),"http://localhost:3000/");
+  for(const url of ["https:///","//example.test","javascript:alert(1)","data:text/html,test","file:///c:/","custom://x","https://user:pass@example.test","https://example.test/\n","https://a\\b.test","https://a.test:65536"])assert.equal(externalHttpURL(url),null,url);
 });

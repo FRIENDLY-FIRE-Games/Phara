@@ -94,6 +94,7 @@ func TestTaskCards(t *testing.T) {
 	app.Register(mux)
 	verifyClientReleaseDelivery(t, ctx, app, mux, tokens[2])
 	verifyNavigationPreferences(t, ctx, db, mux, tokens)
+	verifySpaceLinks(t, ctx, mux, tokens)
 	const attachmentLimit = 1024
 	app.RegisterTaskAttachments(mux, t.TempDir(), attachmentLimit)
 	upload := func(actor int, path, name string, body []byte, streamed bool) *httptest.ResponseRecorder {

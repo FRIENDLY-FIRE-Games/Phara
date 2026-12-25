@@ -21,6 +21,11 @@ public class NativeProtocolTest {
         assertTrue(NativeProtocol.profileSupported(true,ORIGIN,PROFILE));
         assertFalse(NativeProtocol.profileSupported(true,ORIGIN,"phara-bad"));
     }
+    @Test public void externalLinksAreOnlyAbsoluteHTTPWithoutCredentials() {
+        assertEquals("https://example.test/a?q=1#x",NativeProtocol.externalHttpURL("https://example.test/a?q=1#x"));
+        assertEquals("http://localhost:3000/",NativeProtocol.externalHttpURL("http://localhost:3000/"));
+        for(String url:new String[]{"//example.test","javascript:alert(1)","data:text/html,test","file:///sdcard/test","intent://x","https://user:pass@example.test","https://example.test/\n","https://a\\b.test","https://a.test:65536","https://a.test:"})assertNull(url,NativeProtocol.externalHttpURL(url));
+    }
     @Test public void onlyUniqueSessionCookieLeavesProfile() {
         String session="__Host-phara_session=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq";
         assertEquals(session,NativeProtocol.sessionCookie("extra=private; "+session+"; locale=ru"));

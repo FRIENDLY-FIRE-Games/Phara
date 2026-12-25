@@ -56,7 +56,7 @@ public final class MainActivity extends Activity {
     private final HashSet<String> validated=new HashSet<>();
     private NativeRegistry registry;
     private NativeUpdater updater;
-    private boolean multiProfile,preparing,probing,installGuard,legacyClearing;
+    private boolean multiProfile,preparing,probing,installGuard,legacyClearing,externalPrompt;
     private View installShield;
     private long selectionGeneration;
     private volatile boolean disposed;
@@ -319,11 +319,41 @@ public final class MainActivity extends Activity {
                 String id=request.optString("id");if(!ServerAddress.validId(id)||item.shell==null)return;long generation=item.generation;
                 ArrayList<LiveTab> other=new ArrayList<>();for(LiveTab tab:live.values())if(tab!=item&&tab.server==item.server)other.add(tab);
                 prepareTabs(other,allowed->{if(item.alive&&item.generation==generation)try{reply.postMessage(new JSONObject().put("action","prepareSessionEndResult").put("id",id).put("allowed",allowed).toString());}catch(Exception ignored){}});
+            }else if("openExternal".equals(action)){
+                openExternal(item,request.optString("url"));
             }else if("sessionEnded".equals(action)&&item.shell!=null){
                 item.signedIn=false;item.generation++;save();
                 for(LiveTab other:live.values())if(other!=item&&other.server==item.server){other.generation++;send(other,newMessage("sessionInvalidated"));}
             }
         }catch(Exception ignored){/* Reject unexpected guest inputs. */}
+    }
+    private boolean externalSource(LiveTab item,long generation,String cookie){
+        return !disposed&&item.alive&&visible==item&&item.signedIn&&item.generation==generation&&
+            !preparing&&!probing&&!installGuard&&validated.contains(item.server.id)&&
+            ServerAddress.sameOrigin(item.server.origin,item.view.getUrl())&&cookie!=null&&
+            cookie.equals(NativeProtocol.sessionCookie(item.cookies.getCookie(item.server.origin)));
+    }
+    private void openExternal(LiveTab item,String raw){
+        String url=NativeProtocol.externalHttpURL(raw);
+        if(url==null||externalPrompt)return;
+        long generation=item.generation;
+        String cookie=NativeProtocol.sessionCookie(item.cookies.getCookie(item.server.origin));
+        if(!externalSource(item,generation,cookie))return;
+        // The WebMessage source is already checked by the exact-origin main-frame listener.
+        // Confirm in trusted native UI: a web page cannot initiate browser launch silently.
+        externalPrompt=true;
+        AlertDialog confirm=new AlertDialog.Builder(this).setTitle("Открыть внешнюю ссылку?")
+            .setMessage(url)
+            .setPositiveButton("Открыть",(dialog,which)->{
+                if(!externalSource(item,generation,cookie))return;
+                try{
+                    Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(url));
+                    intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                    startActivity(intent);
+                }catch(Exception error){toast("Не удалось открыть ссылку в браузере.");}
+            }).setNegativeButton("Отмена",null).create();
+        confirm.setOnDismissListener(dialog->externalPrompt=false);
+        confirm.show();
     }
     private void prepareOne(LiveTab tab,Consumer<Boolean> result){
         if(!tab.alive||!tab.started||tab.failed){result.accept(true);return;}

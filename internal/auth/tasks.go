@@ -132,6 +132,7 @@ const taskCardTables = `
 
 func (s *Service) registerTasks(mux *http.ServeMux) {
 	s.registerTaskCopies(mux)
+	s.registerSpaceLinks(mux)
 	mux.HandleFunc("GET /api/tasks/search", s.findTasks)
 	mux.HandleFunc("GET /api/task-notifications", s.listTaskNotifications)
 	mux.HandleFunc("PUT /api/task-notifications/{notification}/read", s.sameOrigin(s.markTaskNotificationRead))

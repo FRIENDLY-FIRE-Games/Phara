@@ -50,4 +50,12 @@ async function probeServer(raw,{fetcher=fetch, signal=AbortSignal.timeout(10000)
       !REQUIRED_CAPABILITIES.every(c=>info.capabilities.includes(c))) throw new Error("server-unsupported");
   return {origin,name:cleanText(info.serverName,100)||new URL(origin).hostname};
 }
-module.exports={OFFICIAL_ORIGIN,canonicalOrigin,sameOrigin,requestAllowed,cleanText,probeServer};
+function externalHttpURL(raw) {
+  if(typeof raw!=="string"||raw.length>2048||!/^https?:\/\//i.test(raw)||/[\s\u0000-\u001f\u007f\\]/u.test(raw))return null;
+  try {
+    const url=new URL(raw);
+    if(!["https:","http:"].includes(url.protocol)||!url.hostname||url.username||url.password)return null;
+    return url.href;
+  } catch{return null;}
+}
+module.exports={OFFICIAL_ORIGIN,canonicalOrigin,sameOrigin,requestAllowed,cleanText,probeServer,externalHttpURL};

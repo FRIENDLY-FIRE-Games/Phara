@@ -17,6 +17,15 @@ final class NativeProtocol {
         }
         return found;
     }
+    static String externalHttpURL(String raw){
+        if(raw==null||raw.length()>2048||!raw.matches("(?is)^https?://.*")||raw.indexOf('\\')>=0)return null;
+        for(int i=0;i<raw.length();i++)if(Character.isISOControl(raw.charAt(i))||Character.isWhitespace(raw.charAt(i)))return null;
+        try{
+            java.net.URI url=new java.net.URI(raw);
+            if(url.getHost()==null||url.getRawUserInfo()!=null||url.isOpaque()||url.getPort()==0||url.getPort()>65535||url.getRawAuthority().endsWith(":"))return null;
+            return url.toASCIIString();
+        }catch(Exception invalid){return null;}
+    }
     static boolean profileSupported(boolean multiple,String origin,String profile){
         return "legacy".equals(profile)?ServerAddress.OFFICIAL.equals(origin):multiple&&profile!=null&&profile.startsWith("phara-")&&ServerAddress.validId(profile.substring(6));
     }
