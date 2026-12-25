@@ -29,6 +29,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 		mux.HandleFunc("POST "+route, s.sameOrigin(handler))
 	}
 	mux.HandleFunc("GET /api/auth/session", s.session)
+	mux.HandleFunc("GET /api/auth/admin/session-settings", s.getSessionSettings)
+	mux.HandleFunc("PUT /api/auth/admin/session-settings", s.sameOrigin(s.setSessionSettings))
 	mux.HandleFunc("GET /api/auth/teams", s.listTeams)
 	mux.HandleFunc("POST /api/auth/teams", s.sameOrigin(s.createTeam))
 	mux.HandleFunc("GET /api/auth/teams/{team}/members", s.teamRoster)
@@ -212,7 +214,10 @@ func (s *Service) activate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) login(w http.ResponseWriter, r *http.Request) {
-	var input struct{ Email, Password string }
+	var input struct {
+		Email, Password string
+		RememberMe      bool
+	}
 	if !readRequest(w, r, &input) {
 		return
 	}
@@ -227,6 +232,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	defer func() { <-s.passwordSlots }()
 	ctx, now := r.Context(), s.now()
 	var authenticated, locked, requiresTOTP, needsEnrollment bool
+	lifetime := sessionLifetime
 	token, digest := newToken()
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var id int64
@@ -257,8 +263,12 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 			if _, err := tx.Exec(ctx, `UPDATE phara_accounts SET failed_attempts = 0, attempts_reset_at = NULL WHERE id = $1`, id); err != nil {
 				return err
 			}
+			lifetime, err = loginLifetime(ctx, tx, input.RememberMe)
+			if err != nil {
+				return err
+			}
 			authenticated = true
-			return createSession(ctx, tx, id, digest, now, false)
+			return createSession(ctx, tx, id, digest, now, false, lifetime)
 		}
 		if !enrolled {
 			authenticated, needsEnrollment = true, true
@@ -267,8 +277,8 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.Exec(ctx, `DELETE FROM phara_login_challenges WHERE expires_at <= $1`, now); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO phara_login_challenges (token_hash, account_id, expires_at)
-			VALUES ($1, $2, $3)`, digest, id, now.Add(challengeLifetime))
+		_, err = tx.Exec(ctx, `INSERT INTO phara_login_challenges (token_hash, account_id, expires_at, remember_me)
+			VALUES ($1, $2, $3, $4)`, digest, id, now.Add(challengeLifetime), input.RememberMe)
 		authenticated = true
 		return err
 	})
@@ -288,7 +298,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		s.setCookie(w, "phara_totp", token, challengeLifetime)
 	} else {
 		s.setCookie(w, "phara_totp", "", -time.Second)
-		s.setCookie(w, "phara_session", token, sessionLifetime)
+		s.setCookie(w, "phara_session", token, lifetime)
 	}
 	respond(w, http.StatusOK, map[string]bool{"totpRequired": requiresTOTP})
 }
@@ -305,17 +315,18 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, now := r.Context(), s.now()
 	var authenticated bool
+	lifetime := sessionLifetime
 	token, digest := newToken()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var id, lastStep int64
 		var email string
 		var encrypted []byte
-		var locked bool
-		err := tx.QueryRow(ctx, `SELECT a.id, a.email, a.totp_secret, a.last_totp_step,
+		var locked, remember bool
+		err := tx.QueryRow(ctx, `SELECT a.id, a.email, a.totp_secret, a.last_totp_step, c.remember_me,
 			COALESCE(a.failed_attempts >= 5 AND a.attempts_reset_at > $2, false)
 			FROM phara_login_challenges c JOIN phara_accounts a ON a.id = c.account_id
 		WHERE c.token_hash = $1 AND c.expires_at > $2 AND a.totp_secret IS NOT NULL FOR UPDATE OF a`, hashToken(challenge), now).
-			Scan(&id, &email, &encrypted, &lastStep, &locked)
+			Scan(&id, &email, &encrypted, &lastStep, &remember, &locked)
 		if errors.Is(err, pgx.ErrNoRows) || locked {
 			return recordAudit(ctx, tx, now, auditEvent{actor: id, action: "login", origin: "web", denied: true})
 		}
@@ -338,8 +349,12 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request) {
 			failed_attempts = 0, attempts_reset_at = NULL WHERE id = $1`, id, step); err != nil {
 			return err
 		}
+		lifetime, err = loginLifetime(ctx, tx, remember)
+		if err != nil {
+			return err
+		}
 		authenticated = true
-		return createSession(ctx, tx, id, digest, now, true)
+		return createSession(ctx, tx, id, digest, now, true, lifetime)
 	})
 	if err != nil {
 		internalError(w, err)
@@ -350,16 +365,16 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setCookie(w, "phara_totp", "", -time.Second)
-	s.setCookie(w, "phara_session", token, sessionLifetime)
+	s.setCookie(w, "phara_session", token, lifetime)
 	respond(w, http.StatusOK, map[string]bool{"authenticated": true})
 }
 
-func createSession(ctx context.Context, tx pgx.Tx, account int64, digest []byte, now time.Time, mfa bool) error {
+func createSession(ctx context.Context, tx pgx.Tx, account int64, digest []byte, now time.Time, mfa bool, lifetime time.Duration) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM phara_web_sessions WHERE expires_at <= $1`, now); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO phara_web_sessions (token_hash, account_id, expires_at, mfa_verified)
-		VALUES ($1, $2, $3, $4)`, digest, account, now.Add(sessionLifetime), mfa); err != nil {
+		VALUES ($1, $2, $3, $4)`, digest, account, now.Add(lifetime), mfa); err != nil {
 		return err
 	}
 	return recordAudit(ctx, tx, now, auditEvent{actor: account, action: "login", origin: "web"})
