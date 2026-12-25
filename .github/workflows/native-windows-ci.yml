@@ -17,6 +17,14 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
+      - name: Install pinned desktop dependencies
+        shell: pwsh
+        run: |
+          npm --prefix clients/desktop ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+          # Electron 45 installs its pinned binary lazily through the package entry point.
+          node -e "const fs=require('node:fs'); if(!fs.existsSync(require('./clients/desktop/node_modules/electron'))) throw Error('Electron binary unavailable')"
+          if ($LASTEXITCODE -ne 0) { throw 'Electron install failed' }
       - name: Test release signature and package verification
         run: npm --prefix clients/desktop test
       - name: Smoke isolated Electron shell with two HTTPS fixtures
@@ -25,15 +33,11 @@ jobs:
         run: |
           npm --prefix deploy/load ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
-          node clients/desktop/node_modules/electron/install.js
-          if ($LASTEXITCODE -ne 0) { throw 'Electron install failed' }
           node clients/desktop/desktop-smoke.cjs
           if ($LASTEXITCODE -ne 0) { throw 'desktop smoke failed' }
       - name: Assemble test-only Windows installer (ephemeral key)
         shell: pwsh
         run: |
-          npm --prefix clients/desktop ci --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
           $env:PHARA_RELEASE_PUBLIC_KEY = node -e "process.stdout.write(require('node:crypto').generateKeyPairSync('rsa',{modulusLength:2048}).publicKey.export({format:'der',type:'spki'}).toString('base64'))"
           npm --prefix clients/desktop run package
           if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
