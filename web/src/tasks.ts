@@ -1,3 +1,4 @@
+import { setupTaskWorkspaceTabs } from "./task-workspace-tabs.js";
 import type { Request } from "./library.js";
 import { documentHref } from "./document-media.js";
 import { setupTaskWorkflow } from "./task-workflow.js";
@@ -186,9 +187,14 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const archiveButton = document.querySelector<HTMLButtonElement>("#task-archive-button")!;
   const assigneeFilter = document.querySelector<HTMLInputElement>("#task-assignee-filter")!;
   const assigneeFilterField = document.querySelector<HTMLElement>("#task-assignee-filter-field")!;
-  const layoutSelect = document.querySelector<HTMLSelectElement>("#task-layout-select")!;
-  const layoutField = document.querySelector<HTMLElement>("#task-layout-field")!;
-  const layoutButtons = Array.from(layoutField.querySelectorAll<HTMLButtonElement>("[data-task-layout]"));
+  let extraLayout: string | undefined;
+  let accountKey: string | undefined;
+  const tabs = setupTaskWorkspaceTabs(id => {
+    if (!state?.page || state.busy || state.archived) return;
+    extraLayout = id === "table" || id === "board" ? undefined : id;
+    if (!extraLayout) state.layout = id as TaskViewSettings["layout"];
+    render();
+  });
   const resultCount = document.querySelector<HTMLElement>("#task-result-count")!;
   const boardTip = document.querySelector<HTMLElement>("#task-board-tip")!;
   const board = setupTaskBoard(showCard, moveTask, card => taskKindLabels[card.kind]);
@@ -201,7 +207,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     void run(scope => loadPage(scope, undefined, { fieldFilters }), "Не удалось применить фильтр по полю.", fieldFiltersPanel.message);
   });
   const controls = [refresh, more, titleInput, statusInput, quickStatus, assigneeInput, filter, mineFilter, watchButton, muteNotifications, archiveFilter, archiveButton, assigneeFilter,
-    documentQuery, createKind, createChild, createOpen, createClose, editOpen, editCancel, layoutSelect, ...layoutButtons,
+    documentQuery, createKind, createChild, createOpen, createClose, editOpen, editCancel,
     ...viewPanel.controls, ...createParent.controls, ...editParent.controls, ...dependencies.controls,
     ...[settings, create, edit, documentSearch, parentForm].map(form => form.querySelector<HTMLButtonElement>('button[type="submit"]')!)];
   const table = document.querySelector<HTMLElement>("#task-table")!;
@@ -297,11 +303,16 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     archiveFilter.value = state?.archived ? "archived" : "active";
     assigneeFilterField.hidden = filterField.hidden;
     assigneeFilter.checked = state?.unassigned ?? false;
-    layoutField.hidden = filterField.hidden || Boolean(state?.archived);
-    layoutSelect.value = state?.layout ?? "table";
-    const showBoard = !layoutField.hidden && state?.layout === "board" && Boolean(page?.workflow);
-    area.dataset.layout = showBoard ? "board" : "table";
-    for (const button of layoutButtons) button.setAttribute("aria-pressed", String(button.dataset.taskLayout === area.dataset.layout));
+    const tabsVisible = !filterField.hidden && !state?.archived;
+    const selectedLayout = tabs.render({
+      scopeKey: accountKey && state ? `phara.task-tabs.v1:${accountKey}:${state.id}` : undefined,
+      activeId: extraLayout ?? state?.layout ?? "table", disabled: Boolean(state?.busy), visible: tabsVisible,
+      // Board is available only when the workflow is configured.
+      availableIds: page?.workflow ? undefined : ["table"],
+    });
+    const showBoard = tabsVisible && selectedLayout === "board" && Boolean(page?.workflow);
+    const showTable = !tabsVisible || selectedLayout === "table";
+    area.dataset.layout = showTable ? "table" : selectedLayout;
     const hiddenColumns = state?.hiddenColumns ?? [];
     viewPanel.render(page ? state?.views : undefined, hiddenColumns);
     fieldFiltersPanel.render(page?.code && (page.role || page.canManage) ? taskDefinitions(page) : undefined, state?.fieldFilters ?? [], filterProblems);
@@ -317,12 +328,12 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const cards = blocked ? [] : page?.tasks ?? [];
     resultCount.textContent = page?.role && page.code && !blocked ? `Показано карточек: ${cards.length}${page.next ? " · есть ещё" : ""}` : "";
     boardTip.hidden = !showBoard || page?.role !== "editor";
-    table.hidden = showBoard || cards.length === 0;
+    table.hidden = !showTable || cards.length === 0;
     for (const column of tableColumns) column.hidden = hiddenColumns.includes(column.dataset.taskColumn as TaskColumn);
-    const bulkEditor = active && !showBoard && page?.role === "editor";
+    const bulkEditor = active && showTable && page?.role === "editor";
     list.replaceChildren(...(table.hidden ? [] : cards.map(item => renderTableRow(item, hiddenColumns, card?.id, bulkEditor))));
     const bulkSearch = state ? taskFilterSearch(state) : undefined;
-    bulk.render(active && state && page?.role && page.code && !showBoard && !blocked ? {
+    bulk.render(active && state && page?.role && page.code && showTable && !blocked ? {
       route: state.route + "/bulk",
       search: bulkSearch?.size ? "?" + bulkSearch : "",
       editor: bulkEditor,
@@ -688,6 +699,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const scope = state;
     if (!scope || scope.busy) return;
     scope.busy = true;
+    tabs.setBusy(true);
     for (const control of controls) control.disabled = true;
     createFields.setBusy(true);
     createDescription.disabled = true;
@@ -737,6 +749,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     } finally {
       if (state === scope) {
         scope.busy = false;
+        tabs.setBusy(false);
         filter.value = scope.completion;
         mineFilter.value = scope.mine;
         archiveFilter.value = scope.archived ? "archived" : "active";
@@ -797,6 +810,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (openedView && catalog) {
       const preset = viewSettings(catalog);
       scope.layout = preset.layout;
+      extraLayout = undefined;
       scope.hiddenColumns = preset.hiddenColumns;
     }
     scope.page = page;
@@ -814,7 +828,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       const route = taskViewsRoute(scope.id);
       const previous = scope.views;
       const settings: TaskViewSettings = {
-        layout: scope.archived ? "table" : scope.layout, completion: scope.completion, archived: scope.archived,
+        layout: scope.archived ? "table" : area.dataset.layout === "board" ? "board" : "table", completion: scope.completion, archived: scope.archived,
         mine: scope.mine, unassigned: scope.unassigned, hiddenColumns: scope.hiddenColumns,
         fieldFilters: scope.fieldFilters,
       };
@@ -852,6 +866,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (state !== scope) return;
       if (action.kind === "create") viewPanel.clearNewName();
       if (action.kind === "select" || previous?.selectedId !== catalog.selectedId) {
+        if (action.kind === "select") tabs.reveal(viewSettings(catalog).layout);
         await loadPage(scope, undefined, viewSettings(catalog), catalog);
       } else {
         scope.views = catalog;
@@ -1232,16 +1247,6 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const card = state?.card;
     if (card && !state?.busy) void moveTask(card, Number(quickStatus.value), true);
   });
-  for (const button of layoutButtons) button.addEventListener("click", () => {
-    if (!state?.page || state.busy || state.archived) return;
-    layoutSelect.value = button.dataset.taskLayout!;
-    layoutSelect.dispatchEvent(new Event("change"));
-  });
-  layoutSelect.addEventListener("change", () => {
-    if (!state?.page || state.busy || state.archived) return;
-    state.layout = layoutSelect.value as TaskViewSettings["layout"];
-    render();
-  });
   filter.addEventListener("change", () => {
     const completion = filter.value as TaskViewSettings["completion"];
     void run(scope => loadPage(scope, undefined, { completion }), "Не удалось применить фильтр.");
@@ -1444,8 +1449,12 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         else void refreshTasks(true);
       }
     },
+    showAccount(email?: string, accountId?: number) {
+      accountKey = email ? String(accountId ?? email.toLowerCase()) : undefined;
+    },
     setSpace(id?: string) {
       if (state?.id === id) return;
+      extraLayout = undefined;
       state = id ? { ...standardTaskView, query: "", searchArchive: false, id, route: `/api/spaces/${id}/tasks`, busy: false } : undefined;
       editing = false;
       if (createDialog.open) createDialog.close();
