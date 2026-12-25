@@ -18,6 +18,8 @@ const logout = document.querySelector<HTMLButtonElement>("#logout")!;
 const adminSettings = document.querySelector<HTMLElement>("#admin-settings")!;
 const domains = document.querySelector<HTMLFormElement>("#registration-domains")!;
 const domainsInput = domains.querySelector<HTMLTextAreaElement>("textarea")!;
+const sessionSettings = document.querySelector<HTMLFormElement>("#session-settings")!;
+const rememberDays = sessionSettings.querySelector<HTMLInputElement>("input[name=rememberDays]")!;
 const invite = document.querySelector<HTMLFormElement>("#invite")!;
 const openRegistration = document.querySelector<HTMLButtonElement>("#open-registration")!;
 const resetRequest = document.querySelector<HTMLFormElement>("#password-reset-request")!;
@@ -150,6 +152,7 @@ function showError(error: unknown, fallback: string) {
       rate: "Слишком много одновременных попыток. Повторите немного позже.",
       origin: "Откройте Phara по настроенному адресу сервиса.",
       email: "Проверьте адрес электронной почты.",
+      "remember-days": "Укажите срок от 1 до 365 дней.",
       domains: "Укажите обычные домены без подстановок, по одному на строку.",
       existing: "На этот адрес уже заведена активная учётная запись.",
       mail: "Почтовый сервер не подтвердил отправку. Повторите позже.",
@@ -206,7 +209,10 @@ async function loadAccount() {
   if (!document.querySelector<HTMLElement>("#cli-approval")!.hidden) workspace.open("settings");
   else if (documentLocation()) workspace.open("documents");
   if (session.admin) serverAudit.show("/api/audit");
-  if (session.admin) void loadDomains();
+  if (session.admin) {
+    void loadDomains();
+    void loadSessionSettings();
+  }
   const spaces: SpaceView = { ...session, request: 0 };
   spaceView = spaces;
   createSpace.hidden = !session.admin;
@@ -489,6 +495,18 @@ onSubmit(addTeamMember, async (data) => {
   await loadTeamRoster(state);
 }, "Не удалось добавить участника.", false);
 
+async function loadSessionSettings() {
+  const submit = sessionSettings.querySelector<HTMLButtonElement>("button[type=submit]")!;
+  submit.disabled = true;
+  try {
+    const result = await api<{ rememberDays: number }>("admin/session-settings");
+    rememberDays.value = String(result.rememberDays);
+    submit.disabled = false;
+  } catch (error) {
+    showError(error, "Не удалось загрузить настройки входа.");
+  }
+}
+
 async function loadDomains() {
   const submit = domains.querySelector<HTMLButtonElement>("button[type=submit]")!;
   submit.disabled = true;
@@ -510,6 +528,12 @@ async function showLogin() {
     openRegistration.hidden = true;
   }
 }
+
+onSubmit(sessionSettings, async (data) => {
+  const result = await api<{ rememberDays: number }>("admin/session-settings", { rememberDays: Number(data.get("rememberDays")) }, "PUT");
+  rememberDays.value = String(result.rememberDays);
+  message.textContent = "Срок сохранения входа обновлён.";
+}, "Не удалось сохранить настройки входа.", false);
 
 onSubmit(domains, async (data) => {
   const values = String(data.get("domains")).split(/\r?\n/).map(value => value.trim()).filter(Boolean);
@@ -589,7 +613,7 @@ document.querySelector("#registration-back")!.addEventListener("click", () => vo
 
 onSubmit(login, async (data) => {
   const result = await api<{ totpRequired: boolean; totpEnrollmentRequired?: boolean }>("login",
-    { email: String(data.get("email")), password: String(data.get("password")) });
+    { email: String(data.get("email")), password: String(data.get("password")), rememberMe: data.has("rememberMe") });
   if (result.totpEnrollmentRequired) {
     message.textContent = "Для входа настройте TOTP по ссылке от администратора.";
     return;
