@@ -9,17 +9,24 @@ async function getSessionCookie(session,origin){
 }
 function authenticatedFetcher({session,origin,assertSource,signal,fetcher=fetch}){
   let pinnedCookie;
-  return async url=>{
+  return async (url,{offset=0,signal:attemptSignal}={})=>{
     assertSource();
     if(!sameOrigin(url,origin))throw new Error("untrusted-release-origin");
     const path=new URL(url).pathname;
     if(new URL(url).search||new URL(url).hash||!/^\/api\/(?:auth\/session|client-releases\/windows(?:\/1\.0\.[1-9]\d{0,9}\/download)?)$/.test(path))throw new Error("invalid-release-path");
+    const download=path.endsWith("/download");
+    if(!Number.isSafeInteger(offset)||offset<0||offset>512*1024*1024||offset&&!download)throw new Error("invalid-download-range");
     const cookie=await getSessionCookie(session,origin);
     assertSource();
     if(!cookie||pinnedCookie!==undefined&&pinnedCookie!==cookie.value)throw new Error("session-expired");
     pinnedCookie=cookie.value;
-    const timeout=AbortSignal.timeout(600000), combined=signal?AbortSignal.any([signal,timeout]):timeout;
-    const response=await fetcher(url,{headers:{Cookie:`${SESSION_COOKIE}=${cookie.value}`},credentials:"omit",redirect:"error",cache:"no-store",signal:combined});
+    // Metadata and session checks have a short deadline. The artifact stream
+    // uses the downloader's inactivity watchdog, not a 10-minute total timer.
+    const signals=[signal,attemptSignal,download?undefined:AbortSignal.timeout(30000)].filter(Boolean);
+    const combined=signals.length?AbortSignal.any(signals):undefined;
+    const headers={Cookie:`${SESSION_COOKIE}=${cookie.value}`,"Accept-Encoding":"identity"};
+    if(offset)headers.Range=`bytes=${offset}-`;
+    const response=await fetcher(url,{headers,credentials:"omit",redirect:"error",cache:"no-store",signal:combined});
     assertSource();
     if(response.status===401||response.status===403)throw new Error("session-expired");
     return response;
