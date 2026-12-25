@@ -611,14 +611,15 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 
 type taskDetail struct {
 	taskDetailCard
-	DescriptionMentions []taskDescriptionAnchor `json:"descriptionMentions"`
-	DescriptionPeople   map[int64]PersonRef     `json:"descriptionPeople,omitempty"`
-	DescriptionBody     json.RawMessage         `json:"descriptionBody,omitempty"`
-	Statuses            []taskStatus            `json:"statuses"`
-	History             []taskVersion           `json:"history"`
-	Assignees           []taskAssignee          `json:"assignees"`
-	Attachments         []taskAttachment        `json:"attachments"`
-	AttachmentMaxBytes  int64                   `json:"attachmentMaxBytes,omitempty"`
+	DescriptionMentions []taskDescriptionAnchor  `json:"descriptionMentions"`
+	DescriptionPeople   map[int64]PersonRef      `json:"descriptionPeople,omitempty"`
+	DescriptionBody     json.RawMessage          `json:"descriptionBody,omitempty"`
+	DescriptionTasks    map[int64]richTaskTarget `json:"descriptionTasks,omitempty"`
+	Statuses            []taskStatus             `json:"statuses"`
+	History             []taskVersion            `json:"history"`
+	Assignees           []taskAssignee           `json:"assignees"`
+	Attachments         []taskAttachment         `json:"attachments"`
+	AttachmentMaxBytes  int64                    `json:"attachmentMaxBytes,omitempty"`
 }
 
 func (s *Service) readTask(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
@@ -696,12 +697,18 @@ func loadTaskDetail(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64
 		return result, err
 	}
 	groups := [][]taskDescriptionAnchor{result.DescriptionMentions}
+	richBodies := []json.RawMessage{result.DescriptionBody}
 	for _, version := range result.History {
 		if version.DescriptionChange != nil {
 			groups = append(groups, version.DescriptionChange.FromMentions, version.DescriptionChange.ToMentions)
+			richBodies = append(richBodies, version.DescriptionChange.FromBody, version.DescriptionChange.ToBody)
 		}
 	}
 	result.DescriptionPeople, err = descriptionPeople(ctx, tx, spaceID, groups...)
+	if err != nil {
+		return result, err
+	}
+	result.DescriptionTasks, err = compactTaskTargets(ctx, tx, accountID, richBodies...)
 	return result, err
 }
 

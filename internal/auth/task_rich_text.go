@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -146,7 +147,10 @@ func normalizeCompactText(ctx context.Context, tx pgx.Tx, actor int64, raw, prio
 		previous = p.tasks
 	}
 	if err := validateRichTaskMentions(ctx, tx, actor, projection.tasks, previous, nil, true); err != nil {
-		return nil, taskInputError("task-rich-text-reference")
+		if errors.Is(err, errDocumentTaskMention) {
+			return nil, taskInputError("task-rich-text-reference")
+		}
+		return nil, err
 	}
 	return projection.body, nil
 }
@@ -197,4 +201,33 @@ func flattenCompactPeople(raw json.RawMessage, retain []taskDescriptionAnchor) j
 		return nil
 	}
 	return result.body
+}
+
+func compactTaskTargets(ctx context.Context, tx pgx.Tx, actor int64, bodies ...json.RawMessage) (map[int64]richTaskTarget, error) {
+	ids := []int64{}
+	seen := map[int64]bool{}
+	for _, body := range bodies {
+		if len(body) == 0 {
+			continue
+		}
+		refs, err := referencesInDocument(body)
+		if err != nil {
+			return nil, err
+		}
+		for _, ref := range refs.TaskMentions {
+			if !seen[ref.TaskID] {
+				seen[ref.TaskID] = true
+				ids = append(ids, ref.TaskID)
+			}
+		}
+	}
+	targets, err := loadRichTaskTargets(ctx, tx, actor, ids)
+	if err != nil {
+		return nil, err
+	}
+	result := map[int64]richTaskTarget{}
+	for _, target := range targets {
+		result[target.ID] = target
+	}
+	return result, nil
 }

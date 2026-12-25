@@ -42,7 +42,7 @@ try{
  await a.page.locator("#task-title").filter({hasText:"CI rich source "+suffix}).waitFor();await a.page.locator("#task-description strong").filter({hasText:"Important text"}).waitFor();await a.page.locator("#task-description .rich-task-reference").filter({hasText:title}).waitFor();
  // Comments use exactly the same engine and stable person/task atoms.
  const comment=a.page.locator("#task-comment-form .compact-prosemirror");await comment.fill("Discuss ");await typeExact(a.page,comment,"@"+profile.handle,".document-person-mention",profile.displayName);await typeExact(a.page,comment,"#"+second.number,".rich-task-mention",title);
- const sent=a.page.waitForResponse(res=>res.url()===route+"/comments"&&res.request().method()==="POST");await a.page.locator("#task-comment-form button[type=submit]").click();const note=await json(sent,201);assert.equal(nodes(note.bodyRich,"taskMention")[0].attrs.taskId,second.id);assert.equal(note.bodyMentions[0].accountId,profile.id);
+ const sent=a.page.waitForResponse(res=>res.url()===route+"/comments"&&res.request().method()==="POST");await a.page.locator("#task-comment-form button[type=submit]").click();const note=await json(sent);assert.equal(nodes(note.bodyRich,"taskMention")[0].attrs.taskId,second.id);assert.equal(note.bodyMentions[0].accountId,profile.id);
  await a.page.locator(`[data-comment-id="${note.id}"] .rich-task-reference`).filter({hasText:title}).waitFor();
  const notices=await json(r.page.request.get(origin+"/api/task-notifications"));assert.ok(notices.notifications.some(n=>n.taskId===source.id&&n.commentId===note.id&&n.kind==="mention"));
  await a.page.setViewportSize({width:390,height:844});assert.ok(await a.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));

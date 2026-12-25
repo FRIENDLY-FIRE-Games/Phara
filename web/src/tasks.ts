@@ -1,4 +1,5 @@
-import {equalRichBody,type RichBody} from "./compact-editor.js";
+import type {TaskMentionRef} from "./task-mentions.js";
+import {compactDisplayText,equalRichBody,type RichBody} from "./compact-editor.js";
 import { setupDescriptionMentions, sameDescriptionAnchors, renderTaskDescription, descriptionDisplayText, type DescriptionAnchor, type DescriptionPeople } from "./task-description-mentions.js";
 import { personLabel, personAvatar, type PersonRef } from "./person.js";
 import type { TaskLocation } from "./workspace-session.js";
@@ -44,7 +45,7 @@ type Detail = Card & TaskDependencies & {
   attachments: TaskAttachment[];
   attachmentMaxBytes?: number;
   description: string;
-  descriptionMentions?: DescriptionAnchor[]; descriptionBody?: RichBody|null;
+  descriptionMentions?: DescriptionAnchor[]; descriptionBody?: RichBody|null; descriptionTasks?:Record<string,TaskMentionRef>;
   descriptionPeople?: DescriptionPeople;
   dateValues: TaskFieldValue[];
   textValues: TaskFieldValue[];
@@ -71,7 +72,7 @@ type Detail = Card & TaskDependencies & {
   checkboxChanges?: TaskFieldChange[];
   listChanges?: TaskFieldChange[];
   employeeChanges?: TaskFieldChange[];
-    descriptionChange?: { from: string; to: string; fromMentions?: DescriptionAnchor[]; toMentions?: DescriptionAnchor[] };
+    descriptionChange?: { from: string; to: string; fromMentions?: DescriptionAnchor[]; toMentions?: DescriptionAnchor[];fromBody?:RichBody;toBody?:RichBody };
     timelineChange?: { from: { start: string | null; end: string | null }; to: { start: string | null; end: string | null } };
   }[];
 };
@@ -565,7 +566,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         change.textContent = `${dependency.linked ? "Добавлена связь" : "Удалена связь"} «${relation}» с карточкой ${taskReferenceLabel(dependency)}`;
         entry.append(change);
       }
-      if (version.descriptionChange) entry.append(renderTextChange("Описание изменено", {from:descriptionDisplayText(version.descriptionChange.from,version.descriptionChange.fromMentions,card?.descriptionPeople),to:descriptionDisplayText(version.descriptionChange.to,version.descriptionChange.toMentions,card?.descriptionPeople)}));
+      if (version.descriptionChange) entry.append(renderTextChange("Описание изменено", {from:version.descriptionChange.fromBody?compactDisplayText(version.descriptionChange.fromBody,card?.descriptionPeople,card?.descriptionTasks):descriptionDisplayText(version.descriptionChange.from,version.descriptionChange.fromMentions,card?.descriptionPeople),to:version.descriptionChange.toBody?compactDisplayText(version.descriptionChange.toBody,card?.descriptionPeople,card?.descriptionTasks):descriptionDisplayText(version.descriptionChange.to,version.descriptionChange.toMentions,card?.descriptionPeople)}));
       if (version.timelineChange) {
         const format = (range: { start: string | null; end: string | null }) => range.start || range.end ? `${range.start ? taskDateLabel(range.start) : "—"} — ${range.end ? taskDateLabel(range.end) : "—"}` : "Без дат";
         entry.append(renderTextChange("Сроки таймлайна", { from: format(version.timelineChange.from), to: format(version.timelineChange.to) }));
@@ -1008,7 +1009,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (scope.page.board && "dateValues" in card) {
       const detail=card as Detail;
       const meta=scope.page.board.cards.find(item=>item.id===card.id);
-      if(meta)Object.assign(meta,{version:card.version,parent:detail.parent,description:detail.description,descriptionMentions:detail.descriptionMentions,descriptionBody:detail.descriptionBody,descriptionPeople:detail.descriptionPeople,dateValues:detail.dateValues,textValues:detail.textValues,numberValues:detail.numberValues,checkboxValues:detail.checkboxValues,listValues:detail.listValues,employeeValues:detail.employeeValues,notificationsMuted:detail.notificationsMuted});
+      if(meta)Object.assign(meta,{version:card.version,parent:detail.parent,description:detail.description,descriptionMentions:detail.descriptionMentions,descriptionBody:detail.descriptionBody,descriptionTasks:detail.descriptionTasks,descriptionPeople:detail.descriptionPeople,dateValues:detail.dateValues,textValues:detail.textValues,numberValues:detail.numberValues,checkboxValues:detail.checkboxValues,listValues:detail.listValues,employeeValues:detail.employeeValues,notificationsMuted:detail.notificationsMuted});
     }
     scope.page.locked = true;
     timelineRevision++;

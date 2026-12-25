@@ -25,30 +25,31 @@ type taskBoardData struct {
 }
 
 type taskBoardCard struct {
-	ID                  int64                   `json:"id"`
-	Version             int64                   `json:"version"`
-	TimelineStart       *string                 `json:"timelineStart"`
-	Description         string                  `json:"description"`
-	Parent              *relatedTask            `json:"parent"`
-	Children            int64                   `json:"children"`
-	Documents           int64                   `json:"documents"`
-	Dependencies        int64                   `json:"dependencies"`
-	Attachments         int64                   `json:"attachments"`
-	Comments            int64                   `json:"comments"`
-	Author              string                  `json:"author"`
-	AuthorPerson        *PersonRef              `json:"authorPerson"`
-	CreatedAt           *time.Time              `json:"createdAt"`
-	UpdatedAt           *time.Time              `json:"updatedAt"`
-	NotificationsMuted  bool                    `json:"notificationsMuted"`
-	DateValues          []taskFieldValue        `json:"dateValues"`
-	TextValues          []taskFieldValue        `json:"textValues"`
-	NumberValues        []taskFieldValue        `json:"numberValues"`
-	CheckboxValues      []taskFieldValue        `json:"checkboxValues"`
-	ListValues          []taskChoiceValue       `json:"listValues"`
-	EmployeeValues      []taskChoiceValue       `json:"employeeValues"`
-	DescriptionMentions []taskDescriptionAnchor `json:"descriptionMentions,omitempty"`
-	DescriptionBody     json.RawMessage         `json:"descriptionBody,omitempty"`
-	DescriptionPeople   map[int64]PersonRef     `json:"descriptionPeople,omitempty" db:"-"`
+	ID                  int64                    `json:"id"`
+	Version             int64                    `json:"version"`
+	TimelineStart       *string                  `json:"timelineStart"`
+	Description         string                   `json:"description"`
+	Parent              *relatedTask             `json:"parent"`
+	Children            int64                    `json:"children"`
+	Documents           int64                    `json:"documents"`
+	Dependencies        int64                    `json:"dependencies"`
+	Attachments         int64                    `json:"attachments"`
+	Comments            int64                    `json:"comments"`
+	Author              string                   `json:"author"`
+	AuthorPerson        *PersonRef               `json:"authorPerson"`
+	CreatedAt           *time.Time               `json:"createdAt"`
+	UpdatedAt           *time.Time               `json:"updatedAt"`
+	NotificationsMuted  bool                     `json:"notificationsMuted"`
+	DateValues          []taskFieldValue         `json:"dateValues"`
+	TextValues          []taskFieldValue         `json:"textValues"`
+	NumberValues        []taskFieldValue         `json:"numberValues"`
+	CheckboxValues      []taskFieldValue         `json:"checkboxValues"`
+	ListValues          []taskChoiceValue        `json:"listValues"`
+	EmployeeValues      []taskChoiceValue        `json:"employeeValues"`
+	DescriptionMentions []taskDescriptionAnchor  `json:"descriptionMentions,omitempty"`
+	DescriptionBody     json.RawMessage          `json:"descriptionBody,omitempty"`
+	DescriptionPeople   map[int64]PersonRef      `json:"descriptionPeople,omitempty" db:"-"`
+	DescriptionTasks    map[int64]richTaskTarget `json:"descriptionTasks,omitempty" db:"-"`
 }
 
 var boardBuiltinFields = []string{"number", "kind", "status", "parent", "assignee", "dueDate", "timelineStart", "description", "author", "createdAt", "updatedAt", "watching", "notificationsMuted", "completed", "archived", "version", "children", "documents", "dependencies", "attachments", "comments"}
@@ -227,14 +228,34 @@ func loadBoardCards(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, id
 		return result, err
 	}
 	groups := make([][]taskDescriptionAnchor, 0, len(result))
+	bodies := make([]json.RawMessage, 0, len(result))
 	for _, card := range result {
 		groups = append(groups, card.DescriptionMentions)
+		bodies = append(bodies, card.DescriptionBody)
 	}
 	people, err := descriptionPeople(ctx, tx, spaceID, groups...)
 	if err != nil {
 		return result, err
 	}
+	targets, err := compactTaskTargets(ctx, tx, accountID, bodies...)
+	if err != nil {
+		return result, err
+	}
 	for i := range result {
+		if len(result[i].DescriptionBody) > 0 {
+			refs, err := referencesInDocument(result[i].DescriptionBody)
+			if err != nil {
+				return result, err
+			}
+			for _, ref := range refs.TaskMentions {
+				if target, ok := targets[ref.TaskID]; ok {
+					if result[i].DescriptionTasks == nil {
+						result[i].DescriptionTasks = map[int64]richTaskTarget{}
+					}
+					result[i].DescriptionTasks[ref.TaskID] = target
+				}
+			}
+		}
 		if len(result[i].DescriptionMentions) == 0 {
 			continue
 		}

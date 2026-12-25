@@ -1,7 +1,7 @@
 import { Editor,type JSONContent } from "@tiptap/core";
 import {richEditorExtensions,mountRichToolbar,type RichEditorActions} from "./rich-editor.js";
 import { personMentionExtension,type PeopleDirectory,type PersonMentionAttrs } from "./document-person-mentions.js";
-import { richTaskDirectory, taskMentionExtension,taskMentionAttrs } from "./task-mentions.js";
+import { richTaskDirectory, taskMentionExtension,taskMentionAttrs,type TaskMentionRef } from "./task-mentions.js";
 import { type PersonRef,personLabel } from "./person.js";
 
 export type RichBody=JSONContent;
@@ -94,4 +94,7 @@ export function renderCompactBody(container:HTMLElement,body:RichBody,people:Com
   const response=await fetch(`/api/spaces/${id}/rich-task-targets?ids=${[...ids.keys()].join(",")}`,{cache:"no-store",headers:nativeSessionHeaders(),signal:AbortSignal.timeout(10000)});if(!response.ok||space()!==id)return;
   const data=await response.json() as {scope:string;tasks:{id:number;spaceId:number;number:string;title:string}[]};for(const task of data.tasks){const group=ids.get(task.id);if(group?.attrs?.serverScope!==data.scope||group.attrs.spaceId!==task.spaceId)continue;for(const span of group.els){if(!span.isConnected)continue;const button=document.createElement("button");button.type="button";button.className="button-quiet rich-task-reference";button.textContent=task.title;button.title="#"+task.number;button.addEventListener("click",()=>window.dispatchEvent(new CustomEvent("phara-open-rich-task",{detail:{taskId:task.id,spaceId:task.spaceId}})));span.replaceChildren(button);}}
  }).catch(()=>{});
+}
+export function compactDisplayText(body:RichBody,people?:CompactPeople,tasks?:Record<string,TaskMentionRef>){
+ let text="",blocks=0;function walk(node:JSONContent){if(["paragraph","heading","codeBlock"].includes(node.type??"")){if(blocks++)text+="\n";}if(node.type==="text")text+=node.text??"";if(node.type==="hardBreak")text+="\n";if(node.type==="userMention")text+=personLabel(people?.[String(node.attrs?.accountId)]);if(node.type==="taskMention")text+=tasks?.[String(node.attrs?.taskId)]?.title??"Задача недоступна";node.content?.forEach(walk);}walk(body);return text.trim();
 }

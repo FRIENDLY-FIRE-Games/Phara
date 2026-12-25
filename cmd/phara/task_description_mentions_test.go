@@ -64,6 +64,7 @@ func verifyTaskDescriptionMentions(t *testing.T, ctx context.Context, db *pgxpoo
 		ID, Version         int64
 		Number, Description string
 		DescriptionMentions []anchor
+		DescriptionBody     json.RawMessage
 		DescriptionPeople   map[string]person
 		History             []struct {
 			DescriptionChange *struct {
@@ -181,6 +182,44 @@ func verifyTaskDescriptionMentions(t *testing.T, ctx context.Context, db *pgxpoo
 	if card.Version != 1 {
 		t.Fatal("no-op bumped version")
 	}
+	// Rich body is checked against the plain text/anchors and survives a legacy
+	// copy where the recipient is unavailable (only the literal is copied).
+	var scope string
+	if err := db.QueryRow(ctx, `SELECT scope::text FROM phara_document_person_scope`).Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	richText := "A @" + readerHandle + " #" + card.Number
+	richAnchor := fmt.Sprintf(`[{"start":2,"end":%d,"accountId":3,"handleSnapshot":%q}]`, 2+1+len([]rune(readerHandle)), readerHandle)
+	richBody := fmt.Sprintf(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"A ","marks":[{"type":"bold"}]},{"type":"userMention","attrs":{"accountId":3,"handleSnapshot":%q,"serverScope":%q}},{"type":"text","text":" "},{"type":"taskMention","attrs":{"taskId":%d,"spaceId":%d,"keySnapshot":%q,"serverScope":%q}}]}]}`, readerHandle, scope, card.ID, space, card.Number, scope)
+	richInput := fmt.Sprintf(`{"title":"Rich source","description":%q,"descriptionMentions":%s,"descriptionBody":%s}`, richText, richAnchor, richBody)
+	var rich detail
+	send(1, "POST", base, richInput, 201, &rich)
+	richPath := fmt.Sprintf("%s/%d", base, rich.ID)
+	rd := read(2, richPath)
+	if rd.Description != richText || len(rd.DescriptionBody) == 0 || !strings.Contains(string(rd.DescriptionBody), `"taskMention"`) {
+		t.Fatalf("rich description %+v", rd)
+	}
+	send(1, "POST", base, strings.Replace(richInput, `"description":`+fmt.Sprintf("%q", richText), `"description":"wrong projection"`, 1), 400, nil)
+	send(1, "PUT", richPath, `{"version":1,"description":"legacy replacement"}`, 409, nil)
+	var richCopy detail
+	send(1, "POST", richPath+"/copy", fmt.Sprintf(`{"targetSpaceId":%d,"sourceVersion":1,"title":"Rich copy","description":%q,"requestKey":"rich-copy-1"}`, target, richText), 201, &richCopy)
+	rc := read(1, fmt.Sprintf("%s/%d", dest, richCopy.ID))
+	if len(rc.DescriptionMentions) != 0 || rc.Description != richText || strings.Contains(string(rc.DescriptionBody), `"userMention"`) || !strings.Contains(string(rc.DescriptionBody), `"taskMention"`) {
+		t.Fatalf("rich copy %+v", rc)
+	}
+	// In the same room, inline comment notification is still driven by the stable
+	// person anchor, while rich task atoms are serialized without extra delivery.
+	var comment struct {
+		ID, Version  int64
+		BodyRich     json.RawMessage
+		BodyMentions []anchor
+	}
+	send(1, "POST", richPath+"/comments", fmt.Sprintf(`{"body":%q,"bodyMentions":%s,"bodyRich":%s,"requestId":"rich-comment-test"}`, richText, richAnchor, richBody), 200, &comment)
+	if len(comment.BodyRich) == 0 || len(comment.BodyMentions) != 1 || comment.BodyMentions[0].AccountID != 3 {
+		t.Fatalf("rich comment %+v", comment)
+	}
+	send(1, "PUT", fmt.Sprintf("%s/comments/%d", richPath, comment.ID), `{"version":1,"body":"legacy replacement"}`, 409, nil)
+	send(2, "PUT", fmt.Sprintf("%s/comments/%d", richPath, comment.ID), fmt.Sprintf(`{"version":1,"body":%q,"bodyRich":%s}`, richText, richBody), 403, nil)
 	// Rename and old tag reuse do not resolve the historical anchor to another account.
 	if _, err := db.Exec(ctx, `UPDATE phara_account_profiles SET handle='description_renamed',display_name='Имя изменено',version=version+1 WHERE account_id=3`); err != nil {
 		t.Fatal(err)
