@@ -196,6 +196,13 @@ func (s *Service) saveDraft(w http.ResponseWriter, r *http.Request, accountID, s
 	var revision int64
 	err = s.withLibraryRole(ctx, accountID, spaceID, true, func(tx pgx.Tx, _ string) error {
 		var err error
+		version, _, _, _, err := lockDocument(ctx, tx, spaceID, id, accountID)
+		if err != nil {
+			return err
+		}
+		if err := requireDocumentPeopleClient(ctx, tx, r, id, version, accountID); err != nil {
+			return err
+		}
 		revision, err = writeDocumentDraft(ctx, tx, accountID, spaceID, id, input, refs)
 		if err != nil {
 			return err
@@ -224,6 +231,9 @@ func writeDocumentDraft(ctx context.Context, tx pgx.Tx, accountID, spaceID, id i
 		return 0, err
 	}
 	if err := validateLinkTargets(ctx, tx, accountID, id, version, refs.Mentions); err != nil {
+		return 0, err
+	}
+	if err := validateDocumentPeople(ctx, tx, spaceID, id, version, refs.PersonMentions, draft); err != nil {
 		return 0, err
 	}
 	base := *input.BaseVersion
@@ -351,6 +361,9 @@ func publishDraft(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64, 
 	if err := validateLinkTargets(ctx, tx, accountID, id, version, refs.Mentions); err != nil {
 		return result, nil, err
 	}
+	if err := validateDocumentPeople(ctx, tx, spaceID, id, version, refs.PersonMentions, nil); err != nil {
+		return result, nil, err
+	}
 	result.Version = version + 1
 	result.Published = &publication
 	if err := setDocumentPublication(ctx, tx, &result, accountID, refs, nil); err != nil {
@@ -399,6 +412,9 @@ func setDocumentPublication(ctx context.Context, tx pgx.Tx, result *documentDeta
 		return err
 	}
 	if restoredFrom == nil {
+		if err := indexDocumentPeople(ctx, tx, id, version, version-1, authorID, refs.PersonMentions, true); err != nil {
+			return err
+		}
 		if err := indexPublication(ctx, tx, id, version, refs); err != nil {
 			return err
 		}

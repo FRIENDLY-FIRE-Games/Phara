@@ -60,18 +60,21 @@ type documentMention struct {
 }
 
 type documentReferences struct {
-	Mentions []documentMention
-	Images   []imagePointer
+	Mentions       []documentMention
+	Images         []imagePointer
+	PersonMentions []documentPersonMention
 }
 
 func referencesInDocument(body json.RawMessage) (documentReferences, error) {
 	var document documentNode
-	if err := json.Unmarshal(body, &document); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(string(body)))
+	decoder.UseNumber()
+	if err := decoder.Decode(&document); err != nil {
 		return documentReferences{}, err
 	}
 	var refs documentReferences
 	refs.collect(document)
-	if len(refs.Mentions)+len(refs.Images) > 1000 {
+	if len(refs.Mentions)+len(refs.Images)+len(refs.PersonMentions) > 1000 {
 		return documentReferences{}, errDocumentRefs
 	}
 	return refs, nil
@@ -113,6 +116,11 @@ func (refs *documentReferences) collectInline(children []documentNode) {
 		start := len(text)
 		if child.Type == "hardBreak" {
 			text = append(text, '\n')
+		} else if child.Type == "userMention" {
+			if mention, valid := personMentionFromAttrs(child.Attrs); valid {
+				refs.PersonMentions = append(refs.PersonMentions, mention)
+				text = append(text, []rune("@"+mention.HandleSnapshot)...)
+			}
 		} else {
 			text = append(text, []rune(child.Text)...)
 		}

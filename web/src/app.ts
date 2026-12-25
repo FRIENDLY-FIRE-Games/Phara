@@ -105,7 +105,7 @@ function show(view: HTMLElement) {
   window.clearTimeout(bootRetryTimer);
   nativeShell.setSignedIn(view === account);
   clientUpdates.setSignedIn(view === account);
-  taskNotifications.setSignedIn(view === account && tasksEnabled);
+  taskNotifications.setSignedIn(view === account);
   if (view !== account) {
     sessionEpoch++;
     confirmedAccount = undefined;
@@ -186,7 +186,8 @@ const settingsPages = setupSettingsPages();
 const profileIdentity = setupProfileIdentity(api);
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
-const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current));
+const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current),
+  (space, doc, current) => openDocumentNotification(account.dataset.activeView as View, space, doc, current));
 const library = new Library(api, () => workspace.open("documents", true), id => {
   workspace.open("tasks", true);
   tasks.showCard(id);
@@ -447,6 +448,29 @@ async function openTaskFromView(view: View, spaceID: number, taskID: number, com
   }
   workspace.open("tasks", true);
   tasks.showCard(taskID, commentId);
+}
+
+async function openDocumentNotification(view: View, spaceID: number, documentID: number, current = () => true) {
+  const state = spaceView;
+  const id = String(spaceID);
+  const stillOpen = () => current() && spaceView === state && account.dataset.activeView === view;
+  if (!state || !stillOpen() || !await library.canLeave() || !stillOpen()) return;
+  if (state.loaded !== id) {
+    const request = state.request;
+    if (!Array.from(spaceSelect.options).some(option => option.value === id)) {
+      const spaces = await api<Space[]>("/api/spaces");
+      if (!stillOpen() || state.request !== request) return;
+      if (!spaces.some(space => space.id === spaceID && space.role)) throw new Error("library-access");
+      spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
+      spaceNavigation.setSpaces(spaces);
+    }
+    spaceSelect.value = id; library.clear();
+    const loaded = await loadSpace(state);
+    if (!stillOpen() || state.request !== request + 1) return;
+    if (!loaded) throw new Error("library-access");
+  }
+  workspace.open("documents", true);
+  await library.follow(documentID);
 }
 
 async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLocation) {

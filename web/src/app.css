@@ -1587,3 +1587,6 @@ code {
 .task-description-person { color:var(--accent-hover); background:var(--accent-soft); padding:.08rem .25rem; border-radius:.25rem; overflow-wrap:anywhere; }
 .task-description-mention-summary { display:flex; flex-wrap:wrap; gap:.3rem; padding:.3rem 0; color:var(--muted); }
 .task-description-mention-summary[hidden] { display:none; }
+.document-person-mention { display: inline-flex; align-items: center; gap: .28em; vertical-align: middle; padding: 0 .35em; border-radius: .35em; color: var(--accent, #76a3ed); background: color-mix(in srgb, currentColor 12%, transparent); font-size: .95em; white-space: nowrap; }
+.document-person-mention .person-avatar { width: 1.3em; height: 1.3em; font-size: .8em; }
+.document-person-picker { position: fixed !important; z-index: 1000; width: min(300px, calc(100vw - 16px)); max-height: min(280px, 40vh); overflow-y: auto; }

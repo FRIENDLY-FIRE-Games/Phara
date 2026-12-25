@@ -168,6 +168,12 @@ func renderMarkdownInline(nodes []documentNode) string {
 			result.WriteString("  \n")
 			continue
 		}
+		if child.Type == "userMention" {
+			if mention, ok := personMentionFromAttrs(child.Attrs); ok {
+				result.WriteString("@" + markdownEscapes.Replace(mention.HandleSnapshot))
+			}
+			continue
+		}
 		value := markdownEscapes.Replace(child.Text)
 		for index := len(child.Marks) - 1; index >= 0; index-- {
 			switch mark := child.Marks[index]; mark.Type {
