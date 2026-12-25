@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -13,6 +15,7 @@ import (
 type spaceSummary struct {
 	ID        int64  `json:"id"`
 	Name      string `json:"name"`
+	Emoji     string `json:"emoji"`
 	Role      string `json:"role"`
 	CanManage bool   `json:"canManage"`
 }
@@ -47,6 +50,7 @@ func (s *Service) registerSpaces(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/spaces/{space}", s.readSpace)
 	mux.HandleFunc("PUT /api/spaces/{space}/domains", s.sameOrigin(s.editSpace))
 	mux.HandleFunc("PUT /api/spaces/{space}/time-zone", s.sameOrigin(s.editSpace))
+	mux.HandleFunc("PUT /api/spaces/{space}/emoji", s.sameOrigin(s.editSpace))
 	mux.HandleFunc("PUT /api/spaces/{space}/teams/{team}", s.sameOrigin(s.editSpace))
 	mux.HandleFunc("DELETE /api/spaces/{space}/teams/{team}", s.sameOrigin(s.editSpace))
 	mux.HandleFunc("PUT /api/spaces/{space}/owner", s.sameOrigin(s.editSpace))
@@ -57,7 +61,7 @@ func (s *Service) listSpaces(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT p.id, p.name, COALESCE(a.role, ''),
+	rows, err := s.db.Query(r.Context(), `SELECT p.id, p.name, p.emoji, COALESCE(a.role, ''),
 		($2 OR ($3 AND p.owner_id = $1)) AS manage
 		FROM phara_spaces p LEFT JOIN phara_space_member_access a ON a.space_id = p.id AND a.account_id = $1
 		WHERE a.role IS NOT NULL OR $2 OR ($3 AND p.owner_id = $1)
@@ -127,9 +131,9 @@ func (s *Service) readSpace(w http.ResponseWriter, r *http.Request) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var ownerID int64
 		var ownerEmail string
-		err := tx.QueryRow(ctx, `SELECT p.id, p.name, p.owner_id, a.email, p.time_zone
+		err := tx.QueryRow(ctx, `SELECT p.id, p.name, p.owner_id, a.email, p.time_zone, p.emoji
 			FROM phara_spaces p JOIN phara_accounts a ON a.id = p.owner_id
-			WHERE p.id = $1 FOR SHARE OF p`, spaceID).Scan(&result.ID, &result.Name, &ownerID, &ownerEmail, &result.TimeZone)
+			WHERE p.id = $1 FOR SHARE OF p`, spaceID).Scan(&result.ID, &result.Name, &ownerID, &ownerEmail, &result.TimeZone, &result.Emoji)
 		if err != nil {
 			return err
 		}
@@ -211,6 +215,23 @@ func (s *Service) editSpace(w http.ResponseWriter, r *http.Request) {
 				event.action, event.kind, event.object = "space.owner", "account", owner
 			}
 			return nil
+		}
+	case strings.HasSuffix(r.Pattern, "/emoji"):
+		var input struct{ Emoji *string }
+		if !readRequest(w, r, &input) {
+			return
+		}
+		if input.Emoji == nil || !validSpaceEmoji(*input.Emoji) {
+			respond(w, http.StatusBadRequest, map[string]string{"error": "space-emoji"})
+			return
+		}
+		emoji := strings.TrimSpace(*input.Emoji)
+		change = func(tx pgx.Tx, _ int64) error {
+			result, err := tx.Exec(ctx, `UPDATE phara_spaces SET emoji=$2 WHERE id=$1 AND emoji<>$2`, spaceID, emoji)
+			if err == nil && result.RowsAffected() > 0 {
+				event.action = "space.emoji"
+			}
+			return err
 		}
 	case strings.HasSuffix(r.Pattern, "/time-zone"):
 		var input struct{ TimeZone string }
@@ -382,4 +403,15 @@ func spaceError(w http.ResponseWriter, err error) {
 	default:
 		internalError(w, err)
 	}
+}
+
+// A space icon is a single Unicode symbol or joined emoji sequence, not arbitrary text or markup.
+// This also permits flags and keycap emoji and has a conservative size bound.
+const emojiComponent = `(?:[\p{So}\x{2600}-\x{27BF}]\x{FE0F}?[\x{1F3FB}-\x{1F3FF}]?)`
+
+var spaceEmojiPattern = regexp.MustCompile(`^(?:[\x{1F1E6}-\x{1F1FF}]{2}|[0-9#*]\x{FE0F}?\x{20E3}|` + emojiComponent + `(?:\x{200D}` + emojiComponent + `)*)$`)
+
+func validSpaceEmoji(value string) bool {
+	value = strings.TrimSpace(value)
+	return value == "" || (utf8.RuneCountInString(value) <= 32 && spaceEmojiPattern.MatchString(value))
 }

@@ -1,15 +1,13 @@
 import { defaultSidebarTabs, type SidebarTab, type View } from "./workspace-view.js";
 
 export type SpaceRole = "" | "reader" | "editor";
-export type SpaceSummary = { id: number; name: string; role: SpaceRole; canManage: boolean };
+export type SpaceSummary = { id: number; name: string; role: SpaceRole; canManage: boolean; emoji: string };
 type Preferences = { visibleTabs: SidebarTab[]; recentSpaces: number[] };
 type API = <T>(route: string, body?: Record<string, unknown>, method?: string) => Promise<T>;
 
 const MAX_RECENT = 5;
-const titles: Record<SidebarTab, string> = {
-  overview: "Обзор", documents: "Документы", tasks: "Задачи",
-  search: "Поиск", notifications: "Уведомления", settings: "Настройки",
-};
+const DEFAULT_EMOJI = "📁";
+const SPACE_EMOJIS = ["📁", "📚", "🎯", "💻", "🛠️", "🎮", "🎨", "🚀", "💡", "🧪", "📈", "🗂️", "💬", "📝", "📦", "🧩", "🏢", "🌐", "⭐", "🔥", "🍳", "🐙", "🌱", "🛒"];
 const roleText = { "": "Управление пространством", reader: "Читатель", editor: "Редактор" };
 
 export function setupSpaceNavigation(api: API, openSpace: (id: number, view: View) => void,
@@ -18,6 +16,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
   const menu = document.querySelector<HTMLElement>("#space-switcher-menu")!;
   const recentList = document.querySelector<HTMLUListElement>("#recent-spaces")!;
   const recentTitle = document.querySelector<HTMLElement>("#recent-spaces-title")!;
+  const currentEmoji = document.querySelector<HTMLElement>("#current-space-emoji")!;
   const currentLabel = document.querySelector<HTMLElement>("#current-space-label")!;
   const empty = document.querySelector<HTMLElement>("#empty-spaces")!;
   const allSpaces = document.querySelector<HTMLButtonElement>("#all-spaces")!;
@@ -33,8 +32,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
   let spaces: SpaceSummary[] = [];
   let recentIds: number[] = [];
   let selected: number | undefined;
-  let expanded: number | undefined;
-  let tasksEnabled = false;
+  let emojiSpace: number | undefined;
   let active = false;
   let generation = 0;
   let ready: Promise<void> = Promise.resolve();
@@ -65,65 +63,99 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
     control.addEventListener("click", () => choose(id, view));
     return control;
   }
+  function emojiIcon(space?: SpaceSummary) {
+    const icon = document.createElement("span");
+    icon.className = "space-emoji";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = space?.emoji || DEFAULT_EMOJI;
+    return icon;
+  }
   function renderRecent() {
     const byId = new Map(spaces.map(space => [space.id, space]));
-    const recent = recentIds.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
-    const items = (recent.length ? recent : spaces).slice(0, MAX_RECENT);
-    recentTitle.textContent = recent.length ? "Недавние разделы" : "Доступные разделы";
-    empty.hidden = spaces.length !== 0;
+    const items = recentIds.flatMap(id => byId.has(id) ? [byId.get(id)!] : []).slice(0, MAX_RECENT);
+    recentTitle.textContent = "Недавние пространства";
+    empty.hidden = items.length !== 0;
     recentList.replaceChildren(...items.map(space => {
       const row = document.createElement("li");
-      row.className = "space-tree-item";
-      row.dataset.spaceId = String(space.id);
-      if (space.id === selected) row.dataset.current = "true";
-      const head = document.createElement("div");
-      head.className = "space-tree-head";
-      const select = button(space.name, space.id, space.role ? "overview" : "settings", "space-tree-select");
+      const select = button(space.name, space.id, space.role ? "overview" : "settings", "space-recent-select");
       select.dataset.recentSpace = String(space.id);
       select.title = space.name;
       if (space.id === selected) select.setAttribute("aria-current", "true");
-      const disclosure = document.createElement("button");
-      disclosure.type = "button";
-      disclosure.className = "space-tree-disclosure";
-      disclosure.setAttribute("aria-label", `Вкладки пространства ${space.name}`);
-      const children = document.createElement("ul");
-      children.className = "space-tree-children";
-      children.id = `space-tree-children-${space.id}`;
-      const isExpanded = expanded === space.id;
-      disclosure.setAttribute("aria-expanded", String(isExpanded));
-      disclosure.setAttribute("aria-controls", children.id);
-      const chevron = document.createElement("span");
-      chevron.className = "icon-chevron";
-      chevron.setAttribute("aria-hidden", "true");
-      disclosure.append(chevron);
-      disclosure.addEventListener("click", () => {
-        expanded = expanded === space.id ? undefined : space.id;
-        // Update the existing tree without destroying keyboard focus.
-        for (const other of recentList.querySelectorAll<HTMLButtonElement>(".space-tree-disclosure")) {
-          const open = Number(other.closest<HTMLElement>("[data-space-id]")?.dataset.spaceId) === expanded;
-          other.setAttribute("aria-expanded", String(open));
-          const list = document.getElementById(other.getAttribute("aria-controls")!);
-          if (list) list.hidden = !open;
-        }
-      });
-      const views: SidebarTab[] = space.role ? ["overview", "documents", ...(tasksEnabled ? ["tasks" as const] : [])] : [];
-      if (space.canManage) views.push("settings");
-      for (const view of views) {
-        const li = document.createElement("li");
-        const link = button(titles[view], space.id, view, "space-tree-link");
-        link.dataset.spaceChildView = view;
-        li.append(link);
-        children.append(li);
-      }
-      children.hidden = !isExpanded;
-      head.append(disclosure, select);
-      row.append(head, children);
+      const label = document.createElement("span");
+      label.className = "space-recent-name";
+      label.textContent = space.name;
+      select.replaceChildren(emojiIcon(space), label);
+      row.append(select);
       return row;
     }));
     const current = byId.get(selected ?? 0);
-    currentLabel.textContent = current?.name ?? "Выбрать пространство";
+    currentLabel.textContent = current?.name ?? "Выберите пространство";
     currentLabel.title = current?.name ?? "";
+    currentEmoji.textContent = current?.emoji || DEFAULT_EMOJI;
   }
+
+  const emojiDialog = document.querySelector<HTMLDialogElement>("#space-emoji-dialog")!;
+  const emojiForm = document.querySelector<HTMLFormElement>("#space-emoji-form")!;
+  const emojiInput = document.querySelector<HTMLInputElement>("#space-emoji-input")!;
+  const emojiPreview = document.querySelector<HTMLElement>("#space-emoji-preview")!;
+  const emojiPresets = document.querySelector<HTMLElement>("#space-emoji-presets")!;
+  const emojiTitle = document.querySelector<HTMLElement>("#space-emoji-title")!;
+  const emojiStatus = document.querySelector<HTMLElement>("#space-emoji-status")!;
+  const emojiSave = emojiForm.querySelector<HTMLButtonElement>("button[type=submit]")!;
+  function updateEmojiPreview() {
+    emojiPreview.textContent = emojiInput.value.trim() || DEFAULT_EMOJI;
+    for (const preset of emojiPresets.querySelectorAll<HTMLButtonElement>("button")) {
+      preset.setAttribute("aria-pressed", String(preset.textContent === emojiInput.value.trim()));
+    }
+  }
+  for (const emoji of SPACE_EMOJIS) {
+    const preset = document.createElement("button");
+    preset.type = "button";
+    preset.className = "space-emoji-preset";
+    preset.textContent = emoji;
+    preset.setAttribute("aria-label", `Выбрать ${emoji}`);
+    preset.addEventListener("click", () => { emojiInput.value = emoji; updateEmojiPreview(); });
+    emojiPresets.append(preset);
+  }
+  function openEmoji(space: SpaceSummary) {
+    if (!active || !space.canManage) return;
+    emojiSpace = space.id;
+    emojiTitle.textContent = `Эмодзи пространства «${space.name}»`;
+    emojiInput.value = space.emoji || "";
+    emojiStatus.textContent = "";
+    emojiSave.disabled = false;
+    updateEmojiPreview();
+    emojiDialog.showModal();
+  }
+  emojiInput.addEventListener("input", updateEmojiPreview);
+  document.querySelector<HTMLButtonElement>("#space-emoji-reset")!.addEventListener("click", () => { emojiInput.value = ""; updateEmojiPreview(); });
+  document.querySelector<HTMLButtonElement>("#space-emoji-cancel")!.addEventListener("click", () => emojiDialog.close());
+  emojiDialog.addEventListener("close", () => { if (!emojiDialog.open) emojiSpace = undefined; });
+  emojiForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const id = emojiSpace;
+    const run = generation;
+    const emoji = emojiInput.value.trim();
+    if (!active || id === undefined || emojiSave.disabled) return;
+    // The server validates the complete sequence. Limit the preview and request size in the client too.
+    if (Array.from(emoji).length > 32) { emojiStatus.textContent = "Выберите один эмодзи."; return; }
+    emojiSave.disabled = true;
+    emojiStatus.textContent = "Сохраняем…";
+    try {
+      await api(`/api/spaces/${id}/emoji`, {emoji}, "PUT");
+      if (!active || run !== generation) return;
+      spaces = spaces.map(space => space.id === id ? {...space, emoji} : space);
+      renderRecent(); renderDirectory();
+      if (emojiSpace === id && emojiDialog.open) {
+        emojiDialog.close();
+        directoryList.querySelector<HTMLButtonElement>(`[data-space-emoji="${id}"]`)?.focus();
+      }
+    } catch {
+      if (active && run === generation && emojiSpace === id) emojiStatus.textContent = "Не удалось сохранить. Введите один эмодзи или выберите из списка.";
+    } finally {
+      if (active && run === generation && emojiSpace === id) emojiSave.disabled = false;
+    }
+  });
 
   function renderDirectory() {
     const term = directoryFilter.value.trim().toLocaleLowerCase("ru");
@@ -134,9 +166,20 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
       const row = document.createElement("li");
       row.className = "space-directory-row";
       if (space.id === selected) row.dataset.current = "true";
-      const icon = document.createElement("span");
-      icon.className = "space-directory-icon icon icon-grid";
-      icon.setAttribute("aria-hidden", "true");
+      const icon = emojiIcon(space);
+      icon.classList.add("space-directory-icon");
+      let iconControl: HTMLElement = icon;
+      if (space.canManage) {
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "space-emoji-edit";
+        edit.dataset.spaceEmoji = String(space.id);
+        edit.title = `Изменить эмодзи: ${space.name}`;
+        edit.setAttribute("aria-label", edit.title);
+        edit.append(icon);
+        edit.addEventListener("click", () => openEmoji(space));
+        iconControl = edit;
+      }
       const label = document.createElement("div");
       label.className = "space-directory-name";
       const control = button(space.name, space.id, space.role ? "overview" : "settings", "space-directory-open");
@@ -147,7 +190,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
       label.append(control, role);
       const action = button("Открыть", space.id, space.role ? "overview" : "settings", "button-quiet space-directory-action");
       action.setAttribute("aria-label", `Открыть ${space.name}`);
-      row.append(icon, label, action);
+      row.append(iconControl, label, action);
       return row;
     }));
   }
@@ -182,7 +225,6 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
   toggle.addEventListener("click", () => {
     if (!menu.hidden) { closeMenu(); return; }
     closeConfig();
-    expanded = selected;
     renderRecent();
     menu.hidden = false;
     toggle.setAttribute("aria-expanded", "true");
@@ -211,7 +253,8 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
     generation++;
     spaces = [];
     recentIds = [];
-    selected = expanded = undefined;
+    selected = emojiSpace = undefined;
+    if (emojiDialog.open) emojiDialog.close();
     savedTabs = [...defaultSidebarTabs];
     closeMenu(); closeConfig();
     directoryFilter.value = "";
@@ -221,10 +264,9 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
   }
   return {
     clear,
-    startAccount(admin: boolean, enabled: boolean) {
+    startAccount(admin: boolean, _enabled: boolean) {
       clear();
       active = true;
-      tasksEnabled = enabled;
       createSurface.hidden = !admin;
       const run = generation;
       for (const input of inputs) input.disabled = true;
@@ -251,7 +293,6 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
     },
     selected(id?: number) {
       selected = id;
-      expanded = id;
       renderRecent(); renderDirectory();
     },
     clearFilter() { directoryFilter.value = ""; renderDirectory(); },

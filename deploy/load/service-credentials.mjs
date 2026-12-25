@@ -73,6 +73,35 @@ try {
   await page.locator("#space-switcher-toggle").click();
   await page.locator("#all-spaces").click();
   await page.locator("#space-create-surface:not([hidden]) #create-space:not([hidden])").waitFor();
+  // The actual admin browser can choose a preset or enter one custom emoji. Readers see the same icon.
+  const emojiEdit=page.locator('[data-space-emoji="2"]');
+  const originalEmoji=(await read(page,"/api/spaces/2")).emoji;
+  try {
+    await emojiEdit.click();
+    await page.locator('#space-emoji-presets button').filter({hasText:"🚀"}).click();
+    await page.locator('#space-emoji-form button[type=submit]').click();
+    await page.locator('#space-emoji-dialog').waitFor({state:"hidden"});
+    assert.equal((await read(a.page,"/api/spaces/2")).emoji,"🚀");
+    await emojiEdit.click();
+    await page.locator('#space-emoji-input').fill("🦊");
+    await page.locator('#space-emoji-form button[type=submit]').click();
+    await page.locator('#space-emoji-dialog').waitFor({state:"hidden"});
+    assert.equal(await emojiEdit.innerText(),"🦊");
+    assert.equal((await read(a.page,"/api/spaces/2")).emoji,"🦊");
+    await page.locator('[data-directory-space="2"]').click();
+    await page.locator('#current-space-emoji').filter({hasText:"🦊"}).waitFor();
+    await page.locator('#space-switcher-toggle').click();
+    assert.equal(await page.locator('[data-recent-space="2"] .space-emoji').innerText(),"🦊");
+    await page.locator('#all-spaces').click();
+    await emojiEdit.click();
+    await page.locator('#space-emoji-reset').click();
+    await page.locator('#space-emoji-form button[type=submit]').click();
+    await page.locator('#space-emoji-dialog').waitFor({state:"hidden"});
+    assert.equal((await read(a.page,"/api/spaces/2")).emoji,"");
+    console.log("PASS preset and custom space emoji persist and display in recent switcher; reset works");
+  } finally {
+    await page.request.put(origin+"/api/spaces/2/emoji",{headers:{Origin:origin},data:{emoji:originalEmoji}});
+  }
   await page.locator('[data-directory-space="2"]').click();
   await page.waitForFunction(() => document.querySelector("#space-select").value === "2");
   await page.getByRole("button",{name:"Настройки",exact:true}).click();
