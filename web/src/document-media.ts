@@ -16,6 +16,11 @@ export function documentHref(link: DocumentLink, mention?: MentionLocation) {
   return mention.syncRevision ? `${href}&revision=${mention.syncRevision}` : href;
 }
 
+export function spaceLocation(): number | undefined {
+  const id = parseInteger(new URLSearchParams(location.search).get("space"));
+  return id || undefined;
+}
+
 export function documentLocation(): DocumentLocation | undefined {
   const params = new URLSearchParams(location.search);
   const spaceId = parseInteger(params.get("space"));

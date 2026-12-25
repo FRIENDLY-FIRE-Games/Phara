@@ -1,5 +1,5 @@
 import { Library } from "./library.js";
-import { documentLocation, type DocumentLocation } from "./document-media.js";
+import { documentLocation, spaceLocation, type DocumentLocation } from "./document-media.js";
 import { setupDocumentSearch } from "./document-search.js";
 import { setupCLIAccess } from "./cli-access.js";
 import { setupAudit } from "./audit.js";
@@ -228,7 +228,7 @@ async function loadAccount() {
   workspace.space();
   spaceSelect.replaceChildren();
   const link = documentLocation();
-  void loadSpaces(spaces, link?.spaceId, link).catch(error => {
+  void loadSpaces(spaces, spaceLocation(), link).catch(error => {
     if (spaceView === spaces) showError(error, "Не удалось загрузить пространства.");
   });
   const state = { admin: session.admin, teams: [], rosterRequest: 0 };

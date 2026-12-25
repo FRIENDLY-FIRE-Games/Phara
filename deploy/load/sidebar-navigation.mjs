@@ -86,6 +86,9 @@ try {
   await mobile.locator("#all-spaces").click();
   await mobile.locator("#spaces-directory:not([hidden])").waitFor();
   assert.ok(await mobile.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"directory must fit mobile viewport");
+  // An explicit space link must override the last visited space.
+  await mobile.goto(origin+`/?space=${b.id}`);
+  await mobile.waitForFunction(name=>document.querySelector("#current-space-label").textContent===name,b.name);
   await second.close();
   console.log("PASS sidebar settings persisted across clients, recent tree order, directory filter and mobile width");
 } finally {
