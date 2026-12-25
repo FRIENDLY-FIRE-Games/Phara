@@ -35,6 +35,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
           node clients/desktop/desktop-smoke.cjs
           if ($LASTEXITCODE -ne 0) { throw 'desktop smoke failed' }
+          node clients/desktop/desktop-update-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'desktop updater smoke failed' }
       - name: Assemble test-only Windows installer (ephemeral key)
         shell: pwsh
         run: |
