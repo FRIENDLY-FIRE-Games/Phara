@@ -34,15 +34,18 @@ export function workspaceSession(native: boolean) {
   const base = "phara:workspace:v1:" + namespace;
   const active = base+":active";
   const key = (account: number) => base+":account:"+account;
+  const activeLocation = () => read(sessionStorage,active) ?? read(localStorage,active);
+  function previousAccount() { const hint = activeLocation(); return hint && typeof hint === "object" ? id((hint as {account?:unknown}).account) : undefined; }
   return {
     // Only public module names are displayed by a pre-auth skeleton; no IDs,
     // content, identity, names, credentials or capabilities are rendered.
-    hint(): View | undefined { const hint = read(sessionStorage,active) ?? read(localStorage,active); return typeof hint === "string" && views.has(hint as View) ? hint as View : undefined; },
+    hint(): View | undefined { const hint=activeLocation(), view=hint && typeof hint === "object" ? (hint as {view?:unknown}).view : hint; return typeof view === "string" && views.has(view as View) ? view as View : undefined; },
+    previousAccount,
     load(account: number): WorkspaceLocation | undefined { return id(account) ? route(read(sessionStorage,key(account))) ?? route(read(localStorage,key(account))) : undefined; },
     save(account: number, value: WorkspaceLocation) {
       const safe = route(value); if (!id(account) || !safe) return;
-      for(const storage of [sessionStorage,localStorage]) { write(storage,key(account),safe); write(storage,active,safe.view); }
+      for(const storage of [sessionStorage,localStorage]) { write(storage,key(account),safe); write(storage,active,{view:safe.view,account}); }
     },
-    clear(account?: number) { for(const storage of [sessionStorage,localStorage]) { remove(storage,active); if (id(account)) remove(storage,key(account!)); } },
+    clear(account = previousAccount()) { for(const storage of [sessionStorage,localStorage]) { remove(storage,active); if (id(account)) remove(storage,key(account!)); } },
   };
 }

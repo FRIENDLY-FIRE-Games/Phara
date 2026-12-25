@@ -263,7 +263,7 @@ function rememberWorkspace() {
   if (space) url.searchParams.set("space",String(space)); else url.searchParams.delete("space");
   if (location.document) url.searchParams.set("document",String(location.document)); else url.searchParams.delete("document");
   if (oldSpace !== (space ? String(space) : null) || oldDocument !== (location.document ? String(location.document) : null)) for (const key of ["mention","version","revision"]) url.searchParams.delete(key);
-  if (url.href !== window.location.href) history.replaceState(null,"",url);
+  if (url.href !== window.location.href || history.state?.pharaWorkspaceAccount !== confirmedAccount) history.replaceState({pharaWorkspaceAccount: confirmedAccount},"",url);
 }
 window.addEventListener("focus", () => void revalidateSession());
 window.addEventListener("online", () => { if (!bootShell.hidden) void start(); else void revalidateSession(); });
@@ -334,6 +334,11 @@ async function loadAccount() {
   confirmedAccount = session.accountId;
   bindNativeAccount(session.accountId);
   const saved = session.accountId ? sessionCache.load(session.accountId) : undefined;
+  const previous = sessionCache.previousAccount();
+  // An internally-generated URL belongs to its verified account, unlike a
+  // fresh explicit deep link. Native restart URLs likewise identify old tabs.
+  const routeOwner = history.state?.pharaWorkspaceAccount;
+  if ((Number.isSafeInteger(routeOwner) && routeOwner !== session.accountId) || (nativeShell.available && previous && previous !== session.accountId)) clearPrivateRoute();
   const link = documentLocation();
   const explicitSpace = spaceLocation();
   const restore = !link && !nativeShell.newTab && (!explicitSpace || explicitSpace === saved?.space) ? saved : undefined;
@@ -891,6 +896,7 @@ async function start() {
   } catch (error) {
     if (recoveryToken || activationToken) return;
     if (error instanceof APIError && [401,403].includes(error.status)) {
+      if (Number.isSafeInteger(history.state?.pharaWorkspaceAccount) || (nativeShell.available && sessionCache.previousAccount())) clearPrivateRoute();
       sessionCache.clear();
       await showLogin();
     } else {

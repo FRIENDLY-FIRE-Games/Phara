@@ -27,8 +27,10 @@ try{
  assert.ok(!JSON.stringify(metadata).includes(editor.email)&&!JSON.stringify(metadata).includes(editor.token));
  await ctx.setOffline(true);await page.reload({waitUntil:"domcontentloaded"});await page.locator("#boot-retry").waitFor();assert.equal(await page.locator("#account").isVisible(),false);assert.equal(await page.locator("#login").isVisible(),false);
  await ctx.setOffline(false);await page.locator("#task-board").waitFor();
- await page.route(origin+"/api/spaces/1/tasks/timeline?*",r=>r.fulfill({status:403,contentType:"application/json",body:'{"error":"library-access"}'}));
- await page.locator('[data-task-layout="timeline"]').click();await page.locator("#task-timeline").waitFor();assert.ok(await page.locator("#account").isVisible());await page.unroute(origin+"/api/spaces/1/tasks/timeline?*");
+ const timelineRoute=url=>url.pathname==="/api/spaces/1/tasks/timeline";
+ await page.route(timelineRoute,r=>r.fulfill({status:403,contentType:"application/json",body:'{"error":"library-access"}'}));
+ const forbidden=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/spaces/1/tasks/timeline"&&r.status()===403);
+ await page.locator('[data-task-layout="timeline"]').click();await forbidden;await page.locator("#task-timeline").waitFor();assert.ok(await page.locator("#account").isVisible());await page.unroute(timelineRoute);
  await ctx.addCookies([{name:"phara_session",value:reader.token,url:origin,httpOnly:true,sameSite:"Strict"}]);await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
  await page.waitForFunction(email=>document.querySelector("#account-email").textContent===email&&!document.querySelector("#account").hidden,reader.email);
  assert.notEqual(await page.locator("#task-area").getAttribute("data-layout"),"board");
