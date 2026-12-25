@@ -6,11 +6,9 @@
 </head>
 <body>
   <header id="toolbar">
-    <button id="app-menu" type="button" class="icon" aria-label="Меню приложения" aria-expanded="false">⋮</button>
-    <strong id="app-title" title="Phara">Phara</strong>
-    <button id="server-menu" type="button" aria-expanded="false" aria-label="Выбрать сервер"><span><strong id="server-name">Сервер</strong><small id="server-origin">Не выбран</small></span><span aria-hidden="true">⌄</span></button>
+    <button id="app-menu" type="button" class="icon" aria-label="Меню приложения" aria-expanded="false" aria-controls="app-panel">⋮</button>
+    <button id="server-menu" type="button" aria-expanded="false" aria-label="Выбрать сервер" aria-controls="server-panel"><span id="server-name">Сервер</span><span aria-hidden="true">⌄</span></button>
     <div id="tab-strip" aria-label="Вкладки текущего сервера" role="tablist"><button id="add-tab" class="icon" type="button" aria-label="Новая вкладка" disabled>+</button></div>
-    <button id="layout-menu" class="icon" type="button" aria-label="Расположение вкладок" aria-expanded="false" title="Расположение вкладок" disabled>▦</button>
     <span id="action-status" role="status" hidden></span>
     <div id="native-progress" hidden><span id="native-progress-label"></span><progress aria-label="Скачивание обновления"></progress></div>
     <div id="title-drag-space" aria-hidden="true"></div>
@@ -20,6 +18,7 @@
   <main id="shell-surface">
     <section id="app-panel" class="panel" hidden>
       <div class="panel-heading"><h2>Приложение</h2><button class="quiet dismiss-panel" aria-label="Закрыть меню" type="button">×</button></div>
+      <button id="layout-menu" type="button" aria-controls="layout-panel" aria-expanded="false" disabled>Расположение вкладок <span aria-hidden="true">→</span></button>
       <button id="reload" type="button">Обновить активную вкладку</button>
       <button id="check-updates" type="button">Проверить обновления приложения</button>
       <button id="about" type="button">О приложении</button>

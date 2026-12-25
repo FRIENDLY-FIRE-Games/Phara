@@ -15,16 +15,15 @@ button.primary:hover:not(:disabled) { background:var(--accent-hover); }
 button.quiet { background:transparent;border-color:transparent; }
 button.icon { flex:none;display:inline-flex;align-items:center;justify-content:center; font-size:19px;width:29px;height:30px;min-height:30px;min-width:29px; padding:1px 3px;border-color:transparent;background:transparent;color:var(--muted);border-radius:.4rem; }
 button.icon:hover:not(:disabled),button.icon[aria-expanded="true"] { color:var(--ink);background:var(--raised);border-color:var(--edge); }
-#toolbar { position:relative;z-index:2;display:flex;align-items:center;gap:4px;padding:4px 6px;height:var(--header-height);width:calc(100% - 150px);min-width:0;background:var(--canvas);-webkit-app-region:drag;app-region:drag; }
+#toolbar { position:relative;z-index:2;display:flex;align-items:center;gap:4px;padding:4px 6px;height:var(--header-height);width:calc(100% - 150px);min-width:0;background:var(--canvas);border-bottom:1px solid var(--edge); }
 #toolbar button,#toolbar #tab-strip,#toolbar #native-progress,#toolbar #action-status { -webkit-app-region:no-drag;app-region:no-drag; }
-#app-title { font-weight:750;font-size:.94rem;letter-spacing:-.03em;white-space:nowrap;flex:none;margin-inline:2px 6px; }
 #title-drag-space { flex:1 1 25px;min-width:12px;align-self:stretch;-webkit-app-region:drag;app-region:drag; }
+/* The blank titlebar is a native non-client drag region only at rest. During a tab/split drag it must receive ordinary captured pointer events, not window-move hit tests. */
+body:is(.dock-dragging,.dock-resizing) #title-drag-space { -webkit-app-region:no-drag;app-region:no-drag; }
 #server-menu { display:flex;align-items:center;text-align:left;gap:7px;min-width:0;max-width:180px;flex:0 1 auto;height:34px;padding:2px 7px;background:transparent;border-color:transparent;color:var(--muted); }
 #server-menu:hover,#server-menu[aria-expanded="true"] { background:var(--raised);color:var(--ink);border-color:var(--edge); }
-#server-menu > span:first-child { min-width:0;display:grid;line-height:1.15; }
-#server-name,#server-origin { display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
-#server-name { color:var(--ink);font-weight:650;font-size:.78rem; }
-#server-origin { color:var(--muted);font-size:.65rem; }
+#server-name { display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+#server-name { color:var(--ink);font-weight:650;font-size:.85rem; min-width:0; }
 #tab-strip { display:flex;align-items:center;gap:3px;flex:0 1 auto;min-width:28px;max-width:100%;overflow-x:auto;scrollbar-width:thin; }
 .tab { display:flex;align-items:center;flex:0 0 auto;max-width:170px;border:1px solid transparent;border-radius:.42rem;min-width:78px;background:transparent;color:var(--muted); }
 .tab:hover { background:var(--raised);color:var(--ink); }
@@ -54,8 +53,10 @@ h1,h2,h3 { margin:.25rem 0 .7rem;letter-spacing:-.025em;line-height:1.24; }
 .server-action { padding:6px 9px; }
 form { border-top:1px solid var(--edge);margin-top:16px;padding-top:16px;display:grid;gap:10px; }
 input { padding:7px 10px;width:100%;min-width:0; }
+#shell-surface:is([data-panel="app"],[data-panel="servers"],[data-panel="layout"]) { margin-inline-start:0; padding-block-start:6px; }
 #app-panel { display:grid;gap:8px;max-width:400px;margin:0; }
 #app-panel button:not(.dismiss-panel) { text-align:left; }
+#layout-menu { display:flex; align-items:center; justify-content:space-between; }
 #message { color:var(--error);text-align:center;overflow-wrap:anywhere; }
 #connection-error { color:var(--error); }
 /* Dock rectangles are measured in Electron content DIPs; guest views occupy only the content rect.
@@ -94,4 +95,4 @@ body.dock-dragging .dock-placeholder button,body.dock-resizing .dock-placeholder
 .layout-group-row strong { margin-right:6px;color:var(--muted);font-size:11px; }
 .layout-group-row button.selected { background:var(--accent-soft);color:var(--accent-hover);border-color:transparent; }
 .layout-actions { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px; }
-@media (max-width:680px) { #server-menu { max-width:100px; } #server-origin { display:none; } #app-title { font-size:.8rem;margin-inline:0 2px; } .tab { max-width:135px; } #native-progress { max-width:72px; } #action-status { max-width:72px; } #title-drag-space { min-width:8px; } .panel { padding:15px; } }
+@media (max-width:680px) { #server-menu { max-width:130px; } .tab { max-width:135px; } #native-progress { max-width:72px; } #action-status { max-width:72px; } #title-drag-space { min-width:8px; } .panel { padding:15px; } }
