@@ -7,12 +7,16 @@
 <body>
   <header id="toolbar">
     <button id="app-menu" type="button" class="icon" aria-label="Меню приложения" aria-expanded="false">⋮</button>
+    <strong id="app-title" title="Phara">Phara</strong>
     <button id="server-menu" type="button" aria-expanded="false" aria-label="Выбрать сервер"><span><strong id="server-name">Сервер</strong><small id="server-origin">Не выбран</small></span><span aria-hidden="true">⌄</span></button>
-    <div id="tab-strip" aria-label="Вкладки текущего сервера" role="tablist"></div>
-    <button id="add-tab" class="icon" type="button" aria-label="Новая вкладка" disabled>+</button>
+    <div id="tab-strip" aria-label="Вкладки текущего сервера" role="tablist"><button id="add-tab" class="icon" type="button" aria-label="Новая вкладка" disabled>+</button></div>
+    <button id="layout-menu" class="icon" type="button" aria-label="Расположение вкладок" aria-expanded="false" title="Расположение вкладок" disabled>▦</button>
     <span id="action-status" role="status" hidden></span>
     <div id="native-progress" hidden><span id="native-progress-label"></span><progress aria-label="Скачивание обновления"></progress></div>
+    <div id="title-drag-space" aria-hidden="true"></div>
   </header>
+  <div id="dock-canvas" aria-label="Рабочие области" hidden></div>
+  <div id="drop-preview" aria-hidden="true" hidden><span></span></div>
   <main id="shell-surface">
     <section id="app-panel" class="panel" hidden>
       <div class="panel-heading"><h2>Приложение</h2><button class="quiet dismiss-panel" aria-label="Закрыть меню" type="button">×</button></div>
@@ -40,6 +44,19 @@
         <label for="rename-label">Название сервера в приложении</label><input id="rename-label" maxlength="100" required>
         <button type="submit">Сохранить</button>
       </form>
+    </section>
+    <section id="layout-panel" class="panel" hidden>
+      <div class="panel-heading"><h2>Расположение вкладок</h2><button class="quiet dismiss-panel" aria-label="Закрыть расположение вкладок" type="button">×</button></div>
+      <p class="muted">Перетаскивайте вкладки за ⋮⋮ в верхнюю полосу, к краям или в центр рабочей области. Размеры меняются за разделители.</p>
+      <div id="layout-groups"></div>
+      <p id="layout-current" class="muted"></p>
+      <label for="layout-target">Целевая область</label><select id="layout-target"></select>
+      <div class="layout-actions">
+        <button type="button" data-dock-placement="left">← Слева</button><button type="button" data-dock-placement="right">Справа →</button>
+        <button type="button" data-dock-placement="top">↑ Сверху</button><button type="button" data-dock-placement="bottom">Снизу ↓</button>
+        <button type="button" data-dock-placement="center">В центр (объединить)</button><button id="layout-undock" type="button">↖ В верхние вкладки</button>
+        <button id="layout-earlier" type="button">На одну влево</button><button id="layout-later" type="button">На одну вправо</button>
+      </div>
     </section>
     <section id="connection-panel" class="panel" hidden>
       <h2>Не удалось открыть сервер</h2><p id="connection-error" role="alert"></p>

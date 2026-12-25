@@ -2,6 +2,7 @@ const fs=require("node:fs/promises");
 const path=require("node:path");
 const {randomUUID}=require("node:crypto");
 const {OFFICIAL_ORIGIN,canonicalOrigin,cleanText}=require("./server-url.cjs");
+const Dock=require("./dock-layout.cjs");
 const SCHEMA=1, MAX_SERVERS=20, MAX_TABS=24, MAX_LIVE=8;
 const uuid=value=>typeof value==="string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value);
 const safeSpace=value=>Number.isSafeInteger(value)&&value>0;
@@ -32,6 +33,7 @@ function sanitizeState(value){
     }
     if(!server.tabs.length)server.tabs.push(makeTab());
     server.activeTabId=server.tabs.some(t=>t.id===record.activeTabId)?record.activeTabId:server.tabs[0].id;
+    server.layout=Dock.sanitizeLayout(record.layout,server.tabs.map(tab=>tab.id),server.activeTabId);
     state.servers.push(server);
   }
   if(value.retiredProfiles!==undefined){
@@ -69,14 +71,18 @@ class Registry{
     const existing=this.state.servers.find(s=>s.origin===origin); if(existing)return existing;
     if(this.state.servers.length>=MAX_SERVERS)throw new Error("server-limit");
     const tab=makeTab();
-    const server={id:randomUUID(),origin,profileId:legacy?"legacy":randomUUID(),label:cleanText(name,100)||new URL(origin).hostname,lastUsed:Date.now(),activeTabId:tab.id,tabs:[tab]};
+    const server={id:randomUUID(),origin,profileId:legacy?"legacy":randomUUID(),label:cleanText(name,100)||new URL(origin).hostname,lastUsed:Date.now(),activeTabId:tab.id,tabs:[tab],layout:Dock.defaultLayout([tab.id],tab.id)};
     this.state.servers.push(server);return server;
   }
   get(id){return uuid(id)?this.state.servers.find(s=>s.id===id):undefined;}
   tab(server,id){return uuid(id)?server?.tabs.find(t=>t.id===id):undefined;}
-  activate(server,tab){if(!this.get(server.id)||!this.tab(server,tab.id))throw new Error("unknown-tab");this.state.activeServerId=server.id;server.activeTabId=tab.id;server.lastUsed=Date.now();}
-  addTab(server){if(server.tabs.length>=MAX_TABS)throw new Error("tab-limit");const tab=makeTab();server.tabs.push(tab);return tab;}
-  removeTab(server,tab){server.tabs=server.tabs.filter(t=>t.id!==tab.id);if(!server.tabs.length)server.tabs.push(makeTab());if(server.activeTabId===tab.id)server.activeTabId=server.tabs[0].id;}
+  activate(server,tab){if(!this.get(server.id)||!this.tab(server,tab.id))throw new Error("unknown-tab");this.state.activeServerId=server.id;server.activeTabId=tab.id;Dock.setActive(server.layout,tab.id);server.lastUsed=Date.now();}
+  addTab(server){if(server.tabs.length>=MAX_TABS)throw new Error("tab-limit");const tab=makeTab();server.tabs.push(tab);Dock.addTab(server.layout,tab.id);return tab;}
+  removeTab(server,tab){
+    const group=Dock.removeTab(server.layout,tab.id);server.tabs=server.tabs.filter(t=>t.id!==tab.id);
+    if(!server.tabs.length){const fresh=makeTab();server.tabs.push(fresh);server.layout=Dock.defaultLayout([fresh.id],fresh.id);server.activeTabId=fresh.id;}
+    else if(server.activeTabId===tab.id){server.activeTabId=group.activeTabId||Dock.groupById(server.layout,server.layout.primaryGroupId).activeTabId||server.tabs[0].id;Dock.setActive(server.layout,server.activeTabId);}
+  }
   removeServer(server){
     this.state.servers=this.state.servers.filter(s=>s.id!==server.id);
     this.state.retiredProfiles.push({origin:server.origin,profileId:server.profileId});

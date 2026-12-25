@@ -28,6 +28,7 @@
       "preload.cjs",
       "release.cjs",
       "registry.cjs",
+      "dock-layout.cjs",
       "server-url.cjs",
       "ipc-security.cjs",
       "update-source.cjs",
