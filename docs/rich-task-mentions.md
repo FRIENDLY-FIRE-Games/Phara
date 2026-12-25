@@ -1,0 +1,21 @@
+# Rich text and stable task/person mentions
+
+The document editor, task description editor (create, edit, copy and inline board), and task comment editor use the same Tiptap document model, formatting engine, Markdown shortcuts and safe media/link extension. The compact toolbar contains common marks, lists, mentions and emoji. The hidden form adapter only mirrors the current searchable text for existing form workflows; it is not a second editor.
+
+## Editing a reference
+
+Type `@handle` or `#SPACE-123` and press Space to select the exact accessible target. The result is a chip displaying the current person's name or task's title. The picker also searches people by name and tasks by title; identical names/titles are distinguished by their exact keys. With the cursor immediately after a chip, Backspace reveals its literal snapshot; Space restores the original stable ID (including after a rename); a second Backspace deletes the literal. Editing the literal itself invalidates the old binding. The revealed state is transient in the editor and never introduces a replacement identity in the shared Yjs document. A saved literal is ordinary text, not an automatically reassigned link.
+
+Task references have `taskId`, `spaceId`, `keySnapshot`, and `serverScope` inside a strict `taskMention` atom. People retain `accountId`, `handleSnapshot`, and `serverScope` in `userMention`. The scoped resolver (`GET /api/spaces/{space}/rich-task-targets?q=...` or `?ids=...`) authorizes the source space, requires editor access for search, and always filters target titles using the current user's read access. References open existing task cards, without changing role checks. A revoked target is shown as unavailable; old links are never silently rebound by text. Task references do not generate people notifications.
+
+## Persistence and compatibility
+
+Migration 063 adds nullable `phara_tasks.description_body` and `phara_task_comments.body_rich` JSONB. `descriptionBody` and `bodyRich` use the shared strict document schema; the existing `description`/`body` and person anchor arrays remain the validated plain-text projection (Unicode code-point offsets), which preserves existing search, notifications, CLI and auditing. JSON is retained only when structured formatting/task mentions are present; plain text and person anchors alone continue to work with compatible older clients. For rich edits, clients send the projected text, person anchors and matching rich document together; server validation rejects mismatches. Explicit `null` removes rich formatting, but omission by a legacy client cannot silently erase previously stored rich content (an attempted changed text/anchor payload returns 409). Version conflicts and comment edit permissions retain their original semantics. Description history records rich before/after bodies; cross-space copies revalidate targets and convert inaccessible people references to plain text without silently notifying them.
+
+The legacy document API's compatibility guards require `X-Phara-Document-Tasks: 1` for task atoms and retain the person, media and rich-editor guards. Existing structured bindings remain stable across edits, publication and collaborative Yjs checkpoints. CLI Markdown preserves supported atoms through the established lossless representation. The compact body fields are available to CLI task JSON create/update while old clients can still read the searchable projection and edit other fields safely.
+
+## Verification
+
+- `deploy/load/task-rich-mentions.mjs`: actual browser compact description and comment formatting, exact and reversible mentions, duplicate task title selection by key, stable anchors, media preview without remote requests, legacy guard/projection mismatch, notifications, mobile viewport, live title and task navigation, manual document publishing and reader access.
+- `deploy/load/document-person-mentions.mjs`, `task-description-mentions.mjs`, `profile-identity.mjs`: stable identity, rename, old APIs and existing mention semantics.
+- `cmd/phara/document_task_mentions_test.go`, `cmd/phara/task_description_mentions_test.go`: live PostgreSQL ACL, server scope, malformed or forged task reference rejection, draft publication recheck, old client guard, rich task persistence, cross-space copy, comment editing/permissions and notification compatibility.

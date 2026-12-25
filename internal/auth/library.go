@@ -22,9 +22,10 @@ var (
 type libraryHandler func(http.ResponseWriter, *http.Request, int64, int64)
 
 type folder struct {
-	ID       int64  `json:"id"`
-	ParentID *int64 `json:"parentId"`
-	Name     string `json:"name"`
+	ID               int64  `json:"id"`
+	ParentID         *int64 `json:"parentId"`
+	Name             string `json:"name"`
+	ParentDocumentID *int64 `json:"parentDocumentId,omitempty"`
 }
 
 type libraryDocument struct {
@@ -37,6 +38,7 @@ func (s *Service) registerLibrary(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/document-link-targets", s.findLinkTargets)
 	mux.HandleFunc("GET /api/spaces/{space}/documents/{document}/people", s.libraryRoute(s.documentPeople))
 	s.registerContentNotifications(mux)
+	s.registerLibraryTree(mux)
 	mux.HandleFunc("GET /api/documents/search", s.findDocuments)
 	mux.HandleFunc("GET /api/spaces/{space}/library", s.libraryRoute(s.listFolder))
 	mux.HandleFunc("POST /api/spaces/{space}/folders", s.sameOrigin(s.libraryRoute(s.createFolder)))
@@ -117,13 +119,13 @@ func positiveID(value string) (int64, error) {
 	return id, nil
 }
 
-func folderInSpace(ctx context.Context, tx pgx.Tx, spaceID int64, folderID *int64) (*folder, error) {
+func folderInSpace(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, folderID *int64, editor bool) (*folder, error) {
 	if folderID == nil {
 		return nil, nil
 	}
 	var result folder
-	err := tx.QueryRow(ctx, `SELECT id, parent_id, name FROM phara_folders WHERE space_id=$1 AND id=$2`,
-		spaceID, *folderID).Scan(&result.ID, &result.ParentID, &result.Name)
+	err := tx.QueryRow(ctx, `SELECT id,parent_id,name,CASE WHEN EXISTS(SELECT 1 FROM phara_documents d WHERE d.id=f.parent_document_id AND (d.version>0 OR ($4 AND EXISTS(SELECT 1 FROM phara_document_drafts own WHERE own.document_id=d.id AND own.author_id=$3)))) THEN parent_document_id END FROM phara_folders f WHERE f.space_id=$1 AND f.id=$2`,
+		spaceID, *folderID, accountID, editor).Scan(&result.ID, &result.ParentID, &result.Name, &result.ParentDocumentID)
 	return &result, err
 }
 
@@ -144,13 +146,12 @@ func (s *Service) listFolder(w http.ResponseWriter, r *http.Request, accountID, 
 	}
 	ctx := r.Context()
 	err := s.withLibraryRole(ctx, accountID, spaceID, false, func(tx pgx.Tx, role string) error {
-		current, err := folderInSpace(ctx, tx, spaceID, folderID)
+		current, err := folderInSpace(ctx, tx, spaceID, accountID, folderID, role == "editor")
 		if err != nil {
 			return err
 		}
 		result.Folder = current
-		folders, err := tx.Query(ctx, `SELECT id, parent_id, name FROM phara_folders WHERE space_id=$1
-			AND (parent_id=$2 OR ($2::bigint IS NULL AND parent_id IS NULL)) ORDER BY name, id`, spaceID, folderID)
+		folders, err := tx.Query(ctx, `SELECT id,parent_id,name,CASE WHEN EXISTS(SELECT 1 FROM phara_documents d WHERE d.id=f.parent_document_id AND (d.version>0 OR ($4 AND EXISTS(SELECT 1 FROM phara_document_drafts own WHERE own.document_id=d.id AND own.author_id=$3)))) THEN parent_document_id END FROM phara_folders f WHERE f.space_id=$1 AND (parent_id=$2 OR ($2::bigint IS NULL AND parent_id IS NULL)) ORDER BY name,id`, spaceID, folderID, accountID, role == "editor")
 		if err != nil {
 			return err
 		}
@@ -180,29 +181,34 @@ func (s *Service) listFolder(w http.ResponseWriter, r *http.Request, accountID, 
 
 func (s *Service) createFolder(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
 	var input struct {
-		Name     string
-		ParentID *int64
+		Name             string
+		ParentID         *int64
+		ParentDocumentID *int64
 	}
 	if !readRequest(w, r, &input) {
 		return
 	}
-	result := folder{ParentID: input.ParentID, Name: strings.TrimSpace(input.Name)}
+	if input.ParentID != nil && input.ParentDocumentID != nil {
+		invalidLibraryInput(w, "tree-parent")
+		return
+	}
+	result := folder{ParentID: input.ParentID, ParentDocumentID: input.ParentDocumentID, Name: strings.TrimSpace(input.Name)}
 	if !validGroupName(result.Name) {
 		invalidLibraryInput(w, "folder-name")
 		return
 	}
 	ctx := r.Context()
 	err := s.withLibraryRole(ctx, accountID, spaceID, true, func(tx pgx.Tx, _ string) error {
-		if _, err := folderInSpace(ctx, tx, spaceID, input.ParentID); err != nil {
+		if err := lockLibraryTree(ctx, tx, spaceID); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `INSERT INTO phara_folders (space_id, parent_id, name) VALUES ($1,$2,$3)
-			ON CONFLICT (space_id, parent_id, name) DO NOTHING RETURNING id`,
-			spaceID, input.ParentID, result.Name).Scan(&result.ID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errFolderExists
+		if err := visibleParentDocument(ctx, tx, spaceID, accountID, input.ParentDocumentID, true); err != nil {
+			return err
 		}
-		return err
+		if _, err := folderInSpace(ctx, tx, spaceID, accountID, input.ParentID, true); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `INSERT INTO phara_folders(space_id,parent_id,name,parent_document_id) VALUES($1,$2,$3,$4) RETURNING id`, spaceID, input.ParentID, result.Name, input.ParentDocumentID).Scan(&result.ID)
 	})
 	if err != nil {
 		libraryError(w, err)
@@ -221,6 +227,10 @@ func libraryError(w http.ResponseWriter, err error) {
 		respond(w, http.StatusNotFound, map[string]string{"error": "library-access"})
 	case errors.Is(err, errLibraryReadOnly):
 		respond(w, http.StatusForbidden, map[string]string{"error": "library-read-only"})
+	case errors.Is(err, errTreeCycle):
+		invalidLibraryInput(w, "tree-cycle")
+	case errors.Is(err, errTreeConflict):
+		respond(w, http.StatusConflict, map[string]string{"error": "tree-conflict"})
 	case errors.Is(err, errFolderExists):
 		respond(w, http.StatusConflict, map[string]string{"error": "folder-exists"})
 	case errors.Is(err, errDraftConflict):
@@ -251,10 +261,18 @@ func libraryError(w http.ResponseWriter, err error) {
 		invalidLibraryInput(w, "document-link")
 	case errors.Is(err, errDocumentImage):
 		invalidLibraryInput(w, "document-image")
+	case errors.Is(err, errDocumentTaskMention):
+		invalidLibraryInput(w, "document-task-mention")
+	case errors.Is(err, errDocumentTaskClient):
+		respond(w, http.StatusConflict, map[string]string{"error": "document-task-client-update"})
 	case errors.Is(err, errDocumentPersonMention):
 		invalidLibraryInput(w, "document-person-mention")
+	case errors.Is(err, errDocumentRichClient):
+		respond(w, http.StatusConflict, map[string]string{"error": "document-rich-client-update"})
 	case errors.Is(err, errDocumentPersonClient):
 		respond(w, http.StatusConflict, map[string]string{"error": "document-person-client-update"})
+	case errors.Is(err, errDocumentMediaClient):
+		respond(w, http.StatusConflict, map[string]string{"error": "document-media-client-update"})
 	case errors.Is(err, errDocumentRefs):
 		invalidLibraryInput(w, "document-references")
 	default:

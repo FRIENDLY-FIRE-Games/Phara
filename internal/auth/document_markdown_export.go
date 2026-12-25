@@ -10,6 +10,7 @@ import (
 )
 
 var markdownEscapes = strings.NewReplacer(
+	"==", "\\=\\=",
 	"\\", "\\\\", "*", "\\*", "_", "\\_", "[", "\\[", "]", "\\]",
 	"`", "\\`", "~", "\\~", "|", "\\|", "<", "&lt;", ">", "&gt;", "&", "&amp;",
 )
@@ -168,6 +169,12 @@ func renderMarkdownInline(nodes []documentNode) string {
 			result.WriteString("  \n")
 			continue
 		}
+		if child.Type == "taskMention" {
+			if mention, ok := taskMentionFromAttrs(child.Attrs); ok {
+				result.WriteString("#" + markdownEscapes.Replace(mention.KeySnapshot))
+			}
+			continue
+		}
 		if child.Type == "userMention" {
 			if mention, ok := personMentionFromAttrs(child.Attrs); ok {
 				result.WriteString("@" + markdownEscapes.Replace(mention.HandleSnapshot))
@@ -183,9 +190,17 @@ func renderMarkdownInline(nodes []documentNode) string {
 				value = "*" + value + "*"
 			case "strike":
 				value = "~~" + value + "~~"
+			case "highlight":
+				if mark.Attrs["color"] == defaultDocumentHighlight {
+					value = "==" + value + "=="
+				}
 			case "link":
 				href, _ := mark.Attrs["href"].(string)
-				value = "[" + value + "](<" + href + ">)"
+				destination := "<" + href + ">"
+				if kind, ok := mark.Attrs["preview"].(string); ok && validDocumentPreview(kind) {
+					destination += ` "phara-preview:` + kind + `"`
+				}
+				value = "[" + value + "](" + destination + ")"
 			case "code":
 				fence := markdownFence(child.Text, 1)
 				value = fence + " " + child.Text + " " + fence

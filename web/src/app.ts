@@ -74,7 +74,7 @@ const spaceOwnerChange = document.querySelector<HTMLFormElement>("#space-owner-c
 const spaceOwnerTOTP = document.querySelector<HTMLFormElement>("#space-owner-totp")!;
 type SpaceDetail = Space & { timeZone: string; settings?: SpaceSettings };
 type SpaceSettings = { ownerEmail: string; domains: string[]; teams: { id: number; name: string; role: SpaceRole }[] };
-type SpaceView = { admin: boolean; email: string; request: number; selected?: string; loaded?: string; settings?: SpaceSettings };
+type SpaceView = { admin: boolean; email: string; accountId?:number; request: number; selected?: string; loaded?: string; settings?: SpaceSettings };
 let spaceView: SpaceView | undefined;
 let navigationSelection = 0;
 let tasksEnabled = false;
@@ -172,6 +172,16 @@ const tasks = setupTaskView(api, (id): void => {
   void library.follow(id);
 }, card => {
   void openTaskFromView("tasks", card.spaceId, card.id).catch(error => showError(error, "Не удалось открыть карточку."));
+});
+// A structured task reference is navigated inside the authenticated workspace.
+window.addEventListener("phara-open-rich-task",event=>{
+ const detail=(event as CustomEvent<{spaceId:number;taskId:number}>).detail;
+ if(!Number.isSafeInteger(detail?.spaceId)||detail.spaceId<1||!Number.isSafeInteger(detail.taskId)||detail.taskId<1)return;
+ const view=account.dataset.activeView as View;
+ void (async()=>{
+  if(!await library.canLeave()||!tasks.canLeave())return;
+  await openTaskFromView(view,detail.spaceId,detail.taskId);
+ })().catch(error=>showError(error,"Не удалось открыть задачу."));
 });
 const clientUpdates = setupClientUpdates(api, () => library.canLeave());
 const workspace = setupWorkspaceView(view => {
@@ -498,7 +508,7 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
     workspace.space(detail.name);
     spaceNavigation.selected(detail.id);
     spaceNavigation.visited(detail.id);
-    library.show(id, detail.role, state.email);
+    library.show(id, detail.role, state.email, state.accountId);
     if (tasksEnabled) tasks.setSpace(id);
     state.loaded = detail.role ? id : undefined;
     if (link && detail.role) await library.follow(link.documentId, link.mention);

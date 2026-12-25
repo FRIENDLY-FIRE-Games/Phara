@@ -1,3 +1,5 @@
+import type {TaskMentionRef} from "./task-mentions.js";
+import {compactDisplayText,equalRichBody,type RichBody} from "./compact-editor.js";
 import { setupDescriptionMentions, sameDescriptionAnchors, renderTaskDescription, descriptionDisplayText, type DescriptionAnchor, type DescriptionPeople } from "./task-description-mentions.js";
 import { personLabel, personAvatar, type PersonRef } from "./person.js";
 import type { TaskLocation } from "./workspace-session.js";
@@ -43,7 +45,7 @@ type Detail = Card & TaskDependencies & {
   attachments: TaskAttachment[];
   attachmentMaxBytes?: number;
   description: string;
-  descriptionMentions?: DescriptionAnchor[];
+  descriptionMentions?: DescriptionAnchor[]; descriptionBody?: RichBody|null; descriptionTasks?:Record<string,TaskMentionRef>;
   descriptionPeople?: DescriptionPeople;
   dateValues: TaskFieldValue[];
   textValues: TaskFieldValue[];
@@ -70,7 +72,7 @@ type Detail = Card & TaskDependencies & {
   checkboxChanges?: TaskFieldChange[];
   listChanges?: TaskFieldChange[];
   employeeChanges?: TaskFieldChange[];
-    descriptionChange?: { from: string; to: string; fromMentions?: DescriptionAnchor[]; toMentions?: DescriptionAnchor[] };
+    descriptionChange?: { from: string; to: string; fromMentions?: DescriptionAnchor[]; toMentions?: DescriptionAnchor[];fromBody?:RichBody;toBody?:RichBody };
     timelineChange?: { from: { start: string | null; end: string | null }; to: { start: string | null; end: string | null } };
   }[];
 };
@@ -106,7 +108,7 @@ type SpaceTasks = TaskViewSettings & {
   page?: Page; card?: Detail; views?: TaskViewCatalog; reopenView?: boolean; documentResults?: LinkedDocument[];
   pendingCard?: { id: number; commentId?: number };
 };
-type TaskEdits = { title?: string; description?: string; descriptionMentions?: DescriptionAnchor[]; statusId?: number; assigneeId?: number; dateValues?: TaskFieldInput[]; textValues?: TaskFieldInput[]; numberValues?: TaskFieldInput[]; checkboxValues?: TaskFieldInput[]; listValues?: TaskFieldInput[]; employeeValues?: TaskFieldInput[] };
+type TaskEdits = { title?: string; description?: string; descriptionMentions?: DescriptionAnchor[]; descriptionBody?: RichBody|null; statusId?: number; assigneeId?: number; dateValues?: TaskFieldInput[]; textValues?: TaskFieldInput[]; numberValues?: TaskFieldInput[]; checkboxValues?: TaskFieldInput[]; listValues?: TaskFieldInput[]; employeeValues?: TaskFieldInput[] };
 
 const taskDefinitions = (page: Page) => [...page.dateFields, ...page.textFields, ...page.numberFields, ...page.checkboxFields, ...page.listFields,
   ...page.employeeFields.map(field => ({ ...field, options: page.employeeOptions }))];
@@ -116,6 +118,8 @@ const taskKindLabels: Record<TaskKind, string> = { task: "Задача", epic: "
 const taskKindObjects: Record<TaskKind, string> = { task: "задачу", epic: "эпик", subtask: "подзадачу" };
 
 const errors: Record<string, string> = {
+  "task-rich-text":"Проверьте форматирование описания задачи.",
+  "task-rich-text-reference":"Упомянутая задача недоступна.",
   "task-field-filter": "Проверьте значение и условие фильтра по полю.",
   "task-field-filter-unavailable": "Поле фильтра больше недоступно. Обновите список и исправьте условие.",
   "task-space-code": "Начните код с латинской буквы. Можно использовать до 16 букв и цифр.",
@@ -300,8 +304,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const people=await api<PersonRef[]>(`/api/spaces/${scope.id}/people/mention-targets?q=${encodeURIComponent(query)}`);
     return state===scope?people:[];
   }
-  const createMentions=setupDescriptionMentions(createDescription,lookupDescriptionPeople);
-  const editMentions=setupDescriptionMentions(editDescription,lookupDescriptionPeople);
+  const createMentions=setupDescriptionMentions(createDescription,lookupDescriptionPeople,()=>state?.id);
+  const editMentions=setupDescriptionMentions(editDescription,lookupDescriptionPeople,()=>state?.id);
   const searchForm = document.querySelector<HTMLFormElement>("#task-filter-search")!;
   const searchInput = searchForm.querySelector<HTMLInputElement>("input[name=query]")!;
   const searchArchiveField = document.querySelector<HTMLElement>("#task-search-archive-field")!;
@@ -470,7 +474,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     searchArchiveField.hidden = searchForm.hidden;
     description.hidden = !edit.hidden || !card?.description;
     description.parentElement!.hidden = description.hidden;
-    renderTaskDescription(description,card?.description??"",card?.descriptionMentions,card?.descriptionPeople);
+    renderTaskDescription(description,card?.description??"",card?.descriptionMentions,card?.descriptionPeople,card?.descriptionBody,()=>state?.id);
     due.hidden = !card?.dueDate;
     due.textContent = card?.dueDate ? taskDeadlineLabel(card.dueDate, card.overdue) : "";
     due.classList.toggle("task-overdue", Boolean(card?.overdue));
@@ -564,7 +568,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         change.textContent = `${dependency.linked ? "Добавлена связь" : "Удалена связь"} «${relation}» с карточкой ${taskReferenceLabel(dependency)}`;
         entry.append(change);
       }
-      if (version.descriptionChange) entry.append(renderTextChange("Описание изменено", {from:descriptionDisplayText(version.descriptionChange.from,version.descriptionChange.fromMentions,card?.descriptionPeople),to:descriptionDisplayText(version.descriptionChange.to,version.descriptionChange.toMentions,card?.descriptionPeople)}));
+      if (version.descriptionChange) entry.append(renderTextChange("Описание изменено", {from:version.descriptionChange.fromBody?compactDisplayText(version.descriptionChange.fromBody,card?.descriptionPeople,card?.descriptionTasks):descriptionDisplayText(version.descriptionChange.from,version.descriptionChange.fromMentions,card?.descriptionPeople),to:version.descriptionChange.toBody?compactDisplayText(version.descriptionChange.toBody,card?.descriptionPeople,card?.descriptionTasks):descriptionDisplayText(version.descriptionChange.to,version.descriptionChange.toMentions,card?.descriptionPeople)}));
       if (version.timelineChange) {
         const format = (range: { start: string | null; end: string | null }) => range.start || range.end ? `${range.start ? taskDateLabel(range.start) : "—"} — ${range.end ? taskDateLabel(range.end) : "—"}` : "Без дат";
         entry.append(renderTextChange("Сроки таймлайна", { from: format(version.timelineChange.from), to: format(version.timelineChange.to) }));
@@ -792,6 +796,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const scope = state;
     if (!scope || scope.busy || (!allowBoardDraft && (inlineCreating || !boardFields.canLeave()))) return;
     scope.busy = true;
+    bulk.setBusy(true);
     adminTab.disabled = true;
     tabs.setBusy(true);
     for (const control of controls) control.disabled = true;
@@ -846,6 +851,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     } finally {
       if (state === scope) {
         scope.busy = false;
+        bulk.setBusy(false);
         adminTab.disabled = false;
         tabs.setBusy(inlineCreating||!boardFields.canLeave());
         filter.value = scope.completion;
@@ -1007,7 +1013,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (scope.page.board && "dateValues" in card) {
       const detail=card as Detail;
       const meta=scope.page.board.cards.find(item=>item.id===card.id);
-      if(meta)Object.assign(meta,{version:card.version,parent:detail.parent,description:detail.description,descriptionMentions:detail.descriptionMentions,descriptionPeople:detail.descriptionPeople,dateValues:detail.dateValues,textValues:detail.textValues,numberValues:detail.numberValues,checkboxValues:detail.checkboxValues,listValues:detail.listValues,employeeValues:detail.employeeValues,notificationsMuted:detail.notificationsMuted});
+      if(meta)Object.assign(meta,{version:card.version,parent:detail.parent,description:detail.description,descriptionMentions:detail.descriptionMentions,descriptionBody:detail.descriptionBody,descriptionTasks:detail.descriptionTasks,descriptionPeople:detail.descriptionPeople,dateValues:detail.dateValues,textValues:detail.textValues,numberValues:detail.numberValues,checkboxValues:detail.checkboxValues,listValues:detail.listValues,employeeValues:detail.employeeValues,notificationsMuted:detail.notificationsMuted});
     }
     scope.page.locked = true;
     timelineRevision++;
@@ -1034,7 +1040,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     scope.card = card;
     editParent.configure(scope.route, card.kind, card.parent);
     titleInput.value = card.title;
-    editMentions.set(card.description,card.descriptionMentions,card.descriptionPeople);
+    editMentions.set(card.description,card.descriptionMentions,card.descriptionPeople,card.descriptionBody);
     statusInput.replaceChildren(...card.statuses.map(status => new Option(status.name, String(status.id))));
     statusInput.value = String(card.statusId);
     assigneeInput.replaceChildren(new Option(unassignedLabel, "0"),
@@ -1111,7 +1117,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       chip.onclick=()=>{
         if(inlineExpanded.has(key))inlineExpanded.delete(key);else inlineExpanded.add(key);
         updateInlineFields();
-        if(inlineExpanded.has(key)){if(control instanceof HTMLDetailsElement)control.open=true;input?.focus();}
+        if(inlineExpanded.has(key)){if(control instanceof HTMLDetailsElement)control.open=true;if(input===createDescription)createMentions.focus();else input?.focus();}
         else inlineChips.querySelector<HTMLButtonElement>('[data-quick-field="'+key+'"]')?.focus();
       };
       chips.push(chip);
@@ -1201,7 +1207,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const statusId = Number(statusInput.value);
     if (title !== card.title) changes.title = title;
     const editedDescription=editMentions.value();
-    if (editedDescription.description!==card.description || !sameDescriptionAnchors(editedDescription.descriptionMentions,card.descriptionMentions)) Object.assign(changes,editedDescription);
+    if (editedDescription.description!==card.description || !sameDescriptionAnchors(editedDescription.descriptionMentions,card.descriptionMentions)||editedDescription.descriptionBody!==undefined&&!equalRichBody(editedDescription.descriptionBody,card.descriptionBody)) Object.assign(changes,editedDescription);
     if (statusId !== card.statusId) changes.statusId = statusId;
     const assignee = assigneeInput.value;
     if (assignee && Number(assignee) !== (card.assigneeId ?? 0)) changes.assigneeId = Number(assignee);
@@ -1226,7 +1232,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     await openCard(scope, id);
     if (state !== scope) return;
     if (changes.title !== undefined) titleInput.value = changes.title;
-    if (changes.description !== undefined) editMentions.set(changes.description,changes.descriptionMentions,scope.card?.descriptionPeople);
+    if (changes.description !== undefined) editMentions.set(changes.description,changes.descriptionMentions,scope.card?.descriptionPeople,changes.descriptionBody);
     if (changes.statusId !== undefined && scope.card?.statuses.some(status => status.id === changes.statusId)) {
       statusInput.value = String(changes.statusId);
     }
@@ -1424,7 +1430,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (!canCloseEdit() || !state?.card) return;
     const card = state.card;
     titleInput.value = card.title;
-    editMentions.set(card.description,card.descriptionMentions,card.descriptionPeople);
+    editMentions.set(card.description,card.descriptionMentions,card.descriptionPeople,card.descriptionBody);
     statusInput.value = String(card.statusId);
     assigneeInput.value = String(card.assigneeId ?? 0);
     renderEditFields(card, false);
@@ -1554,7 +1560,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     event.preventDefault();
     const newTitle = createInput.value.trim();
     const inline = inlineCreating;
-    const {description,descriptionMentions}=createMentions.value();
+    const {description,descriptionMentions,descriptionBody}=createMentions.value();
     const kind = createKind.value as TaskKind;
     const parentId = createParent.value();
     const dateValues = createFields.values("date").filter(field => field.value !== null);
@@ -1564,7 +1570,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const listValues = createFields.values("list");
     const employeeValues = createFields.values("employee");
     void run(async scope => {
-      const card = await api<Card>(scope.route, { title: newTitle, description, descriptionMentions, kind, parentId, assigneeId:Number(createAssignee.value), timelineStart:createStart.value||null, timelineEnd:createEnd.closest("label")!.hidden?null:createEnd.value||null, dateValues, textValues, numberValues, checkboxValues, listValues, employeeValues });
+      const card = await api<Card>(scope.route, { title: newTitle, description, descriptionMentions, descriptionBody, kind, parentId, assigneeId:Number(createAssignee.value), timelineStart:createStart.value||null, timelineEnd:createEnd.closest("label")!.hidden?null:createEnd.value||null, dateValues, textValues, numberValues, checkboxValues, listValues, employeeValues });
       if (state !== scope) return;
       if (inline) finishInline(); else createDialog.close();
       updateList(scope, card, true);
@@ -1753,6 +1759,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       for (const control of controls) control.disabled = false;
       board.setBusy(false);
       timeline.setBusy(false);
+      bulk.setBusy(false);
       for (const form of [settings, create, edit, documentSearch]) form.reset();
       editFields.render([]);
       searchInput.value = "";

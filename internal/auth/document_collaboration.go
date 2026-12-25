@@ -127,6 +127,10 @@ func (s *Service) writeCollaboration(slots chan struct{}) libraryHandler {
 			if err := requireDocumentPeopleClient(ctx, tx, r, id, state.Version, accountID); err != nil {
 				return err
 			}
+			if err := requireDocumentMediaClient(ctx, tx, r, id, state.Version, accountID); err != nil {
+				return err
+			}
+
 			if err := s.touchCollaboration(ctx, tx, id, accountID, client, false); err != nil {
 				return err
 			}
@@ -256,6 +260,9 @@ func (s *Service) saveCollaboration(ctx context.Context, tx pgx.Tx, spaceID, id,
 			return err
 		}
 		if err := validateDocumentPeople(ctx, tx, spaceID, id, state.Version, refs.PersonMentions, nil, true); err != nil {
+			return err
+		}
+		if err := validateDocumentTasks(ctx, tx, accountID, id, state.Version, refs.TaskMentions, nil, true); err != nil {
 			return err
 		}
 		now := s.now().UTC()

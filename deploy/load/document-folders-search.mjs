@@ -52,7 +52,10 @@ try {
   const a = await session(author);
   const r = await session(reader);
   await parentFolder(a.page, true);
-  await a.page.locator('button[data-library-create="folder"]').click();
+  const selectedFolder=a.page.locator('#library-documents li[data-tree-kind="folder"][aria-selected="true"]');
+  await selectedFolder.locator(':scope > .document-tree-row').hover();
+  await selectedFolder.locator(':scope > .document-tree-row .tree-more').click();
+  await a.page.getByRole("button",{name:"Новая папка внутри",exact:true}).click();
   await a.page.locator('#create-folder input[name="name"]').fill(folder);
   const [folderResponse] = await Promise.all([
     a.page.waitForResponse(response => response.url() === origin + "/api/spaces/1/folders" && response.request().method() === "POST"),
@@ -62,7 +65,9 @@ try {
   const createdFolder = await folderResponse.json();
   assert.ok(createdFolder.id > 0);
   await enterFolder(a.page);
-  await a.page.locator('button[data-library-create="document"]').click();
+  const newFolder=a.page.locator(`#library-documents li[data-tree-kind="folder"][data-tree-id="${createdFolder.id}"] > .document-tree-row`);
+  await newFolder.hover();
+  await newFolder.locator(".tree-add").click();
   await a.page.locator('#create-document input[name="title"]').fill(title);
   await a.page.locator('#create-document select[name="mode"]').selectOption("manual");
   const [docResponse] = await Promise.all([

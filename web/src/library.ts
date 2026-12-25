@@ -1,10 +1,13 @@
+import { setupDocumentTree, type TreeRef } from "./document-tree.js";
 import { personLabel,personAvatar,type PersonRef } from "./person.js";
 import { Editor, type JSONContent } from "@tiptap/core";
+import { externalMediaURL, insertExternalMediaLink } from "./editor-media.js";
 import Collaboration from "@tiptap/extension-collaboration";
 import {
   documentHref, editorExtensions, internalDocumentHref, uploadDocumentImage,
   type DocumentLink, type MentionLocation,
 } from "./document-media.js";
+import { mountRichToolbar, type RichEditorActions } from "./rich-editor.js";
 import { checklistSelector, copyChecklist } from "./document-structures.js";
 import { DocumentHistory } from "./document-history.js";
 import { DocumentRecovery } from "./document-recovery.js";
@@ -12,7 +15,7 @@ import { PublicationReview, type PublicationChoices } from "./publication-review
 import { CollaborativeEditor, deviceRecoveryCopies, keepManualCopy } from "./collaborative-editor.js";
 
 export type Request = <T>(path: string, body?: Record<string, unknown>, method?: string) => Promise<T>;
-type Folder = { id: number; parentId: number | null; name: string };
+type Folder = { id: number; parentId: number | null; parentDocumentId?: number | null; name: string };
 type FolderContents = {
   folder: Folder | null;
   folders: Folder[];
@@ -22,6 +25,7 @@ type Content = { title: string; body: JSONContent };
 export type DocumentDetails = {
   id: number;
   folderId: number | null;
+  parentDocumentId?: number | null;
   version: number;
   mode: "manual" | "collaborative";
   generation: number;
@@ -58,10 +62,7 @@ type MentionsRequest = Promise<Mention[] | Error>;
 
 const section = document.querySelector<HTMLElement>("#library")!;
 const folderName = document.querySelector<HTMLElement>("#library-folder")!;
-const up = document.querySelector<HTMLButtonElement>("#library-up")!;
-const folders = document.querySelector<HTMLElement>("#library-folders")!;
 const documents = document.querySelector<HTMLElement>("#library-documents")!;
-const empty = document.querySelector<HTMLElement>("#library-empty")!;
 const creation = document.querySelector<HTMLDialogElement>("#library-create")!;
 const createFeedback = document.querySelector<HTMLElement>("#library-create-feedback")!;
 const createControls = document.querySelectorAll<HTMLButtonElement>("[data-library-create]");
@@ -100,9 +101,13 @@ const documentTasks = document.querySelector<HTMLElement>("#document-tasks")!;
 const documentTaskList = document.querySelector<HTMLElement>("#document-task-list")!;
 
 export class Library {
+  private readonly tree: ReturnType<typeof setupDocumentTree>;
+  private renamePending?:number;
+  private createParent: TreeRef = {kind:"root",id:0};
   private readonly history: DocumentHistory;
   private readonly recovery: DocumentRecovery;
   private readonly publicationReview: PublicationReview;
+  private readonly richToolbar: ReturnType<typeof mountRichToolbar>;
   private scope?: { id: string; writable: boolean; identity: string };
   private folder?: Folder | null;
   private current?: Editing;
@@ -142,45 +147,52 @@ export class Library {
     });
     const createFolder = document.querySelector<HTMLFormElement>("#create-folder")!;
     const createDocument = document.querySelector<HTMLFormElement>("#create-document")!;
-    for (const button of createControls) {
-      button.addEventListener("click", () => {
-        const folder = button.dataset.libraryCreate === "folder";
-        document.querySelector("#library-create-title")!.textContent = folder ? "Новая папка" : "Новый документ";
-        createFolder.hidden = !folder;
-        createDocument.hidden = folder;
-        createFeedback.textContent = "";
-        creation.showModal();
-        (folder ? createFolder : createDocument).querySelector("input")!.focus();
-      });
-    }
+    this.tree = setupDocumentTree(api, {
+      open: node => { this.showDocuments(); if (node.kind === "folder") void this.browse(node.id); else void this.selectDocument(node.id,true); },
+      create: (kind,parent) => this.openCreate(kind,parent),
+      renameDocument: node => void this.renameDocumentFromTree(node.id),
+      moved: node => {
+        if (node.kind==="document" && this.current?.detail.id===node.id) {
+          this.current.detail.folderId=node.parentKind==="folder"?node.parentId:null;
+          this.current.detail.parentDocumentId=node.parentKind==="document"?node.parentId:null;
+        }
+        if (node.kind==="folder" && this.folder?.id===node.id) {
+          this.folder.parentId=node.parentKind==="folder"?node.parentId:null;
+          this.folder.parentDocumentId=node.parentKind==="document"?node.parentId:null;
+        }
+        void this.loadFolder(this.folder?.id??null);
+      }
+    });
+    for (const button of createControls) button.addEventListener("click",()=>this.openCreate(button.dataset.libraryCreate==="folder"?"folder":"document",{kind:"root",id:0}));
     document.querySelector("#library-create-close")!.addEventListener("click", () => creation.close());
     creation.addEventListener("cancel", event => {
       if (creation.querySelector('form:not([hidden]) button[type="submit"]:disabled')) event.preventDefault();
     });
     this.onCreate(createFolder, async (data, scope, parent) => {
-      await this.api(`${this.path(scope.id)}/folders`, {
-        name: String(data.get("name")), parentId: parent?.id ?? null,
+      const result=await this.api<Folder>(`${this.path(scope.id)}/folders`, {
+        name: String(data.get("name")), parentId: parent.kind==="folder"?parent.id:null, parentDocumentId:parent.kind==="document"?parent.id:null,
       });
-      if (this.scope === scope && this.folder === parent) {
+      if (this.scope === scope && this.createParent === parent) {
         creation.close();
-        await this.loadFolder(parent?.id ?? null);
+        await this.tree.created({kind:"folder",id:result.id},parent);
+        await this.loadFolder(this.folder?.id??null);
       }
     });
     this.onCreate(createDocument, async (data, scope, parent) => {
       const navigation = this.navigation;
       const detail = await this.api<DocumentDetails>(`${this.path(scope.id)}/documents`, {
-        title: String(data.get("title")), folderId: parent?.id ?? null, mode: String(data.get("mode")),
+        title: String(data.get("title")), folderId: parent.kind==="folder"?parent.id:null, parentDocumentId:parent.kind==="document"?parent.id:null, mode: String(data.get("mode")),
       });
-      if (this.scope !== scope || this.folder !== parent || navigation !== this.navigation) return;
+      if (this.scope !== scope || this.createParent !== parent || navigation !== this.navigation) return;
       creation.close();
       this.open(detail);
-      await this.loadFolder(parent?.id ?? null);
+      await this.tree.created({kind:"document",id:detail.id},parent);
+      await this.loadFolder(detail.folderId);
       title.focus();
     });
-    up.addEventListener("click", () => void this.browse(this.folder?.parentId ?? null));
-    overviewUp.addEventListener("click", () => void this.browse(this.folder?.parentId ?? null));
+    overviewUp.addEventListener("click", () => { if(this.folder?.parentDocumentId)void this.selectDocument(this.folder.parentDocumentId,true);else void this.browse(this.folder?.parentId??null); });
     document.querySelector("#close-document")!.addEventListener("click", async () => {
-      if (await this.canLeave()) this.closeEditor();
+      if (await this.canLeave()) {this.closeEditor();this.tree.select(this.folder?{kind:"folder",id:this.folder.id}:undefined);}
     });
     title.addEventListener("input", () => {
       const session = this.current?.collaboration;
@@ -197,28 +209,7 @@ export class Library {
       if (event.target instanceof HTMLButtonElement) documentActions.open = false;
     });
     publishButton.addEventListener("click", () => void this.publish());
-    toolbar.addEventListener("mousedown", event => event.preventDefault());
-    toolbar.addEventListener("click", event => {
-      const editor = this.current?.editor;
-      if (!editor?.isEditable || !(event.target instanceof HTMLButtonElement)) return;
-      const chain = editor.chain().focus();
-      switch (event.target.dataset.format) {
-        case "heading": chain.toggleHeading({ level: 2 }).run(); break;
-        case "bold": chain.toggleBold().run(); break;
-        case "bulletList": chain.toggleBulletList().run(); break;
-        case "orderedList": chain.toggleOrderedList().run(); break;
-        case "codeBlock": chain.toggleCodeBlock().run(); break;
-        case "link": this.openLinkPicker(); break;
-        case "image": imageInput.click(); break;
-        case "table": chain.insertTable({ rows: 3, cols: 2, withHeaderRow: true }).run(); break;
-        case "checklist": chain.toggleTaskList().run(); break;
-        case "addRow": chain.addRowAfter().run(); break;
-        case "addColumn": chain.addColumnAfter().run(); break;
-        case "deleteRow": chain.deleteRow().run(); break;
-        case "deleteColumn": chain.deleteColumn().run(); break;
-        case "deleteTable": chain.deleteTable().run(); break;
-      }
-    });
+    this.richToolbar = mountRichToolbar(toolbar, () => this.current?.editor, {profile:"document", tableTools, actions:this.richActions()});
     copyChecklistButton.addEventListener("click", () => void this.copyActiveChecklist());
     imageInput.addEventListener("change", () => {
       const file = imageInput.files?.[0];
@@ -254,21 +245,23 @@ export class Library {
     });
   }
 
-  show(space: string, role: string, identity: string) {
+  show(space: string, role: string, identity: string, accountId?:number) {
     if (this.scope?.id === space && this.scope.identity === identity && role && this.scope.writable === (role === "editor")) return;
     this.clear();
     if (!role) return;
     this.scope = { id: space, writable: role === "editor", identity };
     section.hidden = false;
+    this.tree.setScope({space,writable:role==="editor",accountId});
+    for (const button of createControls) button.hidden=role!=="editor";
     void this.loadFolder(null);
   }
 
   clear() {
     this.scope = undefined;
+    this.renamePending=undefined;
     this.folder = undefined;
     this.closeEditor();
-    folders.replaceChildren();
-    documents.replaceChildren();
+    this.tree.setScope(undefined);
     overviewDocuments.replaceChildren();
     overview.hidden = true;
     overviewEntries.replaceChildren();
@@ -278,8 +271,6 @@ export class Library {
     if (creation.open) creation.close();
     for (const form of creation.querySelectorAll("form")) form.reset();
     for (const button of createControls) button.hidden = true;
-    up.hidden = true;
-    empty.hidden = true;
     section.hidden = true;
   }
 
@@ -329,22 +320,58 @@ export class Library {
     return `${this.path(this.scope!.id)}/documents/${doc.detail.id}`;
   }
 
+  async refreshTree() { await this.tree.refresh(); }
+
+  private openCreate(kind:"folder"|"document",parent:TreeRef) {
+    if(!this.scope?.writable || creation.open)return;
+    this.createParent=parent;
+    const folder=kind==="folder";
+    const createFolder=document.querySelector<HTMLFormElement>("#create-folder")!,createDocument=document.querySelector<HTMLFormElement>("#create-document")!;
+    document.querySelector("#library-create-title")!.textContent=folder?"Новая папка":"Новый документ";
+    createFolder.hidden=!folder;createDocument.hidden=folder;
+    createFeedback.textContent="";creation.showModal();
+    (folder?createFolder:createDocument).querySelector("input")!.focus();
+  }
+
+  private async renameDocumentFromTree(id:number) {
+    if(this.current?.detail.id!==id){this.renamePending=id;await this.selectDocument(id,true);}
+    if(this.current?.detail.id===id&&this.current.detail.canEdit){this.renamePending=undefined;title.focus();title.select();}
+  }
+
+  async createChildPage(editor:Editor) {
+    const doc=this.current,scope=this.scope;
+    if(!scope?.writable||!doc?.editor.isEditable||doc.editor!==editor||doc.uploading||doc.publishing)return;
+    const {from,to}=editor.state.selection,snapshot=editor.state.doc;
+    const childTitle=Array.from(snapshot.textBetween(from,to," ").trim()||"Новая страница").slice(0,100).join("");
+    doc.uploading=true;editor.setEditable(false,false);publishButton.disabled=true;
+    try {
+      const child=await this.api<DocumentDetails>(`${this.path(scope.id)}/documents`,{title:childTitle,mode:"collaborative",parentDocumentId:doc.detail.id});
+      if(this.scope!==scope||this.current!==doc)return;
+      if(editor.state.doc.eq(snapshot)&&(doc.collaboration?.writable??true)){
+        editor.setEditable(true,false);
+        this.insertLink({doc,from,to,request:0},{spaceId:Number(scope.id),documentId:child.id,title:childTitle,space:""});
+      }else status.textContent="Дочерняя страница создана. Текст изменился; добавьте ссылку вручную.";
+      await this.tree.created({kind:"document",id:child.id},{kind:"document",id:doc.detail.id});
+    }catch(error){if(this.current===doc)status.textContent=describe(error,"Не удалось создать дочернюю страницу.");}
+    finally{if(this.current===doc){doc.uploading=false;editor.setEditable(doc.collaboration?.writable??true,false);publishButton.disabled=!doc.revision&&doc.changed===doc.saved;}}
+  }
+
   private onCreate(
     form: HTMLFormElement,
-    create: (data: FormData, scope: { id: string; writable: boolean }, parent: Folder | null) => Promise<void>,
+    create: (data: FormData, scope: { id: string; writable: boolean }, parent: TreeRef) => Promise<void>,
   ) {
     const button = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
     const close = document.querySelector<HTMLButtonElement>("#library-create-close")!;
     form.addEventListener("submit", async event => {
       event.preventDefault();
       const scope = this.scope;
-      const parent = this.folder;
-      if (!scope?.writable || parent === undefined || button.disabled) return;
+      const parent = this.createParent;
+      if (!scope?.writable || button.disabled) return;
       button.disabled = close.disabled = true;
       createFeedback.textContent = "";
       const data = new FormData(form);
       try {
-        if (await this.canLeave() && this.scope === scope && this.folder === parent) {
+        if (await this.canLeave() && this.scope === scope && this.createParent === parent) {
           await create(data, scope, parent);
           form.reset();
         } else if (creation.open && this.scope === scope) {
@@ -364,6 +391,7 @@ export class Library {
     if (!await this.canLeave() || this.scope !== scope || this.navigation !== navigation) return;
     this.closeEditor();
     await this.loadFolder(folderId, navigation);
+    if(this.scope===scope&&navigation===this.navigation)this.tree.select(folderId?{kind:"folder",id:folderId}:undefined);
   }
 
   private async loadFolder(folderId: number | null, navigation = this.navigation) {
@@ -375,15 +403,14 @@ export class Library {
       const result = await this.api<FolderContents>(`${this.path(scope.id)}/library${query}`);
       if (scope !== this.scope || request !== this.folderRequest || navigation !== this.navigation) return;
       this.folder = result.folder;
-      folderName.textContent = overviewFolder.textContent = result.folder?.name ?? "Папки и документы";
-      up.hidden = overviewUp.hidden = !result.folder;
+      folderName.textContent = "Документы";
+      overviewFolder.textContent = result.folder?.name ?? "Папки и документы";
+      overviewUp.hidden = !result.folder;
       for (const button of createControls) button.hidden = !scope.writable;
-      empty.hidden = overviewEmpty.hidden = result.folders.length > 0 || result.documents.length > 0;
+      overviewEmpty.hidden = result.folders.length > 0 || result.documents.length > 0;
       const folderEntry = (item: Folder) => entry(item.name, () => this.browse(item.id));
-      folders.replaceChildren(...result.folders.map(folderEntry));
       const documentEntry = (item: FolderContents["documents"][number]) =>
         entry(item.published ? item.title : `${item.title} · Черновик`, () => this.selectDocument(item.id), item.id);
-      documents.replaceChildren(...result.documents.map(documentEntry));
       overviewDocuments.replaceChildren(...result.folders.map(folderEntry), ...result.documents.map(documentEntry));
       overview.hidden = false;
       const topFolders = result.folders.slice(0, 4);
@@ -473,9 +500,17 @@ export class Library {
     this.mount(detail, path, undefined, notice, mentions);
   }
 
+  private richActions(): RichEditorActions {
+    return {
+      openLink:()=>this.openLinkPicker(), uploadImage:()=>imageInput.click(),
+      mentionPerson:editor=>{ const {$from}=editor.state.selection; const previous=$from.parent.textBetween(0,$from.parentOffset,"\n","\uFFFC"); editor.chain().focus().insertContent(previous && !/[\s(\[{]$/.test(previous)?" @":"@").run(); },
+      mentionTask:editor=>{if(!this.tasksEnabled())return;const {$from}=editor.state.selection;const previous=$from.parent.textBetween(0,$from.parentOffset,"\n","\uFFFC");editor.chain().focus().insertContent(previous&&!/[\s(\[{]$/.test(previous)?" #":"#").run();},
+      createChildPage:editor=>this.createChildPage(editor),
+    };
+  }
   private mount(detail: DocumentDetails, path: string, session?: CollaborativeEditor, notice = "", mentions?: MentionsRequest) {
     const source = detail.draft ?? detail.published!;
-    const extensions = editorExtensions(path, () => this.openLinkPicker(), Boolean(session));
+    const extensions = editorExtensions(path, () => this.openLinkPicker(), Boolean(session), this.richActions());
     if (session) extensions.push(Collaboration.configure({ document: session.document, field: "default" }));
     const editor = new Editor({
       element: content,
@@ -507,6 +542,8 @@ export class Library {
     };
     this.current = active;
     highlightDocument(detail.id);
+    this.tree.select({kind:"document",id:detail.id});
+    this.tree.updateTitle(detail.id,detail.published?.title??source.title,detail.version>0);
     const identity = this.scope!.identity;
     const retained = detail.retainedDrafts ?? [];
     this.recovery.setup(path, detail.canEdit ? [
@@ -536,6 +573,7 @@ export class Library {
     status.textContent = detail.draft ? "Личный черновик сохранён." : "";
     libraryStatus.textContent = "";
     panel.hidden = false;
+    if(this.renamePending===detail.id&&detail.canEdit){this.renamePending=undefined;title.focus();title.select();}else this.renamePending=undefined;
     if (window.matchMedia("(max-width: 720px)").matches) panel.scrollIntoView({ block: "start" });
     if (detail.version) {
       void this.loadMentions(active, path, mentions);
@@ -546,6 +584,7 @@ export class Library {
       if (this.current !== active) return;
       title.disabled = !state.writable || Boolean(active.transitioning);
       if (document.activeElement !== title) title.value = session.title;
+      this.tree.updateTitle(detail.id,session.title,true);
       const editable = state.writable && !active.uploading && !active.transitioning;
       if (editor.isEditable !== editable) editor.setEditable(editable, false);
       version.textContent = `Совместный документ · версия ${session.version}`;
@@ -662,6 +701,7 @@ export class Library {
 
   private syncStructureButtons() {
     const editor = this.current?.editor;
+    this.richToolbar?.refresh();
     tableTools.hidden = !editor?.isEditable || !editor.isActive("table");
     copyChecklistButton.hidden = !editor || !this.activeChecklist(editor);
   }
@@ -704,7 +744,24 @@ export class Library {
   }
 
   private async searchLinks(search: LinkSearch, request: number) {
-    if (this.linkSearch !== search) return;
+    if (this.linkSearch !== search || search.request !== request) return;
+    const query = linkQuery.value.trim();
+    const external = externalMediaURL(query);
+    if (external) {
+      // Do not send an external URL (possibly containing a private query) to
+      // search/metadata services. The link can be inserted directly as data.
+      linkResults.replaceChildren(entry("Вставить ссылку · " + new URL(external).hostname, async () => {
+        if (this.linkSearch !== search || this.current !== search.doc || search.request !== request) return;
+        this.closeLinkPicker();
+        insertExternalMediaLink(search.doc.editor, query, search);
+      }));
+      linkStatus.textContent = "После вставки можно выбрать вид ссылки, не загружая внешний сайт.";
+      return;
+    }
+    if (query.length > 100 || /^[a-z][a-z0-9+.-]*:/i.test(query)) {
+      linkResults.replaceChildren();linkStatus.textContent = "Введите корректный HTTP(S)-адрес или название документа до 100 символов.";
+      return;
+    }
     linkStatus.textContent = "Поиск…";
     try {
       const results = await this.api<LinkTarget[]>(`/api/document-link-targets?q=${encodeURIComponent(linkQuery.value)}`);
@@ -837,7 +894,7 @@ export class Library {
     }, "PUT").then(result => {
       doc.revision = result.revision;
       doc.saved = change;
-      if (this.current === doc && doc.changed === doc.saved) status.textContent = "Личный черновик сохранён.";
+      if (this.current === doc && doc.changed === doc.saved) {status.textContent = "Личный черновик сохранён.";if(!doc.detail.version)this.tree.updateTitle(doc.detail.id,name,false);}
       return true;
     }).catch(async error => {
       if (this.current !== doc) return false;
@@ -875,6 +932,7 @@ export class Library {
       this.open(result);
       status.textContent = result.merged ? "Правки объединены. Документ опубликован." : "Документ опубликован.";
       await this.loadFolder(this.folder?.id ?? null);
+      await this.refreshTree();
     } catch (error) {
       if (this.current !== doc) return;
       if (error instanceof Error && error.message === "collaboration-reset") {
@@ -910,6 +968,7 @@ export class Library {
       if (this.current !== doc) return false;
       this.open(detail, `Версия ${source} восстановлена как версия ${detail.version}.${detail.draft ? " Личный черновик сохранён." : ""}`);
       await this.loadFolder(this.folder?.id ?? null);
+      await this.refreshTree();
       return true;
     } finally {
       if (this.current === doc) {
@@ -944,6 +1003,7 @@ export class Library {
       if (this.current !== doc) return;
       this.open(detail, session ? "Включена ручная публикация." : "Совместное редактирование включено.");
       await this.loadFolder(this.folder?.id ?? null);
+      await this.refreshTree();
     } catch (error) {
       if (this.current !== doc) return;
       if (error instanceof Error && error.message === "document-changed") {
@@ -1007,6 +1067,8 @@ function describe(error: unknown, fallback: string) {
     "document-image-size": "Выберите скриншот размером до 10 МБ.",
     "document-image-type": "Используйте PNG или JPEG с допустимыми размерами.",
     "document-person-mention": "Упомянутый пользователь недоступен в этом пространстве или относится к другому серверу. Проверьте упоминание перед сохранением.",
+    "document-rich-client-update": "Обновите страницу приложения перед редактированием нового форматирования.",
+    "document-media-client-update": "Обновите страницу приложения перед редактированием внешних ссылок.",
     "document-person-client-update": "Обновите страницу приложения перед редактированием упоминаний людей.",
     "document-references": "В документе слишком много ссылок и скриншотов.",
     "document-mode": "Выберите режим документа.",

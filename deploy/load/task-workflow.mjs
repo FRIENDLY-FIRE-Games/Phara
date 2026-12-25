@@ -100,7 +100,7 @@ try {
   assert.equal(await a.locator("#task-create-dialog").evaluate(dialog=>dialog.open),false);
   await a.locator("#task-inline-create button").filter({hasText:"Все поля"}).click();
   await a.locator('#task-create input[name="title"]').fill(title);
-  await a.locator('#task-create textarea[name="description"]').fill("A task created in the actual browser.");
+  await a.locator('#task-create .compact-prosemirror').fill("A task created in the actual browser.");
   await a.locator("#task-create button[type=submit]").click();
   await a.locator("#task-board .task-board-card").filter({hasText:title}).locator(":scope > button").click();
   await a.locator("#task-title").filter({hasText:title}).waitFor();
@@ -145,7 +145,7 @@ try {
   });
   await a.locator("#task-attachment-content").getByRole("button",{name:"Прикрепить файл"}).click();
   await a.locator("#task-attachment-content").getByRole("link",{name:filename}).waitFor();
-  await a.locator("#task-comment-form textarea").fill(note);
+  await a.locator("#task-comment-form .compact-prosemirror").fill(note);
   await a.locator("#task-comment-form button[type=submit]").click();
   await a.locator("#task-comment-list").filter({hasText:note}).waitFor();
   console.log("PASS linked document, attachment and discussion");
@@ -194,7 +194,7 @@ try {
     "INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES(decode('" + ownerDigest + "','hex'),1,now()+interval '1 hour',true)");
   ownerSeeded = true;
   const peerNote = "CI peer comment to moderate";
-  await b.locator("#task-comment-form textarea").fill(peerNote);
+  await b.locator("#task-comment-form .compact-prosemirror").fill(peerNote);
   await b.locator("#task-comment-form button[type=submit]").click();
   const peerRow = b.locator("#task-comment-list > li").filter({hasText:peerNote});
   await peerRow.waitFor();

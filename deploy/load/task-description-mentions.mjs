@@ -14,7 +14,7 @@ try{
  const people=await request(a,"GET","/api/spaces/1/people/mention-targets?q="+encodeURIComponent(target.handle));assert.ok(people.some(p=>p.id===target.id));
  await request(b,"GET","/api/spaces/1/people/mention-targets?q="+encodeURIComponent(target.handle),undefined,403);
  const page=await a.newPage();page.setDefaultTimeout(20000);await page.goto(origin+"/?space=1");await page.locator("#account:not([hidden])").waitFor();await page.locator('button[data-view="tasks"]').click();await page.locator('[data-task-layout="table"]').click();
- await page.locator("#task-create-open").click();await page.locator('#task-create input[name="title"]').fill("CI description person");const text=page.locator('#task-create textarea[name="description"]');
+ await page.locator("#task-create-open").click();await page.locator('#task-create input[name="title"]').fill("CI description person");const text=page.locator('#task-create .compact-prosemirror');
  await text.fill("К🙂 @"+target.handle);await page.locator(".person-mention-picker:not([hidden]) [role=option]").filter({has:page.locator("small").and(page.getByText("@"+target.handle,{exact:true}))}).click();
  const created=page.waitForResponse(r=>r.url()===origin+"/api/spaces/1/tasks"&&r.request().method()==="POST");await page.locator("#task-create button[type=submit]").click();const response=await created;assert.ok(response.ok());const card=await response.json();
  const anchors=[{start:3,end:4+[...target.handle].length,accountId:target.id,handleSnapshot:target.handle}];assert.deepEqual(response.request().postDataJSON().descriptionMentions,anchors);
@@ -22,7 +22,7 @@ try{
  const detail=await request(a,"GET",base);assert.deepEqual(detail.descriptionMentions,anchors);assert.equal(detail.descriptionPeople[String(target.id)].displayName,target.displayName);
  const inbox=await request(b,"GET","/api/task-notifications");assert.ok(inbox.notifications.some(n=>n.taskId===card.id&&n.kind==="description-mention"));
  await request(a,"PUT",base,{version:detail.version,description:detail.description+" old-client"},409);
- await page.locator("#task-edit-open").click();const edit=page.locator('#task-edit textarea[name="description"]');await edit.fill("X "+await edit.inputValue());
+ await page.locator("#task-edit-open").click();const edit=page.locator('#task-edit .compact-prosemirror');await edit.click();await page.keyboard.press("Control+Home");await page.keyboard.insertText("X ");
  const saving=page.waitForResponse(r=>r.url()===origin+base&&r.request().method()==="PUT");await page.locator("#task-edit button[type=submit]").click();const saved=await saving;assert.ok(saved.ok());assert.deepEqual(saved.request().postDataJSON().descriptionMentions,anchors.map(a=>({...a,start:a.start+2,end:a.end+2})));
  const changed=await request(b,"PUT","/api/auth/profile",{version:target.version,handle:"ci-desc-"+target.id,displayName:"CI renamed display"});renamed=true;
  const after=await request(a,"GET",base);assert.equal(after.descriptionMentions[0].accountId,target.id);assert.equal(after.descriptionMentions[0].handleSnapshot,target.handle);assert.equal(after.descriptionPeople[String(target.id)].displayName,changed.displayName);assert.equal(after.version,detail.version+1);

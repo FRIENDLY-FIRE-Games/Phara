@@ -3,9 +3,12 @@ package auth
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
+
+var documentColorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 
 const emptyDocument = `{"type":"doc","content":[{"type":"paragraph"}]}`
 
@@ -62,17 +65,31 @@ func validDocumentNode(node documentNode, depth int) bool {
 				if len(mark.Attrs) != 0 || (mark.Type == "code" && len(node.Marks) > 1) {
 					return false
 				}
-			case "link":
-				href, _ := mark.Attrs["href"].(string)
-				if _, valid := parseDocumentLink(href); !valid {
+			case "textStyle", "highlight":
+				color, _ := mark.Attrs["color"].(string)
+				if len(mark.Attrs) != 1 || !documentColorPattern.MatchString(color) {
 					return false
 				}
-				node.Marks[i].Attrs = map[string]any{"href": href}
+			case "link":
+				href, _ := mark.Attrs["href"].(string)
+				_, internal := parseDocumentLink(href)
+				if !internal && !validSpaceLinkURL(href) {
+					return false
+				}
+				attrs := map[string]any{"href": href}
+				if preview := mark.Attrs["preview"]; preview != nil && preview != "" {
+					kind, ok := preview.(string)
+					if internal || !ok || !validDocumentPreview(kind) {
+						return false
+					}
+					attrs["preview"] = kind
+				}
+				node.Marks[i].Attrs = attrs
 			default:
 				return false
 			}
 		}
-	case "horizontalRule", "image", "userMention":
+	case "horizontalRule", "image", "userMention", "taskMention":
 		return len(node.Content) == 0
 	case "doc", "blockquote", "bulletList", "orderedList", "listItem",
 		"table", "tableCell", "tableHeader", "taskList", "taskItem":
@@ -87,7 +104,7 @@ func validDocumentNode(node documentNode, depth int) bool {
 		var allowed bool
 		switch node.Type {
 		case "paragraph", "heading":
-			allowed = child.Type == "text" || child.Type == "hardBreak" || child.Type == "userMention"
+			allowed = child.Type == "text" || child.Type == "hardBreak" || child.Type == "userMention" || child.Type == "taskMention"
 		case "codeBlock":
 			allowed = child.Type == "text" && len(child.Marks) == 0
 		case "bulletList", "orderedList":
@@ -116,7 +133,16 @@ func validDocumentNode(node documentNode, depth int) bool {
 	return node.Type != "table" || validTableGrid(node)
 }
 
+// Preview marks are inert presentation metadata, never a request to retrieve a URL.
+func validDocumentPreview(kind string) bool {
+	return kind == "page" || kind == "video" || kind == "image"
+}
+
 func validNodeAttributes(node documentNode) bool {
+	if node.Type == "taskMention" {
+		_, ok := taskMentionFromAttrs(node.Attrs)
+		return ok
+	}
 	if node.Type == "userMention" {
 		return validPersonMentionAttrs(node.Attrs)
 	}
@@ -131,6 +157,13 @@ func validNodeAttributes(node documentNode) bool {
 	}
 	for key, value := range node.Attrs {
 		switch {
+		case (node.Type == "paragraph" || node.Type == "heading") && key == "textAlign":
+			if value == nil {
+				continue
+			}
+			if alignment, ok := value.(string); !ok || (alignment != "left" && alignment != "center" && alignment != "right" && alignment != "justify") {
+				return false
+			}
 		case node.Type == "heading" && key == "level":
 			if !validAttributeInteger(value, 1, 6) {
 				return false

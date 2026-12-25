@@ -28,26 +28,32 @@ type documentDraft struct {
 }
 
 type documentDetail struct {
-	ID           int64            `json:"id"`
-	FolderID     *int64           `json:"folderId"`
-	Version      int64            `json:"version"`
-	Mode         string           `json:"mode"`
-	Generation   int64            `json:"generation"`
-	SyncRevision int64            `json:"syncRevision,omitempty"`
-	Retained     []int64          `json:"retainedDrafts,omitempty"`
-	Merged       bool             `json:"merged,omitempty"`
-	CanEdit      bool             `json:"canEdit"`
-	Published    *documentContent `json:"published"`
-	Draft        *documentDraft   `json:"draft"`
+	ID               int64            `json:"id"`
+	FolderID         *int64           `json:"folderId"`
+	ParentDocumentID *int64           `json:"parentDocumentId,omitempty"`
+	Version          int64            `json:"version"`
+	Mode             string           `json:"mode"`
+	Generation       int64            `json:"generation"`
+	SyncRevision     int64            `json:"syncRevision,omitempty"`
+	Retained         []int64          `json:"retainedDrafts,omitempty"`
+	Merged           bool             `json:"merged,omitempty"`
+	CanEdit          bool             `json:"canEdit"`
+	Published        *documentContent `json:"published"`
+	Draft            *documentDraft   `json:"draft"`
 }
 
 func (s *Service) createDocument(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
 	var input struct {
-		Title    string
-		FolderID *int64
-		Mode     string
+		Title            string
+		FolderID         *int64
+		ParentDocumentID *int64
+		Mode             string
 	}
 	if !readRequest(w, r, &input) {
+		return
+	}
+	if input.FolderID != nil && input.ParentDocumentID != nil {
+		invalidLibraryInput(w, "tree-parent")
 		return
 	}
 	title := strings.TrimSpace(input.Title)
@@ -64,14 +70,19 @@ func (s *Service) createDocument(w http.ResponseWriter, r *http.Request, account
 		return
 	}
 	initial := documentContent{Title: title, Body: json.RawMessage(emptyDocument)}
-	result := documentDetail{CanEdit: true, Mode: mode, Generation: 1, FolderID: input.FolderID}
+	result := documentDetail{CanEdit: true, Mode: mode, Generation: 1, FolderID: input.FolderID, ParentDocumentID: input.ParentDocumentID}
 	ctx := r.Context()
 	err := s.withLibraryRole(ctx, accountID, spaceID, true, func(tx pgx.Tx, _ string) error {
-		if _, err := folderInSpace(ctx, tx, spaceID, input.FolderID); err != nil {
+		if err := lockLibraryTree(ctx, tx, spaceID); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO phara_documents (space_id, folder_id, mode)
-			VALUES ($1,$2,$3) RETURNING id`, spaceID, input.FolderID, mode).Scan(&result.ID); err != nil {
+		if err := visibleParentDocument(ctx, tx, spaceID, accountID, input.ParentDocumentID, true); err != nil {
+			return err
+		}
+		if _, err := folderInSpace(ctx, tx, spaceID, accountID, input.FolderID, true); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO phara_documents (space_id,folder_id,mode,parent_document_id) VALUES ($1,$2,$3,$4) RETURNING id`, spaceID, input.FolderID, mode, input.ParentDocumentID).Scan(&result.ID); err != nil {
 			return err
 		}
 		if mode == collaborativeDocument {
@@ -133,7 +144,7 @@ func documentState(ctx context.Context, tx pgx.Tx, id, spaceID, accountID int64,
 	var common, own documentContent
 	var commonTitle, ownTitle *string
 	var base, revision int64
-	err := tx.QueryRow(ctx, `SELECT d.version, d.folder_id, d.mode,d.generation,COALESCE(sync.revision,0), p.title, p.body, own.title, own.body,
+	err := tx.QueryRow(ctx, `SELECT d.version,d.folder_id,CASE WHEN EXISTS(SELECT 1 FROM phara_documents parent WHERE parent.id=d.parent_document_id AND (parent.version>0 OR ($4 AND EXISTS(SELECT 1 FROM phara_document_drafts pd WHERE pd.document_id=parent.id AND pd.author_id=$3)))) THEN d.parent_document_id END,d.mode,d.generation,COALESCE(sync.revision,0), p.title, p.body, own.title, own.body,
 		COALESCE(own.base_version,0), COALESCE(own.revision,0), ARRAY(
 			SELECT generation FROM phara_retained_document_drafts
 			WHERE document_id=d.id AND author_id=$3 AND $4 ORDER BY generation DESC)
@@ -143,7 +154,7 @@ func documentState(ctx context.Context, tx pgx.Tx, id, spaceID, accountID int64,
 		LEFT JOIN phara_document_drafts own ON own.document_id=d.id AND own.author_id=$3 AND $4 AND d.mode='manual'
 		WHERE d.id=$1 AND d.space_id=$2 AND (p.document_id IS NOT NULL OR own.document_id IS NOT NULL)`,
 		id, spaceID, accountID, result.CanEdit).
-		Scan(&result.Version, &result.FolderID, &result.Mode, &result.Generation, &result.SyncRevision,
+		Scan(&result.Version, &result.FolderID, &result.ParentDocumentID, &result.Mode, &result.Generation, &result.SyncRevision,
 			&commonTitle, &common.Body, &ownTitle, &own.Body, &base, &revision, &result.Retained)
 	if err != nil {
 		return result, err
@@ -203,6 +214,10 @@ func (s *Service) saveDraft(w http.ResponseWriter, r *http.Request, accountID, s
 		if err := requireDocumentPeopleClient(ctx, tx, r, id, version, accountID); err != nil {
 			return err
 		}
+		if err := requireDocumentMediaClient(ctx, tx, r, id, version, accountID); err != nil {
+			return err
+		}
+
 		revision, err = writeDocumentDraft(ctx, tx, accountID, spaceID, id, input, refs)
 		if err != nil {
 			return err
@@ -234,6 +249,9 @@ func writeDocumentDraft(ctx context.Context, tx pgx.Tx, accountID, spaceID, id i
 		return 0, err
 	}
 	if err := validateDocumentPeople(ctx, tx, spaceID, id, version, refs.PersonMentions, draft, false); err != nil {
+		return 0, err
+	}
+	if err := validateDocumentTasks(ctx, tx, accountID, id, version, refs.TaskMentions, draft, false); err != nil {
 		return 0, err
 	}
 	base := *input.BaseVersion
@@ -299,6 +317,16 @@ func (s *Service) publishDocument(w http.ResponseWriter, r *http.Request, accoun
 	var review *publicationReview
 	err = s.withLibraryRole(ctx, accountID, spaceID, true, func(tx pgx.Tx, _ string) error {
 		var err error
+		version, _, _, _, err := lockDocument(ctx, tx, spaceID, id, accountID)
+		if err != nil {
+			return err
+		}
+		if err := requireRichEditorClient(ctx, tx, r, id, version, accountID); err != nil {
+			return err
+		}
+		if err := requireDocumentMediaClient(ctx, tx, r, id, version, accountID); err != nil {
+			return err
+		}
 		result, review, err = publishDraft(ctx, tx, accountID, spaceID, id, input)
 		if err != nil {
 			return err
@@ -364,6 +392,9 @@ func publishDraft(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64, 
 	if err := validateDocumentPeople(ctx, tx, spaceID, id, version, refs.PersonMentions, draft, true); err != nil {
 		return result, nil, err
 	}
+	if err := validateDocumentTasks(ctx, tx, accountID, id, version, refs.TaskMentions, draft, true); err != nil {
+		return result, nil, err
+	}
 	result.Version = version + 1
 	result.Published = &publication
 	if err := setDocumentPublication(ctx, tx, &result, accountID, refs, nil); err != nil {
@@ -421,8 +452,8 @@ func setDocumentPublication(ctx context.Context, tx pgx.Tx, result *documentDeta
 	} else if err := copyPublicationIndex(ctx, tx, id, *restoredFrom, version); err != nil {
 		return err
 	}
-	return tx.QueryRow(ctx, `UPDATE phara_documents SET version=$2 WHERE id=$1 RETURNING folder_id`,
-		id, version).Scan(&result.FolderID)
+	return tx.QueryRow(ctx, `UPDATE phara_documents AS d SET version=$2 WHERE id=$1 RETURNING folder_id,CASE WHEN EXISTS(SELECT 1 FROM phara_documents parent WHERE parent.id=d.parent_document_id AND (parent.version>0 OR EXISTS(SELECT 1 FROM phara_document_drafts pd WHERE pd.document_id=parent.id AND pd.author_id=$3))) THEN d.parent_document_id END`,
+		id, version, authorID).Scan(&result.FolderID, &result.ParentDocumentID)
 }
 
 func matchesDocumentGeneration(current, expected int64) bool {
