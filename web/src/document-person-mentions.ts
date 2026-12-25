@@ -5,18 +5,19 @@ import type { EditorView } from "@tiptap/pm/view";
 import { nativeAccountID, nativeSessionHeaders } from "./native-session.js";
 import { personAvatar, personLabel, type PersonRef } from "./person.js";
 import { reversibleMentionPlugin } from "./reversible-mentions.js";
+import {richTaskDirectory, taskMentionExtension, taskLiteral, resolveTaskLiteral, type TaskDirectory} from "./task-mentions.js";
 
 const handlePattern = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const scopePattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-type Attributes = { accountId: number; handleSnapshot: string; serverScope: string };
+export type PersonMentionAttrs = { accountId: number; handleSnapshot: string; serverScope: string };
 type Resolution = { scope: string; people: Record<string, PersonRef> };
 const unavailable = "Пользователь недоступен";
 
-function attributes(value: Record<string, unknown>): Attributes | undefined {
+export function personMentionAttrs(value: Record<string, unknown>): PersonMentionAttrs | undefined {
   if (!Number.isSafeInteger(value.accountId) || Number(value.accountId) <= 0 ||
     typeof value.handleSnapshot !== "string" || !handlePattern.test(value.handleSnapshot) ||
     typeof value.serverScope !== "string" || !scopePattern.test(value.serverScope)) return;
-  return value as Attributes;
+  return value as PersonMentionAttrs;
 }
 
 // One cache per editor, not shared across sessions, documents or server origins.
@@ -65,7 +66,7 @@ function documentPeople(path: string) {
       return get<PersonRef[]>(`/api/spaces/${space}/people/mention-targets?q=${encodeURIComponent(query)}`);
     },
     remember(person: PersonRef) { cache.set(person.id, person); },
-    observe(attrs: Attributes, listener: (person?: PersonRef) => void) {
+    observe(attrs: PersonMentionAttrs, listener: (person?: PersonRef) => void) {
       const id = attrs.accountId;
       const callback = (person?: PersonRef) => listener(scope === attrs.serverScope ? person : undefined);
       const set = listeners.get(id) ?? new Set(); set.add(callback); listeners.set(id, set);
@@ -77,7 +78,7 @@ function documentPeople(path: string) {
   };
 }
 
-type PeopleDirectory = ReturnType<typeof documentPeople>;
+export type PeopleDirectory = {readonly scope:string|undefined; search(query:string):Promise<PersonRef[]>;remember(person:PersonRef):void;observe(attrs:PersonMentionAttrs,listener:(person?:PersonRef)=>void):()=>void;destroy():void};
 type Query = { from: number; to: number; query: string };
 function mentionQuery(view: EditorView): Query | undefined {
   const { selection, schema } = view.state;
@@ -99,7 +100,7 @@ function picker(directory: PeopleDirectory) {
   function accept(view: EditorView, index: number) {
     const person = results[index], range = current, scope = directory.scope;
     if (!person || !scope || !range || !same(mentionQuery(view), range)) { close(); return; }
-    const attrs = attributes({ accountId: person.id, handleSnapshot: person.handle, serverScope: scope });
+    const attrs = personMentionAttrs({ accountId: person.id, handleSnapshot: person.handle, serverScope: scope });
     if (!attrs) { close(); return; }
     directory.remember(person);
     const atom = view.state.schema.nodes.userMention.create(attrs);
@@ -153,20 +154,19 @@ function picker(directory: PeopleDirectory) {
   });
 }
 
-export function documentPersonMention(path: string) {
-  const directory = documentPeople(path);
+export function personMentionExtension(directory:PeopleDirectory,tasks?:TaskDirectory) {
   return TiptapNode.create({
     name: "userMention", priority: 1001, group: "inline", inline: true, atom: true, selectable: true, marks: "",
     addAttributes() { return { accountId: { default: null }, handleSnapshot: { default: null }, serverScope: { default: null } }; },
     parseHTML() { return [{ tag: "span[data-phara-person]", getAttrs(element) {
-      const attrs = attributes({accountId: Number(element.getAttribute("data-phara-person")), handleSnapshot: element.getAttribute("data-phara-handle"), serverScope: element.getAttribute("data-phara-scope") });
+      const attrs = personMentionAttrs({accountId: Number(element.getAttribute("data-phara-person")), handleSnapshot: element.getAttribute("data-phara-handle"), serverScope: element.getAttribute("data-phara-scope") });
       return attrs && attrs.serverScope === directory.scope ? attrs : false;
     } }]; },
     renderHTML({ node }) {
-      const attrs = attributes(node.attrs);
+      const attrs = personMentionAttrs(node.attrs);
       return attrs ? ["span", { "data-phara-person": String(attrs.accountId), "data-phara-handle": attrs.handleSnapshot, "data-phara-scope": attrs.serverScope, class: "document-person-mention" }, `@${attrs.handleSnapshot}`] : ["span", {}, unavailable];
     },
-    renderText({ node }) { const attrs = attributes(node.attrs); return attrs ? "@" + attrs.handleSnapshot : unavailable; },
+    renderText({ node }) { const attrs = personMentionAttrs(node.attrs); return attrs ? "@" + attrs.handleSnapshot : unavailable; },
     addNodeView() { return ({ node }) => {
       const dom = document.createElement("span"); dom.className = "document-person-mention"; dom.contentEditable = "false";
       let unsubscribe = () => {};
@@ -174,13 +174,14 @@ export function documentPersonMention(path: string) {
         dom.replaceChildren(personAvatar(person), document.createTextNode(personLabel(person, unavailable)));
         dom.title = person ? `@${person.handle}` : unavailable;
       }
-      function bind(current: PMNode) { unsubscribe(); const attrs = attributes(current.attrs); paint(); if (attrs) unsubscribe = directory.observe(attrs, paint); }
+      function bind(current: PMNode) { unsubscribe(); const attrs = personMentionAttrs(current.attrs); paint(); if (attrs) unsubscribe = directory.observe(attrs, paint); }
       bind(node);
       return { dom, update(next: PMNode) { if (next.type.name !== "userMention") return false; bind(next); return true; }, destroy() { unsubscribe(); }, ignoreMutation() { return true; } };
     }; },
     addProseMirrorPlugins() { return [reversibleMentionPlugin({
-      literal(node) { const attrs=node.type.name==="userMention"&&attributes(node.attrs);return attrs?"@"+attrs.handleSnapshot:undefined; },
+      literal(node) { const attrs=node.type.name==="userMention"&&personMentionAttrs(node.attrs);return attrs?"@"+attrs.handleSnapshot:taskLiteral(node); },
       async resolve(view,literal) {
+        if(literal.startsWith("#"))return tasks?resolveTaskLiteral(view,tasks,literal):undefined;
         if(!literal.startsWith("@"))return;
         const target=literal.slice(1).toLowerCase(),people=await directory.search(target);
         const person=people.find(p=>p.handle===target),scope=directory.scope;
@@ -191,4 +192,10 @@ export function documentPersonMention(path: string) {
     }),picker(directory)]; },
     onDestroy() { directory.destroy(); },
   });
+}
+
+export function documentPersonMention(path:string){return personMentionExtension(documentPeople(path));}
+export function documentMentionExtensions(path:string){
+ const tasks=richTaskDirectory(()=>path.match(/^\/api\/spaces\/([1-9]\d*)\/documents\/([1-9]\d*)$/)?.[1]);
+ return [personMentionExtension(documentPeople(path),tasks),taskMentionExtension(tasks)];
 }

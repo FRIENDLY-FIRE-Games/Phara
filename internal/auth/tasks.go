@@ -69,7 +69,9 @@ type taskDescriptionChange struct {
 	From         string                  `json:"from"`
 	To           string                  `json:"to"`
 	FromMentions []taskDescriptionAnchor `json:"fromMentions,omitempty"`
+	FromBody     json.RawMessage         `json:"fromBody,omitempty"`
 	ToMentions   []taskDescriptionAnchor `json:"toMentions,omitempty"`
+	ToBody       json.RawMessage         `json:"toBody,omitempty"`
 }
 
 type taskVersion struct {
@@ -459,6 +461,7 @@ const taskMutationJSONLimit = 256 << 10
 
 type taskCreateInput struct {
 	DescriptionMentions   []taskDescriptionAnchor `json:"descriptionMentions,omitempty"`
+	DescriptionBody       json.RawMessage         `json:"descriptionBody,omitempty"`
 	copyDescriptionSource []taskDescriptionAnchor
 	copyingDescription    bool
 	Title                 string
@@ -508,9 +511,20 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	if !validTaskText(input.Description) {
 		return card, taskInputError("task-description")
 	}
+	var richBody json.RawMessage
+	if input.DescriptionBody != nil {
+		var err error
+		richBody, err = normalizeCompactText(ctx, tx, accountID, input.DescriptionBody, nil, input.Description, input.DescriptionMentions, input.copyingDescription)
+		if err != nil {
+			return card, err
+		}
+	}
 	mentions, err := validateDescriptionAnchors(ctx, tx, spaceID, input.Description, input.DescriptionMentions, input.copyDescriptionSource, input.copyingDescription)
 	if err != nil {
 		return card, err
+	}
+	if richBody != nil && input.copyingDescription && !slices.Equal(mentions, input.DescriptionMentions) {
+		richBody = flattenCompactPeople(richBody, mentions)
 	}
 	if input.Kind == "" {
 		input.Kind = taskKindTask
@@ -537,9 +551,9 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 		return card, err
 	}
 	var id int64
-	err = tx.QueryRow(ctx, `INSERT INTO phara_tasks (space_id, number, status_id, title, kind, parent_id, author_id, description)
-			SELECT space_id, $2, id, $3, $4, NULLIF($5::bigint,0), $6, $7 FROM phara_task_statuses WHERE space_id=$1 AND is_start
-			RETURNING id`, spaceID, number, title, input.Kind, input.ParentID, accountID, input.Description).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO phara_tasks (space_id, number, status_id, title, kind, parent_id, author_id, description,description_body)
+			SELECT space_id, $2, id, $3, $4, NULLIF($5::bigint,0), $6, $7, $8 FROM phara_task_statuses WHERE space_id=$1 AND is_start
+			RETURNING id`, spaceID, number, title, input.Kind, input.ParentID, accountID, input.Description, richBody).Scan(&id)
 	if err != nil {
 		return card, err
 	}
@@ -586,7 +600,7 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 		}
 	}
 	if input.Description != "" {
-		change.description = &taskDescriptionChange{To: input.Description, ToMentions: mentions}
+		change.description = &taskDescriptionChange{To: input.Description, ToMentions: mentions, ToBody: richBody}
 	}
 	if parent != nil {
 		change.parent = &taskParentChange{To: parent}
@@ -598,6 +612,7 @@ type taskDetail struct {
 	taskDetailCard
 	DescriptionMentions []taskDescriptionAnchor `json:"descriptionMentions"`
 	DescriptionPeople   map[int64]PersonRef     `json:"descriptionPeople,omitempty"`
+	DescriptionBody     json.RawMessage         `json:"descriptionBody,omitempty"`
 	Statuses            []taskStatus            `json:"statuses"`
 	History             []taskVersion           `json:"history"`
 	Assignees           []taskAssignee          `json:"assignees"`
@@ -639,6 +654,9 @@ func loadTaskDetail(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64
 		return result, err
 	}
 	result.taskDetailCard = card
+	if err := tx.QueryRow(ctx, `SELECT description_body FROM phara_tasks WHERE id=$1`, id).Scan(&result.DescriptionBody); err != nil {
+		return result, err
+	}
 	result.Attachments, err = listTaskAttachments(ctx, tx, id)
 	if err != nil {
 		return result, err
@@ -688,6 +706,7 @@ func loadTaskDetail(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64
 
 type taskUpdateInput struct {
 	DescriptionMentions []taskDescriptionAnchor `json:"descriptionMentions,omitempty"`
+	DescriptionBody     json.RawMessage         `json:"descriptionBody,omitempty"`
 	Title               *string
 	Description         *string
 	StatusID            *int64
@@ -736,7 +755,7 @@ func (s *Service) updateTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	editContent := editFields || input.Description != nil || input.DocumentLink != nil || input.ParentID != nil ||
 		len(input.DateValues)+len(input.TextValues)+len(input.NumberValues)+len(input.CheckboxValues)+len(input.ListValues)+len(input.EmployeeValues) > 0
 	editArchive := input.Archived != nil
-	if input.Version < 1 || editArchive == editContent || (input.DescriptionMentions != nil && input.Description == nil) {
+	if input.Version < 1 || editArchive == editContent || ((input.DescriptionMentions != nil || input.DescriptionBody != nil) && input.Description == nil) {
 		return card, taskInputError("task-update")
 	}
 	if input.DocumentLink != nil && (input.DocumentLink.DocumentID < 1 || input.DocumentLink.Linked == nil) {
@@ -757,14 +776,15 @@ func (s *Service) updateTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	var currentVersion, currentStatusID int64
 	var currentArchived bool
 	var kind, description string
+	var priorBody json.RawMessage
 	var parentID *int64
 	lock := " FOR UPDATE"
 	if input.preview {
 		lock = ""
 	}
-	if err := tx.QueryRow(ctx, `SELECT version, status_id, archived, kind, parent_id, description FROM phara_tasks
+	if err := tx.QueryRow(ctx, `SELECT version, status_id, archived, kind, parent_id, description,description_body FROM phara_tasks
 			WHERE id=$1 AND space_id=$2`+lock, id, spaceID).
-		Scan(&currentVersion, &currentStatusID, &currentArchived, &kind, &parentID, &description); err != nil {
+		Scan(&currentVersion, &currentStatusID, &currentArchived, &kind, &parentID, &description, &priorBody); err != nil {
 		return card, err
 	}
 	if currentVersion != input.Version {
@@ -799,8 +819,17 @@ func (s *Service) updateTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 				return card, err
 			}
 		}
-		if *input.Description != description || !slices.Equal(prior, next) {
-			change.description = &taskDescriptionChange{From: description, To: *input.Description, FromMentions: prior, ToMentions: next}
+		nextBody := priorBody
+		if input.DescriptionBody != nil {
+			nextBody, err = normalizeCompactText(ctx, tx, accountID, input.DescriptionBody, priorBody, *input.Description, next, false)
+			if err != nil {
+				return card, err
+			}
+		} else if priorBody != nil && (*input.Description != description || !slices.Equal(prior, next)) {
+			return card, errTaskDescriptionUpgrade
+		}
+		if *input.Description != description || !slices.Equal(prior, next) || !equalCompactBody(priorBody, nextBody) {
+			change.description = &taskDescriptionChange{From: description, To: *input.Description, FromMentions: prior, ToMentions: next, FromBody: priorBody, ToBody: nextBody}
 		}
 	}
 	var err error
@@ -841,6 +870,11 @@ func (s *Service) updateTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 		return card, nil
 	}
 	if changed {
+		if change.description != nil {
+			if _, err := tx.Exec(ctx, `UPDATE phara_tasks SET description_body=$2 WHERE id=$1`, id, change.description.ToBody); err != nil {
+				return card, err
+			}
+		}
 		if _, err := tx.Exec(ctx, `UPDATE phara_tasks t
 				SET title=COALESCE($3,t.title), description=COALESCE($8,t.description), status_id=COALESCE($4,t.status_id), version=t.version+1,
 					assignee_id=CASE WHEN $5::bigint IS NULL THEN t.assignee_id ELSE NULLIF($5,0) END,

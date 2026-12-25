@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -211,6 +212,16 @@ func (s *Service) copyTask(w http.ResponseWriter, r *http.Request, accountID, sp
 				return errTaskDescriptionUpgrade
 			}
 			create.DescriptionMentions = prior
+		}
+		var sourceBody json.RawMessage
+		if err := tx.QueryRow(ctx, `SELECT description_body FROM phara_tasks WHERE id=$1`, sourceID).Scan(&sourceBody); err != nil {
+			return err
+		}
+		if create.DescriptionBody == nil && sourceBody != nil {
+			if strings.TrimSpace(create.Description) != sourceDescription || !slices.Equal(create.DescriptionMentions, prior) {
+				return errTaskDescriptionUpgrade
+			}
+			create.DescriptionBody = sourceBody
 		}
 		create.copyDescriptionSource = prior
 		create.copyingDescription = true

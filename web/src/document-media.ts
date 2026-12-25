@@ -2,7 +2,7 @@ import { nativeSessionHeaders } from "./native-session.js";
 import { Extension, InputRule } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 import StarterKit from "@tiptap/starter-kit";
-import { documentPersonMention } from "./document-person-mentions.js";
+import { documentMentionExtensions } from "./document-person-mentions.js";
 import { documentStructures } from "./document-structures.js";
 
 export type DocumentLink = { spaceId: number; documentId: number };
@@ -86,7 +86,7 @@ export function editorExtensions(path: string, openLinks: () => void, collaborat
     }),
     DocumentImage,
     LinkShortcut,
-    documentPersonMention(path),
+    ...documentMentionExtensions(path),
     ...documentStructures,
   ];
 }

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -46,6 +47,7 @@ type taskBoardCard struct {
 	ListValues          []taskChoiceValue       `json:"listValues"`
 	EmployeeValues      []taskChoiceValue       `json:"employeeValues"`
 	DescriptionMentions []taskDescriptionAnchor `json:"descriptionMentions,omitempty"`
+	DescriptionBody     json.RawMessage         `json:"descriptionBody,omitempty"`
 	DescriptionPeople   map[int64]PersonRef     `json:"descriptionPeople,omitempty" db:"-"`
 }
 
@@ -213,7 +215,7 @@ func loadBoardCards(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, id
 		taskFieldValuesColumnWhere("date", selectedWhere) + taskFieldValuesColumnWhere("text", selectedWhere) +
 		taskFieldValuesColumnWhere("number", selectedWhere) + taskFieldValuesColumnWhere("checkbox", selectedWhere) +
 		taskChoiceValuesColumnWhere("list", selectedWhere) + taskChoiceValuesColumnWhere("employee", selectedWhere) +
-		`, CASE WHEN $4 THEN COALESCE((SELECT jsonb_agg(jsonb_build_object('start',dm.start_pos,'end',dm.end_pos,'accountId',dm.account_id,'handleSnapshot',dm.handle_snapshot) ORDER BY dm.start_pos) FROM phara_task_description_mentions dm WHERE dm.task_id=t.id AND dm.active),'[]'::jsonb) ELSE '[]'::jsonb END` +
+		`, CASE WHEN $4 THEN COALESCE((SELECT jsonb_agg(jsonb_build_object('start',dm.start_pos,'end',dm.end_pos,'accountId',dm.account_id,'handleSnapshot',dm.handle_snapshot) ORDER BY dm.start_pos) FROM phara_task_description_mentions dm WHERE dm.task_id=t.id AND dm.active),'[]'::jsonb) ELSE '[]'::jsonb END, CASE WHEN $4 THEN t.description_body END` +
 		` FROM phara_tasks t JOIN phara_task_spaces p ON p.space_id=t.space_id JOIN phara_accounts author ON author.id=t.author_id
         WHERE t.space_id=$1 AND t.id=ANY($2::bigint[])`
 	rows, err := tx.Query(ctx, query, spaceID, ids, selected, hasDescription, accountID)
