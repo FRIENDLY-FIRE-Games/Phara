@@ -236,6 +236,9 @@ func writeDocumentDraft(ctx context.Context, tx pgx.Tx, accountID, spaceID, id i
 	if err := validateDocumentPeople(ctx, tx, spaceID, id, version, refs.PersonMentions, draft, false); err != nil {
 		return 0, err
 	}
+	if err := validateDocumentTasks(ctx, tx, accountID, id, version, refs.TaskMentions, draft, false); err != nil {
+		return 0, err
+	}
 	base := *input.BaseVersion
 	var revision int64
 	if draft == nil {
@@ -362,6 +365,9 @@ func publishDraft(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64, 
 		return result, nil, err
 	}
 	if err := validateDocumentPeople(ctx, tx, spaceID, id, version, refs.PersonMentions, draft, true); err != nil {
+		return result, nil, err
+	}
+	if err := validateDocumentTasks(ctx, tx, accountID, id, version, refs.TaskMentions, draft, true); err != nil {
 		return result, nil, err
 	}
 	result.Version = version + 1

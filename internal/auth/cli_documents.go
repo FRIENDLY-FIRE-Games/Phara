@@ -185,6 +185,9 @@ func (s *Service) cliMarkdown(draft bool) http.HandlerFunc {
 			if inputErr != nil {
 				return inputErr
 			}
+			if err := requireDocumentTaskClient(ctx, tx, r, id, document.Version, accountID); err != nil {
+				return err
+			}
 			if sameMarkdownBody(body, selected.Body) {
 				return nil
 			}

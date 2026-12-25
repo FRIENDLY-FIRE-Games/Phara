@@ -185,6 +185,7 @@ func (c *client) callWithHeaders(ctx context.Context, method, path, media, versi
 	}
 	if version != "" {
 		request.Header.Set("If-Match", strconv.Quote(version))
+		request.Header.Set("X-Phara-Document-Tasks", "1")
 	}
 	if media != "" {
 		request.Header.Set("Content-Type", media)
