@@ -37,6 +37,7 @@ services:
     environment:
       <<: *phara-environment
       PHARA_BASE_URL: ${PHARA_BASE_URL:-http://localhost:8080}
+      PHARA_SERVER_NAME: ${PHARA_SERVER_NAME:-}
       PHARA_AUTH_KEY: ${PHARA_AUTH_KEY:?Set PHARA_AUTH_KEY}
       PHARA_SMTP_ADDRESS: ${PHARA_SMTP_ADDRESS:-}
       PHARA_SMTP_FROM: ${PHARA_SMTP_FROM:-}

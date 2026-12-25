@@ -88,6 +88,9 @@ func run(ctx context.Context, args []string) error {
 	if tasksEnabled == "0" {
 		accounts.DisableTasks()
 	}
+	if err := accounts.SetServerName(os.Getenv("PHARA_SERVER_NAME")); err != nil {
+		return err
+	}
 	accounts.Register(handler)
 	accounts.RegisterClientReleases(handler, os.DirFS(envOr("PHARA_CLIENT_RELEASE_DIR", "client-releases")))
 	accounts.RegisterDocumentImages(handler, documentImages)

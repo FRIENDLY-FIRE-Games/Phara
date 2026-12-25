@@ -303,6 +303,7 @@ export function setupTaskDiscussion(api: Request) {
   });
 
   return {
+    canLeave: () => !state || (!state.busy && !state.edit && !state.post && !draft.value.trim() && state.mentions.length === 0),
     show(route?: string, archived = false, mention?: number, attachmentLimit?: number) {
       if (!route && !state) return;
       if (route === state?.route && archived === state?.archived) {

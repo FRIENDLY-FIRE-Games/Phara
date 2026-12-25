@@ -11,7 +11,7 @@ const SPACE_EMOJIS = ["📁", "📚", "🎯", "💻", "🛠️", "🎮", "🎨",
 const roleText = { "": "Управление пространством", reader: "Читатель", editor: "Редактор" };
 
 export function setupSpaceNavigation(api: API, openSpace: (id: number, view: View) => void,
-    applySidebarTabs: (tabs: SidebarTab[]) => void) {
+    applySidebarTabs: (tabs: SidebarTab[]) => void, onSpaceChanged: (space?: SpaceSummary) => void = () => {}) {
   const toggle = document.querySelector<HTMLButtonElement>("#space-switcher-toggle")!;
   const menu = document.querySelector<HTMLElement>("#space-switcher-menu")!;
   const recentList = document.querySelector<HTMLUListElement>("#recent-spaces")!;
@@ -92,6 +92,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
     currentLabel.textContent = current?.name ?? "Выберите пространство";
     currentLabel.title = current?.name ?? "";
     currentEmoji.textContent = current?.emoji || DEFAULT_EMOJI;
+    onSpaceChanged(current);
   }
 
   const emojiDialog = document.querySelector<HTMLDialogElement>("#space-emoji-dialog")!;

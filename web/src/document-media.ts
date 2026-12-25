@@ -1,3 +1,4 @@
+import { nativeSessionHeaders } from "./native-session.js";
 import { Extension, InputRule } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 import StarterKit from "@tiptap/starter-kit";
@@ -91,6 +92,7 @@ export function editorExtensions(path: string, openLinks: () => void, collaborat
 export async function uploadDocumentImage(path: string, image: File): Promise<{ src: string }> {
   const response = await fetch(`${path}/images`, {
     method: "POST",
+    headers: nativeSessionHeaders(),
     body: image,
     cache: "no-store",
     signal: AbortSignal.timeout(30000),
