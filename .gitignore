@@ -13,7 +13,6 @@
 .codex/
 .build/
 /data/
-/client-releases/
 /phara
 /phara.exe
 /web/dist/
@@ -22,6 +21,12 @@
 /prototype/editor/dist/
 /prototype/editor/node_modules/
 
+/clients/android/.gradle/
+/clients/android/app/build/
+/clients/android/local.properties
+*.jks
+*.keystore
+/client-releases/
 /clients/desktop/node_modules/
 /clients/desktop/build/
 /clients/desktop/dist/

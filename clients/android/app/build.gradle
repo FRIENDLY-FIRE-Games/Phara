@@ -1,0 +1,39 @@
+plugins { id 'com.android.application' }
+def buildNumber = Integer.parseInt(System.getenv("PHARA_BUILD_NUMBER") ?: "1")
+if (buildNumber < 1 || buildNumber > 2100000000) throw new GradleException("Invalid Phara build number")
+def releaseKey = System.getenv("PHARA_RELEASE_PUBLIC_KEY") ?: ""
+if (!(releaseKey ==~ /[A-Za-z0-9+\/=]+/) || releaseKey.length() > 4096) {
+    throw new GradleException("PHARA_RELEASE_PUBLIC_KEY must contain a base64 SPKI RSA public key")
+}
+android {
+    namespace 'games.friendlyfire.phara'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+    defaultConfig {
+        applicationId 'games.friendlyfire.phara'
+        minSdk 26
+        targetSdk 36
+        versionCode buildNumber
+        versionName "1.0.${buildNumber}"
+        buildConfigField 'String', 'RELEASE_PUBLIC_KEY', '"' + releaseKey + '"'
+    }
+    buildFeatures { buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    signingConfigs {
+        release {
+            def keyStorePath = System.getenv("PHARA_ANDROID_KEYSTORE")
+            if (keyStorePath) {
+                storeFile file(keyStorePath)
+                storePassword System.getenv("PHARA_ANDROID_STORE_PASSWORD")
+                keyAlias System.getenv("PHARA_ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("PHARA_ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes { release { signingConfig signingConfigs.release; minifyEnabled false } }
+}
+dependencies {
+    implementation 'androidx.webkit:webkit:1.14.0'
+    implementation 'androidx.core:core:1.16.0'
+    testImplementation 'junit:junit:4.13.2'
+}
