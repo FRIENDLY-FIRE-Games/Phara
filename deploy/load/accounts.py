@@ -10,6 +10,7 @@ import os
 import queue
 import re
 import secrets
+import shutil
 import socketserver
 import struct
 import subprocess
@@ -64,7 +65,36 @@ def token_from_mail(recipient, action):
 
 
 def browser():
-    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    jar = http.cookiejar.CookieJar()
+    client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    client.jar = jar
+    return client
+
+
+def session_cookie(client, seconds):
+    cookie = next(c for c in client.jar if c.name == "phara_session")
+    assert abs(cookie.expires - time.time() - seconds) < 15, "unexpected cookie lifetime"
+    return cookie
+
+
+def assert_server_expiry(client, seconds):
+    cookie = session_cookie(client, seconds)
+    digest = hashlib.sha256(cookie.value.encode()).hexdigest()
+    expiry = subprocess.check_output(["docker", "run", "--rm", "--network", "host", "-e", "PGPASSWORD=fixture",
+        "postgres:17.12", "psql", "-h", "127.0.0.1", "-U", "phara", "-d", "phara_auth_fixture", "-Atqc",
+        f"SELECT extract(epoch from expires_at)::bigint FROM phara_web_sessions WHERE token_hash=decode('{digest}','hex')"],
+        text=True).strip()
+    assert abs(int(expiry) - cookie.expires) <= 3, "cookie and server expiry must agree"
+    return cookie.expires
+
+
+def remember_browser(admin):
+    executable = shutil.which("google-chrome") or shutil.which("chromium")
+    subprocess.run(["node", "deploy/load/remember-me.mjs"], input=json.dumps({
+        "email": EMPLOYEE, "password": PASSWORD,
+        "adminToken": next(c.value for c in admin.jar if c.name == "phara_session"),
+        "executablePath": executable}), text=True, check=True)
+
 
 
 def request(client, path, body=None, status=200, method=None):
@@ -172,12 +202,14 @@ def run():
             activation_code = code(secret, step)
             request(admin, "/api/auth/activate", {"token": token, "password": PASSWORD, "code": activation_code})
             request(admin, "/api/auth/activation", {"token": token}, status=400)
-            assert login(admin, ADMIN, PASSWORD)["totpRequired"]
+            assert request(admin, "/api/auth/login", {"email": ADMIN, "password": PASSWORD, "rememberMe": True})["totpRequired"]
             request(admin, "/api/auth/session", status=401)
             request(admin, "/api/auth/totp", {"code": activation_code}, status=401)
             request(admin, "/api/auth/totp", {"code": code(secret, step + 1)})
             assert request(admin, "/api/auth/session")["admin"]
-            print("PASS first admin email, activation, mandatory TOTP, expired token and replay rejection")
+            assert_server_expiry(admin, 30 * 86400)
+            assert request(admin, "/api/auth/admin/session-settings") == {"rememberDays": 30}
+            print("PASS first admin email, activation, mandatory TOTP, remembered session and replay rejection")
 
             assert not request(admin, "/api/auth/registration")["enabled"]
             request(admin, "/api/auth/admin/registration-domains", {"domains":["example.test"]}, method="PUT")
@@ -185,6 +217,27 @@ def run():
             request(browser(), "/api/auth/register", {"email":"blocked@outside.test"}, status=202)
             request(browser(), "/api/auth/register", {"email":EMPLOYEE}, status=202)
             employee = activate_employee(EMPLOYEE)
+            assert_server_expiry(employee, 12 * 3600)
+            request(employee, "/api/auth/admin/session-settings", status=403)
+            request(employee, "/api/auth/admin/session-settings", {"rememberDays": 5}, method="PUT", status=403)
+            request(admin, "/api/auth/admin/session-settings", {"rememberDays": 0}, method="PUT", status=400)
+            request(admin, "/api/auth/admin/session-settings", {"rememberDays": 366}, method="PUT", status=400)
+            remembered = browser()
+            request(remembered, "/api/auth/login", {"email": EMPLOYEE, "password": PASSWORD, "rememberMe": True})
+            initial_expiry = assert_server_expiry(remembered, 30 * 86400)
+            remember_browser(admin)
+            assert request(admin, "/api/auth/admin/session-settings") == {"rememberDays": 7}
+            configured = browser()
+            request(configured, "/api/auth/login", {"email": EMPLOYEE, "password": PASSWORD, "rememberMe": True})
+            assert_server_expiry(configured, 7 * 86400)
+            old_token = next(c.value for c in configured.jar if c.name == "phara_session")
+            request(configured, "/api/auth/logout", {})
+            request(configured, "/api/auth/session", status=401)
+            replay = browser()
+            replay.addheaders = [("Cookie", "phara_session=" + old_token)]
+            request(replay, "/api/auth/session", status=401)
+            assert next(c.expires for c in remembered.jar if c.name == "phara_session") == initial_expiry
+            print("PASS remember me default, admin-only settings, bounds, UI, custom expiry and logout")
             assert MAIL.empty()
             request(admin, "/api/auth/admin/invite", {"email":INVITED})
             invited = activate_employee(INVITED)
@@ -212,6 +265,7 @@ def run():
             reset = {"token":reset_token, "password":NEW_PASSWORD, "confirmation":NEW_PASSWORD}
             request(browser(), "/api/auth/password-reset/complete", reset)
             request(employee, "/api/auth/session", status=401)
+            request(remembered, "/api/auth/session", status=401)
             login(browser(), EMPLOYEE, PASSWORD, status=401)
             replacement = browser()
             assert not login(replacement, EMPLOYEE, NEW_PASSWORD)["totpRequired"]
@@ -243,6 +297,7 @@ def run():
             assert any(event["action"] == "login" and event["outcome"] == "denied" for event in events)
             assert any(event["action"] == "login" and event["outcome"] == "success" for event in events)
             assert any(event["action"] == "space.owner" for event in events)
+            assert any(event["action"] == "settings.remember-me" for event in events)
             assert len({event["objectId"] for event in events if event["action"] == "password_changed"}) == 3
             print("PASS administrator server audit of activation, denied login and ownership")
         finally:
