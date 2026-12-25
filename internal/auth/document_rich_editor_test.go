@@ -82,3 +82,28 @@ func TestDefaultMarkdownHighlight(t *testing.T) {
 		t.Fatalf("literal delimiter changed %s %v", plain, err)
 	}
 }
+
+func TestRichEditorLegacyMarkdownCompatibility(t *testing.T) {
+	image := "/api/spaces/1/documents/2/images/" + strings.Repeat("a", 43)
+	source := strings.Join([]string{"## Кириллица", "", "- Первый пункт", "  - **Вложенный** пункт", "  - ==Выделение==", "- Второй пункт", "", "| Название | Значение |", "| --- | ---: |", "| Пример | 42 |", "", "```text", "/ @ ** literal", "```", "", "[Внутренняя страница](/?space=1&document=3)", "", "![Скриншот](" + image + ")", ""}, "\n")
+	body, err := parseDocumentMarkdown([]byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := referencesInDocument(body)
+	if err != nil || len(refs.Images) != 1 || len(refs.Mentions) != 1 || refs.Mentions[0].Target.DocumentID != 3 {
+		t.Fatalf("legacy references lost %+v %v", refs, err)
+	}
+	markdown, err := exportDocumentMarkdown(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roundtrip, err := parseDocumentMarkdown([]byte(markdown))
+	if err != nil || !sameMarkdownBody(roundtrip, body) {
+		t.Fatalf("legacy rich compatibility changed %s %v", markdown, err)
+	}
+	refs, err = referencesInDocument(roundtrip)
+	if err != nil || len(refs.Images) != 1 || refs.Images[0].ID != strings.Repeat("a", 43) || len(refs.Mentions) != 1 || refs.Mentions[0].Target.DocumentID != 3 || !strings.Contains(markdown, "/ @ ** literal") {
+		t.Fatalf("roundtrip changed targets or code: %+v %s", refs, markdown)
+	}
+}
