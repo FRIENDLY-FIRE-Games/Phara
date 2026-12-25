@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test task-dock-model.test.mjs messenger-model.test.mjs messenger-chat-model.test.mjs messenger-receipts-model.test.mjs messenger-message-actions.test.mjs messenger-voice-client.test.mjs",
+    "test": "node --test task-dock-model.test.mjs messenger-model.test.mjs messenger-chat-model.test.mjs messenger-receipts-model.test.mjs messenger-message-actions.test.mjs messenger-voice-client.test.mjs messenger-voice-h.test.mjs",
     "build": "tsc --noEmit && esbuild src/app.ts --bundle --minify --format=esm --outfile=dist/app.js && esbuild src/messenger/app.ts --bundle --minify --format=esm --outfile=dist/messenger/app.js --external:./voice-shell.js && esbuild src/messenger/voice-shell.ts --bundle --minify --format=esm --outfile=dist/messenger/voice-shell.js && node copy-assets.mjs"
   },
   "devDependencies": {

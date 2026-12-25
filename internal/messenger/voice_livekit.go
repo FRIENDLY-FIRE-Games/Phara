@@ -141,3 +141,98 @@ func (l *LiveKitVoice) ActiveParticipants(ctx context.Context, room string) (map
 	}
 	return active, nil
 }
+
+// SetMicrophoneAllowed updates actual SFU publication permissions. Removing
+// microphone permission is followed by explicit mute of every existing mic
+// track if still present. Unmute never starts a track or forcibly unmutes it.
+func (l *LiveKitVoice) SetMicrophoneAllowed(ctx context.Context, room, participant string, allowed bool) error {
+	if len(participant) != 34 || !strings.HasPrefix(participant, "p-") {
+		return errVoiceDenied
+	}
+	sources := []int{1, 3}
+	if allowed {
+		sources = []int{1, 2, 3}
+	}
+	type permission struct {
+		CanPublish             bool              `json:"canPublish"`
+		CanSubscribe           bool              `json:"canSubscribe"`
+		CanPublishData         bool              `json:"canPublishData"`
+		CanPublishSources      []json.RawMessage `json:"canPublishSources"`
+		CanPublishSnake        bool              `json:"can_publish"`
+		CanSubscribeSnake      bool              `json:"can_subscribe"`
+		CanPublishDataSnake    bool              `json:"can_publish_data"`
+		CanPublishSourcesSnake []json.RawMessage `json:"can_publish_sources"`
+	}
+	var result struct {
+		Identity   string     `json:"identity"`
+		Permission permission `json:"permission"`
+		Tracks     []struct {
+			SID    string          `json:"sid"`
+			Source json.RawMessage `json:"source"`
+			Muted  bool            `json:"muted"`
+		} `json:"tracks"`
+	}
+	payload := map[string]any{"room": room, "identity": participant, "permission": map[string]any{"canPublish": true, "canSubscribe": true, "canPublishData": false, "canUpdateMetadata": false, "canPublishSources": sources}}
+	if e := l.call(ctx, "UpdateParticipant", room, false, payload, &result); e != nil {
+		return e
+	}
+	if len(result.Permission.CanPublishSources) == 0 {
+		result.Permission.CanPublishSources = result.Permission.CanPublishSourcesSnake
+	}
+	if result.Identity != participant || !(result.Permission.CanPublish || result.Permission.CanPublishSnake) || !(result.Permission.CanSubscribe || result.Permission.CanSubscribeSnake) || result.Permission.CanPublishData || result.Permission.CanPublishDataSnake || len(result.Permission.CanPublishSources) != len(sources) {
+		return errVoiceUnavailable
+	}
+	seen := map[int]bool{}
+	for _, source := range result.Permission.CanPublishSources {
+		n := voiceSourceNumber(source)
+		if n != 1 && n != 2 && n != 3 || seen[n] {
+			return errVoiceUnavailable
+		}
+		seen[n] = true
+	}
+	for _, n := range sources {
+		if !seen[n] {
+			return errVoiceUnavailable
+		}
+	}
+	if allowed {
+		return nil
+	}
+	if len(result.Tracks) > 16 {
+		return errVoiceUnavailable
+	}
+	for _, track := range result.Tracks {
+		if voiceSourceNumber(track.Source) != 2 || track.Muted {
+			continue
+		}
+		if track.SID == "" || len(track.SID) > 128 {
+			return errVoiceUnavailable
+		}
+		var muted struct {
+			Track struct {
+				SID   string `json:"sid"`
+				Muted bool   `json:"muted"`
+			} `json:"track"`
+		}
+		if e := l.call(ctx, "MutePublishedTrack", room, false, map[string]any{"room": room, "identity": participant, "trackSid": track.SID, "muted": true}, &muted); e != nil {
+			return e
+		}
+		if muted.Track.SID != track.SID || !muted.Track.Muted {
+			return errVoiceUnavailable
+		}
+	}
+	return nil
+}
+func voiceSourceNumber(raw json.RawMessage) int {
+	switch string(raw) {
+	case `1`, `"CAMERA"`:
+		return 1
+	case `2`, `"MICROPHONE"`:
+		return 2
+	case `3`, `"SCREEN_SHARE"`:
+		return 3
+	case `4`, `"SCREEN_SHARE_AUDIO"`:
+		return 4
+	}
+	return 0
+}

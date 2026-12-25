@@ -21,11 +21,13 @@ const voiceOtherChannel = "33333333-3333-4333-8333-333333333333"
 var voiceTestSecret = []byte("0123456789abcdef0123456789abcdef")
 
 type fakeVoiceSFU struct {
-	rooms     map[string]int
-	removed   []string
-	active    map[string]bool
-	removeErr bool
-	ensureErr bool
+	rooms       map[string]int
+	removed     []string
+	active      map[string]bool
+	removeErr   bool
+	ensureErr   bool
+	moderateErr bool
+	moderated   []bool
 }
 
 func (f *fakeVoiceSFU) EnsureRoom(_ context.Context, room string, max int) error {
@@ -41,6 +43,13 @@ func (f *fakeVoiceSFU) RemoveParticipant(_ context.Context, _ string, participan
 	}
 	f.removed = append(f.removed, participant)
 	delete(f.active, participant)
+	return nil
+}
+func (f *fakeVoiceSFU) SetMicrophoneAllowed(_ context.Context, _, _ string, allowed bool) error {
+	if f.moderateErr {
+		return errors.New("unavailable")
+	}
+	f.moderated = append(f.moderated, allowed)
 	return nil
 }
 func (f *fakeVoiceSFU) ActiveParticipants(_ context.Context, _ string) (map[string]bool, error) {
@@ -82,7 +91,7 @@ func TestVoiceScopedJoinAndSignal(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if claims.Video.Room != v.room(voiceChannel) || claims.Video.CanPublishData || claims.Video.CanUpdateOwnMetadata || len(claims.Video.CanPublishSources) != 1 || claims.Video.CanPublishSources[0] != "microphone" || joined.TokenExpiresAt.Unix() > a.ExpiresAt {
+	if claims.Video.Room != v.room(voiceChannel) || claims.Video.CanPublishData || claims.Video.CanUpdateOwnMetadata || !sameVoiceSources(claims.Video.CanPublishSources, []string{"microphone", "camera", "screen_share"}) || joined.TokenExpiresAt.Unix() > a.ExpiresAt {
 		t.Fatalf("unsafe grant: %+v", claims)
 	}
 	if len(f.rooms) != 1 || f.rooms[claims.Video.Room] != 2 {

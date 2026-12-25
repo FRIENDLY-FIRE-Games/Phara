@@ -2,6 +2,7 @@ package messenger
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -71,7 +72,7 @@ func TestM003UpgradeWithExistingChannel(t *testing.T) {
 	}
 	var versions string
 	var rows int
-	if err = db.QueryRow(ctx, `SELECT string_agg(version::text,',' ORDER BY version) FROM messenger_schema_migrations`).Scan(&versions); err != nil || versions != "1,2,3,4,5" {
+	if err = db.QueryRow(ctx, `SELECT string_agg(version::text,',' ORDER BY version) FROM messenger_schema_migrations`).Scan(&versions); err != nil || versions != "1,2,3,4,5,6" {
 		t.Fatal("migration order", versions, err)
 	}
 	if err = db.QueryRow(ctx, `SELECT count(*) FROM messenger_channels c JOIN messenger_channel_members m ON c.id=m.channel_id WHERE c.id=$1::uuid AND c.name='Seeded M002' AND m.account_id=42`, channel).Scan(&rows); err != nil || rows != 1 {
@@ -80,6 +81,38 @@ func TestM003UpgradeWithExistingChannel(t *testing.T) {
 	page, err := store.MessageHistory(ctx, 42, channel, 0, 50)
 	if err != nil || page.ServerCursor != 0 || len(page.Messages) != 0 {
 		t.Fatal("empty M003 history on retained channel", page, err)
+	}
+	// M006 uses the same restricted, disposable database and current channel membership.
+	voice := platform.RandomID()
+	if _, err = db.Exec(ctx, `INSERT INTO messenger_channels(id,kind,visibility,name,creator_id) VALUES($1::uuid,'voice','private','Seeded H moderation',42)`, voice); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `INSERT INTO messenger_channel_members(channel_id,account_id,role) VALUES($1::uuid,42,'creator'),($1::uuid,43,'member'),($1::uuid,44,'member')`, voice); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.SetVoiceMuted(ctx, 45, voice, 43, true, true); !errors.Is(err, errVoiceDenied) {
+		t.Fatal("outsider platform admin bypass", err)
+	}
+	if err = store.SetVoiceMuted(ctx, 44, voice, 43, true, false); !errors.Is(err, errVoiceDenied) {
+		t.Fatal("ordinary member moderation", err)
+	}
+	if err = store.SetVoiceMuted(ctx, 42, voice, 43, true, false); err != nil {
+		t.Fatal("creator moderation", err)
+	}
+	if err = store.SetVoiceMuted(ctx, 42, voice, 43, true, false); err != nil {
+		t.Fatal("idempotent moderation", err)
+	}
+	if muted, e := store.VoiceMuted(ctx, voice, 43); e != nil || !muted {
+		t.Fatal("durable muted state", muted, e)
+	}
+	if err = store.SetVoiceMuted(ctx, 44, voice, 43, false, true); err != nil {
+		t.Fatal("member platform admin release", err)
+	}
+	if muted, e := store.VoiceMuted(ctx, voice, 43); e != nil || muted {
+		t.Fatal("durable unmute state", muted, e)
+	}
+	if err = db.QueryRow(ctx, `SELECT count(*) FROM messenger_voice_moderation_audit WHERE channel_id=$1::uuid AND account_id=43`, voice).Scan(&rows); err != nil || rows != 2 {
+		t.Fatal("append-only exactly two changes", rows, err)
 	}
 }
 func TestMessageHubCoalescesAndBounds(t *testing.T) {

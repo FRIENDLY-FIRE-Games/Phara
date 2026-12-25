@@ -36,6 +36,7 @@ type VoiceRoomTransport interface {
 	EnsureRoom(context.Context, string, int) error
 	RemoveParticipant(context.Context, string, string) error
 	ActiveParticipants(context.Context, string) (map[string]bool, error)
+	SetMicrophoneAllowed(context.Context, string, string, bool) error
 }
 type VoiceAuthorization func(context.Context, platform.Capability, string, string) error
 
@@ -46,6 +47,7 @@ type VoiceSessionView struct {
 	ParticipantID string `json:"participantId"`
 	Muted         bool   `json:"muted"`
 	Deafened      bool   `json:"deafened"`
+	AdminMuted    bool   `json:"adminMuted"`
 	Connected     bool   `json:"connected"`
 }
 type VoicePresenceView struct {
@@ -54,6 +56,7 @@ type VoicePresenceView struct {
 	ParticipantID string `json:"participantId"`
 	Muted         bool   `json:"muted"`
 	Deafened      bool   `json:"deafened"`
+	AdminMuted    bool   `json:"adminMuted"`
 	Connected     bool   `json:"connected"`
 }
 type VoiceJoinResult struct {
@@ -90,10 +93,12 @@ type voiceSession struct {
 type voiceRevocation struct{ room, participant string }
 type VoiceController struct {
 	mu                        sync.Mutex
+	moderationMu              sync.Mutex
 	scope, key                string
 	secret                    []byte
 	authorize                 VoiceAuthorization
 	transport                 VoiceRoomTransport
+	moderation                VoiceModerationStore
 	now                       func() time.Time
 	maxRooms, maxParticipants int
 	sessions                  map[string]*voiceSession
@@ -139,6 +144,33 @@ func (v *VoiceController) check(ctx context.Context, cap platform.Capability, ti
 	}
 	return nil
 }
+
+// SetModerationStore is configured once before Run; the durable production
+// adapter must be installed with M006 before enabling H.
+func (v *VoiceController) SetModerationStore(store VoiceModerationStore) { v.moderation = store }
+func (v *VoiceController) muted(ctx context.Context, channel string, account int64) (bool, error) {
+	if v.moderation == nil {
+		return false, nil
+	}
+	return v.moderation.VoiceMuted(ctx, channel, account)
+}
+func voicePublishSources(muted bool) []string {
+	if muted {
+		return []string{"camera", "screen_share"}
+	}
+	return []string{"microphone", "camera", "screen_share"}
+}
+func sameVoiceSources(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
 func (v *VoiceController) issue(s *voiceSession) (VoiceJoinResult, error) {
 	now := v.now()
 	expiry := now.Add(voiceTokenTTL)
@@ -152,7 +184,7 @@ func (v *VoiceController) issue(s *voiceSession) (VoiceJoinResult, error) {
 	if err != nil {
 		return VoiceJoinResult{}, errVoiceUnavailable
 	}
-	claims := voiceJWT{Iss: v.key, Sub: s.view.ParticipantID, JTI: id, NotBefore: now.Add(-time.Second).Unix(), Exp: expiry.Unix(), Video: voiceGrant{RoomJoin: true, Room: s.room, CanPublish: true, CanPublishSources: []string{"microphone"}, CanSubscribe: true}}
+	claims := voiceJWT{Iss: v.key, Sub: s.view.ParticipantID, JTI: id, NotBefore: now.Add(-time.Second).Unix(), Exp: expiry.Unix(), Video: voiceGrant{RoomJoin: true, Room: s.room, CanPublish: true, CanPublishSources: voicePublishSources(s.view.AdminMuted), CanSubscribe: true}}
 	token, err := v.sign(claims)
 	if err != nil {
 		return VoiceJoinResult{}, errVoiceUnavailable
@@ -197,7 +229,7 @@ func (v *VoiceController) parse(token string) (voiceJWT, error) {
 		return c, errVoiceDenied
 	}
 	now := v.now().Unix()
-	if c.Iss != v.key || c.Sub == "" || c.JTI == "" || c.NotBefore > now || c.Exp <= now || c.Exp-c.NotBefore > int64(voiceTokenTTL/time.Second)+2 || !c.Video.RoomJoin || !c.Video.CanPublish || !c.Video.CanSubscribe || c.Video.CanPublishData || c.Video.CanUpdateOwnMetadata || len(c.Video.CanPublishSources) != 1 || c.Video.CanPublishSources[0] != "microphone" {
+	if c.Iss != v.key || c.Sub == "" || c.JTI == "" || c.NotBefore > now || c.Exp <= now || c.Exp-c.NotBefore > int64(voiceTokenTTL/time.Second)+2 || !c.Video.RoomJoin || !c.Video.CanPublish || !c.Video.CanSubscribe || c.Video.CanPublishData || c.Video.CanUpdateOwnMetadata || (!sameVoiceSources(c.Video.CanPublishSources, voicePublishSources(false)) && !sameVoiceSources(c.Video.CanPublishSources, voicePublishSources(true))) {
 		return c, errVoiceDenied
 	}
 	return c, nil
@@ -207,6 +239,10 @@ func (v *VoiceController) Join(ctx context.Context, cap platform.Capability, tic
 		return VoiceJoinResult{}, errVoiceDenied
 	}
 	if err := v.check(ctx, cap, ticket, channel); err != nil {
+		return VoiceJoinResult{}, err
+	}
+	adminMuted, err := v.muted(ctx, channel, cap.Subject)
+	if err != nil {
 		return VoiceJoinResult{}, err
 	}
 	v.mu.Lock()
@@ -225,7 +261,7 @@ func (v *VoiceController) Join(ctx context.Context, cap platform.Capability, tic
 				v.mu.Unlock()
 				return VoiceJoinResult{}, errVoiceConflict
 			}
-			if s.view.ChannelID != channel || !s.ready || !s.expires.After(v.now()) {
+			if s.view.ChannelID != channel || !s.ready || !s.expires.After(v.now()) || s.view.AdminMuted != adminMuted {
 				v.mu.Unlock()
 				return VoiceJoinResult{}, errVoiceConflict
 			}
@@ -251,7 +287,7 @@ func (v *VoiceController) Join(ctx context.Context, cap platform.Capability, tic
 		v.mu.Unlock()
 		return VoiceJoinResult{}, errVoiceUnavailable
 	}
-	s := &voiceSession{view: VoiceSessionView{ID: id, ChannelID: channel, AccountID: cap.Subject, ParticipantID: "p-" + participant, Muted: true}, cap: cap, ticket: ticket, room: room, clientID: clientID, expires: v.now().Add(voiceHeartbeatTTL)}
+	s := &voiceSession{view: VoiceSessionView{ID: id, ChannelID: channel, AccountID: cap.Subject, ParticipantID: "p-" + participant, Muted: true, AdminMuted: adminMuted}, cap: cap, ticket: ticket, room: room, clientID: clientID, expires: v.now().Add(voiceHeartbeatTTL)}
 	v.sessions[id] = s
 	v.mu.Unlock()
 	if err := v.transport.EnsureRoom(ctx, room, v.maxParticipants); err != nil {
@@ -286,6 +322,38 @@ func (v *VoiceController) sessionFor(cap platform.Capability, id, clientID strin
 	}
 	return s, nil
 }
+
+// CurrentVoiceParticipant proves the active per-tab participant to other
+// independent transient voice features; never resolves a guessed foreign ID.
+func (v *VoiceController) CurrentVoiceParticipant(ctx context.Context, cap platform.Capability, ticket, id, clientID string) (VoiceSessionView, error) {
+	v.mu.Lock()
+	s, err := v.sessionFor(cap, id, clientID)
+	if err != nil {
+		v.mu.Unlock()
+		return VoiceSessionView{}, err
+	}
+	channel, room, participant := s.view.ChannelID, s.room, s.view.ParticipantID
+	v.mu.Unlock()
+	if err = v.check(ctx, cap, ticket, channel); err != nil {
+		return VoiceSessionView{}, err
+	}
+	active, err := v.transport.ActiveParticipants(ctx, room)
+	if err != nil {
+		return VoiceSessionView{}, errVoiceUnavailable
+	}
+	if !active[participant] {
+		return VoiceSessionView{}, errVoiceDenied
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	current, err := v.sessionFor(cap, id, clientID)
+	if err != nil || current != s {
+		return VoiceSessionView{}, errVoiceDenied
+	}
+	view := current.view
+	view.Connected = true
+	return view, nil
+}
 func (v *VoiceController) Heartbeat(ctx context.Context, cap platform.Capability, ticket, id, clientID string, muted, deafened bool) (VoiceSessionView, error) {
 	v.mu.Lock()
 	s, err := v.sessionFor(cap, id, clientID)
@@ -309,7 +377,7 @@ func (v *VoiceController) Heartbeat(ctx context.Context, cap platform.Capability
 	s.ticket = ticket
 	s.expires = v.now().Add(voiceHeartbeatTTL)
 	s.view.Deafened = deafened
-	s.view.Muted = muted || deafened
+	s.view.Muted = muted || deafened || s.view.AdminMuted
 	return s.view, nil
 }
 func (v *VoiceController) Leave(ctx context.Context, cap platform.Capability, id, clientID string) error {
@@ -325,6 +393,68 @@ func (v *VoiceController) Leave(ctx context.Context, cap platform.Capability, id
 
 // Invalidate synchronously cancels signalling after a committed membership or
 // identity revocation. A single bounded wake coalesces private SFU removal.
+// Moderate is only called after authenticated actor membership and a durable
+// creator-only transaction. Future joins consult the same committed state.
+func (v *VoiceController) Moderate(ctx context.Context, cap platform.Capability, ticket, channel string, target int64, muted bool) error {
+	if v.moderation == nil {
+		return errVoiceUnavailable
+	}
+	v.moderationMu.Lock()
+	defer v.moderationMu.Unlock()
+	if err := v.check(ctx, cap, ticket, channel); err != nil {
+		return err
+	}
+	// A moderation target must be an actual connected participant, not a
+	// guessed account or a pending token. Membership and role are checked again
+	// in the durable transaction after this private SFU query.
+	active, err := v.transport.ActiveParticipants(ctx, v.room(channel))
+	if err != nil {
+		return errVoiceUnavailable
+	}
+	v.mu.Lock()
+	targetActive := false
+	for _, session := range v.sessions {
+		if session.ready && session.view.ChannelID == channel && session.cap.Subject == target && session.expires.After(v.now()) && active[session.view.ParticipantID] {
+			targetActive = true
+			break
+		}
+	}
+	v.mu.Unlock()
+	if !targetActive {
+		return errVoiceDenied
+	}
+	if err := v.moderation.SetVoiceMuted(ctx, cap.Subject, channel, target, muted, cap.Has("platform:admin")); err != nil {
+		return err
+	}
+	type change struct{ id, room, participant string }
+	changes := []change{}
+	v.mu.Lock()
+	for id, s := range v.sessions {
+		if s.view.ChannelID == channel && s.cap.Subject == target {
+			if s.view.AdminMuted == muted {
+				continue
+			}
+			s.view.AdminMuted = muted
+			if muted {
+				s.view.Muted = true
+			}
+			s.tokenID = ""
+			changes = append(changes, change{id, s.room, s.view.ParticipantID})
+		}
+	}
+	v.mu.Unlock()
+	failed := false
+	for _, c := range changes {
+		if err := v.transport.SetMicrophoneAllowed(ctx, c.room, c.participant, !muted); err != nil {
+			failed = true
+			_ = v.revoke(ctx, c.id)
+		}
+	}
+	if failed {
+		return errVoiceUnavailable
+	}
+	return nil
+}
 func (v *VoiceController) Invalidate(account int64, channel, session string, epoch int64) {
 	v.mu.Lock()
 	for id, s := range v.sessions {
@@ -402,9 +532,13 @@ func (v *VoiceController) AuthorizeSignal(ctx context.Context, cap platform.Capa
 		v.revoke(ctx, id)
 		return nil, nil, err
 	}
+	adminMuted, moderationErr := v.muted(ctx, channel, cap.Subject)
+	if moderationErr != nil || !sameVoiceSources(claims.Video.CanPublishSources, voicePublishSources(adminMuted)) {
+		return nil, nil, errVoiceDenied
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.sessions[id] != s || s.tokenID != claims.JTI || !s.expires.After(v.now()) {
+	if v.sessions[id] != s || s.tokenID != claims.JTI || !s.expires.After(v.now()) || s.view.AdminMuted != adminMuted {
 		return nil, nil, errVoiceDenied
 	}
 	s.cap = cap
@@ -442,7 +576,7 @@ func (v *VoiceController) Presence(ctx context.Context, cap platform.Capability,
 	for _, s := range v.sessions {
 		if s.ready && s.view.ChannelID == channel && s.expires.After(v.now()) {
 			view := s.view
-			result = append(result, VoicePresenceView{ChannelID: view.ChannelID, AccountID: view.AccountID, ParticipantID: view.ParticipantID, Muted: view.Muted, Deafened: view.Deafened, Connected: active[view.ParticipantID]})
+			result = append(result, VoicePresenceView{ChannelID: view.ChannelID, AccountID: view.AccountID, ParticipantID: view.ParticipantID, Muted: view.Muted, Deafened: view.Deafened, Connected: active[view.ParticipantID], AdminMuted: view.AdminMuted})
 		}
 	}
 	return result, nil

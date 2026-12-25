@@ -69,8 +69,10 @@ func (s Server) registerVoice(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+voiceBase+"/voice/status", s.voiceStatus)
 	mux.HandleFunc("POST "+voiceBase+"/channels/{id}/voice/join", s.voiceJoin)
 	mux.HandleFunc("GET "+voiceBase+"/channels/{id}/voice/presence", s.voicePresence)
+	mux.HandleFunc("PUT "+voiceBase+"/channels/{id}/voice/members/{accountId}/moderation", s.voiceModerate)
 	mux.HandleFunc("PUT "+voiceBase+"/voice/{room}/state", s.voiceHeartbeat)
 	mux.HandleFunc("POST "+voiceBase+"/voice/{room}/leave", s.voiceLeave)
+	mux.HandleFunc("POST "+voiceBase+"/voice/{room}/validate", s.voiceValidate)
 	mux.HandleFunc("GET "+voiceBase+"/voice/signal/rtc", s.voiceSignal)
 	mux.HandleFunc("GET "+voiceBase+"/voice/signal/rtc/validate", s.voiceSignal)
 	mux.HandleFunc("GET "+voiceBase+"/voice/signal/rtc/v1", s.voiceSignal)
@@ -271,4 +273,60 @@ func newVoiceProxy(target *url.URL, targetPath string) *httputil.ReverseProxy {
 		r.Header.Set("Cache-Control", "no-store")
 		return nil
 	}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { voiceHTTPError(w, errVoiceUnavailable) }}
+}
+func (s Server) voiceModerate(w http.ResponseWriter, r *http.Request) {
+	cap, ok := s.channelRequest(w, r)
+	if !ok {
+		return
+	}
+	if s.Voice == nil {
+		voiceHTTPError(w, errVoiceUnavailable)
+		return
+	}
+	target, ok := accountPath(r)
+	if !ok {
+		channelError(w, errChannelInput)
+		return
+	}
+	var in struct {
+		Muted *bool `json:"muted"`
+	}
+	if !readChannelJSON(w, r, &in, 256) {
+		return
+	}
+	if in.Muted == nil {
+		channelError(w, errChannelInput)
+		return
+	}
+	if e := s.Voice.Moderate(r.Context(), cap, r.Header.Get("X-Phara-Capability"), r.PathValue("id"), target, *in.Muted); e != nil {
+		voiceHTTPError(w, e)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Read-only proof for the packaged native media permission/capture surface.
+// A token or reported renderer context alone never grants native device access.
+func (s Server) voiceValidate(w http.ResponseWriter, r *http.Request) {
+	cap, ok := s.channelRequest(w, r)
+	if !ok {
+		return
+	}
+	if s.Voice == nil {
+		voiceHTTPError(w, errVoiceUnavailable)
+		return
+	}
+	var in struct {
+		ClientID string `json:"clientId"`
+	}
+	if !readChannelJSON(w, r, &in, 256) {
+		return
+	}
+	view, e := s.Voice.CurrentVoiceParticipant(r.Context(), cap, r.Header.Get("X-Phara-Capability"), r.PathValue("room"), in.ClientID)
+	if e != nil {
+		voiceHTTPError(w, e)
+		return
+	}
+	response(w, http.StatusOK, view)
 }

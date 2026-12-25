@@ -147,3 +147,76 @@ func TestVoiceSignalActualSyntheticWebSocketAndRevocation(t *testing.T) {
 		t.Fatal("unexpected revoked replay", e, res)
 	}
 }
+
+func TestVoiceLiveKitModerationSyntheticHTTP(t *testing.T) {
+	room := "phara-" + strings.Repeat("a", 32)
+	id := "p-" + strings.Repeat("b", 32)
+	updates, mutes := 0, 0
+	allowed := false
+	badResponse := false
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if json.NewDecoder(r.Body).Decode(&payload) != nil {
+			t.Error("bad request")
+			return
+		}
+		if payload["room"] != room || payload["identity"] != id || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			t.Error("wrong scoped admin request")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/twirp/livekit.RoomService/UpdateParticipant":
+			updates++
+			permission := payload["permission"].(map[string]any)
+			sources := permission["canPublishSources"].([]any)
+			if permission["canPublishData"] != false || permission["canPublish"] != true || permission["canSubscribe"] != true {
+				t.Error("unsafe permission", permission)
+			}
+			if allowed {
+				if len(sources) != 3 {
+					t.Error("restore must allow mic only in addition to camera/screen", sources)
+				}
+				_, _ = io.WriteString(w, `{"identity":"`+id+`","permission":{"canPublish":true,"canSubscribe":true,"canPublishSources":["CAMERA","MICROPHONE","SCREEN_SHARE"]}}`)
+			} else {
+				if len(sources) != 2 || sources[0] != float64(1) || sources[1] != float64(3) {
+					t.Error("mute source permission", sources)
+				}
+				if badResponse {
+					_, _ = io.WriteString(w, `{"identity":"`+id+`","permission":{"canPublish":true,"canSubscribe":true,"canPublishSources":[1,2,3]}}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"identity":"`+id+`","permission":{"canPublish":true,"canSubscribe":true,"canPublishSources":[1,3]},"tracks":[{"sid":"TR_mic","source":"MICROPHONE","muted":false},{"sid":"TR_camera","source":"CAMERA","muted":false}]}`)
+			}
+		case "/twirp/livekit.RoomService/MutePublishedTrack":
+			mutes++
+			if payload["trackSid"] != "TR_mic" || payload["muted"] != true {
+				t.Error("must mute mic only, never force unmute")
+			}
+			_, _ = io.WriteString(w, `{"track":{"sid":"TR_mic","muted":true}}`)
+		default:
+			t.Error("unexpected private operation", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer upstream.Close()
+	url, _ := url.Parse(upstream.URL)
+	l := &LiveKitVoice{endpoint: url, key: "voice-key-1", secret: voiceTestSecret, client: upstream.Client(), now: time.Now}
+	if e := l.SetMicrophoneAllowed(context.Background(), room, id, false); e != nil {
+		t.Fatal(e)
+	}
+	if updates != 1 || mutes != 1 {
+		t.Fatal("mic not actually muted via SFU", updates, mutes)
+	}
+	allowed = true
+	if e := l.SetMicrophoneAllowed(context.Background(), room, id, true); e != nil {
+		t.Fatal(e)
+	}
+	if updates != 2 || mutes != 1 {
+		t.Fatal("unmute forced a track")
+	}
+	allowed = false
+	badResponse = true
+	if e := l.SetMicrophoneAllowed(context.Background(), room, id, false); e == nil {
+		t.Fatal("SFU refused permission change but adapter claimed success")
+	}
+}

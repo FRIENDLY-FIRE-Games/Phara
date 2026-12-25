@@ -117,6 +117,7 @@ func run(ctx context.Context, args []string) error {
 			log.Print("voice disabled: configuration unavailable")
 		} else {
 			server.VoiceMedia = media
+			server.Voice.SetModerationStore(store)
 			go server.Voice.Run(ctx)
 		}
 	}
