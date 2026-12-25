@@ -61,6 +61,23 @@ try{
   assert.ok(scoped.ok());assert.equal(scoped.headers()["cache-control"],"private, no-store");
   await a.page.reload();await a.page.locator("#account-avatar img").waitFor();await openProfile(a.page);
   assert.equal(await a.page.locator("#profile-handle").textContent(),"@ci.profile-author");
+  // The actual card uses the same scoped user profile, not an email-derived initial.
+  const cardResponse=await a.page.request.post(origin+"/api/spaces/1/tasks",{headers:{Origin:origin},data:{title:"CI profile avatar card",assigneeId:updated.id}});
+  assert.equal(cardResponse.status(),201);
+  const avatarCard=await cardResponse.json();
+  await a.page.locator('button[data-view="tasks"]').click();
+  await a.page.locator('[data-task-layout="board"]').click();
+  const assignee=a.page.locator(`#task-board [data-task-id="${avatarCard.id}"] .task-person`);
+  await assignee.locator("img").waitFor();
+  await assignee.locator("img").evaluate(img=>img.decode());
+  assert.equal(await assignee.locator("img").evaluate(img=>img.naturalWidth),256);
+  assert.match(await assignee.getAttribute("title"),/CI Автор профиля/);
+  await a.page.setViewportSize({width:390,height:844});
+  assert.ok(await a.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+  await a.page.locator("#task-board").evaluate(board=>{board.scrollLeft=board.scrollWidth;});
+  assert.ok(await a.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+  await a.page.setViewportSize({width:1280,height:850});
+  await openProfile(a.page);
   await a.page.locator("#profile-avatar-delete").click();
   await a.page.locator("#profile-avatar img").waitFor({state:"detached"});
   await same.locator("#account-avatar img").waitFor({state:"detached"});

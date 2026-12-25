@@ -47,7 +47,7 @@ const r=await session(reader);
 let original, renamed;
 try {
   original=await json(r.page.request.get(origin+"/api/auth/profile"));
-  const title="CI Document Person Mention";
+  const title="CI Document Person Mention "+crypto.randomUUID().slice(0,8);
   const manual=await json(a.page.request.post(origin+"/api/spaces/1/documents",{headers,data:{title,mode:"manual"}}));
   await open(a.page,manual.id,true);
   await pick(a.page,original);

@@ -302,7 +302,7 @@ try {
   const quickCreate = a.locator("#task-inline-create");
   await quickCreate.locator('input[name="title"]').fill(longTitle);
   await quickCreate.locator('[data-quick-field="assignee"]').click();
-  await quickCreate.locator('select[name="assignee"]').selectOption({label:editors[1].email});
+  await quickCreate.locator('select[name="assignee"]').selectOption({label:editors[1].email.split("@")[0]+" (@"+editors[1].email.split("@")[0]+")"});
   await quickCreate.locator('[data-quick-field="field:'+estimate.id+'"]').click();
   await quickCreate.locator('[data-field-id="'+estimate.id+'"]').fill("123456789.5");
   await mobileWidth(a);
