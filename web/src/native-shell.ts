@@ -1,8 +1,9 @@
-import { isCustomEmoji } from "./emoji-picker.js";
+import { emojiImageURL,isCustomEmoji } from "./emoji-picker.js";
+import { nativeSessionHeaders } from "./native-session.js";
 
 // Optional, narrow bridge supplied by the sandboxed native shell. Plain browsers
 // and older installed clients continue to run without this integration.
-type TabContext = { signedIn: boolean; spaceId?: number; title?: string; emoji?: string };
+type TabContext = { signedIn: boolean; spaceId?: number; title?: string; emoji?: string; emojiPNG?:string };
 type ShellSpace = { id: number; name: string; emoji?: string };
 type DesktopShell = {
   reportContext(context: TabContext): void | Promise<void>;
@@ -24,6 +25,7 @@ export function setupNativeShell(callbacks: Callbacks) {
   let signedIn = false;
   let space: ShellSpace | undefined;
   let last = "";
+  let iconKey="",iconPNG:string|undefined,iconGeneration=0;
   let preparing = false;
   const pending = new Map<string,{ resolve(allowed: boolean): void; timer: number }>();
   function post(message: Record<string, unknown>) {
@@ -37,11 +39,32 @@ export function setupNativeShell(callbacks: Callbacks) {
     catch { return false; }
     finally { preparing = false; }
   }
+  // Only a small normalised PNG, derived from the current same-origin authenticated
+  // icon, crosses the native bridge. Do not retain it after account/space changes.
+  async function thumbnail(url:string):Promise<string|undefined> {
+    const response=await fetch(url,{headers:nativeSessionHeaders(),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(10000)});
+    if(!response.ok||response.headers.get("Content-Type")!=="image/png"||!response.body)return;
+    const reader=response.body.getReader(),data=new Uint8Array(100000);let size=0;
+    for(;;){const {done,value}=await reader.read();if(done)break;if(size+value.length>data.length){await reader.cancel();return;}data.set(value,size);size+=value.length;}
+    if(size<33||data[0]!==137||String.fromCharCode(...data.slice(1,4))!=="PNG"||new DataView(data.buffer).getUint32(16)!==128||new DataView(data.buffer).getUint32(20)!==128)return;
+    const image=await createImageBitmap(new Blob([data.slice(0,size)],{type:"image/png"}));
+    try{
+      const canvas=document.createElement("canvas");canvas.width=canvas.height=32;
+      const context=canvas.getContext("2d");if(!context)return;context.drawImage(image,0,0,32,32);
+      const encoded=canvas.toDataURL("image/png").split(",")[1];return encoded?.length<=8192?encoded:undefined;
+    }finally{image.close();}
+  }
+  function refreshIcon(){
+    const next=available&&signedIn&&space?emojiImageURL(space.emoji??"")??"":"";
+    if(next===iconKey)return;
+    iconKey=next;iconPNG=undefined;const generation=++iconGeneration;
+    if(next)void thumbnail(next).then(value=>{if(generation===iconGeneration&&signedIn&&iconKey===next){iconPNG=value;report();}}).catch(()=>{});
+  }
   function report() {
     if (!available) return;
     const context: TabContext = {
       signedIn,
-      ...(signedIn && space ? {spaceId: space.id, title: space.name, emoji: isCustomEmoji(space.emoji??"") ? "🖼️" : space.emoji || "📁"} : {}),
+      ...(signedIn && space ? {spaceId: space.id, title: space.name, emoji: isCustomEmoji(space.emoji??"") ? "🖼️" : space.emoji || "📁",...(iconPNG?{emojiPNG:iconPNG}:{})} : {}),
     };
     const key = JSON.stringify(context);
     if (last === key) return;
@@ -90,8 +113,8 @@ export function setupNativeShell(callbacks: Callbacks) {
   return {
     available,
     get newTab() { return available && new URLSearchParams(location.search).get("nativeTab") === "new"; },
-    setSignedIn(value: boolean) { signedIn = value; space = undefined; report(); },
-    setSpace(value?: ShellSpace) { space = value; if (signedIn && value) restoreRoute(value.id); report(); },
+    setSignedIn(value: boolean) { signedIn = value; space = undefined; refreshIcon(); report(); },
+    setSpace(value?: ShellSpace) { space = value; refreshIcon(); if (signedIn && value) restoreRoute(value.id); report(); },
     async prepareSessionEnd() {
       if (!available) return true;
       try {

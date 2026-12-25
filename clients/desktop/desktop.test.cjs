@@ -3,7 +3,7 @@ const fs=require("node:fs/promises"),path=require("node:path"),os=require("node:
 const {randomUUID,webcrypto}=require("node:crypto");const {EventEmitter}=require("node:events");
 const {OFFICIAL_ORIGIN,canonicalOrigin,sameOrigin,requestAllowed,probeServer,externalHttpURL}=require("./server-url.cjs");
 const {Registry,partition,restoreUrl,sanitizeState}=require("./registry.cjs");
-const {SHELL_URL,verifyShell,verifyGuest,tabContext}=require("./ipc-security.cjs");
+const {SHELL_URL,verifyShell,verifyGuest,tabContext,validEmojiPNG}=require("./ipc-security.cjs");
 const {authenticatedFetcher}=require("./update-source.cjs");
 const caps=["native-tabs-v1","native-prepare-leave-v1","native-session-v1"];
 const compatible={product:"phara",protocolVersion:1,serverName:"Test Phara",capabilities:caps};
@@ -66,6 +66,15 @@ test("exact sender and frame, stale tab and context validation",async t=>{
   r.removeTab(server,tab);assert.throws(()=>verifyGuest(event,entry,r));
   assert.deepEqual(tabContext({signedIn:true,spaceId:7,title:"Name\u202e",emoji:"📁"}),{signedIn:true,spaceId:7,title:"Name",emoji:"📁"});
   assert.deepEqual(tabContext({signedIn:false,spaceId:7,title:"private",emoji:"📁"}),{signedIn:false,spaceId:null,title:"",emoji:""});assert.throws(()=>tabContext({signedIn:"true"}));
+});
+test("native emoji thumbnail must be a bounded static PNG and is never carried for a logged-out tab",()=>{
+  const png="iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAALklEQVR4nO3OIQEAAAgDsBckHIlPDMzE/NKdfoqAgICAgICAgICAgICAgMB34AD/pHCmmOyDPAAAAABJRU5ErkJggg==";
+  assert.equal(validEmojiPNG(png),true);
+  assert.equal(tabContext({signedIn:true,spaceId:7,title:"Space",emoji:"🖼️",emojiPNG:png}).emojiPNG,png);
+  assert.equal(tabContext({signedIn:false,spaceId:7,emojiPNG:png}).emojiPNG,undefined);
+  assert.equal(tabContext({signedIn:true,emojiPNG:png}).emojiPNG,undefined);
+  for(const bad of ["https://example.test/emoji.png","data:image/svg+xml;base64,"+png,png+"junk","A".repeat(9000)])assert.equal(validEmojiPNG(bad),false);
+  const bytes=Buffer.from(png,"base64");bytes.writeUInt32BE(64,16);assert.equal(validEmojiPNG(bytes.toString("base64")),false);
 });
 test("update fetch pinned to original profile, strict cookie/path and no redirect",async()=>{
   const cookieA={secure:true,httpOnly:true,hostOnly:true,path:"/",value:"A".repeat(43)},cookieB={...cookieA,value:"B".repeat(43)};

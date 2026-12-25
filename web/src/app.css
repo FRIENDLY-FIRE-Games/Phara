@@ -1638,3 +1638,6 @@ code {
 .emoji-archived { opacity: .7; }
 .emoji-manage-row .emoji-quiet { font-size: .8rem; }
 @media (max-width: 480px) { .emoji-picker-scroll { height: min(355px, 52dvh); } .emoji-grid { grid-template-columns: repeat(auto-fill,minmax(38px,1fr)); } }
+.emoji-token-text { font-size: 0 !important; color: transparent; line-height: 0; }
+.emoji-token-widget { display: inline-block; line-height: 1; vertical-align: baseline; }
+.emoji-virtual-anchor { position: fixed; width: 1px; opacity: 0; pointer-events: none; }

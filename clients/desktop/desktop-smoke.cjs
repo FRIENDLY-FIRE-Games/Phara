@@ -52,6 +52,13 @@ async function run(){
   async function guestEval(id,script){return app.evaluate(async({webContents},{id,script})=>webContents.fromId(id).executeJavaScript(script),{id,script});}
   async function guestFor(origin,count){return waitFor(async()=>{const list=(await guests()).filter(c=>c.url.startsWith(origin));return list.length===count?list:null;});}
   console.log("Adding Alpha");await add(a);console.log("Alpha opened");const first=(await guestFor(a,1))[0];assert.equal(await guestEval(first.id,"window.__bridge"),true);assert.equal(await guestEval(first.id,"localStorage.getItem('canary')"),"Alpha");assert.equal(await guestEval(first.id,"typeof window.pharaDesktop"),"undefined");
+  const png=await guestEval(first.id,"(()=>{const canvas=document.createElement('canvas');canvas.width=canvas.height=32;const ctx=canvas.getContext('2d');ctx.fillStyle='#ff914d';ctx.fillRect(0,0,32,32);return canvas.toDataURL('image/png').split(',')[1]})()");
+  await guestEval(first.id,"window.pharaShell.reportContext({signedIn:true,spaceId:9,title:'Alpha Space',emoji:'🖼️',emojiPNG:"+JSON.stringify(png)+"})");
+  await waitFor(()=>shell.locator(".native-tab-emoji").evaluateAll(images=>images.some(img=>img.complete&&img.naturalWidth===32)));
+  assert.equal((await readState()).servers.find(s=>s.origin===a).tabs[0].emojiPNG,png);
+  await guestEval(first.id,"window.pharaShell.reportContext({signedIn:true,spaceId:9,title:'Alpha Space',emoji:'📁'})");
+  await waitFor(()=>shell.locator(".native-tab-emoji").count().then(n=>n===0));
+  console.log("PASS real Electron native custom emoji thumbnail and Unicode fallback");
   await shell.locator("#add-tab").click();const alpha=await guestFor(a,2);const second=alpha.find(g=>g.id!==first.id);await waitFor(()=>guestEval(second.id,"window.__bridge"));assert.equal(await guestEval(second.id,"localStorage.getItem('canary')"),"Alpha");
   console.log("Adding Beta");await add(b);console.log("Beta opened");const beta=(await guestFor(b,1))[0];assert.equal(await guestEval(beta.id,"localStorage.getItem('canary')"),"Beta");
   assert.equal(await shell.locator("#tab-strip .tab").count(),1,"foreign tabs are not mixed into current server");

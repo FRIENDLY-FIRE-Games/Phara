@@ -26,6 +26,28 @@ final class NativeProtocol {
             return url.toASCIIString();
         }catch(Exception invalid){return null;}
     }
+    // A native icon is a tiny in-memory PNG, never a URL or arbitrary image format.
+    static byte[] emojiPNG(String raw){
+        if(raw==null||raw.length()>8192||!raw.matches("[A-Za-z0-9+/]+={0,2}"))return null;
+        final byte[] data;
+        try{data=java.util.Base64.getDecoder().decode(raw);}catch(IllegalArgumentException invalid){return null;}
+        if(!java.util.Base64.getEncoder().encodeToString(data).equals(raw)||data.length<45)return null;
+        java.nio.ByteBuffer bytes=java.nio.ByteBuffer.wrap(data);
+        if(bytes.getLong(0)!=0x89504E470D0A1A0AL)return null;
+        boolean header=false,image=false;
+        for(int offset=8;offset+12<=data.length;){
+            int length=bytes.getInt(offset);if(length<0||length>data.length-offset-12)return null;
+            int end=offset+12+length;
+            String type=new String(data,offset+4,4,java.nio.charset.StandardCharsets.US_ASCII);
+            switch(type){case "IHDR":case "IDAT":case "IEND":case "sRGB":case "pHYs":case "gAMA":case "cHRM":case "PLTE":case "tRNS":break;default:return null;}
+            if(!header){if(!"IHDR".equals(type)||length!=13||bytes.getInt(offset+8)!=32||bytes.getInt(offset+12)!=32||data[offset+16]!=8)return null;header=true;}
+            else if("IHDR".equals(type))return null;
+            if("IDAT".equals(type))image=true;
+            if("IEND".equals(type))return length==0&&end==data.length&&image?data:null;
+            offset=end;
+        }
+        return null;
+    }
     static boolean profileSupported(boolean multiple,String origin,String profile){
         return "legacy".equals(profile)?ServerAddress.OFFICIAL.equals(origin):multiple&&profile!=null&&profile.startsWith("phara-")&&ServerAddress.validId(profile.substring(6));
     }

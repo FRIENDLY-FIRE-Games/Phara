@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -78,6 +81,7 @@ public final class MainActivity extends Activity {
         volatile long generation;
         volatile boolean signedIn;
         boolean started,failed,knownContext;
+        String emojiPNG="";Bitmap emojiBitmap;
         JavaScriptReplyProxy shell;
         String pending;
         Consumer<Boolean> leave;
@@ -92,9 +96,10 @@ public final class MainActivity extends Activity {
             };
         }
         void invalidate() {
-            generation++;signedIn=false;knownContext=false;shell=null;
+            generation++;signedIn=false;knownContext=false;shell=null;clearEmoji();
             completeLeave(false);
         }
+        void clearEmoji(){emojiPNG="";emojiBitmap=null;}
         void completeLeave(boolean result) {
             Consumer<Boolean> callback=leave;leave=null;pending=null;
             if(callback!=null)callback.accept(result);
@@ -154,8 +159,10 @@ public final class MainActivity extends Activity {
         for(NativeRegistry.Tab tab:server.tabs) {
             LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
             boolean active=tab.id.equals(server.activeTab);row.setBackgroundColor(active?Color.rgb(55,58,66):BAR);
-            String title=tab.emoji.isEmpty()?tab.title:tab.emoji+" "+tab.title;
+            LiveTab item=live.get(tab.id);Bitmap icon=item!=null&&item.signedIn?item.emojiBitmap:null;
+            String title=icon!=null||tab.emoji.isEmpty()?tab.title:tab.emoji+" "+tab.title;
             Button label=button(title,"Открыть "+tab.title);label.setTextSize(13);label.setMaxWidth(dp(190));label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setEnabled(!preparing&&!probing&&!installGuard);
+            if(icon!=null){BitmapDrawable drawable=new BitmapDrawable(getResources(),icon);drawable.setBounds(0,0,dp(17),dp(17));label.setCompoundDrawablesRelative(drawable,null,null,null);label.setCompoundDrawablePadding(dp(5));}
             label.setOnClickListener(v->activate(server,tab));row.addView(label,new LinearLayout.LayoutParams(-2,dp(40)));
             Button close=button("×","Закрыть "+tab.title);close.setEnabled(!preparing&&!probing&&!installGuard);close.setTextSize(17);close.setOnClickListener(v->closeTab(server,tab));row.addView(close,new LinearLayout.LayoutParams(dp(35),dp(40)));
             tabs.addView(row,new LinearLayout.LayoutParams(-2,dp(40)));
@@ -306,19 +313,21 @@ public final class MainActivity extends Activity {
     private static JSONObject newMessage(String action){try{return new JSONObject().put("action",action);}catch(Exception ignored){return new JSONObject();}}
     private boolean send(LiveTab tab,JSONObject message){try{if(!tab.alive||tab.shell==null)return false;tab.shell.postMessage(message.toString());return true;}catch(Exception ignored){return false;}}
     private void handleShell(LiveTab item,String data,JavaScriptReplyProxy reply){
-        if(data==null||data.length()>4096)return;
+        if(data==null||data.length()>12000)return;
         try {
-            JSONObject request=new JSONObject(data);String action=request.optString("action");
+            JSONObject request=new JSONObject(data);String action=request.optString("action");if(data.length()>4096&&!"context".equals(action))return;
             if("context".equals(action)){
                 JSONObject context=request.getJSONObject("context");if(!(context.opt("signedIn") instanceof Boolean))return;
                 boolean now=context.getBoolean("signedIn");
                 boolean newLogin=item.knownContext&&!item.signedIn&&now;
                 if(item.knownContext&&item.signedIn&&!now)item.generation++;
                 item.shell=reply;item.signedIn=now;item.knownContext=true;
-                if(newLogin)for(LiveTab other:live.values())if(other!=item&&other.server==item.server){other.generation++;send(other,newMessage("sessionInvalidated"));}
+                if(newLogin)for(LiveTab other:live.values())if(other!=item&&other.server==item.server){other.generation++;other.clearEmoji();send(other,newMessage("sessionInvalidated"));}
                 item.tab.title=item.signedIn?ServerProbe.label(context.optString("title"),"Новая вкладка"):"Вход";
                 if(item.signedIn)item.tab.spaceId=Math.max(0,context.optLong("spaceId",0));
                 item.tab.emoji=item.signedIn?NativeRegistry.boundedEmoji(context.optString("emoji")):"";
+                String png=item.signedIn&&item.tab.spaceId>0?context.optString("emojiPNG"):"";
+                if(!png.equals(item.emojiPNG)){item.clearEmoji();byte[] valid=NativeProtocol.emojiPNG(png);if(valid!=null){Bitmap decoded=BitmapFactory.decodeByteArray(valid,0,valid.length);if(decoded!=null&&decoded.getWidth()==32&&decoded.getHeight()==32){item.emojiPNG=png;item.emojiBitmap=decoded;}}}
                 if(item.tab.spaceId>0)item.tab.directory=false;save();if(item.server.id.equals(registry.active))renderToolbar();
             }else if("prepareLeaveResult".equals(action)){
                 if(item.shell!=null&&item.pending!=null&&item.pending.equals(request.optString("id"))&&request.opt("allowed") instanceof Boolean)item.completeLeave(request.getBoolean("allowed"));
@@ -329,8 +338,9 @@ public final class MainActivity extends Activity {
             }else if("openExternal".equals(action)){
                 openExternal(item,request.optString("url"));
             }else if("sessionEnded".equals(action)&&item.shell!=null){
-                item.signedIn=false;item.generation++;save();
-                for(LiveTab other:live.values())if(other!=item&&other.server==item.server){other.generation++;send(other,newMessage("sessionInvalidated"));}
+                item.signedIn=false;item.generation++;item.clearEmoji();save();
+                for(LiveTab other:live.values())if(other!=item&&other.server==item.server){other.generation++;other.clearEmoji();send(other,newMessage("sessionInvalidated"));}
+                if(item.server.id.equals(registry.active))renderToolbar();
             }
         }catch(Exception ignored){/* Reject unexpected guest inputs. */}
     }

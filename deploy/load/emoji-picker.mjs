@@ -17,9 +17,14 @@ function sql(statement){
   return result.stdout.trim();
 }
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
-async function session(token,viewport={width:1280,height:850}){
+async function session(token,viewport={width:1280,height:850},bridge){
   const context=await browser.newContext({viewport});
   await context.addCookies([{name:"phara_session",value:token,url:origin,httpOnly:true,sameSite:"Strict"}]);
+  if(bridge)await context.addInitScript(kind=>{
+    const test=window.__emojiNative={contexts:[]};
+    if(kind==="desktop")window.pharaShell={reportContext(value){test.contexts.push(value);},onPrepareLeave(){},onSessionInvalidated(callback){test.invalidate=callback;},onCheckUpdates(){},prepareSessionEnd(){return Promise.resolve(true);},sessionEnded(){}};
+    else window.pharaShellAndroid={postMessage(text){const request=JSON.parse(text);if(request.action==="context")test.contexts.push(request.context);}};
+  },bridge);
   const page=await context.newPage();page.setDefaultTimeout(15000);
   await page.goto(origin+"/?space=2");await page.locator("#account:not([hidden])").waitFor();
   return {context,page};
@@ -104,6 +109,17 @@ try{
   await page.locator('[data-space-emoji="2"] img.phara-custom-emoji').waitFor();
   await other.reload();await other.locator("#account:not([hidden])").waitFor();
   await other.waitForFunction(id=>{const img=document.querySelector("#current-space-emoji img");return img?.src.endsWith("/api/emojis/"+id+"/image")&&img.complete&&img.naturalWidth===128;},uploaded);
+  for(const kind of ["desktop","android"]){
+    const native=await session(editor.token,{width:800,height:650},kind);
+    try{
+      await native.page.waitForFunction(()=>window.__emojiNative.contexts.at(-1)?.emojiPNG);
+      const data=await native.page.evaluate(()=>window.__emojiNative.contexts.at(-1).emojiPNG);
+      const png=Buffer.from(data,"base64");assert.ok(data.length<=8192);assert.equal(png.readUInt32BE(16),32);assert.equal(png.readUInt32BE(20),32);
+      await native.context.clearCookies({name:"phara_session"});
+      await native.page.evaluate(kind=>{if(kind==="desktop")window.__emojiNative.invalidate();else window.pharaShellAndroid.onmessage({data:JSON.stringify({action:"sessionInvalidated"})});},kind);
+      await native.page.waitForFunction(()=>window.__emojiNative.contexts.at(-1)?.signedIn===false&&!window.__emojiNative.contexts.at(-1)?.emojiPNG);
+    }finally{await native.context.close();}
+  }
   picker=await open(page);await picker.getByRole("button",{name:"Свои эмодзи",exact:true}).click();
   await picker.getByRole("button",{name:"Управление эмодзи",exact:true}).click();
   await picker.getByLabel("Имя "+slug,{exact:true}).fill(slug+"_new");
@@ -124,7 +140,7 @@ try{
     await small.waitFor({state:"detached"});
     await phone.page.locator("#space-emoji-dialog").waitFor();
   }finally{await phone.context.close();}
-  console.log("PASS bilingual emoji picker, skin tones, recents, keyboard and mobile; custom upload, private categories, shared persistent icon, rename and archive across browser sessions");
+  console.log("PASS bilingual emoji picker, skin tones, recents, keyboard and mobile; custom upload, private categories, shared persistent icon, rename and archive across browser sessions, memory-only native thumbnail and logout cleanup");
 } finally {
   if(owner){
     if(original!==undefined)await request(owner.page,"PUT","/api/spaces/2/emoji",{emoji:original});

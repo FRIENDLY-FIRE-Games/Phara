@@ -38,7 +38,8 @@ async function choosePanel(next){
 }
 function button(text,classes,action,label){const element=document.createElement("button");element.type="button";element.textContent=text;element.className=classes;if(label)element.setAttribute("aria-label",label);element.addEventListener("click",()=>void run(action));return element;}
 const tabById=(server,id)=>server?.tabs.find(tab=>tab.id===id);
-const tabCaption=tab=>`${tab?.emoji?tab.emoji+" ":""}${tab?.title||"Новое пространство"}`;
+const tabCaption=tab=>`${tab?.emoji&&!tab.emojiPNG?tab.emoji+" ":""}${tab?.title||"Новое пространство"}`;
+function addTabIcon(control,tab){if(tab?.emojiPNG){const image=document.createElement("img");image.className="native-tab-emoji";image.src="data:image/png;base64,"+tab.emojiPNG;image.alt="";image.draggable=false;control.prepend(image);}}
 const focusedGroup=server=>server?.geometry?.groups.find(group=>group.tabs.includes(server.activeTabId));
 function rectStyle(element,rect){element.style.left=`${rect.x}px`;element.style.top=`${rect.y}px`;element.style.width=`${rect.width}px`;element.style.height=`${rect.height}px`;}
 function renderTab(server,group,tab){
@@ -47,7 +48,7 @@ function renderTab(server,group,tab){
   const grip=button("⋮⋮","tab-grip",async()=>{await api.selectTab(server.id,tab.id);await choosePanel("layout");},`Переместить ${caption}`);
   grip.title="Перетащите вкладку в другую область";grip.dataset.dockTab=tab.id;grip.disabled=state.busy;
   const select=button(caption,"tab-select",async()=>{await choosePanel(null);await api.selectTab(server.id,tab.id);},caption);
-  select.setAttribute("role","tab");select.setAttribute("aria-selected",String(selected));select.title=caption;select.disabled=state.busy;
+  addTabIcon(select,tab);select.setAttribute("role","tab");select.setAttribute("aria-selected",String(selected));select.title=caption;select.disabled=state.busy;
   const close=button("×","tab-close",async()=>{await choosePanel(null);await api.closeTab(server.id,tab.id);},`Закрыть ${caption}`);close.disabled=state.busy;
   row.append(grip,select);
   if(!group.primary){const back=button("↖","tab-undock",()=>moveBack(server,tab),`Вернуть ${caption} в верхние вкладки`);back.title="Вернуть в верхние вкладки";back.disabled=state.busy;row.append(back);}
@@ -95,7 +96,7 @@ function renderLayoutPanel(server){
     const label=group.primary?"Верхние вкладки":tabCaption(tabById(server,group.activeTabId));
     const option=document.createElement("option");option.value=group.id;option.textContent=label;target.append(option);
     const row=document.createElement("div");row.className="layout-group-row";const name=document.createElement("strong");name.textContent=label;row.append(name);
-    for(const id of group.tabs){const tab=tabById(server,id);if(tab){const control=button(tabCaption(tab),`quiet${id===server.activeTabId?" selected":""}`,async()=>{await choosePanel(null);await api.selectTab(server.id,id);});control.disabled=state.busy;row.append(control);}}
+    for(const id of group.tabs){const tab=tabById(server,id);if(tab){const control=button(tabCaption(tab),`quiet${id===server.activeTabId?" selected":""}`,async()=>{await choosePanel(null);await api.selectTab(server.id,id);});addTabIcon(control,tab);control.disabled=state.busy;row.append(control);}}
     groups.append(row);
   }
   const group=focusedGroup(server),index=group?.tabs.indexOf(server.activeTabId)??-1;

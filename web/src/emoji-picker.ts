@@ -5,17 +5,19 @@ type CustomEmoji = { id: string; name: string; canManage: boolean; archived: boo
 type Category = { id: string; name: string; items: string[] };
 type Catalog = { custom: CustomEmoji[]; categories: Category[]; recent: {value:string;uses:number}[]; tone:number };
 type Choice = { value: string; label: string; keywords?: string; custom?: CustomEmoji };
-export type EmojiPickerOptions = { anchor: HTMLElement; api: EmojiAPI; accountId?:number; onSelect(value:string):void };
+export type EmojiPickerOptions = { anchor: HTMLElement; api: EmojiAPI; accountId?:number; onSelect(value:string):void; onClose?(focus:boolean):void };
 
 const tokenPattern = /^:emoji:([A-Za-z0-9_-]{22}):$/;
 export const isCustomEmoji = (value:string) => tokenPattern.test(value);
+export const emojiTokens = (text:string) => text.matchAll(/:emoji:([A-Za-z0-9_-]{22}):/g);
 const token = (id:string) => ":emoji:" + id + ":";
+export const emojiImageURL=(value:string)=>{const match=tokenPattern.exec(value);return match?"/api/emojis/"+match[1]+"/image":undefined;};
 export function emojiImage(value:string, label = "Пользовательский эмодзи") {
-  const match=tokenPattern.exec(value);
-  if (!match) return undefined;
+  const url=emojiImageURL(value);
+  if (!url) return undefined;
   const image=document.createElement("img");
   image.className="phara-custom-emoji";
-  image.src="/api/emojis/"+match[1]+"/image";
+  image.src=url;
   image.alt=label;
   image.loading="lazy";
   image.decoding="async";
@@ -27,7 +29,7 @@ export function renderEmoji(target:HTMLElement,value:string,label?:string) {
 }
 export function appendEmojiText(target:HTMLElement|DocumentFragment,text:string) {
   let index=0;
-  for (const match of text.matchAll(/:emoji:([A-Za-z0-9_-]{22}):/g)) {
+  for (const match of emojiTokens(text)) {
     target.append(document.createTextNode(text.slice(index,match.index)),emojiImage(match[0])!);
     index=match.index!+match[0].length;
   }
@@ -71,7 +73,7 @@ function choiceFor(item:UnicodeEmoji, tone:number):Choice[] {
 function customChoice(item:CustomEmoji):Choice {return {value:token(item.id),label:":"+item.name+":",keywords:item.name,custom:item};}
 let currentClose:((focus?:boolean)=>void)|undefined;
 export function closeEmojiPicker(){currentClose?.(false);}
-export function openEmojiPicker({anchor,api,onSelect}:EmojiPickerOptions):()=>void {
+export function openEmojiPicker({anchor,api,onSelect,onClose}:EmojiPickerOptions):()=>void {
   // A single popover works in the workspace, a modal form, or a compact editor.
   currentClose?.(false);
   let live=true,busy=false;
@@ -101,6 +103,7 @@ export function openEmojiPicker({anchor,api,onSelect}:EmojiPickerOptions):()=>vo
     if(typeof root.hidePopover==="function"&&root.matches(":popover-open"))root.hidePopover();
     root.remove();anchor.setAttribute("aria-expanded","false");
     if(focus&&anchor.isConnected)anchor.focus({preventScroll:true});
+    onClose?.(focus);
   }
   currentClose=close;
   function outside(event:PointerEvent){if(event.target instanceof Node&&!root.contains(event.target)&&!anchor.contains(event.target))close(false);}
