@@ -194,6 +194,7 @@ jobs:
 
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/document-folders-search.mjs
+            node deploy/load/document-tree.mjs
 
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/collaborative-history.mjs

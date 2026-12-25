@@ -123,7 +123,7 @@ func visibleParentDocument(ctx context.Context, tx pgx.Tx, spaceID, accountID in
 func lockLibraryTree(ctx context.Context, tx pgx.Tx, spaceID int64) error {
 	// A separate advisory lock serializes structural mutations in one space;
 	// policy locks still serialize member/grant changes independently.
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('phara-library-tree:'||$1::text,0))`, spaceID)
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('phara-library-tree:'||$1::bigint::text,0))`, spaceID)
 	return err
 }
 func (s *Service) registerLibraryTree(mux *http.ServeMux) {
@@ -195,7 +195,7 @@ func (s *Service) libraryTreePath(w http.ResponseWriter, r *http.Request, accoun
 	var result []libraryTreeNode
 	ctx := r.Context()
 	err = s.withLibraryRole(ctx, accountID, spaceID, false, func(tx pgx.Tx, role string) error {
-		rows, e := tx.Query(ctx, visibleLibraryTree+`, path AS (SELECT n.*,0 AS depth FROM tree_nodes n WHERE n.kind=$4 AND n.id=$5 UNION ALL SELECT n.*,p.depth+1 FROM path p JOIN tree_nodes n ON n.kind=p.parent_kind AND n.id=p.parent_id WHERE p.depth<128) SELECT `+treeNodeColumns+` FROM path n `+treeNodeJoin+`ORDER BY n.depth DESC`, spaceID, accountID, role == "editor", node.Kind, node.ID)
+		rows, e := tx.Query(ctx, visibleLibraryTree+`, path AS (SELECT n.*,0 AS depth,ARRAY[n.kind||':'||n.id::text] AS visited FROM tree_nodes n WHERE n.kind=$4 AND n.id=$5 UNION ALL SELECT n.*,p.depth+1,p.visited||(n.kind||':'||n.id::text) FROM path p JOIN tree_nodes n ON n.kind=p.parent_kind AND n.id=p.parent_id WHERE NOT (n.kind||':'||n.id::text)=ANY(p.visited)) SELECT `+treeNodeColumns+` FROM path n `+treeNodeJoin+`ORDER BY n.depth DESC`, spaceID, accountID, role == "editor", node.Kind, node.ID)
 		if e != nil {
 			return e
 		}
