@@ -104,7 +104,7 @@ func checkTaskFieldFilters(ctx context.Context, tx pgx.Tx, spaceID int64, filter
 }
 
 func listTaskEmployeeFilterOptions(ctx context.Context, tx pgx.Tx, spaceID int64) ([]taskChoiceOption, error) {
-	rows, err := tx.Query(ctx, `SELECT DISTINCT a.id,a.email FROM phara_task_fields f
+	rows, err := tx.Query(ctx, `SELECT DISTINCT a.id,a.email,phara_space_person_json(f.space_id,a.id) FROM phara_task_fields f
 		JOIN phara_task_employee_values v ON v.field_id=f.id
 		JOIN phara_tasks t ON t.id=v.task_id AND t.space_id=f.space_id
 		JOIN phara_accounts a ON a.id=v.account_id
@@ -114,7 +114,7 @@ func listTaskEmployeeFilterOptions(ctx context.Context, tx pgx.Tx, spaceID int64
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (taskChoiceOption, error) {
 		var option taskChoiceOption
-		err := row.Scan(&option.ID, &option.Name)
+		err := row.Scan(&option.ID, &option.Name, &option.Person)
 		return option, err
 	})
 }

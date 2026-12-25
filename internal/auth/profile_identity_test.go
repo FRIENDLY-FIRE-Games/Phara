@@ -7,6 +7,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"testing"
+	"time"
 )
 
 func TestNormalizeProfile(t *testing.T) {
@@ -52,5 +53,21 @@ func TestNormalizeAvatar(t *testing.T) {
 	}
 	if _, err := normalizeAvatar([]byte("<svg xmlns='http://www.w3.org/2000/svg'/>")); err == nil {
 		t.Fatal("SVG accepted")
+	}
+}
+
+func TestPeopleRateLimiter(t *testing.T) {
+	var lim peopleRateLimiter
+	now := time.Now()
+	for i := 0; i < 120; i++ {
+		if !lim.allow(1, now) {
+			t.Fatal(i)
+		}
+	}
+	if lim.allow(1, now) || !lim.allow(2, now) {
+		t.Fatal("rate limit not scoped")
+	}
+	if !lim.allow(1, now.Add(time.Minute)) {
+		t.Fatal("rate limit not reset")
 	}
 }

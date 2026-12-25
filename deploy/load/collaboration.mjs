@@ -78,7 +78,7 @@ try {
   await append(a.page, first);
   await saved(a.page);
   await contains(b.page, first);
-  await a.page.locator("#document-editors").filter({ hasText: editors[1].email }).waitFor();
+  await a.page.locator("#document-editors").filter({ hasText: editors[1].email.split("@")[0] }).waitFor();
   assert.equal(await a.page.locator("#document-mode").isEnabled(), false);
   console.log("PASS two editors share insertions; active peer prevents mode change");
 

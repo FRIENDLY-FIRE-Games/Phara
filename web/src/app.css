@@ -1590,3 +1590,6 @@ code {
 .document-person-mention { display: inline-flex; align-items: center; gap: .28em; vertical-align: middle; padding: 0 .35em; border-radius: .35em; color: var(--accent, #76a3ed); background: color-mix(in srgb, currentColor 12%, transparent); font-size: .95em; white-space: nowrap; }
 .document-person-mention .person-avatar { width: 1.3em; height: 1.3em; font-size: .8em; }
 .document-person-picker { position: fixed !important; z-index: 1000; width: min(300px, calc(100vw - 16px)); max-height: min(280px, 40vh); overflow-y: auto; }
+
+.document-person-presence { display:inline-flex; align-items:center; gap:.3rem; }
+.document-person-presence .person-avatar { inline-size:1.35rem; block-size:1.35rem; }

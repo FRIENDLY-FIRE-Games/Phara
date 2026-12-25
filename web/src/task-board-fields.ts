@@ -4,7 +4,7 @@ import type { Request } from "./library.js";
 import type { Card } from "./tasks.js";
 import type { BoardStatus } from "./task-board.js";
 import { taskAssignee, assigneeOptionLabel, taskStatusBadge, taskTypeIcon } from "./task-presentation.js";
-import { taskCheckboxLabel, taskDateLabel, taskFieldInputs, type TaskField, type TaskFieldValue, type TypedFieldValue } from "./task-fields.js";
+import { taskCheckboxLabel, taskChoiceLabel, taskDateLabel, taskFieldInputs, type TaskField, type TaskFieldValue, type TypedFieldValue } from "./task-fields.js";
 import { setupTaskParentPicker, taskReferenceLabel, type TaskReference } from "./task-hierarchy.js";
 
 export type BoardSettings = { fields: string[]; version: number };
@@ -164,7 +164,7 @@ export function setupBoardCardFields(api:Request,save:(card:Card,change:BoardCha
       const node=document.createElement("div"),inputs=taskFieldInputs(node);
       const known=byID.get(field.id);
       inputs.render([{...field,...known,type:field.type,value,options:field.type==="employee"
-        ? (data?.assignees??[]).map(person=>({id:person.id,name:person.email}))
+        ? (data?.assignees??[]).map(person=>({id:person.id,name:person.email,person:person.person}))
         : known?.options??field.options}]);
       return {node,read:()=>({body:{[valueKey[field.type]]:inputs.values(field.type)}})};
     }
@@ -172,7 +172,7 @@ export function setupBoardCardFields(api:Request,save:(card:Card,change:BoardCha
       const known=byID.get(field.id);
       if(Array.isArray(value)){
         const options=known?.options??field.options??[];
-        return value.map(id=>options.find(option=>option.id===id)?.name??String(id)).join(", ")||"—";
+        return value.map(id=>{const option=options.find(option=>option.id===id);return option?taskChoiceLabel(option):String(id);}).join(", ")||"—";
       }
       if(!value)return "—";
       if(field.type==="date")return taskDateLabel(value);

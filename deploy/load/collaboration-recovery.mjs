@@ -191,7 +191,7 @@ try {
   console.log("PASS lost acknowledgement causes idempotent retry without duplicate content");
 
   // Wait for the real server's detection deadline and test the transition gate.
-  await a.page.locator("#document-editors").filter({ hasText: editors[1].email }).waitFor();
+  await a.page.locator("#document-editors").filter({ hasText: editors[1].email.split("@")[0] }).waitFor();
   await b.context.setOffline(true);
   await b.page.locator("#document-status").filter({ hasText: "Связь потеряна" }).waitFor();
   await append(b.page, "OfflineChooseThis");

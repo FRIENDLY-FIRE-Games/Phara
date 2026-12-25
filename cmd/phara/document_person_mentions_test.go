@@ -136,6 +136,7 @@ func TestDocumentPersonMentionsAPI(t *testing.T) {
 	}
 	request(2, "PUT", path+"/draft", draft(4, scope, 0, 1), 400)
 	request(2, "PUT", path+"/draft", draft(3, "11111111-2222-3333-4444-555555555555", 0, 1), 400)
+	request(2, "PUT", path+"/draft", strings.Replace(draft(3, scope, 0, 1), `"handleSnapshot":"reader"`, `"handleSnapshot":"forged"`, 1), 400)
 	request(2, "PUT", path+"/draft", draft(3, scope, 0, 1), 200)
 	send(2, "PUT", path+"/draft", draft(3, scope, 0, 2), "application/json", false, 409)
 	request(3, "GET", path, "", 404)
@@ -145,19 +146,24 @@ func TestDocumentPersonMentionsAPI(t *testing.T) {
 		ID         int64
 		DocumentID int64
 		ReadAt     *time.Time
-	} { var x struct {
-		Notifications []struct {
-			Source     string
-			ID         int64
-			DocumentID int64
-			ReadAt     *time.Time
+	} {
+		var x struct {
+			Notifications []struct {
+				Source     string
+				ID         int64
+				DocumentID int64
+				ReadAt     *time.Time
+			}
 		}
-	}; if err := json.Unmarshal(request(actor, "GET", "/api/content-notifications", "", 200), &x); err != nil {
-		t.Fatal(err)
-	}; return x.Notifications }
+		if err := json.Unmarshal(request(actor, "GET", "/api/content-notifications", "", 200), &x); err != nil {
+			t.Fatal(err)
+		}
+		return x.Notifications
+	}
 	if len(inbox(3)) != 0 {
 		t.Fatal("private draft emitted a notification")
 	}
+	request(3, "PUT", "/api/auth/profile", `{"handle":"reader.temporary","displayName":"Temporary Reader","version":1}`, 200)
 	p := decode(request(2, "POST", path+"/publish", `{"revision":2,"baseVersion":0,"generation":1}`, 200))
 	if p.Version != 1 {
 		t.Fatalf("version %d", p.Version)
@@ -172,7 +178,7 @@ func TestDocumentPersonMentionsAPI(t *testing.T) {
 	if err = json.Unmarshal(request(3, "GET", path+"/people?ids=3,4", "", 200), &result); err != nil || len(result.People) != 1 || result.People["3"].ID != 3 {
 		t.Fatalf("invalid scoped resolution %+v %v", result, err)
 	}
-	request(3, "PUT", "/api/auth/profile", `{"handle":"renamed.reader","displayName":"Renamed Reader","version":1}`, 200)
+	request(3, "PUT", "/api/auth/profile", `{"handle":"renamed.reader","displayName":"Renamed Reader","version":2}`, 200)
 	result.People = nil
 	if err = json.Unmarshal(request(2, "GET", path+"/people?ids=3", "", 200), &result); err != nil || result.People["3"].DisplayName != "Renamed Reader" {
 		t.Fatalf("rename not reflected %+v %v", result, err)
@@ -214,11 +220,12 @@ func TestDocumentPersonMentionsAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	saveShared(body(3, scope))
+	sharedBody := strings.Replace(body(3, scope), `"handleSnapshot":"reader"`, `"handleSnapshot":"renamed.reader"`, 1)
+	saveShared(sharedBody)
 	if len(inbox(3)) != 2 {
 		t.Fatal("collaborative mention not delivered")
 	}
-	saveShared(strings.Replace(body(3, scope), `"content":[{"type":"userMention"`, `"content":[{"type":"text","text":"Hello"},{"type":"userMention"`, 1))
+	saveShared(strings.Replace(sharedBody, `"content":[{"type":"userMention"`, `"content":[{"type":"text","text":"Hello"},{"type":"userMention"`, 1))
 	if len(inbox(3)) != 2 {
 		t.Fatal("coalesced checkpoint duplicated mention")
 	}

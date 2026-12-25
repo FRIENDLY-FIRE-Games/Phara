@@ -78,6 +78,7 @@ type taskVersion struct {
 	StatusID          int64                  `json:"statusId"`
 	Status            string                 `json:"status"`
 	Author            string                 `json:"author"`
+	AuthorPerson      *PersonRef             `json:"authorPerson"`
 	Agent             bool                   `json:"agent,omitempty"`
 	CreatedAt         time.Time              `json:"createdAt"`
 	AssigneeEmail     *string                `json:"assigneeEmail"`
@@ -346,7 +347,7 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			for _, editor := range editors {
-				result.EmployeeOptions = append(result.EmployeeOptions, taskChoiceOption{ID: editor.ID, Name: editor.Email})
+				result.EmployeeOptions = append(result.EmployeeOptions, taskChoiceOption{ID: editor.ID, Name: editor.Email, Person: editor.Person})
 			}
 		} else if result.Role == "reader" && len(result.EmployeeFields) != 0 {
 			result.EmployeeOptions, err = listTaskEmployeeFilterOptions(ctx, tx, spaceID)
@@ -660,10 +661,10 @@ func loadTaskDetail(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64
 			return result, err
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT v.version, v.title, v.status_id, v.status, a.email, v.agent_job_id IS NOT NULL, v.created_at,
+	rows, err := tx.Query(ctx, `SELECT v.version, v.title, v.status_id, v.status, a.email, phara_space_person_json($4,v.author_id), v.agent_job_id IS NOT NULL, v.created_at,
 			v.assignee_email, v.document_change, v.archive_change, v.parent_change, v.dependency_change, v.date_changes, v.text_changes, v.number_changes, v.checkbox_changes, v.list_changes, v.employee_changes, `+taskCopyHistoryColumn+`, v.attachment_change, v.description_change, v.timeline_change
 			FROM phara_task_versions v JOIN phara_accounts a ON a.id=v.author_id`+taskCopyHistoryJoins+`
-			WHERE v.task_id=$1 AND v.version<=$2 ORDER BY v.version DESC`, id, card.Version, accountID)
+			WHERE v.task_id=$1 AND v.version<=$2 ORDER BY v.version DESC`, id, card.Version, accountID, spaceID)
 	if err != nil {
 		return result, err
 	}

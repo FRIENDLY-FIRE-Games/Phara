@@ -1,3 +1,4 @@
+import { personLabel,personAvatar,type PersonRef } from "./person.js";
 import { Editor, type JSONContent } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import {
@@ -602,14 +603,19 @@ export class Library {
     try {
       const client = doc.collaboration?.clientId;
       const query = client ? `?client=${client}` : "";
-      const others = await this.api<{ email: string; waitUntil?: string }[]>(`${this.documentPath(doc)}/editors${query}`);
+      const others = await this.api<{ email: string; waitUntil?: string;person?:PersonRef|null }[]>(`${this.documentPath(doc)}/editors${query}`);
       if (this.current !== doc) return;
       doc.waiting = Boolean(others.length);
-      const labels = others.map(({ email, waitUntil }) => waitUntil
-        ? `${email} (потеряна связь, ожидание до ${new Date(waitUntil).toLocaleTimeString("ru")})`
-        : email);
-      editors.textContent = labels.length ? `Другие редакторы: ${labels.join(", ")}` : "";
-      editors.hidden = !labels.length;
+      editors.replaceChildren();
+      if(others.length)editors.append("Другие редакторы: ");
+      others.forEach(({email,person,waitUntil},index)=>{
+        if(index)editors.append(", ");
+        const row=document.createElement("span");row.className="document-person-presence";
+        const label=personLabel(person,email);
+        row.append(personAvatar(person,label),waitUntil?`${label} (потеряна связь, ожидание до ${new Date(waitUntil).toLocaleTimeString("ru")})`:label);
+        editors.append(row);
+      });
+      editors.hidden=!others.length;
     } catch {
       if (this.current !== doc) return;
       doc.waiting = true;

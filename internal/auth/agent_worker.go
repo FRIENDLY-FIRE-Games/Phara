@@ -459,7 +459,7 @@ func (q *agentQueue) saveAgentDocument(ctx context.Context, tx pgx.Tx, claim age
 		if err := validateLinkTargets(ctx, tx, actor, claim.document, current.Version, refs.Mentions); err != nil {
 			return 0, err
 		}
-		if err := validateDocumentPeople(ctx, tx, claim.space, claim.document, current.Version, refs.PersonMentions, nil); err != nil {
+		if err := validateDocumentPeople(ctx, tx, claim.space, claim.document, current.Version, refs.PersonMentions, nil, true); err != nil {
 			return 0, err
 		}
 		next := documentDetail{ID: claim.document, Version: version,

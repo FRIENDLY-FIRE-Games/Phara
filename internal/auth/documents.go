@@ -233,7 +233,7 @@ func writeDocumentDraft(ctx context.Context, tx pgx.Tx, accountID, spaceID, id i
 	if err := validateLinkTargets(ctx, tx, accountID, id, version, refs.Mentions); err != nil {
 		return 0, err
 	}
-	if err := validateDocumentPeople(ctx, tx, spaceID, id, version, refs.PersonMentions, draft); err != nil {
+	if err := validateDocumentPeople(ctx, tx, spaceID, id, version, refs.PersonMentions, draft, false); err != nil {
 		return 0, err
 	}
 	base := *input.BaseVersion
@@ -361,7 +361,7 @@ func publishDraft(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64, 
 	if err := validateLinkTargets(ctx, tx, accountID, id, version, refs.Mentions); err != nil {
 		return result, nil, err
 	}
-	if err := validateDocumentPeople(ctx, tx, spaceID, id, version, refs.PersonMentions, nil); err != nil {
+	if err := validateDocumentPeople(ctx, tx, spaceID, id, version, refs.PersonMentions, draft, true); err != nil {
 		return result, nil, err
 	}
 	result.Version = version + 1

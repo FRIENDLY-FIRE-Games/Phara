@@ -19,12 +19,13 @@ var (
 const historyPageSize = 50
 
 type versionSummary struct {
-	Version      int64     `json:"version"`
-	Title        string    `json:"title"`
-	Author       string    `json:"author"`
-	PublishedAt  time.Time `json:"publishedAt"`
-	RestoredFrom *int64    `json:"restoredFrom,omitempty"`
-	AgentJobID   *int64    `json:"agentJobId,omitempty"`
+	Version      int64      `json:"version"`
+	Title        string     `json:"title"`
+	Author       string     `json:"author"`
+	AuthorPerson *PersonRef `json:"authorPerson"`
+	PublishedAt  time.Time  `json:"publishedAt"`
+	RestoredFrom *int64     `json:"restoredFrom,omitempty"`
+	AgentJobID   *int64     `json:"agentJobId,omitempty"`
 }
 
 type historyPage struct {
@@ -70,11 +71,11 @@ func (s *Service) listVersions(w http.ResponseWriter, r *http.Request, accountID
 			return err
 		}
 		result.CanRestore = canRestoreDocument(account, ownerID)
-		rows, err := tx.Query(ctx, `SELECT v.version, v.title, COALESCE(service.name,a.email), v.published_at, v.restored_from,v.agent_job_id
+		rows, err := tx.Query(ctx, `SELECT v.version, v.title, COALESCE(service.name,a.email), phara_space_person_json($5,v.author_id), v.published_at, v.restored_from,v.agent_job_id
 			FROM phara_document_versions v JOIN phara_accounts a ON a.id=v.author_id
 			LEFT JOIN phara_service_accounts service ON service.account_id=a.id
 			WHERE v.document_id=$1 AND v.version<=$2 AND ($3::bigint=0 OR v.version<$3)
-			ORDER BY v.version DESC LIMIT $4`, id, result.CurrentVersion, before, historyPageSize+1)
+			ORDER BY v.version DESC LIMIT $4`, id, result.CurrentVersion, before, historyPageSize+1, spaceID)
 		if err != nil {
 			return err
 		}
@@ -105,14 +106,14 @@ func (s *Service) readVersion(w http.ResponseWriter, r *http.Request, accountID,
 	}
 	ctx := r.Context()
 	err := s.withLibraryRole(ctx, accountID, spaceID, false, func(tx pgx.Tx, _ string) error {
-		err := tx.QueryRow(ctx, `SELECT v.version, v.title, COALESCE(service.name,a.email), v.published_at, v.restored_from,v.agent_job_id, v.body
+		err := tx.QueryRow(ctx, `SELECT v.version, v.title, COALESCE(service.name,a.email), phara_space_person_json($2,v.author_id), v.published_at, v.restored_from,v.agent_job_id, v.body
 			FROM phara_document_versions v
 			JOIN phara_documents d ON d.id=v.document_id
 			JOIN phara_accounts a ON a.id=v.author_id
 			LEFT JOIN phara_service_accounts service ON service.account_id=a.id
 			WHERE d.id=$1 AND d.space_id=$2 AND v.version=$3 AND d.version>=v.version`,
 			id, spaceID, version).
-			Scan(&result.Version, &result.Title, &result.Author, &result.PublishedAt, &result.RestoredFrom, &result.AgentJobID, &result.Body)
+			Scan(&result.Version, &result.Title, &result.Author, &result.AuthorPerson, &result.PublishedAt, &result.RestoredFrom, &result.AgentJobID, &result.Body)
 		if err != nil || r.Method == http.MethodHead {
 			return err
 		}

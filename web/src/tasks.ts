@@ -1,5 +1,5 @@
 import { setupDescriptionMentions, sameDescriptionAnchors, renderTaskDescription, descriptionDisplayText, type DescriptionAnchor, type DescriptionPeople } from "./task-description-mentions.js";
-import type { PersonRef } from "./person.js";
+import { personLabel, personAvatar, type PersonRef } from "./person.js";
 import type { TaskLocation } from "./workspace-session.js";
 import { setupTaskWorkspaceTabs } from "./task-workspace-tabs.js";
 import type { Request } from "./library.js";
@@ -22,7 +22,7 @@ import { setupTaskDiscussion } from "./task-comments.js";
 import { setupTaskCopy, type TaskCopyReference } from "./task-copy.js";
 import { taskAttachmentList, taskAttachmentUpload, uploadTaskAttachment, type TaskAttachment } from "./task-attachments.js";
 import {
-  setupTaskFieldSettings, taskFieldInputs, taskDateLabel, taskDeadlineLabel, taskCheckboxLabel, sameTaskFieldValue,
+  setupTaskFieldSettings, taskChoiceLabel, taskFieldInputs, taskDateLabel, taskDeadlineLabel, taskCheckboxLabel, sameTaskFieldValue,
   type TaskChoice, type TaskFieldChange, type TaskField, type TaskFieldInput, type TaskFieldValue, type TaskFieldType, type TypedFieldValue,
 } from "./task-fields.js";
 import {
@@ -57,7 +57,7 @@ type Detail = Card & TaskDependencies & {
   statuses: { id: number; name: string }[];
   assignees: { id: number; email: string;person?:PersonRef|null }[];
   history: {
-    version: number; title: string; statusId: number; status: string; author: string; createdAt: string; agent?: boolean;
+    version: number; title: string; statusId: number; status: string; author: string; authorPerson?:PersonRef|null; createdAt: string; agent?: boolean;
     assigneeEmail: string | null; documentChange?: LinkedDocument & { linked: boolean };
     archiveChange?: boolean;
     attachmentChange?: { name: string; removed: boolean };
@@ -484,7 +484,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (Array.isArray(field.value)) {
         value.textContent = field.value.map(id => {
           const option = field.options?.find(item => item.id === id);
-          return (option?.name ?? String(id)) + (option?.excluded ? " (исключён, замените)" : "");
+          return (option ? taskChoiceLabel(option) : String(id)) + (option?.excluded ? " (исключён, замените)" : "");
         }).join(", ");
       } else if (field.value !== null) {
         value.textContent = field.type === "date" ? taskDateLabel(field.value)
@@ -503,9 +503,11 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       const attribution = document.createElement("small");
       attribution.className = "task-note";
       const previous = versions[index + 1];
-      const actor = version.agent ? "Агент по поручению " + version.author : version.author;
+      const actorName=personLabel(version.authorPerson,version.author);
+      const actor = version.agent ? "Агент по поручению " + actorName : actorName;
       const status = previous && previous.statusId !== version.statusId ? `${previous.status} → ${version.status}` : version.status;
       attribution.textContent = `Версия ${version.version} · ${status} · ${actor} · ${date.format(new Date(version.createdAt))}`;
+      if(version.authorPerson)attribution.prepend(personAvatar(version.authorPerson));
       entry.append(name, attribution);
       if (previous && previous.assigneeEmail !== version.assigneeEmail) {
         const assignment = document.createElement("div");
@@ -1045,7 +1047,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
 
   function renderEditFields(card: Detail, busy: boolean) {
     editFields.render(cardFieldValues(card).map(field => field.type === "employee"
-      ? { ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email })) } : field));
+      ? { ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email, person:person.person })) } : field));
     editFields.setBusy(busy);
   }
 
@@ -1601,7 +1603,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
           dateValues: updated(card.dateValues, changes.dateValues), textValues: updated(card.textValues, changes.textValues),
           numberValues: updated(card.numberValues, changes.numberValues),
           checkboxValues: updated(card.checkboxValues, changes.checkboxValues), listValues: updated(card.listValues, changes.listValues),
-          employeeValues: updated(card.employeeValues.map(field => ({ ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email })) })), changes.employeeValues) };
+          employeeValues: updated(card.employeeValues.map(field => ({ ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email, person:person.person })) })), changes.employeeValues) };
         editing = false;
         updateList(scope, saved);
         render();

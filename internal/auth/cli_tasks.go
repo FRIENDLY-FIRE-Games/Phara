@@ -115,10 +115,17 @@ func (s *Service) cliMentionTargets(w http.ResponseWriter, r *http.Request) {
 		if role != "editor" {
 			return errLibraryReadOnly
 		}
+		if err := s.permitMentionSearch(accountID); err != nil {
+			return err
+		}
 		people, err = searchSpacePeople(r.Context(), tx, spaceID, query)
 		return err
 	})
 	if err != nil {
+		if errors.Is(err, errMentionRate) {
+			respond(w, http.StatusTooManyRequests, map[string]string{"error": "mention-rate"})
+			return
+		}
 		if errors.Is(err, errCLIAuth) {
 			cliError(w, err)
 		} else {

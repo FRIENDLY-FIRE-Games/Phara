@@ -255,7 +255,7 @@ func (s *Service) saveCollaboration(ctx context.Context, tx pgx.Tx, spaceID, id,
 		if err := validateLinkTargets(ctx, tx, accountID, id, state.Version, refs.Mentions); err != nil {
 			return err
 		}
-		if err := validateDocumentPeople(ctx, tx, spaceID, id, state.Version, refs.PersonMentions, nil); err != nil {
+		if err := validateDocumentPeople(ctx, tx, spaceID, id, state.Version, refs.PersonMentions, nil, true); err != nil {
 			return err
 		}
 		now := s.now().UTC()

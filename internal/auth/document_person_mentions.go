@@ -55,7 +55,7 @@ func priorDocumentPeople(ctx context.Context, tx pgx.Tx, id, version int64) (map
 	return result, nil
 }
 
-func validateDocumentPeople(ctx context.Context, tx pgx.Tx, space, id, version int64, mentions []documentPersonMention, draft *documentDraft) error {
+func validateDocumentPeople(ctx context.Context, tx pgx.Tx, space, id, version int64, mentions []documentPersonMention, draft *documentDraft, publishing bool) error {
 	if len(mentions) == 0 {
 		return nil
 	}
@@ -63,17 +63,37 @@ func validateDocumentPeople(ctx context.Context, tx pgx.Tx, space, id, version i
 	if err := tx.QueryRow(ctx, `SELECT scope::text FROM phara_document_person_scope`).Scan(&scope); err != nil {
 		return err
 	}
-	past, err := priorDocumentPeople(ctx, tx, id, version)
+	type identity struct {
+		account int64
+		handle  string
+	}
+	accepted := map[identity]bool{}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT account_id,handle_snapshot FROM phara_document_person_mentions WHERE document_id=$1 AND version=$2`, id, version)
 	if err != nil {
 		return err
 	}
+	for rows.Next() {
+		var ref identity
+		if err := rows.Scan(&ref.account, &ref.handle); err != nil {
+			rows.Close()
+			return err
+		}
+		accepted[ref] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	savedDraft := map[identity]bool{}
 	if draft != nil {
 		refs, err := referencesInDocument(draft.Body)
 		if err != nil {
 			return err
 		}
 		for _, ref := range refs.PersonMentions {
-			past[ref.AccountID] = true
+			if ref.ServerScope == scope {
+				savedDraft[identity{ref.AccountID, ref.HandleSnapshot}] = true
+			}
 		}
 	}
 	var ids []int64
@@ -82,9 +102,13 @@ func validateDocumentPeople(ctx context.Context, tx pgx.Tx, space, id, version i
 		if mention.ServerScope != scope {
 			return errDocumentPersonMention
 		}
-		if !past[mention.AccountID] && !seen[mention.AccountID] {
-			seen[mention.AccountID] = true
-			ids = append(ids, mention.AccountID)
+		ref := identity{mention.AccountID, mention.HandleSnapshot}
+		if accepted[ref] || (!publishing && savedDraft[ref]) {
+			continue
+		}
+		if !seen[ref.account] {
+			seen[ref.account] = true
+			ids = append(ids, ref.account)
 		}
 	}
 	if len(ids) == 0 {
@@ -94,8 +118,13 @@ func validateDocumentPeople(ctx context.Context, tx pgx.Tx, space, id, version i
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
-		if _, ok := people[id]; !ok {
+	for _, mention := range mentions {
+		ref := identity{mention.AccountID, mention.HandleSnapshot}
+		if accepted[ref] || (!publishing && savedDraft[ref]) {
+			continue
+		}
+		person, ok := people[ref.account]
+		if !ok || (!savedDraft[ref] && person.Handle != ref.handle) {
 			return errDocumentPersonMention
 		}
 	}

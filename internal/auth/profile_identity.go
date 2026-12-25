@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -45,11 +47,56 @@ var profileHandleInput = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`)
 var profileReserved = map[string]bool{"all": true, "everyone": true, "here": true, "channel": true, "system": true, "admin": true, "phara": true}
 var errProfileConflict = errors.New("profile version changed")
 var errAvatarRate = errors.New("avatar updated too frequently")
+var errMentionRate = errors.New("mention search rate limit")
 
 const maxAvatarBytes = 5 << 20
 
 var avatarDecodeSlots = make(chan struct{}, 2)
 
+type peopleRateLimiter struct {
+	mutex   sync.Mutex
+	entries map[int64]struct {
+		window time.Time
+		count  int
+	}
+	cleaned time.Time
+}
+
+func (lim *peopleRateLimiter) allow(accountID int64, now time.Time) bool {
+	lim.mutex.Lock()
+	defer lim.mutex.Unlock()
+	if lim.entries == nil {
+		lim.entries = map[int64]struct {
+			window time.Time
+			count  int
+		}{}
+	}
+	if now.Sub(lim.cleaned) >= time.Minute {
+		for id, entry := range lim.entries {
+			if now.Sub(entry.window) >= time.Minute {
+				delete(lim.entries, id)
+			}
+		}
+		lim.cleaned = now
+	}
+	entry := lim.entries[accountID]
+	if entry.window.IsZero() || now.Sub(entry.window) >= time.Minute {
+		entry.window = now
+		entry.count = 0
+	}
+	if entry.count >= 120 {
+		return false
+	}
+	entry.count++
+	lim.entries[accountID] = entry
+	return true
+}
+func (s *Service) permitMentionSearch(accountID int64) error {
+	if !s.mentionLimiter.allow(accountID, s.now()) {
+		return errMentionRate
+	}
+	return nil
+}
 func normalizeProfile(handle, name string) (string, string, bool) {
 	handle = strings.TrimPrefix(strings.TrimSpace(handle), "@")
 	if !profileHandleInput.MatchString(handle) {
@@ -225,10 +272,17 @@ func (s *Service) spaceMentionTargets(w http.ResponseWriter, r *http.Request, ac
 			return errLibraryReadOnly
 		}
 		var err error
+		if err := s.permitMentionSearch(accountID); err != nil {
+			return err
+		}
 		people, err = searchSpacePeople(r.Context(), tx, spaceID, query)
 		return err
 	})
 	if err != nil {
+		if errors.Is(err, errMentionRate) {
+			respond(w, http.StatusTooManyRequests, map[string]string{"error": "mention-rate"})
+			return
+		}
 		libraryError(w, err)
 		return
 	}
@@ -334,7 +388,7 @@ func (s *Service) updateAvatar(w http.ResponseWriter, r *http.Request) {
 	var imageBytes []byte
 	if r.Method == http.MethodPost {
 		var tooSoon bool
-		if err := s.db.QueryRow(ctx, `SELECT COALESCE(avatar_updated_at > $2 - interval '1 second',false) FROM phara_account_profiles WHERE account_id=$1`, account.ID, s.now()).Scan(&tooSoon); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT COALESCE(avatar_updated_at > $2::timestamptz - interval '1 second',false) FROM phara_account_profiles WHERE account_id=$1`, account.ID, s.now()).Scan(&tooSoon); err != nil {
 			profileError(w, err)
 			return
 		}
@@ -371,7 +425,7 @@ func (s *Service) updateAvatar(w http.ResponseWriter, r *http.Request) {
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var current int64
 		var tooSoon bool
-		if err := tx.QueryRow(ctx, `SELECT version,COALESCE(avatar_updated_at > $2 - interval '1 second',false) FROM phara_account_profiles WHERE account_id=$1 FOR UPDATE`, account.ID, s.now()).Scan(&current, &tooSoon); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT version,COALESCE(avatar_updated_at > $2::timestamptz - interval '1 second',false) FROM phara_account_profiles WHERE account_id=$1 FOR UPDATE`, account.ID, s.now()).Scan(&current, &tooSoon); err != nil {
 			return err
 		}
 		if current != version {

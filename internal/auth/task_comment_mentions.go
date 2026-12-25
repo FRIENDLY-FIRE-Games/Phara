@@ -44,6 +44,9 @@ func (s *Service) listTaskMentionRecipients(w http.ResponseWriter, r *http.Reque
 		if archived {
 			return errTaskArchived
 		}
+		if err := s.permitMentionSearch(accountID); err != nil {
+			return err
+		}
 		// Preserve the established authorized email lookup for older clients.
 		rows, err := tx.Query(ctx, `SELECT a.account_id,p.email,phara_space_person_json($1,a.account_id) `+taskMentionRecipients+`
             AND (strpos(p.email,$2)>0 OR EXISTS(SELECT 1 FROM phara_account_profiles profile WHERE profile.account_id=a.account_id
@@ -69,6 +72,10 @@ func (s *Service) listTaskMentionRecipients(w http.ResponseWriter, r *http.Reque
 		return rows.Err()
 	})
 	if err != nil {
+		if errors.Is(err, errMentionRate) {
+			respond(w, http.StatusTooManyRequests, map[string]string{"error": "mention-rate"})
+			return
+		}
 		taskError(w, err)
 		return
 	}
