@@ -66,11 +66,13 @@ async function notes(page, card) {
   return ((await response.json()).notifications ?? []).filter(note => note.taskId === card.id);
 }
 async function clickNote(page, label, card, comment) {
-  await page.getByRole("button",{name:"Уведомления",exact:false}).click();
-  const note = page.locator("#task-notification-list button").filter({hasText:card.number}).filter({hasText:label}).first();
+  await page.locator("#task-notification-toggle").click();
+  await page.locator("#task-notification-popover").waitFor();
+  const note = page.locator("#task-notification-popover-list button").filter({hasText:card.number}).filter({hasText:label}).first();
   await note.waitFor();
   assert.ok((await note.innerText()).includes("Непрочитано"));
   await note.click();
+  await page.locator("#task-notification-popover").waitFor({state:"hidden"});
   await page.locator("#task-title").filter({ hasText:title }).waitFor();
   if (comment) {
     await page.locator('#task-comment-list [data-comment-id="' + comment + '"]').waitFor();
@@ -128,6 +130,44 @@ try {
   await a.page.locator("#task-edit button[type=submit]").click();
   await a.page.locator("#task-meta").filter({hasText:editors[1].email}).waitFor();
   await clickNote(b.page, "Вас назначили исполнителем", card);
+  // The compact inbox stays over the current task; read rows can be filtered on
+  // the server and the same filter follows the user into the full notification page.
+  const toggle = b.page.locator("#task-notification-toggle");
+  const popup = b.page.locator("#task-notification-popover");
+  const assignedNote = b.page.locator("#task-notification-popover-list button").filter({hasText:card.number}).filter({hasText:"Вас назначили исполнителем"});
+  await toggle.click();
+  await assignedNote.waitFor();
+  assert.equal(await b.page.locator("#task-notifications-view").isVisible(),false);
+  assert.ok(!(await assignedNote.innerText()).includes("Непрочитано"));
+  await b.page.keyboard.press("Escape");
+  await popup.waitFor({state:"hidden"});
+  assert.equal(await toggle.getAttribute("aria-expanded"),"false");
+  assert.ok(await toggle.evaluate(node => document.activeElement === node));
+  await toggle.click();
+  await popup.waitFor();
+  await b.page.locator("#active-view-name").click();
+  await popup.waitFor({state:"hidden"});
+  await b.page.setViewportSize({width:390,height:844});
+  await toggle.click();
+  await popup.waitFor();
+  const bounds = await popup.boundingBox();
+  assert.ok(bounds && bounds.x>=0 && bounds.x+bounds.width<=390 && bounds.y+bounds.height<=844,"popup must fit mobile viewport");
+  const [unreadResponse] = await Promise.all([
+    b.page.waitForResponse(item => item.url().includes("/api/task-notifications?unread=1")),
+    b.page.locator("#task-notification-popup-filter").check(),
+  ]);
+  assert.ok(unreadResponse.ok());
+  assert.equal(await assignedNote.count(),0);
+  await b.page.locator("#task-notification-open-page").click();
+  await b.page.locator("#task-notifications-view:not([hidden])").waitFor();
+  assert.ok(await b.page.locator("#task-notification-filter").isChecked(),"filter must be shared between popup and full page");
+  await b.page.locator("#task-notification-filter").uncheck();
+  const fullAssigned = b.page.locator("#task-notification-list button").filter({hasText:card.number}).filter({hasText:"Вас назначили исполнителем"});
+  await fullAssigned.waitFor();
+  await fullAssigned.click();
+  await b.page.locator("#task-title").filter({hasText:title}).waitFor();
+  await b.page.setViewportSize({width:1280,height:850});
+  console.log("PASS notification dropdown, Escape/outside dismissal, mobile bounds, unread filter and full-page navigation");
   await mute(b.page, card, true);
   await open(r.page, card);
   await watch(r.page, card, true);
@@ -183,6 +223,33 @@ try {
   await a.page.locator("#task-title").filter({hasText:title}).waitFor();
   const last = await comment(a.page, "CI comment after watcher unsubscribes");
   assert.equal((await notes(r.page, card)).filter(item => item.commentId === last).length, 0);
+  // Mark-all acts on the authenticated user's whole inbox, not just the visible rows.
+  const summary = async page => {
+    const result = await page.request.get(origin + "/api/task-notifications?summary=1");
+    assert.ok(result.ok());
+    return (await result.json()).unread;
+  };
+  const readerUnread = await summary(r.page);
+  assert.ok(await summary(b.page)>0);
+  await b.page.locator("#task-notification-toggle").click();
+  await b.page.locator("#task-notification-popup-filter").check();
+  await b.page.locator("#task-notification-popover-list .unread button").filter({hasText:card.number}).first().waitFor();
+  const [bulkRead] = await Promise.all([
+    b.page.waitForResponse(result => result.url() === origin+"/api/task-notifications/read-all" && result.request().method()==="PUT"),
+    b.page.locator("#task-notification-popup-read-all").click(),
+  ]);
+  assert.ok(bulkRead.ok());
+  assert.ok((await bulkRead.json()).read>0);
+  await b.page.locator("#task-notification-popup-empty").filter({hasText:"Непрочитанных уведомлений нет."}).waitFor();
+  assert.equal(await summary(b.page),0);
+  assert.equal(await summary(r.page),readerUnread,"mark-all must not affect another user");
+  await b.page.locator("#task-notification-count").waitFor({state:"hidden"});
+  await b.page.locator("#task-notification-open-page").click();
+  await b.page.locator("#task-notification-empty").filter({hasText:"Непрочитанных уведомлений нет."}).waitFor();
+  await b.page.locator("#task-notification-filter").uncheck();
+  await b.page.locator("#task-notification-list button").filter({hasText:card.number}).first().waitFor();
+  assert.equal(await b.page.locator("#task-notification-list .unread").count(),0,"read notifications still appear without unread filter");
+  console.log("PASS mark-all clears current user's unread badge and filtered list, preserves other account and read history");
   console.log("PASS assigned/created/watching filters work in table and board; unwatch stops ordinary delivery");
   await a.context.close();
   await b.context.close();

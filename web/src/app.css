@@ -214,8 +214,8 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
 .space-emoji { font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; font-size: 1.05rem; line-height: 1.2; flex: none; text-align: center; }
 #space-switcher-toggle[aria-expanded="true"] > .icon-chevron { transform: translateY(.1rem) rotate(225deg); }
 .space-switcher-menu {
-  margin-block-start: .2rem; padding: .3rem; border: 1px solid var(--edge);
-  border-radius: .4rem; background: var(--sidebar);
+  margin-block-start: .2rem; padding: .3rem; border: 0;
+  border-radius: .4rem; background: var(--surface);
 }
 .space-menu-caption { padding: .2rem .4rem .3rem; color: var(--muted); font-size: .7rem; font-weight: 600; }
 #recent-spaces { display: grid; gap: .1rem; list-style: none; padding: 0; margin: 0; max-block-size: 12rem; overflow: auto; scrollbar-width: thin; }
@@ -228,7 +228,7 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
 .sidebar-config { flex: 0 0 auto; margin-block-start: .55rem; padding-block-start: .45rem; border-block-start: 1px solid var(--edge); }
 #sidebar-settings-toggle { display: flex; align-items: center; gap: .55rem; inline-size: 100%; padding: .45rem .6rem; color: var(--muted); background: transparent; border-color: transparent; text-align: start; }
 #sidebar-settings-toggle:hover, #sidebar-settings-toggle[aria-expanded="true"] { background: var(--raised); color: var(--ink); }
-.sidebar-settings-panel { padding: .55rem .7rem; margin-block-end: .35rem; border: 1px solid var(--edge); border-radius: .5rem; background: var(--surface); }
+.sidebar-settings-panel { padding: .55rem .7rem; margin-block-end: .35rem; border: 0; border-radius: .5rem; background: var(--surface); }
 .sidebar-settings-panel fieldset { display: grid; gap: .3rem; padding: 0; border: 0; min-inline-size: 0; }
 .sidebar-settings-panel legend { font-size: .76rem; font-weight: 700; margin-block-end: .5rem; }
 .sidebar-settings-panel .checkbox { font-size: .83rem; }
@@ -468,13 +468,57 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
 .surface > * + * { margin-block-start: .84rem; }
 .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); align-items: start; gap: 1rem; }
 .surface :is(ul, li) { overflow-wrap: anywhere; }
-.task-notification-surface { max-inline-size: 55rem; }
-.task-notification-list { list-style: none; padding: 0; display: grid; gap: .55rem; }
+.task-notification-control { position: relative; flex: none; }
+.task-notification-popover {
+  position: absolute; z-index: 20; inset: calc(100% + .55rem) 0 auto auto;
+  display: flex; flex-direction: column; min-inline-size: 0; inline-size: min(28rem, calc(100vw - 1.4rem));
+  max-block-size: min(36rem, calc(100svh - var(--header-height) - 1.4rem));
+  padding: .75rem; background: var(--surface); border-radius: .65rem;
+  box-shadow: 0 12px 32px #0005, 0 2px 6px #0002;
+}
+.task-notification-header, .task-notification-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .35rem .7rem; }
+.task-notification-header { padding: .25rem .25rem .4rem; }
+.task-notification-header h2 { font-size: 1.08rem; }
+.task-notification-toolbar { padding: .35rem .25rem .7rem; }
+.task-notification-toolbar .checkbox { margin: 0; font-size: .79rem; white-space: normal; }
+.task-notification-toolbar input[type="checkbox"] { inline-size: 1rem; block-size: 1rem; margin: 0; flex: none; }
+.notification-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .12rem; margin-inline-start: auto; }
+.notification-link { color: var(--accent-hover); background: transparent; border: 0; padding: .3rem .42rem; min-block-size: 1.8rem; border-radius: .32rem; font-size: .8rem; font-weight: 650; text-align: start; }
+.notification-link:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-hover); }
+.notification-link:disabled { color: var(--muted); }
+.notification-link:disabled:hover { background: transparent; }
+#task-notification-popup-refresh { font-size: 1rem; line-height: 1; }
+.task-notification-scroller { min-block-size: 0; overflow-y: auto; scrollbar-width: thin; padding-inline: .04rem; }
+.task-notification-surface { max-inline-size: 58rem; }
+.task-notification-page { max-inline-size: 66rem; }
+.task-notification-page .task-notification-toolbar { padding: .2rem .15rem 1rem; }
+.task-notification-page .task-notification-toolbar .checkbox { font-size: .9rem; }
+.task-notification-page .notification-link { font-size: .88rem; }
+.notification-feedback, .notification-empty { color: var(--muted); font-size: .84rem; padding: .55rem .5rem; overflow-wrap: anywhere; }
+.notification-empty { text-align: center; padding: 1.8rem .65rem; }
+.task-notification-list { list-style: none; padding: 0; margin: 0; display: grid; gap: .22rem; }
 .task-notification-list:empty { display: none; }
-.task-notification-list button { display: grid; gap: .24rem; width: 100%; padding: .65rem .8rem; text-align: start; }
-.task-notification-list :is(span, time) { color: var(--muted); font-size: .83rem; }
-.task-notification-list .unread button { border-inline-start: 3px solid var(--accent); background: var(--accent-soft); }
-.task-notification-list .unread span { color: var(--accent-hover); }
+.task-notification-list li { min-inline-size: 0; }
+.task-notification-list button { display: grid; grid-template-columns: 2rem minmax(0, 1fr); align-items: start; gap: .65rem; inline-size: 100%; padding: .72rem .68rem; border: 0; border-radius: .42rem; background: transparent; font-weight: 500; text-align: start; }
+.task-notification-page .task-notification-list button { padding: .88rem .9rem; }
+.task-notification-list .unread button { background: var(--accent-soft); }
+.task-notification-list button:hover:not(:disabled) { background: var(--raised); }
+.task-notification-list button:disabled:hover { background: transparent; }
+.task-notification-list .notification-kind { display: grid; place-items: center; inline-size: 2rem; block-size: 2rem; border-radius: .5rem; background: var(--raised); color: var(--muted); font-size: 1.04rem; font-weight: 700; }
+.task-notification-list li:is([data-kind="mention"], [data-kind="deadline-overdue"], [data-kind="assigned"]) .notification-kind { color: var(--accent-hover); background: var(--accent-soft); }
+.notification-copy { display: grid; gap: .18rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.notification-copy strong { color: var(--ink); font-size: .87rem; line-height: 1.35; }
+.notification-task-number { color: var(--accent-hover); font-weight: 700; }
+.notification-copy .notification-event, .notification-copy time { color: var(--muted); font-size: .76rem; line-height: 1.35; }
+.task-notification-list .unread .notification-event { color: var(--accent-hover); font-weight: 600; }
+.task-notification-list .unread .notification-event::before { content: ""; display: inline-block; inline-size: .38rem; block-size: .38rem; border-radius: 50%; background: var(--accent); margin-inline-end: .34rem; vertical-align: .12em; }
+.notification-copy time { font-size: .72rem; }
+.notification-more { display: block; inline-size: 100%; text-align: center; margin-block-start: .35rem; padding: .5rem; }
+@media (max-width: 720px) {
+  .task-notification-popover { position: fixed; inset: calc(var(--header-height) + .4rem) .6rem auto auto; inline-size: min(28rem, calc(100vw - 1.2rem)); max-block-size: calc(100svh - var(--header-height) - 1rem); padding: .65rem; }
+  .task-notification-toolbar { gap: .25rem .35rem; }
+  .task-notification-header { gap: .2rem; }
+}
 #account[data-active-view="tasks"] :is(#library, #space-access) { display: none; }
 .task-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 1rem; }
 #task-card { width: min(100%, 52rem); justify-self: center; }

@@ -104,10 +104,12 @@ try {
   console.log("PASS linked document, attachment and discussion");
 
   const b = await session(editors[1]);
-  await b.getByRole("button",{name:"Уведомления",exact:false}).click();
-  const notification = b.locator("#task-notification-list button").filter({hasText:title}).first();
+  await b.locator("#task-notification-toggle").click();
+  await b.locator("#task-notification-popover").waitFor();
+  const notification = b.locator("#task-notification-popover-list button").filter({hasText:title}).first();
   await notification.waitFor();
   await notification.click();
+  await b.locator("#task-notification-popover").waitFor({state:"hidden"});
   await b.locator("#task-title").filter({hasText:title}).waitFor();
   await b.locator("#task-comment-list").filter({hasText:note}).waitFor();
   console.log("PASS assigned user receives and opens a real notification");

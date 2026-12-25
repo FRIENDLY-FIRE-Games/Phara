@@ -153,10 +153,25 @@
                 <span class="icon icon-search" aria-hidden="true"></span><span class="header-search-label">Поиск</span><kbd aria-hidden="true">Ctrl K</kbd>
               </button>
               <span class="header-action-divider" aria-hidden="true"></span>
-              <button type="button" class="header-icon-button" data-view="notifications" data-task-feature hidden aria-controls="task-notifications-view" aria-label="Уведомления" title="Уведомления">
+              <div id="task-notification-control" class="task-notification-control">
+                <button type="button" id="task-notification-toggle" class="header-icon-button" data-task-feature hidden aria-expanded="false" aria-controls="task-notification-popover" aria-label="Уведомления" title="Уведомления">
                 <svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
-                <span id="task-notification-count" class="task-notification-count" aria-hidden="true" hidden></span>
-              </button>
+                  <span id="task-notification-count" class="task-notification-count" aria-hidden="true" hidden></span>
+                </button>
+                <section id="task-notification-popover" class="task-notification-popover" data-notification-surface="popup" aria-labelledby="task-notification-popup-title" role="dialog" aria-modal="false" hidden>
+                  <div class="task-notification-header"><h2 id="task-notification-popup-title">Уведомления</h2><button type="button" id="task-notification-open-page" class="notification-link" data-open-view="notifications">Все уведомления <span aria-hidden="true">↗</span></button></div>
+                  <div class="task-notification-toolbar">
+                    <label class="checkbox"><input id="task-notification-popup-filter" type="checkbox" data-notification-filter> Только непрочитанные</label>
+                    <div class="notification-actions"><button type="button" id="task-notification-popup-read-all" class="notification-link" data-notification-read-all>Прочитать все</button><button type="button" id="task-notification-popup-refresh" class="notification-link" data-notification-refresh aria-label="Обновить уведомления" title="Обновить"><span aria-hidden="true">↻</span></button></div>
+                  </div>
+                  <p id="task-notification-popup-feedback" class="notification-feedback" data-notification-feedback role="status"></p>
+                  <div class="task-notification-scroller">
+                    <p id="task-notification-popup-empty" class="notification-empty" data-notification-empty hidden>Уведомлений пока нет.</p>
+                    <ul id="task-notification-popover-list" class="task-notification-list" data-notification-list></ul>
+                    <button id="task-notification-popup-more" type="button" class="notification-link notification-more" data-notification-more hidden>Показать ещё</button>
+                  </div>
+                </section>
+              </div>
               <button type="button" id="system-console-button" class="header-icon-button" data-view="system-console" aria-controls="system-console-view" aria-label="Системная консоль" title="Системная консоль" hidden>
                 <svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8h2.3l.6 2.4 1.8 1 2.4-.7 1.6 2.8-1.6 1.8v2.1l1.6 1.8-1.6 2.8-2.4-.7-1.8 1-.6 2.4H9.7l-.6-2.4-1.8-1-2.4.7-1.6-2.8L5 12.2v-2.1L3.3 8.3l1.6-2.8 2.4.7 1.8-1 .6-2.4H12z" transform="translate(0 1)"/><circle cx="12" cy="12" r="3.1"/></svg>
                 <span class="system-console-label">Системная консоль</span>
@@ -251,16 +266,17 @@
                 <ul id="overview-entries"></ul>
               </section>
             </section>
-            <section id="task-notifications-view" class="standalone-view" hidden>
-              <div class="view-heading">
-                <h1>Уведомления</h1>
-                <button id="task-notification-refresh" type="button" class="button-quiet">Обновить</button>
-              </div>
-              <p id="task-notification-feedback" class="feedback" role="status"></p>
-              <section class="surface task-notification-surface" aria-label="Уведомления о задачах">
-                <p id="task-notification-empty" hidden>Уведомлений пока нет.</p>
-                <ul id="task-notification-list" class="task-notification-list"></ul>
-                <button id="task-notification-more" type="button" class="button-quiet" hidden>Показать ещё</button>
+            <section id="task-notifications-view" class="standalone-view task-notification-page" data-notification-surface="page" hidden>
+              <div class="view-heading"><div><h1>Уведомления</h1><p class="view-description">Назначения, комментарии, упоминания и сроки задач.</p></div></div>
+              <section class="task-notification-surface" aria-label="Уведомления о задачах">
+                <div class="task-notification-toolbar">
+                  <label class="checkbox"><input id="task-notification-filter" type="checkbox" data-notification-filter> Только непрочитанные</label>
+                  <div class="notification-actions"><button id="task-notification-read-all" type="button" class="notification-link" data-notification-read-all>Прочитать все</button><button id="task-notification-refresh" type="button" class="notification-link" data-notification-refresh>Обновить</button></div>
+                </div>
+                <p id="task-notification-feedback" class="notification-feedback" data-notification-feedback role="status"></p>
+                <p id="task-notification-empty" class="notification-empty" data-notification-empty hidden>Уведомлений пока нет.</p>
+                <ul id="task-notification-list" class="task-notification-list" data-notification-list></ul>
+                <button id="task-notification-more" type="button" class="notification-link notification-more" data-notification-more hidden>Показать ещё</button>
               </section>
             </section>
             <section id="tasks-view" class="standalone-view" hidden>
