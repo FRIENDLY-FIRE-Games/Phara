@@ -155,7 +155,7 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
     cache: "no-store",
     signal: AbortSignal.timeout(10000),
   });
-  const data = await response.json();
+  const data = await response.json().catch(error => { if(response.ok) throw error; return {error:[401,403].includes(response.status)?"auth":"request-failed"}; });
   if (!publicRoute && epoch !== sessionEpoch) throw new APIError(401,"auth",null);
   if (!response.ok) {
     if (!sessionCheck && response.status === 401 && verifiedSession) void revalidateSession();
@@ -267,7 +267,13 @@ function rememberWorkspace() {
 }
 window.addEventListener("focus", () => void revalidateSession());
 window.addEventListener("online", () => { if (!bootShell.hidden) void start(); else void revalidateSession(); });
-window.addEventListener("pagehide", rememberWorkspace);
+window.addEventListener("pagehide", event => {
+  rememberWorkspace();
+  // BFCache retains a live DOM. Never flash the prior user's private view on
+  // a back/forward navigation before the cookie is validated again.
+  if (event.persisted && verifiedSession) { account.hidden = true; bootShell.hidden = false; }
+});
+window.addEventListener("pageshow", event => { if (event.persisted && verifiedSession) window.location.reload(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden) rememberWorkspace(); else void revalidateSession(); });
 window.setInterval(() => { if (!document.hidden) { rememberWorkspace(); } }, 1500);
 window.setInterval(() => { if (!document.hidden) void revalidateSession(); }, 60000);
