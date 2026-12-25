@@ -4,6 +4,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import type { EditorView } from "@tiptap/pm/view";
 import { nativeAccountID, nativeSessionHeaders } from "./native-session.js";
 import { personAvatar, personLabel, type PersonRef } from "./person.js";
+import { reversibleMentionPlugin } from "./reversible-mentions.js";
 
 const handlePattern = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const scopePattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -70,7 +71,7 @@ function documentPeople(path: string) {
       const set = listeners.get(id) ?? new Set(); set.add(callback); listeners.set(id, set);
       const cached = cache.get(id); callback(cached);
       if (!cached) { pending.add(id); queue(); }
-      return () => { set.delete(callback); if (!set.size) { listeners.delete(id); cache.delete(id); pending.delete(id); } };
+      return () => { set.delete(callback); if (!set.size) { listeners.delete(id); pending.delete(id); } };
     },
     destroy() { destroyed = true; abort.abort(); window.clearTimeout(timer); window.clearInterval(poll); document.removeEventListener("visibilitychange", onFocus); window.removeEventListener("focus", onFocus); cache.clear(); listeners.clear(); pending.clear(); },
   };
@@ -155,7 +156,7 @@ function picker(directory: PeopleDirectory) {
 export function documentPersonMention(path: string) {
   const directory = documentPeople(path);
   return TiptapNode.create({
-    name: "userMention", group: "inline", inline: true, atom: true, selectable: true, marks: "",
+    name: "userMention", priority: 1001, group: "inline", inline: true, atom: true, selectable: true, marks: "",
     addAttributes() { return { accountId: { default: null }, handleSnapshot: { default: null }, serverScope: { default: null } }; },
     parseHTML() { return [{ tag: "span[data-phara-person]", getAttrs(element) {
       const attrs = attributes({accountId: Number(element.getAttribute("data-phara-person")), handleSnapshot: element.getAttribute("data-phara-handle"), serverScope: element.getAttribute("data-phara-scope") });
@@ -177,7 +178,17 @@ export function documentPersonMention(path: string) {
       bind(node);
       return { dom, update(next: PMNode) { if (next.type.name !== "userMention") return false; bind(next); return true; }, destroy() { unsubscribe(); }, ignoreMutation() { return true; } };
     }; },
-    addProseMirrorPlugins() { return [picker(directory)]; },
+    addProseMirrorPlugins() { return [reversibleMentionPlugin({
+      literal(node) { const attrs=node.type.name==="userMention"&&attributes(node.attrs);return attrs?"@"+attrs.handleSnapshot:undefined; },
+      async resolve(view,literal) {
+        if(!literal.startsWith("@"))return;
+        const target=literal.slice(1).toLowerCase(),people=await directory.search(target);
+        const person=people.find(p=>p.handle===target),scope=directory.scope;
+        if(!person||!scope)return;
+        directory.remember(person);
+        return view.state.schema.nodes.userMention.create({accountId:person.id,handleSnapshot:person.handle,serverScope:scope});
+      },
+    }),picker(directory)]; },
     onDestroy() { directory.destroy(); },
   });
 }
