@@ -90,6 +90,13 @@ func verifyClientReleaseDelivery(t *testing.T, ctx context.Context, app *auth.Se
 		if rec.Code != 206 || rec.Body.String() != string(expected[:4]) {
 			t.Fatalf("range %s: %d", platform, rec.Code)
 		}
+		rec = request(meta.DownloadPath, token, "bytes=4-")
+		if rec.Code != 206 || rec.Body.String() != string(expected[4:]) || rec.Header().Get("Content-Range") != fmt.Sprintf("bytes 4-%d/%d", len(expected)-1, len(expected)) || rec.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("resume %s: %d %q %q", platform, rec.Code, rec.Body.String(), rec.Header().Get("Content-Range"))
+		}
+		if got := request(meta.DownloadPath, "", "bytes=4-").Code; got != http.StatusUnauthorized {
+			t.Fatalf("anonymous resume %s: %d", platform, got)
+		}
 	}
 	for _, path := range []string{"linux", "windows/1.0.6/download", "windows/invalid/download", "android/1.0.8/download"} {
 		if got := request(route+path, token, "").Code; got != 404 {

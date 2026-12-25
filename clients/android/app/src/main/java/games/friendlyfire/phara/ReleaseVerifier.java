@@ -49,7 +49,10 @@ final class ReleaseVerifier {
             progress.accept(read);
         }
         verifying.run();
-        if (read != size || !MessageDigest.isEqual(digest.digest(), parseHex(sha256))) throw new SecurityException("invalid package");
+        verifyDigest(read,digest.digest());
+    }
+    void verifyDigest(long read,byte[] digest) {
+        if (read != size || !MessageDigest.isEqual(digest, parseHex(sha256))) throw new SecurityException("invalid-package");
     }
     private static byte[] parseHex(String hex) {
         byte[] bytes = new byte[hex.length()/2];
