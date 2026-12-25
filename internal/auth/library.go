@@ -253,6 +253,8 @@ func libraryError(w http.ResponseWriter, err error) {
 		invalidLibraryInput(w, "document-image")
 	case errors.Is(err, errDocumentPersonMention):
 		invalidLibraryInput(w, "document-person-mention")
+	case errors.Is(err, errDocumentRichClient):
+		respond(w, http.StatusConflict, map[string]string{"error": "document-rich-client-update"})
 	case errors.Is(err, errDocumentPersonClient):
 		respond(w, http.StatusConflict, map[string]string{"error": "document-person-client-update"})
 	case errors.Is(err, errDocumentRefs):

@@ -10,6 +10,7 @@ import (
 )
 
 var markdownEscapes = strings.NewReplacer(
+	"==", "\\=\\=",
 	"\\", "\\\\", "*", "\\*", "_", "\\_", "[", "\\[", "]", "\\]",
 	"`", "\\`", "~", "\\~", "|", "\\|", "<", "&lt;", ">", "&gt;", "&", "&amp;",
 )
@@ -183,6 +184,10 @@ func renderMarkdownInline(nodes []documentNode) string {
 				value = "*" + value + "*"
 			case "strike":
 				value = "~~" + value + "~~"
+			case "highlight":
+				if mark.Attrs["color"] == defaultDocumentHighlight {
+					value = "==" + value + "=="
+				}
 			case "link":
 				href, _ := mark.Attrs["href"].(string)
 				value = "[" + value + "](<" + href + ">)"
