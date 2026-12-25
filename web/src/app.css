@@ -575,7 +575,10 @@ mark { background: #61371f; border-radius: .16rem; padding: 0 .08em; color: var(
   .auth-layout { grid-template-columns: 1fr; }
   .auth-brand { display: none; }
   .auth-mobile-brand { display: inline-flex; margin-block-end: .9rem; }
-  #account { grid-template-columns: 1fr; grid-template-rows: auto auto auto minmax(0, 1fr); }
+  #account { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); }
+  .app-rail, .app-header, .workspace-sidebar, #workspace-home, #workspace-documents li, #workspace-documents button { min-inline-size: 0; max-inline-size: 100%; }
+  #space-select { min-inline-size: 0; max-inline-size: 100%; }
+  .view-heading, .document-actions { flex-wrap: wrap; }
   .app-body { display: contents; }
   .app-header { grid-column: 1; grid-row: 1; }
   #app-feedback { grid-column: 1; grid-row: 3; }

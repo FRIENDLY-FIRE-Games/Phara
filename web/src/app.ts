@@ -130,7 +130,7 @@ const tasks = setupTaskView(api, (id): void => {
 }, card => {
   void openTaskFromView("tasks", card.spaceId, card.id).catch(error => showError(error, "Не удалось открыть карточку."));
 });
-const clientUpdates = setupClientUpdates(api);
+const clientUpdates = setupClientUpdates(api, () => library.canLeave());
 const workspace = setupWorkspaceView(view => {
   if (view === "settings") clientUpdates.openSettings();
   tasks.setActive(view === "tasks");

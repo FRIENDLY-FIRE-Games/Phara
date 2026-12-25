@@ -43,7 +43,7 @@ function validRelease(value: Release, platform: Platform) {
     value.downloadPath === `/api/client-releases/${platform}/${value.version}/download`;
 }
 
-export function setupClientUpdates(api: API) {
+export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>) {
   const native = bridge();
   const panel = document.querySelector<HTMLElement>("#client-updates")!;
   const status = document.querySelector<HTMLElement>("#client-update-status")!;
@@ -136,6 +136,11 @@ export function setupClientUpdates(api: API) {
     noticeStatus.textContent = status.textContent = `Проверяем и загружаем версию ${version}…`;
     render();
     try {
+      if (!await canInstall()) {
+        noticeStatus.textContent = status.textContent = "Сначала сохраните изменения в документе.";
+        return;
+      }
+      if (!active || generation !== run) return;
       const result = await native.install(version);
       if (!active || generation !== run) return;
       noticeStatus.textContent = status.textContent = result.status === "started" ? "Следуйте указаниям установщика."

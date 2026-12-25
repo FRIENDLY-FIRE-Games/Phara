@@ -50,7 +50,14 @@ try {
   assert.equal(await notice.isVisible(),false,"later must persist across reload while settings remain usable");
   for (const view of ["overview","documents","tasks","settings"]) {
     await page.locator(`button[data-view="${view}"]`).click();
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+2), `viewport overflow in ${view}`);
+    const bounds = await page.evaluate(() => ({
+      width: innerWidth, scroll: document.documentElement.scrollWidth,
+      overflow: [...document.querySelectorAll("body *")].filter(element => {
+        const rect=element.getBoundingClientRect();
+        return rect.width && rect.right>innerWidth+2 && getComputedStyle(element).display!=="none";
+      }).slice(0,12).map(element=>({name:element.tagName, id:element.id, classes:element.className?.toString(), right:element.getBoundingClientRect().right}))
+    }));
+    assert.ok(bounds.scroll <= bounds.width+2, `viewport overflow in ${view}: ${JSON.stringify(bounds)}`);
   }
   await context.clearCookies();
   await page.reload();
