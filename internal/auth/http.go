@@ -31,6 +31,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 		mux.HandleFunc("POST "+route, s.sameOrigin(handler))
 	}
 	mux.HandleFunc("GET /api/auth/session", s.session)
+	s.registerProfiles(mux)
 	mux.HandleFunc("GET /api/auth/admin/session-settings", s.getSessionSettings)
 	mux.HandleFunc("PUT /api/auth/admin/session-settings", s.sameOrigin(s.setSessionSettings))
 	mux.HandleFunc("GET /api/auth/teams", s.listTeams)
@@ -424,11 +425,21 @@ func (s *Service) querySession(r *http.Request, db interface {
 
 func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 	if account, ok := s.requireAccount(w, r); ok {
+		profile, err := ownProfile(r.Context(), s.db, account.ID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			internalError(w, err)
+			return
+		}
+		var identity *accountProfile
+		if err == nil {
+			identity = &profile
+		}
 		respond(w, http.StatusOK, struct {
 			browserSession
-			TasksEnabled bool  `json:"tasksEnabled"`
-			AccountID    int64 `json:"accountId"`
-		}{account, !s.tasksDisabled, account.ID})
+			TasksEnabled bool            `json:"tasksEnabled"`
+			AccountID    int64           `json:"accountId"`
+			Profile      *accountProfile `json:"profile,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity})
 	}
 }
 
