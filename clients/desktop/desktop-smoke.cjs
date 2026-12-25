@@ -118,11 +118,11 @@ async function run(){
   const pointerDiagnostics=()=>shell.evaluate(()=>({capture:document.body.dataset.dockCapture,cancelReason:document.body.dataset.dockCancelReason,token:document.body.dataset.dockToken,trace:document.body.dataset.dockTrace,startIgnored:document.body.dataset.dockStartIgnored,input:window.__smokeInput,classes:document.body.className,viewport:[innerWidth,innerHeight],focused:document.hasFocus(),visibility:document.visibilityState}));
   await shell.evaluate(()=>{
     const events=[];window.__smokeInput=events;
-    for(const type of ["pointerdown","pointerup","pointercancel","gotpointercapture","lostpointercapture"])document.addEventListener(type,event=>{
-      events.push({type,x:event.clientX,y:event.clientY,buttons:event.buttons,target:event.target.className,tab:event.target.closest?.("[data-dock-tab]")?.dataset.dockTab});if(events.length>16)events.shift();
+    for(const type of ["pointerdown","pointermove","pointerup","pointercancel","gotpointercapture","lostpointercapture"])document.addEventListener(type,event=>{
+      events.push({type,x:event.clientX,y:event.clientY,buttons:event.buttons,trusted:event.isTrusted,target:event.target.className,tab:event.target.closest?.("[data-dock-tab]")?.dataset.dockTab});if(events.length>32)events.shift();
     },true);
   });
-  async function pressGrip(from){
+  async function pressGrip(from,moveHeld=true){
     await from.hover(); // Playwright waits for a stable, exposed DOM hit target.
     const origin=await from.elementHandle(),box=await origin.boundingBox();assert.ok(box,"drag control is visible");
     const x=box.x+box.width/2,y=box.y+box.height/2;
@@ -130,10 +130,10 @@ async function run(){
     await shell.mouse.move(x,y);await shell.mouse.down();
     // Real held movement inside the grip establishes capture without crossing the
     // guest surface before native acknowledgement. Not a fake pointer event.
-    await shell.mouse.move(x+2,y,{steps:2});
+    if(moveHeld)await shell.mouse.move(x+2,y,{steps:2});
     return {origin,box};
   }
-  async function waitGesture(){return waitFor(async()=>{const state=await readState(),capture=await shell.evaluate(()=>({ready:document.body.dataset.dockNativeReady,token:document.body.dataset.dockToken}));return state.dragging&&capture.ready==="true"&&state.dragToken===capture.token?capture.token:null;});}
+  async function waitGesture(){return waitFor(async()=>{const state=await readState(),capture=await shell.evaluate(()=>({ready:document.body.dataset.dockNativeReady,token:document.body.dataset.dockToken,held:document.body.dataset.dockHeld==="true",capture:document.body.dataset.dockCapture}));return state.dragging&&capture.ready==="true"&&capture.held&&capture.capture==="ready"&&state.dragToken===capture.token?capture.token:null;});}
   let staleReleaseChecked=false;
   async function drag(from,x,y,preview,viaCaption=false){
     if(viaCaption)await shell.evaluate(()=>document.addEventListener("pointerdown",event=>{window.__smokePointerId=event.pointerId;},{once:true,capture:true}));
@@ -168,9 +168,55 @@ async function run(){
       await shell.mouse.move(x,y,{steps:7});
       await shell.locator("#drop-preview:not([hidden])").waitFor();
       if(preview)await preview();
-    }catch(error){console.error("Drag failure",{from:box,target:{x,y},state:(await readState()).dragging,renderer:await pointerDiagnostics()});throw error;}finally{await shell.mouse.up();await origin.dispose();}
+    }catch(error){console.error("Drag failure",{from:box,target:{x,y},state:(await readState()).dragging,renderer:JSON.stringify(await pointerDiagnostics())});throw error;}finally{await shell.mouse.up();await origin.dispose();}
   }
   const topGrip=id=>shell.locator(`#tab-strip [data-tab-id="${id}"] .tab-grip`);
+  // Reproduce a queued native hover after pointerdown through Chromium input,
+  // not dispatchEvent. The real held move must revive the same startup token;
+  // with no held move it must time out, with no tab/layout mutation.
+  const cdp=await shell.context().newCDPSession(shell);
+  async function unheldStartup(recover){
+    const {origin,box}=await pressGrip(topGrip(secondTab.id),false);
+    const x=box.x+box.width/2,y=box.y+box.height/2;
+    try{
+      await waitFor(async()=>{const state=await readState();return state.dragging&&state.dragToken;});
+      await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",button:"none",buttons:0,x:x+1,y});
+      await waitFor(()=>shell.evaluate(()=>JSON.parse(document.body.dataset.dockTrace||"[]").some(item=>item.event==="unheld-move"&&!item.held)));
+      assert.equal(await shell.locator("#drop-preview").isVisible(),false);
+      if(recover){
+        await shell.mouse.move(x+2,y,{steps:2});await waitGesture();
+        assert.ok(await shell.evaluate(()=>JSON.parse(document.body.dataset.dockTrace||"[]").some(item=>item.event==="capture-recovered")));
+        await shell.keyboard.press("Escape");
+      }else{
+        await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
+        assert.equal(await shell.evaluate(()=>document.body.dataset.dockCancelReason),"capture-timeout");
+      }
+    }catch(error){console.error("Unheld startup failure",JSON.stringify(await pointerDiagnostics()));throw error;}finally{await shell.mouse.up();await origin.dispose();}
+    await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
+    assert.equal(await shell.locator("#layout-panel").isVisible(),false,"cancelled pointer release must not open layout menu");
+    assert.equal(await shell.locator("#title-drag-space").evaluate(element=>getComputedStyle(element).getPropertyValue("-webkit-app-region")),"drag");
+  }
+  await unheldStartup(true);await unheldStartup(false);
+  // With a real held preview already visible, an unheld native hover must clear
+  // it. Releasing in that ambiguous state cannot commit the earlier preview.
+  const {origin:ambiguousOrigin,box:ambiguousGrip}=await pressGrip(topGrip(secondTab.id));
+  try{
+    await waitGesture();
+    const x=ambiguousGrip.x+ambiguousGrip.width/2+20,y=ambiguousGrip.y+ambiguousGrip.height/2+45;
+    await shell.mouse.move(x,y,{steps:5});await shell.locator("#drop-preview:not([hidden])").waitFor();
+    await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",button:"none",buttons:0,x:x+2,y});
+    await waitFor(()=>shell.evaluate(()=>document.body.dataset.dockCapture==="recovering"));
+    assert.equal(await shell.locator("#drop-preview").isVisible(),false);
+    await shell.mouse.up();
+    await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
+    assert.equal(await shell.evaluate(()=>document.body.dataset.dockCancelReason),"unheld-release");
+    assert.equal(await shell.locator("#layout-panel").isVisible(),false);
+  }catch(error){console.error("Ambiguous release failure",JSON.stringify(await pointerDiagnostics()));throw error;}finally{await ambiguousOrigin.dispose();}
+  await cdp.detach();
+  // A normal click still opens the layout menu, without moving or closing a tab.
+  await topGrip(secondTab.id).click();await shell.locator("#layout-panel:not([hidden])").waitFor();await shell.keyboard.press("Escape");
+  await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
+  console.log("PASS native queued unheld startup recovery/timeout and normal grip click");
   // Escape cancels a real held gesture and restores guests/window movement.
   const {origin:cancelOrigin,box:cancelGrip}=await pressGrip(topGrip(secondTab.id));
   try{
@@ -179,7 +225,7 @@ async function run(){
     await shell.locator("#drop-preview:not([hidden])").waitFor();
     await shell.keyboard.press("Escape");
     assert.equal(await shell.evaluate(()=>document.body.dataset.dockCancelReason),"escape");
-  }catch(error){console.error("Escape gesture failure",{box:cancelGrip,state:(await readState()).dragging,renderer:await pointerDiagnostics()});throw error;}finally{await shell.mouse.up();await cancelOrigin.dispose();}
+  }catch(error){console.error("Escape gesture failure",{box:cancelGrip,state:(await readState()).dragging,renderer:JSON.stringify(await pointerDiagnostics())});throw error;}finally{await shell.mouse.up();await cancelOrigin.dispose();}
   await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
   assert.equal(await shell.locator("#drop-preview").isVisible(),false);
   assert.equal(await shell.locator("#title-drag-space").evaluate(element=>getComputedStyle(element).getPropertyValue("-webkit-app-region")),"drag");
