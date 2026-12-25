@@ -92,6 +92,8 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
     currentLabel.textContent = current?.name ?? "Выберите пространство";
     currentLabel.title = current?.name ?? "";
     currentEmoji.textContent = current?.emoji || DEFAULT_EMOJI;
+    toggle.title = current ? `Разделы: ${current.name}` : "Разделы: выберите пространство";
+    toggle.setAttribute("aria-label", toggle.title);
     onSpaceChanged(current);
   }
 
@@ -212,7 +214,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
       try {
         const result = await api<{ visibleTabs: SidebarTab[] }>("navigation/tabs", {visibleTabs: tabs}, "PUT");
         if (!active || run !== generation) return;
-        savedTabs = result.visibleTabs;
+        savedTabs = defaultSidebarTabs.filter(tab => result.visibleTabs.includes(tab));
         if (revision === saveRevision) configStatus.textContent = "Сохранено.";
       } catch {
         if (active && run === generation && revision === saveRevision) {
@@ -273,7 +275,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
       for (const input of inputs) input.disabled = true;
       ready = api<Preferences>("navigation").then(prefs => {
         if (!active || run !== generation) return;
-        savedTabs = prefs.visibleTabs;
+        savedTabs = defaultSidebarTabs.filter(tab => prefs.visibleTabs.includes(tab));
         recentIds = prefs.recentSpaces;
         setTabs(savedTabs);
         renderRecent();

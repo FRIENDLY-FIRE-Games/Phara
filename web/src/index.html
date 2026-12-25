@@ -84,16 +84,17 @@
         </div>
       </div>
       <section id="account" hidden>
-        <aside class="app-rail" aria-label="Навигация">
+        <aside id="app-rail" class="app-rail" aria-label="Навигация">
+          <div id="sidebar-resize" class="sidebar-resize" role="separator" aria-label="Изменить ширину боковой панели" aria-orientation="vertical" aria-controls="app-rail" aria-valuemin="192" aria-valuemax="420" aria-valuenow="240" tabindex="0" title="Перетащите для изменения ширины"></div>
+          <button type="button" id="sidebar-collapse-toggle" class="sidebar-collapse-toggle" aria-label="Свернуть боковую панель" aria-expanded="true" aria-controls="app-rail" title="Свернуть боковую панель"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
           <div class="rail-content">
           <div class="rail-brand">
             <button type="button" class="wordmark brand-button" data-open-view="overview" aria-label="Phara — обзор">
-              <span class="brand-mark" aria-hidden="true"></span>hara
+              <span class="brand-mark" aria-hidden="true"></span><span class="rail-brand-text">hara</span>
             </button>
-            <p>FRIENDLY FIRE Games</p>
           </div>
             <section class="space-switcher" aria-label="Разделы">
-              <button id="space-switcher-toggle" type="button" aria-expanded="false" aria-controls="space-switcher-menu">
+              <button id="space-switcher-toggle" type="button" aria-expanded="false" aria-controls="space-switcher-menu" aria-label="Разделы" title="Разделы">
                 <span class="space-switcher-label"><strong>Разделы</strong><span class="space-current-name"><span id="current-space-emoji" class="space-emoji" aria-hidden="true">📁</span><small id="current-space-label">Выберите пространство</small></span></span>
                 <span class="icon-chevron" aria-hidden="true"></span>
               </button>
@@ -106,12 +107,9 @@
               <select id="space-select" hidden aria-hidden="true" tabindex="-1"></select>
             </section>
             <nav class="app-nav" aria-label="Разделы Phara">
-              <button type="button" data-view="overview" data-sidebar-tab="overview" aria-controls="overview-view" aria-current="page"><span class="icon icon-grid" aria-hidden="true"></span>Обзор</button>
-              <button type="button" data-view="documents" data-sidebar-tab="documents" aria-controls="spaces"><span class="icon icon-doc" aria-hidden="true"></span>Документы</button>
-              <button type="button" data-view="tasks" data-sidebar-tab="tasks" data-task-feature hidden aria-controls="tasks-view"><span class="icon icon-task" aria-hidden="true"></span>Задачи</button>
-              <button type="button" data-open-view="notifications" data-sidebar-tab="notifications" data-task-feature hidden aria-controls="task-notifications-view"><span class="icon icon-bell" aria-hidden="true"></span>Уведомления</button>
-              <button type="button" data-open-view="search" data-sidebar-tab="search" hidden aria-controls="search-view"><span class="icon icon-search" aria-hidden="true"></span>Поиск</button>
-              <button type="button" data-open-view="settings" data-sidebar-tab="settings" hidden aria-controls="settings-view" aria-label="Настройки пространства (боковая панель)"><span class="icon icon-terminal" aria-hidden="true"></span>Настройки пространства</button>
+              <button type="button" data-view="overview" data-sidebar-tab="overview" aria-label="Обзор" title="Обзор" aria-controls="overview-view" aria-current="page"><span class="icon icon-grid" aria-hidden="true"></span><span class="rail-label">Обзор</span></button>
+              <button type="button" data-view="documents" data-sidebar-tab="documents" aria-label="Документы" title="Документы" aria-controls="spaces"><span class="icon icon-doc" aria-hidden="true"></span><span class="rail-label">Документы</span></button>
+              <button type="button" data-view="tasks" data-sidebar-tab="tasks" aria-label="Задачи" title="Задачи" data-task-feature hidden aria-controls="tasks-view"><span class="icon icon-task" aria-hidden="true"></span><span class="rail-label">Задачи</span></button>
             </nav>
             <section class="workspace-sidebar" aria-label="Текущее пространство">
               <p id="space-access" hidden></p>
@@ -133,15 +131,12 @@
                 <label class="checkbox"><input type="checkbox" name="sidebar-tab" value="overview" checked> Обзор</label>
                 <label class="checkbox"><input type="checkbox" name="sidebar-tab" value="documents" checked> Документы</label>
                 <label class="checkbox" data-task-feature hidden><input type="checkbox" name="sidebar-tab" value="tasks" checked> Задачи</label>
-                <label class="checkbox" data-task-feature hidden><input type="checkbox" name="sidebar-tab" value="notifications"> Уведомления</label>
-                <label class="checkbox"><input type="checkbox" name="sidebar-tab" value="search"> Поиск</label>
-                <label class="checkbox"><input type="checkbox" name="sidebar-tab" value="settings"> Настройки пространства</label>
               </fieldset>
               <p id="sidebar-settings-status" role="status"></p>
             </div>
-            <button type="button" id="sidebar-settings-toggle" aria-expanded="false" aria-controls="sidebar-settings-panel">
+            <button type="button" id="sidebar-settings-toggle" aria-expanded="false" aria-controls="sidebar-settings-panel" aria-label="Настроить панель" title="Настроить панель">
               <svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="8" cy="5" r="2" fill="var(--sidebar)"/><circle cx="16" cy="12" r="2" fill="var(--sidebar)"/><circle cx="10" cy="19" r="2" fill="var(--sidebar)"/></svg>
-              Настроить панель
+              <span class="rail-label">Настроить панель</span>
             </button>
           </div>
         </aside>
