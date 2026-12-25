@@ -18,6 +18,7 @@ func newHandler(webFiles fs.FS, readiness func(context.Context) error) (*http.Se
 		{"/{$}", "index.html"},
 		{"/app.css", "app.css"},
 		{"/app.js", "app.js"},
+		{"/phara-icon.svg", "phara-icon.svg"},
 	} {
 		info, err := fs.Stat(webFiles, asset.file)
 		if err != nil {

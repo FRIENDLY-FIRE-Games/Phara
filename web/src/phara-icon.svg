@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Phara">
+  <rect width="100" height="100" rx="22" fill="#111317"/>
+  <!-- Exact site brand-mark polygons, centered on the sidebar background. -->
+  <g fill="#e86900" transform="translate(12.4 12.4) scale(.73)">
+    <path fill-rule="evenodd" d="M5 13H46L64 30V55L46 72H24V90H5V13ZM24 32V53H38L45 47V39L38 32Z"/>
+    <path d="M66 35L98 20V39L66 47V53L98 60V79L66 65Z"/>
+  </g>
+</svg>
