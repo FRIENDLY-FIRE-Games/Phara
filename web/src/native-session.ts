@@ -5,6 +5,7 @@ export function nativeSessionHeaders(init?: HeadersInit, bound = accountID) {
   const headers = new Headers(init);
   headers.set("X-Phara-Document-People", "1");
   headers.set("X-Phara-Rich-Editor", "1");
+  headers.set("X-Phara-Document-Media", "1");
   if (bound !== undefined) headers.set("X-Phara-Account",String(bound));
   return headers;
 }

@@ -267,6 +267,8 @@ func libraryError(w http.ResponseWriter, err error) {
 		respond(w, http.StatusConflict, map[string]string{"error": "document-rich-client-update"})
 	case errors.Is(err, errDocumentPersonClient):
 		respond(w, http.StatusConflict, map[string]string{"error": "document-person-client-update"})
+	case errors.Is(err, errDocumentMediaClient):
+		respond(w, http.StatusConflict, map[string]string{"error": "document-media-client-update"})
 	case errors.Is(err, errDocumentRefs):
 		invalidLibraryInput(w, "document-references")
 	default:

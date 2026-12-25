@@ -3,12 +3,13 @@ import { Extension, InputRule } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 import { documentPersonMention } from "./document-person-mentions.js";
 import { richEditorExtensions, type RichEditorActions } from "./rich-editor.js";
+import { editorMediaExtensions, internalLinkPattern } from "./editor-media.js";
 
 export type DocumentLink = { spaceId: number; documentId: number };
 export type MentionLocation = { position: number; version: number; syncRevision?: number };
 export type DocumentLocation = DocumentLink & { mention?: MentionLocation };
 
-export const internalDocumentHref = /^\/\?space=[1-9]\d*&document=[1-9]\d*$/;
+export const internalDocumentHref = internalLinkPattern;
 
 export function documentHref(link: DocumentLink, mention?: MentionLocation) {
   const base = `/?space=${link.spaceId}&document=${link.documentId}`;
@@ -73,8 +74,8 @@ export function editorExtensions(path: string, openLinks: () => void, collaborat
   });
 
   return richEditorExtensions({profile:"document", collaborative,
-    actions:{...actions,openLink:actions.openLink??openLinks},linkAllowed:url=>internalDocumentHref.test(url),
-    extra:[DocumentImage,LinkShortcut,documentPersonMention(path)],
+    actions:{...actions,openLink:actions.openLink??openLinks},link:false,
+    extra:[...editorMediaExtensions(),DocumentImage,LinkShortcut,documentPersonMention(path)],
   });
 }
 
