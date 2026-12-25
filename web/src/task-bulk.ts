@@ -70,7 +70,7 @@ const errors: Record<string, string> = {
 };
 
 export function setupTaskBulk(api: Request, openCard: (id: number) => void, refreshCards: () => void) {
-  const panel = document.querySelector<HTMLElement>("#task-bulk")!;
+  const panel = document.querySelector<HTMLDetailsElement>("#task-bulk")!;
   const form = panel.querySelector<HTMLFormElement>("form")!;
   const actionInput = form.querySelector<HTMLSelectElement>("[name=action]")!;
   const choiceInput = form.querySelector<HTMLSelectElement>("[name=target]")!;
@@ -99,9 +99,11 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
   const feedback = panel.querySelector<HTMLElement>("#task-bulk-feedback")!;
   const header = document.querySelector<HTMLElement>("#task-bulk-column")!;
   const table = header.closest("table")!;
+  const selectAll = document.querySelector<HTMLInputElement>("#task-bulk-select-all")!;
   const selected = new Set<number>();
   let current: State | undefined;
   let pageVisible = true;
+  let showResult = false;
 
   const isCurrent = (state: State) => pageVisible && current === state;
 
@@ -211,9 +213,13 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
     const canChoose = Boolean(state?.scope.editor && state.scope.hasCards);
     const run = state?.catalog?.run;
     const waiting = pending(run);
-    panel.hidden = !state || (!canChoose && !run && !state.scope.editor);
+    const selectedAny = allInput.checked || selected.size > 0;
+    const wasHidden = panel.hidden;
+    panel.hidden = !state || (!selectedAny && !waiting && !state.preview && !showResult && !state.failed);
+    if (!panel.hidden && wasHidden) panel.open = true;
+    if (panel.hidden) panel.open = false;
     header.hidden = !canChoose;
-    form.hidden = !canChoose || !state?.catalog || Boolean(waiting || state.preview);
+    form.hidden = !canChoose || !selectedAny || !state?.catalog || Boolean(waiting || state.preview);
     previewPanel.hidden = !state?.preview;
     resultPanel.hidden = !run;
     resume.hidden = !waiting || !state?.scope.editor || Boolean(state.preview);
@@ -224,6 +230,9 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
     confirm.disabled = cancel.disabled = Boolean(state?.busy);
     const holdSelection = !state?.catalog || Boolean(state.busy || state.preview || waiting);
     allInput.disabled = Boolean(holdSelection);
+    selectAll.disabled = !canChoose || Boolean(holdSelection);
+    selectAll.checked = allInput.checked;
+    selectAll.indeterminate = !allInput.checked && selected.size > 0;
     actionInput.disabled = choiceInput.disabled = dateInput.disabled = textInput.disabled = numberInput.disabled = checkboxInput.disabled = Boolean(holdSelection);
     selectionLabel.textContent = allInput.checked ? "Выбран весь результат фильтра" : "Отмечено: " + selected.size;
     prepare.disabled = Boolean(holdSelection || (!allInput.checked && !selected.size));
@@ -266,6 +275,7 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
   function render(scope?: Scope) {
     if (!scope || scope.route !== current?.scope.route || scope.editor !== current.scope.editor) {
       current = scope && { scope, busy: false };
+      showResult = false;
       selected.clear();
       form.reset();
       resultPanel.open = false;
@@ -311,6 +321,12 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
   }
 
   allInput.addEventListener("change", renderControls);
+  selectAll.addEventListener("change", () => {
+    allInput.checked = selectAll.checked;
+    selected.clear();
+    showResult = false;
+    renderControls();
+  });
   actionInput.addEventListener("change", () => {
     choiceInput.value = "";
     if (current) renderChoices(current);
@@ -359,6 +375,7 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
     const draft = state?.preview;
     if (!state?.scope.editor || !draft?.revision || state.busy) return;
     state.preview = undefined;
+    showResult = true;
     selected.clear();
     allInput.checked = false;
     const route = state.scope.route + "/" + draft.id;
@@ -384,6 +401,12 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
     }, "Выполнение прервано. Обновите результат и продолжите с нового предпросмотра.");
   });
 
+  panel.addEventListener("toggle", () => {
+    if (!panel.open && showResult && !selected.size && !allInput.checked && !pending(current?.catalog?.run)) {
+      showResult = false;
+      renderControls();
+    }
+  });
   window.addEventListener("pagehide", () => { pageVisible = false; });
   window.addEventListener("pageshow", event => {
     pageVisible = true;

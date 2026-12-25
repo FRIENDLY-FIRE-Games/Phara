@@ -141,7 +141,10 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const refresh = document.querySelector<HTMLButtonElement>("#task-refresh")!;
   const more = document.querySelector<HTMLButtonElement>("#task-more")!;
   const settings = document.querySelector<HTMLFormElement>("#task-settings")!;
-  const taskAdmin = document.querySelector<HTMLDetailsElement>("#task-admin")!;
+  const taskAdmin = document.querySelector<HTMLElement>("#task-admin")!;
+  const adminTab = document.querySelector<HTMLButtonElement>("#task-admin-tab")!;
+  const contextualToolbar = document.querySelector<HTMLElement>("#task-contextual-toolbar")!;
+  const createSlot = document.querySelector<HTMLElement>("#task-list-create-slot")!;
   const create = document.querySelector<HTMLFormElement>("#task-create")!;
   const createDialog = document.querySelector<HTMLDialogElement>("#task-create-dialog")!;
   const createOpen = document.querySelector<HTMLButtonElement>("#task-create-open")!;
@@ -190,6 +193,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const assigneeFilterField = document.querySelector<HTMLElement>("#task-assignee-filter-field")!;
   const links = setupSpaceLinks(api);
   let extraLayout: string | undefined;
+  let settingsOpen = false;
   let accountKey: string | undefined;
   const tabs = setupTaskWorkspaceTabs(id => {
     if (!state?.page || state.busy || state.archived) return;
@@ -198,6 +202,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (!discussion.canLeave() || !canCloseEdit()) return;
       state.card = undefined;
     }
+    settingsOpen = false;
     extraLayout = id === "table" || id === "board" ? undefined : id;
     if (!extraLayout) state.layout = id as TaskViewSettings["layout"];
     render();
@@ -292,15 +297,19 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     workflow.setRoute(state && page?.canManage && page.code ? state.route + "/transitions" : undefined);
     fieldSettings(state && page?.canManage ? "/api/spaces/" + state.id + "/task-fields" : undefined,
       page ? taskDefinitions(page) : []);
-    taskAdmin.hidden = !page?.canManage;
-    if (!settings.hidden && !page?.code) taskAdmin.open = true;
+    if (!page?.canManage) settingsOpen = false;
+    if (!settings.hidden && !page?.code) settingsOpen = true;
+    taskAdmin.hidden = !settingsOpen;
+    adminTab.hidden = !page?.canManage;
+    adminTab.setAttribute("aria-pressed", String(settingsOpen));
     create.hidden = page?.role !== "editor" || !page.code || Boolean(state?.archived);
-    createOpen.hidden = create.hidden;
+    createOpen.hidden = create.hidden || settingsOpen;
+    createSlot.append(createOpen);
     if (create.hidden && createDialog.open) createDialog.close();
     filterField.hidden = !page?.code || !(page.role || page.canManage);
     filtersPanel.hidden = filterField.hidden;
     if (blocked) filtersPanel.open = true;
-    const activeFilters = (state?.fieldFilters.length ?? 0) + Number(Boolean(state?.completion))
+    const activeFilters = (state?.fieldFilters.length ?? 0) + Number(Boolean(state?.completion)) + Number(Boolean(state?.mine))
       + Number(Boolean(state?.archived)) + Number(Boolean(state?.unassigned)) + Number(Boolean(state?.searchArchive));
     filterCount.hidden = activeFilters === 0;
     filterCount.textContent = String(activeFilters);
@@ -314,18 +323,26 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const tabsVisible = !filterField.hidden && !state?.archived;
     const selectedLayout = tabs.render({
       scopeKey: accountKey && state ? `phara.task-tabs.v1:${accountKey}:${state.id}` : undefined,
-      activeId: extraLayout ?? state?.layout ?? "table", disabled: Boolean(state?.busy), visible: tabsVisible,
+      activeId: extraLayout ?? state?.layout ?? "table", disabled: Boolean(state?.busy), visible: tabsVisible || Boolean(page?.canManage), suppressActive: settingsOpen,
       // Board is available only when the workflow is configured.
       availableIds: page?.workflow ? (page.role ? undefined : ["table", "board"]) : ["table"],
     });
-    const showBoard = tabsVisible && selectedLayout === "board" && Boolean(page?.workflow);
-    const showTable = !tabsVisible || selectedLayout === "table";
-    area.dataset.layout = showTable ? "table" : selectedLayout;
+    const showBoard = !settingsOpen && tabsVisible && selectedLayout === "board" && Boolean(page?.workflow);
+    const showTable = !settingsOpen && (!tabsVisible || selectedLayout === "table");
+    area.dataset.layout = settingsOpen ? "settings" : showTable ? "table" : selectedLayout;
+    area.toggleAttribute("data-task-tabs-unavailable", !tabsVisible);
+    const standardLayout = showTable || showBoard;
+    contextualToolbar.hidden = !standardLayout || filterField.hidden;
+    if (!standardLayout) filtersPanel.open = false;
+    createSlot.hidden = !showTable || create.hidden;
+    createOpen.hidden = create.hidden || !standardLayout;
+    adminTab.disabled = Boolean(state?.busy);
+
     const hiddenColumns = state?.hiddenColumns ?? [];
     viewPanel.render(page ? state?.views : undefined, hiddenColumns);
     fieldFiltersPanel.render(page?.code && (page.role || page.canManage) ? taskDefinitions(page) : undefined, state?.fieldFilters ?? [], filterProblems);
-    more.hidden = !page?.next;
-    empty.hidden = blocked || !page || page.tasks.length > 0;
+    more.hidden = settingsOpen || !page?.next;
+    empty.hidden = settingsOpen || !showTable || blocked || !page || page.tasks.length > 0;
     if (page) {
       empty.textContent = !page.role ? "Назначьте роль в пространстве, чтобы открыть карточки."
         : !page.code ? "Для создания задач нужен код пространства."
@@ -334,7 +351,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         : state?.archived ? "В архиве пока нет задач." : "В рабочем списке пока нет задач.";
     }
     const cards = blocked ? [] : page?.tasks ?? [];
-    resultCount.textContent = page?.role && page.code && !blocked ? `Показано карточек: ${cards.length}${page.next ? " · есть ещё" : ""}` : "";
+    resultCount.textContent = !settingsOpen && page?.role && page.code && !blocked ? `Показано карточек: ${cards.length}${page.next ? " · есть ещё" : ""}` : "";
     boardTip.hidden = !showBoard || page?.role !== "editor";
     table.hidden = !showTable || cards.length === 0;
     for (const column of tableColumns) column.hidden = hiddenColumns.includes(column.dataset.taskColumn as TaskColumn);
@@ -351,6 +368,13 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     } : undefined);
     board.render(showBoard && !blocked ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor");
     links.setSpace(active && area.dataset.layout === "links" && page?.role ? state?.id : undefined);
+    if (showBoard && !create.hidden && !blocked) {
+      // The server always creates cards in the configured starting status.
+      const start = page?.workflow?.statuses.find(status => status.start) ?? page?.workflow?.statuses[0];
+      const column = start && document.querySelector<HTMLElement>(`#task-board [data-status-id="${start.id}"]`);
+      if (column) column.append(createOpen);
+    }
+
     cardPanel.hidden = !card;
     listPanel.hidden = false;
     area.toggleAttribute("data-card-open", Boolean(card));
@@ -392,7 +416,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       }
       meta.append(taskAssignee(card.assigneeEmail), version);
     }
-    searchForm.hidden = !page?.role || !page.code;
+    searchForm.hidden = !standardLayout || !page?.role || !page.code;
     searchArchiveField.hidden = searchForm.hidden;
     description.hidden = !edit.hidden || !card?.description;
     description.parentElement!.hidden = description.hidden;
@@ -712,6 +736,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const scope = state;
     if (!scope || scope.busy) return;
     scope.busy = true;
+    adminTab.disabled = true;
     tabs.setBusy(true);
     for (const control of controls) control.disabled = true;
     createFields.setBusy(true);
@@ -762,6 +787,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     } finally {
       if (state === scope) {
         scope.busy = false;
+        adminTab.disabled = false;
         tabs.setBusy(false);
         filter.value = scope.completion;
         mineFilter.value = scope.mine;
@@ -915,6 +941,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   }
 
   async function openCard(scope: SpaceTasks, id: number, commentId?: number) {
+    settingsOpen = false;
     const card = await api<Detail>(`${scope.route}/${id}`);
     if (state !== scope) return;
     const status = scope.page?.workflow?.statuses.find(status => status.id === card.statusId);
@@ -1205,6 +1232,22 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     render();
     editOpen.focus();
   });
+  adminTab.addEventListener("click", () => {
+    if (!state?.page?.canManage || state.busy || !links.canLeave() || !canCloseEdit() || !discussion.canLeave() || !workflow.canLeave()) return;
+    if (!settingsOpen) { state.card = undefined; editing = false; }
+    settingsOpen = !settingsOpen;
+    render();
+  });
+  document.addEventListener("click", event => {
+    if (event.target instanceof Node && !filtersPanel.contains(event.target) && !contextualToolbar.contains(event.target)) filtersPanel.open = false;
+  });
+  filtersPanel.addEventListener("keydown", event => {
+    if (event.key === "Escape" && filtersPanel.open) {
+      filtersPanel.open = false;
+      filtersPanel.querySelector("summary")?.focus();
+      event.stopPropagation();
+    }
+  });
   createOpen.addEventListener("click", () => {
     if (!canCloseEdit()) return;
     createDialog.showModal();
@@ -1472,7 +1515,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       state = id ? { ...standardTaskView, query: "", searchArchive: false, id, route: `/api/spaces/${id}/tasks`, busy: false } : undefined;
       editing = false;
       if (createDialog.open) createDialog.close();
-      taskAdmin.open = filtersPanel.open = false;
+      settingsOpen = false;
+      filtersPanel.open = false;
       for (const control of controls) control.disabled = false;
       board.setBusy(false);
       for (const form of [settings, create, edit, documentSearch]) form.reset();

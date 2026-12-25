@@ -33,6 +33,7 @@ async function session(user) {
   await page.locator("#task-area").waitFor();
   // Another acceptance case saves a personal view for this same fixture editor.
   // Start this independent scenario from the standard view without a saved field filter.
+  await page.locator("#task-filters-panel > summary").click();
   const view = page.locator("#task-view-select");
   await view.waitFor();
   await page.locator("#task-view-select:enabled").waitFor();
@@ -211,6 +212,7 @@ try {
     await page.locator("#task-filter-search input").fill(card.number);
     await page.locator("#task-filter-search button[type=submit]").click();
     await page.locator('#task-list tr[data-task-number="' + card.number + '"]').waitFor();
+    if (!await page.locator("#task-filters-panel").evaluate(node => node.open)) await page.locator("#task-filters-panel > summary").click();
     await page.locator("#task-mine-filter").selectOption(filter);
     await page.locator('#task-list tr[data-task-number="' + card.number + '"]').waitFor();
     await page.locator('[data-task-layout="board"]').click();

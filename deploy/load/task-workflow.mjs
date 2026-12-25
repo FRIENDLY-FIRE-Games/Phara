@@ -83,6 +83,18 @@ try {
   await a.keyboard.press("Escape");
   await a.setViewportSize({width:1280,height:850});
   console.log("PASS modular task tab order, drag, keyboard, closing/restoring, reload and mobile");
+  await a.locator('[data-task-layout="board"]').click();
+  const workflow = (await (await a.request.get(origin + "/api/spaces/1/tasks")).json()).workflow;
+  const start = workflow.statuses.find(status => status.start);
+  assert.ok(start);
+  assert.equal(await a.locator(`#task-board [data-status-id="${start.id}"] #task-create-open`).count(), 1);
+  assert.equal(await a.locator("#task-list-create-slot").isVisible(), false);
+  assert.equal(await a.locator("#task-mine-filter").isVisible(), false);
+  await a.locator("#task-filters-panel > summary").click();
+  await a.locator("#task-mine-filter").waitFor();
+  await a.locator("#task-view-select").waitFor();
+  await a.keyboard.press("Escape");
+  assert.equal(await a.locator("#task-mine-filter").isVisible(), false);
   await a.locator("#task-create-open").click();
   await a.locator("#task-create").waitFor();
   await a.locator('#task-create input[name="title"]').fill(title);

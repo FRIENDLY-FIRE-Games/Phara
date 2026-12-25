@@ -2,7 +2,7 @@ import type { Card } from "./tasks.js";
 import { taskDeadlineLabel } from "./task-fields.js";
 import { taskAssignee, taskTypeIcon } from "./task-presentation.js";
 
-type BoardStatus = { id: number; name: string; completed: boolean };
+type BoardStatus = { id: number; name: string; completed: boolean; start?: boolean };
 export type BoardWorkflow = {
   version: number;
   restricted: boolean;
