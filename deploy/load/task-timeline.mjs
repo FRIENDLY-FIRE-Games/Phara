@@ -45,6 +45,7 @@ try {
     return card;
   }
   const epic = await create("CI timeline epic", "epic", null, 0, 4), child = await create("CI timeline task", "task", epic.id, 1, 3), sub = await create("CI timeline subtask", "subtask", child.id, 3, 5), child2 = await create("CI timeline task 2", "task", epic.id, 4, 6);
+  await create("W".repeat(90), "task", null); // Long dependency options must not widen the page.
   const page = await open(a);
   const row = id => page.locator(`[data-timeline-row="${id}"]`), bar = id => page.locator(`.timeline-bar[data-task-id="${id}"]`);
   await row(epic.id).waitFor(); assert.equal(await row(child.id).count(),0);
@@ -76,5 +77,6 @@ try {
   const readonly=await open(b); await readonly.locator(`[data-timeline-row="${epic.id}"]`).waitFor(); assert.equal(await readonly.locator(".timeline-resize,.timeline-port,.timeline-plan").count(),0);
   await api(b,"PUT",`/${child.id}/timeline`,{version:details.version,start:today,end:today},403);
   await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+  assert.ok(await page.locator(".timeline-viewport").evaluate(node=>node.scrollWidth>node.clientWidth), "Only the calendar should overflow horizontally");
   await a.close();await b.close();console.log("PASS Timeline hierarchy, move/resize, many directed links/removal, permission and mobile width");
 } finally { await browser.close(); }
