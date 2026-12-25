@@ -104,6 +104,25 @@ func (s Server) listChannels(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if !directory {
+		counts, err := s.Store.UnreadCounts(r.Context(), cap.Subject)
+		if err != nil {
+			channelError(w, err)
+			return
+		}
+		byID := map[string]int64{}
+		for _, u := range counts.Channels {
+			byID[u.ChannelID] = u.Unread
+		}
+		visible := channels[:0]
+		for _, c := range channels {
+			if n, ok := byID[c.ID]; ok {
+				c.Unread = &n
+				visible = append(visible, c)
+			}
+		}
+		channels = visible
+	}
 	response(w, http.StatusOK, map[string]any{"channels": channels})
 }
 func (s Server) createChannel(w http.ResponseWriter, r *http.Request) {

@@ -1,15 +1,18 @@
 import type { JSONContent } from "@tiptap/core";
-import type { EmojiAPI } from "../emoji-picker.js";
+import {renderEmoji,type EmojiAPI} from "../emoji-picker.js";
 import { MessengerError } from "./api.js";
 import { channelName, personName, type Channel, type Person, type Session } from "./model.js";
 import { acceptedEvents, historyPage, mergeMessages, validMessage, HISTORY_LIMIT, UUID, type Message, type Pending, type EventPage, type EventBatch, type HistoryPage, type MessageResult, type TimelineItem } from "./message-model.js";
 import { renderMessageBody, displayDate, displayTime, grouped, sameMessageDay } from "./message-render.js";
 import { MessageTimeline } from "./timeline.js";
 import { setupMessageComposer } from "./composer.js";
+import {createReceiptController} from "./receipts.js";
+import {setupInteractionUI} from "./interactions.js";
+import {senderStatus,validSummary,type StatusItem} from "./receipt-model.js";
 export type MessengerChatOptions={
   host:HTMLElement;request:<T>(route:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<T>;
   session:()=>Session|undefined;verifySession:()=>Promise<Session>;emojiAPI:EmojiAPI;
-  onAuthLost:()=>void;onChannelLost:(id:string)=>void;
+  onAuthLost:()=>void;onChannelLost:(id:string)=>void;onUnreadChanged:()=>void;
 };
 const button=(text:string,action:()=>void)=>{const b=document.createElement("button");b.type="button";b.textContent=text;b.addEventListener("click",action);return b;};
 const path=(id:string)=>{if(!UUID.test(id))throw Error("Invalid channel");return `/channels/${id}`;};
@@ -17,16 +20,18 @@ const transient=(error:unknown)=>!(error instanceof MessengerError)||error.statu
 export function setupMessengerChat(options:MessengerChatOptions){
   const {host,request}=options;host.classList.remove("messenger-empty","messenger-channel-placeholder");host.classList.add("messenger-chat-host");
   const header=document.createElement("div"),connection=document.createElement("span"),older=button("Загрузить предыдущие",()=>void loadOlder()),retry=button("Повторить",()=>void snapshot());
-  header.className="messenger-chat-status";connection.setAttribute("role","status");connection.className="messenger-chat-connection";older.className=retry.className="messenger-chat-small";older.hidden=retry.hidden=true;header.append(connection,older,retry);
+  header.className="messenger-chat-status";connection.setAttribute("role","status");connection.className="messenger-chat-connection";older.className=retry.className="messenger-chat-small";older.hidden=retry.hidden=true;const searchButton=button("Поиск в канале",()=>interactions.openSearch(searchButton));searchButton.className="messenger-chat-small";searchButton.hidden=true;header.append(connection,searchButton,older,retry);
   const empty=document.createElement("div");empty.className="messenger-chat-empty";empty.textContent="Сообщений пока нет";empty.hidden=true;
   const newer=button("К последним сообщениям",()=>void jumpLatest());newer.className="messenger-new-messages";newer.hidden=true;
   const composeHost=document.createElement("div"),liveNote=document.createElement("p");composeHost.className="messenger-compose-host";liveNote.className="messenger-chat-note";liveNote.setAttribute("role","status");
   let channel:Channel|undefined,identity:Session|undefined,ownerKey="",generation=0,controller:AbortController|undefined,replayController:AbortController|undefined,sendController=new AbortController();
   let composer:ReturnType<typeof setupMessageComposer>|undefined,people=new Map<number,Person>(),messages:Message[]=[],before:number|undefined,more=false,cursor=0,ready=false,loading=false,loadingOlder=false,tailDetached=false,newBelow=0;
   let socket:WebSocket|undefined,reconnectTimer=0,replayTimer=0,handshakeTimer=0,memberTimer=0,reconnectAttempts=0,replayBusy=false,noteTimer=0;
-  const drafts=new Map<string,JSONContent>(),pending=new Map<string,Pending[]>(),inFlight=new Set<string>();let flushing=false,memberRevision=0;
+  const drafts=new Map<string,JSONContent>(),pending=new Map<string,Pending[]>(),inFlight=new Set<string>();let flushing=false,memberRevision=0;let receipts:ReturnType<typeof createReceiptController>|undefined,statusTimer=0,proofRefreshes=0;let statusChain=Promise.resolve();const statusIDs=new Set<string>();
   const timeline=new MessageTimeline(renderRow,()=>{if(!tailDetached&&timeline.nearBottom()&&newBelow){newBelow=0;updateNewer();}});
   host.replaceChildren(header,timeline.viewport,empty,newer,liveNote,composeHost);
+  const receiptsEnabled=()=>!!identity?.capabilities.includes("receipts-v1");
+  const interactions=setupInteractionUI({request,emojiAPI:options.emojiAPI,channel:()=>channel?.id,people:()=>people,account:()=>identity?.accountId,onReceived:list=>receipts?.received(list),onJump:m=>void jumpToMessage(m),onReaction:id=>refreshStatus([id]),onError:e=>channel?backendFailure(e,channel.id):true,note});
   function alive(token:number,id:string){return generation===token&&channel?.id===id&&!controller?.signal.aborted;}
   function status(text:string){connection.textContent=text;}
   function note(text:string){liveNote.textContent=text;window.clearTimeout(noteTimer);noteTimer=window.setTimeout(()=>liveNote.textContent="",6000);}
@@ -38,8 +43,17 @@ export function setupMessengerChat(options:MessengerChatOptions){
     const line=document.createElement("div");line.className="messenger-message-line";const avatar=document.createElement("span");avatar.className="messenger-message-avatar";avatar.setAttribute("aria-hidden","true");avatar.textContent=[...userLabel(item.authorId)].find(ch=>/[\p{L}\p{N}]/u.test(ch))?.toUpperCase()||"?";
     const groupedRow=grouped(item,previous);if(groupedRow)avatar.classList.add("messenger-avatar-placeholder");
     const content=document.createElement("div");content.className="messenger-message-content";const meta=document.createElement("div");meta.className="messenger-message-meta";const author=document.createElement("strong");author.textContent=userLabel(item.authorId);if(groupedRow)author.classList.add("visually-hidden");const time=document.createElement("time");time.dateTime=item.createdAt;time.textContent=displayTime(item.createdAt);time.title=new Date(item.createdAt).toLocaleString("ru-RU");meta.append(author,time);
-    if(own){const state=document.createElement("span");state.className="messenger-send-state";state.textContent=local?item.status==="pending"?"Отправляется…":item.status==="queued"?"Ожидает сети":"Не отправлено":"Отправлено";meta.append(state);}
+    if(own){
+      if(!local&&receiptsEnabled()&&item.receiptSummary){const indicator=senderStatus(item.receiptSummary);const state=button(indicator.symbol,()=>interactions.openDetails(item,state));state.className="messenger-receipt-indicator";state.dataset.readAll=String(indicator.readAll);state.title=indicator.label;state.setAttribute("aria-label",indicator.label);meta.append(state);if(indicator.partial){const part=document.createElement("small");part.className="messenger-receipt-partial";part.textContent=indicator.partial;part.title=indicator.label;meta.append(part);}}
+      else{const state=document.createElement("span");state.className="messenger-send-state";state.textContent=local?item.status==="pending"?"Отправляется…":item.status==="queued"?"Ожидает сети":"Не отправлено":"Отправлено";meta.append(state);}
+    }
     content.append(meta,renderMessageBody(item.body,people,identity?.serverScope??""));
+    if(!local&&receiptsEnabled()&&item.receiptSummary){
+      const reactions=document.createElement("div");reactions.className="messenger-reactions";
+      for(const reaction of item.receiptSummary.reactions){const chip=button("",()=>void interactions.toggleReaction(item,reaction.emoji));chip.className="messenger-reaction-chip";chip.setAttribute("aria-pressed",String(reaction.reacted));chip.setAttribute("aria-label",`${reaction.reacted?"Убрать":"Добавить"} реакцию ${reaction.emoji}, ${reaction.count}`);const icon=document.createElement("span");renderEmoji(icon,reaction.emoji);const count=document.createElement("span");count.textContent=String(reaction.count);chip.append(icon,count);reactions.append(chip);}
+      const add=button("☺+",()=>interactions.pickReaction(item,add));add.className="messenger-reaction-add";add.title="Добавить реакцию";add.setAttribute("aria-label","Добавить реакцию");reactions.append(add);
+      const info=button("ⓘ",()=>interactions.openDetails(item,info));info.className="messenger-reaction-info";info.title="Кто доставил, прочитал или отреагировал";info.setAttribute("aria-label","Информация о сообщении");reactions.append(info);content.append(reactions);
+    }
     if(local&&item.status==="failed"){
       const failure=document.createElement("div");failure.className="messenger-send-failure";const description=document.createElement("span");description.textContent=item.error||"Не удалось отправить сообщение";failure.append(description);
       if(item.retryable)failure.append(button("Повторить",()=>void transmit(item.channelId,item.clientMessageId)));
@@ -52,7 +66,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
   function removePending(id:string,clientID:string){const list=outgoing(id).filter(p=>p.clientMessageId!==clientID);if(list.length)pending.set(id,list);else pending.delete(id);}
   function render(jump=false){if(!channel)return;const items:TimelineItem[]=[...messages,...(tailDetached?[]:outgoing(channel.id))];timeline.setItems(items,jump);empty.hidden=items.length>0||!ready;older.hidden=!ready||!more;older.disabled=loadingOlder;older.textContent=loadingOlder?"Загрузка…":"Загрузить предыдущие";updateNewer();}
   function clearTransport(){window.clearTimeout(reconnectTimer);window.clearTimeout(replayTimer);window.clearTimeout(handshakeTimer);reconnectTimer=replayTimer=handshakeTimer=0;replayController?.abort();replayController=undefined;replayBusy=false;const old=socket;socket=undefined;if(old){old.onopen=old.onmessage=old.onclose=old.onerror=null;try{old.close(1000,"channel");}catch{}}}
-  function teardownView(){generation++;controller?.abort();controller=undefined;clearTransport();window.clearInterval(memberTimer);memberTimer=0;composer?.destroy();composer=undefined;people.clear();timeline.clear();messages=[];before=undefined;more=false;cursor=0;ready=false;loading=false;loadingOlder=false;tailDetached=false;newBelow=0;reconnectAttempts=0;empty.hidden=true;older.hidden=retry.hidden=newer.hidden=true;status("");note("");channel=undefined;}
+  function teardownView(){generation++;receipts?.clear();receipts=undefined;interactions.clear();window.clearTimeout(statusTimer);statusTimer=0;proofRefreshes=0;statusChain=Promise.resolve();statusIDs.clear();searchButton.hidden=true;controller?.abort();controller=undefined;clearTransport();window.clearInterval(memberTimer);memberTimer=0;composer?.destroy();composer=undefined;people.clear();timeline.clear();messages=[];before=undefined;more=false;cursor=0;ready=false;loading=false;loadingOlder=false;tailDetached=false;newBelow=0;reconnectAttempts=0;empty.hidden=true;older.hidden=retry.hidden=newer.hidden=true;status("");note("");channel=undefined;}
   function clear(){teardownView();sendController.abort();sendController=new AbortController();pending.clear();drafts.clear();inFlight.clear();flushing=false;ownerKey="";identity=undefined;}
   function loseAuth(){clear();options.onAuthLost();}
   function loseChannel(id:string){pending.delete(id);drafts.delete(id);if(channel?.id===id){teardownView();options.onChannelLost(id);}}
@@ -63,17 +77,18 @@ export function setupMessengerChat(options:MessengerChatOptions){
     if(!session||!value||!value.member){if(channel)teardownView();return;}
     if(channel?.id===value.id){channel=value;return;}teardownView();channel=value;identity=session;controller=new AbortController();const current=generation;
     composer=setupMessageComposer({host:composeHost,session,emojiAPI:options.emojiAPI,draft:drafts.get(value.id),people,onDraft:body=>{if(generation!==current)return;if(body){drafts.delete(value.id);drafts.set(value.id,body);while(drafts.size>50)drafts.delete(drafts.keys().next().value!);}else drafts.delete(value.id);},onSend:(body,text)=>queueSend(body,text)});
+    searchButton.hidden=!receiptsEnabled();if(receiptsEnabled())startReceiptController(value.id,current,session.accountId);
     status(`Загрузка · ${channelName(value)}`);void snapshot();void loadPeople(value.id,current);memberTimer=window.setInterval(()=>{if(!document.hidden)void loadPeople(value.id,current);},30_000);
   }
   async function loadPeople(id:string,token:number){
     const revision=++memberRevision;try{const result=await request<{people:Person[]}>(`${path(id)}/members`,"GET",undefined,controller?.signal);if(!alive(token,id)||memberRevision!==revision)return;const next=new Map(result.people.filter(p=>Number.isSafeInteger(p.accountId)&&p.accountId>0).map(p=>[p.accountId,p]));
-      if(next.size!==people.size||[...next].some(([id,p])=>{const before=people.get(id);return !before||before.displayName!==p.displayName||before.handle!==p.handle||before.avatarUrl!==p.avatarUrl;})){people=next;composer?.setPeople(people);timeline.refreshRows();}
+      if(next.size!==people.size||[...next].some(([id,p])=>{const before=people.get(id);return !before||before.displayName!==p.displayName||before.handle!==p.handle||before.avatarUrl!==p.avatarUrl;})){people=next;composer?.setPeople(people);timeline.refreshRows();interactions.closeDetails();}
     }catch(e){if(alive(token,id)&&memberRevision===revision&&!backendFailure(e,id))note("Не удалось обновить участников");}
   }
   function reconcilePending(incoming:readonly Message[]){for(const m of incoming)if(m.clientMessageId)removePending(m.channelId,m.clientMessageId);}
   async function snapshot(){
     if(!channel||loading)return;const id=channel.id,token=generation;loading=true;ready=false;clearTransport();composer?.setEnabled(false);retry.hidden=true;status("Загрузка истории…");
-    try{const data=historyPage(await request<HistoryPage>(`${path(id)}/messages?limit=50`,"GET",undefined,controller?.signal),id);if(!alive(token,id))return;messages=data.messages;reconcilePending(messages);cursor=data.serverCursor;before=data.before??messages[0]?.messageSeq;more=data.more;tailDetached=false;newBelow=0;ready=true;render(true);composer?.setEnabled(true);connect();void flushPending();}
+    try{const data=historyPage(await request<HistoryPage>(`${path(id)}/messages?limit=50`,"GET",undefined,controller?.signal),id);if(!alive(token,id))return;messages=data.messages;reconcilePending(messages);cursor=data.serverCursor;before=data.before??messages[0]?.messageSeq;more=data.more;tailDetached=false;newBelow=0;ready=true;receipts?.received(messages);render(true);composer?.setEnabled(true);connect();options.onUnreadChanged();void flushPending();}
     catch(e){if(alive(token,id)&&!backendFailure(e,id)){status("История недоступна");retry.hidden=false;note("Не удалось загрузить канал. Повторите подключение.");}}
     finally{if(alive(token,id))loading=false;}
   }
@@ -81,19 +96,40 @@ export function setupMessengerChat(options:MessengerChatOptions){
     if(!channel||!ready||!more||!before||loadingOlder)return;const id=channel.id,token=generation,anchor=before;loadingOlder=true;render();
     try{
       const data=historyPage(await request<HistoryPage>(`${path(id)}/messages?before=${anchor}&limit=50`,"GET",undefined,controller?.signal),id);if(!alive(token,id))return;if(data.messages.some(m=>m.messageSeq>=anchor))throw Error("История не продвигается");
-      messages=mergeMessages(messages,data.messages);before=data.before??messages[0]?.messageSeq;more=data.more;
+      receipts?.received(data.messages);messages=mergeMessages(messages,data.messages);before=data.before??messages[0]?.messageSeq;more=data.more;
       if(messages.length>HISTORY_LIMIT){messages=messages.slice(0,HISTORY_LIMIT);tailDetached=true;}render();
     }catch(e){if(alive(token,id)&&!backendFailure(e,id))note("Не удалось загрузить предыдущие сообщения.");}
     finally{if(alive(token,id)){loadingOlder=false;render();}}
   }
   async function jumpLatest(){newBelow=0;if(tailDetached){await snapshot();return;}timeline.jumpBottom();updateNewer();}
 
+  function startReceiptController(id:string,token:number,accountId:number){
+    receipts?.clear();receipts=createReceiptController({viewport:timeline.viewport,channelId:id,accountId,request,active:()=>alive(token,id)&&ready,message:messageId=>messages.find(m=>m.id===messageId),onRead:options.onUnreadChanged,onError:e=>backendFailure(e,id),onProofExpired:()=>{
+      if(!alive(token,id))return;receipts?.clear();receipts=undefined;interactions.clear();if(proofRefreshes++===0){startReceiptController(id,token,accountId);void snapshot();}else note("Не удалось подтвердить прочтение. Обновите канал.");
+    }});
+  }
+  function queueStatus(ids:readonly string[]){if(!receiptsEnabled())return;for(const id of ids)statusIDs.add(id);if(statusTimer)return;statusTimer=window.setTimeout(()=>{statusTimer=0;const batch=[...statusIDs];statusIDs.clear();void refreshStatus(batch);},140);}
+  function refreshStatus(ids:readonly string[]):Promise<void>{
+    if(!channel||!receiptsEnabled())return Promise.resolve();const id=channel.id,token=generation;const run=async()=>{
+      if(!alive(token,id))return;const loaded=new Set(messages.map(m=>m.id));const batch=[...new Set(ids)].filter(messageId=>loaded.has(messageId));
+      try{for(let i=0;i<batch.length;i+=100){const part=batch.slice(i,i+100),q=new URLSearchParams({ids:part.join(",")});const result=await request<{statuses:StatusItem[]}>(`${path(id)}/message-status?${q}`,"GET",undefined,controller?.signal);if(!alive(token,id))return;if(!Array.isArray(result.statuses)||result.statuses.length!==part.length||new Set(result.statuses.map(item=>item.messageId)).size!==part.length||result.statuses.some(item=>!part.includes(item.messageId)||!validSummary(item.receiptSummary)))throw Error("message status");const map=new Map(result.statuses.map(item=>[item.messageId,item.receiptSummary]));messages=messages.map(m=>map.has(m.id)?{...m,receiptSummary:map.get(m.id)}:m);}
+        if(alive(token,id)){if(batch.length)render();interactions.refreshDetails(ids);}
+      }catch(e){if(alive(token,id)&&!backendFailure(e,id))note("Не удалось обновить статусы сообщений.");}
+    };const next=statusChain.then(run,run);statusChain=next;return next;
+  }
+  async function jumpToMessage(target:Message){
+    if(!channel||target.channelId!==channel.id||!ready)return;const id=channel.id,token=generation;if(timeline.jumpTo(target.id)){timeline.viewport.focus({preventScroll:true});return;}
+    try{
+      const limit=target.messageSeq<Number.MAX_SAFE_INTEGER?`before=${target.messageSeq+1}&limit=50`:`limit=50`;const data=historyPage(await request<HistoryPage>(`${path(id)}/messages?${limit}`,"GET",undefined,controller?.signal),id);if(!alive(token,id))return;if(!data.messages.some(m=>m.id===target.id)){note("Сообщение больше недоступно.");return;}
+      receipts?.received(data.messages);messages=data.messages;reconcilePending(messages);before=data.before??messages[0]?.messageSeq;more=data.more;tailDetached=true;render();timeline.jumpTo(target.id);timeline.viewport.focus({preventScroll:true});
+    }catch(e){if(alive(token,id)&&!backendFailure(e,id))note("Не удалось открыть найденное сообщение.");}
+  }
   function accept(page:EventPage,id:string){
     const result=acceptedEvents(page,id,cursor);const known=new Set(messages.map(m=>m.id));const fresh=result.messages.filter(m=>!known.has(m.id));const pinned=timeline.nearBottom()&&!tailDetached;
-    reconcilePending(result.messages);cursor=result.cursor; // Transport cursor, NOT a user's read receipt.
+    receipts?.received(result.messages);reconcilePending(result.messages);cursor=result.cursor; // Transport cursor, NOT a user's read receipt.
     if(!tailDetached){messages=mergeMessages(messages,result.messages);if(messages.length>HISTORY_LIMIT){if(pinned){messages=messages.slice(-HISTORY_LIMIT);before=messages[0]?.messageSeq;more=true;}else{messages=messages.slice(0,HISTORY_LIMIT);tailDetached=true;}}}
     if(!pinned||tailDetached)newBelow=Math.min(1000,newBelow+fresh.filter(m=>m.authorId!==identity?.accountId).length);
-    if(result.messages.length)render(pinned&&!tailDetached);else updateNewer();
+    if(result.messages.length)render(pinned&&!tailDetached);else updateNewer();if(result.statusIDs.length)queueStatus(result.statusIDs);if(result.messages.length||result.statusIDs.length)options.onUnreadChanged();
   }
   function connect(){
     if(!channel||!identity||!ready||socket)return;if(!navigator.onLine){status("Нет сети · черновик доступен");return;}

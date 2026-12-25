@@ -1,5 +1,5 @@
 export type Person = { accountId: number; displayName: string; handle: string; avatarUrl?: string };
-export type Channel = { id: string; kind: "text" | "voice" | "direct"; visibility: "public" | "private" | "direct"; name: string; description: string; emoji: string; creatorId: number; version: number; canManage: boolean; member: boolean; peer?: Person };
+export type Channel = { id: string; kind: "text" | "voice" | "direct"; visibility: "public" | "private" | "direct"; name: string; description: string; emoji: string; creatorId: number; version: number; canManage: boolean; member: boolean; unread?:number; peer?: Person };
 export type Category = { id: string; name: string; collapsed: boolean; channelIds: string[] };
 export type Preferences = { version: number; categories: Category[]; directOrder: string[] };
 export type Session = { accountId: number; serverScope: string; platformAdmin: boolean; capabilities: string[] };

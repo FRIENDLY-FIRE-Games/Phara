@@ -1,9 +1,10 @@
 import type { JSONContent } from "@tiptap/core";
-export type Message = { id:string;channelId:string;messageSeq:number;authorId:number;clientMessageId?:string;createdAt:string;version:number;schemaVersion:1;body:JSONContent;plainText:string };
+import {validReceiptToken,validSummary,type ReceiptSummary} from "./receipt-model.js";
+export type Message = { id:string;channelId:string;messageSeq:number;authorId:number;clientMessageId?:string;createdAt:string;version:number;schemaVersion:1;body:JSONContent;plainText:string;receiptToken?:string;receiptSummary?:ReceiptSummary };
 export type MessageInput = {clientMessageId:string;schemaVersion:1;body:JSONContent};
 export type MessageResult = {message:Message;eventSeq:number;duplicate:boolean};
 export type HistoryPage = {messages:Message[];before?:number;serverCursor:number;more:boolean};
-export type EventItem = {eventSeq:number;type:"message.created";message:Message};
+export type EventItem = {eventSeq:number;type:"message.created";message:Message}|{eventSeq:number;type:"receipt.advanced"|"reaction.changed";messageIds:string[]};
 export type EventPage = {events:EventItem[];cursor:number;more:boolean};
 export type EventBatch = EventPage & {type:"events";channelId:string};
 export type Pending = {clientMessageId:string;channelId:string;authorId:number;createdAt:string;body:JSONContent;plainText:string;status:"pending"|"queued"|"failed";error?:string;attempts:number;retryable:boolean};
@@ -61,7 +62,7 @@ export function prepareMessage(body:JSONContent,scope:string):{body:JSONContent;
 }
 export function validMessage(value:unknown,channel:string):value is Message{
   if(!value||typeof value!=="object")return false;const m=value as Message;
-  return typeof m.id==="string"&&UUID.test(m.id)&&m.channelId===channel&&sequence(m.messageSeq,1)&&sequence(m.authorId,1)&&sequence(m.version,1)&&m.schemaVersion===1&&typeof m.createdAt==="string"&&Number.isFinite(Date.parse(m.createdAt))&&typeof m.plainText==="string"&&m.body?.type==="doc"&&(m.clientMessageId===undefined||typeof m.clientMessageId==="string"&&UUID.test(m.clientMessageId));
+  return typeof m.id==="string"&&UUID.test(m.id)&&m.channelId===channel&&sequence(m.messageSeq,1)&&sequence(m.authorId,1)&&sequence(m.version,1)&&m.schemaVersion===1&&typeof m.createdAt==="string"&&Number.isFinite(Date.parse(m.createdAt))&&typeof m.plainText==="string"&&m.body?.type==="doc"&&(m.receiptToken===undefined||validReceiptToken(m.receiptToken))&&(m.receiptSummary===undefined||validSummary(m.receiptSummary))&&(m.clientMessageId===undefined||typeof m.clientMessageId==="string"&&UUID.test(m.clientMessageId));
 }
 export function mergeMessages(previous:readonly Message[],incoming:readonly Message[]):Message[]{
   const map=new Map(previous.map(m=>[m.id,m]));for(const m of incoming){const old=map.get(m.id);if(!old||m.version>=old.version)map.set(m.id,m);}return [...map.values()].sort((a,b)=>a.messageSeq-b.messageSeq);
@@ -71,10 +72,15 @@ export function historyPage(value:HistoryPage,channel:string):HistoryPage{
   let previous=0;for(const m of value.messages){if(!validMessage(m,channel)||m.messageSeq<=previous)throw Error("Некорректная история канала");previous=m.messageSeq;}
   if(value.more&&!value.messages.length)throw Error("Некорректный курсор истории");return value;
 }
-export function acceptedEvents(value:EventPage,channel:string,after:number):{cursor:number;messages:Message[];more:boolean}{
+export function acceptedEvents(value:EventPage,channel:string,after:number):{cursor:number;messages:Message[];statusIDs:string[];more:boolean}{
   if(!value||!sequence(value.cursor)||value.cursor<after||!Array.isArray(value.events)||value.events.length>100||typeof value.more!=="boolean")throw Error("Некорректный поток событий");
-  let previous=0;const messages:Message[]=[];for(const item of value.events){if(item.type!=="message.created"||!sequence(item.eventSeq,1)||item.eventSeq<=previous||item.eventSeq>value.cursor||!validMessage(item.message,channel))throw Error("Некорректный поток событий");previous=item.eventSeq;if(item.eventSeq>after)messages.push(item.message);}
-  if(value.more&&value.cursor===after)throw Error("Некорректный курсор событий");return {cursor:value.cursor,messages,more:value.more};
+  let previous=0;const messages:Message[]=[],statusIDs=new Set<string>();for(const item of value.events){
+    if(!sequence(item.eventSeq,1)||item.eventSeq<=previous||item.eventSeq>value.cursor)throw Error("Некорректный поток событий");previous=item.eventSeq;
+    if(item.type==="message.created"){if(!validMessage(item.message,channel))throw Error("Некорректный поток событий");if(item.eventSeq>after)messages.push(item.message);}
+    else if(item.type==="receipt.advanced"||item.type==="reaction.changed"){if(!Array.isArray(item.messageIds)||item.messageIds.length>100||item.messageIds.some(id=>typeof id!=="string"||!UUID.test(id)))throw Error("Некорректный поток событий");if(item.eventSeq>after)item.messageIds.forEach(id=>statusIDs.add(id));}
+    else throw Error("Некорректный поток событий");
+  }
+  if(value.more&&value.cursor===after)throw Error("Некорректный курсор событий");return {cursor:value.cursor,messages,statusIDs:[...statusIDs],more:value.more};
 }
 export function prefixHeights(keys:readonly string[],measured:ReadonlyMap<string,number>,estimate=76){const prefix=[0];for(const key of keys)prefix.push(prefix.at(-1)!+(measured.get(key)??estimate));return prefix;}
 export function positionAt(prefix:readonly number[],offset:number){let low=0,high=Math.max(0,prefix.length-1);while(low<high){const mid=Math.floor((low+high+1)/2);if(prefix[mid]<=offset)low=mid;else high=mid-1;}return Math.min(low,Math.max(0,prefix.length-2));}

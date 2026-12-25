@@ -1,6 +1,7 @@
 import { renderEmoji, openEmojiPicker, type EmojiAPI } from "../emoji-picker.js";
 import { MessengerAPI, MessengerError, type ChannelInput } from "./api.js";
 import { setupMessengerChat } from "./chat.js";
+import {validatedUnread} from "./receipt-model.js";
 import { channelEmoji, channelName, defaultCategories, deleteCategory, emptyPreferences, moveCategory, moveChannel, personName, reconcile, shiftBefore, type Category, type Channel, type Person, type Preferences, type Session } from "./model.js";
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const button=(text:string,action:()=>void,label?:string)=>{const b=document.createElement("button");b.type="button";b.textContent=text;if(label){b.title=label;b.setAttribute("aria-label",label);}b.addEventListener("click",action);return b;};
@@ -8,14 +9,14 @@ const api=new MessengerAPI();
 const shell=$("messenger-shell"), sidebar=$("messenger-sidebar"), categoriesHost=$("messenger-categories"), directHost=$("messenger-direct-list"), feedback=$("messenger-feedback");
 const channelDialog=$<HTMLDialogElement>("messenger-channel-dialog"), channelForm=$<HTMLFormElement>("messenger-channel-form"), categoryDialog=$<HTMLDialogElement>("messenger-category-dialog"), categoryForm=$<HTMLFormElement>("messenger-category-form"), orderDialog=$<HTMLDialogElement>("messenger-order-dialog"), lookupDialog=$<HTMLDialogElement>("messenger-lookup-dialog");
 let session:Session|undefined,channels:Channel[]=[],prefs:Preferences=emptyPreferences(),selected:string|undefined,editingChannel:Channel|undefined,editingCategory:Category|undefined,emoji="",closeEmoji:(()=>void)|undefined;
-let epoch=0,refreshAbort:AbortController|undefined,lookupAbort:AbortController|undefined,refreshing=false,pending=false,feedbackTimer=0;
+let unreadTimer=0,unreadAbort:AbortController|undefined;let epoch=0,refreshAbort:AbortController|undefined,lookupAbort:AbortController|undefined,refreshing=false,pending=false,feedbackTimer=0;
 function note(message:string){feedback.textContent=message;window.clearTimeout(feedbackTimer);feedbackTimer=window.setTimeout(()=>feedback.textContent="",6000);}
 function errorMessage(e:unknown){if(e instanceof MessengerError){if(e.status===401)return "Сеанс завершён. Войдите снова.";if(e.status===403||e.status===404)return "Доступ к каналу или действию отсутствует.";if(e.status===409)return "Данные изменились на другом устройстве. Список обновлён.";if(e.status===429)return "Слишком много запросов. Повторите позже.";if(e.status===400)return "Проверьте название, параметры и эмодзи.";}return "Не удалось выполнить действие. Повторите позже.";}
 function authFailure(e:unknown){return e instanceof MessengerError&&e.status===401;}
 function readChannelURL(){return new URLSearchParams(location.search).get("channel")||undefined;}
 function writeChannelURL(id?:string){const url=new URL(location.href);if(id)url.searchParams.set("channel",id);else url.searchParams.delete("channel");if(url.href!==location.href)history.replaceState(null,"",url);}
 function resetView(message:string,login=false){
-  epoch++;chat.clear();refreshAbort?.abort();lookupAbort?.abort();api.clear();session=undefined;channels=[];prefs=emptyPreferences();selected=undefined;editingChannel=undefined;editingCategory=undefined;closeEmoji?.();closeEmoji=undefined;pending=false;
+  epoch++;window.clearTimeout(unreadTimer);unreadTimer=0;unreadAbort?.abort();unreadAbort=undefined;chat.clear();refreshAbort?.abort();lookupAbort?.abort();api.clear();session=undefined;channels=[];prefs=emptyPreferences();selected=undefined;editingChannel=undefined;editingCategory=undefined;closeEmoji?.();closeEmoji=undefined;pending=false;
   for(const dialog of [channelDialog,categoryDialog,orderDialog,lookupDialog])if(dialog.open)dialog.close();
   categoriesHost.replaceChildren();directHost.replaceChildren();$("messenger-lookup-results").replaceChildren();$("messenger-member-list").replaceChildren();$("messenger-channel-name").textContent="";$("messenger-channel-description").textContent="";$("messenger-channel-icon").replaceChildren();
   channelForm.reset();categoryForm.reset();$("messenger-emoji-pick").textContent="☺";$("messenger-order-title").textContent="Действия";$("messenger-order-actions").replaceChildren();$("messenger-lookup-title").textContent="";$("messenger-lookup-status").textContent="";$<HTMLInputElement>("messenger-lookup-query").value="";memberRows=[];memberChannel=undefined;feedback.textContent="";shell.hidden=true;$("messenger-unavailable").hidden=false;$("messenger-unavailable").querySelector("h1")!.textContent=login?"Войдите в Phara":"Мессенджер недоступен";$("messenger-connection-message").textContent=message;$("messenger-retry").hidden=login;$("messenger-signin").hidden=!login;writeChannelURL();
@@ -49,7 +50,7 @@ function moveHandle(kind:"category"|"channel",id:string,action:()=>void,label:st
 function renderChannel(c:Channel,group:string){
   const row=document.createElement("div");row.className="messenger-row";row.dataset.channelId=c.id;row.dataset.group=group;row.dataset.selected=String(selected===c.id);
   const control=button("",()=>choose(c.id,true));control.className="messenger-row-select";control.dataset.focusKey=`channel:${c.id}`;if(selected===c.id)control.setAttribute("aria-current","page");
-  const label=document.createElement("span");label.className="messenger-row-label";label.textContent=channelName(c);control.title=channelName(c);control.append(icon(c),label);
+  const label=document.createElement("span");label.className="messenger-row-label";label.textContent=channelName(c);control.title=channelName(c);control.append(icon(c),label);if(Number.isSafeInteger(c.unread)&&c.unread!>0){const badge=document.createElement("span");badge.className="messenger-unread-badge";badge.textContent=c.unread!>99?"99+":String(c.unread);badge.setAttribute("aria-hidden","true");control.setAttribute("aria-label",`${channelName(c)} · ${c.unread} непрочитанных`);control.append(badge);}
   const action=()=>openChannelActions(c.id,group);const more=quiet("…",action,`Действия: ${channelName(c)}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`channel-actions:${c.id}`;
   row.append(moveHandle("channel",c.id,action,`Переместить ${channelName(c)}`),control,more);row.addEventListener("contextmenu",e=>{e.preventDefault();action();});return row;
 }
@@ -101,7 +102,13 @@ const emojiAPI:EmojiAPI=async<T>(route:string,body?:Record<string,unknown>,metho
   if(!session||!/^\/api\/emojis(?:\/[^/?#]+)*$/.test(route))throw new Error("Unavailable emoji route");
   const headers=new Headers({"X-Phara-Account":String(session.accountId)});if(body!==undefined)headers.set("Content-Type","application/json");const r=await fetch(route,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:"same-origin",cache:"no-store",redirect:"error"});if(!r.ok)throw new MessengerError(r.status,"emoji");return await r.json() as T;
 };
-const chat=setupMessengerChat({host:$("messenger-chat-host"),request:(route,method,body,signal)=>api.requestJSON(route,method,body,signal),session:()=>session,verifySession:()=>api.session(),emojiAPI,onAuthLost:()=>resetView("Сеанс завершён. Войдите снова.",true),onChannelLost:id=>{channels=channels.filter(c=>c.id!==id);prefs=reconcile(prefs,channels);if(selected===id)choose();else render();note("Доступ к каналу отозван.");void refresh();}});
+function scheduleUnread(){if(!session?.capabilities.includes("receipts-v1")||document.hidden||unreadTimer||unreadAbort)return;unreadTimer=window.setTimeout(()=>{unreadTimer=0;void refreshUnread();},200);}
+async function refreshUnread(){if(!session?.capabilities.includes("receipts-v1")||document.hidden||unreadAbort)return;const current=epoch,ctrl=new AbortController();unreadAbort=ctrl;
+  try{const counts=validatedUnread(await api.requestJSON("/unread","GET",undefined,ctrl.signal));if(!counts||current!==epoch||ctrl.signal.aborted)return;const map=new Map(counts.channels.map(item=>[item.channelId,item.unread]));let changed=false,missing=map.size!==channels.length||[...map.keys()].some(id=>!channels.some(c=>c.id===id));channels=channels.map(c=>{if(!map.has(c.id)){missing=true;return c;}const unread=map.get(c.id)!;if(unread===c.unread)return c;changed=true;return {...c,unread};});if(changed)render();if(missing)void refresh();}
+  catch(e){if(current===epoch&&!ctrl.signal.aborted&&authFailure(e))resetView(errorMessage(e),true);}
+  finally{if(unreadAbort===ctrl)unreadAbort=undefined;}
+}
+const chat=setupMessengerChat({host:$("messenger-chat-host"),request:(route,method,body,signal)=>api.requestJSON(route,method,body,signal),session:()=>session,verifySession:()=>api.session(),emojiAPI,onAuthLost:()=>resetView("Сеанс завершён. Войдите снова.",true),onUnreadChanged:()=>scheduleUnread(),onChannelLost:id=>{channels=channels.filter(c=>c.id!==id);prefs=reconcile(prefs,channels);if(selected===id)choose();else render();note("Доступ к каналу отозван.");void refresh();}});
 $("messenger-emoji-pick").addEventListener("click",()=>{closeEmoji?.();closeEmoji=openEmojiPicker({anchor:$("messenger-emoji-pick"),api:emojiAPI,accountId:session?.accountId,onSelect:value=>{emoji=value;renderEmoji($("messenger-emoji-pick"),value);},onClose:()=>closeEmoji=undefined});});
 $("messenger-emoji-clear").addEventListener("click",()=>{emoji="";renderEmoji($("messenger-emoji-pick"),"☺");});
 channelDialog.addEventListener("close",()=>{closeEmoji?.();closeEmoji=undefined;});
@@ -204,7 +211,7 @@ $("messenger-channel-edit").addEventListener("click",()=>{const c=channel(select
 $("messenger-back").addEventListener("click",()=>{shell.dataset.mobileChannel="false";sidebar.querySelector<HTMLElement>('[aria-current="page"]')?.focus();});
 $("messenger-refresh").addEventListener("click",()=>void refresh());$("messenger-retry").addEventListener("click",()=>void refresh());
 window.addEventListener("focus",()=>{if(session&&!pending){void refresh();chat.refreshPeople();}});
-window.setInterval(()=>{if(session&&!document.hidden&&!pending)void refresh();},60_000);
+window.setInterval(()=>{if(session&&!document.hidden&&!pending)void refresh();},60_000);window.setInterval(scheduleUnread,5000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)scheduleUnread();});
 window.addEventListener("online",()=>void refresh());
 window.addEventListener("beforeunload",event=>{if(chat.hasUnsent()){event.preventDefault();event.returnValue="";}});
 // No message or channel data is cached across a changed identity or BFCache navigation.

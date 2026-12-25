@@ -204,7 +204,7 @@ func TestPlatformContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 	hookKey := platform.WebhookKey{ID: "hook-v1", Secret: webhook}
-	messengerMux.Handle("/", (messenger.Server{Store: store, Identity: identity, PublicOrigin: "http://127.0.0.1:8080", Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: keys}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: map[string][]byte{hookKey.ID: webhook}}}).Handler())
+	messengerMux.Handle("/", (messenger.Server{Store: store, Identity: identity, ReceiptKey: messenger.ReceiptKey(service), PublicOrigin: "http://127.0.0.1:8080", Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: keys}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: map[string][]byte{hookKey.ID: webhook}}}).Handler())
 	client := platform.InternalClient(3 * time.Second)
 	request := func(method, path string, headers http.Header, body []byte) (int, http.Header, []byte) {
 		t.Helper()
@@ -419,10 +419,13 @@ func TestPlatformContracts(t *testing.T) {
 	t.Run("messenger-channel-membership-navigation", func(t *testing.T) {
 		testMessengerChannels(t, ctx, identityAdmin, messengerDB, store, platformHTTP.URL, messengerHTTP.URL, gateway, account, fresh, request)
 	})
-	restartServer := httptest.NewServer((messenger.Server{Store: store, Identity: identity, PublicOrigin: "http://127.0.0.1:8080", Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: keys}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: map[string][]byte{hookKey.ID: webhook}}}).Handler())
+	restartServer := httptest.NewServer((messenger.Server{Store: store, Identity: identity, ReceiptKey: messenger.ReceiptKey(service), PublicOrigin: "http://127.0.0.1:8080", Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: keys}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: map[string][]byte{hookKey.ID: webhook}}}).Handler())
 	defer restartServer.Close()
 	t.Run("messenger-durable-messages-websocket", func(t *testing.T) {
 		testMessengerMessages(t, ctx, identityAdmin, messengerDB, scope, platformHTTP.URL, messengerHTTP.URL, restartServer.URL, gateway, request)
+	})
+	t.Run("messenger-recipient-receipts-reactions-search", func(t *testing.T) {
+		testMessengerReceipts(t, ctx, identityAdmin, messengerDB, platformHTTP.URL, messengerHTTP.URL, restartServer.URL, gateway, account, fresh, request)
 	})
 	platformHTTP.Close()
 	if code, _, _ := request("GET", messengerHTTP.URL+"/api/messenger/session", guest, nil); code != 401 {

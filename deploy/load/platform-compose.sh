@@ -91,6 +91,7 @@ peer_token="$(fixture_session "$peer_account")"
 third_token="$(fixture_session "$third_account")"
 PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" PHARA_MESSENGER_THIRD_TOKEN="$third_token" node deploy/load/messenger-gateway.mjs
 PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" node deploy/load/messenger-chat-gateway.mjs
+PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" PHARA_MESSENGER_THIRD_TOKEN="$third_token" node deploy/load/messenger-receipts-gateway.mjs
 sql "DELETE FROM phara_web_sessions WHERE token_hash=decode('$digest','hex')" >/dev/null
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$cookie" "$origin/api/messenger/session")" == 401 ]]
 echo "PASS Compose isolated platform/messenger role/network/gateway, workspace outage, durable outbox and cookie revocation"

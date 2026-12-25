@@ -39,6 +39,7 @@ type Channel struct {
 	CanManage   bool    `json:"canManage"`
 	Member      bool    `json:"member"`
 	Peer        *Person `json:"peer,omitempty"`
+	Unread      *int64  `json:"unread,omitempty"`
 	peerID      int64
 }
 type channelInput struct {

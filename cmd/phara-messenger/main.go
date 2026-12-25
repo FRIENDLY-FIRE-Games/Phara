@@ -103,7 +103,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	hub := messenger.NewMessageHub()
 	go hub.Run(ctx, db)
-	server := messenger.Server{Store: store, Identity: identity, Hub: hub, PublicOrigin: publicOrigin, Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: ticketKeys, KeyNotAfter: ticketLimits}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: webhookKeys, KeyNotAfter: webhookLimits}}
+	server := messenger.Server{Store: store, Identity: identity, Hub: hub, ReceiptKey: messenger.ReceiptKey(secret), PublicOrigin: publicOrigin, Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: ticketKeys, KeyNotAfter: ticketLimits}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: webhookKeys, KeyNotAfter: webhookLimits}}
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()

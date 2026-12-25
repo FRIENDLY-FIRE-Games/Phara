@@ -12,7 +12,7 @@ import (
 
 func messageError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, ErrMessageBody), errors.Is(err, ErrMessageMention), errors.Is(err, ErrMessageEmoji):
+	case errors.Is(err, ErrReceiptProof), errors.Is(err, ErrMessageBody), errors.Is(err, ErrMessageMention), errors.Is(err, ErrMessageEmoji):
 		response(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case errors.Is(err, ErrMessageConflict), errors.Is(err, ErrMessageCursor):
 		response(w, http.StatusConflict, map[string]string{"error": err.Error()})
@@ -69,6 +69,9 @@ func (s Server) messageHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := s.Store.MessageHistory(r.Context(), cap.Subject, r.PathValue("id"), before, limit)
+	if err == nil {
+		err = s.decorateMessages(r.Context(), cap, r.PathValue("id"), page.MembershipID, page.Messages)
+	}
 	if err != nil {
 		messageError(w, err)
 		return
@@ -86,6 +89,9 @@ func (s Server) messageEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := s.Store.MessageReplay(r.Context(), cap.Subject, r.PathValue("id"), after, limit, 0)
+	if err == nil {
+		err = s.decorateEvents(r.Context(), cap, r.PathValue("id"), &page)
+	}
 	if err != nil {
 		messageError(w, err)
 		return
@@ -122,6 +128,12 @@ func (s Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		messageError(w, err)
 		return
 	}
+	messages := []Message{result.Message}
+	if err = s.decorateMessages(r.Context(), cap, result.Message.ChannelID, 0, messages); err != nil {
+		messageError(w, err)
+		return
+	}
+	result.Message = messages[0]
 	if !result.Duplicate {
 		s.Hub.Wake(result.Message.ChannelID)
 		response(w, http.StatusCreated, result)

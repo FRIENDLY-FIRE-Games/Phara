@@ -23,15 +23,16 @@ type messageRate struct {
 // is always from the transactional PostgreSQL event log. Multiple devices
 // and process restarts use their own cursor; NOTIFY only reduces latency.
 type MessageHub struct {
-	mu       sync.Mutex
-	channels map[string]map[*messageSubscription]struct{}
-	accounts map[int64]int
-	rates    map[int64]messageRate
-	total    int
+	mu               sync.Mutex
+	channels         map[string]map[*messageSubscription]struct{}
+	accounts         map[int64]int
+	rates            map[int64]messageRate
+	interactionRates map[int64]messageRate
+	total            int
 }
 
 func NewMessageHub() *MessageHub {
-	return &MessageHub{channels: map[string]map[*messageSubscription]struct{}{}, accounts: map[int64]int{}, rates: map[int64]messageRate{}}
+	return &MessageHub{channels: map[string]map[*messageSubscription]struct{}{}, accounts: map[int64]int{}, rates: map[int64]messageRate{}, interactionRates: map[int64]messageRate{}}
 }
 func wakeSubscription(sub *messageSubscription) {
 	select {
@@ -106,29 +107,35 @@ func (h *MessageHub) Presence(channel string) int {
 	return len(seen)
 }
 func (h *MessageHub) AllowSend(account int64, now time.Time) bool {
+	return h.allowRate(account, now, 12, 5, h.rates)
+}
+func (h *MessageHub) AllowInteraction(account int64, now time.Time) bool {
+	return h.allowRate(account, now, 30, 12, h.interactionRates)
+}
+func (h *MessageHub) allowRate(account int64, now time.Time, capacity, refill float64, rates map[int64]messageRate) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if len(h.rates) >= 4096 {
-		for id, rate := range h.rates {
+	if len(rates) >= 4096 {
+		for id, rate := range rates {
 			if now.Sub(rate.at) > 2*time.Minute {
-				delete(h.rates, id)
+				delete(rates, id)
 			}
 		}
 	}
-	rate, ok := h.rates[account]
+	rate, ok := rates[account]
 	if !ok {
-		if len(h.rates) >= 4096 {
+		if len(rates) >= 4096 {
 			return false
 		}
-		rate = messageRate{tokens: 12, at: now}
+		rate = messageRate{tokens: capacity, at: now}
 	}
-	rate.tokens = min(12, rate.tokens+max(0, now.Sub(rate.at).Seconds()*5))
+	rate.tokens = min(capacity, rate.tokens+max(0, now.Sub(rate.at).Seconds()*refill))
 	rate.at = now
 	allowed := rate.tokens >= 1
 	if allowed {
 		rate.tokens--
 	}
-	h.rates[account] = rate
+	rates[account] = rate
 	return allowed
 }
 func (h *MessageHub) Run(ctx context.Context, db *pgxpool.Pool) {

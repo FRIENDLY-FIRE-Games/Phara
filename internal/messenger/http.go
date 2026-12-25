@@ -70,6 +70,7 @@ type Server struct {
 	Identity     Introspector
 	PublicOrigin string
 	Hub          *MessageHub
+	ReceiptKey   []byte
 	Now          func() time.Time
 }
 
@@ -111,6 +112,7 @@ func (s Server) Handler() http.Handler {
 	mux.HandleFunc("POST /internal/webhooks/v1/events", s.webhook)
 	s.registerChannels(mux)
 	s.registerMessages(mux)
+	s.registerInteractions(mux)
 	return mux
 }
 func (s Server) authorize(w http.ResponseWriter, r *http.Request) (platform.Capability, bool) {
@@ -171,7 +173,7 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 		ServerScope  string   `json:"serverScope"`
 		Admin        bool     `json:"platformAdmin"`
 		Capabilities []string `json:"capabilities"`
-	}{capability.Subject, capability.ServerScope, capability.Has("platform:admin"), []string{"platform-session-v1", "webhook-v1", "channels-v1"}})
+	}{capability.Subject, capability.ServerScope, capability.Has("platform:admin"), []string{"platform-session-v1", "webhook-v1", "channels-v1", "durable-chat-v1", "receipts-v1"}})
 }
 func (s Server) webhook(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, platform.MaxEventBytes))

@@ -31,6 +31,7 @@ export class MessageTimeline {
   }
   private schedule(){if(!this.frame&&!this.dead)this.frame=requestAnimationFrame(()=>{this.frame=0;this.paint();if(this.tail)this.pinBottom();});}
   private pinBottom(){this.viewport.scrollTop=this.viewport.scrollHeight-this.viewport.clientHeight;}
+  jumpTo(id:string){const index=this.keys.indexOf(id);if(index<0)return false;this.tail=false;this.viewport.scrollTop=Math.max(0,this.prefix[index]-this.viewport.clientHeight/3);this.paint();this.schedule();return true;}
   jumpBottom(){this.tail=true;this.viewport.scrollTop=this.prefix.at(-1)!;this.paint();this.pinBottom();this.schedule();}
   // Refresh current author/mention names without rerendering thousands of rows.
   refreshRows(){for(const value of this.live.values())this.observer.unobserve(value.node);this.live.clear();this.paint();}

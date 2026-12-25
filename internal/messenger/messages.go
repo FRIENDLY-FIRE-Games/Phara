@@ -39,6 +39,8 @@ type Message struct {
 	SchemaVersion   int             `json:"schemaVersion"`
 	Body            json.RawMessage `json:"body"`
 	PlainText       string          `json:"plainText"`
+	ReceiptToken    string          `json:"receiptToken,omitempty"`
+	ReceiptSummary  *ReceiptSummary `json:"receiptSummary,omitempty"`
 }
 type MessageResult struct {
 	Message   Message `json:"message"`
@@ -50,11 +52,13 @@ type MessagePage struct {
 	Before       int64     `json:"before,omitempty"`
 	ServerCursor int64     `json:"serverCursor"`
 	More         bool      `json:"more"`
+	MembershipID int64     `json:"-"`
 }
 type MessageEvent struct {
-	Seq     int64   `json:"eventSeq"`
-	Type    string  `json:"type"`
-	Message Message `json:"message"`
+	Seq        int64    `json:"eventSeq"`
+	Type       string   `json:"type"`
+	Message    *Message `json:"message,omitempty"`
+	MessageIDs []string `json:"messageIds,omitempty"`
 }
 type EventPage struct {
 	Events       []MessageEvent `json:"events"`
@@ -335,6 +339,7 @@ func (s Store) MessageHistory(ctx context.Context, account int64, channel string
 		if err != nil {
 			return err
 		}
+		page.MembershipID = access.MembershipID
 		page.ServerCursor, err = streamCursor(ctx, tx, channel)
 		if err != nil {
 			return err
@@ -352,7 +357,7 @@ func (s Store) MessageHistory(ctx context.Context, account int64, channel string
 			if err != nil {
 				return err
 			}
-			size := len(message.Body) + len(message.PlainText) + 512
+			size := len(message.Body) + len(message.PlainText) + 8192
 			if len(page.Messages) > 0 && pageBytes+size > maxMessagePageBytes {
 				page.More = true
 				break
@@ -405,30 +410,82 @@ func (s Store) MessageReplay(ctx context.Context, account int64, channel string,
 				return ErrMessageCursor
 			}
 		}
-		rows, err := tx.Query(ctx, `SELECT e.event_seq,e.event_type,`+messageColumns+` FROM messenger_channel_event_log e JOIN messenger_messages m ON m.channel_id=e.channel_id AND m.id=e.message_id
-    WHERE e.channel_id=$1::uuid AND e.event_seq>$2 AND e.event_type='message.created' AND (NOT $3::boolean OR m.created_at >= $4) ORDER BY e.event_seq LIMIT $5`,
-			channel, after, access.Visibility == "private", access.JoinedAt, limit+1)
+		// Select only events with at least one currently visible message. Batch
+		// interaction IDs are individually filtered for the active private
+		// membership interval; the omitted IDs and actors never leave storage.
+		rows, err := tx.Query(ctx, `SELECT e.event_seq,e.event_type,e.message_id::text,
+          ARRAY(SELECT m.id::text FROM unnest(e.message_ids) WITH ORDINALITY AS x(id,position)
+           JOIN messenger_messages m ON m.id=x.id AND m.channel_id=e.channel_id WHERE NOT $3::boolean OR m.created_at >= $4 ORDER BY x.position)
+          FROM messenger_channel_event_log e WHERE e.channel_id=$1::uuid AND e.event_seq>$2 AND
+          ((e.event_type='message.created' AND EXISTS(SELECT 1 FROM messenger_messages m WHERE m.channel_id=e.channel_id AND m.id=e.message_id AND (NOT $3::boolean OR m.created_at >= $4))) OR
+           (e.event_type IN ('receipt.advanced','reaction.changed') AND EXISTS(SELECT 1 FROM messenger_messages m WHERE m.channel_id=e.channel_id AND m.id=ANY(e.message_ids) AND (NOT $3::boolean OR m.created_at >= $4))))
+          ORDER BY e.event_seq LIMIT $5`, channel, after, access.Visibility == "private", access.JoinedAt, limit+1)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		pageBytes := 0
+		type replayRow struct {
+			event     MessageEvent
+			messageID *string
+		}
+		pending := make([]replayRow, 0, limit+1)
+		createdIDs := make([]string, 0, limit+1)
 		for rows.Next() {
-			var event MessageEvent
-			if err = rows.Scan(append([]any{&event.Seq, &event.Type}, event.Message.scanFields()...)...); err != nil {
+			var r replayRow
+			if err = rows.Scan(&r.event.Seq, &r.event.Type, &r.messageID, &r.event.MessageIDs); err != nil {
+				rows.Close()
 				return err
 			}
-			event.Message.forViewer(account)
-			size := len(event.Message.Body) + len(event.Message.PlainText) + 600
+			pending = append(pending, r)
+			if r.messageID != nil && r.event.Type == "message.created" {
+				createdIDs = append(createdIDs, *r.messageID)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		byID := map[string]Message{}
+		if len(createdIDs) > 0 {
+			rows, err = tx.Query(ctx, `SELECT `+messageColumns+` FROM messenger_messages m WHERE m.channel_id=$1::uuid AND m.id=ANY($2::uuid[])`, channel, createdIDs)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				m, x := scanMessage(rows, account)
+				if x != nil {
+					rows.Close()
+					return x
+				}
+				byID[m.ID] = m
+			}
+			err = rows.Err()
+			rows.Close()
+			if err != nil {
+				return err
+			}
+		}
+		pageBytes := 0
+		for _, r := range pending {
+			event := r.event
+			size := 256 + len(event.MessageIDs)*48
+			if event.Type == "message.created" {
+				if r.messageID == nil {
+					return ErrMessageCursor
+				}
+				m, ok := byID[*r.messageID]
+				if !ok {
+					return ErrMessageCursor
+				}
+				event.Message = &m
+				size += len(m.Body) + len(m.PlainText) + 8192
+			}
 			if len(page.Events) > 0 && pageBytes+size > maxMessagePageBytes {
 				page.More = true
 				break
 			}
 			pageBytes += size
 			page.Events = append(page.Events, event)
-		}
-		if err = rows.Err(); err != nil {
-			return err
 		}
 		page.Cursor = head
 		if len(page.Events) > limit {

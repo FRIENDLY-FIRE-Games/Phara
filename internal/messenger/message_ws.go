@@ -162,6 +162,9 @@ func (s Server) messageSocket(w http.ResponseWriter, r *http.Request) {
 	presence := -1
 	var pendingSince time.Time
 	sendPage := func(page EventPage, initial bool) error {
+		if err := s.decorateEvents(ctx, cap, channel, &page); err != nil {
+			return err
+		}
 		if initial || len(page.Events) > 0 || page.Cursor != cursor {
 			if len(boundaries) >= 16 || inflight+len(page.Events) > 300 {
 				return ErrMessageCursor
