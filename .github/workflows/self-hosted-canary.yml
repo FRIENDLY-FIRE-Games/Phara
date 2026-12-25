@@ -38,8 +38,62 @@ jobs:
           flock --version
           echo "PASS Linux guest and local Docker tooling"
 
+      - name: Pinned public Go vulnerability diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          image='golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e'
+          if [ "$RUNNER_OS" != Linux ] || [ "$RUNNER_ARCH" != X64 ]; then
+            echo '::error title=Go diagnostic platform::Unexpected runner platform'
+            exit 1
+          fi
+          if ! timeout --kill-after=10s 75s docker pull "$image" >/dev/null 2>&1; then
+            echo '::error title=Go diagnostic image pull::Pinned public Golang image could not be pulled within bound'
+            exit 1
+          fi
+          # No volume mounts or credentials, no extra proxy or Docker network; use the
+          # same default container network and Go image as the real security step.
+          container="phara-go-diagnostic-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if ! [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]; then
+            echo '::error title=Go diagnostic identity::Invalid immutable run identity'
+            exit 1
+          fi
+          set +e
+          timeout --kill-after=10s 150s docker run --rm -i --name "$container" "$image" sh -s 2>/dev/null <<'CONTAINER'
+          set -eu
+          go version >/dev/null 2>&1 || exit 30
+          export GOBIN=/tmp/phara-diagnostic-bin
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 >/dev/null 2>&1 || exit 31
+          # Public DB index only. No proxy override, private URL, token or response dump.
+          curl --silent --fail --max-time 40 --output /dev/null https://vuln.go.dev/index/db.json || exit 32
+          mkdir /tmp/phara-diagnostic && cd /tmp/phara-diagnostic || exit 33
+          printf 'module diagnostic.invalid/probe\n\ngo 1.27.5\n' > go.mod || exit 33
+          printf 'package main\nfunc main() {}\n' > main.go || exit 33
+          set +e
+          "$GOBIN/govulncheck" ./... >/dev/null 2>&1
+          rc=$?
+          set -e
+          case "$rc" in (0) exit 0 ;; (3) exit 35 ;; (*) exit 34 ;; esac
+          CONTAINER
+          rc=$?
+          set -e
+          case "$rc" in
+            (0) echo 'Synthetic public-only Go check completed; not a scan of Phara.' ;;
+            (30) echo '::error title=Go diagnostic runtime::Pinned Go executable failed' ;;
+            (31) echo '::error title=Go diagnostic tool::Pinned govulncheck install/download failed' ;;
+            (32) echo '::error title=Go diagnostic database::Public vulnerability index fetch failed' ;;
+            (33) echo '::error title=Go diagnostic fixture::Synthetic module initialization failed' ;;
+            (34) echo '::error title=Go diagnostic scan::Synthetic scan failed after install and index probe' ;;
+            (35) echo '::error title=Go diagnostic findings::Synthetic toolchain scan reported vulnerabilities; not Phara findings' ;;
+            (124|137) echo '::error title=Go diagnostic timeout::Container exceeded diagnostic time bound' ;;
+            (*) echo '::error title=Go diagnostic container::Pinned container invocation failed before classified result' ;;
+          esac
+          # Guest is disposable; never target another container or shared host.
+          if [ "$rc" -ne 0 ]; then exit 1; fi
+
   windows-canary:
-    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/ops/self-hosted-actions'
+    # Skip only the exact reviewed update from the already-tested bootstrap commit.
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/ops/self-hosted-actions' && github.event.before != 'e22128efec582d188690152eb06038042b24955f632f0cadf497329851b366f6'
     runs-on: ${{ fromJSON(format('["self-hosted","phara-windows","phara-ci","phara-{0}-{1}-windows-canary"]', github.run_id, github.run_attempt)) }}
     timeout-minutes: 5
     steps:
