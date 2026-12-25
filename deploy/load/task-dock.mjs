@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { chromium } from "playwright-core";
+
+const origin=process.env.PHARA_LOAD_URL;
+if(origin!=="http://127.0.0.1:8081"||process.env.GITHUB_ACTIONS!=="true")throw Error("Task docking requires isolated CI release");
+const fixture=JSON.parse(await readFile(process.env.PHARA_LOAD_FIXTURE,"utf8"));
+const users=fixture.users.filter(user=>user.role==="editor"&&user.space===2).slice(0,2);
+assert.equal(users.length,2);
+const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
+async function open(user,width=1500,height=980){
+  const context=await browser.newContext({viewport:{width,height}});
+  await context.addCookies([{url:origin,name:"phara_session",value:user.token,httpOnly:true,sameSite:"Strict"}]);
+  const page=await context.newPage();page.setDefaultTimeout(20000);
+  await page.goto(origin+"/?space=2");await page.locator("#account:not([hidden])").waitFor();
+  await page.locator('button[data-view="tasks"]').click();await page.locator('#task-area:not([hidden])').waitFor();
+  return {page,context};
+}
+const tab=id=>'[data-tab-id="'+id+'"]';
+const pane=id=>'[data-task-view-pane="'+id+'"]';
+const canvas="#task-dock-canvas";
+try{
+  const {page,context}=await open(users[0]);await page.locator('[data-task-layout="table"]').click();
+  const original=await page.locator("#task-table").evaluate(el=>({width:el.getBoundingClientRect().width,rows:el.querySelectorAll("tbody tr").length}));
+  assert.ok(original.rows>0);
+  // Drag links to the right of the list. Both panes must be usable and visible.
+  await page.locator(tab("links")).dragTo(page.locator(canvas+" .task-dock-group"),{targetPosition:{x:(await page.locator(canvas+" .task-dock-group").boundingBox()).width-12,y:100}});
+  await page.locator("#task-table").waitFor();await page.locator("#task-links").waitFor();await page.locator(canvas+'[data-split="true"]').waitFor();
+  assert.equal(await page.locator(canvas+" .task-dock-group").count(),2);
+  let split=page.locator(canvas+' [role="separator"]');assert.equal(await split.count(),1);
+  // Keep the real pointer down. Inspect real view DOM, layout, and selection before up.
+  await page.evaluate(()=>{window.__dockNodes={table:document.querySelector("#task-table"),links:document.querySelector("#task-links"),row:document.querySelector("#task-list tr"),split:document.querySelector("#task-dock-canvas [role=separator]")};});
+  const widths=async()=>await page.evaluate(()=>({table:document.querySelector('[data-task-view-pane="table"]').getBoundingClientRect().width,links:document.querySelector('[data-task-view-pane="links"]').getBoundingClientRect().width}));
+  const before=await widths(),box=await split.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+  await page.mouse.move(x,y);await page.mouse.down();
+  try{
+    await page.mouse.move(x+110,y,{steps:10});
+    await page.waitForFunction(initial=>document.querySelector('[data-task-view-pane="table"]').getBoundingClientRect().width>initial+50,before.table);
+    const live=await widths();assert.ok(live.links<before.links-50);
+    assert.ok(await page.locator("#task-table").isVisible()&&await page.locator("#task-links").isVisible());
+    assert.ok(await page.evaluate(()=>{const n=window.__dockNodes;return n.table===document.querySelector("#task-table")&&n.links===document.querySelector("#task-links")&&n.row===document.querySelector("#task-list tr")&&n.split===document.querySelector("#task-dock-canvas [role=separator]")&&document.documentElement.dataset.taskDockResizing==="x";}),"no remount or hide during pointerdown");
+    if(process.env.PHARA_TASK_DOCK_SCREENSHOT)await page.screenshot({path:process.env.PHARA_TASK_DOCK_SCREENSHOT});
+  }finally{await page.mouse.up();}
+  assert.ok((await widths()).table>before.table+50);
+  const committed=await widths(),cancelBox=await split.boundingBox(),cx=cancelBox.x+cancelBox.width/2,cy=cancelBox.y+cancelBox.height/2;
+  await page.mouse.move(cx,cy);await page.mouse.down();
+  try{
+    await page.mouse.move(cx-70,cy,{steps:5});
+    await page.waitForFunction(initial=>document.querySelector('[data-task-view-pane="table"]').getBoundingClientRect().width<initial-40,committed.table);
+    await page.keyboard.press("Escape");
+    assert.ok(Math.abs((await widths()).table-committed.table)<3,"cancel restores original track while retaining DOM");
+  }finally{await page.mouse.up();}
+  await split.focus();await page.keyboard.press("ArrowLeft");
+  const saved=await widths();
+  await page.reload();await page.locator(canvas+'[data-split="true"]').waitFor();await page.locator("#task-table").waitFor();await page.locator("#task-links").waitFor();
+  assert.ok(Math.abs((await widths()).table-saved.table)<3,"persist resize and split arrangement");
+  // Compact fallback displays one view, but preserves split, opens either view and restores desktop layout.
+  await page.setViewportSize({width:470,height:820});await page.locator(canvas+'[data-collapsed="true"]').waitFor();
+  await page.locator('[data-task-layout="table"]').click();await page.locator("#task-table").waitFor();
+  assert.equal(await page.locator("#task-links").isVisible(),false);
+  await page.locator('[data-task-layout="links"]').click();await page.locator("#task-links").waitFor();
+  await page.setViewportSize({width:1500,height:980});await page.locator(canvas+'[data-split="true"]').waitFor();await page.locator("#task-table").waitFor();
+  // Undock links and reopen from plus menu. Nested docking across both axes.
+  await page.locator(tab("links")+" .task-tab-undock").click();await page.locator(canvas+'[data-split="false"]').waitFor();
+  await page.locator('[data-task-layout="table"]').click();
+  await page.locator("#task-tab-add").click();await page.locator('.task-tab-option:has-text("Таймлайн") [data-task-dock-placement="bottom"]').click();
+  await page.locator("#task-timeline").waitFor();await page.locator("#task-table").waitFor();
+  assert.equal(await page.locator(canvas+' .task-dock-split[data-axis="y"]').count(),1);
+  await page.locator(tab("timeline")+" .task-tab-close").click();
+  await page.locator(canvas+'[data-split="false"]').waitFor();
+  await page.locator("#task-tab-add").click();await page.locator('[data-task-tab-open="timeline"]').click();await page.locator("#task-timeline").waitFor();
+  // Restore a split and sign into a different fixture account in the SAME profile;
+  // localStorage must not leak the first account's arrangement.
+  await page.locator('[data-task-layout="table"]').click();
+  await page.locator("#task-tab-add").click();await page.locator('.task-tab-option:has-text("Ссылки") [data-task-dock-placement="left"]').click();
+  await page.locator(canvas+'[data-split="true"]').waitFor();await page.locator("#task-links").waitFor();
+  await context.addCookies([{url:origin,name:"phara_session",value:users[1].token,httpOnly:true,sameSite:"Strict"}]);
+  await page.goto(origin+"/?space=2");await page.locator("#account:not([hidden])").waitFor();
+  await page.locator("#account-email").filter({hasText:users[1].email}).waitFor({state:"attached"});
+  await page.locator('button[data-view="tasks"]').click();await page.locator('[data-task-layout="table"]').click();
+  await page.locator(canvas+'[data-split="false"]').waitFor();assert.equal(await page.locator(canvas+" .task-dock-group").count(),1);
+  await context.addCookies([{url:origin,name:"phara_session",value:users[0].token,httpOnly:true,sameSite:"Strict"}]);
+  await page.goto(origin+"/?space=2");await page.locator("#account:not([hidden])").waitFor();
+  await page.locator("#account-email").filter({hasText:users[0].email}).waitFor({state:"attached"});
+  await page.locator('button[data-view="tasks"]').click();await page.locator(canvas+'[data-split="true"]').waitFor();
+  await page.locator("#task-links").waitFor();await context.close();
+  console.log("PASS task docking drag + keyboard menu, simultaneous views, live resize before mouseup with stable DOM, persisted ratio, mobile collapse/restore, undock/close/reopen, user isolation");
+}finally{await browser.close();}

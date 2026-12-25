@@ -15,7 +15,8 @@ if(process.isMainFrame&&location.href==="phara-shell://app/shell.html"){
     checkUpdates:()=>ipcRenderer.invoke("phara-shell:updates"),
     about:()=>ipcRenderer.invoke("phara-shell:about"),
     setPanelOpen:open=>ipcRenderer.invoke("phara-shell:panel",open),
-    setDrag:(value,token)=>ipcRenderer.invoke("phara-shell:drag",value,token),
+    setDrag:(value,token,splitId)=>ipcRenderer.invoke("phara-shell:drag",value,token,splitId),
+    previewSplit:(token,ratio)=>ipcRenderer.invoke("phara-shell:preview-split",token,ratio),
     moveTab:(server,tab,target,placement,index)=>ipcRenderer.invoke("phara-shell:move-tab",server,tab,target,placement,index),
     resizeSplit:(server,id,ratio)=>ipcRenderer.invoke("phara-shell:resize-split",server,id,ratio),
   }));
