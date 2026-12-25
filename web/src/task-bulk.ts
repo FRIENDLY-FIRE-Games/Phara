@@ -1,3 +1,5 @@
+import { assigneeOptionLabel } from "./task-presentation.js";
+import type { PersonRef } from "./person.js";
 import type { Request } from "./library.js";
 import type { TaskField } from "./task-fields.js";
 import { isTaskChoice, selectedTaskChoices, taskChoiceInput, taskCheckboxLabel, taskDateLabel, taskFieldValue } from "./task-fields.js";
@@ -12,7 +14,7 @@ type Action = { kind: string; id?: number; value?: string | null; ids?: number[]
 const choiceModes: Record<string, string> = { replace: "Заменить", add: "Добавить", remove: "Снять" };
 type Item = { id: number; number: string; outcome: string | null };
 type Run = { id: number; revision?: string; action: Action; items: Item[] };
-type Catalog = { run: Run | null; assignees: { id: number; email: string }[] };
+type Catalog = { run: Run | null; assignees: { id: number; email: string;person?:PersonRef|null }[] };
 type Progress = { next: number | null };
 type State = { scope: Scope; catalog?: Catalog; preview?: Run; busy: boolean; failed?: boolean };
 
@@ -120,7 +122,7 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
       const status = statuses.find(entry => entry.id === action.id);
       return status ? label + " → " + status.name : label;
     }
-    if (person && action.kind.startsWith("assignee-")) return label + " · " + person.email;
+    if (person && action.kind.startsWith("assignee-")) return label + " · " + assigneeOptionLabel(person);
     if (field?.type === action.kind) {
       if (isTaskChoice(field.type)) {
         const values = action.ids?.map(id => field.options?.find(option => option.id === id)?.name ?? String(id)).join(", ");
@@ -181,7 +183,7 @@ export function setupTaskBulk(api: Request, openCard: (id: number) => void, refr
     const fields = state.scope.fields;
     const labels: Record<string, string> = { task: "Задача", epic: "Эпик", subtask: "Подзадача" };
     const choices: Choice[] = fieldAction ? fields.map(field => ({ id: field.id, name: field.name + " · " + labels[field.kind] }))
-      : assignment ? (state.catalog?.assignees ?? []).map(person => ({ id: person.id, name: person.email }))
+      : assignment ? (state.catalog?.assignees ?? []).map(person => ({ id: person.id, name: assigneeOptionLabel(person) }))
       : state.scope.statuses;
     const previous = choiceInput.value;
     choiceInput.replaceChildren(new Option("Выберите значение", ""), ...choices.map(choice => new Option(choice.name, String(choice.id))));

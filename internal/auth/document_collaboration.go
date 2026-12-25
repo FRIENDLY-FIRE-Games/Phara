@@ -124,6 +124,9 @@ func (s *Service) writeCollaboration(slots chan struct{}) libraryHandler {
 			if err := lockCollaboration(ctx, tx, id, spaceID, generation, true, &state); err != nil {
 				return err
 			}
+			if err := requireDocumentPeopleClient(ctx, tx, r, id, state.Version, accountID); err != nil {
+				return err
+			}
 			if err := s.touchCollaboration(ctx, tx, id, accountID, client, false); err != nil {
 				return err
 			}
@@ -252,6 +255,9 @@ func (s *Service) saveCollaboration(ctx context.Context, tx pgx.Tx, spaceID, id,
 		if err := validateLinkTargets(ctx, tx, accountID, id, state.Version, refs.Mentions); err != nil {
 			return err
 		}
+		if err := validateDocumentPeople(ctx, tx, spaceID, id, state.Version, refs.PersonMentions, nil, true); err != nil {
+			return err
+		}
 		now := s.now().UTC()
 		slot := now.Truncate(5 * time.Minute)
 		if explicit || window == nil || slot.After(*window) {
@@ -289,6 +295,9 @@ func replaceCollaborationPoint(ctx context.Context, tx pgx.Tx, id, version, acco
 		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM phara_document_version_images WHERE document_id=$1 AND version=$2`, id, version); err != nil {
+		return err
+	}
+	if err := indexDocumentPeople(ctx, tx, id, version, version, accountID, refs.PersonMentions, true); err != nil {
 		return err
 	}
 	return indexPublication(ctx, tx, id, version, refs)

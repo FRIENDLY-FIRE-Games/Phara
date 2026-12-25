@@ -34,6 +34,7 @@ type Service struct {
 	now                 func() time.Time
 	taskAttachmentLimit int64
 	tasksDisabled       bool
+	mentionLimiter      peopleRateLimiter
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.

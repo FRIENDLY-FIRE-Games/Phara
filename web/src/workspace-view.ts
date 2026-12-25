@@ -69,7 +69,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     }
   }
   const open = (view: View, focus = false) => {
-    if (!tasksEnabled && (view === "tasks" || view === "notifications")) return;
+    if (!tasksEnabled && view === "tasks") return;
     if (view === "system-console" && !admin) return;
     closeProfile();
     for (const [name, panel] of Object.entries(views)) panel.hidden = name !== view;
@@ -117,7 +117,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     setTasksEnabled(enabled: boolean) {
       tasksEnabled = enabled;
       applySidebarTabs();
-      if (!enabled && (account.dataset.activeView === "tasks" || account.dataset.activeView === "notifications")) open("overview");
+      if (!enabled && account.dataset.activeView === "tasks") open("overview");
     },
     showAccount(signedIn: boolean) {
       auth.hidden = signedIn;

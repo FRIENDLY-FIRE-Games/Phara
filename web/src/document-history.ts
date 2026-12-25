@@ -1,3 +1,4 @@
+import { personLabel,personAvatar,type PersonRef } from "./person.js";
 import { Editor, type JSONContent } from "@tiptap/core";
 import { editorExtensions } from "./document-media.js";
 import type { DocumentDetails, Request } from "./library.js";
@@ -6,6 +7,7 @@ type VersionEntry = {
   version: number;
   title: string;
   author: string;
+ authorPerson?:PersonRef|null;
   publishedAt: string;
   restoredFrom?: number;
   agentJobId?: number;
@@ -133,11 +135,13 @@ export class DocumentHistory {
     date.dateTime = entry.publishedAt;
     date.textContent = formatTime.format(new Date(entry.publishedAt));
     const author = document.createElement("span");
+    const label=personLabel(entry.authorPerson,entry.author);
     author.textContent = entry.restoredFrom
-      ? ` · ${entry.author} · восстановлена из версии ${entry.restoredFrom}`
+      ? ` · ${label} · восстановлена из версии ${entry.restoredFrom}`
       : entry.agentJobId
-        ? ` · Агент · ${entry.author} · поручение №${entry.agentJobId}`
-        : ` · ${entry.author}`;
+        ? ` · Агент · ${label} · поручение №${entry.agentJobId}`
+        : ` · ${label}`;
+    if(entry.authorPerson)author.prepend(personAvatar(entry.authorPerson));
     row.append(button, date, author);
     return row;
   }

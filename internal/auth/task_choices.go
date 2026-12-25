@@ -9,9 +9,10 @@ import (
 )
 
 type taskChoiceOption struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Excluded bool   `json:"excluded,omitempty"`
+	ID       int64      `json:"id"`
+	Name     string     `json:"name"`
+	Excluded bool       `json:"excluded,omitempty"`
+	Person   *PersonRef `json:"person,omitempty"`
 }
 
 type taskChoiceInput struct {
@@ -93,7 +94,7 @@ func saveTaskListOptions(ctx context.Context, tx pgx.Tx, field *taskField) error
 
 func taskChoiceSQL(fieldType, taskID string) (options, values string) {
 	if fieldType == "employee" {
-		return `COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'name',a.email) ORDER BY a.email)
+		return `COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'name',a.email,'person',phara_space_person_json(f.space_id,a.id)) ORDER BY a.email)
 			FROM phara_accounts a WHERE EXISTS (SELECT 1 FROM phara_task_employee_values ev WHERE ev.field_id=f.id AND ev.task_id=` + taskID + ` AND ev.account_id=a.id)),'[]'::jsonb)`,
 			`ARRAY(SELECT v.account_id FROM phara_task_employee_values v WHERE v.field_id=f.id AND v.task_id=` + taskID + ` ORDER BY v.account_id)`
 	}
@@ -156,7 +157,7 @@ func saveTaskChoices(ctx context.Context, tx pgx.Tx, spaceID, taskID int64, kind
 			byID[option.ID] = option
 		}
 		for _, editor := range editors {
-			byID[editor.ID] = taskChoiceOption{ID: editor.ID, Name: editor.Email}
+			byID[editor.ID] = taskChoiceOption{ID: editor.ID, Name: editor.Email, Person: editor.Person}
 		}
 		for _, id := range value {
 			if option, allowed := byID[id]; !allowed || option.Excluded {

@@ -86,9 +86,9 @@ async function comment(page, text, person) {
   if (person) {
     const picker = page.locator("#task-comment-mentions");
     await picker.locator("summary").click();
-    await picker.locator('input[type="search"]').fill(person.email);
+    await picker.locator('input[type="search"]').fill(person.email.split("@")[0]);
     await picker.getByRole("button",{name:"Найти сотрудника"}).click();
-    await picker.getByRole("button",{name:"Упомянуть " + person.email}).click();
+    await picker.getByRole("button",{name:"Упомянуть @" + person.email.split("@")[0],exact:true}).click();
   }
   const [response] = await Promise.all([
     page.waitForResponse(response => response.url().endsWith("/comments") && response.request().method() === "POST"),
@@ -127,9 +127,9 @@ try {
   const card = await response.json();
   await a.page.locator("#task-title").filter({hasText:title}).waitFor();
   await a.page.locator("#task-edit-open").click();
-  await a.page.locator('#task-edit select[name="assignee"]').selectOption({label:editors[1].email});
+  await a.page.locator('#task-edit select[name="assignee"]').selectOption({label:editors[1].email.split("@")[0]+" (@"+editors[1].email.split("@")[0]+")"});
   await a.page.locator("#task-edit button[type=submit]").click();
-  await a.page.locator("#task-meta").filter({hasText:editors[1].email}).waitFor();
+  await a.page.locator("#task-meta").filter({hasText:editors[1].email.split("@")[0]}).waitFor();
   await clickNote(b.page, "Вас назначили исполнителем", card);
   // The compact inbox stays over the current task; read rows can be filtered on
   // the server and the same filter follows the user into the full notification page.
@@ -154,7 +154,7 @@ try {
   const bounds = await popup.boundingBox();
   assert.ok(bounds && bounds.x>=0 && bounds.x+bounds.width<=390 && bounds.y+bounds.height<=844,"popup must fit mobile viewport");
   const [unreadResponse] = await Promise.all([
-    b.page.waitForResponse(item => item.url().includes("/api/task-notifications?unread=1")),
+    b.page.waitForResponse(item => item.url().includes("/api/content-notifications?unread=1")),
     b.page.locator("#task-notification-popup-filter").check(),
   ]);
   assert.ok(unreadResponse.ok());
@@ -237,7 +237,7 @@ try {
   await b.page.locator("#task-notification-popup-filter").check();
   await b.page.locator("#task-notification-popover-list .unread button").filter({hasText:card.number}).first().waitFor();
   const [bulkRead] = await Promise.all([
-    b.page.waitForResponse(result => result.url() === origin+"/api/task-notifications/read-all" && result.request().method()==="PUT"),
+    b.page.waitForResponse(result => result.url() === origin+"/api/content-notifications/read-all" && result.request().method()==="PUT"),
     b.page.locator("#task-notification-popup-read-all").click(),
   ]);
   assert.ok(bulkRead.ok());

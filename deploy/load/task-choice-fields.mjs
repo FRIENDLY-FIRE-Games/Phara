@@ -137,8 +137,8 @@ try {
   const createList = input(a.page,"create",list);
   await createList.selectOption([{label:"CI Alpha"},{label:"CI Beta"}]);
   const createEmployee = input(a.page,"create",employee);
-  assert.equal(await createEmployee.locator("option").filter({hasText:observer.email}).count(),0);
-  await createEmployee.selectOption({label:peer.email});
+  assert.equal(await createEmployee.locator("option").filter({hasText:observer.email.split("@")[0]}).count(),0);
+  await createEmployee.selectOption({label:peer.email.split("@")[0]+" (@"+peer.email.split("@")[0]+")"});
   await input(a.page,"create",flag).selectOption("false");
   await input(a.page,"create",note).fill("  CI text field value  ");
   const [created] = await Promise.all([
@@ -154,7 +154,7 @@ try {
   assert.equal(value(original,"checkboxValues",flag),"false");
   assert.equal(value(original,"textValues",note),"CI text field value");
   await a.page.locator("#task-field-values").filter({hasText:"CI Alpha, CI Beta"}).waitFor();
-  await a.page.locator("#task-field-values").filter({hasText:peer.email}).waitFor();
+  await a.page.locator("#task-field-values").filter({hasText:peer.email.split("@")[0]}).waitFor();
   await openCard(b.page,card);
   await b.page.locator("#task-card-actions > summary").click();
   await b.page.locator("#task-watch").filter({hasText:"Наблюдаю через поле"}).waitFor();
@@ -183,7 +183,7 @@ try {
   await edit(a.page,card,400,"task-list-value");
   await listEdit.selectOption({label:"CI Beta"});
   assert.equal(await listEdit.locator("option").filter({hasText:"CI Alpha"}).count(),0);
-  await a.page.locator('#task-edit select[name="assignee"]').selectOption({label:peer.email});
+  await a.page.locator('#task-edit select[name="assignee"]').selectOption({label:peer.email.split("@")[0]+" (@"+peer.email.split("@")[0]+")"});
   await edit(a.page,card);
   card.title = "CI Choice repair";
   await a.page.locator("#task-title").filter({hasText:card.title}).waitFor();

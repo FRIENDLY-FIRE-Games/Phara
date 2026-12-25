@@ -491,6 +491,8 @@ func (q *agentQueue) applyAgentTask(ctx context.Context, tx pgx.Tx, claim agentC
 			return q.finishPage(ctx, tx, claim, "failed", fieldError.code, 0)
 		case errors.Is(err, errTaskTransitionForbidden):
 			return q.finishPage(ctx, tx, claim, "failed", "task-transition-forbidden", 0)
+		case errors.Is(err, errTaskDescriptionUpgrade):
+			return q.finishPage(ctx, tx, claim, "failed", "task-description-mentions-upgrade", 0)
 		case errors.Is(err, errTaskAssignee):
 			return q.finishPage(ctx, tx, claim, "failed", "task-assignee", 0)
 		case attachmentsChanged && (errors.Is(err, errTaskCopyAttachment) || errors.Is(err, pgx.ErrNoRows)):

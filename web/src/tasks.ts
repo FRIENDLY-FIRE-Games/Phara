@@ -1,3 +1,5 @@
+import { setupDescriptionMentions, sameDescriptionAnchors, renderTaskDescription, descriptionDisplayText, type DescriptionAnchor, type DescriptionPeople } from "./task-description-mentions.js";
+import { personLabel, personAvatar, type PersonRef } from "./person.js";
 import type { TaskLocation } from "./workspace-session.js";
 import { setupTaskWorkspaceTabs } from "./task-workspace-tabs.js";
 import type { Request } from "./library.js";
@@ -14,13 +16,13 @@ import {
 import { setupTaskBoard, type BoardWorkflow } from "./task-board.js";
 import { setupBoardCardFields, setupBoardFieldSettings, type BoardData, type BoardChange } from "./task-board-fields.js";
 import { setupTaskTimeline, type TimelineAction } from "./task-timeline.js";
-import { taskAssignee, taskStatusBadge, taskTypeIcon } from "./task-presentation.js";
+import { taskAssignee, assigneeOptionLabel, taskStatusBadge, taskTypeIcon } from "./task-presentation.js";
 import { setupTaskBulk } from "./task-bulk.js";
 import { setupTaskDiscussion } from "./task-comments.js";
 import { setupTaskCopy, type TaskCopyReference } from "./task-copy.js";
 import { taskAttachmentList, taskAttachmentUpload, uploadTaskAttachment, type TaskAttachment } from "./task-attachments.js";
 import {
-  setupTaskFieldSettings, taskFieldInputs, taskDateLabel, taskDeadlineLabel, taskCheckboxLabel, sameTaskFieldValue,
+  setupTaskFieldSettings, taskChoiceLabel, taskFieldInputs, taskDateLabel, taskDeadlineLabel, taskCheckboxLabel, sameTaskFieldValue,
   type TaskChoice, type TaskFieldChange, type TaskField, type TaskFieldInput, type TaskFieldValue, type TaskFieldType, type TypedFieldValue,
 } from "./task-fields.js";
 import {
@@ -30,7 +32,7 @@ import { setupTaskFieldFilters, type TaskFieldFilterProblem } from "./task-field
 
 export type Card = {
   id: number; number: string; title: string; statusId: number; status: string;
-  completed: boolean; version: number; assigneeId: number | null; assigneeEmail: string | null; archived: boolean;
+  completed: boolean; version: number; assigneeId: number | null; assigneeEmail: string | null; assigneePerson?:PersonRef|null; archived: boolean;
   kind: TaskKind; parentId: number | null;
   assignedToMe: boolean; createdByMe: boolean; watching: boolean; watchingManually: boolean;
   dueDate: string | null; overdue: boolean;
@@ -41,6 +43,8 @@ type Detail = Card & TaskDependencies & {
   attachments: TaskAttachment[];
   attachmentMaxBytes?: number;
   description: string;
+  descriptionMentions?: DescriptionAnchor[];
+  descriptionPeople?: DescriptionPeople;
   dateValues: TaskFieldValue[];
   textValues: TaskFieldValue[];
   numberValues: TaskFieldValue[];
@@ -51,9 +55,9 @@ type Detail = Card & TaskDependencies & {
   children: RelatedTask[];
   documents: LinkedDocument[];
   statuses: { id: number; name: string }[];
-  assignees: { id: number; email: string }[];
+  assignees: { id: number; email: string;person?:PersonRef|null }[];
   history: {
-    version: number; title: string; statusId: number; status: string; author: string; createdAt: string; agent?: boolean;
+    version: number; title: string; statusId: number; status: string; author: string; authorPerson?:PersonRef|null; createdAt: string; agent?: boolean;
     assigneeEmail: string | null; documentChange?: LinkedDocument & { linked: boolean };
     archiveChange?: boolean;
     attachmentChange?: { name: string; removed: boolean };
@@ -66,7 +70,7 @@ type Detail = Card & TaskDependencies & {
   checkboxChanges?: TaskFieldChange[];
   listChanges?: TaskFieldChange[];
   employeeChanges?: TaskFieldChange[];
-    descriptionChange?: { from: string; to: string };
+    descriptionChange?: { from: string; to: string; fromMentions?: DescriptionAnchor[]; toMentions?: DescriptionAnchor[] };
     timelineChange?: { from: { start: string | null; end: string | null }; to: { start: string | null; end: string | null } };
   }[];
 };
@@ -102,7 +106,7 @@ type SpaceTasks = TaskViewSettings & {
   page?: Page; card?: Detail; views?: TaskViewCatalog; reopenView?: boolean; documentResults?: LinkedDocument[];
   pendingCard?: { id: number; commentId?: number };
 };
-type TaskEdits = { title?: string; description?: string; statusId?: number; assigneeId?: number; dateValues?: TaskFieldInput[]; textValues?: TaskFieldInput[]; numberValues?: TaskFieldInput[]; checkboxValues?: TaskFieldInput[]; listValues?: TaskFieldInput[]; employeeValues?: TaskFieldInput[] };
+type TaskEdits = { title?: string; description?: string; descriptionMentions?: DescriptionAnchor[]; statusId?: number; assigneeId?: number; dateValues?: TaskFieldInput[]; textValues?: TaskFieldInput[]; numberValues?: TaskFieldInput[]; checkboxValues?: TaskFieldInput[]; listValues?: TaskFieldInput[]; employeeValues?: TaskFieldInput[] };
 
 const taskDefinitions = (page: Page) => [...page.dateFields, ...page.textFields, ...page.numberFields, ...page.checkboxFields, ...page.listFields,
   ...page.employeeFields.map(field => ({ ...field, options: page.employeeOptions }))];
@@ -120,6 +124,9 @@ const errors: Record<string, string> = {
   "task-space-not-configured": "Попросите владельца задать код пространства.",
   "task-title": "Укажите название длиной до 100 символов.",
   "task-update": "Проверьте название и статус задачи.",
+  "task-description-mentions": "Проверьте положение упоминаний в описании.",
+  "task-description-mention-recipient": "Указанный сотрудник или его тег изменился. Выберите его заново.",
+  "task-description-mentions-upgrade": "Описание содержит упоминания. Обновите клиент, чтобы сохранить их корректно.",
   "task-status": "Выберите действующий статус этого пространства.",
   "task-transition-forbidden": "Переход запрещён текущими правилами. Выберите доступный статус.",
   "task-assignee": "Выбранный сотрудник больше не может редактировать задачи этого пространства. Выберите исполнителя снова.",
@@ -288,6 +295,13 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const description = document.querySelector<HTMLElement>("#task-description")!;
   const createDescription = create.querySelector<HTMLTextAreaElement>("textarea[name=description]")!;
   const editDescription = edit.querySelector<HTMLTextAreaElement>("textarea[name=description]")!;
+  async function lookupDescriptionPeople(query:string) {
+    const scope=state;if(!scope?.page?.role || scope.page.role!=="editor")return [];
+    const people=await api<PersonRef[]>(`/api/spaces/${scope.id}/people/mention-targets?q=${encodeURIComponent(query)}`);
+    return state===scope?people:[];
+  }
+  const createMentions=setupDescriptionMentions(createDescription,lookupDescriptionPeople);
+  const editMentions=setupDescriptionMentions(editDescription,lookupDescriptionPeople);
   const searchForm = document.querySelector<HTMLFormElement>("#task-filter-search")!;
   const searchInput = searchForm.querySelector<HTMLInputElement>("input[name=query]")!;
   const searchArchiveField = document.querySelector<HTMLElement>("#task-search-archive-field")!;
@@ -450,13 +464,13 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       } else {
         meta.append(taskStatusBadge(card, rules?.statuses[0]?.id));
       }
-      meta.append(taskAssignee(card.assigneeEmail), version);
+      meta.append(taskAssignee(card.assigneeEmail,false,card.assigneePerson), version);
     }
     searchForm.hidden = !standardLayout || !page?.role || !page.code;
     searchArchiveField.hidden = searchForm.hidden;
     description.hidden = !edit.hidden || !card?.description;
     description.parentElement!.hidden = description.hidden;
-    description.textContent = card?.description ?? "";
+    renderTaskDescription(description,card?.description??"",card?.descriptionMentions,card?.descriptionPeople);
     due.hidden = !card?.dueDate;
     due.textContent = card?.dueDate ? taskDeadlineLabel(card.dueDate, card.overdue) : "";
     due.classList.toggle("task-overdue", Boolean(card?.overdue));
@@ -470,7 +484,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (Array.isArray(field.value)) {
         value.textContent = field.value.map(id => {
           const option = field.options?.find(item => item.id === id);
-          return (option?.name ?? String(id)) + (option?.excluded ? " (исключён, замените)" : "");
+          return (option ? taskChoiceLabel(option) : String(id)) + (option?.excluded ? " (исключён, замените)" : "");
         }).join(", ");
       } else if (field.value !== null) {
         value.textContent = field.type === "date" ? taskDateLabel(field.value)
@@ -489,9 +503,11 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       const attribution = document.createElement("small");
       attribution.className = "task-note";
       const previous = versions[index + 1];
-      const actor = version.agent ? "Агент по поручению " + version.author : version.author;
+      const actorName=personLabel(version.authorPerson,version.author);
+      const actor = version.agent ? "Агент по поручению " + actorName : actorName;
       const status = previous && previous.statusId !== version.statusId ? `${previous.status} → ${version.status}` : version.status;
       attribution.textContent = `Версия ${version.version} · ${status} · ${actor} · ${date.format(new Date(version.createdAt))}`;
+      if(version.authorPerson)attribution.prepend(personAvatar(version.authorPerson));
       entry.append(name, attribution);
       if (previous && previous.assigneeEmail !== version.assigneeEmail) {
         const assignment = document.createElement("div");
@@ -548,7 +564,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         change.textContent = `${dependency.linked ? "Добавлена связь" : "Удалена связь"} «${relation}» с карточкой ${taskReferenceLabel(dependency)}`;
         entry.append(change);
       }
-      if (version.descriptionChange) entry.append(renderTextChange("Описание изменено", version.descriptionChange));
+      if (version.descriptionChange) entry.append(renderTextChange("Описание изменено", {from:descriptionDisplayText(version.descriptionChange.from,version.descriptionChange.fromMentions,card?.descriptionPeople),to:descriptionDisplayText(version.descriptionChange.to,version.descriptionChange.toMentions,card?.descriptionPeople)}));
       if (version.timelineChange) {
         const format = (range: { start: string | null; end: string | null }) => range.start || range.end ? `${range.start ? taskDateLabel(range.start) : "—"} — ${range.end ? taskDateLabel(range.end) : "—"}` : "Без дат";
         entry.append(renderTextChange("Сроки таймлайна", { from: format(version.timelineChange.from), to: format(version.timelineChange.to) }));
@@ -677,7 +693,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (!hiddenColumns.includes("assignee")) {
       const assignee = row.insertCell();
       assignee.className = "task-assignee-cell";
-      assignee.append(taskAssignee(card.assigneeEmail));
+      assignee.append(taskAssignee(card.assigneeEmail,false,card.assigneePerson));
     }
     return row;
   }
@@ -901,7 +917,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     }
     scope.page = page;
     const priorAssignee = createAssignee.value;
-    createAssignee.replaceChildren(new Option(unassignedLabel, "0"), ...(page.board?.assignees ?? []).map(person => new Option(person.email, String(person.id))));
+    createAssignee.replaceChildren(new Option(unassignedLabel, "0"), ...(page.board?.assignees ?? []).map(person => new Option(assigneeOptionLabel(person), String(person.id))));
     if (Array.from(createAssignee.options).some(option => option.value === priorAssignee)) createAssignee.value = priorAssignee;
     timelineRevision++;
     renderCreateFields();
@@ -991,7 +1007,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (scope.page.board && "dateValues" in card) {
       const detail=card as Detail;
       const meta=scope.page.board.cards.find(item=>item.id===card.id);
-      if(meta)Object.assign(meta,{version:card.version,parent:detail.parent,description:detail.description,dateValues:detail.dateValues,textValues:detail.textValues,numberValues:detail.numberValues,checkboxValues:detail.checkboxValues,listValues:detail.listValues,employeeValues:detail.employeeValues,notificationsMuted:detail.notificationsMuted});
+      if(meta)Object.assign(meta,{version:card.version,parent:detail.parent,description:detail.description,descriptionMentions:detail.descriptionMentions,descriptionPeople:detail.descriptionPeople,dateValues:detail.dateValues,textValues:detail.textValues,numberValues:detail.numberValues,checkboxValues:detail.checkboxValues,listValues:detail.listValues,employeeValues:detail.employeeValues,notificationsMuted:detail.notificationsMuted});
     }
     scope.page.locked = true;
     timelineRevision++;
@@ -1018,11 +1034,11 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     scope.card = card;
     editParent.configure(scope.route, card.kind, card.parent);
     titleInput.value = card.title;
-    editDescription.value = card.description;
+    editMentions.set(card.description,card.descriptionMentions,card.descriptionPeople);
     statusInput.replaceChildren(...card.statuses.map(status => new Option(status.name, String(status.id))));
     statusInput.value = String(card.statusId);
     assigneeInput.replaceChildren(new Option(unassignedLabel, "0"),
-      ...card.assignees.map(person => new Option(person.email, String(person.id))));
+      ...card.assignees.map(person => new Option(assigneeOptionLabel(person), String(person.id))));
     assigneeInput.value = String(card.assigneeId ?? 0);
     renderEditFields(card, scope.busy);
     updateList(scope, card);
@@ -1031,7 +1047,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
 
   function renderEditFields(card: Detail, busy: boolean) {
     editFields.render(cardFieldValues(card).map(field => field.type === "employee"
-      ? { ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email })) } : field));
+      ? { ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email, person:person.person })) } : field));
     editFields.setBusy(busy);
   }
 
@@ -1184,7 +1200,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const title = titleInput.value.trim();
     const statusId = Number(statusInput.value);
     if (title !== card.title) changes.title = title;
-    if (editDescription.value.trim() !== card.description) changes.description = editDescription.value.trim();
+    const editedDescription=editMentions.value();
+    if (editedDescription.description!==card.description || !sameDescriptionAnchors(editedDescription.descriptionMentions,card.descriptionMentions)) Object.assign(changes,editedDescription);
     if (statusId !== card.statusId) changes.statusId = statusId;
     const assignee = assigneeInput.value;
     if (assignee && Number(assignee) !== (card.assigneeId ?? 0)) changes.assigneeId = Number(assignee);
@@ -1209,7 +1226,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     await openCard(scope, id);
     if (state !== scope) return;
     if (changes.title !== undefined) titleInput.value = changes.title;
-    if (changes.description !== undefined) editDescription.value = changes.description;
+    if (changes.description !== undefined) editMentions.set(changes.description,changes.descriptionMentions,scope.card?.descriptionPeople);
     if (changes.statusId !== undefined && scope.card?.statuses.some(status => status.id === changes.statusId)) {
       statusInput.value = String(changes.statusId);
     }
@@ -1407,7 +1424,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (!canCloseEdit() || !state?.card) return;
     const card = state.card;
     titleInput.value = card.title;
-    editDescription.value = card.description;
+    editMentions.set(card.description,card.descriptionMentions,card.descriptionPeople);
     statusInput.value = String(card.statusId);
     assigneeInput.value = String(card.assigneeId ?? 0);
     renderEditFields(card, false);
@@ -1537,7 +1554,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     event.preventDefault();
     const newTitle = createInput.value.trim();
     const inline = inlineCreating;
-    const description = createDescription.value.trim();
+    const {description,descriptionMentions}=createMentions.value();
     const kind = createKind.value as TaskKind;
     const parentId = createParent.value();
     const dateValues = createFields.values("date").filter(field => field.value !== null);
@@ -1547,7 +1564,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const listValues = createFields.values("list");
     const employeeValues = createFields.values("employee");
     void run(async scope => {
-      const card = await api<Card>(scope.route, { title: newTitle, description, kind, parentId, assigneeId:Number(createAssignee.value), timelineStart:createStart.value||null, timelineEnd:createEnd.closest("label")!.hidden?null:createEnd.value||null, dateValues, textValues, numberValues, checkboxValues, listValues, employeeValues });
+      const card = await api<Card>(scope.route, { title: newTitle, description, descriptionMentions, kind, parentId, assigneeId:Number(createAssignee.value), timelineStart:createStart.value||null, timelineEnd:createEnd.closest("label")!.hidden?null:createEnd.value||null, dateValues, textValues, numberValues, checkboxValues, listValues, employeeValues });
       if (state !== scope) return;
       if (inline) finishInline(); else createDialog.close();
       updateList(scope, card, true);
@@ -1586,7 +1603,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
           dateValues: updated(card.dateValues, changes.dateValues), textValues: updated(card.textValues, changes.textValues),
           numberValues: updated(card.numberValues, changes.numberValues),
           checkboxValues: updated(card.checkboxValues, changes.checkboxValues), listValues: updated(card.listValues, changes.listValues),
-          employeeValues: updated(card.employeeValues.map(field => ({ ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email })) })), changes.employeeValues) };
+          employeeValues: updated(card.employeeValues.map(field => ({ ...field, options: card.assignees.map(person => ({ id: person.id, name: person.email, person:person.person })) })), changes.employeeValues) };
         editing = false;
         updateList(scope, saved);
         render();
@@ -1726,6 +1743,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (state?.id === id) return;
       boardFields.close();if(inlineCreating)finishInline();
       extraLayout = undefined;
+      createMentions.clear(); editMentions.clear();
       pendingLocation = undefined;
       state = id ? { ...standardTaskView, query: "", searchArchive: false, id, route: `/api/spaces/${id}/tasks`, busy: false } : undefined;
       editing = false;

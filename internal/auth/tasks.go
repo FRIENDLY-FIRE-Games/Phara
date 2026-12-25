@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -26,24 +27,25 @@ var (
 )
 
 type taskCard struct {
-	ID               int64   `json:"id"`
-	Number           string  `json:"number"`
-	Title            string  `json:"title"`
-	StatusID         int64   `json:"statusId"`
-	Status           string  `json:"status"`
-	Completed        bool    `json:"completed"`
-	Version          int64   `json:"version"`
-	AssigneeID       *int64  `json:"assigneeId"`
-	AssigneeEmail    *string `json:"assigneeEmail"`
-	Archived         bool    `json:"archived"`
-	Kind             string  `json:"kind"`
-	ParentID         *int64  `json:"parentId"`
-	AssignedToMe     bool    `json:"assignedToMe"`
-	CreatedByMe      bool    `json:"createdByMe"`
-	Watching         bool    `json:"watching"`
-	WatchingManually bool    `json:"watchingManually"`
-	DueDate          *string `json:"dueDate"`
-	Overdue          bool    `json:"overdue"`
+	ID               int64      `json:"id"`
+	Number           string     `json:"number"`
+	Title            string     `json:"title"`
+	StatusID         int64      `json:"statusId"`
+	Status           string     `json:"status"`
+	Completed        bool       `json:"completed"`
+	Version          int64      `json:"version"`
+	AssigneeID       *int64     `json:"assigneeId"`
+	AssigneeEmail    *string    `json:"assigneeEmail"`
+	Archived         bool       `json:"archived"`
+	Kind             string     `json:"kind"`
+	ParentID         *int64     `json:"parentId"`
+	AssignedToMe     bool       `json:"assignedToMe"`
+	CreatedByMe      bool       `json:"createdByMe"`
+	Watching         bool       `json:"watching"`
+	WatchingManually bool       `json:"watchingManually"`
+	DueDate          *string    `json:"dueDate"`
+	Overdue          bool       `json:"overdue"`
+	AssigneePerson   *PersonRef `json:"assigneePerson"`
 }
 
 type taskDetailCard struct {
@@ -64,8 +66,10 @@ type taskDetailCard struct {
 }
 
 type taskDescriptionChange struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From         string                  `json:"from"`
+	To           string                  `json:"to"`
+	FromMentions []taskDescriptionAnchor `json:"fromMentions,omitempty"`
+	ToMentions   []taskDescriptionAnchor `json:"toMentions,omitempty"`
 }
 
 type taskVersion struct {
@@ -74,6 +78,7 @@ type taskVersion struct {
 	StatusID          int64                  `json:"statusId"`
 	Status            string                 `json:"status"`
 	Author            string                 `json:"author"`
+	AuthorPerson      *PersonRef             `json:"authorPerson"`
 	Agent             bool                   `json:"agent,omitempty"`
 	CreatedAt         time.Time              `json:"createdAt"`
 	AssigneeEmail     *string                `json:"assigneeEmail"`
@@ -122,7 +127,7 @@ const taskCardColumns = `SELECT t.id, p.code || '-' || t.number, t.title, t.stat
 	t.version, t.assignee_id, a.email, t.archived, t.kind, t.parent_id,
 	COALESCE(t.assignee_id=$3,false), t.author_id=$3, ` + taskWatching + `, w.account_id IS NOT NULL,
 	to_char(due.due_date,'YYYY-MM-DD'), COALESCE(NOT t.archived AND NOT st.is_completed
-		AND due.due_date < (statement_timestamp() AT TIME ZONE sp.time_zone)::date,false)`
+		AND due.due_date < (statement_timestamp() AT TIME ZONE sp.time_zone)::date,false), phara_space_person_json(t.space_id,t.assignee_id)`
 const taskCardTables = `
 	FROM phara_tasks t
 	JOIN phara_task_spaces p ON p.space_id=t.space_id
@@ -342,7 +347,7 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			for _, editor := range editors {
-				result.EmployeeOptions = append(result.EmployeeOptions, taskChoiceOption{ID: editor.ID, Name: editor.Email})
+				result.EmployeeOptions = append(result.EmployeeOptions, taskChoiceOption{ID: editor.ID, Name: editor.Email, Person: editor.Person})
 			}
 		} else if result.Role == "reader" && len(result.EmployeeFields) != 0 {
 			result.EmployeeOptions, err = listTaskEmployeeFilterOptions(ctx, tx, spaceID)
@@ -453,19 +458,22 @@ func (s *Service) configureTaskSpace(w http.ResponseWriter, r *http.Request) {
 const taskMutationJSONLimit = 256 << 10
 
 type taskCreateInput struct {
-	Title          string
-	Description    string
-	Kind           string
-	ParentID       int64
-	DateValues     []taskFieldInput
-	TextValues     []taskFieldInput
-	NumberValues   []taskFieldInput  `json:",omitempty"`
-	CheckboxValues []taskFieldInput  `json:",omitempty"`
-	ListValues     []taskChoiceInput `json:",omitempty"`
-	EmployeeValues []taskChoiceInput `json:",omitempty"`
-	AssigneeID     int64             `json:",omitempty"`
-	TimelineStart  *string           `json:",omitempty"`
-	TimelineEnd    *string           `json:",omitempty"`
+	DescriptionMentions   []taskDescriptionAnchor `json:"descriptionMentions,omitempty"`
+	copyDescriptionSource []taskDescriptionAnchor
+	copyingDescription    bool
+	Title                 string
+	Description           string
+	Kind                  string
+	ParentID              int64
+	DateValues            []taskFieldInput
+	TextValues            []taskFieldInput
+	NumberValues          []taskFieldInput  `json:",omitempty"`
+	CheckboxValues        []taskFieldInput  `json:",omitempty"`
+	ListValues            []taskChoiceInput `json:",omitempty"`
+	EmployeeValues        []taskChoiceInput `json:",omitempty"`
+	AssigneeID            int64             `json:",omitempty"`
+	TimelineStart         *string           `json:",omitempty"`
+	TimelineEnd           *string           `json:",omitempty"`
 }
 
 func (s *Service) createTask(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
@@ -499,6 +507,10 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	input.Description = strings.TrimSpace(input.Description)
 	if !validTaskText(input.Description) {
 		return card, taskInputError("task-description")
+	}
+	mentions, err := validateDescriptionAnchors(ctx, tx, spaceID, input.Description, input.DescriptionMentions, input.copyDescriptionSource, input.copyingDescription)
+	if err != nil {
+		return card, err
 	}
 	if input.Kind == "" {
 		input.Kind = taskKindTask
@@ -574,7 +586,7 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 		}
 	}
 	if input.Description != "" {
-		change.description = &taskDescriptionChange{To: input.Description}
+		change.description = &taskDescriptionChange{To: input.Description, ToMentions: mentions}
 	}
 	if parent != nil {
 		change.parent = &taskParentChange{To: parent}
@@ -584,11 +596,13 @@ func (s *Service) createTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 
 type taskDetail struct {
 	taskDetailCard
-	Statuses           []taskStatus     `json:"statuses"`
-	History            []taskVersion    `json:"history"`
-	Assignees          []taskAssignee   `json:"assignees"`
-	Attachments        []taskAttachment `json:"attachments"`
-	AttachmentMaxBytes int64            `json:"attachmentMaxBytes,omitempty"`
+	DescriptionMentions []taskDescriptionAnchor `json:"descriptionMentions"`
+	DescriptionPeople   map[int64]PersonRef     `json:"descriptionPeople,omitempty"`
+	Statuses            []taskStatus            `json:"statuses"`
+	History             []taskVersion           `json:"history"`
+	Assignees           []taskAssignee          `json:"assignees"`
+	Attachments         []taskAttachment        `json:"attachments"`
+	AttachmentMaxBytes  int64                   `json:"attachmentMaxBytes,omitempty"`
 }
 
 func (s *Service) readTask(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
@@ -647,34 +661,49 @@ func loadTaskDetail(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64
 			return result, err
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT v.version, v.title, v.status_id, v.status, a.email, v.agent_job_id IS NOT NULL, v.created_at,
+	rows, err := tx.Query(ctx, `SELECT v.version, v.title, v.status_id, v.status, a.email, phara_space_person_json($4,v.author_id), v.agent_job_id IS NOT NULL, v.created_at,
 			v.assignee_email, v.document_change, v.archive_change, v.parent_change, v.dependency_change, v.date_changes, v.text_changes, v.number_changes, v.checkbox_changes, v.list_changes, v.employee_changes, `+taskCopyHistoryColumn+`, v.attachment_change, v.description_change, v.timeline_change
 			FROM phara_task_versions v JOIN phara_accounts a ON a.id=v.author_id`+taskCopyHistoryJoins+`
-			WHERE v.task_id=$1 AND v.version<=$2 ORDER BY v.version DESC`, id, card.Version, accountID)
+			WHERE v.task_id=$1 AND v.version<=$2 ORDER BY v.version DESC`, id, card.Version, accountID, spaceID)
 	if err != nil {
 		return result, err
 	}
 	result.History, err = pgx.CollectRows(rows, pgx.RowToStructByPos[taskVersion])
+	if err != nil {
+		return result, err
+	}
+	result.DescriptionMentions, err = loadDescriptionAnchors(ctx, tx, id)
+	if err != nil {
+		return result, err
+	}
+	groups := [][]taskDescriptionAnchor{result.DescriptionMentions}
+	for _, version := range result.History {
+		if version.DescriptionChange != nil {
+			groups = append(groups, version.DescriptionChange.FromMentions, version.DescriptionChange.ToMentions)
+		}
+	}
+	result.DescriptionPeople, err = descriptionPeople(ctx, tx, spaceID, groups...)
 	return result, err
 }
 
 type taskUpdateInput struct {
-	Title            *string
-	Description      *string
-	StatusID         *int64
-	AssigneeID       *int64
-	DocumentLink     *taskDocumentEdit
-	ParentID         *int64
-	Archived         *bool
-	Version          int64
-	DateValues       []taskFieldInput
-	TextValues       []taskFieldInput
-	NumberValues     []taskFieldInput  `json:",omitempty"`
-	CheckboxValues   []taskFieldInput  `json:",omitempty"`
-	ListValues       []taskChoiceInput `json:",omitempty"`
-	EmployeeValues   []taskChoiceInput `json:",omitempty"`
-	expectedParentID int64
-	preview          bool
+	DescriptionMentions []taskDescriptionAnchor `json:"descriptionMentions,omitempty"`
+	Title               *string
+	Description         *string
+	StatusID            *int64
+	AssigneeID          *int64
+	DocumentLink        *taskDocumentEdit
+	ParentID            *int64
+	Archived            *bool
+	Version             int64
+	DateValues          []taskFieldInput
+	TextValues          []taskFieldInput
+	NumberValues        []taskFieldInput  `json:",omitempty"`
+	CheckboxValues      []taskFieldInput  `json:",omitempty"`
+	ListValues          []taskChoiceInput `json:",omitempty"`
+	EmployeeValues      []taskChoiceInput `json:",omitempty"`
+	expectedParentID    int64
+	preview             bool
 }
 
 func (s *Service) editTask(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
@@ -707,7 +736,7 @@ func (s *Service) updateTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 	editContent := editFields || input.Description != nil || input.DocumentLink != nil || input.ParentID != nil ||
 		len(input.DateValues)+len(input.TextValues)+len(input.NumberValues)+len(input.CheckboxValues)+len(input.ListValues)+len(input.EmployeeValues) > 0
 	editArchive := input.Archived != nil
-	if input.Version < 1 || editArchive == editContent {
+	if input.Version < 1 || editArchive == editContent || (input.DescriptionMentions != nil && input.Description == nil) {
 		return card, taskInputError("task-update")
 	}
 	if input.DocumentLink != nil && (input.DocumentLink.DocumentID < 1 || input.DocumentLink.Linked == nil) {
@@ -755,8 +784,24 @@ func (s *Service) updateTaskRecord(ctx context.Context, tx pgx.Tx, accountID, sp
 		}
 	}
 	change := taskVersionChange{}
-	if input.Description != nil && *input.Description != description {
-		change.description = &taskDescriptionChange{From: description, To: *input.Description}
+	if input.Description != nil {
+		prior, err := loadDescriptionAnchors(ctx, tx, id)
+		if err != nil {
+			return card, err
+		}
+		if input.DescriptionMentions == nil && *input.Description != description && len(prior) > 0 {
+			return card, errTaskDescriptionUpgrade
+		}
+		next := prior
+		if input.DescriptionMentions != nil {
+			next, err = validateDescriptionAnchors(ctx, tx, spaceID, *input.Description, input.DescriptionMentions, prior, false)
+			if err != nil {
+				return card, err
+			}
+		}
+		if *input.Description != description || !slices.Equal(prior, next) {
+			change.description = &taskDescriptionChange{From: description, To: *input.Description, FromMentions: prior, ToMentions: next}
+		}
 	}
 	var err error
 	if editContent {
@@ -819,7 +864,7 @@ func loadTaskCard(ctx context.Context, tx pgx.Tx, spaceID, id, accountID int64) 
 		WHERE t.id=$1 AND t.space_id=$2`, id, spaceID, accountID).
 		Scan(&card.ID, &card.Number, &card.Title, &card.StatusID, &card.Status, &card.Completed,
 			&card.Version, &card.AssigneeID, &card.AssigneeEmail, &card.Archived, &card.Kind, &card.ParentID,
-			&card.AssignedToMe, &card.CreatedByMe, &card.Watching, &card.WatchingManually, &card.DueDate, &card.Overdue)
+			&card.AssignedToMe, &card.CreatedByMe, &card.Watching, &card.WatchingManually, &card.DueDate, &card.Overdue, &card.AssigneePerson)
 	return card, err
 }
 
@@ -829,7 +874,10 @@ func (s *Service) recordTaskVersion(ctx context.Context, tx pgx.Tx, card taskCar
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
 		card.ID, card.Version, card.Title, card.StatusID, card.Status, authorID, s.now(), card.AssigneeEmail,
 		change.document, change.archive, change.parent, change.dependency, change.dates, change.text, change.attachment, change.description, change.numbers, change.checkboxes, change.lists, change.employees, change.timeline)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.recordDescriptionAnchors(ctx, tx, card, authorID, change.description)
 }
 
 func validTaskText(text string) bool {
@@ -859,6 +907,8 @@ func taskError(w http.ResponseWriter, err error) {
 		respond(w, http.StatusConflict, map[string]string{"error": "task-request-key-conflict"})
 	case errors.Is(err, errTaskCopyAttachment):
 		respond(w, http.StatusConflict, map[string]string{"error": "task-copy-attachment"})
+	case errors.Is(err, errTaskDescriptionUpgrade):
+		respond(w, http.StatusConflict, map[string]string{"error": "task-description-mentions-upgrade"})
 	case errors.Is(err, errTaskConflict):
 		respond(w, http.StatusConflict, map[string]string{"error": "task-version-conflict"})
 	case errors.Is(err, errTaskArchived):

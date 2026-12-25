@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -20,6 +22,7 @@ func (s *Service) registerCLITasks(mux *http.ServeMux) {
 	}
 	register("GET /api/v1/spaces/{space}/tasks", s.cliTaskSearch)
 	register("GET /api/v1/tasks/{task}", s.cliTaskRead)
+	register("GET /api/v1/spaces/{space}/people/mention-targets", s.cliMentionTargets)
 	register("POST /api/v1/spaces/{space}/tasks", s.cliTaskCreate)
 	register("PATCH /api/v1/tasks/{task}", s.cliTaskUpdate)
 	register("POST /api/v1/tasks/{task}/transitions", s.cliTaskUpdate)
@@ -91,4 +94,44 @@ func (s *Service) cliTaskRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, result)
+}
+
+func (s *Service) cliMentionTargets(w http.ResponseWriter, r *http.Request) {
+	query := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))), "@")
+	if utf8.RuneCountInString(query) > 80 || strings.ContainsRune(query, 0) {
+		invalidLibraryInput(w, "mention-search")
+		return
+	}
+	var people []PersonRef
+	err := s.withCLI(r, func(tx pgx.Tx, accountID int64) error {
+		spaceID, err := positiveID(r.PathValue("space"))
+		if err != nil {
+			return err
+		}
+		role, err := libraryRole(r.Context(), tx, accountID, spaceID)
+		if err != nil {
+			return err
+		}
+		if role != "editor" {
+			return errLibraryReadOnly
+		}
+		if err := s.permitMentionSearch(accountID); err != nil {
+			return err
+		}
+		people, err = searchSpacePeople(r.Context(), tx, spaceID, query)
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, errMentionRate) {
+			respond(w, http.StatusTooManyRequests, map[string]string{"error": "mention-rate"})
+			return
+		}
+		if errors.Is(err, errCLIAuth) {
+			cliError(w, err)
+		} else {
+			taskError(w, err)
+		}
+		return
+	}
+	respond(w, http.StatusOK, people)
 }

@@ -1,4 +1,4 @@
-import { fieldTypeNames, isTaskChoice, taskCheckboxLabel, taskCheckboxSelect, taskChoiceInput, taskFieldValue, type TaskField, type TaskFieldType } from "./task-fields.js";
+import { fieldTypeNames, isTaskChoice, taskCheckboxLabel, taskCheckboxSelect, taskChoiceInput, taskChoiceLabel, taskFieldValue, type TaskField, type TaskFieldType } from "./task-fields.js";
 import type { TaskKind } from "./task-hierarchy.js";
 
 const operatorNames = {
@@ -120,7 +120,8 @@ export function setupTaskFieldFilters(change: (conditions: TaskFieldFilter[]) =>
         const problem = problems.find(item => item.index === index);
         const field = fields.find(item => item.id === condition.fieldId);
         const name = problem?.fieldName || field?.name || `${fieldTypeNames[condition.type]} #${condition.fieldId}`;
-        const value = condition.choiceId ? problem?.choiceName || field?.options?.find(option => option.id === condition.choiceId)?.name || `#${condition.choiceId}`
+        const choice=field?.options?.find(option=>option.id===condition.choiceId);
+    const value = condition.choiceId ? problem?.choiceName || (choice?taskChoiceLabel(choice):undefined) || `#${condition.choiceId}`
           : condition.type === "checkbox" && condition.value ? taskCheckboxLabel(condition.value) : condition.value;
         const reason = problem?.reason === "archived" ? " · Поле архивировано" : problem ? " · Поле или значение недоступно" : "";
         const description = document.createElement("span");

@@ -31,6 +31,7 @@ type transitionRequest struct {
 
 type collaborationPresence struct {
 	Email     string     `json:"email"`
+	Person    *PersonRef `json:"person"`
 	WaitUntil *time.Time `json:"waitUntil,omitempty"`
 }
 
@@ -65,14 +66,14 @@ func (s *Service) collaborationEditors(w http.ResponseWriter, r *http.Request, a
 }
 
 func activeCollaborators(ctx context.Context, tx pgx.Tx, id, spaceID, accountID int64, client pgtype.UUID, now time.Time) ([]collaborationPresence, error) {
-	rows, err := tx.Query(ctx, `SELECT a.email,max(session.seen_at)
+	rows, err := tx.Query(ctx, `SELECT a.email,max(session.seen_at),phara_space_person_json($2,a.id)
 		FROM phara_collaboration_sessions session
 		JOIN phara_documents d ON d.id=session.document_id
 		JOIN phara_accounts a ON a.id=session.account_id
 		JOIN phara_space_member_access access ON access.space_id=d.space_id AND access.account_id=a.id AND access.role='editor'
 		WHERE d.id=$1 AND d.space_id=$2 AND d.mode='collaborative' AND session.seen_at>$5
 		AND NOT (session.account_id=$3 AND session.client_id IS NOT DISTINCT FROM $4::uuid)
-		GROUP BY a.email ORDER BY a.email`, id, spaceID, accountID, client, now.Add(-collaborationHeartbeat-collaborationGrace))
+		GROUP BY a.id,a.email ORDER BY a.email`, id, spaceID, accountID, client, now.Add(-collaborationHeartbeat-collaborationGrace))
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +82,7 @@ func activeCollaborators(ctx context.Context, tx pgx.Tx, id, spaceID, accountID 
 	for rows.Next() {
 		var member collaborationPresence
 		var seen time.Time
-		if err := rows.Scan(&member.Email, &seen); err != nil {
+		if err := rows.Scan(&member.Email, &seen, &member.Person); err != nil {
 			return nil, err
 		}
 		detected := seen.Add(collaborationHeartbeat)
@@ -192,6 +193,9 @@ func enableCollaboration(ctx context.Context, tx pgx.Tx, id, spaceID, accountID,
 			return err
 		}
 		if err := validateLinkTargets(ctx, tx, accountID, id, version, refs.Mentions); err != nil {
+			return err
+		}
+		if err := validateDocumentPeople(ctx, tx, spaceID, id, version, refs.PersonMentions, draft, true); err != nil {
 			return err
 		}
 		if err := setDocumentPublication(ctx, tx, &documentDetail{ID: id, Version: version + 1, Published: &start}, accountID, refs, nil); err != nil {

@@ -1,7 +1,9 @@
+import { personLabel,type PersonRef } from "./person.js";
 import type { Request } from "./library.js";
 import type { TaskKind } from "./task-hierarchy.js";
 
-export type TaskChoice = { id: number; name: string; excluded?: boolean };
+export type TaskChoice = { id: number; name: string; excluded?: boolean; person?:PersonRef|null };
+export const taskChoiceLabel=(choice:TaskChoice,tag=false)=>choice.person?personLabel(choice.person)+(tag?" (@"+choice.person.handle+")":""):choice.name;
 export type TaskFieldInput = { id: number; value: string | number[] | null };
 export type TaskFieldType = "date" | "text" | "number" | "checkbox" | "list" | "employee";
 export const isTaskChoice = (type?: string) => type === "list" || type === "employee";
@@ -39,7 +41,7 @@ export function taskChoiceInput(options: TaskChoice[], multiple: boolean, select
   else input.size = Math.min(6, Math.max(2, options.length));
   for (const choice of options) {
     if (choice.excluded && !selectableExcluded && !selected.includes(choice.id)) continue;
-    const option = new Option(choice.name + (choice.excluded ? " · Исключён" : ""), String(choice.id));
+    const option = new Option(taskChoiceLabel(choice,true) + (choice.excluded ? " · Исключён" : ""), String(choice.id));
     option.dataset.excluded = String(Boolean(choice.excluded));
     input.append(option);
     option.selected = selected.includes(choice.id);

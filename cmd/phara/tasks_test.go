@@ -95,6 +95,7 @@ func TestTaskCards(t *testing.T) {
 	verifyClientReleaseDelivery(t, ctx, app, mux, tokens[2])
 	verifyNavigationPreferences(t, ctx, db, mux, tokens)
 	verifySpaceLinks(t, ctx, mux, tokens)
+	verifyProfileIdentity(t, ctx, mux, tokens)
 	const attachmentLimit = 1024
 	app.RegisterTaskAttachments(mux, t.TempDir(), attachmentLimit)
 	upload := func(actor int, path, name string, body []byte, streamed bool) *httptest.ResponseRecorder {
@@ -845,6 +846,7 @@ func TestTaskCards(t *testing.T) {
 	verifyTaskComments(t, request)
 	verifyTaskNotifications(t, request)
 	verifyTaskCommentMentions(t, request)
+	verifyInlineCommentIdentity(t, request)
 	verifySpaceTimeZone(t, request)
 	verifyTaskDateFields(t, request)
 	verifyTaskDeadlineNotifications(t, ctx, db, request)
@@ -858,6 +860,7 @@ func TestTaskCards(t *testing.T) {
 	t.Run("custom field filters", func(t *testing.T) { verifyTaskFieldFilters(t, ctx, db, request) })
 	t.Run("task timeline", func(t *testing.T) { verifyTaskTimeline(t, ctx, db, request) })
 	t.Run("task board fields", func(t *testing.T) { verifyTaskBoardFields(t, ctx, db, request) })
+	t.Run("task description mentions", func(t *testing.T) { verifyTaskDescriptionMentions(t, ctx, db, mux, request) })
 }
 
 func verifySpaceTimeZone(t *testing.T, request func(int, string, string, string) *httptest.ResponseRecorder) {

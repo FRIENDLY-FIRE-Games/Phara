@@ -18,6 +18,8 @@ func (c *client) task(ctx context.Context, args []string) error {
 		return fail("usage", "Укажите запрос для task search или идентификатор для task get.", 2)
 	}
 	switch args[0] {
+	case "people":
+		return c.taskPeople(ctx, args[1], args[2:])
 	case "search":
 		return c.taskSearch(ctx, args[1], args[2:])
 	case "get":
@@ -125,9 +127,18 @@ func (c *client) taskGet(ctx context.Context, input string, args []string) error
 		}
 	}
 	var card struct {
-		ID, SpaceID, Version                                 int64
-		Number, Title, Kind, Status                          string
-		Description                                          string
+		ID, SpaceID, Version        int64
+		Number, Title, Kind, Status string
+		Description                 string
+		DescriptionMentions         []struct {
+			Start, End     int
+			AccountID      int64
+			HandleSnapshot string
+		}
+		DescriptionPeople map[int64]struct {
+			ID          int64
+			DisplayName string
+		}
 		AssigneeEmail, DueDate                               *string
 		Archived, Overdue                                    bool
 		DateValues, TextValues, NumberValues, CheckboxValues []field
@@ -185,7 +196,23 @@ func (c *client) taskGet(ctx context.Context, input string, args []string) error
 		}
 	}
 	if card.Description != "" {
-		fmt.Fprintln(os.Stdout, "\n"+taskOutputText(card.Description))
+		chars := []rune(card.Description)
+		var display strings.Builder
+		at := 0
+		for _, a := range card.DescriptionMentions {
+			if a.Start < at || a.End <= a.Start || a.End > len(chars) || string(chars[a.Start:a.End]) != "@"+a.HandleSnapshot {
+				continue
+			}
+			display.WriteString(string(chars[at:a.Start]))
+			name := "Пользователь недоступен"
+			if person, ok := card.DescriptionPeople[a.AccountID]; ok && person.DisplayName != "" {
+				name = person.DisplayName
+			}
+			display.WriteString("@" + name)
+			at = a.End
+		}
+		display.WriteString(string(chars[at:]))
+		fmt.Fprintln(os.Stdout, "\n"+taskOutputText(display.String()))
 	}
 	return nil
 }
@@ -212,4 +239,32 @@ func taskOutputText(value string) string {
 		}
 		return r
 	}, value)
+}
+
+func (c *client) taskPeople(ctx context.Context, query string, args []string) error {
+	f := flags("task people")
+	space := f.Int64("space", 0, "")
+	machine := f.Bool("json", false, "")
+	if err := f.Parse(args); err != nil || f.NArg() != 0 || *space < 1 {
+		return fail("usage", "Укажите тег или имя и --space ID.", 2)
+	}
+	path := fmt.Sprintf("/api/v1/spaces/%d/people/mention-targets?%s", *space, url.Values{"q": {query}}.Encode())
+	var raw json.RawMessage
+	if err := c.call(ctx, http.MethodGet, path, "", "", nil, &raw); err != nil {
+		return taskReadError(err)
+	}
+	if *machine {
+		return json.NewEncoder(os.Stdout).Encode(raw)
+	}
+	var people []struct {
+		ID                  int64
+		Handle, DisplayName string
+	}
+	if err := json.Unmarshal(raw, &people); err != nil {
+		return err
+	}
+	for _, person := range people {
+		fmt.Fprintf(os.Stdout, "%d\t@%s · %s\n", person.ID, taskOutputText(person.Handle), taskOutputText(person.DisplayName))
+	}
+	return nil
 }

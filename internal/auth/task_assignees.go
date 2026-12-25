@@ -8,8 +8,9 @@ import (
 )
 
 type taskAssignee struct {
-	ID    int64  `json:"id"`
-	Email string `json:"email"`
+	ID     int64      `json:"id"`
+	Email  string     `json:"email"`
+	Person *PersonRef `json:"person"`
 }
 
 const taskAssignees = ` FROM phara_space_member_access access JOIN phara_accounts a ON a.id=access.account_id
@@ -17,7 +18,7 @@ const taskAssignees = ` FROM phara_space_member_access access JOIN phara_account
 	AND NOT EXISTS (SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id)`
 
 func listTaskAssignees(ctx context.Context, tx pgx.Tx, spaceID int64) ([]taskAssignee, error) {
-	rows, err := tx.Query(ctx, `SELECT a.id, a.email`+taskAssignees+` ORDER BY a.email`, spaceID)
+	rows, err := tx.Query(ctx, `SELECT a.id, a.email, phara_space_person_json($1,a.id)`+taskAssignees+` ORDER BY a.email`, spaceID)
 	if err != nil {
 		return nil, err
 	}

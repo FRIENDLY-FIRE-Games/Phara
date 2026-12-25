@@ -1,3 +1,5 @@
+import { setupProfileIdentity } from "./profile-identity.js";
+import type { AccountProfile } from "./person.js";
 import { workspaceSession, type WorkspaceLocation } from "./workspace-session.js";
 import { Library } from "./library.js";
 import { documentLocation, spaceLocation, type DocumentLocation } from "./document-media.js";
@@ -103,7 +105,7 @@ function show(view: HTMLElement) {
   window.clearTimeout(bootRetryTimer);
   nativeShell.setSignedIn(view === account);
   clientUpdates.setSignedIn(view === account);
-  taskNotifications.setSignedIn(view === account && tasksEnabled);
+  taskNotifications.setSignedIn(view === account);
   if (view !== account) {
     sessionEpoch++;
     confirmedAccount = undefined;
@@ -111,6 +113,7 @@ function show(view: HTMLElement) {
     restoringWorkspace = false;
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     settingsPages.clear();
+    profileIdentity.clear();
     sidebarLayout.clear();
     workspace.identity("");
     workspace.setAdmin(false);
@@ -173,15 +176,18 @@ const tasks = setupTaskView(api, (id): void => {
 const clientUpdates = setupClientUpdates(api, () => library.canLeave());
 const workspace = setupWorkspaceView(view => {
   if (view === "account-settings") clientUpdates.openSettings();
+  if (view === "profile") profileIdentity.open();
   if (view === "system-console") settingsPages.openConsole();
   tasks.setActive(view === "tasks");
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
 });
 const settingsPages = setupSettingsPages();
+const profileIdentity = setupProfileIdentity(api);
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
-const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current));
+const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current),
+  (space, doc, current) => openDocumentNotification(account.dataset.activeView as View, space, doc, current));
 const library = new Library(api, () => workspace.open("documents", true), id => {
   workspace.open("tasks", true);
   tasks.showCard(id);
@@ -333,7 +339,7 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 }
 
 async function loadAccount() {
-  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number }>("session");
+  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile }>("session");
   if (recoveryToken || activationToken) return;
   sessionEpoch++;
   verifiedSession = true;
@@ -354,6 +360,7 @@ async function loadAccount() {
   workspace.setTasksEnabled(tasksEnabled);
   workspace.identity(session.email);
   settingsPages.showAccount(session.email, session.admin);
+  profileIdentity.show(session.email,session.accountId,session.profile);
   sidebarLayout.showAccount(session.email, session.accountId);
   tasks.showAccount(session.email, session.accountId);
   workspace.setAdmin(session.admin);
@@ -441,6 +448,29 @@ async function openTaskFromView(view: View, spaceID: number, taskID: number, com
   }
   workspace.open("tasks", true);
   tasks.showCard(taskID, commentId);
+}
+
+async function openDocumentNotification(view: View, spaceID: number, documentID: number, current = () => true) {
+  const state = spaceView;
+  const id = String(spaceID);
+  const stillOpen = () => current() && spaceView === state && account.dataset.activeView === view;
+  if (!state || !stillOpen() || !await library.canLeave() || !stillOpen()) return;
+  if (state.loaded !== id) {
+    const request = state.request;
+    if (!Array.from(spaceSelect.options).some(option => option.value === id)) {
+      const spaces = await api<Space[]>("/api/spaces");
+      if (!stillOpen() || state.request !== request) return;
+      if (!spaces.some(space => space.id === spaceID && space.role)) throw new Error("library-access");
+      spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
+      spaceNavigation.setSpaces(spaces);
+    }
+    spaceSelect.value = id; library.clear();
+    const loaded = await loadSpace(state);
+    if (!stillOpen() || state.request !== request + 1) return;
+    if (!loaded) throw new Error("library-access");
+  }
+  workspace.open("documents", true);
+  await library.follow(documentID);
 }
 
 async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLocation) {
