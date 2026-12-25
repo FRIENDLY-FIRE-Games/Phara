@@ -3,7 +3,7 @@ import type { View } from "./workspace-view.js";
 const views = new Set<View>(["overview", "documents", "tasks", "notifications", "search", "settings", "spaces-directory", "profile", "account-settings", "appearance", "system-console"]);
 const layouts = new Set(["table", "board", "links", "timeline", "settings"]);
 const id = (value: unknown): number | undefined => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
-export type TaskLocation = { layout?: string; card?: number; timeline?: { expanded: number[]; origin: number; scale: number } };
+export type TaskLocation = { layout?: string; card?: number; viewId?: number; viewVersion?: number; timeline?: { expanded: number[]; origin: number; scale: number } };
 export type WorkspaceLocation = { view: View; space?: number; document?: number; folder?: number; tasks?: TaskLocation };
 function route(value: unknown): WorkspaceLocation | undefined {
   if (!value || typeof value !== "object") return;
@@ -12,7 +12,7 @@ function route(value: unknown): WorkspaceLocation | undefined {
   const result: WorkspaceLocation = { view: r.view, space: id(r.space) };
   if (result.space && r.view === "documents") { result.document = id(r.document); result.folder = id(r.folder); }
   if (result.space && r.view === "tasks" && r.tasks && typeof r.tasks === "object") {
-    const t = r.tasks; result.tasks = { layout: typeof t.layout === "string" && layouts.has(t.layout) ? t.layout : undefined, card: id(t.card) };
+    const t = r.tasks; result.tasks = { layout: typeof t.layout === "string" && layouts.has(t.layout) ? t.layout : undefined, card: id(t.card), viewId: t.viewId === 0 ? 0 : id(t.viewId), viewVersion: t.viewVersion === 0 ? 0 : id(t.viewVersion) };
     if (t.timeline && Array.isArray(t.timeline.expanded) && Number.isInteger(t.timeline.origin) && Math.abs(t.timeline.origin) < 4_000_000 && Number.isInteger(t.timeline.scale) && t.timeline.scale >= 0 && t.timeline.scale <= 2) result.tasks.timeline = { expanded: t.timeline.expanded.slice(0,2000).filter(n => id(n) !== undefined), origin: t.timeline.origin, scale: t.timeline.scale };
   }
   return result;
