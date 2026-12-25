@@ -4,12 +4,13 @@ import Image from "@tiptap/extension-image";
 import StarterKit from "@tiptap/starter-kit";
 import { documentPersonMention } from "./document-person-mentions.js";
 import { documentStructures } from "./document-structures.js";
+import { editorMediaExtensions, internalLinkPattern } from "./editor-media.js";
 
 export type DocumentLink = { spaceId: number; documentId: number };
 export type MentionLocation = { position: number; version: number; syncRevision?: number };
 export type DocumentLocation = DocumentLink & { mention?: MentionLocation };
 
-export const internalDocumentHref = /^\/\?space=[1-9]\d*&document=[1-9]\d*$/;
+export const internalDocumentHref = internalLinkPattern;
 
 export function documentHref(link: DocumentLink, mention?: MentionLocation) {
   const base = `/?space=${link.spaceId}&document=${link.documentId}`;
@@ -76,14 +77,10 @@ export function editorExtensions(path: string, openLinks: () => void, collaborat
   return [
     StarterKit.configure({
       undoRedo: collaborative ? false : {},
-      link: {
-        autolink: false,
-        openOnClick: false,
-        linkOnPaste: false,
-        HTMLAttributes: { target: null, rel: null },
-        isAllowedUri: url => internalDocumentHref.test(url),
-      },
+      link: false,
+
     }),
+    ...editorMediaExtensions(),
     DocumentImage,
     LinkShortcut,
     documentPersonMention(path),

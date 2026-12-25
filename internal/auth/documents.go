@@ -214,6 +214,10 @@ func (s *Service) saveDraft(w http.ResponseWriter, r *http.Request, accountID, s
 		if err := requireDocumentPeopleClient(ctx, tx, r, id, version, accountID); err != nil {
 			return err
 		}
+		if err := requireDocumentMediaClient(ctx, tx, r, id, version, accountID); err != nil {
+			return err
+		}
+
 		revision, err = writeDocumentDraft(ctx, tx, accountID, spaceID, id, input, refs)
 		if err != nil {
 			return err
@@ -310,6 +314,13 @@ func (s *Service) publishDocument(w http.ResponseWriter, r *http.Request, accoun
 	var review *publicationReview
 	err = s.withLibraryRole(ctx, accountID, spaceID, true, func(tx pgx.Tx, _ string) error {
 		var err error
+		version, _, _, _, err := lockDocument(ctx, tx, spaceID, id, accountID)
+		if err != nil {
+			return err
+		}
+		if err := requireDocumentMediaClient(ctx, tx, r, id, version, accountID); err != nil {
+			return err
+		}
 		result, review, err = publishDraft(ctx, tx, accountID, spaceID, id, input)
 		if err != nil {
 			return err

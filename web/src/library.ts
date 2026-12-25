@@ -1,6 +1,7 @@
 import { setupDocumentTree, type TreeRef } from "./document-tree.js";
 import { personLabel,personAvatar,type PersonRef } from "./person.js";
 import { Editor, type JSONContent } from "@tiptap/core";
+import { externalMediaURL, insertExternalMediaLink } from "./editor-media.js";
 import Collaboration from "@tiptap/extension-collaboration";
 import {
   documentHref, editorExtensions, internalDocumentHref, uploadDocumentImage,
@@ -753,7 +754,24 @@ export class Library {
   }
 
   private async searchLinks(search: LinkSearch, request: number) {
-    if (this.linkSearch !== search) return;
+    if (this.linkSearch !== search || search.request !== request) return;
+    const query = linkQuery.value.trim();
+    const external = externalMediaURL(query);
+    if (external) {
+      // Do not send an external URL (possibly containing a private query) to
+      // search/metadata services. The link can be inserted directly as data.
+      linkResults.replaceChildren(entry("Вставить ссылку · " + new URL(external).hostname, async () => {
+        if (this.linkSearch !== search || this.current !== search.doc || search.request !== request) return;
+        this.closeLinkPicker();
+        insertExternalMediaLink(search.doc.editor, query, search);
+      }));
+      linkStatus.textContent = "После вставки можно выбрать вид ссылки, не загружая внешний сайт.";
+      return;
+    }
+    if (query.length > 100 || /^[a-z][a-z0-9+.-]*:/i.test(query)) {
+      linkResults.replaceChildren();linkStatus.textContent = "Введите корректный HTTP(S)-адрес или название документа до 100 символов.";
+      return;
+    }
     linkStatus.textContent = "Поиск…";
     try {
       const results = await this.api<LinkTarget[]>(`/api/document-link-targets?q=${encodeURIComponent(linkQuery.value)}`);
@@ -1059,6 +1077,7 @@ function describe(error: unknown, fallback: string) {
     "document-image-size": "Выберите скриншот размером до 10 МБ.",
     "document-image-type": "Используйте PNG или JPEG с допустимыми размерами.",
     "document-person-mention": "Упомянутый пользователь недоступен в этом пространстве или относится к другому серверу. Проверьте упоминание перед сохранением.",
+    "document-media-client-update": "Обновите страницу приложения перед редактированием внешних ссылок.",
     "document-person-client-update": "Обновите страницу приложения перед редактированием упоминаний людей.",
     "document-references": "В документе слишком много ссылок и скриншотов.",
     "document-mode": "Выберите режим документа.",

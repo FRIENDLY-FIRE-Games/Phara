@@ -64,10 +64,19 @@ func validDocumentNode(node documentNode, depth int) bool {
 				}
 			case "link":
 				href, _ := mark.Attrs["href"].(string)
-				if _, valid := parseDocumentLink(href); !valid {
+				_, internal := parseDocumentLink(href)
+				if !internal && !validSpaceLinkURL(href) {
 					return false
 				}
-				node.Marks[i].Attrs = map[string]any{"href": href}
+				attrs := map[string]any{"href": href}
+				if preview := mark.Attrs["preview"]; preview != nil && preview != "" {
+					kind, ok := preview.(string)
+					if internal || !ok || !validDocumentPreview(kind) {
+						return false
+					}
+					attrs["preview"] = kind
+				}
+				node.Marks[i].Attrs = attrs
 			default:
 				return false
 			}
@@ -114,6 +123,11 @@ func validDocumentNode(node documentNode, depth int) bool {
 		}
 	}
 	return node.Type != "table" || validTableGrid(node)
+}
+
+// Preview marks are inert presentation metadata, never a request to retrieve a URL.
+func validDocumentPreview(kind string) bool {
+	return kind == "page" || kind == "video" || kind == "image"
 }
 
 func validNodeAttributes(node documentNode) bool {

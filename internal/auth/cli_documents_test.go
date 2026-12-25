@@ -43,7 +43,7 @@ func TestMarkdownKeepsTableWidthsAndRejectsUnsupportedMarkup(t *testing.T) {
 	if err != nil || !sameMarkdownBody(result, body) {
 		t.Fatalf("table attributes lost: %s", result)
 	}
-	for _, input := range []string{"[Внешняя ссылка](https://example.test/)", "<div>HTML</div>", "текст\x00"} {
+	for _, input := range []string{"[Опасная ссылка](javascript:alert%281%29)", "<div>HTML</div>", "текст\x00"} {
 		if _, err := parseDocumentMarkdown([]byte(input)); err == nil {
 			t.Fatalf("unsupported source accepted: %q", input)
 		}
