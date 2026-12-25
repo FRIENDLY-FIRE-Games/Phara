@@ -203,6 +203,13 @@ async function prepareTaskAction(page, item) {
     }
     return number;
   }, item);
+  if (item.kind === "taskEdit") {
+    // Prepare the actual editor value before timing the save, just as the old
+    // textarea assignment was outside the measured interval. The hidden form
+    // adapter is not an edit surface and must not be changed directly.
+    item.description = `Нагрузка: ${item.worker}/${item.slot} (${Date.now()})`;
+    await page.locator('#task-edit .compact-prosemirror[contenteditable="true"]').fill(item.description);
+  }
 }
 
 function measureTask(item) {
@@ -233,8 +240,7 @@ function measureTask(item) {
       break;
     }
     case "taskEdit": {
-      const description = `Нагрузка: ${item.worker}/${item.slot} (${Date.now()})`;
-      edit.elements.namedItem("description").value = description;
+      const description = item.description;
       action = () => edit.requestSubmit();
       ready = () => find("#task-description").textContent === description;
       feedback = find("#task-edit-message");
