@@ -1,0 +1,135 @@
+# Explicit optional overlay: never loaded by the current workspace deployment.
+# docker compose -f compose.yaml -f compose.messenger.yaml ...
+services:
+  platform-init:
+    image: postgres:17.12
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/provision-platform.sh"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: phara
+      PGUSER: phara
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      PGSSLMODE: disable
+      PHARA_PLATFORM_DB_PASSWORD: ${PHARA_PLATFORM_DB_PASSWORD:?Set PHARA_PLATFORM_DB_PASSWORD}
+    volumes:
+      - ./deploy/provision-platform.sh:/scripts/provision-platform.sh:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+
+  platform:
+    image: ${PHARA_IMAGE:-phara:dev}
+    restart: unless-stopped
+    entrypoint: ["/usr/local/bin/phara-platform"]
+    command: [serve]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: phara
+      PGUSER: phara_platform
+      PGPASSWORD: ${PHARA_PLATFORM_DB_PASSWORD:?Set PHARA_PLATFORM_DB_PASSWORD}
+      PGSSLMODE: disable
+      PHARA_BASE_URL: ${PHARA_BASE_URL:-http://localhost:8080}
+      PHARA_PLATFORM_ADDR: 0.0.0.0:8080
+      PHARA_PLATFORM_SCOPE: ${PHARA_PLATFORM_SCOPE:?Set existing server scope}
+      PHARA_PLATFORM_SIGNING_KEY_ID: ${PHARA_PLATFORM_SIGNING_KEY_ID:?Set signing key id}
+      PHARA_PLATFORM_SIGNING_SEED: ${PHARA_PLATFORM_SIGNING_SEED:?Set signing seed}
+      PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID: ${PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID:-}
+      PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY: ${PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY:-}
+      PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL: ${PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL:-}
+      PHARA_GATEWAY_KEY: ${PHARA_GATEWAY_KEY:?Set gateway key}
+      PHARA_PLATFORM_SERVICE_KEY: ${PHARA_PLATFORM_SERVICE_KEY:?Set service key}
+      PHARA_IDENTITY_WEBHOOK_KEY_ID: ${PHARA_IDENTITY_WEBHOOK_KEY_ID:?Set webhook key id}
+      PHARA_IDENTITY_WEBHOOK_KEY: ${PHARA_IDENTITY_WEBHOOK_KEY:?Set webhook key}
+    networks: [default, messenger-control]
+    depends_on:
+      platform-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, /usr/local/bin/phara, check, "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  messenger-postgres:
+    image: postgres:17.12
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: messenger
+      POSTGRES_USER: phara_messenger_bootstrap
+      POSTGRES_PASSWORD: ${PHARA_MESSENGER_BOOTSTRAP_PASSWORD:?Set messenger bootstrap password}
+      PHARA_MESSENGER_DB_PASSWORD: ${PHARA_MESSENGER_DB_PASSWORD:?Set messenger runtime password}
+    volumes:
+      - messenger-postgres-data:/var/lib/postgresql/data
+      - ./deploy/provision-messenger.sh:/docker-entrypoint-initdb.d/001-role.sh:ro
+    networks: [messenger-data]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, phara_messenger_bootstrap, -d, messenger]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  messenger-migrate:
+    image: ${PHARA_IMAGE:-phara:dev}
+    restart: "no"
+    entrypoint: ["/usr/local/bin/phara-messenger"]
+    command: [migrate]
+    environment: &messenger-database
+      PGHOST: messenger-postgres
+      PGDATABASE: messenger
+      PGUSER: phara_messenger
+      PGPASSWORD: ${PHARA_MESSENGER_DB_PASSWORD:?Set messenger runtime password}
+      PGSSLMODE: disable
+      PHARA_PLATFORM_SCOPE: ${PHARA_PLATFORM_SCOPE:?Set existing server scope}
+    networks: [messenger-data]
+    depends_on:
+      messenger-postgres:
+        condition: service_healthy
+
+  messenger:
+    image: ${PHARA_IMAGE:-phara:dev}
+    restart: unless-stopped
+    entrypoint: ["/usr/local/bin/phara-messenger"]
+    command: [serve]
+    environment:
+      <<: *messenger-database
+      PHARA_MESSENGER_ADDR: 0.0.0.0:8080
+      PHARA_BASE_URL: ${PHARA_BASE_URL:-http://localhost:8080}
+      PHARA_PLATFORM_SIGNING_KEY_ID: ${PHARA_PLATFORM_SIGNING_KEY_ID:?Set signing key id}
+      PHARA_PLATFORM_PUBLIC_KEY: ${PHARA_PLATFORM_PUBLIC_KEY:?Set signing public key}
+      PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID: ${PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID:-}
+      PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY: ${PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY:-}
+      PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL: ${PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL:-}
+      PHARA_PLATFORM_SERVICE_KEY: ${PHARA_PLATFORM_SERVICE_KEY:?Set service key}
+      PHARA_IDENTITY_WEBHOOK_KEY_ID: ${PHARA_IDENTITY_WEBHOOK_KEY_ID:?Set webhook key id}
+      PHARA_IDENTITY_WEBHOOK_KEY: ${PHARA_IDENTITY_WEBHOOK_KEY:?Set webhook key}
+      PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID: ${PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID:-}
+      PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY: ${PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY:-}
+      PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_UNTIL: ${PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_UNTIL:-}
+    networks: [messenger-control, messenger-data]
+    depends_on:
+      messenger-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, /usr/local/bin/phara, check, "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  caddy:
+    environment:
+      PHARA_GATEWAY_KEY: ${PHARA_GATEWAY_KEY:?Set gateway key}
+    networks: [default, messenger-control]
+    volumes:
+      - ./deploy/Caddyfile.messenger:/etc/caddy/Caddyfile:ro
+
+networks:
+  messenger-control:
+    internal: true
+  messenger-data:
+    internal: true
+
+volumes:
+  messenger-postgres-data:

@@ -1,0 +1,120 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/subtle"
+	"errors"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"phara/internal/messenger"
+	"phara/internal/platform"
+)
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := run(ctx, os.Args[1:]); err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
+}
+func run(ctx context.Context, args []string) error {
+	if len(args) != 1 || (args[0] != "migrate" && args[0] != "serve") {
+		return errors.New("usage: phara-messenger migrate | serve")
+	}
+	scope, err := platform.ScopeEnv()
+	if err != nil {
+		return err
+	}
+	db, err := platform.OpenDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	store := messenger.Store{DB: db, Scope: scope}
+	if args[0] == "migrate" {
+		return store.Migrate(ctx)
+	}
+	if err = store.Ready(ctx); err != nil {
+		return errors.New("messenger schema not ready or scope mismatch")
+	}
+	signingID := os.Getenv("PHARA_PLATFORM_SIGNING_KEY_ID")
+	if !platform.ValidKeyID(signingID) {
+		return platform.ErrUnauthorized
+	}
+	public, err := platform.SecretEnv("PHARA_PLATFORM_PUBLIC_KEY")
+	if err != nil {
+		return err
+	}
+	webhook, err := platform.SecretEnv("PHARA_IDENTITY_WEBHOOK_KEY")
+	if err != nil {
+		return err
+	}
+	webhookID := os.Getenv("PHARA_IDENTITY_WEBHOOK_KEY_ID")
+	if !platform.ValidKeyID(webhookID) {
+		return platform.ErrEvent
+	}
+	secret, err := platform.SecretEnv("PHARA_PLATFORM_SERVICE_KEY")
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare(secret, webhook) == 1 {
+		return errors.New("platform secrets must be distinct")
+	}
+	identity, err := messenger.NewRemoteIdentity(platform.Env("PHARA_PLATFORM_INTERNAL_ORIGIN", "http://platform:8080"), secret)
+	if err != nil {
+		return err
+	}
+	ticketKeys := map[string]ed25519.PublicKey{signingID: public}
+	ticketLimits := map[string]time.Time{}
+	previousID, previous, until, err := platform.PreviousKey("PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY", signingID, time.Now())
+	if err != nil {
+		return err
+	}
+	if previousID != "" {
+		if subtle.ConstantTimeCompare(previous, public) == 1 {
+			return errors.New("previous public key must differ from current")
+		}
+		ticketKeys[previousID] = ed25519.PublicKey(previous)
+		ticketLimits[previousID] = until
+	}
+	webhookKeys := map[string][]byte{webhookID: webhook}
+	webhookLimits := map[string]time.Time{}
+	previousID, previous, until, err = platform.PreviousKey("PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY", webhookID, time.Now())
+	if err != nil {
+		return err
+	}
+	if previousID != "" {
+		if subtle.ConstantTimeCompare(previous, secret) == 1 || subtle.ConstantTimeCompare(previous, webhook) == 1 {
+			return errors.New("platform secrets must be distinct")
+		}
+		webhookKeys[previousID] = previous
+		webhookLimits[previousID] = until
+	}
+	go store.RunReconcile(ctx, identity)
+	publicOrigin, err := platform.PublicOrigin(os.Getenv("PHARA_BASE_URL"))
+	if err != nil {
+		return err
+	}
+	server := messenger.Server{Store: store, Identity: identity, PublicOrigin: publicOrigin, Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: ticketKeys, KeyNotAfter: ticketLimits}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: webhookKeys, KeyNotAfter: webhookLimits}}
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				if err := store.CleanupNonces(ctx, now); err != nil {
+					log.Print("messenger nonce cleanup deferred")
+				}
+			}
+		}
+	}()
+	return platform.Serve(ctx, platform.Env("PHARA_MESSENGER_ADDR", "127.0.0.1:8080"), server.Handler())
+}

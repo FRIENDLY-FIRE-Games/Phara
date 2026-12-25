@@ -48,12 +48,23 @@ jobs:
 
       - name: Go tests and vet
         run: |
+          for database in phara_platform_fixture phara_messenger_fixture; do
+            docker run --rm --network host -e PGPASSWORD=fixture postgres:17.12 createdb -h 127.0.0.1 -U phara "$database"
+          done
           source deploy/load/self-hosted-go-cache.sh
           phara_go_run --rm --network host \
             -v "$GITHUB_WORKSPACE:/src" -w /src \
             -e PHARA_TEST_TASKS_DATABASE_URL=postgres://phara:fixture@127.0.0.1:5432/phara_tasks_fixture?sslmode=disable \
+            -e PHARA_TEST_PLATFORM_DATABASE_URL=postgres://phara:fixture@127.0.0.1:5432/phara_platform_fixture?sslmode=disable \
+            -e PHARA_TEST_MESSENGER_DATABASE_URL=postgres://phara:fixture@127.0.0.1:5432/phara_messenger_fixture?sslmode=disable \
             golang:1.27-bookworm \
             sh -ec 'go test ./... && go vet ./...'
+
+      - name: Isolated platform and messenger Compose contracts
+        shell: bash
+        env:
+          PHARA_PLATFORM_COMPOSE_FIXTURE: "1"
+        run: bash deploy/load/platform-compose.sh
 
       - name: Encrypted recovery, migration and browser workspace smoke
         shell: bash
