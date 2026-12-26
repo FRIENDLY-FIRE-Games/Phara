@@ -59,6 +59,36 @@ func testMessengerMessages(t *testing.T, ctx context.Context, identityDB, messen
 		return result
 	}
 	owner, member, outsider := makeActor("message.owner", 61), makeActor("message.member", 62), makeActor("message.outsider", 63)
+	// An authenticated account cannot reserve unlimited upgraded sockets before
+	// subscribe; closing pending sockets must release the same shared budget.
+	pendingHeaders := make(http.Header)
+	pendingHeaders.Set("Origin", origin)
+	pendingHeaders.Set("X-Phara-Capability", outsider.header.Get("X-Phara-Capability"))
+	socketURL := strings.Replace(messengerURL, "http://", "ws://", 1) + prefix + "/ws"
+	pendingSockets := make([]*websocket.Conn, 0, 8)
+	for i := 0; i < 8; i++ {
+		c, resp, err := websocket.DefaultDialer.DialContext(ctx, socketURL, pendingHeaders)
+		if err != nil {
+			if resp != nil {
+				resp.Body.Close()
+			}
+			t.Fatal("pending socket", i, err)
+		}
+		pendingSockets = append(pendingSockets, c)
+		defer c.Close()
+	}
+	if c, resp, err := websocket.DefaultDialer.DialContext(ctx, socketURL, pendingHeaders); err == nil {
+		c.Close()
+		t.Fatal("ninth pending socket accepted")
+	} else if resp == nil || resp.StatusCode != 429 {
+		t.Fatal("unexpected pending admission denial", err)
+	} else {
+		resp.Body.Close()
+	}
+	for _, c := range pendingSockets {
+		c.Close()
+	}
+
 	call := func(method, path string, a actor, body any, expected int) []byte {
 		t.Helper()
 		var data []byte

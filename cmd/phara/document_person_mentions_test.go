@@ -201,6 +201,17 @@ func TestDocumentPersonMentionsAPI(t *testing.T) {
 	if err = json.Unmarshal(request(2, "GET", syncPath, "", 200), &checkpoint); err != nil {
 		t.Fatal(err)
 	}
+	// The replay cursor is not an admission bypass. Fill the per-account
+	// active session budget, reject a fresh UUID, and keep the original usable.
+	for i := 1; i <= 31; i++ {
+		request(2, "GET", fmt.Sprintf("%s/sync?client=aaaaaaaa-bbbb-cccc-dddd-%012d&generation=1&after=1", sharedPath, i), "", 200)
+	}
+	extra := sharedPath + "/sync?client=aaaaaaaa-bbbb-cccc-dddd-000000000032&generation=1&after=1"
+	request(2, "GET", extra, "", 429)
+	request(2, "GET", syncPath, "", 200)
+	request(2, "DELETE", sharedPath+"/sync?client=aaaaaaaa-bbbb-cccc-dddd-000000000001&generation=1", "", 200)
+	request(2, "GET", extra, "", 200)
+
 	saveShared := func(next string) {
 		t.Helper()
 		doc, err := collaboration.Open(checkpoint.Update)
