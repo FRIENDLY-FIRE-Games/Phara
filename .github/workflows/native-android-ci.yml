@@ -23,7 +23,11 @@ jobs:
           if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
             bash deploy/load/verify-self-hosted-android.sh
           fi
-          curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
+            cp -- /opt/phara-public-android/gradle-8.13-bin.zip "$RUNNER_TEMP/gradle.zip"
+          else
+            curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          fi
           echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
@@ -34,16 +38,98 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          phase=java-environment
+          trap 'rc=$?; echo "::error title=Android APK phase::${phase} failed (exit ${rc})"; exit "$rc"' ERR
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           export PHARA_BUILD_NUMBER=1
+          phase=test-public-key
           export PHARA_RELEASE_PUBLIC_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | openssl pkey -pubout -outform DER | base64 -w0)"
           export PHARA_ANDROID_KEYSTORE="$RUNNER_TEMP/phara-test.p12"
           export PHARA_ANDROID_STORE_PASSWORD=test-only-pass
           export PHARA_ANDROID_KEY_ALIAS=phara-test
           export PHARA_ANDROID_KEY_PASSWORD="$PHARA_ANDROID_STORE_PASSWORD"
+          phase=test-keystore
           keytool -genkeypair -storetype PKCS12 -keystore "$PHARA_ANDROID_KEYSTORE" -storepass:env PHARA_ANDROID_STORE_PASSWORD -keypass:env PHARA_ANDROID_KEY_PASSWORD -alias "$PHARA_ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Phara test only"
-          gradle --no-daemon -p clients/android testReleaseUnitTest assembleRelease
+          phase=gradle-proxy
+          gradle_proxy=()
+          if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
+            proxy=${HTTPS_PROXY:-}
+            if [[ ! $proxy =~ ^http://172\.24\.240\.1:([1-9][0-9]{3,4})$ || ${https_proxy:-} != "$proxy" ]]; then
+              echo '::error title=Android dependency resolution::Reviewed JIT proxy unavailable'
+              exit 1
+            fi
+            port=${BASH_REMATCH[1]}
+            if (( port < 1024 || port > 65535 )); then
+              echo '::error title=Android dependency resolution::Invalid JIT proxy port'
+              exit 1
+            fi
+            gradle_proxy=("-Dhttps.proxyHost=172.24.240.1" "-Dhttps.proxyPort=$port")
+          fi
+          phase=gradle-launch
+          command -v gradle >/dev/null
+          phase=gradle-build
+          if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
+            # Stream normal output, retaining only an enumerated category (no raw log).
+            diagnosis=$(mktemp "$RUNNER_TEMP/phara-gradle-category.XXXXXX")
+            if gradle "${gradle_proxy[@]}" --no-daemon -p clients/android testReleaseUnitTest assembleRelease 2>&1 |
+              awk -v result="$diagnosis" '
+                { print; fflush(); line=tolower($0) }
+                line ~ /could not (get|head) |could not get resource|could not resolve all|could not find .*gradle|could not resolve plugin|plugin .* was not found|could not download|no cached version|dependency resolution|failed to transform.*artifact/ {dependency=1}
+                line ~ /unknownhostexception|connectexception|connection refused|connection reset|read timed out|connect timed out|sockettimeoutexception|sslhandshakeexception|pkix path building failed|received status code (403|407|429|5[0-9][0-9])|unable to tunnel through proxy|proxy authentication|temporary failure in name resolution|network is unreachable/ {network=1}
+                line ~ /execution failed for task .*compile|compilation failed|compilation error|kotlin.*compiler error|error: cannot find symbol|error: incompatible types/ {compile=1}
+                line ~ /there were failing tests|execution failed for task .*test.*unit|tests completed, .* failed|assertionfailederror/ {test=1}
+                line ~ /execution failed for task .*package|execution failed for task .*sign|execution failed for task .*merge.*resources|android resource linking failed|aapt2.*error|failed to sign|keystore was tampered/ {packaging=1}
+                # Attribute only an explicitly observed Gradle dependency failure to a
+                # single exact official HTTPS host. Never retain a URL or error text.
+                line ~ /could not (get|head|download|resolve)|failed to (get|download|resolve)|received status code/ {
+                  copy=line; urls=gsub(/https:\/\//,"",copy)
+                  if (urls==1 && match(line,/https:\/\/(plugins-artifacts\.gradle\.org|plugins\.gradle\.org|dl\.google\.com|repo\.maven\.apache\.org|repo1\.maven\.org|services\.gradle\.org|downloads\.gradle\.org)(\/|:443\/)/)) {
+                    host=substr(line,RSTART+8,RLENGTH-8); sub(/(:443)?\/$/,"",host)
+                    if (observed_host!="" && observed_host!=host) ambiguous_host=1
+                    observed_host=host
+                    if (match(line,/received status code (403|404|429|5[0-9][0-9])([^0-9]|$)/)) {
+                      status=substr(line,RSTART+21,3); if (status ~ /^5[0-9][0-9]$/) status="5xx"
+                      if (observed_status!="" && observed_status!=status) ambiguous_status=1
+                      observed_status=status
+                    }
+                  }
+                }
+                END {
+                  code="unclassified"
+                  if (network) code="network"; else if (dependency) code="dependency-resolution"; else if (test) code="test";
+                  else if (compile) code="compile"; else if (packaging) code="packaging";
+                  if (ambiguous_host) { observed_host=""; observed_status="" }
+                  if (ambiguous_status) observed_status=""
+                  print code "|" observed_host "|" observed_status > result
+                }
+              '; then
+              pipeline_status=("${PIPESTATUS[@]}")
+            else
+              pipeline_status=("${PIPESTATUS[@]}")
+            fi
+            rc=${pipeline_status[0]}
+            if (( rc == 0 && pipeline_status[1] != 0 )); then rc=${pipeline_status[1]}; fi
+            if (( rc != 0 )); then
+              category=unclassified; host=; status=; extra=
+              IFS='|' read -r category host status extra < "$diagnosis" || category=unclassified
+              case "$category" in network|dependency-resolution|compile|test|packaging|unclassified) ;; *) category=unclassified;; esac
+              case "$host" in plugins-artifacts.gradle.org|plugins.gradle.org|dl.google.com|repo.maven.apache.org|repo1.maven.org|services.gradle.org|downloads.gradle.org) ;; *) host=; status=;; esac
+              case "$status" in 403|404|429|5xx) ;; *) status=;; esac
+              if [[ -n "$extra" ]]; then host=; status=; fi
+              printf '::error title=Android Gradle build::Build failed (%s, exit %d)\n' "$category" "$rc"
+              if [[ -n "$host" ]]; then
+                printf '::error title=Android Gradle dependency host::Official host %s%s\n' "$host" "${status:+, HTTP $status}"
+              fi
+              rm -f -- "$diagnosis"
+              exit "$rc"
+            fi
+            rm -f -- "$diagnosis"
+          else
+            gradle "${gradle_proxy[@]}" --no-daemon -p clients/android testReleaseUnitTest assembleRelease
+          fi
           apk=clients/android/app/build/outputs/apk/release/app-release.apk
+          phase=apk-signature
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          phase=apk-badging
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='1' versionName='1.0.1'"
