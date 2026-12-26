@@ -20,8 +20,13 @@ jobs:
           persist-credentials: false
       - name: Reachable Go vulnerabilities
         run: |
-          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
-            golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e \
-            sh -ec 'go version && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...'
+          if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
+            source deploy/load/self-hosted-go-cache.sh
+            phara_go_security_scan
+          else
+            docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+              golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e \
+              sh -ec 'go version && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...'
+          fi
       - name: Frontend runtime dependencies
         run: npm --prefix web audit --omit=dev --audit-level=low
