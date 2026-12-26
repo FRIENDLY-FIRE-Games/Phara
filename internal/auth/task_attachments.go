@@ -49,7 +49,7 @@ func (s *Service) RegisterTaskAttachments(mux *http.ServeMux, directory string, 
 	}
 	s.taskAttachmentLimit = limit
 	const route = "/api/spaces/{space}/tasks/{task}"
-	upload := s.sameOrigin(s.libraryRoute(s.uploadTaskAttachment(directory, limit)))
+	upload := s.sameOrigin(s.libraryRoute(s.uploadTaskAttachment(directory, limit, make(chan struct{}, 8))))
 	mux.HandleFunc("POST "+route+"/attachments", upload)
 	mux.HandleFunc("POST "+route+"/comments/{comment}/attachments", upload)
 	mux.HandleFunc("GET "+route+"/attachments/{attachment}", s.libraryRoute(s.readTaskAttachment(directory, make(chan struct{}, 2))))
@@ -61,7 +61,7 @@ func validTaskAttachmentName(name string) bool {
 		strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || r == '/' || r == '\\' }) == -1
 }
 
-func (s *Service) uploadTaskAttachment(directory string, limit int64) libraryHandler {
+func (s *Service) uploadTaskAttachment(directory string, limit int64, slots chan struct{}) libraryHandler {
 	return func(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
 		taskID, err := positiveID(r.PathValue("task"))
 		if err != nil {
@@ -92,6 +92,14 @@ func (s *Service) uploadTaskAttachment(directory string, limit int64) libraryHan
 		}
 		if r.ContentLength > limit {
 			taskAttachmentTooLarge(w, limit)
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			w.Header().Set("Retry-After", "5")
+			respond(w, http.StatusTooManyRequests, map[string]string{"error": "attachment-upload-busy"})
 			return
 		}
 		fileID, _ := newToken()

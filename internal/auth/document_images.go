@@ -20,12 +20,12 @@ const maxDocumentImageBytes = 10 << 20
 func (s *Service) RegisterDocumentImages(mux *http.ServeMux, directory string) {
 	decodeSlots := make(chan struct{}, 2)
 	mux.HandleFunc("POST /api/spaces/{space}/documents/{document}/images",
-		s.sameOrigin(s.libraryRoute(s.uploadDocumentImage(directory, decodeSlots))))
+		s.sameOrigin(s.libraryRoute(s.uploadDocumentImage(directory, decodeSlots, make(chan struct{}, 8)))))
 	mux.HandleFunc("GET /api/spaces/{space}/documents/{document}/images/{image}",
 		s.libraryRoute(s.readDocumentImage(directory)))
 }
 
-func (s *Service) uploadDocumentImage(directory string, decodeSlots chan struct{}) libraryHandler {
+func (s *Service) uploadDocumentImage(directory string, decodeSlots, uploadSlots chan struct{}) libraryHandler {
 	return func(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
 		docID, err := positiveID(r.PathValue("document"))
 		if err != nil {
@@ -48,6 +48,14 @@ func (s *Service) uploadDocumentImage(directory string, decodeSlots chan struct{
 		}
 		if r.ContentLength > maxDocumentImageBytes {
 			respond(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "document-image-size"})
+			return
+		}
+		select {
+		case uploadSlots <- struct{}{}:
+			defer func() { <-uploadSlots }()
+		default:
+			w.Header().Set("Retry-After", "5")
+			respond(w, http.StatusTooManyRequests, map[string]string{"error": "document-image-upload-busy"})
 			return
 		}
 		id, _ := newToken()
