@@ -118,6 +118,7 @@ async function run(){
   console.log("Native viewport",fullSize,await shell.evaluate(()=>[innerWidth,innerHeight]));
   await waitFor(()=>shell.evaluate(([width,height])=>Math.abs(innerWidth-width)<=2&&Math.abs(innerHeight-height)<=2,fullSize));
   const waitGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return !state.busy&&!state.dragging&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
+  const waitLiveGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return state.dragging&&!state.busy&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
   const topOrder=geometry=>geometry.groups.find(group=>group.primary).tabs;
   const orderIs=(geometry,order)=>JSON.stringify(topOrder(geometry))===JSON.stringify(order);
   // Wait for the real control to be stable and hit-testable after native resize /
@@ -173,7 +174,7 @@ async function run(){
         assert.equal((await readState()).dragToken,token,"crossing title bar must retain the same native drag");console.log("PASS real pointer capture release/recovery across temporarily non-draggable native caption");
       }
       await shell.mouse.move(x,y,{steps:7});
-      await shell.locator("#drop-preview:not([hidden])").waitFor();
+      if(!await from.getAttribute("data-split-id"))await shell.locator("#drop-preview:not([hidden])").waitFor();
       if(preview)await preview();
     }catch(error){console.error("Drag failure",{from:box,target:{x,y},state:(await readState()).dragging,renderer:JSON.stringify(await pointerDiagnostics())});throw error;}finally{await shell.mouse.up();await origin.dispose();}
   }
@@ -273,11 +274,25 @@ async function run(){
   assert.equal(await guestEval(second.id,"window.pharaShell.prepareSessionEnd()"),true);await waitActive(alphaState.id,secondTab.id);
   // A real native splitter changes both guest view bounds while preserving the original views.
   const split=docked.splitters[0],resize=shell.locator(`[data-split-id="${split.id}"]`);
-  await drag(resize,split.rect.x+100,split.rect.y+split.rect.height/2,async()=>{
-    assert.ok(await shell.locator("#drop-preview.resize").isVisible());
+  const targetX=split.rect.x+100;
+  const targetRatio=Math.max(split.minRatio,Math.min(split.maxRatio,(targetX-split.container.x-docked.gap/2)/(split.container.width-docked.gap)));
+  await drag(resize,targetX,split.rect.y+split.rect.height/2,async()=>{
+    const live=await waitLiveGeometry(g=>Math.abs(g.splitters[0]?.ratio-targetRatio)<.003);
+    assert.equal((await readState()).dragging,true,"live view bounds must change before pointerup");
+    await assertBounds(live);
+    assert.ok(!(await shell.locator("#drop-preview").isVisible()),"live resize must not replace real views with a ghost preview");
     if(process.env.PHARA_DOCK_SMOKE_SCREENSHOT)await shell.screenshot({path:process.env.PHARA_DOCK_SMOKE_SCREENSHOT});
   });
   const resized=await waitGeometry(g=>g.splitters[0]?.ratio>.55);await assertBounds(resized);
+  const cancelResize=await pressGrip(shell.locator(`[data-split-id="${split.id}"]`));
+  try{
+    const target=cancelResize.box.x-60,current=resized.splitters[0];
+    const expected=Math.max(current.minRatio,Math.min(current.maxRatio,(target-current.container.x-resized.gap/2)/(current.container.width-resized.gap)));
+    await waitGesture();await shell.mouse.move(target,cancelResize.box.y+cancelResize.box.height/2,{steps:6});
+    const preview=await waitLiveGeometry(g=>Math.abs(g.splitters[0]?.ratio-expected)<.003);await assertBounds(preview);
+    await shell.keyboard.press("Escape");
+  }finally{await shell.mouse.up();await cancelResize.origin.dispose();}
+  const reverted=await waitGeometry(g=>Math.abs(g.splitters[0]?.ratio-resized.splitters[0].ratio)<.001);await assertBounds(reverted);
   await shell.locator(`[data-split-id="${split.id}"]`).focus();await shell.keyboard.press("ArrowLeft");
   const keyboardResized=await waitGeometry(g=>g.splitters[0]?.ratio<resized.splitters[0].ratio);await assertBounds(keyboardResized);
   // The layout is not destroyed at a narrow window; it displays just the focused area until there is room again.

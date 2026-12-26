@@ -17,7 +17,7 @@ const currentVersion=app.getVersion(), currentBuild=Number(currentVersion.split(
 const HEADER=46, LEAVE_TIMEOUT=60000;
 const OVERLAY={dark:{color:"#17191d",symbolColor:"#f4f1ed",height:HEADER},light:{color:"#f7f6f3",symbolColor:"#292621",height:HEADER}};
 const profiles=new Map(), entries=new Map(), guestIds=new Map(), validated=new Set(), checkingRegistered=new Map(), epochs=new Map();
-let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, shellTheme="dark";
+let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, liveResize=null, shellTheme="dark";
 
 function activeServer(){return registry?.get(registry.state.activeServerId);}
 function activeModel(){const server=activeServer();return {server,tab:registry?.tab(server,server?.activeTabId)};}
@@ -26,7 +26,7 @@ function epoch(server){return epochs.get(server.id)||0;}
 function setError(error){errorCode=typeof error==="string"?error:cleanText(error?.message,150)||"operation-failed";notify();}
 function geometryFor(server){
   if(!server||!window||window.isDestroyed())return null;
-  const [width,height]=window.getContentSize();return Dock.computeLayout(server.layout,width,height,HEADER,server.activeTabId);
+  const [width,height]=window.getContentSize();return Dock.computeLayout(liveResize?.server===server?liveResize.layout:server.layout,width,height,HEADER,server.activeTabId);
 }
 function state(){
   const current=activeServer();
@@ -100,9 +100,9 @@ function layout(){
   const visiblePanes=new Map((geometry?.panes||[]).filter(pane=>pane.activeTabId).map(pane=>[pane.activeTabId,pane]));
   for(const entry of entries.values()){
     const pane=entry.server===server?visiblePanes.get(entry.tab.id):undefined;
-    const visible=!panelOpen&&!dragging&&Boolean(pane)&&!entry.error;
-    if(pane)entry.view.setBounds(pane.content);
-    entry.view.setVisible(visible);
+    const visible=!panelOpen&&(!dragging||Boolean(liveResize))&&Boolean(pane)&&!entry.error;
+    if(pane){const old=entry.view.getBounds(),next=pane.content;if(old.x!==next.x||old.y!==next.y||old.width!==next.width||old.height!==next.height)entry.view.setBounds(next);}
+    if(entry.view.getVisible()!==visible)entry.view.setVisible(visible);
   }
 }
 function hydrateVisible(server){
@@ -112,14 +112,15 @@ function hydrateVisible(server){
     if(pane.activeTabId&&!entries.has(pane.activeTabId)){const tab=registry.tab(server,pane.activeTabId);if(tab)openView(server,tab);}
   }
 }
-function stopDrag(){dragging=false;dragToken=null;clearTimeout(dragTimer);dragTimer=undefined;}
-function setDrag(value,token){
+function stopDrag(){dragging=false;dragToken=null;liveResize=null;clearTimeout(dragTimer);dragTimer=undefined;}
+function setDrag(value,token,splitId){
   // A cancelled or completed older gesture must never reveal native guests
   // under the pointer of a newer gesture.
   if(!value&&dragToken!==token)return;
   stopDrag();
   if(value){
     dragging=true;dragToken=token;
+    if(splitId){const server=activeServer();if(!geometryFor(server).splitters.some(item=>item.id===splitId)){stopDrag();throw new Error("unknown-split");}liveResize={server,splitId,layout:structuredClone(server.layout)};}
     dragTimer=setTimeout(()=>{if(dragToken===token){stopDrag();layout();notify();}},60000);
   }
   layout();notify();
@@ -235,7 +236,11 @@ function shellHandler(channel,handler){ipcMain.handle(`phara-shell:${channel}`,a
 
 shellHandler("state",()=>state());
 shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");if(prepareFocus&&open)return;if(open)stopDrag();panelOpen=open;layout();});
-shellHandler("drag",(value,token)=>{if(typeof value!=="boolean"||!uuid(token))throw new Error("invalid-dock");if(value&&(busy||closing||panelOpen||!activeServer()))throw new Error("busy");setDrag(value,token);});
+shellHandler("drag",(value,token,splitId)=>{if(typeof value!=="boolean"||!uuid(token)||(splitId!==undefined&&!uuid(splitId)))throw new Error("invalid-dock");if(value&&(busy||closing||panelOpen||!activeServer()))throw new Error("busy");setDrag(value,token,splitId);});
+shellHandler("preview-split",(token,ratio)=>{
+  if(!liveResize||dragToken!==token||liveResize.server!==activeServer()||busy||closing)return;
+  Dock.resizeSplit(liveResize.layout,liveResize.splitId,ratio,geometryFor(liveResize.server));layout();notify();
+});
 shellHandler("probe",async raw=>runExclusive(async()=>{
   const info=await probeServer(raw);const token=randomUUID();pendingProbe={...info,token,expires:Date.now()+120000};return {token,origin:info.origin,name:info.name};
 }));

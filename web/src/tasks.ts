@@ -235,7 +235,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const tabs = setupTaskWorkspaceTabs(id => {
     if (!state?.page || state.busy || state.archived) return;
     if (!links.canLeave() || inlineCreating || !boardFields.canLeave()) return;
-    if (id === "links" && state.card) {
+    if (id === "links" && state.card && !tabs.hasOtherPane(id)) {
       if (!discussion.canLeave() || !canCloseEdit()) return;
       state.card = undefined;
     }
@@ -243,7 +243,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     extraLayout = id === "table" || id === "board" ? undefined : id;
     if (!extraLayout) state.layout = id as TaskViewSettings["layout"];
     render();
-  });
+  },()=>render(),()=>Boolean(state?.page&&!state.busy&&!state.archived&&links.canLeave()&&!inlineCreating&&boardFields.canLeave()&&!editing&&!createDialog.open&&discussion.canLeave()));
   tabs.register({id: "links", label: "Ссылки", icon: "icon-links", defaultVisible: true});
   const resultCount = document.querySelector<HTMLElement>("#task-result-count")!;
   const boardTip = document.querySelector<HTMLElement>("#task-board-tip")!;
@@ -372,25 +372,27 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const tabsVisible = !filterField.hidden && !state?.archived;
     const selectedLayout = tabs.render({
       scopeKey: accountKey && state ? `phara.task-tabs.v1:${accountKey}:${state.id}` : undefined,
-      activeId: extraLayout ?? state?.layout ?? "table", disabled: Boolean(state?.busy || inlineCreating), visible: tabsVisible || Boolean(page?.canManage), suppressActive: settingsOpen,
+      activeId: tabsVisible?(extraLayout ?? state?.layout ?? "table"):"table", disabled: Boolean(state?.busy || inlineCreating), visible: tabsVisible || Boolean(page?.canManage), suppressActive: settingsOpen, contentVisible:tabsVisible&&!settingsOpen, ready:tabsVisible,
       // Board is available only when the workflow is configured.
       availableIds: page?.workflow ? (page.role ? undefined : ["table", "board"]) : ["table"],
     });
-    const showBoard = !settingsOpen && tabsVisible && selectedLayout === "board" && Boolean(page?.workflow);
-    const showTable = !settingsOpen && (!tabsVisible || selectedLayout === "table");
-    area.dataset.layout = settingsOpen ? "settings" : showTable ? "table" : selectedLayout;
+    const visibleViews=tabs.shown();
+    const showBoard = !settingsOpen && tabsVisible && visibleViews.includes("board") && Boolean(page?.workflow);
+    const showTable = !settingsOpen && (!tabsVisible || visibleViews.includes("table"));
+    area.dataset.layout = settingsOpen ? "settings" : !tabsVisible ? "table" : selectedLayout;
+    area.toggleAttribute("data-task-docked",tabsVisible&&!settingsOpen&&visibleViews.length>1);
     area.toggleAttribute("data-task-tabs-unavailable", !tabsVisible);
     const standardLayout = showTable || showBoard;
     contextualToolbar.hidden = !standardLayout || filterField.hidden;
     if (!standardLayout) filtersPanel.open = false;
-    createSlot.hidden = !showTable || create.hidden;
+    createSlot.hidden = !showTable || showBoard || create.hidden;
     createOpen.hidden = create.hidden || !standardLayout;
     adminTab.disabled = Boolean(state?.busy);
 
     const hiddenColumns = state?.hiddenColumns ?? [];
     viewPanel.render(page ? state?.views : undefined, hiddenColumns);
     fieldFiltersPanel.render(page?.code && (page.role || page.canManage) ? taskDefinitions(page) : undefined, state?.fieldFilters ?? [], filterProblems);
-    more.hidden = settingsOpen || !page?.next;
+    more.hidden = settingsOpen || !standardLayout || !page?.next;
     empty.hidden = settingsOpen || !showTable || blocked || !page || page.tasks.length > 0;
     if (page) {
       empty.textContent = !page.role ? "Назначьте роль в пространстве, чтобы открыть карточки."
@@ -400,7 +402,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         : state?.archived ? "В архиве пока нет задач." : "В рабочем списке пока нет задач.";
     }
     const cards = blocked ? [] : page?.tasks ?? [];
-    resultCount.textContent = !settingsOpen && page?.role && page.code && !blocked ? `Показано карточек: ${cards.length}${page.next ? " · есть ещё" : ""}` : "";
+    resultCount.textContent = standardLayout && page?.role && page.code && !blocked ? `Показано карточек: ${cards.length}${page.next ? " · есть ещё" : ""}` : "";
     boardTip.hidden = !showBoard || page?.role !== "editor";
     table.hidden = !showTable || cards.length === 0;
     for (const column of tableColumns) column.hidden = hiddenColumns.includes(column.dataset.taskColumn as TaskColumn);
@@ -417,7 +419,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     } : undefined);
     boardFields.configure(state?.route ?? "", page ? taskDefinitions(page) : [], page?.board);
     board.render(showBoard && !blocked ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor");
-    links.setSpace(active && area.dataset.layout === "links" && page?.role ? state?.id : undefined);
+    links.setSpace(active && !settingsOpen && tabsVisible && visibleViews.includes("links") && page?.role ? state?.id : undefined);
     if (showBoard && !create.hidden && !blocked) {
       // The server always creates cards in the configured starting status.
       const start = page?.workflow?.statuses.find(status => status.start) ?? page?.workflow?.statuses[0];
@@ -430,7 +432,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       updateInlineFields();
     } else if (inlineCreating) finishInline();
 
-    timeline.render(active && state && page?.role && area.dataset.layout === "timeline" ? { route: state.route, search: "", revision: String(timelineRevision), selected: card?.id } : undefined);
+    timeline.render(active && state && page?.role && !settingsOpen && tabsVisible && visibleViews.includes("timeline") ? { route: state.route, search: "", revision: String(timelineRevision), selected: card?.id } : undefined);
     cardPanel.hidden = !card;
     listPanel.hidden = false;
     area.toggleAttribute("data-card-open", Boolean(card));
@@ -774,7 +776,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
 
   function showCard(id: number, commentId?: number) {
     if (!links.canLeave() || inlineCreating || !boardFields.canLeave()) return;
-    if (state && (extraLayout === "links" || area.dataset.layout === "links")) {
+    if (state && (extraLayout === "links" || area.dataset.layout === "links") && !tabs.shown().some(view=>view!=="links")) {
       extraLayout = undefined; state.layout = "table"; tabs.reveal("table");
     }
     if (state?.card?.id === id && commentId === undefined) {
@@ -942,7 +944,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       const route = taskViewsRoute(scope.id);
       const previous = scope.views;
       const settings: TaskViewSettings = {
-        layout: scope.archived ? "table" : area.dataset.layout === "board" ? "board" : "table", completion: scope.completion, archived: scope.archived,
+        layout: scope.archived ? "table" : scope.layout, completion: scope.completion, archived: scope.archived,
         mine: scope.mine, unassigned: scope.unassigned, hiddenColumns: scope.hiddenColumns,
         fieldFilters: scope.fieldFilters,
       };
@@ -1419,8 +1421,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     render();
     const previous = list.querySelector<HTMLButtonElement>(`button[data-task-id="${id}"]`);
     if (previous?.getClientRects().length) previous.focus();
-    else if (area.dataset.layout === "board") board.focusCard(id);
-    else if (area.dataset.layout === "timeline") timeline.focusCard(id);
+    else if (tabs.shown().includes("board")) board.focusCard(id);
+    else if (tabs.shown().includes("timeline")) timeline.focusCard(id);
     else searchInput.focus();
   });
   editOpen.addEventListener("click", () => {
@@ -1459,7 +1461,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   });
   createOpen.addEventListener("click", () => {
     if (!canCloseEdit() || !boardFields.canLeave()) return;
-    if (area.dataset.layout === "board") {
+    if (createOpen.closest("#task-board")) {
+      extraLayout=undefined;if(state)state.layout="board";tabs.reveal("board");
       inlineCreating=true;inlineAll=false;inlineExpanded.clear();
       inlinePanel.hidden=false;inlinePanel.append(createMessage,create);create.classList.add("task-create-inline");
       updateInlineFields();render();createInput.focus();
@@ -1721,12 +1724,12 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (!extraLayout) state.layout = value.layout as TaskViewSettings["layout"];
       tabs.reveal(value.layout);
       render();
-      if (value.layout === "timeline" && value.timeline) timeline.restoreLocation(value.timeline);
+      if (value.timeline && tabs.shown().includes("timeline")) timeline.restoreLocation(value.timeline);
     }
-    if (value.card && value.layout !== "links") showCard(value.card);
+    if (value.card && (value.layout !== "links" || tabs.hasOtherPane("links"))) showCard(value.card);
   }
   return {
-    location(): TaskLocation | undefined { return state?.page?.role && !state.busy && !pendingLocation ? { layout: area.dataset.layout, card: state.card?.id, viewId: state.views?.selectedId??0, viewVersion: state.views?.views.find(view=>view.id===state?.views?.selectedId)?.version??0, timeline: area.dataset.layout === "timeline" ? timeline.location() : undefined } : undefined; },
+    location(): TaskLocation | undefined { return state?.page?.role && !state.busy && !pendingLocation ? { layout: area.dataset.layout, card: state.card?.id, viewId: state.views?.selectedId??0, viewVersion: state.views?.views.find(view=>view.id===state?.views?.selectedId)?.version??0, timeline: tabs.shown().includes("timeline") ? timeline.location() : undefined } : undefined; },
     restoreLocation: applyLocation,
     canLeave: () => links.canLeave() && boardFields.canLeave() && !inlineCreating && !state?.busy && !editing && !createDialog.open && discussion.canLeave() && workflow.canLeave(),
     showCard,

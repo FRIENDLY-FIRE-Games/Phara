@@ -60,7 +60,12 @@ function renderDock(server){
   const canvas=$("dock-canvas"),geometry=server?.geometry;canvas.hidden=Boolean(panel)||!geometry;
   // Unrelated notifications (theme, updates, duplicate resize) must not detach
   // a live pointer/focused control before pointerdown or during keyboard input.
-  const key=JSON.stringify([server?.id,geometry,server?.tabs,state.busy]);
+  const key=JSON.stringify([server?.id,geometry?.collapsed,geometry?.panes.map(({rect,content,...pane})=>pane),geometry?.splitters.map(({id,axis})=>({id,axis})),server?.tabs,state.busy]);
+  if(key===dockKey&&geometry){
+    for(const pane of geometry.panes){const node=canvas.querySelector(`[data-pane-id="${pane.id}"]`);if(node)rectStyle(node,pane.rect);}
+    for(const split of geometry.splitters){const node=canvas.querySelector(`[data-split-id="${split.id}"]`);if(node){rectStyle(node,split.rect);node.setAttribute("aria-valuenow",String(Math.round(split.ratio*100)));}}
+    return;
+  }
   if(key===dockKey)return;dockKey=key;canvas.replaceChildren();
   if(!geometry)return;
   for(const pane of geometry.panes){
@@ -86,7 +91,7 @@ function renderDock(server){
     handle.title="Перетаскивайте для изменения размера; также работают стрелки клавиатуры";rectStyle(handle,split.rect);
     handle.addEventListener("keydown",event=>{
       const minus=split.axis==="x"?"ArrowLeft":"ArrowUp",plus=split.axis==="x"?"ArrowRight":"ArrowDown";
-      if(event.key!==minus&&event.key!==plus)return;event.preventDefault();void run(async()=>{await api.resizeSplit(server.id,split.id,split.ratio+(event.key===minus?-.05:.05));document.querySelector(`[data-split-id="${split.id}"]`)?.focus();});
+      if(event.key!==minus&&event.key!==plus)return;event.preventDefault();void run(async()=>{await api.resizeSplit(server.id,split.id,(active()?.geometry?.splitters.find(item=>item.id===split.id)?.ratio??split.ratio)+(event.key===minus?-.05:.05));document.querySelector(`[data-split-id="${split.id}"]`)?.focus();});
     });canvas.append(handle);
   }
 }
@@ -210,9 +215,9 @@ function beginGesture(event){
   const region=getComputedStyle($("title-drag-space")).getPropertyValue("-webkit-app-region");
   try{document.body.setPointerCapture(event.pointerId);}catch{}
   traceGesture(g,"begin",{x:event.clientX,y:event.clientY,region,captured:document.body.hasPointerCapture(g.pointerId)});
-  // Native guests occupy independent child views, so hide them during capture.
-  // Their webContents, DOM, sessions and unsaved edits remain alive.
-  g.ready=api.setDrag(true,g.token);void g.ready.then(()=>{
+  // Tab docking hides independent guest views for safe cross-pane capture.
+  // A splitter keeps every guest visible and moves bounds through preview IPC.
+  g.ready=api.setDrag(true,g.token,g.splitId);void g.ready.then(()=>{
     if(gesture===g){document.body.dataset.dockNativeReady="true";document.body.dataset.dockCapture=g.recoveryTimer?"recovering":"ready";traceGesture(g,"native-ready");}
   }).catch(error=>{if(gesture===g){cancelGesture("native-ack");showMessage(human(error));}});
 }
@@ -222,8 +227,17 @@ function updateGestureTarget(g,event){
   const geometry=active()?.geometry,split=geometry?.splitters.find(item=>item.id===g.splitId);if(!split){cancelGesture("split-removed");return false;}
   const horizontal=split.axis==="x",r=split.container,gap=geometry.gap,extent=(horizontal?r.width:r.height)-gap;
   g.ratio=Math.max(split.minRatio,Math.min(split.maxRatio,((horizontal?event.clientX-r.x:event.clientY-r.y)-gap/2)/extent));
-  const pos=Math.round(extent*g.ratio);showPreview({kind:"resize",rect:horizontal?{x:r.x+pos,y:r.y,width:gap,height:r.height}:{x:r.x,y:r.y+pos,width:r.width,height:gap}});
+  schedulePreview(g);
   return true;
+}
+function schedulePreview(g){
+  // At most one preview IPC is outstanding. The newest pointer coordinate
+  // replaces intermediate ones, without depending on paint/timer throttling.
+  if(g.previewTask||gesture!==g)return;
+  const ratio=g.ratio;
+  g.previewTask=g.ready.then(()=>{if(gesture===g)return api.previewSplit(g.token,ratio);})
+    .catch(()=>{if(gesture===g)cancelGesture("preview-failed");})
+    .finally(()=>{g.previewTask=null;if(gesture===g&&g.ratio!==ratio)schedulePreview(g);});
 }
 function moveGesture(event){
   const g=gesture;if(!g||event.pointerId!==g.pointerId)return;event.preventDefault();
@@ -244,6 +258,8 @@ async function finishGesture(event){
   gesture=null;releaseGesture(g);suppressClickUntil=performance.now()+150;setWorking(true);
   try{
     await g.ready;
+    // Do not let a queued preview overtake the committed release coordinate.
+    if(g.previewTask)await g.previewTask;
     if((await api.getState()).dragToken!==g.token)return;
     if(g.kind==="tab"&&g.moved&&g.target&&!g.target.blocked)await api.moveTab(g.serverId,g.tabId,g.target.group,g.target.placement,g.target.index);
     else if(g.kind==="split"&&g.moved)await api.resizeSplit(g.serverId,g.splitId,g.ratio);
@@ -311,6 +327,7 @@ api.onState(value=>{
   if(gesture&&(value.prepareFocus||(gesture.confirmed&&value.dragToken!==gesture.token)))cancelGesture("native-ended");
   if(gesture&&value.dragToken===gesture.token)gesture.confirmed=true;
   if(!gesture)render();
+  else if(gesture.kind==="split"&&value.dragToken===gesture.token)renderDock(active());
 });
 $("app-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="app"?null:"app")));
 $("server-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="servers"&&active()?null:"servers")));
