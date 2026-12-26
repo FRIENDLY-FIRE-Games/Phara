@@ -24,7 +24,7 @@ func testMessengerMessages(t *testing.T, ctx context.Context, identityDB, messen
 	const prefix = "/api/messenger/v1"
 	const origin = "http://127.0.0.1:8080"
 	var versions string
-	if err := messengerDB.QueryRow(ctx, `SELECT string_agg(version::text,',' ORDER BY version) FROM messenger_schema_migrations`).Scan(&versions); err != nil || versions != "1,2,3,4,5" {
+	if err := messengerDB.QueryRow(ctx, `SELECT string_agg(version::text,',' ORDER BY version) FROM messenger_schema_migrations`).Scan(&versions); err != nil || versions != "1,2,3,4,5,6,7" {
 		t.Fatal("M003 migration", versions, err)
 	}
 	type actor struct {
