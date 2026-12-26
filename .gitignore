@@ -4,6 +4,14 @@
 .backup.env
 .backup.env.*
 .backup.recipients
+.messenger.env
+.messenger.env.*
+.messenger-backup.env
+.messenger-backup.env.*
+.messenger-backup.auth.env
+.messenger.enabled
+.messenger.transition
+.messenger.release
 *.agekey
 *.key
 *.pem

@@ -171,6 +171,21 @@ messenger_backup_run() {
   local action=$1 file
   [[ "$action" == create || "$action" == status ]] || return 1
   messenger_private_file .messenger-backup.env || { echo 'Set an owned 0600 .messenger-backup.env for approved independent storage.' >&2; return 1; }
+  messenger_private_file .messenger-backup.auth.env || { echo 'Set an independent owned 0600 messenger backup authentication key file.' >&2; return 1; }
+  python3 -I - .messenger-backup.auth.env <<'PY' || return 1
+import re,sys
+from pathlib import Path
+try:
+    with Path(sys.argv[1]).open('rb') as handle: raw=handle.read(128)
+    if not re.fullmatch(rb'PHARA_MESSENGER_BACKUP_AUTH_KEY=[0-9a-f]{64}\n?',raw) or b'='+b'0'*64 in raw: raise ValueError()
+except (OSError,ValueError):
+    print('Invalid independent messenger backup authentication key file.',file=sys.stderr);sys.exit(1)
+PY
+  # Backup has a 512 MiB cgroup memory bound (including 256 MiB private tmpfs).
+  # Retain headroom for workspace, PostgreSQL and the operating system.
+  local available
+  available=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo) || return 1
+  [[ "$available" =~ ^[0-9]+$ && "$available" -ge 786432 ]] || { echo 'Insufficient memory headroom for bounded messenger recovery scratch.' >&2; return 1; }
   for file in deploy/messenger-backup.compose.yaml deploy/messenger-backup.py deploy/messenger-backup-common.py; do [[ -f "$file" && ! -L "$file" ]] || return 1; done
   # Only the documented literal storage keys are accepted, never sourced.
   python3 -I - .messenger-backup.env <<'PY' || return 1

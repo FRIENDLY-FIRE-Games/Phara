@@ -98,6 +98,13 @@ AWS_ACCESS_KEY_ID=fixture
 AWS_SECRET_ACCESS_KEY=fixture
 FIXTURE
 chmod 600 .messenger-backup.env
+# No actual credentials; fixed synthetic format fixture.
+if bash deploy/messenger-vps.sh backup-status; then exit 1; fi
+printf 'PHARA_MESSENGER_BACKUP_AUTH_KEY=%064d\n' 0 > .messenger-backup.auth.env
+chmod 600 .messenger-backup.auth.env
+if bash deploy/messenger-vps.sh backup-status; then exit 1; fi
+printf 'PHARA_MESSENGER_BACKUP_AUTH_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n' > .messenger-backup.auth.env
+
 touch deploy/messenger-backup.compose.yaml
 if MOCK_BACKUP_FAIL=1 bash deploy/messenger-vps.sh enable; then exit 1; fi
 [[ ! -e .messenger.enabled && ! -e .messenger.transition ]]

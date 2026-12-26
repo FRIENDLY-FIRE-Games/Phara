@@ -4,8 +4,22 @@ x-messenger-backup: &messenger-backup
   pull_policy: never
   profiles: [maintenance]
   entrypoint: [python3, -I, /opt/phara/messenger-backup.py]
-  env_file: .messenger-backup.env
+  env_file:
+    - .messenger-backup.env
+    - .messenger-backup.auth.env
+  # No plaintext dump or process memory may spill into the writable layer or swap.
+  tmpfs:
+    - /run/phara-messenger-scratch:rw,noexec,nosuid,nodev,noswap,size=268435456,mode=0700,uid=10001,gid=10001
+  mem_limit: 512m
+  memswap_limit: 512m
+  read_only: true
+  ulimits:
+    core:
+      soft: 0
+      hard: 0
   environment:
+    HOME: /run/phara-messenger-scratch
+    TMPDIR: /run/phara-messenger-scratch
     PGHOST: messenger-postgres
     PGPORT: "5432"
     PGDATABASE: messenger
@@ -33,6 +47,8 @@ services:
   messenger-restore:
     <<: *messenger-backup
     environment:
+      HOME: /run/phara-messenger-scratch
+      TMPDIR: /run/phara-messenger-scratch
       PGHOST: messenger-postgres
       PGPORT: "5432"
       PGDATABASE: messenger
