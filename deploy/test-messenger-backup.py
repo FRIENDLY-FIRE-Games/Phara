@@ -296,4 +296,25 @@ class LocalStoreTest(unittest.TestCase):
             self.assertEqual(len(store.points()),1)
 
 
+
+    def test_interrupted_rotation_preserves_only_healthy_older_point(self):
+        points=[f'20261226T1200{i:02d}Z-0123456789ab' for i in range(m.LOCAL_KEEP+1)]
+        with m.LocalStore(write=True) as store:
+            for point in points:self.upload(store,point)
+            # Crash after committing the next marker, before retention. Older
+            # point remains the sole healthy one; newer ciphertext is corrupted.
+            for point in points[1:]:
+                path=self.root/store.uri(point,m.common.OBJECT_SUFFIX)
+                path.write_bytes(b'X'+path.read_bytes()[1:])
+            with self.assertRaises(E):store.prepare(SCOPE,KEY)
+            self.assertEqual(list(store.points()),list(reversed(points)))
+            store.verify_ciphertext(points[0],m.marker_record(store,points[0],SCOPE,KEY))
+            # Low disk also cannot replace a committed object, create staging
+            # output or remove the only authenticated healthy copy.
+            with patch.object(m.os,'fstatvfs',return_value=types.SimpleNamespace(f_bavail=0,f_frsize=4096)),self.assertRaises(E):
+                self.upload(store,points[0],data=b'other bytes')
+            self.assertEqual(len(store.points()),m.LOCAL_KEEP+1)
+            self.assertFalse(any(m.LOCAL_TEMP.fullmatch(n.name) for n in self.root.iterdir()))
+            store.verify_ciphertext(points[0],m.marker_record(store,points[0],SCOPE,KEY))
+
 if __name__=='__main__':unittest.main()
