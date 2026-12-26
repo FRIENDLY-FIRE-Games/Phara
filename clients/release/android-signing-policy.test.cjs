@@ -40,3 +40,17 @@ test("publish depends on protected signer and verifies its exact APK before rele
   assert.match(publish,/git\/ref\/tags\/\$tag/);assert.match(publish,/\.object\.type == "commit" and \.object\.sha == \$sha/);
   assert.match(publish,/--verify-tag/);assert.doesNotMatch(publish,/--target "\$RELEASE_SHA"/);
 });
+
+test("VPS image build and credential-bearing deploy use independent hosted jobs",()=>{
+  const deploy=readFileSync(path.join(root,".github/workflows/deploy-vps.yml"),"utf8");
+  const i=deploy.indexOf("\n  deploy:\n");assert.ok(i>0);
+  const cleanup=deploy.indexOf("\n  cleanup-deployment-artifact:\n");assert.ok(cleanup>i);
+  const build=deploy.slice(deploy.indexOf("\n  build:\n"),i),protectedJob=deploy.slice(i,cleanup);
+  assert.doesNotMatch(deploy.slice(cleanup),/environment:|secrets\./);assert.match(deploy.slice(cleanup),/needs\.deploy\.result == 'success'/);
+  assert.doesNotMatch(build,/environment:|secrets\.|VPS_SSH_KEY/);
+  assert.match(build,/docker build/);assert.match(build,/artifact-digest/);
+  assert.match(protectedJob,/needs: build/);assert.match(protectedJob,/environment: production-deploy/);
+  assert.doesNotMatch(protectedJob,/docker build|npm ci|gradle/);
+  assert.match(protectedJob,/\.workflow_run\.head_sha == \$sha/);assert.match(protectedJob,/ARTIFACT_DIGEST  \$ARCHIVE/);
+  assert.ok(protectedJob.indexOf("BACKUP_SHA  $RUNNER_TEMP")<protectedJob.indexOf("VPS_SSH_KEY:"));
+});
