@@ -1,0 +1,10 @@
+[Unit]
+Description=Create encrypted Phara messenger recovery point
+After=docker.service
+
+[Service]
+Type=oneshot
+User=phara-deploy
+WorkingDirectory=/opt/phara
+ExecStart=/bin/bash /opt/phara/deploy/messenger-vps.sh backup-create
+TimeoutStartSec=6h

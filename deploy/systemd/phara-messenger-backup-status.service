@@ -1,0 +1,10 @@
+[Unit]
+Description=Check freshness of encrypted Phara messenger recovery points
+After=docker.service
+
+[Service]
+Type=oneshot
+User=phara-deploy
+WorkingDirectory=/opt/phara
+ExecStart=/bin/bash /opt/phara/deploy/messenger-vps.sh backup-status
+TimeoutStartSec=5min

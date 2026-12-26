@@ -42,6 +42,7 @@ jobs:
         run: |
           node --test deploy/runner/*.test.cjs
           bash deploy/test-messenger-vps.sh
+          python3 -B deploy/test-messenger-backup.py
 
       - name: Build release (includes TypeScript checks)
         run: |

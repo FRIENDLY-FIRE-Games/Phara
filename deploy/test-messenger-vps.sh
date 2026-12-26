@@ -66,7 +66,7 @@ printf 'keep unchanged\n' > "$root/client-releases/latest.json"
 printf '%s\n' "$root/deploy/Caddyfile" > "$MOCK_MOUNT"
 sha1=$(printf 'a%.0s' {1..64});sha2=$(printf 'b%.0s' {1..64});sha3=$(printf 'c%.0s' {1..64})
 printf 'PHARA_BASE_URL=https://phara-fixture.invalid\nPHARA_IMAGE=phara:%s\n' "$sha1" > "$root/.env"
-stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/messenger-vps.sh deploy/provision-platform.sh deploy/provision-messenger.sh .env.messenger.example;do cp "$repo/$f" "$root/$name/$f";done;touch "$root/$name/phara-image.tar.gz"; }
+stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/messenger-vps.sh deploy/provision-platform.sh deploy/provision-messenger.sh .env.messenger.example deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer;do mkdir -p "$(dirname -- "$root/$name/$f")"; cp "$repo/$f" "$root/$name/$f";done;touch "$root/$name/phara-image.tar.gz"; }
 cd "$root"
 stage disabled
 bash disabled/deploy/vps.sh "$root/disabled" "$sha1"
@@ -89,6 +89,15 @@ grep -q 'run .*platform-init' "$MOCK_LOG";grep -q 'run .*messenger-migrate' "$MO
 if bash deploy/messenger-vps.sh enable; then exit 1; fi
 [[ ! -e .messenger.enabled && ! -e .messenger.transition ]]
 # Simulated K2 status provider, not a real backup or network call.
+cat > .messenger-backup.env <<'FIXTURE'
+PHARA_BACKUP_BUCKET=fixture
+PHARA_BACKUP_PREFIX=fixture/messenger
+PHARA_BACKUP_ENDPOINT=https://fixture.invalid
+AWS_DEFAULT_REGION=fixture
+AWS_ACCESS_KEY_ID=fixture
+AWS_SECRET_ACCESS_KEY=fixture
+FIXTURE
+chmod 600 .messenger-backup.env
 touch deploy/messenger-backup.compose.yaml
 if MOCK_BACKUP_FAIL=1 bash deploy/messenger-vps.sh enable; then exit 1; fi
 [[ ! -e .messenger.enabled && ! -e .messenger.transition ]]
@@ -96,6 +105,10 @@ if MOCK_HTTP_FAIL=1 bash deploy/messenger-vps.sh enable; then exit 1; fi
 [[ ! -e .messenger.enabled && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile" ]]
 bash deploy/messenger-vps.sh enable
 [[ $(<.messenger.enabled) == text-v1 && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile.messenger" ]]
+: > "$MOCK_LOG";stage blocked-backup
+if MOCK_BACKUP_FAIL=1 bash blocked-backup/deploy/vps.sh "$root/blocked-backup" "$sha2"; then exit 1; fi
+! grep -Eq 'stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+[[ $(<.messenger.release) == "phara:$sha1" ]]
 : > "$MOCK_LOG";stage enabled
 bash enabled/deploy/vps.sh "$root/enabled" "$sha2"
 grep -q 'up .*postgres messenger-postgres' "$MOCK_LOG";grep -q 'stop app platform messenger' "$MOCK_LOG";grep -q 'run .*messenger-migrate' "$MOCK_LOG";grep -q 'up .*app platform messenger' "$MOCK_LOG";grep -q 'no-recreate caddy' "$MOCK_LOG"
@@ -105,6 +118,9 @@ if bash changed/deploy/vps.sh "$root/changed" "$sha3"; then exit 1; fi
 ! grep -Eq 'stop |image load' "$MOCK_LOG"
 bash deploy/messenger-vps.sh disable
 [[ ! -e .messenger.enabled && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile" && $(<client-releases/latest.json) == 'keep unchanged' ]]
+printf 'PHARA_BACKUP_PREFIX=fixture/messenger\n' > .backup.env
+if bash deploy/messenger-vps.sh backup-status; then exit 1; fi
+rm -f -- .backup.env
 printf 'PHARA_IMAGE=evil\n' >> .messenger.env
 if bash deploy/messenger-vps.sh prepare; then exit 1; fi
 printf 'text-v1\n' > .messenger.transition;chmod 600 .messenger.transition

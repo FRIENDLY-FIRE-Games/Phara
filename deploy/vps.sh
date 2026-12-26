@@ -65,6 +65,7 @@ fi
 if [[ "$MESSENGER_MODE" == enabled ]]; then
   "${release[@]}" up -d --wait --wait-timeout 120 --no-recreate postgres messenger-postgres
   messenger_scope_check "${release[@]}"
+  messenger_backup_run status || messenger_fail 'Verify a fresh encrypted messenger backup before updating the service.'
   "${release[@]}" stop app platform messenger
   "${release[@]}" run --rm --no-deps -T migrate
   messenger_migrate "${release[@]}"

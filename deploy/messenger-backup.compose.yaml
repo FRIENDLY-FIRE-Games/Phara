@@ -1,0 +1,46 @@
+# Explicit independent backup/restore overlay. No changes to the workspace backup service.
+x-messenger-backup: &messenger-backup
+  image: ${PHARA_BACKUP_IMAGE:-phara-backup:dev}
+  pull_policy: never
+  profiles: [maintenance]
+  entrypoint: [python3, -I, /opt/phara/messenger-backup.py]
+  env_file: .messenger-backup.env
+  environment:
+    PGHOST: messenger-postgres
+    PGPORT: "5432"
+    PGDATABASE: messenger
+    PGUSER: phara_messenger
+    PGPASSWORD: ${PHARA_MESSENGER_DB_PASSWORD:?Set messenger runtime password}
+    PGSSLMODE: disable
+    PHARA_PLATFORM_SCOPE: ${PHARA_PLATFORM_SCOPE:?Set existing server scope}
+  networks: [messenger-data, messenger-backup-egress]
+  volumes:
+    - ./deploy/messenger-backup-common.py:/opt/phara/backup.py:ro
+    - ./deploy/messenger-backup.py:/opt/phara/messenger-backup.py:ro
+
+services:
+  messenger-backup:
+    <<: *messenger-backup
+    volumes:
+      - ./deploy/messenger-backup-common.py:/opt/phara/backup.py:ro
+      - ./deploy/messenger-backup.py:/opt/phara/messenger-backup.py:ro
+      - type: bind
+        source: ${PHARA_BACKUP_RECIPIENTS_PATH:-.backup.recipients}
+        target: /run/phara-backup/recipients.txt
+        read_only: true
+        bind:
+          create_host_path: false
+  messenger-restore:
+    <<: *messenger-backup
+    environment:
+      PGHOST: messenger-postgres
+      PGPORT: "5432"
+      PGDATABASE: messenger
+      PGUSER: phara_messenger
+      PGPASSWORD: ${PHARA_MESSENGER_DB_PASSWORD:?Set messenger runtime password}
+      PGSSLMODE: disable
+      PHARA_PLATFORM_SCOPE: ${PHARA_PLATFORM_SCOPE:?Set existing server scope}
+      PHARA_MESSENGER_RESTORE_PROJECT: ${COMPOSE_PROJECT_NAME:-phara}
+
+networks:
+  messenger-backup-egress: {}

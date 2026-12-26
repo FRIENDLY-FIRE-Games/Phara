@@ -25,7 +25,7 @@ messenger_mode() {
   else MESSENGER_MODE=disabled
   fi
 }
-messenger_files=(compose.messenger.yaml deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example)
+messenger_files=(compose.messenger.yaml deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
 # Values are deliberately restricted to literal formats; never source this file,
 # accept custom Compose keys, interpolate shell variables, or print a secret.
 messenger_env_scope() {
@@ -99,6 +99,8 @@ messenger_mount_check() {
 }
 messenger_validate_stage() {
   local stage=$1 file
+  [[ ! -L deploy && ! -L deploy/systemd ]] || messenger_fail 'Unexpected deployment directory link.'
+  [[ -f "$stage/deploy/backup.py" && ! -L "$stage/deploy/backup.py" && ! -L deploy/messenger-backup-common.py ]] || messenger_fail 'Missing reviewed messenger backup common code.'
   for file in "${messenger_files[@]}"; do
     [[ -f "$stage/$file" && ! -L "$stage/$file" && ! -L "$file" ]] || messenger_fail 'Incomplete or invalid messenger deployment files.'
   done
@@ -109,6 +111,9 @@ messenger_install_files() {
   for file in "${messenger_files[@]}"; do
     if ! cmp -s -- "$stage/$file" "$file"; then install -D -m 0644 -- "$stage/$file" "$file"; fi
   done
+  # The existing workspace backup module is reused by an exact separate copy;
+  # never overwrite an installed workspace backup script.
+  if ! cmp -s -- "$stage/deploy/backup.py" deploy/messenger-backup-common.py; then install -D -m 0644 -- "$stage/deploy/backup.py" deploy/messenger-backup-common.py; fi
   temporary=$(mktemp './.messenger-release.XXXXXXXX')
   printf 'phara:%s\n' "$commit" > "$temporary"
   mv -f -- "$temporary" .messenger.release
@@ -162,21 +167,56 @@ messenger_disable_route() {
   rm -f -- .messenger.enabled .messenger.transition
   echo 'Text messenger disabled; databases, configuration and release mirror retained.'
 }
+messenger_backup_run() {
+  local action=$1 file
+  [[ "$action" == create || "$action" == status ]] || return 1
+  messenger_private_file .messenger-backup.env || { echo 'Set an owned 0600 .messenger-backup.env for approved independent storage.' >&2; return 1; }
+  for file in deploy/messenger-backup.compose.yaml deploy/messenger-backup.py deploy/messenger-backup-common.py; do [[ -f "$file" && ! -L "$file" ]] || return 1; done
+  # Only the documented literal storage keys are accepted, never sourced.
+  python3 -I - .messenger-backup.env <<'PY' || return 1
+import re,sys
+from pathlib import Path
+try:
+    with Path(sys.argv[1]).open('rb') as f:raw=f.read(16385)
+    if len(raw)>16384:raise ValueError()
+    allowed={'PHARA_BACKUP_BUCKET','PHARA_BACKUP_PREFIX','PHARA_BACKUP_ENDPOINT','AWS_DEFAULT_REGION','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN'}
+    values={}
+    for line in raw.decode('ascii').splitlines():
+        if not line or line.startswith('#'):continue
+        k,v=line.split('=',1)
+        if k not in allowed or k in values or not re.fullmatch(r'[A-Za-z0-9_./:+\-=]*',v):raise ValueError()
+        values[k]=v
+    required={'PHARA_BACKUP_BUCKET','PHARA_BACKUP_PREFIX','AWS_DEFAULT_REGION','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY'}
+    if not all(values.get(k) for k in required) or not values['PHARA_BACKUP_PREFIX'].rstrip('/').endswith('/messenger'):raise ValueError()
+    # Do not accidentally publish into the existing workspace prefix.
+    if Path('.backup.env').is_file():
+        matches=[]
+        with Path('.backup.env').open('r',encoding='utf-8') as f:
+            for line in f:
+                match=re.fullmatch(r'\s*(?:export\s+)?PHARA_BACKUP_PREFIX\s*=\s*([^\s#]+)\s*(?:#.*)?',line)
+                if match:matches.append(match.group(1).strip("'\""))
+        if len(matches)!=1 or matches[0].rstrip('/')==values['PHARA_BACKUP_PREFIX'].rstrip('/'):raise ValueError()
+except (OSError,ValueError,UnicodeError):
+    print('Invalid .messenger-backup.env for independent storage.',file=sys.stderr);sys.exit(1)
+PY
+  "${messenger_active[@]}" --file deploy/messenger-backup.compose.yaml run --rm --no-deps -T messenger-backup "$action"
+}
 messenger_cli() {
   set -euo pipefail
   umask 077
   local action=${1:-} image
-  [[ $# == 1 && ( "$action" == prepare || "$action" == enable || "$action" == disable ) ]] || messenger_fail 'Usage: deploy/messenger-vps.sh prepare|enable|disable'
+  [[ $# == 1 && ( "$action" == prepare || "$action" == enable || "$action" == disable || "$action" == backup-create || "$action" == backup-status ) ]] || messenger_fail 'Usage: deploy/messenger-vps.sh prepare|enable|disable|backup-create|backup-status'
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
   [[ -f .env && -f compose.yaml ]] || messenger_fail 'Deploy the base workspace first.'
   exec 9>.deploy.lock
-  flock -n 9
+  if [[ "$action" == backup-* ]]; then flock -s -w 120 9; else flock -n 9; fi
   messenger_private_file .messenger.release || messenger_fail 'Deploy the reviewed messenger-capable main first.'
   image=$(sed -nE 's/^PHARA_IMAGE=(phara:([0-9a-f]{40}|[0-9a-f]{64}))$/\1/p' .env)
   [[ "$image" =~ ^phara:([0-9a-f]{40}|[0-9a-f]{64})$ && "$image" == "$(<.messenger.release)" ]] || messenger_fail 'The active image and messenger deployment files differ.'
   export PHARA_IMAGE=$image
-  docker image inspect --format '{{.Id}}' "$PHARA_IMAGE" >/dev/null
   messenger_compose_setup
+  if [[ "$action" == backup-* ]]; then messenger_backup_run "${action#backup-}"; return; fi
+  docker image inspect --format '{{.Id}}' "$PHARA_IMAGE" >/dev/null
   if [[ "$action" == disable ]]; then
     if [[ -e .messenger.enabled || -L .messenger.enabled ]]; then messenger_marker .messenger.enabled || messenger_fail 'Invalid messenger enable marker.'; fi
     if [[ -e .messenger.transition || -L .messenger.transition ]]; then messenger_marker .messenger.transition || messenger_fail 'Invalid messenger maintenance marker.'; fi
@@ -192,7 +232,7 @@ messenger_cli() {
   # The independent encrypted message recovery point is required before any
   # user can enter the new service. K2 supplies this optional backup service.
   [[ -f deploy/messenger-backup.compose.yaml ]] || messenger_fail 'Configure and verify independent messenger backup before activation.'
-  "${messenger_active[@]}" --file deploy/messenger-backup.compose.yaml run --rm --no-deps -T messenger-backup status || messenger_fail 'A verifiable fresh messenger backup is required.'
+  messenger_backup_run status || messenger_fail 'A verifiable fresh messenger backup is required.'
   messenger_write_marker .messenger.transition
   trap 'rc=$?; trap - EXIT; if [[ $rc != 0 ]]; then messenger_disable_route || echo "Messenger rollback requires operator recovery." >&2; fi; exit "$rc"' EXIT
   trap 'exit 1' INT TERM
