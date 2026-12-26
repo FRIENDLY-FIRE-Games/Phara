@@ -261,6 +261,10 @@ func libraryError(w http.ResponseWriter, err error) {
 		invalidLibraryInput(w, "document-link")
 	case errors.Is(err, errDocumentImage):
 		invalidLibraryInput(w, "document-image")
+	case errors.Is(err, errDocumentTaskMention):
+		invalidLibraryInput(w, "document-task-mention")
+	case errors.Is(err, errDocumentTaskClient):
+		respond(w, http.StatusConflict, map[string]string{"error": "document-task-client-update"})
 	case errors.Is(err, errDocumentPersonMention):
 		invalidLibraryInput(w, "document-person-mention")
 	case errors.Is(err, errDocumentRichClient):

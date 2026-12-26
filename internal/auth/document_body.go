@@ -89,7 +89,7 @@ func validDocumentNode(node documentNode, depth int) bool {
 				return false
 			}
 		}
-	case "horizontalRule", "image", "userMention":
+	case "horizontalRule", "image", "userMention", "taskMention":
 		return len(node.Content) == 0
 	case "doc", "blockquote", "bulletList", "orderedList", "listItem",
 		"table", "tableCell", "tableHeader", "taskList", "taskItem":
@@ -104,7 +104,7 @@ func validDocumentNode(node documentNode, depth int) bool {
 		var allowed bool
 		switch node.Type {
 		case "paragraph", "heading":
-			allowed = child.Type == "text" || child.Type == "hardBreak" || child.Type == "userMention"
+			allowed = child.Type == "text" || child.Type == "hardBreak" || child.Type == "userMention" || child.Type == "taskMention"
 		case "codeBlock":
 			allowed = child.Type == "text" && len(child.Marks) == 0
 		case "bulletList", "orderedList":
@@ -139,6 +139,10 @@ func validDocumentPreview(kind string) bool {
 }
 
 func validNodeAttributes(node documentNode) bool {
+	if node.Type == "taskMention" {
+		_, ok := taskMentionFromAttrs(node.Attrs)
+		return ok
+	}
 	if node.Type == "userMention" {
 		return validPersonMentionAttrs(node.Attrs)
 	}

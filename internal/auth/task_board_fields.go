@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -24,29 +25,31 @@ type taskBoardData struct {
 }
 
 type taskBoardCard struct {
-	ID                  int64                   `json:"id"`
-	Version             int64                   `json:"version"`
-	TimelineStart       *string                 `json:"timelineStart"`
-	Description         string                  `json:"description"`
-	Parent              *relatedTask            `json:"parent"`
-	Children            int64                   `json:"children"`
-	Documents           int64                   `json:"documents"`
-	Dependencies        int64                   `json:"dependencies"`
-	Attachments         int64                   `json:"attachments"`
-	Comments            int64                   `json:"comments"`
-	Author              string                  `json:"author"`
-	AuthorPerson        *PersonRef              `json:"authorPerson"`
-	CreatedAt           *time.Time              `json:"createdAt"`
-	UpdatedAt           *time.Time              `json:"updatedAt"`
-	NotificationsMuted  bool                    `json:"notificationsMuted"`
-	DateValues          []taskFieldValue        `json:"dateValues"`
-	TextValues          []taskFieldValue        `json:"textValues"`
-	NumberValues        []taskFieldValue        `json:"numberValues"`
-	CheckboxValues      []taskFieldValue        `json:"checkboxValues"`
-	ListValues          []taskChoiceValue       `json:"listValues"`
-	EmployeeValues      []taskChoiceValue       `json:"employeeValues"`
-	DescriptionMentions []taskDescriptionAnchor `json:"descriptionMentions,omitempty"`
-	DescriptionPeople   map[int64]PersonRef     `json:"descriptionPeople,omitempty" db:"-"`
+	ID                  int64                    `json:"id"`
+	Version             int64                    `json:"version"`
+	TimelineStart       *string                  `json:"timelineStart"`
+	Description         string                   `json:"description"`
+	Parent              *relatedTask             `json:"parent"`
+	Children            int64                    `json:"children"`
+	Documents           int64                    `json:"documents"`
+	Dependencies        int64                    `json:"dependencies"`
+	Attachments         int64                    `json:"attachments"`
+	Comments            int64                    `json:"comments"`
+	Author              string                   `json:"author"`
+	AuthorPerson        *PersonRef               `json:"authorPerson"`
+	CreatedAt           *time.Time               `json:"createdAt"`
+	UpdatedAt           *time.Time               `json:"updatedAt"`
+	NotificationsMuted  bool                     `json:"notificationsMuted"`
+	DateValues          []taskFieldValue         `json:"dateValues"`
+	TextValues          []taskFieldValue         `json:"textValues"`
+	NumberValues        []taskFieldValue         `json:"numberValues"`
+	CheckboxValues      []taskFieldValue         `json:"checkboxValues"`
+	ListValues          []taskChoiceValue        `json:"listValues"`
+	EmployeeValues      []taskChoiceValue        `json:"employeeValues"`
+	DescriptionMentions []taskDescriptionAnchor  `json:"descriptionMentions,omitempty"`
+	DescriptionBody     json.RawMessage          `json:"descriptionBody,omitempty"`
+	DescriptionPeople   map[int64]PersonRef      `json:"descriptionPeople,omitempty" db:"-"`
+	DescriptionTasks    map[int64]richTaskTarget `json:"descriptionTasks,omitempty" db:"-"`
 }
 
 var boardBuiltinFields = []string{"number", "kind", "status", "parent", "assignee", "dueDate", "timelineStart", "description", "author", "createdAt", "updatedAt", "watching", "notificationsMuted", "completed", "archived", "version", "children", "documents", "dependencies", "attachments", "comments"}
@@ -213,7 +216,7 @@ func loadBoardCards(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, id
 		taskFieldValuesColumnWhere("date", selectedWhere) + taskFieldValuesColumnWhere("text", selectedWhere) +
 		taskFieldValuesColumnWhere("number", selectedWhere) + taskFieldValuesColumnWhere("checkbox", selectedWhere) +
 		taskChoiceValuesColumnWhere("list", selectedWhere) + taskChoiceValuesColumnWhere("employee", selectedWhere) +
-		`, CASE WHEN $4 THEN COALESCE((SELECT jsonb_agg(jsonb_build_object('start',dm.start_pos,'end',dm.end_pos,'accountId',dm.account_id,'handleSnapshot',dm.handle_snapshot) ORDER BY dm.start_pos) FROM phara_task_description_mentions dm WHERE dm.task_id=t.id AND dm.active),'[]'::jsonb) ELSE '[]'::jsonb END` +
+		`, CASE WHEN $4 THEN COALESCE((SELECT jsonb_agg(jsonb_build_object('start',dm.start_pos,'end',dm.end_pos,'accountId',dm.account_id,'handleSnapshot',dm.handle_snapshot) ORDER BY dm.start_pos) FROM phara_task_description_mentions dm WHERE dm.task_id=t.id AND dm.active),'[]'::jsonb) ELSE '[]'::jsonb END, CASE WHEN $4 THEN t.description_body END` +
 		` FROM phara_tasks t JOIN phara_task_spaces p ON p.space_id=t.space_id JOIN phara_accounts author ON author.id=t.author_id
         WHERE t.space_id=$1 AND t.id=ANY($2::bigint[])`
 	rows, err := tx.Query(ctx, query, spaceID, ids, selected, hasDescription, accountID)
@@ -225,14 +228,34 @@ func loadBoardCards(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, id
 		return result, err
 	}
 	groups := make([][]taskDescriptionAnchor, 0, len(result))
+	bodies := make([]json.RawMessage, 0, len(result))
 	for _, card := range result {
 		groups = append(groups, card.DescriptionMentions)
+		bodies = append(bodies, card.DescriptionBody)
 	}
 	people, err := descriptionPeople(ctx, tx, spaceID, groups...)
 	if err != nil {
 		return result, err
 	}
+	targets, err := compactTaskTargets(ctx, tx, accountID, bodies...)
+	if err != nil {
+		return result, err
+	}
 	for i := range result {
+		if len(result[i].DescriptionBody) > 0 {
+			refs, err := referencesInDocument(result[i].DescriptionBody)
+			if err != nil {
+				return result, err
+			}
+			for _, ref := range refs.TaskMentions {
+				if target, ok := targets[ref.TaskID]; ok {
+					if result[i].DescriptionTasks == nil {
+						result[i].DescriptionTasks = map[int64]richTaskTarget{}
+					}
+					result[i].DescriptionTasks[ref.TaskID] = target
+				}
+			}
+		}
 		if len(result[i].DescriptionMentions) == 0 {
 			continue
 		}

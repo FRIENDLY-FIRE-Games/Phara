@@ -63,6 +63,7 @@ type documentReferences struct {
 	Mentions       []documentMention
 	Images         []imagePointer
 	PersonMentions []documentPersonMention
+	TaskMentions   []documentTaskMention
 }
 
 func referencesInDocument(body json.RawMessage) (documentReferences, error) {
@@ -74,7 +75,7 @@ func referencesInDocument(body json.RawMessage) (documentReferences, error) {
 	}
 	var refs documentReferences
 	refs.collect(document)
-	if len(refs.Mentions)+len(refs.Images)+len(refs.PersonMentions) > 1000 {
+	if len(refs.Mentions)+len(refs.Images)+len(refs.PersonMentions)+len(refs.TaskMentions) > 1000 {
 		return documentReferences{}, errDocumentRefs
 	}
 	return refs, nil
@@ -116,6 +117,11 @@ func (refs *documentReferences) collectInline(children []documentNode) {
 		start := len(text)
 		if child.Type == "hardBreak" {
 			text = append(text, '\n')
+		} else if child.Type == "taskMention" {
+			if mention, valid := taskMentionFromAttrs(child.Attrs); valid {
+				refs.TaskMentions = append(refs.TaskMentions, mention)
+				text = append(text, []rune("#"+mention.KeySnapshot)...)
+			}
 		} else if child.Type == "userMention" {
 			if mention, valid := personMentionFromAttrs(child.Attrs); valid {
 				refs.PersonMentions = append(refs.PersonMentions, mention)

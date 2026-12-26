@@ -82,7 +82,7 @@ async function clickNote(page, label, card, comment) {
   assert.ok((await notes(page, card)).some(item => item.readAt && (!comment || item.commentId === comment)));
 }
 async function comment(page, text, person) {
-  await page.locator("#task-comment-form textarea").fill(text);
+  await page.locator("#task-comment-form .compact-prosemirror").fill(text);
   if (person) {
     const picker = page.locator("#task-comment-mentions");
     await picker.locator("summary").click();

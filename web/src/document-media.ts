@@ -1,7 +1,7 @@
 import { nativeSessionHeaders } from "./native-session.js";
 import { Extension, InputRule } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
-import { documentPersonMention } from "./document-person-mentions.js";
+import { documentMentionExtensions } from "./document-person-mentions.js";
 import { richEditorExtensions, type RichEditorActions } from "./rich-editor.js";
 import { editorMediaExtensions, internalLinkPattern } from "./editor-media.js";
 
@@ -75,7 +75,7 @@ export function editorExtensions(path: string, openLinks: () => void, collaborat
 
   return richEditorExtensions({profile:"document", collaborative,
     actions:{...actions,openLink:actions.openLink??openLinks},link:false,
-    extra:[...editorMediaExtensions(),DocumentImage,LinkShortcut,documentPersonMention(path)],
+    extra:[...editorMediaExtensions(),DocumentImage,LinkShortcut,...documentMentionExtensions(path)],
   });
 }
 

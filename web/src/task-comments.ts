@@ -1,7 +1,8 @@
-import { personAvatar, personLabel, setupMentionPicker, type PersonRef } from "./person.js";
+import { setupCompactEditor,renderCompactBody,type RichBody,type CompactPeople } from "./compact-editor.js";
+import { personAvatar, personLabel, type PersonRef } from "./person.js";
 import type { Request } from "./library.js";
 import { taskAttachmentList, taskAttachmentUpload, uploadTaskAttachment, type TaskAttachment } from "./task-attachments.js";
-import { taskCommentMentionPicker, mentionLabel, mentionPerson, type MentionRecipient } from "./task-comment-mentions.js";
+import { taskCommentMentionPicker, mentionLabel, type MentionRecipient } from "./task-comment-mentions.js";
 
 type Comment = {
   id: number;
@@ -15,7 +16,7 @@ type Comment = {
   canEdit: boolean;
   canHide: boolean;
   mentions?: MentionRecipient[];
-  bodyMentions?: CommentAnchor[];
+  bodyMentions?: CommentAnchor[]; bodyRich?:RichBody|null;
   attachments?: TaskAttachment[];
 };
 type CommentAnchor = { start:number; end:number; accountId:number; handleSnapshot:string };
@@ -23,16 +24,16 @@ type Page = { comments: Comment[]; previous: number | null; canWrite: boolean };
 type Discussion = Page & {
   route: string; archived: boolean; loaded: boolean; busy: boolean;
   mentions: MentionRecipient[];
-  draftBody: string;
-  anchors: CommentAnchor[];
   attachmentLimit?: number;
-  post?: { body: string; requestId: string; mentionIds: number[]; bodyMentions:CommentAnchor[] };
-  edit?: { id: number; body: string; mentions: MentionRecipient[]; anchors:CommentAnchor[] };
+  post?: { body: string; requestId: string; mentionIds: number[]; bodyMentions:CommentAnchor[];bodyRich?:RichBody|null };
+  edit?: { id: number; body: string; mentions: MentionRecipient[]; anchors:CommentAnchor[];bodyRich?:RichBody|null };
   anchor?: number;
   pendingAnchor?: number;
 };
 
 const errors: Record<string, string> = {
+  "task-rich-text":"Проверьте форматирование комментария и повторите сохранение.",
+  "task-rich-text-reference":"Упомянутая задача недоступна.",
   "task-comment": "Введите непустой комментарий длиной до 4000 символов.",
   "task-comment-conflict": "Комментарий обновился. Проверьте текущий текст перед повторным сохранением.",
   "task-comment-unavailable": "Комментарий уже убран из обсуждения.",
@@ -56,49 +57,22 @@ export function setupTaskDiscussion(api: Request) {
   const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
   let state: Discussion | undefined;
 
-  function adjustAnchors(anchors:CommentAnchor[],old:string,next:string) {
-    const before=[...old],after=[...next];
-    let left=0,right=0;
-    while(left<before.length&&left<after.length&&before[left]===after[left])left++;
-    while(right<before.length-left&&right<after.length-left&&before[before.length-1-right]===after[after.length-1-right])right++;
-    const difference=after.length-before.length;
-    return anchors.flatMap(anchor=>anchor.end<=left?[anchor]:anchor.start>=before.length-right?[{...anchor,start:anchor.start+difference,end:anchor.end+difference}]:[]);
-  }
-  function chooseAnchor(input:HTMLTextAreaElement,person:PersonRef,start:number,end:number,anchors:CommentAnchor[],previous:string) {
-    const startPoint=[...previous.slice(0,start)].length;
-    const token="@"+person.handle;
-    input.setRangeText(token+" ",start,end,"end");
-    return [...adjustAnchors(anchors,previous,input.value),
-      {start:startPoint,end:startPoint+[...token].length,accountId:person.id,handleSnapshot:person.handle}]
-      .sort((a,b)=>a.start-b.start);
-  }
-  function trimmedAnchors(anchors:CommentAnchor[],body:string) {
-    const leading=[...body].length-[...body.trimStart()].length;
-    return anchors.map(anchor=>({...anchor,start:anchor.start-leading,end:anchor.end-leading}));
-  }
+  const space=()=>state?.route.match(/\/spaces\/(\d+)/)?.[1];
+  function commentPeople(comment:Comment):CompactPeople{return Object.fromEntries((comment.mentions??[]).filter(person=>person.handle&&person.displayName).map(person=>[String(person.id),person as PersonRef]));}
+  const inlinePicker=setupCompactEditor(draft,space,query=>state?api<PersonRef[]>(state.route+"/mention-targets?"+new URLSearchParams({q:query})):Promise.resolve([]));
   function renderBody(body:HTMLElement,comment:Comment) {
+    if(comment.bodyRich){renderCompactBody(body,comment.bodyRich,commentPeople(comment),space);return;}
     const text=[...(comment.body??"")];let at=0;
     for(const anchor of comment.bodyMentions??[]){
       if(anchor.start<at||anchor.end>text.length||anchor.end<=anchor.start)continue;
       body.append(text.slice(at,anchor.start).join(""));
       const chip=document.createElement("span"),person=comment.mentions?.find(item=>item.id===anchor.accountId);
-      chip.className="person-mention-chip";chip.textContent="@"+(person?mentionLabel(person):"Пользователь недоступен");
+      chip.className="person-mention-chip";chip.textContent=(person?mentionLabel(person):"Пользователь недоступен");
       chip.title=person?.handle?"@"+person.handle:"Недоступное упоминание";
       body.append(chip);at=anchor.end;
     }
     body.append(text.slice(at).join(""));
   }
-  const inlinePicker=setupMentionPicker(draft,query=>state?api<PersonRef[]>(state.route+"/mention-targets?"+new URLSearchParams({q:query})):Promise.resolve([]),(person,start,end)=>{
-    if(!state)return;
-    state.anchors=chooseAnchor(draft,person,start,end,state.anchors,state.draftBody);
-    state.draftBody=draft.value;
-  });
-  draft.addEventListener("input",()=>{
-    if(!state)return;
-    state.anchors=adjustAnchors(state.anchors,state.draftBody,draft.value);
-    state.draftBody=draft.value;
-  });
-
   function action(label: string, handler: () => void) {
     const button = document.createElement("button");
     button.type = "button";
@@ -144,7 +118,7 @@ export function setupTaskDiscussion(api: Request) {
       edited.textContent = ` · Изменён ${date.format(new Date(comment.editedAt))}`;
       attribution.append(edited);
     }
-    const body = document.createElement("p");
+    const body = document.createElement("div");
     body.className = comment.state === "visible" ? "task-comment-body" : "task-note";
     body.textContent = comment.state === "hidden" ? "Комментарий скрыт владельцем."
       : comment.state === "removed" ? "Комментарий удалён автором." : "";
@@ -174,19 +148,16 @@ export function setupTaskDiscussion(api: Request) {
       input.required = true;
       input.value = edit.body;
       label.append(input);
-      input.addEventListener("input", () => {
-        edit.anchors=adjustAnchors(edit.anchors,edit.body,input.value);edit.body=input.value;
-      });
-      setupMentionPicker(input,query=>api<PersonRef[]>(current.route+"/mention-targets?"+new URLSearchParams({q:query})),(person,start,end)=>{
-        edit.anchors=chooseAnchor(input,person,start,end,edit.anchors,edit.body);edit.body=input.value;
-      });
+      const editor=setupCompactEditor(input,()=>current.route.match(/\/spaces\/(\d+)/)?.[1],query=>api<PersonRef[]>(current.route+"/mention-targets?"+new URLSearchParams({q:query})));
+      editor.set(edit.body,edit.anchors,commentPeople(comment),edit.bodyRich);
+      input.addEventListener("input",()=>{const next=editor.value();edit.body=next.description;edit.anchors=next.descriptionMentions;edit.bodyRich=next.descriptionBody;});
       const save = document.createElement("button");
       save.type = "submit";
       save.textContent = "Сохранить комментарий";
       form.append(label, taskCommentMentionPicker(api, current.route, edit.mentions), save);
       form.addEventListener("submit", event => {
         event.preventDefault();
-        void mutate(current, comment, "edit", edit.body.trim(), edit.mentions.map(person => person.id),trimmedAnchors(edit.anchors,edit.body));
+        const value=editor.value();void mutate(current,comment,"edit",value.description,edit.mentions.map(person=>person.id),value.descriptionMentions,value.descriptionBody);
       });
       actions.append(action("Отменить правку", () => {
         current.edit = undefined;
@@ -198,9 +169,9 @@ export function setupTaskDiscussion(api: Request) {
     }
     if (comment.canEdit) {
       actions.append(action("Изменить комментарий", () => {
-        current.edit = { id: comment.id, body: comment.body ?? "", mentions: (comment.mentions ?? []).filter(person=>!(comment.bodyMentions??[]).some(anchor=>anchor.accountId===person.id)), anchors:[...(comment.bodyMentions??[])] };
+        current.edit = { id: comment.id, body: comment.body ?? "", mentions: (comment.mentions ?? []).filter(person=>!(comment.bodyMentions??[]).some(anchor=>anchor.accountId===person.id)), anchors:[...(comment.bodyMentions??[])],bodyRich:comment.bodyRich };
         render();
-        list.querySelector<HTMLTextAreaElement>(`[data-comment-id="${comment.id}"] textarea`)?.focus();
+        list.querySelector<HTMLElement>(`[data-comment-id="${comment.id}"] .compact-prosemirror`)?.focus();
       }));
       actions.append(action("Удалить комментарий", () => {
         if (window.confirm("Удалить свой комментарий?")) void mutate(current, comment, "remove");
@@ -306,7 +277,7 @@ export function setupTaskDiscussion(api: Request) {
     }
   }
 
-  async function mutate(current: Discussion, comment: Comment, kind: "edit" | "remove" | "hide", body?: string, mentionIds?: number[], bodyMentions?:CommentAnchor[]) {
+  async function mutate(current: Discussion, comment: Comment, kind: "edit" | "remove" | "hide", body?: string, mentionIds?: number[], bodyMentions?:CommentAnchor[],bodyRich?:RichBody|null) {
     if (state !== current || current.busy || current.archived) return;
     if (kind === "edit" && !body) {
       message.textContent = errors["task-comment"];
@@ -316,7 +287,7 @@ export function setupTaskDiscussion(api: Request) {
       try {
         const path = `${current.route}/${comment.id}`;
         const result = await api<Comment>(kind === "hide" ? path + "/hide" : path,
-          { version: comment.version, body, mentionIds, bodyMentions }, kind === "edit" ? "PUT" : kind === "hide" ? "POST" : "DELETE");
+          { version: comment.version, body, mentionIds, bodyMentions,bodyRich }, kind === "edit" ? "PUT" : kind === "hide" ? "POST" : "DELETE");
         if (state !== current) return;
         keepComment(current, result);
         if (current.edit?.id === comment.id) current.edit = undefined;
@@ -337,15 +308,15 @@ export function setupTaskDiscussion(api: Request) {
     event.preventDefault();
     const current = state;
     if (!current?.canWrite || current.archived || current.busy) return;
-    const body = draft.value.trim();
+    const projected=inlinePicker.value();const body=projected.description;
     if (!body) {
       message.textContent = errors["task-comment"];
       return;
     }
     const mentionIds = current.mentions.map(person => person.id).sort((a, b) => a - b);
-    const bodyMentions=trimmedAnchors(current.anchors,draft.value);
-    const post = current.post?.body === body && current.post.mentionIds.join() === mentionIds.join()&&JSON.stringify(current.post.bodyMentions)===JSON.stringify(bodyMentions)
-      ? current.post : { body, mentionIds,bodyMentions, requestId: crypto.randomUUID() };
+    const bodyMentions=projected.descriptionMentions,bodyRich=projected.descriptionBody;
+    const post = current.post?.body === body && current.post.mentionIds.join() === mentionIds.join()&&JSON.stringify(current.post.bodyMentions)===JSON.stringify(bodyMentions)&&JSON.stringify(current.post.bodyRich)===JSON.stringify(bodyRich)
+      ? current.post : { body, mentionIds,bodyMentions,bodyRich, requestId: crypto.randomUUID() };
     current.post = post;
     await run(current, async () => {
       const comment = await api<Comment>(current.route, post);
@@ -353,11 +324,11 @@ export function setupTaskDiscussion(api: Request) {
       keepComment(current, comment);
       current.post = undefined;
       create.reset();
-      current.mentions = [];current.anchors=[];current.draftBody="";inlinePicker.clear();
+      current.mentions = [];inlinePicker.clear();
       mentions.replaceChildren(taskCommentMentionPicker(api, current.route, current.mentions));
       message.textContent = "Комментарий отправлен.";
     }, "Не удалось подтвердить отправку. Повторите отправку комментария.");
-    if (state === current && !create.hidden) draft.focus();
+    if (state === current && !create.hidden) inlinePicker.focus();
   });
 
   return {
@@ -368,7 +339,7 @@ export function setupTaskDiscussion(api: Request) {
         if (state && mention !== undefined) void openMention(state, mention);
         return;
       }
-      state = route ? { route, archived, attachmentLimit, loaded: false, busy: false, comments: [], mentions: [], anchors:[],draftBody:"", previous: null, canWrite: false } : undefined;
+      state = route ? { route, archived, attachmentLimit, loaded: false, busy: false, comments: [], mentions: [], previous: null, canWrite: false } : undefined;
       message.textContent = "";
       create.reset();inlinePicker.clear();
       mentions.replaceChildren(...(state ? [taskCommentMentionPicker(api, state.route, state.mentions)] : []));

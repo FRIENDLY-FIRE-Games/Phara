@@ -71,7 +71,7 @@ async function type(page, text) {
   await page.keyboard.insertText(text);
 }
 async function toolbar(page, name) {
-  await page.locator('[data-format="' + name + '"]').click();
+  await page.locator('#document-toolbar [data-format="' + name + '"]').click();
 }
 async function appendLine(page, text = "") {
   const editor = page.locator(content);

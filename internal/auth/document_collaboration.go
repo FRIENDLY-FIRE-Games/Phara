@@ -262,6 +262,9 @@ func (s *Service) saveCollaboration(ctx context.Context, tx pgx.Tx, spaceID, id,
 		if err := validateDocumentPeople(ctx, tx, spaceID, id, state.Version, refs.PersonMentions, nil, true); err != nil {
 			return err
 		}
+		if err := validateDocumentTasks(ctx, tx, accountID, id, state.Version, refs.TaskMentions, nil, true); err != nil {
+			return err
+		}
 		now := s.now().UTC()
 		slot := now.Truncate(5 * time.Minute)
 		if explicit || window == nil || slot.After(*window) {

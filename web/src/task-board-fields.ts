@@ -1,3 +1,5 @@
+import {compactDisplayText,type RichBody} from "./compact-editor.js";
+import type {TaskMentionRef} from "./task-mentions.js";
 import { personLabel,personAvatar,type PersonRef } from "./person.js";
 import { setupDescriptionMentions, descriptionDisplayText, type DescriptionAnchor, type DescriptionPeople } from "./task-description-mentions.js";
 import type { Request } from "./library.js";
@@ -9,7 +11,7 @@ import { setupTaskParentPicker, taskReferenceLabel, type TaskReference } from ".
 
 export type BoardSettings = { fields: string[]; version: number };
 export type BoardCardData = {
-  id: number; version: number; description: string; descriptionMentions?: DescriptionAnchor[]; descriptionPeople?: DescriptionPeople; timelineStart: string | null; parent: TaskReference | null;
+  id: number; version: number; description: string; descriptionMentions?: DescriptionAnchor[]; descriptionBody?: RichBody|null; descriptionTasks?:Record<string,TaskMentionRef>; descriptionPeople?: DescriptionPeople; timelineStart: string | null; parent: TaskReference | null;
   children: number; documents: number; dependencies: number; attachments: number; comments: number;
   author: string; authorPerson?:PersonRef|null; createdAt: string | null; updatedAt: string | null; notificationsMuted: boolean;
   dateValues: TaskFieldValue[]; textValues: TaskFieldValue[]; numberValues: TaskFieldValue[];
@@ -115,7 +117,7 @@ export function setupBoardCardFields(api:Request,save:(card:Card,change:BoardCha
             else if(form.isConnected)apply.disabled=cancel.disabled=false;
           });
           opened=form;origin=control;row.append(form);draftChanged(true);
-          form.querySelector<HTMLElement>("input,select,textarea")?.focus({preventScroll:true});
+          (form.querySelector<HTMLElement>(".compact-prosemirror")??form.querySelector<HTMLElement>("input,select,textarea"))?.focus({preventScroll:true});
         });
       }
       control.append(typeof content==="string"?document.createTextNode(content):content);
@@ -126,8 +128,8 @@ export function setupBoardCardFields(api:Request,save:(card:Card,change:BoardCha
       input.value=value;input.maxLength=description?10000:100;input.required=!description;
       if(input instanceof HTMLTextAreaElement){
         input.rows=4;const holder=document.createElement("div");holder.append(input);
-        const mentions=setupDescriptionMentions(input,async query=>{const current=route;const people=await api<PersonRef[]>(`${route.replace(/\/tasks$/,"")}/people/mention-targets?q=${encodeURIComponent(query)}`);return current===route&&holder.isConnected?people:[];});
-        mentions.set(value,extra?.descriptionMentions,extra?.descriptionPeople);
+        const mentions=setupDescriptionMentions(input,async query=>{const current=route;const people=await api<PersonRef[]>(`${route.replace(/\/tasks$/,"")}/people/mention-targets?q=${encodeURIComponent(query)}`);return current===route&&holder.isConnected?people:[];},()=>route.match(/\/spaces\/(\d+)/)?.[1]);
+        mentions.set(value,extra?.descriptionMentions,extra?.descriptionPeople,extra?.descriptionBody);
         return {node:holder,read:()=>({body:mentions.value()})};
       }
       return {node:input,read:()=>({body:{title:input.value.trim()}})};
@@ -198,7 +200,7 @@ export function setupBoardCardFields(api:Request,save:(card:Card,change:BoardCha
         case "dueDate":{const node=chip(key,labels[key],card.dueDate?"Срок: "+taskDateLabel(card.dueDate):"Срок: —",canWrite?(deadline?()=>customEditor(deadline,card.dueDate):rangeEditor):undefined);if(card.overdue)node.classList.add("task-overdue");grid.append(node);break;}
         case "timelineStart":grid.append(chip(key,labels[key],extra?.timelineStart?"Начало: "+taskDateLabel(extra.timelineStart):"Начало: —",canWrite&&freshExtra?rangeEditor:undefined));break;
         case "status":grid.append(chip(key,labels[key],taskStatusBadge(card),canWrite&&targets.length?()=>selectEditor([new Option(card.status,String(card.statusId)),...targets.map(status=>new Option(status.name,String(status.id)))],String(card.statusId),"statusId"):undefined));break;
-        case "description":grid.append(chip(key,labels[key],(extra?descriptionDisplayText(extra.description,extra.descriptionMentions,extra.descriptionPeople):"")||"Описание: —",canWrite&&freshExtra?()=>textEditor(extra!.description,true):undefined));break;
+        case "description":grid.append(chip(key,labels[key],(extra?extra.descriptionBody?compactDisplayText(extra.descriptionBody,extra.descriptionPeople,extra.descriptionTasks):descriptionDisplayText(extra.description,extra.descriptionMentions,extra.descriptionPeople):"")||"Описание: —",canWrite&&freshExtra?()=>textEditor(extra!.description,true):undefined));break;
         case "watching":grid.append(chip(key,labels[key],card.watching?"Отслеживается":"Не отслеживается",()=>({node:document.createElement("span"),read:()=>({suffix:"/watch",body:{watching:!card.watchingManually}})})));break;
         case "notificationsMuted":if(extra)grid.append(chip(key,labels[key],extra.notificationsMuted?"Уведомления выключены":"Уведомления включены",()=>({node:document.createElement("span"),read:()=>({suffix:"/notifications",body:{muted:!extra.notificationsMuted}})})));break;
         case "completed":grid.append(chip(key,labels[key],"Завершено: "+yesNo(card.completed)));break;

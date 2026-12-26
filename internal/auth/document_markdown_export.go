@@ -169,6 +169,12 @@ func renderMarkdownInline(nodes []documentNode) string {
 			result.WriteString("  \n")
 			continue
 		}
+		if child.Type == "taskMention" {
+			if mention, ok := taskMentionFromAttrs(child.Attrs); ok {
+				result.WriteString("#" + markdownEscapes.Replace(mention.KeySnapshot))
+			}
+			continue
+		}
 		if child.Type == "userMention" {
 			if mention, ok := personMentionFromAttrs(child.Attrs); ok {
 				result.WriteString("@" + markdownEscapes.Replace(mention.HandleSnapshot))

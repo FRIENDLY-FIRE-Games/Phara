@@ -504,6 +504,7 @@ export class Library {
     return {
       openLink:()=>this.openLinkPicker(), uploadImage:()=>imageInput.click(),
       mentionPerson:editor=>{ const {$from}=editor.state.selection; const previous=$from.parent.textBetween(0,$from.parentOffset,"\n","\uFFFC"); editor.chain().focus().insertContent(previous && !/[\s(\[{]$/.test(previous)?" @":"@").run(); },
+      mentionTask:editor=>{if(!this.tasksEnabled())return;const {$from}=editor.state.selection;const previous=$from.parent.textBetween(0,$from.parentOffset,"\n","\uFFFC");editor.chain().focus().insertContent(previous&&!/[\s(\[{]$/.test(previous)?" #":"#").run();},
       createChildPage:editor=>this.createChildPage(editor),
     };
   }

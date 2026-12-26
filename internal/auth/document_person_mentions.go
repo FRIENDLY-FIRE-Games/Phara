@@ -182,6 +182,9 @@ func indexDocumentPeople(ctx context.Context, tx pgx.Tx, id, version, previous, 
 }
 
 func requireDocumentPeopleClient(ctx context.Context, tx pgx.Tx, r *http.Request, id, version, actor int64) error {
+	if err := requireDocumentTaskClient(ctx, tx, r, id, version, actor); err != nil {
+		return err
+	}
 	if err := requireRichEditorClient(ctx, tx, r, id, version, actor); err != nil {
 		return err
 	}

@@ -32,7 +32,7 @@ async function pick(page,profile,touch=false) {
   await page.locator(content).click();
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText("@"+profile.handle);
-  const candidate = page.locator(".document-person-picker button").filter({has:page.locator("small").and(page.getByText("@"+profile.handle,{exact:true}))});
+  const candidate = page.locator(".document-person-picker:not([hidden]) button").filter({has:page.locator("small").and(page.getByText("@"+profile.handle,{exact:true}))});
   await candidate.waitFor();
   if (touch) await candidate.click(); else { assert.equal(await candidate.getAttribute("aria-selected"),"true"); await page.keyboard.press("Enter"); }
   await page.locator(atom).filter({hasText:profile.displayName}).waitFor();
@@ -50,6 +50,15 @@ try {
   const title="CI Document Person Mention "+crypto.randomUUID().slice(0,8);
   const manual=await json(a.page.request.post(origin+"/api/spaces/1/documents",{headers,data:{title,mode:"manual"}}));
   await open(a.page,manual.id,true);
+  // Exact typing + space converts without choosing the similarly named account.
+  await a.page.locator(content).click();await a.page.keyboard.press("Control+End");
+  await a.page.keyboard.insertText("@"+original.handle);await a.page.keyboard.press("Space");
+  await a.page.locator(atom).filter({hasText:original.displayName}).waitFor();
+  await a.page.keyboard.press("Backspace");await a.page.locator(atom).waitFor({state:"detached"});
+  assert.ok((await a.page.locator(content).innerText()).includes("@"+original.handle));
+  await a.page.keyboard.press("Space");await a.page.locator(atom).filter({hasText:original.displayName}).waitFor();
+  await a.page.keyboard.press("Backspace");await a.page.locator(atom).waitFor({state:"detached"});
+  await a.page.keyboard.press("Backspace");assert.ok(!(await a.page.locator(content).innerText()).includes("@"+original.handle));
   await pick(a.page,original);
   await a.page.locator("#document-status").filter({hasText:"Личный черновик сохранён."}).waitFor();
   const draft=await json(a.page.request.get(path(manual.id)));
@@ -67,7 +76,11 @@ try {
   assert.ok((await inbox(r.page,manual.id))[0].readAt,"document note must mark read upon opening");
   renamed=await json(r.page.request.put(origin+"/api/auth/profile",{headers,data:{handle:"ci-doc-reader-"+original.id,displayName:"CI Renamed Reader",version:original.version}}));
   await open(a.page,manual.id,true); await a.page.locator(atom).filter({hasText:renamed.displayName}).waitFor();
-  assert.equal((await json(a.page.request.get(path(manual.id)))).version,1,"rename is not a document publication");
+  assert.equal((await json(a.page.request.get(path(manual.id)))).version,1,"rename is not a document publication");  await a.page.locator(content).click();await a.page.keyboard.press("Control+End");
+  await a.page.keyboard.press("Backspace");await a.page.locator(atom).waitFor({state:"detached"});
+  assert.ok((await a.page.locator(content).innerText()).includes("@"+original.handle));
+  await a.page.keyboard.press("Space");await a.page.locator(atom).filter({hasText:renamed.displayName}).waitFor();
+  assert.equal((await json(a.page.request.get(path(manual.id)))).published.body.content[0].content.find(n=>n.type==="userMention").attrs.accountId,original.id);
   console.log("PASS structured draft atom, private/public distinction, aggregate inbox, stable ID after rename");
 
   const shared=await json(a.page.request.post(origin+"/api/spaces/1/documents",{headers,data:{title:"CI Shared Person Mention",mode:"collaborative"}}));
