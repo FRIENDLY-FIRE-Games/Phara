@@ -93,6 +93,9 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     if (button) open((button.dataset.view ?? button.dataset.openView) as View, true);
   });
   document.addEventListener("keydown", event => {
+    // Rich editor owns formatting shortcuts while focused; global search still
+    // opens with Ctrl+K outside the editor.
+    if (event.defaultPrevented) return;
     if (event.key === "Escape" && !profileMenu.hidden) {
       event.preventDefault();
       closeProfile(true);

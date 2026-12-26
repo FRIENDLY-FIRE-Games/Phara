@@ -3,9 +3,12 @@ package auth
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
+
+var documentColorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 
 const emptyDocument = `{"type":"doc","content":[{"type":"paragraph"}]}`
 
@@ -60,6 +63,11 @@ func validDocumentNode(node documentNode, depth int) bool {
 			switch mark.Type {
 			case "bold", "code", "italic", "strike", "underline":
 				if len(mark.Attrs) != 0 || (mark.Type == "code" && len(node.Marks) > 1) {
+					return false
+				}
+			case "textStyle", "highlight":
+				color, _ := mark.Attrs["color"].(string)
+				if len(mark.Attrs) != 1 || !documentColorPattern.MatchString(color) {
 					return false
 				}
 			case "link":
@@ -145,6 +153,13 @@ func validNodeAttributes(node documentNode) bool {
 	}
 	for key, value := range node.Attrs {
 		switch {
+		case (node.Type == "paragraph" || node.Type == "heading") && key == "textAlign":
+			if value == nil {
+				continue
+			}
+			if alignment, ok := value.(string); !ok || (alignment != "left" && alignment != "center" && alignment != "right" && alignment != "justify") {
+				return false
+			}
 		case node.Type == "heading" && key == "level":
 			if !validAttributeInteger(value, 1, 6) {
 				return false

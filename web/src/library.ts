@@ -7,6 +7,7 @@ import {
   documentHref, editorExtensions, internalDocumentHref, uploadDocumentImage,
   type DocumentLink, type MentionLocation,
 } from "./document-media.js";
+import { mountRichToolbar, type RichEditorActions } from "./rich-editor.js";
 import { checklistSelector, copyChecklist } from "./document-structures.js";
 import { DocumentHistory } from "./document-history.js";
 import { DocumentRecovery } from "./document-recovery.js";
@@ -106,6 +107,7 @@ export class Library {
   private readonly history: DocumentHistory;
   private readonly recovery: DocumentRecovery;
   private readonly publicationReview: PublicationReview;
+  private readonly richToolbar: ReturnType<typeof mountRichToolbar>;
   private scope?: { id: string; writable: boolean; identity: string };
   private folder?: Folder | null;
   private current?: Editing;
@@ -207,28 +209,7 @@ export class Library {
       if (event.target instanceof HTMLButtonElement) documentActions.open = false;
     });
     publishButton.addEventListener("click", () => void this.publish());
-    toolbar.addEventListener("mousedown", event => event.preventDefault());
-    toolbar.addEventListener("click", event => {
-      const editor = this.current?.editor;
-      if (!editor?.isEditable || !(event.target instanceof HTMLButtonElement)) return;
-      const chain = editor.chain().focus();
-      switch (event.target.dataset.format) {
-        case "heading": chain.toggleHeading({ level: 2 }).run(); break;
-        case "bold": chain.toggleBold().run(); break;
-        case "bulletList": chain.toggleBulletList().run(); break;
-        case "orderedList": chain.toggleOrderedList().run(); break;
-        case "codeBlock": chain.toggleCodeBlock().run(); break;
-        case "link": this.openLinkPicker(); break;
-        case "image": imageInput.click(); break;
-        case "table": chain.insertTable({ rows: 3, cols: 2, withHeaderRow: true }).run(); break;
-        case "checklist": chain.toggleTaskList().run(); break;
-        case "addRow": chain.addRowAfter().run(); break;
-        case "addColumn": chain.addColumnAfter().run(); break;
-        case "deleteRow": chain.deleteRow().run(); break;
-        case "deleteColumn": chain.deleteColumn().run(); break;
-        case "deleteTable": chain.deleteTable().run(); break;
-      }
-    });
+    this.richToolbar = mountRichToolbar(toolbar, () => this.current?.editor, {profile:"document", tableTools, actions:this.richActions()});
     copyChecklistButton.addEventListener("click", () => void this.copyActiveChecklist());
     imageInput.addEventListener("change", () => {
       const file = imageInput.files?.[0];
@@ -519,9 +500,16 @@ export class Library {
     this.mount(detail, path, undefined, notice, mentions);
   }
 
+  private richActions(): RichEditorActions {
+    return {
+      openLink:()=>this.openLinkPicker(), uploadImage:()=>imageInput.click(),
+      mentionPerson:editor=>{ const {$from}=editor.state.selection; const previous=$from.parent.textBetween(0,$from.parentOffset,"\n","\uFFFC"); editor.chain().focus().insertContent(previous && !/[\s(\[{]$/.test(previous)?" @":"@").run(); },
+      createChildPage:editor=>this.createChildPage(editor),
+    };
+  }
   private mount(detail: DocumentDetails, path: string, session?: CollaborativeEditor, notice = "", mentions?: MentionsRequest) {
     const source = detail.draft ?? detail.published!;
-    const extensions = editorExtensions(path, () => this.openLinkPicker(), Boolean(session));
+    const extensions = editorExtensions(path, () => this.openLinkPicker(), Boolean(session), this.richActions());
     if (session) extensions.push(Collaboration.configure({ document: session.document, field: "default" }));
     const editor = new Editor({
       element: content,
@@ -712,6 +700,7 @@ export class Library {
 
   private syncStructureButtons() {
     const editor = this.current?.editor;
+    this.richToolbar?.refresh();
     tableTools.hidden = !editor?.isEditable || !editor.isActive("table");
     copyChecklistButton.hidden = !editor || !this.activeChecklist(editor);
   }
@@ -1077,6 +1066,7 @@ function describe(error: unknown, fallback: string) {
     "document-image-size": "Выберите скриншот размером до 10 МБ.",
     "document-image-type": "Используйте PNG или JPEG с допустимыми размерами.",
     "document-person-mention": "Упомянутый пользователь недоступен в этом пространстве или относится к другому серверу. Проверьте упоминание перед сохранением.",
+    "document-rich-client-update": "Обновите страницу приложения перед редактированием нового форматирования.",
     "document-media-client-update": "Обновите страницу приложения перед редактированием внешних ссылок.",
     "document-person-client-update": "Обновите страницу приложения перед редактированием упоминаний людей.",
     "document-references": "В документе слишком много ссылок и скриншотов.",
