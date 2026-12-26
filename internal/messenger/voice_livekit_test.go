@@ -73,6 +73,10 @@ func TestVoicePrivateRoomServiceSyntheticHTTP(t *testing.T) {
 	}
 }
 func TestVoiceSignalActualSyntheticWebSocketAndRevocation(t *testing.T) {
+	t.Run("browser", func(t *testing.T) { testVoiceSignalActualSynthetic(t, false) })
+	t.Run("pinned_android", func(t *testing.T) { testVoiceSignalActualSynthetic(t, true) })
+}
+func testVoiceSignalActualSynthetic(t *testing.T, android bool) {
 	v, f, now, allowed := voiceFixture(t)
 	ctx := context.Background()
 	cap := voiceCap(1, "44444444-4444-4444-8444-444444444444", *now)
@@ -83,7 +87,7 @@ func TestVoiceSignalActualSyntheticWebSocketAndRevocation(t *testing.T) {
 	got := make(chan bool, 1)
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got <- r.URL.Path == "/rtc" && r.URL.Query().Get("access_token") == joined.Token && r.URL.Query().Get("phara_client_id") == "" && r.Header.Get("Cookie") == "" && r.Header.Get("X-Phara-Capability") == "" && r.Header.Get("Authorization") == ""
+		got <- r.URL.Path == "/rtc" && r.URL.Query().Get("access_token") == joined.Token && r.URL.Query().Get("phara_client_id") == "" && r.Header.Get("Cookie") == "" && r.Header.Get("X-Phara-Capability") == "" && r.Header.Get("Authorization") == "" && ((android && r.URL.Query().Get("capabilities") == pinnedAndroidVoiceCapabilities) || (!android && r.URL.Query().Get("capabilities") == ""))
 		c, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -104,7 +108,12 @@ func TestVoiceSignalActualSyntheticWebSocketAndRevocation(t *testing.T) {
 	// The test intentionally uses a synthetic authenticated capability, not a
 	// real user or LiveKit instance. Real WebSocket proxying and revocation run.
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		child, release, e := v.AuthorizeSignal(r.Context(), cap, "ticket", r.URL.Query().Get("access_token"), r.URL.Query().Get("phara_client_id"), true)
+		q, e := voiceSignalQuery(r.URL.RawQuery)
+		if e != nil {
+			voiceHTTPError(w, e)
+			return
+		}
+		child, release, e := v.AuthorizeSignal(r.Context(), cap, "ticket", q.Get("access_token"), q.Get("phara_client_id"), true)
 		if e != nil {
 			voiceHTTPError(w, e)
 			return
@@ -114,6 +123,9 @@ func TestVoiceSignalActualSyntheticWebSocketAndRevocation(t *testing.T) {
 	}))
 	defer gateway.Close()
 	address := "ws" + strings.TrimPrefix(gateway.URL, "http") + "/api/messenger/v1/voice/signal/rtc?access_token=" + url.QueryEscape(joined.Token) + "&phara_client_id=" + voiceTabA
+	if android {
+		address += "&sdk=android&version=2.32.0&capabilities=" + url.QueryEscape(pinnedAndroidVoiceCapabilities)
+	}
 	c, _, e := websocket.DefaultDialer.Dial(address, http.Header{"Cookie": {"synthetic=" + "not-real"}, "X-Phara-Capability": {"synthetic-ticket"}, "Authorization": {"Bearer synthetic"}})
 	if e != nil {
 		t.Fatal(e)
@@ -218,5 +230,20 @@ func TestVoiceLiveKitModerationSyntheticHTTP(t *testing.T) {
 	badResponse = true
 	if e := l.SetMicrophoneAllowed(context.Background(), room, id, false); e == nil {
 		t.Fatal("SFU refused permission change but adapter claimed success")
+	}
+}
+
+func TestVoiceSignalQueryPinnedAndroidCapabilities(t *testing.T) {
+	base := "access_token=synthetic&phara_client_id=" + voiceTabA
+	exact := "&sdk=android&version=2.32.0&capabilities=" + url.QueryEscape(pinnedAndroidVoiceCapabilities)
+	for _, raw := range []string{base, base + "&sdk=js&version=2.26.3", base + exact, base + "&sdk=android&version=2.32.0&capabilities=CAP_PACKET_TRAILER%2CCAP_COMPRESSION_DEFLATE_RAW"} {
+		if _, err := voiceSignalQuery(raw); err != nil {
+			t.Fatal("valid query rejected", err)
+		}
+	}
+	for _, raw := range []string{base + "&sdk=android&version=2.32.0", base + "&sdk=%61ndroid&version=2.32.0", base + "&capabilities=" + url.QueryEscape(pinnedAndroidVoiceCapabilities), base + strings.Replace(exact, "android", "js", 1), base + strings.Replace(exact, "2.32.0", "2.32.1", 1), base + "&sdk=android&version=2.32.0&capabilities=CAP_COMPRESSION_DEFLATE_RAW%2CCAP_PACKET_TRAILER", base + exact + "&capabilities=CAP_PACKET_TRAILER", base + exact + "&sdk=android", base + exact + "&version=2.32.0", base + exact + "&unknown=x", base + "&sdk=android&version=2.32.0&capabilities=", base + "&sdk=android&version=2.32.0&capabilities=CAP_PACKET_TRAILER%2CCAP_UNKNOWN", base + exact + "&phara_client_id=" + voiceTabA} {
+		if _, err := voiceSignalQuery(raw); err == nil {
+			t.Fatal("unapproved query admitted")
+		}
 	}
 }
