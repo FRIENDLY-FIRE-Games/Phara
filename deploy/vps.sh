@@ -17,10 +17,26 @@ if [[ ! -f .env ]]; then
 fi
 exec 9>.deploy.lock
 flock -n 9
+source "$stage/deploy/messenger-vps.sh"
+messenger_mode
+messenger_validate_stage "$stage"
 
 compose=(docker compose --project-name phara --project-directory "$PWD" --env-file .env)
 release=("${compose[@]}" --file "$stage/compose.yaml")
 export PHARA_IMAGE="phara:$commit"
+dependencies=(postgres caddy)
+if [[ "$MESSENGER_MODE" == enabled ]]; then
+  messenger_compose_setup
+  messenger_check_files "$stage"
+  compose=("${messenger_compose[@]}")
+  active=("${compose[@]}" --file compose.yaml --file compose.messenger.yaml)
+  release=("${compose[@]}" --file "$stage/compose.yaml" --file "$stage/compose.messenger.yaml")
+  dependencies+=(messenger-postgres)
+  messenger_mount_check deploy/Caddyfile.messenger "${active[@]}"
+else
+  active=("${compose[@]}" --file compose.yaml)
+  if [[ -f compose.yaml ]]; then messenger_mount_check deploy/Caddyfile "${active[@]}"; fi
+fi
 # The immutable client packages are published separately, outside application backups.
 install -d -m 0755 client-releases
 "${release[@]}" config --quiet
@@ -28,8 +44,8 @@ sed -E '/^[[:space:]]*(export[[:space:]]+)?PHARA_IMAGE[[:space:]]*[:=]/d' .env >
 printf '\nPHARA_IMAGE=%s\n' "$PHARA_IMAGE" >> "$stage/next.env"
 
 if [[ -f compose.yaml ]]; then
-  active_dependencies=$("${compose[@]}" --file compose.yaml config --hash postgres caddy | sort)
-  release_dependencies=$("${release[@]}" config --hash postgres caddy | sort)
+  active_dependencies=$("${active[@]}" config --hash "${dependencies[@]}" | sort)
+  release_dependencies=$("${release[@]}" config --hash "${dependencies[@]}" | sort)
   if [[ "$active_dependencies" != "$release_dependencies" ]]; then
     echo 'Apply PostgreSQL or Caddy configuration changes in a separate maintenance window.' >&2
     exit 1
@@ -46,15 +62,30 @@ if [[ ! -f deploy/Caddyfile ]]; then
   install -D -m 0644 "$stage/deploy/Caddyfile" deploy/Caddyfile
 fi
 
-"${release[@]}" up -d --wait --wait-timeout 120 --no-recreate postgres
-previous_app=$("${release[@]}" ps --all --quiet app)
-if [[ -n "$previous_app" ]]; then
-  docker inspect --format 'Previous application image: {{.Config.Image}}' "$previous_app"
-  "${release[@]}" stop app
-fi
-"${release[@]}" run --rm --no-deps -T migrate
-"${release[@]}" up -d --wait --wait-timeout 120 --no-deps app
-"${release[@]}" up -d --wait --wait-timeout 60 --no-deps --no-recreate caddy
+if [[ "$MESSENGER_MODE" == enabled ]]; then
+  "${release[@]}" up -d --wait --wait-timeout 120 --no-recreate postgres messenger-postgres
+  messenger_scope_check "${release[@]}"
+  "${release[@]}" stop app platform messenger
+  "${release[@]}" run --rm --no-deps -T migrate
+  messenger_migrate "${release[@]}"
+  "${release[@]}" up -d --wait --wait-timeout 120 --no-deps app platform messenger
+  "${release[@]}" up -d --wait --wait-timeout 60 --no-deps --no-recreate caddy
+  messenger_public_health enabled
+else
+  "${release[@]}" up -d --wait --wait-timeout 120 --no-recreate postgres
+  previous_app=$("${release[@]}" ps --all --quiet app)
+  if [[ -n "$previous_app" ]]; then
+    docker inspect --format 'Previous application image: {{.Config.Image}}' "$previous_app"
+    "${release[@]}" stop app
+  fi
+  "${release[@]}" run --rm --no-deps -T migrate
+  "${release[@]}" up -d --wait --wait-timeout 120 --no-deps app
+  "${release[@]}" up -d --wait --wait-timeout 60 --no-deps --no-recreate caddy
 
+fi
+
+# Persist the exact optional assets even when disabled; this installs files,
+# not containers. Explicit activation is a separate maintenance operation.
+messenger_install_files "$stage" "$commit"
 mv -f -- "$stage/compose.yaml" compose.yaml
 mv -f -- "$stage/next.env" .env

@@ -70,6 +70,7 @@ jobs:
           )
 
           tar -cf - compose.yaml deploy/Caddyfile deploy/vps.sh \
+            compose.messenger.yaml deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example \
             -C "$RUNNER_TEMP" phara-image.tar.gz |
             ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$credentials/key" \
               -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
