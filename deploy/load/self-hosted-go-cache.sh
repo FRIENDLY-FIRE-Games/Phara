@@ -117,9 +117,43 @@ phara_go_build() {
     echo '::error title=Public Go cache::Dockerfile reviewed Go/npm instructions changed; no unsafe fallback'
     return 1
   fi
-  local rc=0
-  docker build --build-context "phara-public-go=$phara_go_cache_root/proxy" --file "$temp" "$@" "$context" || rc=$?
-  rm -f -- "$temp"
+  # The hosted Actions log API may not retain self-hosted output. Stream the
+  # existing build output and retain only one fixed diagnostic category locally.
+  # Never persist raw output, pass unreviewed proxy variables, or change the build.
+  local diagnosis category rc=0
+  local -a pipeline_status
+  diagnosis=$(mktemp "${RUNNER_TEMP:?}/phara-build-category.XXXXXX") || { rm -f -- "$temp"; return 1; }
+  if docker build --build-context "phara-public-go=$phara_go_cache_root/proxy" --file "$temp" "$@" "$context" 2>&1 |
+    awk -v result="$diagnosis" '
+      { print; fflush(); line=tolower($0) }
+      line ~ /failed to read dockerfile|unable to prepare context|failed to get build context|invalid build context|failed to calculate checksum|failed to walk.*(no such file|permission denied)/ {context=1}
+      line ~ /unknown flag.*build-context|failed to find.*buildx|buildx component is missing|cannot connect to the docker daemon|failed to dial.*docker|failed to solve.*unsupported.*(frontend|capabilit)|unsupported frontend capability|buildkit is enabled but/ {builder=1}
+      line ~ /dockerfile parse error|unknown instruction|invalid mount|invalid field.*mount/ {syntax=1}
+      line ~ /too many requests|toomanyrequests|pull rate limit|failed to authorize|failed to fetch.*token|pull access denied|manifest unknown|no matching manifest|failed to resolve source metadata/ {registry=1}
+      line ~ /lookup .*no such host|temporary failure in name resolution|dial tcp|connection refused|connection reset|i\/o timeout|context deadline exceeded|tls handshake timeout|x509:|certificate signed by unknown authority|proxyconnect tcp/ {network=1}
+      line ~ /no space left on device|disk quota exceeded/ {disk=1}
+      line ~ /npm (err!|error)|npm ci.*(failed|exit code)/ {npm=1}
+      line ~ /go:.*(module lookup disabled|reading file:|verifying module|checksum mismatch|missing go.sum|no such file)|go mod download.*(failed|exit code)/ {go=1}
+      END {
+        code="unclassified"
+        if (disk) code="disk"; else if (builder) code="builder"; else if (syntax) code="dockerfile-syntax";
+        else if (context) code="build-context"; else if (npm) code="npm"; else if (go) code="go-cache";
+        else if (network) code="network"; else if (registry) code="registry";
+        print code > result
+      }
+    '; then
+    pipeline_status=("${PIPESTATUS[@]}")
+  else
+    pipeline_status=("${PIPESTATUS[@]}")
+  fi
+  rc=${pipeline_status[0]}
+  if (( rc == 0 && pipeline_status[1] != 0 )); then rc=${pipeline_status[1]}; fi
+  if (( rc != 0 )); then
+    category=$(cat "$diagnosis") || category=unclassified
+    case "$category" in disk|builder|dockerfile-syntax|build-context|npm|go-cache|network|registry|unclassified) ;; *) category=unclassified;; esac
+    printf '::error title=Self-hosted Docker build::Build failed (%s, exit %d)\n' "$category" "$rc"
+  fi
+  rm -f -- "$diagnosis" "$temp"
   return "$rc"
 }
 
