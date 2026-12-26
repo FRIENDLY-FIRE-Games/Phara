@@ -49,7 +49,17 @@ function nativeHandler(ses,origin,assets){
       return new Response(request.method==="HEAD"?null:asset.bytes,{headers});
     }
     if(!apiPath(url.pathname)||request.mode==="navigate")return blocked();
-    try {return await ses.fetch(request,{bypassCustomProtocolHandlers:true,redirect:"error",credentials:request.credentials==="omit"?"omit":"include"});}
+    const options={bypassCustomProtocolHandlers:true,redirect:"error",credentials:request.credentials==="omit"?"omit":"include"};
+    // Chromium protocol Requests carry the browser-owned initiatorOrigin, but
+    // omit Origin on same-origin POST. Reconstitute it only for the selected
+    // verified bundle origin (no missing/opaque/cross-origin initiator), never
+    // from a renderer-provided header. This preserves the server's CSRF check.
+    if(!["GET","HEAD"].includes(request.method)){
+      const supplied=request.headers.get("origin");
+      if(request.initiatorOrigin!==origin||!["cors","same-origin"].includes(request.mode)||supplied!==null&&supplied!==origin)return blocked();
+      options.headers=new Headers(request.headers);options.headers.set("Origin",origin);
+    }
+    try {return await ses.fetch(request,options);}
     catch{return new Response(null,{status:502,headers:{"Cache-Control":"no-store"}});}
   };
 }

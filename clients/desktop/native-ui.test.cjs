@@ -30,3 +30,18 @@ test("no arbitrary same-origin executable/API navigation or cross-port cookies",
   const server={origin,profileId:"12345678-1234-1234-1234-123456789abc"};assert.match(bundledPartition(server),/^persist:phara-bundled-v1-/);
   assert.notEqual(bundledPartition(server),require("./registry.cjs").partition(server));
 });
+
+test("unsafe bundled API calls preserve only browser-owned exact origin",async()=>{
+  const calls=[],session={fetch:async(req,opts)=>{calls.push({req,opts});return new Response("API fixture");}};
+  const handler=nativeHandler(session,origin,assets);
+  function post(initiator, supplied, mode="cors", url=origin+"/api/auth/login"){
+    const request=new Request(url,{method:"POST",body:"{}",mode,headers:supplied===undefined?{}:{Origin:supplied}});
+    if(initiator!==undefined)Object.defineProperty(request,"initiatorOrigin",{value:initiator});
+    return request;
+  }
+  for(const request of [post(undefined),post("null"),post("https://other.example"),post(origin,"https://other.example"),post(origin,"null"),post(origin,undefined,"no-cors"),post(origin,undefined,"cors","https://other.example/api/auth/login")])assert.equal((await handler(request)).status,404);
+  assert.equal(calls.length,0);
+  for(const supplied of [undefined,origin])assert.equal((await handler(post(origin,supplied))).status,200);
+  assert.equal(calls.length,2);
+  for(const {opts} of calls){assert.equal(opts.headers.get("origin"),origin);assert.equal(opts.redirect,"error");assert.equal(opts.bypassCustomProtocolHandlers,true);}
+});

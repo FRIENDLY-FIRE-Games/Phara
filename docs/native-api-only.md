@@ -96,7 +96,19 @@ from the security of the deployed environment.
   native routing denies cross-origin, unknown UI and executable API navigation;
   mocked forwarding preserves exact request and strict redirect policy; account and
   CLI parser tests. These are unit tests, not actual installed app or TLS tests.
-* Signed client package builds, real TLS/Chromium/WebView integration and production
-  migration have not yet been verified. CI release configuration is intentionally
+* Actual opt-in **unpackaged** Electron runtime using the normal compiled 23-asset
+  bundle, two isolated same-host/different-port synthetic HTTPS API peers and a
+  pinned fixture-only certificate (`clients/desktop/api-only-smoke.cjs`): no
+  remote root/HTML/JS/CSS requests, strict same-origin login Origin and Set-Cookie
+  session, valid/foreign activation-link handling, authenticated 2 MiB range bytes,
+  denied redirect without target request, WSS Origin/cookie, denied foreign-port
+  HTTP/WSS, distinct session cookies, remote executable fallback blocked. Real
+  Chromium omits the Origin header on the intercepted protocol Request; the
+  adapter restores it exclusively from the exact selected browser-owned
+  initiatorOrigin, denying unsafe requests with absent, opaque, foreign, or
+  conflicting origin and non-CORS mode. No server CSRF relaxation.
+* Signed client package builds, actual installed-app update/rollback, Android
+  WebView/device integration, real servers and production migration have not yet
+  been verified. CI release configuration is intentionally
   not switched by this candidate. This is a safe staged engineering change, not a
   claim of complete migration or of public repository readiness.
