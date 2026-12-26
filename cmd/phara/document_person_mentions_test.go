@@ -209,7 +209,7 @@ func TestDocumentPersonMentionsAPI(t *testing.T) {
 	extra := sharedPath + "/sync?client=aaaaaaaa-bbbb-cccc-dddd-000000000032&generation=1&after=1"
 	request(2, "GET", extra, "", 429)
 	request(2, "GET", syncPath, "", 200)
-	request(2, "DELETE", sharedPath+"/sync?client=aaaaaaaa-bbbb-cccc-dddd-000000000001&generation=1", "", 200)
+	request(2, "DELETE", sharedPath+"/sync?client=aaaaaaaa-bbbb-cccc-dddd-000000000001&generation=1", "", 204)
 	request(2, "GET", extra, "", 200)
 
 	saveShared := func(next string) {
