@@ -248,10 +248,15 @@ func markdownInline(parent ast.Node, source []byte, marks []documentMark, depth 
 		case *xast.Strikethrough:
 			style.Type = "strike"
 		case *ast.Link:
+			attrs := map[string]any{"href": markdownPlain(string(value.Destination))}
 			if len(value.Title) != 0 {
-				return nil, errDocumentMarkdown
+				kind, ok := strings.CutPrefix(markdownPlain(string(value.Title)), "phara-preview:")
+				if !ok || !validDocumentPreview(kind) {
+					return nil, errDocumentMarkdown
+				}
+				attrs["preview"] = kind
 			}
-			style = documentMark{Type: "link", Attrs: map[string]any{"href": markdownPlain(string(value.Destination))}}
+			style = documentMark{Type: "link", Attrs: attrs}
 		case *xast.TaskCheckBox:
 			if child != parent.FirstChild() || parent.Parent() == nil || parent.Parent().Kind() != ast.KindListItem {
 				return nil, errDocumentMarkdown

@@ -70,7 +70,25 @@ try {
   const other = await create(a.page, "UnrelatedBulkControl");
   const original = await status(a.page, cards[0].id);
   assert.equal(await status(a.page, other.id), original);
+  // The new cards are already visible before the search response. Hold that
+  // response to ensure the old filter cannot be selected for a bulk operation.
+  let releaseFilter, filterStarted;
+  const filterGate = new Promise(resolve => { releaseFilter = resolve; });
+  const filterPending = new Promise(resolve => { filterStarted = resolve; });
+  const filterRoute = url => url.pathname === "/api/spaces/1/tasks" && url.searchParams.get("q") === title;
+  await a.page.route(filterRoute, async intercepted => {
+    filterStarted();
+    await filterGate;
+    await intercepted.continue();
+  });
   await search(a.page, title);
+  try {
+    await Promise.race([filterPending, new Promise((_,reject)=>setTimeout(()=>reject(new Error("task filter request not started")),10000).unref())]);
+    assert.ok(await a.page.locator("#task-bulk-select-all").isDisabled(), "bulk selection must be disabled until the new filter is applied");
+  } finally { releaseFilter(); }
+  await a.page.locator("#task-bulk-select-all:enabled").waitFor();
+  await a.page.unroute(filterRoute);
+  assert.equal(await a.page.locator("#task-list tr[data-task-number]").count(),3);
   for (const card of cards) await a.page.locator('#task-list tr[data-task-number="' + card.number + '"]').waitFor();
   assert.equal(await a.page.locator("#task-bulk").isVisible(), false);
   await a.page.locator("#task-bulk-select-all").check();
