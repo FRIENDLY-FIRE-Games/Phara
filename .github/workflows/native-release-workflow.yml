@@ -126,7 +126,11 @@ jobs:
           : "${PHARA_ANDROID_STORE_PASSWORD:?Configure Android signing secret}" "${PHARA_ANDROID_KEYSTORE_B64:?Configure Android keystore}"
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
+            cp -- /opt/phara-public-android/gradle-8.13-bin.zip "$RUNNER_TEMP/gradle.zip"
+          else
+            curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          fi
           echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
