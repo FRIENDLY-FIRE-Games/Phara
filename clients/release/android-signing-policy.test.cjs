@@ -1,0 +1,39 @@
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const {readFileSync}=require("node:fs");
+const path=require("node:path");
+const root=path.resolve(__dirname,"../..");
+const workflow=readFileSync(path.join(root,".github/workflows/native-release-workflow.yml"),"utf8");
+const gradle=readFileSync(path.join(root,"clients/android/app/build.gradle"),"utf8");
+function job(id,next){const start=workflow.indexOf(`\n  ${id}:\n`),end=workflow.indexOf(`\n  ${next}:\n`,start+1);assert.ok(start>=0&&end>start);return workflow.slice(start,end);}
+test("Android build has no production signing environment or credential expressions",()=>{
+  const build=job("android-build","android-sign");
+  assert.doesNotMatch(build,/environment:|secrets\.|PHARA_ANDROID_KEYSTORE|PHARA_ANDROID_STORE_PASSWORD/);
+  assert.match(build,/PHARA_ANDROID_UNSIGNED: '1'/);
+  assert.match(build,/git rev-parse HEAD/);assert.match(build,/testReleaseUnitTest assembleRelease/);
+  assert.match(build,/app-release-unsigned\.apk/);assert.match(build,/artifact-digest/);assert.match(build,/apk_sha=/);
+  assert.match(gradle,/unsignedRelease && hasSigningInputs/);assert.match(gradle,/unsignedRelease \? null : signingConfigs\.release/);
+});
+test("protected signing uses official tooling, only exact current-run verified artifact, and no build dependencies",()=>{
+  const signer=job("android-sign","publish");
+  assert.match(signer,/environment: production-android-signing/);
+  assert.match(signer,/needs: \[prepare, android-build\]/);
+  assert.doesNotMatch(signer,/uses: actions\/checkout|uses: actions\/cache|gradle-8|assembleRelease|npm (?:ci|install)/i);
+  assert.match(signer,/\.workflow_run\.id == \$run/);assert.match(signer,/\.workflow_run\.head_sha == \$sha/);
+  assert.match(signer,/\.digest == \$digest/);assert.match(signer,/ARTIFACT_DIGEST  \$archive/);
+  assert.match(signer,/APK_SHA  \$APK/);assert.match(signer,/APK_SHA  \$input/);
+  assert.match(signer,/keytool -exportcert/);assert.match(signer,/ANDROID_CERT_SHA256/);
+  assert.match(signer,/apksigner" sign/);assert.match(signer,/apksigner" verify --verbose --print-certs/);
+  assert.match(signer,/--ks-pass env:PHARA_ANDROID_STORE_PASSWORD/);
+  const step=signer.slice(signer.indexOf("      - id: signed"),signer.indexOf("      - id: upload"));
+  assert.equal((signer.match(/secrets\./g)||[]).length,2);assert.equal((step.match(/secrets\./g)||[]).length,2);
+  assert.match(step,/umask 077/);assert.match(step,/trap 'rm -f -- "\$keydir\/key.p12"/);assert.match(step,/unset PHARA_ANDROID_STORE_PASSWORD/);
+});
+test("publish depends on protected signer and verifies its exact APK before release",()=>{
+  const publish=job("publish","cleanup-artifacts");
+  assert.match(publish,/needs: \[prepare, windows, android-sign\]/);
+  assert.match(publish,/needs\.android-sign\.outputs\.artifact_id/);assert.match(publish,/needs\.android-sign\.outputs\.artifact_digest/);
+  assert.match(publish,/needs\.android-sign\.outputs\.apk_sha/);assert.match(publish,/APK_SHA  release\/Phara\.apk/);
+  assert.ok(publish.indexOf("APK_SHA  release/Phara.apk")<publish.indexOf("gh release create"));
+  assert.match(publish,/git\/ref\/heads\/main/);
+});
