@@ -2,7 +2,7 @@
 # Source in CI only. Hosted calls keep their original commands; the isolated
 # guest consumes the exact reviewed public-only cache, never a host mount.
 phara_go_cache_root=/opt/phara-public-go
-phara_go_cache_manifest_sha=bc1e26ddd0df112f18d80a1c58093323950d01383af942c883e1db0d987ca065
+phara_go_cache_manifest_sha=9937a9c9d18500dffba1fa9e439c1889d3a2cc683351e31a991967b37db7d812
 
 phara_verify_go_cache() {
   local root=$phara_go_cache_root
@@ -13,7 +13,7 @@ phara_verify_go_cache() {
   # Only the sealed public seed is accepted, not a mutable checkout/cache.
   if [[ $(stat -c %u "$root") != 0 ]] ||
      [[ -n $(find "$root" \( -type l -o ! -user root -o -perm /022 \) -print -quit) ]] ||
-     [[ $(find "$root" -type f | wc -l) != 381 ]] ||
+     [[ $(find "$root" -type f | wc -l) != 384 ]] ||
      ! printf '%s  %s\n' "$phara_go_cache_manifest_sha" "$root/SHA256SUMS" | sha256sum --check --status; then
     echo '::error title=Public Go cache::Reviewed cache inventory or permissions changed'
     return 1
