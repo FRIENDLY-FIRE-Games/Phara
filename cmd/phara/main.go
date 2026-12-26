@@ -91,6 +91,13 @@ func run(ctx context.Context, args []string) error {
 	if err := accounts.SetServerName(os.Getenv("PHARA_SERVER_NAME")); err != nil {
 		return err
 	}
+	reserve, err := strconv.ParseInt(envOr("PHARA_UPLOAD_DISK_RESERVE_BYTES", strconv.FormatInt(auth.DefaultUploadDiskReserveBytes, 10)), 10, 64)
+	if err != nil {
+		return errors.New("PHARA_UPLOAD_DISK_RESERVE_BYTES must be a positive integer in the supported range")
+	}
+	if err := accounts.SetUploadDiskReserve(reserve); err != nil {
+		return err
+	}
 	accounts.Register(handler)
 	accounts.RegisterClientReleases(handler, os.DirFS(envOr("PHARA_CLIENT_RELEASE_DIR", "client-releases")))
 	accounts.RegisterDocumentImages(handler, documentImages)

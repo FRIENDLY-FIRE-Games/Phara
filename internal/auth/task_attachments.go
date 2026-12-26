@@ -49,7 +49,7 @@ func (s *Service) RegisterTaskAttachments(mux *http.ServeMux, directory string, 
 	}
 	s.taskAttachmentLimit = limit
 	const route = "/api/spaces/{space}/tasks/{task}"
-	upload := s.sameOrigin(s.libraryRoute(s.uploadTaskAttachment(directory, limit, make(chan struct{}, 8))))
+	upload := s.sameOrigin(s.libraryRoute(s.uploadTaskAttachment(directory, limit, make(chan struct{}, maxConcurrentAttachmentUploads))))
 	mux.HandleFunc("POST "+route+"/attachments", upload)
 	mux.HandleFunc("POST "+route+"/comments/{comment}/attachments", upload)
 	mux.HandleFunc("GET "+route+"/attachments/{attachment}", s.libraryRoute(s.readTaskAttachment(directory, make(chan struct{}, 2))))
@@ -102,11 +102,16 @@ func (s *Service) uploadTaskAttachment(directory string, limit int64, slots chan
 			respond(w, http.StatusTooManyRequests, map[string]string{"error": "attachment-upload-busy"})
 			return
 		}
+		if !s.allowDiskUpload(w, directory, limit) {
+			return
+		}
 		fileID, _ := newToken()
 		path := filepath.Join(directory, fileID)
 		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			taskError(w, err)
+			if !respondUploadDiskFull(w, err) {
+				taskError(w, err)
+			}
 			return
 		}
 		keepFile := false
@@ -123,7 +128,9 @@ func (s *Service) uploadTaskAttachment(directory string, limit int64, slots chan
 			taskAttachmentTooLarge(w, limit)
 			return
 		case err != nil:
-			taskError(w, err)
+			if !respondUploadDiskFull(w, err) {
+				taskError(w, err)
+			}
 			return
 		}
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
@@ -132,7 +139,9 @@ func (s *Service) uploadTaskAttachment(directory string, limit int64, slots chan
 		}
 		_, preview := taskAttachmentImageConfig(file)
 		if err := syncDocumentImage(file, directory); err != nil {
-			taskError(w, err)
+			if !respondUploadDiskFull(w, err) {
+				taskError(w, err)
+			}
 			return
 		}
 		item := taskAttachment{Name: name, Size: size, Preview: preview}

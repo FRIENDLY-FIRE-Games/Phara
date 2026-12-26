@@ -20,7 +20,7 @@ const maxDocumentImageBytes = 10 << 20
 func (s *Service) RegisterDocumentImages(mux *http.ServeMux, directory string) {
 	decodeSlots := make(chan struct{}, 2)
 	mux.HandleFunc("POST /api/spaces/{space}/documents/{document}/images",
-		s.sameOrigin(s.libraryRoute(s.uploadDocumentImage(directory, decodeSlots, make(chan struct{}, 8)))))
+		s.sameOrigin(s.libraryRoute(s.uploadDocumentImage(directory, decodeSlots, make(chan struct{}, maxConcurrentDocumentUploads)))))
 	mux.HandleFunc("GET /api/spaces/{space}/documents/{document}/images/{image}",
 		s.libraryRoute(s.readDocumentImage(directory)))
 }
@@ -58,11 +58,16 @@ func (s *Service) uploadDocumentImage(directory string, decodeSlots, uploadSlots
 			respond(w, http.StatusTooManyRequests, map[string]string{"error": "document-image-upload-busy"})
 			return
 		}
+		if !s.allowDiskUpload(w, directory, 0) {
+			return
+		}
 		id, _ := newToken()
 		path := filepath.Join(directory, id)
 		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
-			internalError(w, err)
+			if !respondUploadDiskFull(w, err) {
+				internalError(w, err)
+			}
 			return
 		}
 		metadataWritten := false
@@ -74,7 +79,9 @@ func (s *Service) uploadDocumentImage(directory string, decodeSlots, uploadSlots
 		}()
 		size, err := io.Copy(file, io.LimitReader(r.Body, maxDocumentImageBytes+1))
 		if err != nil {
-			internalError(w, err)
+			if !respondUploadDiskFull(w, err) {
+				internalError(w, err)
+			}
 			return
 		}
 		if size > maxDocumentImageBytes {
@@ -108,7 +115,9 @@ func (s *Service) uploadDocumentImage(directory string, decodeSlots, uploadSlots
 			return
 		}
 		if err := syncDocumentImage(file, directory); err != nil {
-			internalError(w, err)
+			if !respondUploadDiskFull(w, err) {
+				internalError(w, err)
+			}
 			return
 		}
 		err = s.withLibraryRole(ctx, accountID, spaceID, true, func(tx pgx.Tx, _ string) error {

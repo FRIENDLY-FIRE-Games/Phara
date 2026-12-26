@@ -33,6 +33,7 @@ type Service struct {
 	dummyPassword       []byte
 	now                 func() time.Time
 	taskAttachmentLimit int64
+	uploadDiskReserve   uint64
 	tasksDisabled       bool
 	mentionLimiter      peopleRateLimiter
 }
