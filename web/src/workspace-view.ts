@@ -1,8 +1,9 @@
 export type SidebarTab = "overview" | "documents" | "tasks";
-export type View = SidebarTab | "notifications" | "search" | "settings" | "spaces-directory" | "profile" | "account-settings" | "appearance" | "system-console";
+export type View = SidebarTab | "launcher" | "notifications" | "search" | "settings" | "spaces-directory" | "profile" | "account-settings" | "appearance" | "system-console";
 export const defaultSidebarTabs: SidebarTab[] = ["overview", "documents", "tasks"];
 
 const viewNames: Record<View, string> = {
+  launcher: "Приложения",
   overview: "Обзор", documents: "Документы", tasks: "Задачи",
   notifications: "Уведомления",
   search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы",
@@ -20,6 +21,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
   const skipLink = document.querySelector<HTMLAnchorElement>(".skip-link")!;
   const search = document.querySelector<HTMLInputElement>("#document-search input[type=search]")!;
   const views: Record<View, HTMLElement> = {
+    launcher: document.querySelector("#service-launcher")!,
     overview: document.querySelector("#overview-view")!,
     documents: document.querySelector("#spaces")!,
     tasks: document.querySelector("#tasks-view")!,

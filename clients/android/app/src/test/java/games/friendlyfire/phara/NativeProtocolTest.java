@@ -13,6 +13,19 @@ public class NativeProtocolTest {
         assertFalse(NativeProtocol.validFrame(ORIGIN,ORIGIN,"https://evil.example",true));
         assertFalse(NativeProtocol.validFrame(ORIGIN,ORIGIN+":8443",ORIGIN,true));
     }
+    @Test public void newServiceTabAndLegacyWorkspaceRoutesStayOnAssignedServer() {
+        NativeRegistry.Server a=new NativeRegistry.Server("id-a","https://alpha.test","Alpha","profile-a");
+        NativeRegistry.Server b=new NativeRegistry.Server("id-b","https://beta.test","Beta","profile-b");
+        NativeRegistry.Tab initial=a.addTab(false), launcher=a.addTab(true), other=b.addTab(true);
+        assertEquals("/?nativeInstance="+initial.id,initial.route());
+        assertEquals("/?nativeTab=new&service=launcher&nativeInstance="+launcher.id,launcher.route());
+        assertNotEquals(launcher.id,other.id);assertEquals(1,b.tabs.size());
+        launcher.launcher=false;
+        assertEquals("/?nativeTab=new&nativeInstance="+launcher.id,launcher.route());
+        launcher.spaceId=42;launcher.directory=false;
+        assertEquals("/?space=42&nativeInstance="+launcher.id,launcher.route());
+        assertEquals("/?nativeTab=new&service=launcher&nativeInstance="+other.id,other.route());
+    }
     @Test public void noDefaultProfileForThirdPartyServers() {
         assertTrue(NativeProtocol.profileSupported(false,ServerAddress.OFFICIAL,"legacy"));
         assertFalse(NativeProtocol.profileSupported(false,ORIGIN,"legacy"));

@@ -324,8 +324,8 @@ public final class MainActivity extends Activity {
                 item.shell=reply;item.signedIn=now;item.knownContext=true;
                 if(newLogin)for(LiveTab other:live.values())if(other!=item&&other.server==item.server){other.generation++;other.clearEmoji();send(other,newMessage("sessionInvalidated"));}
                 item.tab.title=item.signedIn?ServerProbe.label(context.optString("title"),"Новая вкладка"):"Вход";
-                if(item.signedIn)item.tab.spaceId=Math.max(0,context.optLong("spaceId",0));
-                item.tab.emoji=item.signedIn?NativeRegistry.boundedEmoji(context.optString("emoji")):"";
+                if(item.signedIn){item.tab.launcher="launcher".equals(context.optString("service"));item.tab.spaceId=item.tab.launcher?0:Math.max(0,context.optLong("spaceId",0));if(item.tab.launcher){item.tab.title="Приложения";item.tab.directory=true;}}
+                item.tab.emoji=item.signedIn&&!item.tab.launcher?NativeRegistry.boundedEmoji(context.optString("emoji")):"";
                 String png=item.signedIn&&item.tab.spaceId>0?context.optString("emojiPNG"):"";
                 if(!png.equals(item.emojiPNG)){item.clearEmoji();byte[] valid=NativeProtocol.emojiPNG(png);if(valid!=null){Bitmap decoded=BitmapFactory.decodeByteArray(valid,0,valid.length);if(decoded!=null&&decoded.getWidth()==32&&decoded.getHeight()==32){item.emojiPNG=png;item.emojiBitmap=decoded;}}}
                 if(item.tab.spaceId>0)item.tab.directory=false;save();if(item.server.id.equals(registry.active))renderToolbar();
