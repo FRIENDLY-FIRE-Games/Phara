@@ -170,20 +170,22 @@ export function setupMessengerChat(options:MessengerChatOptions){
     window.clearTimeout(replayTimer);replayController?.abort();replayController=undefined;replayBusy=false;const id=channel.id,token=generation,accountId=identity.accountId;let ws:WebSocket;
     try{const url=new URL("/api/messenger/v1/ws",location.origin);url.protocol=url.protocol==="https:"?"wss:":"ws:";ws=new WebSocket(url);socket=ws;}
     catch{scheduleReconnect();return;}
-    status("Подключение к каналу…");let received=false;
+    status("Подключение к каналу…");let received=false,contextReady=!actionsEnabled();
     handshakeTimer=window.setTimeout(()=>{if(socket===ws&&!received)try{ws.close(4000,"timeout");}catch{}},8000);
     ws.onopen=()=>{if(!alive(token,id)||socket!==ws)return;ws.send(JSON.stringify({type:"subscribe",version:1,channelId:id,accountId,after:cursor}));};
     ws.onmessage=event=>{
       if(!alive(token,id)||socket!==ws)return;
       try{
+        // The server sends an initial context revision after the first event batch.
+        // Revalidate cross-channel references only after that invalidation, never before it.
         if(typeof event.data!=="string"||event.data.length>4_500_000)throw Error("message frame");const frame=JSON.parse(event.data);
         if(frame.channelId!==id)throw Error("channel mismatch");
         if(frame.type==="events"){
-          accept(frame as EventBatch,id);received=true;connected=true;syncVisible();void completeTransition(id,token);window.clearTimeout(handshakeTimer);reconnectAttempts=0;status("Подключено");
+          accept(frame as EventBatch,id);received=true;connected=true;syncVisible();if(contextReady)void completeTransition(id,token);window.clearTimeout(handshakeTimer);reconnectAttempts=0;status("Подключено");
           // ACK only after the actual batch validates and updates the local
           // rendered model. No ACK when history/cursor was not applied.
           if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:"ack",version:1,channelId:id,accountId,cursor:frame.cursor}));void flushPending();
-        }else if(frame.type==="context.changed"&&received&&actionsEnabled()&&sequence(frame.revision)){actions.contextChanged(frame.revision);}
+        }else if(frame.type==="context.changed"&&received&&actionsEnabled()&&sequence(frame.revision)){actions.contextChanged(frame.revision);contextReady=true;void completeTransition(id,token);}
         else if(frame.type==="presence"&&received&&Number.isSafeInteger(frame.count)&&frame.count>=0){status(`Подключено · в канале ${frame.count}`);}
         else throw Error("unsupported frame");
       }catch{try{ws.close(4009,"resync");}catch{}}

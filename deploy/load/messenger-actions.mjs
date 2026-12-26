@@ -22,7 +22,7 @@ async function until(fn){for(let i=0;i<200;i++){if(fn())return;await new Promise
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
 try{
  const ctx=await browser.newContext({viewport:{width:1280,height:850},serviceWorkers:"block"});const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
- await ctx.routeWebSocket("**/api/messenger/v1/ws",ws=>{const s={ws,id:"",after:0,closed:false};sockets.push(s);ws.onClose(()=>s.closed=true);ws.onMessage(raw=>{const cmd=JSON.parse(String(raw));if(cmd.type==="subscribe"){s.id=cmd.channelId;s.after=cmd.after;broadcast(s.id);}else if(cmd.type==="ack")assert.ok(cmd.cursor<=s.after);});});
+ await ctx.routeWebSocket("**/api/messenger/v1/ws",ws=>{const s={ws,id:"",after:0,closed:false};sockets.push(s);ws.onClose(()=>s.closed=true);ws.onMessage(raw=>{const cmd=JSON.parse(String(raw));if(cmd.type==="subscribe"){s.id=cmd.channelId;s.after=cmd.after;broadcast(s.id);if(s.id===dm){setTimeout(()=>{if(!s.closed){s.initialContextSent=true;s.ws.send(JSON.stringify({type:"context.changed",channelId:s.id,revision}));}},80);}else{s.initialContextSent=true;s.ws.send(JSON.stringify({type:"context.changed",channelId:s.id,revision}));}}else if(cmd.type==="ack")assert.ok(cmd.cursor<=s.after);});});
  await ctx.route("**/*",async route=>{
   const url=new URL(route.request().url()),path=url.pathname,method=route.request().method();if(url.origin!==origin)return route.abort();
   if(path==="/api/emojis")return route.fulfill({json:{custom:[],categories:[],recent:[],tone:0}});
@@ -32,7 +32,7 @@ try{
    const threadMatch=/^\/channels\/([^/]+)\/threads\/([^/]+)\/messages$/.exec(rest);
    if(threadMatch){const cid=threadMatch[1],rootId=threadMatch[2],r=byID.get(rootId);if(!r||hidden.has(rootId))return reply({error:"not-found"},404);return reply({rootId,rootDeleted:false,root:r,messages:byChannel.get(cid).filter(m=>m.threadRootId===rootId&&!hidden.has(m.id)),serverCursor:streams.get(cid).at(-1)?.eventSeq??0,more:false});}
    const exact=/^\/channels\/([^/]+)\/messages\/([^/]+)$/.exec(rest);
-   if(exact){const m=byID.get(exact[2]);if(!m||hidden.has(m.id))return reply({error:"not-found"},404);if(method==="DELETE"){hidden.add(m.id);change(m.channelId,"message.deleted",[m.id]);return route.fulfill({status:204});}return reply({message:m});}
+   if(exact){if(method==="GET"&&exact[1]===channel&&exact[2]===root.id){const destination=sockets.findLast(s=>s.id===dm&&!s.closed);if(destination)assert.equal(destination.initialContextSent,true,"cross-channel source revalidation must await initial context revision");}const m=byID.get(exact[2]);if(!m||hidden.has(m.id))return reply({error:"not-found"},404);if(method==="DELETE"){hidden.add(m.id);change(m.channelId,"message.deleted",[m.id]);return route.fulfill({status:204});}return reply({message:m});}
    const hide=/^\/channels\/([^/]+)\/messages\/([^/]+)\/hide$/.exec(rest);
    if(hide){hidden.add(hide[2]);change(hide[1],"message.hidden",[hide[2]]);return route.fulfill({status:204});}
    const context=/^\/channels\/([^/]+)\/message-contexts$/.exec(rest);
