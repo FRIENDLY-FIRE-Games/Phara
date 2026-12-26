@@ -178,6 +178,13 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 		voiceSocialError(w, errVoiceUnavailable, "1")
 		return
 	}
+	slot, ok := s.Hub.reserveSocket(cap.Subject)
+	if !ok {
+		w.Header().Set("Retry-After", "5")
+		response(w, http.StatusTooManyRequests, map[string]string{"error": "connection-limit"})
+		return
+	}
+	defer s.Hub.Unsubscribe(slot)
 	upgrader := websocket.Upgrader{HandshakeTimeout: 5 * time.Second, ReadBufferSize: 2048, WriteBufferSize: 2048, EnableCompression: false, CheckOrigin: func(req *http.Request) bool {
 		return req.Header.Get("Origin") == s.PublicOrigin && s.PublicOrigin != ""
 	}}
