@@ -5,6 +5,11 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      rehearsal:
+        description: "Test only: build/sign with an ephemeral rehearsal identity, never publish or deploy"
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths: ['clients/release/**', 'deploy/publish-client-release.sh', '.github/workflows/native-release-workflow.yml']
@@ -49,14 +54,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
+          REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal == true }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$RELEASE_SHA" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]]
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
           test -n "$PHARA_RELEASE_PUBLIC_KEY" || { echo "Configure PHARA_RELEASE_PUBLIC_KEY before publishing." >&2; exit 1; }
-          deployed=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-vps.yml/runs" -f head_sha="$RELEASE_SHA" -f branch=main -f status=success --jq '.workflow_runs | length')
-          test "$deployed" -ge 1 || { echo "The website commit must have deployed successfully." >&2; exit 1; }
+          if [[ "$REHEARSAL" != true ]]; then
+            deployed=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-vps.yml/runs" -f head_sha="$RELEASE_SHA" -f branch=main -f status=success --jq '.workflow_runs | length')
+            test "$deployed" -ge 1 || { echo "The website commit must have deployed successfully." >&2; exit 1; }
+          fi
           build=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
           test "$GITHUB_RUN_ATTEMPT" -lt 100
           test "$build" -le 2100000000
@@ -162,7 +170,7 @@ jobs:
           compression-level: 0
           retention-days: 7
   android-sign:
-    environment: production-android-signing
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.rehearsal == true) && 'signing-rehearsal' || 'production-android-signing' }}
     needs: [prepare, android-build]
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
@@ -276,6 +284,7 @@ jobs:
           compression-level: 0
           retention-days: 7
   publish:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.rehearsal == true) }}
     environment: production-release-publish
     needs: [prepare, windows, android-sign]
     runs-on: ubuntu-24.04
@@ -382,7 +391,7 @@ jobs:
 
   cleanup-artifacts:
     needs: [prepare, windows, android-build, android-sign, publish]
-    if: ${{ needs.publish.result == 'success' }}
+    if: ${{ always() && (needs.publish.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.rehearsal == true && needs.prepare.result == 'success' && needs.windows.result == 'success' && needs.android-build.result == 'success' && needs.android-sign.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

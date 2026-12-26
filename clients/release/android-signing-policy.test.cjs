@@ -16,7 +16,7 @@ test("Android build has no production signing environment or credential expressi
 });
 test("protected signing uses official tooling, only exact current-run verified artifact, and no build dependencies",()=>{
   const signer=job("android-sign","publish");
-  assert.match(signer,/environment: production-android-signing/);
+  assert.match(signer,/environment:.*workflow_dispatch.*inputs\.rehearsal == true.*signing-rehearsal.*production-android-signing/);
   assert.match(signer,/needs: \[prepare, android-build\]/);
   assert.doesNotMatch(signer,/uses: actions\/checkout|uses: actions\/cache|gradle-8|assembleRelease|npm (?:ci|install)/i);
   assert.match(signer,/\.workflow_run\.id == \$run/);assert.match(signer,/\.workflow_run\.head_sha == \$sha/);
@@ -32,6 +32,7 @@ test("protected signing uses official tooling, only exact current-run verified a
 test("publish depends on protected signer and verifies its exact APK before release",()=>{
   const publish=job("publish","cleanup-artifacts");
   assert.match(publish,/needs: \[prepare, windows, android-sign\]/);
+  assert.match(publish,/if:.*!\(github\.event_name == 'workflow_dispatch' && inputs\.rehearsal == true\)/);
   assert.match(publish,/needs\.android-sign\.outputs\.artifact_id/);assert.match(publish,/needs\.android-sign\.outputs\.artifact_digest/);
   assert.match(publish,/needs\.android-sign\.outputs\.apk_sha/);assert.match(publish,/APK_SHA  release\/Phara\.apk/);
   assert.ok(publish.indexOf("APK_SHA  release/Phara.apk")<publish.indexOf("gh release create"));
