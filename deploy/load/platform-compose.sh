@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Synthetic CI only. No live server credentials, DNS, production volumes or ports.
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${PHARA_PLATFORM_COMPOSE_FIXTURE:-}" == 1 ]]
+project=phara-platform-contract-ci
+work="$(mktemp -d)"
+chmod 700 "$work"
+base=(docker compose --project-name "$project" -f compose.yaml)
+overlay=(docker compose --project-name "$project" -f compose.yaml -f compose.messenger.yaml)
+cleanup(){
+  code=$?
+  if [[ "$code" != 0 ]]; then
+    "${overlay[@]}" logs --tail 40 platform messenger >&2 || true
+  fi
+  "${overlay[@]}" down -v --remove-orphans >/dev/null 2>&1 || "${base[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  rm -f -- "$work/ed25519.pem"
+  rmdir -- "$work" || true
+  exit "$code"
+}
+trap cleanup EXIT
+unset PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL
+unset PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_UNTIL
+export PHARA_IMAGE=phara:ci PHARA_SITE=http://127.0.0.1 PHARA_BASE_URL=http://127.0.0.1:19081
+export PHARA_HTTP_PORT=19081 PHARA_HTTPS_PORT=19443 PHARA_BIND=127.0.0.1 PHARA_TASKS_ENABLED=1
+export POSTGRES_PASSWORD="$(openssl rand -hex 32)" PHARA_AUTH_KEY="$(openssl rand -base64 32)"
+export PHARA_PLATFORM_DB_PASSWORD="$(openssl rand -hex 32)"
+export PHARA_MESSENGER_BOOTSTRAP_PASSWORD="$(openssl rand -hex 32)" PHARA_MESSENGER_DB_PASSWORD="$(openssl rand -hex 32)"
+export PHARA_GATEWAY_KEY="$(openssl rand -base64 32)" PHARA_PLATFORM_SERVICE_KEY="$(openssl rand -base64 32)"
+export PHARA_IDENTITY_WEBHOOK_KEY="$(openssl rand -base64 32)" PHARA_IDENTITY_WEBHOOK_KEY_ID=fixture-hook-v1
+openssl genpkey -algorithm ED25519 -out "$work/ed25519.pem" >/dev/null 2>&1
+export PHARA_PLATFORM_SIGNING_KEY_ID=fixture-ticket-v1
+export PHARA_PLATFORM_SIGNING_SEED="$(openssl pkey -in "$work/ed25519.pem" -outform DER | tail -c 32 | base64 | tr -d '\n')"
+export PHARA_PLATFORM_PUBLIC_KEY="$(openssl pkey -in "$work/ed25519.pem" -pubout -outform DER | tail -c 32 | base64 | tr -d '\n')"
+"${base[@]}" up -d postgres migrate
+# 'scope' runs using the fixture migrate service's login, not a production role.
+"${base[@]}" wait migrate
+export PHARA_PLATFORM_SCOPE="$("${base[@]}" run --rm --no-deps --entrypoint /usr/local/bin/phara-platform migrate scope | tail -1 | tr -d '\r')"
+[[ "$PHARA_PLATFORM_SCOPE" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+"${overlay[@]}" config -q
+"${overlay[@]}" up -d --wait --wait-timeout 90
+origin=http://127.0.0.1:19081
+sql(){ "${overlay[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara -d phara -c "$1"; }
+msql(){ "${overlay[@]}" exec -T -e PGPASSWORD="$PHARA_MESSENGER_DB_PASSWORD" messenger-postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara_messenger -d messenger -c "$1"; }
+account="$(sql "INSERT INTO phara_accounts(email,totp_secret,activated_at) VALUES('platform-compose-fixture@example.invalid',decode('aa','hex'),clock_timestamp()) RETURNING id")"
+token="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+digest="$(printf %s "$token" | openssl dgst -sha256 -r | cut -d' ' -f1)"
+sql "INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES(decode('$digest','hex'),$account,clock_timestamp()+interval '1 hour',false)" >/dev/null
+cookie="phara_session=$token"
+curl -fsS -b "$cookie" "$origin/api/messenger/session" | grep -q "\"accountId\":$account"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Phara-Capability: forged' "$origin/api/messenger/session")" == 401 ]]
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$cookie" "$origin/internal/platform/ticket")" == 404 ]]
+# The physical data networks are isolated, not merely separate table names.
+workspace_id="$("${overlay[@]}" ps -q app)"
+messenger_db_id="$("${overlay[@]}" ps -q messenger-postgres)"
+messenger_id="$("${overlay[@]}" ps -q messenger)"
+workspace_db_id="$("${overlay[@]}" ps -q postgres)"
+networks(){ docker inspect -f '{{range $name,$value := .NetworkSettings.Networks}}{{$name}} {{end}}' "$1" | tr ' ' '\n' | sort -u; }
+! comm -12 <(networks "$workspace_id") <(networks "$messenger_db_id") | grep -q '[a-z]'
+! comm -12 <(networks "$messenger_id") <(networks "$workspace_db_id") | grep -q '[a-z]'
+[[ "$(msql "SELECT NOT rolsuper FROM pg_roles WHERE rolname=current_user")" == t ]]
+if "${overlay[@]}" exec -T -e PGPASSWORD="$PHARA_PLATFORM_DB_PASSWORD" postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara_platform -d phara -c 'SELECT password_hash FROM phara_accounts' >/dev/null 2>&1; then
+  echo "platform role read a forbidden credential column" >&2; exit 1
+fi
+"${overlay[@]}" stop app
+curl -fsS -b "$cookie" "$origin/api/messenger/session" | grep -q "\"accountId\":$account"
+curl -fsS -b "$cookie" "$origin/api/platform/services" | grep -q '"availability":"unavailable"'
+"${overlay[@]}" start app
+"${overlay[@]}" stop messenger
+sql "UPDATE phara_account_profiles SET display_name='Compose fixture rename' WHERE account_id=$account" >/dev/null
+[[ "$(sql "SELECT count(*)>0 FROM phara_platform_outbox WHERE delivered_at IS NULL")" == t ]]
+curl -fsS -b "$cookie" "$origin/api/platform/services" | grep -q '"availability":"unavailable"'
+"${overlay[@]}" start messenger
+for i in $(seq 1 30); do
+  if [[ "$(msql "SELECT count(*)>0 FROM messenger_webhook_inbox WHERE aggregate_id='account:$account'")" == t ]]; then break; fi
+  sleep 1
+done
+[[ "$(msql "SELECT count(*)>0 FROM messenger_webhook_inbox WHERE aggregate_id='account:$account'")" == t ]]
+# Real browser scenario on the already-running isolated gateway and service DBs.
+# Synthetic human accounts only; never print session tokens or attach to a live site.
+peer_account="$(sql "INSERT INTO phara_accounts(email,totp_secret,activated_at) VALUES('platform-compose-peer@example.invalid',decode('aa','hex'),clock_timestamp()) RETURNING id")"
+third_account="$(sql "INSERT INTO phara_accounts(email,totp_secret,activated_at) VALUES('platform-compose-third@example.invalid',decode('aa','hex'),clock_timestamp()) RETURNING id")"
+sql "UPDATE phara_account_profiles SET display_name=CASE account_id WHEN $account THEN 'Compose Owner' WHEN $peer_account THEN 'Compose Peer' ELSE 'Compose Third' END WHERE account_id IN ($account,$peer_account,$third_account)" >/dev/null
+fixture_session(){
+  local user="$1" value hash
+  value="$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')"
+  hash="$(printf %s "$value" | openssl dgst -sha256 -r | cut -d' ' -f1)"
+  sql "INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES(decode('$hash','hex'),$user,clock_timestamp()+interval '1 hour',false)" >/dev/null
+  printf %s "$value"
+}
+peer_token="$(fixture_session "$peer_account")"
+third_token="$(fixture_session "$third_account")"
+PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" PHARA_MESSENGER_THIRD_TOKEN="$third_token" node deploy/load/messenger-gateway.mjs
+PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" node deploy/load/messenger-chat-gateway.mjs
+PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" PHARA_MESSENGER_THIRD_TOKEN="$third_token" node deploy/load/messenger-receipts-gateway.mjs
+PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" node deploy/load/messenger-actions-gateway.mjs
+sql "DELETE FROM phara_web_sessions WHERE token_hash=decode('$digest','hex')" >/dev/null
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$cookie" "$origin/api/messenger/session")" == 401 ]]
+echo "PASS Compose isolated platform/messenger role/network/gateway, workspace outage, durable outbox and cookie revocation"

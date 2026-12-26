@@ -33,9 +33,12 @@ try {
   assert.ok(info.serverName&&info.capabilities.includes("native-tabs-v1"));
   const session=await(await page.request.get(origin+"/api/auth/session")).json();
   assert.ok(Number.isSafeInteger(session.accountId));
+  const registryResponse=page.waitForResponse(r=>r.url()===origin+"/api/platform/services"&&r.ok());
   await page.goto(origin+"/?nativeTab=new&service=launcher");
   await page.locator("#service-launcher:not([hidden])").waitFor();
   assert.equal(await page.locator("#app-rail").isVisible(),false);
+  const registry=await registryResponse;assert.equal(registry.request().headers()["x-phara-account"],String(session.accountId));
+  assert.equal((await registry.json()).services.find(s=>s.id==="messenger").availability,"disabled");
   assert.equal(await page.locator('[data-service="messenger"]').isDisabled(),true);
   assert.equal(await page.locator('[data-service="workspace"]').isEnabled(),true);
   await page.waitForFunction(()=>window.__shellTest.contexts.at(-1)?.service==="launcher");

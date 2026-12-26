@@ -1,0 +1,71 @@
+// Real compiled workspace and messenger in an isolated browser, with only synthetic APIs.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join, extname, resolve } from "node:path";
+import { chromium } from "playwright-core";
+const dist=process.env.PHARA_MESSENGER_STATIC_DIST;
+if(!dist || process.env.PHARA_LOCAL_SYNTHETIC!=="1")throw Error("launcher browser test requires explicit static synthetic fixture");
+const origin="https://launcher-fixture.test",tab="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+const service={id:"messenger",route:"/messenger/",enabled:true,availability:"available",capabilities:["platform-session-v1","webhook-v1"]};
+const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
+async function open(accountId,viewport={width:1280,height:850},native=false){
+  let mode="disabled",signedIn=true;const observed=[],errors=[];
+  const ctx=await browser.newContext({viewport,serviceWorkers:"block"});
+  if(native)await ctx.addInitScript(()=>{window.__contexts=[];window.pharaShell={reportContext(x){window.__contexts.push(x)},onPrepareLeave(){},onSessionInvalidated(){},onCheckUpdates(){}};});
+  await ctx.route("**/*",async route=>{
+    const request=route.request(),u=new URL(request.url()),path=u.pathname;
+    if(u.origin!==origin)return route.abort();
+    const reply=(json,status=200)=>route.fulfill({status,json});
+    if(path==="/api/auth/session")return signedIn?reply({email:`fixture${accountId}@example.invalid`,accountId,admin:false,tasksEnabled:true}):reply({error:"auth"},401);
+    if(path==="/api/platform/services"){
+      observed.push(request.headers()["x-phara-account"]);
+      assert.equal(observed.at(-1),String(accountId));
+      if(!signedIn||mode==="auth")return reply({error:"platform-session"},401);
+      if(mode==="offline")return reply({error:"platform-unavailable"},503);
+      if(mode==="malformed")return reply({services:[{...service,route:"https://other.invalid/messenger/"}]});
+      return reply({services:[{...service,enabled:mode!=="disabled",availability:mode}]});
+    }
+    if(path==="/api/auth/navigation")return reply({visibleTabs:["overview","documents","tasks"],recentSpaces:[]});
+    if(path==="/api/spaces"||path==="/api/auth/teams")return reply([]);
+    if(path==="/api/auth/registration")return reply({enabled:false});
+    if(path==="/api/content-notifications")return reply({unread:0,notifications:[],items:[]});
+    if(path==="/api/messenger/v1/session")return signedIn?reply({accountId,serverScope:"00000000-0000-4000-8000-000000000010",platformAdmin:false,capabilities:[]}):reply({error:"messenger-session"},401);
+    if(path==="/api/messenger/v1/channels")return reply({channels:[]});
+    if(path==="/api/messenger/v1/navigation/preferences")return reply({version:1,categories:[],directOrder:[]});
+    if(path.startsWith("/api/"))return reply({error:"fixture-not-implemented"},404);
+    const file=path==="/"?"index.html":path==="/messenger/"?"messenger/index.html":path.slice(1);
+    if(!/^(?:messenger\/)?[\w.-]+$/.test(file))return route.abort();
+    const types={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".svg":"image/svg+xml",".json":"application/json"};
+    try{return route.fulfill({body:await readFile(join(resolve(dist),file)),contentType:types[extname(file)]||"application/octet-stream"});}catch{return route.fulfill({status:404});}
+  });
+  const page=await ctx.newPage();page.on("pageerror",e=>errors.push(e.message));
+  const tile=page.locator('[data-service="messenger"]');
+  async function ready(enabled){await page.waitForFunction(value=>{const el=document.querySelector('[data-service="messenger"]');return el&&el.disabled!==value&&!el.querySelector('small')?.textContent?.includes('…');},enabled);}
+  async function refresh(next,enabled){mode=next;const completed=page.waitForResponse(r=>r.url()===origin+"/api/platform/services");await page.evaluate(()=>window.dispatchEvent(new Event("online")));await completed;await ready(enabled);}
+  const url=origin+"/?service=launcher"+(native?`&nativeInstance=${tab}`:"");
+  await page.goto(url);await page.locator("#service-launcher:not([hidden])").waitFor();await ready(false);
+  assert.equal(await page.locator("#app-rail").isVisible(),false);
+  assert.equal(await page.locator('[data-service="workspace"]').isEnabled(),true);
+  return {ctx,page,tile,errors,observed,refresh,ready,mode:next=>{mode=next;},signOut:()=>{signedIn=false;}};
+}
+try{
+  const first=await open(7,undefined,true),second=await open(8,{width:390,height:844});
+  await first.refresh("available",true);
+  await second.refresh("offline",false);assert.equal(await second.page.evaluate(()=>document.documentElement.scrollWidth),390);
+  await first.refresh("malformed",false);await first.refresh("available",true);
+  // The checked service can disappear before selection. Fresh verification must fail closed.
+  first.mode("unavailable");await first.tile.click();await first.ready(false);assert.equal(new URL(first.page.url()).pathname,"/");
+  await first.refresh("available",true);
+  await first.tile.click();await first.page.waitForURL(origin+`/messenger/?nativeInstance=${tab}`);
+  await first.page.locator("#messenger-shell:not([hidden])").waitFor();
+  await first.page.waitForFunction(()=>window.__contexts.at(-1)?.service==="messenger"&&window.__contexts.at(-1)?.signedIn);
+  assert.equal(await first.page.evaluate(()=>window.__contexts.at(-1).spaceId),undefined);
+  await first.page.reload();await first.page.locator("#messenger-shell:not([hidden])").waitFor();
+  assert.equal(new URL(first.page.url()).pathname,"/messenger/");
+  // Separate browser/account remains on launcher, workspace is independently usable.
+  assert.equal(await second.tile.isDisabled(),true);await second.page.locator('[data-service="workspace"]').click();await second.page.locator("#spaces-directory:not([hidden])").waitFor();
+  await second.page.locator('#services-launcher-button').click();await second.page.locator("#service-launcher:not([hidden])").waitFor();await second.ready(false);
+  await second.refresh("available",true);second.signOut();await second.tile.click();await second.page.locator("#login:not([hidden])").waitFor();assert.equal(new URL(second.page.url()).pathname,"/");
+  assert.deepEqual([...first.errors,...second.errors],[]);await first.ctx.close();await second.ctx.close();
+  console.log("PASS compiled launcher capability/recheck/offline/malformed/expired, fixed native restore, independent account/mobile workspace");
+} finally {await browser.close();}

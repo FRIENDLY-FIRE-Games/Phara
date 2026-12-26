@@ -1,4 +1,4 @@
-const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol,shell}=require("electron");
+const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol,shell,desktopCapturer}=require("electron");
 const fs=require("node:fs/promises");
 const path=require("node:path");
 const {spawn}=require("node:child_process");
@@ -9,6 +9,8 @@ const {SHELL_URL,verifyShell,verifyGuest,tabContext,validEmojiPNG}=require("./ip
 const {validateRelease,jsonResponse,downloadVerified}=require("./release.cjs");
 const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
 const Dock=require("./dock-layout.cjs");
+const {entryAllowed,verifyVoiceProof,createPermissionGate}=require("./voice-native.cjs");
+const {createDesktopCaptureBroker}=require("./voice-capture.cjs");
 
 app.setAppUserModelId("games.friendlyfire.phara");
 app.enableSandbox();
@@ -49,8 +51,25 @@ function notify(){
 }
 function persist(){return registry.save();}
 function persistContext(){void persist().catch(()=>setError("registry-write-failed"));}
-function configurePermissions(ses){
-  ses.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
+// Native media remains disabled in normal packaged clients until the isolated
+// packaged permission/monitor/multi-peer acceptance is completed. Explicit
+// spike flags are local environment switches, never remote page controls.
+const nativeMediaSpike=process.env.PHARA_NATIVE_MEDIA_SPIKE==="true";
+const desktopCaptureSpike=process.env.PHARA_DESKTOP_CAPTURE_SPIKE==="true";
+const voiceAllowed=entry=>entryAllowed(entry,activeEntry(),validated,closing||busy);
+const voiceVerify=(entry,input)=>verifyVoiceProof({entry,input,assertEntry:item=>{if(!voiceAllowed(item))throw Error("voice-untrusted-entry");},getCookie:item=>getSessionCookie(profile(item.server),item.server.origin)});
+const voiceGate=createPermissionGate({allowed:voiceAllowed,verify:voiceVerify,confirm:async(entry,kind)=>{const device=kind==="microphone"?"микрофон":"камеру";const reply=await dialog.showMessageBox(window,{type:"question",title:"Разрешение голосового канала",message:`Разрешить использовать ${device}?`,detail:`Сервер: ${entry.server.label}. Только для текущего голосового сеанса.`,buttons:["Разрешить","Отмена"],defaultId:1,cancelId:1});return reply.response===0;}});
+const captureBroker=createDesktopCaptureBroker({BrowserWindow,desktopCapturer,session,ipcMain,root:__dirname,enabled:desktopCaptureSpike,allowed:voiceAllowed,verify:voiceVerify,sendGuest:sendTo,parent:()=>window});
+function revokeNativeVoice(entry){voiceGate.clear(entry);captureBroker.invalidate(entry);sendTo(entry,"phara:voice-revoked");}
+function configurePermissions(ses,server){
+  ses.setPermissionRequestHandler(async(contents,permission,callback,details)=>{
+    // Never allow display-capture in a remote guest: legacy getUserMedia also
+    // uses this permission and could bypass a native source picker.
+    if(!nativeMediaSpike||!server||permission!=="media")return callback(false);
+    const entry=guestIds.get(contents?.id);if(!entry||entry.server!==server)return callback(false);
+    const p=voiceGate.consume(entry,permission,details);if(!p)return callback(false);
+    const generation=entry.documentGeneration;let approved=false;try{await voiceVerify(entry,p);approved=voiceAllowed(entry)&&entry.documentGeneration===generation;}catch{}callback(approved);
+  });
   ses.setPermissionCheckHandler(()=>false);
   ses.setDevicePermissionHandler?.(()=>false);
 }
@@ -65,7 +84,7 @@ function profile(server){
   let ses=profiles.get(key);
   if(!ses){
     ses=session.fromPartition(key);
-    configurePermissions(ses);
+    configurePermissions(ses,server);
     // Same-host/different-port servers are still separate browser profiles.
     ses.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>callback({cancel:!requestAllowed(details.url,server.origin,details.resourceType)}));
     profiles.set(key,ses);
@@ -142,7 +161,7 @@ function cancelPending(entry){
   if(entry.pending){clearTimeout(entry.pending.timer);entry.pending.resolve(false);entry.pending=null;}
 }
 function destroyEntry(entry){
-  cancelPending(entry);entries.delete(entry.tab.id);guestIds.delete(entry.contentsId);
+  revokeNativeVoice(entry);cancelPending(entry);entries.delete(entry.tab.id);guestIds.delete(entry.contentsId);
   if(window&&!window.isDestroyed())window.contentView.removeChildView(entry.view);
   const contents=entry.view.webContents;
   if(contents.isDestroyed())return Promise.resolve();
@@ -152,7 +171,7 @@ function openView(server,tab){
   if(entries.has(tab.id))return entries.get(tab.id);
   if(entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
   const view=new WebContentsView({webPreferences:{
-    preload:path.join(__dirname,"preload.cjs"),additionalArguments:[`--phara-guest-origin=${server.origin}`],session:profile(server),
+    preload:path.join(__dirname,"preload.cjs"),additionalArguments:[`--phara-guest-origin=${server.origin}`,`--phara-native-media-spike=${nativeMediaSpike?1:0}`,`--phara-desktop-capture-spike=${desktopCaptureSpike?1:0}`],session:profile(server),
     contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,webSecurity:true,
     allowRunningInsecureContent:false,webviewTag:false,backgroundThrottling:true,
   }});
@@ -162,7 +181,7 @@ function openView(server,tab){
   view.setBackgroundColor("#111317");view.setVisible(false);
   configureNavigation(contents,url=>sameOrigin(url,server.origin));
   contents.on("did-start-navigation",details=>{
-    if(details.isMainFrame&&!details.isSameDocument){entry.documentGeneration++;entry.ready=false;entry.context=undefined;entry.error="";cancelPending(entry);}
+    if(details.isMainFrame&&!details.isSameDocument){revokeNativeVoice(entry);entry.documentGeneration++;entry.ready=false;entry.context=undefined;entry.error="";cancelPending(entry);}
   });
   contents.on("dom-ready",()=>{entry.everLoaded=true;});
   contents.on("focus",()=>focusGuest(entry));
@@ -178,6 +197,7 @@ function openView(server,tab){
 }
 async function activate(server,tab){
   if(!entries.has(tab.id)&&entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
+  const previous=activeServer(),oldEntry=activeEntry();if(previous&&previous!==server){for(const item of entries.values())if(item.server===previous)revokeNativeVoice(item);}else if(oldEntry&&oldEntry.tab.id!==tab.id)captureBroker.invalidate(oldEntry);
   registry.activate(server,tab);errorCode="";await persist();
   let entry=entries.get(tab.id);
   if(!entry){
@@ -222,7 +242,7 @@ async function prepareEntries(list){
 function invalidateServer(server,source){
   epochs.set(server.id,epoch(server)+1);
   if(updater?.server===server)updater.controller.abort(new Error("session-expired"));
-  for(const item of entries.values())if(item.server===server){if(item.context?.emojiPNG)delete item.context.emojiPNG;if(item!==source)sendTo(item,"phara:session-invalidated");}
+  for(const item of entries.values())if(item.server===server){revokeNativeVoice(item);if(item.context?.emojiPNG)delete item.context.emojiPNG;if(item!==source)sendTo(item,"phara:session-invalidated");}
   notify();
 }
 async function runExclusive(action){
@@ -316,9 +336,9 @@ ipcMain.on("phara:theme",(event,theme)=>{
 });
 ipcMain.on("phara:tab-context",(event,input)=>{
   const entry=maybeGuest(event);if(!entry)return;
-  let context;try{context=tabContext(input);}catch{return;}
+  let context;try{context=tabContext(input,event.senderFrame.url);}catch{return;}
   const imageChanged=entry.context?.emojiPNG!==context.emojiPNG;
-  entry.context=context;
+  entry.context=context;if(!context.signedIn){revokeNativeVoice(entry);}
   // While signed out preserve the last safe workspace route for re-login; the displayed tab is still a login tab.
   const title=context.signedIn?(context.title||"Новое пространство"):"Вход",emoji=context.signedIn?context.emoji:"";
   const spaceId=context.signedIn?context.spaceId:entry.tab.spaceId;
@@ -359,6 +379,10 @@ ipcMain.handle("phara:open-external",async(event,raw)=>{
     return true;
   }catch{return false;}finally{externalPrompt=false;}
 });
+ipcMain.handle("phara:voice-arm",async(event,kind,input)=>{const entry=guest(event);return nativeMediaSpike?voiceGate.arm(entry,kind,input):false;});
+ipcMain.handle("phara:screen-start",async(event,input)=>captureBroker.start(guest(event),input));
+ipcMain.handle("phara:screen-signal",(event,id,message)=>captureBroker.signal(guest(event),id,message));
+ipcMain.handle("phara:screen-stop",(event,id)=>captureBroker.stop(guest(event),id));
 ipcMain.handle("phara:info",event=>{guest(event);return {platform:"windows",version:currentVersion,build:currentBuild};});
 ipcMain.handle("phara:install",async(event,version,requestId)=>{
   const entry=guest(event),server=entry.server;

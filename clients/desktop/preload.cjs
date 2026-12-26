@@ -29,6 +29,24 @@ if(expected && location.origin===expected && location.protocol==="https:" && pro
       finally { ipcRenderer.removeListener("phara:install-progress",listener); }
     },
   }));
+  // Native media receives no source IDs and can be requested only from an
+  // actual click in this exact assigned main frame. Normal release flags off.
+  const mediaSpike=process.argv?.includes("--phara-native-media-spike=1")===true;
+  const captureSpike=process.argv?.includes("--phara-desktop-capture-spike=1")===true;
+  let screenSignal,screenEnded,voiceRevoked;
+  ipcRenderer.on("phara:voice-revoked",()=>{try{voiceRevoked?.();}catch{}});
+  ipcRenderer.on("phara:screen-signal",(_event,id,message)=>{if(typeof id==="string"&&idPattern.test(id))try{screenSignal?.(id,message);}catch{}});
+  ipcRenderer.on("phara:screen-ended",(_event,id,reason)=>{if(typeof id==="string"&&idPattern.test(id))try{screenEnded?.(id,typeof reason==="string"?reason.slice(0,80):"capture-ended");}catch{}});
+  contextBridge.exposeInMainWorld("pharaMedia",Object.freeze({
+    mediaAvailable:mediaSpike,screenAvailable:captureSpike,
+    arm:(kind,input)=>mediaSpike&&["microphone","camera"].includes(kind)&&navigator.userActivation?.isActive===true?ipcRenderer.invoke("phara:voice-arm",kind,input):Promise.resolve(false),
+    startScreen:input=>captureSpike&&navigator.userActivation?.isActive===true?ipcRenderer.invoke("phara:screen-start",input):Promise.reject(new Error("capture-unavailable")),
+    sendScreenSignal:(id,message)=>captureSpike&&typeof id==="string"&&idPattern.test(id)?ipcRenderer.invoke("phara:screen-signal",id,message):Promise.resolve(false),
+    stopScreen:id=>captureSpike&&typeof id==="string"&&idPattern.test(id)?ipcRenderer.invoke("phara:screen-stop",id):Promise.resolve(false),
+    onScreenSignal:handler=>{if(typeof handler==="function")screenSignal=handler;},
+    onScreenEnded:handler=>{if(typeof handler==="function")screenEnded=handler;},
+    onRevoked:handler=>{if(typeof handler==="function")voiceRevoked=handler;}
+  }));
   let prepareLeave, invalidated, checkUpdates;
   ipcRenderer.on("phara:prepare-leave",async (_event,id)=>{
     if(typeof id!=="string"||!idPattern.test(id))return;
@@ -41,7 +59,7 @@ if(expected && location.origin===expected && location.protocol==="https:" && pro
   contextBridge.exposeInMainWorld("pharaShell",Object.freeze({
     reportContext:context=>{
       if(!context||typeof context.signedIn!=="boolean")return;
-      ipcRenderer.send("phara:tab-context",{signedIn:context.signedIn,...(context.signedIn&&context.service==="launcher"?{service:"launcher"}:{}),spaceId:Number.isSafeInteger(context.spaceId)?context.spaceId:undefined,
+      ipcRenderer.send("phara:tab-context",{signedIn:context.signedIn,...(context.signedIn&&["launcher","messenger"].includes(context.service)?{service:context.service}:{}),spaceId:Number.isSafeInteger(context.spaceId)?context.spaceId:undefined,
         title:typeof context.title==="string"?context.title.slice(0,400):undefined,emoji:typeof context.emoji==="string"?context.emoji.slice(0,64):undefined,
         emojiPNG:typeof context.emojiPNG==="string"&&context.emojiPNG.length<=8192?context.emojiPNG:undefined});
     },

@@ -48,12 +48,34 @@ jobs:
 
       - name: Go tests and vet
         run: |
+          for database in phara_platform_fixture phara_messenger_fixture; do
+            docker run --rm --network host -e PGPASSWORD=fixture postgres:17.12 createdb -h 127.0.0.1 -U phara "$database"
+          done
           source deploy/load/self-hosted-go-cache.sh
           phara_go_run --rm --network host \
             -v "$GITHUB_WORKSPACE:/src" -w /src \
             -e PHARA_TEST_TASKS_DATABASE_URL=postgres://phara:fixture@127.0.0.1:5432/phara_tasks_fixture?sslmode=disable \
+            -e PHARA_TEST_PLATFORM_DATABASE_URL=postgres://phara:fixture@127.0.0.1:5432/phara_platform_fixture?sslmode=disable \
+            -e PHARA_TEST_MESSENGER_DATABASE_URL=postgres://phara:fixture@127.0.0.1:5432/phara_messenger_fixture?sslmode=disable \
             golang:1.27-bookworm \
             sh -ec 'go test ./... && go vet ./...'
+
+      - name: Isolated platform and messenger Compose contracts
+        shell: bash
+        env:
+          PHARA_PLATFORM_COMPOSE_FIXTURE: "1"
+        run: |
+          source deploy/load/self-hosted-go-cache.sh
+          phara_npm_ci deploy/load
+          browser="$(command -v google-chrome || command -v chromium || true)"
+          if [ -n "$browser" ]; then
+            export PHARA_LOAD_BROWSER="$browser"
+          elif [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            bash deploy/load/install-self-hosted-browser.sh
+          else
+            npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+          fi
+          bash deploy/load/platform-compose.sh
 
       - name: Encrypted recovery, migration and browser workspace smoke
         shell: bash
@@ -169,6 +191,8 @@ jobs:
           docker rm -f phara-legacy-ci >/dev/null
 
           phara_npm_ci deploy/load
+          # Component fixtures bundle the actual web source through esbuild.
+          phara_npm_ci web
           browser="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$browser" ]; then
             export PHARA_LOAD_BROWSER="$browser"
@@ -190,6 +214,15 @@ jobs:
             node deploy/load/workspace-session.mjs
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/native-shell.mjs
+          mkdir -m 700 "$fixture_dir/launcher-dist"
+          docker cp phara-workspace-ci:/app/web/dist/. "$fixture_dir/launcher-dist"
+          PHARA_LOCAL_SYNTHETIC=1 PHARA_MESSENGER_STATIC_DIST="$fixture_dir/launcher-dist" node deploy/load/service-launcher.mjs
+          PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-navigation.mjs
+          PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-chat.mjs
+          PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-receipts.mjs
+          PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-actions.mjs
+          node deploy/load/messenger-actions-component.mjs
+          PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-voice-ui.mjs
 
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/collaboration.mjs

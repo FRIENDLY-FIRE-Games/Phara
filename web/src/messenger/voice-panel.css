@@ -1,0 +1,25 @@
+.messenger-voice-panel { display:grid; gap:.75rem; min-width:0; padding:1rem; }
+.messenger-voice-status { font-weight:600; }
+.messenger-voice-notice:empty { display:none; }
+.messenger-voice-notice { color:var(--danger,#ef7770); }
+.messenger-voice-controls { display:flex; flex-wrap:wrap; gap:.4rem; justify-content:center; }
+.messenger-voice-controls button { min-height:2.4rem; }
+.messenger-voice-devices { display:flex; flex-wrap:wrap; gap:.75rem; }
+.messenger-voice-devices[hidden] { display:none; }
+.messenger-voice-devices label { display:grid; gap:.3rem; min-width:0; }
+.messenger-voice-devices select { max-width:100%; }
+.messenger-voice-people { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:.65rem; min-width:0; }
+.messenger-voice-tile { display:grid; gap:.35rem; padding:.55rem; background:var(--surface-2,#23252a); border-radius:.65rem; min-width:0; }
+.messenger-voice-tile.is-speaking { outline:2px solid var(--accent,#ee8b37); }
+.messenger-voice-tile-media { display:grid; place-items:center; min-height:7rem; overflow:hidden; border-radius:.4rem; position:relative; background:var(--surface,#17191d); }
+.messenger-voice-avatar { display:grid; place-items:center; width:3.75rem; height:3.75rem; border-radius:50%; background:var(--accent,#ee8b37); color:#17191d;font-size:1.75rem;font-weight:650; }
+.messenger-voice-tile-media:has(video) .messenger-voice-avatar { display:none; }
+.messenger-voice-video { width:100%; max-height:18rem; object-fit:contain; background:#141519; }
+.messenger-voice-tile-name { display:flex; justify-content:space-between;align-items:center;gap:.4rem; }
+.messenger-voice-tile-name strong { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.messenger-voice-tile small { opacity:.75; }
+.messenger-voice-tile-menu { display:grid;gap:.35rem; }
+.messenger-voice-tile-menu[hidden] { display:none; }
+.messenger-voice-tile-menu label { display:grid;grid-template-columns:1fr auto;align-items:center; }
+.messenger-voice-tile-menu input[type=range] { grid-column:1 / -1;width:100%; }
+.messenger-voice-stream-host:empty { display:none; }

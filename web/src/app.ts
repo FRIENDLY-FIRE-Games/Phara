@@ -7,7 +7,7 @@ import { setupDocumentSearch } from "./document-search.js";
 import { setupCLIAccess } from "./cli-access.js";
 import { setupAudit } from "./audit.js";
 import { setupWorkspaceView, type View } from "./workspace-view.js";
-import { launcherRequested, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
+import { launcherRequested, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
@@ -111,6 +111,7 @@ function show(view: HTMLElement) {
     sessionEpoch++;
     confirmedAccount = undefined;
     verifiedSession = false;
+    serviceLauncher.clear();
     restoringWorkspace = false;
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     settingsPages.clear();
@@ -157,6 +158,7 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
     headers: sessionCheck ? headers : nativeSessionHeaders(headers),
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
+    redirect: route === "/api/platform/services" ? "error" : undefined,
     signal: AbortSignal.timeout(10000),
   });
   const data = await response.json().catch(error => { if(response.ok) throw error; return {error:[401,403].includes(response.status)?"auth":"request-failed"}; });
@@ -187,6 +189,7 @@ window.addEventListener("phara-open-rich-task",event=>{
 const clientUpdates = setupClientUpdates(api, () => library.canLeave());
 const workspace = setupWorkspaceView(view => {
   nativeShell.setService(view === "launcher" ? "launcher" : "workspace");
+  if (view === "launcher") serviceLauncher.refresh(); else serviceLauncher.clear();
   if (view === "account-settings") clientUpdates.openSettings();
   if (view === "profile") profileIdentity.open();
   if (view === "system-console") settingsPages.openConsole();
@@ -194,7 +197,16 @@ const workspace = setupWorkspaceView(view => {
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
 });
-setupServiceLauncher(() => { workspace.open("spaces-directory", true); rememberWorkspace(); });
+const launcherActive = () => verifiedSession && Number.isSafeInteger(confirmedAccount) && !!confirmedAccount && !account.hidden && account.dataset.activeView === "launcher";
+const serviceLauncher = setupServiceLauncher(
+  () => { workspace.open("spaces-directory", true); rememberWorkspace(); },
+  () => api<unknown>("/api/platform/services"), launcherActive,
+  () => location.assign(messengerRoute(location.search, nativeShell.available)),
+);
+window.addEventListener("focus", serviceLauncher.refresh);
+window.addEventListener("online", serviceLauncher.refresh);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) serviceLauncher.refresh(); });
+window.setInterval(() => { if (!document.hidden) serviceLauncher.refresh(); }, 60000);
 document.querySelector<HTMLButtonElement>("#services-launcher-button")!.addEventListener("click", () => {
   const epoch = sessionEpoch;
   void prepareCurrentTab().then(allowed => {
@@ -364,6 +376,7 @@ async function loadAccount() {
   const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile }>("session");
   if (recoveryToken || activationToken) return;
   sessionEpoch++;
+  serviceLauncher.clear();
   verifiedSession = true;
   confirmedAccount = session.accountId;
   bindNativeAccount(session.accountId);

@@ -15,9 +15,9 @@ final class NativeRegistry {
         final String id;
         long spaceId;
         String title="Новая вкладка",emoji="";
-        boolean directory,launcher;
+        boolean directory,launcher,messenger;
         Tab(String id) {this.id=id;}
-        String route() { return (launcher ? "/?nativeTab=new&service=launcher&" : spaceId>0 ? "/?space="+spaceId+"&" : directory ? "/?nativeTab=new&" : "/?")+"nativeInstance="+id; }
+        String route() { return NativeProtocol.tabRoute(id,spaceId,directory,launcher,messenger); }
     }
     static final class Server {
         final String id,origin,profile;
@@ -66,7 +66,7 @@ final class NativeRegistry {
                     if(!ServerAddress.validId(tabId)||!ids.add(tabId))throw new IllegalArgumentException();
                     Tab tab=new Tab(tabId);tab.spaceId=Math.max(0,item.optLong("spaceId",0));
                     tab.title=ServerProbe.label(item.optString("title"),"Новая вкладка");tab.emoji=boundedEmoji(item.optString("emoji"));
-                    tab.directory=item.optBoolean("directory");tab.launcher="launcher".equals(item.optString("service"));if(tab.launcher){tab.spaceId=0;tab.title="Приложения";tab.emoji="";}server.tabs.add(tab);
+                    tab.directory=item.optBoolean("directory");tab.launcher="launcher".equals(item.optString("service"));tab.messenger="messenger".equals(item.optString("service"));if(tab.messenger){tab.spaceId=0;tab.title="Мессенджер";tab.emoji="";}if(tab.launcher){tab.spaceId=0;tab.title="Приложения";tab.emoji="";}server.tabs.add(tab);
                 }
                 server.activeTab=row.optString("activeTab");server.selected();servers.add(server);
             }
@@ -94,7 +94,7 @@ final class NativeRegistry {
             JSONArray array=new JSONArray();
             for(Server s:servers) {
                 JSONArray tabs=new JSONArray();
-                for(Tab t:s.tabs)tabs.put(new JSONObject().put("id",t.id).put("spaceId",t.spaceId).put("title",t.title).put("emoji",t.emoji).put("directory",t.directory).put("service",t.launcher?"launcher":"workspace"));
+                for(Tab t:s.tabs)tabs.put(new JSONObject().put("id",t.id).put("spaceId",t.spaceId).put("title",t.title).put("emoji",t.emoji).put("directory",t.directory).put("service",t.messenger?"messenger":t.launcher?"launcher":"workspace"));
                 array.put(new JSONObject().put("id",s.id).put("origin",s.origin).put("profile",s.profile).put("label",s.label).put("activeTab",s.activeTab).put("tabs",tabs));
             }
             JSONObject data=new JSONObject().put("schemaVersion",1).put("servers",array).put("active",active).put("deletePending",new JSONArray(deletePending)).put("legacyClearPending",legacyClearPending);

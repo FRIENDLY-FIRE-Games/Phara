@@ -1,0 +1,48 @@
+{
+    log {
+        format filter {
+            wrap json
+            fields {
+                request>headers>X-Phara-Capability delete
+                request>headers>X-Phara-Gateway-Key delete
+                request>headers>X-Forwarded-Uri delete
+                request>uri query {
+                    delete access_token
+                    delete phara_client_id
+                    delete join_request
+                    delete sid
+                    delete device_model
+                    delete os_version
+                    delete browser_version
+                }
+            }
+        }
+    }
+}
+
+{$PHARA_SITE} {
+    route {
+        request_header -X-Phara-Capability
+        request_header -X-Phara-Gateway-Key
+        @internal path /internal /internal/*
+        respond @internal 404
+        @registry path /api/platform/services /api/platform/v1/services /api/platform/v1/service-session
+        handle @registry {
+            reverse_proxy platform:8080
+        }
+        handle /api/messenger/* {
+            route {
+                forward_auth platform:8080 {
+                    uri /internal/platform/ticket
+                    header_up X-Phara-Gateway-Key {$PHARA_GATEWAY_KEY}
+                    copy_headers X-Phara-Capability
+                }
+                reverse_proxy messenger:8080 {
+                    header_down -X-Phara-Capability
+                }
+            }
+        }
+        # The launcher owns the browser shell. Real chat routes/UI arrive in C/D.
+        reverse_proxy app:8080
+    }
+}

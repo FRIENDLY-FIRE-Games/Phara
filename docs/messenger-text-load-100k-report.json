@@ -1,0 +1,172 @@
+{
+  "cpuLogical": 24,
+  "cyclesPerUser": 16,
+  "dbSizeBytes": 120379059,
+  "fixtureMessages": 100000,
+  "fixtureUsers": 50,
+  "goVersion": "go1.27.5",
+  "historyValidatedRows": 500,
+  "missedSemanticAttempts": 0,
+  "mixedAttempts": 850,
+  "mixedErrors": 0,
+  "mixedOpsPerSecond": 165.25064040941564,
+  "mixedWallSeconds": 5.1437017,
+  "operations": {
+    "context": {
+      "count": 100,
+      "errors": 0,
+      "ok": 100,
+      "p50Ms": 2.2292,
+      "p95Ms": 257.4418,
+      "p99Ms": 280.8784,
+      "maxMs": 295.7548,
+      "responseBytes": 21750
+    },
+    "history": {
+      "count": 100,
+      "errors": 0,
+      "ok": 100,
+      "p50Ms": 16.1989,
+      "p95Ms": 67.4574,
+      "p99Ms": 70.0693,
+      "maxMs": 70.0693,
+      "responseBytes": 2549400
+    },
+    "reaction": {
+      "count": 100,
+      "errors": 0,
+      "ok": 100,
+      "p50Ms": 1.0537,
+      "p95Ms": 5.2178,
+      "p99Ms": 6.3124,
+      "maxMs": 6.4795,
+      "responseBytes": 0
+    },
+    "read": {
+      "count": 100,
+      "errors": 0,
+      "ok": 100,
+      "p50Ms": 4.85,
+      "p95Ms": 33.4814,
+      "p99Ms": 64.3783,
+      "maxMs": 65.3585,
+      "responseBytes": 0
+    },
+    "search": {
+      "count": 100,
+      "errors": 0,
+      "ok": 100,
+      "p50Ms": 150.715,
+      "p95Ms": 285.705,
+      "p99Ms": 292.0788,
+      "maxMs": 296.2605,
+      "responseBytes": 1312150
+    },
+    "send": {
+      "count": 100,
+      "errors": 0,
+      "ok": 100,
+      "p50Ms": 6.2411,
+      "p95Ms": 15.1399,
+      "p99Ms": 17.3101,
+      "maxMs": 21.5343,
+      "responseBytes": 54650
+    },
+    "send_retry": {
+      "count": 100,
+      "errors": 0,
+      "ok": 100,
+      "p50Ms": 2.0759,
+      "p95Ms": 4.3893,
+      "p99Ms": 5.2242,
+      "maxMs": 5.2242,
+      "responseBytes": 54550
+    },
+    "ticket": {
+      "count": 50,
+      "errors": 0,
+      "ok": 50,
+      "p50Ms": 5.6706,
+      "p95Ms": 8.2834,
+      "p99Ms": 67.9967,
+      "maxMs": 67.9967,
+      "responseBytes": 0
+    },
+    "unread": {
+      "count": 100,
+      "errors": 0,
+      "ok": 100,
+      "p50Ms": 221.8298,
+      "p95Ms": 321.0209,
+      "p99Ms": 340.4237,
+      "maxMs": 344.9253,
+      "responseBytes": 13468
+    },
+    "ws_live_created_to_receive": {
+      "count": 24,
+      "errors": 0,
+      "ok": 24,
+      "p50Ms": 3.4818,
+      "p95Ms": 5.1805,
+      "p99Ms": 7.1077,
+      "maxMs": 7.1077,
+      "responseBytes": 2260
+    },
+    "ws_publish_http": {
+      "count": 15,
+      "errors": 0,
+      "ok": 15,
+      "p50Ms": 3.8492,
+      "p95Ms": 8.8319,
+      "p99Ms": 8.8319,
+      "maxMs": 8.8319,
+      "responseBytes": 7913
+    },
+    "ws_replay_created_to_receive": {
+      "count": 3,
+      "errors": 0,
+      "ok": 3,
+      "p50Ms": 5.2542,
+      "p95Ms": 7.8372,
+      "p99Ms": 7.8372,
+      "maxMs": 7.8372,
+      "responseBytes": 285
+    }
+  },
+  "paceMs": 250,
+  "peakGoHeapBytes": 14040856,
+  "peakGoRuntimeSysBytes": 36227320,
+  "persistedUniqueSends": 100,
+  "plannedSemanticAttempts": 800,
+  "poolMaxConns": 4,
+  "scope": "synthetic loopback in-process HTTP/WS + restricted PostgreSQL; Go heap includes server and harness, not PostgreSQL RSS; latency percentiles successful requests only; no production or workspace parallel comparison",
+  "seedMs": 5913.7312,
+  "semanticAttempts": 800,
+  "ws": {
+    "devices": 2,
+    "liveExpectedPerDevice": 12,
+    "liveReceivedA": 12,
+    "liveReceivedB": 12,
+    "offlineExpected": 3,
+    "offlineReplayed": 3,
+    "restart": true,
+    "resumedCursor": 60316
+  },
+  "wsErrors": 0,
+  "runProfile": {
+    "implementationCommit": "44ba6d33ed5b67d4cdd770c1ea0cab645ce63a85a6bf70e4e0b7fe8d397173cc",
+    "host": "Windows; AMD Ryzen 7 8840HX; 24 logical CPUs",
+    "availableMemoryGiB": 20.63,
+    "goMaxProcs": 4,
+    "pgMajor": 17,
+    "pgSharedBuffersMiB": 32,
+    "pgMaxConnections": 35,
+    "pgWorkMemMiB": 2,
+    "pgMaintenanceWorkMemMiB": 32,
+    "pgParallelWorkers": 0,
+    "suiteSeconds": 19.45,
+    "loadSubtestSeconds": 12.05,
+    "result": "PASS; exact fixture stopped",
+    "caveat": "Finite same-host synthetic text-only; not production concurrent workspace/voice or end-to-end network benchmark"
+  }
+}

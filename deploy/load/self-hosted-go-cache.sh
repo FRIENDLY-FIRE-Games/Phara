@@ -2,7 +2,7 @@
 # Source in CI only. Hosted calls keep their original commands; the isolated
 # guest consumes the exact reviewed public-only cache, never a host mount.
 phara_go_cache_root=/opt/phara-public-go
-phara_go_cache_manifest_sha=bc1e26ddd0df112f18d80a1c58093323950d01383af942c883e1db0d987ca065
+phara_go_cache_manifest_sha=9937a9c9d18500dffba1fa9e439c1889d3a2cc683351e31a991967b37db7d812
 
 phara_verify_go_cache() {
   local root=$phara_go_cache_root
@@ -13,7 +13,7 @@ phara_verify_go_cache() {
   # Only the sealed public seed is accepted, not a mutable checkout/cache.
   if [[ $(stat -c %u "$root") != 0 ]] ||
      [[ -n $(find "$root" \( -type l -o ! -user root -o -perm /022 \) -print -quit) ]] ||
-     [[ $(find "$root" -type f | wc -l) != 381 ]] ||
+     [[ $(find "$root" -type f | wc -l) != 384 ]] ||
      ! printf '%s  %s\n' "$phara_go_cache_manifest_sha" "$root/SHA256SUMS" | sha256sum --check --status; then
     echo '::error title=Public Go cache::Reviewed cache inventory or permissions changed'
     return 1
@@ -89,8 +89,9 @@ phara_npm_ci() {
 }
 
 # CI-only transport overlay for exact current and historical Dockerfiles. The
-# source checkout is not modified: two known Go instructions receive the same
+# source checkout is not modified: exact Go instructions receive the same
 # read-only public BuildKit context; one npm instruction gets a scoped proxy.
+# Platform/messenger builds are an optional exact pair (legacy source has neither).
 # Require each line exactly once, fail closed
 # on a changed Dockerfile. Hosted/prod Dockerfiles and commands stay unchanged.
 phara_go_build() {
@@ -110,8 +111,11 @@ phara_go_build() {
     $0 == "RUN npm ci --ignore-scripts --no-audit --no-fund" { print $0 " --registry=https://registry.npmjs.org/ --https-proxy=" npm_proxy " --noproxy= --strict-ssl=true --maxsockets=4"; npm++; next }
     $0 == "RUN go mod download" { print mount "go mod download"; download++; next }
     $0 == "RUN CGO_ENABLED=0 go build -trimpath -o /build/phara ./cmd/phara" { print mount "CGO_ENABLED=0 go build -mod=readonly -trimpath -o /build/phara ./cmd/phara"; build++; next }
+    $0 == "RUN CGO_ENABLED=0 go build -trimpath -o /build/phara-platform ./cmd/phara-platform" { print mount "CGO_ENABLED=0 go build -mod=readonly -trimpath -o /build/phara-platform ./cmd/phara-platform"; platform++; next }
+    $0 == "RUN CGO_ENABLED=0 go build -trimpath -o /build/phara-messenger ./cmd/phara-messenger" { print mount "CGO_ENABLED=0 go build -mod=readonly -trimpath -o /build/phara-messenger ./cmd/phara-messenger"; messenger++; next }
+    /(^|[[:space:]])go[[:space:]]+build([[:space:]]|$)/ { unknown++; next }
     { print }
-    END { if (npm != 1 || download != 1 || build != 1) exit 1 }
+    END { if (npm != 1 || download != 1 || build != 1 || unknown || platform != messenger || platform > 1 || messenger > 1) exit 1 }
   ' "$context/Dockerfile" > "$temp"; then
     rm -f -- "$temp"
     echo '::error title=Public Go cache::Dockerfile reviewed Go/npm instructions changed; no unsafe fallback'

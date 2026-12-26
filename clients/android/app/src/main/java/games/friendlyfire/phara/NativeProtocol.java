@@ -5,6 +5,18 @@ final class NativeProtocol {
     static boolean validFrame(String expected,String source,String current,boolean main){
         return main&&ServerAddress.sameOrigin(expected,source)&&ServerAddress.sameOrigin(expected,current);
     }
+    static boolean messengerFrame(String origin,String url,boolean main){
+        if(!main||!ServerAddress.sameOrigin(origin,url))return false;
+        try{String path=java.net.URI.create(url).getRawPath();return "/messenger".equals(path)||"/messenger/".equals(path);}catch(Exception e){return false;}
+    }
+    static boolean messengerContext(String origin,String url,boolean main,boolean signedIn,String service){
+        if(!main||!ServerAddress.sameOrigin(origin,url))return false;
+        return !signedIn||messengerFrame(origin,url,true)=="messenger".equals(service);
+    }
+    static String tabRoute(String id,long spaceId,boolean directory,boolean launcher,boolean messenger){
+        if(!ServerAddress.validId(id))throw new IllegalArgumentException("invalid-tab");
+        return (messenger?"/messenger/?":launcher?"/?nativeTab=new&service=launcher&":spaceId>0?"/?space="+spaceId+"&":directory?"/?nativeTab=new&":"/?")+"nativeInstance="+id;
+    }
     static String sessionCookie(String raw){
         if(raw==null)return null;
         String found=null;

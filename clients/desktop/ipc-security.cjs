@@ -28,8 +28,11 @@ function validEmojiPNG(value){
   }
   return false;
 }
-function tabContext(value){
+function tabContext(value,currentURL){
   if(!value||typeof value!=="object"||typeof value.signedIn!=="boolean")throw new Error("invalid-context");
+  let messenger=false;try{messenger=["/messenger","/messenger/"].includes(new URL(currentURL).pathname);}catch{}
+  if(value.signedIn&&value.service==="messenger"){if(!messenger)throw new Error("invalid-messenger-context");return {signedIn:true,service:"messenger",spaceId:null,title:"Мессенджер",emoji:""};}
+  if(value.signedIn&&messenger)throw new Error("invalid-messenger-context");
   if(value.signedIn&&value.service==="launcher")return {signedIn:true,service:"launcher",spaceId:null,title:"Приложения",emoji:""};
   return {signedIn:value.signedIn,spaceId:value.signedIn&&safeSpace(value.spaceId)?value.spaceId:null,
     title:value.signedIn?cleanText(value.title,100):"",emoji:value.signedIn?cleanText(value.emoji,16):"",
