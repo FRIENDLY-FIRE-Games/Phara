@@ -25,6 +25,9 @@
     },
     "files": [
       "main.cjs",
+      "native-ui.cjs",
+      "build/native-ui-mode.json",
+      "build/native-ui/**/*",
       "preload.cjs",
       "release.cjs",
       "registry.cjs",
