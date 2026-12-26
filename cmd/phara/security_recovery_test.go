@@ -90,7 +90,7 @@ func verifyAccountRecoverySecurity(t *testing.T, ctx context.Context, db *pgxpoo
 	request("POST", "/api/auth/password-reset/complete", fmt.Sprintf(`{"token":%q,"password":"new synthetic password 1234","confirmation":"new synthetic password 1234"}`, recovery), "", "", 200)
 	request("GET", "/api/auth/session", "", session, "", 401)
 	exchange(pending, 401)
-	request("POST", "/api/v1/auth/revoke", "{}", "", credential.Token, 401)
+	request("GET", "/api/v1/spaces/1/tasks", "", "", credential.Token, 401)
 	var count int
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM phara_cli_connections WHERE account_id=$1`, id).Scan(&count); err != nil || count != 0 {
 		t.Fatal("recovery must revoke CLI connections", count, err)
