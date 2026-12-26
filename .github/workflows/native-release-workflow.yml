@@ -326,6 +326,8 @@ jobs:
           set -euo pipefail
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
           tag="v$PHARA_VERSION"
+          # Only the owner can create release tags; CI must never create or move them.
+          gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" | jq -e --arg sha "$RELEASE_SHA" '.object.type == "commit" and .object.sha == $sha' >/dev/null
           if gh release view "$tag" --json tagName >/dev/null 2>&1; then echo 'Release version already exists; use a new run.' >&2; exit 1; fi
           latest=$(gh release list --limit 30 --json tagName,isDraft,isPrerelease --jq '[.[] | select(.isDraft == false and .isPrerelease == false) | .tagName | select(test("^v1[.]0[.][0-9]+$"))] | .[]' | sed 's/^v1[.]0[.]//' | sort -n | tail -1)
           if [[ -n "$latest" ]] && ((latest >= PHARA_BUILD_NUMBER)); then echo 'Do not publish an older client release.' >&2; exit 1; fi
@@ -333,7 +335,7 @@ jobs:
           (cd release && sha256sum -c SHA256SUMS)
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
           gh release create "$tag" release/Phara-Setup.exe release/Phara.apk release/latest.json release/SHA256SUMS \
-            --target "$RELEASE_SHA" --title "Phara $PHARA_VERSION" \
+            --verify-tag --title "Phara $PHARA_VERSION" \
             --notes "Windows and Android packages for the successfully deployed web commit $RELEASE_SHA." --latest
       - name: Publish authenticated update mirror over existing VPS SSH
         env:

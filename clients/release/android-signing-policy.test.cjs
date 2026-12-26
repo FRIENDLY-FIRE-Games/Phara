@@ -36,4 +36,6 @@ test("publish depends on protected signer and verifies its exact APK before rele
   assert.match(publish,/needs\.android-sign\.outputs\.apk_sha/);assert.match(publish,/APK_SHA  release\/Phara\.apk/);
   assert.ok(publish.indexOf("APK_SHA  release/Phara.apk")<publish.indexOf("gh release create"));
   assert.match(publish,/git\/ref\/heads\/main/);
+  assert.match(publish,/git\/ref\/tags\/\$tag/);assert.match(publish,/\.object\.type == "commit" and \.object\.sha == \$sha/);
+  assert.match(publish,/--verify-tag/);assert.doesNotMatch(publish,/--target "\$RELEASE_SHA"/);
 });
