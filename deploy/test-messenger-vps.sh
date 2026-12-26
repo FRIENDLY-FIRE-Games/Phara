@@ -27,7 +27,7 @@ done
 case $1 in
  config) if [[ $2 == --hash ]]; then shift 2;for name in "$@"; do echo "$name fixture-hash";done;fi;;
  ps) [[ "$*" == *caddy* ]] && echo fixture-caddy || echo fixture-app;;
- run) if [[ "$*" == *'migrate scope' ]]; then echo "$MOCK_SCOPE"; elif [[ "$*" == *'messenger-backup status' && ${MOCK_BACKUP_FAIL:-0} == 1 ]]; then exit 1;fi;;
+ run) if [[ "$*" == *'migrate scope' ]]; then echo "$MOCK_SCOPE"; elif [[ ( "$*" == *'messenger-backup status' || "$*" == *'messenger-local-backup status' ) && ${MOCK_BACKUP_FAIL:-0} == 1 ]]; then exit 1;fi;;
  up) if [[ "$*" == *'--force-recreate caddy'* ]]; then if [[ $mode == messenger ]]; then echo "$MOCK_ROOT/deploy/Caddyfile.messenger" > "$MOCK_MOUNT";else echo "$MOCK_ROOT/deploy/Caddyfile" > "$MOCK_MOUNT";fi;fi;;
  stop) :;;
  *) echo "Unexpected synthetic Docker operation: $1" >&2;exit 1;;
@@ -61,6 +61,9 @@ chmod +x "$work/bin/docker" "$work/bin/curl" "$work/bin/flock" "$work/bin/awk"
 if [[ ${MSYSTEM:-} == MINGW* || $(uname -s) == MINGW* || $(uname -s) == MSYS* ]]; then
  cat > "$work/bin/stat" <<'MOCK'
 #!/usr/bin/env bash
+if [[ $1 == -c && $2 == '%u:%g:%a' && $3 == -- && $4 == .messenger-backups && -d $4 && ! -L $4 ]]; then
+ printf '10001:10001:700\n'; exit 0
+fi
 [[ $1 == -c && $2 == '%u:%a' && $3 == -- && -f $4 && ! -L $4 ]]
 printf '%s:600\n' "$(id -u)"
 MOCK
@@ -69,6 +72,16 @@ MOCK
 exec python "$@"
 MOCK
  chmod +x "$work/bin/stat" "$work/bin/python3"
+else
+ export MOCK_REAL_STAT=$(command -v stat)
+ cat > "$work/bin/stat" <<'MOCK'
+#!/usr/bin/env bash
+if [[ $1 == -c && $2 == '%u:%g:%a' && $3 == -- && $4 == .messenger-backups && -d $4 && ! -L $4 ]]; then
+ printf '10001:10001:700\n'; exit 0
+fi
+exec "$MOCK_REAL_STAT" "$@"
+MOCK
+ chmod +x "$work/bin/stat"
 fi
 export PATH="$work/bin:$PATH"
 mkdir -p "$root/deploy" "$root/client-releases"
@@ -146,6 +159,32 @@ bash deploy/messenger-vps.sh disable
 printf 'PHARA_BACKUP_PREFIX=fixture/messenger\n' > .backup.env
 if bash deploy/messenger-vps.sh backup-status; then exit 1; fi
 rm -f -- .backup.env
+# Local is explicit, never a fallback for malformed/failed S3. Separate local
+# service must be selected only after the fixed storage/recipients preflight.
+: > "$MOCK_LOG"
+printf 'PHARA_MESSENGER_BACKUP_BACKEND=local\nPHARA_BACKUP_PREFIX=fixture/messenger\n' > .messenger-backup.env
+if bash deploy/messenger-vps.sh backup-status; then exit 1; fi
+! grep -Eq 'run .*messenger.*backup status' "$MOCK_LOG"
+printf 'PHARA_MESSENGER_BACKUP_BACKEND=other\n' > .messenger-backup.env
+if bash deploy/messenger-vps.sh backup-status; then exit 1; fi
+printf 'PHARA_MESSENGER_BACKUP_BACKEND=local\n' > .messenger-backup.env
+if bash deploy/messenger-vps.sh backup-status; then exit 1; fi
+mkdir .messenger-backups;chmod 700 .messenger-backups
+if bash deploy/messenger-vps.sh backup-status; then exit 1; fi
+printf 'synthetic public recipients fixture\n' > .backup.recipients
+if MOCK_LOW_MEMORY=1 bash deploy/messenger-vps.sh backup-create; then exit 1; fi
+! grep -Eq 'run .*messenger-local-backup' "$MOCK_LOG"
+bash deploy/messenger-vps.sh backup-create
+bash deploy/messenger-vps.sh backup-status
+grep -q 'run .*messenger-local-backup create' "$MOCK_LOG";grep -q 'run .*messenger-local-backup status' "$MOCK_LOG"
+if MOCK_BACKUP_FAIL=1 bash deploy/messenger-vps.sh enable; then exit 1; fi
+[[ ! -e .messenger.enabled && ! -e .messenger.transition ]]
+if [[ ${MSYSTEM:-} != MINGW* && $(uname -s) != MINGW* && $(uname -s) != MSYS* ]]; then
+ mv .messenger-backups .messenger-backups.fixture;ln -s .messenger-backups.fixture .messenger-backups
+ : > "$MOCK_LOG"
+ if bash deploy/messenger-vps.sh backup-status; then exit 1; fi
+ ! grep -Eq 'run .*messenger-local-backup' "$MOCK_LOG"
+fi
 printf 'PHARA_IMAGE=evil\n' >> .messenger.env
 if bash deploy/messenger-vps.sh prepare; then exit 1; fi
 printf 'text-v1\n' > .messenger.transition;chmod 600 .messenger.transition

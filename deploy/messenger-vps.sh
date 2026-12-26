@@ -168,7 +168,7 @@ messenger_disable_route() {
   echo 'Text messenger disabled; databases, configuration and release mirror retained.'
 }
 messenger_backup_run() {
-  local action=$1 file
+  local action=$1 file backend service
   [[ "$action" == create || "$action" == status ]] || return 1
   messenger_private_file .messenger-backup.env || { echo 'Set an owned 0600 .messenger-backup.env for approved independent storage.' >&2; return 1; }
   messenger_private_file .messenger-backup.auth.env || { echo 'Set an independent owned 0600 messenger backup authentication key file.' >&2; return 1; }
@@ -188,19 +188,25 @@ PY
   [[ "$available" =~ ^[0-9]+$ && "$available" -ge 786432 ]] || { echo 'Insufficient memory headroom for bounded messenger recovery scratch.' >&2; return 1; }
   for file in deploy/messenger-backup.compose.yaml deploy/messenger-backup.py deploy/messenger-backup-common.py; do [[ -f "$file" && ! -L "$file" ]] || return 1; done
   # Only the documented literal storage keys are accepted, never sourced.
-  python3 -I - .messenger-backup.env <<'PY' || return 1
+  backend=$(python3 -I - .messenger-backup.env <<'PY'
 import re,sys
 from pathlib import Path
 try:
     with Path(sys.argv[1]).open('rb') as f:raw=f.read(16385)
     if len(raw)>16384:raise ValueError()
-    allowed={'PHARA_BACKUP_BUCKET','PHARA_BACKUP_PREFIX','PHARA_BACKUP_ENDPOINT','AWS_DEFAULT_REGION','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN'}
+    selector='PHARA_MESSENGER_BACKUP_BACKEND'
+    allowed={selector,'PHARA_BACKUP_BUCKET','PHARA_BACKUP_PREFIX','PHARA_BACKUP_ENDPOINT','AWS_DEFAULT_REGION','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN'}
     values={}
     for line in raw.decode('ascii').splitlines():
         if not line or line.startswith('#'):continue
         k,v=line.split('=',1)
         if k not in allowed or k in values or not re.fullmatch(r'[A-Za-z0-9_./:+\-=]*',v):raise ValueError()
         values[k]=v
+    backend=values.get(selector,'s3')
+    if backend=='local':
+        if set(values)!={selector}:raise ValueError()
+        print(backend);sys.exit(0)
+    if backend!='s3':raise ValueError()
     required={'PHARA_BACKUP_BUCKET','PHARA_BACKUP_PREFIX','AWS_DEFAULT_REGION','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY'}
     if not all(values.get(k) for k in required) or not values['PHARA_BACKUP_PREFIX'].rstrip('/').endswith('/messenger'):raise ValueError()
     # Do not accidentally publish into the existing workspace prefix.
@@ -211,10 +217,20 @@ try:
                 match=re.fullmatch(r'\s*(?:export\s+)?PHARA_BACKUP_PREFIX\s*=\s*([^\s#]+)\s*(?:#.*)?',line)
                 if match:matches.append(match.group(1).strip("'\""))
         if len(matches)!=1 or matches[0].rstrip('/')==values['PHARA_BACKUP_PREFIX'].rstrip('/'):raise ValueError()
+    print(backend)
 except (OSError,ValueError,UnicodeError):
     print('Invalid .messenger-backup.env for independent storage.',file=sys.stderr);sys.exit(1)
 PY
-  "${messenger_active[@]}" --file deploy/messenger-backup.compose.yaml run --rm --no-deps -T messenger-backup "$action"
+  ) || return 1
+  case "$backend" in
+    s3) service=messenger-backup;;
+    local)
+      [[ -d .messenger-backups && ! -L .messenger-backups && $(stat -c '%u:%g:%a' -- .messenger-backups) == 10001:10001:700 ]] || { echo 'Prepare the dedicated private local messenger backup directory (10001:10001, 0700).' >&2; return 1; }
+      [[ -s .backup.recipients && -f .backup.recipients && ! -L .backup.recipients ]] || { echo 'Set the regular public age recipients file for local messenger backup.' >&2; return 1; }
+      service=messenger-local-backup;;
+    *) return 1;;
+  esac
+  "${messenger_active[@]}" --file deploy/messenger-backup.compose.yaml run --rm --no-deps -T "$service" "$action"
 }
 messenger_cli() {
   set -euo pipefail

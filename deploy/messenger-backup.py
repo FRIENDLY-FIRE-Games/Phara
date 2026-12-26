@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Independent encrypted messenger recovery points. Existing workspace format is unchanged."""
 import argparse
+from contextlib import contextmanager, nullcontext
+import fcntl
 from datetime import datetime, timedelta, timezone
 import io
 import hashlib
@@ -31,6 +33,12 @@ MAX_CIPHERTEXT_BYTES = (SCRATCH_BYTES - SCRATCH_RESERVE) // 2
 AUTH_KEY_ENV = 'PHARA_MESSENGER_BACKUP_AUTH_KEY'
 MARKER_FIELDS = {'format','service','serverScope','point','schema','postgresMajor','sha256','size'}
 AUTH_DOMAIN = b'phara-messenger-ready-v2\0'
+LOCAL_ROOT = Path('/run/phara-messenger-backups')
+LOCAL_KEEP = 7
+LOCAL_FLOOR = 1 << 30
+LOCAL_TEMP = re.compile(r'\.pending-[0-9a-f]{24}')
+STORAGE_BACKEND_ENV = 'PHARA_MESSENGER_BACKUP_BACKEND'
+S3_KEYS = {'PHARA_BACKUP_BUCKET','PHARA_BACKUP_PREFIX','PHARA_BACKUP_ENDPOINT','AWS_DEFAULT_REGION','AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN'}
 
 UUID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 # M007 stable metadata/key counts, not content. pg_dump includes the entire DB.
@@ -92,6 +100,171 @@ def scratch_dir():
     return SCRATCH
 
 
+def storage_backend():
+    backend=os.environ.get(STORAGE_BACKEND_ENV,'s3')
+    require(backend in ('s3','local'),'invalid messenger backup storage backend')
+    if backend=='local':
+        require(not any(os.environ.get(key) for key in S3_KEYS),'local messenger backup cannot contain S3 configuration')
+    return backend
+
+
+def local_mount_valid(mountinfo, write=False, restore=False):
+    matches=[]
+    for line in mountinfo.splitlines():
+        left,separator,right=line.partition(' - ')
+        fields=left.split(); after=right.split()
+        if separator and len(fields)>=6 and fields[4]==str(LOCAL_ROOT) and len(after)==3:
+            options=set(fields[5].split(','))
+            matches.append(after[0] not in ('tmpfs','ramfs','overlay') and
+                           (not write or 'rw' in options) and (not restore or 'ro' in options))
+    return matches==[True]
+
+
+class LocalStore:
+    """Fixed private persistent mount; all object operations relative to a locked directory fd."""
+    def __init__(self, write=False, restore=False):
+        require(sys.platform.startswith('linux') and local_mount_valid(Path('/proc/self/mountinfo').read_text(encoding='ascii'),write,restore),
+                'local messenger backup requires an exact persistent mount (read-only for restore)')
+        self.write=write
+        self.fd=os.open(LOCAL_ROOT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        try:
+            info=os.fstat(self.fd)
+            require(stat.S_ISDIR(info.st_mode) and info.st_uid==os.geteuid() and info.st_gid==os.getegid() and
+                    stat.S_IMODE(info.st_mode)==0o700,'invalid local messenger backup directory ownership or permissions')
+            fcntl.flock(self.fd,(fcntl.LOCK_EX if write else fcntl.LOCK_SH)|fcntl.LOCK_NB)
+        except BaseException:
+            os.close(self.fd);raise
+
+    def __enter__(self):return self
+    def __exit__(self,*_):os.close(self.fd)
+
+    def uri(self,point,suffix):
+        common.point_time(point)
+        require(suffix in (common.OBJECT_SUFFIX,common.MARKER_SUFFIX),'invalid local recovery object suffix')
+        return point+suffix
+
+    def _object(self,name):
+        for suffix,limit in ((common.OBJECT_SUFFIX,MAX_CIPHERTEXT_BYTES-1),(common.MARKER_SUFFIX,16384)):
+            if name.endswith(suffix):
+                self.uri(name[:-len(suffix)],suffix)
+                return limit
+        raise common.BackupError('unexpected local recovery object')
+
+    def _regular(self,info,links=(1,)):
+        require(stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid() and info.st_gid==os.getegid() and
+                stat.S_IMODE(info.st_mode)==0o600 and info.st_nlink in links,'unsafe local recovery file')
+        return info
+
+    def _stat(self,name,links=(1,)):
+        return self._regular(os.stat(name,dir_fd=self.fd,follow_symlinks=False),links)
+
+    def _space(self,required=0):
+        fs=os.fstatvfs(self.fd)
+        require(fs.f_bavail*fs.f_frsize>=LOCAL_FLOOR+required,'insufficient persistent disk reserve for local messenger backup')
+
+    def _names(self):
+        result=[]
+        with os.scandir(self.fd) as entries:
+            for entry in entries:
+                require(len(result)<2*(LOCAL_KEEP+2)+4,'too many local recovery files; inspect the dedicated directory')
+                result.append(entry.name)
+        return result
+
+    def _entries(self):
+        objects={};markers=set()
+        for name in self._names():
+            if LOCAL_TEMP.fullmatch(name):
+                # Interrupted publication is not a committed point.
+                self._stat(name,(1,2));continue
+            limit=self._object(name);info=self._stat(name)
+            require(0<info.st_size<=limit,'local recovery object size outside policy')
+            if name.endswith(common.MARKER_SUFFIX):markers.add(name[:-len(common.MARKER_SUFFIX)])
+            else:objects[name[:-len(common.OBJECT_SUFFIX)]]=info.st_size
+        require(markers<=objects.keys(),'local recovery marker is missing its ciphertext')
+        require(len(markers)<=LOCAL_KEEP+1,'too many committed local recovery points; inspect storage')
+        return objects,markers
+
+    def points(self):
+        objects,markers=self._entries()
+        return dict(sorted(((point,objects[point]) for point in markers),reverse=True))
+
+    def upload(self,path,uri):
+        require(self.write,'read-only local recovery store')
+        limit=self._object(uri);size=path.stat().st_size
+        require(0<size<=limit,'local recovery upload exceeds size policy')
+        self._space(size+65536)
+        temp='.pending-'+secrets.token_hex(12)
+        fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=self.fd)
+        try:
+            with os.fdopen(fd,'wb') as out,path.open('rb') as source:
+                record=common.digest(source,out,expected_size=size)
+                require(record['size']==size,'incomplete local recovery upload')
+                out.flush();os.fsync(out.fileno())
+            # Atomic create without replacement; a crash before unlinking temp
+            # leaves at most a harmless hard link, cleaned under the next write lock.
+            os.link(temp,uri,src_dir_fd=self.fd,dst_dir_fd=self.fd,follow_symlinks=False)
+        finally:
+            os.unlink(temp,dir_fd=self.fd)
+            os.fsync(self.fd)
+        self._space()
+
+    @contextmanager
+    def download(self,uri):
+        limit=self._object(uri)
+        fd=os.open(uri,os.O_RDONLY|os.O_NONBLOCK|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=self.fd)
+        with os.fdopen(fd,'rb') as source:
+            info=self._regular(os.fstat(source.fileno()))
+            require(0<info.st_size<=limit,'local recovery download exceeds size policy')
+            yield source
+
+    def marker(self,point,size=None):
+        with self.download(self.uri(point,common.MARKER_SUFFIX)) as source:
+            raw=source.read(16385)
+            require(len(raw)<=16384,'local recovery marker too large')
+        record=json.loads(raw)
+        actual=self._stat(self.uri(point,common.OBJECT_SUFFIX)).st_size
+        require(isinstance(record,dict) and record.get('size')==actual and (size is None or size==actual),
+                'local ciphertext size differs from marker')
+        return record
+
+    def verify_ciphertext(self,point,record):
+        with self.download(self.uri(point,common.OBJECT_SUFFIX)) as source:
+            actual=common.digest(source,expected_size=record['size'])
+        require(actual=={k:record[k] for k in ('sha256','size')},'local recovery ciphertext checksum mismatch')
+
+    def prepare(self,scope,key):
+        require(self.write,'read-only local recovery store')
+        # The exclusive lock proves no live publisher owns these staging names.
+        for name in self._names():
+            if LOCAL_TEMP.fullmatch(name):
+                self._stat(name,(1,2));os.unlink(name,dir_fd=self.fd)
+        os.fsync(self.fd)
+        objects,markers=self._entries()
+        # Never rotate invalid committed points. A ciphertext without a ready
+        # marker is an interrupted publication, never an authenticated point.
+        for point in markers:marker_record(self,point,scope,key,objects[point])
+        for point in objects.keys()-markers:
+            os.unlink(self.uri(point,common.OBJECT_SUFFIX),dir_fd=self.fd)
+        os.fsync(self.fd)
+        self.rotate(scope,key)
+        self._space(MAX_CIPHERTEXT_BYTES+65536)
+
+    def rotate(self,scope,key,newpoint=None):
+        require(self.write,'read-only local recovery store')
+        points=self.points()
+        records={point:marker_record(self,point,scope,key,size) for point,size in points.items()}
+        if newpoint is not None:
+            require(newpoint in records and newpoint in list(points)[:LOCAL_KEEP],'new local point is not within retention window')
+        if len(points)<=LOCAL_KEEP:return
+        newest=newpoint or next(iter(points))
+        self.verify_ciphertext(newest,records[newest])
+        # Delete marker first, then ciphertext; an interruption leaves only an
+        # uncommitted ciphertext, never a marker for a missing object.
+        for point in list(points)[LOCAL_KEEP:]:
+            os.unlink(self.uri(point,common.MARKER_SUFFIX),dir_fd=self.fd);os.fsync(self.fd)
+            os.unlink(self.uri(point,common.OBJECT_SUFFIX),dir_fd=self.fd);os.fsync(self.fd)
+
+
 def configuration():
     scope = os.environ.get('PHARA_PLATFORM_SCOPE','')
     require(UUID.fullmatch(scope) and scope != '00000000-0000-0000-0000-000000000000','invalid messenger scope')
@@ -101,8 +274,9 @@ def configuration():
     for key in ('PGHOSTADDR','PGSERVICE','PGSERVICEFILE','PGOPTIONS','PGPASSFILE'):
         os.environ.pop(key,None)
     os.environ.update(PGPORT='5432',PGSSLMODE='disable')
-    prefix=os.environ.get('PHARA_BACKUP_PREFIX','').rstrip('/')
-    require(prefix.endswith('/messenger'),'dedicated messenger backup prefix must end in /messenger')
+    if storage_backend()=='s3':
+        prefix=os.environ.get('PHARA_BACKUP_PREFIX','').rstrip('/')
+        require(prefix.endswith('/messenger'),'dedicated messenger backup prefix must end in /messenger')
     return scope
 
 
@@ -182,6 +356,7 @@ def unpack_tar(source,stage,marker,scope):
 
 def create(store,scope,recipients,key):
     require(recipients.is_file(),'age recipients file is missing')
+    if isinstance(store,LocalStore):store.prepare(scope,key)
     with tempfile.TemporaryDirectory(prefix='phara-messenger-backup-',dir=scratch_dir()) as name:
         work=Path(name);dump=work/common.DATABASE;encrypted=work/'archive.age';marker=work/'ready.json'
         info=dump_snapshot(dump,scope)
@@ -201,12 +376,15 @@ def create(store,scope,recipients,key):
         record['authTag']=marker_tag(record,key)
         marker.write_bytes(common.json_bytes(record));store.upload(marker,store.uri(point,common.MARKER_SUFFIX))
         require(marker_record(store,point,scope,key,record['size'])==record,'messenger recovery marker failed verification')
+        if isinstance(store,LocalStore):store.rotate(scope,key,point)
         print(point)
 
 
 def status(store,scope,key):
     points=store.points();require(points,'no messenger recovery points')
     point=next(iter(points));record=marker_record(store,point,scope,key,points[point])
+    if isinstance(store,LocalStore):
+        store._space();store.verify_ciphertext(point,record)
     age=datetime.now(timezone.utc)-common.point_time(point)
     require(timedelta(0)<=age<common.MAX_AGE,'messenger recovery point is outside 24-hour RPO')
     actual=json.loads(query("SELECT json_build_object('serverScope',(SELECT server_scope::text FROM messenger_platform_config WHERE singleton),'schema',(SELECT max(version) FROM messenger_schema_migrations),'postgresMajor',current_setting('server_version_num')::integer / 10000)"))
@@ -249,13 +427,15 @@ def main():
     args=parser.parse_args();os.umask(0o077)
     os.environ.update(AWS_PAGER='',AWS_CLI_AUTO_PROMPT='off',AWS_EC2_METADATA_DISABLED='true')
     try:
-        scope=configuration();key=auth_key();scratch_dir();store=common.Store()
-        if args.command in ('create','status'):os.environ['PGOPTIONS']='-c default_transaction_read_only=on'
-        if args.command=='create':create(store,scope,Path('/run/phara-backup/recipients.txt'),key)
-        elif args.command=='status':status(store,scope,key)
-        elif args.command=='restore':restore(store,scope,args.point,key)
-        else:
-            for point,size in store.points().items(): marker_record(store,point,scope,key,size);print(point)
+        scope=configuration();key=auth_key();scratch_dir()
+        storage=LocalStore(write=args.command=='create',restore=args.command=='restore') if storage_backend()=='local' else nullcontext(common.Store())
+        with storage as store:
+            if args.command in ('create','status'):os.environ['PGOPTIONS']='-c default_transaction_read_only=on'
+            if args.command=='create':create(store,scope,Path('/run/phara-backup/recipients.txt'),key)
+            elif args.command=='status':status(store,scope,key)
+            elif args.command=='restore':restore(store,scope,args.point,key)
+            else:
+                for point,size in store.points().items(): marker_record(store,point,scope,key,size);print(point)
     except common.BackupError as error:
         print('Messenger backup: '+str(error),file=sys.stderr);return 1
     except subprocess.CalledProcessError as error:

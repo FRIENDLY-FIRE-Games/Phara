@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import stat
 from pathlib import Path
 import sys
 import tarfile
@@ -179,6 +180,120 @@ class BackupTest(unittest.TestCase):
                 with self.assertRaises(E):m.restore(store,SCOPE,point,KEY)
                 command.assert_not_called()
 
+
+
+    def test_explicit_local_backend_and_mount_policy(self):
+        local={k:v for k,v in FIXTURE.items() if k!='PHARA_BACKUP_PREFIX'}
+        local[m.STORAGE_BACKEND_ENV]='local'
+        with patch.dict(os.environ,local,clear=True):self.assertEqual(m.configuration(),SCOPE)
+        for extra in ({m.STORAGE_BACKEND_ENV:'unknown'},{'PHARA_BACKUP_PREFIX':'fixture/messenger'},{'AWS_ACCESS_KEY_ID':'fixture'}):
+            with patch.dict(os.environ,{**local,**extra},clear=True),self.assertRaises(E):m.configuration()
+        with patch.dict(os.environ,FIXTURE,clear=True):self.assertEqual(m.storage_backend(),'s3')
+        with patch.dict(os.environ,{**FIXTURE,m.STORAGE_BACKEND_ENV:'s3'},clear=True):self.assertEqual(m.configuration(),SCOPE)
+        mount=f'88 12 8:1 /opt/phara/.messenger-backups {m.LOCAL_ROOT} rw - ext4 /dev/fixture rw'
+        self.assertTrue(m.local_mount_valid(mount,write=True))
+        self.assertFalse(m.local_mount_valid(mount,restore=True))
+        ro=mount.replace(' rw -',' ro -')
+        self.assertTrue(m.local_mount_valid(ro,restore=True))
+        self.assertFalse(m.local_mount_valid(ro,write=True))
+        for bad in (mount.replace('ext4','tmpfs'),mount.replace('ext4','overlay'),mount.replace(str(m.LOCAL_ROOT),'/other'),mount+'\n'+mount):
+            self.assertFalse(m.local_mount_valid(bad))
+
+
+@unittest.skipUnless(sys.platform.startswith('linux'),'Linux directory-fd/no-follow/flock contract')
+class LocalStoreTest(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.root=Path(tmp.name)/'persistent';self.root.mkdir(mode=0o700)
+        self.work=Path(tmp.name)/'scratch';self.work.mkdir()
+        for name,value in [('LOCAL_ROOT',self.root),('LOCAL_FLOOR',0),('local_mount_valid',True),('scratch_dir',self.work)]:
+            mock=patch.object(m,name,return_value=value) if name in ('local_mount_valid','scratch_dir') else patch.object(m,name,value)
+            mock.start();self.addCleanup(mock.stop)
+
+    def upload(self,store,point,data=b'fixture encrypted bytes',marker=True):
+        path=self.work/'data';path.write_bytes(data);uri=store.uri(point,m.common.OBJECT_SUFFIX);store.upload(path,uri)
+        if marker:
+            record={'format':m.FORMAT,'service':m.SERVICE,'serverScope':SCOPE,'point':point,'schema':7,'postgresMajor':17,
+                    'size':len(data),'sha256':m.hashlib.sha256(data).hexdigest()}
+            record['authTag']=m.marker_tag(record,KEY);path.write_bytes(m.common.json_bytes(record));store.upload(path,store.uri(point,m.common.MARKER_SUFFIX))
+        return uri
+
+    def test_atomic_no_replace_private_file_and_lock(self):
+        point='20261226T120000Z-0123456789ab'
+        with m.LocalStore(write=True) as store:
+            uri=self.upload(store,point);self.assertEqual(stat.S_IMODE((self.root/uri).stat().st_mode),0o600)
+            self.assertEqual(list(store.points()),[point]);self.assertEqual((self.root/uri).read_bytes(),b'fixture encrypted bytes')
+            with self.assertRaises((BlockingIOError,OSError)):m.LocalStore()
+            with self.assertRaises(FileExistsError):self.upload(store,point,b'new bytes')
+            self.assertEqual((self.root/uri).read_bytes(),b'fixture encrypted bytes')
+            self.assertFalse(any(m.LOCAL_TEMP.fullmatch(n.name) for n in self.root.iterdir()))
+            with self.assertRaises(E):store.download('../secret').__enter__()
+            with self.assertRaises(E):store.uri('../escape',m.common.OBJECT_SUFFIX)
+        with m.LocalStore() as store:
+            with self.assertRaises(E):self.upload(store,'20261226T120001Z-0123456789ab')
+
+    def test_retention_orphan_and_crash_staging_cleanup(self):
+        with m.LocalStore(write=True) as store:
+            points=[]
+            for i in range(9):
+                point=f'20261226T1200{i:02d}Z-0123456789ab';points.append(point)
+                store.prepare(SCOPE,KEY);self.upload(store,point);store.rotate(SCOPE,KEY,point)
+            self.assertEqual(list(store.points()),list(reversed(points[-m.LOCAL_KEEP:])))
+            self.assertEqual(len(list(self.root.iterdir())),m.LOCAL_KEEP*2)
+            orphan='20261226T120010Z-0123456789ab';uri=self.upload(store,orphan,marker=False)
+            temp=self.root/('.pending-'+'a'*24);os.link(self.root/uri,temp)
+            self.assertEqual((self.root/uri).stat().st_nlink,2)
+            store.prepare(SCOPE,KEY)
+            self.assertFalse((self.root/uri).exists());self.assertFalse(temp.exists())
+            self.assertEqual(len(store.points()),m.LOCAL_KEEP)
+
+    def test_reject_links_modes_missing_ciphertext_and_corruption(self):
+        point='20261226T120000Z-0123456789ab'
+        with m.LocalStore(write=True) as store:
+            uri=self.upload(store,point);record=m.marker_record(store,point,SCOPE,KEY)
+            file=self.root/uri;file.chmod(0o644)
+            with self.assertRaises(E):store.points()
+            file.chmod(0o600);file.write_bytes(b'X'+file.read_bytes()[1:])
+            with self.assertRaises(E):store.verify_ciphertext(point,record)
+            link=self.work/'linked';os.link(file,link)
+            with self.assertRaises(E):store.points()
+            link.unlink();file.unlink()
+            outside=self.work/'outside';outside.write_bytes(b'unchanged');outside.chmod(0o600)
+            file.symlink_to(outside)
+            with self.assertRaises(E):store.points()
+            with self.assertRaises(OSError):store.download(uri).__enter__()
+            file.unlink()
+            with self.assertRaises(E):store.points()
+            self.assertEqual(outside.read_bytes(),b'unchanged')
+            marker=self.root/store.uri(point,m.common.MARKER_SUFFIX);marker.unlink()
+            unexpected=self.root/'unexpected';unexpected.write_bytes(b'x')
+            with self.assertRaises(E):store.prepare(SCOPE,KEY)
+
+    def test_disk_reserve_and_authenticated_rotation(self):
+        with m.LocalStore(write=True) as store:
+            point='20261226T120000Z-0123456789ab';uri=self.upload(store,point)
+            with patch.object(m.os,'fstatvfs',return_value=types.SimpleNamespace(f_bavail=0,f_frsize=4096)),self.assertRaises(E):
+                store.prepare(SCOPE,KEY)
+            self.assertTrue((self.root/uri).is_file())
+            marker=self.root/store.uri(point,m.common.MARKER_SUFFIX);record=json.loads(marker.read_bytes());record['authTag']='0'*64;marker.write_bytes(m.common.json_bytes(record))
+            with self.assertRaises(E):store.prepare(SCOPE,KEY)
+            self.assertTrue((self.root/uri).is_file());self.assertTrue(marker.is_file())
+
+    def test_actual_local_files_restore_entrypoint(self):
+        recipients=self.work/'recipients';recipients.write_text('fixture only')
+        with m.LocalStore(write=True) as store,patch.object(m,'dump_snapshot',fake_dump),patch.object(m.common,'process',fake_age),redirect_stdout(io.StringIO()):
+            m.create(store,SCOPE,recipients,KEY);point=next(iter(store.points()))
+        # Pure synthetic bytes and SQL command mocks: no real PostgreSQL or age.
+        @contextmanager
+        def fake_decrypt(args,stdout=None,stderr=None):
+            yield types.SimpleNamespace(stdout=io.BytesIO(Path(args[-1]).read_bytes()),wait=lambda:0)
+        def fake_query(sql):
+            if sql==m.EMPTY:return 't'
+            if sql=='SHOW server_version_num':return '170012'
+            return json.dumps(info())
+        with m.LocalStore(restore=True) as store,patch.dict(os.environ,{'PHARA_MESSENGER_RESTORE_PROJECT':'phara-messenger-restore-abcdef'},clear=True),patch.object(m,'query',side_effect=fake_query),patch.object(m.common,'process',fake_decrypt),patch.object(m.subprocess,'run') as command,redirect_stdout(io.StringIO()):
+            m.status(store,SCOPE,KEY);m.restore(store,SCOPE,point,KEY)
+            self.assertEqual(command.call_count,2);self.assertIn('--single-transaction',command.call_args_list[1].args[0])
+            self.assertEqual(len(store.points()),1)
 
 
 if __name__=='__main__':unittest.main()

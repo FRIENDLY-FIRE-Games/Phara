@@ -5,6 +5,7 @@
 .messenger.env*
 .messenger-backup.env*
 .messenger-backup.auth.env
+.messenger-backups/
 .messenger.enabled
 .messenger.transition
 .messenger.release
