@@ -47,7 +47,21 @@ jobs:
           export PHARA_ANDROID_KEY_ALIAS=phara-test
           export PHARA_ANDROID_KEY_PASSWORD="$PHARA_ANDROID_STORE_PASSWORD"
           keytool -genkeypair -storetype PKCS12 -keystore "$PHARA_ANDROID_KEYSTORE" -storepass:env PHARA_ANDROID_STORE_PASSWORD -keypass:env PHARA_ANDROID_KEY_PASSWORD -alias "$PHARA_ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Phara test only"
-          gradle --no-daemon -p clients/android testReleaseUnitTest assembleRelease
+          gradle_proxy=()
+          if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
+            proxy=${HTTPS_PROXY:-}
+            if [[ ! $proxy =~ ^http://172\.24\.240\.1:([1-9][0-9]{3,4})$ || ${https_proxy:-} != "$proxy" ]]; then
+              echo '::error title=Android dependency resolution::Reviewed JIT proxy unavailable'
+              exit 1
+            fi
+            port=${BASH_REMATCH[1]}
+            if (( port < 1024 || port > 65535 )); then
+              echo '::error title=Android dependency resolution::Invalid JIT proxy port'
+              exit 1
+            fi
+            gradle_proxy=("-Dhttps.proxyHost=172.24.240.1" "-Dhttps.proxyPort=$port")
+          fi
+          gradle "${gradle_proxy[@]}" --no-daemon -p clients/android testReleaseUnitTest assembleRelease
           apk=clients/android/app/build/outputs/apk/release/app-release.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='1' versionName='1.0.1'"
