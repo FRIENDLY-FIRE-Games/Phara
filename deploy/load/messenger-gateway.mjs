@@ -6,10 +6,18 @@ if(process.env.GITHUB_ACTIONS!=="true"||process.env.PHARA_PLATFORM_COMPOSE_FIXTU
 const tokens=[process.env.PHARA_MESSENGER_OWNER_TOKEN,process.env.PHARA_MESSENGER_PEER_TOKEN,process.env.PHARA_MESSENGER_THIRD_TOKEN];assert.ok(tokens.every(token=>typeof token==="string"&&/^[A-Za-z0-9_-]{43}$/.test(token)));
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
 const errors=[];
-async function open(token,viewport={width:1280,height:850}){
+async function open(token,viewport={width:1280,height:850},launcher=false){
  const ctx=await browser.newContext({viewport,serviceWorkers:"block"});await ctx.addCookies([{name:"phara_session",value:token,url:origin,httpOnly:true,sameSite:"Strict"}]);
  const page=await ctx.newPage();page.on("pageerror",e=>errors.push(e.message));const identity=await page.request.get(origin+"/api/messenger/v1/session");assert.equal(identity.status(),200);const session=await identity.json();assert.ok(Number.isSafeInteger(session.accountId));
- await page.goto(origin+"/messenger/");await page.locator("#messenger-shell:not([hidden]):not([aria-busy])").waitFor();return {ctx,page,session};
+ if(launcher){
+  const checked=page.waitForResponse(r=>r.url()===origin+"/api/platform/services"&&r.ok());
+  await page.goto(origin+"/?service=launcher");await page.locator("#service-launcher:not([hidden])").waitFor();
+  assert.equal((await checked).request().headers()["x-phara-account"],String(session.accountId));
+  assert.equal(await page.locator("#app-rail").isVisible(),false);
+  await page.waitForFunction(()=>!document.querySelector('[data-service="messenger"]').disabled);
+  await page.locator('[data-service="messenger"]').click();await page.waitForURL(origin+"/messenger/");
+ }else await page.goto(origin+"/messenger/");
+ await page.locator("#messenger-shell:not([hidden]):not([aria-busy])").waitFor();return {ctx,page,session};
 }
 const route="/api/messenger/v1";
 const row=(page,id)=>page.locator(`[data-channel-id="${id}"]`);
@@ -23,7 +31,7 @@ async function create(actor,name,visibility,kind="text",emoji){
 }
 async function refresh(actor,id){const p=actor.page;await p.locator("#messenger-refresh").click();if(id)await row(p,id).waitFor();await p.locator("#messenger-shell:not([aria-busy])").waitFor();}
 try{
- const owner=await open(tokens[0]),peer=await open(tokens[1]),third=await open(tokens[2]);assert.equal(new Set([owner.session.accountId,peer.session.accountId,third.session.accountId]).size,3);
+ const owner=await open(tokens[0],undefined,true),peer=await open(tokens[1]),third=await open(tokens[2]);assert.equal(new Set([owner.session.accountId,peer.session.accountId,third.session.accountId]).size,3);
  const pub=await create(owner,"Gateway public","public","text","🚀");const voice=await create(owner,"Gateway voice","public","voice");const secret=await create(owner,"Gateway private","private");await owner.page.locator("#messenger-lookup-dialog[open]").waitFor();
  // Neither directory nor membership API may expose the private channel before invite.
  const catalog=await get(peer,"/channels?directory=public&q=Gateway");assert.ok(catalog.channels.some(c=>c.id===pub.id));assert.ok(catalog.channels.some(c=>c.id===voice.id));assert.ok(!catalog.channels.some(c=>c.id===secret.id));assert.equal((await api(peer,`/channels/${secret.id}/members`)).status(),404);
