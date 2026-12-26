@@ -5,11 +5,6 @@ on:
     branches:
       - main
   workflow_dispatch:
-    inputs:
-      confirm_staging:
-        description: Confirm the VPS is a test stand and a pre-update backup is ready (feat/task-cards only)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -20,11 +15,8 @@ concurrency:
 
 jobs:
   deploy:
-    if: >-
-      github.ref == 'refs/heads/main' ||
-      (github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/feat/task-cards' && inputs.confirm_staging)
-    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-deploy"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
     timeout-minutes: 45
     env:
       PHARA_PUBLIC_URL: ${{ vars.PHARA_PUBLIC_URL || secrets.PHARA_PUBLIC_URL }}

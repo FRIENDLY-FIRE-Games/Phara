@@ -16,7 +16,9 @@ permissions:
 
 jobs:
   rehearsal:
-    runs-on: ubuntu-24.04
+    if: >-
+      (github.event_name == 'pull_request') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('["self-hosted","phara-linux","phara-ci","phara-{0}-{1}-rehearsal"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -59,7 +61,8 @@ jobs:
             "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
-          docker build --platform linux/amd64 --tag phara:dependency-ci .
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_build . --platform linux/amd64 --tag phara:dependency-ci
           "${compose[@]}" -f "$work/old.yaml" up -d --wait
           "${compose[@]}" -f "$work/old.yaml" exec -T postgres psql -U phara -d phara -Atc 'SHOW server_version' | grep -q '^17.11'
           "${compose[@]}" -f "$work/old.yaml" exec -T caddy caddy version | grep -q '^v2.11.8'
@@ -76,7 +79,7 @@ jobs:
             curl --cacert "$work/root.crt" -fsS https://localhost:18443/readyz >/dev/null
           }
           wait_ready
-          docker run --rm --network phara-dependency-ci_default \
+          phara_go_run --rm --network phara-dependency-ci_default \
             -e DATABASE_URL=postgres://phara:fixture@postgres:5432/phara?sslmode=disable \
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$work:/fixture" -w /src \
             golang:1.27-bookworm go run ./cmd/phara-load-fixture -tasks -out /fixture/fixture.json

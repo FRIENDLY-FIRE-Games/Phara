@@ -14,7 +14,9 @@ concurrency:
 
 jobs:
   checks:
-    runs-on: ubuntu-24.04
+    if: >-
+      github.event_name == 'pull_request'
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('["self-hosted","phara-linux","phara-ci","phara-{0}-{1}-checks"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     services:
       postgres:
@@ -36,12 +38,18 @@ jobs:
           persist-credentials: false
           fetch-depth: 0 # build the exact historical schema-049 release for the rollback rehearsal
 
+      - name: Test isolated runner admission and coordinator (synthetic only)
+        run: node --test deploy/runner/*.test.cjs
+
       - name: Build release (includes TypeScript checks)
-        run: docker build --platform linux/amd64 --tag phara:ci .
+        run: |
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_build . --platform linux/amd64 --tag phara:ci
 
       - name: Go tests and vet
         run: |
-          docker run --rm --network host \
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_run --rm --network host \
             -v "$GITHUB_WORKSPACE:/src" -w /src \
             -e PHARA_TEST_TASKS_DATABASE_URL=postgres://phara:fixture@127.0.0.1:5432/phara_tasks_fixture?sslmode=disable \
             golang:1.27-bookworm \
@@ -66,7 +74,8 @@ jobs:
           mkdir -m 700 -p "$legacy_dir"
           git merge-base --is-ancestor "$legacy_commit" HEAD
           git archive "$legacy_commit" | tar -x -C "$legacy_dir"
-          docker build --platform linux/amd64 --tag phara:legacy "$legacy_dir"
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_build "$legacy_dir" --platform linux/amd64 --tag phara:legacy
           docker build --file deploy/backup.Dockerfile --tag phara-backup:ci .
           # A disposable HTTP S3-compatible implementation exercises the real AWS CLI path.
           docker run -d --name phara-s3-ci -p 127.0.0.1:19090:9090 \
@@ -94,7 +103,7 @@ jobs:
           export DATABASE_URL="postgres://phara:fixture@127.0.0.1:5432/phara_load_source?sslmode=disable"
           export PHARA_AUTH_KEY
           PHARA_AUTH_KEY="$(openssl rand -base64 32)"
-          docker run --rm --network host -e DATABASE_URL \
+          phara_go_run --rm --network host -e DATABASE_URL \
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$fixture_dir:/fixture" -w /src \
             golang:1.27-bookworm go run ./cmd/phara-load-fixture -tasks -out /fixture/fixture.json
           sudo chown "$(id -u):$(id -g)" "$fixture_dir/fixture.json"
@@ -159,10 +168,12 @@ jobs:
           python3 -B deploy/load/rehearse.py verify-legacy-http "$fixture_dir"
           docker rm -f phara-legacy-ci >/dev/null
 
-          npm ci --prefix deploy/load --ignore-scripts --no-audit --no-fund
+          phara_npm_ci deploy/load
           browser="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$browser" ]; then
             export PHARA_LOAD_BROWSER="$browser"
+          elif [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            bash deploy/load/install-self-hosted-browser.sh
           else
             npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
           fi

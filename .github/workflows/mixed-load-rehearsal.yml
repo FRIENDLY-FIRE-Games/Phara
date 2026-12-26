@@ -12,7 +12,8 @@ concurrency:
 
 jobs:
   rehearsal:
-    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_CI == 'true' && format('["self-hosted","phara-linux","phara-ci","phara-{0}-{1}-rehearsal"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     services:
       postgres:
@@ -35,7 +36,9 @@ jobs:
           persist-credentials: false
 
       - name: Build release
-        run: docker build --platform linux/amd64 --tag phara:load .
+        run: |
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_build . --platform linux/amd64 --tag phara:load
 
       - name: Full synthetic mixed workload (not formal acceptance)
         shell: bash
@@ -60,7 +63,8 @@ jobs:
           export PHARA_AUTH_KEY
           PHARA_AUTH_KEY="$(openssl rand -base64 32)"
           docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:load migrate
-          docker run --rm --network host -e DATABASE_URL \
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_run --rm --network host -e DATABASE_URL \
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$fixture_dir:/fixture" -w /src \
             golang:1.27-bookworm go run ./cmd/phara-load-fixture -tasks -out /fixture/fixture.json
           sudo chown "$(id -u):$(id -g)" "$fixture_dir/fixture.json"
@@ -75,14 +79,16 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8081/readyz >/dev/null
 
-          npm ci --prefix deploy/load --ignore-scripts --no-audit --no-fund
+          phara_npm_ci deploy/load
           browser="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$browser" ]; then
             export PHARA_LOAD_BROWSER="$browser"
+          elif [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            bash deploy/load/install-self-hosted-browser.sh
           else
             npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
           fi
-          export PHARA_LOAD_SERVER_PROFILE="GitHub Actions ubuntu-24.04, shared host $(nproc) logical CPUs, $(awk '/MemTotal/ {printf "%.1f GiB RAM",$2/1024/1024}' /proc/meminfo); app and PostgreSQL independently capped at 1 CPU/2 GiB each; browsers share the same host; disk type unverified"
+          export PHARA_LOAD_SERVER_PROFILE="Phara GitHub Actions ${RUNNER_ENVIRONMENT:-unknown} Linux runner, shared workload host $(nproc) logical CPUs, $(awk '/MemTotal/ {printf "%.1f GiB RAM",$2/1024/1024}' /proc/meminfo); app and PostgreSQL independently capped at 1 CPU/2 GiB each; browsers share the same host; disk type unverified"
           export PHARA_LOAD_URL=http://127.0.0.1:8081
           export PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json"
           export PHARA_LOAD_REPORT="$fixture_dir/report.json"

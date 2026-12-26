@@ -10,7 +10,9 @@ permissions:
 
 jobs:
   dependencies:
-    runs-on: ubuntu-24.04
+    if: >-
+      (github.event_name == 'pull_request') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('["self-hosted","phara-linux","phara-ci","phara-{0}-{1}-dependencies"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -18,8 +20,13 @@ jobs:
           persist-credentials: false
       - name: Reachable Go vulnerabilities
         run: |
-          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
-            golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e \
-            sh -ec 'go version && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...'
+          if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
+            source deploy/load/self-hosted-go-cache.sh
+            phara_go_security_scan
+          else
+            docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+              golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e \
+              sh -ec 'go version && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...'
+          fi
       - name: Frontend runtime dependencies
         run: npm --prefix web audit --omit=dev --audit-level=low
