@@ -71,8 +71,23 @@ phara_go_build() {
 
 phara_go_security_scan() {
   phara_verify_go_cache || return
+  # The JIT dispatcher provides this exact job-scoped CONNECT endpoint. It
+  # accepts only approved destinations, including vuln.go.dev:443 for this job.
+  # Docker does not implicitly forward the runner's environment to containers.
+  local proxy=${HTTPS_PROXY:-} port
+  if [[ ! $proxy =~ ^http://172\.24\.240\.1:([1-9][0-9]{3,4})$ || ${https_proxy:-} != "$proxy" ]]; then
+    echo '::error title=Go security database::Reviewed JIT proxy unavailable'
+    return 1
+  fi
+  port=${BASH_REMATCH[1]}
+  if (( port < 1024 || port > 65535 )); then
+    echo '::error title=Go security database::Invalid JIT proxy port'
+    return 1
+  fi
   docker run --rm --mount "type=bind,source=$phara_go_cache_root,target=/phara-public-go,readonly" \
     -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+    -e "HTTPS_PROXY=$proxy" -e "https_proxy=$proxy" -e NO_PROXY= -e no_proxy= \
+    -e HTTP_PROXY= -e http_proxy= -e ALL_PROXY= -e all_proxy= \
     -e GOPROXY=file:///phara-public-go/proxy -e GOSUMDB=sum.golang.org -e GOPRIVATE= \
     -e GONOSUMDB=none -e GONOPROXY=none -e GOVCS='*:off' -e GOTOOLCHAIN=local \
     golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e \
@@ -83,7 +98,7 @@ phara_go_security_scan() {
         echo "::error title=Go security scanner::Pinned public source build failed"
         exit 1
       fi
-      if ! curl --silent --fail --max-time 40 --output /dev/null https://vuln.go.dev/index/db.json; then
+      if ! curl --noproxy "" --proto "=https" --silent --fail --max-time 40 --output /dev/null https://vuln.go.dev/index/db.json; then
         echo "::error title=Go security database::Fresh official public database unavailable"
         exit 1
       fi
