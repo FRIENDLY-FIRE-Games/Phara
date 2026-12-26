@@ -14,7 +14,14 @@ cat > "$work/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "$MOCK_LOG"
-if [[ $1 == image ]]; then [[ $2 == inspect ]] && echo 'sha256:fixture'; exit 0; fi
+if [[ $1 == image ]]; then
+ if [[ $2 == inspect ]]; then
+  if [[ "$*" == *'org.opencontainers.image.revision'* ]]; then
+   tag=${!#}; if [[ ${MOCK_BACKUP_IMAGE_DRIFT:-0} == 1 ]]; then echo wrong;else echo "${tag#*:}";fi
+  elif [[ "$*" == *'.Architecture'* ]]; then echo 'amd64:10001:10001'; else echo 'sha256:fixture';fi
+ fi
+ exit 0
+fi
 if [[ $1 == inspect ]]; then
  if [[ "$*" == *'Previous application image'* ]]; then echo 'Previous application image: phara:fixture'; else cat "$MOCK_MOUNT"; fi
  exit 0
@@ -92,8 +99,16 @@ sha1=$(printf 'a%.0s' {1..64});sha2=$(printf 'b%.0s' {1..64});sha3=$(printf 'c%.
 printf 'PHARA_BASE_URL=https://phara-fixture.invalid\nPHARA_IMAGE=phara:%s\n' "$sha1" > "$root/.env"
 stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/messenger-vps.sh deploy/provision-platform.sh deploy/provision-messenger.sh .env.messenger.example deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer;do mkdir -p "$(dirname -- "$root/$name/$f")"; cp "$repo/$f" "$root/$name/$f";done;touch "$root/$name/phara-image.tar.gz"; }
 cd "$root"
-stage disabled
+printf 'PHARA_BACKUP_IMAGE=workspace:fixture\n' >> .env
+stage bad-backup-image;touch bad-backup-image/phara-backup-image.tar.gz
+if MOCK_BACKUP_IMAGE_DRIFT=1 bash bad-backup-image/deploy/vps.sh "$root/bad-backup-image" "$sha1"; then exit 1;fi
+! grep -Eq 'stop app|up .*app' "$MOCK_LOG"
+! grep -q '^PHARA_MESSENGER_BACKUP_IMAGE=' .env
+: > "$MOCK_LOG"
+stage disabled;touch disabled/phara-backup-image.tar.gz
 bash disabled/deploy/vps.sh "$root/disabled" "$sha1"
+grep -Fxq "PHARA_MESSENGER_BACKUP_IMAGE=phara-backup:$sha1" .env
+grep -Fxq 'PHARA_BACKUP_IMAGE=workspace:fixture' .env
 [[ ! -e .messenger.enabled && $(<.messenger.release) == "phara:$sha1" ]]
 ! grep -Eq 'up .*messenger-postgres|run .*messenger-migrate|stop .*messenger' "$MOCK_LOG"
 python3 -I - <<'PY'

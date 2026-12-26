@@ -1,6 +1,6 @@
 # Explicit independent backup/restore overlay. No changes to the workspace backup service.
 x-messenger-backup: &messenger-backup
-  image: ${PHARA_BACKUP_IMAGE:-phara-backup:dev}
+  image: ${PHARA_MESSENGER_BACKUP_IMAGE:-${PHARA_BACKUP_IMAGE:-phara-backup:dev}}
   pull_policy: never
   profiles: [maintenance]
   entrypoint: [python3, -I, /opt/phara/messenger-backup.py]

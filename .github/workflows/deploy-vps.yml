@@ -35,6 +35,9 @@ jobs:
           image="phara:$GITHUB_SHA"
           docker build --platform linux/amd64 --tag "$image" .
           docker image save "$image" | gzip > "$RUNNER_TEMP/phara-image.tar.gz"
+          backup_image="phara-backup:$GITHUB_SHA"
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" --file deploy/backup.Dockerfile --tag "$backup_image" .
+          docker image save "$backup_image" | gzip > "$RUNNER_TEMP/phara-backup-image.tar.gz"
 
       - name: Deploy over SSH
         shell: bash
@@ -74,7 +77,7 @@ jobs:
             compose.messenger.yaml deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example \
             deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/workspace-local-backup.py deploy/workspace-local-backup.compose.yaml \
             deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer \
-            -C "$RUNNER_TEMP" phara-image.tar.gz |
+            -C "$RUNNER_TEMP" phara-image.tar.gz phara-backup-image.tar.gz |
             ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$credentials/key" \
               -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$credentials/known_hosts" -o GlobalKnownHostsFile=/dev/null \
