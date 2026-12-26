@@ -44,7 +44,18 @@ cat > "$work/bin/flock" <<'MOCK'
 # The real lock remains in the reviewed production script; no live lock here.
 exit 0
 MOCK
-chmod +x "$work/bin/docker" "$work/bin/curl" "$work/bin/flock"
+# The capacity policy is tested synthetically on both Linux and MSYS; the
+# production helper still reads the real kernel MemAvailable and fails closed.
+export MOCK_REAL_AWK=$(command -v awk)
+cat > "$work/bin/awk" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# == 2 && $1 == '/^MemAvailable:/{print $2}' && $2 == /proc/meminfo ]]; then
+  if [[ ${MOCK_MISSING_MEMORY:-0} == 1 ]]; then exit 0; fi
+  if [[ ${MOCK_LOW_MEMORY:-0} == 1 ]]; then echo 524288; else echo 1048576; fi
+else exec "$MOCK_REAL_AWK" "$@";fi
+MOCK
+chmod +x "$work/bin/docker" "$work/bin/curl" "$work/bin/flock" "$work/bin/awk"
 # MSYS lacks Linux permission emulation and python3 name on some Windows hosts;
 # only fixtures use this optional metadata shim, never the deployed scripts.
 if [[ ${MSYSTEM:-} == MINGW* || $(uname -s) == MINGW* || $(uname -s) == MSYS* ]]; then
@@ -104,6 +115,13 @@ printf 'PHARA_MESSENGER_BACKUP_AUTH_KEY=%064d\n' 0 > .messenger-backup.auth.env
 chmod 600 .messenger-backup.auth.env
 if bash deploy/messenger-vps.sh backup-status; then exit 1; fi
 printf 'PHARA_MESSENGER_BACKUP_AUTH_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n' > .messenger-backup.auth.env
+# A low-capacity host must be denied before a backup container is started.
+: > "$MOCK_LOG"
+if MOCK_LOW_MEMORY=1 bash deploy/messenger-vps.sh backup-status; then exit 1; fi
+! grep -Eq 'run .*messenger-backup status' "$MOCK_LOG"
+: > "$MOCK_LOG"
+if MOCK_MISSING_MEMORY=1 bash deploy/messenger-vps.sh backup-status; then exit 1; fi
+! grep -Eq 'run .*messenger-backup status' "$MOCK_LOG"
 
 touch deploy/messenger-backup.compose.yaml
 if MOCK_BACKUP_FAIL=1 bash deploy/messenger-vps.sh enable; then exit 1; fi
