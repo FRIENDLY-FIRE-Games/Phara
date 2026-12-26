@@ -4,7 +4,7 @@ const {CAPTURE_URL,proof,exactMainFrame,captureChoices,createRelayGuard}=require
 const CSP="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; media-src blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const FILES=Object.freeze({"/picker.html":["voice-picker.html","text/html; charset=utf-8"],"/picker.css":["voice-picker.css","text/css; charset=utf-8"],"/picker.js":["voice-picker.js","text/javascript; charset=utf-8"]});
 function createDesktopCaptureBroker({BrowserWindow,desktopCapturer,session,ipcMain,root,enabled=false,allowed,verify,sendGuest,parent}){
- let active,starting=false;
+ let active,starting;
  function captureTrusted(event,c){return Boolean(c&&c===active&&c.win&&!c.win.isDestroyed()&&event.sender===c.win.webContents&&exactMainFrame(c.win.webContents,event.senderFrame)&&event.senderFrame.url===CAPTURE_URL);}
  function owns(c,entry){return Boolean(c&&c===active&&c.entry===entry&&c.generation===entry.documentGeneration&&allowed(entry));}
  function stop(c,reason="capture-stopped"){if(!c||active!==c)return false;active=undefined;clearInterval(c.recheck);clearTimeout(c.deadline);c.guard.close();c.choices?.map.clear();c.selected=undefined;try{sendGuest(c.entry,"phara:screen-ended",c.id,reason);}catch{}try{if(c.win&&!c.win.isDestroyed()){c.win.webContents.send("phara-capture:stop");c.win.destroy();}}catch{}return true;}
@@ -15,10 +15,10 @@ function createDesktopCaptureBroker({BrowserWindow,desktopCapturer,session,ipcMa
  ipcMain.on("phara-capture:connected",event=>{const c=active;if(captureTrusted(event,c)&&owns(c,c.entry)&&c.granted){clearTimeout(c.deadline);c.deadline=undefined;}});
  return {enabled,
  async start(entry,input){
-  if(!enabled||active||starting||!allowed(entry))throw Error("capture-unavailable");starting=true;try{const p=proof(input),generation=entry.documentGeneration;await verify(entry,p);if(!allowed(entry)||generation!==entry.documentGeneration||active)throw Error("capture-unavailable");
+  if(!enabled||active||starting||!allowed(entry))throw Error("capture-unavailable");const token={entry};starting=token;try{const p=proof(input),generation=entry.documentGeneration;const current=()=>starting===token&&allowed(entry)&&generation===entry.documentGeneration&&!active;await verify(entry,p);if(!current())throw Error("capture-unavailable");
   // Preview enumeration is performed only after the explicit authenticated
   // guest's user-activated request; thumbnails/source IDs never leave native UI.
-  const sources=await desktopCapturer.getSources({types:["screen","window"],thumbnailSize:{width:240,height:135},fetchWindowIcons:false});if(!allowed(entry)||generation!==entry.documentGeneration||active)throw Error("capture-unavailable");const choices=captureChoices(sources);if(!choices.items.length)throw Error("capture-no-sources");
+  const sources=await desktopCapturer.getSources({types:["screen","window"],thumbnailSize:{width:240,height:135},fetchWindowIcons:false});if(!current())throw Error("capture-unavailable");await verify(entry,p);if(!current())throw Error("capture-unavailable");const choices=captureChoices(sources);if(!choices.items.length)throw Error("capture-no-sources");
   const id=randomUUID(),ses=session.fromPartition("phara-voice-capture-"+id),c={id,entry,generation,p,choices,selected:undefined,permissionUsed:false,granted:false,guard:createRelayGuard(),win:null,recheck:null,deadline:null};active=c;
   try{
    ses.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>{let ok=false;try{const u=new URL(details.url);ok=u.protocol==="phara-shell:"&&u.hostname==="capture"&&Object.hasOwn(FILES,u.pathname)&&!u.search&&!u.hash||u.protocol==="data:";}catch{}callback({cancel:!ok});});
@@ -30,13 +30,13 @@ function createDesktopCaptureBroker({BrowserWindow,desktopCapturer,session,ipcMa
    ses.setDisplayMediaRequestHandler(async(request,callback)=>{const valid=owns(c,c.entry)&&!win.isDestroyed()&&exactMainFrame(win.webContents,request.frame)&&request.frame.url===CAPTURE_URL&&["phara-shell://capture","phara-shell://capture/"].includes(request.securityOrigin)&&request.userGesture===true&&request.videoRequested===true&&request.audioRequested!==true&&c.permissionUsed&&!c.granted&&Boolean(c.selected);if(!valid){callback({});stop(c,"capture-denied");return;}try{await verify(c.entry,c.p);if(!owns(c,c.entry)||c.granted||!c.selected)throw Error("stale");}catch{callback({});stop(c,"capture-denied");return;}const selected=c.selected;c.selected=undefined;c.granted=true;c.choices.map.clear();c.choices.items=[];callback({video:selected});});
    win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",event=>event.preventDefault());win.webContents.on("will-frame-navigate",details=>{if(details.url!==CAPTURE_URL)details.preventDefault();});win.webContents.on("will-attach-webview",event=>event.preventDefault());win.on("closed",()=>stop(c,"capture-ended"));win.webContents.on("render-process-gone",()=>stop(c,"capture-ended"));
    let checking=false;c.recheck=setInterval(async()=>{if(checking)return;checking=true;try{if(!owns(c,c.entry))throw Error("stale");await verify(c.entry,c.p);if(!owns(c,c.entry))throw Error("stale");}catch{stop(c,"capture-session-revoked");}finally{checking=false;}},3000);c.deadline=setTimeout(()=>stop(c,"capture-timeout"),90000);
-   await win.loadURL(CAPTURE_URL);return id;
-  }catch(error){stop(c,"capture-unavailable");throw Error("capture-unavailable");}}finally{starting=false;}
+   await win.loadURL(CAPTURE_URL);if(!owns(c,entry))throw Error("capture-unavailable");return id;
+  }catch(error){stop(c,"capture-unavailable");throw Error("capture-unavailable");}}finally{if(starting===token)starting=undefined;}
  },
  signal(entry,id,message){const c=active;if(!owns(c,entry)||c.id!==id||!c.granted)return false;if(!c.guard.accept("answer",message)){stop(c,"capture-relay-rejected");return false;}c.win.webContents.send("phara-capture:signal",message);return true;},
  stop(entry,id){const c=active;if(!c||c.entry!==entry||c.id!==id)return false;return stop(c);},
- invalidate(entry){if(active?.entry===entry)stop(active,"capture-session-revoked");},
- stopAll(){if(active)stop(active,"capture-stopped");}
+ invalidate(entry){if(starting?.entry===entry)starting=undefined;if(active?.entry===entry)stop(active,"capture-session-revoked");},
+ stopAll(){starting=undefined;if(active)stop(active,"capture-stopped");}
  };
 }
 module.exports={createDesktopCaptureBroker};

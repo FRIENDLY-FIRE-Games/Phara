@@ -52,8 +52,27 @@ public class NativeProtocolTest {
         String session="__Host-phara_session=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopq";
         assertEquals(session,NativeProtocol.sessionCookie("extra=private; "+session+"; locale=ru"));
         assertNull(NativeProtocol.sessionCookie(session+"; "+session));
+        assertNull(NativeProtocol.sessionCookie(session+"; __Host-phara_session=bad"));
+        assertNull(NativeProtocol.sessionCookie("__Host-phara_session =bad; "+session));
+        assertNull(NativeProtocol.sessionCookie("__Host-phara_session; "+session));
         assertNull(NativeProtocol.sessionCookie("__Host-phara_session=bad; other=private"));
         assertNull(NativeProtocol.sessionCookie(null));
+    }
+    @Test public void filePickerReservesOriginalRequestUntilResultAndRejectsInternalOrNonContentURI(){
+        NativeProtocol.FilePickerGate gate=new NativeProtocol.FilePickerGate();
+        assertTrue(gate.begin());assertFalse(gate.begin()); // Do not replace original callback.
+        assertTrue(gate.complete());assertFalse(gate.complete());assertTrue(gate.begin());assertTrue(gate.complete());
+        String own="games.friendlyfire.phara.updates";
+        assertTrue(NativeProtocol.pickerURI("content://com.android.providers.media.documents/document/image%3A1",own));
+        for(String bad:new String[]{"file:///data/data/games.friendlyfire.phara/shared_prefs/native-servers.xml","https://other.invalid/file","intent://x","content://"+own+"/updates/app.apk","content://user@provider/file","content://provider:9/file","content:/file"})assertFalse(bad,NativeProtocol.pickerURI(bad,own));
+    }
+    @Test public void logoutClearsPrivateTabTitlesAndEmojiButPreservesRouteAndOtherServer(){
+        NativeRegistry.Server a=new NativeRegistry.Server("id-a","https://alpha.test","Alpha","profile-a");
+        NativeRegistry.Server b=new NativeRegistry.Server("id-b","https://beta.test","Beta","profile-b");
+        NativeRegistry.Tab old=a.addTab(false),hidden=a.addTab(false),other=b.addTab(false);
+        old.title="Private";old.emoji="x";old.spaceId=9;hidden.title="Hidden";hidden.emoji="y";other.title="Other server";
+        a.clearDisplay(old);assertEquals("Private",old.title);assertEquals("Вход",hidden.title);
+        a.clearDisplay(null);assertEquals("Вход",old.title);assertEquals("",old.emoji);assertEquals(9,old.spaceId);assertEquals("Other server",other.title);
     }
     @Test public void messengerServiceRequiresExactRouteAndRestoresWithoutWorkspaceMetadata(){
         assertTrue(NativeProtocol.messengerContext(ORIGIN,ORIGIN+"/messenger/",true,true,"messenger"));

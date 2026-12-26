@@ -22,12 +22,27 @@ final class NativeProtocol {
         String found=null;
         for(String cookie:raw.split(";")){
             String value=cookie.trim();
-            if(value.matches("__Host-phara_session=[A-Za-z0-9_-]{43}")){
-                if(found!=null)return null; // Ambiguous Cookie header is never used for installation.
+            int separator=value.indexOf('=');String name=(separator<0?value:value.substring(0,separator)).trim();
+            if("__Host-phara_session".equals(name)){
+                if(found!=null||!value.matches("__Host-phara_session=[A-Za-z0-9_-]{43}"))return null;
                 found=value;
             }
         }
         return found;
+    }
+    /** Reserve the request code until its result, even if the original callback is cancelled. */
+    static final class FilePickerGate {
+        private boolean outstanding;
+        boolean begin(){if(outstanding)return false;outstanding=true;return true;}
+        boolean complete(){if(!outstanding)return false;outstanding=false;return true;}
+    }
+    static boolean pickerURI(String raw,String privateAuthority){
+        if(raw==null||raw.length()>8192)return false;
+        try{
+            java.net.URI uri=new java.net.URI(raw);
+            String authority=uri.getRawAuthority();
+            return "content".equals(uri.getScheme())&&authority!=null&&authority.matches("[A-Za-z0-9_.-]+")&&!authority.equalsIgnoreCase(privateAuthority)&&!uri.isOpaque();
+        }catch(Exception invalid){return false;}
     }
     static String externalHttpURL(String raw){
         if(raw==null||raw.length()>2048||!raw.matches("(?is)^https?://.*")||raw.indexOf('\\')>=0)return null;

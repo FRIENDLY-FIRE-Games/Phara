@@ -56,11 +56,11 @@ function persistContext(){void persist().catch(()=>setError("registry-write-fail
 // spike flags are local environment switches, never remote page controls.
 const nativeMediaSpike=process.env.PHARA_NATIVE_MEDIA_SPIKE==="true";
 const desktopCaptureSpike=process.env.PHARA_DESKTOP_CAPTURE_SPIKE==="true";
-const voiceAllowed=entry=>entryAllowed(entry,activeEntry(),validated,closing||busy);
+const voiceAllowed=entry=>entryAllowed(entry,activeEntry(),validated,closing||busy||panelOpen||dragging||Boolean(entry?.error));
 const voiceVerify=(entry,input)=>verifyVoiceProof({entry,input,assertEntry:item=>{if(!voiceAllowed(item))throw Error("voice-untrusted-entry");},getCookie:item=>getSessionCookie(profile(item.server),item.server.origin)});
 const voiceGate=createPermissionGate({allowed:voiceAllowed,verify:voiceVerify,confirm:async(entry,kind)=>{const device=kind==="microphone"?"микрофон":"камеру";const reply=await dialog.showMessageBox(window,{type:"question",title:"Разрешение голосового канала",message:`Разрешить использовать ${device}?`,detail:`Сервер: ${entry.server.label}. Только для текущего голосового сеанса.`,buttons:["Разрешить","Отмена"],defaultId:1,cancelId:1});return reply.response===0;}});
 const captureBroker=createDesktopCaptureBroker({BrowserWindow,desktopCapturer,session,ipcMain,root:__dirname,enabled:desktopCaptureSpike,allowed:voiceAllowed,verify:voiceVerify,sendGuest:sendTo,parent:()=>window});
-function revokeNativeVoice(entry){voiceGate.clear(entry);captureBroker.invalidate(entry);sendTo(entry,"phara:voice-revoked");}
+function revokeNativeVoice(entry){entry.voiceEpoch=(entry.voiceEpoch||0)+1;voiceGate.clear(entry);captureBroker.invalidate(entry);sendTo(entry,"phara:voice-revoked");}
 function configurePermissions(ses,server){
   ses.setPermissionRequestHandler(async(contents,permission,callback,details)=>{
     // Never allow display-capture in a remote guest: legacy getUserMedia also
@@ -68,7 +68,7 @@ function configurePermissions(ses,server){
     if(!nativeMediaSpike||!server||permission!=="media")return callback(false);
     const entry=guestIds.get(contents?.id);if(!entry||entry.server!==server)return callback(false);
     const p=voiceGate.consume(entry,permission,details);if(!p)return callback(false);
-    const generation=entry.documentGeneration;let approved=false;try{await voiceVerify(entry,p);approved=voiceAllowed(entry)&&entry.documentGeneration===generation;}catch{}callback(approved);
+    const generation=entry.documentGeneration,voiceEpoch=entry.voiceEpoch;let approved=false;try{await voiceVerify(entry,p);approved=voiceAllowed(entry)&&entry.documentGeneration===generation&&entry.voiceEpoch===voiceEpoch;}catch{}callback(approved);
   });
   ses.setPermissionCheckHandler(()=>false);
   ses.setDevicePermissionHandler?.(()=>false);
@@ -107,7 +107,10 @@ async function probeRegistered(server){
 function recheckRegistered(server){
   if(checkingRegistered.has(server.id))return;
   const pending=probeRegistered(server).then(()=>{if(registry.get(server.id)===server){hydrateVisible(server);layout();notify();}}).catch(error=>{
-    if(registry.get(server.id)!==server||error.message==="server-unreachable")return;
+    if(registry.get(server.id)!==server)return;
+    for(const entry of entries.values())if(entry.server===server)revokeNativeVoice(entry);
+    if(updater?.server===server)updater.controller.abort(new Error("session-expired"));
+    if(error.message==="server-unreachable")return;
     for(const entry of [...entries.values()])if(entry.server===server)destroyEntry(entry);
     if(activeServer()===server){errorCode=error.message;layout();notify();}
   }).finally(()=>checkingRegistered.delete(server.id));
@@ -121,7 +124,7 @@ function layout(){
     const pane=entry.server===server?visiblePanes.get(entry.tab.id):undefined;
     const visible=!panelOpen&&(!dragging||Boolean(liveResize))&&Boolean(pane)&&!entry.error;
     if(pane){const old=entry.view.getBounds(),next=pane.content;if(old.x!==next.x||old.y!==next.y||old.width!==next.width||old.height!==next.height)entry.view.setBounds(next);}
-    if(entry.view.getVisible()!==visible)entry.view.setVisible(visible);
+    if(entry.view.getVisible()!==visible){if(!visible)revokeNativeVoice(entry);entry.view.setVisible(visible);}
   }
 }
 function hydrateVisible(server){
@@ -176,7 +179,7 @@ function openView(server,tab){
     allowRunningInsecureContent:false,webviewTag:false,backgroundThrottling:true,
   }});
   const contents=view.webContents;
-  const entry={view,server,tab,contentsId:contents.id,documentGeneration:0,everLoaded:false,ready:false,crashed:false,context:undefined,pending:null,error:"",theme:"dark"};
+  const entry={view,server,tab,contentsId:contents.id,documentGeneration:0,voiceEpoch:0,everLoaded:false,ready:false,crashed:false,context:undefined,pending:null,error:"",theme:"dark"};
   entries.set(tab.id,entry); guestIds.set(contents.id,entry);window.contentView.addChildView(view);
   view.setBackgroundColor("#111317");view.setVisible(false);
   configureNavigation(contents,url=>sameOrigin(url,server.origin));
@@ -188,8 +191,8 @@ function openView(server,tab){
   contents.on("did-fail-load",(_event,code,_description,_url,isMain)=>{
     if(isMain&&code!==-3){entry.error="server-unreachable";if(activeEntry()===entry)errorCode=entry.error;layout();notify();}
   });
-  contents.on("render-process-gone",()=>{entry.error="tab-crashed";entry.crashed=true;entry.ready=false;cancelPending(entry);if(activeEntry()===entry)errorCode=entry.error;layout();notify();});
-  contents.on("destroyed",()=>{cancelPending(entry);entries.delete(tab.id);guestIds.delete(entry.contentsId);layout();notify();});
+  contents.on("render-process-gone",()=>{revokeNativeVoice(entry);entry.error="tab-crashed";entry.crashed=true;entry.ready=false;cancelPending(entry);if(activeEntry()===entry)errorCode=entry.error;layout();notify();});
+  contents.on("destroyed",()=>{revokeNativeVoice(entry);cancelPending(entry);entries.delete(tab.id);guestIds.delete(entry.contentsId);layout();notify();});
   void contents.loadURL(restoreUrl(server,tab)).catch(()=>{
     if(entries.get(tab.id)===entry){entry.error="server-unreachable";if(activeEntry()===entry)errorCode=entry.error;layout();notify();}
   });
@@ -197,7 +200,7 @@ function openView(server,tab){
 }
 async function activate(server,tab){
   if(!entries.has(tab.id)&&entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
-  const previous=activeServer(),oldEntry=activeEntry();if(previous&&previous!==server){for(const item of entries.values())if(item.server===previous)revokeNativeVoice(item);}else if(oldEntry&&oldEntry.tab.id!==tab.id)captureBroker.invalidate(oldEntry);
+  const previous=activeServer(),oldEntry=activeEntry();if(previous&&previous!==server){for(const item of entries.values())if(item.server===previous)revokeNativeVoice(item);}else if(oldEntry&&oldEntry.tab.id!==tab.id)revokeNativeVoice(oldEntry);
   registry.activate(server,tab);errorCode="";await persist();
   let entry=entries.get(tab.id);
   if(!entry){
@@ -212,10 +215,11 @@ function focusGuest(entry){
   const {server,tab}=entry;
   if(busy||closing||panelOpen||dragging||activeServer()!==server||server.activeTabId===tab.id||entry.error)return;
   if(!geometryFor(server)?.panes.some(pane=>pane.activeTabId===tab.id))return;
+  const previous=activeEntry();if(previous&&previous!==entry)revokeNativeVoice(previous);
   registry.activate(server,tab);errorCode="";persistContext();layout();notify();
 }
 function currentFocus(){const {server,tab}=activeModel();return server&&tab?{server,tab}:null;}
-function reveal(entry){stopDrag();registry.activate(entry.server,entry.tab);panelOpen=false;prepareFocus=true;errorCode="";layout();notify();entry.view.webContents.focus();}
+function reveal(entry){stopDrag();const previous=activeEntry();if(previous&&previous!==entry)revokeNativeVoice(previous);registry.activate(entry.server,entry.tab);panelOpen=false;prepareFocus=true;errorCode="";layout();notify();entry.view.webContents.focus();}
 async function prepareLeave(entry){
   if(!entry||entry.view.webContents.isDestroyed()||entry.crashed)return true;
   if(!entry.ready){
@@ -242,8 +246,9 @@ async function prepareEntries(list){
 function invalidateServer(server,source){
   epochs.set(server.id,epoch(server)+1);
   if(updater?.server===server)updater.controller.abort(new Error("session-expired"));
-  for(const item of entries.values())if(item.server===server){revokeNativeVoice(item);if(item.context?.emojiPNG)delete item.context.emojiPNG;if(item!==source)sendTo(item,"phara:session-invalidated");}
-  notify();
+  registry.clearServerDisplay(server);
+  for(const item of entries.values())if(item.server===server){revokeNativeVoice(item);item.context={signedIn:false};if(item!==source)sendTo(item,"phara:session-invalidated");}
+  persistContext();notify();
 }
 async function runExclusive(action){
   if(busy||closing)throw new Error("busy");
@@ -386,12 +391,13 @@ ipcMain.handle("phara:screen-stop",(event,id)=>captureBroker.stop(guest(event),i
 ipcMain.handle("phara:info",event=>{guest(event);return {platform:"windows",version:currentVersion,build:currentBuild};});
 ipcMain.handle("phara:install",async(event,version,requestId)=>{
   const entry=guest(event),server=entry.server;
-  if(entry!==activeEntry()||!validated.has(server.id)||updater||busy||typeof version!=="string"||!/^1\.0\.[1-9]\d{0,9}$/.test(version))throw new Error("invalid-version");
+  if(entry!==activeEntry()||entry.context?.signedIn!==true||!validated.has(server.id)||updater||busy||typeof version!=="string"||!/^1\.0\.[1-9]\d{0,9}$/.test(version))throw new Error("invalid-version");
   if(requestId!==undefined&&!uuid(requestId))throw new Error("invalid-request");
-  const controller=new AbortController(),startEpoch=epoch(server),sessionAtStart=profile(server);
+  const controller=new AbortController(),startEpoch=epoch(server),sessionAtStart=profile(server),generation=entry.documentGeneration;
   updater={server,controller,progress:null};let lastReport=0,directory,launched=false;
-  const assertSource=()=>{if(controller.signal.aborted||registry.get(server.id)!==server||epoch(server)!==startEpoch||profile(server)!==sessionAtStart||!validated.has(server.id))throw new Error("session-expired");};
+  const assertSource=()=>{if(controller.signal.aborted||entries.get(entry.tab.id)!==entry||entry.view.webContents.isDestroyed()||entry.documentGeneration!==generation||entry.context?.signedIn!==true||!sameOrigin(entry.view.webContents.mainFrame.url,server.origin)||registry.get(server.id)!==server||epoch(server)!==startEpoch||profile(server)!==sessionAtStart||!validated.has(server.id))throw new Error("session-expired");};
   const fetcher=authenticatedFetcher({session:sessionAtStart,origin:server.origin,assertSource,signal:controller.signal});
+  const requireSession=async()=>{const result=await jsonResponse(await fetcher(`${server.origin}/api/auth/session`));if(typeof result?.email!=="string"||!result.email)throw new Error("session-expired");await fetcher.assertSession();assertSource();};
   const report=progress=>{
     const now=Date.now();if(progress.stage==="downloading"&&progress.received!==0&&progress.received!==progress.total&&now-lastReport<100)return;
     lastReport=now;if(updater)updater.progress=progress;notify();
@@ -401,19 +407,20 @@ ipcMain.handle("phara:install",async(event,version,requestId)=>{
     report({stage:"checking"});
     const keyPath=app.isPackaged?path.join(process.resourcesPath,"release-key.spki"):path.join(__dirname,"build","release-key.spki");
     const release=validateRelease(await jsonResponse(await fetcher(`${server.origin}/api/client-releases/windows`)),version,currentBuild,await fs.readFile(keyPath));
+    assertSource();if(entry!==activeEntry())throw new Error("session-expired");
     report({stage:"confirming"});
     const choice=await dialog.showMessageBox(window,{type:"question",title:"Обновление Phara",message:`Установить Phara ${release.version}?`,detail:`Текущая версия: ${currentVersion}. Источник: ${server.origin}.\nПеред установкой будут сохранены все открытые вкладки.`,buttons:["Установить","Позже"],defaultId:1,cancelId:1});
     if(choice.response!==0)return {status:"cancelled"};
-    assertSource();directory=await fs.mkdtemp(path.join(app.getPath("temp"),"phara-update-"));
+    assertSource();if(entry!==activeEntry())throw new Error("session-expired");directory=await fs.mkdtemp(path.join(app.getPath("temp"),"phara-update-"));
     const installer=await downloadVerified(fetcher,release,directory,report,server.origin,{signal:controller.signal});
-    assertSource();await fetcher(`${server.origin}/api/auth/session`);
+    assertSource();await requireSession();
     return await runExclusive(async()=>{
       if(!await prepareEntries([...entries.values()]))throw new Error("leave-denied");
       // Do not allow fresh edits during the final session recheck/installer launch.
       panelOpen=true;layout();window.webContents.focus();
-      assertSource();await fetcher(`${server.origin}/api/auth/session`);await persist();
+      assertSource();await requireSession();await persist();
       for(const ses of profiles.values()){ses.flushStorageData();await ses.cookies.flushStore();}
-      assertSource();report({stage:"ready"});report({stage:"installing"});
+      await requireSession();assertSource();report({stage:"ready"});report({stage:"installing"});
       const child=spawn(installer,[],{detached:true,stdio:"ignore"});
       await new Promise((resolve,reject)=>{child.once("spawn",resolve);child.once("error",reject);});child.unref();launched=true;
       setTimeout(()=>{closeAllowed=true;app.quit();},300);return {status:"started"};

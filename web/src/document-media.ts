@@ -1,6 +1,7 @@
 import { nativeSessionHeaders } from "./native-session.js";
 import { Extension, InputRule } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
+import { documentImageAttributes } from "./document-image-policy.js";
 import { documentMentionExtensions } from "./document-person-mentions.js";
 import { richEditorExtensions, type RichEditorActions } from "./rich-editor.js";
 import { editorMediaExtensions, internalLinkPattern } from "./editor-media.js";
@@ -44,17 +45,19 @@ function parseInteger(value: string | null) {
 }
 
 export function editorExtensions(path: string, openLinks: () => void, collaborative = false, actions: RichEditorActions = {}) {
-  const imagePrefix = `${path}/images/`;
   const DocumentImage = Image.extend({
     parseHTML() {
       return [{
         tag: "img[src]",
         getAttrs: element => {
           const src = (element as HTMLElement).getAttribute("src") ?? "";
-          return src.startsWith(imagePrefix) && /^[A-Za-z0-9_-]{43}$/.test(src.slice(imagePrefix.length))
-            ? null : false;
+          return documentImageAttributes(path,{src}) ? null : false;
         },
       }];
+    },
+    renderHTML({node}) {
+      const safe=documentImageAttributes(path,node.attrs);
+      return safe?["img",safe]:["span",{"aria-label":"Изображение недоступно"}];
     },
     addInputRules() { return []; },
   });

@@ -5,11 +5,12 @@ function sessionCookie(value){
 }
 async function getSessionCookie(session,origin){
   const cookies=await session.cookies.get({url:origin,name:SESSION_COOKIE});
-  return cookies.find(sessionCookie);
+  return cookies.length===1&&sessionCookie(cookies[0])?cookies[0]:undefined;
 }
 function authenticatedFetcher({session,origin,assertSource,signal,fetcher=fetch}){
   let pinnedCookie;
-  return async (url,{offset=0,signal:attemptSignal}={})=>{
+  const assertSession=async()=>{assertSource();const current=await getSessionCookie(session,origin);assertSource();if(pinnedCookie===undefined||!current||current.value!==pinnedCookie)throw new Error("session-expired");};
+  const request=async (url,{offset=0,signal:attemptSignal}={})=>{
     assertSource();
     if(!sameOrigin(url,origin))throw new Error("untrusted-release-origin");
     const path=new URL(url).pathname;
@@ -27,9 +28,12 @@ function authenticatedFetcher({session,origin,assertSource,signal,fetcher=fetch}
     const headers={Cookie:`${SESSION_COOKIE}=${cookie.value}`,"Accept-Encoding":"identity"};
     if(offset)headers.Range=`bytes=${offset}-`;
     const response=await fetcher(url,{headers,credentials:"omit",redirect:"error",cache:"no-store",signal:combined});
-    assertSource();
-    if(response.status===401||response.status===403)throw new Error("session-expired");
+    try {
+      await assertSession();
+      if(response.status===401||response.status===403)throw new Error("session-expired");
+    } catch(error) {await response.body?.cancel().catch(()=>{});throw error;}
     return response;
   };
+  return Object.assign(request,{assertSession});
 }
 module.exports={getSessionCookie,authenticatedFetcher};
