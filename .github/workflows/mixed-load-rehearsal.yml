@@ -36,7 +36,9 @@ jobs:
           persist-credentials: false
 
       - name: Build release
-        run: docker build --platform linux/amd64 --tag phara:load .
+        run: |
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_build . --platform linux/amd64 --tag phara:load
 
       - name: Full synthetic mixed workload (not formal acceptance)
         shell: bash
@@ -61,7 +63,8 @@ jobs:
           export PHARA_AUTH_KEY
           PHARA_AUTH_KEY="$(openssl rand -base64 32)"
           docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:load migrate
-          docker run --rm --network host -e DATABASE_URL \
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_run --rm --network host -e DATABASE_URL \
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$fixture_dir:/fixture" -w /src \
             golang:1.27-bookworm go run ./cmd/phara-load-fixture -tasks -out /fixture/fixture.json
           sudo chown "$(id -u):$(id -g)" "$fixture_dir/fixture.json"
@@ -76,7 +79,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8081/readyz >/dev/null
 
-          npm ci --prefix deploy/load --ignore-scripts --no-audit --no-fund
+          phara_npm_ci deploy/load
           browser="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$browser" ]; then
             export PHARA_LOAD_BROWSER="$browser"
