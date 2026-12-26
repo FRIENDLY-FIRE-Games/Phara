@@ -249,6 +249,8 @@ func libraryError(w http.ResponseWriter, err error) {
 		invalidLibraryInput(w, "restore-current")
 	case errors.Is(err, errDocumentMode):
 		respond(w, http.StatusConflict, map[string]string{"error": "document-mode"})
+	case errors.Is(err, errCollaborationLimit):
+		respond(w, http.StatusTooManyRequests, map[string]string{"error": "collaboration-session-limit"})
 	case errors.Is(err, errCollaborationUpdate):
 		invalidLibraryInput(w, "collaboration-update")
 	case errors.Is(err, errCollaborationReset):

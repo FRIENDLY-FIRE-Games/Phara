@@ -187,7 +187,10 @@ func serve(ctx context.Context, address string, handler http.Handler) error {
 		Addr:              address,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		// Bound slow request bodies; do not time-limit outgoing update downloads.
+		ReadTimeout:    10 * time.Minute,
+		MaxHeaderBytes: 64 << 10,
+		IdleTimeout:    60 * time.Second,
 	}
 	stopped := make(chan error, 1)
 	go func() {
