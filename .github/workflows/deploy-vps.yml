@@ -15,8 +15,9 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-deploy"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    environment: production-deploy
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

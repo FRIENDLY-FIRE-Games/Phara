@@ -20,7 +20,7 @@ jobs:
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('["self-hosted","phara-linux","phara-ci","phara-{0}-{1}-test-catalog"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -30,11 +30,12 @@ jobs:
       - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs && bash clients/release/publish.test.sh
   prepare:
     if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' && (
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     needs: test-catalog
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-prepare"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       actions: read
@@ -65,7 +66,7 @@ jobs:
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_name: phara-windows-${{ github.run_attempt }}
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-windows","phara-production","phara-{0}-{1}-windows"]', github.run_id, github.run_attempt) || '"windows-2025"') }}
+    runs-on: windows-2025
     timeout-minutes: 30
     env:
       PHARA_VERSION: ${{ needs.prepare.outputs.version }}
@@ -105,11 +106,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   android:
+    environment: production-android-signing
     needs: prepare
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_name: phara-android-${{ github.run_attempt }}
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-android"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
@@ -166,8 +168,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   publish:
+    environment: production-release-publish
     needs: [prepare, windows, android]
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-publish"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
@@ -253,7 +256,7 @@ jobs:
   cleanup-artifacts:
     needs: [prepare, windows, android, publish]
     if: ${{ needs.publish.result == 'success' }}
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-cleanup-artifacts"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
@@ -285,7 +288,7 @@ jobs:
   prune-releases:
     needs: [prepare, publish]
     if: ${{ needs.publish.result == 'success' }}
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-prune-releases"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
