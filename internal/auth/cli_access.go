@@ -140,7 +140,11 @@ type cliConnection struct {
 }
 
 func cliBearer(r *http.Request) ([]byte, bool) {
-	scheme, raw, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	headers := r.Header.Values("Authorization")
+	if len(headers) != 1 {
+		return nil, false
+	}
+	scheme, raw, ok := strings.Cut(headers[0], " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || !validCLISecret(raw) {
 		return nil, false
 	}
