@@ -24,7 +24,7 @@ android {
     defaultConfig {
         applicationId 'games.friendlyfire.phara'
         minSdk (nativeUI ? 28 : 26)
-        buildConfigField 'boolean', 'BUNDLED_UI', bundledMode == '1' ? 'true' : 'false'
+        buildConfigField 'boolean', 'BUNDLED_UI', (nativeUI ? 'true' : 'false')
         targetSdk 36
         versionCode buildNumber
         versionName "1.0.${buildNumber}"
