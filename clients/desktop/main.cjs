@@ -5,7 +5,7 @@ const {spawn}=require("node:child_process");
 const {randomUUID}=require("node:crypto");
 const {OFFICIAL_ORIGIN,sameOrigin,requestAllowed,cleanText,probeServer,externalHttpURL}=require("./server-url.cjs");
 const {Registry,partition,restoreUrl,uuid,MAX_LIVE}=require("./registry.cjs");
-const {SHELL_URL,verifyShell,verifyGuest,tabContext}=require("./ipc-security.cjs");
+const {SHELL_URL,verifyShell,verifyGuest,tabContext,validEmojiPNG}=require("./ipc-security.cjs");
 const {validateRelease,jsonResponse,downloadVerified}=require("./release.cjs");
 const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
 const Dock=require("./dock-layout.cjs");
@@ -36,7 +36,7 @@ function state(){
       if(geometry)for(const pane of geometry.panes){const entry=entries.get(pane.activeTabId);pane.loaded=Boolean(entry&&!entry.error);pane.error=entry?.error||"";}
       return {id:server.id,origin:server.origin,label:server.label,activeTabId:server.activeTabId,geometry,
         ready:Boolean(entries.get(server.activeTabId)&&!entries.get(server.activeTabId).error),visibleReady:Boolean(geometry?.panes.some(pane=>pane.loaded)),
-        tabs:server.tabs.map(tab=>({id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji}))};
+        tabs:server.tabs.map(tab=>{const context=entries.get(tab.id)?.context;return {id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji,...(context?.signedIn&&context.spaceId===tab.spaceId&&context.emojiPNG?{emojiPNG:context.emojiPNG}:{})};})};
     })};
 }
 function notify(){
@@ -221,7 +221,8 @@ async function prepareEntries(list){
 function invalidateServer(server,source){
   epochs.set(server.id,epoch(server)+1);
   if(updater?.server===server)updater.controller.abort(new Error("session-expired"));
-  for(const item of entries.values())if(item.server===server&&item!==source)sendTo(item,"phara:session-invalidated");
+  for(const item of entries.values())if(item.server===server){if(item.context?.emojiPNG)delete item.context.emojiPNG;if(item!==source)sendTo(item,"phara:session-invalidated");}
+  notify();
 }
 async function runExclusive(action){
   if(busy||closing)throw new Error("busy");
@@ -311,11 +312,13 @@ ipcMain.on("phara:theme",(event,theme)=>{
 ipcMain.on("phara:tab-context",(event,input)=>{
   const entry=maybeGuest(event);if(!entry)return;
   let context;try{context=tabContext(input);}catch{return;}
+  const imageChanged=entry.context?.emojiPNG!==context.emojiPNG;
   entry.context=context;
   // While signed out preserve the last safe workspace route for re-login; the displayed tab is still a login tab.
   const title=context.signedIn?(context.title||"Новое пространство"):"Вход",emoji=context.signedIn?context.emoji:"";
   const spaceId=context.signedIn?context.spaceId:entry.tab.spaceId;
   if(entry.tab.title!==title||entry.tab.emoji!==emoji||entry.tab.spaceId!==spaceId){Object.assign(entry.tab,{title,emoji,spaceId});persistContext();notify();}
+  else if(imageChanged)notify();
   // Login is revalidated by the web UI on focus. Broadcast only explicit logout; startup context can be transient.
 });
 ipcMain.on("phara:prepare-leave-ready",event=>{const entry=maybeGuest(event);if(entry)entry.ready=true;});
@@ -411,9 +414,9 @@ async function createWindow(){
     const url=new URL(request.url),type=files.get(url.pathname);
     if(request.method!=="GET"||url.host!=="app"||url.username||url.password||url.search||url.hash||!type)return new Response("Not found",{status:404});
     const body=await fs.readFile(path.join(__dirname,path.basename(url.pathname)));
-    return new Response(body,{headers:{"Content-Type":type,"Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; frame-src 'none'; form-action 'none'; frame-ancestors 'none'","X-Content-Type-Options":"nosniff"}});
+    return new Response(body,{headers:{"Content-Type":type,"Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; frame-src 'none'; form-action 'none'; frame-ancestors 'none'","X-Content-Type-Options":"nosniff"}});
   });
-  shellSession.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>callback({cancel:!details.url.startsWith("phara-shell://app/")}));
+  shellSession.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>{const prefix="data:image/png;base64,";const icon=details.resourceType==="image"&&details.url.startsWith(prefix)&&validEmojiPNG(details.url.slice(prefix.length));callback({cancel:!details.url.startsWith("phara-shell://app/")&&!icon});});
   window=new BrowserWindow({width:1280,height:850,minWidth:430,minHeight:540,backgroundColor:"#17191d",title:"Phara",
     ...(process.platform==="win32"?{titleBarStyle:"hidden",titleBarOverlay:OVERLAY.dark}:{}),
     webPreferences:{preload:path.join(__dirname,"shell-preload.cjs"),session:shellSession,contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false}});

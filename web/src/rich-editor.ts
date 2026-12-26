@@ -1,3 +1,4 @@
+import {CustomEmojiText} from "./emoji-rich-text.js";
 import { Extension, Mark, markInputRule, type Editor, type Extensions } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
@@ -65,7 +66,7 @@ export function richEditorExtensions(options: RichEditorOptions = {}): Extension
     undoRedo: options.collaborative ? false : {},
     link:options.link===false?false:{autolink:false, openOnClick:false, linkOnPaste:false,
       HTMLAttributes:{target:null,rel:null},isAllowedUri:options.linkAllowed??defaultLinkAllowed},
-  }),TextColor,Highlight,TextAlignment,...documentStructures,richCommands(actions,options.profile??"document"),...(options.extra??[])];
+  }),TextColor,Highlight,TextAlignment,CustomEmojiText,...documentStructures,richCommands(actions,options.profile??"document"),...(options.extra??[])];
 }
 
 type Category = "Текст" | "Списки" | "Вставка" | "Навигация" | "Редактирование";
@@ -102,7 +103,7 @@ const commands:Command[]=[
  {id:"mentionPerson",title:"Упомянуть человека",description:"Найти сотрудника по имени или @тегу",category:"Навигация",icon:"at",aliases:"person user mention @",run:(e,a)=>a.mentionPerson?.(e),available:(_e,a)=>Boolean(a.mentionPerson)},
  {id:"mentionTask",title:"Упомянуть задачу",description:"Найти задачу по номеру или названию",category:"Навигация",icon:"task",aliases:"task issue mention #",run:(e,a)=>a.mentionTask?.(e),available:(_e,a)=>Boolean(a.mentionTask)},
  {id:"childPage",title:"Создать дочернюю страницу",description:"Превратить выделенный текст в ссылку на дочернюю страницу",category:"Навигация",icon:"child",shortcut:"Ctrl+Alt+N",key:"Mod-Alt-n",aliases:"child page",run:(e,a)=>{void a.createChildPage?.(e);},available:(e,a)=>Boolean(a.createChildPage)&&!e.state.selection.empty,slash:false},
- {id:"emoji",title:"Эмодзи",description:"Вставить эмодзи в текст",category:"Вставка",icon:"emoji",aliases:"emoji smile",run:(e,a)=>a.pickEmoji?a.pickEmoji(e):openEmoji(e)},
+ {id:"emoji",title:"Эмодзи",description:"Вставить эмодзи в текст",category:"Вставка",icon:"emoji",aliases:"emoji smile",available:(_e,a)=>!!a.pickEmoji,run:(e,a)=>a.pickEmoji?.(e)},
  {id:"undo",title:"Отменить",description:"Отменить последнее изменение",category:"Редактирование",icon:"undo",shortcut:"Ctrl+Z",run:e=>{e.chain().focus().undo().run();},available:e=>e.can().undo(),slash:false},
  {id:"redo",title:"Повторить",description:"Вернуть отменённое изменение",category:"Редактирование",icon:"redo",shortcut:"Ctrl+Shift+Z",run:e=>{e.chain().focus().redo().run();},available:e=>e.can().redo(),slash:false},
  {id:"help",title:"Горячие клавиши и Markdown",description:"Справочник форматирования",category:"Редактирование",icon:"help",shortcut:"Ctrl+Shift+/",key:"Mod-Shift-/",run:(_e,a)=>showRichHelp(a),slash:false},
@@ -135,8 +136,6 @@ function floatingMenu(anchor:HTMLElement|{left:number;top:number;bottom:number},
  function close(){popup.remove();document.removeEventListener("pointerdown",outside,true);window.removeEventListener("resize",close);window.removeEventListener("scroll",scroll,true);popup.removeEventListener("keydown",key);if(floatingClose===close)floatingClose=undefined;if(anchor instanceof HTMLElement)anchor.setAttribute("aria-expanded","false");}
  floatingClose=close;document.addEventListener("pointerdown",outside,true);window.addEventListener("resize",close);window.addEventListener("scroll",scroll,true);popup.addEventListener("keydown",key);if(anchor instanceof HTMLElement)anchor.setAttribute("aria-expanded","true");if(focus)popup.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({preventScroll:true});return close;
 }
-const emojis=["😀","😁","😂","😊","😍","😎","🤔","😅","😮","😢","😡","😴","👍","👎","👏","🙌","🤝","💪","❤️","💙","🔥","✨","🎉","🎯","✅","❌","⚠️","💡","🚀","📌","📎","📝","📚","🧩","🛠️","📅","⏰","💬","🔗","🔍","📊","💻","🎨","🌟","🏆","🎮","🍀","👀"];
-function openEmoji(editor:Editor,anchor?:HTMLElement){const grid=document.createElement("div");grid.className="rich-emoji-grid";let close=()=>{};for(const value of emojis){const button=document.createElement("button");button.type="button";button.textContent=value;button.setAttribute("aria-label",value);button.addEventListener("pointerdown",e=>e.preventDefault());button.addEventListener("click",()=>{close();if(!editor.isDestroyed&&editor.isEditable)editor.chain().focus().insertContent(value).run();});grid.append(button);}close=floatingMenu(anchor??editor.view.coordsAtPos(editor.state.selection.from),"Эмодзи",[grid],true,editor.view.dom);}
 
 const colors=["#242424","#5f6368","#ffffff","#b82f3d","#e27426","#b78312","#087b46","#237db5","#6750a4","#d6558b"];
 const highlights=["#ffe8a0","#f6d675","#ffd4c5","#f3beda","#d3c3f1","#b9d9f9","#b8e4de","#bfe4ac","#e7e7e7","#ffffff"];
@@ -164,7 +163,7 @@ export function mountRichToolbar(host:HTMLElement,getEditor:()=>Editor|undefined
  const tableTools=options.tableTools;host.replaceChildren(main,...(tableTools?[tableTools]:[]));
  const bindings:{button:HTMLButtonElement;command?:Command;availability?:()=>boolean}[]= [];let bound:Editor|undefined;const unlisten:(()=>void)[]=[];
  const group=(...children:HTMLElement[])=>{const el=document.createElement("div");el.className="rich-tool-group";el.append(...children);main.append(el);};
- function action(id:string){const command=commandMap.get(id)!;const button=makeButton(command.title+(command.shortcut?` (${command.shortcut})`:""),command.icon);button.dataset.format=id;bindings.push({button,command});button.addEventListener("click",()=>{const editor=getEditor();if(!editor)return;if(id==="emoji"){if(actions.pickEmoji)actions.pickEmoji(editor,button);else openEmoji(editor,button);return;}runCommand(command,editor,actions);refresh();});return button;}
+ function action(id:string){const command=commandMap.get(id)!;const button=makeButton(command.title+(command.shortcut?` (${command.shortcut})`:""),command.icon);button.dataset.format=id;bindings.push({button,command});button.addEventListener("click",()=>{const editor=getEditor();if(!editor)return;if(id==="emoji"){actions.pickEmoji?.(editor,button);return;}runCommand(command,editor,actions);refresh();});return button;}
  function dropdown(label:string,name:string,ids:string[],data:string){const button=makeButton(label,name);button.dataset.format=data;button.append(icon("chevron"));button.setAttribute("aria-haspopup","listbox");button.setAttribute("aria-expanded","false");bindings.push({button,availability:()=>true});button.onclick=()=>{
   const editor=getEditor();if(!editor?.isEditable)return;if(button.getAttribute("aria-expanded")==="true"){floatingClose?.();return;}let close=()=>{};const rows=ids.map(id=>commandMap.get(id)!).filter(command=>command.id!=="childPage"||Boolean(actions.createChildPage)).map(command=>{const row=commandRow(command,false);row.dataset.format=command.id;row.disabled=!enabled(command,editor,actions);row.setAttribute("aria-selected",String(Boolean(command.active?.(editor))));row.addEventListener("pointerdown",event=>event.preventDefault());row.onclick=()=>{close();runCommand(command,editor,actions);refresh();};return row;});close=floatingMenu(button,label,rows,true);
  };return button;}

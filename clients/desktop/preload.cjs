@@ -42,7 +42,8 @@ if(expected && location.origin===expected && location.protocol==="https:" && pro
     reportContext:context=>{
       if(!context||typeof context.signedIn!=="boolean")return;
       ipcRenderer.send("phara:tab-context",{signedIn:context.signedIn,spaceId:Number.isSafeInteger(context.spaceId)?context.spaceId:undefined,
-        title:typeof context.title==="string"?context.title.slice(0,400):undefined,emoji:typeof context.emoji==="string"?context.emoji.slice(0,64):undefined});
+        title:typeof context.title==="string"?context.title.slice(0,400):undefined,emoji:typeof context.emoji==="string"?context.emoji.slice(0,64):undefined,
+        emojiPNG:typeof context.emojiPNG==="string"&&context.emojiPNG.length<=8192?context.emojiPNG:undefined});
     },
     onPrepareLeave:handler=>{if(typeof handler==="function"){prepareLeave=handler;ipcRenderer.send("phara:prepare-leave-ready");}},
     prepareSessionEnd:()=>ipcRenderer.invoke("phara:prepare-session-end"),

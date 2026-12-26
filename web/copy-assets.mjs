@@ -6,3 +6,5 @@ await Promise.all([
   copyFile(new URL("./src/workspace-shell-worker.js", import.meta.url), new URL("./dist/workspace-shell-worker.js", import.meta.url)),
   copyFile(new URL("./src/phara-icon.svg", import.meta.url), new URL("./dist/phara-icon.svg", import.meta.url)),
 ]);
+
+await import("./build-emoji-catalog.mjs");

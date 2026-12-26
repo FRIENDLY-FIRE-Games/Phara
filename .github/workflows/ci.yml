@@ -272,6 +272,9 @@ jobs:
             node deploy/load/service-credentials.mjs
 
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+            node deploy/load/emoji-picker.mjs
+
+          PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/profile-identity.mjs
 
       - name: Account registration and recovery on fresh fixture

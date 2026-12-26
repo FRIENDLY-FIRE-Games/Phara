@@ -14,6 +14,8 @@ func TestBootstrapHTTP(t *testing.T) {
 		"index.html":                {Data: []byte("<h1>Phara</h1>")},
 		"app.js":                    {Data: []byte("export {};")},
 		"app.css":                   {Data: []byte("body {}")},
+		"emoji-catalog.json":        {Data: []byte("{}")},
+		"emoji-font-5.woff2":        {Data: []byte("font fixture")},
 		"phara-icon.svg":            {Data: []byte("<svg/>")},
 		"workspace-shell-worker.js": {Data: []byte("/* shell worker */")},
 	}
@@ -34,6 +36,9 @@ func TestBootstrapHTTP(t *testing.T) {
 	}
 	assertResponse("/", http.StatusOK, "<h1>Phara</h1>")
 	assertResponse("/app.js", http.StatusOK, "export {};")
+	assertResponse("/emoji-catalog.json", http.StatusOK, "{}")
+	assertResponse("/emoji-font/5", http.StatusOK, "font fixture")
+	assertResponse("/emoji-font/12", http.StatusNotFound, "404 page not found\n")
 	assertResponse("/phara-icon.svg", http.StatusOK, "<svg/>")
 	icon := httptest.NewRecorder()
 	handler.ServeHTTP(icon, httptest.NewRequest(http.MethodGet, "/phara-icon.svg", nil))

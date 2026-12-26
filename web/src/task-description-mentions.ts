@@ -1,3 +1,4 @@
+import { appendEmojiText,type EmojiAPI } from "./emoji-picker.js";
 import { setupCompactEditor, renderCompactBody, type RichBody } from "./compact-editor.js";
 import { personLabel, type PersonRef } from "./person.js";
 export type DescriptionAnchor = { start:number; end:number; accountId:number; handleSnapshot:string };
@@ -15,11 +16,11 @@ function fragments(value:string,anchors:DescriptionAnchor[]|undefined,people:Des
 export function descriptionDisplayText(value:string,anchors?:DescriptionAnchor[],people?:DescriptionPeople){return fragments(value,anchors,people).map(part=>part.text).join("");}
 export function renderTaskDescription(container:HTMLElement,value:string,anchors?:DescriptionAnchor[],people?:DescriptionPeople,body?:RichBody|null,space:()=>string|undefined=()=>undefined){
   if(body){renderCompactBody(container,body,people,space);return;}container.classList.remove("compact-rich-render");container.replaceChildren(...fragments(value,anchors,people).map(part=>{
-    if(!part.mention)return document.createTextNode(part.text);
+    if(!part.mention){const fragment=document.createDocumentFragment();appendEmojiText(fragment,part.text);return fragment;}
     const node=document.createElement("span");node.className="task-description-person";node.textContent=part.text;
     node.title=part.person?"@"+part.person.handle:"Пользователь недоступен";return node;
   }));
 }
-export function setupDescriptionMentions(input:HTMLTextAreaElement,lookup:(q:string)=>Promise<PersonRef[]>,space:()=>string|undefined){
- return setupCompactEditor(input,space,lookup);
+export function setupDescriptionMentions(input:HTMLTextAreaElement,lookup:(q:string)=>Promise<PersonRef[]>,space:()=>string|undefined,api:EmojiAPI){
+ return setupCompactEditor(input,space,lookup,api);
 }

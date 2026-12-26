@@ -32,6 +32,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /api/auth/session", s.session)
 	s.registerProfiles(mux)
+	s.registerEmojiPicker(mux)
 	mux.HandleFunc("GET /api/auth/admin/session-settings", s.getSessionSettings)
 	mux.HandleFunc("PUT /api/auth/admin/session-settings", s.sameOrigin(s.setSessionSettings))
 	mux.HandleFunc("GET /api/auth/teams", s.listTeams)

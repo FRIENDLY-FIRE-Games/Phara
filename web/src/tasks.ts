@@ -1,4 +1,5 @@
 import type {TaskMentionRef} from "./task-mentions.js";
+import { attachEmojiInput,emojiText,appendEmojiText } from "./emoji-picker.js";
 import {compactDisplayText,equalRichBody,type RichBody} from "./compact-editor.js";
 import { setupDescriptionMentions, sameDescriptionAnchors, renderTaskDescription, descriptionDisplayText, type DescriptionAnchor, type DescriptionPeople } from "./task-description-mentions.js";
 import { personLabel, personAvatar, type PersonRef } from "./person.js";
@@ -205,6 +206,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const codeInput = settings.querySelector<HTMLInputElement>("input")!;
   const createInput = create.querySelector<HTMLInputElement>("input")!;
   const titleInput = edit.querySelector<HTMLInputElement>("input")!;
+  attachEmojiInput(createInput,api);attachEmojiInput(titleInput,api);
   const statusInput = edit.querySelector<HTMLSelectElement>('[name="status"]')!;
   const quickStatus = document.createElement("select");
   quickStatus.className = "task-quick-status";
@@ -304,8 +306,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const people=await api<PersonRef[]>(`/api/spaces/${scope.id}/people/mention-targets?q=${encodeURIComponent(query)}`);
     return state===scope?people:[];
   }
-  const createMentions=setupDescriptionMentions(createDescription,lookupDescriptionPeople,()=>state?.id);
-  const editMentions=setupDescriptionMentions(editDescription,lookupDescriptionPeople,()=>state?.id);
+  const createMentions=setupDescriptionMentions(createDescription,lookupDescriptionPeople,()=>state?.id,api);
+  const editMentions=setupDescriptionMentions(editDescription,lookupDescriptionPeople,()=>state?.id,api);
   const searchForm = document.querySelector<HTMLFormElement>("#task-filter-search")!;
   const searchInput = searchForm.querySelector<HTMLInputElement>("input[name=query]")!;
   const searchArchiveField = document.querySelector<HTMLElement>("#task-search-archive-field")!;
@@ -449,7 +451,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     editOpen.hidden = archiveButton.hidden || Boolean(card?.archived) || editing;
     edit.hidden = !editing;
     number.textContent = card ? `${taskKindLabels[card.kind]} · ${card.number}` : "";
-    title.textContent = card?.title ?? "";
+    emojiText(title,card?.title ?? "");
     meta.replaceChildren();
     if (card) {
       const version = document.createElement("span");
@@ -503,7 +505,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     history.replaceChildren(...versions.map((version, index) => {
       const entry = document.createElement("li");
       const name = document.createElement("div");
-      name.textContent = version.title;
+      emojiText(name,version.title);
       const attribution = document.createElement("small");
       attribution.className = "task-note";
       const previous = versions[index + 1];
@@ -610,7 +612,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       caption.textContent = label;
       const text = document.createElement("p");
       text.className = "task-description-text";
-      text.textContent = value || "Пусто";
+      emojiText(text,value || "Пусто");
       change.append(caption, text);
     }
     return change;
@@ -671,7 +673,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     button.type = "button";
     button.className = "button-quiet";
     button.dataset.taskId = String(card.id);
-    button.textContent = card.title;
+    emojiText(button,card.title);
     button.setAttribute("aria-label", `${card.number} ${card.title}`);
     if (card.id === selected) {
       button.setAttribute("aria-current", "true");
@@ -738,7 +740,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       const row = document.createElement("li");
       const link = document.createElement("a");
       link.href = documentHref({ spaceId: Number(state!.id), documentId: item.documentId });
-      link.textContent = item.title;
+      emojiText(link,item.title);
       link.addEventListener("click", event => {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
@@ -762,7 +764,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       const row = document.createElement("li");
       const add = document.createElement("button");
       add.type = "button";
-      add.textContent = item.title;
+      emojiText(add,item.title);
       add.setAttribute("aria-label", `Связать с документом «${item.title}»`);
       add.addEventListener("click", () => void changeDocumentLink(item.documentId, true));
       row.append(add);

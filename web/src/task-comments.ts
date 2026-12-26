@@ -1,3 +1,4 @@
+import { appendEmojiText } from "./emoji-picker.js";
 import { setupCompactEditor,renderCompactBody,type RichBody,type CompactPeople } from "./compact-editor.js";
 import { personAvatar, personLabel, type PersonRef } from "./person.js";
 import type { Request } from "./library.js";
@@ -59,19 +60,19 @@ export function setupTaskDiscussion(api: Request) {
 
   const space=()=>state?.route.match(/\/spaces\/(\d+)/)?.[1];
   function commentPeople(comment:Comment):CompactPeople{return Object.fromEntries((comment.mentions??[]).filter(person=>person.handle&&person.displayName).map(person=>[String(person.id),person as PersonRef]));}
-  const inlinePicker=setupCompactEditor(draft,space,query=>state?api<PersonRef[]>(state.route+"/mention-targets?"+new URLSearchParams({q:query})):Promise.resolve([]));
+  const inlinePicker=setupCompactEditor(draft,space,query=>state?api<PersonRef[]>(state.route+"/mention-targets?"+new URLSearchParams({q:query})):Promise.resolve([]),api);
   function renderBody(body:HTMLElement,comment:Comment) {
     if(comment.bodyRich){renderCompactBody(body,comment.bodyRich,commentPeople(comment),space);return;}
     const text=[...(comment.body??"")];let at=0;
     for(const anchor of comment.bodyMentions??[]){
       if(anchor.start<at||anchor.end>text.length||anchor.end<=anchor.start)continue;
-      body.append(text.slice(at,anchor.start).join(""));
+      appendEmojiText(body,text.slice(at,anchor.start).join(""));
       const chip=document.createElement("span"),person=comment.mentions?.find(item=>item.id===anchor.accountId);
       chip.className="person-mention-chip";chip.textContent=(person?mentionLabel(person):"Пользователь недоступен");
       chip.title=person?.handle?"@"+person.handle:"Недоступное упоминание";
       body.append(chip);at=anchor.end;
     }
-    body.append(text.slice(at).join(""));
+    appendEmojiText(body,text.slice(at).join(""));
   }
   function action(label: string, handler: () => void) {
     const button = document.createElement("button");
@@ -148,7 +149,7 @@ export function setupTaskDiscussion(api: Request) {
       input.required = true;
       input.value = edit.body;
       label.append(input);
-      const editor=setupCompactEditor(input,()=>current.route.match(/\/spaces\/(\d+)/)?.[1],query=>api<PersonRef[]>(current.route+"/mention-targets?"+new URLSearchParams({q:query})));
+      const editor=setupCompactEditor(input,()=>current.route.match(/\/spaces\/(\d+)/)?.[1],query=>api<PersonRef[]>(current.route+"/mention-targets?"+new URLSearchParams({q:query})),api);
       editor.set(edit.body,edit.anchors,commentPeople(comment),edit.bodyRich);
       input.addEventListener("input",()=>{const next=editor.value();edit.body=next.description;edit.anchors=next.descriptionMentions;edit.bodyRich=next.descriptionBody;});
       const save = document.createElement("button");

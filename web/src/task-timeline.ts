@@ -1,3 +1,4 @@
+import {emojiText} from "./emoji-picker.js";
 import type { Request } from "./library.js";
 import { taskTypeIcon } from "./task-presentation.js";
 import type { TaskKind } from "./task-hierarchy.js";
@@ -110,7 +111,7 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
   function openEditor(task: TimelineTask, suggested?: Range) {
     if (!canEdit(task)) return;
     editingTask = task; const range = suggested ?? timelineRange(task) ?? { start: today, end: today };
-    dialogTitle.textContent = `${task.number} · ${task.title}`; startInput.value = timelineISO(range.start); endInput.value = timelineISO(range.end);
+    emojiText(dialogTitle,`${task.number} · ${task.title}`); startInput.value = timelineISO(range.start); endInput.value = timelineISO(range.end);
     clear.hidden = !task.start && !task.end; dialogMessage.textContent = ""; dialog.showModal(); startInput.focus();
   }
   dialog.addEventListener("close", () => { editingTask = undefined; });
@@ -138,7 +139,7 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
   function renderLinks() {
     const task = selected === undefined ? undefined : currentTask(selected); linkPanel.hidden = !task;
     if (!task) { linkList.replaceChildren(); return; }
-    linkHeading.textContent = `Связи · ${task.number} ${task.title}`;
+    emojiText(linkHeading,`Связи · ${task.number} ${task.title}`);
     const relevant = edges.filter(edge => edge.from === task.id || edge.to === task.id);
     linkList.replaceChildren(...relevant.map(edge => {
       const outgoing = edge.from === task.id, target = outgoing ? edge.to : edge.from;
@@ -182,7 +183,7 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
     const bar = el("div", `timeline-bar timeline-${task.kind}`); bar.dataset.taskId = String(task.id); bar.dataset.start = timelineISO(range.start); bar.dataset.end = timelineISO(range.end);
     bar.style.left = `${start}px`; bar.style.width = `${Math.max(3, end - start)}px`; bar.classList.toggle("timeline-completed", task.completed); bar.classList.toggle("timeline-archived", task.archived);
     bar.title = `${task.number} ${task.title}\n${labelDate(range.start)} – ${labelDate(range.end)} · ${task.status}${task.start && task.end && task.start > task.end ? " · Срок раньше начала, исправьте диапазон" : ""}`;
-    const center = el("button", "timeline-bar-label", task.title); center.type = "button"; center.setAttribute("aria-label", `${task.number}: ${task.title}, ${labelDate(range.start)} — ${labelDate(range.end)}. Открыть карточку`); center.addEventListener("click", () => openTask(task.id));
+    const center = el("button", "timeline-bar-label", ""); emojiText(center,task.title);center.type = "button"; center.setAttribute("aria-label", `${task.number}: ${task.title}, ${labelDate(range.start)} — ${labelDate(range.end)}. Открыть карточку`); center.addEventListener("click", () => openTask(task.id));
     center.addEventListener("pointerdown", event => { if (canEdit(task)) beginDrag(event, task, "move", center); });
     bar.append(center); bar.dataset.linkTarget = String(task.id);
     if (writable && !task.archived) {
@@ -230,7 +231,7 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
       const text = el("div", "timeline-row-label"); text.style.setProperty("--timeline-depth", String(depth));
       const toggle = button(children.length ? (expanded.has(task.id) ? "▾" : "▸") : "", () => { if (expanded.has(task.id)) expanded.delete(task.id); else expanded.add(task.id); draw(); }, `${expanded.has(task.id) ? "Свернуть" : "Развернуть"} ${task.number}`, "timeline-disclosure");
       toggle.disabled = !children.length; toggle.tabIndex = children.length ? 0 : -1; if (children.length) toggle.setAttribute("aria-expanded", String(expanded.has(task.id)));
-      const name = button("", () => openTask(task.id), `${kinds[task.kind]} ${task.number} ${task.title}`, "timeline-task-name button-quiet"); name.dataset.timelineOpen = String(task.id); name.title = `${task.number} ${task.title}${task.archived ? " · В архиве" : ""}`; name.append(taskTypeIcon(task.kind, kinds[task.kind]), el("span", "timeline-task-caption", task.title));
+      const name = button("", () => openTask(task.id), `${kinds[task.kind]} ${task.number} ${task.title}`, "timeline-task-name button-quiet"); name.dataset.timelineOpen = String(task.id); name.title = `${task.number} ${task.title}${task.archived ? " · В архиве" : ""}`; const caption=el("span","timeline-task-caption");emojiText(caption,task.title);name.append(taskTypeIcon(task.kind,kinds[task.kind]),caption);
       if (scope?.selected === task.id) name.setAttribute("aria-current", "true");
       const links = button("↗", () => choose(task), `Связи ${task.number}`, "timeline-row-action"); links.title = "Связи задачи";
       text.append(toggle,name,links);
