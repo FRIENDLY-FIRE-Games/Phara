@@ -38,9 +38,60 @@ phara_go_run() {
     "$@"
 }
 
+# npm's transport is scoped only to the reviewed lockfile install. No Docker
+# proxy build arguments, registry credentials, lifecycle scripts or alternate
+# host fallback; the host CONNECT gate still enforces the exact public registry.
+phara_npm_proxy() {
+  local proxy=${HTTPS_PROXY:-} port
+  if [[ ! $proxy =~ ^http://172\.24\.240\.1:([1-9][0-9]{3,4})$ || ${https_proxy:-} != "$proxy" ]]; then
+    echo '::error title=Public npm dependencies::Reviewed JIT proxy unavailable' >&2
+    return 1
+  fi
+  port=${BASH_REMATCH[1]}
+  if (( port < 1024 || port > 65535 )); then
+    echo '::error title=Public npm dependencies::Invalid JIT proxy port' >&2
+    return 1
+  fi
+  printf '%s' "$proxy"
+}
+
+phara_verify_npm_lock() {
+  if ! node - "$1" <<'NODE'
+const fs=require('node:fs');
+try {
+  const lock=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+  if(lock.lockfileVersion!==3||!lock.packages||Array.isArray(lock.packages))throw Error();
+  const entries=Object.entries(lock.packages).filter(([name])=>name!=='');
+  if(!entries.length)throw Error();
+  for(const [,entry] of entries){
+    const u=new URL(entry.resolved),s=entry.integrity;
+    if(u.origin!=='https://registry.npmjs.org'||u.username||u.password||u.search||u.hash||!u.pathname.endsWith('.tgz')||typeof s!=='string'||!/^sha512-[A-Za-z0-9+/]{86}==$/.test(s)||Buffer.from(s.slice(7),'base64').length!==64||Buffer.from(s.slice(7),'base64').toString('base64')!==s.slice(7))throw Error();
+  }
+}catch{process.exitCode=1;}
+NODE
+  then
+    echo '::error title=Public npm dependencies::Lockfile contains an unreviewed origin or integrity format' >&2
+    return 1
+  fi
+}
+
+phara_npm_ci() {
+  local directory=$1
+  if [[ ${RUNNER_ENVIRONMENT:-} != self-hosted ]]; then
+    npm ci --prefix "$directory" --ignore-scripts --no-audit --no-fund
+    return
+  fi
+  local proxy
+  proxy=$(phara_npm_proxy) || return
+  phara_verify_npm_lock "$directory/package-lock.json" || return
+  npm ci --prefix "$directory" --ignore-scripts --no-audit --no-fund \
+    --registry=https://registry.npmjs.org/ "--https-proxy=$proxy" --noproxy= --strict-ssl=true --maxsockets=4
+}
+
 # CI-only transport overlay for exact current and historical Dockerfiles. The
 # source checkout is not modified: two known Go instructions receive the same
-# read-only public BuildKit context. Require each line exactly once, fail closed
+# read-only public BuildKit context; one npm instruction gets a scoped proxy.
+# Require each line exactly once, fail closed
 # on a changed Dockerfile. Hosted/prod Dockerfiles and commands stay unchanged.
 phara_go_build() {
   local context=$1
@@ -50,17 +101,20 @@ phara_go_build() {
     return
   fi
   phara_verify_go_cache || return
-  local temp
+  local temp proxy
+  proxy=$(phara_npm_proxy) || return
+  phara_verify_npm_lock "$context/web/package-lock.json" || return
   temp=$(mktemp "${RUNNER_TEMP:?}/phara-go-Dockerfile.XXXXXX") || return
-  if ! awk '
+  if ! awk -v npm_proxy="$proxy" '
     BEGIN { mount="RUN --mount=type=bind,from=phara-public-go,target=/phara-go-proxy,ro env GOPROXY=file:///phara-go-proxy GOSUMDB=sum.golang.org GOPRIVATE= GONOSUMDB=none GONOPROXY=none GOVCS=*:off GOTOOLCHAIN=local " }
+    $0 == "RUN npm ci --ignore-scripts --no-audit --no-fund" { print $0 " --registry=https://registry.npmjs.org/ --https-proxy=" npm_proxy " --noproxy= --strict-ssl=true --maxsockets=4"; npm++; next }
     $0 == "RUN go mod download" { print mount "go mod download"; download++; next }
     $0 == "RUN CGO_ENABLED=0 go build -trimpath -o /build/phara ./cmd/phara" { print mount "CGO_ENABLED=0 go build -mod=readonly -trimpath -o /build/phara ./cmd/phara"; build++; next }
     { print }
-    END { if (download != 1 || build != 1) exit 1 }
+    END { if (npm != 1 || download != 1 || build != 1) exit 1 }
   ' "$context/Dockerfile" > "$temp"; then
     rm -f -- "$temp"
-    echo '::error title=Public Go cache::Dockerfile Go instructions changed; no unsafe fallback'
+    echo '::error title=Public Go cache::Dockerfile reviewed Go/npm instructions changed; no unsafe fallback'
     return 1
   fi
   local rc=0

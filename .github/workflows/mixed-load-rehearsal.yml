@@ -79,7 +79,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8081/readyz >/dev/null
 
-          npm ci --prefix deploy/load --ignore-scripts --no-audit --no-fund
+          phara_npm_ci deploy/load
           browser="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$browser" ]; then
             export PHARA_LOAD_BROWSER="$browser"

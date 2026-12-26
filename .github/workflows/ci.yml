@@ -168,7 +168,7 @@ jobs:
           python3 -B deploy/load/rehearse.py verify-legacy-http "$fixture_dir"
           docker rm -f phara-legacy-ci >/dev/null
 
-          npm ci --prefix deploy/load --ignore-scripts --no-audit --no-fund
+          phara_npm_ci deploy/load
           browser="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$browser" ]; then
             export PHARA_LOAD_BROWSER="$browser"
