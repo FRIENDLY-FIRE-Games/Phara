@@ -288,17 +288,23 @@ func finishRecovery(ctx context.Context, tx pgx.Tx, account int64, action string
 	if _, err := tx.Exec(ctx, `DELETE FROM phara_account_recovery WHERE account_id = $1`, account); err != nil {
 		return err
 	}
-	if err := revokeWebAccess(ctx, tx, account); err != nil {
+	if err := revokeAccountAccess(ctx, tx, account); err != nil {
 		return err
 	}
 	return recordRecoveryEvent(ctx, tx, account, action, now, 0)
 }
 
-func revokeWebAccess(ctx context.Context, tx pgx.Tx, account int64) error {
+func revokeAccountAccess(ctx context.Context, tx pgx.Tx, account int64) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM phara_web_sessions WHERE account_id = $1`, account); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `DELETE FROM phara_login_challenges WHERE account_id = $1`, account)
+	if _, err := tx.Exec(ctx, `DELETE FROM phara_login_challenges WHERE account_id = $1`, account); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM phara_cli_codes WHERE account_id=$1`, account); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM phara_cli_connections WHERE account_id=$1 AND expires_at IS NOT NULL`, account)
 	return err
 }
 

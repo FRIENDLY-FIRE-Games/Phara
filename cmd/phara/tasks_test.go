@@ -862,6 +862,7 @@ func TestTaskCards(t *testing.T) {
 	t.Run("task timeline", func(t *testing.T) { verifyTaskTimeline(t, ctx, db, request) })
 	t.Run("task board fields", func(t *testing.T) { verifyTaskBoardFields(t, ctx, db, request) })
 	t.Run("task description mentions", func(t *testing.T) { verifyTaskDescriptionMentions(t, ctx, db, mux, request) })
+	t.Run("auth recovery revocation", func(t *testing.T) { verifyAccountRecoverySecurity(t, ctx, db, app, mux) })
 }
 
 func verifySpaceTimeZone(t *testing.T, request func(int, string, string, string) *httptest.ResponseRecorder) {
