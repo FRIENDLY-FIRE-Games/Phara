@@ -9,6 +9,7 @@ const {SHELL_URL,verifyShell,verifyGuest,tabContext,validEmojiPNG}=require("./ip
 const {validateRelease,jsonResponse,downloadVerified}=require("./release.cjs");
 const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
 const Dock=require("./dock-layout.cjs");
+const {UnreadBadges,badgeKey,serviceOf,fetchUnread}=require("./unread-badges.cjs");
 const {entryAllowed,verifyVoiceProof,createPermissionGate}=require("./voice-native.cjs");
 const {createDesktopCaptureBroker}=require("./voice-capture.cjs");
 
@@ -30,6 +31,24 @@ function geometryFor(server){
   if(!server||!window||window.isDestroyed())return null;
   const [width,height]=window.getContentSize();return Dock.computeLayout(liveResize?.server===server?liveResize.layout:server.layout,width,height,HEADER,server.activeTabId);
 }
+const badgePoller=new UnreadBadges(fetchUnread,()=>notify());
+let badgeWake=null,lastBadgeWake=0;
+function wakeBadges(){if(badgeWake)return;badgeWake=setTimeout(()=>{badgeWake=null;lastBadgeWake=Date.now();badgePoller.sync(badgeScopes());void badgePoller.poll();},Math.max(0,2000-(Date.now()-lastBadgeWake)));badgeWake.unref();}
+function badgeScopeId(server,entry){return server.id+":"+server.profileId+":"+entry.tab.id+":"+entry.documentGeneration;}
+function badgeScopes(){
+  const server=activeServer(),entry=activeEntry(),current=entry?.context;
+  if(!server||!entry||entry.error||!validated.has(server.id)||closing||!current?.signedIn||!Number.isSafeInteger(current.accountId)||current.accountId<1)return [];
+  const scopes=new Map(),scopeId=badgeScopeId(server,entry);
+  for(const entry of entries.values())if(entry.server===server&&!entry.error&&entry.context?.accountId===current.accountId){
+    const service=serviceOf(entry.context),key=badgeKey(scopeId,epoch(server),current.accountId,service);
+    if(key)scopes.set(key,{key,session:profile(server),origin:server.origin,accountId:current.accountId,service});
+  }
+  return [...scopes.values()];
+}
+function badgeFor(server,context){
+  const active=activeEntry();
+  return active&&server===activeServer()&&context?.accountId===active.context?.accountId?badgePoller.count(badgeKey(badgeScopeId(server,active),epoch(server),context?.accountId,serviceOf(context))):0;
+}
 function state(){
   const current=activeServer();
   return {activeServerId:registry.state.activeServerId,busy,prepareFocus,dragging,dragToken,theme:activeEntry()?.theme||"dark",error:errorCode,update:updater?.progress||null,
@@ -38,11 +57,12 @@ function state(){
       if(geometry)for(const pane of geometry.panes){const entry=entries.get(pane.activeTabId);pane.loaded=Boolean(entry&&!entry.error);pane.error=entry?.error||"";}
       return {id:server.id,origin:server.origin,label:server.label,activeTabId:server.activeTabId,geometry,
         ready:Boolean(entries.get(server.activeTabId)&&!entries.get(server.activeTabId).error),visibleReady:Boolean(geometry?.panes.some(pane=>pane.loaded)),
-        tabs:server.tabs.map(tab=>{const context=entries.get(tab.id)?.context;return {id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji,...(context?.signedIn&&context.spaceId===tab.spaceId&&context.emojiPNG?{emojiPNG:context.emojiPNG}:{})};})};
+        tabs:server.tabs.map(tab=>{const context=entries.get(tab.id)?.context;return {id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji,unread:badgeFor(server,context),...(context?.signedIn&&context.spaceId===tab.spaceId&&context.emojiPNG?{emojiPNG:context.emojiPNG}:{})};})};
     })};
 }
 function notify(){
   if(!window||window.isDestroyed()||!registry)return;
+  badgePoller.sync(badgeScopes());
   const next=state();
   if(next.theme!==shellTheme){shellTheme=next.theme;
     if(process.platform==="win32")try{window.setTitleBarOverlay(OVERLAY[shellTheme]);}catch{/* Native controls remain usable. */}
@@ -88,6 +108,7 @@ function profile(server){
     // Same-host/different-port servers are still separate browser profiles.
     ses.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>callback({cancel:!requestAllowed(details.url,server.origin,details.resourceType)}));
     profiles.set(key,ses);
+    ses.cookies.on("changed",(_event,cookie)=>{if(cookie.name==="__Host-phara_session"&&server.id===activeServer()?.id){badgePoller.invalidate();notify();}});
   }
   return ses;
 }
@@ -184,7 +205,7 @@ function openView(server,tab){
   view.setBackgroundColor("#111317");view.setVisible(false);
   configureNavigation(contents,url=>sameOrigin(url,server.origin));
   contents.on("did-start-navigation",details=>{
-    if(details.isMainFrame&&!details.isSameDocument){revokeNativeVoice(entry);entry.documentGeneration++;entry.ready=false;entry.context=undefined;entry.error="";cancelPending(entry);}
+    if(details.isMainFrame&&!details.isSameDocument){revokeNativeVoice(entry);entry.documentGeneration++;entry.ready=false;entry.context=undefined;entry.error="";cancelPending(entry);notify();}
   });
   contents.on("dom-ready",()=>{entry.everLoaded=true;});
   contents.on("focus",()=>focusGuest(entry));
@@ -343,15 +364,18 @@ ipcMain.on("phara:tab-context",(event,input)=>{
   const entry=maybeGuest(event);if(!entry)return;
   let context;try{context=tabContext(input,event.senderFrame.url);}catch{return;}
   const imageChanged=entry.context?.emojiPNG!==context.emojiPNG;
+  const identityChanged=entry.context?.accountId!==context.accountId||entry.context?.signedIn!==context.signedIn;
+  if(entry.context?.signedIn&&context.signedIn&&entry.context.accountId&&context.accountId&&entry.context.accountId!==context.accountId)invalidateServer(entry.server,entry);
   entry.context=context;if(!context.signedIn){revokeNativeVoice(entry);}
   // While signed out preserve the last safe workspace route for re-login; the displayed tab is still a login tab.
   const title=context.signedIn?(context.title||"Новое пространство"):"Вход",emoji=context.signedIn?context.emoji:"";
   const spaceId=context.signedIn?context.spaceId:entry.tab.spaceId;
   const service=context.signedIn?context.service:entry.tab.service;
   if(entry.tab.title!==title||entry.tab.emoji!==emoji||entry.tab.spaceId!==spaceId||entry.tab.service!==service){Object.assign(entry.tab,{title,emoji,spaceId,service});persistContext();notify();}
-  else if(imageChanged)notify();
+  else if(imageChanged||identityChanged)notify();
   // Login is revalidated by the web UI on focus. Broadcast only explicit logout; startup context can be transient.
 });
+ipcMain.on("phara:refresh-unread",event=>{const entry=maybeGuest(event);if(entry&&entry.server===activeServer()&&entry.context?.accountId===activeEntry()?.context?.accountId&&serviceOf(entry.context))wakeBadges();});
 ipcMain.on("phara:prepare-leave-ready",event=>{const entry=maybeGuest(event);if(entry)entry.ready=true;});
 ipcMain.on("phara:prepare-leave-result",(event,id,answer)=>{
   const entry=maybeGuest(event),pending=entry?.pending;
@@ -458,6 +482,8 @@ async function createWindow(){
     ...(process.platform==="win32"?{titleBarStyle:"hidden",titleBarOverlay:OVERLAY.dark}:{}),
     webPreferences:{preload:path.join(__dirname,"shell-preload.cjs"),session:shellSession,contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false}});
   Menu.setApplicationMenu(null);configureNavigation(window.webContents,url=>url===SHELL_URL);
+  const badgeTimer=setInterval(()=>{notify();void badgePoller.poll();},15000);badgeTimer.unref();
+  window.on("focus",()=>{badgePoller.sync(badgeScopes());void badgePoller.poll();});window.once("closed",()=>{clearInterval(badgeTimer);clearTimeout(badgeWake);badgeWake=null;badgePoller.sync([]);});
   window.on("resize",()=>{if(!busy&&!dragging&&!panelOpen)hydrateVisible(activeServer());layout();notify();});window.on("close",event=>void closeWindow(event));
   await window.loadURL(SHELL_URL);
   const {server,tab}=activeModel();

@@ -104,7 +104,7 @@ function show(view: HTMLElement) {
   bootShell.hidden = true;
   bootRetry.hidden = true;
   window.clearTimeout(bootRetryTimer);
-  nativeShell.setSignedIn(view === account);
+  nativeShell.setSignedIn(view === account, confirmedAccount);
   clientUpdates.setSignedIn(view === account);
   taskNotifications.setSignedIn(view === account);
   if (view !== account) {
@@ -220,7 +220,7 @@ const profileIdentity = setupProfileIdentity(api);
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
 const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current),
-  (space, doc, current) => openDocumentNotification(account.dataset.activeView as View, space, doc, current));
+  (space, doc, current) => openDocumentNotification(account.dataset.activeView as View, space, doc, current), () => nativeShell.refreshUnread());
 const library = new Library(api, () => workspace.open("documents", true), id => {
   workspace.open("tasks", true);
   tasks.showCard(id);

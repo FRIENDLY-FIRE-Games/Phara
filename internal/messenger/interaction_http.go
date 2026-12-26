@@ -21,6 +21,7 @@ func (s Server) registerInteractions(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+base+"/messages/{id}/reactions/{emoji}", s.changeReaction)
 	mux.HandleFunc("GET "+base+"/channels/{id}/search", s.searchMessages)
 	mux.HandleFunc("GET "+base+"/unread", s.unread)
+	mux.HandleFunc("GET "+base+"/unread/summary", s.unreadSummary)
 }
 func (s Server) interactionRequest(w http.ResponseWriter, r *http.Request) (platform.Capability, bool) {
 	cap, ok := s.channelRequest(w, r)
@@ -195,6 +196,21 @@ func (s Server) unread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response(w, http.StatusOK, out)
+}
+
+// A shell needs only a scoped total, never channel IDs or message data.
+func (s Server) unreadSummary(w http.ResponseWriter, r *http.Request) {
+	cap, ok := s.interactionRequest(w, r)
+	if !ok {
+		return
+	}
+	out, err := s.Store.UnreadCounts(r.Context(), cap.Subject)
+	if err != nil {
+		channelError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	response(w, http.StatusOK, map[string]any{"accountId": cap.Subject, "serverScope": cap.ServerScope, "serviceId": "messenger", "unread": out.Unread, "asOf": s.now().UTC()})
 }
 func (s Server) decorateEvents(ctx context.Context, cap platform.Capability, channel string, page *EventPage) error {
 	messages := make([]Message, 0, len(page.Events))

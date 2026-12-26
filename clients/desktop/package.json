@@ -32,6 +32,7 @@
       "server-url.cjs",
       "ipc-security.cjs",
       "update-source.cjs",
+      "unread-badges.cjs",
       "voice-native.cjs",
       "voice-capture.cjs",
       "voice-picker-preload.cjs",
