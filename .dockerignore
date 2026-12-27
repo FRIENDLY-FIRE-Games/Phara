@@ -18,3 +18,7 @@ phara.exe
 web/dist
 web/node_modules
 deploy/load/node_modules
+
+.workspace-backups/
+.workspace-backup.auth.env
+.workspace-restore.env

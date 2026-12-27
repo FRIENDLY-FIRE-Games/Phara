@@ -39,3 +39,7 @@
 /clients/desktop/node_modules/
 /clients/desktop/build/
 /clients/desktop/dist/
+
+/.workspace-backups/
+/.workspace-backup.auth.env
+/.workspace-restore.env

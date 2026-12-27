@@ -108,12 +108,13 @@ def storage_backend():
     return backend
 
 
-def local_mount_valid(mountinfo, write=False, restore=False):
+def local_mount_valid(mountinfo, write=False, restore=False, root=None):
+    root = LOCAL_ROOT if root is None else root
     matches=[]
     for line in mountinfo.splitlines():
         left,separator,right=line.partition(' - ')
         fields=left.split(); after=right.split()
-        if separator and len(fields)>=6 and fields[4]==str(LOCAL_ROOT) and len(after)==3:
+        if separator and len(fields)>=6 and fields[4]==str(root) and len(after)==3:
             options=set(fields[5].split(','))
             matches.append(after[0] not in ('tmpfs','ramfs','overlay') and
                            (not write or 'rw' in options) and (not restore or 'ro' in options))
@@ -122,11 +123,12 @@ def local_mount_valid(mountinfo, write=False, restore=False):
 
 class LocalStore:
     """Fixed private persistent mount; all object operations relative to a locked directory fd."""
-    def __init__(self, write=False, restore=False):
-        require(sys.platform.startswith('linux') and local_mount_valid(Path('/proc/self/mountinfo').read_text(encoding='ascii'),write,restore),
+    def __init__(self, write=False, restore=False, root=None):
+        root = LOCAL_ROOT if root is None else root
+        require(sys.platform.startswith('linux') and local_mount_valid(Path('/proc/self/mountinfo').read_text(encoding='ascii'),write,restore,root),
                 'local messenger backup requires an exact persistent mount (read-only for restore)')
         self.write=write
-        self.fd=os.open(LOCAL_ROOT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        self.fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
         try:
             info=os.fstat(self.fd)
             require(stat.S_ISDIR(info.st_mode) and info.st_uid==os.geteuid() and info.st_gid==os.getegid() and
