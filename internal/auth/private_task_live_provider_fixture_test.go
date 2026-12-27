@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -36,6 +37,28 @@ type livePrivateTaskFixtureRequest struct {
 	SpaceID   int64  `json:"spaceId"`
 	TaskID    int64  `json:"taskId"`
 	Version   int64  `json:"version"`
+}
+
+// Only fixed phase names emitted by the test harness may enter CI logs. Never
+// print exception text, process output, paths, request bodies or credentials.
+func privateLiveFixturePhases(raw []byte) []string {
+	const prefix = "private-live-phase="
+	allowed := []string{"runner-module-entry", "child-module-entry", "runner-entry", "runner-input", "runner-hosted-check", "runner-config", "runner-owned-base", "runner-codec-bundled", "runner-electron-found", "runner-spawn", "runner-child-pid", "runner-stdin-ended", "runner-stdin-error", "runner-spawn-error", "runner-child-timeout", "runner-child-zero-exit", "runner-child-nonzero-exit", "child-entry", "child-arguments", "child-owned-base", "child-input", "child-profile", "child-ready", "child-codec", "child-storage", "child-provider", "child-wire-first", "child-wire-next", "child-mode-complete", "child-refused"}
+	var phases []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if name, ok := strings.CutPrefix(line, prefix); ok && slices.Contains(allowed, name) && len(phases) < 160 {
+			phases = append(phases, name)
+		}
+	}
+	return phases
+}
+
+func TestPrivateLiveFixtureDiagnosticsRedacted(t *testing.T) {
+	raw := []byte("private-live-phase=runner-entry\r\nprivate-live-phase=child-ready\nprivate-live-phase=credential\nprivate-live-phase=child-ready secret\nraw error secret\nprivate-live-phase=runner-child-nonzero-exit\n")
+	if got := privateLiveFixturePhases(raw); !slices.Equal(got, []string{"runner-entry", "child-ready", "runner-child-nonzero-exit"}) {
+		t.Fatal("fixture diagnostics must allow only exact fixed markers")
+	}
 }
 
 func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, k privateTaskSnapshotKey) {
@@ -165,6 +188,25 @@ func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, 
 	}
 	cmd.Stdin = bytes.NewReader(input)
 	out, e := cmd.CombinedOutput()
+	if native {
+		var exit *exec.ExitError
+		switch {
+		case ctx.Err() != nil:
+			t.Log("private-live-runner-status=deadline")
+		case e == nil:
+			t.Log("private-live-runner-status=zero-exit")
+		case errors.As(e, &exit):
+			t.Log("private-live-runner-status=nonzero-exit")
+		default:
+			t.Log("private-live-runner-status=launch-error")
+		}
+		for _, phase := range privateLiveFixturePhases(out) {
+			t.Log("private-live-phase=" + phase)
+		}
+		if len(privateLiveFixturePhases(out)) == 0 {
+			t.Log("private-live-phase=no-allowlisted-runner-output")
+		}
+	}
 	marker := "private-live-boundary: PASS (synthetic protector)"
 	if native {
 		marker = "private-live-boundary: PASS (actual hosted DPAPI, distinct processes)"
