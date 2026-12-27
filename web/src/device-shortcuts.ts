@@ -23,6 +23,10 @@ export function saveDeviceShortcut(id:ShortcutId,binding:string):ShortcutSaveErr
  try{localStorage.setItem(activeKey,JSON.stringify({version:1,values:candidate}));}catch{return "storage";}
  assignments=candidate;publish();
 }
+/** Reset just one registered binding through the same latest-state conflict guard. */
+export function resetDeviceShortcut(id:ShortcutId):ShortcutSaveError|undefined{
+ const defaults=defaultShortcuts();if(!Object.hasOwn(defaults,id))return "invalid";return saveDeviceShortcut(id,defaults[id]);
+}
 export function exportCurrentDeviceShortcuts(){if(!activeKey)return;try{return exportPortableShortcuts(parseStoredShortcuts(localStorage.getItem(activeKey)));}catch{return;}}
 export function applyDeviceShortcuts(values:ShortcutAssignments,expected:ShortcutAssignments):ShortcutSaveError|undefined{
  if(!activeKey)return "unverified";const error=validateShortcuts(values);if(error)return error;

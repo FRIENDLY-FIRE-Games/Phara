@@ -1928,6 +1928,7 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 .device-shortcut-row label { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,14rem); align-items:center; gap:.65rem; }
 .device-shortcut-row select { width:100%; min-width:0; }
 .device-shortcut-row small { display:block; margin-top:.3rem; }
+.device-shortcut-row .shortcut-single-reset { margin-block-start:.35rem; }
 @media(max-width:480px){ .device-shortcut-row label { grid-template-columns:minmax(0,1fr); gap:.3rem; } }
 #appearance-import-rows {list-style:none;padding:0;margin:.55rem 0;}
 #appearance-import-rows li {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.45rem;padding:.45rem 0;border-block-end:1px solid var(--edge);}
