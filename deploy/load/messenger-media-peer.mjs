@@ -2,6 +2,7 @@
 import {Room,RoomEvent,Track,setLogLevel,LogLevel} from "livekit-client";
 import {MessengerAPI} from "../../web/src/messenger/api.ts";
 import {failure} from "./messenger-media-diagnostics.mjs";
+import {selectedPairEvidence} from "./messenger-media-metrics.mjs";
 import {installProbeCapture,expectedProbeOutcome} from "./messenger-media-probe-capture.mjs";
 setLogLevel(LogLevel.silent);
 const api=new MessengerAPI(), room=new Room({adaptiveStream:false,dynacast:false,publishDefaults:{dtx:false,simulcast:false},reconnectPolicy:{nextRetryDelayInMs:()=>null}});
@@ -115,7 +116,7 @@ async function stats(){
     report.streams.push(o);
    }
   }
-  for(const id of (selected.size?selected:fallback)){const p=r.get(id);if(!p||p.state!=="succeeded")continue;const l=r.get(p.localCandidateId),h=r.get(p.remoteCandidateId);report.pairs.push({remoteLoopback: ["127.0.0.1","::1"].includes(h?.address||h?.ip),key:index+":"+p.id,local:l?.candidateType||"unknown",remote:h?.candidateType||"unknown",protocol:l?.protocol||h?.protocol||"unknown",rttMs:Number.isFinite(p.currentRoundTripTime)?p.currentRoundTripTime*1000:undefined,bytesSent:p.bytesSent||0,bytesReceived:p.bytesReceived||0});}
+  for(const id of (selected.size?selected:fallback)){const p=r.get(id);if(!p||p.state!=="succeeded")continue;const l=r.get(p.localCandidateId),h=r.get(p.remoteCandidateId);report.pairs.push({...selectedPairEvidence(l,h,window.__fixtureICEDiagnostics?.natMode,selected.has(id)),key:index+":"+p.id,rttMs:Number.isFinite(p.currentRoundTripTime)?p.currentRoundTripTime*1000:undefined,bytesSent:p.bytesSent||0,bytesReceived:p.bytesReceived||0});}
  }
  return report;
 }
