@@ -54,31 +54,31 @@ export function openAttachmentDialog(options:{host:HTMLElement;initial:readonly 
  const caption=document.createElement("textarea");caption.placeholder=options.hasText?"Дополнить текущий текст…":"Подпись…";caption.setAttribute("aria-label","Подпись");caption.maxLength=4000;caption.rows=2;
  const group=document.createElement("input"),raw=document.createElement("input"),groupLabel=document.createElement("label"),rawLabel=document.createElement("label");group.type=raw.type="checkbox";group.checked=true;raw.checked=!options.canImages;raw.disabled=!options.canImages;groupLabel.append(group,document.createTextNode(" Сгруппировать"));rawLabel.append(raw,document.createTextNode(" Отправить как файлы"));
  const note=document.createElement("p");note.className="messenger-attachment-status";note.setAttribute("role","status");const hint=document.createElement("p");hint.className="messenger-attachment-dialog-hint";hint.textContent=options.canImages?"JPEG и PNG сжимаются; остальные форматы отправляются без изменений.":"Изображения отправляются как обычные файлы.";
- const actions=document.createElement("div"),cancel=document.createElement("button"),send=document.createElement("button");actions.className="messenger-dialog-actions";cancel.type=send.type="button";cancel.textContent="Отмена";cancel.onclick=()=>dialog.close();send.textContent="Отправить";send.className="messenger-send";actions.append(cancel,send);
+ const actions=document.createElement("div"),cancel=document.createElement("button"),send=document.createElement("button");actions.className="messenger-dialog-actions";cancel.type=send.type="button";cancel.textContent="Отмена";cancel.onclick=()=>dialog.close();send.textContent="Отправить";send.disabled=true;send.className="messenger-send";actions.append(cancel,send);
  dialog.append(head,list,input,add,caption,groupLabel,rawLabel,hint,note,actions);options.host.append(dialog);
- type Entry={original:File;prepared?:File;url?:string;busy:boolean};let entries:Entry[]=[],closed=false;
+ type Entry={original:File;prepared?:File;url?:string;busy:boolean};let entries:Entry[]=[],closed=false,imagesAllowed=options.canImages;
  function revoke(entry:Entry){if(entry.url){URL.revokeObjectURL(entry.url);entry.url=undefined;}}
  function selected(){return entries.map(e=>!raw.checked&&e.prepared?e.prepared:e.original);}
  function update(){
   if(closed)return;const pending=entries.some(e=>e.busy);const error=attachmentFilesError(selected(),group.checked);note.textContent=error??(pending?"Подготавливаем изображения…":"");send.disabled=!entries.length||pending||!!error;add.disabled=entries.length>=MAX_ATTACHMENTS;
   list.replaceChildren();for(const entry of entries){
    const tile=document.createElement("div");tile.className="messenger-attachment-preview-tile";if(entry.url){const img=document.createElement("img");img.src=entry.url;img.alt="Предпросмотр изображения";tile.append(img);}else{const icon=document.createElement("span");icon.className="messenger-attachment-preview-icon";icon.textContent="📎";tile.append(icon);}
-   const info=document.createElement("div"),name=document.createElement("span"),size=document.createElement("small"),remove=document.createElement("button");info.className="messenger-attachment-preview-info";name.textContent=entry.original.name;name.title=entry.original.name;size.textContent=attachmentSizeLabel(!raw.checked&&entry.prepared?entry.prepared.size:entry.original.size)+(entry.busy?" · обработка":"");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label","Удалить "+entry.original.name);remove.onclick=()=>{entries=entries.filter(e=>e!==entry);revoke(entry);update();};info.append(name,size);tile.append(info,remove);list.append(tile);
+   const info=document.createElement("div"),name=document.createElement("span"),size=document.createElement("small"),remove=document.createElement("button");info.className="messenger-attachment-preview-info";name.textContent=entry.original.name;name.title=entry.original.name;size.textContent=attachmentSizeLabel(!raw.checked&&entry.prepared?entry.prepared.size:entry.original.size)+(entry.busy?" · обработка":!entry.prepared&&imagesAllowed?" · как файл":"");remove.type="button";remove.textContent="×";remove.setAttribute("aria-label","Удалить "+entry.original.name);remove.onclick=()=>{entries=entries.filter(e=>e!==entry);revoke(entry);update();};info.append(name,size);tile.append(info,remove);list.append(tile);
   }
  }
  function addFiles(files:readonly File[]){
   if(closed)return;const originals=files.map(originalAttachment);const combined=[...entries.map(e=>e.original),...originals];const error=attachmentFilesError(combined,false);
   if(error){note.textContent=error;return;}
   for(const original of originals){
-   const entry:Entry={original,busy:options.canImages};entries.push(entry);
-   if(options.canImages)void compressImage(original).catch(()=>undefined).then(prepared=>{if(closed||!entries.includes(entry))return;entry.prepared=prepared;if(prepared)entry.url=URL.createObjectURL(prepared);}).finally(()=>{entry.busy=false;if(!closed)update();});
+   const entry:Entry={original,busy:imagesAllowed};entries.push(entry);
+   if(imagesAllowed)void compressImage(original).catch(()=>undefined).then(prepared=>{if(closed||!imagesAllowed||!entries.includes(entry))return;entry.prepared=prepared;if(prepared)entry.url=URL.createObjectURL(prepared);}).finally(()=>{entry.busy=false;if(!closed)update();});
   }
   update();
  }
  input.addEventListener("change",()=>{const files=Array.from(input.files??[]);input.value="";if(files.length)addFiles(files);});
  group.onchange=raw.onchange=()=>update();
- send.onclick=()=>{if(send.disabled||closed)return;const files=selected();if(attachmentFilesError(files,group.checked))return;if(options.onSend({files,caption:caption.value,group:group.checked}))dialog.close();else note.textContent="Не удалось поставить сообщение в очередь. Проверьте текст и файлы.";};
+ send.onclick=()=>{if(send.disabled||closed||!entries.length)return;const files=selected();if(attachmentFilesError(files,group.checked))return;if(options.onSend({files,caption:caption.value,group:group.checked}))dialog.close();else note.textContent="Не удалось поставить сообщение в очередь. Проверьте текст и файлы.";};
  function dispose(){if(closed)return;closed=true;for(const entry of entries)revoke(entry);entries=[];input.value="";dialog.remove();options.onClose();}
  dialog.addEventListener("close",dispose,{once:true});addFiles(options.initial);dialog.showModal();caption.focus();
- return {addFiles,close(){if(dialog.open)dialog.close();dispose();},setImagesUnavailable(){raw.checked=true;raw.disabled=true;update();}};
+ return {addFiles,close(){if(dialog.open)dialog.close();dispose();},setImagesUnavailable(){imagesAllowed=false;raw.checked=true;raw.disabled=true;for(const e of entries){revoke(e);e.prepared=undefined;e.busy=false;}update();}};
 }
