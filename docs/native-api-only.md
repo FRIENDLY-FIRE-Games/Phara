@@ -92,15 +92,17 @@ package integrity and updater RSA manifest signing are separate from Authenticod
 
 Android acceptance downloads the exact rehearsal-signed immutable APK by artifact
 ID/digest/hash, verifies its certificate, package/version, minSdk 28 and packaged
-asset digests, then installs it on a disposable standard hosted API33 Google APIs
+asset digests, then installs it on a disposable standard hosted API35 Google APIs
 x86-64 emulator with hardware acceleration. It verifies the installed APK hash,
 opens real native chooser/login screens, tests two isolated local HTTPS servers,
 exact Origin, cookie isolation, absence of remote UI requests and retained
 session after relaunch. The CA is trusted only inside that disposable userdebug
 emulator, never in the app or any real phone. KVM, emulator image availability,
 actual WebView features and all runtime assertions must pass; inability to run
-is a blocker, not evidence of compatibility. API33 runtime is not proof of API28
-runtime or a physical device. No personal computer is used as a runner.
+is a blocker, not evidence of compatibility. API35 runtime is not proof of API28
+runtime or a physical device. No personal computer is used as a runner. Official WebView 109 on the former API33 image lacks MULTI_PROFILE; the separate API35 provider probe verifies actual distinct profile identities, not TLS. The exact signed APK still uses unchanged normal TLS. On Android 14+ the active nonempty Conscrypt APEX root directory takes precedence over `/system/etc/security/cacerts` ([Android platform documentation](https://source.android.com/docs/core/ota/modular-system/conscrypt), [Android 15 source](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/security/net/config/SystemCertificateSource.java)). The hosted rehearsal proves the system fallback is eligible before root/remount and again after reboot. If APEX is nonempty or unknown, it stops with an explicit compatibility blocker, before any unsupported trust change. No APEX overlay, trust-manager hook, debug trust override, or disabling TLS/SELinux is permitted. If the supported existing fallback is available, the fixture verifies the exact CA bytes, file permissions/context and actual guest TCP routes, then requires actual app HTTPS probe/login and two-server session isolation. Neither fallback eligibility nor provider capability counts as TLS success.
+
+A separate PR-only hosted Android rehearsal builds the exact tracked release source in bundled mode, signs with a newly generated disposable PKCS#12, verifies package identity, minSdk, all packaged asset hashes and exact installed bytes, and then invokes this same strict fixture. It never uses production signing credentials or publication, and does not change repository opt-in variables. A nonempty APEX gate is a real unresolved acceptance blocker rather than a passing or skipped check.
 
 This rehearsal deliberately cannot update production-installed clients: the
 Android signing certificate and embedded release RSA key differ from the stable

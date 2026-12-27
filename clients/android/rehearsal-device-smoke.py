@@ -19,8 +19,8 @@ def adb(*args, timeout=30):
 def require_disposable_emulator():
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or os.environ.get("CI") != "true" or os.environ.get("PHARA_REHEARSAL_ACCEPTANCE") != "true":
         raise RuntimeError("hosted rehearsal only")
-    if adb("shell", "getprop", "ro.kernel.qemu") != "1" or adb("shell", "getprop", "ro.build.version.sdk") != "33":
-        raise RuntimeError("expected disposable API33 emulator")
+    if adb("shell", "getprop", "ro.kernel.qemu") != "1" or adb("shell", "getprop", "ro.build.version.sdk") != "35":
+        raise RuntimeError("expected disposable API35 emulator")
 
 
 def fixture(port, name, account, cert, key):

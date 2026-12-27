@@ -1,0 +1,39 @@
+name: Android bundled signed rehearsal
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-bundled-rehearsal-ci.yml'
+      - 'clients/android/rehearsal-pr.sh'
+      - 'clients/android/rehearsal-emulator.sh'
+      - 'clients/android/rehearsal-device-smoke.py'
+      - 'clients/android/rehearsal-probe-diagnostics-test.py'
+      - 'clients/android/rehearsal-system-ca-gate-test.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-android-bundled-rehearsal-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  android-bundled-rehearsal:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Require disposable hosted CI
+        run: test "${RUNNER_ENVIRONMENT:-}" = github-hosted && test "${CI:-}" = true
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Build, sign and exercise exact bundled rehearsal APK (disposable identity only)
+        shell: bash
+        env:
+          PHARA_REHEARSAL_ACCEPTANCE: 'true'
+        run: bash clients/android/rehearsal-pr.sh
