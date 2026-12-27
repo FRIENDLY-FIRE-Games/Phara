@@ -7,9 +7,9 @@ export type ChannelInput = Pick<Channel,"kind"|"visibility"|"name"|"description"
 export type ChannelEdit = Pick<Channel,"version"|"name"|"description"|"emoji">;
 // The gateway owns capability injection. Never forward a bearer or arbitrary route.
 export class MessengerAPI {
-  private bound?:Session;
+  private bound?:Session;private bindingGeneration=0;
   constructor(private readonly request:typeof fetch=(...args)=>fetch(...args)){}
-  clear(){this.bound=undefined;}
+  clear(){this.bound=undefined;this.bindingGeneration++;}
   requestJSON<T>(route:string,method="GET",body?:unknown,signal?:AbortSignal):Promise<T>{return this.json<T>(route,method,body,signal,false);}
   private async json<T>(route:string,method="GET",body?:unknown,signal?:AbortSignal,session=false):Promise<T>{
     if(!route.startsWith("/")||route.startsWith("//")||route.includes("\\")||route.includes("#"))throw new Error("Invalid messenger route");
@@ -23,7 +23,8 @@ export class MessengerAPI {
     return r.status===204?undefined as T:await r.json() as T;
   }
   async session(signal?:AbortSignal):Promise<Session>{
-    const s=await this.json<Session>("/session","GET",undefined,signal,true);
+    const generation=this.bindingGeneration;const s=await this.json<Session>("/session","GET",undefined,signal,true);
+    if(signal?.aborted||generation!==this.bindingGeneration)throw new DOMException("Aborted","AbortError");
     accountId(s.accountId);
     if(typeof s.serverScope!=="string"||!s.serverScope)throw new MessengerError(401,"messenger-session");
     if(this.bound&&(this.bound.accountId!==s.accountId||this.bound.serverScope!==s.serverScope)){this.clear();throw new MessengerError(401,"messenger-session-changed");}
