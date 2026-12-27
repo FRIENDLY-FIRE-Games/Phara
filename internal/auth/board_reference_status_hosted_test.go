@@ -414,6 +414,10 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	mux.HandleFunc("GET /api/spaces/{space}/board/team-template/catalog", app.boardTeamTemplateHandler(true, teamCatalog))
 	mux.HandleFunc("GET /api/spaces/{space}/board/team-template/read", app.boardTeamTemplateHandler(true, teamRead))
 	mux.HandleFunc("POST /api/spaces/{space}/board/team-template/transfer", app.boardTeamTemplateHandler(true, teamTransfer))
+	mux.HandleFunc("GET /api/spaces/{space}/board/team-template/preview-capture", app.boardTeamTemplateHandler(true, teamPreview))
+	mux.HandleFunc("POST /api/spaces/{space}/board/team-template/save-capture", app.boardTeamTemplateHandler(true, teamSave))
+	mux.HandleFunc("POST /api/spaces/{space}/board/team-template/withdraw", app.boardTeamTemplateHandler(true, teamWithdraw))
+
 	// The malformed/stale transfer assertions below must precede the accepted
 	// picker operation, so run the browser immediately before receipt replay.
 	// Exercise the actual unregistered HTTP adapters with the migrated DB

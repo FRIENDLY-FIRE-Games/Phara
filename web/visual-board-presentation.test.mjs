@@ -2,8 +2,8 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {build} from "esbuild";
 import {fileURLToPath} from "node:url";
-const compiled=await build({stdin:{contents:`export * from './presentation.js';export * from './presentation-projection.js';export * from './workflow-template-chooser.js';export * from './team-template-picker.js';export * from './structural-client.js';export {camera,worldToScreen} from './geometry.js';`,resolveDir:fileURLToPath(new URL("./src/visual-board/",import.meta.url)),loader:"ts"},bundle:true,format:"esm",platform:"node",write:false});
-const {PresentationScene,PresentationProjection,WorkflowTemplateChooser,TeamTemplatePicker,StructuralBoardClient,BoardFailure,validLabel,camera,worldToScreen}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+const compiled=await build({stdin:{contents:`export * from './presentation.js';export * from './presentation-projection.js';export * from './workflow-template-chooser.js';export * from './team-template-picker.js';export * from './team-template-capture.js';export * from './structural-client.js';export {camera,worldToScreen} from './geometry.js';`,resolveDir:fileURLToPath(new URL("./src/visual-board/",import.meta.url)),loader:"ts"},bundle:true,format:"esm",platform:"node",write:false});
+const {PresentationScene,PresentationProjection,WorkflowTemplateChooser,TeamTemplatePicker,TeamTemplateCapture,StructuralBoardClient,BoardFailure,validLabel,camera,worldToScreen}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
 const id=n=>`10000000-0000-4000-8000-${n.toString(16).padStart(12,"0")}`,board=id(1);
 const obj=(n,kind,x,y,parentId,rotation=0)=>({id:id(n),boardId:board,kind,parentId,geometry:{x,y,width:40,height:30,rotation}});
 const objects=[obj(2,"frame",0,0,undefined,90),obj(3,"sticky",10,10,id(2)),obj(4,"shape",180,60),obj(5,"reference",0,200)];
@@ -76,4 +76,14 @@ test("team picker confirms destination sharing, exact lost ACK, actual refreshed
 test("team picker clears changed digest, late preview and revoked scope",async()=>{
  const f=teamPickerFixture();await f.picker.refresh();f.mode("bad");assert.equal(await f.picker.preview(f.templateId,{x:0,y:0}),false);assert.equal(f.picker.snapshot().preview,undefined);f.picker.close();
  const g=teamPickerFixture();await g.picker.refresh();g.mode("hold");const pending=g.picker.preview(g.templateId,{x:0,y:0});g.destination.revoke();g.release();assert.equal(await pending,false);assert.equal(g.picker.snapshot().status,"revoked");assert.equal(g.picker.snapshot().preview,undefined);assert.equal(g.calls.length,0);
+});
+
+test("selected frame capture defaults text off, reviewed save explicit and exact retry",async()=>{
+ const b={id:id(101),spaceId:1,schema:1,generation:1,revision:2},frame=id(102),scope={server:"https://fixture.invalid",spaceId:1,accountId:7},g={x:0,y:0,width:100,height:100,rotation:0};let selected=frame,held,mode="ok";
+ const client=new StructuralBoardClient(scope,{async read(){return {board:b,objects:[{id:frame,boardId:b.id,kind:"frame",revision:1,geometry:g}],access:{canComment:true,canEdit:true}};},apply(){throw Error("read only");}},()=>id(201));await client.load();
+ const layout=includeText=>({objects:[{slot:1,parent:0,kind:"frame",geometry:g}],labels:[{slot:1,label:includeText?"Literal":"",color:"sky"}],lines:[],omitted:!includeText}),hash=s=>(s?"a":"b").repeat(64),calls=[];let saved;
+ const cap=new TeamTemplateCapture(client,1,()=>selected,{async preview(s,q){if(mode==="hold")await new Promise(r=>held=r);return {layout:layout(q.includeText),layoutSha256:hash(q.includeText),includeText:q.includeText,omitted:!q.includeText};},async save(s,q){calls.push(structuredClone(q));if(!saved){saved=q;throw new BoardFailure("network");}assert.deepEqual(saved,q);return {id:q.templateId,name:q.name,includeText:q.includeText,omitted:!q.includeText};},async read(s,q){return {meta:{id:saved.templateId,name:saved.name,includeText:saved.includeText,omitted:!saved.includeText},layout:layout(saved.includeText),layoutSha256:saved.layoutSha256};}},()=>id(203));
+ assert.equal(await cap.prepare(),true);assert.equal(cap.snapshot().scene.data.labels[0].label,"");assert.equal(cap.snapshot().omitted,true);assert.equal(await cap.confirm("Shared",false),false);cap.cancel();assert.equal(calls.length,0);
+ assert.equal(await cap.prepare(true),true);assert.equal(cap.snapshot().scene.data.labels[0].label,"Literal");cap.cancel();assert.equal(await cap.prepare(false),true);assert.equal(await cap.confirm("Shared",true),false);assert.equal(cap.snapshot().status,"uncertain");assert.equal(await cap.retry(),true);assert.deepEqual(calls[0],calls[1]);assert.equal(calls[0].includeText,false);assert.equal(cap.snapshot().status,"saved");
+ mode="hold";const pending=cap.prepare();selected=undefined;cap.selectionChanged();held();assert.equal(await pending,false);assert.equal(cap.snapshot().scene,undefined);cap.close();
 });
