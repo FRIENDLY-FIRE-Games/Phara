@@ -76,15 +76,31 @@ async function reconstruct(fetcher,release,directory,cacheDirectory,key,report,o
   report({stage:"verifying"});sessionCheck(signal);if(written!==release.size||downloaded!==missing||sha.digest("hex")!==release.sha256)throw Error("invalid-package");await file.close();file=undefined;complete=true;return output;
  }finally{await old.file.close().catch(()=>{});await file?.close().catch(()=>{});if(owned&&!complete)await removeOwnedFile(output,created,parent);}
 }
+function fallbackReason(error){
+ // The renderer receives only stable categories, never OS errors, paths,
+ // server responses, account information or other exception text.
+ switch(error?.message){
+ case "cache-missing":return "cache-missing";
+ case "invalid-cache":return "cache-invalid";
+ case "unsafe-cache":case "unsafe-update-path":return "cache-unavailable";
+ case "invalid-block-map":case "invalid-block-map-signature":return "map-invalid";
+ case "delta-not-beneficial":return "insufficient-reuse";
+ case "invalid-delta-range":case "delta-timeout":return "range-failed";
+ default:return "delta-failed";
+ }
+}
 async function downloadWithDelta(fetcher,release,directory,cacheDirectory,key,report,origin,opts={}){
  // Authenticate the unchanged complete-file v1 signature at this boundary,
  // regardless of whether the optional map or previously cached file is valid.
- validateRelease(release,release.version,0,key);let installer;
- if(release.delta)try{installer=await reconstruct(fetcher,release,directory,cacheDirectory,key,report,origin,opts);}catch(error){sessionCheck(opts.signal);if(unsafe(error))throw error;}
- if(!installer){await realDirectory(directory);installer=await downloadVerified(fetcher,release,directory,report,origin,opts); }
+ validateRelease(release,release.version,0,key);let installer,mode="delta",fallback,cache;
+ const progress=event=>report({...event,mode,...(fallback?{fallback}:{}),...(cache?{cache}:{})});
+ if(release.delta)try{installer=await reconstruct(fetcher,release,directory,cacheDirectory,key,progress,origin,opts);}catch(error){sessionCheck(opts.signal);if(unsafe(error))throw error;fallback=fallbackReason(error);}
+ else fallback="map-missing";
+ if(!installer){mode="full";await realDirectory(directory);installer=await downloadVerified(fetcher,release,directory,progress,origin,opts); }
  sessionCheck(opts.signal);await fetcher.assertSession?.();
- try{await replaceCache(cacheDirectory,installer,release,opts.signal);}catch(error){sessionCheck(opts.signal);if(unsafe(error)||error?.message==="invalid-package")throw error;/* A storage failure may not block an independently verified installer. */}
- sessionCheck(opts.signal);await fetcher.assertSession?.();return installer;
+ progress({stage:"caching"});
+ try{await replaceCache(cacheDirectory,installer,release,opts.signal);cache="saved";}catch(error){sessionCheck(opts.signal);if(unsafe(error)||error?.message==="invalid-package")throw error;cache="unavailable";/* Optional cache storage may not block an independently verified installer. */}
+ sessionCheck(opts.signal);await fetcher.assertSession?.();progress({stage:"verifying"});return installer;
 }
 async function cleanCacheStaging(directory){try{await realDirectory(path.dirname(directory));const parent=await realDirectory(directory),staging=path.join(directory,STAGE_FILE),info=await ordinary(staging);if(info)await removeOwnedFile(staging,info,parent);}catch{/* Cache is optional. Unknown files are not touched. */}}
 async function verifyInstaller(filename,release,key,signal){

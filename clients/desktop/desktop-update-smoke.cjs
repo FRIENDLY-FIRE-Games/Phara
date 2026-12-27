@@ -55,7 +55,7 @@ async function run(){
     await waitFor(async()=>{const s=await shell.evaluate(()=>window.pharaDesktop.getState());return !s.busy&&s.servers[0]?.ready;});
     const outcome=await guest(`window.pharaNative.install(${JSON.stringify(release.version)},p=>window.__progress.push(p)).then(()=>"unexpected-success",e=>String(e.message))`);
     assert.match(outcome,/leave-denied/);assert.equal(unauthorized,0);assert.equal(offsets.length,2);assert.equal(offsets[0],0);assert.ok(offsets[1]>0&&offsets[1]<testPackage.length);
-    const reports=await guest("window.__progress");assert.ok(reports.some(p=>p.stage==="retrying"&&p.received===offsets[1]));assert.ok(reports.some(p=>p.stage==="downloading"&&p.received===testPackage.length));assert.ok(reports.some(p=>p.stage==="verifying"));assert.ok(!reports.some(p=>p.stage==="installing"));
+    const reports=await guest("window.__progress");assert.ok(reports.some(p=>p.stage==="retrying"&&p.received===offsets[1]));assert.ok(reports.some(p=>p.stage==="downloading"&&p.received===testPackage.length));assert.ok(reports.some(p=>p.stage==="verifying"&&p.mode==="full"&&p.cache==="saved"));assert.ok(!reports.some(p=>p.stage==="installing"));
     assert.equal(await app.evaluate(()=>Boolean(globalThis.__installerLaunchAttempt)),false);assert.deepEqual(await fs.readdir(updates),[]);
     // The dirty guard left an independently verified cache but no executable
     // handoff. A second signed release with a small change must be received
@@ -66,7 +66,7 @@ async function run(){
     release.delta={version:1,map,signature:sign("sha256",Buffer.from(deltaPayload(release,map)),privateKey).toString("base64")};second=true;
     await guest("window.__progress=[]");const deltaOutcome=await guest(`window.pharaNative.install(${JSON.stringify(release.version)},p=>window.__progress.push(p)).then(()=>"unexpected-success",e=>String(e.message))`);
     assert.match(deltaOutcome,/leave-denied/);assert.equal(unauthorized,0);assert.ok(deltaRanges.length&&deltaRanges.every(r=>/^bytes=\d+-\d+$/.test(r)));assert.ok(deltaBytes>0&&deltaBytes<testPackage.length/2,`actual delta bytes ${deltaBytes}/${testPackage.length}`);
-    const deltaReports=await guest("window.__progress");assert.ok(deltaReports.some(p=>p.stage==="downloading"&&p.received===deltaBytes&&p.total===deltaBytes));assert.ok(deltaReports.some(p=>p.stage==="verifying"));assert.ok(!deltaReports.some(p=>p.stage==="installing"));
+    const deltaReports=await guest("window.__progress");assert.ok(deltaReports.some(p=>p.stage==="downloading"&&p.received===deltaBytes&&p.total===deltaBytes));assert.ok(deltaReports.some(p=>p.stage==="verifying"&&p.mode==="delta"&&p.cache==="saved"));assert.ok(!deltaReports.some(p=>p.stage==="installing"));
     const cached=path.join(profile,"verified-installer-v1");assert.deepEqual(await fs.readdir(cached),["installer.cache"]);const envelope=await fs.readFile(path.join(cached,"installer.cache")),header=envelope.readUInt32BE();assert.equal(createHash("sha256").update(envelope.subarray(4+header)).digest("hex"),release.sha256);
     assert.equal(await app.evaluate(()=>Boolean(globalThis.__installerLaunchAttempt)),false);assert.deepEqual(await fs.readdir(updates),[]);await guest("window.__dirty=false");
     console.log(`PASS real Electron delta guest IPC: ${deltaBytes}/${testPackage.length} bytes, exact cache, dirty guard, no installer launch`);
