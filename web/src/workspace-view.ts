@@ -12,7 +12,7 @@ const viewNames: Record<View, string> = {
   "system-console": "Системная консоль",
 };
 
-export function setupWorkspaceView(onViewChanged: (view: View) => void) {
+export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersonalSettings?: (panel:"profile"|"appearance",from:HTMLElement)=>boolean) {
   const account = document.querySelector<HTMLElement>("#account")!;
   const auth = document.querySelector<HTMLElement>("#auth-layout")!;
   const authFeedback = document.querySelector<HTMLElement>(".auth-card")!;
@@ -52,7 +52,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     if (!tasksEnabled && view === "tasks") return;
     if (view === "system-console" && !admin) return;
     profileMenu.close();
-    for (const [name, panel] of Object.entries(views)) panel.hidden = name !== view;
+    for (const [name, panel] of Object.entries(views)) if(!panel.closest("#live-personal-settings[open]"))panel.hidden = name !== view;
     account.dataset.activeView = view;
     activeView.textContent = viewNames[view];
     for (const button of buttons) {
@@ -70,12 +70,12 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
   account.addEventListener("click", event => {
     if (!(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLButtonElement>("button[data-view], button[data-open-view]");
-    if (button) open((button.dataset.view ?? button.dataset.openView) as View, true);
+    if(button){const view=(button.dataset.view??button.dataset.openView) as View;if((view==="profile"||view==="appearance")&&onPersonalSettings){profileMenu.close();onPersonalSettings(view,document.querySelector<HTMLElement>("#profile-toggle")!);return;}open(view,true);}
   });
   document.addEventListener("keydown", event => {
     // Rich editor owns formatting shortcuts while focused; global search still
     // opens with Ctrl+K outside the editor.
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented||document.querySelector("#live-personal-settings[open]")) return;
     if (account.hidden || event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey) || event.altKey) return;
     event.preventDefault();
     open("search", true);

@@ -1,0 +1,421 @@
+{
+  "schemaVersion": 1,
+  "serverScope": "00000000-0000-4000-8000-000000000001",
+  "accountId": 7,
+  "sections": [
+    {
+      "id": "profile",
+      "version": 1,
+      "policyVersion": 3,
+      "fields": [
+        {
+          "descriptor": {
+            "id": "profile.display-name",
+            "section": "profile",
+            "title": "Имя",
+            "description": "Отображаемое имя; авторство сохраняется по ID.",
+            "scope": "profile",
+            "kind": "text",
+            "min": 1,
+            "max": 80,
+            "exportable": false,
+            "policy": false,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": "Ирина Пример",
+            "source": "explicit",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "profile.handle",
+            "section": "profile",
+            "title": "Тег",
+            "description": "Уникальный тег; правила и коллизии проверяет существующий identity API.",
+            "scope": "profile",
+            "kind": "text",
+            "min": 1,
+            "max": 32,
+            "exportable": false,
+            "policy": false,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": "fixture",
+            "source": "explicit",
+            "locked": false,
+            "policyVersion": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "appearance",
+      "version": 1,
+      "policyVersion": 3,
+      "fields": [
+        {
+          "descriptor": {
+            "id": "appearance.theme",
+            "section": "appearance",
+            "title": "Тема",
+            "description": "Цветовая тема интерфейса.",
+            "scope": "user",
+            "kind": "choice",
+            "default": "dark",
+            "choices": [
+              "dark",
+              "light",
+              "system"
+            ],
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": "dark",
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "appearance.density",
+            "section": "appearance",
+            "title": "Плотность",
+            "description": "Размер отступов и элементов.",
+            "scope": "user",
+            "kind": "choice",
+            "default": "normal",
+            "choices": [
+              "compact",
+              "normal",
+              "comfortable"
+            ],
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": "normal",
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "appearance.font-size",
+            "section": "appearance",
+            "title": "Размер текста",
+            "description": "Доступные пресеты шрифта.",
+            "scope": "user",
+            "kind": "choice",
+            "default": "normal",
+            "choices": [
+              "small",
+              "normal",
+              "large",
+              "extra-large"
+            ],
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": "normal",
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "appearance.motion",
+            "section": "appearance",
+            "title": "Анимации",
+            "description": "Сокращение движения, можно следовать ОС.",
+            "scope": "user",
+            "kind": "choice",
+            "default": "system",
+            "choices": [
+              "system",
+              "reduced",
+              "normal"
+            ],
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": "system",
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "appearance.accent",
+            "section": "appearance",
+            "title": "Акцент",
+            "description": "Палитра с проверкой контраста, не произвольный CSS.",
+            "scope": "user",
+            "kind": "choice",
+            "default": "orange",
+            "choices": [
+              "orange",
+              "blue",
+              "green",
+              "purple"
+            ],
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": "orange",
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "notifications",
+      "version": 1,
+      "policyVersion": 3,
+      "fields": [
+        {
+          "descriptor": {
+            "id": "notifications.workspace",
+            "section": "notifications",
+            "title": "Рабочее пространство",
+            "description": "События задач и документов; не влияет на доступ и протокол прочтения.",
+            "scope": "user",
+            "kind": "boolean",
+            "default": true,
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": true,
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "notifications.messenger",
+            "section": "notifications",
+            "title": "Мессенджер",
+            "description": "Уведомления новых сообщений; не изменяет членство.",
+            "scope": "user",
+            "kind": "boolean",
+            "default": true,
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": true,
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "notifications.mentions",
+            "section": "notifications",
+            "title": "Упоминания",
+            "description": "Уведомления по упоминаниям.",
+            "scope": "user",
+            "kind": "boolean",
+            "default": true,
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": true,
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "notifications.direct",
+            "section": "notifications",
+            "title": "Личные сообщения",
+            "description": "Уведомления личных диалогов.",
+            "scope": "user",
+            "kind": "boolean",
+            "default": true,
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": true,
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "notifications.sound",
+            "section": "notifications",
+            "title": "Звук",
+            "description": "Предпочтение звука; разрешения и устройство остаются локальными.",
+            "scope": "user",
+            "kind": "boolean",
+            "default": true,
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": false,
+            "source": "server-mandatory",
+            "locked": true,
+            "reason": "server-policy",
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "notifications.badges",
+            "section": "notifications",
+            "title": "Счётчики",
+            "description": "Показывать бейджи; скрытие не означает прочтение.",
+            "scope": "user",
+            "kind": "boolean",
+            "default": true,
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": true,
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "notifications.quiet-enabled",
+            "section": "notifications",
+            "title": "Тихие часы",
+            "description": "Приостановка обычных уведомлений по расписанию.",
+            "scope": "user",
+            "kind": "boolean",
+            "default": false,
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": false,
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "notifications.quiet-start",
+            "section": "notifications",
+            "title": "Начало тихих часов",
+            "description": "Минута суток от 0 до 1439 в часовом поясе профиля.",
+            "scope": "user",
+            "kind": "integer",
+            "default": 1320,
+            "min": 0,
+            "max": 1439,
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": 1320,
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "notifications.quiet-end",
+            "section": "notifications",
+            "title": "Конец тихих часов",
+            "description": "Минута суток от 0 до 1439 в часовом поясе профиля.",
+            "scope": "user",
+            "kind": "integer",
+            "default": 480,
+            "min": 0,
+            "max": 1439,
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": 480,
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        },
+        {
+          "descriptor": {
+            "id": "notifications.quiet-days",
+            "section": "notifications",
+            "title": "Дни тихих часов",
+            "description": "Дни недели, с понедельника 1 по воскресенье 7.",
+            "scope": "user",
+            "kind": "weekdays",
+            "default": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "exportable": true,
+            "policy": true,
+            "danger": "ordinary"
+          },
+          "effective": {
+            "value": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ],
+            "source": "builtin",
+            "locked": false,
+            "policyVersion": 3
+          }
+        }
+      ]
+    }
+  ],
+  "memberConsole": false,
+  "spaceConsole": false,
+  "adminConsole": true
+}

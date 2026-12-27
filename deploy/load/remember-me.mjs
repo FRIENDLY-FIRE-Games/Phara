@@ -65,10 +65,20 @@ try {
   assert.equal(await resumed.locator('#account-email').textContent(), fixture.email);
   assert.equal(await resumed.locator("#system-console-button").isVisible(),false,"non-administrator must not have a system console");
   assert.equal(await resumed.locator("#admin-settings").isVisible(),false);
+  async function closePersonalSettings() {
+    const modal=resumed.locator("#live-personal-settings");
+    if(!await modal.isVisible())return;
+    await modal.locator(".personal-settings-back").click();
+    // At mobile width the first Back returns to the section list.
+    if(await modal.isVisible())await modal.locator(".personal-settings-back").click();
+    await modal.waitFor({state:"hidden"});
+  }
   async function accountPage(view) {
+    await closePersonalSettings();
     await resumed.locator("#profile-toggle").click();
     await resumed.locator(`#profile-menu [data-open-view="${view}"]`).click();
     await resumed.locator(`#${view}-view:not([hidden])`).waitFor();
+    if(view==="profile"||view==="appearance")await resumed.locator(`#live-personal-settings #${view}-view:not([hidden])`).waitFor();
   }
   await accountPage("profile");
   assert.equal(await resumed.locator("#profile-email").textContent(),fixture.email);
@@ -92,6 +102,7 @@ try {
   await resumed.waitForFunction(() => document.documentElement.dataset.theme === "light");
   await resumed.setViewportSize({width:390,height:844});
   assert.ok(await resumed.evaluate(() => document.documentElement.scrollWidth <= innerWidth+2),"appearance must fit mobile viewport");
+  await closePersonalSettings();
   await resumed.locator("#profile-toggle").click();
   await resumed.locator("#switch-account").click();
   await resumed.locator("#login:not([hidden])").waitFor();
