@@ -131,8 +131,11 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     v={width:rect.width,height:rect.height};if(initialFit){state=interaction(fitCamera(extent,v));initialFit=false;}live?.setCamera(state.camera);
     const backing=setBacking(surface,v),p=palette(root);mainCtx!.setTransform(backing.x,0,0,backing.y,0,0);mainCtx!.fillStyle=p.background;mainCtx!.fillRect(0,0,v.width,v.height);
     updateDragPreview();const culled=(drag?.preview??scene).visible(state.camera,v),selected=new Set(state.selected);
-    const presentation=tools?.snapshot().presentation??historical;if(presentation)for(const l of presentation.visibleLines(viewportBounds(state.camera,v,16)))drawLine(mainCtx!,l,state.camera,v,selectedLine===l.line.id);
+    const presentation=tools?.snapshot().presentation??historical;
     for(const o of culled.items){const style=presentation?.style(o.id);drawObject(mainCtx!,o,state.camera,v,label(o),p,style?toolColors[style.color]:undefined);}
+    // Lines are a separate layer above native objects: opaque parent frames
+    // must not erase the actual connector between their children.
+    if(presentation)for(const l of presentation.visibleLines(viewportBounds(state.camera,v,16)))drawLine(mainCtx!,l,state.camera,v,selectedLine===l.line.id);
     // Overlay last so a selected frame is outlined even below its children.
     for(const o of culled.items){if(!selected.has(o.id))continue;const origin=worldToScreen(state.camera,v,o);mainCtx!.save();mainCtx!.translate(origin.x,origin.y);mainCtx!.rotate(o.angle);mainCtx!.strokeStyle=p.accent;mainCtx!.lineWidth=2;mainCtx!.strokeRect(0,0,o.width*state.camera.scale,o.height*state.camera.scale);mainCtx!.restore();}
     // Ghost geometry is never inserted into the current scene or hit index.

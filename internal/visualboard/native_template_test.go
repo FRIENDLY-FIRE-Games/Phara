@@ -129,6 +129,52 @@ func testHostedWorkflowTemplate(t *testing.T, ctx context.Context, pool *pgxpool
 	if !found {
 		t.Fatal("anchored arrow absent")
 	}
+	// Read exact persisted styles/lines through bounded pages, not the full
+	// internal projection. Every continuation reauthorizes current scope.
+	pq := PresentationPageRequest{BoardID: b.ID, Generation: b.Generation, Revision: b.Revision + 1, Kind: "labels", Limit: 1}
+	seenLabels := map[ID]LabelStyle{}
+	for i := 0; i < MaxObjects+1; i++ {
+		page, e := repo.ReadPresentationPage(ctx, reader, pq)
+		wantErr(t, e, nil)
+		for _, l := range page.Labels {
+			seenLabels[l.ObjectID] = l
+		}
+		if page.NextAfter == "" {
+			break
+		}
+		pq.After = page.NextAfter
+	}
+	if seenLabels[req.FrameID] != styles[req.FrameID] || seenLabels[req.FirstID] != styles[req.FirstID] || seenLabels[req.SecondID] != styles[req.SecondID] {
+		t.Fatal("paged styles absent")
+	}
+	pq.Kind = "lines"
+	pq.After = ""
+	seenLines := map[ID]VersionedLine{}
+	for i := 0; i < MaxObjects+1; i++ {
+		page, e := repo.ReadPresentationPage(ctx, reader, pq)
+		wantErr(t, e, nil)
+		for _, l := range page.Lines {
+			seenLines[l.ID] = l
+		}
+		if page.NextAfter == "" {
+			break
+		}
+		pq.After = page.NextAfter
+	}
+	if line := seenLines[req.ArrowID]; line.Revision != 1 || line.From.Anchor == nil || line.From.Anchor.ObjectID != req.FirstID {
+		t.Fatal("paged line absent")
+	}
+	pq.After = testID(999)
+	_, e = repo.ReadPresentationPage(ctx, reader, pq)
+	wantErr(t, e, ErrConflict)
+	pq.After = ""
+	pq.Revision--
+	_, e = repo.ReadPresentationPage(ctx, reader, pq)
+	wantErr(t, e, ErrConflict)
+	pq.Revision++
+	_, e = repo.ReadPresentationPage(ctx, Scope{AccountID: 3, SpaceID: 2}, pq)
+	wantErr(t, e, ErrForbidden)
+
 	changed := req
 	changed.X++
 	_, e = repo.ApplyWorkflowTemplate(ctx, scope, changed)

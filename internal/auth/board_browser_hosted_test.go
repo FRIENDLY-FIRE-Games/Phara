@@ -155,6 +155,42 @@ func TestBoardBrowserHostedDraft(t *testing.T) {
 		}
 		return repo.ReadSnapshot(r.Context(), s, q)
 	}))
+	mux.HandleFunc("GET /api/spaces/{space}/board/presentation", boardPresentationHTTP(true, origin, auth, func(r *http.Request, scope visualboard.Scope, q visualboard.PresentationPageRequest) (visualboard.PresentationPage, error) {
+		repo, e := repository(r, scope)
+		if e != nil {
+			return visualboard.PresentationPage{}, e
+		}
+		return repo.ReadPresentationPage(r.Context(), scope, q)
+	}))
+	// Fixed synthetic seed only: no caller template data or production route.
+	// Execute only after the existing version sequence, under the editor cookie.
+	mux.HandleFunc("POST /fixture/seed-presentation", func(w http.ResponseWriter, r *http.Request) {
+		origins := r.Header.Values("Origin")
+		if len(origins) != 1 || origins[0] != origin || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+			http.Error(w, "fixture", 403)
+			return
+		}
+		account, ok := auth(w, r)
+		if !ok {
+			return
+		}
+		if account.ID != editor.AccountID {
+			http.Error(w, "fixture", 403)
+			return
+		}
+		repo, e := repository(r, editor)
+		if e != nil {
+			http.Error(w, "fixture", 500)
+			return
+		}
+		id := func(s string) visualboard.ID { return visualboard.ID("10000000-0000-4000-8000-000000000" + s) }
+		ack, e := repo.ApplyWorkflowTemplate(r.Context(), editor, visualboard.WorkflowTemplateRequest{Operation: visualboard.OperationIdentity{Protocol: 1, BoardID: board.ID, Generation: 1, BaseSeq: 6, ClientID: id("710"), OpID: id("711")}, X: 300, Y: 300, FrameID: id("712"), FirstID: id("713"), SecondID: id("714"), ArrowID: id("715")})
+		if e != nil || ack.Seq != 7 || len(ack.Targets) != 4 {
+			http.Error(w, "fixture", 500)
+			return
+		}
+		w.WriteHeader(204)
+	})
 	mux.HandleFunc("GET /api/spaces/{space}/board/versions", boardVersionsHTTP(true, origin, auth, func(r *http.Request, scope visualboard.Scope, q boardVersionQuery) ([]visualboard.NamedVersionMeta, error) {
 		repo, e := repository(r, scope)
 		if e != nil {
@@ -264,14 +300,14 @@ func TestBoardBrowserHostedDraft(t *testing.T) {
 	var revision, commands, messages int
 	var session bool
 	e = pool.QueryRow(ctx, `SELECT revision,(SELECT count(*) FROM phara_board_comment_commands),(SELECT count(*) FROM phara_board_comment_messages),EXISTS(SELECT 1 FROM fixture_sessions WHERE account_id=7) FROM phara_visual_boards WHERE id=$1::uuid`, string(board.ID)).Scan(&revision, &commands, &messages, &session)
-	if e != nil || revision != 6 || commands != 4 || messages != 2 || session {
+	if e != nil || revision != 7 || commands != 4 || messages != 2 || session {
 		t.Fatalf("actual DB outcome mismatch rev=%d commands=%d messages=%d session=%v err=%v", revision, commands, messages, session, e)
 	}
 	var structuralReceipts, objects int
 	var fx, fy, cx, cy float64
 	var frameRev, childRev int64
 	e = pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM phara_board_operations WHERE board_id=$1::uuid),(SELECT count(*) FROM phara_board_objects WHERE board_id=$1::uuid AND deleted_at IS NULL),f.x,f.y,c.x,c.y,f.revision,c.revision FROM phara_board_objects f JOIN phara_board_objects c ON c.board_id=f.board_id AND c.parent_id=f.id WHERE f.board_id=$1::uuid AND f.kind='frame' AND c.kind='sticky' AND f.revision=2 AND f.deleted_at IS NULL AND c.deleted_at IS NULL`, string(board.ID)).Scan(&structuralReceipts, &objects, &fx, &fy, &cx, &cy, &frameRev, &childRev)
-	if e != nil || structuralReceipts != 6 || objects != 14 || fx != -30 || fy != -45 || cx != 40 || cy != 30 || frameRev != 2 || childRev != 1 {
+	if e != nil || structuralReceipts != 7 || objects != 17 || fx != -30 || fy != -45 || cx != 40 || cy != 30 || frameRev != 2 || childRev != 1 {
 		t.Fatalf("actual persisted frame/child mismatch receipts=%d objects=%d frame=%v/%v rev=%d child=%v/%v rev=%d err=%v", structuralReceipts, objects, fx, fy, frameRev, cx, cy, childRev, e)
 	}
 	var templateOK bool
@@ -280,9 +316,14 @@ func TestBoardBrowserHostedDraft(t *testing.T) {
 		t.Fatal("actual template atomic targets/hierarchy mismatch", e)
 	}
 	var versionOK bool
-	e = pool.QueryRow(ctx, `SELECT (SELECT generation=1 AND revision=6 FROM phara_visual_boards WHERE id=$1::uuid) AND (SELECT count(*)=2 AND bool_and(action='created' AND object_revision=1) FROM phara_board_operation_targets WHERE board_id=$1::uuid AND seq=6) AND (SELECT count(*)=1 FROM phara_board_objects f JOIN phara_board_objects c ON c.board_id=f.board_id AND c.parent_id=f.id WHERE f.board_id=$1::uuid AND f.kind='frame' AND f.width=192 AND f.height=132 AND f.revision=1 AND c.kind='sticky' AND c.width=160 AND c.height=100 AND c.x=16 AND c.y=16 AND c.revision=1 AND f.deleted_at IS NULL AND c.deleted_at IS NULL) AND (SELECT count(*)=1 FROM phara_board_named_versions WHERE board_id=$1::uuid AND generation=1 AND revision=1)`, string(board.ID)).Scan(&versionOK)
+	e = pool.QueryRow(ctx, `SELECT (SELECT generation=1 AND revision=7 FROM phara_visual_boards WHERE id=$1::uuid) AND (SELECT count(*)=2 AND bool_and(action='created' AND object_revision=1) FROM phara_board_operation_targets WHERE board_id=$1::uuid AND seq=6) AND (SELECT count(*)=1 FROM phara_board_objects f JOIN phara_board_objects c ON c.board_id=f.board_id AND c.parent_id=f.id WHERE f.board_id=$1::uuid AND f.kind='frame' AND f.width=192 AND f.height=132 AND f.revision=1 AND c.kind='sticky' AND c.width=160 AND c.height=100 AND c.x=16 AND c.y=16 AND c.revision=1 AND f.deleted_at IS NULL AND c.deleted_at IS NULL) AND (SELECT count(*)=1 FROM phara_board_named_versions WHERE board_id=$1::uuid AND generation=1 AND revision=1)`, string(board.ID)).Scan(&versionOK)
 	if e != nil || !versionOK {
 		t.Fatal("non-destructive historical copy DB outcome", e)
+	}
+	var richOK bool
+	e = pool.QueryRow(ctx, `SELECT (SELECT count(*)=4 FROM phara_board_operation_targets WHERE board_id=$1::uuid AND seq=7) AND (SELECT count(*)=3 FROM phara_board_labels WHERE board_id=$1::uuid) AND (SELECT count(*)=1 FROM phara_board_lines WHERE board_id=$1::uuid AND arrow AND deleted_at IS NULL)`, string(board.ID)).Scan(&richOK)
+	if e != nil || !richOK {
+		t.Fatal("actual rich seed persisted presentation mismatch", e)
 	}
 	immutable, e := seed.ReadNamedVersion(ctx, editor, board.ID, board.Generation, versionID)
 	if e != nil || immutable.Meta.ID != saved.ID || immutable.Meta.BoardID != saved.BoardID || immutable.Meta.Generation != saved.Generation || immutable.Meta.Revision != saved.Revision || immutable.Meta.Name != saved.Name || immutable.Meta.CreatorID != saved.CreatorID || !immutable.Meta.CreatedAt.Equal(saved.CreatedAt) || immutable.Meta.OmittedGeometry != saved.OmittedGeometry || len(immutable.Snapshot.Objects) != 1 || immutable.Snapshot.Objects[0].ID != object {

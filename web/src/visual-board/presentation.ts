@@ -51,5 +51,5 @@ export class PresentationScene {
 }
 // Canvas drawing helpers accept only validated model values and fixed palette.
 export function drawLine(ctx:CanvasRenderingContext2D,l:WorldLine,c:Camera,v:Viewport,selected:boolean){
- const a=worldToScreen(c,v,l.from),b=worldToScreen(c,v,l.to),dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);ctx.save();ctx.strokeStyle=palette[l.line.color];ctx.lineWidth=selected?4:2;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);if(l.line.arrow&&len>0){const u={x:dx/len,y:dy/len};ctx.moveTo(b.x-u.x*10-u.y*5,b.y-u.y*10+u.x*5);ctx.lineTo(b.x,b.y);ctx.lineTo(b.x-u.x*10+u.y*5,b.y-u.y*10-u.x*5);}ctx.stroke();ctx.restore();
+ const a=worldToScreen(c,v,l.from),b=worldToScreen(c,v,l.to),dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);ctx.save();ctx.strokeStyle=palette[l.line.color];ctx.lineWidth=selected?4:2;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);if(l.line.arrow&&len>0){const u={x:dx/len,y:dy/len};ctx.moveTo(b.x-u.x*10-u.y*5,b.y-u.y*10+u.x*5);ctx.lineTo(b.x,b.y);ctx.lineTo(b.x-u.x*10+u.y*5,b.y-u.y*10-u.x*5);}ctx.strokeStyle="#202328";ctx.lineWidth=selected?8:6;ctx.stroke();ctx.strokeStyle=palette[l.line.color];ctx.lineWidth=selected?4:2;ctx.stroke();ctx.restore();
 }

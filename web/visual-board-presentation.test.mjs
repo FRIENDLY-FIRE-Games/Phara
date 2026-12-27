@@ -2,8 +2,8 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {build} from "esbuild";
 import {fileURLToPath} from "node:url";
-const compiled=await build({stdin:{contents:`export * from './presentation.js';export {camera,worldToScreen} from './geometry.js';`,resolveDir:fileURLToPath(new URL("./src/visual-board/",import.meta.url)),loader:"ts"},bundle:true,format:"esm",platform:"node",write:false});
-const {PresentationScene,validLabel,camera,worldToScreen}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+const compiled=await build({stdin:{contents:`export * from './presentation.js';export * from './presentation-projection.js';export * from './structural-client.js';export {camera,worldToScreen} from './geometry.js';`,resolveDir:fileURLToPath(new URL("./src/visual-board/",import.meta.url)),loader:"ts"},bundle:true,format:"esm",platform:"node",write:false});
+const {PresentationScene,PresentationProjection,StructuralBoardClient,BoardFailure,validLabel,camera,worldToScreen}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
 const id=n=>`10000000-0000-4000-8000-${n.toString(16).padStart(12,"0")}`,board=id(1);
 const obj=(n,kind,x,y,parentId,rotation=0)=>({id:id(n),boardId:board,kind,parentId,geometry:{x,y,width:40,height:30,rotation}});
 const objects=[obj(2,"frame",0,0,undefined,90),obj(3,"sticky",10,10,id(2)),obj(4,"shape",180,60),obj(5,"reference",0,200)];
@@ -24,4 +24,22 @@ test("strict typed labels, palette and endpoints; no foreign or recursive refere
  const scene=new PresentationScene(board,objects,raw),edited=scene.withLabel({...raw.labels[0],label:"literal <b>safe</b>",color:"mint"});assert.equal(edited.style(id(3)).label,"literal <b>safe</b>");assert.equal(scene.style(id(3)).color,"sand");
  const reverse={...line,id:id(7),from:line.to,to:line.from};assert.equal(new PresentationScene(board,objects,{...raw,lines:[line,reverse]}).lines.length,2);
  const free=scene.withLine({...line,to:{point:{x:200,y:90}}});near(free.lines[0].to,{x:200,y:90});
+});
+
+test("paged presentation admits only exact current geometry and complete validated native projection",async()=>{
+ const meta={id:board,spaceId:1,schema:1,generation:1,revision:3},scope={server:"https://fixture.invalid",spaceId:1,accountId:7},client=new StructuralBoardClient(scope,{async read(){return {board:meta,access:{canComment:true,canEdit:false},objects:objects.map(o=>({...o,revision:1}))};},apply(){throw Error("no writes");}},()=>id(901));
+ await client.load();const requests=[];let bad=false,hold,wait=false;
+ const projection=new PresentationProjection(client,async(s,q)=>{assert.deepEqual(s,scope);requests.push(q);if(wait)await new Promise(r=>hold=r);return {board:bad?{...meta,revision:4}:meta,kind:q.kind,labels:q.kind==="labels"?raw.labels:[],lines:q.kind==="lines"?[{...line,revision:1}]:[]};},1);
+ assert.equal(await projection.refresh(),true);assert.equal(projection.snapshot().style(id(3)).label,raw.labels[0].label);assert.equal(projection.snapshot().data.lines[0].id,line.id);assert.equal(requests.length,2);
+ bad=true;assert.equal(await projection.refresh(),false);assert.equal(projection.snapshot(),undefined);bad=false;
+ assert.equal(await projection.refresh(),true);await client.load();assert.equal(projection.snapshot(),undefined);
+ wait=true;const pending=projection.refresh();client.revoke();hold();assert.equal(await pending,false);assert.equal(projection.snapshot(),undefined);projection.close();
+});
+test("projection rejects foreign anchors, duplicate cursor and denied authority without stale publish",async()=>{
+ const meta={id:board,spaceId:1,schema:1,generation:1,revision:3},scope={server:"https://fixture.invalid",spaceId:1,accountId:7};let mode="foreign";
+ const client=new StructuralBoardClient(scope,{async read(){return {board:meta,access:{canComment:true,canEdit:false},objects:objects.map(o=>({...o,revision:1}))};},apply(){throw Error("no writes");}},()=>id(902));await client.load();
+ const projection=new PresentationProjection(client,async(s,q)=>{if(mode==="deny")throw new BoardFailure("denied");return {board:meta,kind:q.kind,labels:q.kind==="labels"?raw.labels:[],lines:q.kind==="lines"?[{...line,to:anchor(999,"left"),revision:1}]:[],...(mode==="cursor"&&q.kind==="labels"?{nextAfter:raw.labels[0].objectId}:{})};},1);
+ assert.equal(await projection.refresh(),false);assert.equal(projection.snapshot(),undefined);
+ mode="cursor";assert.equal(await projection.refresh(),false);assert.equal(projection.snapshot(),undefined);
+ mode="deny";assert.equal(await projection.refresh(),false);assert.equal(client.snapshot().status,"revoked");assert.equal(projection.snapshot(),undefined);projection.close();
 });
