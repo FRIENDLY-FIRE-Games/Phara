@@ -1,13 +1,14 @@
 import {MessengerError} from "./api.js";
 import {channelName,personName,type Channel,type Person,type Session} from "./model.js";
 import {UUID,sequence,type Message} from "./message-model.js";
+import {validAttachments,attachmentSummary,type MessageAttachment} from "./attachment-model.js";
 
 export type QuoteRange={start:number;end:number};
 export type MessageReferenceInput={kind:"reply"|"quote"|"forward";channelId:string;messageId:string;version:number;quote?:QuoteRange};
 export type SourceReference={unavailable:true}|{kind:"reply"|"quote"|"forward";messageId:string;channelId:string;channelName:string;authorId:number;version:number;text:string};
 export type MessageContext={messageId:string;reference?:SourceReference;threadCount:number;threadLastAt?:string};
 export type ActionMessage=Message & {threadRootId?:string};
-type Pin={id:string;channelId:string;plainText:string;pinnedAt:string};
+type Pin={id:string;channelId:string;plainText:string;pinnedAt:string;attachments?:MessageAttachment[]};
 type Mutation="pin"|"hide"|"delete";
 export type MessageActionOptions={
   request:<T>(route:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<T>;
@@ -59,8 +60,8 @@ export function normalizePins(raw:unknown,channel:string):Pin[]{
  if(!Array.isArray(raw))return [];const seen=new Set<string>(),out:Pin[]=[];
  for(const p of raw.slice(0,100)){
   if(!p||typeof p!=="object")continue;const m=p.message;
-  if(!m||!id(m.id)||m.channelId!==channel||seen.has(m.id)||!bounded(m.plainText,241)||typeof p.pinnedAt!=="string"||!Number.isFinite(Date.parse(p.pinnedAt)))continue;
-  seen.add(m.id);out.push({id:m.id,channelId:channel,plainText:m.plainText,pinnedAt:p.pinnedAt});
+  if(!m||!id(m.id)||m.channelId!==channel||seen.has(m.id)||!bounded(m.plainText,241)||!validAttachments(m.attachments)||typeof p.pinnedAt!=="string"||!Number.isFinite(Date.parse(p.pinnedAt)))continue;
+  seen.add(m.id);out.push({id:m.id,channelId:channel,plainText:m.plainText,pinnedAt:p.pinnedAt,...(m.attachments?.length?{attachments:m.attachments}: {})});
  }
  return out;
 }
@@ -106,7 +107,7 @@ export function setupMessageActions(options:MessageActionOptions){
    pinsElement.replaceChildren();pinsElement.hidden=pins.length===0;
    if(!pins.length)return;
    const latest=pins[0];const link=btn("",()=>options.onJump(latest.channelId,latest.id),"messenger-pin-preview");
-   link.append(el("strong","","Закреплено"),el("span","",latest.plainText||"Сообщение"));
+   link.append(el("strong","","Закреплено"),el("span","",[latest.plainText,attachmentSummary(latest.attachments)].filter(Boolean).join(" · ")||"Сообщение"));
    const list=btn(`Все (${pins.length})`,()=>void showPins(),"messenger-pin-list-button");list.setAttribute("aria-label",`Все закреплённые сообщения (${pins.length})`);
    pinsElement.append(link,list);
  }
@@ -198,7 +199,7 @@ export function setupMessageActions(options:MessageActionOptions){
   if(!pinsLoaded)await refreshPins(false);if(!live(g)||!connected)return;
   const d=openDialog("Закреплённые сообщения",pinsElement.querySelector("button")??undefined),list=el("div","messenger-pin-dialog-list");d.append(list);
   if(!pins.length)list.append(el("p","messenger-action-description","Нет закреплённых сообщений."));
-  for(const p of pins){const row=el("div","messenger-pin-dialog-row"),link=btn(p.plainText||"Сообщение",()=>{closeDialog();options.onJump(p.channelId,p.id);},"messenger-pin-dialog-link");row.append(link);
+  for(const p of pins){const row=el("div","messenger-pin-dialog-row"),link=btn([p.plainText,attachmentSummary(p.attachments)].filter(Boolean).join(" · ")||"Сообщение",()=>{closeDialog();options.onJump(p.channelId,p.id);},"messenger-pin-dialog-link");row.append(link);
    const c=channel();if(c?.canManage||c?.kind==="direct"){const remove=btn("Снять",()=>{closeDialog();void mutation("pin",{id:p.id,channelId:p.channelId,version:1},true);});row.append(remove);}
    list.append(row);}
  }
