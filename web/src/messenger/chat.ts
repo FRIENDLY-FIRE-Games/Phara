@@ -1,7 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import {renderEmoji,type EmojiAPI} from "../emoji-picker.js";
 import { MessengerError } from "./api.js";
-import { channelName, personName, type Channel, type Person, type Session } from "./model.js";
+import { personName, type Channel, type Person, type Session } from "./model.js";
 import { EMPTY_MESSAGE, sequence, type MessageReferenceInput, acceptedEvents, historyPage, mergeMessages, validMessage, HISTORY_LIMIT, UUID, type Message, type Pending, type EventPage, type EventBatch, type HistoryPage, type MessageResult, type TimelineItem } from "./message-model.js";
 import { quoteRange, renderMessageBody, displayDate, displayTime, grouped, sameMessageDay } from "./message-render.js";
 import { MessageTimeline } from "./timeline.js";
@@ -90,7 +90,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
     if(channel?.id===value.id){channel=value;return;}if(transitionRef&&transitionRef.target!==value.id)transitionRef=undefined;if(transitionJump&&transitionJump.target!==value.id)transitionJump=undefined;teardownView();channel=value;identity=session;controller=new AbortController();const current=generation;
     composer=setupMessageComposer({host:composeHost,session,emojiAPI:options.emojiAPI,draft:drafts.get(value.id),people,onDraft:body=>{if(generation!==current)return;if(body){drafts.delete(value.id);drafts.set(value.id,body);while(drafts.size>50)drafts.delete(drafts.keys().next().value!);}else drafts.delete(value.id);},onSend:(body,text)=>queueSend(body,text)});
     pinsButton.hidden=!actionsEnabled();searchButton.hidden=!receiptsEnabled();if(receiptsEnabled())startReceiptController(value.id,current,session.accountId);
-    status(`Загрузка · ${channelName(value)}`);void snapshot();void loadPeople(value.id,current);memberTimer=window.setInterval(()=>{if(!document.hidden)void loadPeople(value.id,current);},30_000);
+    status("Загрузка…");void snapshot();void loadPeople(value.id,current);memberTimer=window.setInterval(()=>{if(!document.hidden)void loadPeople(value.id,current);},30_000);
   }
   async function loadPeople(id:string,token:number){
     const revision=++memberRevision;try{const result=await request<{people:Person[]}>(`${path(id)}/members`,"GET",undefined,controller?.signal);if(!alive(token,id)||memberRevision!==revision)return;const next=new Map(result.people.filter(p=>Number.isSafeInteger(p.accountId)&&p.accountId>0).map(p=>[p.accountId,p]));
@@ -166,7 +166,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
     if(incoming.length||result.removedIDs.length)render(pinned&&!tailDetached);else updateNewer();if(result.statusIDs.length)queueStatus(result.statusIDs);if(incoming.length||result.statusIDs.length||result.removedIDs.length)options.onUnreadChanged();
   }
   function connect(){
-    if(!channel||!identity||!ready||socket)return;if(!navigator.onLine){status("Нет сети · черновик доступен");return;}
+    if(!channel||!identity||!ready||socket)return;if(!navigator.onLine){status("Нет сети. Черновик доступен.");return;}
     window.clearTimeout(replayTimer);replayController?.abort();replayController=undefined;replayBusy=false;const id=channel.id,token=generation,accountId=identity.accountId;let ws:WebSocket;
     try{const url=new URL("/api/messenger/v1/ws",location.origin);url.protocol=url.protocol==="https:"?"wss:":"ws:";ws=new WebSocket(url);socket=ws;}
     catch{scheduleReconnect();return;}
@@ -186,7 +186,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
           // rendered model. No ACK when history/cursor was not applied.
           if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:"ack",version:1,channelId:id,accountId,cursor:frame.cursor}));void flushPending();
         }else if(frame.type==="context.changed"&&received&&actionsEnabled()&&sequence(frame.revision)){actions.contextChanged(frame.revision);contextReady=true;void completeTransition(id,token);}
-        else if(frame.type==="presence"&&received&&Number.isSafeInteger(frame.count)&&frame.count>=0){status(`Подключено · в канале ${frame.count}`);}
+        else if(frame.type==="presence"&&received&&Number.isSafeInteger(frame.count)&&frame.count>=0){status(`Подключено (${frame.count} в канале)`);}
         else throw Error("unsupported frame");
       }catch{try{ws.close(4009,"resync");}catch{}}
     };
@@ -199,8 +199,8 @@ export function setupMessengerChat(options:MessengerChatOptions){
     };
   }
   function scheduleReconnect(override?:number){
-    if(!channel||!ready||socket)return;window.clearTimeout(reconnectTimer);if(!navigator.onLine){status("Нет сети · черновик доступен");return;}
-    const id=channel.id,token=generation;status("Соединение прервано · восстанавливаем…");const delay=override??Math.min(15_000,500*2**Math.min(reconnectAttempts++,5))+Math.floor(Math.random()*250);
+    if(!channel||!ready||socket)return;window.clearTimeout(reconnectTimer);if(!navigator.onLine){status("Нет сети. Черновик доступен.");return;}
+    const id=channel.id,token=generation;status("Восстанавливаем соединение…");const delay=override??Math.min(15_000,500*2**Math.min(reconnectAttempts++,5))+Math.floor(Math.random()*250);
     reconnectTimer=window.setTimeout(async()=>{
       if(!alive(token,id)||socket||!navigator.onLine)return;
       try{await options.verifySession();if(alive(token,id))connect();}
@@ -214,7 +214,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
       for(let page=0;page<4;page++){
         const result=await request<EventPage>(`${path(id)}/events?after=${cursor}&limit=100`,"GET",undefined,current.signal);if(!alive(token,id)||socket||current.signal.aborted)return;accept(result,id);if(!result.more)break;
       }
-      if(alive(token,id)){status("Обновление через HTTP · подключаем чат…");void flushPending();}
+      if(alive(token,id)){status("Восстанавливаем связь с чатом…");void flushPending();}
     }catch(e){if(alive(token,id)&&!current.signal.aborted){if(backendFailure(e,id))return;if(e instanceof MessengerError&&e.status===409){await snapshot();return;}}}
     finally{if(replayController===current){replayController=undefined;replayBusy=false;if(alive(token,id))scheduleReplay();}}
   }
@@ -249,7 +249,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
     finally{if(ctrl===sendController)flushing=false;}
   }
   function online(){if(channel&&ready&&!socket){window.clearTimeout(reconnectTimer);connect();}void flushPending();}
-  function offline(){if(channel){clearTransport();status("Нет сети · сообщения ожидают подключения");}}
+  function offline(){if(channel){clearTransport();status("Нет сети. Отправим после подключения.");}}
   window.addEventListener("online",online);window.addEventListener("offline",offline);
   return {setChannel,clear,prune,hasUnsent(){return drafts.size>0||pending.size>0||thread.hasDrafts();},refreshPeople(){if(channel)void loadPeople(channel.id,generation);},destroy(){clear();actionObserver.disconnect();actions.destroy();thread.destroy();timeline.destroy();window.removeEventListener("online",online);window.removeEventListener("offline",offline);host.replaceChildren();}};
 }

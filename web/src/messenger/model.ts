@@ -62,4 +62,3 @@ export function shiftBefore(ids:readonly string[],id:string,direction:-1|1):stri
 }
 export function personName(person?:Person,fallback="Пользователь недоступен"):string{return person?.displayName||(person?.handle?"@"+person.handle:fallback);}
 export function channelName(c:Channel):string{return c.kind==="direct"?personName(c.peer,c.name):c.name;}
-export function channelEmoji(c:Channel):string{return c.emoji||(c.kind==="voice"?"🔊":c.visibility==="private"?"🔒":"#");}
