@@ -1,7 +1,9 @@
 // Browser-side isolated media test fixture. It is not a production asset.
-import {Room,RoomEvent,Track,setLogLevel,LogLevel} from "livekit-client";
+import {Room,RoomEvent,Track,setLogLevel,LogLevel,PublishTrackError} from "livekit-client";
 import {MessengerAPI} from "../../web/src/messenger/api.ts";
 import {failure} from "./messenger-media-diagnostics.mjs";
+import {selectedPairEvidence} from "./messenger-media-metrics.mjs";
+import {sdkMicPermission,typedMicDenial} from "./messenger-media-moderation.mjs";
 import {installProbeCapture,expectedProbeOutcome} from "./messenger-media-probe-capture.mjs";
 setLogLevel(LogLevel.silent);
 const api=new MessengerAPI(), room=new Room({adaptiveStream:false,dynacast:false,publishDefaults:{dtx:false,simulcast:false},reconnectPolicy:{nextRetryDelayInMs:()=>null}});
@@ -9,6 +11,9 @@ const clientId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toStri
 const localTracks=new Map(), remote=new Map(), oscillators=[], timers=[], syntheticTracks=new Set(),detachFailures=[];
 let session,grant,ac,heartbeatTimer,heartbeatError=false,disconnected=false,probe,closePromise;
 const rtc=window.__fixtureRTC||[];
+let localMicEvents=0;const remoteMicEvents=new Map();
+room.on(RoomEvent.LocalTrackPublished,pub=>{if(pub.source===Track.Source.Microphone)localMicEvents++;});
+room.on(RoomEvent.TrackPublished,(pub,participant)=>{if(pub.source===Track.Source.Microphone)remoteMicEvents.set(participant.identity,(remoteMicEvents.get(participant.identity)||0)+1);});
 let joinDiagnostic={phase:"idle"};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function check(v,label){if(!v)throw Error(label);}
@@ -87,6 +92,9 @@ async function publishAudio(){
  const track=dest.stream.getAudioTracks()[0];check(track&&track.readyState==="live","synthetic-audio-track");syntheticTracks.add(track);
  try{const p=await room.localParticipant.publishTrack(track,{source:Track.Source.Microphone,dtx:false,red:false});check(p?.track,"audio-publish");localTracks.set("microphone",{track,p,gain});await beat(false);}catch(e){try{oscillator.stop();track.stop();}catch{}throw e;}
 }
+async function publishAudioOnce(){try{await publishAudio();return{published:true};}catch(error){return{published:false,failure:failure(error)};}}
+function localMicState(){const p=room.localParticipant;return{connected:room.state==="connected"&&!disconnected&&!heartbeatError,permission:sdkMicPermission(p.permissions),published:Boolean(p.getTrackPublication(Track.Source.Microphone)||localTracks.has("microphone")),events:localMicEvents};}
+function remoteMicState(participant){const p=room.remoteParticipants.get(participant);return{connected:room.state==="connected"&&!disconnected&&!heartbeatError,present:Boolean(p),published:Boolean(p?.getTrackPublication(Track.Source.Microphone)||Array.from(remote.values()).some(x=>x.participant===participant&&x.pub.source===Track.Source.Microphone)),events:remoteMicEvents.get(participant)||0};}
 async function publishVideo(kind){
  const canvas=document.createElement("canvas");canvas.width=640;canvas.height=360;const c=canvas.getContext("2d");check(c,"canvas-unavailable");let n=0;
  const draw=()=>{n++;c.fillStyle="hsl("+((session.accountId*17+n*3)%360)+" 70% 40%)";c.fillRect(0,0,640,360);c.fillStyle="white";c.fillRect(n%600,20,40,40);c.font="20px sans-serif";c.fillText("Synthetic "+kind+" "+n,15,330);};
@@ -100,7 +108,7 @@ async function stopSource(kind,sendHeartbeat=true){const item=localTracks.get(ki
 async function moderate(channel,account,muted){try{await api.requestJSON("/channels/"+channel+"/voice/members/"+account+"/moderation","PUT",{muted});return 204;}catch(e){return e.status||0;}}
 async function validateWithNonce(nonce){check(grant,"missing-grant");let u=new URL(grant.signalUrl);u.protocol="http:";u.pathname+="/rtc/validate";u.searchParams.set("access_token",grant.token);u.searchParams.set("phara_client_id",nonce);const r=await fetch(u,{credentials:"same-origin",cache:"no-store",redirect:"error"});return r.status;}
 async function rogueMicrophone(){let p;const context=await audioContext(),osc=context.createOscillator(),gain=context.createGain(),dest=context.createMediaStreamDestination();gain.gain.value=.03;osc.connect(gain);gain.connect(dest);osc.start();const track=dest.stream.getAudioTracks()[0];syntheticTracks.add(track);
- try{p=await room.localParticipant.publishTrack(track,{source:Track.Source.Microphone,dtx:false});return !!p?.track;}catch{return false;}finally{try{if(p)await room.localParticipant.unpublishTrack(track,true);}catch{}track.stop();osc.stop();}}
+ try{p=await room.localParticipant.publishTrack(track,{source:Track.Source.Microphone,dtx:false});return {published:!!p?.track,denied:false};}catch(error){const denied=typedMicDenial(error,PublishTrackError);return {published:false,denied,...(denied?{sdkCode:15,sdkStatus:403}:{}),failure:failure(error)};}finally{try{if(p)await room.localParticipant.unpublishTrack(track,true);}catch{}track.stop();osc.stop();}}
 async function stats(){
  const report={streams:[],pairs:[],state:room.state,heartbeatError,disconnected,captureAttempts:window.__fixtureCaptureAttempts||0};
  for(let index=0;index<rtc.length;index++){
@@ -115,7 +123,7 @@ async function stats(){
     report.streams.push(o);
    }
   }
-  for(const id of (selected.size?selected:fallback)){const p=r.get(id);if(!p||p.state!=="succeeded")continue;const l=r.get(p.localCandidateId),h=r.get(p.remoteCandidateId);report.pairs.push({remoteLoopback: ["127.0.0.1","::1"].includes(h?.address||h?.ip),key:index+":"+p.id,local:l?.candidateType||"unknown",remote:h?.candidateType||"unknown",protocol:l?.protocol||h?.protocol||"unknown",rttMs:Number.isFinite(p.currentRoundTripTime)?p.currentRoundTripTime*1000:undefined,bytesSent:p.bytesSent||0,bytesReceived:p.bytesReceived||0});}
+  for(const id of (selected.size?selected:fallback)){const p=r.get(id);if(!p||p.state!=="succeeded")continue;const l=r.get(p.localCandidateId),h=r.get(p.remoteCandidateId);report.pairs.push({...selectedPairEvidence(l,h,window.__fixtureICEDiagnostics?.natMode,selected.has(id)),key:index+":"+p.id,rttMs:Number.isFinite(p.currentRoundTripTime)?p.currentRoundTripTime*1000:undefined,bytesSent:p.bytesSent||0,bytesReceived:p.bytesReceived||0});}
  }
  return report;
 }
@@ -150,4 +158,4 @@ async function closeResources(){
  grant=undefined;
  return{problems:[...problems,...detachFailures],leaveStatus,localTracks:localTracks.size,liveSyntheticTracks:Array.from(syntheticTracks).filter(t=>t.readyState!=="ended").length,remoteTracks:remote.size,remoteElements:document.querySelectorAll("audio,video").length,openPeerConnections:rtc.filter(pc=>pc.connectionState!=="closed").length,roomDisconnected:room.state==="disconnected",audioClosed:!ac||ac.state==="closed",probeClosed:!probe};
 }
-window.mediaFixture={diagnostic:()=>({join:joinDiagnostic,ice:window.__fixtureICEDiagnostics}),captureProbeURL,closeProbe,init,join,publishAudio,publishVideo,presence,remoteState,stats,moderate,validateWithNonce,rogueMicrophone,stopSource,armProbe,pulse,endProbe,restoreTone,close,grantForNegative:()=>({token:grant?.token,clientId}),status:()=>({disconnected,heartbeatError})};
+window.mediaFixture={diagnostic:()=>({join:joinDiagnostic,ice:window.__fixtureICEDiagnostics}),captureProbeURL,closeProbe,init,join,publishAudio,publishAudioOnce,publishVideo,presence,remoteState,localMicState,remoteMicState,stats,moderate,validateWithNonce,rogueMicrophone,stopSource,armProbe,pulse,endProbe,restoreTone,close,grantForNegative:()=>({token:grant?.token,clientId}),status:()=>({disconnected,heartbeatError})};
