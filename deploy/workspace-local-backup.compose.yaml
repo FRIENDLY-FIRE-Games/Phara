@@ -1,11 +1,16 @@
 # Explicit standalone one-time workspace recovery tools: not part of live compose.
+x-recovery-scratch: &recovery-scratch
+  type: volume
+  source: recovery-scratch
+  target: /run/phara-messenger-scratch
+  volume:
+    nocopy: true
+
 x-local: &local
   image: ${PHARA_BACKUP_IMAGE:-phara-backup:dev}
   pull_policy: never
   entrypoint: [python3, -I, /opt/phara/workspace-local-backup.py]
   env_file: .workspace-backup.auth.env
-  tmpfs:
-    - /run/phara-messenger-scratch:rw,noexec,nosuid,nodev,noswap,size=268435456,mode=0700,uid=10001,gid=10001
   read_only: true
   mem_limit: 512m
   memswap_limit: 512m
@@ -30,6 +35,7 @@ services:
     profiles: [capture]
     networks: [live-read]
     volumes:
+      - *recovery-scratch
       - live-app-data:/var/lib/phara:ro
       - ./deploy/workspace-backup-common.py:/opt/phara/backup.py:ro
       - ./deploy/workspace-backup-storage.py:/opt/phara/messenger-backup.py:ro
@@ -72,6 +78,7 @@ services:
       PGPASSWORD: ${PHARA_WORKSPACE_RESTORE_PASSWORD:-}
     networks: [restore-data]
     volumes:
+      - *recovery-scratch
       - restore-app-data:/var/lib/phara
       - ./deploy/workspace-backup-common.py:/opt/phara/backup.py:ro
       - ./deploy/workspace-backup-storage.py:/opt/phara/messenger-backup.py:ro
@@ -90,6 +97,14 @@ networks:
   restore-data:
     internal: true
 volumes:
+  # The local driver passes noswap through to the Linux tmpfs mount; Docker's
+  # service-level tmpfs parser rejects noswap. No writable-layer fallback.
+  recovery-scratch:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: rw,noexec,nosuid,nodev,noswap,size=268435456,mode=0700,uid=10001,gid=10001
   live-app-data:
     external: true
     name: phara_app-data
