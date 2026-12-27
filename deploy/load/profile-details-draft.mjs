@@ -1,5 +1,5 @@
 // Hosted-only browser acceptance of the explicit draft integration. It bundles
-// the existing live account/profile overlay and the unregistered draft module.
+// the existing live account/profile overlay and the gated profile module.
 // This is an isolated synthetic HTTP contract, not a production or DB browser.
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
@@ -31,11 +31,11 @@ async function verify(){lose();const current=epoch;const response=await fetch("/
 gear.addEventListener("click",()=>overlay.open("profile",gear));
 document.getElementById("member-open").addEventListener("click",()=>void draft.openMember(7));
 document.getElementById("member-other").addEventListener("click",()=>void draft.openMember(9));
-window.__profileDraftFixture={verify,lose,ready:()=>ready,responses};void verify();
+window.__profileDraftFixture={verify,lose,ready:()=>ready,responses,initialVerification:verify()};
 `;
 const compiled=await build({stdin:{contents:bootstrap,resolveDir:resolve(root,"web/src"),loader:"ts"},bundle:true,format:"esm",write:false});
 if(process.env.PHARA_SETTINGS_BUNDLE_ONLY==="1"){console.log("PASS draft profile synthetic integration bundle");process.exit(0);}
-const origin="https://profile-draft-fixture.test",pageHTML=`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/fixture.css"></head><body><main><header><span id="account-avatar"></span><span id="account-display-name"></span><span id="account-email" hidden></span><span id="account-handle"></span><button id="gear" disabled>Личные настройки</button></header><textarea id="underlying-draft">Несохранённая задача</textarea><div id="existing-member-card">Карточка участника</div><button id="member-open">Открыть участника 7</button><button id="member-other">Открыть участника 9</button><div id="member-details" hidden></div></main><script type="module" src="/fixture.js"></script></body></html>`;
+const origin="https://profile-draft-fixture.test",pageHTML=`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/fixture.css"></head><body><main><header><span id="account-avatar"></span><span id="account-display-name"></span><span id="account-email" hidden></span><span id="account-handle"></span><button id="gear" disabled>Личные настройки</button></header><textarea id="underlying-draft">Несохранённая задача</textarea><div id="existing-member-card">Карточка участника</div><button id="member-open">Открыть участника 7</button><button id="member-other">Открыть участника 9</button><div id="member-details" hidden></div></main><div data-client-update-notice-slot></div><script type="module" src="/fixture.js"></script></body></html>`;
 const defaults={version:0,title:"",team:"",bio:"",timezone:"",status:"",availability:"",workEmail:"",workPhone:"",workMessenger:"",workEmailVisible:false,workPhoneVisible:false,workMessengerVisible:false};
 const workKeys=["title","team","bio","timezone","status","availability"],contactKeys=["workEmail","workPhone","workMessenger"];
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER||undefined,headless:true});
@@ -62,7 +62,13 @@ try{
   }
   return route.fulfill({status:404});
  });
- const page=await ctx.newPage();page.on("pageerror",e=>errors.push(e.message));page.setDefaultTimeout(15000);await page.goto(origin+"/");const gear=page.locator("#gear"),overlay=page.locator("#live-personal-settings"),profile=overlay.locator("#profile-view"),panel=profile.locator("#draft-profile-details"),close=()=>overlay.locator(".personal-settings-back").click();const field=name=>panel.locator(`[name="${name}"]`),status=panel.locator("#draft-profile-status"),save=panel.getByRole("button",{name:"Сохранить рабочий профиль",exact:true});
+ const page=await ctx.newPage();page.on("pageerror",e=>errors.push(e.message));page.setDefaultTimeout(15000);await page.goto(origin+"/");
+ // The real panel installer expects the production notice slot. Assert the
+ // module actually initialized before any clicks, then await session proof.
+ assert.ok(await page.evaluate(()=>!!window.__profileDraftFixture),`profile fixture bootstrap failed: ${JSON.stringify(errors)}`);
+ await page.evaluate(()=>window.__profileDraftFixture.initialVerification);assert.deepEqual(errors,[]);
+ assert.equal(await page.locator("#client-update-notice").count(),1);assert.equal(await page.locator("#gear").isEnabled(),true,"synthetic verified session must enable settings");
+ const gear=page.locator("#gear"),overlay=page.locator("#live-personal-settings"),profile=overlay.locator("#profile-view"),panel=profile.locator("#draft-profile-details"),close=()=>overlay.locator(".personal-settings-back").click();const field=name=>panel.locator(`[name="${name}"]`),status=panel.locator("#draft-profile-status"),save=panel.getByRole("button",{name:"Сохранить рабочий профиль",exact:true});
  async function open(st){const before=requests.length,beforeResponses=await page.evaluate(()=>window.__profileDraftFixture.responses.length);await gear.click();await overlay.waitFor();const seen=await page.evaluate(async before=>{await window.__profileDraftFixture.ready();return window.__profileDraftFixture.responses.slice(before);},beforeResponses);const entered=requests.slice(before).filter(r=>r.path==="/api/auth/profile-details");assert.equal(entered.length,1,`expected one intercepted own read after opening profile; observed ${JSON.stringify(requests.slice(before))}; page errors ${JSON.stringify(errors)}`);const [read]=entered;assert.equal(read.viewer,actor);assert.equal(read.method,"GET");assert.equal(read.status,st);await read.completed;assert.deepEqual(seen,[{path:"/api/auth/profile-details",method:"GET",status:st}],"actual API fetch observed the expected HTTP status before UI cleanup");await profile.locator("#profile-identity-form").waitFor();}
  await open(404);assert.equal(await panel.count(),0);assert.equal(await profile.locator('[name="handle"]').inputValue(),"fixture-7");await close();await overlay.waitFor({state:"hidden"});
  mode="malformed";await open(200);await page.waitForFunction(()=>!document.querySelector("#draft-profile-details"));assert.equal(await panel.count(),0);await close();await overlay.waitFor({state:"hidden"});
