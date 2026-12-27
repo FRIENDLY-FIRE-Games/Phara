@@ -132,13 +132,10 @@ button.messenger-quiet:hover{background:var(--raised);}
 .messenger-receipt-indicator{border:0;background:transparent;color:var(--muted);font-size:.87rem;font-weight:700;letter-spacing:-.14em;padding:0 .25rem;min-height:1.5rem;}
 .messenger-receipt-indicator[data-read-all="true"]{color:var(--accent-hover);}
 .messenger-receipt-indicator:hover{background:var(--raised);}
-.messenger-receipt-partial{font-size:.68rem;color:var(--muted);}
 .messenger-reactions{display:flex;align-items:center;gap:.22rem;flex-wrap:wrap;margin-top:.18rem;min-height:1.35rem;}
 .messenger-reaction-chip{display:inline-flex;align-items:center;gap:.22rem;padding:.13rem .38rem;background:var(--raised);border:0;border-radius:1rem;font-size:.81rem;min-height:1.65rem;line-height:1.1;}
 .messenger-reaction-chip[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-hover);outline:1px solid var(--accent-hover);}
 .messenger-reaction-chip img,.messenger-details-content h3 img{width:1.1em;height:1.1em;object-fit:contain;vertical-align:middle;}
-.messenger-reaction-add,.messenger-reaction-info{border:0;background:transparent;color:var(--muted);padding:.13rem .22rem;border-radius:.32rem;font-size:.85rem;line-height:1.1;min-height:1.65rem;min-inline-size:1.55rem;opacity:.5;}
-.messenger-message-line:hover :is(.messenger-reaction-add,.messenger-reaction-info),:is(.messenger-reaction-add,.messenger-reaction-info):focus-visible{opacity:1;background:var(--raised);}
 .messenger-interaction-dialog{max-width:min(36rem,calc(100vw - 1.5rem));}
 .messenger-details-content>section{padding:.35rem 0;border-bottom:1px solid var(--edge);}
 .messenger-details-content h3{display:flex;align-items:center;gap:.3rem;font-size:.9rem;margin:.25rem 0 .45rem;}
@@ -152,7 +149,7 @@ button.messenger-quiet:hover{background:var(--raised);}
 .messenger-search-result>div{display:flex;justify-content:space-between;align-items:baseline;gap:.45rem;flex-wrap:wrap;}
 .messenger-search-result time{color:var(--muted);font-size:.72rem;}
 .messenger-search-result p{font-size:.88rem;margin:.25rem 0 0;white-space:pre-wrap;}
-@media (max-width:640px){.messenger-reaction-add,.messenger-reaction-info{opacity:1;min-inline-size:2rem;min-height:2rem;}.messenger-unread-badge{font-size:.75rem;}.messenger-receipt-person time{font-size:.69rem;}.messenger-receipt-indicator{min-height:1.9rem;}}
+@media (max-width:640px){.messenger-unread-badge{font-size:.75rem;}.messenger-receipt-person time{font-size:.69rem;}.messenger-receipt-indicator{min-height:1.9rem;}}
 
 .messenger-chat-host{flex-direction:row}
 .messenger-chat-main,.messenger-thread-panel{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative;overflow:hidden}
@@ -201,6 +198,8 @@ button.messenger-quiet:hover{background:var(--raised);}
 
 .messenger-channel-heading-menu h2{flex:1;}.messenger-add-wrap{position:relative;flex:none;}.messenger-add-menu{position:absolute;z-index:8;inset:calc(100% + .25rem) 0 auto auto;min-width:11rem;padding:.3rem;background:var(--surface);border:1px solid var(--edge);border-radius:.4rem;box-shadow:0 .25rem .8rem #0003;}.messenger-add-menu button{display:block;width:100%;text-align:start;white-space:nowrap;}.messenger-add-menu[hidden]{display:none;}
 .messenger-category>.messenger-row{margin-inline-start:.85rem;}.messenger-row-select,.messenger-category-toggle{cursor:grab;}.messenger-row-select:active,.messenger-category-toggle:active{cursor:grabbing;}
+.messenger-message-grouped{min-height:0;height:0;}
+.messenger-message-footer{display:flex;align-items:center;justify-content:flex-end;gap:.5rem;min-width:0;margin-top:.03rem;}.messenger-message-footer .messenger-reactions{margin:0;min-height:0;flex:1;}.messenger-message-stamp{display:flex;align-items:center;gap:.3rem;margin-inline-start:auto;white-space:nowrap;color:var(--muted);font-size:.7rem;line-height:1.15;}.messenger-message-stamp .messenger-receipt-indicator{min-height:0;line-height:1.2;padding:.12rem .2rem;}.messenger-receipt-person .messenger-message-avatar img{width:100%;height:100%;object-fit:cover;border-radius:inherit;}
 
 
 /* Native call stage and persistent bottom-left call status. */
