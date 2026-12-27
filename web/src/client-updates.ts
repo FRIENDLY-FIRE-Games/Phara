@@ -27,6 +27,7 @@ function byteLabel(value: number) {
 type NativeBridge = {
   getInfo(): Promise<NativeInfo>;
   install(version: string, onProgress?: (progress: unknown) => void): Promise<InstallResult>;
+  restoreCache?(): Promise<{status:string}>;
 };
 type AndroidBridge = { postMessage(message: string): void; onmessage?: (event: MessageEvent<string>) => void };
 type API = <T>(route: string) => Promise<T>;
@@ -81,6 +82,8 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
   const panel = document.querySelector<HTMLElement>("#client-updates")!;
   const status = document.querySelector<HTMLElement>("#client-update-status")!;
   const checkButton = document.querySelector<HTMLButtonElement>("#client-check-updates")!;
+  const restoreButton = document.querySelector<HTMLButtonElement>("#client-restore-cache");
+  const restoreHelp = document.querySelector<HTMLElement>("#client-restore-help");
   const settingsInstall = document.querySelector<HTMLButtonElement>("#client-install-update")!;
   const installers = document.querySelector<HTMLElement>("#client-installers")!;
   const notice = document.querySelector<HTMLElement>("#client-update-notice")!;
@@ -96,6 +99,7 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
   let generation = 0;
   let checking = false;
   let installing = false;
+  let restoring = false;
   let timer: number | undefined;
   let info: NativeInfo | undefined;
   let release: Release | undefined;
@@ -151,12 +155,14 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
   function render() {
     panel.hidden = !active;
     checkButton.hidden = !native;
-    checkButton.disabled = checking || installing;
+    checkButton.disabled = checking || installing || restoring;
+    if (restoreButton) { restoreButton.hidden = !native?.restoreCache || info?.platform !== "windows"; restoreButton.disabled = installing || restoring || checking; }
+    if (restoreHelp) restoreHelp.hidden = !native?.restoreCache || info?.platform !== "windows";
     installers.hidden = Boolean(native);
     const available = active && info && release && release.build > info.build;
     settingsInstall.hidden = !native || !available;
-    settingsInstall.disabled = installing;
-    noticeInstall.disabled = installing;
+    settingsInstall.disabled = installing || restoring;
+    noticeInstall.disabled = installing || restoring;
     later.disabled = installing;
     notice.hidden = !available || (!installing && !showFailure && isDismissed(release!.version));
     if (available) noticeVersion.textContent = `${info!.version} → ${release!.version}`;
@@ -171,7 +177,7 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
     }
   }
   async function check() {
-    if (!active || checking || installing) return;
+    if (!active || checking || installing || restoring) return;
     checking = true;
     checkButton.disabled = true;
     const run = generation;
@@ -179,9 +185,10 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
       if (native) {
         const current = await native.getInfo();
         if (!Number.isInteger(current.build) || !["windows", "android"].includes(current.platform)) throw new Error("invalid-client-version");
-        const latest = await getRelease(current.platform);
         if (!active || generation !== run) return;
         info = current;
+        const latest = await getRelease(current.platform);
+        if (!active || generation !== run) return;
         release = latest;
         status.textContent = latest && latest.build > current.build
           ? `Версия ${current.version}. Доступно обновление до ${latest.version}.`
@@ -209,7 +216,7 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
     }
   }
   async function install() {
-    if (!active || !native || !info || !release || release.build <= info.build || installing) return;
+    if (!active || !native || !info || !release || release.build <= info.build || installing || restoring) return;
     installing = true;
     const run = generation;
     const version = release.version;
@@ -257,6 +264,22 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
       }
     }
   }
+  async function restoreCache() {
+    if (!active || !native?.restoreCache || info?.platform !== "windows" || checking || installing || restoring) return;
+    restoring = true;
+    const run = generation;
+    render();
+    try {
+      const result = await native.restoreCache();
+      if (!active || generation !== run) return;
+      if (result.status === "saved") status.textContent = "\u041a\u0435\u0448 \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d. \u0422\u0435\u043f\u0435\u0440\u044c Phara \u0441\u043c\u043e\u0436\u0435\u0442 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u044c \u0435\u0433\u043e \u0434\u043b\u044f \u0447\u0430\u0441\u0442\u0438\u0447\u043d\u043e\u0433\u043e \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f.";
+      else if (result.status === "session-expired") status.textContent = "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0432 \u0430\u043a\u043a\u0430\u0443\u043d\u0442 \u0441\u043d\u043e\u0432\u0430.";
+      else if (result.status !== "cancelled") throw new Error("restore-failed");
+    } catch {
+      if (active && generation === run) status.textContent = "\u041a\u0435\u0448 \u043d\u0435 \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d. \u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 Phara-Setup.exe \u0438 latest.json \u043e\u0442 \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d\u043d\u043e\u0439 \u0432\u0435\u0440\u0441\u0438\u0438.";
+    } finally { if (generation === run) { restoring = false; render(); } }
+  }
+  restoreButton?.addEventListener("click", () => void restoreCache());
   checkButton.addEventListener("click", () => void check());
   settingsInstall.addEventListener("click", () => void install());
   noticeInstall.addEventListener("click", () => void install());
@@ -272,7 +295,7 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
       if (active === value) return;
       active = value;
       generation++;
-      checking = installing = false;
+      checking = installing = restoring = false;
       checkButton.disabled = false;
       window.clearInterval(timer);
       release = info = undefined;

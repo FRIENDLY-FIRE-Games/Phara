@@ -2,7 +2,7 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const fs=require("node:fs/promises"),os=require("node:os"),path=require("node:path"),https=require("node:https"),tls=require("node:tls");
 const {createHash,generateKeyPairSync,sign}=require("node:crypto"),{execFileSync}=require("node:child_process"),{Readable}=require("node:stream");
-const {signedPayload,ORIGIN}=require("./release.cjs"),{downloadWithDelta,planBlocks,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
+const {signedPayload,ORIGIN}=require("./release.cjs"),{restoreInstallerCache,parseSeedCatalog,readSeedCatalog,downloadWithDelta,planBlocks,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
 const {scanBlocks,encodeBlocks,decodeBlocks,deltaPayload,verifiedBlocks,MIN,MAX,MAX_RECORDS}=require("./delta-blockmap.cjs");
 const {authenticatedFetcher}=require("./update-source.cjs");
 const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048}),key=publicKey.export({format:"der",type:"spki"});
@@ -99,4 +99,31 @@ test("parent junction does not redirect cache writes, full download, or handoff 
 test("post-verification identity check rejects a replaced installer after session check",async t=>{
  const f=await fixture(t),r=await release(Buffer.from("signed installer content"),9),dir=await f.output(),file=path.join(dir,"Phara-Setup.exe");await fs.writeFile(file,"signed installer content");const proof=await verifyInstaller(file,r,key);await assertInstallerIdentity(file,proof);
  const replace=path.join(dir,"replacement");await fs.writeFile(replace,"signed installer contenX");await fs.rename(replace,file);await assert.rejects(assertInstallerIdentity(file,proof),/invalid-package/);
+});
+test("explicit manual installer seed verifies local catalog, exact current version and small next range", {timeout:30000}, async t=>{
+ const f=await fixture(t),first=await release(base,7),next=await release(changed,8),source=path.join(f.root,"Phara-Setup.exe"),catalog=path.join(f.root,"latest.json");
+ const {downloadPath,...stored}=first,raw=JSON.stringify({windows:stored,android:{}});
+ await fs.writeFile(source,base);await fs.writeFile(catalog,raw);
+ const selected=await readSeedCatalog(catalog,first.version,key);
+ assert.equal(selected.sha256,first.sha256);
+ assert.throws(()=>parseSeedCatalog(raw,"1.0.8",key),/invalid-release/);
+ assert.throws(()=>parseSeedCatalog(raw.replace('"windows":','"windows":{},"windows":'),first.version,key),/invalid-catalog/);
+ assert.throws(()=>parseSeedCatalog(raw.replace('"platform":','"\\u0070latform":"windows","platform":'),first.version,key),/invalid-catalog/);
+ assert.throws(()=>parseSeedCatalog(JSON.stringify({windows:{...stored,signature:"AAAA"},android:{}}),first.version,key),/invalid-signature/);
+ const auth={assertScope:()=>{},assertSession:async()=>{}};
+ await assert.rejects(restoreInstallerCache(f.cache,source,first,next.version,key,auth),/invalid-release/);
+ await assert.rejects(restoreInstallerCache(f.cache,catalog,first,first.version,key,auth),/invalid-package/);
+ const alias=path.join(await f.output(),"Phara-Setup.exe");await fs.link(source,alias);
+ await assert.rejects(restoreInstallerCache(f.cache,alias,first,first.version,key,auth),/unsafe-update-path/);await fs.unlink(alias);
+ await restoreInstallerCache(f.cache,source,selected,first.version,key,auth);
+ await verifyFile(source,base);assert.deepEqual(await fs.readdir(f.cache),["installer.cache"]);
+ let network=0;const calls=[];const out=await downloadWithDelta(async(_,{offset,end})=>{calls.push({offset,end});network+=(end===undefined?changed.length:end-offset+1);return response(changed,offset,end);},next,await f.output(),f.cache,key,()=>{},ORIGIN,opts);
+ await verifyFile(out,changed);assert.ok(network>0&&network<changed.length*.5);assert.ok(calls.every(x=>x.end!==undefined));console.log("manual installer seed used",network,"of",changed.length,"network bytes");
+ const previous=await fs.readFile(path.join(f.cache,"installer.cache"));
+ let checks=0;await assert.rejects(restoreInstallerCache(f.cache,source,first,first.version,key,{assertScope:()=>{},assertSession:async()=>{if(++checks===2){await fs.unlink(source);await fs.writeFile(source,base);}}}),/invalid-package/);
+ assert.deepEqual(await fs.readFile(path.join(f.cache,"installer.cache")),previous);assert.deepEqual(await fs.readdir(f.cache),["installer.cache"]);
+ checks=0;let active=true;await assert.rejects(restoreInstallerCache(f.cache,source,first,first.version,key,{assertScope:()=>{if(!active)throw Error("session-expired");},assertSession:async()=>{if(++checks===2)active=false;}}),/session-expired/);
+ assert.deepEqual(await fs.readFile(path.join(f.cache,"installer.cache")),previous);assert.deepEqual(await fs.readdir(f.cache),["installer.cache"]);
+ await fs.writeFile(source,Buffer.alloc(base.length));await assert.rejects(restoreInstallerCache(f.cache,source,first,first.version,key,auth),/invalid-package/);
+ await fs.writeFile(catalog,Buffer.alloc(16385));await assert.rejects(readSeedCatalog(catalog,first.version,key),/invalid-catalog/);
 });

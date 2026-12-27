@@ -104,6 +104,7 @@ test("guest bridge lifecycle is narrowly scoped and never exposed to a mismatche
   const sandbox=(actual,main)=>({location:{origin:actual,protocol:"https:"},process:{isMainFrame:main,argv:[`--phara-guest-origin=${origin}`]},crypto:webcrypto,navigator,require:()=>({ipcRenderer,contextBridge:{exposeInMainWorld(name,value){exposeCount++;apis[name]=value;}}})});
   vm.runInNewContext(source,sandbox("https://a.test:8444",true));vm.runInNewContext(source,sandbox(origin,false));assert.equal(exposeCount,0);
   vm.runInNewContext(source,sandbox(origin,true));assert.equal(exposeCount,3);assert.equal(apis.pharaMedia.mediaAvailable,false);assert.equal(apis.pharaMedia.screenAvailable,false);assert.equal(await apis.pharaMedia.arm("microphone",{}),false);await assert.rejects(apis.pharaMedia.startScreen({}));
+  assert.equal((await apis.pharaNative.restoreCache("C:/untrusted.exe")).status,"cancelled");assert.equal(sent.length,0);
   const shell=apis.pharaShell;assert.equal(shell.addServer,undefined);shell.onPrepareLeave(()=>false);assert.equal(sent[0][0],"phara:prepare-leave-ready");
   const id=randomUUID();ipcRenderer.emit("phara:prepare-leave",{},id);await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(sent.at(-1),["phara:prepare-leave-result",id,false]);
   shell.onPrepareLeave(()=>true);ipcRenderer.emit("phara:prepare-leave",{},id);await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(sent.at(-1),["phara:prepare-leave-result",id,true]);
@@ -111,6 +112,7 @@ test("guest bridge lifecycle is narrowly scoped and never exposed to a mismatche
   assert.equal(await shell.openExternal("https://example.test/"),false);
   navigator.userActivation.isActive=true;assert.equal(await shell.openExternal("https://example.test/"),true);
   assert.deepEqual(sent.at(-1),["phara:open-external","https://example.test/"]);
+  assert.equal(await apis.pharaNative.restoreCache("C:/untrusted.exe"),true);assert.deepEqual(sent.at(-1),["phara:restore-cache"]);
   let invalidated=0;let checks=0;shell.onSessionInvalidated(()=>invalidated++);shell.onCheckUpdates(()=>checks++);ipcRenderer.emit("phara:session-invalidated",{});ipcRenderer.emit("phara:check-updates",{});assert.equal(invalidated,1);assert.equal(checks,1);
 });
 

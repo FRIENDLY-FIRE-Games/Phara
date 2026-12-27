@@ -14,6 +14,7 @@ if(process.isMainFrame&&location.href==="phara-shell://app/shell.html"){
     closeTab:(server,tab)=>ipcRenderer.invoke("phara-shell:close-tab",server,tab),
     reload:()=>ipcRenderer.invoke("phara-shell:reload"),
     checkUpdates:()=>ipcRenderer.invoke("phara-shell:updates"),
+    restoreCache:()=>ipcRenderer.invoke("phara-shell:restore-cache"),
     about:()=>ipcRenderer.invoke("phara-shell:about"),
     setPanelOpen:open=>ipcRenderer.invoke("phara-shell:panel",open),
     setDrag:(value,token,splitId,tabId)=>ipcRenderer.invoke("phara-shell:drag",value,token,splitId,tabId),

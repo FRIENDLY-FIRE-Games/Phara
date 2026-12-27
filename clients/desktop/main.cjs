@@ -7,7 +7,7 @@ const {OFFICIAL_ORIGIN,sameOrigin,requestAllowed,cleanText,probeServer,externalH
 const {Registry,partition,restoreUrl,uuid,MAX_LIVE}=require("./registry.cjs");
 const {SHELL_URL,verifyShell,verifyGuest,tabContext,validEmojiPNG}=require("./ipc-security.cjs");
 const {validateRelease,jsonResponse}=require("./release.cjs");
-const {downloadWithDelta,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
+const {downloadWithDelta,restoreInstallerCache,readSeedCatalog,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
 const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
 const Dock=require("./dock-layout.cjs");
 const {UnreadBadges,badgeKey,serviceOf,fetchUnread}=require("./unread-badges.cjs");
@@ -394,6 +394,7 @@ shellHandler("remove",id=>runExclusive(async()=>{
   if(!activeServer()){panelOpen=true;notify();}
 }));
 shellHandler("updates",()=>{const entry=activeEntry();if(!entry||!entry.ready||!validated.has(entry.server.id))throw new Error("not-ready");sendTo(entry,"phara:check-updates");});
+shellHandler("restore-cache",async()=>{const result=await restoreCacheFor(activeEntry());if(result.status!=="cancelled")await dialog.showMessageBox(window,{type:result.status==="saved"?"info":"warning",title:"Phara",message:result.status==="saved"?"\u041a\u0435\u0448 \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d.":"\u041a\u0435\u0448 \u043d\u0435 \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d.",buttons:["OK"]});});
 shellHandler("about",()=>dialog.showMessageBox(window,{type:"info",title:"Phara",message:`Phara ${currentVersion}`,detail:"Рабочие пространства и задачи.\nFRIENDLY FIRE Games",buttons:["OK"]}).then(()=>undefined));
 
 ipcMain.on("phara:focus-tab",event=>{const entry=maybeGuest(event);if(entry)focusGuest(entry);});
@@ -455,6 +456,30 @@ ipcMain.handle("phara:screen-start",async(event,input)=>captureBroker.start(gues
 ipcMain.handle("phara:screen-signal",(event,id,message)=>captureBroker.signal(guest(event),id,message));
 ipcMain.handle("phara:screen-stop",(event,id)=>captureBroker.stop(guest(event),id));
 ipcMain.handle("phara:info",event=>{guest(event);return {platform:"windows",version:currentVersion,build:currentBuild};});
+async function restoreCacheFor(entry){
+ const server=entry?.server;if(!app.isPackaged||process.platform!=="win32"||!server||entry!==activeEntry()||entry.context?.signedIn!==true||!validated.has(server.id)||updater||busy||closing)return {status:"unavailable"};
+ const controller=new AbortController(),startEpoch=epoch(server),sessionAtStart=profile(server),generation=entry.documentGeneration;
+ updater={server,controller,progress:null};
+ const assertScope=()=>{if(controller.signal.aborted||entry!==activeEntry()||entries.get(entry.tab.id)!==entry||entry.view.webContents.isDestroyed()||entry.documentGeneration!==generation||entry.context?.signedIn!==true||!sameOrigin(entry.view.webContents.mainFrame.url,server.origin)||registry.get(server.id)!==server||epoch(server)!==startEpoch||profile(server)!==sessionAtStart||!validated.has(server.id))throw Error("session-expired");};
+ const fetcher=authenticatedFetcher({session:sessionAtStart,origin:server.origin,assertSource:assertScope,signal:controller.signal});
+ const assertSession=async()=>{const result=await jsonResponse(await fetcher(server.origin+"/api/auth/session"));if(typeof result?.email!=="string"||!result.email)throw Error("session-expired");await fetcher.assertSession();assertScope();};
+ try{
+  notify();await assertSession();const key=await fs.readFile(path.join(process.resourcesPath,"release-key.spki"));let release;
+  try{const current=await jsonResponse(await fetcher(server.origin+"/api/client-releases/windows"));if(current?.version===currentVersion)release=validateRelease(current,currentVersion,0,key);}catch(error){if(error.message==="session-expired")throw error;}
+  assertScope();
+  const selected=await dialog.showOpenDialog(window,{title:"\u0412\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u043a\u0435\u0448 \u0438\u0437 \u0443\u0441\u0442\u0430\u043d\u043e\u0432\u0449\u0438\u043a\u0430",properties:["openFile"],filters:[{name:"Phara-Setup.exe",extensions:["exe"]}]});
+  if(selected.canceled||selected.filePaths.length!==1)return {status:"cancelled"};assertScope();await assertSession();
+  if(!release){
+   const catalog=await dialog.showOpenDialog(window,{title:"\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 latest.json \u0438\u0437 \u0440\u0435\u043b\u0438\u0437\u0430 "+currentVersion,properties:["openFile"],filters:[{name:"latest.json",extensions:["json"]}]});
+   if(catalog.canceled||catalog.filePaths.length!==1)return {status:"cancelled"};assertScope();await assertSession();
+   release=await readSeedCatalog(catalog.filePaths[0],currentVersion,key,controller.signal);
+  }
+  await restoreInstallerCache(path.join(app.getPath("userData"),"verified-installer-v1"),selected.filePaths[0],release,currentVersion,key,{signal:controller.signal,assertSession,assertScope});
+  return {status:"saved"};
+ }catch(error){return {status:error?.message==="session-expired"?"session-expired":"failed"};}
+ finally{updater=null;notify();}
+}
+ipcMain.handle("phara:restore-cache",event=>restoreCacheFor(guest(event)));
 ipcMain.handle("phara:install",async(event,version,requestId)=>{
   const entry=guest(event),server=entry.server;
   if(entry!==activeEntry()||entry.context?.signedIn!==true||!validated.has(server.id)||updater||busy||typeof version!=="string"||!/^1\.0\.[1-9]\d{0,9}$/.test(version))throw new Error("invalid-version");

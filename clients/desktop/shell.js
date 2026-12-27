@@ -328,6 +328,7 @@ function render(){
   $("add-tab").disabled=!server||state.busy;
   $("reload").disabled=!server||state.busy;
   $("check-updates").disabled=!server?.ready||state.busy;
+  $("restore-cache").disabled=!server?.ready||state.busy;
   const tabs=$("tab-strip"),plus=$("add-tab"),primary=server?.geometry?.groups.find(group=>group.primary);
   const key=JSON.stringify([server?.id,primary?.id,primary?.activeTabId,primary?.tabs.map(id=>{const {unread,...tab}=tabById(server,id)||{};return tab;}),state.busy]);
   if(key!==headerKey){
@@ -382,6 +383,7 @@ $("add-tab").addEventListener("click",()=>void run(async()=>{if(active()){await 
 $("reload").addEventListener("click",()=>void run(async()=>{await choosePanel(null);await api.reload();}));
 $("retry").addEventListener("click",()=>void run(async()=>{await choosePanel(null);await api.reload();}));
 $("check-updates").addEventListener("click",()=>void run(async()=>{await choosePanel(null);await api.checkUpdates();}));
+$("restore-cache").addEventListener("click",()=>void run(async()=>{await choosePanel(null);await api.restoreCache();}));
 $("about").addEventListener("click",()=>void run(()=>api.about()));
 $("show-add").addEventListener("click",()=>{$("add-form").hidden=false;$("confirm-form").hidden=true;$("address").focus();});
 $("address").addEventListener("input",()=>{confirmToken=null;$("confirm-form").hidden=true;});
