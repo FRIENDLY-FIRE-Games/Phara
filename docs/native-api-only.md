@@ -46,7 +46,7 @@ from the security of the deployed environment.
   Desktop CLI: use `phara login --no-browser`, paste the printed approval link
   in the selected server's native Account Settings CLI/API authorization form,
   confirm, then explicitly open the verified local CLI callback on that desktop.
-  For ordinary document, space and channel links, open a new native launcher tab and paste the full selected-server HTTPS link into “Открыть ссылку Phara”. Only exact known routes and bounded IDs are accepted; the current native tab identifier wins, and activation/CLI tokens are excluded. This does not register an OS deep-link protocol. Do not publish a GUI-less cutover until this and email recovery work in real
+  For ordinary document, space and channel links, open a new native launcher tab and paste the full selected-server HTTPS link into вЂњРћС‚РєСЂС‹С‚СЊ СЃСЃС‹Р»РєСѓ PharaвЂќ. Only exact known routes and bounded IDs are accepted; the current native tab identifier wins, and activation/CLI tokens are excluded. This does not register an OS deep-link protocol. Do not publish a GUI-less cutover until this and email recovery work in real
   signed clients. CLI/API token auth and MCP remain available.
 
 ## Android support and migration
@@ -77,8 +77,16 @@ GitHub-hosted Windows runner, checks the installed EXE/ASAR SHA against the buil
 validates all 23 packaged assets, launches the real installed app in a disposable
 profile, and exercises the existing two-peer synthetic HTTPS login, activation
 link, strict Origin/cookie/range/WSS, launcher and actual messenger send/render
-scenario. Only the exact temporary test CA is trusted on that disposable runner;
-no TLS verification is disabled, and the fixture certificate is removed.
+scenario. Only the exact freshly generated, short-lived, self-signed localhost
+leaf certificate is added to the existing CurrentUser Root store of that
+disposable hosted runner using Microsoft's documented
+[X509Store Add/Remove](https://learn.microsoft.com/dotnet/api/system.security.cryptography.x509certificates.x509store.open).
+The read-only inspection and mutation both match the exact thumbprint and
+SHA256 of the public DER; a pre-existing identical certificate is refused,
+post-add presence and post-remove absence are independently verified, and a
+store policy denial or bounded timeout fails the rehearsal. No TLS verification
+is disabled, no other trust store is modified, and only the owned fixture
+certificate is removed. Actual hosted store acceptance remains required.
 Windows NSIS does not have a production Authenticode certificate configured here:
 package integrity and updater RSA manifest signing are separate from Authenticode.
 
