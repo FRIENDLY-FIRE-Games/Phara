@@ -32,3 +32,19 @@ test("raw V1 denial exposes only numeric HTTP status; unsafe URL never sent",asy
   assert.deepEqual(await rawUpgrade(unsafe,origin,cookie),{category:"invalid-fixture-url"});
  assert.equal(count(),1);
 }));
+
+import {installProbeCapture,expectedProbeOutcome} from "./messenger-media-probe-capture.mjs";
+test("probe captures exact URL without native constructor or unhandled throw; close delivered after listeners",async()=>{
+ let nativeCalls=0;class Native {static CONNECTING=0;static CLOSED=3;constructor(){nativeCalls++;throw Error("native socket forbidden");}}
+ const scope={WebSocket:Native},capture=installProbeCapture(scope),url="ws://127.0.0.1:19081/api/messenger/v1/voice/signal/rtc/v1?access_token=synthetic";
+ const socket=new scope.WebSocket(url);assert.equal(socket.readyState,0);
+ const closed=new Promise(resolve=>socket.addEventListener("close",resolve,{once:true}));
+ assert.equal(await capture.captured,url);const ev=await closed;assert.equal(ev.code,1006);assert.equal(ev.wasClean,false);assert.equal(socket.readyState,3);assert.equal(nativeCalls,0);assert.deepEqual(capture.state,{attempts:1,closed:1});
+ socket.close();assert.equal(capture.state.closed,1);assert.throws(()=>socket.send("unexpected"),/fixture-capture-socket-never-open/);
+});
+
+test("only exact handled SDK WebSocket failure and one captured close qualify",()=>{
+ const status={connected:false,kind:"ConnectionError",reason:6},state={attempts:1,closed:1};assert.equal(expectedProbeOutcome(status,state,true),true);
+ for(const invalid of [{...status,kind:"Error"},{...status,reason:2},{...status,connected:true},undefined])assert.equal(expectedProbeOutcome(invalid,state,true),false);
+ assert.equal(expectedProbeOutcome(status,{attempts:2,closed:2},true),false);assert.equal(expectedProbeOutcome(status,{attempts:1,closed:0},true),false);assert.equal(expectedProbeOutcome(status,state,false),false);
+});

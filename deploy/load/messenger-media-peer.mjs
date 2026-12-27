@@ -2,6 +2,7 @@
 import {Room,RoomEvent,Track,setLogLevel,LogLevel} from "livekit-client";
 import {MessengerAPI} from "../../web/src/messenger/api.ts";
 import {failure} from "./messenger-media-diagnostics.mjs";
+import {installProbeCapture,expectedProbeOutcome} from "./messenger-media-probe-capture.mjs";
 setLogLevel(LogLevel.silent);
 const api=new MessengerAPI(), room=new Room({adaptiveStream:false,dynacast:false,publishDefaults:{dtx:false,simulcast:false},reconnectPolicy:{nextRetryDelayInMs:()=>null}});
 const clientId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
@@ -65,27 +66,21 @@ async function join(channel){
  }catch(error){joinDiagnostic.failure=failure(error);throw Error("fixture-join-failed");}
  finally{clearInterval(timer);}
 }
-// Independent diagnostic actor only: collect the first exact SDK-generated
-// signalling URL in memory while preventing any browser WebSocket connection.
-// Do not wait for the intentionally interrupted SDK connection to time out;
-// this context stays blocked until its isolated session and context close.
+// Independent synthetic diagnostic actor only. Capture the literal SDK URL
+// without a native socket, and require the expected handled pre-open failure.
 async function captureProbeURL(channel){
  let signal;try{signal=await prepareJoin(channel);}catch(error){joinDiagnostic.failure=failure(error);throw Error("fixture-raw-probe-grant-failed");}
- const Native=window.WebSocket;let captured,resolveCapture;const capture=new Promise(resolve=>{resolveCapture=resolve;});
- window.WebSocket=new Proxy(Native,{construct(target,args){
-  if(captured===undefined&&typeof args[0]==="string"){captured=args[0];resolveCapture(captured);}
-  throw Error("fixture-raw-upgrade-probe-only");
- }});
- void room.connect(signal.toString(),grant.token,{autoSubscribe:true}).catch(error=>{joinDiagnostic.failure=failure(error);resolveCapture(undefined);});
- return Promise.race([capture,sleep(10000).then(()=>undefined)]);
+ const capture=installProbeCapture(window);
+ const outcome=room.connect(signal.toString(),grant.token,{autoSubscribe:true}).then(()=>({connected:true}),error=>({connected:false,...failure(error)}));
+ const result=await Promise.race([Promise.all([capture.captured,outcome]),sleep(10000).then(()=>null)]);
+ const [url,status]=result||[];joinDiagnostic.failure=status;
+ check(typeof url==="string"&&expectedProbeOutcome(status,capture.state,room.state==="disconnected"),"fixture-raw-probe-unexpected-outcome");
+ return url;
 }
 async function closeProbe(){
- // The SDK's deliberately interrupted connect may still hold its connection
- // lock. Release the real independent gateway session first, then cancel local
- // SDK work; the caller checks empty presence and destroys this context.
  const old=grant;grant=undefined;
  try{if(old)await api.requestJSON("/voice/"+old.session.id+"/leave","POST",{clientId});}
- finally{void room.disconnect(true).catch(()=>{});}
+ finally{await room.disconnect(true);}
 }
 async function publishAudio(){
  const context=await audioContext();const oscillator=context.createOscillator(),gain=context.createGain(),dest=context.createMediaStreamDestination();oscillator.type="sine";oscillator.frequency.value=440+session.accountId%40;gain.gain.value=.035;oscillator.connect(gain);gain.connect(dest);oscillator.start();oscillators.push({oscillator,gain,dest});

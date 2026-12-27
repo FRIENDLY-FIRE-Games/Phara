@@ -38,11 +38,11 @@ try{
   // Record only allowlisted route categories and integer HTTP status. CDP is
   // needed for WebSocket handshake statuses (normal response event may omit
   // them). Raw URL, headers or query values are never retained or printed.
-  const wire=[],frames={sent:0,received:0,sentBinary:0,receivedBinary:0};let cdpReady=false;
+  const wire=[],frames={sent:0,received:0,sentBinary:0,receivedBinary:0};let cdpReady=false,browserSockets=0;
   page.on("response",response=>{const route=wireRoute(response.url(),origin);if(route)recordWire(wire,{...route,kind:"http",status:httpStatus(response.status())});});
   page.on("requestfailed",request=>{const route=wireRoute(request.url(),origin);if(route)recordWire(wire,{...route,kind:"request-failed",...socketFailure(request.failure()?.errorText,true)});});
   page.on("console",message=>{if(message.type()==="error"){const detail=socketFailure(message.text());if(detail)recordWire(wire,{kind:"browser-socket-error",...detail});}});
-  page.on("websocket",socket=>{const route=wireRoute(socket.url(),origin);if(route)socket.on("socketerror",error=>recordWire(wire,{...route,kind:"playwright-socket-error",...socketFailure(error,true)}));});
+  page.on("websocket",socket=>{browserSockets++;const route=wireRoute(socket.url(),origin);if(route)socket.on("socketerror",error=>recordWire(wire,{...route,kind:"playwright-socket-error",...socketFailure(error,true)}));});
   try{
    const cdp=await ctx.newCDPSession(page),pending=new Map();
    await cdp.send("Network.enable");cdpReady=true;
@@ -71,7 +71,7 @@ try{
   const doc=await page.goto(origin+"/readyz");
   requireOK(doc?.status()===200&&page.url()===origin+"/readyz"&&(await doc.text())==="ready\n","actual gateway readiness document");
   await page.evaluate(script);await page.waitForFunction(()=>!!window.mediaFixture);
-  const identity=await page.evaluate(()=>mediaFixture.init());return{ctx,page,accountId:identity.accountId,wire,frames,cdpReady};
+  const identity=await page.evaluate(()=>mediaFixture.init());return{ctx,page,accountId:identity.accountId,wire,frames,cdpReady,browserSocketCount:()=>browserSockets};
  }
  stage="authenticate synthetic actors";
  for(const token of tokens)actors.push(await actor(token));
@@ -102,7 +102,8 @@ try{
   rawResult=typeof rawURL==="string"?await rawUpgrade(rawURL,origin,tokens[count]):{category:"sdk-url-capture-missing"};
  }catch{rawResult={category:"sdk-url-capture-failed"};}
  finally{rawURL=undefined;}
- console.log("MESSENGER_MEDIA_RAW_UPGRADE "+JSON.stringify(rawResult));
+ console.log("MESSENGER_MEDIA_RAW_UPGRADE "+JSON.stringify({...rawResult,browserSockets:probe.browserSocketCount()}));
+ requireOK(rawResult.category==="upgrade-accepted"&&rawResult.status===101&&probe.browserSocketCount()===0,"exact independent raw upgrade and no browser socket");
  stage="independent raw upgrade cleanup";
  await probe.page.evaluate(()=>mediaFixture.closeProbe());
  await waitFor(async()=>{const p=await probe.page.evaluate(c=>mediaFixture.presence(c),probeChannel);return Array.isArray(p.participants)&&p.participants.length===0;},"raw probe session not released");
