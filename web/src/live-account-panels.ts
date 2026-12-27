@@ -36,6 +36,22 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
                   <label class="theme-option"><input type="radio" name="theme" value="system"><span class="theme-preview theme-preview-system" aria-hidden="true"><i></i><i></i><i></i></span><strong>Как в системе</strong></label>
                 </fieldset>
                 <p id="appearance-status" role="status" class="muted"></p><button id="appearance-reset" type="button" class="button-quiet" disabled>Сбросить тему</button>
+              </section><section class="surface" aria-label="Анимации"><h2>Анимации</h2>
+                <label data-settings-search-description="Сократить декоративные переходы и плавную прокрутку"><input id="motion-reduced" type="checkbox" disabled> Уменьшать анимации на этом устройстве</label>
+                <p class="muted">Системная настройка уменьшения движения всегда учитывается. Загрузка, прогресс и действия остаются доступны.</p>
+                <p id="motion-effective" class="muted"></p><p id="motion-status" role="status" class="muted"></p><button id="motion-reset" type="button" class="button-quiet" disabled>Сбросить настройку анимаций</button>
+              </section><section class="surface" aria-label="Размер основного текста"><h2>Размер основного текста</h2>
+                <label data-settings-search-description="Размер текста документов, описаний задач, комментариев и сообщений">Размер текста в содержимом<select id="content-text-size" disabled><option value="normal">Обычный (100%)</option><option value="large">Крупный (115%)</option><option value="extra-large">Очень крупный (130%)</option></select></label>
+                <p class="muted">Изменяет основной текст в документах, описаниях задач, комментариях и чате. Заголовки, кнопки и панели остаются прежними. Масштаб системы и браузера не меняется.</p>
+                <p id="content-text-status" role="status" class="muted"></p><button id="content-text-reset" type="button" class="button-quiet" disabled>Сбросить размер текста</button>
+              </section><section class="surface" aria-label="Акцентный цвет"><h2>Акцентный цвет</h2>
+                <label data-settings-search-description="Цвет ссылок, выделения и основных кнопок">Цвет интерфейса<select id="accent-color" disabled><option value="orange">Оранжевый (Phara)</option><option value="blue">Синий</option><option value="teal">Бирюзовый</option><option value="violet">Фиолетовый</option></select></label>
+                <p class="muted">Цвет ссылок, выделения и основных кнопок в рабочих пространствах и мессенджере. Логотип, системные цвета и панель приложения не меняются. Только на этом устройстве.</p>
+                <p id="accent-status" role="status" class="muted"></p><button id="accent-reset" type="button" class="button-quiet" disabled>Сбросить акцентный цвет</button>
+              </section><section class="surface" aria-label="Плотность списков"><h2>Плотность списков</h2>
+                <label data-settings-search-description="Вертикальные отступы списка задач и сообщений">Плотность на широком экране<select id="list-density" disabled><option value="comfortable">Обычная</option><option value="compact">Компактная</option></select></label>
+                <p class="muted">Уменьшает вертикальные отступы в списке задач и сообщениях, а также между категориями каналов. Только на широком экране с мышью. Мобильное и сенсорное управление, дерево документов, доска и размеры кнопок не меняются.</p>
+                <p id="density-status" role="status" class="muted"></p><button id="density-reset" type="button" class="button-quiet" disabled>Сбросить плотность</button>
               </section>
             </section>
 <section id="shortcuts-view" class="standalone-view personal-view" hidden>
@@ -52,10 +68,30 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
       <div id="shortcut-import-plan" hidden><p>Будут заменены только перечисленные сочетания на этом устройстве в текущем аккаунте.</p><ul id="shortcut-import-changes"></ul><div class="action-row"><button id="shortcut-apply" type="button" disabled>Применить сочетания</button><button id="shortcut-cancel" type="button" class="button-quiet">Отмена</button></div></div><p id="shortcut-portable-status" role="status" class="muted"></p>
     </details>
   </section>
+  <section id="shortcut-reference" class="surface" aria-label="Другие сочетания клавиш">
+    <h2>Другие сочетания клавиш</h2><p class="muted">Справочник фиксированных сочетаний. Они работают только в указанных областях и не входят в переносимые настройки.</p>
+    <dl class="shortcut-reference">
+      <div id="shortcut-ref-settings-search" tabindex="-1" data-settings-search-reference data-settings-search-title="Поиск в открытых настройках" data-settings-search-description="Перейти к строке поиска в открытых личных настройках."><dt>Поиск в открытых настройках</dt><dd><kbd>Ctrl / Cmd + K</kbd><small class="muted">Перейти к строке поиска в открытых личных настройках.</small></dd></div>
+      <div id="shortcut-ref-settings-results" tabindex="-1" data-settings-search-reference data-settings-search-title="Навигация по результатам поиска" data-settings-search-description="В поиске настроек: выбрать результат стрелками, открыть Enter; Esc очищает поиск."><dt>Навигация по результатам поиска</dt><dd><kbd>↑ / ↓, Enter, Esc</kbd><small class="muted">В поиске настроек: выбрать результат стрелками, открыть Enter; Esc очищает поиск.</small></dd></div>
+      <div id="shortcut-ref-task-tab-move" tabindex="-1" data-settings-search-reference data-settings-search-title="Перемещение вкладки задач" data-settings-search-description="Когда вкладка задач в фокусе: переместить её в списке вкладок."><dt>Перемещение вкладки задач</dt><dd><kbd>Alt + ← / →</kbd><small class="muted">Когда вкладка задач в фокусе: переместить её в списке вкладок.</small></dd></div>
+      <div id="shortcut-ref-task-tab-close" tabindex="-1" data-settings-search-reference data-settings-search-title="Закрытие вкладки задач" data-settings-search-description="Когда вкладка задач в фокусе: скрыть её; последнюю доступную вкладку закрыть нельзя."><dt>Закрытие вкладки задач</dt><dd><kbd>Delete</kbd><small class="muted">Когда вкладка задач в фокусе: скрыть её; последнюю доступную вкладку закрыть нельзя.</small></dd></div>
+      <div id="shortcut-ref-workspace-sidebar" tabindex="-1" data-settings-search-reference data-settings-search-title="Размер боковой панели пространства" data-settings-search-description="На широком экране, когда разделитель развёрнутой боковой панели в фокусе: стрелки изменяют ширину, Shift увеличивает шаг, Home / End — минимальная / максимальная ширина."><dt>Размер боковой панели пространства</dt><dd><kbd>← / →, Shift + ← / →, Home / End</kbd><small class="muted">На широком экране, когда разделитель развёрнутой боковой панели в фокусе: стрелки изменяют ширину, Shift увеличивает шаг, Home / End — минимальная / максимальная ширина.</small></dd></div>
+      <div id="shortcut-ref-task-split" tabindex="-1" data-settings-search-reference data-settings-search-title="Размер разделённых панелей задач" data-settings-search-description="Когда разделитель панелей задач в фокусе: стрелки по соответствующей оси изменяют размер."><dt>Размер разделённых панелей задач</dt><dd><kbd>← / → или ↑ / ↓</kbd><small class="muted">Когда разделитель панелей задач в фокусе: стрелки по соответствующей оси изменяют размер.</small></dd></div>
+      <div id="shortcut-ref-messenger-pane" tabindex="-1" data-settings-search-reference data-settings-search-title="Размер боковых панелей мессенджера" data-settings-search-description="Когда видимый разделитель боковой панели канала или списка каналов в фокусе: стрелки изменяют ширину, Shift увеличивает шаг, Home / End — минимум / максимум."><dt>Размер боковых панелей мессенджера</dt><dd><kbd>← / →, Shift + ← / →, Home / End</kbd><small class="muted">Когда видимый разделитель боковой панели канала или списка каналов в фокусе: стрелки изменяют ширину, Shift увеличивает шаг, Home / End — минимум / максимум.</small></dd></div>
+      <div id="shortcut-ref-message-send" tabindex="-1" data-settings-search-reference data-settings-search-title="Отправка сообщения" data-settings-search-description="В поле ввода сообщения; обычный Enter зависит от настройки чата и контекста редактирования."><dt>Отправка сообщения</dt><dd><kbd>Ctrl / Cmd + Enter</kbd><small class="muted">В поле ввода сообщения; обычный Enter зависит от настройки чата и контекста редактирования.</small></dd></div>
+      <div id="shortcut-ref-editor-help" tabindex="-1" data-settings-search-reference data-settings-search-title="Справочник форматирования" data-settings-search-description="В редактируемом документе, описании или комментарии задачи: открыть существующую справку Markdown и сочетаний редактора."><dt>Справочник форматирования</dt><dd><kbd>Ctrl / Cmd + Shift + /</kbd><small class="muted">В редактируемом документе, описании или комментарии задачи: открыть существующую справку Markdown и сочетаний редактора.</small></dd></div>
+    </dl>
+  </section>
 </section>
 <section id="voice-preferences-view" class="standalone-view personal-view" hidden>
-  <div class="view-heading"><div><h1>Вызовы и сигналы</h1></div></div>
-  <section class="surface">
+  <div class="view-heading"><div><h1>Уведомления</h1></div></div>
+  <section class="surface" aria-label="Уведомления командного пространства">
+    <h2>Уведомления командного пространства</h2>
+    <label data-settings-search-description="Фильтр непрочитанных при открытии списка задач и документов"><input id="workspace-inbox-unread-default" type="checkbox" disabled> При открытии показывать только непрочитанные</label>
+    <p class="muted">На этом устройстве при следующем открытии списка уведомлений командного пространства, включая выпадающее окно. Ручной фильтр в открытом списке, доставка, счётчик и сообщения мессенджера не меняются.</p>
+    <p id="workspace-inbox-default-status" role="status" class="muted"></p><button id="workspace-inbox-default-reset" type="button" class="button-quiet" disabled>Сбросить фильтр по умолчанию</button>
+  </section>
+  <section class="surface"><h2>Вызовы и сигналы</h2>
     <p class="muted">Настройки входящих вызовов синхронизируются на этом сервере. Они не отключают микрофон, звук разговора или уведомления о сообщениях.</p>
     <label data-settings-search-description="Входящие голосовые сигналы"><input id="voice-ring-enabled" type="checkbox" disabled> Принимать вызовы</label>
     <label data-settings-search-description="Отключить сигналы голосовых вызовов"><input id="voice-ring-dnd" type="checkbox" disabled> Не беспокоить (вызовы)</label>

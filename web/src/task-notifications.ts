@@ -1,4 +1,5 @@
 import { taskDateLabel } from "./task-fields.js";
+import {inboxFilterOnOpen} from "./workspace-inbox-preference.js";
 
 type TaskNotification = {
   id: number;
@@ -70,6 +71,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
   let unread = 0;
   let reportedUnread = 0;
   let unreadOnly = false;
+  let defaultUnreadOnly = false;
   let notes: TaskNotification[] = [];
   let next: string | null = null;
   let loaded = false;
@@ -104,6 +106,12 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
   }
 
   function invalidateLoad() { listRequest++; loading = false; }
+  function applyOpeningFilter(wasVisible:boolean){
+    const value=inboxFilterOnOpen(signedIn,wasVisible,unreadOnly,defaultUnreadOnly);
+    if(value===unreadOnly)return;
+    unreadOnly=value;
+    invalidateLoad();notes=[];next=null;loaded=false;renderList();
+  }
 
   async function refreshCount() {
     if (!signedIn || document.hidden) return;
@@ -263,6 +271,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
   shortcut.addEventListener("click", () => {
     if (!signedIn) return;
     if (!popup.hidden) { closePopup(true); return; }
+    applyOpeningFilter(visible());
     popup.hidden = false;
     shortcut.setAttribute("aria-expanded", "true");
     interaction++;
@@ -291,12 +300,14 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
   document.addEventListener("visibilitychange", () => { void refreshCount(); });
 
   return {
+    setDefaultUnreadOnly(value:boolean){defaultUnreadOnly=value;},
     setActive(active: boolean) {
       const wasVisible = visible();
       interaction++;
       pageActive = active;
       closePopup(false, active);
       if (active && signedIn) {
+        applyOpeningFilter(wasVisible);
         if (!wasVisible || (!loaded && !loading)) void load();
       } else if (!visible()) invalidateLoad();
     },
@@ -305,7 +316,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
       session++;
       signedIn = active;
       if (signedIn) {
-        if (visible()) void load();
+        if (visible()) {applyOpeningFilter(false);void load();}
         else void refreshCount();
       } else {
         pageActive = false;
@@ -313,7 +324,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
         invalidateLoad();
         countRequest++;
         unread = 0; reportedUnread = 0;
-        unreadOnly = false;
+        unreadOnly = defaultUnreadOnly = false;
         notes = [];
         next = null;
         loaded = mutating = false;
