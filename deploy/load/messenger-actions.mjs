@@ -22,12 +22,16 @@ const channels=()=>[...(accessible?[{id:channel,name:"Receipt fixture",kind:"tex
 async function until(fn){for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25));}throw Error("fixture condition not met");}
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
 try{
+ const profile={id:owner,email:"fixture@example.invalid",handle:"owner",displayName:"Owner",avatarRevision:0,version:1};let profileReads=0;
  const ctx=await browser.newContext({viewport:{width:1280,height:850},serviceWorkers:"block"});const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
  await ctx.routeWebSocket("**/api/messenger/v1/ws",ws=>{const s={ws,id:"",after:0,closed:false};sockets.push(s);ws.onClose(()=>s.closed=true);ws.onMessage(raw=>{const cmd=JSON.parse(String(raw));if(cmd.type==="subscribe"){s.id=cmd.channelId;s.after=cmd.after;broadcast(s.id);if(s.id===dm){setTimeout(()=>{if(!s.closed){s.initialContextSent=true;s.ws.send(JSON.stringify({type:"context.changed",channelId:s.id,revision}));}},80);}else{s.initialContextSent=true;s.ws.send(JSON.stringify({type:"context.changed",channelId:s.id,revision}));}}else if(cmd.type==="ack")assert.ok(cmd.cursor<=s.after);});});
  await ctx.route("**/*",async route=>{
   const url=new URL(route.request().url()),path=url.pathname,method=route.request().method();if(url.origin!==origin)return route.abort();
   if(path==="/api/emojis")return route.fulfill({json:{custom:[],categories:[],recent:[],tone:0}});
-  if(path==="/api/auth/session"){return route.fulfill({json:{accountId:owner,email:"fixture@example.invalid",admin:true,profile:{id:owner,email:"fixture@example.invalid",handle:"owner",displayName:"Owner",avatarRevision:0,version:1}}});}
+  if(path==="/api/auth/session"){return route.fulfill({json:{accountId:owner,email:profile.email,admin:true,profile}});}
+  // The actual profile-first personal overlay refreshes the already verified
+  // synthetic actor. Do not send this fixture-only cookie-less request to the server.
+  if(path==="/api/auth/profile"){assert.equal(method,"GET");assert.equal(route.request().headers()["x-phara-account"],String(owner));profileReads++;return route.fulfill({json:profile});}
   if(path.startsWith("/api/messenger/v1/")){
    const rest=path.slice("/api/messenger/v1".length),reply=(json,status=200)=>route.fulfill({json,status});if(rest==="/session")return reply({accountId:owner,serverScope:scope,platformAdmin:true,capabilities:["durable-chat-v1","receipts-v1","message-actions-v1"]});assert.equal(route.request().headers()["x-phara-account"],String(owner));requests.push({rest,method,data:route.request().postDataJSON()});
    if(rest==="/channels")return reply({channels:channels()});if(rest==="/navigation/preferences")return reply({version:1,categories:[{id:"default-text",name:"Каналы",collapsed:false,channelIds:accessible?[channel]:[]},{id:"default-voice",name:"Голосовые",collapsed:false,channelIds:[]}],directOrder:[dm]});if(rest==="/unread"){const list=channels().map(c=>({channelId:c.id,unread:c.unread}));return reply({channels:list,unread:list.reduce((n,c)=>n+c.unread,0)});}
@@ -58,7 +62,7 @@ try{
   }
   if(!staticDist)return route.continue();const name=path==="/messenger/"?"messenger/index.html":/^\/emoji-font\/\d+$/.test(path)?path.slice(1).replace("/","-")+".woff2":path.slice(1);if(!/^(?:messenger\/)?[\w.-]+$/.test(name))return route.abort();const types={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".json":"application/json",".woff2":"font/woff2",".svg":"image/svg+xml"};try{return await route.fulfill({body:await readFile(resolve(staticDist,name)),contentType:types[extname(name)]||"application/octet-stream"});}catch{return route.fulfill({status:404,body:""});}
  });
- await page.goto(origin+`/messenger/?channel=${channel}`);await page.locator('.messenger-chat-main .messenger-message-editor[contenteditable="true"]').waitFor();await page.bringToFront();await verifyPaneResize(page,scope,owner);
+ await page.goto(origin+`/messenger/?channel=${channel}`);await page.locator('.messenger-chat-main .messenger-message-editor[contenteditable="true"]').waitFor();await page.bringToFront();await verifyPaneResize(page,scope,owner);assert.ok(profileReads>0,"personal reset opened a real actor-bound profile");
  const rootRow=page.locator(`.messenger-chat-main [data-message-id="${root.id}"]`),body=rootRow.locator(".messenger-message-body"),menu=page.getByRole("menu");await body.waitFor();
  await page.waitForFunction(()=>document.querySelector(".messenger-chat-connection")?.textContent.includes("Подключено"));
  await rootRow.focus();await body.evaluate(el=>{const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=walker.nextNode()){const i=n.textContent.lastIndexOf("repeat");if(i>=0){const r=document.createRange();r.setStart(n,i);r.setEnd(n,i+6);getSelection().removeAllRanges();getSelection().addRange(r);break;}}});await page.keyboard.press("Shift+F10");
