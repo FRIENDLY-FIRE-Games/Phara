@@ -122,6 +122,42 @@ class Tests(unittest.TestCase):
             with patch.object(m.urllib.request,'build_opener',side_effect=opener.build),self.assertRaises(FileExistsError):m._fetch_exact_release_asset(dest,size,h256,h512)
             self.assertEqual(dest.read_bytes(),b'pre-existing');self.assertEqual(opener.requests,[])
 
+    def test_google_legacy_length_diagnostic_no_body_or_untrusted_fields(self):
+        rows=m.load_manifest()['directGoogleLegacy']
+        class Response(io.BytesIO):
+            def __init__(self,row,length,media):super().__init__(b'opaque private body');self.status=200;self.url=row['url'];self.headers={'Content-Length':length,'Content-Type':media,'Content-Encoding':'identity','X-Private':'untrusted secret header'};self.reads=0
+            def geturl(self):return self.url
+            def read(self,*args):self.reads+=1;return super().read(*args)
+        class Opener:
+            def __init__(self,response):self.response=response
+            def open(self,req,timeout):return self.response
+        for index,row in enumerate(rows):
+            for length,media,reason,announced,media_class in ((str(row['size']+8),'text/html; private=secret','length-mismatch',row['size']+8,'html'),('private-token=opaque','unknown/private-header-secret','length-invalid',None,'other'),('-1','application/octet-stream','length-mismatch',None,'archive')):
+                response=Response(row,length,media)
+                with patch.object(m.urllib.request,'build_opener',return_value=Opener(response)),contextlib.redirect_stdout(io.StringIO()) as out,self.assertRaisesRegex(ValueError,'Google legacy proof rejected'):
+                    m.reviewed_fetch(row,index,'direct-google',lambda:m.google_proof(row))
+                self.assertEqual(response.reads,0)
+                text=out.getvalue();self.assertTrue(text.startswith('SDK_PROOF_LEGACY_FAILURE '))
+                data=json.loads(text.removeprefix('SDK_PROOF_LEGACY_FAILURE '))
+                self.assertEqual(data,{'row':index,'phase':'direct-google','coordinate':':'.join(row[k] for k in ('group','name','version'))+':'+row['artifact'],'reason':reason,'expectedLength':row['size'],'announcedLength':announced,'httpStatus':200,'sameURL':True,'contentEncoding':'identity','mediaClass':media_class,'bodyBytesRead':0})
+                for private in ('private','opaque','secret','https://','token=','Content-Length','X-Private'):self.assertNotIn(private,text)
+    def test_google_legacy_original_size_and_three_hashes_still_required(self):
+        raw=b'synthetic digest vector';row=copy.deepcopy(m.load_manifest()['directGoogleLegacy'][0]);row.update(size=len(raw),publisherSha1=hashlib.sha1(raw).hexdigest(),sha256=hashlib.sha256(raw).hexdigest(),sha512=hashlib.sha512(raw).hexdigest())
+        class Response(io.BytesIO):
+            def __init__(self,body,header):super().__init__(body);self.status=200;self.headers={'Content-Type':'application/octet-stream','Content-Encoding':'identity'};self.headers.update({} if header is None else {'Content-Length':header})
+            def geturl(self):return row['url']
+        class Opener:
+            def __init__(self,body,header):self.response=Response(body,header)
+            def open(self,req,timeout):assert req.full_url==row['url'] and req.get_header('Accept-encoding')=='identity';return self.response
+        for header in (None,str(len(raw))):
+            with patch.object(m.urllib.request,'build_opener',return_value=Opener(raw,header)):
+                result=m.google_proof(row);self.assertTrue(result['officialDirectBytesVerified']);self.assertFalse(result['publisherSignatureVerified'])
+        for key in ('publisherSha1','sha256','sha512'):
+            wrong=copy.deepcopy(row);wrong[key]='0'*len(wrong[key])
+            with patch.object(m.urllib.request,'build_opener',return_value=Opener(raw,str(len(raw)))),self.assertRaises(m.GoogleLegacyMismatch):m.google_proof(wrong)
+        for body in (raw[:-1],raw+b'x',b'X'+raw[1:]):
+            with patch.object(m.urllib.request,'build_opener',return_value=Opener(body,str(len(raw)))),self.assertRaises(m.GoogleLegacyMismatch):m.google_proof(row)
+
     def test_local_binary_proof_rejected(self):
         with patch.dict(m.os.environ,{'RUNNER_ENVIRONMENT':'self-hosted'}):
             with self.assertRaises(ValueError):m.proof(m.load_manifest(),pathlib.Path('never-written.json'))

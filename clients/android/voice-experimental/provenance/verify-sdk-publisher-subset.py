@@ -120,17 +120,45 @@ def validate(m):
     require(found==expected_legacy and sum(r['size'] for r in m['directGoogleLegacy'])==77601,'legacy proof scope drift')
 
 
+class GoogleLegacyMismatch(ValueError):
+    """Fixed numeric/categories only: never record response body or raw headers."""
+    def __init__(self,reason,row,response,announced,read_bytes):
+        require(reason in ('response','length-invalid','length-mismatch','byte-cap','digest-size'),'invalid legacy diagnostic category')
+        super().__init__('Google legacy proof rejected')
+        media=response.headers.get('Content-Type','')
+        kind=media.split(';',1)[0].strip().lower() if isinstance(media,str) and len(media)<=256 else ''
+        media_class=('archive' if kind in ('application/java-archive','application/x-java-archive','application/zip','application/octet-stream') else
+                     'html' if kind=='text/html' else 'xml-json' if kind in ('application/xml','text/xml','application/json') else
+                     'missing' if not media else 'other')
+        status=response.status
+        self.diagnostic={'reason':reason,'expectedLength':row['size'],
+                         'announcedLength':announced if type(announced) is int and 0<=announced<=9007199254740991 else None,
+                         'httpStatus':status if type(status) is int and 100<=status<=599 else None,
+                         'sameURL':response.geturl()==row['url'],
+                         'contentEncoding':'identity' if response.headers.get('Content-Encoding','identity')=='identity' else 'other',
+                         'mediaClass':media_class,'bodyBytesRead':read_bytes}
+
+
 def google_proof(row):
     # Google only publishes SHA1 for these legacy files. Compare actual official
     # TLS bytes against independently generated SDK SHA256+SHA512 and recorded
     # size/SHA1, not a publisher signature or a strong published checksum.
     opener=urllib.request.build_opener(source.NoRedirect());url=row['url'];h1=hashlib.sha1();h256=hashlib.sha256();h512=hashlib.sha512();size=0
     with opener.open(urllib.request.Request(url,headers={'Accept-Encoding':'identity'}),timeout=30) as resp:
-        require(resp.status==200 and resp.geturl()==url and resp.headers.get('Content-Encoding','identity')=='identity','unexpected legacy response')
-        header=resp.headers.get('Content-Length');require(header is None or int(header)==row['size'],'legacy incorrect length')
+        if resp.status!=200 or resp.geturl()!=url or resp.headers.get('Content-Encoding','identity')!='identity':
+            raise GoogleLegacyMismatch('response',row,resp,None,size)
+        header=resp.headers.get('Content-Length')
+        try:announced=None if header is None else int(header)
+        except (ValueError,TypeError):
+            raise GoogleLegacyMismatch('length-invalid',row,resp,None,size) from None
+        if announced is not None and announced!=row['size']:
+            raise GoogleLegacyMismatch('length-mismatch',row,resp,announced,size)
         while chunk:=resp.read(65536):
-            size+=len(chunk);require(size<=row['size'],'legacy byte cap');h1.update(chunk);h256.update(chunk);h512.update(chunk)
-    require(size==row['size'] and h1.hexdigest()==row['publisherSha1'] and h256.hexdigest()==row['sha256'] and h512.hexdigest()==row['sha512'],'legacy actual bytes mismatch')
+            size+=len(chunk)
+            if size>row['size']:raise GoogleLegacyMismatch('byte-cap',row,resp,announced,size)
+            h1.update(chunk);h256.update(chunk);h512.update(chunk)
+        if not (size==row['size'] and h1.hexdigest()==row['publisherSha1'] and h256.hexdigest()==row['sha256'] and h512.hexdigest()==row['sha512']):
+            raise GoogleLegacyMismatch('digest-size',row,resp,announced,size)
     return {**row,'officialDirectBytesVerified':True,'publisherSignatureVerified':False}
 
 
@@ -263,6 +291,11 @@ def reviewed_fetch(row,index,phase,callback):
     require(type(index) is int and 0<=index<55 and phase in ('artifact','signature','direct-maven','direct-google'), 'invalid proof diagnostic context')
     try:
         return callback()
+    except GoogleLegacyMismatch as error:
+        require(phase=='direct-google' and index<3,'invalid legacy diagnostic context')
+        diagnostic={'row':index,'coordinate':':'.join(row[k] for k in ('group','name','version'))+':'+row['artifact'],'phase':phase,**error.diagnostic}
+        print('SDK_PROOF_LEGACY_FAILURE '+json.dumps(diagnostic,sort_keys=True),flush=True)
+        raise ValueError('Google legacy proof rejected') from None
     except source.ProofRedirect as error:
         diagnostic={'row':index,'coordinate':':'.join(row[k] for k in ('group','name','version'))+':'+row.get('file',row.get('artifact','')),'phase':phase,**error.diagnostic}
         print('SDK_PROOF_REDIRECT '+json.dumps(diagnostic,sort_keys=True),flush=True)
