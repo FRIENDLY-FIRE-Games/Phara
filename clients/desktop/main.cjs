@@ -200,6 +200,21 @@ function destroyEntry(entry){
   if(contents.isDestroyed())return Promise.resolve();
   return new Promise(resolve=>{contents.once("destroyed",resolve);contents.close({waitForBeforeUnload:false});});
 }
+// A visible WebContentsView can become the native mouse target even when
+// Chromium's shell still owns the original DOM pointer capture. Route only
+// actual pre-dispatch mouse input from the exact visible guest during a live
+// shell gesture; guest JavaScript has no route into this channel.
+function routeDockMouse(entry,event,mouse){
+  if(!dragging||busy||closing||panelOpen||!dragValid(dragToken)||entry.server!==activeServer()||!entry.view.getVisible())return;
+  if(mouse.type!=="mouseMove"&&mouse.type!=="mouseUp"&&mouse.type!=="mouseDown")return;
+  event.preventDefault();
+  if(mouse.type==="mouseDown"){cancelDrag();return;}
+  if(mouse.type==="mouseUp"&&mouse.button!=="left")return;
+  const bounds=entry.view.getBounds(),x=bounds.x+mouse.x,y=bounds.y+mouse.y,[width,height]=window.getContentSize();
+  if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>=width||y>=height){cancelDrag();return;}
+  const held=mouse.modifiers?.includes("leftbuttondown")===true;
+  window.webContents.send("phara-shell:drag-input",dragToken,{type:mouse.type==="mouseUp"?"up":"move",x,y,held});
+}
 function openView(server,tab){
   if(entries.has(tab.id))return entries.get(tab.id);
   if(entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
@@ -218,6 +233,7 @@ function openView(server,tab){
   });
   contents.on("dom-ready",()=>{entry.everLoaded=true;});
   contents.on("focus",()=>focusGuest(entry));
+  contents.on("before-mouse-event",(event,mouse)=>routeDockMouse(entry,event,mouse));
   contents.on("did-fail-load",(_event,code,_description,_url,isMain)=>{
     if(isMain&&code!==-3){entry.error="server-unreachable";if(activeEntry()===entry)errorCode=entry.error;layout();notify();}
   });

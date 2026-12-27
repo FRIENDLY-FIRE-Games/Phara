@@ -173,7 +173,7 @@ function traceGesture(g,event,details={}){
 }
 function releaseGesture(g){
   clearTimeout(g.recoveryTimer);
-  try{if(document.body.hasPointerCapture(g.pointerId))document.body.releasePointerCapture(g.pointerId);}catch{}
+  try{if(document.body.hasPointerCapture(g.pointerId))document.body.releasePointerCapture(g.pointerId);if(g.pressOwner?.hasPointerCapture(g.pointerId))g.pressOwner.releasePointerCapture(g.pointerId);}catch{}
   document.body.classList.remove("dock-dragging","dock-resizing");delete document.body.dataset.resizeAxis;delete document.body.dataset.dockCapture;delete document.body.dataset.dockToken;delete document.body.dataset.dockNativeReady;delete document.body.dataset.dockHeld;showPreview(null);
 }
 function cancelGesture(reason="cancelled"){
@@ -188,7 +188,7 @@ function awaitCaptureRecovery(g,reason){
   // non-client chrome or the hidden guest child view loses focus. The shell
   // covers the content; keep it visible briefly for the next real held move.
   document.body.dataset.dockCapture="recovering";
-  if(!g.recoveryTimer)g.recoveryTimer=setTimeout(()=>{if(gesture===g)cancelGesture("capture-timeout");},700);
+  if(!g.recoveryTimer)g.recoveryTimer=setTimeout(()=>{if(gesture===g)cancelGesture("capture-timeout");},!g.activated&&g.held?1200:700);
 }
 function recoverCapture(g,event){
   if(!(event.buttons&1)){
@@ -200,6 +200,10 @@ function recoverCapture(g,event){
   }
   g.unheld=false;
   if(!g.held){g.held=true;document.body.dataset.dockHeld="true";traceGesture(g,"held-move",{x:event.clientX,y:event.clientY,buttons:event.buttons,trusted:event.isTrusted});}
+  if(!g.activated){
+    if(g.recoveryTimer){clearTimeout(g.recoveryTimer);g.recoveryTimer=undefined;traceGesture(g,"capture-recovered",{x:event.clientX,y:event.clientY,captured:Boolean(g.pressOwner?.hasPointerCapture(g.pointerId))});}
+    document.body.dataset.dockCapture="pending";return true;
+  }
   if(g.recoveryTimer||!document.body.hasPointerCapture(g.pointerId)){
     clearTimeout(g.recoveryTimer);g.recoveryTimer=undefined;
     try{document.body.setPointerCapture(g.pointerId);}catch{}
@@ -217,18 +221,19 @@ function beginGesture(event){
   delete document.body.dataset.dockStartIgnored;
   const split=handle?server.geometry.splitters.find(item=>item.id===handle.dataset.splitId):null;if(handle&&!split)return;
   event.preventDefault();
-  const g={kind:grip?"tab":"split",token:crypto.randomUUID(),width:innerWidth,height:innerHeight,serverId:server.id,tabId:grip?.dataset.dockTab,splitId:split?.id,pointerId:event.pointerId,x:event.clientX,y:event.clientY,moved:false,activated:false,target:null,ratio:split?.ratio,trace:[],targets:grip?captureTargets(server):null};
+  const g={kind:grip?"tab":"split",token:crypto.randomUUID(),width:innerWidth,height:innerHeight,serverId:server.id,tabId:grip?.dataset.dockTab,splitId:split?.id,pointerId:event.pointerId,x:event.clientX,y:event.clientY,moved:false,activated:false,target:null,ratio:split?.ratio,trace:[],pressOwner:grip||handle,targets:grip?captureTargets(server):null};
   gesture=g;delete document.body.dataset.dockCancelReason;document.body.dataset.dockToken=g.token;
   // Pending press is not a drag. Capture locally so a real release cannot
   // become a second synthesized click. No native IPC, views, or chrome change.
-  try{document.body.setPointerCapture(event.pointerId);}catch{}
-  traceGesture(g,"press",{x:event.clientX,y:event.clientY,captured:document.body.hasPointerCapture(g.pointerId)});
+  try{g.pressOwner.setPointerCapture(event.pointerId);}catch{}
+  traceGesture(g,"press",{x:event.clientX,y:event.clientY,captured:g.pressOwner.hasPointerCapture(event.pointerId)});
   document.body.dataset.dockCapture="pending";
 }
 function activateGesture(g){
   if(g.activated)return;g.activated=true;g.moved=true;
   document.body.classList.add(g.kind==="tab"?"dock-dragging":"dock-resizing");if(g.kind==="split")document.body.dataset.resizeAxis=active()?.geometry?.splitters.find(item=>item.id===g.splitId)?.axis||"x";
   const region=getComputedStyle($("title-drag-space")).getPropertyValue("-webkit-app-region");
+  try{document.body.setPointerCapture(g.pointerId);}catch{}
   traceGesture(g,"begin",{region,captured:document.body.hasPointerCapture(g.pointerId)});
   g.ready=api.setDrag(true,g.token,g.splitId,g.tabId);void g.ready.then(()=>{
     if(gesture===g){document.body.dataset.dockNativeReady="true";document.body.dataset.dockCapture=g.recoveryTimer?"recovering":"ready";traceGesture(g,"native-ready");}
@@ -269,14 +274,14 @@ async function finishGesture(event){
   const g=gesture;if(!g||event.pointerId!==g.pointerId)return;event.preventDefault();
   // Only release at the real final pointer coordinates can commit a drop.
   // Never reuse a stale preview after temporary loss of capture.
-  if(g.held&&g.unheld){cancelGesture("unheld-release");return;}
   if(!g.activated){
     // Short click (including a small hand tremor) selects only once. A long
     // stationary hold never activates native drag either.
-    if(Math.hypot(event.clientX-g.x,event.clientY-g.y)>5){cancelGesture("startup-released");return;}
-    gesture=null;releaseGesture(g);suppressClickUntil=performance.now()+150;render();
+    if(!event.isTrusted||Math.hypot(event.clientX-g.x,event.clientY-g.y)>5){cancelGesture("startup-released");return;}
+    traceGesture(g,"click-release",{x:event.clientX,y:event.clientY});gesture=null;releaseGesture(g);suppressClickUntil=performance.now()+150;render();
     if(g.kind==="tab")void run(async()=>{await choosePanel(null);await api.selectTab(g.serverId,g.tabId);});return;
   }
+  if(g.held&&g.unheld){cancelGesture("unheld-release");return;}
   if(!g.held){
     // A genuine short click may finish even if the native startup emitted a
     // queued hover; without any held movement it must never move a tab.
@@ -294,12 +299,18 @@ async function finishGesture(event){
   }catch(error){showMessage(human(error));}finally{await api.setDrag(false,g.token).catch(()=>{});setWorking(false);}
 
 }
+api.onDragInput((token,input)=>{
+  const g=gesture;if(!g?.activated||g.token!==token||!input||!["up","move"].includes(input.type)||!Number.isFinite(input.x)||!Number.isFinite(input.y))return;
+  const event={pointerId:g.pointerId,clientX:input.x,clientY:input.y,buttons:input.held?1:0,isTrusted:true,preventDefault(){}};
+  traceGesture(g,"native-guest-input",{type:input.type,x:input.x,y:input.y,held:input.held});
+  if(input.type==="up")void finishGesture(event);else moveGesture(event);
+});
 document.addEventListener("pointerdown",beginGesture);document.addEventListener("pointermove",moveGesture);document.addEventListener("pointerup",event=>{
   if(!gesture&&event.pointerId===cancelledPointerId){cancelledPointerId=null;suppressClickUntil=performance.now()+150;event.preventDefault();return;}
   void finishGesture(event);
 });
 document.addEventListener("pointercancel",event=>{if(gesture?.pointerId===event.pointerId)cancelGesture("pointercancel");});
-document.addEventListener("lostpointercapture",event=>{const g=gesture;if(event.target===document.body&&g?.pointerId===event.pointerId&&!document.body.hasPointerCapture(event.pointerId))awaitCaptureRecovery(g,"lostpointercapture");});
+document.addEventListener("lostpointercapture",event=>{const g=gesture;if(g?.pointerId===event.pointerId&&((g.activated&&event.target===document.body&&!document.body.hasPointerCapture(event.pointerId))||(!g.activated&&event.target===g.pressOwner&&!g.pressOwner.hasPointerCapture(event.pointerId))))awaitCaptureRecovery(g,"lostpointercapture");});
 window.addEventListener("blur",()=>{if(gesture)awaitCaptureRecovery(gesture,"blur");});
 document.addEventListener("click",event=>{if(event.detail>0&&performance.now()<suppressClickUntil&&event.target.closest("[data-dock-tab],[data-split-id]")){event.preventDefault();event.stopImmediatePropagation();}},true);
 function render(){

@@ -3,6 +3,7 @@ if(process.isMainFrame&&location.href==="phara-shell://app/shell.html"){
   contextBridge.exposeInMainWorld("pharaDesktop",Object.freeze({
     getState:()=>ipcRenderer.invoke("phara-shell:state"),
     onState:handler=>{if(typeof handler==="function")ipcRenderer.on("phara-shell:changed",(_event,state)=>handler(state));},
+    onDragInput:handler=>{if(typeof handler==="function")ipcRenderer.on("phara-shell:drag-input",(_event,token,input)=>handler(token,input));},
     probe:address=>ipcRenderer.invoke("phara-shell:probe",address),
     addServer:(token,label)=>ipcRenderer.invoke("phara-shell:add",token,label),
     selectServer:id=>ipcRenderer.invoke("phara-shell:select-server",id),

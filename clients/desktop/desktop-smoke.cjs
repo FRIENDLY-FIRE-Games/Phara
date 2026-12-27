@@ -150,7 +150,7 @@ async function run(){
   // overlay geometry updates. Hosted CI must exercise a visible native window.
   const pointerDiagnostics=()=>shell.evaluate(()=>({capture:document.body.dataset.dockCapture,cancelReason:document.body.dataset.dockCancelReason,token:document.body.dataset.dockToken,trace:document.body.dataset.dockTrace,startIgnored:document.body.dataset.dockStartIgnored,input:window.__smokeInput,classes:document.body.className,viewport:[innerWidth,innerHeight],focused:document.hasFocus(),visibility:document.visibilityState}));
   await shell.evaluate(()=>{
-    const events=[];window.__smokeInput=events;
+    const events=[];window.__smokeInput=events;window.__smokeBusyTransitions=0;let previousBusy=false;window.pharaDesktop.onState(state=>{if(state.busy&&!previousBusy)window.__smokeBusyTransitions++;previousBusy=state.busy;});
     for(const type of ["pointerdown","pointermove","pointerup","pointercancel","gotpointercapture","lostpointercapture"])document.addEventListener(type,event=>{
       events.push({type,x:event.clientX,y:event.clientY,buttons:event.buttons,trusted:event.isTrusted,target:event.target.className,tab:event.target.closest?.("[data-dock-tab]")?.dataset.dockTab});if(events.length>32)events.shift();
     },true);
@@ -169,7 +169,7 @@ async function run(){
   async function waitGesture(){return waitFor(async()=>{const state=await readState(),capture=await shell.evaluate(()=>({ready:document.body.dataset.dockNativeReady,token:document.body.dataset.dockToken,held:document.body.dataset.dockHeld==="true",capture:document.body.dataset.dockCapture}));return state.dragging&&capture.ready==="true"&&capture.held&&capture.capture==="ready"&&state.dragToken===capture.token?capture.token:null;});}
   const durableLayout=async()=>JSON.parse(await fs.readFile(path.join(profile,"multi-server-v1.json"),"utf8")).servers.find(s=>s.id===alphaState.id).layout;
   let staleReleaseChecked=false;
-  async function drag(from,x,y,preview,viaCaption=false){
+  async function drag(from,x,y,preview,viaCaption=false,guestRelease){
     if(viaCaption)await shell.evaluate(()=>document.addEventListener("pointerdown",event=>{window.__smokePointerId=event.pointerId;},{once:true,capture:true}));
     const beforeDurable=await durableLayout();
     const {origin,box}=await pressGrip(from);
@@ -207,11 +207,30 @@ async function run(){
       await shell.mouse.move(x,y,{steps:7});
       if(preview)await preview();
       assert.deepEqual(await durableLayout(),beforeDurable,"provisional drag must not persist layout before release");
+      if(guestRelease){
+        const busyBefore=await shell.evaluate(()=>window.__smokeBusyTransitions);
+        // Reproduce native release delivered to an actual visible WebContentsView
+        // while the shell owns a held gesture. Electron's real input API, not
+        // renderer dispatchEvent or a direct test-only docking IPC.
+        const live=(await readState()).servers.find(s=>s.id===alphaState.id).geometry,pane=live.panes.find(p=>p.activeTabId===guestRelease.tabId);
+        assert.ok(pane&&x>=pane.content.x&&y>=pane.content.y&&x<pane.content.x+pane.content.width&&y<pane.content.y+pane.content.height);
+        await guestEval(guestRelease.guestId,"window.__mouseUpCount=0;document.addEventListener('mouseup',()=>window.__mouseUpCount++);document.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0}));");
+        assert.equal((await readState()).dragToken,token,"untrusted guest DOM event cannot finish native drag");
+        const nativeRelease=()=>app.evaluate(async({webContents},{id,x,y})=>{await webContents.fromId(id).sendInputEvent({type:"mouseUp",button:"left",clickCount:1,x,y});},{id:guestRelease.guestId,x:x-pane.content.x,y:y-pane.content.y});
+        await nativeRelease();
+        await waitFor(()=>shell.evaluate(()=>JSON.parse(document.body.dataset.dockTrace||"[]").some(item=>item.event==="native-guest-input"&&item.type==="up")));
+        await waitGeometry(g=>g.groups.length===2);const committed=await durableLayout();
+        assert.equal(await guestEval(guestRelease.guestId,"window.__mouseUpCount"),1,"native release is consumed during drag; only our DOM fixture ran");
+        await nativeRelease();await waitFor(()=>guestEval(guestRelease.guestId,"window.__mouseUpCount===2"));
+        assert.deepEqual(await durableLayout(),committed,"duplicate native release must not re-commit");
+        assert.equal(await shell.evaluate(()=>window.__smokeBusyTransitions),busyBefore+1);
+        console.log("PASS native guest receives release and commits original shell drag exactly once without hiding content");
+      }
     }catch(error){console.error("Drag failure",{from:box,target:{x,y},state:(await readState()).dragging,renderer:JSON.stringify(await pointerDiagnostics())});throw error;}finally{await shell.mouse.up();await origin.dispose();}
   }
   const topGrip=id=>shell.locator(`#tab-strip [data-tab-id="${id}"] .tab-select[data-dock-tab]`);
   // Idle press and tiny movement must not create native drag or hide views.
-  const initial=await waitGeometry(g=>g.groups.length===1);await assertBounds(initial);
+  const initial=await waitGeometry(g=>g.groups.length===1);await assertBounds(initial);const busyBeforeClick=await shell.evaluate(()=>window.__smokeBusyTransitions);
   const pending=await pressGrip(topGrip(firstTab.id),false);
   try{
     await waitFor(()=>shell.evaluate(()=>document.body.dataset.dockCapture==="pending"));
@@ -219,7 +238,7 @@ async function run(){
     await new Promise(resolve=>setTimeout(resolve,850));
     assert.equal((await readState()).dragging,false);assert.equal(await shell.locator("#drop-preview").isVisible(),false);await assertBounds(initial);
   }finally{await shell.mouse.up();await pending.origin.dispose();}
-  await waitActive(alphaState.id,firstTab.id);await topGrip(secondTab.id).click();await waitActive(alphaState.id,secondTab.id);
+  try{await waitActive(alphaState.id,firstTab.id);assert.equal(await shell.evaluate(()=>window.__smokeBusyTransitions),busyBeforeClick+1);await topGrip(secondTab.id).click();await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.evaluate(()=>window.__smokeBusyTransitions),busyBeforeClick+2);}catch(error){console.error("Pending click failure",JSON.stringify(await pointerDiagnostics()),JSON.stringify({active:(await readState()).servers.find(s=>s.id===alphaState.id).activeTabId,expectedFirst:firstTab.id,expectedSecond:secondTab.id}));throw error;}
   console.log("PASS stationary hold and 2px movement keep real guest visible; short click switches only");
   // Reproduce a queued native hover after pointerdown through Chromium input,
   // not dispatchEvent. The real held move must revive the same startup token;
@@ -292,12 +311,12 @@ async function run(){
     const viewData=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children.filter(v=>v.webContents).map(v=>({id:v.webContents.id,bounds:v.getBounds(),visible:v.getVisible()})));
     for(const [tab,guest] of pairs){const pane=geometry.panes.find(item=>item.activeTabId===tab.id);const view=viewData.find(item=>item.id===guest.id);assert.ok(view,"existing guest view retained");if(pane){assert.deepEqual(view.bounds,pane.content);assert.equal(view.visible,true);}else assert.equal(view.visible,false);}
   }
-  async function dockEdge(edge,tabId=secondTab.id,pairs){
+  async function dockEdge(edge,tabId=secondTab.id,pairs,releaseToGuest=false){
     const before=await waitGeometry(g=>g.groups.length===1),r=before.panes[0].rect;
     const x=edge==="left"?r.x+12:edge==="right"?r.x+r.width-12:r.x+r.width/2;
     const y=edge==="top"?r.y+12:edge==="bottom"?r.y+r.height-12:r.y+r.height/2;
-    await drag(topGrip(tabId),x,y,async()=>{const live=await waitLiveGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));assert.equal(live.splitters[0].axis,edge==="left"||edge==="right"?"x":"y");await assertBounds(live,pairs);assert.equal(await shell.locator("#drop-preview").isVisible(),false);},edge==="top");
-    const after=await waitGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));
+    await drag(topGrip(tabId),x,y,async()=>{const live=await waitLiveGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));assert.equal(live.splitters[0].axis,edge==="left"||edge==="right"?"x":"y");await assertBounds(live,pairs);assert.equal(await shell.locator("#drop-preview").isVisible(),false);},edge==="top",releaseToGuest?{tabId,guestId:second.id}:undefined);
+    let after;try{after=await waitGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));}catch(error){const observed=await readState();console.error("Dock commit failure",{edge,dragging:observed.dragging,groups:observed.servers.find(s=>s.id===alphaState.id).geometry.groups.length,error:observed.error,renderer:JSON.stringify(await pointerDiagnostics())});throw error;}
     const pane=after.panes.find(p=>p.activeTabId===tabId),other=after.panes.find(p=>p!==pane);
     assert.equal(await shell.locator("#title-drag-space").evaluate(element=>getComputedStyle(element).getPropertyValue("-webkit-app-region")),"drag","native window drag must be restored after tab drop");
     assert.equal(after.splitters[0].ratio,.5);assert.equal(after.splitters[0].axis,edge==="left"||edge==="right"?"x":"y");
@@ -360,6 +379,10 @@ async function run(){
     await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-select[data-dock-tab]`),rect.x+rect.width/2,rect.y+rect.height/2,async()=>{await waitLiveGeometry(g=>g.groups.length===1);assert.equal(await shell.locator("#drop-preview").isVisible(),false);});
     await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
   }
+  // Keep the ordinary left-edge release test above. This extra gesture
+  // explicitly exercises the native child-view release route too.
+  await dockEdge("left",secondTab.id,undefined,true);
+  await shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-undock`).click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
   await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator('[data-dock-placement="right"]').click();
   const keyboardDock=await waitGeometry(g=>g.groups.length===2&&g.splitters[0]?.axis==="x");await assertBounds(keyboardDock);
   await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator("#layout-undock").click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
