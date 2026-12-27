@@ -36,6 +36,10 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
                   <label class="theme-option"><input type="radio" name="theme" value="system"><span class="theme-preview theme-preview-system" aria-hidden="true"><i></i><i></i><i></i></span><strong>Как в системе</strong></label>
                 </fieldset>
                 <p id="appearance-status" role="status" class="muted"></p><button id="appearance-reset" type="button" class="button-quiet" disabled>Сбросить тему</button>
+              </section><section class="surface" aria-label="Анимации"><h2>Анимации</h2>
+                <label data-settings-search-description="Сократить декоративные переходы и плавную прокрутку"><input id="motion-reduced" type="checkbox" disabled> Уменьшать анимации на этом устройстве</label>
+                <p class="muted">Системная настройка уменьшения движения всегда учитывается. Загрузка, прогресс и действия остаются доступны.</p>
+                <p id="motion-effective" class="muted"></p><p id="motion-status" role="status" class="muted"></p><button id="motion-reset" type="button" class="button-quiet" disabled>Сбросить настройку анимаций</button>
               </section>
             </section>
 <section id="shortcuts-view" class="standalone-view personal-view" hidden>

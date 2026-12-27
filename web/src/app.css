@@ -1904,7 +1904,10 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
  .personal-settings-days{justify-content:flex-start;}
  .personal-settings-save p{flex-basis:100%;min-width:0;}
 }
-@media(prefers-reduced-motion:reduce){.personal-settings-overlay *{scroll-behavior:auto;transition:none;}}
+/* Preference reduces decorative movement, not functional indicators or media. */
+:root[data-motion="reduced"],:root[data-motion="reduced"] *{scroll-behavior:auto!important;}
+:root[data-motion="reduced"] .sidebar-resize::before,:root[data-motion="reduced"] .sidebar-collapse-toggle svg,:root[data-motion="reduced"] .service-tile-icon,:root[data-motion="reduced"] .personal-settings-overlay *{transition:none;}
+@media(prefers-reduced-motion:reduce){:root,:root *{scroll-behavior:auto!important;}.service-tile-icon,.personal-settings-overlay *{transition:none;}}
 
 .live-account-overlay .personal-settings-content>.personal-view{margin:0;padding:0;max-inline-size:58rem;}
 .live-account-overlay .personal-settings-content>.personal-view[hidden]{display:none;}

@@ -127,11 +127,13 @@ try {
   await resumed.waitForFunction(() => document.documentElement.dataset.theme === "light");
   await resumed.setViewportSize({width:390,height:844});
   assert.ok(await resumed.evaluate(() => document.documentElement.scrollWidth <= innerWidth+2),"appearance must fit mobile viewport");
+  await resumed.locator("#motion-reduced").check();assert.equal(await resumed.locator("html").getAttribute("data-motion"),"reduced");
   await closePersonalSettings();
   await resumed.locator("#profile-toggle").click();
   await resumed.locator("#switch-account").click();
   await resumed.locator("#login:not([hidden])").waitFor();
   assert.equal(await resumed.locator("html").getAttribute("data-theme"),null,"signed-out view must not retain the former account theme");
+  assert.equal(await resumed.locator("html").getAttribute("data-motion"),null,"signed-out view must not retain the former account motion override");
   assert.equal(await resumed.locator('#login input[name="email"]').inputValue(),"");
   assert.equal(await resumed.locator('#login input[name="password"]').inputValue(),"");
   assert.equal((await resumed.request.get(origin+"/api/auth/session")).status(),401);
