@@ -13,7 +13,7 @@ export function nativeWorkspaceLink(raw:string,origin:string,nativeInstance:stri
       if(["mention","version","revision"].some(k=>q.has(k))&&(!positive(q.get("document"))||!positive(q.get("mention"))||!positive(q.get("version"))||q.has("revision")&&!positive(q.get("revision"))))return;
       for(const key of ["space","document","mention","version","revision"])if(q.has(key))route.searchParams.set(key,q.get(key)!);
     }else if(url.pathname==="/messenger/"){
-      if(keys.length!==1||!uuid(q.get("channel")))return;route.searchParams.set("channel",q.get("channel")!);
+      if(!uuid(q.get("channel"))||keys.some(k=>k!=="channel"&&k!=="message")||q.has("message")&&!uuid(q.get("message")))return;route.searchParams.set("channel",q.get("channel")!);if(q.has("message"))route.searchParams.set("message",q.get("message")!);
     }else return;
     if(uuid(nativeInstance))route.searchParams.set("nativeInstance",nativeInstance!);
     return route.pathname+route.search;

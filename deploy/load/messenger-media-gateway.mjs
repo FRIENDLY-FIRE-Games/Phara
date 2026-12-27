@@ -24,7 +24,7 @@ const script=bundle.outputFiles[0].text;
 const requireOK=(condition,label)=>{if(!condition)throw Error(label);};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitFor(fn,label,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(await fn())return;await sleep(150);}throw Error(label);}
-let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount,onsetStep,onsetDiagnostic,playbackDiagnostic,decodeDiagnostic,cleanupDiagnostic,cleanupStep,finalPresenceDiagnostic;const pageErrors=[];
+let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount,onsetStep,onsetDiagnostic,playbackDiagnostic,decodeDiagnostic,cleanupDiagnostic,cleanupStep,finalPresenceDiagnostic,moderationStep;const moderationEvidence={};const pageErrors=[];
 function assertStatus(actual,expected){expectedStatus=expected;actualStatus=httpStatus(actual);requireOK(actual===expected,"fixture HTTP status");}
 function recordWire(list,event){if(list.length<32)list.push(event);}
 
@@ -166,19 +166,19 @@ try{
  requireOK(latency.length===3&&latency.every(x=>x>=0),"synthetic tone onset observations");report.syntheticToneOnsetMs=summarize(latency);
  console.log("MESSENGER_MEDIA_ONSET_DIAGNOSTIC "+JSON.stringify(onsetDiagnostic));onsetStep=undefined;
  stage="actual admin moderation and revocation";
- requireOK(await peer.page.evaluate(({channel,account})=>mediaFixture.moderate(channel,account,true),{channel,account:owner.accountId})===404,"nonmanager moderation denied");
- requireOK(await owner.page.evaluate(({channel,account})=>mediaFixture.moderate(channel,account,true),{channel,account:peer.accountId})===204,"moderation accepted");
+ moderationStep="nonmanager-denied";moderationEvidence.nonmanager=httpStatus(await peer.page.evaluate(({channel,account})=>mediaFixture.moderate(channel,account,true),{channel,account:owner.accountId}));requireOK(moderationEvidence.nonmanager===404,"nonmanager moderation denied");
+ moderationStep="manager-mute";moderationEvidence.managerMute=httpStatus(await owner.page.evaluate(({channel,account})=>mediaFixture.moderate(channel,account,true),{channel,account:peer.accountId}));requireOK(moderationEvidence.managerMute===204,"moderation accepted");
  // A malicious/modified target does not comply with a local mute button.
  // Assert actual server-side mute is visible to the other SDK participant.
- await waitFor(async()=>{const list=await owner.page.evaluate(()=>mediaFixture.remoteState());const m=list.find(x=>x.participant===peerID&&x.source==="microphone");return !m||m.muted;},"remote microphone administratively muted");
- await peer.page.evaluate(()=>mediaFixture.stopSource("microphone"));
- requireOK(!await peer.page.evaluate(()=>mediaFixture.rogueMicrophone()),"server denied re-publish of administratively muted microphone");
- if(mode==="av")requireOK((await owner.page.evaluate(()=>mediaFixture.remoteState())).some(x=>x.participant===peerID&&x.source==="camera"&&!x.muted),"camera independent of microphone moderation");
- requireOK(await owner.page.evaluate(({channel,account})=>mediaFixture.moderate(channel,account,false),{channel,account:peer.accountId})===204,"release moderation without auto-unmute");await peer.page.evaluate(()=>mediaFixture.publishAudio());await waitFor(async()=>{const list=await owner.page.evaluate(()=>mediaFixture.remoteState());return list.some(x=>x.participant===peerID&&x.source==="microphone"&&!x.muted);},"explicit republish after moderation release");
- const revokedAt=performance.now();requireOK((await req(owner,"/channels/"+channel+"/members/"+peer.accountId,"DELETE")).status()===204,"membership revoke");
- await waitFor(async()=>{const a=await peer.page.evaluate(()=>mediaFixture.status());const list=await owner.page.evaluate(()=>mediaFixture.remoteState());return (a.disconnected||a.heartbeatError)&&!list.some(x=>x.participant===peerID);},"real media revoke",15000);
+ moderationStep="remote-mute";await waitFor(async()=>{const list=await owner.page.evaluate(()=>mediaFixture.remoteState());const m=list.find(x=>x.participant===peerID&&x.source==="microphone");moderationEvidence.remoteMic=!m?"absent":m.muted?"muted":"live";return !m||m.muted;},"remote microphone administratively muted");
+ moderationStep="stop-source";await peer.page.evaluate(()=>mediaFixture.stopSource("microphone"));
+ moderationStep="rogue-mic-denied";moderationEvidence.roguePublished=Boolean(await peer.page.evaluate(()=>mediaFixture.rogueMicrophone()));requireOK(!moderationEvidence.roguePublished,"server denied re-publish of administratively muted microphone");
+ moderationStep="camera-independent";if(mode==="av"){moderationEvidence.cameraLive=(await owner.page.evaluate(()=>mediaFixture.remoteState())).some(x=>x.participant===peerID&&x.source==="camera"&&!x.muted);requireOK(moderationEvidence.cameraLive,"camera independent of microphone moderation");}
+ moderationStep="manager-release";moderationEvidence.managerRelease=httpStatus(await owner.page.evaluate(({channel,account})=>mediaFixture.moderate(channel,account,false),{channel,account:peer.accountId}));requireOK(moderationEvidence.managerRelease===204,"release moderation without auto-unmute");moderationStep="explicit-republish";await peer.page.evaluate(()=>mediaFixture.publishAudio());await waitFor(async()=>{const list=await owner.page.evaluate(()=>mediaFixture.remoteState());moderationEvidence.republished=list.some(x=>x.participant===peerID&&x.source==="microphone"&&!x.muted);return moderationEvidence.republished;},"explicit republish after moderation release");
+ moderationStep="membership-revoke";const revokedAt=performance.now();moderationEvidence.revoke=httpStatus((await req(owner,"/channels/"+channel+"/members/"+peer.accountId,"DELETE")).status());requireOK(moderationEvidence.revoke===204,"membership revoke");
+ moderationStep="media-revoke";await waitFor(async()=>{const a=await peer.page.evaluate(()=>mediaFixture.status());const list=await owner.page.evaluate(()=>mediaFixture.remoteState());moderationEvidence.peerStopped=Boolean(a.disconnected||a.heartbeatError);moderationEvidence.peerTracksGone=!list.some(x=>x.participant===peerID);return moderationEvidence.peerStopped&&moderationEvidence.peerTracksGone;},"real media revoke",15000);
  report.revocationObservedMs=performance.now()-revokedAt;
- requireOK((await req(peer,"/channels/"+channel+"/voice/presence")).status()===404,"revoked presence");
+ moderationStep="revoked-presence";moderationEvidence.revokedPresence=httpStatus((await req(peer,"/channels/"+channel+"/voice/presence")).status());requireOK(moderationEvidence.revokedPresence===404,"revoked presence");moderationStep=undefined;
  stage="release all synthetic tracks and voice sessions";cleanupStep="close-participants";
  cleanupDiagnostic=await Promise.all(participants.map(async(a,i)=>{try{return await a.page.evaluate(()=>mediaFixture.close());}catch(error){return{evaluationFailure:failure(error)};}}));
  cleanupStep="verify-local-resources-and-leave";requireOK(cleanupDiagnostic.every((x,i)=>x.problems?.length===0&&x.leaveStatus===(i===1?404:204)&&x.localTracks===0&&x.liveSyntheticTracks===0&&x.remoteTracks===0&&x.remoteElements===0&&x.openPeerConnections===0&&x.roomDisconnected&&x.audioClosed&&x.probeClosed),"all local resources and exact leave results");
@@ -192,6 +192,7 @@ try{
  console.error("FAIL isolated synthetic media stage: "+stage);
  if(stage==="actual SDK remote audio playback consumers")console.error("MESSENGER_MEDIA_AUDIO_CONSUMERS "+JSON.stringify(playbackDiagnostic));
  if(stage==="measure actual RTP and selected ICE transport"&&decodeDiagnostic)console.error("MESSENGER_MEDIA_AUDIO_DECODE "+JSON.stringify(decodeDiagnostic));
+ if(moderationStep)console.error("MESSENGER_MEDIA_MODERATION_FAILURE "+JSON.stringify({step:moderationStep,evidence:moderationEvidence,failure:failure(error)}));
  if(cleanupStep)console.error("MESSENGER_MEDIA_CLEANUP "+JSON.stringify({step:cleanupStep,actors:cleanupDiagnostic,presence:finalPresenceDiagnostic,errors,pageErrors,failure:failure(error)}));
  if(onsetStep)console.error("MESSENGER_MEDIA_ONSET_FAILURE "+JSON.stringify({step:onsetStep,priorRTPEvidence:report,onset:onsetDiagnostic}));
  if(joinActor){
