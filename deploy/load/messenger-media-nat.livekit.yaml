@@ -22,9 +22,11 @@ turn:
   bind_addresses: [10.77.88.2]
   relay_range_start: 40000
   relay_range_end: 40063
-  # Only the actual synthetic SFU private address may be allowed; embedded
-  # SFU media-port authorization and all other restricted denies stay active.
-  allow_restricted_peer_cidrs: [10.77.88.2/32]
+  # LiveKit v1.14.1 turnrelay.go explicitly denies 198.18.0.0/15 unless
+  # allowed. The actual peer is this fixture's advertised 1:1 NAT front,
+  # not the private bind address. Permit exactly that node /32; embedded
+  # getTURNLocalIPs includes node_ip and still limits it to SFU media ports.
+  allow_restricted_peer_cidrs: [198.18.0.1/32]
 keys:
   REPLACE_SYNTHETIC_KEY: REPLACE_WITH_RANDOM_SYNTHETIC_SECRET_AT_LEAST_32_BYTES
 logging:

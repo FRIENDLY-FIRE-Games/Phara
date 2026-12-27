@@ -248,6 +248,10 @@ patterns = {
     "ice_failure": "ice connection failed",
     "dtls": "dtls",
     "turn": "turn",
+    "turn_permission_admin_prohibited": "permission request administratively prohibited",
+    "turn_permission_denied": "permission denied for client",
+    "turn_no_permission_added": "no permission added",
+    "turn_allocate_failed": "failed to allocate",
     "signal_failure": "failed to send signal",
 }
 counts = {key: 0 for key in patterns}
