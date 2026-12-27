@@ -10,28 +10,67 @@ apk=${1:?Missing verified rehearsal APK}
 test -f "$apk"
 test ! -L "$apk"
 echo "$APK_SHA  $apk" | sha256sum --check
-test -r /dev/kvm && test -w /dev/kvm || { echo 'Standard hosted runner has no usable KVM; acceptance remains blocked.' >&2; exit 1; }
+# KVM is a kernel device (major 10, minor 232), not an arbitrary path.
+if [[ ! -c /dev/kvm || -L /dev/kvm || "$(stat -c '%t:%T' /dev/kvm)" != a:e8 ]]; then
+  echo 'Standard hosted runner has no exact /dev/kvm device; acceptance remains blocked.' >&2; exit 1
+fi
+test "$(uname -s)" = Linux
+test "$(uname -m)" = x86_64
+grep -qx 'ID=ubuntu' /etc/os-release
+uid=$(id -u)
+[[ "$uid" =~ ^[1-9][0-9]*$ ]]
+work=$(mktemp -d "$RUNNER_TEMP/phara-android-acceptance.XXXXXXXX")
+serial=emulator-5554
+pid=''
+kvm_restore=false
+kvm_identity=$(stat -c '%d:%i:%t:%T' /dev/kvm)
+cleanup(){
+  local status=$?
+  if [[ -n "$pid" ]]; then adb -s "$serial" emu kill >/dev/null 2>&1 || true; kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  if [[ "$kvm_restore" == true ]]; then
+    # Restore only the exact original character device, never another node.
+    if [[ -c /dev/kvm && ! -L /dev/kvm && "$(stat -c '%d:%i:%t:%T' /dev/kvm)" == "$kvm_identity" ]] &&
+       sudo -n setfacl --restore="$work/kvm.acl" &&
+       getfacl -p -n /dev/kvm > "$work/kvm.restored.acl" && cmp -s "$work/kvm.acl" "$work/kvm.restored.acl"; then
+      echo 'Rehearsal KVM ACL restored.'
+    else
+      echo 'Could not verify restoration of the original KVM ACL.' >&2; status=1
+    fi
+  fi
+  # Only the exact mktemp-owned hosted fixture directory is removed.
+  [[ "$work" == "$RUNNER_TEMP"/phara-android-acceptance.* ]] && rm -rf -- "$work"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if ! (test -r /dev/kvm && test -w /dev/kvm); then
+  echo 'Exact hosted /dev/kvm exists, but runner uid cannot read/write it.'
+  command -v getfacl >/dev/null && command -v setfacl >/dev/null
+  getfacl -p -n /dev/kvm > "$work/kvm.acl"
+  # Preserve the existing effective mask. Refuse rather than widen rights
+  # for any other named user/group or the owning group.
+  mask=$(sed -n 's/^mask::\([rwx-]*\).*/\1/p' "$work/kvm.acl")
+  if [[ -z "$mask" ]]; then mask=$(sed -n 's/^group::\([rwx-]*\).*/\1/p' "$work/kvm.acl"); fi
+  [[ "$mask" =~ ^rw[x-]$ ]] || { echo 'Existing KVM ACL mask cannot grant this uid rw without widening other access.' >&2; exit 1; }
+  kvm_restore=true
+  sudo -n setfacl --no-mask -m "u:$uid:rw-,m::$mask" -- /dev/kvm
+  test -r /dev/kvm && test -w /dev/kvm
+  echo 'Temporary KVM ACL granted only to the current hosted runner uid.'
+fi
 export JAVA_HOME="${JAVA_HOME_17_X64:?Missing hosted Java 17}"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 image='system-images;android-33;google_apis;x86_64'
 sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
 "$sdkmanager" 'platform-tools' 'emulator' "$image"
-work=$(mktemp -d "$RUNNER_TEMP/phara-android-acceptance.XXXXXXXX")
+emulator -accel-check
 export ANDROID_AVD_HOME="$work/avd"
 mkdir "$ANDROID_AVD_HOME"
-serial=emulator-5554
-pid=''
-cleanup(){
-  if [[ -n "$pid" ]]; then adb -s "$serial" emu kill >/dev/null 2>&1 || true; kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
-  # Only the exact mktemp-owned hosted fixture directory is removed.
-  [[ "$work" == "$RUNNER_TEMP"/phara-android-acceptance.* ]] && rm -rf -- "$work"
-}
-trap cleanup EXIT
 # Refuse to interact if another device is attached to this disposable runner.
 [[ $(adb devices | awk 'NR>1 && NF {print $1}') == '' ]] || { echo 'Unexpected existing Android device.' >&2; exit 1; }
 printf 'no\n' | "$avdmanager" create avd --name phara-acceptance --package "$image" --force
-emulator -avd phara-acceptance -port 5554 -no-window -no-audio -no-snapshot -wipe-data -gpu swiftshader_indirect -writable-system -no-boot-anim > "$work/emulator.log" 2>&1 &
+emulator -avd phara-acceptance -accel on -port 5554 -no-window -no-audio -no-snapshot -wipe-data -gpu swiftshader_indirect -writable-system -no-boot-anim > "$work/emulator.log" 2>&1 &
 pid=$!
 boot(){
   timeout 240 adb -s "$serial" wait-for-device
