@@ -1,5 +1,7 @@
 """Synthetic exact-proof policy tests; never download or verify actual package bytes."""
 import copy
+import hashlib
+import base64
 import importlib.util
 import pathlib
 import tempfile
@@ -28,6 +30,24 @@ class ProofTest(unittest.TestCase):
         commons=next(x for x in data['artifacts'] if x['key']=='commons');ck=data['keys']['commons']
         primary=f"[GNUPG:] VALIDSIG {ck['signer']} 2020-01-01 1577836800 0 4 0 1 10 00"
         self.assertEqual(m.validate_status(primary,ck,commons)['primary'],ck['primary'])
+    def test_only_exact_known_key_armor_header_order_can_vary(self):
+        packets=b"123456789"  # CRC-24 known test vector 0x21cf02
+        begin=b"-----BEGIN PGP PUBLIC KEY BLOCK-----\n"
+        h1=b"Comment: Hostname: \nVersion: Hockeypuck 2.2\n\n"
+        h2=b"Version: Hockeypuck 2.2\nComment: Hostname: \n\n"
+        tail=base64.b64encode(packets)+b"\n=Ic8C\n-----END PGP PUBLIC KEY BLOCK-----\n"
+        original=begin+h1+tail;other=begin+h2+tail
+        rawpin=hashlib.sha256(original).hexdigest();packetpin=hashlib.sha256(packets).hexdigest()
+        for raw in (original,other):
+            self.assertEqual(m.verify_keyserver_armor(raw,rawpin,packetpin,len(packets)),original)
+        for bad in (other.replace(b"MTIz",b"NTIz"),other+original,other.replace(b"Hockeypuck 2.2",b"Hockeypuck 2.3"),other.replace(b"=Ic8C",b"=AAAA"),other.replace(b"Comment: Hostname: ",b"Comment: arbitrary")):
+            with self.assertRaises(ValueError):m.verify_keyserver_armor(bad,rawpin,packetpin,len(packets))
+        wrongcrc=original.replace(b"=Ic8C",b"=AAAA")
+        with self.assertRaisesRegex(ValueError,"checksum"):
+            m.verify_keyserver_armor(wrongcrc,hashlib.sha256(wrongcrc).hexdigest(),packetpin,len(packets))
+        with self.assertRaisesRegex(ValueError,"packet drift"):
+            m.verify_keyserver_armor(original,rawpin,"0"*64,len(packets))
+
     def test_non_hosted_cannot_download(self):
         with patch.object(m.sys,'platform','win32'),self.assertRaisesRegex(ValueError,'hosted isolated proof only'):
             m.proof(m.load_manifest(),pathlib.Path('never-created'))

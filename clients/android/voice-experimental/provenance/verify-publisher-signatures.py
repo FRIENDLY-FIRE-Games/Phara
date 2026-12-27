@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Hosted-only exact detached signature evidence. Never install or execute a JAR."""
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -20,6 +21,48 @@ ALLOWED_KEYS = {
     "jacoco": ("A413F67D71BEEC23ADD0CE0ACB43338E060CF9FA", "A413F67D71BEEC23ADD0CE0ACB43338E060CF9FA", "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xA413F67D71BEEC23ADD0CE0ACB43338E060CF9FA"),
     "commons": ("CE8075A251547BEE249BC151A2115AE15F6B8B72", "CE8075A251547BEE249BC151A2115AE15F6B8B72", "https://downloads.apache.org/commons/KEYS"),
 }
+# Independently reviewed complete public OpenPGP packets from the exact raw
+# keyserver responses pinned in the prior manifests. Only the two observed
+# adjacent ASCII armor headers can be reordered, never packet bytes or CRC.
+KEYSERVER_PACKET_PINS = {'0e7e86eafe55e701af23898b73e2111c753a86e67d03a73f237896043744ade9': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xA413F67D71BEEC23ADD0CE0ACB43338E060CF9FA',
+                                                                      '3a0008c742eebc2e261bd96ccdde34ebc7f70366784bda685189b1433c297758',
+                                                                      2774),
+ '30aeb102a42f2dec383c4e9e6c1e0d1c4a1f9dc3198dad9011db59e78fdeed66': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x37C5181BF2066135E771E6DCB263D126C8A7E813',
+                                                                      '1f7382e1f78fe72d3c1c3bd58020bdb888adb8480f5ad6e616f568cb9b30050a',
+                                                                      1195),
+ '315b7251452f20310d5ef0ec65e3b237097dcf06ef2c3aa8a337bd138f047dbe': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x1A55F091AD28C07F831FA44D7905DE25C78AD456',
+                                                                      '2df0705701d7badc618cea40079bbbe13b903a4dbb90582677bfa470ce3dd32b',
+                                                                      2700),
+ '3bb5d5537b7969635f2e8eb5ca918c34cdcf4382d5ab06bda7bdeecb8ed13690': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xE7DC75FC24FB3C8DFE8086AD3D5839A2262CBBFB',
+                                                                      '7b1b14ddeb670f20d57046b34e199724434df0e109be56c84d3852bcbc31ac6d',
+                                                                      10655),
+ '3d602f57b31f1c9309780ccd65fcbf2f4421c05507dac126534bda2eddb0b02e': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xEE0CA873074092F806F59B65D364ABAA39A47320',
+                                                                      'f69a2ec68203bffb18b67a16864e4270a74cc3ed4e33abfb670b3ab64adc77c2',
+                                                                      2281),
+ '64500f0cd5ff6d3529f9d471d52d3688b694c755be50cc154c2922931cb66a8e': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x32118CF76C9EC5D918E54967CA80D1F0EB6CA4BA',
+                                                                      '5f9a4986c58d8d9c5fa2f9b87467ae67c2d4e59249633f283d9a4f92f8fa4e77',
+                                                                      2265),
+ '75f1cfbe30e774165b50855b90f01bda1b3cbcaf8a1d28fcef1b3760e405194c': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xFA7929F83AD44C4590F6CC6815C71C0A4E0B8EDD',
+                                                                      '939fb54bba4e736f5926bc2115ceb01ab68ffa06e2ec219c1baf8590b9fdcf50',
+                                                                      2219),
+ '8380f1c7b1e1592b0ea1f0d6ba6ff5f6662dab3c8cd4f0ed74bdd1ea05841509': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x2FBA29D08D2E25EE84C132C30729A0AFF8999A87',
+                                                                      '86421beceb6879d6d7cc80d03481c07efb11dab4957675c7a1c096f4bb0982fa',
+                                                                      12886),
+ '88fdc09c502cbd03955a5f2b6caba4d1cb310e44e9a75d8e02a88a8137de8abf': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x600EA202B1EC682F4A788E5AAC7A514BC9F9BB70',
+                                                                      'a4455b84261e4d136b46837ebadeda1426867902327c081166c71bd7ea855c90',
+                                                                      2257),
+ '9ede0baf335756e4e2990ff493f82f96f42ea08d1073217c5036a7fd99914676': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x47504B76CF89C15C0512D9AFE16AB52D79FD224F',
+                                                                      '85905782152bcd2a366f91e8527b8a34495d1245724f4ff6e371b24b93861e77',
+                                                                      1230),
+ 'abdff93da4cc637ff344e2a7b7edbc84b53ff26c7c8148ef89a93c3d5cf47a6c': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xC7BE5BCC9FEC15518CFDA882B0F3710FA64900E7',
+                                                                      'ca4c1d174c97f4a7b0eaeaa1e3cdb85ae46c76eb4ffccdab81023be21b4f1334',
+                                                                      1185),
+ 'd7c1e18b167e5d54b39cbf5f242078af317f517f9e6f7596cfddb09d32139f65': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x7440F1F7D27BAC115F953D55EB095DA7D2F6AC0E',
+                                                                      '1117177e1b32842dd055bd827cae21d09b2c2fb3f737c9771304a18c06f6d547',
+                                                                      1767),
+ 'db8ec0a2dfc7cc6a35a758fc3d861a5585aff35d1207397322f187b44a7e0b1f': ('https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xBDB5FA4FE719D787FB3D3197F6D4A1D411E9D1AE',
+                                                                      '5171155290077a335dd041468b7951ac63049bd3ab6bf8be5b015bb114689f2d',
+                                                                      1189)}
 GROUP_COUNTS = {"kotlin": 30, "jacoco": 4, "commons": 1}
 BAD_SIG = {"BADSIG", "ERRSIG", "NO_PUBKEY", "EXPKEYSIG", "REVKEYSIG", "EXPSIG", "KEYREVOKED", "SIGEXPIRED", "KEYEXPIRED", "FAILURE", "NODATA"}
 
@@ -64,7 +107,38 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError("unexpected redirect")
 
 
-def fetch(url, dest, sha256, *, size=None, sha512=None, cap):
+def verify_keyserver_armor(raw, original_sha256, packet_sha256, packet_size):
+    begin=b"-----BEGIN PGP PUBLIC KEY BLOCK-----\n"
+    first=b"Comment: Hostname: \nVersion: Hockeypuck 2.2\n\n"
+    second=b"Version: Hockeypuck 2.2\nComment: Hostname: \n\n"
+    ending=b"-----END PGP PUBLIC KEY BLOCK-----\n"
+    require(raw.startswith(begin+first) or raw.startswith(begin+second), "unreviewed key armor headers")
+    header=first if raw.startswith(begin+first) else second
+    alternate=second if header==first else first
+    remainder=raw[len(begin+header):]
+    require(raw.endswith(ending), "invalid key armor ending")
+    # Preserve the original raw pin. Only swap the two known adjacent headers
+    # if doing so reconstructs the exact prior reviewed whole response.
+    normalized=raw if hashlib.sha256(raw).hexdigest()==original_sha256 else begin+alternate+remainder
+    require(hashlib.sha256(normalized).hexdigest()==original_sha256, "reviewed raw key bytes drift")
+    lines=remainder[:-len(ending)].splitlines()
+    require(len(lines)>=2 and re.fullmatch(rb"=[A-Za-z0-9+/]{4}",lines[-1]), "invalid public key armor CRC")
+    body=lines[:-1]
+    require(all(re.fullmatch(rb"[A-Za-z0-9+/]{1,76}={0,2}",line) for line in body), "invalid key armor base64")
+    packets=base64.b64decode(b"".join(body),validate=True)
+    require(len(packets)==packet_size and hashlib.sha256(packets).hexdigest()==packet_sha256, "reviewed public key packet drift")
+    crc=0xB704CE
+    for byte in packets:
+        crc ^= byte << 16
+        for _ in range(8):
+            crc <<= 1
+            if crc & 0x1000000:
+                crc ^= 0x1864CFB
+    require((crc & 0xFFFFFF).to_bytes(3,"big")==base64.b64decode(lines[-1][1:],validate=True), "invalid public key armor checksum")
+    return normalized
+
+
+def fetch(url, dest, sha256, *, size=None, sha512=None, cap, key_packets=None):
     # URLs are derived and exact-matched above. TLS verification remains default.
     parsed = urllib.parse.urlsplit(url)
     require(parsed.scheme == "https" and parsed.hostname in ("repo.maven.apache.org","keyserver.ubuntu.com","downloads.apache.org") and parsed.port in (None,443) and not parsed.username and not parsed.password and not parsed.fragment, "unsafe proof URL")
@@ -80,7 +154,13 @@ def fetch(url, dest, sha256, *, size=None, sha512=None, cap):
             total+=len(chunk)
             require(total <= cap and (size is None or total <= size), "proof size cap")
             h256.update(chunk);h512.update(chunk);stream.write(chunk)
-    require(h256.hexdigest()==sha256 and (sha512 is None or h512.hexdigest()==sha512) and (size is None or total==size), "proof digest/size mismatch")
+    if key_packets is not None:
+        require(parsed.hostname=="keyserver.ubuntu.com" and KEYSERVER_PACKET_PINS.get(sha256)==key_packets and key_packets[0]==url and size is None and sha512 is None and cap==2*1024*1024, "unreviewed key packet verification scope")
+        normalized=verify_keyserver_armor(dest.read_bytes(),sha256,key_packets[1],key_packets[2])
+        if normalized != dest.read_bytes():
+            dest.write_bytes(normalized)
+    else:
+        require(h256.hexdigest()==sha256 and (sha512 is None or h512.hexdigest()==sha512) and (size is None or total==size), "proof digest/size mismatch")
 
 
 def command(args, *, binary=False):
@@ -91,7 +171,12 @@ def keyring(name, key, work):
     directory = work / name;directory.mkdir(mode=0o700)
     home = directory / "gnupg";home.mkdir(mode=0o700)
     keyfile = directory / "public-key.asc"
-    fetch(key["keyUrl"],keyfile,key["keySha256"],cap=2*1024*1024)
+    packets=KEYSERVER_PACKET_PINS.get(key["keySha256"])
+    if urllib.parse.urlsplit(key["keyUrl"]).hostname=="keyserver.ubuntu.com":
+        require(packets is not None and packets[0]==key["keyUrl"], "missing reviewed key packet pin")
+    else:
+        require(packets is None, "unexpected key packet verification")
+    fetch(key["keyUrl"],keyfile,key["keySha256"],cap=2*1024*1024,key_packets=packets)
     base=["gpg","--no-options","--homedir",str(home),"--batch","--no-auto-key-retrieve"]
     # Import public keys in a disposable preparation keyring; export ONLY exact approved primary.
     command([*base,"--import",str(keyfile)])
