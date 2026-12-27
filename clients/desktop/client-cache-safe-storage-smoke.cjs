@@ -4,6 +4,7 @@
 const assert=require("node:assert/strict"),path=require("node:path"),fs=require(process.versions.electron?"original-fs":"node:fs"),fsp=fs.promises;
 const {spawn}=require("node:child_process"),{createHash,randomBytes}=require("node:crypto");
 const {WindowsUIRestorationStore,windowsSafeStorageProtector,pathDiagnostic,DIRECTORY,FILE}=require("./client-cache-store.cjs");
+const {createWindowsUIRestorationHost}=require("./client-cache-host.cjs");
 const PREFIX="phara-cache-dpapi-fixture-";
 function hosted(){return process.platform==="win32"&&process.env.GITHUB_ACTIONS==="true"&&process.env.RUNNER_ENVIRONMENT==="github-hosted"&&process.env.RUNNER_OS==="Windows";}
 function runnerTemp(){const value=process.env.RUNNER_TEMP;assert.ok(value&&path.isAbsolute(value)&&!value.startsWith("\\\\"),"canonical hosted runner temp required");return fs.realpathSync(value);}
@@ -23,6 +24,18 @@ async function probeDirectory(api,directory,mode){let stage="canonical",depth=0;
  stage="directory-identity";const last=await api.lstat(directory,{bigint:true});if(typeof first.dev!=="bigint"||typeof first.ino!=="bigint"||first.ino<=0n||last.dev!==first.dev||last.ino!==first.ino)return "identity-rejected";
  return "physical-directory-ok";
  }catch(e){return `${stage}/${pathDiagnostic(e)}${stage==="ancestor"?`/depth-${Math.min(depth,64)}`:""}`;}}
+// Actual DPAPI + host broker with only synthetic trusted session/selection evidence.
+// No WebContentsView, renderer, real network, real cookies or app profile.
+async function brokerFixture(base,mode,codec,provider){
+ const directory=path.join(base,"host-broker",DIRECTORY),server={id:id(70),origin:scope.origin,profileId:scope.profile.id},tab={id:key.tabId},frame={processId:11,routingId:22,url:scope.origin+"/?space=11"},contents={mainFrame:frame,isDestroyed:()=>false};
+ const entry={server,tab,view:{webContents:contents},documentGeneration:1,context:{signedIn:true,accountId:scope.accountId,spaceId:11}},event={sender:contents,senderFrame:frame},registry={get:value=>value===server.id?server:undefined,tab:(s,value)=>s===server&&value===tab.id?tab:undefined};
+ const cookie="A".repeat(43),session={cookies:{get:async()=>[{secure:true,httpOnly:true,hostOnly:true,path:"/",value:cookie}]}},auth=authority(mode,codec);let calls=0,denied=false;
+ const options={enabled:true,codec,protector:provider,directory,readContext:()=>({entry,registry,activeEntry:entry,available:true,validated:true,session,epoch:1,selectionGeneration:1,subject:key.subject,metadata:view}),clock:()=>point(1000),verifyLive:async request=>{calls++;assert.equal(request.cookie,cookie);assert.equal(request.origin,server.origin);assert.equal(request.accountHint,scope.accountId);assert.equal(request.profileId,server.profileId);assert.equal(request.tabId,tab.id);request.assertCurrent();return denied?{status:"denied"}:{status:"authorized",key,sessionBinding:auth.sessionBinding,revocationGeneration:auth.revocationGeneration,permissionGeneration:auth.permissionGeneration,sessionExpiresAt:auth.sessionExpiresAt,metadataDigest:auth.metadataDigest,previouslyAuthorized:true};}};
+ const broker=createWindowsUIRestorationHost(options);
+ assert.equal(await createWindowsUIRestorationHost({...options,verifyLive:undefined}).invoke(event,"restore"),undefined);assert.equal(await broker.invoke(event,"restore",{key}),undefined);assert.equal(await broker.invoke({...event,senderFrame:{...frame,routingId:23}},"remember"),false);assert.equal(calls,0);
+ if(mode==="write"){assert.equal(await broker.invoke(event,"remember"),true);assert.equal(calls,2);const encrypted=await fsp.readFile(path.join(directory,FILE));assert.ok(!encrypted.includes(Buffer.from(cookie)));assert.ok(!encrypted.includes(Buffer.from('"cardId"')));}
+ else{assert.equal((await broker.invoke(event,"restore"))?.tasks?.cardId,view.tasks.cardId);assert.equal(calls,2);denied=true;assert.equal(await broker.invoke(event,"restore"),undefined);assert.equal(calls,3);assert.deepEqual(await fsp.readdir(directory),[]);}
+}
 async function child(){
  if(!hosted())throw Error("hosted Windows DPAPI fixture only");const [, , base, mode]=process.argv;verifyTemp(base);assert.ok(mode==="write"||mode==="read");
  const {app,safeStorage,BrowserWindow}=require("electron");const profile=path.join(base,"electron-profile"),logs=path.join(base,"logs"),crash=path.join(base,"crash");for(const dir of [profile,logs,crash])fs.mkdirSync(dir,{recursive:true});
@@ -47,6 +60,7 @@ async function child(){
    marker("tamper-rejection");const f=path.join(directory,FILE),envelope=JSON.parse(await fsp.readFile(f,"utf8"));const tag=Buffer.from(envelope.tag,"base64");tag[0]^=1;envelope.tag=tag.toString("base64");await fsp.writeFile(f,JSON.stringify(envelope));assert.equal(await store.read(key),undefined);assert.equal(await store.write(key,view),false);
    marker("purge");assert.equal(await store.purge(),true,"purge failed");assert.deepEqual(await fsp.readdir(directory),[]);
   }
+  marker("host-broker-proof");await brokerFixture(base,mode,codec,provider);
   marker("no-renderer");assert.equal(BrowserWindow.getAllWindows().length,0);app.exit(0);
  }catch(error){console.error(`Hosted UI-cache DPAPI fixture failed: ${mode}/${phase}`);app.exit(1);}
 }
@@ -57,8 +71,8 @@ function runChild(executable,base,mode){return new Promise((resolve,reject)=>{
 async function launch(){
  if(!hosted())throw Error("hosted Windows DPAPI fixture only; never run on personal PC");const base=await fsp.mkdtemp(path.join(runnerTemp(),PREFIX));verifyTemp(base);
  try{
-  await fsp.mkdir(path.join(base,DIRECTORY),{mode:0o700});const esbuild=require("../../web/node_modules/esbuild");await esbuild.build({entryPoints:[path.resolve(__dirname,"../../web/src/client-cache-domain.ts")],bundle:true,format:"cjs",platform:"node",outfile:path.join(base,"codec.cjs")});
-  const executable=require("electron");assert.ok(fs.existsSync(executable));await runChild(executable,base,"write");await runChild(executable,base,"read");console.log("PASS hosted Windows safeStorage: DPAPI wrapped AES UI vault survives separate no-window Electron processes, exact live scope, tamper rejection and purge");
+  await fsp.mkdir(path.join(base,DIRECTORY),{mode:0o700});await fsp.mkdir(path.join(base,"host-broker"),{mode:0o700});await fsp.mkdir(path.join(base,"host-broker",DIRECTORY),{mode:0o700});const esbuild=require("../../web/node_modules/esbuild");await esbuild.build({entryPoints:[path.resolve(__dirname,"../../web/src/client-cache-domain.ts")],bundle:true,format:"cjs",platform:"node",outfile:path.join(base,"codec.cjs")});
+  const executable=require("electron");assert.ok(fs.existsSync(executable));await runChild(executable,base,"write");await runChild(executable,base,"read");console.log("PASS hosted Windows safeStorage: DPAPI wrapped AES UI vault survives separate no-window Electron processes, exact live scope, tamper rejection and purge; synthetic host-broker proof and denial");
  }finally{verifyTemp(base);await fsp.rm(base,{recursive:true,force:true});}
 }
 if(process.versions.electron)child().catch(e=>{console.error("Hosted DPAPI fixture failed:",e.message);require("electron").app.exit(1);});else launch().catch(e=>{console.error("Hosted DPAPI fixture failed:",e.message);process.exitCode=1;});
