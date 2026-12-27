@@ -48,7 +48,8 @@ try:
     ids={'PHARA_PLATFORM_SIGNING_KEY_ID','PHARA_IDENTITY_WEBHOOK_KEY_ID'}
     previous=(('PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID','PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY','PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL'),('PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID','PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY','PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_UNTIL'))
     required={scope}|passwords|keys|ids
-    allowed=required|{key for group in previous for key in group}
+    allowed=required|{key for group in previous for key in group}|{"PHARA_MESSENGER_ATTACHMENTS_ENABLED"}
+    if values.get("PHARA_MESSENGER_ATTACHMENTS_ENABLED","false") not in {"true","false"}:raise ValueError()
     if not required<=values.keys()<=allowed: raise ValueError()
     if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',values[scope]) or values[scope]=='00000000-0000-0000-0000-000000000000': raise ValueError()
     if any(not re.fullmatch(r'[0-9a-f]{64}',values[k]) for k in passwords) or len({values[k] for k in passwords})!=len(passwords): raise ValueError()
@@ -72,6 +73,32 @@ except (OSError,ValueError,UnicodeError):
     sys.exit(1)
 PY
 }
+# Only compare metadata of the exact two local Compose volumes. The probe
+# volume is deliberately empty/read-only and never mounts database files into
+# messenger. Reject options/bind mounts or different backing filesystems.
+messenger_attachment_disk_preflight() {
+  local db probe view
+  view='{{json .Driver}} {{json .Options}} {{json .Name}} {{json (index .Labels "com.docker.compose.project")}} {{json .Mountpoint}}'
+  db=$(docker volume inspect --format "$view" phara_messenger-postgres-data) || return 1
+  probe=$(docker volume inspect --format "$view" phara_messenger-attachment-space-probe) || return 1
+  python3 -I - "$db" "$probe" <<'PYTHON'
+import json,os,stat,sys
+try:
+    parser=json.JSONDecoder(); paths=[]
+    for raw,expected in zip(sys.argv[1:],('phara_messenger-postgres-data','phara_messenger-attachment-space-probe')):
+        fields=[]
+        for _ in range(5):
+            value,end=parser.raw_decode(raw.lstrip()); raw=raw.lstrip()[end:];fields.append(value)
+        driver,options,name,project,path=fields
+        if raw.strip() or driver!='local' or options not in (None,{}) or name!=expected or project!='phara' or not isinstance(path,str) or not path.startswith('/') or not path.endswith('/volumes/'+expected+'/_data') or os.path.realpath(path)!=path or not stat.S_ISDIR(os.stat(path).st_mode):raise ValueError()
+        paths.append(path)
+    if os.stat(paths[0]).st_dev!=os.stat(paths[1]).st_dev:raise ValueError()
+    fs=os.statvfs(paths[1]);
+    if fs.f_bavail*fs.f_frsize < (1<<30)+2*(8<<20)*4:raise ValueError()
+except (OSError,ValueError,TypeError):
+    print('Messenger attachments require verified local same-filesystem volumes and free-space reserve.',file=sys.stderr);sys.exit(1)
+PYTHON
+}
 messenger_compose_setup() {
   MESSENGER_SCOPE=$(messenger_env_scope) || exit 1
   # Compose shell environment has priority over env files. Only the local,
@@ -80,6 +107,10 @@ messenger_compose_setup() {
     PHARA_PLATFORM_SIGNING_KEY_ID PHARA_PLATFORM_SIGNING_SEED PHARA_PLATFORM_PUBLIC_KEY PHARA_GATEWAY_KEY PHARA_PLATFORM_SERVICE_KEY PHARA_IDENTITY_WEBHOOK_KEY_ID PHARA_IDENTITY_WEBHOOK_KEY \
     PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL \
     PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_UNTIL
+  # No inherited shell or base .env flag can activate messenger uploads.
+  PHARA_MESSENGER_ATTACHMENTS_ENABLED=$(sed -n 's/^PHARA_MESSENGER_ATTACHMENTS_ENABLED=//p' .messenger.env)
+  export PHARA_MESSENGER_ATTACHMENTS_ENABLED="${PHARA_MESSENGER_ATTACHMENTS_ENABLED:-false}"
+  if [[ "$PHARA_MESSENGER_ATTACHMENTS_ENABLED" == true ]]; then messenger_attachment_disk_preflight || messenger_fail 'Messenger attachment disk topology not verified.'; fi
   messenger_base=(docker compose --project-name phara --project-directory "$PWD" --env-file .env --file compose.yaml)
   messenger_compose=(docker compose --project-name phara --project-directory "$PWD" --env-file .env --env-file .messenger.env)
   messenger_active=("${messenger_compose[@]}" --file compose.yaml --file compose.messenger.yaml)
