@@ -82,8 +82,9 @@ export class SceneIndex {
   private readonly children=new Map<string,readonly string[]>();
   private readonly roots:readonly string[];
   private readonly tree:IndexNode|undefined;
+  readonly boardId:string;
   constructor(boardId:string,source:readonly SceneObject[]){
-    if(!validID(boardId)||source.length>MAX_OBJECTS)throw new RangeError("invalid board scene");
+    if(!validID(boardId)||source.length>MAX_OBJECTS)throw new RangeError("invalid board scene");this.boardId=boardId;
     const nodes=new Map<string,SceneObject>(),children=new Map<string,string[]>(),roots:string[]=[];
     for(const o of source){
       if(!validID(o.id)||o.boardId!==boardId||nodes.has(o.id)||!kinds.has(o.kind)||!validGeometry(o.geometry)||(o.parentId!==undefined&&!validID(o.parentId)))throw new RangeError("invalid board object");

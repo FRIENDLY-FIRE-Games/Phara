@@ -427,3 +427,112 @@ coordinate mapping/selection bounds. Hosted synthetic browser fixture exercises
 actual tree roles/keyboard/collapse/expand/page, centering/fit, minimap click
 and keyboard, persistent hand capture alongside existing 10k culling, wheel
 anchor and live lease/resize/revoke; not run on the user PC.
+
+
+### Draft collaborative plain object text (Yjs)
+
+Reuse the project's already pinned `yjs@13.6.31`, not the document editor's
+Tiptap rich content or localStorage recovery. `collaborative-text.ts` has one
+Y.Text root `label` per exact HTTPS origin/space/board/generation/object and
+sticky/text/frame kind; account and logical connection are separately bound.
+The injected in-memory `DraftTextAuthority` requires current view/edit callback
+on **every** open/read/submit, admits at most 30 live peers and 128 reserved
+CRDT client IDs per generation, and binds newly submitted structs to the exact
+admitted Yjs client ID. No arbitrary shared root, map, embed, formatting,
+nested type, task link or source projection. Plain UTF-8/Unicode content bounds
+match existing label contract (500 scalar values, 2KiB, LF only); typed local
+splices cannot split surrogate pairs. Validate decoded update shape, IDs,
+struct/delete ranges, unresolved dependencies, final single Y.Text/attributes
+and aggregate limits on a disposable candidate **before** accepting it. Per
+update 16KiB, canonical snapshot 64KiB, aggregate 16,384 history units, pending
+32 entries/64KiB, safe-integer sequence/revision, 32-item per-instance undo
+budget (clears when exhausted). Current canonical authority uses Yjs GC so
+removed text is not retained in new peers' live projection; local authorized
+undo history remains transient. No claim a public hostile binary decoder is
+hardened: production must review pinned decoder internals, CPU/memory limits,
+strict envelope/canonical encoding, retention/compaction and parser isolation.
+
+Each replica uses Yjs UndoManager tracking only its own local transaction
+origin (including its undo/redo), not remote merges or another tab's edits.
+Users may delete shared text through ordinary current edit rights; undo only
+reverses this editor's own operations, never a peer's independent insertion.
+Exact sequence+identical update retry is idempotent on the synthetic authority;
+reconnect within the same still-authorized instance reads the acknowledged
+sequence and resends only unaccepted queued updates. A lost accepted response
+may be recovered from current same-client state without duplicate commit.
+Transient network failure disables editing and retains bounded pending memory,
+revocation/identity change aborts and destroys replica/undo/pending state;
+reader downgrade clears undo. Over-quota/malformed/concurrent overflow fails
+closed into explicit conflict and requires a fresh authorized replica, not
+silent merge or unbounded offline edits. Polling is bounded (300ms, one active
+sync, up to four pending updates per pass and 3s per request); epoch/abort
+reject delayed old-scope responses, no durable cache grant or cross-session
+pending replay. Server scope/identity callbacks in this fixture are synthetic,
+not authentication; actual transport must derive them from current board and
+object ACL before any byte acceptance/publication.
+
+`collaborative-text-editor.ts` is an actual textarea-only selected-object editor
+with literal labels, bounded input diff, local undo/redo buttons and keyboard,
+relative caret anchoring, composition interruption on remote edit, current
+connection/pending state and title-free reconnect. The optional unregistered
+Canvas2D `text` instance is explicitly checked against the scene board/object
+kind and, when available, structural client origin/account/space/generation.
+It updates only the authorized selected label and never invokes shape/layout
+operations or asks for transform leases; revoke/conflict clears label pixels
+and the textarea immediately. Two peers use genuine CRDT operations through
+injected authority, not simulated last-write-wins. Real held two-peer browser
+fixture tests actual textarea entries, own undo, literal hostile markup and
+revocation; 30 simultaneous synthetic replicas converge in pure tests. Actual
+server persistence, board history/version integration, production transport,
+transactional text ACL and measured load remain separate prerequisites. No
+schema draft or migration is needed for this isolated in-memory stage; no SQL,
+production routes, external network/secret, new dependency or activation.
+
+
+### Standalone tool palette and supported object operations
+
+`tool-client.ts` stitches the already tested structural and separate
+presentation repository contracts via injected transport, not real HTTP or
+pretend new persistence. A compact left toolbar offers Select/Hand, sticky,
+text, rectangle and frame placement on pointer world position, selected
+frame/group as creation parent, connector first/second live object anchor
+(midpoint side chosen in its rotated local axes; dashed preview while choosing),
+group selected siblings, duplicate and delete. Rectangle geometry is the only
+shape representation; width/height/rotation and the fixed presentation color
+are actual versioned operations. No circle/diamond/other variants are
+advertised or stored until a separately reviewed metadata schema. Text
+properties use existing plain label/color records; active collaborative text
+object is protected against conflicting label/color/delete/duplicate operations
+in this prototype. Grouping creates an actual zero-rotation parent and reparent
+updates children in the same structural request, preserving world pose. Shift
+selection and Ctrl/Meta+G/D, Delete on focused canvas are scoped keyboard
+operations; no arbitrary nested task/media/reference content or source copying.
+
+Duplicate intentionally supports plain leaf geometry or empty supported
+container only, using fresh ID and local offset; label/linked line/child
+content is refused with a clear message rather than silently copied or lost.
+Delete a connector explicitly via its own expected revision/tombstone; a leaf
+object with attached live lines or children is refused until they have been
+explicitly removed. A leaf deletion uses actual `ObjectEntity Deleted` and
+existing label cleanup. No silent connector cascade. Color uses existing
+`LabelEntity Updated` or `LineEntity Updated`, preserving the existing label,
+line endpoints and exact current version. Arbitrary frame reparent, full rich
+subtree duplicate, shape variants, text integration with durable label revision
+and mass delete are future explicit contracts, not fake controls.
+
+Tool adapter pins the presentation to current structural board/gen/revision,
+validates it through PresentationScene; separate presentation mutations use
+canonical operation ID/current expected versions and typed acknowledgement,
+then reconcile the authoritative structural+presentation snapshot. Lost ACK
+keeps the exact request and blocks refresh/new edit until retry; scope revoke
+cancels it. Existing structural retry path unchanged. Tool palette and geometry
+creation are unavailable in live-bound transform-only mode (no lease bypass).
+The UI uses bounded existing viewport culling plus presentation line culling,
+not per-object DOM, and existing nested text editor remains separately scoped.
+Fixture `tool-fixture.ts` is synthetic operation-shape server only; SQL
+repository acceptance was earlier, no live persistence/HTTP route changed.
+Pure regression exercises actual supported requests with shared revisions,
+parent/pose preservation, endpoint anchor, linked delete refusal/explicit
+cleanup, geometry duplicate, and one commit across accepted-lost ACK retry.
+Hosted browser fixture adds actual pointer tool creation, grouping, properties,
+connector selection/delete and duplicate; no PC browser or production testing.

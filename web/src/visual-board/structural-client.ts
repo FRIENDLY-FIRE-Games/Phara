@@ -101,9 +101,9 @@ export class StructuralBoardClient {
     }catch(error){if(!this.alive(epoch,controller))return false;this.clear(error instanceof BoardFailure?error.kind==="denied"?"denied":error.kind==="conflict"?"conflict":"uncertain":"invalid");return false;}
   }
   private editable():Base{if(!this.canEdit)throw Error("board not editable");return this.view as Base;}
-  createAt(kind:"frame"|"sticky"|"shape",center:Point,parentId?:string):Change{
+  createAt(kind:"frame"|"group"|"sticky"|"text"|"shape",center:Point,parentId?:string):Change{
     const base=this.editable();const newId=this.newID();if(!id(newId))throw Error("invalid object ID");
-    const size=kind==="frame"?[200,140]:kind==="sticky"?[120,80]:[80,60];let p=center;
+    const size=kind==="frame"||kind==="group"?[200,140]:kind==="sticky"?[120,80]:kind==="text"?[160,46]:[80,60];let p=center;
     if(parentId){const parent=base.scene.get(parentId);if(!parent||!(parent.kind==="frame"||parent.kind==="group"))throw Error("invalid parent");p=deltaLocal({x:center.x-parent.x,y:center.y-parent.y},parent.angle);}
     return {action:"create",id:newId,expectedRevision:0,kind,parentId,geometry:{x:p.x-size[0]/2,y:p.y-size[1]/2,width:size[0],height:size[1],rotation:0}};
   }
