@@ -1,4 +1,5 @@
-import {accountTheme,applyAccountTheme,themeKey,isTheme,type Theme} from "./account-chrome.js";
+import {setupAppearanceSettings} from "./appearance-settings.js";
+import {paintAccountPanelDetails} from "./live-account-panels.js";
 
 function element<T extends HTMLElement = HTMLElement>(id: string) {
   return document.querySelector<T>(`#${id}`)!;
@@ -13,28 +14,9 @@ export function setupSettingsPages() {
   const teamsSlot = element("workspace-teams-slot");
   const consoleTeams = element("console-teams");
   const unavailable = element("space-settings-unavailable");
-  const themes = Array.from(element("appearance-view").querySelectorAll<HTMLInputElement>("input[name=theme]"));
-  const appearanceStatus = element("appearance-status");
-  const media = window.matchMedia("(prefers-color-scheme: light)");
-  let email = "";
-  let admin = false;
-  let theme: Theme = "dark";
-  let consoleSection = "sessions";
-
-  function applyTheme() {
-    applyAccountTheme(theme);
-    for (const control of themes) control.checked = control.value === theme;
-  }
-  media.addEventListener("change", () => { if (email && theme === "system") applyTheme(); });
-  for (const control of themes) control.addEventListener("change", () => {
-    if (!email || !control.checked || !isTheme(control.value)) return;
-    theme = control.value;
-    applyTheme();
-    try {
-      localStorage.setItem(themeKey(email), theme);
-      appearanceStatus.textContent = "Оформление сохранено.";
-    } catch { appearanceStatus.textContent = "Оформление изменено до закрытия страницы."; }
-  });
+  const appearance=setupAppearanceSettings(element("appearance-view"));
+  let admin=false;
+  let consoleSection="sessions";
 
   function selectConsoleSection(section: string) {
     if (!admin || !tabs.some(tab => tab.dataset.consoleSection === section)) return;
@@ -54,27 +36,24 @@ export function setupSettingsPages() {
 
   return {
     showAccount(accountEmail: string, isAdmin: boolean) {
-      email = accountEmail;
+
       admin = isAdmin;
       adminSurface.hidden = !admin;
       (admin ? consoleTeams : teamsSlot).append(teams);
       teams.classList.toggle("surface", !admin);
       teamsSlot.hidden = admin;
-      element("profile-email").textContent = element("profile-email-detail").textContent = email;
-      element("profile-role").textContent = admin ? "Администратор сервера" : "Пользователь";
-      element("profile-avatar").textContent = email.slice(0, 1).toUpperCase();
-      theme = accountTheme(email);
-      appearanceStatus.textContent = "";
-      applyTheme();
+      paintAccountPanelDetails(accountEmail,admin);
+      appearance.show(accountEmail);
       if (admin) selectConsoleSection("sessions");
     },
     openConsole() { selectConsoleSection(consoleSection); },
+    openAppearance() { appearance.open(); },
     setSpace(canManage: boolean, loading = false) {
       unavailable.hidden = canManage;
       unavailable.textContent = loading ? "Загружаем настройки пространства…" : "Нет доступных настроек выбранного пространства.";
     },
     clear() {
-      email = "";
+
       admin = false;
       adminSurface.hidden = true;
       teamsSlot.append(teams);
@@ -85,9 +64,8 @@ export function setupSettingsPages() {
         for (const details of panel.querySelectorAll<HTMLDetailsElement>(".console-data-details")) details.open = false;
       }
       consoleSection = "sessions";
-      appearanceStatus.textContent = "";
-      document.documentElement.removeAttribute("data-theme");
-      for (const id of ["profile-email", "profile-email-detail", "profile-role", "profile-avatar"]) element(id).textContent = "";
+      appearance.clear();
+      paintAccountPanelDetails("",false);
     },
   };
 }

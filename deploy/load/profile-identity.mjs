@@ -18,9 +18,11 @@ async function session(user){
   return {context,page};
 }
 async function openProfile(page){
+  const active=await page.locator("#account").getAttribute("data-active-view");
   await page.locator("#profile-toggle").click();await page.locator('#profile-menu [data-open-view="profile"]').click();
-  await page.locator("#profile-editing:not([hidden])").waitFor();
+  await page.locator("#profile-editing:not([hidden])").waitFor();await page.locator("#live-personal-settings[open]").waitFor();assert.equal(await page.locator("#account").getAttribute("data-active-view"),active);
 }
+async function closeProfile(page){const overlay=page.locator("#live-personal-settings");await overlay.locator(".personal-settings-back").click();if(await overlay.isVisible())await overlay.locator(".personal-settings-back").click();await overlay.waitFor({state:"hidden"});}
 async function saveProfile(page,name,handle){
   await page.locator("#profile-identity-form [name=displayName]").fill(name);
   await page.locator("#profile-identity-form [name=handle]").fill(handle);
@@ -65,7 +67,7 @@ try{
   const cardResponse=await a.page.request.post(origin+"/api/spaces/1/tasks",{headers:{Origin:origin},data:{title:"CI profile avatar card",assigneeId:updated.id}});
   assert.equal(cardResponse.status(),201);
   const avatarCard=await cardResponse.json();
-  await a.page.locator('button[data-view="tasks"]').click();
+  await closeProfile(a.page);await a.page.locator('button[data-view="tasks"]').click();
   await a.page.locator('[data-task-layout="board"]').click();
   const assignee=a.page.locator(`#task-board [data-task-id="${avatarCard.id}"] .task-person`);
   await assignee.locator("img").waitFor();
@@ -84,13 +86,14 @@ try{
   await same.close();
   console.log("PASS profile tag uniqueness, name, avatar preview/save/delete, same-account cross-tab refresh and persisted reload");
 
-  await a.page.locator('button[data-view="tasks"]').click();
+  await closeProfile(a.page);await a.page.locator('button[data-view="tasks"]').click();
   await a.page.locator('[data-task-layout="table"]').click();
   await a.page.locator("#task-create-open").click();
   await a.page.locator("#task-create input[name=title]").fill("CI profile identity mention");
   await a.page.locator("#task-create button[type=submit]").click();
   await a.page.locator("#task-title").filter({hasText:"CI profile identity mention"}).waitFor();
   const comment=a.page.locator("#task-comment-form .compact-prosemirror");
+  await comment.fill("CI unsent context");const activeBefore=await a.page.locator("#account").getAttribute("data-active-view");const scrollBefore=await a.page.evaluate(()=>document.scrollingElement.scrollTop);await a.page.locator("#personal-settings-button").click();await a.page.locator("#live-personal-settings[open]").waitFor();assert.equal(await comment.textContent(),"CI unsent context");assert.equal(await a.page.locator("#account").getAttribute("data-active-view"),activeBefore);await closeProfile(a.page);assert.equal(await comment.textContent(),"CI unsent context");assert.equal(await a.page.evaluate(()=>document.scrollingElement.scrollTop),scrollBefore);await a.page.waitForFunction(()=>document.activeElement?.id==="personal-settings-button");
   await comment.fill("😀 @"+initialR.handle);await a.page.locator(".person-mention-picker:not([hidden]) [role=option][aria-selected=true]").filter({has:a.page.locator("small").and(a.page.getByText("@"+initialR.handle,{exact:true}))}).waitFor();
   await a.page.keyboard.press("Enter");
   await a.page.locator("#task-comment-form button[type=submit]").click();

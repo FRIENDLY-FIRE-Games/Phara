@@ -1,5 +1,7 @@
 import {accountView,hasMessengerReturn,writeAccountRoute,messengerReturnRoute,finishAccountSession} from "./account-chrome.js";
 import { setupProfileIdentity } from "./profile-identity.js";
+import {installLiveAccountPanels} from "./live-account-panels.js";
+import {mountLiveAccountOverlay} from "./live-account-overlay.js";
 import type { AccountProfile } from "./person.js";
 import { workspaceSession, type WorkspaceLocation } from "./workspace-session.js";
 import { Library } from "./library.js";
@@ -36,6 +38,7 @@ const registration = document.querySelector<HTMLFormElement>("#registration")!;
 const totp = document.querySelector<HTMLFormElement>("#totp")!;
 const activation = document.querySelector<HTMLFormElement>("#activation")!;
 const account = document.querySelector<HTMLElement>("#account")!;
+const accountPanels=installLiveAccountPanels();
 const logout = document.querySelector<HTMLButtonElement>("#logout")!;
 const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account")!;
 const domains = document.querySelector<HTMLFormElement>("#registration-domains")!;
@@ -118,6 +121,7 @@ function show(view: HTMLElement) {
     serviceLauncher.clear();
     restoringWorkspace = false;
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
+    liveSettings.clear();
     settingsPages.clear();
     profileIdentity.clear();
     sidebarLayout.clear();
@@ -200,11 +204,12 @@ const workspace = setupWorkspaceView(view => {
   if (view === "launcher") serviceLauncher.refresh(); else serviceLauncher.clear();
   if (view === "account-settings") clientUpdates.openSettings();
   if (view === "profile") profileIdentity.open();
+  if (view === "appearance") settingsPages.openAppearance();
   if (view === "system-console") settingsPages.openConsole();
   tasks.setActive(view === "tasks");
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
-});
+},(panel,from)=>liveSettings.open(panel,from));
 returnMessenger.addEventListener("click",()=>{const target=messengerReturnRoute(location.search,nativeShell.available),epoch=sessionEpoch;if(target&&verifiedSession)void prepareCurrentTab().then(allowed=>{if(allowed&&verifiedSession&&epoch===sessionEpoch)location.assign(target);});});
 const launcherActive = () => verifiedSession && Number.isSafeInteger(confirmedAccount) && !!confirmedAccount && !account.hidden && account.dataset.activeView === "launcher";
 const serviceLauncher = setupServiceLauncher(
@@ -237,7 +242,9 @@ document.querySelector<HTMLButtonElement>("#services-launcher-button")!.addEvent
   });
 });
 const settingsPages = setupSettingsPages();
-const profileIdentity = setupProfileIdentity(api);
+const profileIdentity = setupProfileIdentity(api,()=>void revalidateSession());
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>account.dataset.activeView!==id,onSelect:panel=>{if(panel==="profile")profileIdentity.open();else settingsPages.openAppearance();}});
+document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
 const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current),
@@ -294,7 +301,7 @@ const nativeShell = setupNativeShell({
   prepareLeave: prepareCurrentTab,
   sessionInvalidated: () => void revalidateSession(),
   checkUpdates() {
-    if (!account.hidden) workspace.open("account-settings", true);
+    if (!account.hidden) {liveSettings.clear();workspace.open("account-settings", true);}
     else message.textContent = "Войдите на сервер, чтобы проверить обновления приложения.";
   },
 });
