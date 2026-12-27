@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
 # Disposable hosted fixture only. Never target a personal runner or device.
 test "${GITHUB_ACTIONS:-}" = true
@@ -19,17 +19,22 @@ runner=games.friendlyfire.phara.AndroidCacheFixtureRunner
 serial=emulator-5554
 export JAVA_HOME="${JAVA_HOME_17_X64:?Missing hosted Java 17}"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
+phase=apk-signature-app
+trap 'rc=$?; echo "Android cache fixture failed phase=$phase status=$rc" >&2; exit "$rc"' ERR
 apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-for f in "$apk" "$test_apk"; do test -f "$f"; test ! -L "$f"; "$apksigner" verify --verbose "$f"; done
-app_badging=$("$aapt" dump badging "$apk")
-[[ "$app_badging" == "package: name='$app_id' "* ]]
-test_badging=$("$aapt" dump badging "$test_apk")
-[[ "$test_badging" == "package: name='$test_id' "* ]]
-# Verify the actual instrumentation target AND runner before either install.
-[[ $(grep -c '^instrumentation: ' <<< "$test_badging") == 1 ]]
-instrumentation=$(grep '^instrumentation: ' <<< "$test_badging")
-[[ "$instrumentation" == "instrumentation: name='$runner' targetPackage='$app_id'"* ]]
+apkanalyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+echo "Android cache API $api: exact app signature"
+test -f "$apk"; test ! -L "$apk"; "$apksigner" verify --verbose "$apk"
+phase=apk-signature-test
+echo "Android cache API $api: exact test signature"
+test -f "$test_apk"; test ! -L "$test_apk"; "$apksigner" verify --verbose "$test_apk"
+phase=manifest-xml
+echo "Android cache API $api: signed APK manifest identity and instrumentation"
+# Official SDK XML manifest, not optional aapt badging lines or attribute order.
+python3 -B "$script_dir/client_cache_manifest.py" "$apkanalyzer" "$apk" "$test_apk"
+phase=kvm-guard
+echo "Android cache API $api: isolated KVM guard"
 # Exact KVM character device only; never chmod or open access for others.
 if [[ ! -c /dev/kvm || -L /dev/kvm || "$(stat -c '%t:%T' /dev/kvm)" != a:e8 ]]; then
   echo 'Hosted runner has no exact KVM device; Android Keystore acceptance blocked.' >&2; exit 1
@@ -76,6 +81,8 @@ if ! (test -r /dev/kvm && test -w /dev/kvm); then
   test -r /dev/kvm && test -w /dev/kvm
 fi
 # Exact allowlisted official Google APIs x86_64 images; API33 is the existing rehearsal, API28 the Android 9 minimum.
+phase=sdk-image
+echo "Android cache API $api: exact SDK image"
 image="system-images;android-$api;google_apis;x86_64"
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' "$image"
 props="$ANDROID_HOME/system-images/android-$api/google_apis/x86_64/source.properties"
@@ -108,8 +115,12 @@ check_emulator(){
   test "$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
   [[ $(adb -s "$serial" shell getprop ro.build.type | tr -d '\r') =~ ^(userdebug|eng)$ ]]
 }
+phase=emulator-boot
+echo "Android cache API $api: owned emulator boot"
 boot; check_emulator
 # No root, CA install, WebView launch, browser, network service or device data.
+phase=fixture-install
+echo "Android cache API $api: exact synthetic package install"
 packages=$(adb -s "$serial" shell pm list packages | tr -d '\r')
 for package in "$app_id" "$test_id"; do
   if grep -Fxq "package:$package" <<< "$packages"; then echo 'Fixture package already exists' >&2; exit 1; fi
@@ -128,6 +139,7 @@ run_phase(){
   grep -Fxq 'INSTRUMENTATION_CODE: -1' "$work/$phase.log"
   if grep -Eq '^INSTRUMENTATION_(FAILED|ABORTED):' "$work/$phase.log"; then return 1; fi
 }
+phase=provider-write
 run_phase write
 # Instrumentation ends its process, then explicitly force-stop only exact test app
 # on the owned emulator to establish restart semantics (data/key are retained).
@@ -135,6 +147,7 @@ check_emulator
 adb -s "$serial" shell am force-stop "$app_id"
 adb -s "$serial" shell command -v pidof > /dev/null
 adb -s "$serial" shell "if pidof '$app_id' >/dev/null; then exit 1; else exit 0; fi"
+phase=provider-restart-read
 run_phase read
 check_emulator
 adb -s "$serial" uninstall "$test_id"
