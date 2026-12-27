@@ -22,7 +22,7 @@ cleanup(){
         docker rm -fv "$container" >/dev/null || rc=1
     fi
     if [[ "$work" =~ ^/tmp/phara-board-draft\.[A-Za-z0-9]{8}$ && -d "$work" && ! -L "$work" ]]; then
-        rm -f -- "$work/cid" "$work/a.log" "$work/b.log"
+        rm -f -- "$work/cid" "$work/a.log" "$work/b.log" "$work/board.test"
         rmdir -- "$work" || rc=1
     fi
     exit "$rc"
@@ -178,3 +178,15 @@ DO $$ BEGIN
 END $$;
 SQL
 echo 'Concurrent receipt retry PASS (observed real lock wait, exact one sequence)'
+
+# Compile the actual Go repository test with the same standard Go image as
+# Phara CI and no credentials. Execute the static binary INSIDE the already
+# isolated PostgreSQL container: no PG host port or external DB connection.
+docker run --rm -e CGO_ENABLED=0 -e GOTOOLCHAIN=local -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org \
+    --mount "type=bind,src=$repo,dst=/src,readonly" --mount "type=bind,src=$work,dst=/out" -w /src \
+    golang:1.27-bookworm go test -mod=readonly -c -o /out/board.test ./internal/visualboard
+[[ -f "$work/board.test" && ! -L "$work/board.test" ]]
+docker cp "$work/board.test" "$container:/tmp/board.test"
+docker exec -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted \
+    -e "PHARA_BOARD_TEST_DSN=postgres://phara:fixture@127.0.0.1:55689/$database?sslmode=disable" \
+    "$container" /tmp/board.test -test.run '^TestRepositoryHostedDraft$' -test.v -test.count=1
