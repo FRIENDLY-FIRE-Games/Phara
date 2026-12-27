@@ -33,12 +33,18 @@ test("device storage never crosses account, validates current complete state, ha
  assert.equal(runtime.saveDeviceShortcut(link,"Mod+Alt+M"),"unverified");
  runtime.bindDeviceShortcuts(7);assert.equal(runtime.saveDeviceShortcut(link,"Mod+Alt+M"),undefined);
  assert.equal(runtime.saveDeviceShortcut(child,"Mod+Alt+M"),"conflict");assert.equal(runtime.currentDeviceShortcuts()[child],"Mod+Alt+N");
+ // A default occupied by another registered action must not silently swap it.
+ assert.equal(runtime.saveDeviceShortcut(child,"Mod+K"),undefined);const occupied=storage.get(model.shortcutStorageKey(7));assert.equal(runtime.resetDeviceShortcut(link),"conflict");assert.equal(storage.get(model.shortcutStorageKey(7)),occupied);assert.equal(runtime.resetDeviceShortcut(child),undefined);assert.equal(runtime.currentDeviceShortcuts()[link],"Mod+Alt+M");assert.equal(runtime.currentDeviceShortcuts()[child],"Mod+Alt+N");
+
  assert.deepEqual(Object.keys(JSON.parse(storage.get(model.shortcutStorageKey(7))).values).sort(),Object.keys(model.defaultShortcuts()).sort());
  runtime.bindDeviceShortcuts(8);assert.deepEqual(runtime.currentDeviceShortcuts(),model.defaultShortcuts());
  const event=new Event("storage");Object.defineProperty(event,"key",{value:model.shortcutStorageKey(7)});window.dispatchEvent(event);assert.equal(runtime.currentDeviceShortcuts()[link],"Mod+K");
  runtime.bindDeviceShortcuts(7);assert.equal(runtime.currentDeviceShortcuts()[link],"Mod+Alt+M");
  const external={...runtime.currentDeviceShortcuts(),[workspace]:"Mod+Alt+H"};storage.set(model.shortcutStorageKey(7),JSON.stringify({version:1,values:external}));window.dispatchEvent(event);assert.equal(runtime.currentDeviceShortcuts()[workspace],"Mod+Alt+H");
  readsBlocked=true;assert.equal(runtime.saveDeviceShortcut(link,"Mod+Shift+F"),"storage");readsBlocked=false;
+ // Preserve latest peer values and leave the other actor alone.
+ const peerValues={...runtime.currentDeviceShortcuts(),[messenger]:"Mod+Alt+H"};storage.set(model.shortcutStorageKey(7),JSON.stringify({version:1,values:peerValues}));assert.equal(runtime.resetDeviceShortcut(link),undefined);assert.equal(runtime.currentDeviceShortcuts()[link],"Mod+K");assert.equal(runtime.currentDeviceShortcuts()[workspace],"Mod+Alt+H");assert.equal(runtime.currentDeviceShortcuts()[messenger],"Mod+Alt+H");assert.equal(storage.has(model.shortcutStorageKey(8)),false);assert.equal(runtime.saveDeviceShortcut(link,"Mod+Alt+M"),undefined);
+
  blocked=true;assert.equal(runtime.resetDeviceShortcuts(),"storage");assert.equal(runtime.currentDeviceShortcuts()[link],"Mod+Alt+M");blocked=false;
  assert.equal(runtime.resetDeviceShortcuts(),undefined);assert.deepEqual(runtime.currentDeviceShortcuts(),model.defaultShortcuts());assert.equal(storage.has(model.shortcutStorageKey(7)),false);
  runtime.bindDeviceShortcuts();assert.equal(runtime.deviceShortcutsBound(),false);assert.equal(runtime.saveDeviceShortcut(workspace,"Mod+Alt+H"),"unverified");assert.ok(changed.length>5);off();delete globalThis.window;delete globalThis.localStorage;
