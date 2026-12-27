@@ -1,5 +1,6 @@
 import { closeEmojiPicker, openEmojiPicker, renderEmoji } from "./emoji-picker.js";
 import { defaultSidebarTabs, type SidebarTab, type View } from "./workspace-view.js";
+import {spaceSelectionView} from "./workspace-refresh.js";
 
 export type SpaceRole = "" | "reader" | "editor";
 export type SpaceSummary = { id: number; name: string; role: SpaceRole; canManage: boolean; emoji: string };
@@ -56,12 +57,13 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
     closeMenu();
     openSpace(id, view);
   }
-  function button(label: string, id: number, view: View, className: string) {
+  function button(label: string, id: number, view: View|undefined, className: string) {
     const control = document.createElement("button");
     control.type = "button";
     control.className = className;
     control.textContent = label;
-    control.addEventListener("click", () => choose(id, view));
+    control.disabled=!view;
+    if(view)control.addEventListener("click", () => choose(id, view));
     return control;
   }
   function emojiIcon(space?: SpaceSummary) {
@@ -78,7 +80,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
     empty.hidden = items.length !== 0;
     recentList.replaceChildren(...items.map(space => {
       const row = document.createElement("li");
-      const select = button(space.name, space.id, space.role ? "overview" : "settings", "space-recent-select");
+      const select = button(space.name, space.id, spaceSelectionView("overview",space.role,space.canManage), "space-recent-select");
       select.dataset.recentSpace = String(space.id);
       select.title = space.name;
       if (space.id === selected) select.setAttribute("aria-current", "true");
@@ -190,7 +192,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
         edit.addEventListener("click", () => openEmoji(space));
         iconControl = edit;
       }
-      const control = button(space.name, space.id, space.role ? "overview" : "settings", "space-directory-open");
+      const control = button(space.name, space.id, spaceSelectionView("overview",space.role,space.canManage), "space-directory-open");
       control.dataset.directorySpace = String(space.id);
       if (space.id === selected) control.setAttribute("aria-current", "true");
       const name = document.createElement("strong"), role = document.createElement("small");
