@@ -94,7 +94,6 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     stats={visible:culled.items.length,drawn:culled.items.length,tested:culled.testedObjects,visited:culled.visitedNodes};
     drawMinimap(miniCtx!,mini,map,state.camera,v,p);
     const status=`${Math.round(state.camera.scale*100)}% · Выбрано: ${state.selected.length}`;const display=client?`${status} · ${client.snapshot().status}`:status;if(out.textContent!==display)out.textContent=display;
-    if(client){for(const [,control] of creates)control.disabled=!client.canEdit;refresh.disabled=["loading","pending","revoked"].includes(client.snapshot().status);retry.disabled=client.snapshot().status!=="uncertain";}
     surface.classList.toggle("is-panning",Boolean(state.pan||drag));updateList();
   }
   function schedule(){if(!disposed&&!frame)frame=requestAnimationFrame(paint);}
@@ -110,7 +109,13 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     if(pointerId===undefined||drag?.pointerId!==pointerId)return;const finished=drag;drag=undefined;if(last)finished.last=last;release(pointerId);schedule();
     if(commit&&client?.canEdit&&moved(finished)){let changes:readonly Change[];try{changes=client.previewMove(finished.ids,dragDelta(finished)).changes;}catch{return;}void client.apply(changes);}
   }
+  // Interactive controls reflect authorization and operation state immediately;
+  // canvas paint can be delayed by a busy or background renderer.
+  function updateControls(){
+    if(client){for(const [,control] of creates)control.disabled=!client.canEdit;refresh.disabled=["loading","pending","revoked"].includes(client.snapshot().status);retry.disabled=client.snapshot().status!=="uncertain";}
+  }
   function clientChanged(next:ClientView){
+    updateControls();
     // Clear captures and any previous scope pixels immediately on revoke/load.
     if(!next.scene){endDrag();end();state=interaction(state.camera);labels.clear();rows.replaceChildren();lastKeys="";lastVisible=[];for(const [ctx,canvas] of [[mainCtx!,surface],[miniCtx!,mini]] as const){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);} }
     const newScene=next.scene??emptyScene;
@@ -152,7 +157,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   minus.addEventListener("click",()=>zoom(1/1.25),listener);plus.addEventListener("click",()=>zoom(1.25),listener);fit.addEventListener("click",fitAll,listener);
   list.addEventListener("toggle",()=>{lastKeys="";schedule();},listener);
   rows.addEventListener("click",e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>("button[data-board-object]");const id=b?.dataset.boardObject;if(!id||!scene.get(id))return;state={...state,selected:[id]};schedule();},listener);
-  const unsubscribe=client?.subscribe(clientChanged);
+  const unsubscribe=client?.subscribe(clientChanged);updateControls();
   for(const [kind,control] of creates)control.addEventListener("click",()=>{if(!client?.canEdit)return;endDrag();const selected=state.selected.length===1?scene.get(state.selected[0]):undefined,parent=selected&&(selected.kind==="frame"||selected.kind==="group")?selected.id:undefined;try{const change=client.createAt(kind,state.camera.center,parent);const pending=client.apply([change]);if(client.snapshot().scene?.get(change.id))state={...state,selected:[change.id]};schedule();void pending;}catch{/* invalid candidate */}},listener);
   refresh.addEventListener("click",()=>{endDrag();void client?.load();},listener);retry.addEventListener("click",()=>{void client?.retry();},listener);
   const observer=new ResizeObserver(schedule);observer.observe(stage);schedule();

@@ -31,7 +31,11 @@ window.fixture.startStructural=async()=>{
  async apply(s,req,abort){checkScope(s);requests.push(structuredClone(req));signal=abort;if(mode==="hold")await new Promise(resolve=>release=resolve);if(mode==="conflict")throw new BoardFailure("conflict");if(mode==="deny")throw new BoardFailure("denied");if(abort.aborted)throw new BoardFailure("network");for(const c of req.operations){const old=objects.find(o=>o.id===c.id);if(c.action==="create"?old!==undefined:old?.revision!==c.expectedRevision)throw new BoardFailure("conflict");objects=objects.filter(o=>o.id!==c.id);objects.push({id:c.id,boardId:board,kind:c.kind,parentId:c.parentId??undefined,geometry:{...c.geometry},revision:c.expectedRevision+1});}meta.revision++;return {opId:req.opId,generation:req.generation,seq:meta.revision,targets:req.operations.map(c=>({id:c.id,revision:c.expectedRevision+1,action:c.action==="create"?"created":"updated"}))};}};
  const client=new StructuralBoardClient(scope,transport,()=>id(nextId++),2);if(!await client.load())throw Error("synthetic snapshot failed");
  const structural=mountCanvasPrototype(document.querySelector("#fixture"),client.snapshot().scene,{client,initialCamera:camera()});
- window.structural={client,mounted:structural,baseFrame,baseChild,baseShape,requests,reads,mode(value){mode=value;},release(){mode="";release?.();},aborted:()=>signal?.aborted??false,object(id){return client.snapshot().scene?.get(id);},point(id,dx=5,dy=5){const o=client.snapshot().scene.get(id),s=structural.snapshot();return worldToScreen(s.camera,s.viewport,{x:o.x+dx,y:o.y+dy});}};
+ // Subscribe after mounting: sample the actual DOM in the same notification
+ // turn, before requestAnimationFrame can repair stale controls.
+ const controls=[],controlState=()=>Array.from(document.querySelectorAll(".visual-board-toolbar button[aria-label^=Create]"),b=>b.disabled);
+ client.subscribe(view=>controls.push({status:view.status,disabled:controlState()}));
+ window.structural={client,mounted:structural,baseFrame,baseChild,baseShape,requests,reads,controls,controlState,mode(value){mode=value;},release(){mode="";release?.();},aborted:()=>signal?.aborted??false,object(id){return client.snapshot().scene?.get(id);},point(id,dx=5,dy=5){const o=client.snapshot().scene.get(id),s=structural.snapshot();return worldToScreen(s.camera,s.viewport,{x:o.x+dx,y:o.y+dy});}};
 };
 `,resolveDir:fileURLToPath(new URL("../../web/src/",import.meta.url)),sourcefile:"board-canvas-fixture.ts",loader:"ts"},bundle:true,format:"iife",write:false,platform:"browser"});
 const html=`<!doctype html><meta charset="utf-8"><style>${css}\n#fixture{height:650px;margin:20px;}</style><main id="fixture"></main><script src="/fixture.js"></script>`;
@@ -106,6 +110,7 @@ try{
  await page.evaluate(()=>window.structural.mode("hold"));let p=await editPoint(baseFrame);await page.mouse.move(p.x,p.y);await page.mouse.down();await page.mouse.move(p.x+80,p.y+35,{steps:4});await waitPaint();
  assert.ok(Number.isInteger(await page.evaluate(()=>window.structural.mounted.snapshot().drag)),"selected frame drag captured");assert.equal(await page.evaluate(()=>window.structural.requests.length),0,"preview cannot write before pointerup");
  await page.mouse.up();await page.waitForFunction(()=>window.structural.client.snapshot().status==="pending");
+ assert.deepEqual(await page.evaluate(()=>window.structural.controls.at(-1)),{status:"pending",disabled:[true,true,true]});
  const optimistic=await page.evaluate(id=>window.structural.object(id),baseChild);assert.ok(Math.abs(optimistic.x-startChild.x-80)<1&&Math.abs(optimistic.y-startChild.y-35)<1);
  const command=await page.evaluate(()=>window.structural.requests[0]);assert.equal(command.operations.length,1);assert.equal(command.operations[0].id,baseFrame);assert.equal(command.operations[0].expectedRevision,1);assert.equal(command.baseSeq,1);
  await page.evaluate(()=>window.structural.release());await page.waitForFunction(()=>window.structural.client.snapshot().status==="ready");assert.equal(await page.evaluate(()=>window.structural.client.snapshot().board.revision),2);
@@ -118,11 +123,14 @@ try{
  const creations=await page.evaluate(()=>window.structural.requests.slice(1));assert.deepEqual(creations.map(r=>r.operations[0].kind),["frame","sticky","shape"]);assert.equal(creations[1].operations[0].parentId,creations[0].operations[0].id);assert.equal(creations[2].operations[0].parentId,undefined);assert.equal(await page.evaluate(()=>window.structural.client.snapshot().objects.length),6);
  // Definite conflict restores the prior geometry and disables edits until refresh.
  const beforeConflict=await page.evaluate(id=>window.structural.object(id),baseShape);await page.evaluate(()=>window.structural.mode("conflict"));p=await editPoint(baseShape);await page.mouse.move(p.x,p.y);await page.mouse.down();await page.mouse.move(p.x+40,p.y+20);await page.mouse.up();await page.waitForFunction(()=>window.structural.client.snapshot().status==="conflict");
+ assert.deepEqual(await page.evaluate(()=>window.structural.controls.at(-1)),{status:"conflict",disabled:[true,true,true]});
  const rolledBack=await page.evaluate(id=>window.structural.object(id),baseShape);assert.equal(rolledBack.x,beforeConflict.x);assert.equal(rolledBack.y,beforeConflict.y);assert.equal(await page.getByRole("button",{name:"Create shape"}).isDisabled(),true);
  await page.evaluate(()=>window.structural.mode(""));await page.getByRole("button",{name:"Refresh board"}).click();await page.waitForFunction(()=>window.structural.client.snapshot().status==="ready");
+ assert.deepEqual(await page.evaluate(()=>window.structural.controls.at(-1)),{status:"ready",disabled:[false,false,false]});
  // Revoke while an optimistic creation is awaiting its acknowledgement.
  await page.evaluate(()=>window.structural.mode("hold"));await page.getByRole("button",{name:"Create shape"}).click();await page.waitForFunction(()=>window.structural.client.snapshot().status==="pending");
  await page.evaluate(()=>{window.structural.client.revoke();window.structural.release();});await waitPaint();assert.equal(await page.evaluate(()=>window.structural.aborted()),true);assert.equal(await page.evaluate(()=>window.structural.client.snapshot().status),"revoked");assert.equal(await page.evaluate(()=>window.structural.client.snapshot().objects.length),0);assert.equal(await page.evaluate(()=>window.structural.mounted.snapshot().stats.drawn),0);
+ assert.deepEqual(await page.evaluate(()=>window.structural.controls.at(-1)),{status:"revoked",disabled:[true,true,true]});
  await page.evaluate(()=>window.structural.mounted.dispose());assert.equal(await page.locator(".visual-board-prototype").count(),0);
  assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);console.log("Visual board synthetic structural client paging/create/frame drag/receipt/rollback/revoke PASS");await context.close();
 }finally{await browser.close();}
