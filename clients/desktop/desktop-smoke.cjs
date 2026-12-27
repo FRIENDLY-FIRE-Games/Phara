@@ -163,13 +163,15 @@ async function run(){
     await shell.mouse.move(x,y);await shell.mouse.down();
     // Real held movement inside the grip establishes capture without crossing the
     // guest surface before native acknowledgement. Not a fake pointer event.
-    if(moveHeld)await shell.mouse.move(x+2,y,{steps:2});
+    if(moveHeld)await shell.mouse.move(x+8,y,{steps:3});
     return {origin,box};
   }
   async function waitGesture(){return waitFor(async()=>{const state=await readState(),capture=await shell.evaluate(()=>({ready:document.body.dataset.dockNativeReady,token:document.body.dataset.dockToken,held:document.body.dataset.dockHeld==="true",capture:document.body.dataset.dockCapture}));return state.dragging&&capture.ready==="true"&&capture.held&&capture.capture==="ready"&&state.dragToken===capture.token?capture.token:null;});}
+  const durableLayout=async()=>JSON.parse(await fs.readFile(path.join(profile,"multi-server-v1.json"),"utf8")).servers.find(s=>s.id===alphaState.id).layout;
   let staleReleaseChecked=false;
   async function drag(from,x,y,preview,viaCaption=false){
     if(viaCaption)await shell.evaluate(()=>document.addEventListener("pointerdown",event=>{window.__smokePointerId=event.pointerId;},{once:true,capture:true}));
+    const beforeDurable=await durableLayout();
     const {origin,box}=await pressGrip(from);
     try{
       const token=await waitGesture();
@@ -178,6 +180,10 @@ async function run(){
         await shell.evaluate(()=>window.pharaDesktop.setDrag(false,"11111111-1111-4111-8111-111111111111"));
         assert.equal((await readState()).dragToken,token);
         assert.equal((await readState()).dragging,true);
+        const initial=(await readState()).servers.find(s=>s.id===alphaState.id).geometry;
+        await shell.evaluate(({group,tab,server})=>window.pharaDesktop.previewTab("11111111-1111-4111-8111-111111111111",group,"left",0),{group:initial.primaryGroupId,tab:secondTab.id,server:alphaState.id});
+        await assert.rejects(shell.evaluate(({group,tab,server})=>window.pharaDesktop.moveTab(server,tab,group,"left",0,"11111111-1111-4111-8111-111111111111"),{group:initial.primaryGroupId,tab:secondTab.id,server:alphaState.id}),/invalid-dock/);
+        assert.deepEqual((await readState()).servers.find(s=>s.id===alphaState.id).geometry,initial);
         staleReleaseChecked=true;console.log("PASS stale native drag release cannot cancel a different captured gesture");
       }
       assert.ok(await origin.evaluate(element=>element.isConnected),"native state notification must not detach the captured grip");
@@ -199,11 +205,22 @@ async function run(){
         assert.equal((await readState()).dragToken,token,"crossing title bar must retain the same native drag");console.log("PASS real pointer capture release/recovery across temporarily non-draggable native caption");
       }
       await shell.mouse.move(x,y,{steps:7});
-      if(!await from.getAttribute("data-split-id"))await shell.locator("#drop-preview:not([hidden])").waitFor();
       if(preview)await preview();
+      assert.deepEqual(await durableLayout(),beforeDurable,"provisional drag must not persist layout before release");
     }catch(error){console.error("Drag failure",{from:box,target:{x,y},state:(await readState()).dragging,renderer:JSON.stringify(await pointerDiagnostics())});throw error;}finally{await shell.mouse.up();await origin.dispose();}
   }
   const topGrip=id=>shell.locator(`#tab-strip [data-tab-id="${id}"] .tab-select[data-dock-tab]`);
+  // Idle press and tiny movement must not create native drag or hide views.
+  const initial=await waitGeometry(g=>g.groups.length===1);await assertBounds(initial);
+  const pending=await pressGrip(topGrip(firstTab.id),false);
+  try{
+    await waitFor(()=>shell.evaluate(()=>document.body.dataset.dockCapture==="pending"));
+    await shell.mouse.move(pending.box.x+pending.box.width/2+2,pending.box.y+pending.box.height/2,{steps:2});
+    await new Promise(resolve=>setTimeout(resolve,850));
+    assert.equal((await readState()).dragging,false);assert.equal(await shell.locator("#drop-preview").isVisible(),false);await assertBounds(initial);
+  }finally{await shell.mouse.up();await pending.origin.dispose();}
+  await waitActive(alphaState.id,firstTab.id);await topGrip(secondTab.id).click();await waitActive(alphaState.id,secondTab.id);
+  console.log("PASS stationary hold and 2px movement keep real guest visible; short click switches only");
   // Reproduce a queued native hover after pointerdown through Chromium input,
   // not dispatchEvent. The real held move must revive the same startup token;
   // with no held move it must time out, with no tab/layout mutation.
@@ -212,17 +229,18 @@ async function run(){
     const {origin,box}=await pressGrip(topGrip(secondTab.id),false);
     const x=box.x+box.width/2,y=box.y+box.height/2;
     try{
-      await waitFor(async()=>{const state=await readState();return state.dragging&&state.dragToken;});
+      await waitFor(()=>shell.evaluate(()=>document.body.dataset.dockCapture==="pending"));
+      assert.equal((await readState()).dragging,false);
       await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",button:"none",buttons:0,x:x+1,y});
       await waitFor(()=>shell.evaluate(()=>JSON.parse(document.body.dataset.dockTrace||"[]").some(item=>item.event==="unheld-move"&&!item.held)));
       assert.equal(await shell.locator("#drop-preview").isVisible(),false);
       if(recover){
-        await shell.mouse.move(x+2,y,{steps:2});await waitGesture();
+        await shell.mouse.move(x+8,y,{steps:3});await waitGesture();
         assert.ok(await shell.evaluate(()=>JSON.parse(document.body.dataset.dockTrace||"[]").some(item=>item.event==="capture-recovered")));
         await shell.keyboard.press("Escape");
       }else{
+        await waitFor(()=>shell.evaluate(()=>document.body.dataset.dockCancelReason==="capture-timeout"));
         await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
-        assert.equal(await shell.evaluate(()=>document.body.dataset.dockCancelReason),"capture-timeout");
       }
     }catch(error){console.error("Unheld startup failure",JSON.stringify(await pointerDiagnostics()));throw error;}finally{await shell.mouse.up();await origin.dispose();}
     await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
@@ -236,7 +254,7 @@ async function run(){
   try{
     await waitGesture();
     const x=ambiguousGrip.x+ambiguousGrip.width/2+20,y=ambiguousGrip.y+ambiguousGrip.height/2+45;
-    await shell.mouse.move(x,y,{steps:5});await shell.locator("#drop-preview:not([hidden])").waitFor();
+    await shell.mouse.move(x,y,{steps:5});await waitLiveGeometry(g=>g.groups.length===2);
     await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",button:"none",buttons:0,x:x+2,y});
     await waitFor(()=>shell.evaluate(()=>document.body.dataset.dockCapture==="recovering"));
     assert.equal(await shell.locator("#drop-preview").isVisible(),false);
@@ -251,32 +269,34 @@ async function run(){
   await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
   console.log("PASS native queued unheld startup recovery/timeout and normal grip click");
   // Escape cancels a real held gesture and restores guests/window movement.
+  const beforeEscape=await durableLayout();
   const {origin:cancelOrigin,box:cancelGrip}=await pressGrip(topGrip(secondTab.id));
   try{
     await waitGesture();
     await shell.mouse.move(cancelGrip.x+cancelGrip.width/2+20,cancelGrip.y+cancelGrip.height/2+45,{steps:5});
-    await shell.locator("#drop-preview:not([hidden])").waitFor();
+    await waitLiveGeometry(g=>g.groups.length===2);
     await shell.keyboard.press("Escape");
     assert.equal(await shell.evaluate(()=>document.body.dataset.dockCancelReason),"escape");
   }catch(error){console.error("Escape gesture failure",{box:cancelGrip,state:(await readState()).dragging,renderer:JSON.stringify(await pointerDiagnostics())});throw error;}finally{await shell.mouse.up();await cancelOrigin.dispose();}
   await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
   assert.equal(await shell.locator("#drop-preview").isVisible(),false);
   assert.equal(await shell.locator("#title-drag-space").evaluate(element=>getComputedStyle(element).getPropertyValue("-webkit-app-region")),"drag");
-  console.log("PASS Escape cancels a real held tab gesture without moving its layout");
+  assert.deepEqual(await durableLayout(),beforeEscape);
+  console.log("PASS Escape cancels a real held tab gesture without moving or persisting its layout");
   const firstBox=await shell.locator(`#tab-strip [data-tab-id="${firstTab.id}"]`).boundingBox();
-  await drag(topGrip(secondTab.id),firstBox.x+2,firstBox.y+firstBox.height/2,async()=>assert.ok(await shell.locator("#drop-preview.insert").isVisible()));
+  await drag(topGrip(secondTab.id),firstBox.x+2,firstBox.y+firstBox.height/2,async()=>{const live=await waitLiveGeometry(g=>orderIs(g,[secondTab.id,firstTab.id]));await assertBounds(live);assert.ok(await shell.locator("#drop-preview.insert").isVisible());});
   await waitGeometry(g=>orderIs(g,[secondTab.id,firstTab.id]));
   // The keyboard/menu reorder path is equally real and must preserve both live pages.
   await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator("#layout-later").click();await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
-  async function assertBounds(geometry){
+  async function assertBounds(geometry,pairs=[[firstTab,first],[secondTab,second]]){
     const viewData=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children.filter(v=>v.webContents).map(v=>({id:v.webContents.id,bounds:v.getBounds(),visible:v.getVisible()})));
-    for(const [tab,guest] of [[firstTab,first],[secondTab,second]]){const pane=geometry.panes.find(item=>item.activeTabId===tab.id);const view=viewData.find(item=>item.id===guest.id);assert.ok(view,"existing guest view retained");if(pane){assert.deepEqual(view.bounds,pane.content);assert.equal(view.visible,true);}else assert.equal(view.visible,false);}
+    for(const [tab,guest] of pairs){const pane=geometry.panes.find(item=>item.activeTabId===tab.id);const view=viewData.find(item=>item.id===guest.id);assert.ok(view,"existing guest view retained");if(pane){assert.deepEqual(view.bounds,pane.content);assert.equal(view.visible,true);}else assert.equal(view.visible,false);}
   }
-  async function dockEdge(edge,tabId=secondTab.id){
+  async function dockEdge(edge,tabId=secondTab.id,pairs){
     const before=await waitGeometry(g=>g.groups.length===1),r=before.panes[0].rect;
     const x=edge==="left"?r.x+12:edge==="right"?r.x+r.width-12:r.x+r.width/2;
     const y=edge==="top"?r.y+12:edge==="bottom"?r.y+r.height-12:r.y+r.height/2;
-    await drag(topGrip(tabId),x,y,async()=>assert.ok(await shell.locator("#drop-preview:not(.blocked)").isVisible()),edge==="top");
+    await drag(topGrip(tabId),x,y,async()=>{const live=await waitLiveGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));assert.equal(live.splitters[0].axis,edge==="left"||edge==="right"?"x":"y");await assertBounds(live,pairs);assert.equal(await shell.locator("#drop-preview").isVisible(),false);},edge==="top");
     const after=await waitGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));
     const pane=after.panes.find(p=>p.activeTabId===tabId),other=after.panes.find(p=>p!==pane);
     assert.equal(await shell.locator("#title-drag-space").evaluate(element=>getComputedStyle(element).getPropertyValue("-webkit-app-region")),"drag","native window drag must be restored after tab drop");
@@ -337,7 +357,7 @@ async function run(){
     docked=await dockEdge(edge);await assertBounds(docked);
     const targetPane=docked.panes.find(p=>p.primary),rect=targetPane.content;
     // Drop in the centre of the primary pane to merge the groups (not close either document).
-    await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-select[data-dock-tab]`),rect.x+rect.width/2,rect.y+rect.height/2,async()=>assert.match(await shell.locator("#drop-preview").textContent(),/Объединить/));
+    await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-select[data-dock-tab]`),rect.x+rect.width/2,rect.y+rect.height/2,async()=>{await waitLiveGeometry(g=>g.groups.length===1);assert.equal(await shell.locator("#drop-preview").isVisible(),false);});
     await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
   }
   await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator('[data-dock-placement="right"]').click();
@@ -366,7 +386,7 @@ async function run(){
   const jar=await app.evaluate(async({webContents},ids)=>{const out=[];for(const id of ids){const c=webContents.fromId(id);out.push((await c.session.cookies.get({name:"__Host-phara_session"})).map(x=>x.value));}return out;},[second.id,beta.id]);assert.deepEqual(jar,[[tokenA],[tokenB]]);
   await shell.locator("#add-tab").click();const withThird=await waitGeometry(g=>g.groups.length===1&&topOrder(g).length===2);const thirdTab=topOrder(withThird)[1];
   const third=(await guestFor(a,2)).find(g=>g.id!==second.id);await waitFor(()=>guestEval(third.id,"window.__bridge"));
-  const retainedLayout=await dockEdge("bottom",thirdTab);assert.equal(retainedLayout.groups.length,2);
+  const retainedLayout=await dockEdge("bottom",thirdTab,[[secondTab,second],[{id:thirdTab},third]]);assert.equal(retainedLayout.groups.length,2);
   const betaState=(await readState()).servers.find(s=>s.origin===b);await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Beta"}).click();await waitActive(betaState.id,betaState.activeTabId);
   // Restart using only safe workspace routes and retained independent profiles.
   console.log("Restarting isolated Electron");await app.close();app=await launch();shell=await app.firstWindow({timeout:15000});shell.setDefaultTimeout(8000);await waitFor(async()=>await shell.locator("#server-name").textContent()==="Beta");const restoredBeta=(await guestFor(b,1))[0];await waitFor(()=>guestEval(restoredBeta.id,"window.__bridge"));const restored=await readState();assert.equal(restored.servers.length,2);assert.equal(restored.servers.find(s=>s.origin===a).tabs.length,2);

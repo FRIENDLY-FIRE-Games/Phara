@@ -1,4 +1,4 @@
-const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol,shell,desktopCapturer}=require("electron");
+const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol,shell,desktopCapturer,powerMonitor}=require("electron");
 const fs=require("node:fs/promises");
 const path=require("node:path");
 const {spawn}=require("node:child_process");
@@ -23,7 +23,7 @@ const currentVersion=app.getVersion(), currentBuild=Number(currentVersion.split(
 const HEADER=46, LEAVE_TIMEOUT=60000;
 const OVERLAY={dark:{color:"#17191d",symbolColor:"#f4f1ed",height:HEADER},light:{color:"#f7f6f3",symbolColor:"#292621",height:HEADER}};
 const profiles=new Map(), entries=new Map(), guestIds=new Map(), validated=new Set(), checkingRegistered=new Map(), epochs=new Map();
-let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, liveResize=null, shellTheme="dark";
+let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, dragScope=null, liveResize=null, liveTab=null, shellTheme="dark";
 
 function activeServer(){return registry?.get(registry.state.activeServerId);}
 function activeModel(){const server=activeServer();return {server,tab:registry?.tab(server,server?.activeTabId)};}
@@ -32,7 +32,7 @@ function epoch(server){return epochs.get(server.id)||0;}
 function setError(error){errorCode=typeof error==="string"?error:cleanText(error?.message,150)||"operation-failed";notify();}
 function geometryFor(server){
   if(!server||!window||window.isDestroyed())return null;
-  const [width,height]=window.getContentSize();return Dock.computeLayout(liveResize?.server===server?liveResize.layout:server.layout,width,height,HEADER,server.activeTabId);
+  const [width,height]=window.getContentSize();return Dock.computeLayout(liveResize?.server===server?liveResize.layout:liveTab?.server===server&&liveTab.layout?liveTab.layout:server.layout,width,height,HEADER,server.activeTabId);
 }
 const badgePoller=new UnreadBadges(fetchUnread,()=>notify());
 let badgeWake=null,lastBadgeWake=0;
@@ -147,7 +147,7 @@ function layout(){
   const visiblePanes=new Map((geometry?.panes||[]).filter(pane=>pane.activeTabId).map(pane=>[pane.activeTabId,pane]));
   for(const entry of entries.values()){
     const pane=entry.server===server?visiblePanes.get(entry.tab.id):undefined;
-    const visible=!panelOpen&&(!dragging||Boolean(liveResize))&&Boolean(pane)&&!entry.error;
+    const visible=!panelOpen&&Boolean(pane)&&!entry.error;
     if(pane){const old=entry.view.getBounds(),next=pane.content;if(old.x!==next.x||old.y!==next.y||old.width!==next.width||old.height!==next.height)entry.view.setBounds(next);}
     if(entry.view.getVisible()!==visible){if(!visible)revokeNativeVoice(entry);entry.view.setVisible(visible);}
   }
@@ -159,15 +159,18 @@ function hydrateVisible(server){
     if(pane.activeTabId&&!entries.has(pane.activeTabId)){const tab=registry.tab(server,pane.activeTabId);if(tab)openView(server,tab);}
   }
 }
-function stopDrag(){dragging=false;dragToken=null;liveResize=null;clearTimeout(dragTimer);dragTimer=undefined;}
-function setDrag(value,token,splitId){
+function stopDrag(){dragging=false;dragToken=null;dragScope=null;liveResize=null;liveTab=null;clearTimeout(dragTimer);dragTimer=undefined;}
+function dragValid(token){return dragging&&dragToken===token&&dragScope?.server===activeServer()&&dragScope.epoch===epoch(dragScope.server)&&dragScope.account===activeEntry()?.context?.accountId&&dragScope.signedIn===activeEntry()?.context?.signedIn;}
+function cancelDrag(){if(dragging){stopDrag();layout();notify();}}
+function setDrag(value,token,splitId,tabId){
   // A cancelled or completed older gesture must never reveal native guests
   // under the pointer of a newer gesture.
   if(!value&&dragToken!==token)return;
   stopDrag();
   if(value){
-    dragging=true;dragToken=token;
+    dragging=true;dragToken=token;const active=activeServer();dragScope={server:active,epoch:epoch(active),account:activeEntry()?.context?.accountId,signedIn:activeEntry()?.context?.signedIn};
     if(splitId){const server=activeServer();if(!geometryFor(server).splitters.some(item=>item.id===splitId)){stopDrag();throw new Error("unknown-split");}liveResize={server,splitId,layout:structuredClone(server.layout)};}
+    else {const server=activeServer();if(!Dock.groupForTab(server.layout,tabId)){stopDrag();throw new Error("unknown-tab");}liveTab={server,tabId,layout:null};}
     dragTimer=setTimeout(()=>{if(dragToken===token){stopDrag();layout();notify();}},60000);
   }
   layout();notify();
@@ -271,27 +274,39 @@ async function prepareEntries(list){
   layout();notify();await persist();return true;
 }
 function invalidateServer(server,source){
+  if(dragScope?.server===server)cancelDrag();
   epochs.set(server.id,epoch(server)+1);
   if(updater?.server===server)updater.controller.abort(new Error("session-expired"));
   registry.clearServerDisplay(server);
   for(const item of entries.values())if(item.server===server){revokeNativeVoice(item);item.context={signedIn:false};if(item!==source)sendTo(item,"phara:session-invalidated");}
   persistContext();notify();
 }
-async function runExclusive(action){
+async function runExclusive(action,keepDrag=false){
   if(busy||closing)throw new Error("busy");
-  busy=true;errorCode="";notify();
+  if(!keepDrag)cancelDrag();busy=true;errorCode="";notify();
   try{return await action();}
   catch(error){setError(error);throw error;}
-  finally{busy=false;prepareFocus=false;layout();notify();}
+  finally{if(keepDrag)stopDrag();busy=false;prepareFocus=false;layout();notify();}
 }
 function shellHandler(channel,handler){ipcMain.handle(`phara-shell:${channel}`,async(event,...args)=>{verifyShell(event,window?.webContents);return handler(...args);});}
 
 shellHandler("state",()=>state());
 shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");if(prepareFocus&&open)return;if(open)stopDrag();panelOpen=open;layout();});
-shellHandler("drag",(value,token,splitId)=>{if(typeof value!=="boolean"||!uuid(token)||(splitId!==undefined&&!uuid(splitId)))throw new Error("invalid-dock");if(value&&(busy||closing||panelOpen||!activeServer()))throw new Error("busy");setDrag(value,token,splitId);});
+shellHandler("drag",(value,token,splitId,tabId)=>{if(typeof value!=="boolean"||!uuid(token)||(splitId!==undefined&&!uuid(splitId))||(tabId!==undefined&&!uuid(tabId))||(value&&Boolean(splitId)===Boolean(tabId)))throw new Error("invalid-dock");if(value&&(dragging||busy||closing||panelOpen||!activeServer()))throw new Error("busy");setDrag(value,token,splitId,tabId);});
 shellHandler("preview-split",(token,ratio)=>{
-  if(!liveResize||dragToken!==token||liveResize.server!==activeServer()||busy||closing)return;
+  if(!liveResize||!dragValid(token)||liveResize.server!==activeServer()||busy||closing)return;
   Dock.resizeSplit(liveResize.layout,liveResize.splitId,ratio,geometryFor(liveResize.server));layout();notify();
+});
+shellHandler("preview-tab",(token,targetId,placement,index)=>{
+  if(!liveTab||!dragValid(token)||liveTab.server!==activeServer()||busy||closing)return;
+  if(targetId===null){liveTab.layout=null;layout();notify();return;}
+  if(!uuid(targetId))throw Error("invalid-dock");
+  const {server,tabId}=liveTab;
+  const next=Dock.moveTab(server.layout,tabId,targetId,placement,index);
+  const [width,height]=window.getContentSize();if(placement!=="center"&&!Dock.fits(next,width,height-HEADER)){liveTab.layout=null;layout();notify();return;}
+  // Reordering a background tab in its own strip must not switch the live page.
+  const original=Dock.groupForTab(server.layout,tabId);if(placement==="center"&&original.id===targetId)Dock.groupById(next,targetId).activeTabId=original.activeTabId;
+  liveTab.layout=next;hydrateVisible(server);layout();notify();
 });
 shellHandler("probe",async raw=>runExclusive(async()=>{
   const info=await probeServer(raw);const token=randomUUID();pendingProbe={...info,token,expires:Date.now()+120000};return {token,origin:info.origin,name:info.name};
@@ -309,17 +324,21 @@ shellHandler("add-tab",id=>runExclusive(async()=>{
   const server=serverFor(id);if(entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
   const tab=registry.addTab(server);await activate(server,tab);
 }));
-shellHandler("move-tab",(serverId,tabId,targetId,placement,index)=>runExclusive(async()=>{
+shellHandler("move-tab",(serverId,tabId,targetId,placement,index,token)=>{
+  if(token!==undefined&&(!dragValid(token)||liveTab?.tabId!==tabId||liveTab.server.id!==serverId)||token===undefined&&dragging)throw Error("invalid-dock");
+  return runExclusive(async()=>{
   const server=serverFor(serverId),tab=tabFor(server,tabId);if(server!==activeServer())throw new Error("invalid-dock");
   if(!entries.has(tab.id)&&entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
   const next=Dock.moveTab(server.layout,tab.id,targetId,placement,index);
   const [width,height]=window.getContentSize();if(placement!=="center"&&!Dock.fits(next,width,height-HEADER))throw new Error("dock-small-window");
-  server.layout=next;await activate(server,tab);
-}));
-shellHandler("resize-split",(serverId,id,ratio)=>runExclusive(async()=>{
+  server.layout=next;if(token!==undefined)stopDrag();await activate(server,tab);
+},token!==undefined);});
+shellHandler("resize-split",(serverId,id,ratio,token)=>{
+  if(token!==undefined&&(!dragValid(token)||liveResize?.splitId!==id||liveResize.server.id!==serverId)||token===undefined&&dragging)throw Error("invalid-dock");
+  return runExclusive(async()=>{
   const server=serverFor(serverId);if(server!==activeServer())throw new Error("invalid-dock");
-  Dock.resizeSplit(server.layout,id,ratio,geometryFor(server));await persist();layout();notify();
-}));
+  Dock.resizeSplit(server.layout,id,ratio,geometryFor(server));if(token!==undefined)stopDrag();await persist();layout();notify();
+},token!==undefined);});
 shellHandler("close-tab",(id,tabId)=>runExclusive(async()=>{
   const server=serverFor(id),tab=tabFor(server,tabId),entry=entries.get(tab.id);
   const original=currentFocus();
@@ -372,6 +391,7 @@ ipcMain.on("phara:tab-context",(event,input)=>{
   const imageChanged=entry.context?.emojiPNG!==context.emojiPNG;
   const identityChanged=entry.context?.accountId!==context.accountId||entry.context?.signedIn!==context.signedIn;
   if(entry.context?.signedIn&&context.signedIn&&entry.context.accountId&&context.accountId&&entry.context.accountId!==context.accountId)invalidateServer(entry.server,entry);
+  if(identityChanged&&entry===activeEntry())cancelDrag();
   entry.context=context;if(!context.signedIn){revokeNativeVoice(entry);}
   // While signed out preserve the last safe workspace route for re-login; the displayed tab is still a login tab.
   const title=context.signedIn?(context.title||"Новое пространство"):"Вход",emoji=context.signedIn?context.emoji:"";
@@ -499,6 +519,8 @@ async function createWindow(){
   Menu.setApplicationMenu(null);configureNavigation(window.webContents,url=>url===SHELL_URL);
   const badgeTimer=setInterval(()=>{notify();void badgePoller.poll();},15000);badgeTimer.unref();
   window.on("focus",()=>{badgePoller.sync(badgeScopes());void badgePoller.poll();});window.once("closed",()=>{clearInterval(badgeTimer);clearTimeout(badgeWake);badgeWake=null;badgePoller.sync([]);});
+  powerMonitor.on("suspend",cancelDrag);window.once("closed",()=>powerMonitor.removeListener("suspend",cancelDrag));
+  window.on("minimize",cancelDrag);
   window.on("resize",()=>{if(!busy&&!dragging&&!panelOpen)hydrateVisible(activeServer());layout();notify();});window.on("close",event=>void closeWindow(event));
   await window.loadURL(SHELL_URL);
   const {server,tab}=activeModel();
