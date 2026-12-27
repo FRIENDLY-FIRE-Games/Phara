@@ -3,7 +3,7 @@ pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal()
 if (providers.gradleProperty("pharaVoiceExperiment").orNull != "true") error("Explicit -PpharaVoiceExperiment=true required")
 val reviewOnly = providers.gradleProperty("pharaVoiceDependencyReviewOnly").orNull == "true"
 if (reviewOnly) {
-    require(gradle.startParameter.taskNames.isNotEmpty() && gradle.startParameter.taskNames.all { it.removePrefix(":") in setOf("dependencies", "help") }) { "Dependency review may not build or execute the SDK" }
+    require(gradle.startParameter.taskNames.isNotEmpty() && gradle.startParameter.taskNames.all { it.removePrefix(":") in setOf("dependencies", "help", "pharaDependencyInventory") }) { "Dependency review may not build or execute the SDK" }
 } else {
     require(file("gradle/verification-metadata.xml").isFile && file("gradle.lockfile").isFile) { "Reviewed SHA-256 verification metadata and dependency lock required" }
     require(gradle.startParameter.dependencyVerificationMode.name == "STRICT" && gradle.startParameter.writeDependencyVerifications.isEmpty() && gradle.startParameter.lockedDependenciesToUpdate.isEmpty()) { "Strict verification without auto-updating reviewed dependencies required" }

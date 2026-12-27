@@ -1,0 +1,98 @@
+name: Phara Android voice SDK experiment (hosted, isolated)
+on:
+  pull_request:
+    branches: [main]
+    paths: ['clients/android/voice-experimental/**', '.github/workflows/android-voice-sdk-experiment.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-voice-sdk:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Require reviewed exact public audioswitch artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=clients/android/voice-experimental
+          version=039a35aefab7747c557242fa216c9ea11743b604
+          pin="$root/audioswitch.reviewed.sha256"
+          [[ -f "$pin" ]] || { echo '::error::Exact audioswitch AAR/POM independently reviewed SHA-256 pins required; no SDK compilation attempted'; exit 1; }
+          python3 - "$pin" "$version" <<'PY'
+          import pathlib,re,sys
+          lines=pathlib.Path(sys.argv[1]).read_text(encoding='ascii').splitlines()
+          expected={f'audioswitch-{sys.argv[2]}.{ext}' for ext in ('aar','pom')}
+          names=[]
+          for line in lines:
+              m=re.fullmatch(r'([a-f0-9]{64})  ([a-z0-9.-]+)',line)
+              if not m: raise SystemExit('invalid reviewed artifact pin')
+              names.append(m[2])
+          if len(names)!=2 or set(names)!=expected: raise SystemExit('incorrect reviewed artifact inventory')
+          PY
+          repo="$RUNNER_TEMP/reviewed-audioswitch-maven"
+          dest="$repo/com/github/davidliu/audioswitch/$version"
+          mkdir -p "$dest"
+          # Explicit exact HTTPS artifacts only, no redirect or general JitPack repository.
+          for ext in aar pom; do
+            name="audioswitch-$version.$ext"
+            curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 120 --max-filesize 33554432 \
+              "https://jitpack.io/com/github/davidliu/audioswitch/$version/$name" -o "$dest/$name"
+          done
+          (cd "$dest" && sha256sum --strict -c "$GITHUB_WORKSPACE/$pin")
+          echo "PHARA_AUDIO_REPO=$repo" >> "$GITHUB_ENV"
+      - name: Prepare pinned hosted Gradle and Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/voice-gradle-home" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - name: Resolve inventory or strictly compile the SDK
+        id: experiment
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=clients/android/voice-experimental
+          args=(--no-daemon -p "$root" -PpharaVoiceExperiment=true "-PverifiedAudioswitchRepo=$PHARA_AUDIO_REPO")
+          verified="$root/gradle/verification-metadata.xml"
+          locked="$root/gradle.lockfile"
+          if [[ ! -e "$verified" && ! -e "$locked" ]]; then
+            gradle "${args[@]}" -PpharaVoiceDependencyReviewOnly=true --write-verification-metadata sha256,pgp --write-locks pharaDependencyInventory
+            test -s "$verified" && test -s "$locked"
+            echo 'inventory=true' >> "$GITHUB_OUTPUT"
+            echo '::notice::Dependency inventory only; independent review required. No SDK compilation performed.'
+          elif [[ -s "$verified" && -s "$locked" ]]; then
+            gradle "${args[@]}" --dependency-verification strict pharaDependencyInventory
+            gradle "${args[@]}" --offline --dependency-verification strict testDebugUnitTest assembleDebug
+            test -s "$root/build/outputs/aar/voice-experimental-debug.aar" || test -s "$root/build/outputs/aar/PharaVoiceExperimental-debug.aar"
+            git diff --exit-code -- "$verified" "$locked"
+            echo '::notice::Strict SDK AAR compilation and synthetic JVM tests passed; not an installed app/media test.'
+          else
+            echo '::error::Partial or empty dependency review state; no SDK build attempted'; exit 1
+          fi
+      - name: Upload candidate dependency inventory for manual review only
+        if: steps.experiment.outputs.inventory == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-voice-dependency-review-candidate
+          path: |
+            clients/android/voice-experimental/gradle/verification-metadata.xml
+            clients/android/voice-experimental/gradle.lockfile
+          if-no-files-found: error
+          retention-days: 7
+      - name: Block merge until independent review and actual SDK compile
+        if: steps.experiment.outputs.inventory == 'true'
+        run: |
+          echo '::error::Dependency inventory is not compilation or approval. Review lock and verification files and rerun strict CI.'
+          exit 1

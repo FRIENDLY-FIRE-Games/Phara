@@ -6,7 +6,7 @@ android {
     namespace = "games.friendlyfire.phara.voiceexperiment"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
-    defaultConfig { minSdk = 26; targetSdk = 36 }
+    defaultConfig { minSdk = 28; targetSdk = 36 }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     sourceSets.getByName("main").java.apply {
         srcDir("../app/src/main/java")
@@ -26,4 +26,18 @@ dependencies {
 dependencyLocking {
     lockAllConfigurations()
     if (providers.gradleProperty("pharaVoiceDependencyReviewOnly").orNull != "true") lockMode.set(org.gradle.api.artifacts.dsl.LockMode.STRICT)
+}
+
+// Resolve metadata AND real artifact files for independently reviewed locks/checksums.
+// This does not assemble, install, execute SDK code, or access any device.
+tasks.register("pharaDependencyInventory") {
+    doLast {
+        fun resolveConfigurations(configurations: org.gradle.api.artifacts.ConfigurationContainer) {
+            configurations.filter { it.isCanBeResolved }.sortedBy { it.name }.forEach { configuration ->
+                configuration.resolve()
+            }
+        }
+        resolveConfigurations(buildscript.configurations)
+        resolveConfigurations(configurations)
+    }
 }

@@ -17,6 +17,7 @@ import io.livekit.android.events.collect
 import io.livekit.android.room.Room
 import io.livekit.android.room.network.DefaultReconnectPolicy
 import io.livekit.android.room.track.RemoteAudioTrack
+import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.screencapture.ScreenCaptureParams
 import io.livekit.android.util.LoggingLevel
@@ -84,15 +85,16 @@ internal class VoiceSdkPublisher(
                     room=sdk
                     events=workers.launch { sdk.events.collect { event -> when(event){
                         is RoomEvent.Disconnected,is RoomEvent.Reconnecting -> revoke()
+                        is RoomEvent.TrackPublished -> (event.publication as? RemoteTrackPublication)?.let(::subscribeAuthorized)
                         is RoomEvent.TrackSubscribed -> applyRemoteAudio(sdk)
                         else -> Unit
                     } } }
-                    withTimeout(15_000){sdk.connect(entry.signalUrl,entry.token,ConnectOptions(autoSubscribe=true,audio=false,video=false,singlePeerConnection=false))}
+                    withTimeout(15_000){sdk.connect(entry.signalUrl,entry.token,ConnectOptions(autoSubscribe=false,audio=false,video=false,singlePeerConnection=false))}
                     if(closed.get()||sdk.state!=Room.State.CONNECTED||sdk.localParticipant.identity?.value!=entry.participant)throw IOException("voice-peer-unconfirmed")
                     // Server checks actual ACTIVE participant, not just SDK signalling success. No published source until this lease exists.
                     val observation=withContext(Dispatchers.IO){VoiceSdkCallControl.refresh(entry,source,true,false,SystemClock::elapsedRealtime)}?:throw IOException("voice-peer-unconfirmed")
                     if(closed.get()||!VoiceSdkCallControl.current(entry,source))throw IOException("voice-scope-ended")
-                    authenticated=observation;adminMuted=observation.view().adminMuted();applyRemoteAudio(sdk);emit();startMonitor(entry,sdk)
+                    authenticated=observation;adminMuted=observation.view().adminMuted();subscribeAfterProof(sdk);applyRemoteAudio(sdk);emit();startMonitor(entry,sdk)
                 }catch(_:Exception){revoke()}
             }
         }
@@ -155,7 +157,18 @@ internal class VoiceSdkPublisher(
     }
     /** Listener-local actual SDK remote audio, capped 100 until amplification and limiter verified. */
     fun setGain(participantId:String,percent:Int){main();if(!fresh()||!participantId.matches(Regex("p-[a-f0-9]{32}"))||room?.remoteParticipants?.keys?.none{it.value==participantId}!=false)return;gains[participantId]=percent.coerceIn(0,100);room?.let(::applyRemoteAudio)}
-    fun deafen(value:Boolean){main();workers.launch{serial.withLock{val sdk=room?:return@withLock;if(!fresh())return@withLock;deafened=value;if(value)stopTrack(sdk,Track.Source.MICROPHONE);applyRemoteAudio(sdk);emit()}}}
+    fun deafen(value:Boolean){main();workers.launch{serial.withLock{val sdk=room?:return@withLock;if(!fresh())return@withLock;deafened=value;if(value)stopTrack(sdk,Track.Source.MICROPHONE);applyRemoteAudio(sdk);for(person in sdk.remoteParticipants.values)for(publication in person.trackPublications.values){val remote=publication as? RemoteTrackPublication?:continue;if(remote.kind==Track.Kind.AUDIO)subscribeAuthorized(remote)};emit()}}}
+    // Auto-subscribe is off during signaling. Only a fresh server ACTIVE lease
+    // admits actual inbound tracks; the SDK starts audio before TrackSubscribed.
+    private fun subscribeAuthorized(publication:RemoteTrackPublication){
+        if(!fresh())return
+        try{publication.setSubscribed(publication.kind!=Track.Kind.AUDIO||!deafened)}catch(_:Exception){revoke()}
+    }
+    private fun subscribeAfterProof(sdk:Room){
+        for(person in sdk.remoteParticipants.values)for(publication in person.trackPublications.values){
+            (publication as? RemoteTrackPublication)?.let(::subscribeAuthorized)
+        }
+    }
     private fun applyRemoteAudio(sdk:Room){try{for((identity,person) in sdk.remoteParticipants)for(publication in person.trackPublications.values){val track=publication.track as? RemoteAudioTrack?:continue;track.setVolume(if(deafened||!fresh())0.0 else (gains[identity.value]?:100)/100.0)};gains.keys.retainAll(sdk.remoteParticipants.keys.map{it.value}.toSet())}catch(_:Exception){revoke()}}
     private fun foreground():Boolean=runCatching{source.foreground(target)}.getOrDefault(false)
     /** Native Activity calls immediately when backgrounded. Only actual explicitly published screen and SDK-owned visible FGS may survive; no background mic/camera. */
