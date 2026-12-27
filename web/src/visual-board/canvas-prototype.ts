@@ -85,19 +85,25 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     surface.classList.toggle("is-panning",Boolean(state.pan));updateList();
   }
   function schedule(){if(!disposed&&!frame)frame=requestAnimationFrame(paint);}
-  function point(event:MouseEvent):Point{const r=surface.getBoundingClientRect();return {x:event.clientX-r.left,y:event.clientY-r.top};}
+  function inputFrame(event:MouseEvent):{point:Point;viewport:Viewport}|undefined{
+    const rect=surface.getBoundingClientRect();if(rect.width<1||rect.height<1)return;
+    // Use one geometry sample for pointer coordinates AND viewport center;
+    // ResizeObserver/rAF may not have painted the latest layout yet.
+    return {point:{x:event.clientX-rect.left,y:event.clientY-rect.top},viewport:{width:rect.width,height:rect.height}};
+  }
   function end(pointerId=state.pan?.pointerId){if(pointerId===undefined||state.pan?.pointerId!==pointerId)return;state=pointerEnd(state,pointerId);try{if(surface.hasPointerCapture(pointerId))surface.releasePointerCapture(pointerId);}catch{/* pointer already released */}schedule();}
   const listener={signal:abort.signal};
   surface.addEventListener("pointerdown",e=>{
-    const previous=state;state=pointerStart(state,scene,v,{pointerId:e.pointerId,button:e.button,point:point(e),space,shift:e.shiftKey});if(state===previous)return;
+    const input=inputFrame(e);if(!input)return;v=input.viewport;
+    const previous=state;state=pointerStart(state,scene,v,{pointerId:e.pointerId,button:e.button,point:input.point,space,shift:e.shiftKey});if(state===previous)return;
     e.preventDefault();surface.focus({preventScroll:true});
     if(state.pan){try{surface.setPointerCapture(e.pointerId);}catch{end(e.pointerId);}}
     schedule();
   },listener);
-  surface.addEventListener("pointermove",e=>{if(state.pan?.pointerId!==e.pointerId)return;if(e.buttons===0){end(e.pointerId);return;}state=pointerMove(state,e.pointerId,point(e));schedule();},listener);
+  surface.addEventListener("pointermove",e=>{if(state.pan?.pointerId!==e.pointerId)return;if(e.buttons===0){end(e.pointerId);return;}const input=inputFrame(e);if(!input)return;v=input.viewport;state=pointerMove(state,e.pointerId,input.point);schedule();},listener);
   for(const event of ["pointerup","pointercancel","lostpointercapture"] as const)surface.addEventListener(event,e=>end(e.pointerId),listener);
   surface.addEventListener("auxclick",e=>{if(e.button===1)e.preventDefault();},listener);
-  surface.addEventListener("wheel",e=>{e.preventDefault();state={...state,camera:wheelZoom(state.camera,v,point(e),e.deltaY,e.deltaMode as 0|1|2)};schedule();},{signal:abort.signal,passive:false});
+  surface.addEventListener("wheel",e=>{const input=inputFrame(e);if(!input)return;e.preventDefault();v=input.viewport;state={...state,camera:wheelZoom(state.camera,v,input.point,e.deltaY,e.deltaMode as 0|1|2)};schedule();},{signal:abort.signal,passive:false});
   function zoom(factor:number){state={...state,camera:zoomCamera(state.camera,v,{x:v.width/2,y:v.height/2},state.camera.scale*factor)};schedule();}
   function fitAll(){end();state={...state,camera:fitCamera(extent,v)};schedule();}
   surface.addEventListener("keydown",e=>{

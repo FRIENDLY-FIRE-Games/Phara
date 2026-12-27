@@ -59,9 +59,22 @@ try{
  await canvas.focus();await page.keyboard.down("Space");await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+50,y,{steps:2});
  const spaceId=(await snap()).pan;assert.ok(Number.isInteger(spaceId));assert.ok(await canvas.evaluate((el,p)=>el.hasPointerCapture(p),spaceId));
  await page.keyboard.up("Space");await canvas.evaluate((el,p)=>el.dispatchEvent(new PointerEvent("pointercancel",{pointerId:p})),spaceId);await page.mouse.up();assert.equal((await snap()).pan,undefined);assert.equal(await canvas.evaluate((el,p)=>el.hasPointerCapture(p),spaceId),false);
- // Wheel zoom anchors world point at selected cursor; keyboard only on canvas.
- await page.mouse.move(x,y);const first=await snap();const anchored=(s)=>({x:s.camera.center.x+(x-box.x-s.viewport.width/2)/s.camera.scale,y:s.camera.center.y+(y-box.y-s.viewport.height/2)/s.camera.scale});const anchor=anchored(first);
- await page.mouse.wheel(0,-240);await waitPaint();const zoomed=await snap();assert.ok(zoomed.camera.scale>first.camera.scale);assert.ok(Math.abs(anchored(zoomed).x-anchor.x)<1 && Math.abs(anchored(zoomed).y-anchor.y)<1);
+ // Browser pointer coordinates can be quantized before WheelEvent delivery.
+ // At fit-all zoom even a fractional CSS-pixel difference is several world
+ // units. Capture the REAL trusted event and its synchronous canvas rect,
+ // before the component handler updates camera; don't assert against the
+ // earlier fractional command or stale bounding box. Keep stricter precision.
+ await page.mouse.move(x,y);await canvas.evaluate(el=>{
+   window.fixture.wheelProof=undefined;
+   el.addEventListener("wheel",event=>{const rect=el.getBoundingClientRect();window.fixture.wheelProof={trusted:event.isTrusted,clientX:event.clientX,clientY:event.clientY,point:{x:event.clientX-rect.left,y:event.clientY-rect.top},viewport:{width:rect.width,height:rect.height},camera:window.fixture.mounted.snapshot().camera,deltaY:event.deltaY};},{capture:true,once:true});
+ });
+ await page.mouse.wheel(0,-240);await page.waitForFunction(()=>window.fixture.wheelProof&&window.fixture.mounted.snapshot().camera.scale>window.fixture.wheelProof.camera.scale);await waitPaint();
+ const zoomed=await snap(),proof=await page.evaluate(()=>window.fixture.wheelProof);assert.ok(proof.trusted&&proof.deltaY<0);assert.ok(zoomed.camera.scale>proof.camera.scale);
+ assert.ok(Math.abs(zoomed.viewport.width-proof.viewport.width)<1e-6&&Math.abs(zoomed.viewport.height-proof.viewport.height)<1e-6,"canvas resized after wheel event");
+ const anchored=c=>({x:c.center.x+(proof.point.x-proof.viewport.width/2)/c.scale,y:c.center.y+(proof.point.y-proof.viewport.height/2)/c.scale});
+ const anchor=anchored(proof.camera),actual=anchored(zoomed.camera),errorX=Math.abs(actual.x-anchor.x),errorY=Math.abs(actual.y-anchor.y);
+ assert.ok(errorX<1e-6&&errorY<1e-6,`actual wheel anchor drift ${errorX},${errorY}; command ${x},${y}; event ${proof.clientX},${proof.clientY}; scales ${proof.camera.scale}->${zoomed.camera.scale}`);
+ console.log(`Trusted wheel anchor PASS (error ${errorX.toExponential(2)}, ${errorY.toExponential(2)} world units)`);
  await canvas.focus();const startX=zoomed.camera.center.x;await page.keyboard.press("ArrowRight");await waitPaint();assert.ok((await snap()).camera.center.x>startX);
  await page.keyboard.press("Escape");await waitPaint();assert.deepEqual((await snap()).selected,[]);
  // Dispose with an actual capture still active. The detached surface must no

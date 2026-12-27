@@ -101,3 +101,13 @@ test("fit and coarse minimap overview cover nested/outlying content with fixed b
   assert.equal(buildOverview(new SceneIndex(board,[]),{width:164,height:100},32,20),undefined);assert.deepEqual(fitCamera(undefined,viewport),camera());
   assert.throws(()=>buildOverview(scene,{width:164,height:100},1000,20));
 });
+
+
+test("fit-all wheel anchor is the delivered CSS point, not the fractional input command",()=>{
+  const v={width:1060,height:598.4},c=fitCamera({minX:-180,minY:-100,maxX:20840,maxY:20830},v);
+  const requested={x:583,y:287.232},delivered={x:583,y:286.39999999999998}; // whole client pixel minus fractional canvas top
+  const actualAnchor=screenToWorld(c,v,delivered),next=wheelZoom(c,v,delivered,-240);
+  near(screenToWorld(next,v,delivered),actualAnchor,1e-8);
+  const oldAssert=screenToWorld(c,v,requested),wrongAnchor=screenToWorld(next,v,requested);
+  assert.ok(Math.abs(oldAssert.y-wrongAnchor.y)>1,"the earlier fractional command would falsely fail at fit-all scale");
+});
