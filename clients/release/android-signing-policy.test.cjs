@@ -15,7 +15,7 @@ test("Android build has no production signing environment or credential expressi
   assert.match(gradle,/unsignedRelease && hasSigningInputs/);assert.match(gradle,/unsignedRelease \? null : signingConfigs\.release/);
 });
 test("protected signing uses official tooling, only exact current-run verified artifact, and no build dependencies",()=>{
-  const signer=job("android-sign","publish");
+  const signer=job("android-sign","android-install-acceptance");
   assert.match(signer,/environment:.*workflow_dispatch.*inputs\.rehearsal == true.*signing-rehearsal.*production-android-signing/);
   assert.match(signer,/needs: \[prepare, android-build\]/);
   assert.doesNotMatch(signer,/uses: actions\/checkout|uses: actions\/cache|gradle-8|assembleRelease|npm (?:ci|install)/i);
