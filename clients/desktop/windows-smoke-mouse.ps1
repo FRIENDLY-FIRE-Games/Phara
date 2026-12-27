@@ -1,7 +1,15 @@
 # Hosted disposable Windows runner only. Never invoke on a developer machine.
-param([Parameter(Mandatory)][long]$WindowHandle,[Parameter(Mandatory)][uint32]$FixturePid)
+param([Parameter(Mandatory)][long]$WindowHandle,[Parameter(Mandatory)][uint32]$FixturePid,[Parameter(Mandatory)][uint32]$LauncherPid,[Parameter(Mandatory)][string]$FixtureExecutable)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') { throw 'hosted Windows fixture only' }
+# Verify direct process lineage independently of the Inspector transport.
+# Playwright creates a cmd.exe wrapper on Windows (shell=true).
+$fixture=Get-CimInstance Win32_Process -Filter "ProcessId=$FixturePid" -Property ProcessId,ParentProcessId,ExecutablePath,CreationDate
+if (!$fixture -or !$fixture.ExecutablePath -or ![string]::Equals([IO.Path]::GetFullPath($fixture.ExecutablePath),[IO.Path]::GetFullPath($FixtureExecutable),[StringComparison]::OrdinalIgnoreCase)) { throw 'fixture executable mismatch' }
+if ($FixturePid -ne $LauncherPid) {
+  $launcher=Get-CimInstance Win32_Process -Filter "ProcessId=$LauncherPid" -Property ProcessId,ExecutablePath,CreationDate
+  if (!$launcher -or $fixture.ParentProcessId -ne $LauncherPid -or !$launcher.ExecutablePath -or ![string]::Equals([IO.Path]::GetFullPath($launcher.ExecutablePath),[IO.Path]::GetFullPath($env:ComSpec),[StringComparison]::OrdinalIgnoreCase) -or $launcher.CreationDate -gt $fixture.CreationDate) { throw 'fixture launcher lineage mismatch' }
+}
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;

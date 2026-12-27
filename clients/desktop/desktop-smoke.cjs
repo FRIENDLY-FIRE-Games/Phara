@@ -143,7 +143,7 @@ async function run(){
   });
   console.log("Native viewport",fullSize,await shell.evaluate(()=>[innerWidth,innerHeight]));
   await waitFor(()=>shell.evaluate(([width,height])=>Math.abs(innerWidth-width)<=2&&Math.abs(innerHeight-height)<=2,fullSize));
-  fixtureMouse=await createFixtureMouse(app,profile);const mouse=fixtureMouse||shell.mouse;
+  fixtureMouse=await createFixtureMouse(app,profile,electronPath);const mouse=fixtureMouse||shell.mouse;
   const waitGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return !state.busy&&!state.dragging&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
   const waitLiveGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return state.dragging&&!state.busy&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
   const topOrder=geometry=>geometry.groups.find(group=>group.primary).tabs;

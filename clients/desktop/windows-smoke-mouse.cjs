@@ -2,11 +2,19 @@
 const assert=require("node:assert/strict"),path=require("node:path"),{spawn}=require("node:child_process"),{createInterface}=require("node:readline");
 // Generic/local test runs continue to use Playwright CDP, including developer PCs.
 function hostedWindows(){return process.platform==="win32"&&process.env.GITHUB_ACTIONS==="true"&&process.env.RUNNER_ENVIRONMENT==="github-hosted"&&process.env.RUNNER_OS==="Windows";}
-async function createFixtureMouse(app,profile){
+function verifyFixtureLineage(info,profile,executable,launcherPid){
+  assert.ok(Number.isSafeInteger(info.pid)&&info.pid>0&&Number.isSafeInteger(launcherPid)&&launcherPid>0,"fixture process IDs");
+  assert.equal(path.resolve(info.profile).toLowerCase(),path.resolve(profile).toLowerCase());
+  assert.equal(path.resolve(info.executable).toLowerCase(),path.resolve(executable).toLowerCase());
+  // Playwright uses childProcess.spawn({shell:true}) on Windows: process()
+  // returns the cmd wrapper, not the actual Electron process over Inspector.
+  assert.ok(info.pid===launcherPid||info.ppid===launcherPid,"fixture must be the launched process or exact direct child");
+}
+async function createFixtureMouse(app,profile,executable){
   if(!hostedWindows())return null;
-  const info=await app.evaluate(({app,BrowserWindow})=>{const wins=BrowserWindow.getAllWindows();if(wins.length!==1)throw Error("expected one fixture window");const w=wins[0];return {pid:process.pid,hwnd:w.getNativeWindowHandle().readBigUInt64LE().toString(),profile:app.getPath("userData"),visible:w.isVisible(),focused:w.isFocused()};});
-  assert.equal(path.resolve(info.profile).toLowerCase(),path.resolve(profile).toLowerCase());assert.equal(info.pid,app.process().pid);assert.ok(info.visible&&info.focused&&/^\d+$/.test(info.hwnd),"expected exact visible focused fixture window");
-  const child=spawn("pwsh",["-NoLogo","-NoProfile","-NonInteractive","-File",path.join(__dirname,"windows-smoke-mouse.ps1"),"-WindowHandle",info.hwnd,"-FixturePid",String(info.pid)],{windowsHide:true,stdio:["pipe","pipe","inherit"]});
+  const info=await app.evaluate(({app,BrowserWindow})=>{const wins=BrowserWindow.getAllWindows();if(wins.length!==1)throw Error("expected one fixture window");const w=wins[0];return {pid:process.pid,ppid:process.ppid,executable:process.execPath,hwnd:w.getNativeWindowHandle().readBigUInt64LE().toString(),profile:app.getPath("userData"),visible:w.isVisible(),focused:w.isFocused()};});
+  const launcherPid=app.process().pid;verifyFixtureLineage(info,profile,executable,launcherPid);assert.ok(info.visible&&info.focused&&/^\d+$/.test(info.hwnd),"expected exact visible focused fixture window");
+  const child=spawn("pwsh",["-NoLogo","-NoProfile","-NonInteractive","-File",path.join(__dirname,"windows-smoke-mouse.ps1"),"-WindowHandle",info.hwnd,"-FixturePid",String(info.pid),"-LauncherPid",String(launcherPid),"-FixtureExecutable",path.resolve(executable)],{windowsHide:true,stdio:["pipe","pipe","inherit"]});
   const output=createInterface({input:child.stdout}),pending=[];let failure,ended=false,last;
   const fail=error=>{failure=error;while(pending.length)pending.shift().reject(error);};
   output.on("line",line=>{const command=pending.shift();if(!command){fail(Error("unexpected native fixture input response"));return;}if(line!==command.expected)command.reject(Error("native fixture input response rejected"));else command.resolve();});
@@ -19,4 +27,4 @@ async function createFixtureMouse(app,profile){
     const coords=await app.evaluate(({BrowserWindow,screen},points)=>{const w=BrowserWindow.getAllWindows()[0],b=w.getContentBounds();if(w.webContents.getZoomFactor()!==1)throw Error("unexpected fixture zoom");return points.map(p=>{if(p.x<0||p.y<0||p.x>=b.width||p.y>=b.height)throw Error("fixture coordinate out of bounds");return screen.dipToScreenPoint({x:Math.round(b.x+p.x),y:Math.round(b.y+p.y)});});},points);
     for(const point of coords)await expect("OK",`move ${point.x} ${point.y}`);last={x,y};},down:()=>expect("OK","down"),up:()=>expect("OK","up"),close};
 }
-module.exports={hostedWindows,createFixtureMouse};
+module.exports={hostedWindows,verifyFixtureLineage,createFixtureMouse};
