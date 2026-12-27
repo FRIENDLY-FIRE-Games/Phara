@@ -10,6 +10,7 @@ const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWS
 async function context(user){const ctx=await browser.newContext();await ctx.addCookies([{name:"phara_session",value:user.token,url:origin,httpOnly:true,sameSite:"Strict"}]);return ctx;}
 async function open(page,url=origin+"/?space=1"){await page.goto(url);await page.locator("#account:not([hidden])").waitFor();await page.waitForFunction(()=>document.querySelector("#space-select").value!=="");}
 async function saved(page,layout){await page.waitForFunction(layout=>Object.keys(localStorage).some(k=>k.includes("workspace:v1")&&localStorage.getItem(k)?.includes(`"layout":"${layout}"`)),layout);}
+async function boundedStart(promise){let timer;try{await Promise.race([promise,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error("warm task held request did not start")),20000))]);}finally{clearTimeout(timer);}}
 async function triggerWarm(page,started){
  // Focus and visibility can coalesce a session check. Bound the deliberate
  // focus trigger and stop as soon as the real authority request is observed.
@@ -26,6 +27,31 @@ try{
  assert.equal(await page.locator("#account").isVisible(),true);assert.equal(await page.locator("#task-board").isVisible(),true);assert.equal(await page.locator("#boot-shell").isVisible(),false);assert.equal(await page.evaluate(()=>window.__warmBoard===document.querySelector("#task-board")),true);
  const warmed=page.waitForResponse(r=>r.url()===detailURL&&r.status()===200),freshTasks=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/spaces/1/tasks"&&r.status()===200);releaseWarm();await warmed;await freshTasks;await page.unroute(detailURL);await page.locator("#task-board").waitFor();await saved(page,"board");
  console.log("PASS warm workspace keeps mounted board during actual delayed authority request");
+ // Warm return to an already loaded same-space board. The actual old eager
+ // refresh disabled all controls while waiting for this real catalog response.
+ // Capture the real board row and selected task, leave, then return without
+ // remounting either while fresh session/space/page and detail reconcile.
+ const row=page.locator("#task-board [data-task-id]").first();await row.waitFor();const selectedTask=Number(await row.getAttribute("data-task-id"));assert.ok(Number.isSafeInteger(selectedTask)&&selectedTask>0);
+ await row.locator(":scope > button").click();await page.locator("#task-card:not([hidden])").waitFor();await page.waitForFunction(()=>!document.querySelector("#task-refresh").disabled);
+ const rowSelector=`#task-board [data-task-id="${selectedTask}"]`,taskDetailURL=origin+`/api/spaces/1/tasks/${selectedTask}`,catalogURL=origin+"/api/spaces/1/task-views";
+ await page.evaluate(rowSelector=>{window.__warmTaskReturn={row:document.querySelector(rowSelector),panel:document.querySelector("#task-card"),title:document.querySelector("#task-title").textContent};},rowSelector);
+ await page.locator('button[data-view="overview"]').click();
+ let catalogStart,catalogRelease;const catalogStarted=new Promise(r=>catalogStart=r),catalogHold=new Promise(r=>catalogRelease=r);
+ await page.route(catalogURL,async route=>{try{const response=await route.fetch();assert.equal(response.status(),200);catalogStart();await catalogHold;await route.fulfill({response});}catch{await route.abort().catch(()=>{});}});
+ const freshCard=page.waitForResponse(r=>r.url()===taskDetailURL&&r.status()===200);
+ await page.locator('button[data-view="tasks"]').click();await boundedStart(catalogStarted);await freshCard;
+ assert.equal(await page.evaluate(()=>!document.querySelector("#task-refresh").disabled&&!document.querySelector("#task-card").hidden&&window.__warmTaskReturn.panel===document.querySelector("#task-card")&&window.__warmTaskReturn.title===document.querySelector("#task-title").textContent&&window.__warmTaskReturn.row.isConnected),true,"warm return stays usable with actual fresh catalog held");
+ const freshCatalog=page.waitForResponse(r=>r.url()===catalogURL&&r.status()===200);catalogRelease();await freshCatalog;await page.unroute(catalogURL);await page.waitForFunction(()=>!document.querySelector("#task-refresh").disabled);
+ // New object-level denial while slower actual catalog still held. Route denial
+ // is synthetic, intentionally exact 404; the catalog is real authorized GET.
+ await page.locator('button[data-view="overview"]').click();
+ let deniedCatalogStart,deniedCatalogRelease;const deniedCatalogStarted=new Promise(r=>deniedCatalogStart=r),deniedCatalogHold=new Promise(r=>deniedCatalogRelease=r);
+ await page.route(catalogURL,async route=>{try{const response=await route.fetch();assert.equal(response.status(),200);deniedCatalogStart();await deniedCatalogHold;await route.fulfill({response});}catch{await route.abort().catch(()=>{});}});
+ await page.route(taskDetailURL,r=>r.fulfill({status:404,contentType:"application/json",body:'{"error":"task"}'}));
+ const cardDenied=page.waitForResponse(r=>r.url()===taskDetailURL&&r.status()===404);await page.locator('button[data-view="tasks"]').click();await boundedStart(deniedCatalogStarted);await cardDenied;
+ await page.waitForFunction(()=>document.querySelector("#task-card").hidden&&document.querySelector("#task-title").textContent===""&&document.querySelector("#task-description").textContent==="");assert.equal(await page.locator(rowSelector).count(),0,"denied selected row purged before catalog release");
+ const oldCatalog=page.waitForResponse(r=>r.url()===catalogURL&&r.status()===200);deniedCatalogRelease();await oldCatalog;await page.unroute(catalogURL);await page.unroute(taskDetailURL);assert.equal(await page.locator("#task-card").isVisible(),false);assert.equal(await page.locator("#account").isVisible(),true);
+ console.log("PASS mounted task warm return nonblocking real catalog/detail reconciliation, selected 404 scrubs before delayed catalog");
  await page.evaluate(()=>navigator.serviceWorker.ready);
  let permit;const pending=new Promise(resolve=>permit=resolve), seen=[];
  page.on("request",r=>{if(r.url().includes("/api/"))seen.push(r.url());});

@@ -1,0 +1,15 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {build} from "esbuild";
+const compiled=await build({entryPoints:["src/task-warm-refresh.ts"],bundle:true,format:"esm",platform:"node",write:false});
+const {warmTaskEntry,activeTaskReads}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+const defer=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
+const tick=()=>new Promise(r=>setImmediate(r));
+const err=status=>Object.assign(new Error(),{status});
+const good={bound:true,hasPage:true,hasCatalog:true,canRead:true,busy:false,settings:false};
+test("warm return never starts from cold, unbound, unauthorised or busy/task-settings view",()=>{assert.equal(warmTaskEntry(good),true);for(const field of Object.keys(good))assert.equal(warmTaskEntry({...good,[field]:!good[field]}),false);});
+test("fresh card/catalog are independent; selected 403/404 purges before catalog response",async()=>{for(const status of [403,404]){const catalog=defer(),detail=defer(),controller=new AbortController();let current=true,denied=0;const work=activeTaskReads({signal:controller.signal,current:()=>current,selectedCurrent:()=>current,catalog:()=>catalog.promise,detail:()=>detail.promise,denySelected:()=>{denied++;current=false;}});detail.reject(err(status));await tick();assert.equal(denied,1);catalog.resolve({id:1});assert.equal(await work,undefined);}});
+test("old scoped response cannot apply after account/space/nav cancellation, nor deny newly selected object",async()=>{const catalog=defer(),detail=defer(),controller=new AbortController();let denied=0;const work=activeTaskReads({signal:controller.signal,current:()=>false,selectedCurrent:()=>false,catalog:()=>catalog.promise,detail:()=>detail.promise,denySelected:()=>denied++});controller.abort();detail.reject(err(403));catalog.resolve({secret:"old"});assert.equal(await work,undefined);assert.equal(denied,0);});
+test("401 propagates while optional catalog pending; transient secondary reads do not invent proof",async()=>{const catalog=defer(),controller=new AbortController();let denied=0;const pending=activeTaskReads({signal:controller.signal,current:()=>true,selectedCurrent:()=>true,catalog:()=>catalog.promise,detail:async()=>{throw err(401);},denySelected:()=>denied++});await assert.rejects(pending,e=>e.status===401);catalog.resolve({});assert.equal(denied,0);assert.deepEqual(await activeTaskReads({signal:controller.signal,current:()=>true,selectedCurrent:()=>true,catalog:async()=>{throw err(503);},detail:async()=>({id:7}),denySelected:()=>denied++}),{catalog:undefined,card:{id:7}});});
+
+test("same exact selected object denial scrubs even after edit/view invalidates optional publishing",async()=>{let denied=0;const controller=new AbortController();await activeTaskReads({signal:controller.signal,current:()=>false,selectedCurrent:()=>true,detail:async()=>{throw err(404);},denySelected:()=>denied++});assert.equal(denied,1);});
