@@ -46,17 +46,28 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
     <p id="device-shortcut-status" role="status" class="muted"></p>
     <button id="device-shortcut-reset" type="button" class="button-quiet" disabled>Сбросить сочетания</button>
   </section>
+</section>
+<section id="voice-preferences-view" class="standalone-view personal-view" hidden>
+  <div class="view-heading"><div><h1>Вызовы и сигналы</h1></div></div>
+  <section class="surface">
+    <p class="muted">Настройки входящих вызовов синхронизируются на этом сервере. Они не отключают микрофон, звук разговора или уведомления о сообщениях.</p>
+    <label data-settings-search-description="Входящие голосовые сигналы"><input id="voice-ring-enabled" type="checkbox" disabled> Принимать вызовы</label>
+    <label data-settings-search-description="Отключить сигналы голосовых вызовов"><input id="voice-ring-dnd" type="checkbox" disabled> Не беспокоить (вызовы)</label>
+    <p id="voice-preferences-status" role="status" class="muted"></p>
+    <div class="action-row"><button id="voice-preferences-reset" type="button" class="button-quiet" disabled>Сбросить эти настройки</button><button id="voice-preferences-reload" type="button" class="button-quiet">Обновить</button></div>
+    <p class="muted">Индивидуальные исключения участников сохраняются; ими можно управлять в настройках голосового канала.</p>
+  </section>
 </section>`;
-export type AccountPanel = "profile"|"appearance"|"shortcuts";
+export type AccountPanel = "profile"|"appearance"|"shortcuts"|"voice";
 export function installLiveAccountPanels(){
  const template=document.createElement("template");template.innerHTML=panelMarkup;
- const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!,shortcuts=template.content.querySelector<HTMLElement>("#shortcuts-view")!;
+ const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!,shortcuts=template.content.querySelector<HTMLElement>("#shortcuts-view")!,voice=template.content.querySelector<HTMLElement>("#voice-preferences-view")!;
  let privateHost:HTMLElement|undefined;
- for(const [id,panel] of [["profile",profile],["appearance",appearance],["shortcuts",shortcuts]] as const){
+ for(const [id,panel] of [["profile",profile],["appearance",appearance],["shortcuts",shortcuts],["voice",voice]] as const){
   const slot=document.querySelector<HTMLElement>(`[data-account-panel-slot="${id}"]`);
   if(slot)slot.replaceWith(panel);else{if(!privateHost){privateHost=document.createElement("div");privateHost.hidden=true;document.body.append(privateHost);}privateHost.append(panel);}
  }
- return{profile,appearance,shortcuts};
+ return{profile,appearance,shortcuts,voice};
 }
 export function paintAccountPanelDetails(email:string,admin:boolean){
  document.querySelector<HTMLElement>("#profile-email")!.textContent=email;
