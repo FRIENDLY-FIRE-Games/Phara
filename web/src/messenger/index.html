@@ -24,7 +24,7 @@
       </div>
     </div>
   </header>
-  <div id="messenger-active-voice" class="messenger-active-voice" hidden></div>
+
   <section id="messenger-unavailable" class="messenger-empty" role="status"><h1>Подключение…</h1><p id="messenger-connection-message"></p><button id="messenger-retry" type="button" hidden>Повторить</button><a id="messenger-signin" href="/?service=launcher" hidden>Перейти ко входу</a></section>
   <div id="messenger-shell" class="messenger-shell" hidden>
     <aside id="messenger-sidebar" aria-label="Каналы и личные сообщения">
@@ -34,13 +34,14 @@
     </aside>
     <main id="messenger-content" class="messenger-content" tabindex="-1">
       <section id="messenger-no-channel" class="messenger-empty"><h1>Выберите канал</h1><p>Откройте канал или найдите коллегу для личного диалога.</p></section>
-      <section id="messenger-channel-detail" hidden><div class="messenger-channel-workspace"><div id="messenger-channel-body" class="messenger-channel-body" data-voice="false" data-voice-chat="true"><div id="messenger-voice-host" hidden></div><div id="messenger-chat-host" class="messenger-chat-host"></div></div>
+      <section id="messenger-channel-detail" hidden><div class="messenger-channel-workspace"><div id="messenger-channel-body" class="messenger-channel-body" data-voice="false" data-voice-chat="true"><div id="messenger-voice-host" hidden></div><div id="messenger-voice-chat-resize" class="messenger-voice-chat-resize" role="separator" aria-orientation="vertical" aria-label="Ширина чата голосового канала" tabindex="0" hidden></div><div id="messenger-chat-host" class="messenger-chat-host"></div></div>
         <aside id="messenger-channel-panel" class="messenger-channel-panel" aria-labelledby="messenger-channel-panel-title" hidden><header class="messenger-channel-panel-heading"><h2 id="messenger-channel-panel-title"></h2><button id="messenger-channel-panel-close" type="button" class="header-icon-button" aria-label="Закрыть панель" title="Закрыть панель">×</button></header>
           <div id="messenger-info-content" hidden><p id="messenger-channel-type" class="muted"></p><p id="messenger-channel-description"></p><button id="messenger-channel-edit" type="button" class="button-quiet" hidden>Настройки канала</button><button id="messenger-info-pins" type="button" class="button-quiet" hidden>Закреплённые сообщения</button></div>
           <div id="messenger-participants-content" hidden><p id="messenger-participants-status" role="status" class="muted"></p><div id="messenger-participants-list"></div><button id="messenger-participants-manage" type="button" class="button-quiet" hidden>Управление участниками</button></div>
         </aside>
       </div></section>
     </main>
+    <div id="messenger-active-voice" class="messenger-active-voice" hidden></div>
   </div>
   <div id="messenger-voice-audio" hidden aria-hidden="true"></div><div id="messenger-voice-social-notice" hidden></div><p id="messenger-feedback" class="messenger-feedback" role="status" aria-live="polite"></p>
   <dialog id="messenger-channel-dialog" aria-labelledby="messenger-channel-dialog-title"><form id="messenger-channel-form"><h2 id="messenger-channel-dialog-title">Новый канал</h2><label>Название<input name="name" maxlength="100" required autocomplete="off"></label><label>Описание<input name="description" maxlength="500" autocomplete="off"></label><div id="messenger-channel-new-fields"><label>Тип<select name="kind"><option value="text">Текстовый</option><option value="voice">Голосовой</option></select></label><label>Доступ<select name="visibility"><option value="public">Публичный — сотрудники могут вступить</option><option value="private">Приватный — участников добавляет создатель</option></select></label></div><label>Эмодзи <span class="messenger-emoji-field"><button type="button" id="messenger-emoji-pick" aria-label="Выбрать эмодзи"></button><button type="button" id="messenger-emoji-clear" class="messenger-quiet">Сбросить</button></span></label><p class="messenger-dialog-status" role="status"></p><div class="messenger-dialog-actions"><button type="button" data-cancel>Отмена</button><button type="submit">Сохранить</button></div></form></dialog>
