@@ -29,8 +29,27 @@ export function decodeAdminAudit(raw:unknown,filters:AuditFilters,before?:number
 // after whitespace/control characters, then quote all cells and escape quotes.
 export function auditCSVCell(value:string|number|boolean|undefined){if(value===undefined)return '""';let text=String(value).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,"\uFFFD");if(typeof value==="string"&&(/^[\s\p{Cf}\uFFFD]*[=+\-@]/u.test(text)||/^[\t\r\n]/.test(text)))text="'"+text;return '"'+text.replaceAll('"','""')+'"';}
 const columns=["id","at","module","action","actorId","actor","spaceId","space","origin","outcome","objectKind","objectId","relatedId","role"] as const;
-export function auditExport(page:AdminAuditPage,filters:AuditFilters,format:"csv"|"json"){
- const name="phara-audit-"+new Date(page.asOf).toISOString().slice(0,10)+(page.truncated?"-partial":"")+"."+format;
- if(format==="json")return {name,type:"application/json",text:JSON.stringify({asOf:page.asOf,filters,limit:page.limit,scanLimit:page.scanLimit,scanLimited:page.scanLimited,truncated:page.truncated,events:page.events},null,2)+"\n"};
- return {name,type:"text/csv;charset=utf-8",text:"\uFEFF"+[columns.map(auditCSVCell).join(","),...page.events.map(row=>columns.map(c=>auditCSVCell(row[c])).join(","))].join("\r\n")+"\r\n"};
+export type AuditExportScope={kind:"filter"}|{kind:"page";before?:number};
+export function auditExport(page:AdminAuditPage,filters:AuditFilters,format:"csv"|"json",scope:AuditExportScope={kind:"filter"}){
+ // A current-page export is a fresh read of that cursor, never a claim to
+ // contain the full filter window if rows before/after it may exist.
+ const before=scope.kind==="page"?scope.before:undefined;
+ const completeFilter=scope.kind==="filter"?!page.truncated:before===undefined&&page.nextBefore===undefined&&!page.scanLimited;
+ const partial=!completeFilter;
+ const name="phara-audit-"+new Date(page.asOf).toISOString().slice(0,10)+(scope.kind==="page"?"-page":"")+(partial?"-partial":"")+"."+format;
+ // Do not copy arbitrary user-entered search text into the file. The filter
+ // type and bounded date/module are enough to describe its coverage.
+ const filterMetadata={days:filters.days,module:filters.module||"all",actionFiltered:!!filters.action,actorFilter:!filters.actor?"none":/^\d+$/.test(filters.actor)?"id":"name"};
+ const metadata={schemaVersion:1,eventCount:page.events.length,scope:scope.kind,completeFilter,asOf:page.asOf,filters:filterMetadata,limit:page.limit,scanLimit:page.scanLimit,scanLimited:page.scanLimited,truncated:partial,before:before??null,nextBefore:scope.kind==="page"?page.nextBefore??null:null,redaction:"audit-metadata-only; labels and IDs included; no raw audit payload or credential fields"};
+ // Whitelist again here: never copy unrecognized fields from a response even
+ // if a caller bypasses the response decoder.
+ const events=page.events.map(row=>Object.fromEntries(columns.filter(c=>row[c]!==undefined).map(c=>[c,row[c]])));
+ if(format==="json")return {name,type:"application/json",text:JSON.stringify({...metadata,events},null,2)+"\n"};
+ // A uniform manifest record precedes event records, even with zero matches.
+ // A CSV parser can differentiate the record types without guessing from a
+ // file name, and all cells use the same formula-injection guard.
+ const metaColumns=["scope","completeFilter","asOf","days","moduleFilter","actionFiltered","actorFilter","limit","scanLimit","scanLimited","truncated","before","nextBefore","schemaVersion","eventCount","redaction"] as const;
+ const metaValues=[metadata.scope,metadata.completeFilter,metadata.asOf,filterMetadata.days,filterMetadata.module,filterMetadata.actionFiltered,filterMetadata.actorFilter,metadata.limit,metadata.scanLimit,metadata.scanLimited,metadata.truncated,metadata.before??undefined,metadata.nextBefore??undefined,metadata.schemaVersion,metadata.eventCount,metadata.redaction];
+ const csvRow=(cells:(string|number|boolean|undefined)[])=>cells.map(auditCSVCell).join(",");
+ return {name,type:"text/csv;charset=utf-8",text:"\uFEFF"+[csvRow(["recordType",...metaColumns,...columns]),csvRow(["manifest",...metaValues,...columns.map(()=>undefined)]),...events.map(row=>csvRow(["event",...metaColumns.map(()=>undefined),...columns.map(c=>row[c])]))].join("\r\n")+"\r\n"};
 }

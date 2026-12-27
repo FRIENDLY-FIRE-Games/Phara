@@ -1,5 +1,5 @@
 import {aggregateKeys,parseConsoleAggregate,parseMessengerOverview,type MessengerOverview,consoleMetric,consolePreferenceKey,consoleSection,consoleServices,searchConsole,type AggregateKey,type ConsoleAggregate,type ConsoleMetric,type ConsoleSearchEntry,type ConsoleSection,type ServiceState} from "./console-model.js";
-export function setupConsoleNavigation(surface:HTMLElement,loadRegistry:()=>Promise<unknown>,loadAggregate:()=>Promise<unknown>,loadMessengerOverview:()=>Promise<unknown>){
+export function setupConsoleNavigation(surface:HTMLElement,loadRegistry:()=>Promise<unknown>,loadAggregate:()=>Promise<unknown>,loadMessengerOverview:()=>Promise<unknown>,leaveAudit:()=>void){
  const nav=surface.querySelector<HTMLElement>("#console-nav")!,search=surface.querySelector<HTMLInputElement>("#console-search")!,results=surface.querySelector<HTMLElement>("#console-search-results")!,empty=surface.querySelector<HTMLElement>("#console-search-empty")!;
  const tabs=[...nav.querySelectorAll<HTMLButtonElement>("[data-console-section]")],panels=[...surface.querySelectorAll<HTMLElement>("[data-console-panel]")],groups=[...nav.querySelectorAll<HTMLDetailsElement>(".console-nav-group")];
  const metrics=[...surface.querySelectorAll<HTMLElement>("[data-console-metric]")],services=[...surface.querySelectorAll<HTMLElement>("[data-console-service]")],status=surface.querySelector<HTMLElement>("#console-overview-status")!,refresh=surface.querySelector<HTMLButtonElement>("#console-overview-refresh")!;
@@ -19,7 +19,7 @@ export function setupConsoleNavigation(surface:HTMLElement,loadRegistry:()=>Prom
  }
  function select(value:ConsoleSection,focus=false){
   if(!authorized||!opened||!tabs.some(tab=>tab.dataset.consoleSection===value))return;
-  section=value;clearHighlight();clearSearch();if(key)try{localStorage.setItem(key,section);}catch{}
+  if(section==="audit"&&value!=="audit")leaveAudit();section=value;clearHighlight();clearSearch();if(key)try{localStorage.setItem(key,section);}catch{}
   for(const tab of tabs){if(tab.dataset.consoleSection===section){tab.setAttribute("aria-current","page");const group=tab.closest<HTMLDetailsElement>(".console-nav-group");if(group)group.open=true;}else tab.removeAttribute("aria-current");}
   let active:HTMLElement|undefined;
   for(const panel of panels){const visible=panel.dataset.consolePanel===section;panel.hidden=!visible;if(visible)active=panel;for(const details of panel.querySelectorAll<HTMLDetailsElement>(".console-data-details"))details.open=visible;}
@@ -71,7 +71,7 @@ export function setupConsoleNavigation(surface:HTMLElement,loadRegistry:()=>Prom
  }
  refresh.addEventListener("click",()=>void refreshOverview());
  function metric(name:ConsoleMetric,value:unknown){if(!authorized)return;const row=metrics.find(item=>item.dataset.consoleMetric===name);if(!row)return;const valid=consoleMetric(name,value);row.hidden=valid===undefined;row.querySelector("dd")!.textContent=valid===undefined?"":String(valid);}
- function close(){opened=false;request++;refresh.disabled=false;paintMessenger();clearSearch();clearHighlight();for(const panel of panels){panel.hidden=true;for(const details of panel.querySelectorAll<HTMLDetailsElement>(".console-data-details"))details.open=false;}}
+ function close(){if(section==="audit")leaveAudit();opened=false;request++;refresh.disabled=false;paintMessenger();clearSearch();clearHighlight();for(const panel of panels){panel.hidden=true;for(const details of panel.querySelectorAll<HTMLDetailsElement>(".console-data-details"))details.open=false;}}
  function clear(){close();authorized=false;key=undefined;section="overview";for(const row of metrics){row.hidden=true;row.querySelector("dd")!.textContent="";}paintServices(undefined);paintAggregate();status.textContent="";for(const tab of tabs)tab.removeAttribute("aria-current");}
  return {showAccount(isAdmin:boolean,accountId?:number){clear();key=consolePreferenceKey(accountId);authorized=isAdmin&&!!key;if(!authorized)return;try{section=consoleSection(localStorage.getItem(key!));}catch{}for(const group of groups)group.open=!matchMedia("(max-width:720px)").matches;},open(){if(!authorized)return;opened=true;select(section);},close,clear,metric};
 }
