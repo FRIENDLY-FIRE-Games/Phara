@@ -1,0 +1,131 @@
+"""Pure synthetic guard tests only. No Gradle, network, SDK or device access."""
+import importlib.util
+import io
+import pathlib
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("source_build", ROOT / "source-build.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+
+def class_jar(extra=None):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        for name in ("AudioSwitch", "AbstractAudioSwitch", "CommDeviceAudioSwitch", "BuildConfig"):
+            archive.writestr(zipfile.ZipInfo(f"com/twilio/audioswitch/{name}.class", (2026,1,1,0,0,0)), b"synthetic-only-class-placeholder")
+        if extra:
+            archive.writestr(extra, b"synthetic")
+    return data.getvalue()
+
+
+def aar(path, *, changed=False, extra=None, reverse=False, extra_class=None):
+    records = [("AndroidManifest.xml", b"fixture-v2" if changed else b"fixture"), ("classes.jar", class_jar(extra_class)), ("R.txt", b"")]
+    if extra:
+        records.append((extra, b"fixture"))
+    if reverse:
+        records.reverse()
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, value in records:
+            info = zipfile.ZipInfo(name, (2026, 1, 1 if reverse else 2, 0, 0, 0))
+            archive.writestr(info, value)
+
+
+class SourceBuildTest(unittest.TestCase):
+    def test_exact_audited_manifest(self):
+        self.assertEqual(len(m.manifest()), 37)
+        self.assertEqual(m.digest((ROOT / "source-manifest.sha256").read_bytes()), m.SOURCE_MANIFEST)
+        self.assertEqual(sum(name.endswith(".kt") for name in m.manifest()), 27)
+        with tempfile.TemporaryDirectory() as temp:
+            p = pathlib.Path(temp)
+            (p / "source-manifest.sha256").write_bytes(b"not reviewed")
+            with patch.object(m, "ROOT", p), self.assertRaisesRegex(ValueError, "manifest drift"):
+                m.manifest()
+
+    def test_source_stage_only_audited_files_and_commit_tree(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p = pathlib.Path(temp)
+            template = p / "template"; template.mkdir()
+            for name in m.TOOLS:
+                (template / name).write_text("synthetic reviewed template")
+            data = {"audioswitch/src/main/AndroidManifest.xml": b"manifest", "audioswitch/src/main/java/A.kt": b"source", "audioswitch/consumer-rules.pro": b"rules", "LICENSE.txt": b"license", "build.gradle": b"upstream-not-copied"}
+            expected = {name: m.digest(value) for name, value in data.items()}
+            objects = {f"{i:040x}": value for i, value in enumerate(data.values())}
+            rows = b"".join(f"100644 blob {oid}\t{name}\0".encode() for (name, _), oid in zip(data.items(), objects))
+            def fake_git(repo, *args):
+                if args[0] == "rev-parse":
+                    return (m.TREE if args[1].endswith("^{tree}") else m.COMMIT).encode()
+                if args[0] == "ls-tree":
+                    return rows
+                return objects[args[2]]
+            with patch.object(m, "ROOT", template), patch.object(m, "manifest", return_value=expected), patch.object(m, "git", side_effect=fake_git):
+                m.stage(p, p / "target")
+                self.assertEqual((p / "target/src/main/java/A.kt").read_bytes(), b"source")
+                self.assertEqual((p / "target/build.gradle").read_text(), "synthetic reviewed template")
+                with self.assertRaises(ValueError):
+                    m.stage(p, p / "target")
+                # An added source path is not tolerated, even if the known paths match.
+                rows += b"100644 blob " + b"f" * 40 + b"\taudioswitch/src/main/java/extra.kt\0"
+                with self.assertRaisesRegex(ValueError, "inventory mismatch"):
+                    m.stage(p, p / "extra")
+            with patch.object(m, "ROOT", template), patch.object(m, "manifest", return_value=expected), patch.object(m, "git", return_value=b"wrong"):
+                with self.assertRaisesRegex(ValueError, "commit drift"):
+                    m.stage(p, p / "wrong")
+
+    def test_reproducibility_normalizes_only_outer_zip_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p = pathlib.Path(temp)
+            license_path = p / "LICENSE.txt"; license_path.write_bytes(b"synthetic license")
+            template = p / "template"; template.mkdir()
+            a = p / "first.aar"; b = p / "second.aar"
+            aar(a); aar(b, reverse=True)
+            self.assertNotEqual(a.read_bytes(), b.read_bytes())
+            # Nested classes.jar timestamp is the same in these synthetic fixtures.
+            with patch.object(m, "ROOT", template), patch.object(m, "manifest", return_value={"LICENSE.txt": m.digest(license_path.read_bytes())}):
+                pins = p / "pins.txt"
+                m.package(a, b, license_path, p / "repo1", pins)
+                original = pins.read_bytes()
+                m.package(b, a, license_path, p / "repo2", pins)
+                self.assertEqual(pins.read_bytes(), original)
+                reviewed = p / "audioswitch.reviewed.sha256"; reviewed.write_bytes(original)
+                m.package(a, b, license_path, p / "repo3", pins)
+                reviewed.write_bytes(b"wrong")
+                with self.assertRaisesRegex(ValueError, "pin drift"):
+                    m.package(a, b, license_path, p / "repo4", pins)
+                reviewed.unlink()
+                aar(b, changed=True)
+                with self.assertRaisesRegex(ValueError, "member bytes"):
+                    m.package(a, b, license_path, p / "repo5", pins)
+
+    def test_unsafe_aar_or_nested_class_inventory_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p = pathlib.Path(temp)
+            for i, name in enumerate(("../evil", "libs/extra.jar", "jni/x/lib.so", "assets/payload")):
+                a = p / f"bad{i}.aar"; aar(a, extra=name)
+                with self.assertRaises(ValueError):
+                    m.archive_files(a)
+            a = p / "foreign-class.aar"; aar(a, extra_class="foreign/Injected.class")
+            with self.assertRaisesRegex(ValueError, "class/package"):
+                m.archive_files(a)
+
+    def test_toolchain_inventory_cannot_auto_accept_drift(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p = pathlib.Path(temp); j = p / "jdk"; sdk = p / "sdk"; root = p / "review"; root.mkdir()
+            rows = {j / "release": b'JAVA_VERSION="11.0.99"\n', j / "bin/java": b"synthetic", j / "bin/javac": b"synthetic", j / "lib/modules": b"synthetic", sdk / "platforms/android-31/android.jar": b"synthetic", sdk / "platforms/android-31/source.properties": b"AndroidVersion.ApiLevel=31\n", sdk / "build-tools/30.0.3/source.properties": b"Pkg.Revision=30.0.3\n", **{sdk / "build-tools/30.0.3" / x: b"synthetic" for x in ("aapt2", "aidl", "zipalign")}}
+            for name, value in rows.items():
+                name.parent.mkdir(parents=True, exist_ok=True); name.write_bytes(value)
+            with patch.object(m, "ROOT", root):
+                output = p / "toolchain.txt"; m.toolchain(j, sdk, output)
+                (root / "toolchain.reviewed.sha256").write_bytes(output.read_bytes())
+                m.toolchain(j, sdk, output)
+                (j / "lib/modules").write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "pin drift"):
+                    m.toolchain(j, sdk, output)
+
+
+if __name__ == "__main__":
+    unittest.main()

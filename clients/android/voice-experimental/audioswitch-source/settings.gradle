@@ -1,0 +1,15 @@
+// Minimal source-only build of reviewed AudioSwitch 039a35a. No publication or signing.
+pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+if (gradle.startParameter.projectProperties.get('pharaAudioSource') != 'true') throw new GradleException('Explicit Phara audio source experiment required')
+def review = gradle.startParameter.projectProperties.get('pharaAudioReviewOnly') == 'true'
+if (review) {
+    if (gradle.startParameter.taskNames != ['pharaDependencyInventory']) throw new GradleException('Review mode only resolves dependency inventory')
+} else {
+    if (!file('gradle/verification-metadata.xml').isFile() || !file('gradle.lockfile').isFile()) throw new GradleException('Independent source dependency review required')
+    if (gradle.startParameter.dependencyVerificationMode.name() != 'STRICT' || !gradle.startParameter.writeDependencyVerifications.isEmpty() || !gradle.startParameter.lockedDependenciesToUpdate.isEmpty()) throw new GradleException('Strict immutable dependency verification required')
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories { google(); mavenCentral() }
+}
+rootProject.name = 'phara-audioswitch-source'
