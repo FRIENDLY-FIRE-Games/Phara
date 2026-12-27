@@ -83,6 +83,7 @@ jobs:
           if [[ "$BUNDLED_UI" == 1 ]]; then
             test -f web/stage-native-ui.mjs
             test -f clients/desktop/verify-native-ui-package.cjs
+            test -f clients/android/app/src/main/java/games/friendlyfire/phara/NativeUIAssets.java
           fi
           if [[ -n "$EXPECTED_CERT" && "$REHEARSAL" != true ]]; then
             [[ "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ ]]

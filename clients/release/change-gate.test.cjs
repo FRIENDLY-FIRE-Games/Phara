@@ -87,5 +87,13 @@ test("new metadata remains compatible with generated retention; gate jobs never 
  assert.match(section("android-sign","publish"),/test "\$EXPECTED_CERT" = "\$ANDROID_CERT_SHA256"/);
  assert.match(section("publish","cleanup-artifacts"),/PHARA_ANDROID_CERT_SHA256: \$\{\{ needs\.android-sign\.outputs\.cert_sha \}\}/);
  assert.match(workflow,/clients\/release\/change-gate\.test\.cjs/);
- assert.match(section("prepare","windows"),/test -f web\/stage-native-ui\.mjs\s+test -f clients\/desktop\/verify-native-ui-package\.cjs/);
+ assert.match(section("prepare","windows"),/test -f web\/stage-native-ui\.mjs\s+test -f clients\/desktop\/verify-native-ui-package\.cjs\s+test -f clients\/android\/app\/src\/main\/java\/games\/friendlyfire\/phara\/NativeUIAssets\.java/);
+ const windows=section("windows","android-build"),android=section("android-build","android-sign");
+ for(const build of [windows,android])assert.equal((build.match(/PHARA_BUNDLED_UI: \$\{\{ needs\.prepare\.outputs\.bundled_ui \}\}/g)||[]).length,1);
+ assert.match(windows,/if \(\$env:PHARA_BUNDLED_UI -eq '1'\)/);
+ assert.match(windows,/node clients\/desktop\/verify-native-ui-package\.cjs clients\/desktop\/dist\/win-unpacked\/resources\/app\.asar/);
+ assert.match(android,/node web\/stage-native-ui\.mjs android/);
+ assert.match(android,/cmp <\(unzip -p "\$apk" assets\/native-ui\/manifest\.json\) clients\/android\/app\/build\/generated\/pharaNativeAssets\/native-ui\/manifest\.json/);
+ const gradle=readFileSync(path.join(__dirname,"../android/app/build.gradle"),"utf8");
+ assert.match(gradle,/minSdk \(nativeUI \? 28 : 26\)/);
 });
