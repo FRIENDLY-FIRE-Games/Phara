@@ -11,9 +11,12 @@ import {setupInteractionUI} from "./interactions.js";
 import {senderStatus,validSummary,type StatusItem} from "./receipt-model.js";
 import {setupMessageActions} from "./message-actions.js";
 import {setupThreadPanel} from "./thread.js";
+import {setupAttachmentGallery} from "./attachment-gallery.js";
+import {ATTACHMENT_CAPABILITY,IMAGE_CAPABILITY,isPresentedImage,appendAttachmentList,attachmentFilesError,attachmentForm,validAttachmentFilename,type MessageAttachment} from "./attachment-model.js";
 export type MessengerChatOptions={
   host:HTMLElement;request:<T>(route:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<T>;
   session:()=>Session|undefined;verifySession:()=>Promise<Session>;emojiAPI:EmojiAPI;
+  downloadAttachment:(channelId:string,messageId:string,attachmentId:string,size:number,signal?:AbortSignal)=>Promise<Blob>;
   channels:()=>readonly Channel[];onOpenChannel:(id:string)=>void;
   onAuthLost:()=>void;onChannelLost:(id:string)=>void;onUnreadChanged:()=>void;
   searchButton:HTMLButtonElement;onMembersChanged:(id:string,people:readonly Person[]|undefined)=>void;onThreadOpened:()=>void;
@@ -31,22 +34,50 @@ export function setupMessengerChat(options:MessengerChatOptions){
   let channel:Channel|undefined,identity:Session|undefined,ownerKey="",generation=0,controller:AbortController|undefined,replayController:AbortController|undefined,sendController=new AbortController();
   let composer:ReturnType<typeof setupMessageComposer>|undefined,people=new Map<number,Person>(),messages:Message[]=[],before:number|undefined,more=false,cursor=0,ready=false,loading=false,loadingOlder=false,tailDetached=false,newBelow=0;
   let socket:WebSocket|undefined,reconnectTimer=0,replayTimer=0,handshakeTimer=0,memberTimer=0,reconnectAttempts=0,replayBusy=false,noteTimer=0;
-  const drafts=new Map<string,JSONContent>(),pending=new Map<string,Pending[]>(),inFlight=new Set<string>();let flushing=false,memberRevision=0;let receipts:ReturnType<typeof createReceiptController>|undefined,statusTimer=0,proofRefreshes=0;let statusChain=Promise.resolve();const statusIDs=new Set<string>();
+  const drafts=new Map<string,{body?:JSONContent;files:readonly File[]}>(),pending=new Map<string,Pending[]>(),inFlight=new Set<string>();let flushing=false,memberRevision=0;let receipts:ReturnType<typeof createReceiptController>|undefined,statusTimer=0,proofRefreshes=0;let statusChain=Promise.resolve();const statusIDs=new Set<string>();
   const timeline=new MessageTimeline(renderRow,()=>{if(!tailDetached&&timeline.nearBottom()&&newBelow){newBelow=0;updateNewer();}});
   const mainPane=document.createElement("section"),threadHost=document.createElement("aside");mainPane.className="messenger-chat-main";
   let connected=false,mainReference:MessageReferenceInput|undefined,transitionRef:{reference:MessageReferenceInput;target:string}|undefined,transitionJump:{id:string;target:string}|undefined,referenceRevision=0;
   const removedIDs=new Set<string>(),hiddenRoots=new Set<string>();
+  let uploadCapability=false,imageUploadCapability=false,attachmentRejected=false,imageRejected=false;const attachmentAttempts=new Map<string,AbortController>(),downloads=new Map<string,{ctrl:AbortController;messageId:string}>(),objectURLs=new Set<string>();
+  const gallery=setupAttachmentGallery({load:options.downloadAttachment,active:m=>!!channel&&!!identity&&m.channelId===channel.id&&!removedIDs.has(m.id)&&!(m.threadRootId&&hiddenRoots.has(m.threadRootId)),onAuthLost:loseAuth});
   const actionsEnabled=()=>!!identity?.capabilities.includes("message-actions-v1");
-  const thread=setupThreadPanel({host:threadHost,request,session:()=>identity,channel:()=>channel?.id,people:()=>people,emojiAPI:options.emojiAPI,renderRow,pending:root=>channel?outgoing(channel.id).filter(p=>p.threadRootId===root):[],onSend:(root,body,text)=>{if(!channel)return false;const accepted=enqueue(channel.id,body,text,thread.reference,root);if(accepted)thread.setReference();return accepted;},onOpen:root=>{host.dataset.threadOpen=String(!!root);if(root)options.onThreadOpened();syncVisible();},onVisible:()=>syncVisible(),onReceived:reconcilePending,onUnread:options.onUnreadChanged,onAuthLost:loseAuth,onUnavailable:()=>{note("Тред больше недоступен.");void snapshot();},note});
+  const thread=setupThreadPanel({host:threadHost,request,session:()=>identity,channel:()=>channel?.id,people:()=>people,emojiAPI:options.emojiAPI,renderRow,pending:root=>channel?outgoing(channel.id).filter(p=>p.threadRootId===root):[],onSend:(root,body,text,files,group)=>{if(!channel)return false;const accepted=enqueueDelivery(channel.id,body,text,thread.reference,root,files,group);if(accepted)thread.setReference();return accepted;},onOpen:root=>{host.dataset.threadOpen=String(!!root);if(root)options.onThreadOpened();syncVisible();},onVisible:()=>syncVisible(),onReceived:reconcilePending,onUnread:options.onUnreadChanged,onAuthLost:loseAuth,onUnavailable:()=>{note("Тред больше недоступен.");void snapshot();},note});
   const actions=setupMessageActions({request,channel:()=>channel,channels:options.channels,session:()=>identity,people:()=>people,quoteRange,onReference:applyReference,onForward:forwardTo,onThread:root=>void thread.open(root),onJump:jumpByID,onMutation:(ids,action)=>{if(action==="pin")void actions.refreshPins();else removeMessages(ids,action);},onContextInvalidated:invalidateReferences,onReaction:(m,anchor)=>interactions.pickReaction(m,anchor),onError:e=>{if(e instanceof MessengerError&&e.status===401){loseAuth();return true;}return false;},note});
   mainPane.append(header,actions.pinsElement,timeline.viewport,empty,newer,liveNote,composeHost);host.replaceChildren(mainPane,threadHost);
-  let syncScheduled=false,lastVisible="";function syncVisible(){if(syncScheduled)return;syncScheduled=true;queueMicrotask(()=>{syncScheduled=false;if(!actionsEnabled())return;const ids=[...new Set([...host.querySelectorAll<HTMLElement>(".messenger-message-row:not([data-pending])")].map(row=>row.dataset.messageId!).filter(Boolean))].slice(0,100);const key=channel?.id+":"+connected+":"+ids.join(",");if(key===lastVisible)return;lastVisible=key;actions.syncVisible(ids,connected);});}
+  let syncScheduled=false,lastVisible="";function syncVisible(){if(syncScheduled)return;syncScheduled=true;queueMicrotask(()=>{syncScheduled=false;gallery.prune();if(!actionsEnabled())return;const ids=[...new Set([...host.querySelectorAll<HTMLElement>(".messenger-message-row:not([data-pending])")].map(row=>row.dataset.messageId!).filter(Boolean))].slice(0,100);const key=channel?.id+":"+connected+":"+ids.join(",");if(key===lastVisible)return;lastVisible=key;actions.syncVisible(ids,connected);});}
   const actionObserver=new MutationObserver(syncVisible);actionObserver.observe(timeline.viewport,{childList:true,subtree:true});actionObserver.observe(threadHost,{childList:true,subtree:true});
   const receiptsEnabled=()=>!!identity?.capabilities.includes("receipts-v1");
   const interactions=setupInteractionUI({request,emojiAPI:options.emojiAPI,channel:()=>channel?.id,people:()=>people,account:()=>identity?.accountId,onReceived:list=>receipts?.received(list),onJump:m=>void jumpToMessage(m),onReaction:id=>refreshStatus([id]),onError:e=>channel?messageFailure(e,channel.id):true,note});
   function alive(token:number,id:string){return generation===token&&channel?.id===id&&!controller?.signal.aborted;}
   function status(text:string){connection.textContent=text;}
   function note(text:string){liveNote.textContent=text;window.clearTimeout(noteTimer);noteTimer=window.setTimeout(()=>liveNote.textContent="",6000);}
+
+  function abortDownloads(ids?:ReadonlySet<string>){gallery.clear(ids);for(const [key,value] of downloads){if(!ids||ids.has(value.messageId)){value.ctrl.abort();downloads.delete(key);}}for(const url of objectURLs){URL.revokeObjectURL(url);objectURLs.delete(url);}}
+  function updateAttachmentCapability(value:boolean,images=false){
+    images=value&&images;
+    if(identity&&(!value||!images))identity={...identity,capabilities:identity.capabilities.filter(c=>(value||c!==ATTACHMENT_CAPABILITY)&&(images||c!==IMAGE_CAPABILITY))};
+    const changed=value!==uploadCapability||images!==imageUploadCapability;if(!changed)return;
+    uploadCapability=value;imageUploadCapability=images;
+    if(!value||!images){
+      abortDownloads();
+      for(const [id,draft] of drafts){const files=value?draft.files.filter(f=>!isPresentedImage(f)):[];if(draft.body||files.length)drafts.set(id,{body:draft.body,files});else drafts.delete(id);}
+      for(const [id,list] of pending){const next=list.flatMap(p=>{const revoked=p.files?.length&&(!value||p.files.some(isPresentedImage));if(!revoked)return [p];attachmentAttempts.get(p.clientMessageId)?.abort();return p.plainText||p.reference?[{...p,files:undefined,status:"failed" as const,retryable:false,error:"Загрузка вложений отключена. Отредактируйте сообщение."}]:[];});if(next.length)pending.set(id,next);else pending.delete(id);}
+    }
+    composer?.setAttachmentEnabled(value,images);thread.setAttachmentEnabled(value,images);if(channel){render(false);timeline.refreshRows();thread.refreshRows();}
+  }
+  async function saveAttachment(message:Message,file:MessageAttachment,anchor:HTMLButtonElement){
+    if(!channel||!identity||message.channelId!==channel.id||removedIDs.has(message.id)||!validAttachmentFilename(file.filename))return;
+    if((window as Window&{pharaShellAndroid?:unknown}).pharaShellAndroid){note("Сохранение файлов в приложении Android пока недоступно. Откройте веб-версию.");return;}
+    const id=channel.id,token=generation,scopeKey=ownerKey,key=message.id+":"+file.id;if(downloads.has(key))return;
+    const ctrl=new AbortController();downloads.set(key,{ctrl,messageId:message.id});anchor.disabled=true;const timeout=window.setTimeout(()=>ctrl.abort(),30000);
+    try{
+      const blob=await options.downloadAttachment(id,message.id,file.id,file.size,ctrl.signal);
+      if(ctrl.signal.aborted||!alive(token,id)||scopeKey!==ownerKey||removedIDs.has(message.id)||blob.size!==file.size||blob.type!=="application/octet-stream")return;
+      const url=URL.createObjectURL(blob);objectURLs.add(url);const link=document.createElement("a");link.href=url;link.download=file.filename;link.rel="noopener";document.body.append(link);try{link.click();}finally{link.remove();window.setTimeout(()=>{if(objectURLs.delete(url))URL.revokeObjectURL(url);},1000);}
+    }catch(e){if(!ctrl.signal.aborted&&alive(token,id)&&scopeKey===ownerKey){if(e instanceof MessengerError&&e.status===401)loseAuth();else note(e instanceof MessengerError&&e.status===404?"Вложение больше недоступно.":e instanceof MessengerError&&e.status===429?"Слишком много загрузок. Повторите позже.":"Не удалось скачать вложение.");}}
+    finally{window.clearTimeout(timeout);if(downloads.get(key)?.ctrl===ctrl)downloads.delete(key);anchor.disabled=false;}
+  }
   function updateNewer(){newer.hidden=!tailDetached&&!newBelow;newer.textContent=newBelow?`Новые сообщения (${newBelow>99?"99+":newBelow})`:"К последним сообщениям";}
   function userLabel(author:number){return personName(people.get(author),author===identity?.accountId?"Вы":"Пользователь недоступен");}
   function renderRow(item:TimelineItem,previous?:TimelineItem){
@@ -57,9 +88,9 @@ export function setupMessengerChat(options:MessengerChatOptions){
     const content=document.createElement("div");content.className="messenger-message-content";const meta=document.createElement("div");meta.className="messenger-message-meta";const author=document.createElement("strong");author.textContent=userLabel(item.authorId);if(groupedRow)author.classList.add("visually-hidden");const time=document.createElement("time");time.dateTime=item.createdAt;time.textContent=displayTime(item.createdAt);time.title=new Date(item.createdAt).toLocaleString("ru-RU");meta.append(author,time);
     if(own){
       if(!local&&receiptsEnabled()&&item.receiptSummary){const indicator=senderStatus(item.receiptSummary);const state=button(indicator.symbol,()=>interactions.openDetails(item,state));state.className="messenger-receipt-indicator";state.dataset.readAll=String(indicator.readAll);state.title=indicator.label;state.setAttribute("aria-label",indicator.label);meta.append(state);if(indicator.partial){const part=document.createElement("small");part.className="messenger-receipt-partial";part.textContent=indicator.partial;part.title=indicator.label;meta.append(part);}}
-      else{const state=document.createElement("span");state.className="messenger-send-state";state.textContent=local?item.status==="pending"?"Отправляется…":item.status==="queued"?"Ожидает сети":"Не отправлено":"Отправлено";meta.append(state);}
+      else{const state=document.createElement("span");state.className="messenger-send-state";state.textContent=local?item.status==="pending"?"Отправляется…":item.status==="queued"?"Ожидает отправки":"Не отправлено":"Отправлено";meta.append(state);}
     }
-    const bodyElement=renderMessageBody(item.body,people,identity?.serverScope??"");content.append(meta,bodyElement);
+    const bodyElement=renderMessageBody(item.body,people,identity?.serverScope??"");content.append(meta,bodyElement);if(local&&item.files?.length)appendAttachmentList(content,item.files);else if(!local&&item.attachments?.length)gallery.mount(content,item,(file,anchor)=>void saveAttachment(item,file,anchor));
     if(!local&&receiptsEnabled()&&item.receiptSummary){
       const reactions=document.createElement("div");reactions.className="messenger-reactions";
       for(const reaction of item.receiptSummary.reactions){const chip=button("",()=>void interactions.toggleReaction(item,reaction.emoji));chip.className="messenger-reaction-chip";chip.setAttribute("aria-pressed",String(reaction.reacted));chip.setAttribute("aria-label",`${reaction.reacted?"Убрать":"Добавить"} реакцию ${reaction.emoji}, ${reaction.count}`);const icon=document.createElement("span");renderEmoji(icon,reaction.emoji);const count=document.createElement("span");count.textContent=String(reaction.count);chip.append(icon,count);reactions.append(chip);}
@@ -69,7 +100,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
     if(local&&item.status==="failed"){
       const failure=document.createElement("div");failure.className="messenger-send-failure";const description=document.createElement("span");description.textContent=item.error||"Не удалось отправить сообщение";failure.append(description);
       if(item.retryable)failure.append(button("Повторить",()=>void transmit(item.channelId,item.clientMessageId)));
-      else failure.append(button("Редактировать",()=>{if(item.threadRootId){if(thread.rootId!==item.threadRootId||!thread.restoreFailed(item.body)){note("Откройте пустой редактор треда.");return;}removePending(item.channelId,item.clientMessageId);thread.renderPending();return;}if(!composer?.empty()){note("Сначала завершите текущий черновик.");return;}removePending(item.channelId,item.clientMessageId);composer.restore(item.body);render(false);}));content.append(failure);
+      else failure.append(button("Редактировать",()=>{if(item.threadRootId){if(thread.rootId!==item.threadRootId||!thread.restoreFailed(item.body,item.files??[])){note("Откройте пустой редактор треда.");return;}removePending(item.channelId,item.clientMessageId);thread.renderPending();return;}if(!composer?.empty()){note("Сначала завершите текущий черновик.");return;}if(!composer.restore(item.body,item.files??[])){note("Не удалось восстановить вложения.");return;}removePending(item.channelId,item.clientMessageId);render(false);}));content.append(failure);
     }
     line.append(avatar,content);row.append(line);if(!local&&actionsEnabled())actions.attachRow(row,item,bodyElement);return row;
   }
@@ -78,17 +109,17 @@ export function setupMessengerChat(options:MessengerChatOptions){
   function removePending(id:string,clientID:string){const list=outgoing(id).filter(p=>p.clientMessageId!==clientID);if(list.length)pending.set(id,list);else pending.delete(id);}
   function render(jump=false){if(!channel)return;const items:TimelineItem[]=[...messages,...(tailDetached?[]:outgoing(channel.id).filter(p=>!p.threadRootId))];timeline.setItems(items,jump);empty.hidden=items.length>0||!ready;older.hidden=!ready||!more;older.disabled=loadingOlder;older.textContent=loadingOlder?"Загрузка…":"Загрузить предыдущие";updateNewer();thread.renderPending();syncVisible();}
   function clearTransport(){connected=false;if(actionsEnabled())actions.syncVisible([],false);syncVisible();window.clearTimeout(reconnectTimer);window.clearTimeout(replayTimer);window.clearTimeout(handshakeTimer);reconnectTimer=replayTimer=handshakeTimer=0;replayController?.abort();replayController=undefined;replayBusy=false;const old=socket;socket=undefined;if(old){old.onopen=old.onmessage=old.onclose=old.onerror=null;try{old.close(1000,"channel");}catch{}}}
-  function teardownView(){generation++;lastVisible="";actions.clear();thread.close();removedIDs.clear();hiddenRoots.clear();receipts?.clear();receipts=undefined;interactions.clear();window.clearTimeout(statusTimer);statusTimer=0;proofRefreshes=0;statusChain=Promise.resolve();statusIDs.clear();searchButton.hidden=true;controller?.abort();controller=undefined;clearTransport();window.clearInterval(memberTimer);memberTimer=0;composer?.destroy();composer=undefined;people.clear();timeline.clear();messages=[];before=undefined;more=false;cursor=0;ready=false;loading=false;loadingOlder=false;tailDetached=false;newBelow=0;reconnectAttempts=0;empty.hidden=true;older.hidden=retry.hidden=newer.hidden=true;status("");note("");channel=undefined;}
-  function clear(){teardownView();thread.clear();transitionRef=transitionJump=undefined;sendController.abort();sendController=new AbortController();pending.clear();drafts.clear();inFlight.clear();flushing=false;ownerKey="";identity=undefined;}
+  function teardownView(){generation++;abortDownloads();lastVisible="";actions.clear();thread.close();removedIDs.clear();hiddenRoots.clear();receipts?.clear();receipts=undefined;interactions.clear();window.clearTimeout(statusTimer);statusTimer=0;proofRefreshes=0;statusChain=Promise.resolve();statusIDs.clear();searchButton.hidden=true;controller?.abort();controller=undefined;clearTransport();window.clearInterval(memberTimer);memberTimer=0;composer?.destroy();composer=undefined;people.clear();timeline.clear();messages=[];before=undefined;more=false;cursor=0;ready=false;loading=false;loadingOlder=false;tailDetached=false;newBelow=0;reconnectAttempts=0;empty.hidden=true;older.hidden=retry.hidden=newer.hidden=true;status("");note("");channel=undefined;}
+  function clear(){teardownView();thread.clear();uploadCapability=false;imageUploadCapability=false;attachmentRejected=false;imageRejected=false;for(const ctrl of attachmentAttempts.values())ctrl.abort();attachmentAttempts.clear();transitionRef=transitionJump=undefined;sendController.abort();sendController=new AbortController();pending.clear();drafts.clear();inFlight.clear();flushing=false;ownerKey="";identity=undefined;}
   function loseAuth(){clear();options.onAuthLost();}
-  function loseChannel(id:string){pending.delete(id);drafts.delete(id);thread.prune(new Set(options.channels().filter(c=>c.id!==id&&c.member).map(c=>c.id)));if(transitionRef&&(transitionRef.target===id||transitionRef.reference.channelId===id))transitionRef=undefined;if(transitionJump?.target===id)transitionJump=undefined;if(channel?.id===id){teardownView();options.onChannelLost(id);}}
+  function loseChannel(id:string){for(const p of outgoing(id))attachmentAttempts.get(p.clientMessageId)?.abort();pending.delete(id);drafts.delete(id);thread.prune(new Set(options.channels().filter(c=>c.id!==id&&c.member).map(c=>c.id)));if(transitionRef&&(transitionRef.target===id||transitionRef.reference.channelId===id))transitionRef=undefined;if(transitionJump?.target===id)transitionJump=undefined;if(channel?.id===id){teardownView();options.onChannelLost(id);}}
   function backendFailure(error:unknown,id:string){if(error instanceof MessengerError){if(error.status===401){loseAuth();return true;}if(error.status===403||error.status===404){loseChannel(id);return true;}}return false;}
-  function prune(ids:ReadonlySet<string>){thread.prune(ids);if(transitionRef&&(!ids.has(transitionRef.target)||!ids.has(transitionRef.reference.channelId)))transitionRef=undefined;if(transitionJump&&!ids.has(transitionJump.target))transitionJump=undefined;for(const id of drafts.keys())if(!ids.has(id))drafts.delete(id);for(const id of pending.keys())if(!ids.has(id))pending.delete(id);if(channel&&!ids.has(channel.id))teardownView();}
+  function prune(ids:ReadonlySet<string>){thread.prune(ids);if(transitionRef&&(!ids.has(transitionRef.target)||!ids.has(transitionRef.reference.channelId)))transitionRef=undefined;if(transitionJump&&!ids.has(transitionJump.target))transitionJump=undefined;for(const id of drafts.keys())if(!ids.has(id))drafts.delete(id);for(const id of pending.keys())if(!ids.has(id)){for(const p of outgoing(id))attachmentAttempts.get(p.clientMessageId)?.abort();pending.delete(id);}if(channel&&!ids.has(channel.id))teardownView();}
   function setChannel(value?:Channel){
-    const session=options.session();const key=session?`${session.serverScope}:${session.accountId}`:"";if(ownerKey&&ownerKey!==key)clear();ownerKey=key;identity=session;
+    const session=options.session();const key=session?`${session.serverScope}:${session.accountId}`:"";if(ownerKey&&ownerKey!==key)clear();ownerKey=key;identity=session;updateAttachmentCapability(!attachmentRejected&&!!session?.capabilities.includes(ATTACHMENT_CAPABILITY),!imageRejected&&!!session?.capabilities.includes(IMAGE_CAPABILITY));
     if(!session||!value||!value.member){if(channel)teardownView();return;}
-    if(channel?.id===value.id){channel=value;return;}if(transitionRef&&transitionRef.target!==value.id)transitionRef=undefined;if(transitionJump&&transitionJump.target!==value.id)transitionJump=undefined;teardownView();channel=value;identity=session;controller=new AbortController();const current=generation;
-    composer=setupMessageComposer({host:composeHost,session,emojiAPI:options.emojiAPI,draft:drafts.get(value.id),people,onDraft:body=>{if(generation!==current)return;if(body){drafts.delete(value.id);drafts.set(value.id,body);while(drafts.size>50)drafts.delete(drafts.keys().next().value!);}else drafts.delete(value.id);},onSend:(body,text)=>queueSend(body,text)});
+    if(channel?.id===value.id){channel=value;return;}if(transitionRef&&transitionRef.target!==value.id)transitionRef=undefined;if(transitionJump&&transitionJump.target!==value.id)transitionJump=undefined;teardownView();channel=value;controller=new AbortController();const current=generation;
+    composer=setupMessageComposer({host:composeHost,session:identity??session,emojiAPI:options.emojiAPI,draft:drafts.get(value.id)?.body,files:drafts.get(value.id)?.files,people,onDraft:(body,files)=>{if(generation!==current)return;if(body||files.length){drafts.delete(value.id);drafts.set(value.id,{body,files:[...files]});while(drafts.size>50)drafts.delete(drafts.keys().next().value!);}else drafts.delete(value.id);},onSend:(body,text,files,group)=>queueSend(body,text,files,group)});
     searchButton.hidden=!receiptsEnabled();if(receiptsEnabled())startReceiptController(value.id,current,session.accountId);
     status("Загрузка…");void snapshot();void loadPeople(value.id,current);memberTimer=window.setInterval(()=>{if(!document.hidden)void loadPeople(value.id,current);},30_000);
   }
@@ -140,6 +171,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
   function messageFailure(e:unknown,id:string){if(e instanceof MessengerError){if(e.status===401){loseAuth();return true;}if(e.status===403||e.status===404){if(channel?.id===id){actions.invalidate();void snapshot();}return true;}}return false;}
   function invalidateReferences(){referenceRevision++;mainReference=undefined;composer?.setReference();thread.setReference();}
   function removeMessages(ids:readonly string[],kind:"hide"|"delete"){
+    abortDownloads(new Set(ids));
     const set=new Set(ids);ids.forEach(id=>{removedIDs.add(id);if(kind==="hide")hiddenRoots.add(id);});while(removedIDs.size>4000)removedIDs.delete(removedIDs.values().next().value!);while(hiddenRoots.size>4000)hiddenRoots.delete(hiddenRoots.values().next().value!);
     messages=messages.filter(m=>!set.has(m.id));receipts?.forget(ids);thread.invalidate(ids,kind);actions.invalidate();if(channel&&kind==="hide")for(const item of outgoing(channel.id))if(item.threadRootId&&set.has(item.threadRootId))removePending(channel.id,item.clientMessageId);render();
   }
@@ -204,7 +236,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
     const id=channel.id,token=generation;status("Восстанавливаем соединение…");const delay=override??Math.min(15_000,500*2**Math.min(reconnectAttempts++,5))+Math.floor(Math.random()*250);
     reconnectTimer=window.setTimeout(async()=>{
       if(!alive(token,id)||socket||!navigator.onLine)return;
-      try{await options.verifySession();if(alive(token,id))connect();}
+      try{const fresh=await options.verifySession();if(alive(token,id)){identity=fresh;attachmentRejected=false;imageRejected=false;updateAttachmentCapability(fresh.capabilities.includes(ATTACHMENT_CAPABILITY),fresh.capabilities.includes(IMAGE_CAPABILITY));connect();}}
       catch(e){if(alive(token,id)&&!backendFailure(e,id))scheduleReconnect();}
     },delay);scheduleReplay();
   }
@@ -219,38 +251,41 @@ export function setupMessengerChat(options:MessengerChatOptions){
     }catch(e){if(alive(token,id)&&!current.signal.aborted){if(backendFailure(e,id))return;if(e instanceof MessengerError&&e.status===409){await snapshot();return;}}}
     finally{if(replayController===current){replayController=undefined;replayBusy=false;if(alive(token,id))scheduleReplay();}}
   }
-  function queueSend(body:JSONContent,text:string){if(!channel||!ready)return false;const ok=enqueue(channel.id,body,text,mainReference);if(ok){mainReference=undefined;composer?.setReference();}return ok;}
-  function enqueue(id:string,body:JSONContent,text:string,reference?:MessageReferenceInput,threadRootId?:string){
+  function queueSend(body:JSONContent,text:string,files:readonly File[],group=true){if(!channel||!ready)return false;const ok=enqueueDelivery(channel.id,body,text,mainReference,undefined,files,group);if(ok){mainReference=undefined;composer?.setReference();}return ok;}
+  function enqueueDelivery(id:string,body:JSONContent,text:string,reference?:MessageReferenceInput,threadRootId?:string,files:readonly File[]=[],group=true){if(group||files.length<=1)return enqueue(id,body,text,reference,threadRootId,files);if(!uploadCapability||attachmentFilesError(files,false)||files.some(isPresentedImage)&&!imageUploadCapability||!identity||!options.channels().some(c=>c.id===id&&c.member)||[...pending.values()].reduce((n,list)=>n+list.length,0)+files.length>50){note("Не удалось поставить все вложения в очередь.");return false;}for(const [index,file] of files.entries())enqueue(id,index?EMPTY_MESSAGE:body,index?"":text,index?undefined:reference,threadRootId,[file],true);void flushPending();return true;}
+  function enqueue(id:string,body:JSONContent,text:string,reference?:MessageReferenceInput,threadRootId?:string,files:readonly File[]=[],deferSend=false){
+    if(files.length&&(!uploadCapability||attachmentFilesError(files)||files.some(isPresentedImage)&&!imageUploadCapability)){note("Вложения недоступны или превышен допустимый размер.");return false;}
     if(!identity||!options.channels().some(c=>c.id===id&&c.member))return false;
     if([...pending.values()].reduce((n,list)=>n+list.length,0)>=50){note("Слишком много ожидающих сообщений.");return false;}
-    const item:Pending={clientMessageId:crypto.randomUUID(),channelId:id,authorId:identity.accountId,createdAt:new Date().toISOString(),body:structuredClone(body),plainText:text,status:navigator.onLine?"pending":"queued",attempts:0,retryable:true,reference,threadRootId};putPending(item);if(channel?.id===id){if(tailDetached&&!threadRootId)void snapshot();else render(!threadRootId);}if(navigator.onLine)void transmit(id,item.clientMessageId);return true;
+    const item:Pending={clientMessageId:crypto.randomUUID(),channelId:id,authorId:identity.accountId,createdAt:new Date().toISOString(),body:structuredClone(body),plainText:text,status:navigator.onLine&&!deferSend?"pending":"queued",attempts:0,retryable:true,reference,threadRootId,files:files.length?[...files]:undefined};putPending(item);if(channel?.id===id){if(tailDetached&&!threadRootId)void snapshot();else render(!threadRootId);}if(navigator.onLine&&!deferSend)void transmit(id,item.clientMessageId);return true;
   }
   async function transmit(id:string,clientID:string){
-    const item=outgoing(id).find(p=>p.clientMessageId===clientID),currentController=sendController,key=ownerKey;if(!identity||!item||inFlight.has(clientID)||!item.retryable)return;
+    const item=outgoing(id).find(p=>p.clientMessageId===clientID),currentController=sendController,key=ownerKey;if(!identity||!item||inFlight.has(clientID)||!item.retryable||item.files?.length&&(!uploadCapability||item.files.some(isPresentedImage)&&!imageUploadCapability))return;
     if(!navigator.onLine){putPending({...item,status:"queued"});if(channel?.id===id)render();return;}
     inFlight.add(clientID);putPending({...item,status:"pending",attempts:item.attempts+1,error:undefined});if(channel?.id===id)render();
-    const attempt=new AbortController(),abort=()=>attempt.abort();currentController.signal.addEventListener("abort",abort,{once:true});if(currentController.signal.aborted)abort();const timeout=window.setTimeout(abort,20_000);
+    const attempt=new AbortController(),abort=()=>attempt.abort();if(item.files?.length)attachmentAttempts.set(clientID,attempt);currentController.signal.addEventListener("abort",abort,{once:true});if(currentController.signal.aborted)abort();const timeout=window.setTimeout(abort,20_000);
     try{
       const attemptSignal=attempt.signal;
-      const result=await request<MessageResult>(`${path(id)}/messages`,"POST",{clientMessageId:clientID,schemaVersion:1,body:item.body,reference:item.reference,threadRootId:item.threadRootId},attemptSignal);
+      const input={clientMessageId:clientID,schemaVersion:1 as const,body:item.body,reference:item.reference,threadRootId:item.threadRootId};const payload=item.files?.length?attachmentForm(input,item.files):input;const result=await request<MessageResult>(`${path(id)}/messages`,"POST",payload,attemptSignal);
       if(currentController!==sendController||ownerKey!==key||!outgoing(id).some(p=>p.clientMessageId===clientID))return;
       if(!validMessage(result?.message,id)||result.message.clientMessageId!==clientID||result.message.authorId!==identity?.accountId)throw Error("Не получено подтверждение сообщения");
       removePending(id,clientID);if(channel?.id===id&&result.message.threadRootId){thread.apply([result.message]);thread.renderPending();void actions.refreshContext([result.message.threadRootId]);}else if(channel?.id===id&&!tailDetached&&!removedIDs.has(result.message.id)){messages=mergeMessages(messages,[result.message]);if(messages.length>HISTORY_LIMIT){messages=messages.slice(-HISTORY_LIMIT);more=true;before=messages[0]?.messageSeq;}render(timeline.nearBottom());}
       // Do not advance event cursor from POST response: intervening messages
       // belong to the independently replayed WS/HTTP stream.
     }catch(e){
-      if(currentController!==sendController||ownerKey!==key||!outgoing(id).some(p=>p.clientMessageId===clientID))return;if(item.reference||item.threadRootId){if(e instanceof MessengerError&&e.status===401){loseAuth();return;}}else if(backendFailure(e,id))return;
-      const retryable=transient(e);const queued=!navigator.onLine&&retryable;const error=e instanceof MessengerError&&e.status===400?"Сервер отклонил формат, тег или эмодзи.":e instanceof MessengerError&&e.status===409?"Идентификатор сообщения уже связан с другой отправкой.":"Подтверждение не получено. Повторная отправка использует тот же идентификатор.";
+      if(currentController!==sendController||ownerKey!==key||!outgoing(id).some(p=>p.clientMessageId===clientID)||item.files?.length&&(!uploadCapability||item.files.some(isPresentedImage)&&!imageUploadCapability))return;if(item.files?.length&&e instanceof MessengerError&&e.status===503&&e.code.includes("disabled")){if(e.code.includes("image")){imageRejected=true;updateAttachmentCapability(uploadCapability,false);note("Отображение изображений отключено на сервере.");}else{attachmentRejected=true;imageRejected=true;updateAttachmentCapability(false,false);note("Загрузка вложений отключена на сервере.");}return;}if(item.reference||item.threadRootId){if(e instanceof MessengerError&&e.status===401){loseAuth();return;}}else if(backendFailure(e,id))return;
+      const retryable=transient(e);const queued=!navigator.onLine&&retryable;let error=e instanceof MessengerError&&e.status===400?"Сервер отклонил формат, тег или эмодзи.":e instanceof MessengerError&&e.status===409?"Идентификатор сообщения уже связан с другой отправкой.":"Подтверждение не получено. Повторная отправка использует тот же идентификатор.";
+      if(item.files?.length&&e instanceof MessengerError){if(e.status===413)error="Файлы превышают допустимый размер или количество.";else if(e.status===429)error="Слишком много загрузок. Повторите позже"+(e.retryAfterSeconds?" через "+e.retryAfterSeconds+" с":"")+".";else if(e.status===507)error="На сервере недостаточно места или исчерпана квота вложений.";else if(e.status===400)error="Сервер отклонил файл или его имя.";else if(e.status===503)error="Загрузка вложений временно недоступна.";}
       putPending({...item,attempts:item.attempts+1,status:queued?"queued":"failed",retryable,error});if(channel?.id===id)render();
-    }finally{window.clearTimeout(timeout);currentController.signal.removeEventListener("abort",abort);if(currentController===sendController)inFlight.delete(clientID);}
+    }finally{window.clearTimeout(timeout);currentController.signal.removeEventListener("abort",abort);if(attachmentAttempts.get(clientID)===attempt)attachmentAttempts.delete(clientID);if(currentController===sendController)inFlight.delete(clientID);}
   }
   async function flushPending(){
     if(flushing||!identity||!navigator.onLine)return;flushing=true;const key=ownerKey,ctrl=sendController;
     try{for(const [id,list] of pending)for(const item of list){if(ctrl!==sendController||key!==ownerKey||!navigator.onLine)return;if(item.status==="queued"&&item.retryable)await transmit(id,item.clientMessageId);}}
     finally{if(ctrl===sendController)flushing=false;}
   }
-  function online(){if(channel&&ready&&!socket){window.clearTimeout(reconnectTimer);connect();}void flushPending();}
-  function offline(){if(channel){clearTransport();status("Нет сети. Отправим после подключения.");}}
+  function online(){if(channel&&ready){timeline.refreshRows();thread.refreshRows();}if(channel&&ready&&!socket){window.clearTimeout(reconnectTimer);connect();}void flushPending();}
+  function offline(){abortDownloads();if(channel){clearTransport();status("Нет сети. Отправим после подключения.");}}
   window.addEventListener("online",online);window.addEventListener("offline",offline);
-  return {setChannel,clear,prune,closeThread:()=>thread.close(),showPins:()=>{if(actionsEnabled())void actions.showPins();},focusSearch:()=>{if(!searchButton.hidden&&channel){interactions.openSearch(searchButton);return true;}return false;},hasUnsent(){return drafts.size>0||pending.size>0||thread.hasDrafts();},refreshPeople(){if(channel)void loadPeople(channel.id,generation);},destroy(){clear();actionObserver.disconnect();actions.destroy();thread.destroy();timeline.destroy();window.removeEventListener("online",online);window.removeEventListener("offline",offline);host.replaceChildren();}};
+  return {setChannel,clear,prune,closeThread:()=>thread.close(),showPins:()=>{if(actionsEnabled())void actions.showPins();},focusSearch:()=>{if(!searchButton.hidden&&channel){interactions.openSearch(searchButton);return true;}return false;},hasUnsent(){return drafts.size>0||pending.size>0||thread.hasDrafts();},refreshPeople(){if(channel)void loadPeople(channel.id,generation);},destroy(){clear();actionObserver.disconnect();actions.destroy();gallery.destroy();thread.destroy();timeline.destroy();window.removeEventListener("online",online);window.removeEventListener("offline",offline);host.replaceChildren();}};
 }
