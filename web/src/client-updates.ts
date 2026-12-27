@@ -14,7 +14,7 @@ const progressLabels = {
 } as const;
 type Stage = keyof typeof progressLabels;
 type InstallProgress = { stage: Stage; received?: number; total?: number; mode?: "full" | "delta"; fallback?: string; cache?: "saved" | "unavailable" };
-function progressEvent(value: unknown): value is InstallProgress {
+export function progressEvent(value: unknown): value is InstallProgress {
   if (!value || typeof value !== "object") return false;
   const stage = (value as InstallProgress).stage;
   return typeof stage === "string" && Object.prototype.hasOwnProperty.call(progressLabels,stage);
@@ -71,13 +71,14 @@ function bridge(): NativeBridge | undefined {
   return { getInfo: () => call<NativeInfo>("info"), install: (version,onProgress) => call<InstallResult>("install", version,onProgress) };
 }
 
-function validRelease(value: Release, platform: Platform) {
-  return value.platform === platform && Number.isInteger(value.build) && value.build > 0 &&
+export function validRelease(raw: unknown, platform: Platform): raw is Release {
+  if(!raw||typeof raw!=="object")return false;const value=raw as Release;
+  return value.platform === platform && Number.isSafeInteger(value.build) && value.build > 0 &&
     value.version === `1.0.${value.build}` &&
     value.downloadPath === `/api/client-releases/${platform}/${value.version}/download`;
 }
 
-export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>) {
+export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>, blockedMessage="Сначала сохраните изменения и завершите редактирование.") {
   const native = bridge();
   const panel = document.querySelector<HTMLElement>("#client-updates")!;
   const status = document.querySelector<HTMLElement>("#client-update-status")!;
@@ -95,7 +96,7 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
     const container = document.querySelector<HTMLElement>(selector)!;
     return {container, meter: container.querySelector<HTMLProgressElement>("progress")!, label: container.querySelector<HTMLElement>("span")!};
   });
-  let active = false;
+  let active = false;let accountId:number|undefined;
   let generation = 0;
   let checking = false;
   let installing = false;
@@ -161,8 +162,8 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
     installers.hidden = Boolean(native);
     const available = active && info && release && release.build > info.build;
     settingsInstall.hidden = !native || !available;
-    settingsInstall.disabled = installing || restoring;
-    noticeInstall.disabled = installing || restoring;
+    settingsInstall.disabled = checking || installing || restoring;
+    noticeInstall.disabled = checking || installing || restoring;
     later.disabled = installing;
     notice.hidden = !available || (!installing && !showFailure && isDismissed(release!.version));
     if (available) noticeVersion.textContent = `${info!.version} → ${release!.version}`;
@@ -179,7 +180,7 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
   async function check() {
     if (!active || checking || installing || restoring) return;
     checking = true;
-    checkButton.disabled = true;
+    render();
     const run = generation;
     try {
       if (native) {
@@ -216,7 +217,7 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
     }
   }
   async function install() {
-    if (!active || !native || !info || !release || release.build <= info.build || installing || restoring) return;
+    if (!active || !native || !info || !release || release.build <= info.build || checking || installing || restoring) return;
     installing = true;
     const run = generation;
     const version = release.version;
@@ -231,7 +232,7 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
       const allowed = await canInstall();
       if (!active || generation !== run) return;
       if (!allowed) {
-        setStatus("Сначала сохраните изменения в документе.");
+        setStatus(blockedMessage);
         return;
       }
       const result = await native.install(version, progress => {
@@ -291,9 +292,9 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
     render();
   });
   return {
-    setSignedIn(value: boolean) {
-      if (active === value) return;
-      active = value;
+    setAccount(value?: number) {
+      const next=Number.isSafeInteger(value)&&value!>0?value:undefined;if(accountId===next)return;accountId=next;
+      active = next!==undefined;
       generation++;
       checking = installing = restoring = false;
       checkButton.disabled = false;
@@ -303,7 +304,7 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
       showFailure = false;
       clearProgress();
       installers.replaceChildren();
-      noticeStatus.textContent = status.textContent = "";
+      noticeVersion.textContent = noticeStatus.textContent = status.textContent = "";
       render();
       if (active && native) {
         void check();

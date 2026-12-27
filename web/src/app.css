@@ -1908,6 +1908,7 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 
 .live-account-overlay .personal-settings-content>.personal-view{margin:0;padding:0;max-inline-size:58rem;}
 .live-account-overlay .personal-settings-content>.personal-view[hidden]{display:none;}
+#account-settings-view #updates-view{padding:0;margin:0;}
 .live-account-overlay #profile-view [data-open-view="account-settings"]{display:none;}
 
 #device-shortcut-fields { display:grid; gap:.3rem; margin:.8rem 0; }

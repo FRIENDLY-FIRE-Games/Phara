@@ -8,10 +8,11 @@ if(!dist || process.env.PHARA_LOCAL_SYNTHETIC!=="1")throw Error("launcher browse
 const origin="https://launcher-fixture.test",tab="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const workspaceService={id:"workspace",route:"/",enabled:true,availability:"available",capabilities:["workspace-v1"]};const service={id:"messenger",route:"/messenger/",enabled:true,availability:"available",capabilities:["platform-session-v1","webhook-v1"]};
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
-async function open(accountId,viewport={width:1280,height:850},native=false){
+async function open(accountId,viewport={width:1280,height:850},native=false,updates=false){
   let mode="disabled",signedIn=true,platformMode="verified",aggregateMode="verified",diagnosticsMode="verified",currentProfile={id:accountId,email:`fixture${accountId}@example.invalid`,displayName:"Fixture",handle:"fixture",avatarRevision:0,version:1};const observed=[],errors=[];let cliRows=[{id:accountId*10,createdAt:"2026-01-01T00:00:00Z",expiresAt:"2027-01-01T00:00:00Z"}],cliDeletions=0;let voiceMode="available",voicePrefs={version:0,ringEnabled:true,doNotDisturb:false,ignoredAccountIds:accountId===7?[99]:[]};
   const ctx=await browser.newContext({viewport,serviceWorkers:"block"});
   if(native)await ctx.addInitScript(()=>{window.__contexts=[];window.pharaShell={reportContext(x){window.__contexts.push(x)},onPrepareLeave(){},onSessionInvalidated(){},onCheckUpdates(){},prepareSessionEnd:async()=>true,sessionEnded(){}};});
+  if(updates)await ctx.addInitScript(()=>{window.__testUpdateCalls=0;window.pharaNative={getInfo:async()=>({platform:"windows",version:"1.0.2",build:2}),install:async(version,progress)=>{window.__testUpdateCalls++;window.__testUpdateVersion=version;window.__testUpdateProgress=progress;return new Promise(resolve=>window.__testUpdateFinished=resolve);}};});
   await ctx.route("**/*",async route=>{
     const request=route.request(),u=new URL(request.url()),path=u.pathname;
     if(u.origin!==origin)return route.abort();
@@ -21,6 +22,7 @@ async function open(accountId,viewport={width:1280,height:850},native=false){
       if(request.method()==="DELETE"){const id=Number(path.split("/").at(-1));assert.ok(cliRows.some(row=>row.id===id));cliRows=cliRows.filter(row=>row.id!==id);cliDeletions++;return reply({revoked:true});}
       assert.equal(request.method(),"GET");return reply(cliRows);
     }
+    if(updates&&path==="/api/client-releases/windows"){assert.equal(request.headers()["x-phara-account"],String(accountId));assert.equal(request.method(),"GET");return reply({platform:"windows",version:"1.0.3",build:3,downloadPath:"/api/client-releases/windows/1.0.3/download"});}
     if(path==="/api/auth/logout"){assert.equal(request.headers()["x-phara-account"],String(accountId));assert.equal(request.method(),"POST");signedIn=false;return route.fulfill({status:204});}
     if(path==="/api/auth/session"){if(platformMode==="offline")return reply({error:"temporary"},503);return signedIn?reply({email:`fixture${accountId}@example.invalid`,accountId:platformMode==="wrong-account"?accountId+1:accountId,admin:platformMode==="wrong-role"?accountId!==7:accountId===7,tasksEnabled:true,profile:currentProfile}):reply({error:"auth"},401);}
     if(path==="/api/platform/services"){
@@ -87,6 +89,12 @@ async function open(accountId,viewport={width:1280,height:850},native=false){
   return {ctx,page,tile,errors,observed,refresh,ready,mode:next=>{mode=next;},platformMode:next=>{platformMode=next;},aggregateMode:next=>{aggregateMode=next;},diagnosticsMode:next=>{diagnosticsMode=next;},voiceMode:next=>{voiceMode=next;},cliDeletions:()=>cliDeletions,signOut:()=>{signedIn=false;}};
 }
 try{
+  const updateFixture=await open(7,undefined,true,true);await updateFixture.refresh("available",true);await updateFixture.tile.click();await updateFixture.page.locator("#messenger-shell:not([hidden])").waitFor();
+  const updatePage=updateFixture.page,updateURL=updatePage.url(),updateModal=updatePage.locator("#live-personal-settings");await updatePage.locator("#client-update-notice:not([hidden])").waitFor();assert.equal(await updatePage.evaluate(()=>window.__testUpdateCalls),0);await updatePage.locator("#client-update-later").click();
+  await updatePage.locator("#personal-settings-button").click();await updateModal.locator('[data-section="updates"]').click();await updateModal.locator("#client-install-update:not([hidden]):not([disabled])").click();await updatePage.waitForFunction(()=>window.__testUpdateVersion==="1.0.3");
+  await updatePage.evaluate(()=>window.__testUpdateProgress({stage:"downloading",received:500,total:2000}));await updateModal.locator("#client-update-progress span").filter({hasText:"25%"}).waitFor();assert.equal(await updateModal.locator("#client-install-update").isDisabled(),true);
+  await updateModal.locator(".personal-settings-back").click();await updateModal.waitFor({state:"hidden"});assert.equal(updatePage.url(),updateURL);await updatePage.locator("#client-update-notice-progress span").filter({hasText:"25%"}).waitFor();
+  await updatePage.evaluate(()=>window.__testUpdateFinished({status:"cancelled"}));await updatePage.locator("#client-update-notice-progress").waitFor({state:"hidden"});await updatePage.locator("#personal-settings-button").click();await updateModal.locator('[data-section="updates"]').click();await updateModal.locator("#client-install-update:not([disabled])").waitFor();assert.equal(await updatePage.evaluate(()=>window.__testUpdateCalls),1);assert.equal(updatePage.url(),updateURL);assert.deepEqual(updateFixture.errors,[]);await updateFixture.ctx.close();
   const first=await open(7,undefined,true),second=await open(8,{width:390,height:844});
   await first.refresh("available",true);
   await second.refresh("offline",false);assert.equal(await second.page.evaluate(()=>document.documentElement.scrollWidth),390);
@@ -114,6 +122,8 @@ try{
   await themeModal.locator("#appearance-reset").click();await first.page.waitForFunction(()=>document.documentElement.dataset.theme==="dark");assert.equal(await themePeer.evaluate(key=>localStorage.getItem(key),themeKey),null);
   await themePeer.evaluate(()=>{localStorage.setItem("phara:appearance:fixture7@example.invalid","light");localStorage.setItem(`phara:appearance:v2:${location.origin}:8`,"light");});await themePeer.reload();await themePeer.locator("#personal-settings-button").waitFor();await themePeer.waitForFunction(()=>document.documentElement.dataset.theme==="dark");
   assert.equal(await second.page.evaluate(()=>document.documentElement.dataset.theme),"dark");await themePeer.close();
+  // No native updater bridge: only the existing manual installer listing; no fabricated install action.
+  await first.page.locator("#personal-settings-button").click();await live.locator('[data-section="updates"]').click();await live.locator("#client-update-status").filter({hasText:"Установщики пока не опубликованы"}).waitFor();assert.equal(await live.locator("#client-install-update").isVisible(),false);assert.equal(await live.locator("#client-check-updates").isVisible(),false);await live.locator(".personal-settings-back").click();await live.waitFor({state:"hidden"});assert.equal(first.page.url(),messengerURL);
   // Own CLI connections are available without navigating away or exposing tokens.
   await first.page.locator("#personal-settings-button").click();await live.locator('[data-section="security"]').click();
   const connections=live.locator("#cli-connection-list");await connections.locator('[data-connection-id="70"]').waitFor();

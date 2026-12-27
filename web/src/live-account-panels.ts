@@ -69,17 +69,43 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
       <ul id="cli-connection-list"></ul>
     </details>
   </section>
-</section>`;
-export type AccountPanel = "profile"|"appearance"|"shortcuts"|"voice"|"security";
+</section>
+<section id="updates-view" class="standalone-view personal-view" hidden><div class="view-heading"><div><h1>Приложения и обновления</h1></div></div><section id="client-updates" class="surface" hidden>
+                  <p class="muted">В приложении установка проверяет подписанный пакет; в браузере доступны только опубликованные установщики.</p>
+                  <p id="client-update-status" role="status"></p>
+                  <div id="client-update-progress" class="client-update-progress" hidden>
+                    <progress aria-label="Ход обновления"></progress><span></span>
+                  </div>
+                  <div id="client-installers"></div>
+                  <div class="client-update-actions">
+                    <button id="client-check-updates" type="button" hidden>Проверить обновления</button>
+                    <button id="client-install-update" type="button" hidden>Обновить</button>
+                    <button id="client-restore-cache" type="button" hidden>Восстановить кеш из установщика</button>
+                  </div>
+                  <p id="client-restore-help" class="muted" hidden>Выберите сохранённый Phara-Setup.exe от текущей версии. Если сервер уже предлагает новую версию, понадобится latest.json из того же релиза. Файл не будет запущен или удалён.</p>
+                </section></section>`;
+const noticeMarkup = `<aside id="client-update-notice" aria-label="Обновление Phara" hidden>
+          <strong>Доступно обновление Phara</strong>
+          <p id="client-update-versions" aria-live="polite"></p>
+          <p id="client-update-notice-status" role="status"></p>
+          <div id="client-update-notice-progress" class="client-update-progress" hidden>
+            <progress aria-label="Ход обновления"></progress><span></span>
+          </div>
+          <div class="client-update-actions">
+            <button id="client-update-now" type="button">Обновить</button>
+            <button id="client-update-later" type="button" class="button-quiet">Позже</button>
+          </div>
+        </aside>`;
+export type AccountPanel = "profile"|"appearance"|"shortcuts"|"voice"|"security"|"updates";
 export function installLiveAccountPanels(){
  const template=document.createElement("template");template.innerHTML=panelMarkup;
- const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!,shortcuts=template.content.querySelector<HTMLElement>("#shortcuts-view")!,voice=template.content.querySelector<HTMLElement>("#voice-preferences-view")!,security=template.content.querySelector<HTMLElement>("#security-view")!;
+ const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!,shortcuts=template.content.querySelector<HTMLElement>("#shortcuts-view")!,voice=template.content.querySelector<HTMLElement>("#voice-preferences-view")!,security=template.content.querySelector<HTMLElement>("#security-view")!,updates=template.content.querySelector<HTMLElement>("#updates-view")!;
  let privateHost:HTMLElement|undefined;
- for(const [id,panel] of [["profile",profile],["appearance",appearance],["shortcuts",shortcuts],["voice",voice],["security",security]] as const){
+ for(const [id,panel] of [["profile",profile],["appearance",appearance],["shortcuts",shortcuts],["voice",voice],["security",security],["updates",updates]] as const){
   const slot=document.querySelector<HTMLElement>(`[data-account-panel-slot="${id}"]`);
-  if(slot){if(id==="security")panel.hidden=false;slot.replaceWith(panel);}else{if(!privateHost){privateHost=document.createElement("div");privateHost.hidden=true;document.body.append(privateHost);}privateHost.append(panel);}
+  if(slot){if(id==="security"||id==="updates")panel.hidden=false;slot.replaceWith(panel);}else{if(!privateHost){privateHost=document.createElement("div");privateHost.hidden=true;document.body.append(privateHost);}privateHost.append(panel);}
  }
- return{profile,appearance,shortcuts,voice,security};
+ const notice=document.createElement("template");notice.innerHTML=noticeMarkup;document.querySelector("[data-client-update-notice-slot]")!.replaceWith(notice.content);return{profile,appearance,shortcuts,voice,security,updates};
 }
 export function paintAccountPanelDetails(email:string,admin:boolean){
  document.querySelector<HTMLElement>("#profile-email")!.textContent=email;

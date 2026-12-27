@@ -120,7 +120,7 @@ function show(view: HTMLElement) {
   bootRetry.hidden = true;
   window.clearTimeout(bootRetryTimer);
   nativeShell.setSignedIn(view === account, confirmedAccount);
-  clientUpdates.setSignedIn(view === account);
+  clientUpdates.setAccount(view === account ? confirmedAccount : undefined);
   taskNotifications.setSignedIn(view === account);
   if (view !== account) {
     sessionEpoch++;
@@ -213,7 +213,7 @@ window.addEventListener("phara-open-rich-task",event=>{
   await openTaskFromView(view,detail.spaceId,detail.taskId);
  })().catch(error=>showError(error,"Не удалось открыть задачу."));
 });
-const clientUpdates = setupClientUpdates(api, () => library.canLeave());
+const clientUpdates = setupClientUpdates(api, prepareCurrentTab);
 const returnMessenger = document.querySelector<HTMLButtonElement>("#return-messenger")!;
 const workspace = setupWorkspaceView(view => {
   if(view==="system-console"||consoleRequested()){const url=new URL(location.href);writeServiceRoute(url,view==="system-console"?"system-console":view==="launcher"?"launcher":"workspace");history.replaceState(history.state,"",url);}
@@ -270,7 +270,7 @@ const profileIdentity = setupProfileIdentity(api,()=>void revalidateSession());
 const shortcutSettings=setupDeviceShortcutSettings(accountPanels.shortcuts);
 const voicePreferences=setupVoicePreferencesSettings(accountPanels.voice,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
 const personalCLI=setupPersonalCLIConnections(accountPanels.security,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&account.dataset.activeView!==id,onClose:()=>personalCLI.cancel(),onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice")voicePreferences.open();else personalCLI.open();}});
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onClose:()=>personalCLI.cancel(),onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice")voicePreferences.open();else if(panel==="updates")clientUpdates.openSettings();else personalCLI.open();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
@@ -365,7 +365,7 @@ const nativeShell = setupNativeShell({
   prepareLeave: prepareCurrentTab,
   sessionInvalidated: () => {if(verifiedSession){forgetWorkspace();show(login);window.location.reload();}},
   checkUpdates() {
-    if (!account.hidden) {liveSettings.clear();workspace.open("account-settings", true);}
+    if (!account.hidden) {liveSettings.open("updates");}
     else message.textContent = "Войдите на сервер, чтобы проверить обновления приложения.";
   },
 });
