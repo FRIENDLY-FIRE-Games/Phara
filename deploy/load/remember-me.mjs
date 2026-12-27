@@ -14,7 +14,11 @@ try {
   const settings = await admin.newPage();
   await settings.goto(origin);
   await settings.locator('#account:not([hidden])').waitFor();
-  await settings.locator("#system-console-button").click();
+  if(!await settings.locator("#system-console-view").isVisible()){await settings.locator("#services-launcher-button").click();await settings.locator('[data-service="system-console"]').click();}await settings.locator("#system-console-view:not([hidden])").waitFor();
+  await settings.locator("#console-overview:not([hidden])").waitFor();
+  const actualPolicy=()=>settings.locator('[data-console-metric="rememberDays"]:not([hidden]) dd');
+  await actualPolicy().waitFor();assert.equal(await actualPolicy().textContent(),"30");
+  await settings.locator('[data-console-service="workspace"]:not([hidden]) dd[data-availability="available"]').waitFor();
   await settings.locator('[data-console-section="sessions"]').click();
   const field = settings.locator('#session-settings input');
   await settings.locator('#session-settings button:not([disabled])').waitFor();
@@ -22,9 +26,12 @@ try {
   await field.fill("7");
   await settings.locator('#session-settings button').click();
   await settings.getByText("Срок сохранения входа обновлён.", {exact: true}).waitFor();
+  await settings.locator('[data-console-section="overview"]').click();await actualPolicy().waitFor();assert.equal(await actualPolicy().textContent(),"7","the real saved policy must update the overview");
+  await settings.locator('[data-console-section="sessions"]').click();
   await settings.reload();
   await settings.locator('#account:not([hidden])').waitFor();
-  await settings.locator("#system-console-button").click();
+  if(!await settings.locator("#system-console-view").isVisible()){await settings.locator("#services-launcher-button").click();await settings.locator('[data-service="system-console"]').click();}await settings.locator("#system-console-view:not([hidden])").waitFor();
+  await settings.locator("#console-sessions:not([hidden])").waitFor(); // Remember the actual last authorized section.
   await settings.locator('[data-console-section="sessions"]').click();
   await settings.locator('#session-settings button:not([disabled])').waitFor();
   assert.equal(await field.inputValue(), "7");
@@ -42,7 +49,7 @@ try {
   await settings.setViewportSize({width:390,height:844});
   assert.ok(await settings.evaluate(() => document.documentElement.scrollWidth <= innerWidth+2),"system console must fit mobile viewport");
   await settings.locator(".console-back").click();
-  await settings.locator("#overview-view:not([hidden])").waitFor();
+  await settings.locator("#service-launcher:not([hidden])").waitFor();
 
   const user = await browser.newContext();
   const page = await user.newPage();
@@ -63,7 +70,7 @@ try {
   await resumed.goto(origin);
   await resumed.locator('#account:not([hidden])').waitFor();
   assert.equal(await resumed.locator('#account-email').textContent(), fixture.email);
-  assert.equal(await resumed.locator("#system-console-button").isVisible(),false,"non-administrator must not have a system console");
+  await resumed.goto(origin+"/?service=system-console");await resumed.locator("#service-launcher:not([hidden])").waitFor();assert.equal(await resumed.locator('[data-service="system-console"]').isVisible(),false,"non-administrator must not have a system console");await resumed.locator('[data-service="workspace"]').click();
   assert.equal(await resumed.locator("#admin-settings").isVisible(),false);
   async function closePersonalSettings() {
     const modal=resumed.locator("#live-personal-settings");

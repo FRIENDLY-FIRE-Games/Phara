@@ -144,3 +144,12 @@ test("explicit logout scrubs same-server tab title/emoji without exposing or alt
  const root=await isolated(t),r=new Registry(root);await r.load();const a=r.add({origin:"https://a.test",name:"A"}),b=r.add({origin:"https://b.test",name:"B"});const first=a.tabs[0],hidden=r.addTab(a);Object.assign(first,{title:"Private A",emoji:"X",spaceId:7});Object.assign(hidden,{title:"Private B",emoji:"Y",service:undefined,spaceId:9});b.tabs[0].title="Other server";r.clearServerDisplay(a);await r.save();
  assert.equal(first.title,"Вход");assert.equal(hidden.title,"Вход");assert.equal(hidden.emoji,"");assert.equal(hidden.spaceId,9);assert.equal(b.tabs[0].title,"Other server");assert.ok(!(await fs.readFile(r.file,"utf8")).includes("Private"));
 });
+test("system console native context is a fixed root route, strips metadata, persists and restores",async t=>{
+  const root=await isolated(t),r=new Registry(root);await r.load();const origin="https://phara.example",server=r.add({origin,name:"Fixture"}),tab=r.addTab(server);
+  const valid=origin+"/?service=system-console";
+  const context=tabContext({signedIn:true,accountId:7,service:"system-console",spaceId:8,title:"private",emoji:"private"},valid);
+  assert.equal(context.spaceId,null);assert.equal(context.emoji,"");assert.notEqual(context.title,"private");assert.equal(context.service,"system-console");
+  for(const url of [origin+"/",origin+"/messenger/?service=system-console",valid+"&service=workspace",valid+"&space=7"])assert.throws(()=>tabContext({signedIn:true,accountId:7,service:"system-console"},url));
+  assert.throws(()=>tabContext({signedIn:true,service:"system-console"},valid));assert.throws(()=>tabContext({signedIn:true,accountId:7,service:"workspace"},valid));
+  Object.assign(tab,context);await r.save();const restored=new Registry(root);await restored.load();const saved=restored.tab(restored.get(server.id),tab.id);assert.equal(saved.service,"system-console");assert.equal(saved.spaceId,null);assert.equal(saved.emoji,"");assert.equal(restoreUrl(server,saved),valid+"&nativeInstance="+tab.id);
+});

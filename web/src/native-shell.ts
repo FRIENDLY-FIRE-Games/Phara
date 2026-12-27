@@ -1,6 +1,6 @@
 import { emojiImageURL,isCustomEmoji } from "./emoji-picker.js";
 import { nativeSessionHeaders } from "./native-session.js";
-import { launcherRequested, type ServiceSurface } from "./service-launcher.js";
+import { launcherRequested, consoleRequested, type ServiceSurface } from "./service-launcher.js";
 
 // Optional, narrow bridge supplied by the sandboxed native shell. Plain browsers
 // and older installed clients continue to run without this integration.
@@ -25,7 +25,7 @@ export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:b
   const desktop = native.pharaShell;
   const android = !desktop ? native.pharaShellAndroid : undefined;
   const available = Boolean(desktop || android);
-  let signedIn = false; let accountId: number | undefined; let service: NativeTabService = launcherRequested() ? "launcher" : "workspace";
+  let signedIn = false; let accountId: number | undefined; let service: NativeTabService = launcherRequested() ? "launcher" : consoleRequested() ? "system-console" : "workspace";
   let space: ShellSpace | undefined;
   let last = "";
   let iconKey="",iconPNG:string|undefined,iconGeneration=0;
@@ -70,6 +70,7 @@ export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:b
       ...(signedIn && accountId ? {accountId} : {}),
       ...(signedIn && service === "launcher" ? {service, title:"Приложения", emoji:""} : {}),
       ...(signedIn && service === "messenger" ? {service, title:"Мессенджер", emoji:""} : {}),
+      ...(signedIn && service === "system-console" ? {service,title:"Системная консоль",emoji:""} : {}),
       ...(signedIn && service === "workspace" ? {service} : {}),
       ...(signedIn && service === "workspace" && space ? {spaceId: space.id, title: space.name, emoji: isCustomEmoji(space.emoji??"") ? "🖼️" : space.emoji || "📁",...(iconPNG?{emojiPNG:iconPNG}:{})} : {}),
     };

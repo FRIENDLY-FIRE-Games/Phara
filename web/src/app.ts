@@ -10,7 +10,7 @@ import { setupDocumentSearch } from "./document-search.js";
 import { setupCLIAccess } from "./cli-access.js";
 import { setupAudit } from "./audit.js";
 import { setupWorkspaceView, type View } from "./workspace-view.js";
-import { launcherRequested, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
+import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
@@ -26,7 +26,7 @@ const readiness = document.querySelector<HTMLElement>("#status")!;
 const bootShell = document.querySelector<HTMLElement>("#boot-shell")!;
 const bootRetry = document.querySelector<HTMLElement>("#boot-retry")!;
 let confirmedAccount: number | undefined;
-let verifiedSession = false;
+let verifiedSession = false, verifiedAdmin = false;
 let restoringWorkspace = false;
 let sessionEpoch = 0;
 let booting = false;
@@ -117,7 +117,7 @@ function show(view: HTMLElement) {
   if (view !== account) {
     sessionEpoch++;
     confirmedAccount = undefined;
-    verifiedSession = false;
+    verifiedSession = false; verifiedAdmin = false;
     serviceLauncher.clear();
     restoringWorkspace = false;
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
@@ -199,13 +199,14 @@ window.addEventListener("phara-open-rich-task",event=>{
 const clientUpdates = setupClientUpdates(api, () => library.canLeave());
 const returnMessenger = document.querySelector<HTMLButtonElement>("#return-messenger")!;
 const workspace = setupWorkspaceView(view => {
-  nativeShell.setService(view === "launcher" ? "launcher" : "workspace");
+  if(view==="system-console"||consoleRequested()){const url=new URL(location.href);writeServiceRoute(url,view==="system-console"?"system-console":view==="launcher"?"launcher":"workspace");history.replaceState(history.state,"",url);}
+  nativeShell.setService(view === "launcher" || view === "system-console" ? view : "workspace");
   returnMessenger.hidden = !hasMessengerReturn(location.search) || !["profile","account-settings","appearance","system-console"].includes(view);
   if (view === "launcher") serviceLauncher.refresh(); else serviceLauncher.clear();
   if (view === "account-settings") clientUpdates.openSettings();
   if (view === "profile") profileIdentity.open();
   if (view === "appearance") settingsPages.openAppearance();
-  if (view === "system-console") settingsPages.openConsole();
+  if (view === "system-console") settingsPages.openConsole();else settingsPages.closeConsole();
   tasks.setActive(view === "tasks");
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
@@ -216,6 +217,8 @@ const serviceLauncher = setupServiceLauncher(
   () => { workspace.open("spaces-directory", true); rememberWorkspace(); },
   () => api<unknown>("/api/platform/services"), launcherActive,
   () => location.assign(messengerRoute(location.search, nativeShell.available)),
+  ()=>verifiedAdmin,
+  ()=>{const epoch=sessionEpoch,actor=confirmedAccount;void api<{accountId:number;admin:boolean}>("session").then(fresh=>{if(!launcherActive()||epoch!==sessionEpoch)return;if(fresh.accountId!==actor||!serverConsoleAllowed(fresh)){invalidateVerifiedSession();return;}location.assign(consoleRoute(location.search,nativeShell.available));}).catch(()=>void revalidateSession());},
 );
 const workspaceLinkForm = document.querySelector<HTMLFormElement>("#native-workspace-link")!;
 workspaceLinkForm.addEventListener("submit", event => {
@@ -241,7 +244,7 @@ document.querySelector<HTMLButtonElement>("#services-launcher-button")!.addEvent
     rememberWorkspace();
   });
 });
-const settingsPages = setupSettingsPages();
+const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"));
 const profileIdentity = setupProfileIdentity(api,()=>void revalidateSession());
 const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>account.dataset.activeView!==id,onSelect:panel=>{if(panel==="profile")profileIdentity.open();else settingsPages.openAppearance();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
@@ -270,24 +273,24 @@ let checkingSession = false;
 function clearPrivateRoute() {
   const url = new URL(location.href);
   for (const key of ["space", "document", "mention", "version", "revision", "accountView", "returnService", "returnChannel"]) url.searchParams.delete(key);
+  if(consoleRequested(url.search))writeServiceRoute(url,"launcher");
   history.replaceState(null, "", url);
 }
 function forgetWorkspace() {
   sessionCache.clear(confirmedAccount);
   clearPrivateRoute();
 }
+function invalidateVerifiedSession(){forgetWorkspace();show(login);window.location.reload();}
 async function revalidateSession() {
   if (checkingSession || account.hidden || !verifiedSession) return;
   checkingSession = true;
   const expected = confirmedAccount, epoch = sessionEpoch;
   try {
-    const session = await api<{accountId: number}>("session");
-    if (epoch !== sessionEpoch || account.hidden || session.accountId === expected) return;
+    const session = await api<{accountId: number;admin:boolean}>("session");
+    if (epoch !== sessionEpoch || account.hidden || (session.accountId === expected && serverConsoleAllowed(session)===verifiedAdmin)) return;
     // A cookie changed in another tab. Never submit the old account's data as
     // the new account, or display the old account while reloading.
-    forgetWorkspace();
-    show(login);
-    window.location.reload();
+    invalidateVerifiedSession();
   } catch (error) {
     if (error instanceof APIError && [401,403].includes(error.status) && epoch === sessionEpoch && !account.hidden) {
       forgetWorkspace(); login.reset(); totp.reset();
@@ -313,7 +316,7 @@ if (cachedView) document.querySelector<HTMLElement>("#boot-title")!.textContent 
 function rememberWorkspace() {
   if (!confirmedAccount || restoringWorkspace || account.hidden || !spaceView) return;
   const view = account.dataset.activeView as WorkspaceLocation["view"];
-  const space = view === "launcher" ? undefined : Number(spaceView.loaded ?? spaceView.selected) || undefined;
+  const space = view === "launcher" || view === "system-console" ? undefined : Number(spaceView.loaded ?? spaceView.selected) || undefined;
   // Avoid overwriting a valid location during an unresolved space transition.
   if (space && spaceView.selected && !spaceView.loaded && !spaceView.settings) return;
   const location: WorkspaceLocation = { view, space };
@@ -328,7 +331,7 @@ function rememberWorkspace() {
   // supplies the account-scoped module, task tab and folder/card selection.
   const url = new URL(window.location.href);
   const oldSpace=url.searchParams.get("space"), oldDocument=url.searchParams.get("document");
-  writeServiceRoute(url, view === "launcher" ? "launcher" : "workspace");
+  writeServiceRoute(url, view === "launcher" || view === "system-console" ? view : "workspace");
   writeAccountRoute(url,view);
   if (space) url.searchParams.set("space",String(space)); else url.searchParams.delete("space");
   if (location.document) url.searchParams.set("document",String(location.document)); else url.searchParams.delete("document");
@@ -407,7 +410,7 @@ async function loadAccount() {
   if (recoveryToken || activationToken) return;
   sessionEpoch++;
   serviceLauncher.clear();
-  verifiedSession = true;
+  verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
   bindNativeAccount(session.accountId);
   const saved = session.accountId ? sessionCache.load(session.accountId) : undefined;
@@ -418,21 +421,22 @@ async function loadAccount() {
   if ((Number.isSafeInteger(routeOwner) && routeOwner !== session.accountId) || (nativeShell.available && previous && previous !== session.accountId)) clearPrivateRoute();
   const link = documentLocation();
   const explicitSpace = spaceLocation();
-  const launcher = launcherRequested();
-  const requestedAccount = !link && !launcher ? accountView(location.search) : undefined;
-  const explicitAccount = requestedAccount === "system-console" && !session.admin ? undefined : requestedAccount;
+  const consoleEntry=consoleRequested(); const launcher = launcherRequested() || (consoleEntry&&!verifiedAdmin);
+  const requestedAccount = !link && !launcher ? (consoleEntry?"system-console":accountView(location.search)) : undefined;
+  const explicitAccount = requestedAccount === "system-console" && !verifiedAdmin ? undefined : requestedAccount;
   const restore = !explicitAccount && !launcher && !link && !nativeShell.newTab && (!explicitSpace || explicitSpace === saved?.space) ? saved : undefined;
-  const restoredLauncher = restore?.view === "launcher";
+  const restoredLauncher = restore?.view === "launcher" || (restore?.view==="system-console"&&!verifiedAdmin);
   restoringWorkspace = true;
   tasksEnabled = session.tasksEnabled !== false;
   for (const control of account.querySelectorAll<HTMLElement>("[data-task-feature]")) control.hidden = !tasksEnabled;
   workspace.setTasksEnabled(tasksEnabled);
   workspace.identity(session.email);
-  settingsPages.showAccount(session.email, session.admin);
+  settingsPages.showAccount(session.email, verifiedAdmin,session.accountId);
   profileIdentity.show(session.email,session.accountId,session.profile);
   sidebarLayout.showAccount(session.email, session.accountId);
   tasks.showAccount(session.email, session.accountId);
-  workspace.setAdmin(session.admin);
+  workspace.setAdmin(verifiedAdmin);
+  if(consoleEntry&&!verifiedAdmin){const url=new URL(location.href);writeServiceRoute(url,"launcher");history.replaceState(null,"",url);nativeShell.setService("launcher");}
   show(account);
   cliAccess.showAccount(session.admin);
   if (!document.querySelector<HTMLElement>("#cli-approval")!.hidden) workspace.open("account-settings");
@@ -441,8 +445,8 @@ async function loadAccount() {
   else if (launcher || restoredLauncher) workspace.open("launcher");
   else if (nativeShell.newTab) workspace.open("spaces-directory");
   else if (restore) workspace.open(restore.view);
-  if (session.admin) serverAudit.show("/api/audit");
-  if (session.admin) {
+  if (verifiedAdmin) serverAudit.show("/api/audit");
+  if (verifiedAdmin) {
     void loadDomains();
     void loadSessionSettings();
   }
@@ -456,7 +460,7 @@ async function loadAccount() {
   settingsPages.setSpace(false, true);
   workspace.space();
   spaceSelect.replaceChildren();
-  void loadSpaces(spaces, explicitSpace ?? restore?.space, link, Boolean(explicitAccount || launcher || restoredLauncher || nativeShell.newTab) && !link, restore).catch(error => {
+  void loadSpaces(spaces, explicitSpace ?? restore?.space, link, Boolean(explicitAccount || launcher || restoredLauncher || restore?.view==="system-console" || nativeShell.newTab) && !link, restore).catch(error => {
     if (spaceView === spaces) {
       settingsPages.setSpace(false);
       showError(error, "Не удалось загрузить пространства.");
@@ -480,7 +484,7 @@ async function loadAccount() {
 async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentLocation, chooseSpace = false, restore?: WorkspaceLocation) {
   const [spaces, recent] = await Promise.all([api<Space[]>("/api/spaces"), spaceNavigation.preferredSpace()]);
   if (spaceView !== state) return;
-  spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
+  settingsPages.consoleMetric("spaces",spaces.length);spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
   const candidate = preferred ?? recent;
   if (chooseSpace) spaceSelect.value = "";
   else if (spaces.some(space => space.id === candidate)) spaceSelect.value = String(candidate);
@@ -508,7 +512,7 @@ async function openTaskFromView(view: View, spaceID: number, taskID: number, com
       const spaces = await api<Space[]>("/api/spaces");
       if (!stillOpen() || state.request !== request) return;
       if (!spaces.some(space => space.id === spaceID && space.role)) throw new Error("library-access");
-      spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
+      settingsPages.consoleMetric("spaces",spaces.length);spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
       spaceNavigation.setSpaces(spaces);
     }
     spaceSelect.value = id;
@@ -532,7 +536,7 @@ async function openDocumentNotification(view: View, spaceID: number, documentID:
       const spaces = await api<Space[]>("/api/spaces");
       if (!stillOpen() || state.request !== request) return;
       if (!spaces.some(space => space.id === spaceID && space.role)) throw new Error("library-access");
-      spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
+      settingsPages.consoleMetric("spaces",spaces.length);spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
       spaceNavigation.setSpaces(spaces);
     }
     spaceSelect.value = id; library.clear();
@@ -701,7 +705,7 @@ onSubmit(spaceOwnerTOTP, async (data) => {
 async function loadTeams(state: TeamView, preferredTeam?: number) {
   const teams = await api<Team[]>("teams");
   if (teamView !== state) return;
-  state.teams = teams;
+  state.teams = teams;settingsPages.consoleMetric("teams",teams.length);
   teamSelect.replaceChildren(...teams.map(team => new Option(team.name, String(team.id))));
   if (teams.some(team => team.id === preferredTeam)) teamSelect.value = String(preferredTeam);
   teamPicker.hidden = teams.length === 0;
@@ -788,7 +792,7 @@ async function loadSessionSettings() {
   submit.disabled = true;
   try {
     const result = await api<{ rememberDays: number }>("admin/session-settings");
-    rememberDays.value = String(result.rememberDays);
+    rememberDays.value = String(result.rememberDays);settingsPages.consoleMetric("rememberDays",result.rememberDays);
     submit.disabled = false;
   } catch (error) {
     showError(error, "Не удалось загрузить настройки входа.");
@@ -800,7 +804,7 @@ async function loadDomains() {
   submit.disabled = true;
   try {
     const result = await api<{ domains: string[] }>("admin/registration-domains");
-    domainsInput.value = result.domains.join("\n");
+    domainsInput.value = result.domains.join("\n");settingsPages.consoleMetric("domains",result.domains.length);
     submit.disabled = false;
   } catch (error) {
     showError(error, "Не удалось загрузить список доменов.");
@@ -819,14 +823,14 @@ async function showLogin() {
 
 onSubmit(sessionSettings, async (data) => {
   const result = await api<{ rememberDays: number }>("admin/session-settings", { rememberDays: Number(data.get("rememberDays")) }, "PUT");
-  rememberDays.value = String(result.rememberDays);
+  rememberDays.value = String(result.rememberDays);settingsPages.consoleMetric("rememberDays",result.rememberDays);
   message.textContent = "Срок сохранения входа обновлён.";
 }, "Не удалось сохранить настройки входа.", false);
 
 onSubmit(domains, async (data) => {
   const values = String(data.get("domains")).split(/\r?\n/).map(value => value.trim()).filter(Boolean);
   const result = await api<{ domains: string[] }>("admin/registration-domains", { domains: values }, "PUT");
-  domainsInput.value = result.domains.join("\n");
+  domainsInput.value = result.domains.join("\n");settingsPages.consoleMetric("domains",result.domains.length);
   message.textContent = "Домены регистрации сохранены.";
 }, "Не удалось сохранить домены.", false);
 

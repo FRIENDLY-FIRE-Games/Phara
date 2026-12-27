@@ -82,4 +82,14 @@ public class NativeProtocolTest {
         assertFalse(NativeProtocol.messengerContext(ORIGIN,ORIGIN+"/messenger/",false,true,"messenger"));
         NativeRegistry.Tab tab=new NativeRegistry.Tab("11111111-2222-3333-4444-555555555555");tab.spaceId=9;tab.messenger=true;assertEquals("/messenger/?nativeInstance="+tab.id,tab.route());
     }
+    @Test public void consoleIsExactRootRouteAndRestoresWithoutWorkspaceMetadata(){
+        String route=ORIGIN+"/?service=system-console",id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        assertTrue(NativeProtocol.messengerContext(ORIGIN,route,true,true,"system-console"));
+        assertFalse(NativeProtocol.messengerContext(ORIGIN,route,true,true,"workspace"));
+        assertFalse(NativeProtocol.messengerContext(ORIGIN,route+"&service=workspace",true,true,"system-console"));
+        assertFalse(NativeProtocol.messengerContext(ORIGIN,route+"&space=7",true,true,"system-console"));
+        assertFalse(NativeProtocol.messengerContext(ORIGIN,ORIGIN+"/messenger/?service=system-console",true,true,"system-console"));
+        assertFalse(NativeProtocol.messengerContext(ORIGIN,route,false,true,"system-console"));
+        assertEquals("/?service=system-console&nativeInstance="+id,NativeProtocol.tabRoute(id,7,true,false,false,true));
+    }
 }
