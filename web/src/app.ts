@@ -1,6 +1,12 @@
+import {setupAdminDiagnostics} from "./admin-diagnostics.js";
+import {setupAdminUsers} from "./admin-users.js";
+import {setupAdminAudit} from "./admin-audit.js";
+import {setupPersonalCLIConnections} from "./personal-cli-connections.js";
+import {setupVoicePreferencesSettings} from "./voice-preferences-settings.js";
 import {accountView,hasMessengerReturn,writeAccountRoute,messengerReturnRoute,finishAccountSession} from "./account-chrome.js";
 import { setupProfileIdentity } from "./profile-identity.js";
 import {installLiveAccountPanels} from "./live-account-panels.js";
+import {setupDeviceShortcutSettings} from "./device-shortcut-settings.js";
 import {mountLiveAccountOverlay} from "./live-account-overlay.js";
 import type { AccountProfile } from "./person.js";
 import {workspaceRefreshFence,refreshAuthorizedWorkspace,accessFailure,spaceSelectionView,sessionRevalidationQueue,changedVerifiedAccount,type WorkspaceAuthority} from "./workspace-refresh.js";
@@ -15,6 +21,8 @@ import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
+import {setupCallDeviceSettings} from "./call-device-settings.js";
+import {setupChatPreferences} from "./chat-preferences-settings.js";
 import { setupClientUpdates } from "./client-updates.js";
 import { setupSettingsPages } from "./settings-pages.js";
 import { setupSidebarLayout } from "./sidebar-layout.js";
@@ -114,7 +122,7 @@ function show(view: HTMLElement) {
   bootRetry.hidden = true;
   window.clearTimeout(bootRetryTimer);
   nativeShell.setSignedIn(view === account, confirmedAccount);
-  clientUpdates.setSignedIn(view === account);
+  clientUpdates.setAccount(view === account ? confirmedAccount : undefined);
   taskNotifications.setSignedIn(view === account);
   if (view !== account) {
     sessionEpoch++;
@@ -127,6 +135,7 @@ function show(view: HTMLElement) {
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     liveSettings.clear();
     settingsPages.clear();
+    shortcutSettings.clear();voicePreferences.clear();personalCLI.clear();chatPreferences.clear();
     profileIdentity.clear();
     sidebarLayout.clear();
     workspace.identity("");workspace.space();
@@ -138,7 +147,7 @@ function show(view: HTMLElement) {
     tasks.setSpace();
     clearDocumentSearch();
     cliAccess.clearAccount();
-    serverAudit.clear();
+    serverAudit.clear();adminUsers.clear();adminDiagnostics.clear();
     spaceAudit.clear();
     teamView = undefined;
     spaceView = undefined;
@@ -206,14 +215,14 @@ window.addEventListener("phara-open-rich-task",event=>{
   await openTaskFromView(view,detail.spaceId,detail.taskId);
  })().catch(error=>showError(error,"Не удалось открыть задачу."));
 });
-const clientUpdates = setupClientUpdates(api, () => library.canLeave());
+const clientUpdates = setupClientUpdates(api, prepareCurrentTab);
 const returnMessenger = document.querySelector<HTMLButtonElement>("#return-messenger")!;
 const workspace = setupWorkspaceView(view => {
   if(view==="system-console"||consoleRequested()){const url=new URL(location.href);writeServiceRoute(url,view==="system-console"?"system-console":view==="launcher"?"launcher":"workspace");history.replaceState(history.state,"",url);}
   nativeShell.setService(view === "launcher" || view === "system-console" ? view : "workspace");
   returnMessenger.hidden = !hasMessengerReturn(location.search) || !["profile","account-settings","appearance","system-console"].includes(view);
   if (view === "launcher") serviceLauncher.refresh(); else serviceLauncher.clear();
-  if (view === "account-settings") clientUpdates.openSettings();
+  if (view === "account-settings") {clientUpdates.openSettings();personalCLI.refreshIfOpen();} else personalCLI.cancel();
   if (view === "profile") profileIdentity.open();
   if (view === "appearance") settingsPages.openAppearance();
   if (view === "system-console") settingsPages.openConsole();else settingsPages.closeConsole();
@@ -255,9 +264,20 @@ document.querySelector<HTMLButtonElement>("#services-launcher-button")!.addEvent
     rememberWorkspace();
   });
 });
-const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"));
+const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"),async()=>{
+  const epoch=sessionEpoch,actor=confirmedAccount;
+  try{return await api<unknown>("/api/auth/admin/overview");}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
+});
 const profileIdentity = setupProfileIdentity(api,()=>void revalidateSession());
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>account.dataset.activeView!==id,onSelect:panel=>{if(panel==="profile")profileIdentity.open();else settingsPages.openAppearance();}});
+const shortcutSettings=setupDeviceShortcutSettings(accountPanels.shortcuts);
+const voicePreferences=setupVoicePreferencesSettings(accountPanels.voice,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
+const personalCLI=setupPersonalCLIConnections(accountPanels.security,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
+const chatPreferences=setupChatPreferences(accountPanels.chat,()=>verifiedSession&&confirmedAccount?{accountId:confirmedAccount,epoch:sessionEpoch}:undefined,async(signal,actor)=>{
+ const response=await fetch("/api/messenger/v1/session",{credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"X-Phara-Account":String(actor)},signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])});
+ if(!response.ok)throw Error("chat-unavailable");return response.json();
+});
+const callDevices=setupCallDeviceSettings(accountPanels.devices,()=>undefined);
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onClose:()=>{personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();},onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice")voicePreferences.open();else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else personalCLI.open();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
@@ -269,7 +289,21 @@ const library = new Library(api, () => workspace.open("documents", true), id => 
 }, () => tasksEnabled);
 const clearDocumentSearch = setupDocumentSearch(api, (space, task) => openTaskFromView("search", space, task), () => tasksEnabled);
 const cliAccess = setupCLIAccess(api);
-const serverAudit = setupAudit("server-audit", api);
+const serverAudit=setupAdminAudit(async<T>(route:string)=>{
+  const epoch=sessionEpoch,actor=confirmedAccount;
+  if(!verifiedSession||!verifiedAdmin||!actor)throw new APIError(403,"admin",null);
+  try{return await api<T>(route);}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
+});
+const adminUsers=setupAdminUsers(async<T>(route:string)=>{
+  const epoch=sessionEpoch,actor=confirmedAccount;
+  if(!verifiedSession||!verifiedAdmin||!actor)throw new APIError(403,"admin",null);
+  try{return await api<T>(route);}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
+},()=>document.querySelector<HTMLButtonElement>('[data-console-section="invite"]')?.click());
+const adminDiagnostics=setupAdminDiagnostics(async<T>(route:string)=>{
+  const epoch=sessionEpoch,actor=confirmedAccount;
+  if(!verifiedSession||!verifiedAdmin||!actor)throw new APIError(403,"admin",null);
+  try{return await api<T>(route);}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
+});
 const spaceAudit = setupAudit("space-audit", api);
 async function prepareCurrentTab() {
   if (!tasks.canLeave()) {
@@ -338,7 +372,7 @@ const nativeShell = setupNativeShell({
   prepareLeave: prepareCurrentTab,
   sessionInvalidated: () => {if(verifiedSession){forgetWorkspace();show(login);window.location.reload();}},
   checkUpdates() {
-    if (!account.hidden) {liveSettings.clear();workspace.open("account-settings", true);}
+    if (!account.hidden) {liveSettings.open("updates");}
     else message.textContent = "Войдите на сервер, чтобы проверить обновления приложения.";
   },
 });
@@ -448,6 +482,7 @@ async function loadAccount() {
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
   bindNativeAccount(session.accountId);
+  shortcutSettings.show(session.accountId);
   const saved = session.accountId ? sessionCache.load(session.accountId) : undefined;
   const previous = sessionCache.previousAccount();
   // An internally-generated URL belongs to its verified account, unlike a
@@ -480,7 +515,7 @@ async function loadAccount() {
   else if (launcher || restoredLauncher) workspace.open("launcher");
   else if (nativeShell.newTab) workspace.open("spaces-directory");
   else if (restore) workspace.open(restore.view);
-  if (verifiedAdmin) serverAudit.show("/api/audit");
+  if (verifiedAdmin) {serverAudit.show();adminUsers.show();adminDiagnostics.show();}
   if (verifiedAdmin) {
     void loadDomains();
     void loadSessionSettings();

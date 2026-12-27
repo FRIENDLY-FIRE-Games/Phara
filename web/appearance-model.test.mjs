@@ -1,0 +1,26 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {build} from "esbuild";
+const result=await build({entryPoints:["src/appearance-model.ts"],bundle:true,format:"esm",platform:"node",write:false});
+const {themeStorageKey,readTheme,resolvedTheme,defaultTheme}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
+const origin="https://fixture.invalid";
+test("theme scope is stable account ID and exact origin, never an email or ambiguous route",()=>{
+ const key=themeStorageKey(origin,7);
+ assert.equal(key,"phara:appearance:v2:https://fixture.invalid:7");
+ assert.notEqual(key,themeStorageKey(origin,8));assert.notEqual(key,themeStorageKey(origin+":8443",7));
+ for(const actor of [undefined,0,-1,1.5,NaN,"7",Number.MAX_SAFE_INTEGER+1])assert.equal(themeStorageKey(origin,actor),undefined);
+ for(const bad of ["null","file://","https://fixture.invalid/","https://user@fixture.invalid","https://fixture.invalid/path","https://fixture.invalid:443"])assert.equal(themeStorageKey(bad,7),undefined);
+ assert.ok(themeStorageKey("http://127.0.0.1:8081",7));
+});
+test("read exact key only, ignore email legacy and corrupt values; remove restores default",()=>{
+ const key=themeStorageKey(origin,7),other=themeStorageKey(origin,8),values=new Map([["phara:appearance:fixture@example.invalid","light"],[other,"system"]]);
+ const storage={getItem:k=>values.get(k)??null};
+ assert.equal(readTheme(storage,key),defaultTheme);
+ values.set(key,"light");assert.equal(readTheme(storage,key),"light");assert.equal(readTheme(storage,other),"system");
+ values.set(key,"{invalid}");assert.equal(readTheme(storage,key),defaultTheme);
+ values.delete(key);assert.equal(readTheme(storage,key),defaultTheme);assert.equal(readTheme({getItem(){throw Error("denied");}},key),defaultTheme);
+});
+test("system preference follows OS light and dark without changing saved choice",()=>{
+ assert.equal(resolvedTheme("system",true),"light");assert.equal(resolvedTheme("system",false),"dark");
+ assert.equal(resolvedTheme("dark",true),"dark");assert.equal(resolvedTheme("light",false),"light");
+});

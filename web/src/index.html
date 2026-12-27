@@ -748,27 +748,9 @@
                     <button id="cli-decline" type="button">Отмена</button>
                     <p id="cli-approval-status" role="status"></p>
                   </section>
-                  <details id="cli-connections">
-                    <summary>Подключения CLI</summary>
-                    <p class="task-note">CLI и HTTP API для внешних инструментов.</p>
-                    <p id="cli-connections-status" role="status"></p>
-                    <ul id="cli-connection-list"></ul>
-                  </details>
+                  <div data-account-panel-slot="security"></div>
                 </section>
-                <section id="client-updates" class="surface" hidden>
-                  <h2>Приложения и обновления</h2>
-                  <p id="client-update-status" role="status"></p>
-                  <div id="client-update-progress" class="client-update-progress" hidden>
-                    <progress aria-label="Ход обновления"></progress><span></span>
-                  </div>
-                  <div id="client-installers"></div>
-                  <div class="client-update-actions">
-                    <button id="client-check-updates" type="button" hidden>Проверить обновления</button>
-                    <button id="client-install-update" type="button" hidden>Обновить</button>
-                    <button id="client-restore-cache" type="button" hidden>Восстановить кеш из установщика</button>
-                  </div>
-                  <p id="client-restore-help" class="muted" hidden>Выберите сохранённый Phara-Setup.exe от текущей версии. Если сервер уже предлагает новую версию, понадобится latest.json из того же релиза. Файл не будет запущен или удалён.</p>
-                </section>
+                <div data-account-panel-slot="updates"></div>
               </div>
             </section>
             <div data-account-panel-slot="appearance" hidden></div>
@@ -857,6 +839,7 @@
                       <button class="console-overview-button" type="button" data-console-section="overview" aria-controls="console-overview" aria-current="page"><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Обзор</button>
                       <details class="console-nav-group" open><summary><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 19v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 5"/></svg> Пользователи</summary>
                         <div class="console-nav-items">
+                          <button type="button" data-console-section="users" aria-controls="console-users">Все пользователи</button>
                           <button type="button" data-console-section="invite" aria-controls="console-invite">Приглашения</button>
                           <button type="button" data-console-section="teams" aria-controls="console-teams">Команды</button>
                         </div>
@@ -870,6 +853,7 @@
                       </details>
                       <details class="console-nav-group" open><summary><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 13h4l3-7 4 12 3-5h4"/></svg> Мониторинг</summary>
                         <div class="console-nav-items">
+                          <button type="button" data-console-section="diagnostics" aria-controls="console-diagnostics">Диагностика</button>
                           <button type="button" data-console-section="audit" aria-controls="console-audit">Журнал аудита</button>
                         </div>
                       </details>
@@ -877,7 +861,7 @@
                   </aside>
                   <div class="console-content" aria-label="Параметры сервиса">
                     <section class="console-panel" id="console-overview" data-console-panel="overview" aria-labelledby="console-overview-title" hidden>
-                      <div class="section-heading"><h1 id="console-overview-title">Обзор</h1><button id="console-overview-refresh" class="button-quiet" type="button" aria-label="Обновить состояние сервисов" title="Обновить состояние сервисов"><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
+                      <div class="section-heading"><h1 id="console-overview-title">Обзор</h1><button id="console-overview-refresh" class="button-quiet" type="button" aria-label="Обновить агрегаты и состояние сервисов" title="Обновить агрегаты и состояние сервисов"><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
                       <h2>Текущие данные</h2>
                       <dl class="console-metrics" aria-label="Сводка текущих данных">
                         <div hidden data-console-metric="spaces"><dt>Пространства</dt><dd></dd></div>
@@ -885,6 +869,25 @@
                         <div hidden data-console-metric="domains"><dt>Домены регистрации в настройках</dt><dd></dd></div>
                         <div hidden data-console-metric="rememberDays"><dt>Запоминание входа, дней</dt><dd></dd></div>
                       </dl>
+                      <h2>Объём данных сервера</h2>
+                      <dl class="console-metrics" aria-label="Агрегированные данные сервера">
+                        <div hidden data-console-aggregate="accounts"><dt>Учётные записи пользователей</dt><dd></dd></div>
+                        <div hidden data-console-aggregate="activeAccounts"><dt>Активированные учётные записи</dt><dd></dd></div>
+                        <div hidden data-console-aggregate="tasks"><dt>Сохранённые задачи, включая архив</dt><dd></dd></div>
+                        <div hidden data-console-aggregate="documents"><dt>Сохранённые документы</dt><dd></dd></div>
+                        <div hidden data-console-aggregate="attachmentBytes"><dt>Учтённые вложения, байт</dt><dd></dd></div>
+                      </dl>
+                      <p id="console-aggregate-status" class="muted" role="status"></p>
+                      <section id="console-task-history" hidden aria-labelledby="console-task-history-title">
+                        <h2 id="console-task-history-title">Сохранённые задачи, созданные за период</h2>
+                        <p class="muted">Учитываются только задачи, которые существуют сейчас.</p>
+                        <dl class="console-history-chart">
+                          <div data-console-history="days7"><dt>7 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days30"><dt>30 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days90"><dt>90 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                        </dl>
+                      </section>
+                      <p id="console-history-status" class="muted" role="status"></p>
                       <h2>Доступность сервисов</h2>
                       <dl class="console-service-status" aria-label="Доступность сервисов по реестру">
                         <div hidden data-console-service="workspace"><dt>Пространство команды</dt><dd></dd></div>
@@ -907,6 +910,12 @@
                     <button type="submit" disabled>Сохранить домены</button>
                    </form>
                     </section>
+                    <section class="surface console-panel" id="console-users" data-console-panel="users" aria-labelledby="console-users-title" hidden>
+                      <h1 id="console-users-title">Пользователи</h1>
+                      <details class="console-data-details" id="admin-users">
+                        <summary>Учётные записи сервера</summary>
+                      </details>
+                    </section>
                     <section class="surface console-panel" id="console-invite" data-console-panel="invite" aria-labelledby="console-invite-title" hidden>
                       <h1 id="console-invite-title">Приглашения</h1>
                    <form id="invite">
@@ -926,6 +935,12 @@
                     <p id="service-token" hidden>Сохраните токен в хранилище секретов. Он показывается один раз. <code></code></p>
                     <ul id="service-account-list"></ul>
                   </details>
+                    </section>
+                    <section class="console-panel" id="console-diagnostics" data-console-panel="diagnostics" aria-labelledby="console-diagnostics-title" hidden>
+                      <h1 id="console-diagnostics-title">Диагностика сервера</h1>
+                      <details class="console-data-details" id="admin-diagnostics">
+                        <summary>Состояние экземпляра API</summary>
+                      </details>
                     </section>
                     <section class="surface console-panel" id="console-audit" data-console-panel="audit" aria-labelledby="console-audit-title" hidden>
                       <h1 id="console-audit-title">Журнал аудита сервера</h1>
@@ -1090,18 +1105,7 @@
             </section>
           </div>
         </div>
-        <aside id="client-update-notice" aria-label="Обновление Phara" hidden>
-          <strong>Доступно обновление Phara</strong>
-          <p id="client-update-versions" aria-live="polite"></p>
-          <p id="client-update-notice-status" role="status"></p>
-          <div id="client-update-notice-progress" class="client-update-progress" hidden>
-            <progress aria-label="Ход обновления"></progress><span></span>
-          </div>
-          <div class="client-update-actions">
-            <button id="client-update-now" type="button">Обновить</button>
-            <button id="client-update-later" type="button" class="button-quiet">Позже</button>
-          </div>
-        </aside>
+        <div data-client-update-notice-slot></div>
       </section>
     </main>
   </body>

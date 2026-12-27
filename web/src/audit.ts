@@ -1,7 +1,7 @@
 import { documentHref } from "./document-media.js";
 import type { Request } from "./library.js";
 
-type AuditEvent = {
+export type AuditEvent = {
   id: number;
   at: string;
   actorId?: number;
@@ -9,18 +9,23 @@ type AuditEvent = {
   spaceId?: number;
   space?: string;
   action: string;
-  origin: "web" | "cli" | "console" | "agent";
-  outcome: "success" | "denied";
+  origin: "web" | "cli" | "console" | "agent" | "unknown";
+  outcome: "success" | "denied" | "unknown";
   objectKind?: string;
   objectId?: number;
   relatedId?: number;
   role?: string;
 };
 
-const actions: Record<string, string> = {
+export const actions: Record<string, string> = {
   login: "Вход",
   "account.activate": "Активация учётной записи",
   "account.invite": "Выдача приглашения",
+  "account.profile.update": "Изменение профиля",
+  "account.avatar.update": "Изменение аватара",
+  "emoji.create": "Создание эмодзи",
+  "emoji.update": "Изменение эмодзи",
+  "folder.rename": "Переименование папки",
   password_changed: "Смена пароля",
   totp_requested_console: "Запуск восстановления TOTP из консоли",
   totp_requested_admin: "Запуск восстановления TOTP администратором",
@@ -38,6 +43,7 @@ const actions: Record<string, string> = {
   "space.create": "Создание пространства",
   "space.owner": "Смена владельца",
   "space.domains": "Настройка доменов пространства",
+  "space.emoji": "Изменение эмодзи пространства",
   "space.time-zone": "Изменение часового пояса пространства",
   "space.team.grant": "Доступ команды",
   "space.team.revoke": "Отзыв доступа команды",
@@ -81,7 +87,7 @@ const kinds: Record<string, string> = {
 const roles: Record<string, string> = {
   reader: "Читатель", editor: "Редактор", leader: "Руководитель", member: "Участник",
 };
-const origins = { web: "Браузер", cli: "CLI", console: "Консоль сервера", agent: "Агент" };
+const origins = { web: "Браузер", cli: "CLI", console: "Консоль сервера", agent: "Агент", unknown: "Неизвестный источник" };
 const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "medium" });
 
 export function setupAudit(id: string, api: Request) {
@@ -174,7 +180,7 @@ function auditButton(label: string) {
   return button;
 }
 
-function eventRow(event: AuditEvent) {
+export function eventRow(event: AuditEvent) {
   const row = document.createElement("tr");
   const time = document.createElement("time");
   time.dateTime = event.at;
@@ -206,6 +212,6 @@ function eventRow(event: AuditEvent) {
   }
   if (event.role) object.append(` · ${roles[event.role] ?? event.role}`);
   if (!object.textContent) object.textContent = "—";
-  row.insertCell().textContent = event.outcome === "denied" ? "Отказано" : "Выполнено";
+  row.insertCell().textContent = event.outcome === "denied" ? "Отказано" : event.outcome === "success" ? "Выполнено" : "Неизвестно";
   return row;
 }
