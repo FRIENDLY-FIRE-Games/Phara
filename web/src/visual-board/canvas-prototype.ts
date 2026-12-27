@@ -1,12 +1,14 @@
 import {camera,interaction,panCamera,pointerStart,pointerMove,pointerEnd,worldToScreen,screenToWorld,viewportBounds,zoomCamera,wheelZoom,fitCamera,buildOverview,type Overview,SceneIndex,type WorldObject,type Camera,type Interaction,type Viewport,type Point} from "./geometry.js";
 import type {StructuralBoardClient,Change,View as ClientView} from "./structural-client.js";
 import type {LiveBoardClient} from "./live-client.js";
+import type {BoardTextClient} from "./collaborative-text.js";
+import {mountBoardTextEditor} from "./collaborative-text-editor.js";
 import {BoardNavigation,NAV_PAGE,minimapCamera,focusBounds} from "./navigation.js";
 
 // Standalone prototype: only synthetic callers mount this file. No API,
 // credential, network, persistent storage or document HTML. A scoped injected
 // synthetic client is optional; the ordinary prototype remains view-only.
-export type CanvasPrototypeOptions={initialCamera?:Camera;labels?:ReadonlyMap<string,string>;client?:StructuralBoardClient;live?:LiveBoardClient};
+export type CanvasPrototypeOptions={initialCamera?:Camera;labels?:ReadonlyMap<string,string>;client?:StructuralBoardClient;live?:LiveBoardClient;text?:BoardTextClient};
 const MINI_WIDTH=164,MINI_HEIGHT=100,COLS=32,ROWS=20;
 const MAX_PIXELS=8e6;
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
@@ -51,6 +53,8 @@ function drawMinimap(ctx:CanvasRenderingContext2D,mini:HTMLCanvasElement,map:Ove
 export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:CanvasPrototypeOptions={}){
   const live=options.live,client=live?.board??options.client,emptyScene=new SceneIndex("10000000-0000-4000-8000-000000000000",[]);
   if(client)scene=client.snapshot().scene??emptyScene;
+  const textClient=options.text;function matchingText(candidate:SceneIndex,view?:ClientView){if(!textClient)return false;const scope=textClient.scope,o=candidate.get(scope.objectId),b=view?.board;return candidate.boardId===scope.boardId&&o?.kind===scope.kind&&(!client||client.scope.server===scope.server&&client.scope.accountId===scope.accountId&&client.scope.spaceId===scope.spaceId&&b?.id===scope.boardId&&b.generation===scope.generation);}
+  if(textClient&&!matchingText(scene,client?.snapshot()))throw Error("text scope does not match board object");
   const root=element("section","visual-board-prototype");root.setAttribute("aria-label","Визуальная доска");
   const top=element("div","visual-board-toolbar"),title=element("strong");title.textContent="Доска";
   const out=element("output","visual-board-status");out.setAttribute("aria-live","polite");
@@ -78,9 +82,12 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   function updateDragPreview(){if(!drag||!drag.dirty)return;drag.dirty=false;drag.preview=undefined;if(client?.canEdit&&drag.granted&&(!live||live.hasLease)&&moved(drag)){try{drag.preview=preview(drag).scene;}catch{/* invalid candidate is not committed */}}}
   function resizeHandle(o:WorldObject,c=state.camera){return worldToScreen(c,v,{x:o.x+o.width*Math.cos(o.angle)-o.height*Math.sin(o.angle),y:o.y+o.width*Math.sin(o.angle)+o.height*Math.cos(o.angle)});}
   let cursor:Point|undefined;const publish=()=>live?.setPresence(cursor,state.selected);
+  const textEditor=textClient?mountBoardTextEditor(stage,textClient):undefined;
+  function syncTextLabel(){if(!textClient)return;const value=textClient.snapshot();if(matchingText(scene,client?.snapshot())&&value.status!=="revoked"&&value.status!=="conflict")labels.set(textClient.scope.objectId,textLabel(value.value,scene.get(textClient.scope.objectId)!.kind));else labels.delete(textClient.scope.objectId);}
+  const unsubscribeText=textClient?.subscribe(v=>{syncTextLabel();if(v.status==="revoked"||v.status==="conflict"){mainCtx!.setTransform(1,0,0,1,0,0);mainCtx!.clearRect(0,0,surface.width,surface.height);}schedule();});syncTextLabel();
   const label=(o:WorldObject)=>labels.get(o.id)??o.kind;
   function updateList(focus=false){
-    fitSelected.disabled=state.selected.length===0;miniControl.disabled=!map;
+    fitSelected.disabled=state.selected.length===0;miniControl.disabled=!map;textEditor?.setVisible(!!textClient&&state.selected.length===1&&state.selected[0]===textClient.scope.objectId&&matchingText(scene,client?.snapshot()));
     if(!list.open)return;const primary=state.selected[0]??"";if(primary!==lastSelection){lastSelection=primary;if(primary)navigation.reveal(primary);}
     const view=navigation.snapshot(),key=JSON.stringify([view.revision,state.selected]);if(key===lastKeys&&!focus)return;lastKeys=key;
     const active=(document.activeElement as HTMLElement|null)?.dataset.boardObject,fragment=document.createDocumentFragment(),selected=new Set(state.selected);
@@ -136,8 +143,9 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     updateControls();
     // Clear captures and any previous scope pixels immediately on revoke/load.
     if(!next.scene){endDrag();end();state=interaction(state.camera);labels.clear();rows.replaceChildren();treeCount.textContent="0";lastKeys="";lastSelection="";for(const [ctx,canvas] of [[mainCtx!,surface],[miniCtx!,mini]] as const){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);} }
+    if(textClient&&(next.status==="revoked"||next.status==="denied"||next.scene&&!matchingText(next.scene,next)))textClient.revoke();
     const newScene=next.scene??emptyScene;
-    if(newScene!==scene){endDrag();scene=newScene;navigation.replace(scene,!next.scene);lastKeys="";extent=scene.extent();map=buildOverview(scene,{width:MINI_WIDTH,height:MINI_HEIGHT},COLS,ROWS);state={...state,selected:state.selected.filter(id=>scene.get(id)!==undefined)};}
+    if(newScene!==scene){endDrag();scene=newScene;navigation.replace(scene,!next.scene);lastKeys="";extent=scene.extent();map=buildOverview(scene,{width:MINI_WIDTH,height:MINI_HEIGHT},COLS,ROWS);state={...state,selected:state.selected.filter(id=>scene.get(id)!==undefined)};syncTextLabel();}
     schedule();
   }
   const listener={signal:abort.signal};
@@ -194,6 +202,6 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   const observer=new ResizeObserver(schedule);observer.observe(stage);schedule();
   return {
     snapshot:()=>({camera:structuredClone(state.camera),selected:[...state.selected],pan:state.pan?.pointerId,drag:drag?.pointerId,clientStatus:client?.snapshot().status,live:live?.snapshot(),hand,tree:navigation.snapshot(),viewport:{...v},stats:{...stats}}),
-    dispose(){if(disposed)return;endDrag();end();disposed=true;unsubscribe?.();unsubscribeLive?.();if(live)live.revoke();else client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
+    dispose(){if(disposed)return;endDrag();end();disposed=true;unsubscribe?.();unsubscribeLive?.();unsubscribeText?.();textEditor?.dispose();textClient?.close();if(live)live.revoke();else client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
   };
 }

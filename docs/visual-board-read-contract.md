@@ -427,3 +427,63 @@ coordinate mapping/selection bounds. Hosted synthetic browser fixture exercises
 actual tree roles/keyboard/collapse/expand/page, centering/fit, minimap click
 and keyboard, persistent hand capture alongside existing 10k culling, wheel
 anchor and live lease/resize/revoke; not run on the user PC.
+
+
+### Draft collaborative plain object text (Yjs)
+
+Reuse the project's already pinned `yjs@13.6.31`, not the document editor's
+Tiptap rich content or localStorage recovery. `collaborative-text.ts` has one
+Y.Text root `label` per exact HTTPS origin/space/board/generation/object and
+sticky/text/frame kind; account and logical connection are separately bound.
+The injected in-memory `DraftTextAuthority` requires current view/edit callback
+on **every** open/read/submit, admits at most 30 live peers and 128 reserved
+CRDT client IDs per generation, and binds newly submitted structs to the exact
+admitted Yjs client ID. No arbitrary shared root, map, embed, formatting,
+nested type, task link or source projection. Plain UTF-8/Unicode content bounds
+match existing label contract (500 scalar values, 2KiB, LF only); typed local
+splices cannot split surrogate pairs. Validate decoded update shape, IDs,
+struct/delete ranges, unresolved dependencies, final single Y.Text/attributes
+and aggregate limits on a disposable candidate **before** accepting it. Per
+update 16KiB, canonical snapshot 64KiB, aggregate 16,384 history units, pending
+32 entries/64KiB, safe-integer sequence/revision, 32-item per-instance undo
+budget (clears when exhausted). Current canonical authority uses Yjs GC so
+removed text is not retained in new peers' live projection; local authorized
+undo history remains transient. No claim a public hostile binary decoder is
+hardened: production must review pinned decoder internals, CPU/memory limits,
+strict envelope/canonical encoding, retention/compaction and parser isolation.
+
+Each replica uses Yjs UndoManager tracking only its own local transaction
+origin (including its undo/redo), not remote merges or another tab's edits.
+Users may delete shared text through ordinary current edit rights; undo only
+reverses this editor's own operations, never a peer's independent insertion.
+Exact sequence+identical update retry is idempotent on the synthetic authority;
+reconnect within the same still-authorized instance reads the acknowledged
+sequence and resends only unaccepted queued updates. A lost accepted response
+may be recovered from current same-client state without duplicate commit.
+Transient network failure disables editing and retains bounded pending memory,
+revocation/identity change aborts and destroys replica/undo/pending state;
+reader downgrade clears undo. Over-quota/malformed/concurrent overflow fails
+closed into explicit conflict and requires a fresh authorized replica, not
+silent merge or unbounded offline edits. Polling is bounded (300ms, one active
+sync, up to four pending updates per pass and 3s per request); epoch/abort
+reject delayed old-scope responses, no durable cache grant or cross-session
+pending replay. Server scope/identity callbacks in this fixture are synthetic,
+not authentication; actual transport must derive them from current board and
+object ACL before any byte acceptance/publication.
+
+`collaborative-text-editor.ts` is an actual textarea-only selected-object editor
+with literal labels, bounded input diff, local undo/redo buttons and keyboard,
+relative caret anchoring, composition interruption on remote edit, current
+connection/pending state and title-free reconnect. The optional unregistered
+Canvas2D `text` instance is explicitly checked against the scene board/object
+kind and, when available, structural client origin/account/space/generation.
+It updates only the authorized selected label and never invokes shape/layout
+operations or asks for transform leases; revoke/conflict clears label pixels
+and the textarea immediately. Two peers use genuine CRDT operations through
+injected authority, not simulated last-write-wins. Real held two-peer browser
+fixture tests actual textarea entries, own undo, literal hostile markup and
+revocation; 30 simultaneous synthetic replicas converge in pure tests. Actual
+server persistence, board history/version integration, production transport,
+transactional text ACL and measured load remain separate prerequisites. No
+schema draft or migration is needed for this isolated in-memory stage; no SQL,
+production routes, external network/secret, new dependency or activation.
