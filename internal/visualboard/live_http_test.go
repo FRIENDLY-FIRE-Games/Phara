@@ -83,7 +83,8 @@ func TestDraftLiveHTTPDecode(t *testing.T) {
 func testHostedLiveHTTP(t *testing.T, ctx context.Context, pool *pgxpool.Pool, repo *Repository, base Board, aScope, bScope Scope) {
 	t.Helper()
 	var b Board
-	var sticky Object
+	var sticky, frame Object
+	var deletedChoiceLive bool
 	wantErr(t, pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		var e error
 		b, e = readBoard(ctx, tx, base.SpaceID, false)
@@ -92,9 +93,11 @@ func testHostedLiveHTTP(t *testing.T, ctx context.Context, pool *pgxpool.Pool, r
 		}
 		objects, e := readObjects(ctx, tx, b)
 		sticky = objects[testID(602)]
+		frame = objects[testID(101)]
+		_, deletedChoiceLive = objects[testID(601)]
 		return e
 	}), nil)
-	if b.Revision != 10 || sticky.Revision != 3 {
+	if b.Revision != 10 || sticky.Revision != 3 || frame.ID != testID(101) || frame.Kind != Frame || deletedChoiceLive {
 		t.Fatal("wrong predecessor fixture", b, sticky)
 	}
 	var clock atomic.Int64
@@ -248,7 +251,14 @@ func testHostedLiveHTTP(t *testing.T, ctx context.Context, pool *pgxpool.Pool, r
 		t.Fatal("nonhost timer stop", code)
 	}
 	advance()
-	choices := []ID{testID(601), sticky.ID}
+	// The predecessor presentation test explicitly tombstones shape 601.
+	// Its rejected vote is a security regression, not a valid choice.
+	badChoices := []ID{testID(601), sticky.ID}
+	if code, _ := call("a", "https://fixture.test", command("voting-start", clientA, a, map[string]any{"seq": 1, "choices": badChoices})); code != 400 {
+		t.Fatal("tombstoned vote choice accepted", code)
+	}
+	advance()
+	choices := []ID{frame.ID, sticky.ID}
 	code, vote := call("a", "https://fixture.test", command("voting-start", clientA, a, map[string]any{"seq": 1, "choices": choices}))
 	if code != 200 || vote.Voting == nil || !vote.Voting.Open || vote.Voting.Results != nil {
 		t.Fatal("vote start", code, vote)
@@ -265,13 +275,13 @@ func testHostedLiveHTTP(t *testing.T, ctx context.Context, pool *pgxpool.Pool, r
 		t.Fatal("private host view", code, vote)
 	}
 	advance()
-	code, _ = call("b", "https://fixture.test", command("voting-cast", clientB, c, map[string]any{"seq": 2, "round": round, "choice": testID(601)}))
+	code, _ = call("b", "https://fixture.test", command("voting-cast", clientB, c, map[string]any{"seq": 2, "round": round, "choice": frame.ID}))
 	if code != 409 {
 		t.Fatal("duplicate different ballot", code)
 	}
 	advance()
 	code, vote = call("a", "https://fixture.test", command("voting-stop", clientA, a, map[string]any{"seq": 2, "round": round}))
-	if code != 200 || vote.Voting.Open || len(vote.Voting.Results) != 2 || vote.Voting.Results[1].Count != 1 {
+	if code != 200 || vote.Voting == nil || vote.Voting.Open || len(vote.Voting.Results) != 2 || vote.Voting.Results[0] != (VotingTally{Choice: frame.ID, Count: 0}) || vote.Voting.Results[1] != (VotingTally{Choice: sticky.ID, Count: 1}) {
 		t.Fatal("aggregate reveal", code, vote)
 	}
 	advance()
