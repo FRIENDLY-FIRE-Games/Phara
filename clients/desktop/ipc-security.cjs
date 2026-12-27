@@ -31,9 +31,11 @@ function validEmojiPNG(value){
 function tabContext(value,currentURL){
   if(!value||typeof value!=="object"||typeof value.signedIn!=="boolean")throw new Error("invalid-context");
   const identity=value.signedIn&&Number.isSafeInteger(value.accountId)&&value.accountId>0?{accountId:value.accountId}:{};
-  let messenger=false;try{messenger=["/messenger","/messenger/"].includes(new URL(currentURL).pathname);}catch{}
+  let messenger=false,consoleRoute=false;try{const url=new URL(currentURL);messenger=["/messenger","/messenger/"].includes(url.pathname);consoleRoute=url.pathname==="/"&&url.searchParams.getAll("service").length===1&&url.searchParams.get("service")==="system-console"&&!url.searchParams.has("space")&&!url.searchParams.has("document");}catch{}
   if(value.signedIn&&value.service==="messenger"){if(!messenger)throw new Error("invalid-messenger-context");return {signedIn:true,...identity,service:"messenger",spaceId:null,title:"Мессенджер",emoji:""};}
   if(value.signedIn&&messenger)throw new Error("invalid-messenger-context");
+  if(value.signedIn&&value.service==="system-console"){if(!consoleRoute||!identity.accountId)throw new Error("invalid-console-context");return {signedIn:true,...identity,service:"system-console",spaceId:null,title:"Системная консоль",emoji:""};}
+  if(value.signedIn&&consoleRoute)throw new Error("invalid-console-context");
   if(value.signedIn&&value.service==="launcher")return {signedIn:true,...identity,service:"launcher",spaceId:null,title:"Приложения",emoji:""};
   return {signedIn:value.signedIn,...identity,spaceId:value.signedIn&&safeSpace(value.spaceId)?value.spaceId:null,
     title:value.signedIn?cleanText(value.title,100):"",emoji:value.signedIn?cleanText(value.emoji,16):"",
