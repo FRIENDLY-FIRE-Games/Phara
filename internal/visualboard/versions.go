@@ -47,6 +47,20 @@ type NamedVersion struct {
 	Snapshot NamedVersionSnapshot `json:"snapshot"`
 }
 
+// Read response validation for the unregistered HTTP adapter. Historical
+// generation may be older than admission generation, never newer.
+func (m NamedVersionMeta) Validate(board ID, currentGeneration int64) error {
+	if !m.ID.Valid() || m.BoardID != board || m.Generation < 1 || m.Generation > currentGeneration || m.Revision < 0 || m.Revision > MaxWireInteger || m.CreatorID < 1 || m.CreatorID > MaxWireInteger || !validVersionName(m.Name) || m.CreatedAt.IsZero() {
+		return ErrInvalid
+	}
+	return nil
+}
+func (v NamedVersion) Validate(space int64, board ID, currentGeneration int64, id ID) error {
+	if v.Meta.Validate(board, currentGeneration) != nil || v.Meta.ID != id || v.Snapshot.Validate() != nil || v.Snapshot.Board.ID != board || v.Snapshot.Board.SpaceID != space || v.Snapshot.Board.Generation != v.Meta.Generation || v.Snapshot.Board.Revision != v.Meta.Revision || v.Snapshot.OmittedGeometry != v.Meta.OmittedGeometry {
+		return ErrInvalid
+	}
+	return nil
+}
 func validVersionName(s string) bool {
 	return validLabel(s) && len(s) <= 480 && utf8.RuneCountInString(s) <= 120 && strings.TrimSpace(s) == s && s != "" && !strings.Contains(s, "\n")
 }

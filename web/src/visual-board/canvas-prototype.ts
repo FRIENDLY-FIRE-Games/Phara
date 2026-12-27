@@ -6,13 +6,13 @@ import type {CommentClient} from "./comment-client.js";
 import {mountBoardComments} from "./comment-panel.js";
 import {mountBoardTextEditor} from "./collaborative-text-editor.js";
 import {ToolBoardClient,nearestAnchor,anchorPosition,type ToolKind} from "./tool-client.js";
-import {drawLine,palette as toolColors,type Color,type Endpoint} from "./presentation.js";
+import {drawLine,palette as toolColors,type PresentationScene,type Color,type Endpoint} from "./presentation.js";
 import {BoardNavigation,NAV_PAGE,minimapCamera,focusBounds} from "./navigation.js";
 
 // Standalone prototype: only synthetic callers mount this file. No API,
 // credential, network, persistent storage or document HTML. A scoped injected
 // synthetic client is optional; the ordinary prototype remains view-only.
-export type CanvasPrototypeOptions={initialCamera?:Camera;labels?:ReadonlyMap<string,string>;client?:StructuralBoardClient;live?:LiveBoardClient;text?:BoardTextClient;tools?:ToolBoardClient;comments?:CommentClient};
+export type CanvasPrototypeOptions={initialCamera?:Camera;labels?:ReadonlyMap<string,string>;client?:StructuralBoardClient;live?:LiveBoardClient;text?:BoardTextClient;tools?:ToolBoardClient;comments?:CommentClient;presentation?:PresentationScene};
 const MINI_WIDTH=164,MINI_HEIGHT=100,COLS=32,ROWS=20;
 const MAX_PIXELS=8e6;
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
@@ -57,6 +57,7 @@ function drawMinimap(ctx:CanvasRenderingContext2D,mini:HTMLCanvasElement,map:Ove
 export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:CanvasPrototypeOptions={}){
   const live=options.live,tools=options.tools;if(live&&tools)throw Error("tool creation is not supported by bound live transforms");const client=live?.board??tools?.board??options.client,emptyScene=new SceneIndex("10000000-0000-4000-8000-000000000000",[]);
   if(client)scene=client.snapshot().scene??emptyScene;
+  const historical=options.presentation;if(historical){if(client||options.text||options.comments||historical.scene!==scene)throw Error("historical preview is read-only");}
   const comments=options.comments;if(comments&&(!client||tools||live||options.text||client.scope.server!==comments.scope.server||client.scope.accountId!==comments.scope.accountId||client.scope.spaceId!==comments.scope.spaceId||client.snapshot().board?.id!==comments.board.id||client.snapshot().board?.generation!==comments.board.generation))throw Error("comments require matching admitted standalone structural board");
   const textClient=options.text;function matchingText(candidate:SceneIndex,view?:ClientView){if(!textClient)return false;const scope=textClient.scope,o=candidate.get(scope.objectId),b=view?.board;return candidate.boardId===scope.boardId&&o?.kind===scope.kind&&(!client||client.scope.server===scope.server&&client.scope.accountId===scope.accountId&&client.scope.spaceId===scope.spaceId&&b?.id===scope.boardId&&b.generation===scope.generation);}
   if(textClient&&!matchingText(scene,client?.snapshot()))throw Error("text scope does not match board object");
@@ -101,7 +102,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   const unsubscribeComments=comments?.subscribe(v=>{commentButton.disabled=v.status==="revoked";if(v.status!=="ready"||!v.canComment)placingComment=false;});
   function syncTextLabel(){if(!textClient)return;const value=textClient.snapshot();if(matchingText(scene,client?.snapshot())&&value.status!=="revoked"&&value.status!=="conflict")labels.set(textClient.scope.objectId,textLabel(value.value,scene.get(textClient.scope.objectId)!.kind));else labels.delete(textClient.scope.objectId);}
   const unsubscribeText=textClient?.subscribe(v=>{syncTextLabel();if(v.status==="revoked"||v.status==="conflict"){mainCtx!.setTransform(1,0,0,1,0,0);mainCtx!.clearRect(0,0,surface.width,surface.height);}schedule();});syncTextLabel();
-  const label=(o:WorldObject)=>labels.get(o.id)??tools?.snapshot().presentation?.style(o.id)?.label??o.kind;
+  const label=(o:WorldObject)=>labels.get(o.id)??(tools?.snapshot().presentation??historical)?.style(o.id)?.label??o.kind;
   function updateList(focus=false){
     fitSelected.disabled=state.selected.length===0;miniControl.disabled=!map;exportAll.disabled=!tools?.canEdit;exportFrame.disabled=!tools?.canEdit||state.selected.length!==1||scene.get(state.selected[0])?.kind!=="frame";updateToolControls();textEditor?.setVisible(!!textClient&&state.selected.length===1&&state.selected[0]===textClient.scope.objectId&&matchingText(scene,client?.snapshot()));
     if(!list.open)return;const primary=state.selected[0]??"";if(primary!==lastSelection){lastSelection=primary;if(primary)navigation.reveal(primary);}
@@ -121,7 +122,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     v={width:rect.width,height:rect.height};if(initialFit){state=interaction(fitCamera(extent,v));initialFit=false;}
     const backing=setBacking(surface,v),p=palette(root);mainCtx!.setTransform(backing.x,0,0,backing.y,0,0);mainCtx!.fillStyle=p.background;mainCtx!.fillRect(0,0,v.width,v.height);
     updateDragPreview();const culled=(drag?.preview??scene).visible(state.camera,v),selected=new Set(state.selected);
-    const presentation=tools?.snapshot().presentation;if(presentation)for(const l of presentation.visibleLines(viewportBounds(state.camera,v,16)))drawLine(mainCtx!,l,state.camera,v,selectedLine===l.line.id);
+    const presentation=tools?.snapshot().presentation??historical;if(presentation)for(const l of presentation.visibleLines(viewportBounds(state.camera,v,16)))drawLine(mainCtx!,l,state.camera,v,selectedLine===l.line.id);
     for(const o of culled.items){const style=presentation?.style(o.id);drawObject(mainCtx!,o,state.camera,v,label(o),p,style?toolColors[style.color]:undefined);}
     // Overlay last so a selected frame is outlined even below its children.
     for(const o of culled.items){if(!selected.has(o.id))continue;const origin=worldToScreen(state.camera,v,o);mainCtx!.save();mainCtx!.translate(origin.x,origin.y);mainCtx!.rotate(o.angle);mainCtx!.strokeStyle=p.accent;mainCtx!.lineWidth=2;mainCtx!.strokeRect(0,0,o.width*state.camera.scale,o.height*state.camera.scale);mainCtx!.restore();}
