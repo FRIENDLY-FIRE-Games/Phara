@@ -9,7 +9,7 @@ const origin="https://launcher-fixture.test",tab="aaaaaaaa-bbbb-cccc-dddd-eeeeee
 const service={id:"messenger",route:"/messenger/",enabled:true,availability:"available",capabilities:["platform-session-v1","webhook-v1"]};
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
 async function open(accountId,viewport={width:1280,height:850},native=false){
-  let mode="disabled",signedIn=true,currentProfile={id:accountId,email:`fixture${accountId}@example.invalid`,displayName:"Fixture",handle:"fixture",avatarRevision:0,version:1};const observed=[],errors=[];
+  let mode="disabled",signedIn=true,platformMode="verified",currentProfile={id:accountId,email:`fixture${accountId}@example.invalid`,displayName:"Fixture",handle:"fixture",avatarRevision:0,version:1};const observed=[],errors=[];
   const ctx=await browser.newContext({viewport,serviceWorkers:"block"});
   if(native)await ctx.addInitScript(()=>{window.__contexts=[];window.pharaShell={reportContext(x){window.__contexts.push(x)},onPrepareLeave(){},onSessionInvalidated(){},onCheckUpdates(){},prepareSessionEnd:async()=>true,sessionEnded(){}};});
   await ctx.route("**/*",async route=>{
@@ -17,7 +17,7 @@ async function open(accountId,viewport={width:1280,height:850},native=false){
     if(u.origin!==origin)return route.abort();
     const reply=(json,status=200)=>route.fulfill({status,json});
     if(path==="/api/auth/logout"){assert.equal(request.headers()["x-phara-account"],String(accountId));assert.equal(request.method(),"POST");signedIn=false;return route.fulfill({status:204});}
-    if(path==="/api/auth/session")return signedIn?reply({email:`fixture${accountId}@example.invalid`,accountId,admin:accountId===7,tasksEnabled:true,profile:currentProfile}):reply({error:"auth"},401);
+    if(path==="/api/auth/session"){if(platformMode==="offline")return reply({error:"temporary"},503);return signedIn?reply({email:`fixture${accountId}@example.invalid`,accountId:platformMode==="wrong-account"?accountId+1:accountId,admin:platformMode==="wrong-role"?accountId!==7:accountId===7,tasksEnabled:true,profile:currentProfile}):reply({error:"auth"},401);}
     if(path==="/api/platform/services"){
       observed.push(request.headers()["x-phara-account"]);
       assert.equal(observed.at(-1),String(accountId));
@@ -48,7 +48,7 @@ async function open(accountId,viewport={width:1280,height:850},native=false){
   await page.goto(url);await page.locator("#service-launcher:not([hidden])").waitFor();await ready(false);
   assert.equal(await page.locator("#app-rail").isVisible(),false);
   assert.equal(await page.locator('[data-service="workspace"]').isEnabled(),true);
-  return {ctx,page,tile,errors,observed,refresh,ready,mode:next=>{mode=next;},signOut:()=>{signedIn=false;}};
+  return {ctx,page,tile,errors,observed,refresh,ready,mode:next=>{mode=next;},platformMode:next=>{platformMode=next;},signOut:()=>{signedIn=false;}};
 }
 try{
   const first=await open(7,undefined,true),second=await open(8,{width:390,height:844});
@@ -67,6 +67,20 @@ try{
   const messengerURL=first.page.url();await first.page.locator("#personal-settings-button").click();const live=first.page.locator("#live-personal-settings");await live.waitFor();await first.page.locator("#profile-editing:not([hidden])").waitFor();assert.equal(first.page.url(),messengerURL);await first.page.locator("#profile-identity-form [name=displayName]").fill("Fixture renamed");await first.page.locator("#profile-identity-form button[type=submit]").click();await first.page.locator("#profile-edit-status").filter({hasText:"Профиль сохранён."}).waitFor();assert.equal(await first.page.locator("#account-display-name").textContent(),"Fixture renamed");await live.locator(".personal-settings-back").click();await live.waitFor({state:"hidden"});assert.equal(first.page.url(),messengerURL);assert.equal(new URL(first.page.url()).searchParams.get("nativeInstance"),tab);await first.page.waitForFunction(()=>document.activeElement?.id==="personal-settings-button");
   await first.page.locator("#profile-toggle").click();await first.page.locator('[data-account-view="appearance"]').click();await live.locator("#appearance-view:not([hidden])").waitFor();await first.page.locator('input[name="theme"][value="light"]').check();await live.locator(".personal-settings-back").click();await live.waitFor({state:"hidden"});assert.equal(first.page.url(),messengerURL);await first.page.waitForFunction(()=>document.documentElement.dataset.theme==="light");
   await first.page.locator("#system-console-button").click();await first.page.locator("#system-console-view:not([hidden])").waitFor();await first.page.locator("#return-messenger").click();await first.page.locator("#messenger-shell:not([hidden])").waitFor();
+  // Optional platform lookup failure must never expose an unverified console
+  // or settings identity. A role disagreement in either direction is fatal.
+  for(const id of [7,8]){
+    const f=await open(id);
+    f.platformMode("offline");await f.page.goto(origin+"/messenger/");await f.page.locator("#messenger-shell:not([hidden])").waitFor();
+    assert.equal(await f.page.locator("#system-console-button").isVisible(),false);assert.equal(await f.page.locator("#personal-settings-button").isVisible(),false);
+    f.platformMode("verified");await f.page.reload();await f.page.locator("#messenger-shell:not([hidden])").waitFor();
+    assert.equal(await f.page.locator("#system-console-button").isVisible(),id===7);assert.equal(await f.page.locator("#personal-settings-button").isVisible(),true);
+    f.platformMode("offline");const refresh=f.page.waitForResponse(r=>r.url()===origin+"/api/auth/session"&&r.status()===503);await f.page.evaluate(()=>window.dispatchEvent(new Event("online")));await refresh;await f.page.waitForFunction(()=>!document.getElementById("messenger-shell").hasAttribute("aria-busy")&&document.getElementById("system-console-button").hidden);
+    assert.equal(await f.page.locator("#system-console-button").isVisible(),false);
+    f.platformMode("wrong-role");await f.page.reload();await f.page.locator("#messenger-unavailable:not([hidden]) #messenger-signin:not([hidden])").waitFor();assert.equal(await f.page.locator("#messenger-shell").isVisible(),false);
+    f.platformMode("wrong-account");await f.page.reload();await f.page.locator("#messenger-unavailable:not([hidden]) #messenger-signin:not([hidden])").waitFor();assert.equal(await f.page.locator("#personal-settings-button").isVisible(),false);
+    assert.deepEqual(f.errors,[]);await f.ctx.close();
+  }
   // Separate browser/account remains on launcher, workspace is independently usable.
   assert.equal(await second.tile.isDisabled(),true);await second.page.locator('[data-service="workspace"]').click();await second.page.locator("#spaces-directory:not([hidden])").waitFor();assert.equal(await second.page.locator("#system-console-button").isVisible(),false);await second.page.locator("#personal-settings-button").click();const mobile=second.page.locator("#live-personal-settings");await mobile.waitFor();assert.equal(await mobile.locator("#profile-view").isVisible(),true);assert.equal(await second.page.locator("#account").getAttribute("data-active-view"),"spaces-directory");await mobile.locator(".personal-settings-back").click();await mobile.getByRole("combobox",{name:"Поиск настроек"}).waitFor();await mobile.locator(".personal-settings-back").click();await mobile.waitFor({state:"hidden"});assert.equal(await second.page.locator("#spaces-directory").isVisible(),true);
   await second.page.locator('#services-launcher-button').click();await second.page.locator("#service-launcher:not([hidden])").waitFor();await second.ready(false);
