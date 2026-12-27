@@ -1,0 +1,6 @@
+[
+  {"id":"shortcuts.workspace.search","context":"workspace-outside-editor","title":"Поиск пространства","description":"Открыть поиск вне редактора документов.","default":"Mod+K","choices":["Mod+K","Mod+Shift+F","Mod+Alt+M","Mod+Alt+H","Mod+Alt+Shift+K","Mod+Alt+Shift+F"]},
+  {"id":"shortcuts.messenger.search","context":"messenger","title":"Поиск сообщений","description":"Открыть поиск в текущем канале.","default":"Mod+F","choices":["Mod+F","Mod+Shift+F","Mod+Alt+M","Mod+Alt+H","Mod+Alt+Shift+K","Mod+Alt+Shift+F"]},
+  {"id":"shortcuts.document.link","context":"document-editor","title":"Вставить ссылку","description":"Открыть выбор ссылки в редактируемом документе.","default":"Mod+K","choices":["Mod+K","Mod+Alt+N","Mod+Alt+M","Mod+Alt+H","Mod+Alt+Shift+K","Mod+Alt+Shift+N"]},
+  {"id":"shortcuts.document.child-page","context":"document-editor","title":"Дочерняя страница","description":"Создать дочернюю страницу из выделенного текста.","default":"Mod+Alt+N","choices":["Mod+Alt+N","Mod+K","Mod+Alt+M","Mod+Alt+H","Mod+Alt+Shift+K","Mod+Alt+Shift+N"]}
+]

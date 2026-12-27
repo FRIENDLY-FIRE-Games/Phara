@@ -1,4 +1,4 @@
-// One trusted static template for the existing profile and local appearance
+// One trusted static template for the existing profile and local settings
 // forms, used by workspace and messenger. User data is never interpolated.
 const panelMarkup = `<section id="profile-view" class="standalone-view personal-view" hidden>
               <div class="view-heading"><div><h1>Профиль</h1></div></div>
@@ -37,17 +37,26 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
                 </fieldset>
                 <p id="appearance-status" role="status" class="muted"></p>
               </section>
-            </section>`;
-export type AccountPanel = "profile"|"appearance";
+            </section>
+<section id="shortcuts-view" class="standalone-view personal-view" hidden>
+  <div class="view-heading"><div><h1>Горячие клавиши</h1></div></div>
+  <section class="surface">
+    <p class="muted">Сочетания действуют только в приложении на этом устройстве для текущего аккаунта и сервера. Выберите доступную комбинацию; системные и занятые редактором клавиши не переназначаются.</p>
+    <div id="device-shortcut-fields"></div>
+    <p id="device-shortcut-status" role="status" class="muted"></p>
+    <button id="device-shortcut-reset" type="button" class="button-quiet" disabled>Сбросить сочетания</button>
+  </section>
+</section>`;
+export type AccountPanel = "profile"|"appearance"|"shortcuts";
 export function installLiveAccountPanels(){
  const template=document.createElement("template");template.innerHTML=panelMarkup;
- const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!;
+ const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!,shortcuts=template.content.querySelector<HTMLElement>("#shortcuts-view")!;
  let privateHost:HTMLElement|undefined;
- for(const [id,panel] of [["profile",profile],["appearance",appearance]] as const){
+ for(const [id,panel] of [["profile",profile],["appearance",appearance],["shortcuts",shortcuts]] as const){
   const slot=document.querySelector<HTMLElement>(`[data-account-panel-slot="${id}"]`);
   if(slot)slot.replaceWith(panel);else{if(!privateHost){privateHost=document.createElement("div");privateHost.hidden=true;document.body.append(privateHost);}privateHost.append(panel);}
  }
- return{profile,appearance};
+ return{profile,appearance,shortcuts};
 }
 export function paintAccountPanelDetails(email:string,admin:boolean){
  document.querySelector<HTMLElement>("#profile-email")!.textContent=email;
