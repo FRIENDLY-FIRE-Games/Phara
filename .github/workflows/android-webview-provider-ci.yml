@@ -1,0 +1,35 @@
+name: Android WebView provider compatibility
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-webview-provider-ci.yml'
+      - 'clients/android/provider-probe/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-android-webview-provider-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  android-webview-provider:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PHARA_REHEARSAL_PROVIDER_PROBE: 'true'
+    steps:
+      - name: Require disposable GitHub-hosted CI
+        shell: bash
+        run: test "${RUNNER_ENVIRONMENT:-}" = github-hosted && test "${CI:-}" = true
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Verify fixed provider result parser
+        run: python3 -B clients/android/provider-probe/verify-result-test.py
+      - name: Probe actual official API35 WebView multi-profile support (not TLS)
+        shell: bash
+        run: bash clients/android/provider-probe/run-hosted.sh
