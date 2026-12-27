@@ -7,6 +7,11 @@ rtc:
   udp_port: 7882
   use_external_ip: false
   node_ip: 127.0.0.1
+  # The browser and SFU share a verified isolated namespace: no Docker NAT,
+  # no private/public candidate advertisement. Not a production setting.
+  enable_loopback_candidate: true
+  ips:
+    includes: [127.0.0.1/32]
 room:
   auto_create: false
   max_participants: 8
@@ -16,6 +21,10 @@ turn:
   enabled: true
   udp_port: 3478
   tls_port: 0
+  bind_addresses: [127.0.0.1]
+  # v1.14.1 denies restricted TURN peers by default. Allow only the actual
+  # shared-namespace loopback SFU; embedded media-port policy and auth remain.
+  allow_restricted_peer_cidrs: [127.0.0.1/32]
 keys:
   REPLACE_SYNTHETIC_KEY: REPLACE_WITH_RANDOM_SYNTHETIC_SECRET_AT_LEAST_32_BYTES
 logging:
