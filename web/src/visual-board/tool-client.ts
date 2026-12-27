@@ -2,6 +2,7 @@ import {StructuralBoardClient,BoardFailure,type BoardMeta,type BoardObject,type 
 import {PresentationScene,palette,type Color,type LabelStyle,type Line,type Endpoint} from "./presentation.js";
 import {exportBoardSVG} from "./svg-export.js";
 import {exportFrameRaster,type RasterFormat} from "./raster-export.js";
+import {planFrameLayoutCopy,type FrameLayoutCopy} from "./frame-layout-copy.js";
 import {MAX_COORDINATE,type Geometry,type Point,type WorldObject} from "./geometry.js";
 
 // Draft-only adapter maps the existing separate repository contract to a typed
@@ -33,7 +34,7 @@ export function groupChanges(objects:readonly BoardObject[],ids:readonly string[
  return [{action:"create",id:newId,expectedRevision:0,kind:"group",parentId,geometry:{x:minX,y:minY,width:Math.max(1,maxX-minX),height:Math.max(1,maxY-minY),rotation:0}},...siblings.map(o=>change(o,{...o.geometry,x:o.geometry.x-minX,y:o.geometry.y-minY},newId))];
 }
 export class ToolBoardClient{
- readonly board:StructuralBoardClient;readonly scope:Scope;private readonly clientId:string;private status:ToolView["status"]="idle";private page?:PresentationPage;private presentation?:PresentationScene;private message?:string;private stopped=false;private epoch=0;private controller?:AbortController;private pending?:PresentationOperation;private listeners=new Set<(v:ToolView)=>void>();private busy=false;private rasterBusy=false;
+ readonly board:StructuralBoardClient;readonly scope:Scope;private readonly clientId:string;private status:ToolView["status"]="idle";private page?:PresentationPage;private presentation?:PresentationScene;private message?:string;private stopped=false;private epoch=0;private controller?:AbortController;private pending?:PresentationOperation;private listeners=new Set<(v:ToolView)=>void>();private busy=false;private rasterBusy=false;private layoutCopy?:{page:PresentationPage;plan:FrameLayoutCopy};
  constructor(scope:Scope,private readonly transport:ToolTransport,private readonly newID:()=>string=()=>crypto.randomUUID()){
   const origin=new URL(scope.server);if(origin.protocol!=="https:"||origin.origin!==scope.server)throw Error("invalid board origin");this.clientId=newID();if(!id(this.clientId))throw Error("invalid tool client");this.board=new StructuralBoardClient(scope,transport.board,newID);this.scope=this.board.scope;
   this.board.subscribe(v=>{if(v.status==="revoked"||v.status==="denied")this.revoke();else if(v.status!=="ready"){this.clear();if(!this.busy){this.status=v.status==="uncertain"?"uncertain":v.status==="conflict"?"conflict":"loading";this.changed();}}});
@@ -41,7 +42,7 @@ export class ToolBoardClient{
  snapshot():ToolView{return Object.freeze({status:this.status,presentation:this.presentation,page:this.page,message:this.message});}
  subscribe(fn:(v:ToolView)=>void){this.listeners.add(fn);return()=>this.listeners.delete(fn);}
  private changed(){const view=this.snapshot();for(const f of this.listeners){try{f(view);}catch{/* observers cannot authorize changes */}}}
- private clear(){this.page=undefined;this.presentation=undefined;}
+ private clear(){this.layoutCopy=undefined;this.page=undefined;this.presentation=undefined;}
  private start(){this.controller?.abort();const controller=new AbortController();this.controller=controller;return {controller,epoch:++this.epoch};}
  private alive(epoch:number,c:AbortController){return !this.stopped&&this.epoch===epoch&&!c.signal.aborted;}
  private fail(e:unknown){if(this.stopped)return;if(e instanceof BoardFailure&&e.kind==="denied"){this.revoke();return;}this.clear();this.status=e instanceof BoardFailure&&e.kind==="conflict"?"conflict":"uncertain";this.message="Refresh or retry before editing";this.changed();}
@@ -65,6 +66,10 @@ export class ToolBoardClient{
  private notice(e:unknown){this.message=e instanceof Error?e.message:"Unsupported operation";this.changed();}
  private object(id:string){return this.board.snapshot().objects.find(o=>o.id===id);}
  private linked(id:string){return this.page?.lines.some(l=>l.from.anchor?.objectId===id||l.to.anchor?.objectId===id)??false;}
+ get frameLayoutPreview(){return this.canEdit&&this.layoutCopy?.page===this.page?this.layoutCopy?.plan:undefined;}
+ previewFrameLayout(id:string){if(!this.canEdit||!this.page||!this.presentation)return false;this.layoutCopy=undefined;try{const plan=planFrameLayoutCopy(this.page.board.id,this.board.snapshot().objects,this.presentation,id,this.newID);this.layoutCopy={page:this.page,plan};this.message=undefined;this.changed();return true;}catch(e){this.notice(e);return false;}}
+ cancelFrameLayout(){if(this.layoutCopy){this.layoutCopy=undefined;this.changed();}}
+ async duplicateFrameLayout(id:string){const plan=this.frameLayoutPreview;if(!plan||plan.sourceId!==id)return;this.layoutCopy=undefined;return await this.structural(plan.changes)?plan.rootId:undefined;}
  async duplicate(id:string){if(!this.canEdit)return;const o=this.object(id);if(!o||!supported(o.kind)||this.presentation!.style(id)||this.linked(id)||this.board.snapshot().scene!.childIDs(id).length){this.notice(new Error("Duplicate supports plain leaf geometry only; label, linked line or children are not copied silently"));return;}const newId=this.newID();const c:Change={action:"create",id:newId,expectedRevision:0,kind:o.kind,parentId:o.parentId,geometry:{...o.geometry,x:o.geometry.x+20,y:o.geometry.y+20}};return await this.structural([c])?newId:undefined;}
  async properties(id:string,width:number,height:number,rotation:number){if(!this.canEdit)return false;const o=this.object(id);if(!o||!supported(o.kind)||![width,height,rotation].every(Number.isFinite)||width<=0||height<=0||width>MAX_COORDINATE||height>MAX_COORDINATE||Math.abs(rotation)>360){this.notice(new Error("Enter positive bounded width/height and rotation −360 to 360"));return false;}return this.structural([change(o,{...o.geometry,width,height,rotation})]);}
  async connector(from:Endpoint,to:Endpoint,color:Color){if(!this.canEdit)return;const line:Line={id:this.newID(),from,to,color,arrow:true};try{this.presentation!.withLine(line);}catch(e){this.notice(e);return;}return await this.mutate([{entity:"line",action:"created",id:line.id,expectedRevision:0,line}])?line.id:undefined;}
