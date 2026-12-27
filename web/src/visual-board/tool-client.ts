@@ -1,6 +1,7 @@
 import {StructuralBoardClient,BoardFailure,type BoardMeta,type BoardObject,type Change,type Scope,type Transport} from "./structural-client.js";
 import {PresentationScene,palette,type Color,type LabelStyle,type Line,type Endpoint} from "./presentation.js";
 import {exportBoardSVG} from "./svg-export.js";
+import {exportFrameRaster,type RasterFormat} from "./raster-export.js";
 import {MAX_COORDINATE,type Geometry,type Point,type WorldObject} from "./geometry.js";
 
 // Draft-only adapter maps the existing separate repository contract to a typed
@@ -32,7 +33,7 @@ export function groupChanges(objects:readonly BoardObject[],ids:readonly string[
  return [{action:"create",id:newId,expectedRevision:0,kind:"group",parentId,geometry:{x:minX,y:minY,width:Math.max(1,maxX-minX),height:Math.max(1,maxY-minY),rotation:0}},...siblings.map(o=>change(o,{...o.geometry,x:o.geometry.x-minX,y:o.geometry.y-minY},newId))];
 }
 export class ToolBoardClient{
- readonly board:StructuralBoardClient;readonly scope:Scope;private readonly clientId:string;private status:ToolView["status"]="idle";private page?:PresentationPage;private presentation?:PresentationScene;private message?:string;private stopped=false;private epoch=0;private controller?:AbortController;private pending?:PresentationOperation;private listeners=new Set<(v:ToolView)=>void>();private busy=false;
+ readonly board:StructuralBoardClient;readonly scope:Scope;private readonly clientId:string;private status:ToolView["status"]="idle";private page?:PresentationPage;private presentation?:PresentationScene;private message?:string;private stopped=false;private epoch=0;private controller?:AbortController;private pending?:PresentationOperation;private listeners=new Set<(v:ToolView)=>void>();private busy=false;private rasterBusy=false;
  constructor(scope:Scope,private readonly transport:ToolTransport,private readonly newID:()=>string=()=>crypto.randomUUID()){
   const origin=new URL(scope.server);if(origin.protocol!=="https:"||origin.origin!==scope.server)throw Error("invalid board origin");this.clientId=newID();if(!id(this.clientId))throw Error("invalid tool client");this.board=new StructuralBoardClient(scope,transport.board,newID);this.scope=this.board.scope;
   this.board.subscribe(v=>{if(v.status==="revoked"||v.status==="denied")this.revoke();else if(v.status!=="ready"){this.clear();if(!this.busy){this.status=v.status==="uncertain"?"uncertain":v.status==="conflict"?"conflict":"loading";this.changed();}}});
@@ -55,6 +56,10 @@ export class ToolBoardClient{
  // Deliberately only current committed/pinned editable scope; no export from a
  // pending, stale, revoked or independently cached snapshot.
  exportSVG(frameId?:string):string{if(!this.canEdit||!this.page||!this.presentation||!sameBoard(this.board.snapshot().board,this.page.board))throw Error("Refresh authorized board before export");return exportBoardSVG(this.presentation,frameId);}
+ // One bounded conversion at a time; even a successful asynchronous native
+ // encoder may not deliver a file after refresh, mutation or scope revoke.
+ async exportRasterFrame(frameId:string,format:RasterFormat):Promise<Blob>{if(this.rasterBusy||!this.canEdit||!this.page||!this.presentation||!sameBoard(this.board.snapshot().board,this.page.board))throw Error("Refresh authorized board before export");const page=this.page,presentation=this.presentation,epoch=this.epoch;this.rasterBusy=true;try{const blob=await exportFrameRaster(presentation,frameId,format);if(!this.canEdit||this.epoch!==epoch||this.page!==page||this.presentation!==presentation||!sameBoard(this.board.snapshot().board,page.board))throw Error("Export authority changed");return blob;}finally{this.rasterBusy=false;}}
+
  async create(kind:ToolKind,at:Point,parentId?:string){if(!this.canEdit)return;try{const c=this.board.createAt(kind,at,parentId);return await this.structural([c])?c.id:undefined;}catch(e){this.notice(e);}}
  async group(ids:readonly string[]){if(!this.canEdit)return;try{const group=this.newID(),ops=groupChanges(this.board.snapshot().objects,ids,group);return await this.structural(ops)?group:undefined;}catch(e){this.notice(e);}}
  private notice(e:unknown){this.message=e instanceof Error?e.message:"Unsupported operation";this.changed();}
