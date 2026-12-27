@@ -1,3 +1,4 @@
+import {accessFailure} from "./workspace-refresh.js";
 import { pickEditorEmoji } from "./emoji-rich-text.js";
 import { attachEmojiInput,emojiText } from "./emoji-picker.js";
 import { setupDocumentTree, type TreeRef } from "./document-tree.js";
@@ -16,7 +17,7 @@ import { DocumentRecovery } from "./document-recovery.js";
 import { PublicationReview, type PublicationChoices } from "./publication-review.js";
 import { CollaborativeEditor, deviceRecoveryCopies, keepManualCopy } from "./collaborative-editor.js";
 
-export type Request = <T>(path: string, body?: Record<string, unknown>, method?: string) => Promise<T>;
+export type Request = <T>(path: string, body?: Record<string, unknown>, method?: string, signal?:AbortSignal) => Promise<T>;
 type Folder = { id: number; parentId: number | null; parentDocumentId?: number | null; name: string };
 type FolderContents = {
   folder: Folder | null;
@@ -116,6 +117,8 @@ export class Library {
   private checklistElement?: Element;
   private linkSearch?: LinkSearch;
   private navigation = 0;
+  private pendingNavigation?:number;
+  private loadingFolder?:number;
   private editorRequest = 0;
   private folderRequest = 0;
   private taskLinksRequest = 0;
@@ -261,8 +264,10 @@ export class Library {
     void this.loadFolder(null);
   }
 
+  revokeAuthority() { this.current?.collaboration?.revokeAuthority(); }
+
   clear() {
-    this.scope = undefined;
+    this.scope = undefined;this.pendingNavigation=undefined;this.loadingFolder=undefined;
     this.renamePending=undefined;
     this.folder = undefined;
     this.closeEditor();
@@ -326,6 +331,20 @@ export class Library {
   }
 
   async refreshTree() { await this.tree.refresh(); }
+
+  async refreshMounted(signal:AbortSignal){
+    const scope=this.scope,doc=this.current,navigation=this.navigation;if(!scope||signal.aborted||this.pendingNavigation!==undefined||this.loadingFolder!==undefined)return;
+    if(doc){
+      let detail:DocumentDetails;try{detail=await this.api<DocumentDetails>(this.documentPath(doc),undefined,"GET",signal);}catch(error){if(signal.aborted||scope!==this.scope||doc!==this.current||navigation!==this.navigation)return;throw error;}
+      if(signal.aborted||scope!==this.scope||doc!==this.current||navigation!==this.navigation)return;
+      if(detail.id!==doc.detail.id||typeof detail.canEdit!=="boolean")throw new Error("invalid-document-detail");
+      if(detail.canEdit!==doc.detail.canEdit){if(!detail.canEdit)doc.collaboration?.revokeAuthority();this.open(detail,"Права доступа к документу изменились.");return;}
+      // Do not recreate an open editor or overwrite local/yjs drafts. Its
+      // existing collaboration/revision mechanisms own body updates.
+      void this.refreshTaskLinks();
+    }else await this.loadFolder(this.folder?.id??null,navigation,signal);
+    if(!signal.aborted&&scope===this.scope&&navigation===this.navigation)await this.tree.refreshMounted(signal);
+  }
 
   private openCreate(kind:"folder"|"document",parent:TreeRef) {
     if(!this.scope?.writable || creation.open)return;
@@ -392,21 +411,22 @@ export class Library {
 
   private async browse(folderId: number | null) {
     const scope = this.scope;
-    const navigation = ++this.navigation;
-    if (!await this.canLeave() || this.scope !== scope || this.navigation !== navigation) return;
+    const navigation = ++this.navigation;this.pendingNavigation=navigation;
+    try{if (!await this.canLeave() || this.scope !== scope || this.navigation !== navigation) return;
     this.closeEditor();
     await this.loadFolder(folderId, navigation);
     if(this.scope===scope&&navigation===this.navigation)this.tree.select(folderId?{kind:"folder",id:folderId}:undefined);
+    }finally{if(this.pendingNavigation===navigation)this.pendingNavigation=undefined;}
   }
 
-  private async loadFolder(folderId: number | null, navigation = this.navigation) {
+  private async loadFolder(folderId: number | null, navigation = this.navigation, signal?:AbortSignal) {
     const scope = this.scope;
     if (!scope) return;
-    const request = ++this.folderRequest;
+    const request = ++this.folderRequest;this.loadingFolder=request;
     try {
       const query = folderId ? `?folder=${folderId}` : "";
-      const result = await this.api<FolderContents>(`${this.path(scope.id)}/library${query}`);
-      if (scope !== this.scope || request !== this.folderRequest || navigation !== this.navigation) return;
+      const result = await this.api<FolderContents>(`${this.path(scope.id)}/library${query}`,undefined,"GET",signal);
+      if (signal?.aborted || scope !== this.scope || request !== this.folderRequest || navigation !== this.navigation) return;
       this.folder = result.folder;
       folderName.textContent = "Документы";
       emojiText(overviewFolder,result.folder?.name ?? "Папки и документы");
@@ -433,17 +453,18 @@ export class Library {
       highlightDocument(this.current?.detail.id);
       libraryStatus.textContent = "";
     } catch (error) {
-      if (scope === this.scope && request === this.folderRequest && navigation === this.navigation) {
+      if (!signal?.aborted && scope === this.scope && request === this.folderRequest && navigation === this.navigation) {
+        if(signal&&accessFailure(error))throw error;
         libraryStatus.textContent = describe(error, "Не удалось открыть папку.");
       }
-    }
+    }finally{if(this.loadingFolder===request)this.loadingFolder=undefined;}
   }
 
   private async selectDocument(id: number, navigate = false, mention?: MentionLocation) {
     const scope = this.scope;
-    const navigation = ++this.navigation;
-    if (!scope || !await this.canLeave() || this.scope !== scope || navigation !== this.navigation) return;
+    const navigation = ++this.navigation;this.pendingNavigation=navigation;
     try {
+      if (!scope || !await this.canLeave() || this.scope !== scope || navigation !== this.navigation) return;
       const path = `${this.path(scope.id)}/documents/${id}`;
       const detailRequest = this.api<DocumentDetails>(path);
       const mentions = this.requestMentions(path);
@@ -462,7 +483,7 @@ export class Library {
       if (scope === this.scope && navigation === this.navigation) {
         libraryStatus.textContent = describe(error, "Не удалось открыть документ.");
       }
-    }
+    }finally{if(this.pendingNavigation===navigation)this.pendingNavigation=undefined;}
   }
 
   private open(detail: DocumentDetails, notice = "", prefetched?: MentionsRequest) {
