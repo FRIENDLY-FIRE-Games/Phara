@@ -192,12 +192,24 @@ func testMessengerActions(t *testing.T, ctx context.Context, identityDB, messeng
 		t.Fatal("new private interval leaked old quote", string(raw))
 	}
 	// Root + separate thread. A forged nested root is rejected.
+	badge := func(h http.Header) int64 {
+		var result struct {
+			Unread int64 `json:"unread"`
+		}
+		decode(call("GET", "/unread/summary", h, nil, 200), &result)
+		return result.Unread
+	}
+	outsiderBefore := badge(outsider)
+	memberBefore := badge(member)
 	root := send(dest, admin, draft("thread root unique"), 201)
 	lateID, late := actor("late", 93)
 	add(dest, lateID)
 	threadDraft := draft("thread reply unique")
 	threadDraft.ThreadRootID = root.Message.ID
 	reply := send(dest, member, threadDraft, 201)
+	if badge(outsider) != outsiderBefore+2 || badge(member) != memberBefore+1 || badge(late) != 0 {
+		t.Fatal("thread badge ignored reply, own message or private interval")
+	}
 	if reply.Message.ReceiptSummary == nil || reply.Message.ReceiptSummary.ExpectedRecipientCount != 2 {
 		t.Fatal("thread recipient included late private member", reply.Message.ReceiptSummary)
 	}
@@ -230,6 +242,9 @@ func testMessengerActions(t *testing.T, ctx context.Context, identityDB, messeng
 		t.Fatal("hidden pin", string(raw))
 	}
 	call("GET", threadPath, outsider, nil, 404)
+	if badge(outsider) != outsiderBefore || badge(member) != memberBefore+1 {
+		t.Fatal("personal hide did not remove only own root and thread unread")
+	}
 	call("GET", threadPath, member, nil, 200)
 	call("GET", dest+"/messages/"+root.Message.ID, outsider, nil, 404)
 	call("GET", "/messages/"+root.Message.ID+"/details", outsider, nil, 404)

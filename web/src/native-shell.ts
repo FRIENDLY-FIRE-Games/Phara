@@ -5,10 +5,11 @@ import { launcherRequested, type ServiceSurface } from "./service-launcher.js";
 // Optional, narrow bridge supplied by the sandboxed native shell. Plain browsers
 // and older installed clients continue to run without this integration.
 type NativeTabService=ServiceSurface|"messenger";
-type TabContext = { signedIn: boolean; service?: NativeTabService; spaceId?: number; title?: string; emoji?: string; emojiPNG?:string };
+type TabContext = { signedIn: boolean; accountId?: number; service?: NativeTabService; spaceId?: number; title?: string; emoji?: string; emojiPNG?:string };
 type ShellSpace = { id: number; name: string; emoji?: string };
 type DesktopShell = {
   reportContext(context: TabContext): void | Promise<void>;
+  refreshUnread?(): void;
   onPrepareLeave(handler: () => Promise<boolean>): void;
   prepareSessionEnd(): Promise<boolean>;
   sessionEnded(): void | Promise<void>;
@@ -24,7 +25,7 @@ export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:b
   const desktop = native.pharaShell;
   const android = !desktop ? native.pharaShellAndroid : undefined;
   const available = Boolean(desktop || android);
-  let signedIn = false; let service: NativeTabService = launcherRequested() ? "launcher" : "workspace";
+  let signedIn = false; let accountId: number | undefined; let service: NativeTabService = launcherRequested() ? "launcher" : "workspace";
   let space: ShellSpace | undefined;
   let last = "";
   let iconKey="",iconPNG:string|undefined,iconGeneration=0;
@@ -66,6 +67,7 @@ export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:b
     if (!available || options.reportContext===false) return;
     const context: TabContext = {
       signedIn,
+      ...(signedIn && accountId ? {accountId} : {}),
       ...(signedIn && service === "launcher" ? {service, title:"Приложения", emoji:""} : {}),
       ...(signedIn && service === "messenger" ? {service, title:"Мессенджер", emoji:""} : {}),
       ...(signedIn && service === "workspace" ? {service} : {}),
@@ -117,8 +119,9 @@ export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:b
   }
   return {
     available,
+    refreshUnread() { if (!signedIn || !accountId) return; try { if (desktop) desktop.refreshUnread?.(); else post({action:"refreshUnread"}); } catch { /* Older shells use their own refresh cadence. */ } },
     get newTab() { return available && new URLSearchParams(location.search).get("nativeTab") === "new"; },
-    setSignedIn(value: boolean) { signedIn = value; space = undefined; refreshIcon(); report(); },
+    setSignedIn(value: boolean, id?: number) { signedIn = value; accountId = value && Number.isSafeInteger(id) && id! > 0 ? id : undefined; space = undefined; refreshIcon(); report(); },
     setService(value: NativeTabService) { service = value; refreshIcon(); report(); },
     setSpace(value?: ShellSpace) { space = value; refreshIcon(); if (signedIn && value && service === "workspace") restoreRoute(value.id); report(); },
     async prepareSessionEnd() {

@@ -97,3 +97,6 @@ body.dock-dragging .dock-placeholder button { visibility:hidden; }
 .layout-actions { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px; }
 @media (max-width:680px) { #server-menu { max-width:130px; } .tab { max-width:135px; } #native-progress { max-width:72px; } #action-status { max-width:72px; } #title-drag-space { min-width:8px; } .panel { padding:15px; } }
 .native-tab-emoji { width:16px;height:16px;object-fit:contain;vertical-align:-3px;margin-inline-end:4px;pointer-events:none; }
+
+.native-tab-unread { flex:none; min-width:17px; padding:2px 4px; background:#b12542; color:#fff; border-radius:9px; font-size:10px; line-height:1.15; font-weight:700; text-align:center; }
+.native-tab-unread[hidden] { display:none; }

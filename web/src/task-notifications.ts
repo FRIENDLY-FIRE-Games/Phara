@@ -45,7 +45,7 @@ const symbols: Record<TaskNotification["kind"], string> = {
 };
 const dateFormat = new Intl.DateTimeFormat("ru", { dateStyle: "medium", timeStyle: "short" });
 
-export function setupTaskNotifications(api: API, openTask: (space: number, task: number, comment: number | undefined, current: () => boolean) => Promise<void>, openDocument: (space: number, id: number, current: () => boolean) => Promise<void>) {
+export function setupTaskNotifications(api: API, openTask: (space: number, task: number, comment: number | undefined, current: () => boolean) => Promise<void>, openDocument: (space: number, id: number, current: () => boolean) => Promise<void>, onUnreadChanged: () => void = () => {}) {
   const badge = document.querySelector<HTMLElement>("#task-notification-count")!;
   const shortcut = document.querySelector<HTMLButtonElement>("#task-notification-toggle")!;
   const control = document.querySelector<HTMLElement>("#task-notification-control")!;
@@ -68,6 +68,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
   let countRequest = 0;
   let listRequest = 0;
   let unread = 0;
+  let reportedUnread = 0;
   let unreadOnly = false;
   let notes: TaskNotification[] = [];
   let next: string | null = null;
@@ -78,6 +79,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
   const visible = () => pageActive || !popup.hidden;
 
   function renderControls() {
+    if (signedIn && reportedUnread !== unread) { reportedUnread = unread; onUnreadChanged(); }
     badge.hidden = unread === 0;
     badge.textContent = unread > 99 ? "99+" : String(unread);
     shortcut.setAttribute("aria-label", unread ? `Уведомления, непрочитанных ${unread}` : "Уведомления");
@@ -310,7 +312,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
         closePopup();
         invalidateLoad();
         countRequest++;
-        unread = 0;
+        unread = 0; reportedUnread = 0;
         unreadOnly = false;
         notes = [];
         next = null;

@@ -161,6 +161,21 @@ func testMessengerReceipts(t *testing.T, ctx context.Context, identityDB, messen
 		}
 		return -1
 	}
+	badge := func(a actor) int64 {
+		var out struct {
+			AccountID   int64     `json:"accountId"`
+			ServerScope string    `json:"serverScope"`
+			ServiceID   string    `json:"serviceId"`
+			Unread      int64     `json:"unread"`
+			AsOf        time.Time `json:"asOf"`
+		}
+		raw := call("GET", "/unread/summary", a, nil, 200)
+		parse(raw, &out)
+		if out.AccountID != a.id || out.ServiceID != "messenger" || out.ServerScope == "" || out.AsOf.IsZero() || bytes.Contains(raw, []byte(`"channels"`)) {
+			t.Fatal("badge is not numeric scoped summary", string(raw))
+		}
+		return out.Unread
+	}
 	public := create("public", "Receipt public")
 	old := send(owner, public.ID, "Before anyone joined")
 	call("POST", "/channels/"+public.ID+"/join", member, empty, 200)
@@ -174,6 +189,12 @@ func testMessengerReceipts(t *testing.T, ctx context.Context, identityDB, messen
 	if unread(member, public.ID) != 3 {
 		t.Fatal("new unread must start at join, not old history")
 	}
+	if badge(owner) != 0 || badge(member) != 3 || badge(other) != 3 {
+		t.Fatal("wrong aggregate unread or own message counted")
+	}
+	forged := actor{member.id, member.header.Clone()}
+	forged.header.Set("X-Phara-Account", fmt.Sprint(other.id))
+	call("GET", "/unread/summary", forged, nil, 401)
 	ack(member, public.ID, "delivery", 400, messenger.ReceiptProof{MessageID: first.ID, Token: strings.Repeat("a", 43)})
 	// Actual WebSocket transport ACK advances D cursor but does not award receipt.
 	wsURL := "ws" + strings.TrimPrefix(messengerURL, "http") + prefix + "/ws"
@@ -232,6 +253,9 @@ func testMessengerReceipts(t *testing.T, ctx context.Context, identityDB, messen
 	d = details(owner, third.ID)
 	if !d.Read[0].At.Equal(firstRead) || unread(member, public.ID) != 2 {
 		t.Fatal("read retry changed time or marked unseen messages", d)
+	}
+	if badge(secondDevice) != 2 || badge(other) != 3 {
+		t.Fatal("read from another device did not update only own aggregate")
 	}
 	if s := status(owner, public.ID, first.ID); s.DeliveredCount != 0 || s.ReadCount != 0 {
 		t.Fatal("gap incorrectly acknowledged", s)
@@ -326,11 +350,17 @@ func testMessengerReceipts(t *testing.T, ctx context.Context, identityDB, messen
 	if s = status(owner, public.ID, third.ID); s.ExpectedRecipientCount != 1 || s.ReadCount != 1 || len(s.Reactions) != 0 {
 		t.Fatal("revoked expected/reaction member leaked", s)
 	}
+	if badge(member) != 0 {
+		t.Fatal("revoked membership retained aggregate unread")
+	}
 	private := create("private", "Receipt private")
 	secret := send(owner, private.ID, "Unique private phrase before invite")
 	invite := fmt.Sprintf("/channels/%s/members/%d", private.ID, member.id)
 	call("PUT", invite, owner, empty, 204)
 	visible := send(owner, private.ID, "Unique private phrase after invite")
+	if badge(member) != 1 {
+		t.Fatal("private unread leaked or included pre-invite history")
+	}
 	call("GET", "/channels/"+private.ID+"/search?q=private", admin, nil, 404)
 	call("GET", "/messages/"+secret.ID+"/details", member, nil, 404)
 	var search messenger.MessagePage
@@ -342,7 +372,13 @@ func testMessengerReceipts(t *testing.T, ctx context.Context, identityDB, messen
 	ack(member, private.ID, "delivery", 204, proof(pv))
 	call("PUT", "/messages/"+visible.ID+"/reactions/"+emoji, admin, empty, 404)
 	call("DELETE", invite, owner, nil, 204)
+	if badge(member) != 0 {
+		t.Fatal("private revoke retained badge")
+	}
 	call("PUT", invite, owner, empty, 204)
+	if badge(member) != 0 {
+		t.Fatal("private rejoin revived prior unread")
+	}
 	ack(member, private.ID, "read", 404, proof(pv))
 	call("GET", "/messages/"+visible.ID+"/details", member, nil, 404)
 	parse(call("GET", "/channels/"+private.ID+"/events?after=0", member, nil, 200), &events)

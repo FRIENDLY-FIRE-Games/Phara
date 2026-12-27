@@ -57,9 +57,10 @@ if(expected && location.origin===expected && location.protocol==="https:" && pro
   ipcRenderer.on("phara:session-invalidated",()=>{try{invalidated?.();}catch{}});
   ipcRenderer.on("phara:check-updates",()=>{try{checkUpdates?.();}catch{}});
   contextBridge.exposeInMainWorld("pharaShell",Object.freeze({
+    refreshUnread:()=>ipcRenderer.send("phara:refresh-unread"),
     reportContext:context=>{
       if(!context||typeof context.signedIn!=="boolean")return;
-      ipcRenderer.send("phara:tab-context",{signedIn:context.signedIn,...(context.signedIn&&["launcher","messenger"].includes(context.service)?{service:context.service}:{}),spaceId:Number.isSafeInteger(context.spaceId)?context.spaceId:undefined,
+      ipcRenderer.send("phara:tab-context",{signedIn:context.signedIn,...(context.signedIn&&Number.isSafeInteger(context.accountId)&&context.accountId>0?{accountId:context.accountId}:{}),...(context.signedIn&&["launcher","messenger"].includes(context.service)?{service:context.service}:{}),spaceId:Number.isSafeInteger(context.spaceId)?context.spaceId:undefined,
         title:typeof context.title==="string"?context.title.slice(0,400):undefined,emoji:typeof context.emoji==="string"?context.emoji.slice(0,64):undefined,
         emojiPNG:typeof context.emojiPNG==="string"&&context.emojiPNG.length<=8192?context.emojiPNG:undefined});
     },

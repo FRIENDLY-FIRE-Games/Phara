@@ -7,7 +7,7 @@ const mainPath=path.join(__dirname,"main.cjs");
 const tokenA="A".repeat(43),tokenB="B".repeat(43),caps=["native-tabs-v1","native-prepare-leave-v1","native-session-v1"];
 async function waitFor(fn,timeout=10000){const deadline=Date.now()+timeout;while(Date.now()<deadline){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,80));}throw new Error("smoke timeout");}
 async function run(){
- const temp=await fs.mkdtemp(path.join(os.tmpdir(),"phara-electron-smoke-"));let app;const servers=[];const traffic=[];
+ const temp=await fs.mkdtemp(path.join(os.tmpdir(),"phara-electron-smoke-"));let app;const servers=[];const traffic=[];const counts={Alpha:{workspace:3,messenger:123},Beta:{workspace:5,messenger:9}};
  const hardDeadline=setTimeout(()=>{console.error("Electron smoke exceeded 95s hard timeout");try{app?.process().kill();}catch{};process.exit(1);},95000);
  try{
   const openssl=process.env.PHARA_SMOKE_OPENSSL||(process.platform==="win32"?"C:/Program Files/Git/usr/bin/openssl.exe":"openssl");
@@ -18,12 +18,17 @@ async function run(){
    const service=https.createServer({key:await fs.readFile(key),cert:certBytes},(req,res)=>{
     const url=new URL(req.url,"https://127.0.0.1");traffic.push({name,path:url.pathname,cookie:req.headers.cookie||""});
     if(url.pathname==="/api/client-info"){res.setHeader("Content-Type","application/json");res.end(JSON.stringify({product:"phara",protocolVersion:1,serverName:name,capabilities:caps}));return;}
+    if(url.pathname==="/api/content-notifications"||url.pathname==="/api/messenger/v1/unread/summary"){
+      const accountId=name==="Alpha"?7:8;
+      if(req.headers.cookie!==`__Host-phara_session=${token}`||req.headers["x-phara-account"]!==String(accountId)){res.statusCode=401;res.end("{}");return;}
+      res.setHeader("Content-Type","application/json");res.end(JSON.stringify(url.pathname.endsWith("/summary")?{accountId,serviceId:"messenger",serverScope:"00000000-0000-4000-8000-000000000010",unread:counts[name].messenger}:{unread:counts[name].workspace}));return;
+    }
     if(url.pathname==="/logout"){res.setHeader("Set-Cookie","__Host-phara_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0");res.end("ok");return;}
     res.setHeader("Set-Cookie",`__Host-phara_session=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600`);
     res.setHeader("Content-Type","text/html; charset=utf-8");res.end(`<!doctype html><meta charset=utf-8><title>${name}</title><h1>${name}</h1><script>
       window.__dirty=false;window.__prepared=0;window.__invalidated=0;window.__checked=0;window.__bridge=Boolean(window.pharaShell&&window.pharaNative);
       if(window.__bridge){window.pharaShell.onPrepareLeave(()=>{window.__prepared++;return !window.__dirty;});window.pharaShell.onSessionInvalidated(()=>window.__invalidated++);window.pharaShell.onCheckUpdates(()=>window.__checked++);
-      window.pharaShell.reportContext({signedIn:true,spaceId:9,title:${JSON.stringify(name+" Space")},emoji:"📁"});}
+      window.pharaShell.reportContext({signedIn:true,accountId:${name==="Alpha"?7:8},service:${JSON.stringify(url.pathname==="/messenger/"?"messenger":"workspace")},spaceId:9,title:${JSON.stringify(name+" Space")},emoji:"📁"});}
       if(!localStorage.getItem('canary'))localStorage.setItem('canary',${JSON.stringify(name)});
     </script>`);
    });servers.push(service);await new Promise(resolve=>service.listen(0,"127.0.0.1",resolve));return `https://127.0.0.1:${service.address().port}`;
@@ -52,20 +57,36 @@ async function run(){
   async function guestEval(id,script){return app.evaluate(async({webContents},{id,script})=>webContents.fromId(id).executeJavaScript(script),{id,script});}
   async function guestFor(origin,count){return waitFor(async()=>{const list=(await guests()).filter(c=>c.url.startsWith(origin));return list.length===count?list:null;});}
   console.log("Adding Alpha");await add(a);console.log("Alpha opened");const first=(await guestFor(a,1))[0];assert.equal(await guestEval(first.id,"window.__bridge"),true);assert.equal(await guestEval(first.id,"localStorage.getItem('canary')"),"Alpha");assert.equal(await guestEval(first.id,"typeof window.pharaDesktop"),"undefined");
+  await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs[0].unread===3);
+  assert.equal(await shell.locator(".native-tab-unread:visible").textContent(),"3");
   const png=await guestEval(first.id,"(()=>{const canvas=document.createElement('canvas');canvas.width=canvas.height=32;const ctx=canvas.getContext('2d');ctx.fillStyle='#ff914d';ctx.fillRect(0,0,32,32);return canvas.toDataURL('image/png').split(',')[1]})()");
-  await guestEval(first.id,"window.pharaShell.reportContext({signedIn:true,spaceId:9,title:'Alpha Space',emoji:'🖼️',emojiPNG:"+JSON.stringify(png)+"})");
+  await guestEval(first.id,"window.pharaShell.reportContext({signedIn:true,accountId:7,spaceId:9,title:'Alpha Space',emoji:'🖼️',emojiPNG:"+JSON.stringify(png)+"})");
   await waitFor(()=>shell.locator(".native-tab-emoji").evaluateAll(images=>images.some(img=>img.complete&&img.naturalWidth===32)));
   assert.equal((await readState()).servers.find(s=>s.origin===a).tabs[0].emojiPNG,png);
-  await guestEval(first.id,"window.pharaShell.reportContext({signedIn:true,spaceId:9,title:'Alpha Space',emoji:'📁'})");
+  await guestEval(first.id,"window.pharaShell.reportContext({signedIn:true,accountId:7,spaceId:9,title:'Alpha Space',emoji:'📁'})");
   await waitFor(()=>shell.locator(".native-tab-emoji").count().then(n=>n===0));
   console.log("PASS real Electron native custom emoji thumbnail and Unicode fallback");
   await shell.locator("#add-tab").click();const alpha=await guestFor(a,2);const second=alpha.find(g=>g.id!==first.id);await waitFor(()=>guestEval(second.id,"window.__bridge"));assert.equal(await guestEval(second.id,"localStorage.getItem('canary')"),"Alpha");
   assert.equal(await guestEval(second.id,"new URL(location.href).searchParams.get('service')"),"launcher","native + opens the launcher route, legacy guest may still open its directory");
   await guestEval(second.id,"window.pharaShell.reportContext({signedIn:true,service:'launcher',spaceId:9,title:'Private',emoji:'📁'})");
   await waitFor(async()=>{const state=await readState();const tab=state.servers.find(s=>s.origin===a).tabs[1];return tab.title==="Приложения"&&tab.spaceId===null&&!tab.emojiPNG;});
-  await guestEval(second.id,"window.pharaShell.reportContext({signedIn:true,service:'workspace',spaceId:9,title:'Alpha Space',emoji:'📁'})");
+  await guestEval(second.id,"window.pharaShell.reportContext({signedIn:true,accountId:7,service:'workspace',spaceId:9,title:'Alpha Space',emoji:'📁'})");
+  await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs.every(t=>t.unread===3));
+  await guestEval(second.id,"location.assign('/messenger/')");
+  await waitFor(async()=>{const tabs=(await readState()).servers.find(s=>s.origin===a).tabs;return tabs[0].unread===3&&tabs[1].unread===123;});
+  assert.ok((await shell.locator(".native-tab-unread:visible").allTextContents()).includes("99+"));
+  counts.Alpha.messenger=122;await guestEval(second.id,"window.pharaShell.refreshUnread()");
+  await waitFor(async()=>{const tabs=(await readState()).servers.find(s=>s.origin===a).tabs;return tabs[0].unread===3&&tabs[1].unread===122;});
+  await guestEval(second.id,"location.assign('/')");
+  await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs.every(t=>t.unread===3));
+  counts.Alpha.workspace=0;await guestEval(second.id,"window.pharaShell.refreshUnread()");
+  await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs.every(t=>t.unread===0));
+  assert.equal(await shell.locator(".native-tab-unread:visible").count(),0);
+  console.log("PASS native scoped workspace/messenger badges, read wake, fixed service routes and shared workspace total");
   console.log("Adding Beta");await add(b);console.log("Beta opened");const beta=(await guestFor(b,1))[0];assert.equal(await guestEval(beta.id,"localStorage.getItem('canary')"),"Beta");
   assert.equal(await shell.locator("#tab-strip .tab").count(),1,"foreign tabs are not mixed into current server");
+  await waitFor(async()=> (await readState()).servers.find(s=>s.origin===b).tabs[0].unread===5);
+  assert.ok((await readState()).servers.find(s=>s.origin===a).tabs.every(t=>t.unread===0));
   assert.ok(traffic.filter(r=>r.path==="/api/client-info").every(r=>!r.cookie),"probes never send cookies");
   assert.ok(traffic.filter(r=>r.name==="Alpha").every(r=>!r.cookie.includes(tokenB)));assert.ok(traffic.filter(r=>r.name==="Beta").every(r=>!r.cookie.includes(tokenA)));
   const blocked=await guestEval(beta.id,`fetch(${JSON.stringify(a+"/?cross=1")}).then(()=>false,()=>true)`);assert.equal(blocked,true);

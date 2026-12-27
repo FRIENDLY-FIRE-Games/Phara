@@ -51,16 +51,24 @@ function renderTab(server,group,tab){
   const select=button(caption,"tab-select",async()=>{await choosePanel(null);await api.selectTab(server.id,tab.id);},caption);
   addTabIcon(select,tab);select.setAttribute("role","tab");select.setAttribute("aria-selected",String(selected));select.title=caption;select.disabled=state.busy;
   const close=button("×","tab-close",async()=>{await choosePanel(null);await api.closeTab(server.id,tab.id);},`Закрыть ${caption}`);close.disabled=state.busy;
-  row.append(grip,select);
+  const badge=document.createElement("span");badge.className="native-tab-unread";badge.setAttribute("aria-hidden","true");badge.hidden=true;
+  row.append(grip,select,badge);
   if(!group.primary){const back=button("↖","tab-undock",()=>moveBack(server,tab),`Вернуть ${caption} в верхние вкладки`);back.title="Вернуть в верхние вкладки";back.disabled=state.busy;row.append(back);}
   row.append(close);return row;
 }
 async function moveBack(server,tab){const primary=server.geometry.groups.find(group=>group.primary);await choosePanel(null);await api.moveTab(server.id,tab.id,primary.id,"center",primary.tabs.length);}
+function updateTabBadges(server){
+  for(const row of document.querySelectorAll(".tab[data-tab-id]")){
+    const tab=tabById(server,row.dataset.tabId),badge=row.querySelector(".native-tab-unread"),control=row.querySelector(".tab-select");if(!tab||!badge||!control)continue;
+    const count=Number.isSafeInteger(tab.unread)&&tab.unread>0?tab.unread:0;
+    badge.hidden=!count;badge.textContent=count>99?"99+":String(count);const caption=tabCaption(tab);control.setAttribute("aria-label",count?`${caption} · ${count} непрочитанных`:caption);control.title=count?`${caption} · ${count} непрочитанных`:caption;
+  }
+}
 function renderDock(server){
   const canvas=$("dock-canvas"),geometry=server?.geometry;canvas.hidden=Boolean(panel)||!geometry;
   // Unrelated notifications (theme, updates, duplicate resize) must not detach
   // a live pointer/focused control before pointerdown or during keyboard input.
-  const key=JSON.stringify([server?.id,geometry?.collapsed,geometry?.panes.map(({rect,content,...pane})=>pane),geometry?.splitters.map(({id,axis})=>({id,axis})),server?.tabs,state.busy]);
+  const key=JSON.stringify([server?.id,geometry?.collapsed,geometry?.panes.map(({rect,content,...pane})=>pane),geometry?.splitters.map(({id,axis})=>({id,axis})),server?.tabs.map(({unread,...tab})=>tab),state.busy]);
   if(key===dockKey&&geometry){
     for(const pane of geometry.panes){const node=canvas.querySelector(`[data-pane-id="${pane.id}"]`);if(node)rectStyle(node,pane.rect);}
     for(const split of geometry.splitters){const node=canvas.querySelector(`[data-split-id="${split.id}"]`);if(node){rectStyle(node,split.rect);node.setAttribute("aria-valuenow",String(Math.round(split.ratio*100)));}}
@@ -290,13 +298,13 @@ function render(){
   $("reload").disabled=!server||state.busy;
   $("check-updates").disabled=!server?.ready||state.busy;
   const tabs=$("tab-strip"),plus=$("add-tab"),primary=server?.geometry?.groups.find(group=>group.primary);
-  const key=JSON.stringify([server?.id,primary?.id,primary?.activeTabId,primary?.tabs.map(id=>tabById(server,id)),state.busy]);
+  const key=JSON.stringify([server?.id,primary?.id,primary?.activeTabId,primary?.tabs.map(id=>{const {unread,...tab}=tabById(server,id)||{};return tab;}),state.busy]);
   if(key!==headerKey){
     headerKey=key;const scroll=tabs.scrollLeft;tabs.replaceChildren();tabs.dataset.groupId=primary?.id||"";
     if(primary)for(const id of primary.tabs){const tab=tabById(server,id);if(tab)tabs.append(renderTab(server,primary,tab));}
     tabs.append(plus);tabs.scrollLeft=scroll;
   }
-  renderDock(server);renderLayoutPanel(server);
+  renderDock(server);updateTabBadges(server);renderLayoutPanel(server);
   const list=$("server-list"); list.replaceChildren();
   for(const item of state.servers){
     const row=document.createElement("div");row.className="server-row";
