@@ -1242,6 +1242,14 @@ code {
 .console-metrics > div { background:var(--surface); padding:.75rem; border-radius:.35rem; min-width:0; }
 .console-metrics dt,.console-service-status dt { color:var(--muted); font-size:.85rem; }
 .console-metrics dd { font-size:1.65rem; font-weight:650; margin:.35rem 0 0; font-variant-numeric:tabular-nums; }
+.console-metrics dd { overflow-wrap:anywhere; }
+.console-metrics dd.console-metric-unavailable { font-size:.95rem; color:var(--muted); font-weight:550; }
+.console-history-chart { display:grid; gap:.55rem; margin:.75rem 0 1.4rem; }
+.console-history-chart > div { display:grid; grid-template-columns:5rem minmax(0,1fr); align-items:center; gap:.65rem; }
+.console-history-chart dt { color:var(--muted); }
+.console-history-chart dd { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.65rem; margin:0; font-variant-numeric:tabular-nums; }
+.console-history-bar { block-size:.7rem; border-radius:.2rem; background:var(--raised); position:relative; }
+.console-history-bar::before { content:""; position:absolute; inset-block:0; inset-inline-start:0; inline-size:var(--bar-fill,0%); background:var(--accent); border-radius:inherit; }
 .console-service-status { margin:.8rem 0; }
 .console-service-status > div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.4rem; border-block-end:1px solid var(--edge); padding:.65rem 0; }
 .console-service-status dd { margin:0; font-weight:600; }
@@ -1900,4 +1908,46 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 
 .live-account-overlay .personal-settings-content>.personal-view{margin:0;padding:0;max-inline-size:58rem;}
 .live-account-overlay .personal-settings-content>.personal-view[hidden]{display:none;}
+#account-settings-view #updates-view{padding:0;margin:0;}
 .live-account-overlay #profile-view [data-open-view="account-settings"]{display:none;}
+
+#device-shortcut-fields { display:grid; gap:.3rem; margin:.8rem 0; }
+.device-shortcut-row { padding:.65rem 0; border-block-end:1px solid var(--edge); min-width:0; }
+.device-shortcut-row label { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,14rem); align-items:center; gap:.65rem; }
+.device-shortcut-row select { width:100%; min-width:0; }
+.device-shortcut-row small { display:block; margin-top:.3rem; }
+@media(max-width:480px){ .device-shortcut-row label { grid-template-columns:minmax(0,1fr); gap:.3rem; } }
+
+#voice-preferences-view label { display:flex; align-items:center; gap:.65rem; min-width:0; }
+#voice-preferences-view input[type="checkbox"] { inline-size:1.15rem; block-size:1.15rem; min-block-size:0; margin:0; flex:none; }
+
+#account-settings > #security-view { padding:0; margin:0; }
+#account-settings > #security-view > .view-heading { display:none; }
+#account-settings > #security-view > .surface { padding:0; border:0; background:transparent; }
+#cli-connection-list { list-style:none; padding:0; margin:.75rem 0 0; }
+#cli-connection-list li { padding:.65rem 0; border-block-end:1px solid var(--edge); overflow-wrap:anywhere; }
+#cli-connection-list li p { margin:0 0 .45rem; }
+#cli-connection-list li button { margin-inline-end:.4rem; }
+.admin-audit-filters {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65rem; margin:.75rem 0;}
+.admin-audit-filters label {display:grid; gap:.3rem; min-width:0;}
+.admin-audit-filters :is(input,select) {width:100%; min-width:0;}
+.admin-audit-filters .admin-audit-actions {grid-column:1/-1;}
+.admin-audit-toolbar {flex-wrap:wrap; gap:.35rem;}
+#server-audit {min-width:0;}
+#server-audit .audit-table {max-width:100%; min-width:0;}
+#server-audit .audit-table td {overflow-wrap:anywhere;}
+@media (max-width:560px){.admin-audit-filters{grid-template-columns:minmax(0,1fr);}}
+.admin-users-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;margin:.75rem 0;}
+.admin-users-filters label {display:grid;gap:.3rem;min-width:0;}
+.admin-users-filters label:first-child,.admin-users-actions {grid-column:1/-1;}
+.admin-users-filters :is(input,select) {width:100%;min-width:0;}
+.admin-users-toolbar {flex-wrap:wrap;gap:.35rem;}
+#admin-users {min-width:0;}
+#admin-users .audit-table {max-width:100%;min-width:0;}
+#admin-users td {overflow-wrap:anywhere;}
+#admin-users td p {margin:0;}
+@media (max-width:560px){.admin-users-filters{grid-template-columns:minmax(0,1fr);}}
+#admin-diagnostics {min-width:0;}
+.diagnostics-group {margin-block:.75rem; min-width:0;}
+.diagnostics-group .console-metrics {min-width:0;}
+.diagnostics-group .console-metrics dd {overflow-wrap:anywhere;}

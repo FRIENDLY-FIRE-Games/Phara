@@ -47,7 +47,9 @@ try {
   assert.ok(box && box.x >= 0 && box.x + box.width <= 390 && box.y + box.height <= 844,"notice must fit mobile viewport");
   await page.locator('#client-update-later').click();
   assert.equal(await notice.isVisible(),false);
-  await accountSettings();
+  await page.locator("#personal-settings-button").click();
+  const overlay=page.locator("#live-personal-settings");await overlay.waitFor();await overlay.locator(".personal-settings-back").click();await overlay.locator('[data-section="updates"]').click();
+  const mountedURL=page.url();assert.equal(await overlay.locator("#client-updates").isVisible(),true);
   await page.locator('#client-install-update:not([hidden])').waitFor();
   await page.locator('#client-install-update').click();
   await page.waitForFunction(() => window.__pharaTestInstall === "1.0.3");
@@ -77,6 +79,7 @@ try {
   await page.evaluate(() => window.__pharaTestFinish({status:"cancelled"}));
   await page.locator('#client-update-progress').waitFor({state:"hidden"});
   assert.equal(await page.locator('#client-install-update').isDisabled(),false);
+  assert.equal(page.url(),mountedURL);await overlay.locator(".personal-settings-back").click();await overlay.locator(".personal-settings-back").click();await overlay.waitFor({state:"hidden"});
   await page.reload();
   await page.locator('#account:not([hidden])').waitFor();
   await accountSettings();

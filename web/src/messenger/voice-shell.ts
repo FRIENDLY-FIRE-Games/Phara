@@ -1,3 +1,4 @@
+import {canSelectCallDevice,type CallDeviceController} from "../call-device-model.js";
 import type {Channel,Person,Session} from "./model.js";
 import {channelName,personName} from "./model.js";
 import {MessengerError} from "./api.js";
@@ -13,7 +14,7 @@ const keyOf=(s?:Session)=>s?s.serverScope+":"+s.accountId:"";
 export function setupVoiceShell(options:Options){
   const {voiceHost,body,chatToggle,activeHost,audioHost}=options;
   let client:VoiceClient|undefined,scope="",panelID="",panelModerate=false,panelSocial=false,panelClose:ReturnType<typeof mountVoicePanel>|undefined,unsubscribe:(()=>void)|undefined,selected="",intent=0,memberAbort:AbortController|undefined;
-  let stopping:Promise<void>|undefined;let micDevice="default";let people=new Map<number,Person>(),disposed=false,boundVoiceAPI:VoiceAPI|undefined,social:ReturnType<typeof setupVoiceSocialUI>|undefined;
+  let stopping:Promise<void>|undefined;let micDevice="default",speakerDevice="default";let people=new Map<number,Person>(),disposed=false,boundVoiceAPI:VoiceAPI|undefined,social:ReturnType<typeof setupVoiceSocialUI>|undefined;
   const activeLabel=button("",()=>{const id=client?.snapshot().channelId;if(id&&options.channel(id))options.open(id);},"Открыть активный голосовой канал");
   activeLabel.className="messenger-active-voice-label";
   const mic=button("Микрофон",()=>void toggleMic());
@@ -28,8 +29,9 @@ export function setupVoiceShell(options:Options){
   const pref=(kind:string,id=panelID)=>"phara:voice:"+scope+":"+kind+":"+id;
   function preferredMic(){return read(pref("mic",micDevice))==="on";}
   async function toggleMic(){const c=client,owner=scope;if(!c||c.snapshot().phase!=="connected")return;const muted=!c.snapshot().muted,device=micDevice;if(!muted&&device!=="default"&&!await c.selectDevice("audioinput",device))return;await c.setMuted(muted);if(client===c&&scope===owner&&c.snapshot().phase==="connected"&&c.snapshot().muted===muted&&!c.snapshot().adminMuted)write(pref("mic",device),muted?"off":"on");}
-  async function changeDevice(kind:"audioinput"|"audiooutput"|"videoinput",id:string){const c=client,owner=scope;if(!c)return false;const ok=await c.selectDevice(kind,id);if(ok&&client===c&&scope===owner&&kind==="audioinput"){micDevice=id;write(pref("device","selected"),id);}return ok;}
-  async function stopCurrent(c:VoiceClient){if(stopping)return stopping;const job=c.leave();stopping=job;try{await job;}finally{if(stopping===job)stopping=undefined;}}
+  async function changeDevice(kind:"audioinput"|"audiooutput"|"videoinput",id:string){const c=client,owner=scope,initial=c?.snapshot(),sid=initial?.session?.id;if(!c||!sid||!initial?.channelId||!options.channel(initial.channelId)?.member)return false;const ok=await c.selectDevice(kind,id),now=c.snapshot();if(!ok||client!==c||scope!==owner||now.session?.id!==sid||now.channelId!==initial.channelId||now.session?.participantId!==initial.session?.participantId||now.phase!=="connected"||!options.channel(initial.channelId)?.member)return false;if(kind==="audioinput"){micDevice=id;write(pref("device","selected"),id);}else if(kind==="audiooutput")speakerDevice=id;return true;}
+  function deviceSettings():CallDeviceController|undefined{const c=client,owner=scope,initial=c?.snapshot(),sid=initial?.session?.id;if(!c||!sid||!initial?.channelId)return;const snapshot=()=>{const state=c.snapshot();if(disposed||client!==c||scope!==owner||keyOf(options.session())!==owner||state.phase!=="connected"||state.session?.id!==sid||state.channelId!==initial.channelId||state.session?.participantId!==initial.session?.participantId||!options.channel(initial.channelId!)?.member)return;const enumerable=typeof navigator.mediaDevices?.enumerateDevices==="function";return{input:enumerable&&state.media.deviceCaptureSupported,output:enumerable&&state.media.outputSupported===true,muted:state.muted,microphone:micDevice,speaker:speakerDevice};};if(!snapshot())return;return{snapshot,subscribe(fn){return c.subscribe(()=>fn());},async devices(){if(!snapshot())return [];const items=await c.devices();return snapshot()?items:[];},async select(kind,id){return canSelectCallDevice(snapshot(),kind)?changeDevice(kind,id):false;}};}
+  async function stopCurrent(c:VoiceClient){if(stopping)return stopping;speakerDevice="default";const job=c.leave();stopping=job;try{await job;}finally{if(stopping===job)stopping=undefined;}}
   async function disconnect(){const c=client,generation=++intent;if(c)await stopCurrent(c);if(c&&client===c&&intent===generation)options.returnToText();}
   const supported=(s?:Session)=>!!s?.capabilities.includes("voice-v1");
   function paintActive(state?:VoiceState){
@@ -40,7 +42,7 @@ export function setupVoiceShell(options:Options){
     deaf.textContent=state.deafened?"Вкл. звук":"Без звука";deaf.setAttribute("aria-pressed",String(state.deafened));deaf.disabled=state.phase!=="connected";
   }
   function hidePanel(){panelClose?.();panelClose=undefined;panelID="";panelModerate=false;panelSocial=false;voiceHost.replaceChildren();voiceHost.hidden=true;chatToggle.hidden=true;body.dataset.voice="false";body.dataset.voiceChat="true";resize.hidden=true;}
-  function clear(){intent++;social?.dispose();social=undefined;boundVoiceAPI=undefined;hidePanel();selected="";memberAbort?.abort();memberAbort=undefined;people.clear();const previous=client;client=undefined;scope="";unsubscribe?.();unsubscribe=undefined;paintActive();if(previous){const job=previous.dispose();stopping=job;void job.finally(()=>{if(stopping===job)stopping=undefined;});}audioHost.replaceChildren();}
+  function clear(){intent++;social?.dispose();social=undefined;boundVoiceAPI=undefined;hidePanel();selected="";memberAbort?.abort();memberAbort=undefined;people.clear();const previous=client;client=undefined;scope="";speakerDevice="default";unsubscribe?.();unsubscribe=undefined;paintActive();if(previous){const job=previous.dispose();stopping=job;void job.finally(()=>{if(stopping===job)stopping=undefined;});}audioHost.replaceChildren();}
   function makeClient(identity:Session){
     const owner=keyOf(identity);
     const boundAPI:VoiceAPI={requestJSON:async<T>(route:string,method?:string,data?:unknown,signal?:AbortSignal)=>{
@@ -80,8 +82,8 @@ export function setupVoiceShell(options:Options){
     const generation=++intent;const alive=()=>!disposed&&scope===owner&&client===current&&intent===generation&&selected===id&&options.channel(id)?.member===true;
     if(!await current.availability()||!alive())return;
     const state=current.snapshot();if(state.channelId&&state.channelId!==id&&(state.phase==="connected"||state.phase==="connecting")){await stopCurrent(current);if(!alive())return;}
-    if(stopping)await stopping;try{if(alive())await current.join(id);}catch{if(alive())options.onNote("Не удалось переключить голосовой канал.");}
+    if(stopping)await stopping;try{if(alive()){if(current.snapshot().phase!=="connected")speakerDevice="default";await current.join(id);}}catch{if(alive())options.onNote("Не удалось переключить голосовой канал.");}
   }
   function prune(ids:ReadonlySet<string>){const state=client?.snapshot();if(state?.channelId&&!ids.has(state.channelId)){intent++;if(client)void stopCurrent(client);}if(panelID&&!ids.has(panelID))hidePanel();}
-  return{select,prune,clear,openChat(){if(panelID&&body.dataset.voiceChat!=="true")setChatVisible(true);},closeChat(){if(panelID&&body.dataset.voiceChat==="true")setChatVisible(false);},closeMobileChat(){if(!compact.matches||!panelID||body.dataset.voiceChat!=="true")return false;setChatVisible(false);return true;},hasActive(){const phase=client?.snapshot().phase;return phase==="connected"||phase==="connecting";},dispose(){clear();disposed=true;compact.removeEventListener("change",resizeChanged);chatToggle.onclick=null;}};
+  return{select,prune,clear,deviceSettings,openChat(){if(panelID&&body.dataset.voiceChat!=="true")setChatVisible(true);},closeChat(){if(panelID&&body.dataset.voiceChat==="true")setChatVisible(false);},closeMobileChat(){if(!compact.matches||!panelID||body.dataset.voiceChat!=="true")return false;setChatVisible(false);return true;},hasActive(){const phase=client?.snapshot().phase;return phase==="connected"||phase==="connecting";},dispose(){clear();disposed=true;compact.removeEventListener("change",resizeChanged);chatToggle.onclick=null;}};
 }

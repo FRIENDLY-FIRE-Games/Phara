@@ -1,4 +1,4 @@
-// One trusted static template for the existing profile and local appearance
+// One trusted static template for the existing profile and local settings
 // forms, used by workspace and messenger. User data is never interpolated.
 const panelMarkup = `<section id="profile-view" class="standalone-view personal-view" hidden>
               <div class="view-heading"><div><h1>Профиль</h1></div></div>
@@ -35,19 +35,93 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
                   <label class="theme-option"><input type="radio" name="theme" value="light"><span class="theme-preview theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span><strong>Светлая</strong></label>
                   <label class="theme-option"><input type="radio" name="theme" value="system"><span class="theme-preview theme-preview-system" aria-hidden="true"><i></i><i></i><i></i></span><strong>Как в системе</strong></label>
                 </fieldset>
-                <p id="appearance-status" role="status" class="muted"></p>
+                <p id="appearance-status" role="status" class="muted"></p><button id="appearance-reset" type="button" class="button-quiet" disabled>Сбросить тему</button>
               </section>
-            </section>`;
-export type AccountPanel = "profile"|"appearance";
+            </section>
+<section id="shortcuts-view" class="standalone-view personal-view" hidden>
+  <div class="view-heading"><div><h1>Горячие клавиши</h1></div></div>
+  <section class="surface">
+    <p class="muted">Сочетания действуют только в приложении на этом устройстве для текущего аккаунта и сервера. Выберите доступную комбинацию; системные и занятые редактором клавиши не переназначаются.</p>
+    <div id="device-shortcut-fields"></div>
+    <p id="device-shortcut-status" role="status" class="muted"></p>
+    <button id="device-shortcut-reset" type="button" class="button-quiet" disabled>Сбросить сочетания</button>
+    <details id="shortcut-portable"><summary>Перенос горячих клавиш</summary><p class="muted">Только четыре текущих сочетания клавиш. Идентификаторы аккаунта, данные профиля, история и другие настройки не включаются.</p>
+      <button id="shortcut-export" type="button" class="button-quiet" disabled>Показать JSON для копирования</button>
+      <div id="shortcut-export-result" hidden><label>Экспорт горячих клавиш<textarea id="shortcut-export-text" readonly rows="8" spellcheck="false"></textarea></label><button id="shortcut-download" type="button" class="button-quiet" hidden>Скачать JSON</button></div>
+      <label data-settings-search-description="Импорт и экспорт горячих клавиш">Вставьте JSON горячих клавиш<textarea id="shortcut-import-text" rows="6" maxlength="2048" spellcheck="false" disabled></textarea></label><button id="shortcut-preview" type="button" class="button-quiet" disabled>Проверить и показать изменения</button>
+      <div id="shortcut-import-plan" hidden><p>Будут заменены только перечисленные сочетания на этом устройстве в текущем аккаунте.</p><ul id="shortcut-import-changes"></ul><div class="action-row"><button id="shortcut-apply" type="button" disabled>Применить сочетания</button><button id="shortcut-cancel" type="button" class="button-quiet">Отмена</button></div></div><p id="shortcut-portable-status" role="status" class="muted"></p>
+    </details>
+  </section>
+</section>
+<section id="voice-preferences-view" class="standalone-view personal-view" hidden>
+  <div class="view-heading"><div><h1>Вызовы и сигналы</h1></div></div>
+  <section class="surface">
+    <p class="muted">Настройки входящих вызовов синхронизируются на этом сервере. Они не отключают микрофон, звук разговора или уведомления о сообщениях.</p>
+    <label data-settings-search-description="Входящие голосовые сигналы"><input id="voice-ring-enabled" type="checkbox" disabled> Принимать вызовы</label>
+    <label data-settings-search-description="Отключить сигналы голосовых вызовов"><input id="voice-ring-dnd" type="checkbox" disabled> Не беспокоить (вызовы)</label>
+    <p id="voice-preferences-status" role="status" class="muted"></p>
+    <div class="action-row"><button id="voice-preferences-reset" type="button" class="button-quiet" disabled>Сбросить эти настройки</button><button id="voice-preferences-reload" type="button" class="button-quiet">Обновить</button></div>
+    <p class="muted">Индивидуальные исключения участников сохраняются; ими можно управлять в настройках голосового канала.</p>
+  </section>
+</section>
+<section id="security-view" class="standalone-view personal-view" hidden>
+  <div class="view-heading"><div><h1>Подключения CLI</h1></div></div>
+  <section class="surface">
+    <details id="cli-connections">
+      <summary>Подключения CLI</summary>
+      <p class="muted">Активные подключения CLI и внешних инструментов от имени вашего аккаунта на этом сервере. Отзыв отключает выбранное подключение; для продолжения работы потребуется новый вход в CLI. Сеанс приложения останется активен.</p>
+      <button id="cli-connections-refresh" type="button" class="button-quiet">Обновить список</button>
+      <p id="cli-connections-status" role="status" class="muted"></p>
+      <ul id="cli-connection-list"></ul>
+    </details>
+  </section>
+</section>
+<section id="call-devices-view" class="standalone-view personal-view" hidden><div class="view-heading"><div><h1>Устройства звонка</h1></div></div><section class="surface">
+ <button id="call-devices-refresh" type="button" class="button-quiet" disabled>Показать устройства</button><p id="call-devices-status" role="status" class="muted"></p>
+ <div id="call-device-controls" hidden><label data-settings-search-description="Микрофон текущего звонка">Микрофон<select id="call-device-microphone" disabled></select></label><label>Выход звука<select id="call-device-speaker" disabled></select></label></div>
+ </section></section>
+<section id="chat-preferences-view" class="standalone-view personal-view" hidden>
+ <div class="view-heading"><div><h1>Отправка сообщений</h1></div></div><section class="surface">
+  <label data-settings-search-description="Отправка сообщения клавишей Enter или перенос строки"><input id="chat-enter-send" type="checkbox" disabled> Enter отправляет сообщение</label>
+  <p class="muted">Ctrl+Enter (Cmd+Enter на Mac) всегда отправляет. В списках и блоках кода Enter сохраняет обычное поведение при редактировании.</p>
+  <p id="chat-enter-status" role="status" class="muted"></p><button id="chat-enter-reset" type="button" class="button-quiet" disabled>Сбросить настройку</button>
+ </section></section>
+<section id="updates-view" class="standalone-view personal-view" hidden><div class="view-heading"><div><h1>Приложения и обновления</h1></div></div><section id="client-updates" class="surface" hidden>
+                  <p class="muted">В приложении установка проверяет подписанный пакет; в браузере доступны только опубликованные установщики.</p>
+                  <p id="client-update-status" role="status"></p>
+                  <div id="client-update-progress" class="client-update-progress" hidden>
+                    <progress aria-label="Ход обновления"></progress><span></span>
+                  </div>
+                  <div id="client-installers"></div>
+                  <div class="client-update-actions">
+                    <button id="client-check-updates" type="button" hidden>Проверить обновления</button>
+                    <button id="client-install-update" type="button" hidden>Обновить</button>
+                    <button id="client-restore-cache" type="button" hidden>Восстановить кеш из установщика</button>
+                  </div>
+                  <p id="client-restore-help" class="muted" hidden>Выберите сохранённый Phara-Setup.exe от текущей версии. Если сервер уже предлагает новую версию, понадобится latest.json из того же релиза. Файл не будет запущен или удалён.</p>
+                </section></section>`;
+const noticeMarkup = `<aside id="client-update-notice" aria-label="Обновление Phara" hidden>
+          <strong>Доступно обновление Phara</strong>
+          <p id="client-update-versions" aria-live="polite"></p>
+          <p id="client-update-notice-status" role="status"></p>
+          <div id="client-update-notice-progress" class="client-update-progress" hidden>
+            <progress aria-label="Ход обновления"></progress><span></span>
+          </div>
+          <div class="client-update-actions">
+            <button id="client-update-now" type="button">Обновить</button>
+            <button id="client-update-later" type="button" class="button-quiet">Позже</button>
+          </div>
+        </aside>`;
+export type AccountPanel = "profile"|"appearance"|"shortcuts"|"voice"|"security"|"updates"|"chat"|"devices";
 export function installLiveAccountPanels(){
  const template=document.createElement("template");template.innerHTML=panelMarkup;
- const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!;
+ const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!,shortcuts=template.content.querySelector<HTMLElement>("#shortcuts-view")!,voice=template.content.querySelector<HTMLElement>("#voice-preferences-view")!,security=template.content.querySelector<HTMLElement>("#security-view")!,updates=template.content.querySelector<HTMLElement>("#updates-view")!,chat=template.content.querySelector<HTMLElement>("#chat-preferences-view")!,devices=template.content.querySelector<HTMLElement>("#call-devices-view")!;
  let privateHost:HTMLElement|undefined;
- for(const [id,panel] of [["profile",profile],["appearance",appearance]] as const){
+ for(const [id,panel] of [["profile",profile],["appearance",appearance],["shortcuts",shortcuts],["voice",voice],["security",security],["updates",updates],["chat",chat],["devices",devices]] as const){
   const slot=document.querySelector<HTMLElement>(`[data-account-panel-slot="${id}"]`);
-  if(slot)slot.replaceWith(panel);else{if(!privateHost){privateHost=document.createElement("div");privateHost.hidden=true;document.body.append(privateHost);}privateHost.append(panel);}
+  if(slot){if(id==="security"||id==="updates")panel.hidden=false;slot.replaceWith(panel);}else{if(!privateHost){privateHost=document.createElement("div");privateHost.hidden=true;document.body.append(privateHost);}privateHost.append(panel);}
  }
- return{profile,appearance};
+ const notice=document.createElement("template");notice.innerHTML=noticeMarkup;document.querySelector("[data-client-update-notice-slot]")!.replaceWith(notice.content);return{profile,appearance,shortcuts,voice,security,updates,chat,devices};
 }
 export function paintAccountPanelDetails(email:string,admin:boolean){
  document.querySelector<HTMLElement>("#profile-email")!.textContent=email;

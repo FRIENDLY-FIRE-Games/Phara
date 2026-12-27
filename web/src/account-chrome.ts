@@ -21,8 +21,4 @@ export function setupAccountMenu(){
  return {close};
 }
 export function paintAccountHeader(email:string,profile?:AccountProfile){document.querySelector<HTMLElement>("#account-display-name")!.textContent=profile?personLabel(profile):email;document.querySelector<HTMLElement>("#account-handle")!.textContent=profile?"@"+profile.handle:"";document.querySelector<HTMLElement>("#account-email")!.textContent=email;const avatar=document.querySelector<HTMLElement>("#account-avatar")!;if(email)paintPersonAvatar(avatar,profile,email);else avatar.replaceChildren();}
-export const themeKey=(email:string)=>`phara:appearance:${email.toLowerCase()}`;
-export function isTheme(value:unknown):value is Theme{return value==="dark"||value==="light"||value==="system";}
-export function accountTheme(email:string):Theme {try{const saved=localStorage.getItem(themeKey(email));if(isTheme(saved))return saved;}catch{}return "dark";}
-export function applyAccountTheme(theme:Theme){document.documentElement.dataset.theme=theme==="system"?(window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):theme;}
 export async function finishAccountSession(options:{canLeave():Promise<boolean>;prepareSessionEnd():Promise<boolean>;logout():Promise<unknown>;sessionEnded():void;onDenied():void}){if(!await options.canLeave())return false;if(!await options.prepareSessionEnd()){options.onDenied();return false;}await options.logout();options.sessionEnded();return true;}
