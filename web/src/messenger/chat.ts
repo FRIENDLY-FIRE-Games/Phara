@@ -12,6 +12,7 @@ import {senderStatus,validSummary,type StatusItem} from "./receipt-model.js";
 import {setupMessageActions} from "./message-actions.js";
 import {setupThreadPanel} from "./thread.js";
 import {setupAttachmentGallery} from "./attachment-gallery.js";
+import {androidAttachmentPort,saveAndroidAttachment} from "./attachment-android.js";
 import {ATTACHMENT_CAPABILITY,IMAGE_CAPABILITY,isPresentedImage,appendAttachmentList,attachmentFilesError,attachmentForm,validAttachmentFilename,type MessageAttachment} from "./attachment-model.js";
 export type MessengerChatOptions={
   host:HTMLElement;request:<T>(route:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<T>;
@@ -68,10 +69,11 @@ export function setupMessengerChat(options:MessengerChatOptions){
   }
   async function saveAttachment(message:Message,file:MessageAttachment,anchor:HTMLButtonElement){
     if(!channel||!identity||message.channelId!==channel.id||removedIDs.has(message.id)||!validAttachmentFilename(file.filename))return;
-    if((window as Window&{pharaShellAndroid?:unknown}).pharaShellAndroid){note("Сохранение файлов в приложении Android пока недоступно. Откройте веб-версию.");return;}
+    const nativeAndroid=Boolean((window as Window&{pharaShellAndroid?:unknown}).pharaShellAndroid),nativePort=androidAttachmentPort();if(nativeAndroid&&!nativePort){note("\u041e\u0431\u043d\u043e\u0432\u0438\u0442\u0435 \u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\u0438\u0435 Android.");return;}
     const id=channel.id,token=generation,scopeKey=ownerKey,key=message.id+":"+file.id;if(downloads.has(key))return;
-    const ctrl=new AbortController();downloads.set(key,{ctrl,messageId:message.id});anchor.disabled=true;const timeout=window.setTimeout(()=>ctrl.abort(),30000);
+    const ctrl=new AbortController();downloads.set(key,{ctrl,messageId:message.id});anchor.disabled=true;const timeout=window.setTimeout(()=>ctrl.abort(),nativeAndroid?185000:30000);
     try{
+      if(nativeAndroid&&nativePort){const saved=await saveAndroidAttachment(nativePort,file,identity.accountId,()=>options.downloadAttachment(id,message.id,file.id,file.size,ctrl.signal),ctrl.signal);if(alive(token,id)&&scopeKey===ownerKey&&!ctrl.signal.aborted)note(saved?"\u0424\u0430\u0439\u043b \u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d.":"\u0421\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u0438\u0435 \u043e\u0442\u043c\u0435\u043d\u0435\u043d\u043e \u0438\u043b\u0438 \u043d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c.");return;}
       const blob=await options.downloadAttachment(id,message.id,file.id,file.size,ctrl.signal);
       if(ctrl.signal.aborted||!alive(token,id)||scopeKey!==ownerKey||removedIDs.has(message.id)||blob.size!==file.size||blob.type!=="application/octet-stream")return;
       const url=URL.createObjectURL(blob);objectURLs.add(url);const link=document.createElement("a");link.href=url;link.download=file.filename;link.rel="noopener";document.body.append(link);try{link.click();}finally{link.remove();window.setTimeout(()=>{if(objectURLs.delete(url))URL.revokeObjectURL(url);},1000);}
