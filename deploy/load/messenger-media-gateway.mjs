@@ -5,7 +5,7 @@ import {createRequire} from "node:module";
 import {randomUUID} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {chromium} from "playwright-core";
-import {summarize,samplesDelta,onsetEvidence} from "./messenger-media-metrics.mjs";
+import {summarize,samplesDelta,onsetEvidence,natSelectedTransportMatches} from "./messenger-media-metrics.mjs";
 import {installFixtureICEGuard} from "./messenger-media-ice-policy.mjs";
 import {browserDiagnostic,wireRoute,httpStatus,socketFailure,handshakeEvidence,pageErrorEvidence,failure} from "./messenger-media-diagnostics.mjs";
 import {rawUpgrade} from "./messenger-media-raw-probe.mjs";
@@ -147,14 +147,15 @@ try{
  stage="measure actual RTP and selected ICE transport";
  await sleep(2000);const first=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.stats())));const at=performance.now();const [activeText]=await Promise.all([textProbe("media"),sleep(seconds*1000)]);requireOK(activeText.errors===0,"text probe during media failed");
  const last=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.stats()))),elapsed=performance.now()-at,deltas=last.map((x,i)=>samplesDelta(first[i],x,elapsed));
+ if(natMode)natTransportDiagnostic=last.map(x=>({pairCount:Math.min(x.pairs.length,1024),pairs:x.pairs.slice(0,8).map(p=>({local:p.local,remote:p.remote,protocol:p.protocol,remoteProtocol:p.remoteProtocol,relayProtocol:p.relayProtocol,relayURLMatch:p.relayURLMatch,relayURLPresent:p.relayURLPresent,remoteAddressMatch:p.remoteLoopback,remotePortMatch:p.remotePortMatch,explicitSelected:p.explicitSelected}))}));
  requireOK(last.every(x=>!x.heartbeatError&&!x.disconnected&&x.captureAttempts===0&&x.pairs.length>0&&x.pairs.every(p=>p.remoteLoopback===true)),"actual connection/state/no device access/literal SFU remote address");
  requireOK(deltas.every(x=>x.audioPackets>0&&x.audioOutBytes>0),"actual flowing audio RTP both directions");
  decodeDiagnostic=deltas.map(x=>({streams:x.decodedAudioStreams,samples:x.decodedAudioSamples,seconds:x.decodedAudioSeconds,energy:x.decodedAudioEnergy,packets:x.audioPackets}));
  requireOK(deltas.every(x=>x.decodedAudioStreams>=count-1&&x.decodedAudioSamples>0&&x.decodedAudioSeconds>0&&x.decodedAudioEnergy>0),"actual nonzero audio decode for each subscribed stream");
  console.log("MESSENGER_MEDIA_AUDIO_DECODE "+JSON.stringify(decodeDiagnostic));
  if(mode==="av")requireOK(deltas.every(x=>x.videoFrames>0&&x.videoInBytes>0&&x.videoOutBytes>0),"actual flowing video decoded");
- if(forceRelay)requireOK(last.every(x=>x.pairs.every(p=>p.local==="relay")),"forced relay selected candidate required");
- if(natMode){natTransportDiagnostic=last.map(x=>x.pairs.map(p=>({local:p.local,remote:p.remote,protocol:p.protocol,relayProtocol:p.relayProtocol,relayURLMatch:p.relayURLMatch,remoteAddressMatch:p.remoteLoopback})));requireOK(last.every(x=>x.pairs.every(p=>natMode==="direct"?p.local!=="relay":p.local==="relay"&&p.relayProtocol===natMode&&p.relayURLMatch===true)),"exact NAT selected media transport required");console.log("MESSENGER_MEDIA_NAT_TRANSPORT "+JSON.stringify(natTransportDiagnostic));}
+ if(forceRelay&&!natMode)requireOK(last.every(x=>x.pairs.every(p=>p.local==="relay")),"forced relay selected candidate required");
+ if(natMode){requireOK(last.every(x=>x.pairs.every(p=>natSelectedTransportMatches(p,natMode))),"exact NAT selected media transport required");console.log("MESSENGER_MEDIA_NAT_TRANSPORT "+JSON.stringify(natTransportDiagnostic));}
  const sum=k=>deltas.reduce((n,x)=>n+x[k],0),kbps=k=>sum(k)*8/elapsed;
  const selected={};for(const x of last)for(const p of x.pairs){const key=p.local+"/"+p.remote+"/"+p.protocol;selected[key]=(selected[key]||0)+1;}
  report={peers:count,mode,forcedRelay:forceRelay,natMode:natMode||undefined,measurementSeconds:elapsed/1000,textProbeBaseline:baselineText,textProbeDuringMedia:activeText,joinMs:summarize(joins.map(x=>x.joinMs)),audioInKbps:kbps("audioInBytes"),audioOutKbps:kbps("audioOutBytes"),videoInKbps:kbps("videoInBytes"),videoOutKbps:kbps("videoOutBytes"),audioReceivedPackets:sum("audioPackets"),decodedAudioStreams:sum("decodedAudioStreams"),decodedAudioSamples:sum("decodedAudioSamples"),decodedAudioSeconds:sum("decodedAudioSeconds"),decodedAudioEnergy:sum("decodedAudioEnergy"),videoDecodedFrames:sum("videoFrames"),videoDroppedFrames:sum("droppedFrames"),receivedPackets:sum("receivedPackets"),lostPackets:sum("lostPackets"),counterResets:sum("counterResets"),newStreams:sum("newStreams"),packetLossPercent:(sum("lostPackets")/(sum("receivedPackets")+sum("lostPackets")))*100,jitterMs:summarize(deltas.flatMap(x=>x.jitterMs)),selectedPairRttMs:summarize(deltas.flatMap(x=>x.rttMs)),selectedPairs:selected};
