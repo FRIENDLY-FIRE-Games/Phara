@@ -246,15 +246,20 @@ func TestBoardBrowserHostedDraft(t *testing.T) {
 	var revision, commands, messages int
 	var session bool
 	e = pool.QueryRow(ctx, `SELECT revision,(SELECT count(*) FROM phara_board_comment_commands),(SELECT count(*) FROM phara_board_comment_messages),EXISTS(SELECT 1 FROM fixture_sessions WHERE account_id=7) FROM phara_visual_boards WHERE id=$1::uuid`, string(board.ID)).Scan(&revision, &commands, &messages, &session)
-	if e != nil || revision != 4 || commands != 4 || messages != 2 || session {
+	if e != nil || revision != 5 || commands != 4 || messages != 2 || session {
 		t.Fatalf("actual DB outcome mismatch rev=%d commands=%d messages=%d session=%v err=%v", revision, commands, messages, session, e)
 	}
 	var structuralReceipts, objects int
 	var fx, fy, cx, cy float64
 	var frameRev, childRev int64
-	e = pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM phara_board_operations WHERE board_id=$1::uuid),(SELECT count(*) FROM phara_board_objects WHERE board_id=$1::uuid AND deleted_at IS NULL),f.x,f.y,c.x,c.y,f.revision,c.revision FROM phara_board_objects f JOIN phara_board_objects c ON c.board_id=f.board_id AND c.parent_id=f.id WHERE f.board_id=$1::uuid AND f.kind='frame' AND c.kind='sticky' AND f.deleted_at IS NULL AND c.deleted_at IS NULL`, string(board.ID)).Scan(&structuralReceipts, &objects, &fx, &fy, &cx, &cy, &frameRev, &childRev)
-	if e != nil || structuralReceipts != 4 || objects != 3 || fx != -30 || fy != -45 || cx != 40 || cy != 30 || frameRev != 2 || childRev != 1 {
+	e = pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM phara_board_operations WHERE board_id=$1::uuid),(SELECT count(*) FROM phara_board_objects WHERE board_id=$1::uuid AND deleted_at IS NULL),f.x,f.y,c.x,c.y,f.revision,c.revision FROM phara_board_objects f JOIN phara_board_objects c ON c.board_id=f.board_id AND c.parent_id=f.id WHERE f.board_id=$1::uuid AND f.kind='frame' AND c.kind='sticky' AND f.revision=2 AND f.deleted_at IS NULL AND c.deleted_at IS NULL`, string(board.ID)).Scan(&structuralReceipts, &objects, &fx, &fy, &cx, &cy, &frameRev, &childRev)
+	if e != nil || structuralReceipts != 5 || objects != 12 || fx != -30 || fy != -45 || cx != 40 || cy != 30 || frameRev != 2 || childRev != 1 {
 		t.Fatalf("actual persisted frame/child mismatch receipts=%d objects=%d frame=%v/%v rev=%d child=%v/%v rev=%d err=%v", structuralReceipts, objects, fx, fy, frameRev, cx, cy, childRev, e)
+	}
+	var templateOK bool
+	e = pool.QueryRow(ctx, `SELECT (SELECT count(*)=9 AND bool_and(action='created' AND object_revision=1) FROM phara_board_operation_targets WHERE board_id=$1::uuid AND seq=5) AND (SELECT count(*)=1 FROM phara_board_objects f WHERE f.board_id=$1::uuid AND f.kind='frame' AND f.parent_id IS NULL AND f.width=720 AND f.height=480 AND f.revision=1 AND f.deleted_at IS NULL AND (SELECT count(*) FROM phara_board_objects c WHERE c.board_id=f.board_id AND c.parent_id=f.id AND c.kind='frame' AND c.revision=1 AND c.deleted_at IS NULL)=4 AND (SELECT count(*) FROM phara_board_objects c JOIN phara_board_objects n ON n.board_id=c.board_id AND n.parent_id=c.id WHERE c.board_id=f.board_id AND c.parent_id=f.id AND c.kind='frame' AND n.kind='sticky' AND n.revision=1 AND n.deleted_at IS NULL)=4)`, string(board.ID)).Scan(&templateOK)
+	if e != nil || !templateOK {
+		t.Fatal("actual template atomic targets/hierarchy mismatch", e)
 	}
 	t.Log("actual browser -> unregistered HTTP -> PostgreSQL comments / structural create-frame/child/move / exact retries / ACL revoke PASS")
 }
