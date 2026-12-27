@@ -163,22 +163,35 @@ PYTHON
   # overriding it prevents creation of an unrelated anonymous volume.
   cid=$(docker create --pull never --network none --read-only --user 10001:10001 --cap-drop ALL \
     --security-opt no-new-privileges --pids-limit 16 --memory 64m --memory-swap 64m --cpus 0.25 \
-    --mount "type=bind,source=${paths[0]},target=/var/lib/postgresql/data,readonly,bind-recursive=disabled" \
-    --mount "type=bind,source=${paths[1]},target=/run/phara-volume-probe,readonly,bind-recursive=disabled" \
+    --mount "type=bind,source=${paths[0]},target=/var/lib/postgresql/data,readonly,bind-recursive=disabled,bind-propagation=rprivate" \
+    --mount "type=bind,source=${paths[1]},target=/run/phara-volume-probe,readonly,bind-recursive=disabled,bind-propagation=rprivate" \
     --entrypoint /usr/bin/python3 "$image_id" -I -B -c "$operation" "${paths[@]}") || { printf '%s\n' 'Attachment preflight: container-create' >&2; return 1; }
   [[ "$cid" =~ ^[0-9a-f]{64}$ ]] || { printf '%s\n' 'Attachment preflight: container-id' >&2; return 1; }
   mounts=$(docker container inspect --format '{{json .Mounts}}' "$cid") || { printf '%s\n' 'Attachment preflight: container-mount-inspect' >&2; rc=1; }
   if [[ "$rc" == 0 ]]; then
     python3 -I - "$mounts" "${paths[@]}" <<'PYTHON' || rc=1
 import json,sys
+reason='container-mount-shape'
 try:
     mounts=json.loads(sys.argv[1]); expected=dict(zip(('/var/lib/postgresql/data','/run/phara-volume-probe'),sys.argv[2:],strict=True))
-    if not isinstance(mounts,list) or len(mounts)!=2:raise ValueError()
+    if not isinstance(mounts,list):raise ValueError()
+    reason='container-mount-count'
+    if len(mounts)!=2:raise ValueError()
     for row in mounts:
-        if row.get('Type')!='bind' or row.get('RW') is not False or row.get('Propagation')!='rprivate' or expected.pop(row.get('Destination'),None)!=row.get('Source'):raise ValueError()
+        reason='container-mount-shape'
+        if not isinstance(row,dict):raise ValueError()
+        reason='container-mount-type'
+        if row.get('Type')!='bind':raise ValueError()
+        reason='container-mount-readonly'
+        if row.get('RW') is not False:raise ValueError()
+        reason='container-mount-propagation-empty' if not row.get('Propagation') else 'container-mount-propagation'
+        if row.get('Propagation')!='rprivate':raise ValueError()
+        reason='container-mount-target-source'
+        destination=row.get('Destination'); source=row.get('Source')
+        if destination not in expected or expected.pop(destination)!=source:raise ValueError()
     if expected:raise ValueError()
 except (ValueError,TypeError,AttributeError):
-    print('Attachment preflight: container-mount-identity',file=sys.stderr);sys.exit(1)
+    print('Attachment preflight: '+reason,file=sys.stderr);sys.exit(1)
 PYTHON
   fi
   if [[ "$rc" == 0 ]]; then

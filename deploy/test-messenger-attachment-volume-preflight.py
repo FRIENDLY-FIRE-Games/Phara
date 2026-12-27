@@ -1,6 +1,7 @@
 """Exercise the exact embedded container probe without Docker or host mounts."""
 import contextlib
 import io
+import json
 import os
 import stat
 import sys
@@ -16,6 +17,42 @@ paths = tuple('/var/lib/docker/volumes/' + name + '/_data' for name in (
     'phara_messenger-postgres-data', 'phara_messenger-attachment-space-probe'))
 reserve = (1 << 30) + 2 * (8 << 20) * 4
 
+
+class MountInspect(unittest.TestCase):
+    parser = source.split('python3 -I - "$mounts" "${paths[@]}" <<\'PYTHON\' || rc=1\n', 1)[1].split('\nPYTHON', 1)[0].lstrip('\n')
+
+    def run_inspect(self, mounts, expected_code=None):
+        output = io.StringIO(); errors = io.StringIO()
+        with patch.object(sys, 'argv', ['inspect', json.dumps(mounts), *paths]), \
+             contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            if expected_code:
+                with self.assertRaises(SystemExit) as caught:
+                    exec(compile(self.parser, 'embedded-inspect-parser', 'exec'), {})
+                self.assertEqual(caught.exception.code, 1)
+            else:
+                exec(compile(self.parser, 'embedded-inspect-parser', 'exec'), {})
+        self.assertEqual(output.getvalue(), '')
+        self.assertEqual(errors.getvalue(), f'Attachment preflight: {expected_code}\n' if expected_code else '')
+
+    def test_strict_inspect_shape_identity_and_propagation(self):
+        mounts = [dict(Type='bind', Source=path, Destination=target, RW=False, Propagation='rprivate')
+                  for path, target in zip(paths, targets)]
+        self.run_inspect(mounts)
+        self.run_inspect(list(reversed(mounts)))
+        self.run_inspect(None, 'container-mount-shape')
+        self.run_inspect(mounts[:1], 'container-mount-count')
+        self.run_inspect([mounts[0], None], 'container-mount-shape')
+        for field, value, code in (
+            ('Type', 'volume', 'container-mount-type'),
+            ('RW', True, 'container-mount-readonly'),
+            ('Propagation', '', 'container-mount-propagation-empty'),
+            ('Propagation', 'rshared', 'container-mount-propagation'),
+            ('Source', '/outside', 'container-mount-target-source'),
+            ('Destination', targets[0], 'container-mount-target-source'),
+            ('Destination', '/outside', 'container-mount-target-source'),
+        ):
+            with self.subTest(field=field, value=value):
+                self.run_inspect([mounts[0], {**mounts[1], field: value}], code)
 
 class Probe(unittest.TestCase):
     def run_probe(self, *, roots=paths, devices=(1, 1), read_only=True,

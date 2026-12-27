@@ -31,9 +31,10 @@ fi
 if [[ $1 == container ]]; then
  [[ $2 == inspect ]]
  rw=false; [[ ${MOCK_VOLUME_CASE:-} != writable ]] || rw=true
+ propagation=rprivate; [[ ${MOCK_VOLUME_CASE:-} != emptyprop ]] || propagation=""; [[ ${MOCK_VOLUME_CASE:-} != sharedprop ]] || propagation=rshared
  source=/var/lib/docker/volumes/phara_messenger-attachment-space-probe/_data
  [[ ${MOCK_VOLUME_CASE:-} != wrongmount ]] || source=/unexpected
- printf '[{"Type":"bind","Source":"/var/lib/docker/volumes/phara_messenger-postgres-data/_data","Destination":"/var/lib/postgresql/data","RW":false,"Propagation":"rprivate"},{"Type":"bind","Source":"%s","Destination":"/run/phara-volume-probe","RW":%s,"Propagation":"rprivate"}]\n' "$source" "$rw"
+ printf '[{"Type":"bind","Source":"/var/lib/docker/volumes/phara_messenger-postgres-data/_data","Destination":"/var/lib/postgresql/data","RW":false,"Propagation":"rprivate"},{"Type":"bind","Source":"%s","Destination":"/run/phara-volume-probe","RW":%s,"Propagation":"%s"}]\n' "$source" "$rw" "$propagation"
  exit 0
 fi
 if [[ $1 == start ]]; then
@@ -182,8 +183,8 @@ source deploy/messenger-vps.sh
 : > "$MOCK_LOG"
 MOCK_VOLUME_CASE=valid messenger_attachment_disk_preflight
 grep -q '^create --pull never --network none --read-only --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --memory 64m --memory-swap 64m' "$MOCK_LOG"
-grep -q 'source=/var/lib/docker/volumes/phara_messenger-postgres-data/_data,target=/var/lib/postgresql/data,readonly,bind-recursive=disabled' "$MOCK_LOG"
-grep -q 'source=/var/lib/docker/volumes/phara_messenger-attachment-space-probe/_data,target=/run/phara-volume-probe,readonly,bind-recursive=disabled' "$MOCK_LOG"
+grep -q 'source=/var/lib/docker/volumes/phara_messenger-postgres-data/_data,target=/var/lib/postgresql/data,readonly,bind-recursive=disabled,bind-propagation=rprivate' "$MOCK_LOG"
+grep -q 'source=/var/lib/docker/volumes/phara_messenger-attachment-space-probe/_data,target=/run/phara-volume-probe,readonly,bind-recursive=disabled,bind-propagation=rprivate' "$MOCK_LOG"
 grep -q '^rm --force --volumes ' "$MOCK_LOG"
 ! grep -Eq '^create .*--privileged|^create .*--env|^create .*type=volume' "$MOCK_LOG"
 for bad in foreign option driver noncanonical injected mismatched imagedrift; do
@@ -191,11 +192,11 @@ for bad in foreign option driver noncanonical injected mismatched imagedrift; do
   if MOCK_VOLUME_CASE="$bad" messenger_attachment_disk_preflight; then exit 1;fi
   ! grep -q '^create ' "$MOCK_LOG"
 done
-for bad in writable wrongmount runfail extra removefail; do
+for bad in writable wrongmount emptyprop sharedprop runfail extra removefail; do
   : > "$MOCK_LOG"
   if MOCK_VOLUME_CASE="$bad" messenger_attachment_disk_preflight; then exit 1;fi
   grep -q '^rm --force --volumes ' "$MOCK_LOG"
-  if [[ "$bad" == writable || "$bad" == wrongmount ]]; then ! grep -q '^start ' "$MOCK_LOG";fi
+  if [[ "$bad" == writable || "$bad" == wrongmount || "$bad" == emptyprop || "$bad" == sharedprop ]]; then ! grep -q '^start ' "$MOCK_LOG";fi
 done
 sed -i '/^PHARA_MESSENGER_ATTACHMENTS_ENABLED=/d' .messenger.env
 : > "$MOCK_LOG"
