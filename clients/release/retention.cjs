@@ -15,7 +15,7 @@ function buildOf(release) {
 function isGenerated(release) {
   if (release.immutable || release.isPinned || release.pinned) return false;
   if (release.name !== "Phara "+release.tag_name.slice(1)) return false;
-  if (!/^Windows and Android packages for the successfully deployed web commit [a-f0-9]{40,64}\.\s*$/.test(release.body ?? "")) return false;
+  if (!/^Windows and Android packages for the successfully deployed web commit (?:[a-f0-9]{40}|[a-f0-9]{64})\.(?:\nNative release inputs: mode=[01]; rsa-sha256=[a-f0-9]{64}; android-cert-sha256=[a-f0-9]{64}\.)?\s*$/.test(release.body ?? "")) return false;
   const assets=(release.assets ?? []).map(asset=>asset.name).sort();
   return assets.length===EXPECTED_ASSETS.length && assets.every((asset,i)=>asset===EXPECTED_ASSETS[i]);
 }
