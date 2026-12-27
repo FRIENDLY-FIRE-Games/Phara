@@ -1,3 +1,4 @@
+import {accessFailure} from "./workspace-refresh.js";
 import {attachEmojiInput,emojiText,emojiTextFallback} from "./emoji-picker.js";
 import type {Request} from "./library.js";
 import {documentHref} from "./document-media.js";
@@ -5,7 +6,7 @@ export type TreeKind="root"|"folder"|"document";
 export type TreeRef={kind:TreeKind;id:number};
 export type TreeNode=TreeRef & {kind:"folder"|"document";title:string;published:boolean;parentKind:TreeKind;parentId:number;hasChildren:boolean};
 type Page={nodes:TreeNode[];next:string|null};
-type Branch={nodes:TreeNode[];next:string|null;loading:boolean};
+type Branch={nodes:TreeNode[];next:string|null;loading:boolean;paged?:boolean};
 type Scope={space:string;writable:boolean;accountId?:number};
 const root:TreeRef={kind:"root",id:0};
 const key=(r:TreeRef)=>r.kind+":"+r.id;
@@ -48,15 +49,15 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
   const rect=anchor.getBoundingClientRect(),width=menu.offsetWidth,height=menu.offsetHeight;menu.style.left=Math.max(8,Math.min(innerWidth-width-8,rect.right-width))+"px";menu.style.top=Math.max(8,Math.min(innerHeight-height-8,rect.bottom+4))+"px";menu.querySelector("button")?.focus();
  }
  function wantedBranch(ref:TreeRef){let branch=branches.get(key(ref));if(!branch){branch={nodes:[],next:null,loading:false};branches.set(key(ref),branch);}return branch;}
- async function load(ref:TreeRef,append=false,force=false){
-  if(!scope)return;const ticket=generation,branch=wantedBranch(ref);
-  if(branch.loading||(!append&&!force&&branch.nodes.length))return;if(append&&!branch.next)return;
-  branch.loading=true;const original=new Set(branch.nodes.map(key));render();
-  try{const response=await api<Page>(url()+query(ref,append?branch.next:null));if(ticket!==generation||branches.get(key(ref))!==branch)return;
-   const old=append?branch.nodes:branch.nodes.filter(node=>!original.has(key(node)));const map=new Map(old.map(node=>[key(node),node]));for(const node of response.nodes??[]){nodes.set(key(node),node);map.set(key(node),node);}branch.nodes=[...map.values()];branch.next=response.next;if(ref.kind!=="root"){const owner=nodes.get(key(ref));if(owner)owner.hasChildren=Boolean(branch.nodes.length||branch.next);}
-  }catch(error){if(ticket===generation)info(msg(error));}
-  finally{if(ticket===generation&&branches.get(key(ref))===branch){branch.loading=false;render();}}
-  if(ticket!==generation)return;
+ async function load(ref:TreeRef,append=false,force=false,signal?:AbortSignal){
+  if(!scope||signal?.aborted)return;const ticket=generation,branch=wantedBranch(ref);
+  if(branch.loading||signal&&branch.paged||(!append&&!force&&branch.nodes.length))return;if(append&&!branch.next)return;
+  branch.loading=true;const original=new Set(branch.nodes.map(key));if(!signal)render();
+  try{const response=await api<Page>(url()+query(ref,append?branch.next:null),undefined,"GET",signal);if(signal?.aborted||ticket!==generation||branches.get(key(ref))!==branch)return;
+   const old=append?branch.nodes:branch.nodes.filter(node=>!original.has(key(node)));const map=new Map(old.map(node=>[key(node),node]));for(const node of response.nodes??[]){nodes.set(key(node),node);map.set(key(node),node);}branch.nodes=[...map.values()];branch.next=response.next;branch.paged=append;if(ref.kind!=="root"){const owner=nodes.get(key(ref));if(owner)owner.hasChildren=Boolean(branch.nodes.length||branch.next);}
+  }catch(error){if(!signal?.aborted&&ticket===generation){if(signal&&accessFailure(error))throw error;info(msg(error));}}
+  finally{if(ticket===generation&&branches.get(key(ref))===branch){branch.loading=false;if(!signal?.aborted)render();}}
+  if(signal?.aborted||ticket!==generation)return;
   for(const node of branch.nodes)if(expanded.has(key(node))&&node.hasChildren&&!branches.has(key(node)))void load(node);
  }
  function expandedState(node:TreeNode){return expanded.has(key(node));}
@@ -99,5 +100,13 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
  moveDialog.addEventListener("close",()=>{moveTicket++;moveSource=undefined;moveBusy=false;});
  renameForm.addEventListener("submit",async e=>{e.preventDefault();const node=renameNode,ticket=generation;if(!node||!scope)return;renameSave.disabled=true;try{const result=await api<TreeNode>(`/api/spaces/${scope.space}/folders/${node.id}/name`,{name:renameInput.value.trim()},"PUT");if(ticket!==generation)return;nodes.set(key(result),result);const branch=wantedBranch(parent(result));branch.nodes=branch.nodes.map(item=>same(item,result)?result:item);renameDialog.close();await load(parent(result),false,true);}catch(error){if(ticket===generation)renameError.textContent=msg(error);}finally{renameSave.disabled=false;}});
  async function refresh(){if(!scope)return;const old=selected,ticket=generation;branches.clear();nodes.clear();await load(root,false,true);if(ticket===generation&&old)await reveal(old);}
- return {setScope(value?:Scope){generation++;closeDialogs();scope=value;branches.clear();nodes.clear();selected=focused=undefined;list.replaceChildren();info("");if(scope){restore();rootDrop.hidden=!scope.writable;void load(root);}},select(value?:TreeRef){selected=value;if(value)void reveal(value);else render();},refresh,async created(value:TreeRef,parentRef:TreeRef){const ticket=generation;if(parentRef.kind!=="root"){expanded.add(key(parentRef));const node=nodes.get(key(parentRef));if(node)node.hasChildren=true;}save();await load(parentRef,false,true);if(ticket===generation)await reveal(value);},updateTitle(id:number,title:string,published:boolean){const node=nodes.get(key({kind:"document",id}));if(node&&(node.title!==title||node.published!==published)){node.title=title;node.published=published;render();}},reveal,};
+ async function refreshMounted(signal:AbortSignal){
+  if(!scope||signal.aborted||dragging||moveDialog.open||renameDialog.open||!menu.hidden)return;
+  const ticket=generation;await load(root,false,true,signal);if(signal.aborted||ticket!==generation)return;
+  // Refresh only the currently expanded, already mounted path (bounded) rather
+  // than clearing all nodes and refetching an arbitrarily large document tree.
+  const path:TreeRef[]=[];let node=selected&&nodes.get(key(selected));while(node&&node.parentKind!=="root"&&path.length<12){const ref=parent(node);if(path.some(p=>same(p,ref)))break;path.unshift(ref);node=nodes.get(key(ref));}
+  for(const ref of path){if(signal.aborted||ticket!==generation)return;if(expanded.has(key(ref))&&branches.has(key(ref)))await load(ref,false,true,signal);}
+ }
+ return {setScope(value?:Scope){generation++;closeDialogs();scope=value;branches.clear();nodes.clear();selected=focused=undefined;list.replaceChildren();info("");if(scope){restore();rootDrop.hidden=!scope.writable;void load(root);}},select(value?:TreeRef){selected=value;if(value)void reveal(value);else render();},refresh,refreshMounted,async created(value:TreeRef,parentRef:TreeRef){const ticket=generation;if(parentRef.kind!=="root"){expanded.add(key(parentRef));const node=nodes.get(key(parentRef));if(node)node.hasChildren=true;}save();await load(parentRef,false,true);if(ticket===generation)await reveal(value);},updateTitle(id:number,title:string,published:boolean){const node=nodes.get(key({kind:"document",id}));if(node&&(node.title!==title||node.published!==published)){node.title=title;node.published=published;render();}},reveal,};
 }

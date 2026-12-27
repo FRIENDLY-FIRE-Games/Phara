@@ -1,3 +1,4 @@
+import {accessFailure} from "./workspace-refresh.js";
 import type {TaskMentionRef} from "./task-mentions.js";
 import { attachEmojiInput,emojiText,appendEmojiText } from "./emoji-picker.js";
 import {compactDisplayText,equalRichBody,type RichBody} from "./compact-editor.js";
@@ -106,7 +107,7 @@ function taskFilterSearch({ completion, mine, unassigned, archived, fieldFilters
 
 type SpaceTasks = TaskViewSettings & {
   id: string; route: string; busy: boolean; query: string; searchArchive: boolean;
-  page?: Page; card?: Detail; views?: TaskViewCatalog; reopenView?: boolean; documentResults?: LinkedDocument[];
+  page?: Page; paged?:boolean; card?: Detail; views?: TaskViewCatalog; reopenView?: boolean; documentResults?: LinkedDocument[];
   pendingCard?: { id: number; commentId?: number };
 };
 type TaskEdits = { title?: string; description?: string; descriptionMentions?: DescriptionAnchor[]; descriptionBody?: RichBody|null; statusId?: number; assigneeId?: number; dateValues?: TaskFieldInput[]; textValues?: TaskFieldInput[]; numberValues?: TaskFieldInput[]; checkboxValues?: TaskFieldInput[]; listValues?: TaskFieldInput[]; employeeValues?: TaskFieldInput[] };
@@ -282,6 +283,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const attachmentContent = document.querySelector<HTMLElement>("#task-attachment-content")!;
   const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
   let state: SpaceTasks | undefined;
+  let taskRevision=0;
   let editing = false;
   const bulk = setupTaskBulk(api, id => showCard(id), () => void refreshTasks());
   const copy = setupTaskCopy(api, openRelatedTask, id => {
@@ -799,7 +801,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   async function run(action: (scope: SpaceTasks) => Promise<void>, fallback: string, feedback = message, allowBoardDraft = false) {
     const scope = state;
     if (!scope || scope.busy || (!allowBoardDraft && (inlineCreating || !boardFields.canLeave()))) return;
-    scope.busy = true;
+    taskRevision++;scope.busy = true;
     bulk.setBusy(true);
     adminTab.disabled = true;
     tabs.setBusy(true);
@@ -925,7 +927,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       extraLayout = undefined;
       scope.hiddenColumns = preset.hiddenColumns;
     }
-    scope.page = page;
+    scope.page = page;scope.paged=Boolean(before);
     const priorAssignee = createAssignee.value;
     createAssignee.replaceChildren(new Option(unassignedLabel, "0"), ...(page.board?.assignees ?? []).map(person => new Option(assigneeOptionLabel(person), String(person.id))));
     if (Array.from(createAssignee.options).some(option => option.value === priorAssignee)) createAssignee.value = priorAssignee;
@@ -1515,6 +1517,30 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     }
     if (state === scope) message.textContent = "";
   }, "Не удалось загрузить список задач.");
+  async function refreshMounted(signal:AbortSignal){
+    const scope=state,revision=taskRevision,previous=scope?.page,catalog=scope?.views,card=scope?.card;
+    // Never disable controls or recreate a live task editor/draft in a silent
+    // refresh. User-initiated refresh retains its existing edit-saving path.
+    const idle=()=>Boolean(scope&&state===scope&&active&&!scope.busy&&!editing&&!inlineCreating&&!createDialog.open&&!settingsOpen&&links.canLeave()&&boardFields.canLeave()&&discussion.canLeave()&&workflow.canLeave());
+    if(!scope||!previous||!catalog||!idle()||signal.aborted)return;
+    const search=taskFilterSearch(scope);search.set("board","1");const query=search.toString(),layout=scope.layout,extra=extraLayout;
+    const current=()=>!signal.aborted&&idle()&&taskRevision===revision&&scope.page===previous&&scope.views===catalog&&scope.card===card&&scope.layout===layout&&extraLayout===extra;
+    try{
+      const page=await api<Page>(scope.route+(query?"?"+query:""),undefined,"GET",signal);
+      if(signal.aborted||state!==scope)return;
+      // A task-specific permission or capability change discards the old
+      // private result immediately; never wait for the view-catalog request.
+      if(page.role!==previous.role||page.canManage!==previous.canManage||page.code!==previous.code){setSpace(undefined);setSpace(scope.id);return;}
+      if(!current()||scope.paged||catalog.canRead!==Boolean(page.role)||catalog.canManage!==page.canManage||!page.code)return;
+      const latest=taskFilterSearch(scope);latest.set("board","1");if(latest.toString()!==query)return;
+      if(JSON.stringify(previous)===JSON.stringify(page))return;
+      // Prefetched page and matching catalog take the synchronous apply path;
+      // preserve the user's layout, selected card and scroll across rendering.
+      const columns=Array.from(area.querySelectorAll<HTMLElement>("[data-status-id]")).map(el=>[el.dataset.statusId,el.scrollTop] as const),scroll=[area.scrollLeft,area.scrollTop] as const;
+      await loadPage(scope,undefined,{},undefined,page);
+      if(state!==scope||signal.aborted)return;area.scrollLeft=scroll[0];area.scrollTop=scroll[1];for(const [id,top] of columns){const el=area.querySelector<HTMLElement>(`[data-status-id="${id}"]`);if(el)el.scrollTop=top;}
+    }catch(error){if(!signal.aborted&&state===scope&&accessFailure(error))throw error;}
+  }
   refresh.addEventListener("click", () => void refreshTasks());
   quickStatus.addEventListener("change", () => {
     const card = state?.card;
@@ -1733,9 +1759,10 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     restoreLocation: applyLocation,
     canLeave: () => links.canLeave() && boardFields.canLeave() && !inlineCreating && !state?.busy && !editing && !createDialog.open && discussion.canLeave() && workflow.canLeave(),
     showCard,
+    refreshMounted,
     setActive(next: boolean) {
       const entered = next && !active;
-      active = next;
+      if(next!==active)taskRevision++;active = next;
       if (!next) {
         boardFields.close();if(inlineCreating)finishInline();
         links.setSpace();
@@ -1744,14 +1771,16 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       }
       if (entered && state) {
         if (state.busy) state.reopenView = true;
-        else void refreshTasks(true);
+        else void refreshTasks(!state.page);
       }
     },
     showAccount(email?: string, accountId?: number) {
       accountKey = email ? String(accountId ?? email.toLowerCase()) : undefined;
     },
-    setSpace(id?: string) {
-      if (state?.id === id) return;
+    setSpace,
+  };
+  function setSpace(id?:string){
+      if (state?.id === id) return;taskRevision++;
       boardFields.close();if(inlineCreating)finishInline();
       extraLayout = undefined;
       createMentions.clear(); editMentions.clear();
@@ -1780,6 +1809,5 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       message.textContent = id ? "" : "Выберите пространство.";
       render();
       if (id && active) void refreshTasks();
-    },
-  };
+  }
 }
