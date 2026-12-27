@@ -1,6 +1,9 @@
+import {setupPersonalCLIConnections} from "./personal-cli-connections.js";
+import {setupVoicePreferencesSettings} from "./voice-preferences-settings.js";
 import {accountView,hasMessengerReturn,writeAccountRoute,messengerReturnRoute,finishAccountSession} from "./account-chrome.js";
 import { setupProfileIdentity } from "./profile-identity.js";
 import {installLiveAccountPanels} from "./live-account-panels.js";
+import {setupDeviceShortcutSettings} from "./device-shortcut-settings.js";
 import {mountLiveAccountOverlay} from "./live-account-overlay.js";
 import type { AccountProfile } from "./person.js";
 import {workspaceRefreshFence,refreshAuthorizedWorkspace,accessFailure,type WorkspaceAuthority} from "./workspace-refresh.js";
@@ -127,6 +130,7 @@ function show(view: HTMLElement) {
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     liveSettings.clear();
     settingsPages.clear();
+    shortcutSettings.clear();voicePreferences.clear();personalCLI.clear();
     profileIdentity.clear();
     sidebarLayout.clear();
     workspace.identity("");workspace.space();
@@ -212,7 +216,7 @@ const workspace = setupWorkspaceView(view => {
   nativeShell.setService(view === "launcher" || view === "system-console" ? view : "workspace");
   returnMessenger.hidden = !hasMessengerReturn(location.search) || !["profile","account-settings","appearance","system-console"].includes(view);
   if (view === "launcher") serviceLauncher.refresh(); else serviceLauncher.clear();
-  if (view === "account-settings") clientUpdates.openSettings();
+  if (view === "account-settings") {clientUpdates.openSettings();personalCLI.refreshIfOpen();} else personalCLI.cancel();
   if (view === "profile") profileIdentity.open();
   if (view === "appearance") settingsPages.openAppearance();
   if (view === "system-console") settingsPages.openConsole();else settingsPages.closeConsole();
@@ -254,9 +258,15 @@ document.querySelector<HTMLButtonElement>("#services-launcher-button")!.addEvent
     rememberWorkspace();
   });
 });
-const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"));
+const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"),async()=>{
+  const epoch=sessionEpoch,actor=confirmedAccount;
+  try{return await api<unknown>("/api/auth/admin/overview");}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
+});
 const profileIdentity = setupProfileIdentity(api,()=>void revalidateSession());
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>account.dataset.activeView!==id,onSelect:panel=>{if(panel==="profile")profileIdentity.open();else settingsPages.openAppearance();}});
+const shortcutSettings=setupDeviceShortcutSettings(accountPanels.shortcuts);
+const voicePreferences=setupVoicePreferencesSettings(accountPanels.voice,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
+const personalCLI=setupPersonalCLIConnections(accountPanels.security,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&account.dataset.activeView!==id,onClose:()=>personalCLI.cancel(),onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice")voicePreferences.open();else personalCLI.open();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
@@ -433,6 +443,7 @@ async function loadAccount() {
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
   bindNativeAccount(session.accountId);
+  shortcutSettings.show(session.accountId);
   const saved = session.accountId ? sessionCache.load(session.accountId) : undefined;
   const previous = sessionCache.previousAccount();
   // An internally-generated URL belongs to its verified account, unlike a

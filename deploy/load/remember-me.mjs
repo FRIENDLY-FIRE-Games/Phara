@@ -18,6 +18,7 @@ try {
   await settings.locator("#console-overview:not([hidden])").waitFor();
   const actualPolicy=()=>settings.locator('[data-console-metric="rememberDays"]:not([hidden]) dd');
   await actualPolicy().waitFor();assert.equal(await actualPolicy().textContent(),"30");
+  const humans=settings.locator('[data-console-aggregate="accounts"]:not([hidden]) dd'),activated=settings.locator('[data-console-aggregate="activeAccounts"]:not([hidden]) dd');await humans.waitFor();await activated.waitFor();const count=text=>Number(text.replace(/\s/g,""));assert.ok(count(await humans.textContent())>=count(await activated.textContent())&&count(await activated.textContent())>=1);
   await settings.locator('[data-console-service="workspace"]:not([hidden]) dd[data-availability="available"]').waitFor();
   await settings.locator('[data-console-section="sessions"]').click();
   const field = settings.locator('#session-settings input');

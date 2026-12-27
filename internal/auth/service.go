@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -36,6 +37,8 @@ type Service struct {
 	uploadDiskReserve   uint64
 	tasksDisabled       bool
 	mentionLimiter      peopleRateLimiter
+	overviewMu          sync.Mutex
+	overviewNext        time.Time
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.
