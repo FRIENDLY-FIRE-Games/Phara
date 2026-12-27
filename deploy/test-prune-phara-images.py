@@ -102,6 +102,16 @@ class CleanupTests(unittest.TestCase):
         count,error=cleanup.prune(COMMIT,self.root,run,self.env)
         return run,count,error
 
+    def test_hosted_fixture_import_and_config_wiring_without_docker(self):
+        fixture_spec=importlib.util.spec_from_file_location("hosted_image_fixture",Path(__file__).with_name("test-deploy-image-identities-docker.py"))
+        fixture=importlib.util.module_from_spec(fixture_spec);fixture_spec.loader.exec_module(fixture)
+        self.assertTrue(callable(fixture.prune.load_and_record));self.assertTrue(callable(fixture.prune.prune))
+        tags={"app":CURRENT,"backup":CURRENT_BACKUP}
+        fixture.write_fixture_configuration(self.root,tags)
+        self.assertEqual((self.root/".env").read_text().splitlines(),["PHARA_IMAGE="+CURRENT,"PHARA_MESSENGER_BACKUP_IMAGE="+CURRENT_BACKUP])
+        (self.root/".messenger-backup.env").unlink()
+        self.assertEqual(cleanup.configured_refs(self.root,COMMIT,{}),{CURRENT,CURRENT_BACKUP})
+
     def test_only_old_unused_canonical_tags_removed(self):
         run,count,error=self.run_prune()
         self.assertIsNone(error); self.assertEqual(count,2)

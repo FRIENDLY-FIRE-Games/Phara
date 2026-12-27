@@ -13,6 +13,9 @@ import tempfile
 spec = importlib.util.spec_from_file_location('image_identity', pathlib.Path(__file__).with_name('verify-deploy-images.py'))
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
+prune_spec = importlib.util.spec_from_file_location('image_cleanup', pathlib.Path(__file__).with_name('prune-phara-images.py'))
+prune = importlib.util.module_from_spec(prune_spec)
+prune_spec.loader.exec_module(prune)
 
 
 def docker(*args):
@@ -22,6 +25,10 @@ def docker(*args):
 def require(condition, message):
     if not condition:
         raise AssertionError(message)
+
+
+def write_fixture_configuration(root, tags):
+    (root / '.env').write_text('PHARA_IMAGE='+tags['app']+'\nPHARA_MESSENGER_BACKUP_IMAGE='+tags['backup']+'\n', encoding='utf-8')
 
 
 def check_containerd_pruning(stage, context, commit, tags, target_runner, target_docker):
@@ -75,7 +82,7 @@ def check_containerd_pruning(stage, context, commit, tags, target_runner, target
         # Docker create records a stopped container reference; nothing is run.
         target_docker('container','create','--name',container_name,'--network','none','--entrypoint','/fixture',tags['app'])
         own_container=True
-        (root/'.env').write_text('PHARA_IMAGE='+tags['app']+'\\nPHARA_MESSENGER_BACKUP_IMAGE='+tags['backup']+'\\n',encoding='utf-8')
+        write_fixture_configuration(root,tags)
         removed=[]
         def run(*args):
             if args[:2]==('image','rm'):
