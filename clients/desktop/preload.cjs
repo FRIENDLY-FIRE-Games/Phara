@@ -18,6 +18,7 @@ if(expected && location.origin===expected && location.protocol==="https:" && pro
   }
   contextBridge.exposeInMainWorld("pharaNative", Object.freeze({
     getInfo: () => ipcRenderer.invoke("phara:info"),
+    restoreCache: () => navigator.userActivation?.isActive===true?ipcRenderer.invoke("phara:restore-cache"):Promise.resolve({status:"cancelled"}),
     install: async (version,onProgress) => {
       if (typeof onProgress !== "function") return ipcRenderer.invoke("phara:install",version);
       const requestId = crypto.randomUUID();
