@@ -2,7 +2,7 @@
  * query values, cookies, SDP, candidate addresses or participant identifiers. */
 const signalKeys=new Set("access_token phara_client_id protocol auto_subscribe adaptive_stream sdk version reconnect sid os os_version device_model browser browser_version network reconnect_reason client_protocol disable_ice_lite subscriber_allow_pause last_pong_timestamp join_request".split(" "));
 const phases=new Set(["idle","join-request","grant-validation","signal-origin","sdk-connect","initial-heartbeat","joined"]);
-const kinds=new Set(["ConnectionError","SignalRequestError","TypeError","AbortError","TimeoutError","NetworkError","OperationError","InvalidAccessError","NotAllowedError","MessengerError","Error","DOMException"]);
+const kinds=new Set(["ConnectionError","SignalRequestError","TypeError","AbortError","TimeoutError","NetworkError","OperationError","InvalidAccessError","NotAllowedError","MessengerError","Error","DOMException","PublishTrackError","NegotiationError"]);
 const codes=new Set(["voice-not-found","voice-session-conflict","voice-capacity","voice-unavailable","messenger-session","messenger-session-changed"]);
 export const httpStatus=value=>Number.isInteger(value)&&value>=100&&value<=599?value:undefined;
 const small=value=>Number.isInteger(value)&&value>=0&&value<=10000?value:undefined;
@@ -82,4 +82,12 @@ export function handshakeEvidence(headers,origin){
   connectionUpgrade:typeof connection==="string"&&connection.split(",").some(value=>value.trim().toLowerCase()==="upgrade"),
   websocketKey:typeof get("sec-websocket-key")==="string"&&get("sec-websocket-key").length>0,
   version13:version==="13"};
+}
+
+// Page errors may contain temporary signalling credentials; only classify known
+// fixed messages and generic error types. No raw message or stack is returned.
+export function pageErrorEvidence(error){
+ const value=failure(error),message=typeof error?.message==="string"?error.message:"";
+ const category=message==="fixture-raw-upgrade-probe-only"?"raw-probe-constructor":message==="failed to publish track, insufficient permissions"?"publish-permission-denied":message.startsWith("publishing rejected as engine not connected within timeout")?"publish-timeout":message.startsWith("The play() request was interrupted")?"play-interrupted":message.startsWith("Cannot read properties of undefined")?"undefined-property":message.startsWith("Cannot read properties of null")?"null-property":"other";
+ return{...value,category};
 }

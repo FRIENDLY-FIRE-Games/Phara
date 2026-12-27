@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {failure,wireRoute,browserDiagnostic,socketFailure,handshakeEvidence} from "./messenger-media-diagnostics.mjs";
+import {failure,wireRoute,browserDiagnostic,socketFailure,handshakeEvidence,pageErrorEvidence} from "./messenger-media-diagnostics.mjs";
 const origin="http://127.0.0.1:19081",secret="DO_NOT_PRINT_CREDENTIAL";
 test("signalling classification counts only approved categories, not names or values",()=>{
  const value=wireRoute("ws://127.0.0.1:19081/api/messenger/v1/voice/signal/rtc/v1?access_token="+secret+"&access_token="+secret+"&"+secret+"=x&capabilities="+secret,origin);
@@ -43,4 +43,10 @@ test("negotiation summary preserves only fixed failure/state categories and nume
  assert.equal(value.ice.localLoopback,0);assert.equal(value.ice.states[0].connection,"failed");assert.equal(value.ice.states[0].gathering,undefined);
  assert.equal(JSON.stringify(value).includes(secret),false);
  assert.equal(browserDiagnostic(value).join.failure.detail,"pc-connection");
+});
+
+test("page errors retain only fixed category and no raw SDK/URL details",()=>{
+ assert.equal(pageErrorEvidence({name:"PublishTrackError",message:"failed to publish track, insufficient permissions",stack:secret}).category,"publish-permission-denied");
+ assert.equal(pageErrorEvidence({name:"Error",message:"fixture-raw-upgrade-probe-only"}).category,"raw-probe-constructor");
+ const result=pageErrorEvidence({name:"TypeError",message:"Cannot read properties of undefined "+secret,stack:secret});assert.equal(result.category,"undefined-property");assert.ok(!JSON.stringify(result).includes(secret));
 });

@@ -7,7 +7,7 @@ import {fileURLToPath} from "node:url";
 import {chromium} from "playwright-core";
 import {summarize,samplesDelta,onsetEvidence} from "./messenger-media-metrics.mjs";
 import {installFixtureICEGuard} from "./messenger-media-ice-policy.mjs";
-import {browserDiagnostic,wireRoute,httpStatus,socketFailure,handshakeEvidence} from "./messenger-media-diagnostics.mjs";
+import {browserDiagnostic,wireRoute,httpStatus,socketFailure,handshakeEvidence,pageErrorEvidence,failure} from "./messenger-media-diagnostics.mjs";
 import {rawUpgrade} from "./messenger-media-raw-probe.mjs";
 import {browserSocketPreflight} from "./messenger-media-browser-preflight.mjs";
 
@@ -24,7 +24,7 @@ const script=bundle.outputFiles[0].text;
 const requireOK=(condition,label)=>{if(!condition)throw Error(label);};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitFor(fn,label,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(await fn())return;await sleep(150);}throw Error(label);}
-let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount,onsetStep,onsetDiagnostic,playbackDiagnostic,decodeDiagnostic;
+let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount,onsetStep,onsetDiagnostic,playbackDiagnostic,decodeDiagnostic,cleanupDiagnostic,cleanupStep,finalPresenceDiagnostic;const pageErrors=[];
 function assertStatus(actual,expected){expectedStatus=expected;actualStatus=httpStatus(actual);requireOK(actual===expected,"fixture HTTP status");}
 function recordWire(list,event){if(list.length<32)list.push(event);}
 
@@ -34,7 +34,7 @@ try{
  requireOK(preflight.some(x=>x.fixture==="actual-ready-document"&&x.opened===true&&x.serverUpgrades===1),"actual readiness-document WebSocket preflight");
  async function actor(token){
   const ctx=await browser.newContext({viewport:{width:640,height:480},serviceWorkers:"block",permissions:[]});await ctx.addCookies([{name:"phara_session",value:token,url:origin,httpOnly:true,sameSite:"Strict"}]);
-  const page=await ctx.newPage();page.on("pageerror",()=>errors++);page.setDefaultTimeout(20000);
+  const page=await ctx.newPage();const actorOrdinal=actors.length;page.on("pageerror",error=>{errors++;if(pageErrors.length<32)pageErrors.push({stage,actor:actorOrdinal,...pageErrorEvidence(error)});});page.setDefaultTimeout(20000);
   // Record only allowlisted route categories and integer HTTP status. CDP is
   // needed for WebSocket handshake statuses (normal response event may omit
   // them). Raw URL, headers or query values are never retained or printed.
@@ -178,16 +178,20 @@ try{
  await waitFor(async()=>{const a=await peer.page.evaluate(()=>mediaFixture.status());const list=await owner.page.evaluate(()=>mediaFixture.remoteState());return (a.disconnected||a.heartbeatError)&&!list.some(x=>x.participant===peerID);},"real media revoke",15000);
  report.revocationObservedMs=performance.now()-revokedAt;
  requireOK((await req(peer,"/channels/"+channel+"/voice/presence")).status()===404,"revoked presence");
- stage="release all synthetic tracks and voice sessions";await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.close())));
- const finalPresence=await owner.page.evaluate(c=>mediaFixture.presence(c),channel);requireOK(!finalPresence.participants?.some(x=>x.connected),"all media sessions released");
- requireOK(errors===0,"browser page errors");report.errors=0;report.scope="real isolated gateway and pinned SFU/SDK with generated Web Audio oscillator and canvas tracks; not real mic/camera/display, not native or VPS acceptance";
+ stage="release all synthetic tracks and voice sessions";cleanupStep="close-participants";
+ cleanupDiagnostic=await Promise.all(participants.map(async(a,i)=>{try{return await a.page.evaluate(()=>mediaFixture.close());}catch(error){return{evaluationFailure:failure(error)};}}));
+ cleanupStep="verify-local-resources-and-leave";requireOK(cleanupDiagnostic.every((x,i)=>x.problems?.length===0&&x.leaveStatus===(i===1?404:204)&&x.localTracks===0&&x.liveSyntheticTracks===0&&x.remoteTracks===0&&x.remoteElements===0&&x.openPeerConnections===0&&x.roomDisconnected&&x.audioClosed&&x.probeClosed),"all local resources and exact leave results");
+ cleanupStep="verify-final-presence";
+ const finalPresence=await owner.page.evaluate(c=>mediaFixture.presence(c),channel);finalPresenceDiagnostic={valid:Array.isArray(finalPresence.participants),count:finalPresence.participants?.length,connected:finalPresence.participants?.filter(x=>x.connected).length};requireOK(finalPresenceDiagnostic.valid&&finalPresenceDiagnostic.count===0&&finalPresenceDiagnostic.connected===0,"all media sessions released");
+ cleanupStep="verify-browser-errors";requireOK(errors===0,"browser page errors");cleanupStep=undefined;report.errors=0;report.scope="real isolated gateway and pinned SFU/SDK with generated Web Audio oscillator and canvas tracks; not real mic/camera/display, not native or VPS acceptance";
  console.log("MESSENGER_MEDIA_REPORT "+JSON.stringify(report));
-}catch{
+}catch(error){
  // Fail with a fixed stage label only; exception stack or browser Call Log
  // can include ephemeral JWT/signal URLs, so never print raw error.
  console.error("FAIL isolated synthetic media stage: "+stage);
  if(stage==="actual SDK remote audio playback consumers")console.error("MESSENGER_MEDIA_AUDIO_CONSUMERS "+JSON.stringify(playbackDiagnostic));
  if(stage==="measure actual RTP and selected ICE transport"&&decodeDiagnostic)console.error("MESSENGER_MEDIA_AUDIO_DECODE "+JSON.stringify(decodeDiagnostic));
+ if(cleanupStep)console.error("MESSENGER_MEDIA_CLEANUP "+JSON.stringify({step:cleanupStep,actors:cleanupDiagnostic,presence:finalPresenceDiagnostic,errors,pageErrors,failure:failure(error)}));
  if(onsetStep)console.error("MESSENGER_MEDIA_ONSET_FAILURE "+JSON.stringify({step:onsetStep,priorRTPEvidence:report,onset:onsetDiagnostic}));
  if(joinActor){
   // DevTools handshake events can be dispatched after the socket close.

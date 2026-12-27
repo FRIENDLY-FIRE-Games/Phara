@@ -5,14 +5,14 @@ import {failure} from "./messenger-media-diagnostics.mjs";
 setLogLevel(LogLevel.silent);
 const api=new MessengerAPI(), room=new Room({adaptiveStream:false,dynacast:false,publishDefaults:{dtx:false,simulcast:false},reconnectPolicy:{nextRetryDelayInMs:()=>null}});
 const clientId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
-const localTracks=new Map(), remote=new Map(), oscillators=[], timers=[];
-let session,grant,ac,heartbeatTimer,heartbeatError=false,disconnected=false,probe;
+const localTracks=new Map(), remote=new Map(), oscillators=[], timers=[], syntheticTracks=new Set(),detachFailures=[];
+let session,grant,ac,heartbeatTimer,heartbeatError=false,disconnected=false,probe,closePromise;
 const rtc=window.__fixtureRTC||[];
 let joinDiagnostic={phase:"idle"};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function check(v,label){if(!v)throw Error(label);}
 async function audioContext(){if(!ac)ac=new AudioContext();if(ac.state!=="running")await ac.resume();check(ac.state==="running","synthetic-audio-context");return ac;}
-function cleanRemote(track){const x=remote.get(track.sid);if(!x)return;if(x.element){try{track.detach(x.element);}catch{}x.element.remove();}remote.delete(track.sid);}
+function cleanRemote(track){const x=remote.get(track.sid);if(!x)return;try{if(x.element)track.detach(x.element);}catch(error){if(detachFailures.length<16)detachFailures.push({step:"detach-remote",...failure(error)});}finally{if(x.element){x.element.pause();x.element.srcObject=null;x.element.remove();}remote.delete(track.sid);}}
 room.on(RoomEvent.TrackSubscribed,(track,pub,participant)=>{
  const entry={track,pub,participant:participant.identity};
  if(track.kind===Track.Kind.Video||track.kind===Track.Kind.Audio){
@@ -89,22 +89,22 @@ async function closeProbe(){
 }
 async function publishAudio(){
  const context=await audioContext();const oscillator=context.createOscillator(),gain=context.createGain(),dest=context.createMediaStreamDestination();oscillator.type="sine";oscillator.frequency.value=440+session.accountId%40;gain.gain.value=.035;oscillator.connect(gain);gain.connect(dest);oscillator.start();oscillators.push({oscillator,gain,dest});
- const track=dest.stream.getAudioTracks()[0];check(track&&track.readyState==="live","synthetic-audio-track");
+ const track=dest.stream.getAudioTracks()[0];check(track&&track.readyState==="live","synthetic-audio-track");syntheticTracks.add(track);
  try{const p=await room.localParticipant.publishTrack(track,{source:Track.Source.Microphone,dtx:false,red:false});check(p?.track,"audio-publish");localTracks.set("microphone",{track,p,gain});await beat(false);}catch(e){try{oscillator.stop();track.stop();}catch{}throw e;}
 }
 async function publishVideo(kind){
  const canvas=document.createElement("canvas");canvas.width=640;canvas.height=360;const c=canvas.getContext("2d");check(c,"canvas-unavailable");let n=0;
  const draw=()=>{n++;c.fillStyle="hsl("+((session.accountId*17+n*3)%360)+" 70% 40%)";c.fillRect(0,0,640,360);c.fillStyle="white";c.fillRect(n%600,20,40,40);c.font="20px sans-serif";c.fillText("Synthetic "+kind+" "+n,15,330);};
  draw();const timer=setInterval(draw,1000/15);timers.push(timer);
- const stream=canvas.captureStream(15),track=stream.getVideoTracks()[0];check(track,"canvas-track-unavailable");
+ const stream=canvas.captureStream(15),track=stream.getVideoTracks()[0];check(track,"canvas-track-unavailable");syntheticTracks.add(track);
  try{const p=await room.localParticipant.publishTrack(track,{source:kind==="screen"?Track.Source.ScreenShare:Track.Source.Camera,simulcast:false,videoEncoding:{maxBitrate:300000,maxFramerate:15}});check(p?.track,"video-publish");localTracks.set(kind,{track,p});}catch(e){track.stop();clearInterval(timer);throw e;}
 }
 function remoteState(){return Array.from(remote.values()).map(x=>({participant:x.participant,source:x.pub.source,kind:x.track.kind,muted:x.pub.isMuted,playbackReady:x.track.kind===Track.Kind.Audio&&x.playback==="playing"&&x.element?.paused===false&&x.element.readyState>=2,playbackFailed:x.playback==="failed"}));}
 async function presence(channel){return api.requestJSON("/channels/"+channel+"/voice/presence");}
-async function stopSource(kind){const item=localTracks.get(kind);if(!item)return;try{await room.localParticipant.unpublishTrack(item.track,true);}finally{item.track.stop();localTracks.delete(kind);}if(kind==="microphone")await beat(true);}
+async function stopSource(kind,sendHeartbeat=true){const item=localTracks.get(kind);if(!item)return;try{await room.localParticipant.unpublishTrack(item.track,true);}finally{item.track.stop();localTracks.delete(kind);}if(kind==="microphone"&&sendHeartbeat)await beat(true);}
 async function moderate(channel,account,muted){try{await api.requestJSON("/channels/"+channel+"/voice/members/"+account+"/moderation","PUT",{muted});return 204;}catch(e){return e.status||0;}}
 async function validateWithNonce(nonce){check(grant,"missing-grant");let u=new URL(grant.signalUrl);u.protocol="http:";u.pathname+="/rtc/validate";u.searchParams.set("access_token",grant.token);u.searchParams.set("phara_client_id",nonce);const r=await fetch(u,{credentials:"same-origin",cache:"no-store",redirect:"error"});return r.status;}
-async function rogueMicrophone(){let p;const context=await audioContext(),osc=context.createOscillator(),gain=context.createGain(),dest=context.createMediaStreamDestination();gain.gain.value=.03;osc.connect(gain);gain.connect(dest);osc.start();const track=dest.stream.getAudioTracks()[0];
+async function rogueMicrophone(){let p;const context=await audioContext(),osc=context.createOscillator(),gain=context.createGain(),dest=context.createMediaStreamDestination();gain.gain.value=.03;osc.connect(gain);gain.connect(dest);osc.start();const track=dest.stream.getAudioTracks()[0];syntheticTracks.add(track);
  try{p=await room.localParticipant.publishTrack(track,{source:Track.Source.Microphone,dtx:false});return !!p?.track;}catch{return false;}finally{try{if(p)await room.localParticipant.unpublishTrack(track,true);}catch{}track.stop();osc.stop();}}
 async function stats(){
  const report={streams:[],pairs:[],state:room.state,heartbeatError,disconnected,captureAttempts:window.__fixtureCaptureAttempts||0};
@@ -139,15 +139,20 @@ async function armProbe(participant){
 async function pulse(){const entry=localTracks.get("microphone");check(entry?.gain,"probe-publisher");const start=Date.now(),audioStart=ac.currentTime;entry.gain.gain.value=0;await sleep(450);const marks=[],offs=[];for(let i=0;i<3;i++){marks.push(Date.now());entry.gain.gain.value=.12;await sleep(160);entry.gain.gain.value=0;offs.push(Date.now());await sleep(700);}await sleep(350);return{marks,offs,wallMs:Date.now()-start,audioMs:(ac.currentTime-audioStart)*1000,running:ac.state==="running",track:audioTrackState(entry.track)};}
 async function endProbe(){if(!probe)return null;const p=probe;probe=undefined;clearInterval(p.timer);const wallMs=Date.now()-p.start,audioMs=(p.context.currentTime-p.audioStart)*1000,running=p.context.state==="running",track=audioTrackState(p.item.track.mediaStreamTrack);p.src.disconnect();p.an.disconnect();p.silence.disconnect();return{hits:p.hits.slice(0,1024),levels:p.levels,wallMs,audioMs,running,track,before:p.before,after:await probeReceiver(p.item.track)};}
 function restoreTone(){const entry=localTracks.get("microphone");if(entry)entry.gain.gain.value=.035;}
-async function close(){
- clearInterval(heartbeatTimer);await endProbe();
- for(const kind of [...localTracks.keys()])try{await stopSource(kind);}catch{}
- for(const {oscillator,dest} of oscillators){try{oscillator.stop();}catch{}for(const t of dest.stream.getTracks())t.stop();}
- for(const timer of timers)clearInterval(timer);
- try{await room.disconnect(true);}catch{}
- for(const entry of [...remote.values()])cleanRemote(entry.track);
- try{if(grant)await api.requestJSON("/voice/"+grant.session.id+"/leave","POST",{clientId});}catch{}
- if(ac)try{await ac.close();}catch{}
+function close(){return closePromise??=closeResources();}
+async function closeResources(){
+ const problems=[];const step=async(label,fn)=>{try{return await fn();}catch(error){if(problems.length<16)problems.push({step:label,...failure(error)});}};
+ clearInterval(heartbeatTimer);await step("end-probe",()=>endProbe());
+ for(const kind of [...localTracks.keys()])await step("unpublish-"+kind,()=>stopSource(kind,false));
+ // Always stop the generated source even when SDK teardown fails. No new
+ // heartbeat is sent during close, particularly after membership revocation.
+ for(const {oscillator,dest} of oscillators){await step("stop-oscillator",()=>oscillator.stop());for(const t of dest.stream.getTracks())t.stop();}
+ for(const track of syntheticTracks)track.stop();for(const timer of timers)clearInterval(timer);
+ await step("sdk-disconnect",()=>room.disconnect(true));
+ for(const entry of [...remote.values()])await step("detach-remote",()=>cleanRemote(entry.track));
+ let leaveStatus=null;if(grant){try{await api.requestJSON("/voice/"+grant.session.id+"/leave","POST",{clientId});leaveStatus=204;}catch(error){leaveStatus=failure(error).status??0;}}
+ if(ac&&ac.state!=="closed")await step("close-audio-context",()=>ac.close());
  grant=undefined;
+ return{problems:[...problems,...detachFailures],leaveStatus,localTracks:localTracks.size,liveSyntheticTracks:Array.from(syntheticTracks).filter(t=>t.readyState!=="ended").length,remoteTracks:remote.size,remoteElements:document.querySelectorAll("audio,video").length,openPeerConnections:rtc.filter(pc=>pc.connectionState!=="closed").length,roomDisconnected:room.state==="disconnected",audioClosed:!ac||ac.state==="closed",probeClosed:!probe};
 }
 window.mediaFixture={diagnostic:()=>({join:joinDiagnostic,ice:window.__fixtureICEDiagnostics}),captureProbeURL,closeProbe,init,join,publishAudio,publishVideo,presence,remoteState,stats,moderate,validateWithNonce,rogueMicrophone,stopSource,armProbe,pulse,endProbe,restoreTone,close,grantForNegative:()=>({token:grant?.token,clientId}),status:()=>({disconnected,heartbeatError})};
