@@ -34,7 +34,7 @@ export class MessengerAPI {
     const r=await this.request(route,{method:"GET",headers:{Accept:"application/octet-stream","X-Phara-Account":accountId(bound.accountId)},credentials:"same-origin",cache:"no-store",redirect:"error",signal});
     if(!r.ok){const retry=r.headers.get("Retry-After"),seconds=retry&&/^\d{1,3}$/.test(retry)?Math.min(300,Number(retry)):undefined;throw new MessengerError(r.status,"attachment-download",seconds);}
     const length=r.headers.get("Content-Length");
-    if(r.headers.get("Content-Type")?.toLowerCase()!=="application/octet-stream"||length!==null&&length!==String(expectedSize)||!r.body)throw Error("invalid-attachment-response");
+    if(r.headers.get("Content-Type")?.toLowerCase()!=="application/octet-stream"||length!==null&&length!==String(expectedSize)||!r.body){try{await r.body?.cancel();}catch{}throw Error("invalid-attachment-response");}
     const reader=r.body.getReader(),bytes=new Uint8Array(expectedSize);let received=0;
     try{for(;;){const {done,value}=await reader.read();if(done)break;if(!value||received+value.length>expectedSize)throw Error("invalid-attachment-size");bytes.set(value,received);received+=value.length;}}
     finally{try{await reader.cancel();}catch{}reader.releaseLock();}
