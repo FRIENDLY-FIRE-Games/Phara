@@ -8,6 +8,7 @@ import pathlib
 import re
 import sys
 import urllib.request
+import urllib.error
 
 ROOT = pathlib.Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location('source_proof', ROOT/'verify-publisher-signatures.py')
@@ -132,6 +133,21 @@ def google_proof(row):
     return {**row,'officialDirectBytesVerified':True,'publisherSignatureVerified':False}
 
 
+def reviewed_fetch(row,index,phase,callback):
+    """Public manifest row diagnostics without untrusted URLs or raw exceptions."""
+    require(type(index) is int and 0<=index<55 and phase in ('artifact','signature','direct-maven','direct-google'), 'invalid proof diagnostic context')
+    try:
+        return callback()
+    except source.ProofRedirect as error:
+        diagnostic={'row':index,'coordinate':':'.join(row[k] for k in ('group','name','version'))+':'+row.get('file',row.get('artifact','')),'phase':phase,**error.diagnostic}
+        print('SDK_PROOF_REDIRECT '+json.dumps(diagnostic,sort_keys=True),flush=True)
+        raise ValueError('canonical artifact redirect rejected') from None
+    except urllib.error.HTTPError as error:
+        diagnostic={'row':index,'coordinate':':'.join(row[k] for k in ('group','name','version'))+':'+row.get('file',row.get('artifact','')),'phase':phase,'httpStatus':error.code if type(error.code) is int and 100<=error.code<=599 else None}
+        print('SDK_PROOF_HTTP_FAILURE '+json.dumps(diagnostic,sort_keys=True),flush=True)
+        raise ValueError('canonical artifact HTTP failure') from None
+
+
 def proof(m,output):
     require(sys.platform.startswith('linux') and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','isolated hosted proof only')
     work=pathlib.Path(os.environ['RUNNER_TEMP']).resolve(strict=True)/'phara-sdk-publisher-proof';work.mkdir(mode=0o700)
@@ -142,15 +158,15 @@ def proof(m,output):
     for i,row in enumerate(m['artifacts']):
         key=m['keys'][row['key']];home,narrow=rings[row['key']]
         artifact=work/f'artifact-{i}.jar';signature=work/f'artifact-{i}.asc'
-        source.fetch(row['url'],artifact,row['sha256'],size=row['size'],sha512=row['sha512'],cap=row['size'])
-        source.fetch(row['url']+'.asc',signature,row['signatureSha256'],size=row['signatureSize'],cap=row['signatureSize'])
+        reviewed_fetch(row,i,'artifact',lambda:source.fetch(row['url'],artifact,row['sha256'],size=row['size'],sha512=row['sha512'],cap=row['size']))
+        reviewed_fetch(row,i,'signature',lambda:source.fetch(row['url']+'.asc',signature,row['signatureSha256'],size=row['signatureSize'],cap=row['signatureSize']))
         result=source.command(['gpgv','--homedir',str(home),'--keyring',str(narrow),'--status-fd','1',str(signature),str(artifact)],binary=True)
         signed.append({**row,**source.validate_status(result,key,row),'verified':True});artifact.unlink();signature.unlink()
-    legacy=[google_proof(row) for row in m['directGoogleLegacy']]
+    legacy=[reviewed_fetch(row,i,'direct-google',lambda:google_proof(row)) for i,row in enumerate(m['directGoogleLegacy'])]
     direct=[]
     for i,row in enumerate(m['directMavenLegacy']):
         path=work/f'legacy-maven-{i}.jar'
-        source.fetch(row['url'],path,row['sha256'],size=row['size'],sha512=row['sha512'],cap=row['size']);path.unlink()
+        reviewed_fetch(row,i,'direct-maven',lambda:source.fetch(row['url'],path,row['sha256'],size=row['size'],sha512=row['sha512'],cap=row['size']));path.unlink()
         direct.append({**row,'officialDirectBytesVerified':True,'publisherSignatureVerified':False})
     require(len(signed)==55 and len(legacy)==3 and len(direct)==2 and not output.exists(),'incomplete/nonfresh output')
     output.write_text(json.dumps({'schema':1,'candidateMetadataSha256':m['candidateMetadataSha256'],'artifactProofs':signed,'directGoogleLegacy':legacy,'directMavenLegacy':direct},indent=2,sort_keys=True)+'\n')

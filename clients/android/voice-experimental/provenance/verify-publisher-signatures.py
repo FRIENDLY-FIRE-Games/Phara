@@ -102,9 +102,22 @@ def validate_manifest(manifest):
     return records
 
 
+class ProofRedirect(ValueError):
+    """Only fixed categories/equality flags; never store the raw Location."""
+    def __init__(self, source_url, destination_url, status):
+        super().__init__("unexpected redirect")
+        known_hosts={"repo.maven.apache.org","repo1.maven.org","central.sonatype.com","search.maven.org","repo.maven.org","dl.google.com","keyserver.ubuntu.com","downloads.apache.org"}
+        self.diagnostic={"httpStatus":status if type(status) is int and 300<=status<=399 else None,"destinationScheme":"other","destinationHost":"other","sameScheme":False,"sameHost":False,"samePath":False}
+        try:
+            src=urllib.parse.urlsplit(source_url);dst=urllib.parse.urlsplit(destination_url)
+            self.diagnostic.update(destinationScheme=dst.scheme if dst.scheme in {"http","https"} else "other",destinationHost=dst.hostname if dst.hostname in known_hosts else "other",sameScheme=bool(src.scheme and src.scheme==dst.scheme),sameHost=bool(src.hostname and src.hostname==dst.hostname),samePath=src.path==dst.path)
+        except (ValueError,TypeError):
+            pass
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise ValueError("unexpected redirect")
+        raise ProofRedirect(req.full_url,newurl,code)
 
 
 def verify_keyserver_armor(raw, original_sha256, packet_sha256, packet_size):
