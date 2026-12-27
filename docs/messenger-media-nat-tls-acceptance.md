@@ -2,7 +2,7 @@
 
 ## Prior verified baseline
 
-The independent loopback/shared-SFU-namespace workflow at exact `ea2ca618d0c4593ea24969fa5be5a6521812703c0c33e0ca83a8e20e00e73ecd`, hosted run `52049342009`, passed all direct-audio, forced TURN/UDP and eight-peer AV matrix cases. Actual decode, RTP, zero lost packets/errors, moderation/revocation, complete teardown; onset 69/79/86 ms (same-host synthetic only). Eight-peer 15 s run: 56 decoded audio streams, 14,147 decoded video frames, zero dropped frames, sampled SFU peak 115.7 MiB / 512 MiB and 22.75% CPU. Not WAN, native device, production capacity or TLS fallback proof.
+The independent loopback/shared-SFU-namespace workflow at exact `ea2ca618d0c4593ea24969fa5be5a6521812703c0c33e0ca83a8e20e00e73ecd`, hosted run `52049342009`, passed all direct-audio, forced TURN/UDP and eight-peer AV matrix cases. Actual decode, RTP, zero lost packets/errors, moderation/revocation, complete teardown; onset 69/79/86 ms (same-host synthetic only). Eight-peer 15 s run: 56 decoded audio streams, 14,147 decoded video frames, zero dropped frames, sampled SFU peak 115.7 MiB / 512 MiB and 22.75% CPU. All five PR #95 required checks subsequently passed and it was normally merged into main `af0b1e3f579cdae835008f572a684a0fba5c15e50bad2effa285c99f88c27f72`. Not WAN, native device, production capacity or TLS fallback proof.
 
 ## New test only (not run yet)
 
