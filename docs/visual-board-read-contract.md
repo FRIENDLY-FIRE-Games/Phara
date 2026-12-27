@@ -345,3 +345,52 @@ session rejoin. This is not a real user session, socket, production server or
 actual WebSocket test. Existing production session adapter is reused by the
 unregistered factory and must separately pass full real auth integration
 before promotion.
+
+
+### Standalone live-canvas draft
+
+`web/src/visual-board/live-client.ts` adapts the exact live HTTP command and
+response shapes to the existing `StructuralBoardClient` via an injected
+transport. No fetch, actual server URL request, bearer storage, runtime import,
+WebSocket or production routing. One immutable scoped instance, fresh join,
+sequential bounded command queue (max three including in-flight), 55ms minimum
+send spacing, 3s request timeout/abort, coalesced latest cursor/selection every
+100ms and heartbeat at most 1s when idle. At most 30 validated participants and
+32 selected IDs each; stale callbacks and invalid grant/receipt data fail closed.
+Peer-only heartbeat changes do not force canvas redraw. On network failure,
+peer overlays and local lease disappear, connection state becomes offline,
+editing stops; explicit reconnect may recover the same live-scope exact pending
+receipt, never repost under another account. No offline authorization grant or
+persistent data. Explicit revoke clears board, pending replay, cursor overlays,
+request/timer and capture; dispose is immediate and server expiry is fallback
+for unreachable leave/release. Future live adapter maps current auth denial
+versus conflict/network, and uses actual HTTPS selected origin and cookie rules.
+
+The existing unregistered Canvas2D prototype accepts optional `live`; ordinary
+synthetic behavior remains unchanged. A captured selection drag requests the
+ancestor-collapsed exact lease before accepting move/resize preview or commit;
+no lease from a late pointer-up/cancel. Resize handle transforms world delta to
+the object's local axes (including nested rotation), preserves descendants and
+validates geometry; a frame move updates ancestor once. Lease renew/release use
+server fences; local 4.5s conservative deadline avoids trusting wall-clock
+sync, server still authoritative. Lost accepted ACK is retried using identical
+structural operation and fence zero (receipt only), not a new edit/lease. Full
+refresh is disabled until the existing receipt is resolved; definite conflict
+requires normal refresh. Create controls are hidden for live mode because the
+bound HTTP repository deliberately only admits same-parent transforms.
+
+Cursor and outlined peer selections are bounded Canvas overlays, no per-peer
+DOM or spatial-index rebuild; culling/10k static canvas behavior remains the
+existing implementation and lease target calculation avoids a dummy full
+scene rebuild. Drag preview still uses snapshot-sized geometry model; actual
+10k realtime drag/30 transport-client performance remains unproven, requiring
+incremental index and actual measured transport acceptance later. Numeric peer
+IDs are fixture labels; authorized names/avatars and richer controls are later.
+The shared `live-fixture.ts` is synthetic only. Pure regression uses two peers,
+ancestor contention, cancel before grant, lost accepted ACK exact retry,
+resize, nested descendants and revocation. Existing isolated hosted browser
+fixture gains actual two-peer overlay pixel, captured lease-gated frame drag,
+resize-handle movement, denied contention, exact receipt retry and revoke during
+capture. Neither test claims a real authenticated HTTP browser or WebSocket;
+actual server-side synthetic HTTP/PG proof is the previous stage. Production
+routes, migrations, collaborative text, source task content and cache remain OFF.

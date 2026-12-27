@@ -1,10 +1,11 @@
-import {camera,interaction,panCamera,pointerStart,pointerMove,pointerEnd,worldToScreen,viewportBounds,zoomCamera,wheelZoom,fitCamera,buildOverview,type Overview,SceneIndex,type WorldObject,type Camera,type Interaction,type Viewport,type Point} from "./geometry.js";
+import {camera,interaction,panCamera,pointerStart,pointerMove,pointerEnd,worldToScreen,screenToWorld,viewportBounds,zoomCamera,wheelZoom,fitCamera,buildOverview,type Overview,SceneIndex,type WorldObject,type Camera,type Interaction,type Viewport,type Point} from "./geometry.js";
 import type {StructuralBoardClient,Change,View as ClientView} from "./structural-client.js";
+import type {LiveBoardClient} from "./live-client.js";
 
 // Standalone prototype: only synthetic callers mount this file. No API,
 // credential, network, persistent storage or document HTML. A scoped injected
 // synthetic client is optional; the ordinary prototype remains view-only.
-export type CanvasPrototypeOptions={initialCamera?:Camera;labels?:ReadonlyMap<string,string>;client?:StructuralBoardClient};
+export type CanvasPrototypeOptions={initialCamera?:Camera;labels?:ReadonlyMap<string,string>;client?:StructuralBoardClient;live?:LiveBoardClient};
 const MINI_WIDTH=164,MINI_HEIGHT=100,COLS=32,ROWS=20;
 const MAX_PIXELS=8e6;
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
@@ -47,16 +48,16 @@ function drawMinimap(ctx:CanvasRenderingContext2D,mini:HTMLCanvasElement,map:Ove
 }
 
 export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:CanvasPrototypeOptions={}){
-  const client=options.client,emptyScene=new SceneIndex("10000000-0000-4000-8000-000000000000",[]);
+  const live=options.live,client=live?.board??options.client,emptyScene=new SceneIndex("10000000-0000-4000-8000-000000000000",[]);
   if(client)scene=client.snapshot().scene??emptyScene;
   const root=element("section","visual-board-prototype");root.setAttribute("aria-label","Визуальная доска");
   const top=element("div","visual-board-toolbar"),title=element("strong");title.textContent="Доска";
   const out=element("output","visual-board-status");out.setAttribute("aria-live","polite");
   const minus=button("Уменьшить масштаб","−"),plus=button("Увеличить масштаб","+"),fit=button("Показать всю доску","По размеру");
   top.append(title,out,minus,plus,fit);
-  const creates=client?[["frame",button("Create frame","Frame")],["sticky",button("Create sticky","Sticky")],["shape",button("Create shape","Shape")]] as const:[];
-  const refresh=button("Refresh board","Refresh"),retry=button("Retry board operation","Retry");
-  if(client){for(const [,control] of creates)top.append(control);top.append(refresh,retry);}
+  const creates=client&&!live?[["frame",button("Create frame","Frame")],["sticky",button("Create sticky","Sticky")],["shape",button("Create shape","Shape")]] as const:[];
+  const refresh=button("Refresh board","Refresh"),retry=button("Retry board operation","Retry"),reconnect=button("Reconnect board","Reconnect");
+  if(client){for(const [,control] of creates)top.append(control);top.append(refresh,retry);if(live)top.append(reconnect);}
   const stage=element("div","visual-board-stage"),surface=element("canvas","visual-board-surface");surface.tabIndex=0;surface.setAttribute("aria-label","Полотно: стрелки перемещение, плюс и минус масштаб, Escape снять выделение");
   const hint=element("p","visual-board-hint");hint.textContent="Пробел + перетаскивание или средняя кнопка — перемещение · Колесо — масштаб · Shift — выделение";
   const mini=element("canvas","visual-board-minimap");mini.setAttribute("aria-hidden","true");
@@ -67,11 +68,14 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   if(options.labels&&extent)for(const o of scene.query(extent).items)labels.set(o.id,textLabel(options.labels.get(o.id),o.kind));
   let v:Viewport={width:1,height:1},state:Interaction=interaction(options.initialCamera??camera()),initialFit=!options.initialCamera,disposed=false,space=false,frame=0,lastKeys="",lastVisible:readonly WorldObject[]=[];
   let stats={visible:0,drawn:0,tested:0,visited:0};
-  type Drag={pointerId:number;start:Point;last:Point;ids:readonly string[];dirty:boolean;preview?:SceneIndex};
+  type Drag={pointerId:number;start:Point;last:Point;ids:readonly string[];dirty:boolean;preview?:SceneIndex;resize?:boolean;granted:boolean};
   let drag:Drag|undefined;
   const dragDelta=(d:Drag):Point=>({x:(d.last.x-d.start.x)/state.camera.scale,y:(d.last.y-d.start.y)/state.camera.scale});
   const moved=(d:Drag)=>Math.hypot(d.last.x-d.start.x,d.last.y-d.start.y)>=3;
-  function updateDragPreview(){if(!drag||!drag.dirty)return;drag.dirty=false;drag.preview=undefined;if(client?.canEdit&&moved(drag)){try{drag.preview=client.previewMove(drag.ids,dragDelta(drag)).scene;}catch{/* invalid candidate is not committed */}}}
+  function preview(d:Drag){return d.resize?client!.previewResize(d.ids[0],dragDelta(d)):client!.previewMove(d.ids,dragDelta(d));}
+  function updateDragPreview(){if(!drag||!drag.dirty)return;drag.dirty=false;drag.preview=undefined;if(client?.canEdit&&drag.granted&&(!live||live.hasLease)&&moved(drag)){try{drag.preview=preview(drag).scene;}catch{/* invalid candidate is not committed */}}}
+  function resizeHandle(o:WorldObject,c=state.camera){return worldToScreen(c,v,{x:o.x+o.width*Math.cos(o.angle)-o.height*Math.sin(o.angle),y:o.y+o.width*Math.sin(o.angle)+o.height*Math.cos(o.angle)});}
+  let cursor:Point|undefined;const publish=()=>live?.setPresence(cursor,state.selected);
   const label=(o:WorldObject)=>labels.get(o.id)??o.kind;
   function updateList(){
     if(!list.open)return;
@@ -91,9 +95,17 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     for(const o of culled.items)drawObject(mainCtx!,o,state.camera,v,label(o),p);
     // Overlay last so a selected frame is outlined even below its children.
     for(const o of culled.items){if(!selected.has(o.id))continue;const origin=worldToScreen(state.camera,v,o);mainCtx!.save();mainCtx!.translate(origin.x,origin.y);mainCtx!.rotate(o.angle);mainCtx!.strokeStyle=p.accent;mainCtx!.lineWidth=2;mainCtx!.strokeRect(0,0,o.width*state.camera.scale,o.height*state.camera.scale);mainCtx!.restore();}
+    if(live){
+      // Fixed maximum of 30 peers × 32 selected IDs. Overlay only visible peers
+      // and selected objects; no DOM nodes or scene/index rebuild per cursor.
+      const peerColors=["#62d9f5","#f5cb6b","#caa4ff","#87e6ab"],peers=live.snapshot().peers,byID=new Map<string,string>();
+      for(const peer of peers){const color=peerColors[peer.participant%peerColors.length];for(const id of peer.selected)byID.set(id,color);if(peer.cursor){const at=worldToScreen(state.camera,v,peer.cursor);if(at.x>=0&&at.x<=v.width&&at.y>=0&&at.y<=v.height){mainCtx!.fillStyle=color;mainCtx!.beginPath();mainCtx!.moveTo(at.x,at.y);mainCtx!.lineTo(at.x+3,at.y+16);mainCtx!.lineTo(at.x+7,at.y+10);mainCtx!.lineTo(at.x+15,at.y+9);mainCtx!.closePath();mainCtx!.fill();mainCtx!.font="11px system-ui";mainCtx!.fillText(String(peer.accountId),at.x+17,at.y+12);}}}
+      for(const o of culled.items){const color=byID.get(o.id);if(!color)continue;const at=worldToScreen(state.camera,v,o);mainCtx!.save();mainCtx!.translate(at.x,at.y);mainCtx!.rotate(o.angle);mainCtx!.strokeStyle=color;mainCtx!.lineWidth=2;mainCtx!.setLineDash([4,3]);mainCtx!.strokeRect(0,0,o.width*state.camera.scale,o.height*state.camera.scale);mainCtx!.restore();}
+      if(state.selected.length===1){const o=(drag?.preview??scene).get(state.selected[0]);if(o&&["frame","group","sticky","text","shape"].includes(o.kind)){const h=resizeHandle(o);mainCtx!.fillStyle=p.accent;mainCtx!.fillRect(h.x-4,h.y-4,8,8);}}
+    }
     stats={visible:culled.items.length,drawn:culled.items.length,tested:culled.testedObjects,visited:culled.visitedNodes};
     drawMinimap(miniCtx!,mini,map,state.camera,v,p);
-    const status=`${Math.round(state.camera.scale*100)}% · Выбрано: ${state.selected.length}`;const display=client?`${status} · ${client.snapshot().status}`:status;if(out.textContent!==display)out.textContent=display;
+    const status=`${Math.round(state.camera.scale*100)}% · Выбрано: ${state.selected.length}`;const display=live?`${status} · ${client!.snapshot().status} · ${live.snapshot().status} · ${live.snapshot().lease}`:client?`${status} · ${client.snapshot().status}`:status;if(out.textContent!==display)out.textContent=display;
     surface.classList.toggle("is-panning",Boolean(state.pan||drag));updateList();
   }
   function schedule(){if(!disposed&&!frame)frame=requestAnimationFrame(paint);}
@@ -107,12 +119,12 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   function end(pointerId=state.pan?.pointerId){if(pointerId===undefined||state.pan?.pointerId!==pointerId)return;state=pointerEnd(state,pointerId);release(pointerId);schedule();}
   function endDrag(pointerId=drag?.pointerId,commit=false,last?:Point){
     if(pointerId===undefined||drag?.pointerId!==pointerId)return;const finished=drag;drag=undefined;if(last)finished.last=last;release(pointerId);schedule();
-    if(commit&&client?.canEdit&&moved(finished)){let changes:readonly Change[];try{changes=client.previewMove(finished.ids,dragDelta(finished)).changes;}catch{return;}void client.apply(changes);}
+    if(commit&&client?.canEdit&&finished.granted&&(!live||live.hasLease)&&moved(finished)){let changes:readonly Change[];try{changes=preview(finished).changes;}catch{live?.cancelTransform();return;}if(live)void live.commit(changes);else void client.apply(changes);}else live?.cancelTransform();
   }
   // Interactive controls reflect authorization and operation state immediately;
   // canvas paint can be delayed by a busy or background renderer.
   function updateControls(){
-    if(client){for(const [,control] of creates)control.disabled=!client.canEdit;refresh.disabled=!client.canRefresh;retry.disabled=!client.canRetry;}
+    if(client){for(const [,control] of creates)control.disabled=!client.canEdit;refresh.disabled=!client.canRefresh;retry.disabled=!client.canRetry||!!live&&live.snapshot().status!=="connected";if(live)reconnect.disabled=!["idle","offline"].includes(live.snapshot().status);}
   }
   function clientChanged(next:ClientView){
     updateControls();
@@ -125,14 +137,18 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   const listener={signal:abort.signal};
   surface.addEventListener("pointerdown",e=>{
     if(drag)return;const input=inputFrame(e);if(!input)return;v=input.viewport;
-    const previous=state,hit=client?.canEdit&&e.button===0&&!space&&!e.shiftKey?scene.hit(state.camera,v,input.point):undefined;
-    state=pointerStart(state,scene,v,{pointerId:e.pointerId,button:e.button,point:input.point,space,shift:e.shiftKey});if(state===previous)return;
-    if(hit&&!state.pan){if(previous.selected.includes(hit.id))state={...state,selected:previous.selected};drag={pointerId:e.pointerId,start:{x:e.clientX,y:e.clientY},last:{x:e.clientX,y:e.clientY},ids:[...state.selected],dirty:false};}
+    const previous=state,editable=client?.canEdit&&(!live||live.canStart)&&e.button===0&&!space&&!e.shiftKey;
+    const selectedObject=live&&editable&&previous.selected.length===1?scene.get(previous.selected[0]):undefined,handle=selectedObject?resizeHandle(selectedObject):undefined,resize=!!handle&&Math.hypot(input.point.x-handle.x,input.point.y-handle.y)<=10;
+    const hit=editable?(resize?selectedObject:scene.hit(state.camera,v,input.point)):undefined;
+    state=pointerStart(state,scene,v,{pointerId:e.pointerId,button:e.button,point:input.point,space,shift:e.shiftKey});if(state===previous&&!resize)return;
+    if(hit&&!state.pan){if(previous.selected.includes(hit.id))state={...state,selected:previous.selected};const gesture:Drag={pointerId:e.pointerId,start:{x:e.clientX,y:e.clientY},last:{x:e.clientX,y:e.clientY},ids:[...state.selected],dirty:false,resize,granted:!live};drag=gesture;if(live)void live.beginTransform(gesture.ids).then(ok=>{if(drag!==gesture)return;if(!ok){endDrag(gesture.pointerId);return;}gesture.granted=true;gesture.dirty=true;schedule();});}
+    cursor=screenToWorld(state.camera,v,input.point);publish();
     e.preventDefault();surface.focus({preventScroll:true});
     if(state.pan||drag){try{surface.setPointerCapture(e.pointerId);}catch{endDrag(e.pointerId);end(e.pointerId);}}
     schedule();
   },listener);
-  surface.addEventListener("pointermove",e=>{if(drag?.pointerId===e.pointerId){if(e.buttons===0){endDrag(e.pointerId);return;}drag.last={x:e.clientX,y:e.clientY};drag.dirty=true;schedule();return;}if(state.pan?.pointerId!==e.pointerId)return;if(e.buttons===0){end(e.pointerId);return;}const input=inputFrame(e);if(!input)return;v=input.viewport;state=pointerMove(state,e.pointerId,input.point);schedule();},listener);
+  surface.addEventListener("pointermove",e=>{if(live){const input=inputFrame(e);if(input){cursor=screenToWorld(state.camera,input.viewport,input.point);publish();}}if(drag?.pointerId===e.pointerId){if(e.buttons===0){endDrag(e.pointerId);return;}drag.last={x:e.clientX,y:e.clientY};drag.dirty=true;schedule();return;}if(state.pan?.pointerId!==e.pointerId)return;if(e.buttons===0){end(e.pointerId);return;}const input=inputFrame(e);if(!input)return;v=input.viewport;state=pointerMove(state,e.pointerId,input.point);schedule();},listener);
+  surface.addEventListener("pointerleave",()=>{cursor=undefined;publish();},listener);
   surface.addEventListener("pointerup",e=>{endDrag(e.pointerId,true,{x:e.clientX,y:e.clientY});end(e.pointerId);},listener);
   for(const event of ["pointercancel","lostpointercapture"] as const)surface.addEventListener(event,e=>{endDrag(e.pointerId);end(e.pointerId);},listener);
   surface.addEventListener("auxclick",e=>{if(e.button===1)e.preventDefault();},listener);
@@ -146,7 +162,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     if(e.key==="+"||e.key==="=")zoom(1.25);
     else if(e.key==="-")zoom(1/1.25);
     else if(e.key==="0")fitAll();
-    else if(e.key==="Escape"){endDrag();end();state={...state,selected:[]};schedule();}
+    else if(e.key==="Escape"){endDrag();end();state={...state,selected:[]};publish();schedule();}
     else if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)){
       endDrag();state={...state,camera:panCamera(state.camera,{x:e.key==="ArrowLeft"?step:e.key==="ArrowRight"?-step:0,y:e.key==="ArrowUp"?step:e.key==="ArrowDown"?-step:0})};schedule();
     }else return;
@@ -156,13 +172,13 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   surface.addEventListener("blur",()=>{space=false;endDrag();end();},listener);
   minus.addEventListener("click",()=>zoom(1/1.25),listener);plus.addEventListener("click",()=>zoom(1.25),listener);fit.addEventListener("click",fitAll,listener);
   list.addEventListener("toggle",()=>{lastKeys="";schedule();},listener);
-  rows.addEventListener("click",e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>("button[data-board-object]");const id=b?.dataset.boardObject;if(!id||!scene.get(id))return;state={...state,selected:[id]};schedule();},listener);
-  const unsubscribe=client?.subscribe(clientChanged);updateControls();
+  rows.addEventListener("click",e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>("button[data-board-object]");const id=b?.dataset.boardObject;if(!id||!scene.get(id))return;state={...state,selected:[id]};publish();schedule();},listener);
+  const unsubscribe=client?.subscribe(clientChanged),unsubscribeLive=live?.subscribe(next=>{if(drag&&(next.status!=="connected"||drag.granted&&next.lease!=="held"))endDrag();updateControls();schedule();});updateControls();
   for(const [kind,control] of creates)control.addEventListener("click",()=>{if(!client?.canEdit)return;endDrag();const selected=state.selected.length===1?scene.get(state.selected[0]):undefined,parent=selected&&(selected.kind==="frame"||selected.kind==="group")?selected.id:undefined;try{const change=client.createAt(kind,state.camera.center,parent);const pending=client.apply([change]);if(client.snapshot().scene?.get(change.id))state={...state,selected:[change.id]};schedule();void pending;}catch{/* invalid candidate */}},listener);
-  refresh.addEventListener("click",()=>{endDrag();void client?.load();},listener);retry.addEventListener("click",()=>{void client?.retry();},listener);
+  refresh.addEventListener("click",()=>{endDrag();void client?.load();},listener);retry.addEventListener("click",()=>{if(live)void live.retry();else void client?.retry();},listener);reconnect.addEventListener("click",()=>{if(live)void live.connect();},listener);
   const observer=new ResizeObserver(schedule);observer.observe(stage);schedule();
   return {
-    snapshot:()=>({camera:structuredClone(state.camera),selected:[...state.selected],pan:state.pan?.pointerId,drag:drag?.pointerId,clientStatus:client?.snapshot().status,viewport:{...v},stats:{...stats}}),
-    dispose(){if(disposed)return;endDrag();end();disposed=true;unsubscribe?.();client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
+    snapshot:()=>({camera:structuredClone(state.camera),selected:[...state.selected],pan:state.pan?.pointerId,drag:drag?.pointerId,clientStatus:client?.snapshot().status,live:live?.snapshot(),viewport:{...v},stats:{...stats}}),
+    dispose(){if(disposed)return;endDrag();end();disposed=true;unsubscribe?.();unsubscribeLive?.();if(live)live.revoke();else client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
   };
 }

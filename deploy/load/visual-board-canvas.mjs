@@ -13,6 +13,7 @@ const css=(await readFile(new URL("../../web/src/app.css",import.meta.url),"utf8
 const fixture=await build({stdin:{contents:`
 import {SceneIndex,camera,worldToScreen} from "./visual-board/geometry.js";
 import {mountCanvasPrototype} from "./visual-board/canvas-prototype.js";
+import {syntheticLiveFixture,liveIDs} from "./visual-board/live-fixture.js";
 import {PresentationScene} from "./visual-board/presentation.js";
 import {mountPresentationFixture} from "./visual-board/presentation-prototype.js";
 import {StructuralBoardClient,BoardFailure} from "./visual-board/structural-client.js";
@@ -23,6 +24,12 @@ const hostile='<img src="https://not-allowed.invalid/x" onerror="window.__boardP
 const labels=new Map([[id(2),"Outer frame"],[id(3),"Nested frame"],[id(4),hostile]]);
 const mounted=mountCanvasPrototype(document.querySelector("#fixture"),scene,{initialCamera:camera(),labels});
 window.fixture={mounted,hostile,leaf:id(4),point(n){const o=scene.get(id(n)),s=mounted.snapshot();return worldToScreen(s.camera,s.viewport,{x:o.x+o.width/2,y:o.y+o.height/2});}};
+window.fixture.startLive=async()=>{
+ const fixture=syntheticLiveFixture(),a=fixture.client(7),b=fixture.client(8);if(!await a.connect()||!await b.connect())throw Error("synthetic live join failed");
+ const mounted=mountCanvasPrototype(document.querySelector("#fixture"),a.board.snapshot().scene,{live:a,initialCamera:camera()});
+ window.liveFixture={fixture,a,b,mounted,ids:liveIDs,point(id,corner=false){const o=a.board.snapshot().scene.get(id),s=mounted.snapshot();return worldToScreen(s.camera,s.viewport,corner?{x:o.x+o.width*Math.cos(o.angle)-o.height*Math.sin(o.angle),y:o.y+o.width*Math.sin(o.angle)+o.height*Math.cos(o.angle)}:{x:o.x+5,y:o.y+5});},cursorPoint(){const s=mounted.snapshot();return worldToScreen(s.camera,s.viewport,{x:20,y:-180});}};
+ b.setPresence({x:20,y:-180},[liveIDs.child]);
+};
 window.fixture.startPresentation=()=>{
  const a=id(900),b=id(901),line=id(902),host=document.querySelector("#fixture"),objects=[make(900,"sticky",-200,-40,100,80),make(901,"shape",100,-40,100,80)];
  const model=new PresentationScene(board,objects,{labels:[{objectId:a,label:hostile,color:"sand"},{objectId:b,label:"Shape",color:"mint"}],lines:[{id:line,from:{anchor:{objectId:a,side:"right"}},to:{anchor:{objectId:b,side:"left"}},color:"sky",arrow:true}]});
@@ -152,5 +159,19 @@ try{
  await page.getByRole("combobox",{name:"Object color"}).selectOption("sand");await page.getByRole("button",{name:"Apply presentation"}).click();assert.equal(await page.evaluate(()=>window.presentation.mounted.snapshot().data.lines[0].color),"sand");assert.deepEqual(await linePixel(),[255,229,156,255],"actual edited connector pixel");
  assert.equal(await presentation.locator("img,script,b").count(),0);assert.equal(await page.evaluate(()=>window.__boardPwned),undefined);
  await page.evaluate(()=>window.presentation.mounted.dispose());assert.equal(await presentation.count(),0);
- assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);console.log("Visual board synthetic presentation literal label/color/connector selection PASS");await context.close();
+ console.log("Visual board synthetic presentation literal label/color/connector selection PASS");
+ await page.evaluate(()=>window.fixture.startLive());const liveCanvas=page.locator(".visual-board-surface");await page.waitForFunction(()=>window.liveFixture.mounted.snapshot().stats.drawn===3&&window.liveFixture.a.snapshot().peers.some(p=>p.accountId===8&&p.cursor?.x===20));await waitPaint();
+ const cursorPoint=await page.evaluate(()=>window.liveFixture.cursorPoint());assert.ok(await liveCanvas.evaluate((el,p)=>{const rect=el.getBoundingClientRect(),data=el.getContext("2d").getImageData(Math.floor(p.x*el.width/rect.width),Math.floor(p.y*el.height/rect.height),20,20).data;return Array.from({length:data.length/4},(_,i)=>data.slice(i*4,i*4+3)).some(c=>c[0]===202&&c[1]===164&&c[2]===255);},cursorPoint),"actual peer cursor pixels");
+ const livePoint=async(id,corner=false)=>{const p=await page.evaluate(({id,corner})=>window.liveFixture.point(id,corner),{id,corner}),r=await liveCanvas.boundingBox();return {x:r.x+p.x,y:r.y+p.y};};
+ const liveFrame=await page.evaluate(()=>window.liveFixture.ids.frame),liveChild=await page.evaluate(()=>window.liveFixture.ids.child);
+ assert.equal(await page.evaluate(()=>window.liveFixture.b.beginTransform([window.liveFixture.ids.child])),true);
+ let q=await livePoint(liveFrame);await page.mouse.move(q.x,q.y);await page.mouse.down();await page.waitForFunction(()=>window.liveFixture.mounted.snapshot().drag===undefined&&window.liveFixture.a.snapshot().lease==="none");await page.mouse.up();assert.equal(await page.evaluate(()=>window.liveFixture.fixture.commits()),0);
+ await page.evaluate(()=>window.liveFixture.b.cancelTransform());await page.waitForFunction(()=>window.liveFixture.fixture.calls.some(c=>c.accountId===8&&c.command.action==="release"));
+ const startLiveChild=await page.evaluate(()=>window.liveFixture.a.board.snapshot().scene.get(window.liveFixture.ids.child));await page.evaluate(()=>window.liveFixture.fixture.loseNextAck());q=await livePoint(liveFrame);await page.mouse.move(q.x,q.y);await page.mouse.down();await page.waitForFunction(()=>window.liveFixture.a.snapshot().lease==="held");await page.mouse.move(q.x+70,q.y+30,{steps:4});await page.mouse.up();await page.waitForFunction(()=>window.liveFixture.a.board.snapshot().status==="uncertain");assert.equal(await page.evaluate(()=>window.liveFixture.fixture.commits()),1);
+ await page.getByRole("button",{name:"Retry board operation"}).click();await page.waitForFunction(()=>window.liveFixture.a.board.snapshot().status==="ready");await waitPaint();assert.equal(await page.evaluate(()=>window.liveFixture.fixture.commits()),1);const movedLiveChild=await page.evaluate(()=>window.liveFixture.a.board.snapshot().scene.get(window.liveFixture.ids.child));assert.ok(Math.abs(movedLiveChild.x-startLiveChild.x-70)<1&&Math.abs(movedLiveChild.y-startLiveChild.y-30)<1);
+ const liveWrites=await page.evaluate(()=>window.liveFixture.fixture.calls.filter(c=>c.command.action==="apply").map(c=>c.command));assert.equal(liveWrites.length,2);assert.ok(liveWrites[0].fence>0);assert.equal(liveWrites[1].fence,0);assert.deepEqual(liveWrites[0].operation,liveWrites[1].operation);
+ const oldSize=await page.evaluate(()=>window.liveFixture.a.board.snapshot().scene.get(window.liveFixture.ids.frame));q=await livePoint(liveFrame,true);await page.mouse.move(q.x,q.y);await page.mouse.down();await page.waitForFunction(()=>window.liveFixture.a.snapshot().lease==="held");await page.mouse.move(q.x+30,q.y+20,{steps:3});await page.mouse.up();await page.waitForFunction(()=>window.liveFixture.fixture.commits()===2&&window.liveFixture.a.board.snapshot().status==="ready"&&window.liveFixture.a.snapshot().lease==="none");await waitPaint();const size=await page.evaluate(()=>window.liveFixture.a.board.snapshot().scene.get(window.liveFixture.ids.frame));assert.ok(Math.abs(size.width-oldSize.width-30)<1&&Math.abs(size.height-oldSize.height-20)<1);assert.equal(await page.evaluate(()=>window.liveFixture.a.board.snapshot().scene.get(window.liveFixture.ids.child).x),movedLiveChild.x);
+ q=await livePoint(liveFrame);await page.mouse.move(q.x,q.y);await page.mouse.down();await page.waitForFunction(()=>window.liveFixture.a.snapshot().lease==="held");const pointer=await page.evaluate(()=>window.liveFixture.mounted.snapshot().drag);await page.evaluate(()=>window.liveFixture.fixture.revoke(7));await page.waitForFunction(()=>window.liveFixture.a.snapshot().status==="revoked");await waitPaint();assert.equal(await liveCanvas.evaluate((el,p)=>el.hasPointerCapture(p),pointer),false);await page.mouse.up();assert.equal(await page.evaluate(()=>window.liveFixture.fixture.commits()),2);assert.equal(await page.evaluate(()=>window.liveFixture.mounted.snapshot().stats.drawn),0);assert.deepEqual(await page.evaluate(()=>window.liveFixture.a.snapshot().peers),[]);
+ await page.evaluate(()=>{window.liveFixture.mounted.dispose();window.liveFixture.b.revoke();});assert.equal(await page.locator(".visual-board-prototype").count(),0);
+ assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);console.log("Visual board synthetic live peer cursor/lease move/resize/retry/revoke PASS");await context.close();
 }finally{await browser.close();}

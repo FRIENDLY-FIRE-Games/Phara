@@ -107,16 +107,31 @@ export class StructuralBoardClient {
     if(parentId){const parent=base.scene.get(parentId);if(!parent||!(parent.kind==="frame"||parent.kind==="group"))throw Error("invalid parent");p=deltaLocal({x:center.x-parent.x,y:center.y-parent.y},parent.angle);}
     return {action:"create",id:newId,expectedRevision:0,kind,parentId,geometry:{x:p.x-size[0]/2,y:p.y-size[1]/2,width:size[0],height:size[1],rotation:0}};
   }
-  previewMove(ids:readonly string[],delta:Point):{changes:readonly Change[];scene:SceneIndex}{
-    const base=this.editable();if(!Number.isFinite(delta.x)||!Number.isFinite(delta.y)||!ids.length||ids.length>200)throw Error("invalid selection movement");
-    const selected=new Set(ids);const byID=new Map(base.objects.map(o=>[o.id,o]));const changes:Change[]=[];
+  private targetObjects(base:Base,ids:readonly string[]):readonly BoardObject[]{
+    if(!ids.length||ids.length>200)throw Error("invalid selection movement");const selected=new Set(ids),byID=new Map(base.objects.map(o=>[o.id,o])),targets:BoardObject[]=[];
     for(const object of selected){const current=byID.get(object);if(!current)throw Error("missing selected object");let parent=current.parentId,ancestor=false,depth=0;
       while(parent){if(++depth>MAX_DEPTH)throw Error("invalid hierarchy");if(selected.has(parent)){ancestor=true;break;}parent=byID.get(parent)?.parentId;}
-      if(ancestor)continue;if(!contentKinds.has(current.kind))throw Error("unsupported structural movement");
+      if(ancestor)continue;if(!contentKinds.has(current.kind))throw Error("unsupported structural movement");targets.push(current);
+    }return targets;
+  }
+  // Lease admission resolves only the ancestor-collapsed IDs, without building
+  // a throwaway full spatial scene for a zero-distance preview.
+  transformTargets(ids:readonly string[]):readonly string[]{return this.targetObjects(this.editable(),ids).map(o=>o.id);}
+  previewMove(ids:readonly string[],delta:Point):{changes:readonly Change[];scene:SceneIndex}{
+    const base=this.editable();if(!Number.isFinite(delta.x)||!Number.isFinite(delta.y))throw Error("invalid selection movement");const changes:Change[]=[];
+    for(const current of this.targetObjects(base,ids)){
       const local=deltaLocal(delta,current.parentId?base.scene.get(current.parentId)!.angle:0);
       changes.push({action:"update",id:current.id,expectedRevision:current.revision,kind:current.kind,parentId:current.parentId,geometry:{...current.geometry,x:current.geometry.x+local.x,y:current.geometry.y+local.y}});
     }
     return {changes,scene:applyPreview(base,changes).scene};
+  }
+  // Resize one object around its local origin; descendants retain local
+  // geometry (frame resize is not a scaling transform). Rotated world pointer
+  // delta is converted to the object's axes before validating the full graph.
+  previewResize(id:string,delta:Point):{changes:readonly Change[];scene:SceneIndex}{
+    const base=this.editable(),o=base.objects.find(o=>o.id===id),world=base.scene.get(id);if(!o||!world||!contentKinds.has(o.kind)||!Number.isFinite(delta.x)||!Number.isFinite(delta.y))throw Error("invalid resize");
+    const local=deltaLocal(delta,world.angle),geometry={...o.geometry,width:Math.max(8,o.geometry.width+local.x),height:Math.max(8,o.geometry.height+local.y)};
+    const changes:Change[]=[{action:"update",id,expectedRevision:o.revision,kind:o.kind,parentId:o.parentId,geometry}];return {changes,scene:applyPreview(base,changes).scene};
   }
   async apply(changes:readonly Change[]):Promise<boolean>{
     if(!this.canEdit)return false;const base=this.editable();
