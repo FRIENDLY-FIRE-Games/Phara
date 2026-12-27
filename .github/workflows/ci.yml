@@ -47,6 +47,10 @@ jobs:
           python3 -B deploy/test-deploy-image-identities.py
           bash deploy/test-backup-scratch-compose.sh
 
+      - name: Real isolated Docker image identity retry contract
+        shell: bash
+        run: python3 -B deploy/test-deploy-image-identities-docker.py
+
       - name: Build release (includes TypeScript checks)
         run: |
           source deploy/load/self-hosted-go-cache.sh
