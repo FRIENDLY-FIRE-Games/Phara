@@ -24,7 +24,7 @@ export function setupSettingsPages(loadRegistry:()=>Promise<unknown>,loadAggrega
       teams.classList.toggle("surface", !admin);
       teamsSlot.hidden = admin;
       paintAccountPanelDetails(accountEmail,admin);
-      appearance.show(accountEmail);
+      appearance.show(accountId);
       consoleNav.showAccount(admin,accountId);
     },
     openConsole() { consoleNav.open(); },

@@ -131,6 +131,7 @@ try {
   await resumed.locator("#profile-toggle").click();
   await resumed.locator("#switch-account").click();
   await resumed.locator("#login:not([hidden])").waitFor();
+  assert.equal(await resumed.locator("html").getAttribute("data-theme"),null,"signed-out view must not retain the former account theme");
   assert.equal(await resumed.locator('#login input[name="email"]').inputValue(),"");
   assert.equal(await resumed.locator('#login input[name="password"]').inputValue(),"");
   assert.equal((await resumed.request.get(origin+"/api/auth/session")).status(),401);

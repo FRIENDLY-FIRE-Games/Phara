@@ -35,7 +35,7 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
                   <label class="theme-option"><input type="radio" name="theme" value="light"><span class="theme-preview theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span><strong>Светлая</strong></label>
                   <label class="theme-option"><input type="radio" name="theme" value="system"><span class="theme-preview theme-preview-system" aria-hidden="true"><i></i><i></i><i></i></span><strong>Как в системе</strong></label>
                 </fieldset>
-                <p id="appearance-status" role="status" class="muted"></p>
+                <p id="appearance-status" role="status" class="muted"></p><button id="appearance-reset" type="button" class="button-quiet" disabled>Сбросить тему</button>
               </section>
             </section>
 <section id="shortcuts-view" class="standalone-view personal-view" hidden>
