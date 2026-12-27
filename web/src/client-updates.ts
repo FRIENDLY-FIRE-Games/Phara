@@ -8,11 +8,12 @@ const progressLabels = {
   downloading: "Скачиваем обновление…",
   retrying: "Связь прервалась. Восстанавливаем загрузку…",
   verifying: "Проверяем целостность и подпись пакета…",
+  caching: "Сохраняем проверенный пакет для следующего обновления…",
   ready: "Пакет проверен. Всё готово к установке.",
   installing: "Запускаем системный установщик…",
 } as const;
 type Stage = keyof typeof progressLabels;
-type InstallProgress = { stage: Stage; received?: number; total?: number };
+type InstallProgress = { stage: Stage; received?: number; total?: number; mode?: "full" | "delta"; fallback?: string; cache?: "saved" | "unavailable" };
 function progressEvent(value: unknown): value is InstallProgress {
   if (!value || typeof value !== "object") return false;
   const stage = (value as InstallProgress).stage;
@@ -109,7 +110,11 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
   }
   function showProgress(progress: InstallProgress) {
     progressStage = progress.stage;
-    setStatus(progressLabels[progress.stage]);
+    const reasons: Record<string,string> = {"cache-missing":"нет сохранённого пакета","cache-invalid":"кэш не прошёл проверку","cache-unavailable":"кэш недоступен","map-missing":"нет карты обновления","map-invalid":"карта не прошла проверку","insufficient-reuse":"недостаточно совпадений","range-failed":"не удалось скачать части","delta-failed":"частичное обновление недоступно"};
+    const mode = progress.mode === "delta" ? "Частичное обновление" : progress.mode === "full" ? "Полное обновление" : "";
+    const reason = progress.mode === "full" && typeof progress.fallback === "string" && Object.hasOwn(reasons,progress.fallback) ? ` (${reasons[progress.fallback]})` : "";
+    const cache = progress.cache === "saved" ? " Пакет сохранён для следующего обновления." : progress.cache === "unavailable" ? " Пакет не сохранён: следующее обновление может быть полным." : "";
+    setStatus(`${mode ? mode + reason + ". " : ""}${progressLabels[progress.stage]}${cache}`);
     const {received,total} = progress;
     const determinate = (progress.stage === "downloading" || progress.stage === "retrying") && typeof received === "number" && typeof total === "number" &&
       Number.isSafeInteger(received) && Number.isSafeInteger(total) && total > 0 && received >= 0 && received <= total;
@@ -119,7 +124,7 @@ export function setupClientUpdates(api: API, canInstall: () => Promise<boolean>)
         meter.max = total;
         meter.value = received;
         const percent = Math.floor(received / total * 100);
-        label.textContent = `${percent}% · ${byteLabel(received)} / ${byteLabel(total)}`;
+        label.textContent = `${percent}% · ${byteLabel(received)} / ${byteLabel(total)}${mode ? " по сети" : ""}`;
         meter.setAttribute("aria-valuetext",label.textContent);
       } else {
         meter.removeAttribute("value");
