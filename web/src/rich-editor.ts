@@ -160,7 +160,7 @@ function showRichHelp(actions:RichEditorActions){
  document.body.append(dialog);dialog.addEventListener("close",()=>dialog.remove(),{once:true});dialog.showModal();close.focus();
 }
 
-type ToolbarOptions={profile?:RichEditorProfile;actions?:RichEditorActions;tableTools?:HTMLElement};
+type ToolbarOptions={profile?:RichEditorProfile;actions?:RichEditorActions;tableTools?:HTMLElement;emojiHost?:HTMLElement};
 export function mountRichToolbar(host:HTMLElement,getEditor:()=>Editor|undefined,options:ToolbarOptions={}){
  const actions=options.actions??{},profile=options.profile??"document";const main=document.createElement("div");main.className="rich-toolbar-main";host.classList.add("rich-toolbar");host.setAttribute("role","toolbar");
  const tableTools=options.tableTools;host.replaceChildren(main,...(tableTools?[tableTools]:[]));
@@ -173,9 +173,10 @@ export function mountRichToolbar(host:HTMLElement,getEditor:()=>Editor|undefined
  const type=dropdown("Тип текста","paragraph",["paragraph","heading1","heading","heading3","heading4","heading5","heading6"],"textType");type.classList.add("rich-text-type");const typeLabel=document.createElement("span");typeLabel.className="rich-type-label";typeLabel.textContent="Текст";type.insertBefore(typeLabel,type.lastChild);
  const palette=(mark:"textStyle"|"highlight",label:string)=>{const button=makeButton(label,mark==="textStyle"?"color":"highlight");button.dataset.format=mark;button.append(icon("chevron"));button.setAttribute("aria-haspopup","listbox");button.setAttribute("aria-expanded","false");bindings.push({button,availability:()=>true});button.onclick=()=>{const editor=getEditor();if(editor?.isEditable){if(button.getAttribute("aria-expanded")==="true")floatingClose?.();else openColors(button,editor,mark);}};return button;};
  if(profile==="message"){
-  group(action("bold"),action("italic"),action("underline"),dropdown("Дополнительно","more",["strike","code","quote","codeBlock","clear"],"more"));
+  group(action("bold"),action("italic"),action("underline"),action("strike"),action("code"),action("quote"),dropdown("Дополнительно","more",["codeBlock","clear"],"more"));
   group(action("bulletList"),action("orderedList"));
-  group(...(actions.mentionPerson?[action("mentionPerson")]:[]),...(actions.openLink?[action("link")]:[]),...(actions.pickEmoji?[action("emoji")]:[]));
+  group(...(actions.mentionPerson?[action("mentionPerson")]:[]),...(actions.openLink?[action("link")]:[]),...(actions.pickEmoji&&!options.emojiHost?[action("emoji")]:[]));
+  if(actions.pickEmoji&&options.emojiHost)options.emojiHost.append(action("emoji"));
  }else if(profile==="compact"){
   group(action("bold"),action("italic"),action("underline"),dropdown("Дополнительно","more",["strike","code","clear","quote","heading","codeBlock"],"more"));
   group(action("bulletList"),action("orderedList"),action("checklist"));
@@ -188,9 +189,9 @@ export function mountRichToolbar(host:HTMLElement,getEditor:()=>Editor|undefined
  group(action("undo"),action("redo"),dropdown("Вставить","plus",["quote","codeBlock","horizontalRule","table","checklist",...(actions.uploadImage?["image"]:[]),...(actions.openLink?["link"]:[]),...(actions.mentionPerson?["mentionPerson"]:[]),...(actions.mentionTask?["mentionTask"]:[]),"emoji",...(actions.createChildPage?["childPage"]:[])],"insert"),action("help"));
  }
  if(tableTools)for(const button of tableTools.querySelectorAll<HTMLButtonElement>("button[data-format]")){const command=commandMap.get(button.dataset.format!);if(command){bindings.push({button,command});const click=()=>{const editor=getEditor();if(editor)runCommand(command,editor,actions);refresh();};button.addEventListener("click",click);unlisten.push(()=>button.removeEventListener("click",click));}}
- const pointer=(event:PointerEvent)=>{if(event.target instanceof Element&&event.target.closest("button"))event.preventDefault();};host.addEventListener("pointerdown",pointer);
+ const pointer=(event:PointerEvent)=>{if(event.target instanceof Element&&event.target.closest("button"))event.preventDefault();};host.addEventListener("pointerdown",pointer);options.emojiHost?.addEventListener("pointerdown",pointer);
  function refresh(){const target=getEditor();const editor=target&&!target.isDestroyed?target:undefined;if(bound!==editor){bound?.off("transaction",refresh);bound?.off("destroy",refresh);bound=editor;bound?.on("transaction",refresh);bound?.on("destroy",refresh);}for(const {button,command,availability} of bindings){button.disabled=!editor||!editor.isEditable||Boolean(command&&!enabled(command,editor,actions))||Boolean(availability&&!availability());if(command?.active)button.setAttribute("aria-pressed",String(Boolean(editor&&command.active(editor))));}const level=editor?.isActive("heading")?editor.getAttributes("heading").level:undefined;typeLabel.textContent=level?`H${level}`:"Текст";type.title=level?`Заголовок ${level}`:"Обычный текст";if(!editor?.isEditable)floatingClose?.();}
- refresh();return {refresh,destroy(){floatingClose?.();bound?.off("transaction",refresh);bound?.off("destroy",refresh);bound=undefined;unlisten.forEach(remove=>remove());host.removeEventListener("pointerdown",pointer);main.remove();}};
+ refresh();return {refresh,destroy(){floatingClose?.();bound?.off("transaction",refresh);bound?.off("destroy",refresh);bound=undefined;unlisten.forEach(remove=>remove());host.removeEventListener("pointerdown",pointer);options.emojiHost?.removeEventListener("pointerdown",pointer);main.remove();}};
 }
 
 function slashQuery(view:EditorView):{from:number;to:number;query:string}|undefined{

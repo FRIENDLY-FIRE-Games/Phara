@@ -203,7 +203,7 @@ async function run(){
       if(preview)await preview();
     }catch(error){console.error("Drag failure",{from:box,target:{x,y},state:(await readState()).dragging,renderer:JSON.stringify(await pointerDiagnostics())});throw error;}finally{await shell.mouse.up();await origin.dispose();}
   }
-  const topGrip=id=>shell.locator(`#tab-strip [data-tab-id="${id}"] .tab-grip`);
+  const topGrip=id=>shell.locator(`#tab-strip [data-tab-id="${id}"] .tab-select[data-dock-tab]`);
   // Reproduce a queued native hover after pointerdown through Chromium input,
   // not dispatchEvent. The real held move must revive the same startup token;
   // with no held move it must time out, with no tab/layout mutation.
@@ -247,7 +247,7 @@ async function run(){
   }catch(error){console.error("Ambiguous release failure",JSON.stringify(await pointerDiagnostics()));throw error;}finally{await ambiguousOrigin.dispose();}
   await cdp.detach();
   // A normal click still opens the layout menu, without moving or closing a tab.
-  await topGrip(secondTab.id).click();await shell.locator("#layout-panel:not([hidden])").waitFor();await shell.keyboard.press("Escape");
+  await topGrip(secondTab.id).click();await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#layout-panel").isVisible(),false);await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator("#layout-panel:not([hidden])").waitFor();await shell.keyboard.press("Escape");
   await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
   console.log("PASS native queued unheld startup recovery/timeout and normal grip click");
   // Escape cancels a real held gesture and restores guests/window movement.
@@ -330,14 +330,14 @@ async function run(){
   await shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-undock`).click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
   assert.equal(await guestEval(second.id,"window.__dirty"),true);await guestEval(second.id,"window.__dirty=false");
   docked=await dockEdge("right");await assertBounds(docked);
-  const topBox=await shell.locator("#tab-strip").boundingBox();await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-grip`),topBox.x+topBox.width-10,topBox.y+topBox.height/2);
+  const topBox=await shell.locator("#tab-strip").boundingBox();await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-select[data-dock-tab]`),topBox.x+topBox.width-10,topBox.y+topBox.height/2);
   await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
   for(const edge of ["top","bottom"]){
     console.log(`Docking ${edge} and dragging back to the primary pane`);
     docked=await dockEdge(edge);await assertBounds(docked);
     const targetPane=docked.panes.find(p=>p.primary),rect=targetPane.content;
     // Drop in the centre of the primary pane to merge the groups (not close either document).
-    await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-grip`),rect.x+rect.width/2,rect.y+rect.height/2,async()=>assert.match(await shell.locator("#drop-preview").textContent(),/Объединить/));
+    await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-select[data-dock-tab]`),rect.x+rect.width/2,rect.y+rect.height/2,async()=>assert.match(await shell.locator("#drop-preview").textContent(),/Объединить/));
     await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
   }
   await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator('[data-dock-placement="right"]').click();

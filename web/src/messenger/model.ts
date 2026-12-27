@@ -5,12 +5,23 @@ export type Preferences = { version: number; categories: Category[]; directOrder
 export type Session = { accountId: number; serverScope: string; platformAdmin: boolean; capabilities: string[] };
 const TEXT = "default-text", VOICE = "default-voice";
 export const defaultCategories = (): Category[] => [{id:TEXT,name:"Каналы",collapsed:false,channelIds:[]},{id:VOICE,name:"Голосовые",collapsed:false,channelIds:[]}];
+// Old clients and the server use two reserved placement buckets. Untouched
+// buckets are not user-facing categories; renamed categories remain intact.
+export function isUngrouped(cat:Category){return defaultCategories().some(value=>value.id===cat.id&&value.name===cat.name);}
+export function ungroupedDestination(p:Preferences,kind:Channel["kind"]){return p.categories.find(cat=>isUngrouped(cat)&&cat.id===(kind==="voice"?VOICE:TEXT))?.id??p.categories.find(isUngrouped)?.id;}
 export const emptyPreferences = (): Preferences => ({version:0,categories:defaultCategories(),directOrder:[]});
 export function reconcile(preferences: Preferences, channels: readonly Channel[]): Preferences {
   const joined = new Map(channels.filter(c=>c.member).map(c=>[c.id,c]));
   const seen = new Set<string>(), categoryIDs = new Set<string>();
   const categories: Category[] = [];
-  for (const cat of preferences.categories) {
+  const originalIDs=new Set<string>(),reserved=new Set(preferences.categories.map(cat=>cat.id));
+  for (const source of preferences.categories) {
+    if(originalIDs.has(source.id))continue;originalIDs.add(source.id);
+    let cat=source;
+    // A formerly renamed reserved bucket was a real user category. Keep
+    // its name, order, collapse state and placements under a stable alias,
+    // freeing the reserved bucket for uncategorized channels on next save.
+    if(defaultCategories().some(value=>value.id===source.id)&&!isUngrouped(source)){let id=`legacy-${source.id}`,n=1;while(reserved.has(id))id=`legacy-${source.id}-${n++}`;reserved.add(id);cat={...source,id};}
     if (categoryIDs.has(cat.id)) continue;
     categoryIDs.add(cat.id);
     const channelIds = cat.channelIds.filter(id=>{
