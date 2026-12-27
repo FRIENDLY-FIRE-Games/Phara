@@ -28,29 +28,45 @@ def archive(path, kind, style='oci', change=None, extra=()):
         change(config)
     raw = encoded(config); sha = hashlib.sha256(raw).hexdigest()
     name = 'blobs/sha256/'+sha if style == 'oci' else sha+'.json'
-    layer = 'blobs/sha256/'+'c'*64 if style == 'oci' else 'layer/layer.tar'
-    manifest = [{'RepoTags':[m.REPOS[kind]+':'+COMMIT],'Config':name,'Layers':[layer]}]
+    payload = b'synthetic layer payload'
+    layer_sha = hashlib.sha256(payload).hexdigest()
+    layer = 'blobs/sha256/'+layer_sha if style == 'oci' else 'layer/layer.tar'
+    tag = m.REPOS[kind]+':'+COMMIT
+    manifest = [{'RepoTags':[tag],'Config':name,'Layers':[layer]}]
+    entries = [(name,raw),(layer,payload),('manifest.json',encoded(manifest))]
+    if style == 'oci':
+        config_ref = {'mediaType':'application/vnd.oci.image.config.v1+json','digest':'sha256:'+sha,'size':len(raw)}
+        layer_ref = {'mediaType':'application/vnd.oci.image.layer.v1.tar','digest':'sha256:'+layer_sha,'size':len(payload)}
+        manifest_doc = {'schemaVersion':2,'mediaType':m.OCI_MANIFEST,'config':config_ref,'layers':[layer_ref]}
+        oci_raw=encoded(manifest_doc); oci_sha=hashlib.sha256(oci_raw).hexdigest()
+        index_ref={'mediaType':m.OCI_MANIFEST,'digest':'sha256:'+oci_sha,'size':len(oci_raw),
+                   'annotations':{'io.containerd.image.name':'docker.io/library/'+tag,'org.opencontainers.image.ref.name':COMMIT}}
+        entries += [('blobs/sha256/'+oci_sha,oci_raw),('index.json',encoded({'schemaVersion':2,'manifests':[index_ref]}))]
     with tarfile.open(path,'w:gz') as f:
-        # Both manifest-after-config and legacy shape are exercised.
-        for entry, content in ((name,raw),(layer,b'synthetic layer payload'),('manifest.json',encoded(manifest)),*extra):
+        for entry, content in (*entries,*extra):
             info=tarfile.TarInfo(entry);info.size=len(content);f.addfile(info,io.BytesIO(content))
     return m.archive_hash(path)[0]
 
 
 class FakeDocker:
     def __init__(self, records):
-        self.records=records;self.images={};self.calls=[];self.fail_list=False;self.wrong_after_load=False
+        self.records=records;self.images={};self.calls=[];self.fail_list=False;self.wrong_after_load=False;self.containerd=False;self.descriptors={}
     def __call__(self,args,**kwargs):
         self.calls.append(args)
         op=args[2]
         if op=='inspect':
             tag=args[-1]
+            if args[-2]=='{{json .Descriptor}}':
+                return types.SimpleNamespace(returncode=0,stdout=encoded(self.descriptors.get(tag))) if tag in self.images else types.SimpleNamespace(returncode=1,stdout=b'')
             return types.SimpleNamespace(returncode=0,stdout=encoded(self.images[tag])) if tag in self.images else types.SimpleNamespace(returncode=1,stdout=b'')
         if op=='ls':
             return types.SimpleNamespace(returncode=1 if self.fail_list else 0,stdout=b'')
         if op=='load':
             kind=next(k for k,v in m.ARCHIVES.items() if Path(args[-1]).name==v)
             row=self.records[kind];self.images[row['tag']]=dict(row['identity'])
+            if self.containerd:
+                self.images[row['tag']]['id']=row['manifest']['digest']
+                self.descriptors[row['tag']]=dict(row['manifest'])
             if self.wrong_after_load:self.images[row['tag']]['revision']='wrong'
             return types.SimpleNamespace(returncode=0,stdout=b'')
         raise AssertionError('unexpected command')
@@ -69,6 +85,57 @@ class ImageTests(unittest.TestCase):
         records=self.derive();docker=FakeDocker(records);docker.images={v['tag']:v['identity'] for v in records.values()}
         m.ensure(self.stage,COMMIT,docker);self.assertEqual(docker.loads(),[])
         self.assertEqual(len([a for a in docker.calls if a[2]=='inspect']),4)
+    def test_containerd_exact_manifest_address_reuse_and_load(self):
+        # Both source archives use a modern OCI index, independently hashed.
+        self.backup=archive(self.stage/m.ARCHIVES['backup'],'backup','oci')
+        records=self.derive();docker=FakeDocker(records);docker.containerd=True
+        m.ensure(self.stage,COMMIT,docker);self.assertEqual(len(docker.loads()),2)
+        for row in records.values():
+            self.assertNotEqual(row['manifest']['digest'],row['identity']['id'])
+            self.assertEqual(docker.images[row['tag']]['id'],row['manifest']['digest'])
+        docker.calls=[];m.ensure(self.stage,COMMIT,docker);self.assertEqual(docker.loads(),[])
+        row=records['app'];tag=row['tag']
+        for field,bad in [('digest','sha256:'+'f'*64),('size',999),('mediaType','application/vnd.oci.image.index.v1+json')]:
+            docker.descriptors[tag]={**row['manifest'],field:bad}
+            with self.assertRaisesRegex(m.Invalid,'existing deployment image identity mismatch'):m.ensure(self.stage,COMMIT,docker)
+            self.assertEqual(docker.loads(),[])
+        docker.descriptors.pop(tag)
+        with self.assertRaises(m.Invalid):m.ensure(self.stage,COMMIT,docker)
+        docker.descriptors[tag]={**row['manifest']}
+        # Exact descriptor alone is not enough if ID or ordered diff IDs differ.
+        docker.images[tag]['id']='sha256:'+'f'*64
+        with self.assertRaises(m.Invalid):m.ensure(self.stage,COMMIT,docker)
+        docker.images[tag]['id']=row['manifest']['digest'];docker.images[tag]['diffIds']=['sha256:'+'e'*64]
+        with self.assertRaises(m.Invalid):m.ensure(self.stage,COMMIT,docker)
+
+    def test_oci_manifest_reference_must_bind_config_and_layer_bytes(self):
+        path=self.stage/m.ARCHIVES['app']
+        with tarfile.open(path,'r:gz') as archive:
+            members={entry.name:archive.extractfile(entry).read() for entry in archive}
+        index=json.loads(members['index.json']);ref=index['manifests'][0]
+        manifest_path=m.blob_path(ref['digest']);doc=json.loads(members[manifest_path])
+        for case in ('missing-index','bad-index','multiple-index','manifest-digest','descriptor-size','wrong-config','wrong-layer','layer-content'):
+            changed=dict(members);edited_index=json.loads(members['index.json']);edited_doc=json.loads(members[manifest_path])
+            if case=='missing-index': del changed['index.json']
+            elif case=='bad-index': changed['index.json']=b'null'
+            elif case=='multiple-index':
+                edited_index['manifests'].append(edited_index['manifests'][0]);changed['index.json']=encoded(edited_index)
+            elif case=='manifest-digest': changed[manifest_path]+=b' '
+            elif case=='descriptor-size':
+                edited_index['manifests'][0]['size']+=1;changed['index.json']=encoded(edited_index)
+            elif case in ('wrong-config','wrong-layer'):
+                if case=='wrong-config':edited_doc['config']['digest']='sha256:'+'e'*64
+                else:edited_doc['layers'][0]['digest']='sha256:'+'e'*64
+                new=encoded(edited_doc); digest='sha256:'+hashlib.sha256(new).hexdigest()
+                del changed[manifest_path];changed[m.blob_path(digest)]=new
+                edited_index['manifests'][0].update(digest=digest,size=len(new));changed['index.json']=encoded(edited_index)
+            else:changed[m.blob_path(doc['layers'][0]['digest'])]+=b'x'
+            with tarfile.open(path,'w:gz') as archive:
+                for name,data in changed.items():
+                    info=tarfile.TarInfo(name);info.size=len(data);archive.addfile(info,io.BytesIO(data))
+            with self.subTest(case=case),self.assertRaises(m.Invalid):
+                m.derive_image(path,'app',COMMIT,m.archive_hash(path)[0])
+
     def test_only_missing_verified_after_load(self):
         records=self.derive();docker=FakeDocker(records);docker.images[records['app']['tag']]=records['app']['identity']
         m.ensure(self.stage,COMMIT,docker);self.assertEqual(len(docker.loads()),1)
