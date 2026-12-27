@@ -17,20 +17,13 @@
       </div>
       <section id="boot-retry" hidden aria-live="polite"><p>Нет связи с сервером. Восстановим рабочее пространство, когда подключение появится.</p><button id="boot-retry-button" type="button">Повторить подключение</button></section>
       <div id="auth-layout" class="auth-layout" hidden>
-        <aside class="auth-brand" aria-label="Phara">
-          <div class="wordmark" role="img" aria-label="Phara"><span class="brand-mark" aria-hidden="true"></span>hara</div>
-          <div class="auth-brand-copy">
-            <p class="eyebrow">FRIENDLY FIRE Games</p>
-            <p class="auth-statement">Рабочее пространство команды</p>
-          </div>
-        </aside>
         <div class="auth-main" id="workspace-main" tabindex="-1">
           <div class="auth-card">
             <div class="auth-mobile-brand wordmark" role="img" aria-label="Phara"><span class="brand-mark" aria-hidden="true"></span>hara</div>
             <p id="status" role="status"></p>
             <p id="auth-message" class="feedback" role="status" aria-live="polite"></p>
             <form id="login" hidden>
-              <h1>Вход в Phara</h1>
+              <h1>Вход</h1>
               <label>Электронная почта <input name="email" type="email" autocomplete="username" maxlength="254" required></label>
               <label>Пароль <input name="password" type="password" autocomplete="current-password" maxlength="1024" required></label>
               <label class="checkbox remember-me"><input name="rememberMe" type="checkbox"> Запомнить меня</label>
@@ -206,11 +199,11 @@
           <div id="app-feedback"></div>
           <div id="account-main" class="app-main" tabindex="-1">
             <section id="service-launcher" aria-labelledby="service-launcher-title" hidden>
-              <div class="service-launcher-content"><h1 id="service-launcher-title">Приложения</h1><p>Выберите сервис для работы</p><div id="service-tiles" class="service-tiles"></div></div>
+              <div class="service-launcher-content"><h1 id="service-launcher-title">Приложения</h1><div id="service-tiles" class="service-tiles"></div></div>
             </section>
             <section id="spaces-directory" class="standalone-view" hidden>
               <div class="view-heading">
-                <div><h1>Все разделы</h1><p class="view-description">Выберите пространство или создайте новое.</p></div>
+                <div><h1>Все разделы</h1></div>
               </div>
               <section class="surface space-directory">
                 <div class="space-directory-tools">
@@ -234,39 +227,34 @@
                 <div id="space-emoji-presets" class="space-emoji-presets" aria-label="Стандартные эмодзи"></div>
                 <button type="button" class="button-quiet" id="space-emoji-picker-button" aria-expanded="false" aria-haspopup="dialog">☺ Все эмодзи</button>
                 <label>Свой эмодзи <span class="space-emoji-custom"><span id="space-emoji-preview" aria-hidden="true">📁</span><input id="space-emoji-input" maxlength="64" placeholder="Вставьте эмодзи" autocomplete="off" spellcheck="false"></span></label>
-                <small>Выберите готовый эмодзи или вставьте свой из клавиатуры.</small>
+
                 <div class="space-emoji-actions"><button type="button" class="button-quiet" id="space-emoji-reset">По умолчанию</button><button type="button" class="button-quiet" id="space-emoji-cancel">Отмена</button><button type="submit">Сохранить</button></div>
                 <p id="space-emoji-status" role="status"></p>
               </form>
             </dialog>
             <section id="overview-view" class="standalone-view overview-view">
               <div class="overview-heading">
-                <p class="eyebrow">Рабочее пространство</p>
                 <h1 id="workspace-name">Обзор</h1>
-                <p class="view-description">Откройте документы команды, свои задачи или подключение внешних инструментов.</p>
+
               </div>
               <section class="overview-modules" aria-labelledby="modules-heading">
                 <h2 id="modules-heading">Быстрый переход</h2>
                 <div class="module-grid">
                   <button class="module-card" type="button" data-open-view="documents">
                     <span class="module-icon icon icon-doc" aria-hidden="true"></span>
-                    <span class="module-copy"><strong>Документы</strong><small>Папки, инструкции и совместное редактирование</small></span>
-                    <span class="module-arrow" aria-hidden="true">↗</span>
+                    Документы
                   </button>
                   <button class="module-card" type="button" data-open-view="tasks" data-task-feature hidden>
                     <span class="module-icon icon icon-task" aria-hidden="true"></span>
-                    <span class="module-copy"><strong>Задачи</strong><small>Назначения, сроки и доска по статусам</small></span>
-                    <span class="module-arrow" aria-hidden="true">↗</span>
+                    Задачи
                   </button>
                   <button class="module-card" type="button" data-open-view="account-settings">
                     <span class="module-icon icon icon-terminal" aria-hidden="true"></span>
-                    <span class="module-copy"><strong>Подключения CLI</strong><small>Доступ для внешних агентов и автоматизации</small></span>
-                    <span class="module-arrow" aria-hidden="true">↗</span>
+                    Подключения CLI
                   </button>
                   <button class="module-card" type="button" data-open-view="settings">
                     <span class="module-icon icon icon-grid" aria-hidden="true"></span>
-                    <span class="module-copy"><strong>Настройки пространства</strong><small>Доступ, управление и команды</small></span>
-                    <span class="module-arrow" aria-hidden="true">↗</span>
+                    Настройки пространства
                   </button>
                 </div>
               </section>
@@ -279,7 +267,7 @@
               </section>
             </section>
             <section id="task-notifications-view" class="standalone-view task-notification-page" data-notification-surface="page" hidden>
-              <div class="view-heading"><div><h1>Уведомления</h1><p class="view-description">Назначения, комментарии, упоминания и сроки задач.</p></div></div>
+              <div class="view-heading"><div><h1>Уведомления</h1></div></div>
               <section class="task-notification-surface" aria-label="Уведомления о задачах">
                 <div class="task-notification-toolbar">
                   <label class="checkbox"><input id="task-notification-filter" type="checkbox" data-notification-filter> Только непрочитанные</label>
@@ -294,7 +282,6 @@
             <section id="tasks-view" class="standalone-view" hidden>
               <div class="view-heading">
                 <div class="task-heading-copy">
-                  <p class="task-context" id="task-space-context">Рабочее пространство</p>
                   <h1>Задачи</h1>
                 </div>
                 <div class="action-row">
@@ -737,10 +724,10 @@
               </form>
             </dialog>
             <section id="profile-view" class="standalone-view personal-view" hidden>
-              <div class="view-heading"><div><h1>Профиль</h1><p class="view-description">Информация о вашей учётной записи.</p></div></div>
+              <div class="view-heading"><div><h1>Профиль</h1></div></div>
               <section class="surface profile-card" aria-label="Ваш профиль">
-                <div class="profile-card-identity"><span id="profile-avatar" class="avatar profile-avatar" aria-hidden="true"></span><div><h2 id="profile-display-name"></h2><p id="profile-handle" class="muted"></p><span id="profile-email" hidden></span><p id="profile-role" class="muted"></p></div></div>
-                <dl class="profile-details"><div><dt>Электронная почта</dt><dd id="profile-email-detail"></dd></div><div><dt>Роль</dt><dd id="profile-role-detail"></dd></div></dl>
+                <div class="profile-card-identity"><span id="profile-avatar" class="avatar profile-avatar" aria-hidden="true"></span><div><h2 id="profile-display-name"></h2><p id="profile-handle" class="muted"></p><span id="profile-email" hidden></span></div></div>
+                <dl class="profile-details"><div><dt>Электронная почта</dt><dd id="profile-email-detail"></dd></div><div><dt>Роль</dt><dd id="profile-role"></dd></div></dl>
                 <div id="profile-editing" hidden>
                   <form id="profile-identity-form">
                     <label>Отображаемое имя <input name="displayName" maxlength="160" required autocomplete="nickname"></label>
@@ -761,7 +748,7 @@
               </section>
             </section>
             <section id="account-settings-view" class="standalone-view personal-view" hidden>
-              <div class="view-heading"><div><h1>Настройки аккаунта</h1><p class="view-description">Личные подключения, приложения и обновления.</p></div></div>
+              <div class="view-heading"><div><h1>Настройки аккаунта</h1></div></div>
               <div class="personal-settings-stack">
                 <section class="surface" id="account-settings">
                   <h2>Подключения к аккаунту</h2>
@@ -774,7 +761,7 @@
                   </section>
                   <details id="cli-connections">
                     <summary>Подключения CLI</summary>
-                    <p class="task-note">Внешние агенты и скрипты работают с Phara через CLI или HTTP API. Встроенный агент пока не используется.</p>
+                    <p class="task-note">CLI и HTTP API для внешних инструментов.</p>
                     <p id="cli-connections-status" role="status"></p>
                     <ul id="cli-connection-list"></ul>
                   </details>
@@ -794,7 +781,7 @@
               </div>
             </section>
             <section id="appearance-view" class="standalone-view personal-view" hidden>
-              <div class="view-heading"><div><h1>Внешний вид</h1><p class="view-description">Настройте оформление Phara.</p></div></div>
+              <div class="view-heading"><div><h1>Внешний вид</h1></div></div>
               <section class="surface">
                 <h2>Цветовая тема</h2>
                 <p class="muted">Выбор сохраняется на этом устройстве для вашего аккаунта.</p>
@@ -807,11 +794,11 @@
               </section>
             </section>
             <section id="settings-view" class="standalone-view" hidden>
-              <div class="view-heading"><div><h1>Настройки пространства</h1><p class="view-description">Управление выбранным пространством и командами.</p></div></div>
+              <div class="view-heading"><div><h1>Настройки пространства</h1></div></div>
               <div class="settings-grid">
                 <p id="space-settings-unavailable" class="surface muted">Нет доступных настроек выбранного пространства.</p>
                 <section id="space-settings" class="surface" hidden>
-                  <h3>Настройки пространства</h3>
+                  <h3>Доступ и параметры</h3>
                   <p id="space-owner"></p>
                    <details class="secondary-group"><summary>Часовой пояс</summary>
                    <form id="space-time-zone">
