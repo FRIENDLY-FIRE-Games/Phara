@@ -135,6 +135,16 @@ with open('.messenger.env','w') as f:
     for k,v in values.items(): f.write(f'{k}={v}\n')
 PY
 chmod 600 .messenger.env
+# An inherited flag cannot activate uploads; explicit opt-in requires verified
+# *local* probe/DB volume topology before any service changes.
+: > "$MOCK_LOG"
+PHARA_MESSENGER_ATTACHMENTS_ENABLED=true bash deploy/messenger-vps.sh prepare
+! grep -q '^volume inspect' "$MOCK_LOG"
+printf 'PHARA_MESSENGER_ATTACHMENTS_ENABLED=true\n' >> .messenger.env
+: > "$MOCK_LOG"
+if bash deploy/messenger-vps.sh prepare; then exit 1;fi
+! grep -Eq 'up .*messenger-postgres|run .*messenger-migrate' "$MOCK_LOG"
+sed -i '/^PHARA_MESSENGER_ATTACHMENTS_ENABLED=/d' .messenger.env
 : > "$MOCK_LOG"
 bash deploy/messenger-vps.sh prepare
 [[ ! -e .messenger.enabled && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile" ]]

@@ -118,8 +118,8 @@ func TestM007VoiceSocialHTTPAndWebSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version int
-	if err = db.QueryRow(ctx, `SELECT max(version) FROM messenger_schema_migrations`).Scan(&version); err != nil || version != 7 {
-		t.Fatal("M007 not applied", version, err)
+	if err = db.QueryRow(ctx, `SELECT max(version) FROM messenger_schema_migrations`).Scan(&version); err != nil || version != schemaVersion {
+		t.Fatal("current messenger migration sequence not applied", version, err)
 	}
 	room, err := store.CreateChannel(ctx, 1, channelInput{Kind: "voice", Visibility: "private", Name: "Voice social fixture"})
 	if err != nil {
