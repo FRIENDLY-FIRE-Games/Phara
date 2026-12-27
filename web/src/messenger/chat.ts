@@ -24,7 +24,7 @@ const transient=(error:unknown)=>!(error instanceof MessengerError)||error.statu
 export function setupMessengerChat(options:MessengerChatOptions){
   const {host,request}=options;host.classList.remove("messenger-empty","messenger-channel-placeholder");host.classList.add("messenger-chat-host");
   const header=document.createElement("div"),connection=document.createElement("span"),older=button("Загрузить предыдущие",()=>void loadOlder()),retry=button("Повторить",()=>void snapshot());
-  header.className="messenger-chat-status";connection.setAttribute("role","status");connection.className="messenger-chat-connection";older.className=retry.className="messenger-chat-small";older.hidden=retry.hidden=true;const searchButton=options.searchButton;searchButton.hidden=true;searchButton.addEventListener("click",()=>interactions.openSearch(searchButton));header.append(connection,older,retry);
+  header.className="messenger-chat-status";connection.setAttribute("role","status");connection.className="messenger-chat-connection visually-hidden";older.className=retry.className="messenger-chat-small";older.hidden=retry.hidden=true;const searchButton=options.searchButton;searchButton.hidden=true;searchButton.addEventListener("click",()=>interactions.openSearch(searchButton));header.append(connection,older,retry);
   const empty=document.createElement("div");empty.className="messenger-chat-empty";empty.textContent="Сообщений пока нет";empty.hidden=true;
   const newer=button("К последним сообщениям",()=>void jumpLatest());newer.className="messenger-new-messages";newer.hidden=true;
   const composeHost=document.createElement("div"),liveNote=document.createElement("p");composeHost.className="messenger-compose-host";liveNote.className="messenger-chat-note";liveNote.setAttribute("role","status");
@@ -45,7 +45,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
   const receiptsEnabled=()=>!!identity?.capabilities.includes("receipts-v1");
   const interactions=setupInteractionUI({request,emojiAPI:options.emojiAPI,channel:()=>channel?.id,people:()=>people,account:()=>identity?.accountId,onReceived:list=>receipts?.received(list),onJump:m=>void jumpToMessage(m),onReaction:id=>refreshStatus([id]),onError:e=>channel?messageFailure(e,channel.id):true,note});
   function alive(token:number,id:string){return generation===token&&channel?.id===id&&!controller?.signal.aborted;}
-  function status(text:string){connection.textContent=text;}
+  function status(text:string,quiet=false){connection.classList.toggle("visually-hidden",quiet||!text);if(connection.textContent!==text)connection.textContent=text;}
   function note(text:string){liveNote.textContent=text;window.clearTimeout(noteTimer);noteTimer=window.setTimeout(()=>liveNote.textContent="",6000);}
   function updateNewer(){newer.hidden=!tailDetached&&!newBelow;newer.textContent=newBelow?`Новые сообщения (${newBelow>99?"99+":newBelow})`:"К последним сообщениям";}
   function userLabel(author:number){return personName(people.get(author),author===identity?.accountId?"Вы":"Пользователь недоступен");}
@@ -182,12 +182,12 @@ export function setupMessengerChat(options:MessengerChatOptions){
         if(typeof event.data!=="string"||event.data.length>4_500_000)throw Error("message frame");const frame=JSON.parse(event.data);
         if(frame.channelId!==id)throw Error("channel mismatch");
         if(frame.type==="events"){
-          accept(frame as EventBatch,id);received=true;connected=true;syncVisible();if(contextReady)void completeTransition(id,token);window.clearTimeout(handshakeTimer);reconnectAttempts=0;status("Подключено");
+          accept(frame as EventBatch,id);received=true;connected=true;syncVisible();if(contextReady)void completeTransition(id,token);window.clearTimeout(handshakeTimer);reconnectAttempts=0;status("Подключено",true);
           // ACK only after the actual batch validates and updates the local
           // rendered model. No ACK when history/cursor was not applied.
           if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:"ack",version:1,channelId:id,accountId,cursor:frame.cursor}));void flushPending();
         }else if(frame.type==="context.changed"&&received&&actionsEnabled()&&sequence(frame.revision)){actions.contextChanged(frame.revision);contextReady=true;void completeTransition(id,token);}
-        else if(frame.type==="presence"&&received&&Number.isSafeInteger(frame.count)&&frame.count>=0){status(`Подключено (${frame.count} в канале)`);}
+        else if(frame.type==="presence"&&received&&Number.isSafeInteger(frame.count)&&frame.count>=0){status("Подключено",true);}
         else throw Error("unsupported frame");
       }catch{try{ws.close(4009,"resync");}catch{}}
     };
