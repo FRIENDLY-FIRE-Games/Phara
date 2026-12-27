@@ -240,7 +240,7 @@ messenger_cli() {
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
   [[ -f .env && -f compose.yaml ]] || messenger_fail 'Deploy the base workspace first.'
   exec 9>.deploy.lock
-  if [[ "$action" == backup-* ]]; then flock -s -w 120 9; else flock -n 9; fi
+  if [[ "$action" == backup-* ]]; then flock -w 120 9; else flock -n 9; fi
   messenger_private_file .messenger.release || messenger_fail 'Deploy the reviewed messenger-capable main first.'
   image=$(sed -nE 's/^PHARA_IMAGE=(phara:([0-9a-f]{40}|[0-9a-f]{64}))$/\1/p' .env)
   [[ "$image" =~ ^phara:([0-9a-f]{40}|[0-9a-f]{64})$ && "$image" == "$(<.messenger.release)" ]] || messenger_fail 'The active image and messenger deployment files differ.'
