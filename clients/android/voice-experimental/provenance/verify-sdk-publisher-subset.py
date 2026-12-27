@@ -133,6 +133,58 @@ def google_proof(row):
     return {**row,'officialDirectBytesVerified':True,'publisherSignatureVerified':False}
 
 
+# The reviewed row 25's full GET repeatedly returned an unapproved redirect
+# on hosted CI. Same canonical host and path support exact Range/If-Range.
+COMPILER_INDEX=25
+COMPILER_SIZE=57669938
+COMPILER_CHUNK=8*1024*1024
+COMPILER_ETAG='"76f57085aa760be91d57ca6f4d12d65a"'
+COMPILER_URL=source.ARTIFACT_ROOT+'org/jetbrains/kotlin/kotlin-compiler-embeddable/2.3.10/kotlin-compiler-embeddable-2.3.10.jar'
+COMPILER_SHA256='ac6a182785345380b5db5085dbeea3f5f0e925e2e100e54ab059b5787d4f6e40'
+COMPILER_SHA512='c1621a6ecdcb45286601378ee0724f462741e8dfc44236d6e52e1f0b2bc6696ad9276dd3835cbdcdc016b38be4b1bb72e83d11495f0f8cc8159e97db8f8181f0'
+
+
+def _fetch_exact_ranges(url,dest,size,sha256,sha512,etag,chunk_size):
+    # Private transport helper, only production caller is fetch_compiler_range
+    # below. No retry, redirect, alternate host, full-body fallback or execution.
+    opener=urllib.request.build_opener(source.NoRedirect());h256=hashlib.sha256();h512=hashlib.sha512()
+    created=False;complete=False;total=0
+    try:
+        with dest.open('xb') as target:
+            created=True
+            for start in range(0,size,chunk_size):
+                end=min(start+chunk_size,size)-1;length=end-start+1
+                require(total==start,'out-of-order range assembly')
+                headers={'User-Agent':'Phara-hosted-public-provenance-proof','Accept-Encoding':'identity','Range':f'bytes={start}-{end}','If-Range':etag}
+                with opener.open(urllib.request.Request(url,headers=headers),timeout=60) as response:
+                    require(response.status==206 and response.geturl()==url,'unexpected range response')
+                    require(response.headers.get('Content-Encoding','identity')=='identity' and response.headers.get('ETag')==etag,'range encoding or ETag mismatch')
+                    require(response.headers.get('Content-Range')==f'bytes {start}-{end}/{size}' and response.headers.get('Content-Length')==str(length),'range bounds or length mismatch')
+                    remaining=length
+                    while remaining:
+                        data=response.read(min(remaining,65536));require(data and len(data)<=remaining,'truncated/oversized range body')
+                        h256.update(data);h512.update(data);target.write(data);remaining-=len(data);total+=len(data)
+                    require(not response.read(1),'oversized range body')
+        require(total==size and dest.stat().st_size==size and h256.hexdigest()==sha256 and h512.hexdigest()==sha512,'assembled artifact digest/size mismatch')
+        complete=True
+    finally:
+        if created and not complete:
+            dest.unlink()
+
+
+def fetch_compiler_range(row,index,dest):
+    require(index==COMPILER_INDEX and (row['group'],row['name'],row['version'],row['file'])==('org.jetbrains.kotlin','kotlin-compiler-embeddable','2.3.10','kotlin-compiler-embeddable-2.3.10.jar'),'unexpected range artifact coordinate')
+    require(row['url']==COMPILER_URL and row['size']==COMPILER_SIZE and row['sha256']==COMPILER_SHA256 and row['sha512']==COMPILER_SHA512 and row['key']=='kotlin' and row['hashAlgorithm']==10 and row['signatureSize']==689 and row['signatureSha256']=='9808db5867094bb17a7bd9094f55a94745155e39f461f7ecb98cc5011d48b37a','reviewed compiler proof pins drift')
+    require((COMPILER_SIZE+COMPILER_CHUNK-1)//COMPILER_CHUNK==7,'compiler range count drift')
+    _fetch_exact_ranges(COMPILER_URL,dest,COMPILER_SIZE,COMPILER_SHA256,COMPILER_SHA512,COMPILER_ETAG,COMPILER_CHUNK)
+
+
+def fetch_artifact(row,index,dest):
+    if index==COMPILER_INDEX:
+        return fetch_compiler_range(row,index,dest)
+    return source.fetch(row['url'],dest,row['sha256'],size=row['size'],sha512=row['sha512'],cap=row['size'])
+
+
 def reviewed_fetch(row,index,phase,callback):
     """Public manifest row diagnostics without untrusted URLs or raw exceptions."""
     require(type(index) is int and 0<=index<55 and phase in ('artifact','signature','direct-maven','direct-google'), 'invalid proof diagnostic context')
@@ -158,7 +210,7 @@ def proof(m,output):
     for i,row in enumerate(m['artifacts']):
         key=m['keys'][row['key']];home,narrow=rings[row['key']]
         artifact=work/f'artifact-{i}.jar';signature=work/f'artifact-{i}.asc'
-        reviewed_fetch(row,i,'artifact',lambda:source.fetch(row['url'],artifact,row['sha256'],size=row['size'],sha512=row['sha512'],cap=row['size']))
+        reviewed_fetch(row,i,'artifact',lambda:fetch_artifact(row,i,artifact))
         reviewed_fetch(row,i,'signature',lambda:source.fetch(row['url']+'.asc',signature,row['signatureSha256'],size=row['signatureSize'],cap=row['signatureSize']))
         result=source.command(['gpgv','--homedir',str(home),'--keyring',str(narrow),'--status-fd','1',str(signature),str(artifact)],binary=True)
         signed.append({**row,**source.validate_status(result,key,row),'verified':True});artifact.unlink();signature.unlink()
