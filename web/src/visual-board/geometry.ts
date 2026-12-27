@@ -35,6 +35,11 @@ export function viewportBounds(c:Camera,v:Viewport,overscan=0):Bounds{
   const a=screenToWorld(c,v,{x:-overscan,y:-overscan}),b=screenToWorld(c,v,{x:v.width+overscan,y:v.height+overscan});
   return {minX:a.x,minY:a.y,maxX:b.x,maxY:b.y};
 }
+export function fitCamera(extent:Bounds|undefined,v:Viewport):Camera{
+  assertViewport(v);if(!extent)return camera();assertBounds(extent);
+  const width=Math.max(1,extent.maxX-extent.minX),height=Math.max(1,extent.maxY-extent.minY);
+  return camera({x:(extent.minX+extent.maxX)/2,y:(extent.minY+extent.maxY)/2},clamp(Math.min((v.width-48)/width,(v.height-48)/height),MIN_SCALE,MAX_SCALE));
+}
 function assertBounds(b:Bounds){if(![b.minX,b.minY,b.maxX,b.maxY].every(Number.isFinite)||b.minX>b.maxX||b.minY>b.maxY)throw new RangeError("invalid bounds");}
 export function intersects(a:Bounds,b:Bounds):boolean{return a.minX<=b.maxX&&a.maxX>=b.minX&&a.minY<=b.maxY&&a.maxY>=b.minY;}
 function union(a:Bounds,b:Bounds):Bounds{return {minX:Math.min(a.minX,b.minX),minY:Math.min(a.minY,b.minY),maxX:Math.max(a.maxX,b.maxX),maxY:Math.max(a.maxY,b.maxY)};}
@@ -104,6 +109,7 @@ export class SceneIndex {
     this.tree=makeIndex([...this.objects.values()]);
   }
   get size(){return this.objects.size;}
+  extent():Bounds|undefined{return this.tree?{...this.tree.bounds}:undefined;}
   get(id:string){return this.objects.get(id);}
   rootIDs(){return [...this.roots];}
   childIDs(id:string){return [...(this.children.get(id)??[])];}
@@ -172,4 +178,17 @@ export function selectRectangle(state:Interaction,scene:SceneIndex,v:Viewport,fi
   // Marquee uses fully enclosed world bounds, not loose broadphase hits.
   const contained=scene.query(box).items.filter(o=>o.bounds.minX>=box.minX&&o.bounds.maxX<=box.maxX&&o.bounds.minY>=box.minY&&o.bounds.maxY<=box.maxY).map(o=>o.id);
   return {...state,selected:[...new Set([...(additive?state.selected.filter(id=>scene.get(id)!==undefined):[]),...contained])]};
+}
+
+export type Overview={bounds:Bounds;grid:Uint8Array};
+// One coarse snapshot grid for all objects, never rebuild/scan 10k on pan.
+export function buildOverview(scene:SceneIndex,v:Viewport,cols:number,rows:number):Overview|undefined{
+  assertViewport(v);if(v.width<=10||v.height<=10||!Number.isInteger(cols)||!Number.isInteger(rows)||cols<1||rows<1||cols>64||rows>64)throw new RangeError("invalid overview grid");
+  const extent=scene.extent();if(!extent)return;
+  const w=Math.max(1,extent.maxX-extent.minX),h=Math.max(1,extent.maxY-extent.minY),scale=Math.min((v.width-10)/w,(v.height-10)/h);
+  const centerX=(extent.minX+extent.maxX)/2,centerY=(extent.minY+extent.maxY)/2;
+  const bounds={minX:centerX-v.width/(2*scale),maxX:centerX+v.width/(2*scale),minY:centerY-v.height/(2*scale),maxY:centerY+v.height/(2*scale)};
+  const grid=new Uint8Array(cols*rows);
+  for(const o of scene.query(extent).items){const x=clamp(Math.floor(((o.bounds.minX+o.bounds.maxX)/2-bounds.minX)/(bounds.maxX-bounds.minX)*cols),0,cols-1),y=clamp(Math.floor(((o.bounds.minY+o.bounds.maxY)/2-bounds.minY)/(bounds.maxY-bounds.minY)*rows),0,rows-1);const i=y*cols+x;grid[i]=Math.min(255,grid[i]+1);}
+  return {bounds,grid};
 }

@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {performance} from "node:perf_hooks";
 // Node 24 supports this pure erasable TS model directly; no package or renderer.
-import {camera,worldToScreen,screenToWorld,panCamera,zoomCamera,wheelZoom,viewportBounds,intersects,SceneIndex,interaction,pointerStart,pointerMove,pointerEnd,selectRectangle,MAX_COORDINATE,MAX_OBJECTS,MAX_DEPTH,MIN_SCALE,MAX_SCALE} from "./src/visual-board/geometry.ts";
+import {camera,worldToScreen,screenToWorld,panCamera,zoomCamera,wheelZoom,viewportBounds,intersects,fitCamera,buildOverview,SceneIndex,interaction,pointerStart,pointerMove,pointerEnd,selectRectangle,MAX_COORDINATE,MAX_OBJECTS,MAX_DEPTH,MIN_SCALE,MAX_SCALE} from "./src/visual-board/geometry.ts";
 const id=n=>`10000000-0000-4000-8000-${n.toString(16).padStart(12,"0")}`;
 const board=id(1),viewport={width:1000,height:700};
 const object=(n,kind="shape",g={},parentId)=>({id:id(n),boardId:board,kind,parentId,geometry:{x:0,y:0,width:40,height:30,rotation:0,...g}});
@@ -88,4 +88,16 @@ test("10k spatial culling matches full scan with bounded candidate work and does
   assert.ok(maxTested<=300,`tested ${maxTested} objects per viewport`);assert.ok(maxNodes<=400,`visited ${maxNodes} nodes per viewport`);
   assert.equal(scene.visible(camera({x:9900,y:9900},MIN_SCALE),viewport,0).items.length,MAX_OBJECTS,"all-visible zoom cannot silently drop objects");
   t.diagnostic(`10k scene build ${buildMS.toFixed(1)} ms, 100 queries ${queryMS.toFixed(1)} ms, max tested objects ${maxTested}, nodes ${maxNodes}; synthetic pure-model timing, not renderer FPS`);
+});
+
+
+test("fit and coarse minimap overview cover nested/outlying content with fixed bounded grid",()=>{
+  const root=object(2,"frame",{x:-100,y:-50,width:100,height:100}),child=object(3,"sticky",{x:1000,y:500},root.id);
+  const scene=new SceneIndex(board,[child,root]),extent=scene.extent(),fitted=fitCamera(extent,viewport);
+  const visible=scene.visible(fitted,viewport,0).items.map(o=>o.id);assert.deepEqual(visible,[root.id,child.id]);
+  const map=buildOverview(scene,{width:164,height:100},32,20);assert.equal(map.grid.length,640);assert.equal(map.grid.reduce((a,b)=>a+b,0),2);
+  assert.ok(map.bounds.minX<extent.minX&&map.bounds.maxX>extent.maxX&&map.bounds.minY<extent.minY&&map.bounds.maxY>extent.maxY);
+  const snapshot=[...map.grid];scene.visible(panCamera(fitted,{x:300,y:-100}),viewport);assert.deepEqual([...map.grid],snapshot,"camera motion must not change snapshot grid");
+  assert.equal(buildOverview(new SceneIndex(board,[]),{width:164,height:100},32,20),undefined);assert.deepEqual(fitCamera(undefined,viewport),camera());
+  assert.throws(()=>buildOverview(scene,{width:164,height:100},1000,20));
 });

@@ -1,0 +1,18 @@
+/* Standalone synthetic Board prototype, not imported by the application. */
+.visual-board-prototype{display:grid;grid-template-rows:auto minmax(0,1fr);height:100%;min-height:240px;min-width:0;color:var(--ink,#f4f1ed);background:var(--canvas,#17191d);font:14px/1.4 "Segoe UI",system-ui,sans-serif;overflow:hidden}
+.visual-board-toolbar{display:flex;align-items:center;gap:6px;padding:8px 12px;background:var(--surface,#202328);border-bottom:1px solid var(--edge,#3a3e45)}
+.visual-board-status{margin-inline-start:auto;color:var(--muted,#aaa5a2);white-space:nowrap}
+.visual-board-prototype button,.visual-board-object-panel summary{font:inherit;color:var(--ink,#f4f1ed);background:var(--surface,#202328);border:1px solid var(--edge,#3a3e45);border-radius:5px;padding:5px 8px;cursor:pointer}
+.visual-board-prototype button:hover,.visual-board-object-panel summary:hover{background:var(--raised,#2a2e35)}
+.visual-board-prototype button:focus-visible,.visual-board-object-panel summary:focus-visible,.visual-board-surface:focus-visible{outline:2px solid var(--accent,#ff914d);outline-offset:-2px}
+.visual-board-stage{position:relative;min-width:0;min-height:0;overflow:hidden}
+.visual-board-surface{display:block;width:100%;height:100%;touch-action:none;cursor:default}
+.visual-board-surface.is-panning{cursor:grabbing}
+.visual-board-minimap{position:absolute;right:10px;bottom:10px;width:164px;height:100px;border:1px solid var(--edge,#3a3e45);border-radius:5px;pointer-events:none}
+.visual-board-object-panel{position:absolute;left:8px;top:8px;max-width:min(280px,80%);max-height:calc(100% - 48px);background:var(--surface,#202328);border-radius:6px;overflow:auto}
+.visual-board-object-list{display:grid;gap:3px;padding:6px}
+.visual-board-object-list button{text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.visual-board-object-list button[aria-pressed="true"]{border-color:var(--accent,#ff914d);background:var(--accent-soft,#30221d)}
+.visual-board-object-list p,.visual-board-hint{margin:0;color:var(--muted,#aaa5a2);font-size:12px}
+.visual-board-hint{position:absolute;left:10px;right:184px;bottom:10px;pointer-events:none}
+@media (max-width:520px){.visual-board-toolbar{flex-wrap:wrap}.visual-board-status{margin-inline-start:0}.visual-board-minimap{width:120px;height:74px}.visual-board-hint{right:140px;font-size:10px}}
