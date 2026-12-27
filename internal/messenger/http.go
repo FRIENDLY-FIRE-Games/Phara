@@ -118,6 +118,7 @@ func (s Server) Handler() http.Handler {
 	s.registerInteractions(mux)
 	s.registerVoice(mux)
 	s.registerVoiceSocial(mux)
+	s.registerAdminOverview(mux)
 	return mux
 }
 func (s Server) authorize(w http.ResponseWriter, r *http.Request) (platform.Capability, bool) {

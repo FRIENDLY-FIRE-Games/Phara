@@ -25,6 +25,12 @@ import (
 	"phara/internal/platform"
 )
 
+type overviewIdentityCheck func(context.Context, string) (bool, error)
+
+func (f overviewIdentityCheck) Check(ctx context.Context, ticket string) (bool, error) {
+	return f(ctx, ticket)
+}
+
 func TestPlatformContracts(t *testing.T) {
 	identityDSN, messengerDSN := os.Getenv("PHARA_TEST_PLATFORM_DATABASE_URL"), os.Getenv("PHARA_TEST_MESSENGER_DATABASE_URL")
 	if identityDSN == "" || messengerDSN == "" {
@@ -420,6 +426,121 @@ func TestPlatformContracts(t *testing.T) {
 	if code, _, _ := request("GET", messengerHTTP.URL+"/api/messenger/session", fresh, nil); code != 200 {
 		t.Fatal("second valid session unavailable", code)
 	}
+
+	t.Run("messenger-admin-overview", func(t *testing.T) {
+		const path = "/api/messenger/v1/admin/overview"
+		bound := fresh.Clone()
+		bound.Set("X-Phara-Account", fmt.Sprint(account))
+		bad := bound.Clone()
+		bad.Set("X-Phara-Account", "999")
+		foreignTicket, err := (platform.Signer{KeyID: "ticket-v1", Key: private}).Issue(platform.Capability{Subject: account, SessionID: platform.RandomID(), SessionEpoch: 1, Permissions: []string{"messenger:access", "platform:admin"}}, time.Now(), platform.RandomID(), time.Now().Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		foreign := bound.Clone()
+		foreign.Set("X-Phara-Capability", foreignTicket)
+		duplicate := bound.Clone()
+		duplicate.Add("X-Phara-Account", fmt.Sprint(account))
+		for _, h := range []http.Header{fresh, bad, foreign, duplicate, {}} {
+			if code, _, _ := request("GET", messengerHTTP.URL+path, h, nil); code != 401 {
+				t.Fatal("invalid actor binding accepted", code)
+			}
+		}
+		if code, _, _ := request("GET", messengerHTTP.URL+path+"?channel=private", bound, nil); code != 400 {
+			t.Fatal("arbitrary aggregate query accepted", code)
+		}
+		// Separate synthetic MFA-less session cannot use the admin aggregate.
+		weakToken := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{22}, 32))
+		weakHash := sha256.Sum256([]byte(weakToken))
+		exec(identityAdmin, `INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES($1,$2,clock_timestamp()+interval '1 hour',false)`, weakHash[:], account)
+		weakCookie := cookie.Clone()
+		weakCookie.Set("Cookie", "phara_session="+weakToken)
+		weakCode, weakHeader, _ := request("GET", platformHTTP.URL+"/internal/platform/ticket", weakCookie, nil)
+		if weakCode != 204 {
+			t.Fatal("MFA-less non-admin ticket unavailable", weakCode)
+		}
+		weak := bound.Clone()
+		weak.Set("X-Phara-Capability", weakHeader.Get("X-Phara-Capability"))
+		if code, _, _ := request("GET", messengerHTTP.URL+path, weak, nil); code != 403 {
+			t.Fatal("MFA-less aggregate accepted", code)
+		}
+
+		privateID, archivedID := platform.RandomID(), platform.RandomID()
+		exec(messengerDB, `INSERT INTO messenger_channels(id,kind,visibility,name,creator_id,archived_at) VALUES($1,'text','private','aggregate-private-marker',$3,NULL),($2,'text','public','aggregate-archived-marker',$3,clock_timestamp())`, privateID, archivedID, account)
+		defer exec(messengerDB, `DELETE FROM messenger_channels WHERE id IN ($1,$2)`, privateID, archivedID)
+		defer exec(messengerDB, `DELETE FROM messenger_messages WHERE channel_id=$1`, privateID)
+		for i, days := range []int{1, 15, 60, 100, 1} {
+			exec(messengerDB, `INSERT INTO messenger_messages(channel_id,message_seq,author_id,client_message_id,created_at,schema_version,body_json,plain_text,request_hash)
+                VALUES($1,$2,$3,$4,clock_timestamp()-make_interval(days=>$5),1,'{"type":"doc"}','aggregate-private-message-marker',$6)`, privateID, i+1, account, platform.RandomID(), days, bytes.Repeat([]byte{1}, 32))
+		}
+		exec(messengerDB, `UPDATE messenger_messages SET deleted_at=clock_timestamp(),deleted_by=$2 WHERE channel_id=$1 AND message_seq=5`, privateID, account)
+		code, headers, body := request("GET", messengerHTTP.URL+path, bound, nil)
+		if code != 200 || headers.Get("Cache-Control") != "no-store" {
+			t.Fatal("aggregate unavailable", code)
+		}
+		var actual map[string]any
+		if json.Unmarshal(body, &actual) != nil || len(actual) != 4 || strings.Contains(string(body), "aggregate-private") || strings.Contains(string(body), privateID) {
+			t.Fatal("aggregate disclosed private fields")
+		}
+		channels, _ := actual["activeChannels"].(map[string]any)
+		messages, _ := actual["retainedMessages"].(map[string]any)
+		if len(channels) != 2 || channels["state"] != "exact" || channels["value"] != float64(1) || len(messages) != 5 || messages["state"] != "exact" || messages["total"] != float64(4) || messages["days7"] != float64(1) || messages["days30"] != float64(2) || messages["days90"] != float64(3) {
+			t.Fatalf("incorrect aggregate counts: %s", body)
+		}
+
+		// Table lock demonstrates that the actual bounded query fails closed
+		// rather than blocking indefinitely or reporting zero.
+		fixtureServer := func(inter messenger.Introspector) http.Handler {
+			return (messenger.Server{Store: store, Identity: inter, Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: keys}}).Handler()
+		}
+		check := func(handler http.Handler, h http.Header) (int, string) {
+			req := httptest.NewRequest("GET", path, nil).WithContext(ctx)
+			req.Header = h.Clone()
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			return w.Code, w.Body.String()
+		}
+		lock, err := messengerDB.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = lock.Exec(ctx, "LOCK TABLE messenger_messages IN ACCESS EXCLUSIVE MODE"); err != nil {
+			_ = lock.Rollback(ctx)
+			t.Fatal(err)
+		}
+		code, raw := check(fixtureServer(identity), bound)
+		_ = lock.Rollback(ctx)
+		if code != 503 || strings.Contains(raw, "retainedMessages") {
+			t.Fatal("locked overview leaked partial snapshot", code)
+		}
+
+		// Promote only the temporary test session, then revoke its MFA after
+		// the first real identity check and before the final real check.
+		exec(identityAdmin, `UPDATE phara_web_sessions SET mfa_verified=true WHERE token_hash=$1`, weakHash[:])
+		code, newTicket, _ := request("GET", platformHTTP.URL+"/internal/platform/ticket", weakCookie, nil)
+		if code != 204 {
+			t.Fatal("synthetic admin ticket missing", code)
+		}
+		revoked := weak.Clone()
+		revoked.Set("X-Phara-Capability", newTicket.Get("X-Phara-Capability"))
+		checks := 0
+		inter := overviewIdentityCheck(func(c context.Context, ticket string) (bool, error) {
+			checks++
+			if checks == 2 {
+				exec(identityAdmin, `UPDATE phara_web_sessions SET mfa_verified=false WHERE token_hash=$1`, weakHash[:])
+			}
+			return identity.Check(c, ticket)
+		})
+		if code, raw := check(fixtureServer(inter), revoked); code != 401 || checks != 2 || strings.Contains(raw, "retainedMessages") {
+			t.Fatal("mid-read MFA revocation did not invalidate aggregate", code, checks)
+		}
+		// Fresh admission after committed revocation, with the original signed ticket.
+		oldBound := guest.Clone()
+		oldBound.Set("X-Phara-Account", fmt.Sprint(account))
+		if code, _, _ := request("GET", messengerHTTP.URL+path, oldBound, nil); code != 401 {
+			t.Fatal("old revoked ticket accepted", code)
+		}
+	})
 	t.Run("messenger-channel-membership-navigation", func(t *testing.T) {
 		testMessengerChannels(t, ctx, identityAdmin, messengerDB, store, platformHTTP.URL, messengerHTTP.URL, gateway, account, fresh, request)
 	})

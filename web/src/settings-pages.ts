@@ -6,9 +6,9 @@ function element<T extends HTMLElement = HTMLElement>(id: string) {
   return document.querySelector<T>(`#${id}`)!;
 }
 
-export function setupSettingsPages(loadRegistry:()=>Promise<unknown>,loadAggregate:()=>Promise<unknown>) {
+export function setupSettingsPages(loadRegistry:()=>Promise<unknown>,loadAggregate:()=>Promise<unknown>,loadMessengerOverview:()=>Promise<unknown>) {
   const adminSurface = element("admin-settings");
-  const consoleNav=setupConsoleNavigation(adminSurface,loadRegistry,loadAggregate);
+  const consoleNav=setupConsoleNavigation(adminSurface,loadRegistry,loadAggregate,loadMessengerOverview);
   const teams = element("teams");
   const teamsSlot = element("workspace-teams-slot");
   const consoleTeams = element("console-teams");
