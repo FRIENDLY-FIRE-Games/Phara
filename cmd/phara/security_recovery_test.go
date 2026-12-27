@@ -218,7 +218,7 @@ func verifyDeactivationMigrationCleanup(t *testing.T, ctx context.Context, db *p
 		t.Fatal("expected isolated task fixture schema", err)
 	}
 	if _, err := db.Exec(ctx, `DROP TRIGGER phara_account_deactivation_revoke ON phara_accounts;
- DROP FUNCTION phara_account_deactivation_revoke(); DELETE FROM phara_schema_migrations WHERE version=66`); err != nil {
+ DROP FUNCTION phara_account_deactivation_revoke(); DROP TABLE phara_account_profile_details; DELETE FROM phara_schema_migrations WHERE version IN (66,67)`); err != nil {
 		t.Fatal(err)
 	}
 	if version, err := readSchemaVersion(ctx, db); err != nil || version != 65 {
@@ -260,7 +260,7 @@ func verifyDeactivationMigrationCleanup(t *testing.T, ctx context.Context, db *p
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	if version, err := readSchemaVersion(ctx, db); err != nil || version != 66 {
+	if version, err := readSchemaVersion(ctx, db); err != nil || version != schemaVersion {
 		t.Fatal("fixture upgrade version", version, err)
 	}
 	for _, table := range []string{"phara_web_sessions", "phara_login_challenges", "phara_cli_codes", "phara_cli_connections", "phara_account_recovery"} {
