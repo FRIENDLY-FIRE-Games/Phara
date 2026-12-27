@@ -29,65 +29,97 @@ class Tests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue().removeprefix('SDK_PROOF_HTTP_FAILURE '))['httpStatus'],503)
         self.assertNotIn('secret',out.getvalue());self.assertNotIn('https://',out.getvalue())
 
+    def publisher_metadata(self):
+        return {'id':283076216,'url':m.COMPILER_RELEASE_URL,'tag_name':'v2.3.10','target_commitish':'2.3.0','draft':False,'prerelease':False,'author':{'id':11723187,'login':'KotlinBuild'},'assets':[{'id':598692328,'name':m.COMPILER_FILE,'url':m.COMPILER_TRANSPORT_URL,'browser_download_url':m.COMPILER_BROWSER_URL,'state':'uploaded','content_type':'application/java-archive','size':m.COMPILER_SIZE,'digest':'sha256:'+m.COMPILER_SHA256,'uploader':{'id':32216159,'login':'woainikk'}}]}
+    def test_publisher_release_exact_metadata(self):
+        metadata=self.publisher_metadata();m.validate_compiler_release(metadata)
+        for mutate in (lambda x:x.update(id=1),lambda x:x.update(tag_name='latest'),lambda x:x.update(draft=True),lambda x:x.update(prerelease=True),lambda x:x['author'].update(login='other'),lambda x:x['assets'][0].update(id=1),lambda x:x['assets'][0].update(size=1),lambda x:x['assets'][0].update(digest='sha256:'+'0'*64),lambda x:x['assets'][0].update(browser_download_url='https://other.invalid'),lambda x:x['assets'][0]['uploader'].update(id=1),lambda x:x['assets'].append(copy.deepcopy(x['assets'][0]))):
+            bad=copy.deepcopy(metadata);mutate(bad)
+            with self.assertRaises(ValueError):m.validate_compiler_release(bad)
+        class Response(io.BytesIO):
+            status=200
+            headers={'Content-Type':'application/json; charset=utf-8','Content-Encoding':'identity'}
+            def geturl(self):return m.COMPILER_RELEASE_URL
+        class Opener:
+            def open(self,request,timeout):
+                assert request.get_method()=='GET' and request.full_url==m.COMPILER_RELEASE_URL and request.get_header('Accept')=='application/vnd.github+json' and not request.has_header('Authorization')
+                return Response(json.dumps(metadata).encode())
+        with patch.object(m.urllib.request,'build_opener',return_value=Opener()):m._compiler_release_metadata()
     def test_exact_compiler_row_routing_only(self):
         rows=m.load_manifest()['artifacts'];dest=pathlib.Path('synthetic-never-written.jar')
-        with patch.object(m,'_fetch_exact_ranges') as ranges, patch.object(m.source,'fetch') as ordinary:
+        with patch.object(m,'require_compiler_hosted'),patch.object(m,'_compiler_release_metadata') as metadata,patch.object(m,'_fetch_exact_release_asset') as asset,patch.object(m.source,'fetch') as ordinary:
             for i,row in enumerate(rows):m.fetch_artifact(row,i,dest)
-            self.assertEqual(ordinary.call_count,54)
-            ranges.assert_called_once_with(m.COMPILER_TRANSPORT_URL,dest,m.COMPILER_SIZE,m.COMPILER_SHA256,m.COMPILER_SHA512,m.COMPILER_ETAG,m.COMPILER_CHUNK)
+            self.assertEqual(ordinary.call_count,54);metadata.assert_called_once_with()
+            asset.assert_called_once_with(dest,m.COMPILER_SIZE,m.COMPILER_SHA256,m.COMPILER_SHA512)
         row=rows[25]
         for mutate in (lambda r:r.update(url='https://repo1.maven.org/maven2/other.jar'),lambda r:r.update(size=1),lambda r:r.update(sha256='0'*64),lambda r:r.update(sha512='0'*128),lambda r:r.update(file='another.jar'),lambda r:r.update(signatureSha256='0'*64)):
             bad=copy.deepcopy(row);mutate(bad)
-            with patch.object(m,'_fetch_exact_ranges') as ranges,self.assertRaises(ValueError):m.fetch_compiler_range(bad,25,dest)
-            ranges.assert_not_called()
-        with patch.object(m,'_fetch_exact_ranges') as ranges,self.assertRaises(ValueError):m.fetch_compiler_range(row,24,dest)
-        ranges.assert_not_called()
-        for bad_url in ('http://repo1.maven.org/maven2/other.jar','https://repo1.maven.org/maven2/other.jar',m.COMPILER_TRANSPORT_URL+'?extra=1','https://other.invalid'+m.urllib.parse.urlsplit(m.COMPILER_URL).path):
-            with patch.object(m,'COMPILER_TRANSPORT_URL',bad_url),patch.object(m,'_fetch_exact_ranges') as ranges,self.assertRaises(ValueError):m.fetch_compiler_range(row,25,dest)
-            ranges.assert_not_called()
-        self.assertEqual(m.urllib.parse.urlsplit(m.COMPILER_TRANSPORT_URL).path,m.urllib.parse.urlsplit(m.COMPILER_URL).path)
+            with patch.object(m,'require_compiler_hosted'),patch.object(m,'_compiler_release_metadata') as metadata,patch.object(m,'_fetch_exact_release_asset') as asset,self.assertRaises(ValueError):m.fetch_compiler_asset(bad,25,dest)
+            metadata.assert_not_called();asset.assert_not_called()
+        with patch.object(m,'require_compiler_hosted'),patch.object(m,'_compiler_release_metadata') as metadata,self.assertRaises(ValueError):m.fetch_compiler_asset(row,24,dest)
+        metadata.assert_not_called()
+        for bad_url in ('http://api.github.com/repos/JetBrains/kotlin/releases/assets/598692328',m.COMPILER_TRANSPORT_URL+'?extra=1','https://other.invalid/asset',m.COMPILER_TRANSPORT_URL.replace('598692328','598692329')):
+            with patch.object(m,'require_compiler_hosted'),patch.object(m,'COMPILER_TRANSPORT_URL',bad_url),patch.object(m,'_compiler_release_metadata') as metadata,self.assertRaises(ValueError):m.fetch_compiler_asset(row,25,dest)
+            metadata.assert_not_called()
+        with patch.dict(m.os.environ,{'RUNNER_ENVIRONMENT':'self-hosted'}),patch.object(m,'_compiler_release_metadata') as metadata,self.assertRaises(ValueError):m.fetch_compiler_asset(row,25,dest)
+        metadata.assert_not_called()
 
-    def test_strict_ordered_ranges_cleanup_and_digest(self):
-        data=b'abcdefghijklmnopq';size=len(data);chunk=3;url=m.COMPILER_TRANSPORT_URL;etag=m.COMPILER_ETAG
-        h256=hashlib.sha256(data).hexdigest();h512=hashlib.sha512(data).hexdigest()
+    def redirect_url(self):
+        return 'https://release-assets.githubusercontent.com/github-production-release-asset/3432266/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee?sp=r&sr=b&spr=https&sig=opaque%2Btest&response-content-disposition=attachment%3B%20filename%3D'+m.COMPILER_FILE
+    def test_exact_single_publisher_redirect(self):
+        url=self.redirect_url();self.assertTrue(m.compiler_redirect_allowed(url))
+        for bad in (url.replace('https://','http://'),url.replace('release-assets.githubusercontent.com','evil.invalid'),url.replace('release-assets.githubusercontent.com','release-assets.githubusercontent.com.evil.invalid'),url.replace('release-assets.githubusercontent.com','user@release-assets.githubusercontent.com'),url.replace('release-assets.githubusercontent.com','release-assets.githubusercontent.com:443'),url.replace('/3432266/','/3432267/'),url.replace('/3432266/','/3432266/../3432266/'),url.replace('spr=https','spr=http'),url.replace('sp=r','sp=rw'),url.replace('sr=b','sr=c'),url.replace('sig=opaque%2Btest','sig=%GG'),url.replace(m.COMPILER_FILE,'other.jar'),url+'&sig=duplicate',url+'&x=%0Asecret',url+'#fragment',url.split('?')[0],'https://release-assets.githubusercontent.com/other.json?x=y'):
+            self.assertFalse(m.compiler_redirect_allowed(bad),bad)
+        req=urllib.request.Request(m.COMPILER_TRANSPORT_URL,headers={'Accept':'application/octet-stream','Authorization':'sentinel-not-forwarded','Cookie':'sentinel-not-forwarded'})
+        handler=m.CompilerAssetRedirect();redirect=handler.redirect_request(req,None,302,'',{'Location':url},url)
+        self.assertEqual(redirect.full_url,url);self.assertEqual(redirect.get_header('Accept-encoding'),'identity');self.assertFalse(redirect.has_header('Authorization'));self.assertFalse(redirect.has_header('Cookie'))
+        for source_req,status,location,destination in ((req,302,url,url),(redirect,302,url,url),(req,301,url,url),(req,302,url,url.replace('3432266','3432267'))):
+            with self.assertRaises(m.source.ProofRedirect):handler.redirect_request(source_req,None,status,'secret',{'Location':location},destination)
+        for bad in (url.replace('/3432266/','/3432267/'),url.replace('https://','http://')):
+            with self.assertRaises(m.source.ProofRedirect):m.CompilerAssetRedirect().redirect_request(req,None,302,'',{'Location':bad},bad)
+        with self.assertRaises(m.source.ProofRedirect):m.CompilerAssetRedirect().redirect_request(req,None,301,'',{'Location':url},url)
+        with self.assertRaises(m.source.ProofRedirect):m.CompilerAssetRedirect().redirect_request(req,None,302,'',{'Location':url+'&x=1'},url)
+
+    def test_strict_release_stream_and_cleanup(self):
+        data=b'abcdefghijklmnopq';size=len(data);h256=hashlib.sha256(data).hexdigest();h512=hashlib.sha512(data).hexdigest();url=self.redirect_url()
         class Response(io.BytesIO):
             def __init__(self,body,status,headers,url):super().__init__(body);self.status=status;self.headers=headers;self.url=url
             def geturl(self):return self.url
         class Opener:
-            def __init__(self,failure=None):self.failure=failure;self.requests=[]
+            def __init__(self,failure=None,redirect=False):self.failure=failure;self.redirect=redirect;self.requests=[]
+            def build(self,handler):self.handler=handler;return self
             def open(self,request,timeout):
-                index=len(self.requests);start=index*chunk;end=min(start+chunk,size)-1;n=end-start+1
-                self.requests.append((request,timeout))
-                self.assert_headers(request,start,end)
-                headers={'ETag':etag,'Content-Range':f'bytes {start}-{end}/{size}','Content-Length':str(n),'Content-Encoding':'identity'};body=data[start:end+1];status=206;actual_url=url
-                if index==1:
-                    if self.failure=='200':status=200
-                    elif self.failure=='range':headers['Content-Range']=f'bytes 0-{n-1}/{size}'
-                    elif self.failure=='length':headers['Content-Length']=str(n+1)
-                    elif self.failure=='etag':headers['ETag']='"different"'
-                    elif self.failure=='encoding':headers['Content-Encoding']='gzip'
-                    elif self.failure=='short':body=body[:-1]
-                    elif self.failure=='long':body+=b'X'
-                    elif self.failure=='digest':body=b'X'+body[1:]
-                    elif self.failure=='url':actual_url='https://example.test/other'
-                    elif self.failure=='redirect':raise m.source.ProofRedirect(url,'https://other.invalid/private',302)
+                self.requests.append(request)
+                assert request.get_method()=='GET' and request.full_url==m.COMPILER_TRANSPORT_URL and request.get_header('Accept')=='application/octet-stream' and request.get_header('Accept-encoding')=='identity' and not request.has_header('Authorization')
+                actual_url=request.full_url
+                if self.redirect:actual_url=self.handler.redirect_request(request,None,302,'',{'Location':url},url).full_url
+                headers={'Content-Length':str(size),'Content-Encoding':'identity','Content-Type':'application/java-archive'};body=data;status=200
+                if self.failure=='206':status=206
+                elif self.failure=='length':headers['Content-Length']=str(size+1)
+                elif self.failure=='encoding':headers['Content-Encoding']='gzip'
+                elif self.failure=='type':headers['Content-Type']='application/json'
+                elif self.failure=='short':body=body[:-1]
+                elif self.failure=='long':body+=b'X'
+                elif self.failure=='digest':body=b'X'+body[1:]
+                elif self.failure=='url':actual_url='https://other.invalid/private'
+                elif self.failure=='redirect':raise m.source.ProofRedirect(request.full_url,'https://other.invalid/private',302)
                 return Response(body,status,headers,actual_url)
-            def assert_headers(self,request,start,end):
-                assert request.get_method()=='GET' and request.full_url==url and request.get_header('Range')==f'bytes={start}-{end}' and request.get_header('If-range')==etag and request.get_header('Accept-encoding')=='identity'
         with tempfile.TemporaryDirectory() as temp:
-            dest=pathlib.Path(temp)/'fixture.jar';opener=Opener()
-            with patch.object(m.urllib.request,'build_opener',return_value=opener):m._fetch_exact_ranges(url,dest,size,h256,h512,etag,chunk)
-            self.assertEqual(dest.read_bytes(),data);self.assertEqual(len(opener.requests),6);dest.unlink()
-            for failure in ('200','range','length','etag','encoding','short','long','digest','url','redirect'):
-                opener=Opener(failure)
-                with patch.object(m.urllib.request,'build_opener',return_value=opener),self.assertRaises(ValueError):m._fetch_exact_ranges(url,dest,size,h256,h512,etag,chunk)
-                self.assertFalse(dest.exists());self.assertEqual(len(opener.requests),6 if failure=='digest' else 2)
+            dest=pathlib.Path(temp)/'fixture.jar'
+            for redirect in (False,True):
+                opener=Opener(redirect=redirect)
+                with patch.object(m.urllib.request,'build_opener',side_effect=opener.build):m._fetch_exact_release_asset(dest,size,h256,h512)
+                self.assertEqual(dest.read_bytes(),data);self.assertEqual(len(opener.requests),1);dest.unlink()
+            for failure in ('206','length','encoding','type','short','long','digest','url','redirect'):
+                opener=Opener(failure,redirect=True)
+                with patch.object(m.urllib.request,'build_opener',side_effect=opener.build),self.assertRaises(ValueError):m._fetch_exact_release_asset(dest,size,h256,h512)
+                self.assertFalse(dest.exists());self.assertEqual(len(opener.requests),1)
             for wrong256,wrong512 in (('0'*64,h512),(h256,'0'*128)):
                 opener=Opener()
-                with patch.object(m.urllib.request,'build_opener',return_value=opener),self.assertRaisesRegex(ValueError,'digest/size mismatch'):m._fetch_exact_ranges(url,dest,size,wrong256,wrong512,etag,chunk)
-                self.assertFalse(dest.exists());self.assertEqual(len(opener.requests),6)
+                with patch.object(m.urllib.request,'build_opener',side_effect=opener.build),self.assertRaisesRegex(ValueError,'release binary verification failed'):m._fetch_exact_release_asset(dest,size,wrong256,wrong512)
+                self.assertFalse(dest.exists())
             dest.write_bytes(b'pre-existing');opener=Opener()
-            with patch.object(m.urllib.request,'build_opener',return_value=opener),self.assertRaises(FileExistsError):m._fetch_exact_ranges(url,dest,size,h256,h512,etag,chunk)
+            with patch.object(m.urllib.request,'build_opener',side_effect=opener.build),self.assertRaises(FileExistsError):m._fetch_exact_release_asset(dest,size,h256,h512)
             self.assertEqual(dest.read_bytes(),b'pre-existing');self.assertEqual(opener.requests,[])
 
     def test_local_binary_proof_rejected(self):

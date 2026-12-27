@@ -134,61 +134,127 @@ def google_proof(row):
     return {**row,'officialDirectBytesVerified':True,'publisherSignatureVerified':False}
 
 
-# The reviewed row 25's full GET repeatedly returned an unapproved redirect
-# on hosted CI, including Range GET. Use only the explicitly reviewed alternate
-# official canonical host and exact same artifact path; keep all manifest pins.
+# Both documented canonical Maven Central TLS hosts refused this exact row.
+# Original publisher JetBrains now lists the exact Maven artifact as a public
+# release asset with matching digest, size and fixed IDs. No mirror/fallback.
+# https://github.com/JetBrains/kotlin/releases/expanded_assets/v2.3.10
+# https://docs.github.com/en/rest/releases/assets
+# https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 COMPILER_INDEX=25
 COMPILER_SIZE=57669938
-COMPILER_CHUNK=8*1024*1024
-COMPILER_ETAG='"76f57085aa760be91d57ca6f4d12d65a"'
 COMPILER_URL=source.ARTIFACT_ROOT+'org/jetbrains/kotlin/kotlin-compiler-embeddable/2.3.10/kotlin-compiler-embeddable-2.3.10.jar'
-# Sonatype documents repo1.maven.org as its other canonical TLS endpoint.
-# Only this reviewed row may use this explicit alternate transport; no fallback.
-COMPILER_TRANSPORT_URL='https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-compiler-embeddable/2.3.10/kotlin-compiler-embeddable-2.3.10.jar'
+COMPILER_RELEASE_URL='https://api.github.com/repos/JetBrains/kotlin/releases/283076216'
+COMPILER_TRANSPORT_URL='https://api.github.com/repos/JetBrains/kotlin/releases/assets/598692328'
+COMPILER_BROWSER_URL='https://github.com/JetBrains/kotlin/releases/download/v2.3.10/kotlin-compiler-embeddable-2.3.10.jar'
 COMPILER_SHA256='ac6a182785345380b5db5085dbeea3f5f0e925e2e100e54ab059b5787d4f6e40'
 COMPILER_SHA512='c1621a6ecdcb45286601378ee0724f462741e8dfc44236d6e52e1f0b2bc6696ad9276dd3835cbdcdc016b38be4b1bb72e83d11495f0f8cc8159e97db8f8181f0'
+COMPILER_FILE='kotlin-compiler-embeddable-2.3.10.jar'
+API_HEADERS={'User-Agent':'Phara-hosted-public-provenance-proof','Accept-Encoding':'identity','X-GitHub-Api-Version':'2022-11-28'}
 
 
-def _fetch_exact_ranges(url,dest,size,sha256,sha512,etag,chunk_size):
-    # Private transport helper, only production caller is fetch_compiler_range
-    # below. No retry, redirect, alternate host, full-body fallback or execution.
-    opener=urllib.request.build_opener(source.NoRedirect());h256=hashlib.sha256();h512=hashlib.sha512()
-    created=False;complete=False;total=0
+def validate_compiler_release(value):
+    # Release is mutable: pin exact IDs, authoritative repo URL, tag, author,
+    # asset identity, uploader, declared size/digest and launch path every time.
+    require(isinstance(value,dict) and type(value.get('id')) is int and value.get('id')==283076216 and value.get('url')==COMPILER_RELEASE_URL and value.get('tag_name')=='v2.3.10' and value.get('target_commitish')=='2.3.0' and value.get('draft') is False and value.get('prerelease') is False,'unexpected publisher release')
+    author=value.get('author');require(isinstance(author,dict) and author.get('login')=='KotlinBuild' and type(author.get('id')) is int and author.get('id')==11723187,'unexpected publisher release author')
+    assets=value.get('assets');require(isinstance(assets,list) and len(assets)<=64 and all(isinstance(a,dict) for a in assets),'unexpected release assets')
+    exact=[a for a in assets if a.get('id')==598692328 or a.get('name')==COMPILER_FILE]
+    require(len(exact)==1,'missing or ambiguous exact publisher asset')
+    asset=exact[0]
+    require(type(asset.get('id')) is int and asset.get('id')==598692328 and asset.get('name')==COMPILER_FILE and asset.get('url')==COMPILER_TRANSPORT_URL and asset.get('browser_download_url')==COMPILER_BROWSER_URL and asset.get('state')=='uploaded' and asset.get('content_type')=='application/java-archive' and type(asset.get('size')) is int and asset.get('size')==COMPILER_SIZE and asset.get('digest')=='sha256:'+COMPILER_SHA256,'publisher asset pins drift')
+    uploader=asset.get('uploader');require(isinstance(uploader,dict) and type(uploader.get('id')) is int and uploader.get('id')==32216159 and uploader.get('login')=='woainikk','publisher asset uploader drift')
+
+
+def _compiler_release_metadata():
+    # Metadata only; keep redirects closed and bound the response. No tokens,
+    # authentication or private repository access.
+    opener=urllib.request.build_opener(source.NoRedirect())
+    req=urllib.request.Request(COMPILER_RELEASE_URL,headers={**API_HEADERS,'Accept':'application/vnd.github+json'})
+    with opener.open(req,timeout=30) as resp:
+        require(resp.status==200 and resp.geturl()==COMPILER_RELEASE_URL and resp.headers.get('Content-Encoding','identity')=='identity' and resp.headers.get('Content-Type','').split(';',1)[0].strip()=='application/json','unexpected release metadata response')
+        raw=resp.read(128*1024+1);require(0<len(raw)<=128*1024,'release metadata cap')
+    validate_compiler_release(json.loads(raw))
+
+
+def compiler_redirect_allowed(url):
+    # GitHub documents release-assets.githubusercontent.com for release
+    # downloads. Accept the repo's exact public ID namespace only; opaque
+    # asset UUID and signed query are furnished by the pinned API response.
+    # No URL logging, non-default port, userinfo, fragment or extra hop.
+    try:
+        if not isinstance(url,str) or not 1<=len(url)<=8192 or not url.isascii() or any(ord(c)<33 or ord(c)>126 or c=='\\' for c in url):return False
+        p=urllib.parse.urlsplit(url)
+        if p.scheme!='https' or p.netloc!='release-assets.githubusercontent.com' or p.fragment or not re.fullmatch(r'/github-production-release-asset/3432266/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',p.path) or not p.query or re.search(r'%(?![0-9a-fA-F]{2})',p.query):return False
+        pairs=urllib.parse.parse_qsl(p.query,strict_parsing=True,max_num_fields=32,encoding='ascii',errors='strict')
+        if not pairs or len(set(k for k,_ in pairs))!=len(pairs):return False
+        for k,v in pairs:
+            if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',k) or not v or len(v)>4096 or any(ord(c)<32 or ord(c)>126 or c=='\\' for c in v):return False
+            if k in ('rscd','response-content-disposition') and v not in (f'attachment; filename={COMPILER_FILE}',f'attachment; filename="{COMPILER_FILE}"'):return False
+            if k=='spr' and v!='https':return False
+        q=dict(pairs)
+        # Fail closed on a different CDN token format; opaque dynamic SAS
+        # token stays in-memory only, with a read-only HTTPS object scope.
+        return q.get('sp')=='r' and q.get('sr')=='b' and q.get('spr')=='https' and bool(q.get('sig')) and any(k in q for k in ('rscd','response-content-disposition'))
+    except (ValueError,TypeError,UnicodeError):
+        return False
+
+
+class CompilerAssetRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self):
+        super().__init__();self.destination=None
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        # Only a single 302 from the exact numeric asset API itself; a second
+        # redirect, unexpected source/destination or ambiguous header is denied.
+        locations=headers.get_all('Location') if hasattr(headers,'get_all') else [headers.get('Location')]
+        if self.destination is not None or req.full_url!=COMPILER_TRANSPORT_URL or req.get_method()!='GET' or code!=302 or locations!=[newurl] or not compiler_redirect_allowed(newurl):
+            raise source.ProofRedirect(req.full_url,newurl,code)
+        self.destination=newurl
+        return urllib.request.Request(newurl,headers={'User-Agent':API_HEADERS['User-Agent'],'Accept-Encoding':'identity'},method='GET')
+
+
+def _fetch_exact_release_asset(dest,size,sha256,sha512):
+    # Only caller is the exact reviewed row below. Full binary stream, bounded
+    # byte count and original independent SHA256/SHA512, no range retry or
+    # fallback. Keep original detached signature verification in proof().
+    handler=CompilerAssetRedirect();opener=urllib.request.build_opener(handler)
+    req=urllib.request.Request(COMPILER_TRANSPORT_URL,headers={**API_HEADERS,'Accept':'application/octet-stream'})
+    created=False;complete=False;total=0;h256=hashlib.sha256();h512=hashlib.sha512()
     try:
         with dest.open('xb') as target:
             created=True
-            for start in range(0,size,chunk_size):
-                end=min(start+chunk_size,size)-1;length=end-start+1
-                require(total==start,'out-of-order range assembly')
-                headers={'User-Agent':'Phara-hosted-public-provenance-proof','Accept-Encoding':'identity','Range':f'bytes={start}-{end}','If-Range':etag}
-                with opener.open(urllib.request.Request(url,headers=headers),timeout=60) as response:
-                    require(response.status==206 and response.geturl()==url,'unexpected range response')
-                    require(response.headers.get('Content-Encoding','identity')=='identity' and response.headers.get('ETag')==etag,'range encoding or ETag mismatch')
-                    require(response.headers.get('Content-Range')==f'bytes {start}-{end}/{size}' and response.headers.get('Content-Length')==str(length),'range bounds or length mismatch')
-                    remaining=length
-                    while remaining:
-                        data=response.read(min(remaining,65536));require(data and len(data)<=remaining,'truncated/oversized range body')
-                        h256.update(data);h512.update(data);target.write(data);remaining-=len(data);total+=len(data)
-                    require(not response.read(1),'oversized range body')
-        require(total==size and dest.stat().st_size==size and h256.hexdigest()==sha256 and h512.hexdigest()==sha512,'assembled artifact digest/size mismatch')
+            with opener.open(req,timeout=60) as response:
+                actual=response.geturl()
+                require(response.status==200 and actual==(handler.destination or COMPILER_TRANSPORT_URL),'unexpected release download response')
+                require(response.headers.get('Content-Encoding','identity')=='identity' and response.headers.get('Content-Type','').split(';',1)[0].strip() in ('application/octet-stream','application/java-archive','application/x-java-archive') and response.headers.get('Content-Length')==str(size),'release binary encoding/type/length mismatch')
+                while chunk:=response.read(65536):
+                    total+=len(chunk);require(total<=size,'release binary byte cap')
+                    h256.update(chunk);h512.update(chunk);target.write(chunk)
+        require(total==size and dest.stat().st_size==size and h256.hexdigest()==sha256 and h512.hexdigest()==sha512,'release binary digest/size mismatch')
         complete=True
+    except (source.ProofRedirect,urllib.error.HTTPError,FileExistsError):
+        raise
+    except Exception:
+        # Never leak transient signed CDN query or network exception text.
+        raise ValueError('publisher release binary verification failed') from None
     finally:
-        if created and not complete:
-            dest.unlink()
+        if created and not complete:dest.unlink()
 
 
-def fetch_compiler_range(row,index,dest):
-    require(index==COMPILER_INDEX and (row['group'],row['name'],row['version'],row['file'])==('org.jetbrains.kotlin','kotlin-compiler-embeddable','2.3.10','kotlin-compiler-embeddable-2.3.10.jar'),'unexpected range artifact coordinate')
+def require_compiler_hosted():
+    require(sys.platform.startswith('linux') and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted','isolated hosted publisher binary only')
+
+def fetch_compiler_asset(row,index,dest):
+    require_compiler_hosted()
+    require(index==COMPILER_INDEX and (row['group'],row['name'],row['version'],row['file'])==('org.jetbrains.kotlin','kotlin-compiler-embeddable','2.3.10','kotlin-compiler-embeddable-2.3.10.jar'),'unexpected publisher asset coordinate')
     require(row['url']==COMPILER_URL and row['size']==COMPILER_SIZE and row['sha256']==COMPILER_SHA256 and row['sha512']==COMPILER_SHA512 and row['key']=='kotlin' and row['hashAlgorithm']==10 and row['signatureSize']==689 and row['signatureSha256']=='9808db5867094bb17a7bd9094f55a94745155e39f461f7ecb98cc5011d48b37a','reviewed compiler proof pins drift')
-    require((COMPILER_SIZE+COMPILER_CHUNK-1)//COMPILER_CHUNK==7,'compiler range count drift')
-    original=urllib.parse.urlsplit(COMPILER_URL);transport=urllib.parse.urlsplit(COMPILER_TRANSPORT_URL)
-    require(transport.scheme=='https' and transport.netloc=='repo1.maven.org' and transport.path==original.path and not transport.query and not transport.fragment,'reviewed alternate canonical transport drift')
-    _fetch_exact_ranges(COMPILER_TRANSPORT_URL,dest,COMPILER_SIZE,COMPILER_SHA256,COMPILER_SHA512,COMPILER_ETAG,COMPILER_CHUNK)
+    require(COMPILER_RELEASE_URL=='https://api.github.com/repos/JetBrains/kotlin/releases/283076216' and COMPILER_TRANSPORT_URL=='https://api.github.com/repos/JetBrains/kotlin/releases/assets/598692328' and COMPILER_BROWSER_URL=='https://github.com/JetBrains/kotlin/releases/download/v2.3.10/kotlin-compiler-embeddable-2.3.10.jar','reviewed publisher release URL drift')
+    _compiler_release_metadata()
+    _fetch_exact_release_asset(dest,COMPILER_SIZE,COMPILER_SHA256,COMPILER_SHA512)
 
 
 def fetch_artifact(row,index,dest):
     if index==COMPILER_INDEX:
-        return fetch_compiler_range(row,index,dest)
+        return fetch_compiler_asset(row,index,dest)
     return source.fetch(row['url'],dest,row['sha256'],size=row['size'],sha512=row['sha512'],cap=row['size'])
 
 
@@ -221,7 +287,7 @@ def proof(m,output):
         reviewed_fetch(row,i,'signature',lambda:source.fetch(row['url']+'.asc',signature,row['signatureSha256'],size=row['signatureSize'],cap=row['signatureSize']))
         result=source.command(['gpgv','--homedir',str(home),'--keyring',str(narrow),'--status-fd','1',str(signature),str(artifact)],binary=True)
         evidence={**row,**source.validate_status(result,key,row),'verified':True}
-        if i==COMPILER_INDEX:evidence['artifactTransportSource']=COMPILER_TRANSPORT_URL
+        if i==COMPILER_INDEX:evidence.update(artifactTransportSource=COMPILER_TRANSPORT_URL,publisherReleaseID=283076216,publisherAssetID=598692328,publisherReleaseSHA256=COMPILER_SHA256)
         signed.append(evidence);artifact.unlink();signature.unlink()
     legacy=[reviewed_fetch(row,i,'direct-google',lambda:google_proof(row)) for i,row in enumerate(m['directGoogleLegacy'])]
     direct=[]
