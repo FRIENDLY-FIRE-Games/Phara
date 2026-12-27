@@ -97,7 +97,7 @@ func (p *PlatformReader) fromRequest(r *http.Request) (serviceSession, error) {
 	}
 	session, err := p.session(r.Context(), false, hashToken(token))
 	if err == nil {
-		if bound := r.Header.Get("X-Phara-Account"); bound != "" && bound != strconv.FormatInt(session.Capability.Subject, 10) {
+		if bound := r.Header.Values("X-Phara-Account"); len(bound) > 1 || (len(bound) == 1 && bound[0] != strconv.FormatInt(session.Capability.Subject, 10)) {
 			return serviceSession{}, pgx.ErrNoRows
 		}
 	}

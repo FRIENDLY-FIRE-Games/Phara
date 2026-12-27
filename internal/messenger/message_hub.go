@@ -11,9 +11,10 @@ import (
 )
 
 type messageSubscription struct {
-	channel string
-	account int64
-	wake    chan struct{}
+	channel  string
+	account  int64
+	wake     chan struct{}
+	reserved bool
 }
 type messageRate struct {
 	tokens float64
@@ -59,37 +60,64 @@ func (h *MessageHub) WakeAccount(account int64) {
 		}
 	}
 }
-func (h *MessageHub) Subscribe(channel string, account int64) (*messageSubscription, bool) {
+
+// Reserve before the WebSocket upgrade: unaffiliated pending clients consume
+// the same account/global budget as established sockets, not channel presence.
+func (h *MessageHub) reserveSocket(account int64) (*messageSubscription, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.total >= 256 || h.accounts[account] >= 8 {
 		return nil, false
 	}
-	sub := &messageSubscription{channel: channel, account: account, wake: make(chan struct{}, 1)}
+	sub := &messageSubscription{account: account, wake: make(chan struct{}, 1), reserved: true}
+	h.total++
+	h.accounts[account]++
+	return sub, true
+}
+func (h *MessageHub) attachSocket(sub *messageSubscription, channel string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !sub.reserved || sub.channel != "" || channel == "" {
+		return false
+	}
+	sub.channel = channel
 	if h.channels[channel] == nil {
 		h.channels[channel] = map[*messageSubscription]struct{}{}
 	}
 	h.channels[channel][sub] = struct{}{}
-	h.total++
-	h.accounts[account]++
 	for item := range h.channels[channel] {
 		wakeSubscription(item)
+	}
+	return true
+}
+func (h *MessageHub) Subscribe(channel string, account int64) (*messageSubscription, bool) {
+	sub, ok := h.reserveSocket(account)
+	if !ok {
+		return nil, false
+	}
+	if !h.attachSocket(sub, channel) {
+		h.Unsubscribe(sub)
+		return nil, false
 	}
 	return sub, true
 }
 func (h *MessageHub) Unsubscribe(sub *messageSubscription) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	group := h.channels[sub.channel]
-	if _, exists := group[sub]; !exists {
+	if !sub.reserved {
 		return
 	}
-	delete(group, sub)
+	sub.reserved = false
 	h.total--
 	h.accounts[sub.account]--
 	if h.accounts[sub.account] == 0 {
 		delete(h.accounts, sub.account)
 	}
+	if sub.channel == "" {
+		return
+	}
+	group := h.channels[sub.channel]
+	delete(group, sub)
 	if len(group) == 0 {
 		delete(h.channels, sub.channel)
 	} else {

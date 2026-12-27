@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -72,21 +73,41 @@ func (s *Service) authorizeCLI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code, digest := newToken()
-	now := s.now()
 	err := pgx.BeginFunc(r.Context(), s.db, func(tx pgx.Tx) error {
+		// Serialize authorization with password/TOTP recovery and owner changes.
+		if err := lockPersonalCLIAccount(r.Context(), tx, account.ID); err != nil {
+			return err
+		}
+		fresh, err := s.querySession(r, tx)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && fresh.ID != account.ID) {
+			return errCLIAuth
+		}
+		if err != nil {
+			return err
+		}
+		now := s.now()
 		if _, err := tx.Exec(r.Context(), "DELETE FROM phara_cli_codes WHERE expires_at<=$1", now); err != nil {
 			return err
 		}
-		_, err := tx.Exec(r.Context(), `INSERT INTO phara_cli_codes (code_hash,account_id,challenge,redirect_uri,expires_at,mfa_verified)
-			VALUES ($1,$2,$3,$4,$5,$6)`, digest, account.ID, input.Challenge, input.RedirectURI, now.Add(2*time.Minute), account.MFA)
+		_, err = tx.Exec(r.Context(), `INSERT INTO phara_cli_codes (code_hash,account_id,challenge,redirect_uri,expires_at,mfa_verified)
+			VALUES ($1,$2,$3,$4,$5,$6)`, digest, account.ID, input.Challenge, input.RedirectURI, now.Add(2*time.Minute), fresh.MFA)
 		return err
 	})
+	if errors.Is(err, errCLIAuth) || errors.Is(err, pgx.ErrNoRows) {
+		respond(w, http.StatusUnauthorized, map[string]string{"error": "cli-authorization"})
+		return
+	}
 	if err != nil {
 		internalError(w, err)
 		return
 	}
 	redirect.RawQuery = url.Values{"code": {code}, "state": {input.State}}.Encode()
 	respond(w, http.StatusOK, map[string]string{"redirect": redirect.String()})
+}
+
+func lockPersonalCLIAccount(ctx context.Context, tx pgx.Tx, account int64) error {
+	var id int64
+	return tx.QueryRow(ctx, `SELECT a.id FROM phara_accounts a WHERE a.id=$1 AND a.activated_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id) FOR UPDATE`, account).Scan(&id)
 }
 
 func (s *Service) exchangeCLICode(w http.ResponseWriter, r *http.Request) {
@@ -100,19 +121,26 @@ func (s *Service) exchangeCLICode(w http.ResponseWriter, r *http.Request) {
 	}
 	challenge := base64.RawURLEncoding.EncodeToString(hashToken(input.Verifier))
 	token, digest := newToken()
-	now := s.now()
-	expires := now.Add(30 * 24 * time.Hour)
+	var expires time.Time
 	var id int64
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var accountID int64
+		if err := tx.QueryRow(ctx, `SELECT account_id FROM phara_cli_codes WHERE code_hash=$1 AND challenge=$2 AND redirect_uri=$3 AND expires_at>$4`, hashToken(input.Code), challenge, input.RedirectURI, s.now()).Scan(&accountID); err != nil {
+			return err
+		}
+		if err := lockPersonalCLIAccount(ctx, tx, accountID); err != nil {
+			return err
+		}
+		now := s.now()
+		expires = now.Add(30 * 24 * time.Hour)
 		err := tx.QueryRow(ctx, `WITH approved AS (
-		DELETE FROM phara_cli_codes WHERE code_hash=$1 AND challenge=$2 AND redirect_uri=$3 AND expires_at>$4
+		DELETE FROM phara_cli_codes WHERE code_hash=$1 AND challenge=$2 AND redirect_uri=$3 AND expires_at>$4 AND account_id=$7
 		RETURNING account_id,mfa_verified
 	)
 	INSERT INTO phara_cli_connections (account_id,token_hash,expires_at,mfa_verified)
 	SELECT account_id,$5,$6,mfa_verified FROM approved RETURNING id,account_id`, hashToken(input.Code), challenge,
-			input.RedirectURI, now, digest, expires).Scan(&id, &accountID)
+			input.RedirectURI, now, digest, expires, accountID).Scan(&id, &accountID)
 		if err != nil {
 			return err
 		}
@@ -140,7 +168,11 @@ type cliConnection struct {
 }
 
 func cliBearer(r *http.Request) ([]byte, bool) {
-	scheme, raw, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	headers := r.Header.Values("Authorization")
+	if len(headers) != 1 {
+		return nil, false
+	}
+	scheme, raw, ok := strings.Cut(headers[0], " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || !validCLISecret(raw) {
 		return nil, false
 	}

@@ -88,6 +88,10 @@ class Registry{
     this.state.retiredProfiles.push({origin:server.origin,profileId:server.profileId});
     if(this.state.activeServerId===server.id)this.state.activeServerId=null;
   }
+  clearServerDisplay(server){
+    if(this.get(server.id)!==server)return;
+    for(const tab of server.tabs){tab.title="Вход";tab.emoji="";}
+  }
   cleaned(profileId){this.state.retiredProfiles=this.state.retiredProfiles.filter(s=>s.profileId!==profileId);}
   save(){
     // Capture only the whitelisted schema; no URL fragments, auth or page content.

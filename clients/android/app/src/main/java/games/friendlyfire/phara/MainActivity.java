@@ -71,6 +71,7 @@ public final class MainActivity extends Activity {
     private LiveTab pickerTab;
     private ValueCallback<Uri[]> chooseFiles;
     private long pickerGeneration;
+    private final NativeProtocol.FilePickerGate pickerGate=new NativeProtocol.FilePickerGate();
 
     private final class LiveTab {
         final NativeRegistry.Server server;
@@ -92,7 +93,7 @@ public final class MainActivity extends Activity {
                 public String origin(){return server.origin;}
                 public CookieManager cookies(){return cookies;}
                 public boolean live(){return alive&&!disposed&&generation==frame;}
-                public boolean active(){return live()&&visible==LiveTab.this&&!preparing;}
+                public boolean active(){return live()&&signedIn&&visible==LiveTab.this&&!preparing&&validated.contains(server.id)&&ServerAddress.sameOrigin(server.origin,view.getUrl());}
             };
         }
         void invalidate() {
@@ -232,7 +233,7 @@ public final class MainActivity extends Activity {
                 checkingRegistered.remove(server.id);
                 if(disposed||registry.server(server.id)!=server)return;
                 if(error instanceof ServerProbe.LegacyNotFound&&NativeRegistry.LEGACY.equals(server.profile)&&ServerAddress.OFFICIAL.equals(server.origin)&&NativeProtocol.sessionCookie(CookieManager.getInstance().getCookie(server.origin))!=null){validated.add(server.id);renderToolbar();return;}
-                validated.remove(server.id);for(LiveTab item:live.values())if(item.server==server)revokeVoice(item);
+                validated.remove(server.id);for(LiveTab item:live.values())if(item.server==server){revokeVoice(item);item.generation++;}
                 if(error instanceof java.io.IOException)return; // Offline; the guest may show its cached public shell.
                 for(LiveTab item:new ArrayList<>(live.values()))if(item.server==server)destroyView(item);
                 if(server.id.equals(registry.active))screen("Сервер несовместим.\n"+server.origin,"Повторить",()->selectServer(server));
@@ -276,9 +277,9 @@ public final class MainActivity extends Activity {
                 // PermissionRequest carries only origin/resources, not exact frame or user gesture. Never grant guest media.
                 @Override public void onPermissionRequest(android.webkit.PermissionRequest request){request.deny();}
                 @Override public boolean onShowFileChooser(WebView sender,ValueCallback<Uri[]> callback,FileChooserParams params){
-                    if(!item.alive||visible!=item||!ServerAddress.sameOrigin(server.origin,sender.getUrl())){callback.onReceiveValue(null);return true;}
-                    if(chooseFiles!=null)chooseFiles.onReceiveValue(null);chooseFiles=callback;pickerTab=item;pickerGeneration=item.generation;
-                    try{startActivityForResult(params.createIntent(),PICK_FILES);}catch(Exception error){chooseFiles=null;pickerTab=null;callback.onReceiveValue(null);}return true;
+                    if(!item.alive||!item.signedIn||visible!=item||!validated.contains(server.id)||!ServerAddress.sameOrigin(server.origin,sender.getUrl())||!pickerGate.begin()){callback.onReceiveValue(null);return true;}
+                    chooseFiles=callback;pickerTab=item;pickerGeneration=item.generation;
+                    try{startActivityForResult(params.createIntent(),PICK_FILES);}catch(Exception error){pickerGate.complete();chooseFiles=null;pickerTab=null;callback.onReceiveValue(null);}return true;
                 }
             });
             view.setWebViewClient(new WebViewClient(){
@@ -338,7 +339,7 @@ public final class MainActivity extends Activity {
                 boolean newLogin=item.knownContext&&!item.signedIn&&now;
                 if(item.knownContext&&item.signedIn&&!now){revokeVoice(item);item.generation++;}
                 item.shell=reply;item.signedIn=now;item.knownContext=true;
-                if(newLogin)for(LiveTab other:live.values())if(other!=item&&other.server==item.server){revokeVoice(other);other.generation++;other.clearEmoji();send(other,newMessage("sessionInvalidated"));}
+                if(newLogin){item.server.clearDisplay(item.tab);for(LiveTab other:live.values())if(other!=item&&other.server==item.server){revokeVoice(other);other.signedIn=false;other.generation++;other.clearEmoji();send(other,newMessage("sessionInvalidated"));}}
                 item.tab.title=item.signedIn?ServerProbe.label(context.optString("title"),"Новая вкладка"):"Вход";
                 if(item.signedIn){item.tab.launcher="launcher".equals(service);item.tab.messenger="messenger".equals(service);item.tab.spaceId=item.tab.launcher||item.tab.messenger?0:Math.max(0,context.optLong("spaceId",0));if(item.tab.messenger){item.tab.title="Мессенджер";item.tab.directory=true;}if(item.tab.launcher){item.tab.title="Приложения";item.tab.directory=true;}}
                 item.tab.emoji=item.signedIn&&!item.tab.launcher&&!item.tab.messenger?NativeRegistry.boundedEmoji(context.optString("emoji")):"";
@@ -354,9 +355,9 @@ public final class MainActivity extends Activity {
             }else if("openExternal".equals(action)){
                 openExternal(item,request.optString("url"));
             }else if("sessionEnded".equals(action)&&item.shell!=null){
-                revokeVoice(item);item.signedIn=false;item.generation++;item.clearEmoji();save();
-                for(LiveTab other:live.values())if(other!=item&&other.server==item.server){revokeVoice(other);other.generation++;other.clearEmoji();send(other,newMessage("sessionInvalidated"));}
-                if(item.server.id.equals(registry.active))renderToolbar();
+                item.server.clearDisplay(null);revokeVoice(item);item.signedIn=false;item.generation++;item.clearEmoji();
+                for(LiveTab other:live.values())if(other!=item&&other.server==item.server){revokeVoice(other);other.signedIn=false;other.generation++;other.clearEmoji();send(other,newMessage("sessionInvalidated"));}
+                save();if(item.server.id.equals(registry.active))renderToolbar();
             }
         }catch(Exception ignored){/* Reject unexpected guest inputs. */}
     }
@@ -460,7 +461,10 @@ public final class MainActivity extends Activity {
         if(visible==item)detachVisible();live.remove(item.tab.id);try{item.cookies.flush();}catch(Exception ignored){}item.view.destroy();
     }
     void flushProfiles(){HashSet<CookieManager> managers=new HashSet<>();for(LiveTab item:live.values())if(managers.add(item.cookies))try{item.cookies.flush();}catch(Exception ignored){}}
-    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(requestCode==PICK_FILES&&chooseFiles!=null){ValueCallback<Uri[]> callback=chooseFiles;boolean valid=pickerTab!=null&&pickerTab.alive&&pickerGeneration==pickerTab.generation;chooseFiles=null;pickerTab=null;callback.onReceiveValue(valid?WebChromeClient.FileChooserParams.parseResult(resultCode,data):null);}}
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(requestCode==PICK_FILES&&pickerGate.complete()){
+        ValueCallback<Uri[]> callback=chooseFiles;boolean valid=pickerTab!=null&&pickerTab.alive&&pickerTab.signedIn&&visible==pickerTab&&validated.contains(pickerTab.server.id)&&pickerGeneration==pickerTab.generation&&ServerAddress.sameOrigin(pickerTab.server.origin,pickerTab.view.getUrl());chooseFiles=null;pickerTab=null;
+        if(callback!=null){Uri[] selected=null;try{if(valid){selected=WebChromeClient.FileChooserParams.parseResult(resultCode,data);if(selected!=null){if(selected.length>32)selected=null;else for(Uri uri:selected)if(uri==null||!NativeProtocol.pickerURI(uri.toString(),getPackageName()+".updates")||checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED){selected=null;break;}}}}catch(RuntimeException ignored){selected=null;}callback.onReceiveValue(selected);}
+    }}
     @Override protected void onPause(){flushProfiles();save();if(visible!=null){revokeVoice(visible);visible.view.onPause();}super.onPause();}
     @Override protected void onResume(){super.onResume();if(visible!=null)visible.view.onResume();}
     @Override public void onBackPressed(){if(preparing||probing||installGuard)return;LiveTab active=visible;if(active!=null&&active.view.canGoBack()){prepareTabs(Collections.singletonList(active),allowed->{if(allowed&&active.alive)active.view.goBack();});}else prepareTabs(new ArrayList<>(live.values()),allowed->{if(allowed)finish();else toast("Сначала сохраните изменения вкладок.");});}

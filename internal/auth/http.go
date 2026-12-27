@@ -54,7 +54,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 
 func (s *Service) sameOrigin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Origin") != s.origin {
+		if origins := r.Header.Values("Origin"); len(origins) != 1 || origins[0] != s.origin {
 			respond(w, http.StatusForbidden, map[string]string{"error": "origin"})
 			return
 		}
@@ -246,7 +246,8 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		var admin, enrolled bool
 		err := tx.QueryRow(ctx, `SELECT id, password_hash, is_first_admin, totp_secret IS NOT NULL,
 			COALESCE(failed_attempts >= 5 AND attempts_reset_at > $2, false)
-			FROM phara_accounts WHERE email = $1 AND activated_at IS NOT NULL FOR UPDATE`, email, now).
+			FROM phara_accounts WHERE email = $1 AND activated_at IS NOT NULL
+			AND NOT EXISTS (SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=phara_accounts.id) FOR UPDATE`, email, now).
 			Scan(&id, &password, &admin, &enrolled, &locked)
 		if errors.Is(err, pgx.ErrNoRows) || locked {
 			_ = matchesPassword(s.dummyPassword, input.Password)
@@ -331,7 +332,8 @@ func (s *Service) finishLogin(w http.ResponseWriter, r *http.Request) {
 		err := tx.QueryRow(ctx, `SELECT a.id, a.email, a.totp_secret, a.last_totp_step, c.remember_me,
 			COALESCE(a.failed_attempts >= 5 AND a.attempts_reset_at > $2, false)
 			FROM phara_login_challenges c JOIN phara_accounts a ON a.id = c.account_id
-		WHERE c.token_hash = $1 AND c.expires_at > $2 AND a.totp_secret IS NOT NULL FOR UPDATE OF a`, hashToken(challenge), now).
+		WHERE c.token_hash = $1 AND c.expires_at > $2 AND a.totp_secret IS NOT NULL
+		AND a.activated_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id) FOR UPDATE OF a`, hashToken(challenge), now).
 			Scan(&id, &email, &encrypted, &lastStep, &remember, &locked)
 		if errors.Is(err, pgx.ErrNoRows) || locked {
 			return recordAudit(ctx, tx, now, auditEvent{actor: id, action: "login", origin: "web", denied: true})
@@ -413,12 +415,13 @@ func (s *Service) querySession(r *http.Request, db interface {
 		return account, pgx.ErrNoRows
 	}
 	err := db.QueryRow(r.Context(), `SELECT a.id, a.email, a.is_first_admin AND w.mfa_verified, w.mfa_verified FROM phara_web_sessions w
-		JOIN phara_accounts a ON a.id = w.account_id WHERE w.token_hash = $1 AND w.expires_at > $2`,
+		JOIN phara_accounts a ON a.id = w.account_id WHERE w.token_hash = $1 AND w.expires_at > $2
+		AND a.activated_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id)`,
 		hashToken(token), s.now()).Scan(&account.ID, &account.Email, &account.Admin, &account.MFA)
 	// An older native tab must not use a newer account's cookie after a
 	// different tab logs in. Omitted by legacy web/native clients.
 	if err == nil {
-		if bound := r.Header.Get("X-Phara-Account"); bound != "" && bound != strconv.FormatInt(account.ID, 10) {
+		if bound := r.Header.Values("X-Phara-Account"); len(bound) > 1 || (len(bound) == 1 && bound[0] != strconv.FormatInt(account.ID, 10)) {
 			return browserSession{}, pgx.ErrNoRows
 		}
 	}
@@ -459,7 +462,7 @@ func (s *Service) requireAccount(w http.ResponseWriter, r *http.Request) (browse
 }
 
 func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("X-Phara-Account") != "" {
+	if len(r.Header.Values("X-Phara-Account")) != 0 {
 		if _, ok := s.requireAccount(w, r); !ok {
 			return
 		}
@@ -490,11 +493,11 @@ func (s *Service) cookieName(name string) string {
 }
 
 func (s *Service) cookieToken(r *http.Request, name string) string {
-	cookie, err := r.Cookie(s.cookieName(name))
-	if err != nil || !validToken(cookie.Value) {
+	cookies := r.CookiesNamed(s.cookieName(name))
+	if len(cookies) != 1 || !validToken(cookies[0].Value) {
 		return ""
 	}
-	return cookie.Value
+	return cookies[0].Value
 }
 
 func (s *Service) setCookie(w http.ResponseWriter, name, token string, lifetime time.Duration) {

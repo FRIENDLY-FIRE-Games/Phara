@@ -52,6 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RELEASE_SHA" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]]
+          test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
           test -n "$PHARA_RELEASE_PUBLIC_KEY" || { echo "Configure PHARA_RELEASE_PUBLIC_KEY before publishing." >&2; exit 1; }
           deployed=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-vps.yml/runs" -f head_sha="$RELEASE_SHA" -f branch=main -f status=success --jq '.workflow_runs | length')
           test "$deployed" -ge 1 || { echo "The website commit must have deployed successfully." >&2; exit 1; }
@@ -113,17 +114,15 @@ jobs:
     env:
       PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
       PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
-      PHARA_ANDROID_STORE_PASSWORD: ${{ secrets.PHARA_ANDROID_STORE_PASSWORD }}
-      PHARA_ANDROID_KEYSTORE_B64: ${{ secrets.PHARA_ANDROID_KEYSTORE_B64 }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
-      - shell: bash
+      - name: Prepare pinned Android toolchain
+        shell: bash
         run: |
           set -euo pipefail
-          : "${PHARA_ANDROID_STORE_PASSWORD:?Configure Android signing secret}" "${PHARA_ANDROID_KEYSTORE_B64:?Configure Android keystore}"
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
@@ -138,6 +137,16 @@ jobs:
           else
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
           fi
+      - name: Test and assemble signed Android release
+        shell: bash
+        env:
+          PHARA_ANDROID_STORE_PASSWORD: ${{ secrets.PHARA_ANDROID_STORE_PASSWORD }}
+          PHARA_ANDROID_KEYSTORE_B64: ${{ secrets.PHARA_ANDROID_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          : "${PHARA_ANDROID_STORE_PASSWORD:?Configure Android signing secret}" "${PHARA_ANDROID_KEYSTORE_B64:?Configure Android keystore}"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
           umask 077
           export PHARA_ANDROID_KEYSTORE="$RUNNER_TEMP/phara-release.p12"
           trap 'rm -f -- "$PHARA_ANDROID_KEYSTORE"' EXIT
@@ -163,7 +172,6 @@ jobs:
     permissions:
       contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
       RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
       PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
       PHARA_VERSION: ${{ needs.prepare.outputs.version }}
@@ -182,17 +190,20 @@ jobs:
           path: release
       - name: Sign release manifest and publish GitHub Release
         env:
+          GH_TOKEN: ${{ github.token }}
           PHARA_RELEASE_SIGNING_KEY: ${{ secrets.PHARA_RELEASE_SIGNING_KEY }}
           PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
         shell: bash
         run: |
           set -euo pipefail
+          test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
           tag="v$PHARA_VERSION"
           if gh release view "$tag" --json tagName >/dev/null 2>&1; then echo 'Release version already exists; use a new run.' >&2; exit 1; fi
           latest=$(gh release list --limit 30 --json tagName,isDraft,isPrerelease --jq '[.[] | select(.isDraft == false and .isPrerelease == false) | .tagName | select(test("^v1[.]0[.][0-9]+$"))] | .[]' | sed 's/^v1[.]0[.]//' | sort -n | tail -1)
           if [[ -n "$latest" ]] && ((latest >= PHARA_BUILD_NUMBER)); then echo 'Do not publish an older client release.' >&2; exit 1; fi
           node clients/release/manifest.cjs release "$PHARA_BUILD_NUMBER"
           (cd release && sha256sum -c SHA256SUMS)
+          test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
           gh release create "$tag" release/Phara-Setup.exe release/Phara.apk release/latest.json release/SHA256SUMS \
             --target "$RELEASE_SHA" --title "Phara $PHARA_VERSION" \
             --notes "Windows and Android packages for the successfully deployed web commit $RELEASE_SHA." --latest
@@ -208,6 +219,8 @@ jobs:
           set -euo pipefail
           : "${VPS_HOST:?}" "${VPS_USER:?}" "${VPS_SSH_KEY:?}" "${VPS_KNOWN_HOSTS:?}"
           [[ "$PHARA_VERSION" =~ ^1[.]0[.][1-9][0-9]{0,9}$ ]]
+          # Complete the exact already-published release mirror even if main advances
+          # between steps; publication itself rechecked main before creating the tag.
           umask 077
           credentials=$(mktemp -d)
           trap 'rm -rf -- "$credentials"' EXIT
@@ -277,7 +290,6 @@ jobs:
     permissions:
       contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
       PHARA_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -286,6 +298,8 @@ jobs:
           persist-credentials: false
       - name: Retain the five newest generated stable releases (keep tags)
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$PHARA_VERSION" =~ ^1[.]0[.][1-9][0-9]{0,9}$ ]]

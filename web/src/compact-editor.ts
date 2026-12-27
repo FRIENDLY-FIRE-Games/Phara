@@ -6,6 +6,8 @@ import {editorMediaExtensions,externalMediaURL,openExternalMedia,internalLinkPat
 import { personMentionExtension,type PeopleDirectory,type PersonMentionAttrs } from "./document-person-mentions.js";
 import { richTaskDirectory, taskMentionExtension,taskMentionAttrs,type TaskMentionRef } from "./task-mentions.js";
 import { type PersonRef,personLabel } from "./person.js";
+import {nativeAccountID,nativeSessionHeaders} from "./native-session.js";
+import {referenceContextCurrent,referenceTargetMatches} from "./rich-reference-policy.js";
 
 export type RichBody=JSONContent;
 export function equalRichBody(a?:RichBody|null,b?:RichBody|null){const stable=(v:unknown):unknown=>Array.isArray(v)?v.map(stable):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).filter(([k,x])=>!(["content","marks"].includes(k)&&Array.isArray(x)&&!x.length)&&!(k==="attrs"&&x&&typeof x==="object"&&!Object.keys(x).length)).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>[k,stable(x)])):v;return JSON.stringify(stable(a??null))===JSON.stringify(stable(b??null));}
@@ -69,7 +71,7 @@ export function setupCompactEditor(input:HTMLTextAreaElement,space:()=>string|un
 // Render compact JSON without a second live editor per comment. All nodes and
 // marks are created explicitly; no untrusted innerHTML or external image URLs.
 export function renderCompactBody(container:HTMLElement,body:RichBody,people:CompactPeople|undefined,space:()=>string|undefined){
- const ids=new Map<number,{attrs:ReturnType<typeof taskMentionAttrs>;els:HTMLElement[]}>();
+ const account=nativeAccountID(),ids=new Map<number,{attrs:NonNullable<ReturnType<typeof taskMentionAttrs>>;el:HTMLElement}[]>();
  function render(node:JSONContent,literal=false):Node{
   if(node.type==="text"){
    const fragment=document.createDocumentFragment();if(literal||node.marks?.some(mark=>mark.type==="code"))fragment.append(document.createTextNode(node.text??""));else appendEmojiText(fragment,node.text??"");
@@ -85,7 +87,7 @@ export function renderCompactBody(container:HTMLElement,body:RichBody,people:Com
   }
   if(node.type==="taskMention"){
    const span=document.createElement("span"),attrs=node.attrs&&taskMentionAttrs(node.attrs);span.className="rich-task-mention";span.textContent="Задача недоступна";
-   if(attrs){const group=ids.get(attrs.taskId)??{attrs,els:[]};group.els.push(span);ids.set(attrs.taskId,group);}return span;
+   if(attrs){const group=ids.get(attrs.taskId)??[];group.push({attrs,el:span});ids.set(attrs.taskId,group);}return span;
   }
   if(node.type==="hardBreak")return document.createElement("br");if(node.type==="horizontalRule")return document.createElement("hr");
   const tag=({doc:"div",paragraph:"p",heading:"h3",blockquote:"blockquote",bulletList:"ul",orderedList:"ol",listItem:"li",taskList:"ul",taskItem:"li",codeBlock:"pre",table:"table",tableRow:"tr",tableCell:"td",tableHeader:"th"} as Record<string,string>)[node.type??""]??"span";const el=document.createElement(tag);
@@ -94,10 +96,11 @@ export function renderCompactBody(container:HTMLElement,body:RichBody,people:Com
   el.append(...(node.content??[]).map(child=>render(child,literal||node.type==="codeBlock")));return el;
  }
  container.replaceChildren(render(body));container.classList.add("compact-rich-render");if(!ids.size)return;
- const id=space();if(!id)return;void import("./native-session.js").then(async({nativeSessionHeaders})=>{
-  const response=await fetch(`/api/spaces/${id}/rich-task-targets?ids=${[...ids.keys()].join(",")}`,{cache:"no-store",headers:nativeSessionHeaders(),signal:AbortSignal.timeout(10000)});if(!response.ok||space()!==id)return;
-  const data=await response.json() as {scope:string;tasks:{id:number;spaceId:number;number:string;title:string}[]};for(const task of data.tasks){const group=ids.get(task.id);if(group?.attrs?.serverScope!==data.scope||group.attrs.spaceId!==task.spaceId)continue;for(const span of group.els){if(!span.isConnected)continue;const button=document.createElement("button");button.type="button";button.className="button-quiet rich-task-reference";emojiText(button,task.title);button.title="#"+task.number;button.addEventListener("click",()=>window.dispatchEvent(new CustomEvent("phara-open-rich-task",{detail:{taskId:task.id,spaceId:task.spaceId}})));span.replaceChildren(button);}}
- }).catch(()=>{});
+ const id=space();if(!id||account===undefined)return;const current=()=>referenceContextCurrent(account,id,nativeAccountID(),space());
+ void (async()=>{
+  if(!current())return;const response=await fetch(`/api/spaces/${id}/rich-task-targets?ids=${[...ids.keys()].join(",")}`,{cache:"no-store",headers:nativeSessionHeaders(undefined,account),signal:AbortSignal.timeout(10000)});if(!response.ok||!current())return;
+  const data=await response.json() as {scope:string;tasks:{id:number;spaceId:number;number:string;title:string}[]};if(!current())return;for(const task of data.tasks)for(const {attrs,el:span} of ids.get(task.id)??[]){if(!referenceTargetMatches(attrs,data.scope,task.spaceId)||!span.isConnected)continue;const button=document.createElement("button");button.type="button";button.className="button-quiet rich-task-reference";emojiText(button,task.title);button.title="#"+task.number;button.addEventListener("click",()=>{if(current())window.dispatchEvent(new CustomEvent("phara-open-rich-task",{detail:{taskId:task.id,spaceId:task.spaceId}}));});span.replaceChildren(button);}
+ })().catch(()=>{});
 }
 export function compactDisplayText(body:RichBody,people?:CompactPeople,tasks?:Record<string,TaskMentionRef>){
  let text="",blocks=0;function walk(node:JSONContent){if(["paragraph","heading","codeBlock"].includes(node.type??"")){if(blocks++)text+="\n";}if(node.type==="text")text+=node.text??"";if(node.type==="hardBreak")text+="\n";if(node.type==="userMention")text+=personLabel(people?.[String(node.attrs?.accountId)]);if(node.type==="taskMention")text+=tasks?.[String(node.attrs?.taskId)]?.title??"Задача недоступна";node.content?.forEach(walk);}walk(body);return text.trim();

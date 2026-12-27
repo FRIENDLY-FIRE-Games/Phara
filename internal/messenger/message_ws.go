@@ -104,6 +104,13 @@ func (s Server) messageSocket(w http.ResponseWriter, r *http.Request) {
 		response(w, http.StatusForbidden, map[string]string{"error": "origin"})
 		return
 	}
+	sub, ok := s.Hub.reserveSocket(cap.Subject)
+	if !ok {
+		w.Header().Set("Retry-After", "5")
+		response(w, http.StatusTooManyRequests, map[string]string{"error": "connection-limit"})
+		return
+	}
+	defer s.Hub.Unsubscribe(sub)
 	upgrader := websocket.Upgrader{HandshakeTimeout: 5 * time.Second, ReadBufferSize: 2048, WriteBufferSize: 4096, EnableCompression: false, CheckOrigin: func(req *http.Request) bool { return req.Header.Get("Origin") == s.PublicOrigin }}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -129,12 +136,10 @@ func (s Server) messageSocket(w http.ResponseWriter, r *http.Request) {
 		closeSocket(conn, socketError(err), "channel")
 		return
 	}
-	sub, ok := s.Hub.Subscribe(channel, cap.Subject)
-	if !ok {
+	if !s.Hub.attachSocket(sub, channel) {
 		closeSocket(conn, websocket.CloseTryAgainLater, "connection limit")
 		return
 	}
-	defer s.Hub.Unsubscribe(sub)
 	memberID := first.MembershipID
 	_ = conn.SetReadDeadline(time.Now().Add(35 * time.Second))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(35 * time.Second)) })

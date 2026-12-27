@@ -88,11 +88,11 @@ final class NativeUpdater {
             release.validate(expected,BuildConfig.VERSION_CODE,BuildConfig.RELEASE_PUBLIC_KEY);
             reporter.stage("confirming");
             host.runOnUiThread(() -> {
-                if (!source.active() || host.isFinishing() || host.isDestroyed()) { finishUpdate(reply,id,null,"session-expired"); return; }
+                if (!source.active() || !session.equals(sessionCookie(source)) || host.isFinishing() || host.isDestroyed()) { finishUpdate(reply,id,null,"session-expired"); return; }
                 new AlertDialog.Builder(host).setTitle("Обновление Phara")
                     .setMessage("Установить Phara " + release.version + "? Текущая версия: " + BuildConfig.VERSION_NAME + ".")
                     .setPositiveButton("Установить",(dialog,which) -> {
-                        if (!source.live()) {finishUpdate(reply,id,null,"session-expired");return;}
+                        if (!source.active() || !session.equals(sessionCookie(source))) {finishUpdate(reply,id,null,"session-expired");return;}
                         if (!host.getPackageManager().canRequestPackageInstalls()) {
                             try {
                                 host.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+host.getPackageName())));
@@ -176,6 +176,7 @@ final class NativeUpdater {
                                 try {
                                     if (INSTALLER.get()!=this || !source.live() || host.isFinishing() || host.isDestroyed()) throw new SecurityException("view closed");
                                     host.flushProfiles();
+                                    if(!session.equals(sessionCookie(source)))throw new SecurityException("session-expired");
                                     Uri uri=FileProvider.getUriForFile(host,host.getPackageName()+".updates",downloaded);
                                     Intent install=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                                     reporter.stage("installing");host.startActivity(install);finishUpdate(reply,id,"started",null);

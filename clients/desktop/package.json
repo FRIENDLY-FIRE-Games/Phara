@@ -64,5 +64,10 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico"
     }
+  },
+  "overrides": {
+    "tar@<8.2.1": "8.2.1",
+    "minimatch@>=7.0.0 <11.0.27": "11.0.27",
+    "semver@>=7.0.0 <7.8.6": "7.8.6"
   }
 }

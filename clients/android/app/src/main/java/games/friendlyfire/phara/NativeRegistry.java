@@ -29,6 +29,7 @@ final class NativeRegistry {
             if(tabs.size()>=MAX_TABS)return null;
             Tab tab=new Tab(UUID.randomUUID().toString());tab.directory=directory;tab.launcher=directory;if(directory)tab.title="Приложения";tabs.add(tab);activeTab=tab.id;return tab;
         }
+        void clearDisplay(Tab except){for(Tab t:tabs)if(t!=except){t.title="Вход";t.emoji="";}}
         Tab selected() {
             Tab tab=tab(activeTab);if(tab!=null)return tab;
             if(tabs.isEmpty())return addTab(false);

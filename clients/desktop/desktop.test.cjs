@@ -4,7 +4,7 @@ const {randomUUID,webcrypto}=require("node:crypto");const {EventEmitter}=require
 const {OFFICIAL_ORIGIN,canonicalOrigin,sameOrigin,requestAllowed,probeServer,externalHttpURL}=require("./server-url.cjs");
 const {Registry,partition,restoreUrl,sanitizeState}=require("./registry.cjs");
 const {SHELL_URL,verifyShell,verifyGuest,tabContext,validEmojiPNG}=require("./ipc-security.cjs");
-const {authenticatedFetcher}=require("./update-source.cjs");
+const {authenticatedFetcher,getSessionCookie}=require("./update-source.cjs");
 const caps=["native-tabs-v1","native-prepare-leave-v1","native-session-v1"];
 const compatible={product:"phara",protocolVersion:1,serverName:"Test Phara",capabilities:caps};
 function json(value,options={}){return new Response(JSON.stringify(value),{headers:{"Content-Type":"application/json"},...options});}
@@ -120,3 +120,25 @@ test("external URL opening allows only absolute HTTP(S) without credentials or c
   for(const url of ["https:///","//example.test","javascript:alert(1)","data:text/html,test","file:///c:/","custom://x","https://user:pass@example.test","https://example.test/\n","https://a\\b.test","https://a.test:65536"])assert.equal(externalHttpURL(url),null,url);
 });
 test("messenger native context is exact current route, strips workspace metadata and restores messenger",()=>{const origin="https://phara.example",id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";const context=tabContext({signedIn:true,service:"messenger",spaceId:7,title:"private task",emoji:"X",emojiPNG:"private"},origin+"/messenger/");assert.equal(context.service,"messenger");assert.equal(context.spaceId,null);assert.equal(context.emoji,"");assert.equal(context.emojiPNG,undefined);assert.throws(()=>tabContext({signedIn:true,service:"messenger"},origin+"/"));assert.throws(()=>tabContext({signedIn:true,service:"workspace"},origin+"/messenger/"));assert.equal(restoreUrl({origin},{id,service:"messenger",spaceId:7}),origin+"/messenger/?nativeInstance="+id);});
+
+
+test("ambiguous native cookie and rotation while awaiting headers fail closed",async()=>{
+ const origin="https://fixture.invalid",cookie={secure:true,httpOnly:true,hostOnly:true,path:"/",value:"A".repeat(43)},other={...cookie,value:"B".repeat(43)};
+ for(const list of [[cookie,other],[cookie,{...cookie,value:"bad"}],[{...cookie,path:"/else"}]])assert.equal(await getSessionCookie({cookies:{get:async()=>list}},origin),undefined);
+ let selected=cookie,cancelled=false;
+ const f=authenticatedFetcher({session:{cookies:{get:async()=>[selected]}},origin,assertSource:()=>{},fetcher:async()=>{selected=other;return new Response(new ReadableStream({cancel(){cancelled=true;}}));}});
+ await assert.rejects(f(origin+"/api/client-releases/windows"),/session-expired/);assert.equal(cancelled,true);
+});
+
+
+test("final native installer handoff rejects cookie changed while parsing response body",async()=>{
+ const origin="https://fixture.invalid",cookie={secure:true,httpOnly:true,hostOnly:true,path:"/",value:"A".repeat(43)},other={...cookie,value:"B".repeat(43)};let selected=cookie;
+ const f=authenticatedFetcher({session:{cookies:{get:async()=>[selected]}},origin,assertSource:()=>{},fetcher:async()=>json({email:"fixture@example.invalid"})});
+ const response=await f(origin+"/api/auth/session");assert.ok(await response.json());await f.assertSession();selected=other;await assert.rejects(f.assertSession(),/session-expired/);
+});
+
+
+test("explicit logout scrubs same-server tab title/emoji without exposing or altering another server",async t=>{
+ const root=await isolated(t),r=new Registry(root);await r.load();const a=r.add({origin:"https://a.test",name:"A"}),b=r.add({origin:"https://b.test",name:"B"});const first=a.tabs[0],hidden=r.addTab(a);Object.assign(first,{title:"Private A",emoji:"X",spaceId:7});Object.assign(hidden,{title:"Private B",emoji:"Y",service:undefined,spaceId:9});b.tabs[0].title="Other server";r.clearServerDisplay(a);await r.save();
+ assert.equal(first.title,"Вход");assert.equal(hidden.title,"Вход");assert.equal(hidden.emoji,"");assert.equal(hidden.spaceId,9);assert.equal(b.tabs[0].title,"Other server");assert.ok(!(await fs.readFile(r.file,"utf8")).includes("Private"));
+});

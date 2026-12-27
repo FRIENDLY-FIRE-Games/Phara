@@ -374,7 +374,7 @@ func transferSpace(ctx context.Context, tx pgx.Tx, spaceID, previousOwner int64,
 			return nil
 		}
 		if !next.Admin {
-			if err := revokeWebAccess(ctx, tx, next.ID); err != nil {
+			if err := revokeAccountAccess(ctx, tx, next.ID); err != nil {
 				return err
 			}
 		}

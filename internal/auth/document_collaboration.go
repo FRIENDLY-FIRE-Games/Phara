@@ -21,6 +21,7 @@ const maxCollaborationUpdate = 2 << 20
 var (
 	errDocumentMode        = errors.New("operation does not apply to document mode")
 	errCollaborationUpdate = errors.New("invalid collaborative update")
+	errCollaborationLimit  = errors.New("too many collaborative editor sessions")
 )
 
 type collaborationState struct {
@@ -77,7 +78,7 @@ func (s *Service) readCollaboration(w http.ResponseWriter, r *http.Request, acco
 		if err := lockCollaboration(ctx, tx, id, spaceID, generation, false, &state); err != nil {
 			return err
 		}
-		if err := s.touchCollaboration(ctx, tx, id, accountID, client, after == 0); err != nil {
+		if err := s.touchCollaboration(ctx, tx, id, accountID, client); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `SELECT revision,CASE WHEN revision<>$2 THEN checkpoint END
@@ -106,16 +107,16 @@ func (s *Service) writeCollaboration(slots chan struct{}) libraryHandler {
 			respond(w, http.StatusUnsupportedMediaType, map[string]string{"error": "collaboration-binary"})
 			return
 		}
-		update, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCollaborationUpdate))
-		if err != nil || len(update) == 0 {
-			invalidLibraryInput(w, "collaboration-update")
-			return
-		}
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 		default:
 			respond(w, http.StatusTooManyRequests, map[string]string{"error": "collaboration-busy"})
+			return
+		}
+		update, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCollaborationUpdate))
+		if err != nil || len(update) == 0 {
+			invalidLibraryInput(w, "collaboration-update")
 			return
 		}
 		ctx := r.Context()
@@ -131,7 +132,7 @@ func (s *Service) writeCollaboration(slots chan struct{}) libraryHandler {
 				return err
 			}
 
-			if err := s.touchCollaboration(ctx, tx, id, accountID, client, false); err != nil {
+			if err := s.touchCollaboration(ctx, tx, id, accountID, client); err != nil {
 				return err
 			}
 			return s.commitCollaboration(ctx, tx, spaceID, id, accountID, update, &state)
@@ -160,17 +161,28 @@ func lockCollaboration(ctx context.Context, tx pgx.Tx, id, spaceID, generation i
 	return nil
 }
 
-func (s *Service) touchCollaboration(ctx context.Context, tx pgx.Tx, id, accountID int64, client pgtype.UUID, prune bool) error {
+func (s *Service) touchCollaboration(ctx context.Context, tx pgx.Tx, id, accountID int64, client pgtype.UUID) error {
+	// Keep the per-document admission ledger bounded even when a client supplies
+	// a nonzero replay cursor and fresh arbitrary UUIDs. The document row lock
+	// precedes this advisory lock consistently for readers and writers.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('collab-session:'||$1::bigint::text,0))`, id); err != nil {
+		return err
+	}
 	now := s.now()
-	if prune {
-		if _, err := tx.Exec(ctx, `DELETE FROM phara_collaboration_sessions WHERE document_id=$1 AND seen_at<=$2`,
-			id, now.Add(-collaborationHeartbeat-collaborationGrace)); err != nil {
-			return err
-		}
+	if _, err := tx.Exec(ctx, `DELETE FROM phara_collaboration_sessions WHERE document_id=$1 AND seen_at<=$2`, id, now.Add(-collaborationHeartbeat-collaborationGrace)); err != nil {
+		return err
+	}
+	var count int
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT count(*),COALESCE(bool_or(client_id=$3),false) FROM phara_collaboration_sessions WHERE document_id=$1 AND account_id=$2`, id, accountID, client).Scan(&count, &exists); err != nil {
+		return err
+	}
+	if count >= 32 && !exists {
+		return errCollaborationLimit
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO phara_collaboration_sessions (document_id,account_id,client_id,seen_at)
-		VALUES ($1,$2,$3,$4) ON CONFLICT (document_id,account_id,client_id) DO UPDATE SET seen_at=excluded.seen_at
-		WHERE phara_collaboration_sessions.seen_at<=$5`, id, accountID, client, now, now.Add(-2*time.Second))
+ VALUES ($1,$2,$3,$4) ON CONFLICT (document_id,account_id,client_id) DO UPDATE SET seen_at=excluded.seen_at
+ WHERE phara_collaboration_sessions.seen_at<=$5`, id, accountID, client, now, now.Add(-2*time.Second))
 	return err
 }
 
