@@ -139,9 +139,9 @@ func (r *Repository) Open(ctx context.Context, scope Scope) (Board, error) {
 		}
 		b, err := readBoard(ctx, tx, scope.SpaceID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			id, err := randomID()
-			if err != nil {
-				return err
+			id, randomErr := randomID()
+			if randomErr != nil {
+				return randomErr
 			}
 			candidate := Board{ID: id, SpaceID: scope.SpaceID, Schema: SchemaVersion, Generation: 1}
 			if Permissions(candidate, v, p)&View == 0 {

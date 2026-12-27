@@ -130,10 +130,19 @@ func TestRepositoryHostedDraft(t *testing.T) {
 		_, err = repo.Open(ctx, scope)
 		wantErr(t, err, ErrForbidden)
 	}
+	var boardCount int
+	wantErr(t, pool.QueryRow(ctx, `SELECT count(*) FROM phara_visual_boards`).Scan(&boardCount), nil)
+	if boardCount != 0 {
+		t.Fatal("denied first opens created board rows")
+	}
 	s := Scope{AccountID: 1, SpaceID: 1}
 	other := Scope{AccountID: 7, SpaceID: 1}
 	b, err := repo.Open(ctx, s)
-	wantErr(t, err, nil)
+	wantErr(t, err, nil) // first authorized open must return its committed board, not the initial ErrNoRows
+	wantErr(t, pool.QueryRow(ctx, `SELECT count(*) FROM phara_visual_boards WHERE space_id=1 AND id=$1::uuid`, string(b.ID)).Scan(&boardCount), nil)
+	if boardCount != 1 || b.Generation != 1 || b.Revision != 0 {
+		t.Fatal("first authorized open did not commit and return the new board")
+	}
 	same, err := repo.Open(ctx, other)
 	wantErr(t, err, nil)
 	if b != same || !b.ID.Valid() || b.Revision != 0 {
