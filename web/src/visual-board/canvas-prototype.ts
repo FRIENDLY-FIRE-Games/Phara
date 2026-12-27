@@ -63,6 +63,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   const minus=button("Уменьшить масштаб","−"),plus=button("Увеличить масштаб","+"),fit=button("Показать всю доску","По размеру");
   const handTool=button("Hand tool","H"),fitSelected=button("Fit selection","F");handTool.setAttribute("aria-pressed","false");fitSelected.disabled=true;top.append(title,out,handTool,minus,plus,fit,fitSelected);
   const creates=client&&!live&&!tools?[["frame",button("Create frame","Frame")],["sticky",button("Create sticky","Sticky")],["shape",button("Create shape","Shape")]] as const:[];
+  const historyControls=!!client&&!live&&!tools,undo=button("Undo geometry edit","↶"),redo=button("Redo geometry edit","↷");if(historyControls)top.append(undo,redo);
   const refresh=button("Refresh board","Refresh"),retry=button("Retry board operation","Retry"),reconnect=button("Reconnect board","Reconnect");
   if(client){for(const [,control] of creates)top.append(control);top.append(refresh,retry);if(live)top.append(reconnect);}
   const stage=element("div","visual-board-stage"),surface=element("canvas","visual-board-surface");surface.tabIndex=0;surface.setAttribute("aria-label","Полотно: стрелки перемещение, плюс и минус масштаб, Escape снять выделение");
@@ -148,7 +149,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   // Interactive controls reflect authorization and operation state immediately;
   // canvas paint can be delayed by a busy or background renderer.
   function updateControls(){
-    if(client){for(const [,control] of creates)control.disabled=!client.canEdit;refresh.disabled=tools?!tools.canRefresh:!client.canRefresh;retry.disabled=tools?!tools.canRetry:!client.canRetry||!!live&&live.snapshot().status!=="connected";if(live)reconnect.disabled=!["idle","offline"].includes(live.snapshot().status);}
+    if(client){undo.disabled=!client.canUndo;redo.disabled=!client.canRedo;for(const [,control] of creates)control.disabled=!client.canEdit;refresh.disabled=tools?!tools.canRefresh:!client.canRefresh;retry.disabled=tools?!tools.canRetry:!client.canRetry||!!live&&live.snapshot().status!=="connected";if(live)reconnect.disabled=!["idle","offline"].includes(live.snapshot().status);}
   }
   function clientChanged(next:ClientView){
     updateControls();
@@ -201,7 +202,10 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   function setHand(value:boolean){if(tools){setMode(value?"hand":"select");return;}endDrag();end();hand=value;handTool.setAttribute("aria-pressed",String(hand));schedule();}
   function navigateMini(event:MouseEvent){if(!map)return;endDrag();end();const rect=mini.getBoundingClientRect();if(rect.width<1||rect.height<1)return;const relative=event.detail===0?{x:.5,y:.5}:{x:(event.clientX-rect.left)/rect.width,y:(event.clientY-rect.top)/rect.height};state={...state,camera:minimapCamera(state.camera,map,relative)};schedule();}
   miniControl.addEventListener("click",navigateMini,listener);miniControl.addEventListener("keydown",e=>{if(!map||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();endDrag();end();state={...state,camera:panCamera(state.camera,{x:e.key==="ArrowLeft"?60:e.key==="ArrowRight"?-60:0,y:e.key==="ArrowUp"?60:e.key==="ArrowDown"?-60:0})};schedule();},listener);
+  function applyHistory(action:"undo"|"redo"){if(!historyControls)return;endDrag();end();if(action==="undo")void client?.undo();else void client?.redo();}
+  undo.addEventListener("click",()=>applyHistory("undo"),listener);redo.addEventListener("click",()=>applyHistory("redo"),listener);
   surface.addEventListener("keydown",e=>{
+    const key=e.key.toLowerCase();if(historyControls&&!e.altKey&&(e.ctrlKey||e.metaKey)&&(key==="z"||key==="y")){e.preventDefault();applyHistory(key==="y"||e.shiftKey?"redo":"undo");return;}
     if(tools&&!e.altKey&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="d"){e.preventDefault();duplicateTool();return;}if(tools&&!e.altKey&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="g"){e.preventDefault();groupTool();return;}if(e.altKey||e.ctrlKey||e.metaKey)return;
     const step=e.shiftKey?160:60;
     if(e.code==="Space"){endDrag();space=true;schedule();e.preventDefault();return;}

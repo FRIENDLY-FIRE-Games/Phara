@@ -20,11 +20,12 @@ function fixture(pageSize=2){
    const result={board:{...meta},access:{...access},objects:structuredClone(page),...(sorted.length>page.length?{nextAfter:page.at(-1).id}:{})};if(mode==="leak")result.objects[0].sourceId=321;if(mode==="wrong-revision"&&req.board)result.board.revision++;return result;},
   async apply(s,req,signal){assert.deepEqual(s,scope);requests.push({req:structuredClone(req),signal});if(wait){const d=wait;wait=undefined;await d.promise;}if(mode==="deny")throw new BoardFailure("denied");if(mode==="conflict")throw new BoardFailure("conflict");
    const key=JSON.stringify(req),existing=receipts.get(req.opId);if(existing){assert.equal(existing.key,key);return structuredClone(existing.ack);}
-   for(const c of req.operations){const old=objects.find(o=>o.id===c.id);if(c.action==="create")assert.equal(old,undefined);else assert.equal(old.revision,c.expectedRevision);const next={id:c.id,boardId,kind:c.kind,parentId:c.parentId??undefined,geometry:{...c.geometry},revision:c.expectedRevision+1};objects=objects.filter(o=>o.id!==c.id);objects.push(next);}
+   for(const c of req.operations){const old=objects.find(o=>o.id===c.id);if(c.action==="create"?!!old:old?.revision!==c.expectedRevision)throw new BoardFailure("conflict");}
+   for(const c of req.operations){const next={id:c.id,boardId,kind:c.kind,parentId:c.parentId??undefined,geometry:{...c.geometry},revision:c.expectedRevision+1};objects=objects.filter(o=>o.id!==c.id);objects.push(next);}
    meta.revision+=mode==="gap"?2:1;const ack={opId:req.opId,generation:req.generation,seq:meta.revision,targets:req.operations.map(c=>({id:c.id,revision:c.expectedRevision+1,action:c.action==="create"?"created":"updated"}))};receipts.set(req.opId,{key,ack});
    if(mode==="lose"){mode="";throw new BoardFailure("network");}if(mode==="corrupt"){mode="";return {...ack,targets:[]};}return structuredClone(ack);}
  };
- return {client:new StructuralBoardClient(scope,transport,()=>id(nextId++),pageSize),requests,reads,setMode(value){mode=value;},hold(){wait=deferred();return wait;},holdRead(){readWait=deferred();return readWait;},count(){return objects.length;},setReadOnly(){access.canEdit=false;}};
+ return {client:new StructuralBoardClient(scope,transport,()=>id(nextId++),pageSize),requests,reads,setMode(value){mode=value;},hold(){wait=deferred();return wait;},holdRead(){readWait=deferred();return readWait;},count(){return objects.length;},setReadOnly(){access.canEdit=false;},peerMove(id,x){const o=objects.find(o=>o.id===id);o.geometry.x=x;o.revision++;meta.revision++;},stored(id){return structuredClone(objects.find(o=>o.id===id));}};
 }
 
 test("typed snapshot pagination preserves exact scope and builds nested graph only after all pages",async()=>{
@@ -59,4 +60,19 @@ test("conflict rollback, no new edits while stale; same operation retry after lo
 test("denial and scope revocation clear model and discard delayed acknowledgement",async()=>{
  const f=fixture();await f.client.load();const c=f.client;const change=c.previewMove([shape],{x:20,y:1}).changes;f.setMode("deny");assert.equal(await c.apply(change),false);assert.equal(c.snapshot().status,"revoked");assert.equal(c.snapshot().scene,undefined);assert.deepEqual(c.snapshot().objects,[]);assert.equal(await c.retry(),false);
  const late=fixture();await late.client.load();const move=late.client.previewMove([shape],{x:1,y:2}).changes,hold=late.hold(),promise=late.client.apply(move);assert.equal(late.client.snapshot().status,"pending");late.client.revoke();assert.ok(late.requests[0].signal.aborted);hold.resolve();assert.equal(await promise,false);assert.equal(late.client.snapshot().status,"revoked");assert.equal(late.client.snapshot().board,undefined);assert.equal(late.client.snapshot().scene,undefined);assert.equal(await late.client.load(),false);
+});
+
+
+test("bounded own geometry undo/redo uses fresh versioned compensations; lost ACK retries once",async()=>{
+ const f=fixture(),c=f.client;await c.load();const original=f.stored(shape).geometry,first=c.previewMove([shape],{x:10,y:15}).changes;assert.equal(await c.apply(first),true);assert.equal(c.canUndo,true);assert.equal(c.canRedo,false);
+ assert.equal(await c.apply(c.previewResize(shape,{x:20,y:10}).changes),true);const resized=f.stored(shape).geometry;f.setMode("lose");assert.equal(await c.undo(),false);assert.equal(c.canUndo,false);assert.equal(c.canRedo,false);assert.equal(c.canRetry,true);const request=f.requests.at(-1).req;assert.equal(request.operations[0].expectedRevision,3);assert.equal(await c.retry(),true);assert.deepEqual(f.requests.at(-1).req,request);assert.deepEqual(f.stored(shape).geometry,first[0].geometry);assert.equal(f.stored(shape).revision,4);
+ assert.equal(await c.undo(),true);assert.deepEqual(f.stored(shape).geometry,original);assert.equal(c.canUndo,false);assert.equal(await c.redo(),true);assert.equal(await c.redo(),true);assert.deepEqual(f.stored(shape).geometry,resized);assert.equal(f.stored(shape).revision,7);
+ assert.equal(await c.undo(),true);assert.equal(await c.apply(c.previewMove([shape],{x:1,y:1}).changes),true);assert.equal(c.canRedo,false);assert.equal(await c.apply([c.createAt("sticky",{x:0,y:0})]),true);assert.equal(c.canUndo,false,"unsupported creation is a history barrier");
+ for(let i=0;i<35;i++)assert.equal(await c.apply(c.previewMove([shape],{x:1,y:0}).changes),true);let n=0;while(c.canUndo){assert.equal(await c.undo(),true);n++;}assert.equal(n,32);
+});
+
+test("peer changes, stale history, refresh and revoke cannot overwrite peer geometry or resurrect history",async()=>{
+ const f=fixture(),c=f.client;await c.load();assert.equal(await c.apply(c.previewMove([shape,leaf],{x:10,y:10}).changes),true);const leafBefore=f.stored(leaf);f.peerMove(shape,900);assert.equal(await c.undo(),false);assert.equal(c.snapshot().status,"conflict");assert.equal(f.stored(shape).geometry.x,900);assert.deepEqual(f.stored(leaf),leafBefore,"batched inverse has no partial writes");assert.equal(c.canUndo,false);await c.load();assert.equal(c.canUndo,false);assert.equal(await c.undo(),false);
+ assert.equal(await c.apply(c.previewMove([shape],{x:5,y:0}).changes),true);f.peerMove(leaf,777);assert.equal(await c.undo(),true);assert.equal(c.snapshot().status,"refresh-required");assert.equal(c.canRedo,false);assert.equal(f.stored(leaf).geometry.x,777);await c.load();assert.equal(c.canRedo,false);
+ assert.equal(await c.apply(c.previewMove([shape],{x:5,y:0}).changes),true);const hold=f.hold(),pending=c.undo();c.revoke();hold.resolve();assert.equal(await pending,false);assert.equal(c.canUndo,false);assert.equal(c.canRedo,false);assert.equal(await c.retry(),false);
 });

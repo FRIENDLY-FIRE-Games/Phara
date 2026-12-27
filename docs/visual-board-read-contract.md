@@ -536,3 +536,8 @@ parent/pose preservation, endpoint anchor, linked delete refusal/explicit
 cleanup, geometry duplicate, and one commit across accepted-lost ACK retry.
 Hosted browser fixture adds actual pointer tool creation, grouping, properties,
 connector selection/delete and duplicate; no PC browser or production testing.
+
+
+### Draft: per-client geometry undo/redo
+
+Standalone structural prototype supports Undo/Redo (Ctrl/Meta+Z, Ctrl/Meta+Shift+Z or Ctrl/Meta+Y on focused canvas) for acknowledged, same-parent geometry updates only, including atomic multi-object movement and resize. Each inverse is a normal new operation with current per-target expected revision, fresh operation ID and exact receipt validation; it never rolls a revision backward. History moves only after verified ACK; an uncertain result retains the same immutable inverse request for explicit retry. The history is capped at 32 entries, memory-only per scoped client, and cleared on refresh, conflict, unseen sequence gap, unsupported structural change, or revoke. A new accepted edit clears redo. No history is reconstructed from peers or snapshots. A stale target causes atomic server rejection; unrelated peer edits remain intact, and an intervening sequence gap disables further history until refresh. Parent changes and creation are explicit barriers, not pretend reversible operations. No production API/DB changes or named revision restore. Bound live transforms and mixed presentation toolkit do not expose these controls yet: actual future integration must acquire the same transform leases, reconcile pinned presentation and handle non-geometry operation inverses/tombstones rather than bypass existing gates. Existing scoped Y.Text own-origin undo remains independent.

@@ -13,7 +13,19 @@ export class BoardFailure extends Error { readonly kind:"denied"|"conflict"|"net
 export type Status="idle"|"loading"|"ready"|"pending"|"conflict"|"uncertain"|"denied"|"revoked"|"invalid"|"refresh-required";
 export type View=Readonly<{status:Status;board?:BoardMeta;access?:Readonly<{canComment:boolean;canEdit:boolean}>;objects:readonly BoardObject[];scene?:SceneIndex}>;
 type Base=View&{board:BoardMeta;access:NonNullable<View["access"]>;scene:SceneIndex};
-type Pending={base:Base;request:Operation;objects:readonly BoardObject[];scene:SceneIndex};
+type HistoryEntry=Readonly<{before:readonly Change[];after:readonly Change[]}>;
+type HistoryAction="record"|"undo"|"redo";
+type Pending={base:Base;request:Operation;objects:readonly BoardObject[];scene:SceneIndex;history:HistoryAction;entry?:HistoryEntry};
+const MAX_HISTORY=32;
+const sameGeometry=(a:Geometry,b:Geometry)=>a.x===b.x&&a.y===b.y&&a.width===b.width&&a.height===b.height&&a.rotation===b.rotation;
+// Only reversible same-parent geometry. Create/reparent/delete/content and
+// presentation operations are not silently undone by this draft.
+function historyEntry(base:Base,changes:readonly Change[]):HistoryEntry|undefined{
+  const map=new Map(base.objects.map(o=>[o.id,o])),before:Change[]=[];
+  for(const c of changes){const o=map.get(c.id);if(c.action!=="update"||!o||o.parentId!==(c.parentId??undefined))return;before.push({action:"update",id:o.id,expectedRevision:o.revision,kind:o.kind,parentId:o.parentId,geometry:o.geometry});}
+  if(!changes.some((c,i)=>!sameGeometry(c.geometry,before[i].geometry)))return;
+  return {before,after:changes};
+}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const id=(value:unknown):value is string=>typeof value==="string"&&uuid.test(value)&&value!=="00000000-0000-0000-0000-000000000000";
 const integer=(value:unknown,min:number):value is number=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=min;
@@ -68,6 +80,8 @@ export class StructuralBoardClient {
   private epoch=0;
   private active?:AbortController;
   private retryable?:Pending;
+  private undoStack:HistoryEntry[]=[];
+  private redoStack:HistoryEntry[]=[];
   private readonly listeners=new Set<(view:View)=>void>();
   constructor(scope:Scope,transport:Transport,newID:()=>string=()=>crypto.randomUUID(),pageSize=200){
     if(!scope.server||!integer(scope.accountId,1)||!integer(scope.spaceId,1)||!integer(pageSize,1)||pageSize>200)throw Error("invalid board scope");
@@ -76,7 +90,8 @@ export class StructuralBoardClient {
   snapshot():View{return this.view;}
   subscribe(listener:(view:View)=>void):()=>void{this.listeners.add(listener);return()=>this.listeners.delete(listener);}
   private set(view:View){this.view=Object.freeze(view);for(const listener of this.listeners){try{listener(this.view);}catch{/* observer failure cannot alter a verified server receipt */}}}
-  private clear(status:Status){this.retryable=undefined;this.set({status,objects:[]});}
+  private clearHistory(){this.undoStack=[];this.redoStack=[];}
+  private clear(status:Status){this.retryable=undefined;this.clearHistory();this.set({status,objects:[]});}
   private begin(){this.active?.abort();const controller=new AbortController();this.active=controller;return {epoch:++this.epoch,controller};}
   private alive(epoch:number,controller:AbortController){return !this.stopped&&epoch===this.epoch&&!controller.signal.aborted;}
   revoke(){if(this.stopped)return;this.stopped=true;this.active?.abort();++this.epoch;this.clear("revoked");this.listeners.clear();}
@@ -133,11 +148,32 @@ export class StructuralBoardClient {
     const local=deltaLocal(delta,world.angle),geometry={...o.geometry,width:Math.max(8,o.geometry.width+local.x),height:Math.max(8,o.geometry.height+local.y)};
     const changes:Change[]=[{action:"update",id,expectedRevision:o.revision,kind:o.kind,parentId:o.parentId,geometry}];return {changes,scene:applyPreview(base,changes).scene};
   }
-  async apply(changes:readonly Change[]):Promise<boolean>{
+  get canUndo(){return this.canEdit&&this.undoStack.length>0;}
+  get canRedo(){return this.canEdit&&this.redoStack.length>0;}
+  async undo():Promise<boolean>{return this.history("undo");}
+  async redo():Promise<boolean>{return this.history("redo");}
+  private async history(action:"undo"|"redo"):Promise<boolean>{
+    if(action==="undo"?!this.canUndo:!this.canRedo)return false;
+    const base=this.editable(),entry=(action==="undo"?this.undoStack:this.redoStack).at(-1)!;
+    const from=action==="undo"?entry.after:entry.before,to=action==="undo"?entry.before:entry.after,map=new Map(base.objects.map(o=>[o.id,o]));
+    const changes:Change[]=[];
+    for(let i=0;i<from.length;i++){const c=from[i],o=map.get(c.id);if(!o||o.kind!==c.kind||o.parentId!==(c.parentId??undefined)||!sameGeometry(o.geometry,c.geometry)){this.clearHistory();this.set({...base,status:"conflict"});return false;}changes.push({...to[i],expectedRevision:o.revision});}
+    return this.applyHistory(changes,action,entry);
+  }
+  async apply(changes:readonly Change[]):Promise<boolean>{return this.applyHistory(changes,"record");}
+  private async applyHistory(changes:readonly Change[],history:HistoryAction,entry?:HistoryEntry):Promise<boolean>{
     if(!this.canEdit)return false;const base=this.editable();
     try{const copy=structuredClone(changes),preview=applyPreview(base,copy),opId=this.newID();if(!id(opId))throw Error("invalid operation ID");
-      const request:Operation={protocol:1,boardId:base.board.id,generation:base.board.generation,baseSeq:base.board.revision,clientId:this.clientId,opId,operations:copy};return this.send({base,request,...preview});
+      const request:Operation={protocol:1,boardId:base.board.id,generation:base.board.generation,baseSeq:base.board.revision,clientId:this.clientId,opId,operations:copy};return this.send({base,request,...preview,history,entry:history==="record"?historyEntry(base,copy):entry});
     }catch{return false;}
+  }
+  private recordHistory(pending:Pending,contiguous:boolean){
+    // Never reconstruct history from other people's snapshots, or infer which
+    // unseen edits occurred in a sequence gap. A refresh also clears history.
+    if(!contiguous||!pending.entry){this.clearHistory();return;}
+    if(pending.history==="record"){this.redoStack=[];this.undoStack.push(pending.entry);if(this.undoStack.length>MAX_HISTORY)this.undoStack.shift();}
+    else if(pending.history==="undo"){this.undoStack.pop();this.redoStack.push(pending.entry);}
+    else{this.redoStack.pop();this.undoStack.push(pending.entry);}
   }
   async retry():Promise<boolean>{if(this.stopped||this.view.status!=="uncertain"||!this.retryable)return false;return this.send(this.retryable);}
   private async send(pending:Pending):Promise<boolean>{
@@ -147,10 +183,11 @@ export class StructuralBoardClient {
       const seq=validateAck(raw,pending.request),board=Object.freeze({...pending.base.board,revision:seq});
       // A receipt with an intervening sequence is valid but our local model
       // isn't the entire server snapshot; no more writes until full refresh.
-      this.set({...pending.base,board,objects:pending.objects,scene:pending.scene,status:seq===pending.request.baseSeq+1?"ready":"refresh-required"});return true;
+      const contiguous=seq===pending.request.baseSeq+1;this.recordHistory(pending,contiguous);
+      this.set({...pending.base,board,objects:pending.objects,scene:pending.scene,status:contiguous?"ready":"refresh-required"});return true;
     }catch(error){if(!this.alive(epoch,controller))return false;
       if(error instanceof BoardFailure&&error.kind==="denied"){this.revoke();return false;}
-      if(error instanceof BoardFailure&&error.kind==="conflict"){this.set({...pending.base,status:"conflict"});return false;}
+      if(error instanceof BoardFailure&&error.kind==="conflict"){this.clearHistory();this.set({...pending.base,status:"conflict"});return false;}
       // Unknown outcome (including corrupt ACK): roll back visible guess, keep
       // the exact original operation in memory for explicit same-key retry.
       this.retryable=pending;this.set({...pending.base,status:"uncertain"});return false;
