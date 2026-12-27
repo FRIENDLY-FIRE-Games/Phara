@@ -72,7 +72,7 @@ const toneLabels=["Без оттенка","Светлый","Средне-све�
 const normalize=(value:string)=>value.normalize("NFKC").toLocaleLowerCase("ru").replace(/ё/g,"е").replace(/[_-]/g," ");
 let dataPromise:Promise<UnicodeEmoji[]>|undefined;
 function loadUnicode() {
-  dataPromise ||= fetch("/emoji-catalog.json?v=18.0.0").then(async response=>{
+  dataPromise ||= fetch("/emoji-catalog.json?v=18.0.0", {redirect:"error"}).then(async response=>{
     if (!response.ok) throw new Error("emoji catalog");
     return (await response.json() as {entries:UnicodeEmoji[]}).entries;
   }).catch(error=>{dataPromise=undefined;throw error;});

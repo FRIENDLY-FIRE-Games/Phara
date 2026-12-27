@@ -2,7 +2,7 @@ name: Phara Android client CI
 on:
   pull_request:
     branches: [main]
-    paths: ['clients/android/**', '.github/workflows/native-android-ci.yml']
+    paths: ['clients/android/**', 'web/**', '.github/workflows/native-android-ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +34,16 @@ jobs:
           if [[ "${RUNNER_ENVIRONMENT:-}" != self-hosted ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
           fi
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Build exact local UI for Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix web run build
+          node web/stage-native-ui.mjs android
       - name: Test verifier and assemble test-only signed APK
         shell: bash
         run: |
@@ -43,6 +53,7 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           export PHARA_BUILD_NUMBER=1
+          export PHARA_BUNDLED_UI=1
           phase=test-public-key
           export PHARA_RELEASE_PUBLIC_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | openssl pkey -pubout -outform DER | base64 -w0)"
           export PHARA_ANDROID_KEYSTORE="$RUNNER_TEMP/phara-test.p12"
@@ -60,3 +71,4 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           phase=apk-badging
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='1' versionName='1.0.1'"
+          cmp <(unzip -p "$apk" assets/native-ui/manifest.json) clients/android/app/build/generated/pharaNativeAssets/native-ui/manifest.json

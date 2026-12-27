@@ -21,7 +21,7 @@ export function richTaskDirectory(space:()=>string|undefined){
  function resetIfNeeded(){const next=current();if(next===key)return;key=next;scope=undefined;ticket++;controller.abort();controller=new AbortController();cache.clear();pending.clear();listeners.forEach(set=>set.forEach(fn=>fn()));}
  async function request(query:string){resetIfNeeded();const id=space(),sid=ticket;
   if(!id||destroyed||!/^\d+$/.test(id))return;
-  try{const response=await fetch(`/api/spaces/${id}/rich-task-targets?${query}`,{headers:nativeSessionHeaders(),cache:"no-store",signal:controller.signal});if(!response.ok)return;
+  try{const response=await fetch(`/api/spaces/${id}/rich-task-targets?${query}`,{headers:nativeSessionHeaders(),cache:"no-store",redirect:"error",signal:controller.signal});if(!response.ok)return;
    const data=await response.json() as Result;if(destroyed||sid!==ticket||current()!==key||!mentionScopePattern.test(data.scope))return;
    if(scope&&scope!==data.scope)cache.clear();scope=data.scope;return data.tasks;
   }catch{return;}

@@ -63,6 +63,8 @@ public final class MainActivity extends Activity {
     private final HashSet<String> validated=new HashSet<>(), checkingRegistered=new HashSet<>();
     private NativeRegistry registry;
     private NativeUpdater updater;
+    private NativeUIAssets bundledUI;
+    private boolean bundleFailed;
     private boolean multiProfile,preparing,probing,installGuard,legacyClearing,externalPrompt;
     private View installShield;
     private long selectionGeneration;
@@ -114,6 +116,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(BuildConfig.BUNDLED_UI)try{bundledUI=new NativeUIAssets(getAssets());}catch(Exception error){bundleFailed=true;TextView message=new TextView(this);message.setText("Не удалось проверить ресурсы приложения. Переустановите Phara.");setContentView(message);return;}
         // Observe the existing installation before querying any WebView feature or creating a view.
         boolean previous=new File(getApplicationInfo().dataDir,"app_webview").isDirectory();
         registry=new NativeRegistry(getSharedPreferences("native-servers",MODE_PRIVATE),previous);
@@ -326,8 +329,9 @@ public final class MainActivity extends Activity {
                 }
             });
             view.setWebViewClient(new WebViewClient(){
-                @Override public boolean shouldOverrideUrlLoading(WebView sender,WebResourceRequest request){return !ServerAddress.sameOrigin(server.origin,request.getUrl().toString());}
+                @Override public boolean shouldOverrideUrlLoading(WebView sender,WebResourceRequest request){return bundledUI!=null?!NativeUIAssets.canNavigate(server.origin,request.getUrl().toString()):!ServerAddress.sameOrigin(server.origin,request.getUrl().toString());}
                 @Override public WebResourceResponse shouldInterceptRequest(WebView sender,WebResourceRequest request){
+                    if(bundledUI!=null)return bundledUI.intercept(server.origin,request);
                     String url=request.getUrl().toString();
                     // Allow only local transient blob/data, never an HTTP request to another origin.
                     if(!ServerAddress.sameOrigin(server.origin,url)&&!url.startsWith("blob:")&&!url.startsWith("data:"))
@@ -336,7 +340,7 @@ public final class MainActivity extends Activity {
                 }
                 @Override public void onPageStarted(WebView sender,String url,android.graphics.Bitmap icon){
                     item.invalidate();item.started=true;item.failed=false;renderToolbar();
-                    if(!ServerAddress.sameOrigin(server.origin,url)){sender.stopLoading();item.failed=true;if(visible==item)failedTab(item,"Переход за пределы сервера заблокирован.");}
+                    if(bundledUI!=null?!NativeUIAssets.canNavigate(server.origin,url):!ServerAddress.sameOrigin(server.origin,url)){sender.stopLoading();item.failed=true;if(visible==item)failedTab(item,"Переход за пределы сервера заблокирован.");}
                 }
                 @Override public void onReceivedError(WebView sender,WebResourceRequest request,WebResourceError error){if(request.isForMainFrame()){item.failed=true;item.invalidate();if(visible==item)failedTab(item,"Сервер недоступен. Проверьте подключение.");}}
                 @Override public boolean onRenderProcessGone(WebView sender,RenderProcessGoneDetail detail){
@@ -358,7 +362,7 @@ public final class MainActivity extends Activity {
             live.put(tab.id,item);view.loadUrl(server.origin+tab.route());return item;
         }catch(Exception error){view.destroy();throw error;}
     }
-    private boolean validFrame(LiveTab item,WebView view,Uri source,boolean main){return item.alive&&view==item.view&&source!=null&&NativeProtocol.validFrame(item.server.origin,source.toString(),view.getUrl(),main);}
+    private boolean validFrame(LiveTab item,WebView view,Uri source,boolean main){return item.alive&&view==item.view&&source!=null&&(bundledUI==null||NativeUIAssets.canNavigate(item.server.origin,view.getUrl()))&&NativeProtocol.validFrame(item.server.origin,source.toString(),view.getUrl(),main);}
     private static JSONObject newMessage(String action){try{return new JSONObject().put("action",action);}catch(Exception ignored){return new JSONObject();}}
     private boolean send(LiveTab tab,JSONObject message){try{if(!tab.alive||tab.shell==null)return false;tab.shell.postMessage(message.toString());return true;}catch(Exception ignored){return false;}}
     private void handleVoiceAvailability(LiveTab item,String data,JavaScriptReplyProxy reply){
@@ -511,8 +515,8 @@ public final class MainActivity extends Activity {
         ValueCallback<Uri[]> callback=chooseFiles;boolean valid=pickerTab!=null&&pickerTab.alive&&pickerTab.signedIn&&visible==pickerTab&&validated.contains(pickerTab.server.id)&&pickerGeneration==pickerTab.generation&&ServerAddress.sameOrigin(pickerTab.server.origin,pickerTab.view.getUrl());chooseFiles=null;pickerTab=null;
         if(callback!=null){Uri[] selected=null;try{if(valid){selected=WebChromeClient.FileChooserParams.parseResult(resultCode,data);if(selected!=null){if(selected.length>32)selected=null;else for(Uri uri:selected)if(uri==null||!NativeProtocol.pickerURI(uri.toString(),getPackageName()+".updates")||checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED){selected=null;break;}}}}catch(RuntimeException ignored){selected=null;}callback.onReceiveValue(selected);}
     }}
-    @Override protected void onPause(){badgePaused=true;handler.removeCallbacks(badgeTick);clearBadges();if(registry!=null&&tabs!=null)renderToolbar();flushProfiles();save();if(visible!=null){revokeVoice(visible);visible.view.onPause();}super.onPause();}
+    @Override protected void onPause(){if(bundleFailed){super.onPause();return;}badgePaused=true;handler.removeCallbacks(badgeTick);clearBadges();if(registry!=null&&tabs!=null)renderToolbar();flushProfiles();save();if(visible!=null){revokeVoice(visible);visible.view.onPause();}super.onPause();}
     @Override protected void onResume(){super.onResume();badgePaused=false;if(visible!=null)visible.view.onResume();if(registry!=null)renderToolbar();}
-    @Override public void onBackPressed(){if(preparing||probing||installGuard)return;LiveTab active=visible;if(active!=null&&active.view.canGoBack()){prepareTabs(Collections.singletonList(active),allowed->{if(allowed&&active.alive)active.view.goBack();});}else prepareTabs(new ArrayList<>(live.values()),allowed->{if(allowed)finish();else toast("Сначала сохраните изменения вкладок.");});}
-    @Override protected void onDestroy(){disposed=true;selectionGeneration++;handler.removeCallbacksAndMessages(null);save();discovery.shutdownNow();badgeExecutor.shutdownNow();updater.destroy();for(LiveTab tab:new ArrayList<>(live.values()))destroyView(tab);releaseInstallGuard();super.onDestroy();}
+    @Override public void onBackPressed(){if(bundleFailed){finish();return;}if(preparing||probing||installGuard)return;LiveTab active=visible;if(active!=null&&active.view.canGoBack()){prepareTabs(Collections.singletonList(active),allowed->{if(allowed&&active.alive)active.view.goBack();});}else prepareTabs(new ArrayList<>(live.values()),allowed->{if(allowed)finish();else toast("Сначала сохраните изменения вкладок.");});}
+    @Override protected void onDestroy(){if(bundleFailed){disposed=true;discovery.shutdownNow();badgeExecutor.shutdownNow();super.onDestroy();return;}disposed=true;selectionGeneration++;handler.removeCallbacksAndMessages(null);save();discovery.shutdownNow();badgeExecutor.shutdownNow();updater.destroy();for(LiveTab tab:new ArrayList<>(live.values()))destroyView(tab);releaseInstallGuard();super.onDestroy();}
 }

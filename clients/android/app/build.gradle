@@ -12,18 +12,25 @@ def signingNames = ["PHARA_ANDROID_KEYSTORE", "PHARA_ANDROID_STORE_PASSWORD", "P
 def hasSigningInputs = signingNames.any { System.getenv(it) != null } || System.getenv("PHARA_ANDROID_KEYSTORE_B64") != null
 if (unsignedRelease && hasSigningInputs) throw new GradleException("Unsigned release must not receive signing inputs")
 if (!unsignedRelease && hasSigningInputs && !signingNames.every { System.getenv(it) }) throw new GradleException("Incomplete Android signing inputs")
+def bundledMode = System.getenv("PHARA_BUNDLED_UI") ?: "0"
+if (!(bundledMode in ["0", "1"])) throw new GradleException("Invalid PHARA_BUNDLED_UI")
+def nativeUI = bundledMode == "1"
+def stagedAssets = file("$buildDir/generated/pharaNativeAssets")
+if (nativeUI && !new File(stagedAssets,"native-ui/manifest.json").isFile()) throw new GradleException("Run web build and node web/stage-native-ui.mjs android first")
 android {
     namespace 'games.friendlyfire.phara'
     compileSdk 36
     buildToolsVersion '36.0.0'
     defaultConfig {
         applicationId 'games.friendlyfire.phara'
-        minSdk 26
+        minSdk (nativeUI ? 28 : 26)
+        buildConfigField 'boolean', 'BUNDLED_UI', (nativeUI ? 'true' : 'false')
         targetSdk 36
         versionCode buildNumber
         versionName "1.0.${buildNumber}"
         buildConfigField 'String', 'RELEASE_PUBLIC_KEY', '"' + releaseKey + '"'
     }
+    if (nativeUI) sourceSets.main.assets.srcDir stagedAssets
     buildFeatures { buildConfig true }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     signingConfigs {

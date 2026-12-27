@@ -120,7 +120,7 @@ export function setupProfileIdentity(api: Request) {
     if (!file || !version) return;
     void run(async () => {
       const response = await fetch("/api/auth/profile/avatar?version=" + version, {
-        method:"POST", headers:nativeSessionHeaders(),body:file,cache:"no-store",signal:AbortSignal.timeout(15000),
+        method:"POST", headers:nativeSessionHeaders(),body:file,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);

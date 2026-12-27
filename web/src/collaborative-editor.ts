@@ -117,7 +117,7 @@ export class CollaborativeEditor {
 
   private releaseIfIdle = () => {
     if (this.dirty || this.reset || this.pending) return;
-    void fetch(this.url, { method: "DELETE", headers:nativeSessionHeaders(undefined,this.boundAccount), keepalive: true }).catch(() => {});
+    void fetch(this.url, { method: "DELETE", headers:nativeSessionHeaders(undefined,this.boundAccount), keepalive: true, redirect: "error" }).catch(() => {});
   };
 
   private readDeviceUpdates(prefix: string) {
@@ -323,7 +323,7 @@ async function fetchCheckpoint(path: string, update?: Uint8Array, boundAccount?:
     method: update ? "POST" : "GET",
     body: update ? new Uint8Array(update) : undefined,
     headers: nativeSessionHeaders(update ? { "Content-Type": "application/octet-stream" } : undefined,boundAccount),
-    cache: "no-store",
+    cache: "no-store", redirect: "error",
     signal: AbortSignal.timeout(3500),
   });
   if (!response.ok) throw new SyncError(response.status);
