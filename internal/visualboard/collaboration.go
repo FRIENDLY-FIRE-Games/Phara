@@ -423,6 +423,32 @@ func (c *Collaboration) Release(a CollaborationAdmission, id, seq, fence uint64)
 func (c *Collaboration) CheckTransform(a CollaborationAdmission, id, fence uint64, op OperationIdentity, versions []TargetVersion, objects []Object) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.checkTransformLocked(a, id, fence, op, versions, objects)
+}
+
+// Only the repository may hold this reservation through its exact transaction
+// result. Caller MUST already hold workspace/policy and board row locks; no
+// competing hub operation may take database locks while holding the hub mutex.
+// A committed receipt may be replayed by a currently authenticated, joined
+// editor without a live transform lease; still fence the actual connection.
+func (c *Collaboration) holdReceiptParticipant(a CollaborationAdmission, id uint64) (func(), error) {
+	c.mu.Lock()
+	c.tick()
+	if _, err := c.member(a, id, Edit); err != nil {
+		c.mu.Unlock()
+		return nil, err
+	}
+	return c.mu.Unlock, nil
+}
+func (c *Collaboration) holdTransform(a CollaborationAdmission, id, fence uint64, op OperationIdentity, versions []TargetVersion, objects []Object) (func(), error) {
+	c.mu.Lock()
+	if err := c.checkTransformLocked(a, id, fence, op, versions, objects); err != nil {
+		c.mu.Unlock()
+		return nil, err
+	}
+	return c.mu.Unlock, nil
+}
+func (c *Collaboration) checkTransformLocked(a CollaborationAdmission, id, fence uint64, op OperationIdentity, versions []TargetVersion, objects []Object) error {
 	c.tick()
 	m, e := c.member(a, id, Edit)
 	if e != nil {

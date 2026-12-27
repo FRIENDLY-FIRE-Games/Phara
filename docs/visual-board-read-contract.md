@@ -236,3 +236,54 @@ endpoint update, database rejected invalid dependencies, explicit deletion,
 forced rollback after line/object/label writes, tombstone reservation and
 revoked retry. This fixture must pass in hosted CI before the draft is promoted;
 not executed against any local/user/production database in this stage.
+
+
+### Draft transaction-decision fencing slice
+
+The dedicated `Repository.WithCollaboration`/`ApplyTransform` path connects
+one process-local authoritative hub to real PostgreSQL structural persistence.
+It is not registered, not a feature switch, and not a complete board mutation
+API. The bound repository rejects ordinary Apply, Open, presentation writes,
+and other boards/generations; `ApplyTransform` admits only existing same-parent
+geometry updates. Unsupported creation/reparent/deletion and label/line edits
+remain disabled in this **bound mode**, not silently routed around the lease.
+A future runtime must own one bound repository/authority for a board and
+prevent use of the unbound draft repository or other mutation paths there.
+Multi-process persistence/fencing is not implemented.
+
+The authenticated adapter must lock and revalidate the exact active workspace
+session, connection and account using its transaction authorizer. It builds
+`TransformAdmission` from the server-verified transport (not JSON account or
+session IDs), including current operation client UUID and participant. With
+workspace/policy locks and the board row acquired first, the repository loads
+the actual current live graph/versions, checks same-parent geometry targets and
+acquires the hub mutex only after these locks. The lease guard checks current
+human edit, exact joined connection, fence, target set, expiry and row versions.
+The internal reservation remains held **until `pgx.BeginFunc` returns after
+COMMIT or rollback**, not merely until its callback returns. No hub operation
+may acquire DB locks while holding the hub mutex. Whole decision uses bounded
+3s context. Lease expiry during an already admitted decision cannot grant a
+competing fence before it completes; after timeout/lost DB acknowledgement,
+subsequent mutations still lock the board row and exact receipt replay resolves
+whether a commit happened. Do not promise network-timeout rollback or synthesize
+an ACK. Production requires consistent DB/hub lock ordering on joins, claims,
+revokes, resets, all writes and broadcasts, plus an authoritative graph under
+that lock order and bounded backpressure.
+
+An existing exact durable receipt is evaluated after live transaction ACL,
+board/generation, exact joined participant/client binding and request digest,
+but **before** lease/optimistic version checks. Receipt-only replay may use
+fence zero (a first-time write cannot). A still authorized fresh connection can
+recover the exact receipt without resurrecting its old lease. Revoked connection,
+session or workspace edit permission cannot replay. This does not bypass
+separate source-task ACL. No real network/WS session adapter is wired yet.
+
+The isolated hosted repository fixture adds a real deferred PostgreSQL COMMIT
+trigger waiting on an advisory lock, observes the blocked transaction, advances
+synthetic lease time and proves competing claim cannot reassign while commit is
+undecided (would fail a callback-only lock). After release it checks actual
+accepted result/sequence and newer fence. Another deferred COMMIT failure
+must produce no ACK or revision increment and release the mutex for exact retry.
+It also tests wrong connection, no fence on first-time write, closed alternate
+write paths, expired lease receipt replay, revocation and newly admitted exact
+recovery. Tests are synthetic database only, not a production deployment.

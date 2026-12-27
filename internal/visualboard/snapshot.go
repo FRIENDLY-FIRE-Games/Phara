@@ -101,7 +101,7 @@ func (r *Repository) ReadSnapshot(ctx context.Context, scope Scope, req Snapshot
 			return err
 		}
 		permissions := Permissions(b, v, policy)
-		if permissions&View == 0 {
+		if !r.boundBoardMatches(b) || permissions&View == 0 {
 			return ErrForbidden
 		}
 		if req.BoardID != "" {

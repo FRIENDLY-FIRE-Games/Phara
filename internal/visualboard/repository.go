@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -19,8 +20,9 @@ import (
 type Scope struct{ AccountID, SpaceID int64 }
 type WorkspaceAuthorizer func(context.Context, pgx.Tx, Scope) (Viewer, error)
 type Repository struct {
-	db        *pgxpool.Pool
-	authorize WorkspaceAuthorizer
+	db            *pgxpool.Pool
+	authorize     WorkspaceAuthorizer
+	collaboration *Collaboration
 }
 
 func NewRepository(db *pgxpool.Pool, authorize WorkspaceAuthorizer) (*Repository, error) {
@@ -28,6 +30,45 @@ func NewRepository(db *pgxpool.Pool, authorize WorkspaceAuthorizer) (*Repository
 		return nil, ErrInvalid
 	}
 	return &Repository{db: db, authorize: authorize}, nil
+}
+
+// WithCollaboration creates a dedicated draft repository for one board authority.
+// This is not a global router mode. Future production wiring must guarantee a
+// single authority across all mutation entry points; do not use the unbound
+// repository concurrently for that board. No server calls this factory today.
+func (r *Repository) WithCollaboration(hub *Collaboration) (*Repository, error) {
+	if r == nil || r.db == nil || r.authorize == nil || r.collaboration != nil || hub == nil {
+		return nil, ErrInvalid
+	}
+	return &Repository{db: r.db, authorize: r.authorize, collaboration: hub}, nil
+}
+
+func (r *Repository) boundBoardMatches(b Board) bool {
+	return r.collaboration == nil || b.ID == r.collaboration.board.ID && b.SpaceID == r.collaboration.board.SpaceID && b.Generation == r.collaboration.board.Generation
+}
+
+// TransformAdmission is internal. Account authorization is freshly loaded by
+// the existing WorkspaceAuthorizer in the transaction, not provided here.
+// Session/Connection must come from the verified transport, never request JSON;
+// ClientID is the operation identity bound at admission. Participant/Fence are
+// only correlation values and do not authenticate a connection.
+type TransformAdmission struct {
+	Session, Connection, ClientID ID
+	Participant, Fence            uint64
+}
+
+const transformDecisionTimeout = 3 * time.Second
+
+// ApplyTransform is the only first-time write admitted by a bound draft
+// repository. Same-parent structural geometry updates only, no reparent/delete
+// or presentation writes until their complete authority paths are designed.
+func (r *Repository) ApplyTransform(ctx context.Context, scope Scope, req StructuralRequest, a TransformAdmission) (StructuralAck, error) {
+	if r.collaboration == nil || scope.SpaceID != r.collaboration.board.SpaceID || !a.Session.Valid() || !a.Connection.Valid() || !a.ClientID.Valid() || req.Operation.ClientID != a.ClientID || !validSequence(a.Participant) || a.Fence > maxTransientSequence {
+		return StructuralAck{}, ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(ctx, transformDecisionTimeout)
+	defer cancel()
+	return r.apply(ctx, scope, req, &a)
 }
 
 // This initial structural contract supports only create/update of geometry and
@@ -141,6 +182,9 @@ func randomID() (ID, error) {
 // Open lazily creates the one board only for someone with actual view access.
 // A missing/disabled policy or management-only role never creates data.
 func (r *Repository) Open(ctx context.Context, scope Scope) (Board, error) {
+	if r.collaboration != nil {
+		return Board{}, ErrForbidden
+	} // authority is bound after initial open
 	var result Board
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
 		v, p, err := r.lockScope(ctx, tx, scope)
@@ -245,12 +289,27 @@ func readObjects(ctx context.Context, tx pgx.Tx, b Board) (map[ID]Object, error)
 // no ack on rollback/commit failure. Callers must never present an ack before
 // this returns successfully. Old generation and revoked scopes cannot replay.
 func (r *Repository) Apply(ctx context.Context, scope Scope, req StructuralRequest) (StructuralAck, error) {
+	if r.collaboration != nil {
+		return StructuralAck{}, ErrForbidden
+	}
+	return r.apply(ctx, scope, req, nil)
+}
+func (r *Repository) apply(ctx context.Context, scope Scope, req StructuralRequest, admission *TransformAdmission) (StructuralAck, error) {
 	digest, err := structuralDigest(req)
 	if err != nil {
 		return StructuralAck{}, err
 	}
 	op := req.Operation
 	var ack StructuralAck
+	// Retain the hub mutex UNTIL BeginFunc has completed COMMIT or rollback,
+	// not merely until its callback returns. An expired lease cannot be reassigned
+	// while the admitted transaction is deciding its durable outcome.
+	var release func()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
 	err = pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
 		v, p, err := r.lockScope(ctx, tx, scope)
 		if err != nil {
@@ -269,12 +328,23 @@ func (r *Repository) Apply(ctx context.Context, scope Scope, req StructuralReque
 		if b.Generation != op.Generation || b.Generation > MaxWireInteger || b.Revision > MaxWireInteger || op.BaseSeq > b.Revision {
 			return ErrConflict
 		}
+		if admission != nil && (!v.Human || !r.boundBoardMatches(b)) {
+			return ErrForbidden
+		}
 		key := OperationKey{AccountID: v.AccountID, BoardID: b.ID, Generation: b.Generation, OpID: op.OpID}
 		stored, found, err := readReceipt(ctx, tx, key)
 		if err != nil {
 			return err
 		}
 		if found {
+			if admission != nil {
+				release, err = r.collaboration.holdReceiptParticipant(CollaborationAdmission{Board: b, Viewer: v, Policy: p, Session: admission.Session, Connection: admission.Connection, ClientID: admission.ClientID}, admission.Participant)
+				if err != nil {
+					return err
+				}
+			}
+			// Exact durable receipt precedes lease/optimistic version checks;
+			// fence zero is permitted only for this read-only replay path.
 			ack, err = ReplayStructuralReceipt(b, v, p, op, digest, stored)
 			return err
 		}
@@ -302,6 +372,23 @@ func (r *Repository) Apply(ctx context.Context, scope Scope, req StructuralReque
 		}
 		if err = ValidateOperation(b, op, targets, versions); err != nil {
 			return err
+		}
+		if admission != nil {
+			current := make([]Object, 0, len(objects))
+			for _, o := range objects {
+				current = append(current, o)
+			}
+			// No creation/reparenting/deletion or source references through this
+			// first fenced path. Lease checker also verifies exact target set.
+			for _, c := range req.Changes {
+				if c.Action != Updated || objects[c.ID].ParentID != c.ParentID || objects[c.ID].Kind != c.Kind {
+					return ErrForbidden
+				}
+			}
+			release, err = r.collaboration.holdTransform(CollaborationAdmission{Board: b, Viewer: v, Policy: p, Session: admission.Session, Connection: admission.Connection, ClientID: admission.ClientID}, admission.Participant, admission.Fence, op, targets, current)
+			if err != nil {
+				return err
+			}
 		}
 		for _, c := range req.Changes {
 			if c.Action == Created {

@@ -213,7 +213,7 @@ func (r *Repository) ReadPresentation(ctx context.Context, scope Scope, boardID 
 		if e != nil {
 			return e
 		}
-		if b.ID != boardID || Permissions(b, v, p)&View == 0 {
+		if !r.boundBoardMatches(b) || b.ID != boardID || Permissions(b, v, p)&View == 0 {
 			return ErrForbidden
 		}
 		if b.Generation != generation || b.Revision != revision {
@@ -308,6 +308,9 @@ func planPresentation(b Board, objects map[ID]Object, old PresentationSnapshot, 
 	return out, nil
 }
 func (r *Repository) ApplyPresentation(ctx context.Context, scope Scope, req PresentationRequest) (StructuralAck, error) {
+	if r.collaboration != nil {
+		return StructuralAck{}, ErrForbidden
+	}
 	digest, e := presentationDigest(req)
 	if e != nil {
 		return StructuralAck{}, e
