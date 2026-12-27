@@ -3,12 +3,20 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -64,12 +72,16 @@ func TestPrivateLiveFixtureDiagnosticsRedacted(t *testing.T) {
 func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, k privateTaskSnapshotKey) {
 	t.Helper()
 	native := os.Getenv("PHARA_TEST_PRIVATE_LIVE_DPAPI") == "1"
+	android := os.Getenv("PHARA_TEST_PRIVATE_LIVE_ANDROID") == "1"
+	if android && (native || runtime.GOOS != "linux" || os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("RUNNER_OS") != "Linux" || os.Getenv("CI") != "true" || !slices.Contains([]string{"28", "33"}, os.Getenv("PHARA_CACHE_FIXTURE_API"))) {
+		t.Fatal("actual hosted Android cache fixture required")
+	}
 	if native && (runtime.GOOS != "windows" || os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("RUNNER_OS") != "Windows") {
 		t.Fatal("live provider fixture requires actual hosted Windows")
 	}
 	timeout := 20 * time.Second
 	mode := "synthetic"
-	if native {
+	if native || android {
 		timeout = 150 * time.Second
 		mode = "hosted-dpapi"
 	}
@@ -77,7 +89,7 @@ func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, 
 	defer cancel()
 	live := &Service{db: s.db, secure: true, now: time.Now}
 	var calls atomic.Int32
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !strings.HasPrefix(live.origin, "https://127.0.0.1:") || r.TLS == nil || r.Host != strings.TrimPrefix(live.origin, "https://") || r.URL.Path != livePrivateTaskFixturePath || r.URL.RawQuery != "" || r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
 			w.WriteHeader(403)
@@ -163,6 +175,20 @@ func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, 
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(response)
 	}))
+	if android { // Fresh per-job private key, never the public httptest default key.
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal("fixture TLS key generation failed")
+		}
+		now := time.Now()
+		template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Phara isolated fixture"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, IsCA: true, BasicConstraintsValid: true}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal("fixture TLS certificate generation failed")
+		}
+		server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	}
+	server.StartTLS()
 	defer server.Close()
 	live.origin = server.URL
 	if !strings.HasPrefix(server.URL, "https://127.0.0.1:") {
@@ -178,10 +204,14 @@ func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, 
 		t.Fatal("fixture input failed")
 	}
 	defer clear(input)
-	cmd := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "clients", "desktop", "client-cache-private-live-fixture-run.cjs"), mode)
+	script := "client-cache-private-live-fixture-run.cjs"
+	if android {
+		script = "client-cache-private-live-android-run.cjs"
+	}
+	cmd := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "clients", "desktop", script), mode)
 	// No real credentials/deployment env passed to child, synthetic cookie only
 	// over stdin. Hosted provider needs its own disposable profile/runner temp.
-	for _, key := range []string{"PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "RUNNER_TEMP", "GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "RUNNER_OS", "COMSPEC", "ProgramFiles", "ProgramFiles(x86)"} {
+	for _, key := range []string{"PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "RUNNER_TEMP", "GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "RUNNER_OS", "COMSPEC", "ProgramFiles", "ProgramFiles(x86)", "CI", "PHARA_CACHE_FIXTURE_API", "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_AVD_HOME", "JAVA_HOME"} {
 		if val, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+val)
 		}
@@ -207,7 +237,20 @@ func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, 
 			t.Log("private-live-phase=no-allowlisted-runner-output")
 		}
 	}
+	if android {
+		for _, line := range strings.Split(string(out), "\n") {
+			if phase, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "android-live-phase="); ok && slices.Contains([]string{"live-write", "live-read", "live-revoke", "live-expired"}, phase) {
+				t.Log("android-live-phase=" + phase)
+			}
+			if stage, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "android-live-stage="); ok && slices.Contains([]string{"device-guarded", "reverse-owned", "fifo-ready", "fifo-sent", "input", "fifo", "config", "first-proof", "encrypt-write", "decrypt-read", "second-proof", "revoke-purge", "expiry-purge", "complete"}, stage) {
+				t.Log("android-live-stage=" + stage)
+			}
+		}
+	}
 	marker := "private-live-boundary: PASS (synthetic protector)"
+	if android {
+		marker = "private-live-boundary: PASS (actual hosted Android Keystore, distinct processes)"
+	}
 	if native {
 		marker = "private-live-boundary: PASS (actual hosted DPAPI, distinct processes)"
 	}

@@ -156,6 +156,13 @@ write_pid=$(sed -n 's/^INSTRUMENTATION_RESULT: cache-fixture-pid=//p' "$work/wri
 read_pid=$(sed -n 's/^INSTRUMENTATION_RESULT: cache-fixture-pid=//p' "$work/read.log")
 [[ "$write_pid" =~ ^[1-9][0-9]*$ && "$read_pid" =~ ^[1-9][0-9]*$ && "$write_pid" != "$read_pid" ]]
 check_emulator
+# Same owned emulator, actual fresh PG/TLS route, no cross-job proof artifacts.
+# Opt-in draft; separate test-only hosted job must explicitly select it.
+if [[ ${PHARA_CACHE_LIVE_RECEIPT_ACCEPTANCE:-} == true ]]; then
+  phase=provider-live-receipt
+  PHARA_TEST_PRIVATE_LIVE_ANDROID=1 bash "$script_dir/../../deploy/load/client-cache-proof-fixture.sh"
+  check_emulator
+fi
 adb -s "$serial" uninstall "$test_id"
 adb -s "$serial" uninstall "$app_id"
 echo "PASS actual Android Keystore UI metadata vault schema 2 API $api: separate processes, atomic replacement, tamper rejection and purge."
