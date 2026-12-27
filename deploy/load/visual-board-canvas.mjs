@@ -22,10 +22,11 @@ const mounted=mountCanvasPrototype(document.querySelector("#fixture"),scene,{ini
 window.fixture={mounted,hostile,leaf:id(4),point(n){const o=scene.get(id(n)),s=mounted.snapshot();return worldToScreen(s.camera,s.viewport,{x:o.x+o.width/2,y:o.y+o.height/2});}};
 `,resolveDir:fileURLToPath(new URL("../../web/src/",import.meta.url)),sourcefile:"board-canvas-fixture.ts",loader:"ts"},bundle:true,format:"iife",write:false,platform:"browser"});
 const html=`<!doctype html><meta charset="utf-8"><style>${css}\n#fixture{height:650px;margin:20px;}</style><main id="fixture"></main><script src="/fixture.js"></script>`;
-const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
+const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true,args:["--disable-background-networking","--disable-component-update","--disable-sync","--no-proxy-server"]});
 try{
  const context=await browser.newContext({viewport:{width:1100,height:740},serviceWorkers:"block"});const blocked=[];
- await context.route("**/*",route=>{const u=new URL(route.request().url());if(u.origin!=="https://visual-board-fixture.test"){blocked.push(u.origin);return route.abort();}if(u.pathname==="/fixture.js")return route.fulfill({contentType:"text/javascript",body:fixture.outputFiles[0].text});if(u.pathname==="/")return route.fulfill({contentType:"text/html",body:html});return route.abort();});
+ await context.routeWebSocket("**/*",route=>{blocked.push("websocket");return route.close({code:1008,reason:"Synthetic fixture only"});});
+ await context.route("**/*",route=>{const u=new URL(route.request().url());if(u.origin!=="https://visual-board-fixture.test"){blocked.push(u.origin);return route.abort();}if(u.pathname==="/fixture.js")return route.fulfill({contentType:"text/javascript",body:fixture.outputFiles[0].text});if(u.pathname==="/")return route.fulfill({contentType:"text/html",headers:{"content-security-policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"},body:html});return route.abort();});
  const page=await context.newPage();page.setDefaultTimeout(5000);const errors=[];page.on("pageerror",e=>errors.push(e.message));
  await page.goto("https://visual-board-fixture.test/");
  const canvas=page.locator(".visual-board-surface"),mini=page.locator(".visual-board-minimap");
