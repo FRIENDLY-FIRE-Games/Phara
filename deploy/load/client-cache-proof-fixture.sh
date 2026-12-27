@@ -65,12 +65,14 @@ go run ./cmd/phara migrate
 export PHARA_TEST_RESTORATION_AUTHORITY_FIXTURE=1
 export PHARA_TEST_RESTORATION_AUTHORITY_DATABASE_URL="$DATABASE_URL"
 export PHARA_TEST_RESTORATION_AUTHORITY_CLUSTER="$name"
-if ! output=$(go test ./internal/auth -run '^(TestWorkspaceRestorationAuthorityDraftFixture|TestPrivateTaskSnapshotCanonicalFixture)$' -count=1 -v 2>&1); then printf '%s\n' "$output" >&2; exit 1; fi
+if ! output=$(go test ./internal/auth -run '^(TestWorkspaceRestorationAuthorityDraftFixture|TestPrivateTaskSnapshotCanonicalFixture|TestPrivateDocumentSnapshotCanonicalFixture)$' -count=1 -v 2>&1); then printf '%s\n' "$output" >&2; exit 1; fi
 printf '%s\n' "$output"
 grep -Fq 'actual PG + TLS + host adapter + encrypted vault with revoke/rejoin PASS' <<<"$output"
 grep -Eq '^--- PASS: TestWorkspaceRestorationAuthorityDraftFixture ' <<<"$output"
 grep -Fq 'actual private task snapshot receipt: scoped current read, canonical Node codec, revoke/rejoin, version/digest/rich/expiry/session denial and observed row-lock race PASS' <<<"$output"
 grep -Eq '^--- PASS: TestPrivateTaskSnapshotCanonicalFixture ' <<<"$output"
+grep -Eq '^--- PASS: TestPrivateDocumentSnapshotCanonicalFixture ' <<<"$output"
+grep -Fq 'actual private published document receipt: manual gen1 plain current publication, exact native codec, draft/rich/anchor/session/revoke/lineage/version/digest/expiry denial and observed publication row-lock race PASS' <<<"$output"
 if [[ ${PHARA_TEST_PRIVATE_LIVE_ANDROID:-} == 1 ]]; then
   grep -Fq 'private-live-boundary: PASS (actual hosted Android Keystore, distinct processes); actual same-server PG/TLS receipt before/after, revoke/rejoin/lineage and expiry denial' <<<"$output"
 else

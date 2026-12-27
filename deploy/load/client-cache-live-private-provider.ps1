@@ -50,11 +50,13 @@ try {
     $env:PHARA_TEST_RESTORATION_AUTHORITY_DATABASE_URL=$env:DATABASE_URL
     $env:PHARA_TEST_RESTORATION_AUTHORITY_CLUSTER=$marker
     $env:PHARA_TEST_PRIVATE_LIVE_DPAPI='1'
-    $proofOutput=@(& go test ./internal/auth -run '^(TestWorkspaceRestorationAuthorityDraftFixture|TestPrivateTaskSnapshotCanonicalFixture)$' -count=1 -timeout 4m -v 2>&1)
+    $proofOutput=@(& go test ./internal/auth -run '^(TestWorkspaceRestorationAuthorityDraftFixture|TestPrivateTaskSnapshotCanonicalFixture|TestPrivateDocumentSnapshotCanonicalFixture)$' -count=1 -timeout 4m -v 2>&1)
     $proofExit=$LASTEXITCODE
     $proofOutput | Write-Output
     if ($proofExit -ne 0) { throw 'Actual live receipt/provider proof failed' }
     if (-not ($proofOutput | Where-Object { [string]$_ -clike '*private-live-boundary: PASS (actual hosted DPAPI, distinct processes); actual same-server PG/TLS receipt before/after, revoke/rejoin/lineage and expiry denial*' })) { throw 'Actual same-job live provider marker missing' }
+    if (-not ($proofOutput | Where-Object { [string]$_ -clike '*actual private published document receipt: manual gen1 plain current publication, exact native codec, draft/rich/anchor/session/revoke/lineage/version/digest/expiry denial and observed publication row-lock race PASS*' })) { throw 'Actual document receipt proof missing' }
+    if (-not ($proofOutput | Where-Object { [string]$_ -clike '--- PASS: TestPrivateDocumentSnapshotCanonicalFixture *' })) { throw 'Document canonical fixture missing' }
     if (-not ($proofOutput | Where-Object { [string]$_ -clike '--- PASS: TestWorkspaceRestorationAuthorityDraftFixture *' })) { throw 'Actual fresh PG authority suite missing' }
 } finally {
     # Stop only the exact disposable data directory. No service control, no

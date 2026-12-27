@@ -23,3 +23,5 @@ Next gates: approved durable receipt/ACL role and backup incarnation design, act
 ### Separate Windows provider persistence successor
 
 See [hosted private task DPAPI fixture](client-cache-private-dpapi-fixture.md): same canonical test vector, actual native DPAPI encryption across hosted processes, strictly synthetic authority only. It never uses this Linux fixture's prior result as fresh authorization. No production server-to-Windows private content path was enabled.
+
+The separate [published plain document receipt draft](client-cache-private-published-document-receipt.md) establishes its own test-only server-owned content digest and current publication authority; task proof is not document authority.
