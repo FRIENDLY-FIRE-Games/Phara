@@ -1,12 +1,14 @@
 // Browser-side isolated media test fixture. It is not a production asset.
 import {Room,RoomEvent,Track,setLogLevel,LogLevel} from "livekit-client";
 import {MessengerAPI} from "../../web/src/messenger/api.ts";
+import {failure} from "./messenger-media-diagnostics.mjs";
 setLogLevel(LogLevel.silent);
 const api=new MessengerAPI(), room=new Room({adaptiveStream:false,dynacast:false,publishDefaults:{dtx:false,simulcast:false},reconnectPolicy:{nextRetryDelayInMs:()=>null}});
 const clientId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
 const localTracks=new Map(), remote=new Map(), oscillators=[], timers=[];
 let session,grant,ac,heartbeatTimer,heartbeatError=false,disconnected=false,probe;
 const rtc=window.__fixtureRTC||[];
+let joinDiagnostic={phase:"idle"};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function check(v,label){if(!v)throw Error(label);}
 async function audioContext(){if(!ac)ac=new AudioContext();if(ac.state!=="running")await ac.resume();check(ac.state==="running","synthetic-audio-context");return ac;}
@@ -21,14 +23,19 @@ room.on(RoomEvent.TrackSubscribed,(track,pub,participant)=>{
 room.on(RoomEvent.TrackUnsubscribed,cleanRemote);
 room.on(RoomEvent.Disconnected,()=>{disconnected=true;});
 async function init(){session=await api.session();const status=await api.requestJSON("/voice/status");check(status.enabled===true,"voice-disabled");return {accountId:session.accountId};}
-async function beat(muted){if(!grant)return;try{await api.requestJSON("/voice/"+grant.session.id+"/state","PUT",{clientId,muted,deafened:false});}catch{heartbeatError=true;}}
+async function beat(muted){if(!grant)return;try{await api.requestJSON("/voice/"+grant.session.id+"/state","PUT",{clientId,muted,deafened:false});}catch(error){heartbeatError=true;joinDiagnostic.heartbeat=failure(error);}}
 async function join(channel){
- grant=await api.requestJSON("/channels/"+channel+"/voice/join","POST",{clientId});check(grant.session.channelId===channel&&grant.session.accountId===session.accountId&&grant.session.muted===true&&typeof grant.token==="string","invalid-voice-grant");
- const signal=new URL(grant.signalUrl),here=new URL(location.origin);check(signal.protocol==="ws:"&&here.protocol==="http:"&&signal.host===here.host&&signal.pathname==="/api/messenger/v1/voice/signal"&&!signal.username&&!signal.password&&!signal.hash&&!signal.search,"unexpected-signal-origin");
- signal.searchParams.set("phara_client_id",clientId);
- const at=performance.now();await room.connect(signal.toString(),grant.token,{autoSubscribe:true});const joinMs=performance.now()-at;
- disconnected=false;heartbeatTimer=setInterval(()=>void beat(!localTracks.has("microphone")),10000);await beat(true);
- return {joinMs,participantId:grant.session.participantId,accountId:session.accountId};
+ joinDiagnostic={phase:"join-request"};
+ try{
+  grant=await api.requestJSON("/channels/"+channel+"/voice/join","POST",{clientId});joinDiagnostic.phase="grant-validation";
+  check(grant.session.channelId===channel&&grant.session.accountId===session.accountId&&grant.session.muted===true&&typeof grant.token==="string","invalid-voice-grant");
+  joinDiagnostic.phase="signal-origin";
+  const signal=new URL(grant.signalUrl),here=new URL(location.origin);check(signal.protocol==="ws:"&&here.protocol==="http:"&&signal.host===here.host&&signal.pathname==="/api/messenger/v1/voice/signal"&&!signal.username&&!signal.password&&!signal.hash&&!signal.search,"unexpected-signal-origin");
+  signal.searchParams.set("phara_client_id",clientId);joinDiagnostic.phase="sdk-connect";
+  const at=performance.now();await room.connect(signal.toString(),grant.token,{autoSubscribe:true});const joinMs=performance.now()-at;
+  joinDiagnostic.phase="initial-heartbeat";disconnected=false;heartbeatTimer=setInterval(()=>void beat(!localTracks.has("microphone")),10000);await beat(true);
+  joinDiagnostic.phase="joined";return {joinMs,participantId:grant.session.participantId,accountId:session.accountId};
+ }catch(error){joinDiagnostic.failure=failure(error);throw Error("fixture-join-failed");}
 }
 async function publishAudio(){
  const context=await audioContext();const oscillator=context.createOscillator(),gain=context.createGain(),dest=context.createMediaStreamDestination();oscillator.type="sine";oscillator.frequency.value=440+session.accountId%40;gain.gain.value=.035;oscillator.connect(gain);gain.connect(dest);oscillator.start();oscillators.push({oscillator,gain,dest});
@@ -88,4 +95,4 @@ async function close(){
  if(ac)try{await ac.close();}catch{}
  grant=undefined;
 }
-window.mediaFixture={init,join,publishAudio,publishVideo,presence,remoteState,stats,moderate,validateWithNonce,rogueMicrophone,stopSource,armProbe,pulse,endProbe,restoreTone,close,grantForNegative:()=>({token:grant?.token,clientId}),status:()=>({disconnected,heartbeatError})};
+window.mediaFixture={diagnostic:()=>({join:joinDiagnostic,ice:window.__fixtureICEDiagnostics}),init,join,publishAudio,publishVideo,presence,remoteState,stats,moderate,validateWithNonce,rogueMicrophone,stopSource,armProbe,pulse,endProbe,restoreTone,close,grantForNegative:()=>({token:grant?.token,clientId}),status:()=>({disconnected,heartbeatError})};

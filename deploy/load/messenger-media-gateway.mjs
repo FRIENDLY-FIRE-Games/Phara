@@ -6,6 +6,7 @@ import {fileURLToPath} from "node:url";
 import {chromium} from "playwright-core";
 import {summarize,samplesDelta} from "./messenger-media-metrics.mjs";
 import {installFixtureICEGuard} from "./messenger-media-ice-policy.mjs";
+import {browserDiagnostic,wireRoute,httpStatus} from "./messenger-media-diagnostics.mjs";
 
 const origin=process.env.PHARA_MEDIA_TEST_URL;
 if(process.env.GITHUB_ACTIONS!=="true"||process.env.PHARA_MEDIA_COMPOSE_FIXTURE!=="1"||origin!=="http://127.0.0.1:19081")throw Error("explicit isolated Compose media fixture required");
@@ -20,19 +21,35 @@ const script=bundle.outputFiles[0].text;
 const requireOK=(condition,label)=>{if(!condition)throw Error(label);};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitFor(fn,label,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(await fn())return;await sleep(150);}throw Error(label);}
-let stage="browser launch",browser,actors=[],errors=0,report={};
+let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount;
+function assertStatus(actual,expected){expectedStatus=expected;actualStatus=httpStatus(actual);requireOK(actual===expected,"fixture HTTP status");}
+function recordWire(list,event){if(list.length<32)list.push(event);}
+
 try{
  browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true,args:["--mute-audio","--autoplay-policy=no-user-gesture-required","--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows"]});
  async function actor(token){
   const ctx=await browser.newContext({viewport:{width:640,height:480},serviceWorkers:"block",permissions:[]});await ctx.addCookies([{name:"phara_session",value:token,url:origin,httpOnly:true,sameSite:"Strict"}]);
   const page=await ctx.newPage();page.on("pageerror",()=>errors++);page.setDefaultTimeout(20000);
+  // Record only allowlisted route categories and integer HTTP status. CDP is
+  // needed for WebSocket handshake statuses (normal response event may omit
+  // them). Raw URL, headers or query values are never retained or printed.
+  const wire=[];let cdpReady=false;
+  page.on("response",response=>{const route=wireRoute(response.url(),origin);if(route)recordWire(wire,{...route,kind:"http",status:httpStatus(response.status())});});
+  page.on("requestfailed",request=>{const route=wireRoute(request.url(),origin);if(route)recordWire(wire,{...route,kind:"request-failed"});});
+  try{
+   const cdp=await ctx.newCDPSession(page),pending=new Map();
+   await cdp.send("Network.enable");cdpReady=true;
+   cdp.on("Network.webSocketCreated",event=>{const route=wireRoute(event.url,origin);if(route&&pending.size<16){pending.set(event.requestId,route);recordWire(wire,{...route,kind:"socket-created"});}});
+   cdp.on("Network.webSocketHandshakeResponseReceived",event=>{const route=pending.get(event.requestId);if(route)recordWire(wire,{...route,kind:"socket-handshake",status:httpStatus(event.response?.status)});});
+   cdp.on("Network.webSocketClosed",event=>{const route=pending.get(event.requestId);if(route){recordWire(wire,{...route,kind:"socket-closed"});pending.delete(event.requestId);}});
+  }catch{/* CDP is diagnostic only; lack of it is visible in the report. */}
   await page.addInitScript(installFixtureICEGuard,forceRelay);
   await page.addInitScript(()=>{
    window.__fixtureCaptureAttempts=0;const media=navigator.mediaDevices;if(media){for(const k of ["getUserMedia","getDisplayMedia"])if(typeof media[k]==="function")Object.defineProperty(media,k,{configurable:true,value:()=>{window.__fixtureCaptureAttempts++;return Promise.reject(new Error("real-device-capture-forbidden"));}});}
   });
   await ctx.route("**/*",route=>{const url=new URL(route.request().url());if(url.origin!==origin)return route.abort();if(url.pathname==="/__media_fixture__")return route.fulfill({contentType:"text/html",body:'<!doctype html><meta charset="utf-8"><title>Synthetic fixture</title><script src="/__media_fixture__.js"></script>'});if(url.pathname==="/__media_fixture__.js")return route.fulfill({contentType:"text/javascript",body:script});return route.continue();});
   await page.goto(origin+"/__media_fixture__");await page.waitForFunction(()=>!!window.mediaFixture);
-  const identity=await page.evaluate(()=>mediaFixture.init());return{ctx,page,accountId:identity.accountId};
+  const identity=await page.evaluate(()=>mediaFixture.init());return{ctx,page,accountId:identity.accountId,wire,cdpReady};
  }
  stage="authenticate synthetic actors";
  for(const token of tokens)actors.push(await actor(token));
@@ -48,20 +65,26 @@ try{
  requireOK((await req(owner,"/channels/"+textChannel+"/voice/join","POST",{clientId:"b".repeat(32)})).status()===404,"text voice authorization");
  async function textProbe(label){const samples={send:[],history:[]};let failures=0;const included=Math.min(4,Math.max(1,seconds));await Promise.all(participants.map(async a=>{for(let i=0;i<included;i++){for(const operation of ["send","history"]){const at=performance.now();try{const r=operation==="send"?await req(a,"/channels/"+channel+"/messages","POST",{clientMessageId:randomUUID(),schemaVersion:1,body:{type:"doc",content:[{type:"paragraph",content:[{type:"text",text:"Synthetic "+label+" "+i}]}]}}):await req(a,"/channels/"+channel+"/messages?limit=20");if(r.status()!==(operation==="send"?201:200))failures++;else samples[operation].push(performance.now()-at);await r.dispose();}catch{failures++;}}await sleep(250);}}));return{attempted:participants.length*included*2,errors:failures,sendMs:summarize(samples.send),historyMs:summarize(samples.history)};}
  stage="baseline voice-channel text probe";const baselineText=await textProbe("baseline");requireOK(baselineText.errors===0,"baseline text probe failures");
- stage="join via actual gateway/signalling";
+ stage="owner voice join";joinActor=owner;
  const joins=[await owner.page.evaluate(channel=>mediaFixture.join(channel),channel)];
  const ownerID=joins[0].participantId;
- requireOK((await req(owner,"/channels/"+channel+"/voice/join","POST",{clientId:"c".repeat(32)})).status()===409,"another tab must not hijack");
- requireOK(await owner.page.evaluate(()=>mediaFixture.validateWithNonce("d".repeat(32)))===404,"bad tab nonce");
+ stage="duplicate tab denial";assertStatus((await req(owner,"/channels/"+channel+"/voice/join","POST",{clientId:"c".repeat(32)})).status(),409);
+ stage="wrong tab nonce denial";expectedStatus=actualStatus=undefined;assertStatus(await owner.page.evaluate(()=>mediaFixture.validateWithNonce("d".repeat(32))),404);
  // Cross-account signed grant attempt; secret exists only in temporary test
  // process memory and no URL/credential/error detail is printed.
+ stage="cross-account grant denial";joinActor=outsider;expectedStatus=actualStatus=undefined;
  const stolen=await owner.page.evaluate(()=>mediaFixture.grantForNegative());
  const probeURL=new URL(origin+base+"/voice/signal/rtc/validate");probeURL.searchParams.set("access_token",stolen.token);probeURL.searchParams.set("phara_client_id",stolen.clientId);
- requireOK((await outsider.page.request.get(probeURL.toString())).status()===404,"wrong account voice grant");
+ assertStatus((await outsider.page.request.get(probeURL.toString())).status(),404);
  stolen.token="";stolen.clientId="";probeURL.search="";
- for(const a of participants.slice(1))joins.push(await a.page.evaluate(channel=>mediaFixture.join(channel),channel));const peerID=joins[1].participantId;
- if(count===8){requireOK((await req(owner,"/channels/"+channel+"/members/"+outsider.accountId,"PUT",{})).status()===204,"invite capacity check");requireOK((await req(outsider,"/channels/"+channel+"/voice/join","POST",{clientId:"e".repeat(32)})).status()===429,"room cap rejects ninth participant");requireOK((await req(owner,"/channels/"+channel+"/members/"+outsider.accountId,"DELETE")).status()===204,"remove capacity fixture member");}
- await waitFor(async()=>{const p=await owner.page.evaluate(c=>mediaFixture.presence(c),channel);return p.participants?.filter(x=>x.connected).length===count;},"actual SFU active presence");
+ stage="additional participant join";expectedStatus=actualStatus=undefined;
+ for(const a of participants.slice(1)){joinActor=a;joins.push(await a.page.evaluate(channel=>mediaFixture.join(channel),channel));}const peerID=joins[1].participantId;
+ if(count===8){stage="capacity invite";joinActor=owner;expectedStatus=actualStatus=undefined;assertStatus((await req(owner,"/channels/"+channel+"/members/"+outsider.accountId,"PUT",{})).status(),204);
+  stage="capacity denial";joinActor=outsider;expectedStatus=actualStatus=undefined;assertStatus((await req(outsider,"/channels/"+channel+"/voice/join","POST",{clientId:"e".repeat(32)})).status(),429);
+  stage="capacity removal";joinActor=owner;expectedStatus=actualStatus=undefined;assertStatus((await req(owner,"/channels/"+channel+"/members/"+outsider.accountId,"DELETE")).status(),204);}
+ stage="actual SFU active presence";joinActor=owner;expectedStatus=actualStatus=undefined;
+ await waitFor(async()=>{const p=await owner.page.evaluate(c=>mediaFixture.presence(c),channel);presenceCount=p.participants?.filter(x=>x.connected).length;return presenceCount===count;},"actual SFU active presence");
+ joinActor=undefined;
  stage="publish synthetic audio/video";
  await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.publishAudio())));
  if(mode==="av"){await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.publishVideo("camera"))));await owner.page.evaluate(()=>mediaFixture.publishVideo("screen"));}
@@ -106,7 +129,12 @@ try{
 }catch{
  // Fail with a fixed stage label only; exception stack or browser Call Log
  // can include ephemeral JWT/signal URLs, so never print raw error.
- console.error("FAIL isolated synthetic media stage: "+stage);process.exitCode=1;
+ console.error("FAIL isolated synthetic media stage: "+stage);
+ if(joinActor){
+  let browserState;try{browserState=browserDiagnostic(await Promise.race([joinActor.page.evaluate(()=>mediaFixture.diagnostic()),sleep(1500).then(()=>null)]));}catch{/* No raw error. */}
+  console.error("MESSENGER_MEDIA_JOIN_DIAGNOSTIC "+JSON.stringify({browser:browserState,wire:joinActor.wire,cdpReady:joinActor.cdpReady,expectedStatus,actualStatus,presenceCount:Number.isInteger(presenceCount)&&presenceCount>=0&&presenceCount<=count?presenceCount:undefined}));
+ }
+ process.exitCode=1;
 }finally{
  for(const a of actors){try{await a.page.evaluate(()=>mediaFixture.close());}catch{}try{await a.ctx.close();}catch{}}
  if(browser)await browser.close();

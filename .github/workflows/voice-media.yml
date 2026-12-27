@@ -71,7 +71,7 @@ jobs:
           test -z "${DOCKER_HOST:-}" || test "$DOCKER_HOST" = unix:///var/run/docker.sock
           docker context inspect default --format '{{.Endpoints.docker.Host}}' | grep -Fx unix:///var/run/docker.sock
           node -e 'const p=require("./web/package-lock.json");if(p.packages["node_modules/livekit-client"].version!=="2.26.3")process.exit(1);const q=require("./deploy/load/package-lock.json");if(q.packages["node_modules/playwright-core"].version!=="1.65.2")process.exit(1)'
-          node --test deploy/load/messenger-media-metrics.test.mjs deploy/load/messenger-media-ice-policy.test.mjs
+          node --test deploy/load/messenger-media-metrics.test.mjs deploy/load/messenger-media-ice-policy.test.mjs deploy/load/messenger-media-diagnostics.test.mjs
       - name: Build exact candidate image
         shell: bash
         run: |

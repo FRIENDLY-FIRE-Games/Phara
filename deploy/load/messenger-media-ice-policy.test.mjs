@@ -15,6 +15,7 @@ test("exact loopback UDP ICE server and remote candidate accepted",()=>{
  pc.addIceCandidate({candidate:literal,address:"127.0.0.1"});
  pc.setRemoteDescription({sdp:"v=0\r\na="+literal+"\r\n"});
  assert.equal(window.__fixtureRTC.length,1);
+ assert.deepEqual(window.__fixtureICEDiagnostics,{peers:1,serverRejects:0,candidateRejects:0,addressMismatch:0});
 });
 test("reject DNS/private/public ICE destinations and wrong protocol/port",()=>{
  const Peer=fixture();
@@ -29,4 +30,5 @@ test("reject DNS/private/public ICE destinations and wrong protocol/port",()=>{
   assert.throws(()=>pc.setRemoteDescription({sdp:"a="+candidate}),/outside-loopback/);
  }
  assert.throws(()=>pc.addIceCandidate({candidate:literal.replace("127.0.0.1","10.0.0.1"),address:"127.0.0.1"}),/mismatch/);
+ assert.deepEqual(window.__fixtureICEDiagnostics,{peers:8,serverRejects:14,candidateRejects:8,addressMismatch:1});
 });

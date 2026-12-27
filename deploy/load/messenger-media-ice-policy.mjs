@@ -3,6 +3,8 @@
 export function installFixtureICEGuard(forceRelay){
  const Native=window.RTCPeerConnection;
  const peers=[];
+ const diagnostics={peers:0,serverRejects:0,candidateRejects:0,addressMismatch:0};
+ window.__fixtureICEDiagnostics=diagnostics;
  const loopback=value=>value==="127.0.0.1"||value==="::1";
  // The fixture only publishes TURN/UDP on 3478; never allow DNS, credentials
  // in URLs, external STUN, TURN/TLS or alternative destinations.
@@ -10,7 +12,7 @@ export function installFixtureICEGuard(forceRelay){
  const checkConfig=config=>{
   for(const entry of config?.iceServers||[]){
    const urls=typeof entry.urls==="string"?[entry.urls]:entry.urls;
-   if(!Array.isArray(urls)||!urls.length||urls.some(url=>!allowedServer(url)))throw Error("fixture-ice-server-outside-loopback");
+   if(!Array.isArray(urls)||!urls.length||urls.some(url=>!allowedServer(url))){diagnostics.serverRejects++;throw Error("fixture-ice-server-outside-loopback");}
   }
   return forceRelay?{...(config||{}),iceTransportPolicy:"relay"}:config||{};
  };
@@ -19,13 +21,13 @@ export function installFixtureICEGuard(forceRelay){
   const raw=typeof value==="string"?value:value.candidate;
   if(!raw)return;
   const fields=raw.trim().split(/\s+/);
-  if(!loopback(typeof value==="object"&&value.address||fields[4]))throw Error("fixture-remote-ice-outside-loopback");
-  if(!loopback(fields[4]))throw Error("fixture-remote-ice-address-mismatch");
+  if(!loopback(typeof value==="object"&&value.address||fields[4])){diagnostics.candidateRejects++;throw Error("fixture-remote-ice-outside-loopback");}
+  if(!loopback(fields[4])){diagnostics.addressMismatch++;throw Error("fixture-remote-ice-address-mismatch");}
  };
  window.__fixtureRTC=peers;
  window.RTCPeerConnection=new Proxy(Native,{construct(target,args){
   const pc=Reflect.construct(target,[checkConfig(args[0])]);
-  peers.push(pc);
+  peers.push(pc);diagnostics.peers++;
   const setConfig=pc.setConfiguration.bind(pc);
   pc.setConfiguration=value=>setConfig(checkConfig(value));
   const add=pc.addIceCandidate.bind(pc);
