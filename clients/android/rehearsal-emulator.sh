@@ -94,6 +94,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$work/ca.key" -out "$
 openssl req -new -newkey rsa:2048 -nodes -keyout "$work/leaf.key" -out "$work/leaf.csr" -subj '/CN=localhost'
 printf 'subjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' > "$work/leaf.ext"
 openssl x509 -req -in "$work/leaf.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" -CAcreateserial -days 1 -out "$work/leaf.pem" -extfile "$work/leaf.ext"
+openssl verify -purpose sslserver -verify_ip 127.0.0.1 -CAfile "$work/ca.pem" "$work/leaf.pem"
 hash=$(openssl x509 -in "$work/ca.pem" -subject_hash_old -noout)
 [[ "$hash" =~ ^[a-f0-9]{8}$ ]]
 adb -s "$serial" root;adb -s "$serial" wait-for-device
@@ -105,9 +106,21 @@ adb -s "$serial" root;adb -s "$serial" wait-for-device;check_emulator
 adb -s "$serial" remount
 adb -s "$serial" shell "test ! -e /system/etc/security/cacerts/$hash.0"
 adb -s "$serial" push "$work/ca.pem" "/system/etc/security/cacerts/$hash.0"
+adb -s "$serial" shell chown 0:0 "/system/etc/security/cacerts/$hash.0"
 adb -s "$serial" shell chmod 0644 "/system/etc/security/cacerts/$hash.0"
+# The API33 policy labels the system CA store system_security_cacerts_file.
+# adb push on a writable overlay may not apply that label by itself.
+if ! adb -s "$serial" shell ls -Z "/system/etc/security/cacerts/$hash.0" | grep -Eq 'u:object_r:system_security_cacerts_file:s0[[:space:]]'; then
+  echo 'Synthetic CA needed its platform SELinux file context restored.'
+fi
+adb -s "$serial" shell restorecon "/system/etc/security/cacerts/$hash.0"
 adb -s "$serial" reboot;boot;check_emulator
 adb -s "$serial" shell "test -f /system/etc/security/cacerts/$hash.0"
+test "$(adb -s "$serial" shell stat -c '%u:%g:%a' "/system/etc/security/cacerts/$hash.0" | tr -d '\r')" = '0:0:644'
+adb -s "$serial" shell ls -Z "/system/etc/security/cacerts/$hash.0" | grep -Eq 'u:object_r:system_security_cacerts_file:s0[[:space:]]'
+adb -s "$serial" exec-out cat "/system/etc/security/cacerts/$hash.0" > "$work/installed-ca.pem"
+cmp -s "$work/ca.pem" "$work/installed-ca.pem"
+echo 'Verified exact synthetic CA bytes, permissions and SELinux context after reboot.'
 # Exact signed APK (no overwrite of an existing package) and actual install.
 if adb -s "$serial" shell pm path games.friendlyfire.phara | grep -q '^package:'; then echo 'Unexpected installed Phara.' >&2; exit 1; fi
 adb -s "$serial" install "$apk"
@@ -115,5 +128,5 @@ installed=$(adb -s "$serial" shell pm path games.friendlyfire.phara | tr -d '\r'
 [[ "$installed" =~ ^package:/data/app/[^[:space:]]+/base\.apk$ ]]
 adb -s "$serial" pull "${installed#package:}" "$work/installed.apk"
 echo "$APK_SHA  $work/installed.apk" | sha256sum --check
-export FIXTURE_CERT="$work/leaf.pem" FIXTURE_KEY="$work/leaf.key"
+export FIXTURE_CERT="$work/leaf.pem" FIXTURE_KEY="$work/leaf.key" FIXTURE_CA="$work/ca.pem"
 python3 clients/android/rehearsal-device-smoke.py

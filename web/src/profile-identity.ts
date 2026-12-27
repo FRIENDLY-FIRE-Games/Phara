@@ -12,8 +12,9 @@ const messages: Record<string,string> = {
   "avatar-rate": "Подождите немного и повторите загрузку.",
 };
 
-export function setupProfileIdentity(api: Request) {
+export function setupProfileIdentity(api: Request,onAuthLost?:()=>void) {
   const section = document.querySelector<HTMLElement>("#profile-editing")!;
+  const unavailable=document.querySelector<HTMLElement>("#profile-unavailable")!;
   const form = section.querySelector<HTMLFormElement>("form#profile-identity-form")!;
   const displayName = form.querySelector<HTMLInputElement>("[name=displayName]")!;
   const handle = form.querySelector<HTMLInputElement>("[name=handle]")!;
@@ -44,6 +45,7 @@ export function setupProfileIdentity(api: Request) {
   function paint(next?: AccountProfile, resetForm = false) {
     current = next;
     section.hidden = !next;
+    unavailable.hidden=!!next||!email;unavailable.textContent=email&&!next?"Данные профиля пока недоступны.":"";
     const label = next ? personLabel(next) : email;
     profileName.textContent = label;
     profileHandle.textContent = next ? "@" + next.handle : "";
@@ -115,12 +117,13 @@ export function setupProfileIdentity(api: Request) {
   });
   avatarForm.addEventListener("submit", event => {
     event.preventDefault();
-    const file = avatarInput.files?.[0], version = current?.version;
+    const file = avatarInput.files?.[0], version = current?.version,request=generation,bound=owner;
     if (!file || !version) return;
     void run(async () => {
       const response = await fetch("/api/auth/profile/avatar?version=" + version, {
-        method:"POST", headers:nativeSessionHeaders(),body:file,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000),
+        method:"POST", headers:nativeSessionHeaders(undefined,bound),body:file,credentials:"same-origin",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000),
       });
+      if(response.status===401&&request===generation)onAuthLost?.();
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       return result as AccountProfile;
@@ -134,8 +137,7 @@ export function setupProfileIdentity(api: Request) {
     if (owner && event.data?.id === owner && Number(event.data.version) > (current?.version ?? 0)) void refresh();
   });
   window.addEventListener("focus", () => { if (owner && Date.now()-lastRefresh>3000) void refresh(); });
-  return {
-    show(accountEmail: string, accountId?: number, profile?: AccountProfile) {
+  function show(accountEmail: string, accountId?: number, profile?: AccountProfile) {
       generation++;
       owner = accountId;
       email = accountEmail;
@@ -143,7 +145,15 @@ export function setupProfileIdentity(api: Request) {
       clearPreview();
       status.textContent = "";
       paint(profile?.id===owner?profile:undefined,true);
-      if (owner && !profile) void refresh();
+      if (owner && !current) void refresh();
+    }
+  return {
+    show,
+    sync(accountEmail:string,accountId:number,profile?:AccountProfile){
+      if(owner!==accountId||email!==accountEmail){show(accountEmail,accountId,profile);return;}
+      if(busy||!profile||profile.id!==owner||profile.version<(current?.version??0))return;
+      if(dirty&&current&&profile.version!==current.version)status.textContent=messages["profile-conflict"];
+      paint(profile);
     },
     open() { if (Date.now()-lastRefresh>3000) void refresh(); },
     clear() {

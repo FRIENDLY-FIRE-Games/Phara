@@ -1,0 +1,62 @@
+name: Phara personal settings overlay fixture
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/personal-settings-overlay-ci.yml'
+      - 'internal/settings/**'
+      - 'web/src/personal-settings-*'
+      - 'web/src/account-chrome.ts'
+      - 'web/src/person.ts'
+      - 'web/tsconfig.json'
+      - 'web/src/app.css'
+      - 'web/personal-settings-*'
+      - 'web/package.json'
+      - 'web/package-lock.json'
+      - 'deploy/load/personal-settings-overlay.mjs'
+      - 'deploy/load/package.json'
+      - 'deploy/load/package-lock.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-personal-settings-overlay-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  personal-settings-overlay:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require GitHub-hosted synthetic runner
+        shell: bash
+        run: test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+
+      - name: Install pinned web and fixture dependencies
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          npm --prefix web ci --no-audit --no-fund
+          npm --prefix deploy/load ci --no-audit --no-fund
+          # Install the Chromium revision selected by the locked playwright-core package.
+          npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+
+      - name: Verify real compiled overlay with isolated synthetic state
+        shell: bash
+        timeout-minutes: 3
+        env:
+          PHARA_LOCAL_SYNTHETIC: '1'
+          PHARA_SETTINGS_BUNDLE_ONLY: '0'
+        run: node deploy/load/personal-settings-overlay.mjs

@@ -1,0 +1,56 @@
+// One trusted static template for the existing profile and local appearance
+// forms, used by workspace and messenger. User data is never interpolated.
+const panelMarkup = `<section id="profile-view" class="standalone-view personal-view" hidden>
+              <div class="view-heading"><div><h1>Профиль</h1></div></div>
+              <section class="surface profile-card" aria-label="Ваш профиль">
+                <div class="profile-card-identity"><span id="profile-avatar" class="avatar profile-avatar" aria-hidden="true"></span><div><h2 id="profile-display-name"></h2><p id="profile-handle" class="muted"></p><span id="profile-email" hidden></span></div></div>
+                <dl class="profile-details"><div><dt>Электронная почта</dt><dd id="profile-email-detail"></dd></div><div><dt>Роль</dt><dd id="profile-role"></dd></div></dl>
+                <p id="profile-unavailable" class="muted" role="status" hidden></p>
+                <div id="profile-editing" hidden>
+                  <form id="profile-identity-form">
+                    <label>Отображаемое имя <input name="displayName" maxlength="160" required autocomplete="nickname"></label>
+                    <label>Тег (@) <input name="handle" maxlength="33" required autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="profile-handle-hint"></label>
+                    <p id="profile-handle-hint" class="muted">Уникальный тег для упоминаний. Используйте латинские буквы, цифры, точку, дефис и подчёркивание.</p>
+                    <button type="submit">Сохранить профиль</button>
+                  </form>
+                  <form id="profile-avatar-form">
+                    <label>Аватарка <input type="file" accept="image/png,image/jpeg" required></label>
+                    <img id="profile-avatar-preview" alt="Предварительный просмотр обрезки" hidden>
+                    <p class="muted">PNG или JPEG до 5 МБ. Изображение обрезается по центру.</p>
+                    <div class="action-row"><button type="submit">Сохранить аватарку</button><button type="button" id="profile-avatar-delete" class="button-quiet" hidden>Удалить аватарку</button></div>
+                  </form>
+                  <p id="profile-edit-status" role="status" class="feedback"></p>
+                  <button type="button" id="profile-reload" class="button-quiet">Обновить данные профиля</button>
+                </div>
+                <button type="button" data-open-view="account-settings">Настройки аккаунта</button>
+              </section>
+            </section>
+<section id="appearance-view" class="standalone-view personal-view" hidden>
+              <div class="view-heading"><div><h1>Внешний вид</h1></div></div>
+              <section class="surface">
+                <h2>Цветовая тема</h2>
+                <p class="muted">Выбор сохраняется на этом устройстве для вашего аккаунта.</p>
+                <fieldset class="theme-options" aria-label="Цветовая тема">
+                  <label class="theme-option"><input type="radio" name="theme" value="dark" checked><span class="theme-preview theme-preview-dark" aria-hidden="true"><i></i><i></i><i></i></span><strong>Тёмная</strong></label>
+                  <label class="theme-option"><input type="radio" name="theme" value="light"><span class="theme-preview theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span><strong>Светлая</strong></label>
+                  <label class="theme-option"><input type="radio" name="theme" value="system"><span class="theme-preview theme-preview-system" aria-hidden="true"><i></i><i></i><i></i></span><strong>Как в системе</strong></label>
+                </fieldset>
+                <p id="appearance-status" role="status" class="muted"></p>
+              </section>
+            </section>`;
+export type AccountPanel = "profile"|"appearance";
+export function installLiveAccountPanels(){
+ const template=document.createElement("template");template.innerHTML=panelMarkup;
+ const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!;
+ let privateHost:HTMLElement|undefined;
+ for(const [id,panel] of [["profile",profile],["appearance",appearance]] as const){
+  const slot=document.querySelector<HTMLElement>(`[data-account-panel-slot="${id}"]`);
+  if(slot)slot.replaceWith(panel);else{if(!privateHost){privateHost=document.createElement("div");privateHost.hidden=true;document.body.append(privateHost);}privateHost.append(panel);}
+ }
+ return{profile,appearance};
+}
+export function paintAccountPanelDetails(email:string,admin:boolean){
+ document.querySelector<HTMLElement>("#profile-email")!.textContent=email;
+ document.querySelector<HTMLElement>("#profile-email-detail")!.textContent=email;
+ document.querySelector<HTMLElement>("#profile-role")!.textContent=email?(admin?"Администратор сервера":"Пользователь"):"";
+}
