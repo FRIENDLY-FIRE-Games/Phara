@@ -10,12 +10,29 @@ async function open(token,viewport={width:1280,height:850},launcher=false){
  const ctx=await browser.newContext({viewport,serviceWorkers:"block"});await ctx.addCookies([{name:"phara_session",value:token,url:origin,httpOnly:true,sameSite:"Strict"}]);
  const page=await ctx.newPage();page.on("pageerror",e=>errors.push(e.message));const identity=await page.request.get(origin+"/api/messenger/v1/session");assert.equal(identity.status(),200);const session=await identity.json();assert.ok(Number.isSafeInteger(session.accountId));
  if(launcher){
-  const checked=page.waitForResponse(r=>r.url()===origin+"/api/platform/services"&&r.ok());
-  await page.goto(origin+"/?service=launcher");await page.locator("#service-launcher:not([hidden])").waitFor();
-  assert.equal((await checked).request().headers()["x-phara-account"],String(session.accountId));
-  assert.equal(await page.locator("#app-rail").isVisible(),false);
-  await page.waitForFunction(()=>!document.querySelector('[data-service="messenger"]').disabled);
-  await page.locator('[data-service="messenger"]').click();await page.waitForURL(origin+"/messenger/");
+  // Handle the response waiter immediately. If navigation/visibility fails
+  // first, browser cleanup must not mask that original failure with a late
+  // unhandled "target closed" rejection.
+  const observed=[],paths=new Set(["/","/api/auth/session","/api/platform/services","/api/messenger/v1/session"]);
+  const observe=response=>{const url=new URL(response.url());if(url.origin===origin&&paths.has(url.pathname))observed.push({path:url.pathname,status:response.status(),bound:response.request().headers()["x-phara-account"]===String(session.accountId)});};
+  page.on("response",observe);
+  const checked=page.waitForResponse(r=>r.url()===origin+"/api/platform/services"&&r.ok()).then(response=>({response}),error=>({error}));
+  let phase="navigate launcher";
+  try{
+   await page.goto(origin+"/?service=launcher");phase="visible launcher";await page.locator("#service-launcher:not([hidden])").waitFor();
+   phase="successful registry response";const result=await checked;if(result.error)throw result.error;
+   assert.equal(result.response.request().headers()["x-phara-account"],String(session.accountId));
+   phase="launcher layout";assert.equal(await page.locator("#app-rail").isVisible(),false);
+   phase="enabled messenger tile";await page.waitForFunction(()=>!document.querySelector('[data-service="messenger"]').disabled);
+   phase="navigate messenger";await page.locator('[data-service="messenger"]').click();await page.waitForURL(origin+"/messenger/");
+  }catch(error){
+   // Diagnostics contain only fixed fixture paths/statuses and visibility
+   // booleans. Never print cookies, account values, response bodies or tokens.
+   let diagnostic,deadline;
+   if(!page.isClosed())try{diagnostic=await Promise.race([page.evaluate(()=>{const shown=id=>{const node=document.getElementById(id);return !!node&&!node.hidden;};return {ready:document.readyState,account:shown("account"),launcher:shown("service-launcher"),boot:shown("boot-shell"),retry:shown("boot-retry"),login:shown("login"),messengerDisabled:document.querySelector('[data-service="messenger"]')?.disabled??null};}),new Promise(resolve=>deadline=setTimeout(()=>resolve({unavailable:true}),1000))]);}catch{diagnostic={unavailable:true};}finally{clearTimeout(deadline);}
+   console.error("Compose launcher failure",{phase,observed:observed.slice(-20),diagnostic:diagnostic??{closed:true}});
+   throw error;
+  }finally{page.off("response",observe);}
  }else await page.goto(origin+"/messenger/");
  await page.locator("#messenger-shell:not([hidden]):not([aria-busy])").waitFor();return {ctx,page,session};
 }
