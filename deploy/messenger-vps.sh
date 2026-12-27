@@ -167,6 +167,14 @@ messenger_disable_route() {
   rm -f -- .messenger.enabled .messenger.transition
   echo 'Text messenger disabled; databases, configuration and release mirror retained.'
 }
+# Same exact memory floor before expensive image loads and again at the real
+# backup gate. No fallback or reduction after image preparation.
+messenger_memory_preflight() {
+  local available
+  available=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo) || return 1
+  [[ "$available" =~ ^[0-9]+$ && "$available" -ge 786432 ]] || { echo 'Insufficient memory headroom for bounded messenger recovery scratch.' >&2; return 1; }
+}
+
 messenger_backup_run() {
   local action=$1 file backend service
   [[ "$action" == create || "$action" == status ]] || return 1
@@ -183,9 +191,7 @@ except (OSError,ValueError):
 PY
   # Backup has a 512 MiB cgroup memory bound (including 256 MiB private tmpfs).
   # Retain headroom for workspace, PostgreSQL and the operating system.
-  local available
-  available=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo) || return 1
-  [[ "$available" =~ ^[0-9]+$ && "$available" -ge 786432 ]] || { echo 'Insufficient memory headroom for bounded messenger recovery scratch.' >&2; return 1; }
+  messenger_memory_preflight || return 1
   for file in deploy/messenger-backup.compose.yaml deploy/messenger-backup.py deploy/messenger-backup-common.py; do [[ -f "$file" && ! -L "$file" ]] || return 1; done
   # Only the documented literal storage keys are accepted, never sourced.
   backend=$(python3 -I - .messenger-backup.env <<'PY'

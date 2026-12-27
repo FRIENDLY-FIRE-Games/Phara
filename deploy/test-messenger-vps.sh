@@ -173,6 +173,26 @@ if MOCK_HTTP_FAIL=1 bash deploy/messenger-vps.sh enable; then exit 1; fi
 [[ ! -e .messenger.enabled && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile" ]]
 bash deploy/messenger-vps.sh enable
 [[ $(<.messenger.enabled) == text-v1 && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile.messenger" ]]
+# Low/missing memory must abort enabled updates before any Docker image load;
+# the independent actual backup status gate below remains mandatory.
+: > "$MOCK_LOG";stage blocked-memory
+if MOCK_LOW_MEMORY=1 bash blocked-memory/deploy/vps.sh "$root/blocked-memory" "$sha2"; then exit 1; fi
+! grep -Eq 'image load|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+: > "$MOCK_LOG"
+if MOCK_MISSING_MEMORY=1 bash blocked-memory/deploy/vps.sh "$root/blocked-memory" "$sha2"; then exit 1; fi
+! grep -Eq 'image load|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+[[ $(<.messenger.release) == "phara:$sha1" ]]
+# A receipt without its separately authenticated argument cannot request reuse.
+: > "$MOCK_LOG";stage blocked-receipt
+printf '{}\n' > "$root/blocked-receipt/phara-deploy-identities.json"
+cp "$repo/deploy/verify-deploy-images.py" "$root/blocked-receipt/deploy/verify-deploy-images.py"
+if bash blocked-receipt/deploy/vps.sh "$root/blocked-receipt" "$sha2"; then exit 1; fi
+! grep -Eq 'image load|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+if bash blocked-receipt/deploy/vps.sh "$root/blocked-receipt" "$sha2" "$(printf 'd%.0s' {1..64})"; then exit 1; fi
+! grep -Eq 'image load|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+if bash blocked-receipt/deploy/vps.sh "$root/blocked-receipt" "$sha2" "$(sha256sum "$root/blocked-receipt/phara-deploy-identities.json" | cut -d' ' -f1)"; then exit 1; fi
+! grep -Eq 'image load|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+
 : > "$MOCK_LOG";stage blocked-backup
 if MOCK_BACKUP_FAIL=1 bash blocked-backup/deploy/vps.sh "$root/blocked-backup" "$sha2"; then exit 1; fi
 ! grep -Eq 'stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"

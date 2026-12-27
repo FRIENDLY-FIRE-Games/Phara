@@ -4,7 +4,10 @@ umask 077
 
 stage=${1:?Missing release directory}
 commit=${2:?Missing commit hash}
+receipt_sha=${3:-}
+[[ $# == 2 || $# == 3 ]]
 [[ "$commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+[[ $# == 2 || "$receipt_sha" =~ ^[0-9a-f]{64}$ ]]
 if [[ $(uname -m) != x86_64 ]]; then
   echo 'The release requires an x86_64 VPS.' >&2
   exit 1
@@ -56,7 +59,21 @@ if [[ -e deploy/Caddyfile ]] && ! cmp -s deploy/Caddyfile "$stage/deploy/Caddyfi
   exit 1
 fi
 
-docker image load --input "$stage/phara-image.tar.gz"
+if [[ "$MESSENGER_MODE" == enabled ]]; then
+  messenger_memory_preflight || messenger_fail 'Wait for sufficient recovery memory before preparing release images.'
+fi
+
+# The hosted verifier derives exact content-addressed identities from the
+# authenticated image archives. Only that staged receipt permits reuse; old
+# explicitly supplied manual packages still take the original load path.
+verified_images=false
+if [[ -n "$receipt_sha" || -e "$stage/phara-deploy-identities.json" || -L "$stage/phara-deploy-identities.json" ]]; then
+  [[ "$receipt_sha" =~ ^[0-9a-f]{64}$ && -f "$stage/phara-deploy-identities.json" && ! -L "$stage/phara-deploy-identities.json" && -f "$stage/deploy/verify-deploy-images.py" && ! -L "$stage/deploy/verify-deploy-images.py" ]] || messenger_fail 'Invalid deployment image identity receipt.'
+  [[ $(sha256sum "$stage/phara-deploy-identities.json" | cut -d' ' -f1) == "$receipt_sha" ]] || messenger_fail 'Deployment image identity receipt digest mismatch.'
+  python3 -I "$stage/deploy/verify-deploy-images.py" ensure "$stage" "$commit" || messenger_fail 'Deployment image identity verification failed.'
+  verified_images=true
+fi
+if [[ "$verified_images" != true ]]; then docker image load --input "$stage/phara-image.tar.gz"; fi
 docker image inspect --format '{{.Id}}' "$PHARA_IMAGE"
 # Load the separately verified backup tool image while the deployment lock is held.
 # An existing workspace image setting is never overwritten. The old messenger
@@ -64,7 +81,7 @@ docker image inspect --format '{{.Id}}' "$PHARA_IMAGE"
 if [[ -e "$stage/phara-backup-image.tar.gz" || -L "$stage/phara-backup-image.tar.gz" ]]; then
   [[ -f "$stage/phara-backup-image.tar.gz" && ! -L "$stage/phara-backup-image.tar.gz" ]] || messenger_fail 'Invalid messenger backup image archive.'
   backup_image="phara-backup:$commit"
-  docker image load --input "$stage/phara-backup-image.tar.gz"
+  if [[ "$verified_images" != true ]]; then docker image load --input "$stage/phara-backup-image.tar.gz"; fi
   backup_revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$backup_image")
   [[ "$backup_revision" == "$commit" ]] || messenger_fail 'Messenger backup image revision mismatch.'
   [[ $(docker image inspect --format '{{.Architecture}}:{{.Config.User}}' "$backup_image") == amd64:10001:10001 ]] || messenger_fail 'Messenger backup image identity mismatch.'

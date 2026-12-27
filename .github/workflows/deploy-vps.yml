@@ -23,6 +23,7 @@ jobs:
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
       app_sha: ${{ steps.images.outputs.app_sha }}
       backup_sha: ${{ steps.images.outputs.backup_sha }}
+      build_attempt: ${{ steps.images.outputs.build_attempt }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -38,7 +39,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || { echo "Deployment SHA is no longer current main." >&2; exit 1; }
           image="phara:$GITHUB_SHA"
-          docker build --platform linux/amd64 --tag "$image" .
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker image save "$image" | gzip > "$RUNNER_TEMP/phara-image.tar.gz"
           backup_image="phara-backup:$GITHUB_SHA"
           docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" --file deploy/backup.Dockerfile --tag "$backup_image" .
@@ -47,7 +48,7 @@ jobs:
             test -f "$RUNNER_TEMP/$file" && test ! -L "$RUNNER_TEMP/$file"
             test "$(stat -c '%s' "$RUNNER_TEMP/$file")" -gt 0
           done
-          printf 'app_sha=%s\nbackup_sha=%s\n' "$(sha256sum "$RUNNER_TEMP/phara-image.tar.gz" | cut -d' ' -f1)" "$(sha256sum "$RUNNER_TEMP/phara-backup-image.tar.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          printf 'app_sha=%s\nbackup_sha=%s\nbuild_attempt=%s\n' "$(sha256sum "$RUNNER_TEMP/phara-image.tar.gz" | cut -d' ' -f1)" "$(sha256sum "$RUNNER_TEMP/phara-backup-image.tar.gz" | cut -d' ' -f1)" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -81,12 +82,18 @@ jobs:
           ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
           APP_SHA: ${{ needs.build.outputs.app_sha }}
           BACKUP_SHA: ${{ needs.build.outputs.backup_sha }}
+          BUILD_ATTEMPT: ${{ needs.build.outputs.build_attempt }}
         run: |
           set -euo pipefail
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ && "$APP_SHA" =~ ^[a-f0-9]{64}$ && "$BACKUP_SHA" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$BUILD_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ && "$BUILD_ATTEMPT" -le "$GITHUB_RUN_ATTEMPT" ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg name "phara-deploy-$GITHUB_RUN_ATTEMPT" --arg digest "sha256:$ARTIFACT_DIGEST" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" '.name == $name and .digest == $digest and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 1073741824 and .workflow_run.id == $run and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "main" and .workflow_run.head_sha == $sha' >/dev/null
+          # Re-running only failed jobs retains outputs from the successful build.
+          # Prove exactly its run/attempt/commit/job, never search by artifact name.
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$BUILD_ATTEMPT" | jq -e --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" --argjson attempt "$BUILD_ATTEMPT" '.id == $run and .run_attempt == $attempt and .path == ".github/workflows/deploy-vps.yml" and .repository.id == $repo and .head_repository.id == $repo and .head_branch == "main" and .head_sha == $sha and (.event == "push" or .event == "workflow_dispatch")' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$BUILD_ATTEMPT/jobs?per_page=100" | jq -e --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" '.total_count == (.jobs | length) and ([.jobs[] | select(.name == "build" and .run_id == $run and .head_sha == $sha and .status == "completed" and .conclusion == "success")] | length) == 1 and ([.jobs[] | select(.name == "build")] | length) == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg name "phara-deploy-$BUILD_ATTEMPT" --arg digest "sha256:$ARTIFACT_DIGEST" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" '.name == $name and .digest == $digest and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 1073741824 and .workflow_run.id == $run and .workflow_run.repository_id == $repo and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "main" and .workflow_run.head_sha == $sha' >/dev/null
           umask 077
           export ARCHIVE="$RUNNER_TEMP/phara-deploy.zip"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$ARCHIVE"
@@ -104,6 +111,7 @@ jobs:
           PY
           echo "$APP_SHA  $RUNNER_TEMP/phara-image.tar.gz" | sha256sum --check
           echo "$BACKUP_SHA  $RUNNER_TEMP/phara-backup-image.tar.gz" | sha256sum --check
+          python3 -I deploy/verify-deploy-images.py derive "$RUNNER_TEMP" "$GITHUB_SHA" "$APP_SHA" "$BACKUP_SHA" "$GITHUB_RUN_ID" "$BUILD_ATTEMPT" "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
           rm -f -- "$ARCHIVE"
 
       - name: Deploy over SSH
@@ -123,6 +131,9 @@ jobs:
           [[ "$PHARA_PUBLIC_URL" =~ ^https://[a-zA-Z0-9.-]+/?$ ]]
           [[ "$GITHUB_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || { echo "Deployment SHA is no longer current main." >&2; exit 1; }
+          test -f "$RUNNER_TEMP/phara-deploy-identities.json" && test ! -L "$RUNNER_TEMP/phara-deploy-identities.json"
+          receipt_sha=$(sha256sum "$RUNNER_TEMP/phara-deploy-identities.json" | cut -d' ' -f1)
+          [[ "$receipt_sha" =~ ^[0-9a-f]{64}$ ]]
 
           umask 077
           credentials=$(mktemp -d)
@@ -140,17 +151,17 @@ jobs:
           REMOTE
           )
 
-          tar -cf - compose.yaml deploy/Caddyfile deploy/vps.sh deploy/prune-phara-images.py \
+          tar -cf - compose.yaml deploy/Caddyfile deploy/vps.sh deploy/prune-phara-images.py deploy/verify-deploy-images.py \
             compose.messenger.yaml deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example \
             deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/workspace-local-backup.py deploy/workspace-local-backup.compose.yaml \
             deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer \
-            -C "$RUNNER_TEMP" phara-image.tar.gz phara-backup-image.tar.gz |
+            -C "$RUNNER_TEMP" phara-image.tar.gz phara-backup-image.tar.gz phara-deploy-identities.json |
             ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$credentials/key" \
               -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$credentials/known_hosts" -o GlobalKnownHostsFile=/dev/null \
               -o ConnectTimeout=15 \
               -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
-              -- "$VPS_HOST" "$remote_command '$GITHUB_SHA'"
+              -- "$VPS_HOST" "$remote_command '$GITHUB_SHA' '$receipt_sha'"
 
       - name: Check public HTTPS
         shell: bash
@@ -176,8 +187,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
           ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+          BUILD_ATTEMPT: ${{ needs.build.outputs.build_attempt }}
         run: |
           set -euo pipefail
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg digest "sha256:$ARTIFACT_DIGEST" --arg name "phara-deploy-$GITHUB_RUN_ATTEMPT" --argjson run "$GITHUB_RUN_ID" '.name == $name and .digest == $digest and .workflow_run.id == $run' >/dev/null
+          [[ "$BUILD_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ && "$BUILD_ATTEMPT" -le "$GITHUB_RUN_ATTEMPT" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg digest "sha256:$ARTIFACT_DIGEST" --arg name "phara-deploy-$BUILD_ATTEMPT" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" '.name == $name and .digest == $digest and .expired == false and .workflow_run.id == $run and .workflow_run.repository_id == $repo and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "main" and .workflow_run.head_sha == $sha' >/dev/null
           gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
