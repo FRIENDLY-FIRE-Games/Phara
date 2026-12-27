@@ -29,13 +29,12 @@ copy_review() {
   mkdir -p -- "$review/gradle"
   cp -- "$first/gradle/verification-metadata.xml" "$review/gradle/verification-metadata.xml"
   cp -- "$first/gradle.lockfile" "$review/gradle.lockfile"
-  for key in verification-keyring.keys verification-keyring.gpg; do
-    if [[ -f "$first/gradle/$key" ]]; then cp -- "$first/gradle/$key" "$review/gradle/$key"; fi
-  done
+  test ! -e "$first/gradle/verification-keyring.keys" && test ! -e "$first/gradle/verification-keyring.gpg"
 }
 if [[ ! -e "$first/gradle/verification-metadata.xml" && ! -e "$first/gradle.lockfile" && ! -e "$first/toolchain.reviewed.sha256" ]]; then
-  "$gradle" "${args[@]}" -p "$first" -PpharaAudioReviewOnly=true --write-verification-metadata sha256,pgp --write-locks pharaDependencyInventory
+  "$gradle" "${args[@]}" -p "$first" -PpharaAudioReviewOnly=true --write-verification-metadata sha256,sha512 --write-locks pharaDependencyInventory
   test -s "$first/gradle/verification-metadata.xml" && test -s "$first/gradle.lockfile"
+  python3 "$root/source-build.py" verify-metadata "$first/gradle/verification-metadata.xml"
   copy_review
   echo 'review=true' >> "$GITHUB_OUTPUT"
   echo 'ready=false' >> "$GITHUB_OUTPUT"

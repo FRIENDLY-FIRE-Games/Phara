@@ -53,18 +53,19 @@ jobs:
           verified="$root/gradle/verification-metadata.xml"
           locked="$root/gradle.lockfile"
           if [[ ! -e "$verified" && ! -e "$locked" ]]; then
-            "$gradle" "${args[@]}" -PpharaVoiceDependencyReviewOnly=true --write-verification-metadata sha256,pgp --write-locks pharaDependencyInventory
+            "$gradle" "${args[@]}" -PpharaVoiceDependencyReviewOnly=true --write-verification-metadata sha256,sha512 --write-locks pharaDependencyInventory
             test -s "$verified" && test -s "$locked"
+            python3 "$root/audioswitch-source/source-build.py" verify-metadata "$verified"
             review="$RUNNER_TEMP/voice-review/sdk"
             mkdir -p -- "$review/gradle"
             cp -- "$verified" "$review/gradle/verification-metadata.xml"
             cp -- "$locked" "$review/gradle.lockfile"
-            for key in verification-keyring.keys verification-keyring.gpg; do
-              if [[ -f "$root/gradle/$key" ]]; then cp -- "$root/gradle/$key" "$review/gradle/$key"; fi
-            done
+            test ! -e "$root/gradle/verification-keyring.keys" && test ! -e "$root/gradle/verification-keyring.gpg"
             echo 'review=true' >> "$GITHUB_OUTPUT"
             echo '::notice::SDK dependency inventory only; independent review required. No SDK compilation performed.'
           elif [[ -s "$verified" && -s "$locked" && "$AUDIO_ARTIFACT_REVIEWED" == true ]]; then
+            test ! -e "$root/gradle/verification-keyring.keys" && test ! -e "$root/gradle/verification-keyring.gpg"
+            python3 "$root/audioswitch-source/source-build.py" verify-metadata "$verified"
             "$gradle" "${args[@]}" --dependency-verification strict pharaDependencyInventory
             "$gradle" "${args[@]}" --offline --dependency-verification strict testDebugUnitTest assembleDebug
             test -s "$root/build/outputs/aar/voice-experimental-debug.aar" || test -s "$root/build/outputs/aar/PharaVoiceExperimental-debug.aar"
@@ -73,7 +74,7 @@ jobs:
           else
             echo '::error::Partial or unreviewed source/SDK dependency state; no SDK compilation attempted'; exit 1
           fi
-      - name: Upload candidate dependency metadata/public keyrings only
+      - name: Upload candidate dependency checksum metadata only
         if: steps.audio.outputs.review == 'true' || steps.experiment.outputs.review == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

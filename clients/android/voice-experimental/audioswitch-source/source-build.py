@@ -7,6 +7,7 @@ import pathlib
 import re
 import subprocess
 import zipfile
+import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parent
 COMMIT = "039a35aefab7747c557242fa216c9ea11743b604"
@@ -43,6 +44,42 @@ def digest(data):
 def sha_file(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def verify_metadata(path):
+    # Generated inventories are not approved automatically. Strict build files
+    # must contain explicit strong checksum pins for every listed artifact,
+    # with no wildcard/trusted/ignored bypass or alternate accepted digest.
+    raw = path.read_bytes()
+    require(0 < len(raw) <= 4 * 1024 * 1024 and b"<!DOCTYPE" not in raw and b"<!ENTITY" not in raw, "invalid verification metadata size/type")
+    ns = "{https://schema.gradle.org/dependency-verification}"
+    root = ET.fromstring(raw)
+    require(root.tag == ns + "verification-metadata", "invalid verification root")
+    require([child.tag for child in root] == [ns + "configuration", ns + "components"], "unexpected verification sections")
+    config, components = tuple(root)
+    require(not config.attrib and {child.tag for child in config} == {ns + "verify-metadata", ns + "verify-signatures"} and len(config) == 2, "permissive verification policy")
+    for child in config:
+        require(not child.attrib and len(child) == 0, "permissive verification policy")
+    require(config.find(ns + "verify-metadata").text.strip() == "true" and config.find(ns + "verify-signatures").text.strip() == "false", "explicit checksum verification required")
+    require(not components.attrib, "unexpected component attributes")
+    names = set()
+    coordinates = set()
+    for component in components:
+        require(component.tag == ns + "component" and set(component.attrib) == {"group", "name", "version"} and len(component) > 0, "invalid verification component")
+        coordinate = tuple(component.attrib[k] for k in ("group", "name", "version"))
+        require(all(re.fullmatch(r"[A-Za-z0-9._+-]+", item) and ".." not in item for item in coordinate) and coordinate not in coordinates, "invalid/duplicate verification coordinate")
+        coordinates.add(coordinate)
+        for artifact in component:
+            require(artifact.tag == ns + "artifact" and set(artifact.attrib) == {"name"}, "invalid verification artifact")
+            name = artifact.attrib["name"]
+            require(re.fullmatch(r"[A-Za-z0-9._+-]+", name) and ".." not in name and (coordinate, name) not in names, "invalid/duplicate verification artifact")
+            names.add((coordinate, name))
+            require(len(artifact) == 2 and {c.tag for c in artifact} == {ns + "sha256", ns + "sha512"}, "every artifact requires exact SHA256 and SHA512")
+            for checksum in artifact:
+                width = 64 if checksum.tag == ns + "sha256" else 128
+                require(len(checksum) == 0 and set(checksum.attrib) <= {"value", "origin", "reason"} and re.fullmatch(rf"[a-f0-9]{{{width}}}", checksum.attrib.get("value", "")), "invalid or alternate checksum")
+    require(bool(names), "empty verification inventory")
+    print(f"Explicit strong checksum metadata guard passed for {len(names)} artifacts; provenance review remains independent")
 
 
 def manifest():
@@ -98,9 +135,10 @@ def stage(repo, target):
         dest.write_bytes(data)
     present = [name for name in REVIEW if (ROOT / name).is_file()]
     require(len(present) in (0, len(REVIEW)), "partial independent source dependency review")
-    keys = [x for x in OPTIONAL_KEYS if (ROOT / x).exists()]
-    require(not keys or len(present) == len(REVIEW), "unreviewed verification keyring")
-    for name in (*TOOLS, *present, *keys):
+    require(not any((ROOT / x).exists() for x in OPTIONAL_KEYS), "checksum-only inventory must not include a keyring")
+    if present:
+        verify_metadata(ROOT / REVIEW[0])
+    for name in (*TOOLS, *present):
         path = ROOT / name
         require(path.is_file() and not path.is_symlink() and path.stat().st_size > 0, "invalid reviewed build input")
         dest = target / name
@@ -195,12 +233,12 @@ def package(first, second, license_path, repo, pins):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, args in [("stage", ("repo", "target")), ("toolchain", ("java_home", "sdk", "output")), ("package", ("first", "second", "license_path", "repo", "pins"))]:
+    for name, args in [("stage", ("repo", "target")), ("toolchain", ("java_home", "sdk", "output")), ("package", ("first", "second", "license_path", "repo", "pins")), ("verify-metadata", ("path",))]:
         command = commands.add_parser(name)
         for arg in args:
             command.add_argument(arg, type=pathlib.Path)
     args = vars(parser.parse_args())
-    operations = {"stage": stage, "toolchain": toolchain, "package": package}
+    operations = {"stage": stage, "toolchain": toolchain, "package": package, "verify-metadata": verify_metadata}
     operations[args.pop("command")](**args)
 
 

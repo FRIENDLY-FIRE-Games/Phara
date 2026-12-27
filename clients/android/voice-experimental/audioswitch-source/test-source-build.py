@@ -62,6 +62,30 @@ class SourceBuildTest(unittest.TestCase):
         self.assertIn("--offline --dependency-verification strict --rerun-tasks", shell)
         self.assertIn("assembleRelease", shell)
 
+    def test_dual_checksum_metadata_rejects_permissive_trust_and_missing_pins(self):
+        digest256 = "a" * 64
+        digest512 = "b" * 128
+        metadata = f'<verification-metadata xmlns="https://schema.gradle.org/dependency-verification"><configuration><verify-metadata>true</verify-metadata><verify-signatures>false</verify-signatures></configuration><components><component group="example" name="lib" version="1"><artifact name="lib-1.jar"><sha256 value="{digest256}"/><sha512 value="{digest512}"/></artifact></component></components></verification-metadata>'
+        variants = [
+            metadata.replace("</configuration>", '<trusted-keys><trusted-key id="abc" group=".*" regex="true"/></trusted-keys></configuration>'),
+            metadata.replace("</configuration>", '<trusted-artifacts><trust group=".*" regex="true"/></trusted-artifacts></configuration>'),
+            metadata.replace("</configuration>", '<ignored-keys><ignored-key id="abc"/></ignored-keys></configuration>'),
+            metadata.replace("<verify-metadata>true", "<verify-metadata>false"),
+            metadata.replace("<verify-signatures>false", "<verify-signatures>true"),
+            metadata.replace(f'<sha512 value="{digest512}"/>', ""),
+            metadata.replace(f'<sha256 value="{digest256}"/>', '<pgp value="abc"/>'),
+            metadata.replace(f'<sha256 value="{digest256}"/>', f'<sha256 value="{digest256}"><also-trust value="{digest256}"/></sha256>'),
+            metadata.replace("</component>", f'<artifact name="lib-1.jar"><sha256 value="{digest256}"/><sha512 value="{digest512}"/></artifact></component>'),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "verification-metadata.xml"
+            path.write_text(metadata, encoding="utf-8")
+            m.verify_metadata(path)
+            for variant in variants:
+                path.write_text(variant, encoding="utf-8")
+                with self.assertRaises((ValueError, m.ET.ParseError)):
+                    m.verify_metadata(path)
+
     def test_exact_audited_manifest(self):
         self.assertEqual(len(m.manifest()), 37)
         self.assertEqual(m.digest((ROOT / "source-manifest.sha256").read_bytes()), m.SOURCE_MANIFEST)
