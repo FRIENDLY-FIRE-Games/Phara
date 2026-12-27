@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {build} from "esbuild";
 const compiled=await build({entryPoints:["src/workspace-refresh.ts"],bundle:true,format:"esm",platform:"node",write:false});
-const {sameWorkspaceAuthority,workspaceRefreshFence,refreshAuthorizedWorkspace,accessFailure}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+const {sameWorkspaceAuthority,workspaceRefreshFence,refreshAuthorizedWorkspace,accessFailure,spaceSelectionView}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
 const scope={accountId:7,origin:"https://fixture.invalid",space:"3",epoch:1,request:2};
 const defer=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject};};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -24,4 +24,17 @@ test("generation fences include account, origin, space, epoch and request",()=>{
  let current={...scope};const fence=workspaceRefreshFence(),a=fence.begin(scope,()=>current);assert.equal(a.valid(),true);
  for(const changed of [{accountId:8},{origin:"https://other.invalid"},{space:"4"},{epoch:2},{request:3}]){current={...scope,...changed};assert.equal(a.valid(),false);assert.equal(sameWorkspaceAuthority(scope,current),false);}
  current={...scope};const b=fence.begin(scope,()=>current);assert.equal(a.signal.aborted,true);assert.equal(a.valid(),false);assert.equal(b.valid(),true);a.finish();assert.equal(b.valid(),true);fence.cancel();assert.equal(b.signal.aborted,true);assert.equal(b.valid(),false);
+});
+
+test("explicit space navigation keeps member views but never grants content to a manager without a member role",()=>{
+ for(const member of ["reader","editor"])for(const view of ["overview","documents","tasks","settings"]){
+  assert.equal(spaceSelectionView(view,member,false),view);
+  assert.equal(spaceSelectionView(view,member,true),view);
+ }
+ for(const view of ["overview","documents","tasks","settings"]){
+  assert.equal(spaceSelectionView(view,"",true),"settings");
+  assert.equal(spaceSelectionView(view,"",false),undefined);
+  assert.equal(spaceSelectionView(view,undefined,true),undefined);
+  assert.equal(spaceSelectionView(view,"admin",true),undefined);
+ }
 });

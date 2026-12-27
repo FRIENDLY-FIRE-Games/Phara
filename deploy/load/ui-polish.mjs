@@ -78,7 +78,18 @@ try{
  await page.locator(".console-back").click();await page.locator("#service-launcher:not([hidden])").waitFor();
  assert.equal(new URL(page.url()).searchParams.get("service"),"launcher");assert.equal(await page.locator("#system-console-view").isVisible(),false);assert.equal(await page.locator("#app-rail").isVisible(),false);
  await page.locator('[data-service="workspace"]').click();await page.locator("#spaces-directory:not([hidden])").waitFor();assert.equal(new URL(page.url()).searchParams.has("service"),false);
+ // The synthetic admin owns space 1 but has no member grant (the seed
+ // assigns teams only to accounts 2–51). Directory navigation must respect
+ // this management-only authority instead of silently granting content.
+ const spacesResponse=await page.request.get(origin+"/api/spaces");assert.equal(spacesResponse.status(),200);
+ const managedSpace=(await spacesResponse.json()).find(space=>space.id===1);
+ assert.equal(managedSpace?.role,"");assert.equal(managedSpace?.canManage,true);
  await page.locator('[data-directory-space="1"]').click();await page.waitForFunction(()=>document.querySelector("#space-select")?.value==="1");
+ await page.locator("#settings-view:not([hidden]) #space-settings:not([hidden])").waitFor();
+ assert.equal(await page.locator("#space-access").textContent(),"Доступ к документам отсутствует.");
+ // Overview is the static workspace shell; explicitly choose it from the
+ // sidebar, as at the beginning of this visual smoke.
+ await page.locator('button[data-view="overview"]').click();
  await mark(page,"overview-light","#overview-view:not([hidden])");await page.locator('.module-card[data-open-view="settings"]').click();await mark(page,"space-settings","#space-settings:not([hidden])");await page.locator('button[data-view="search"]').click();await mark(page,"global-search","#search-view:not([hidden])");
  await page.locator('#services-launcher-button').click();await mark(page,"launcher","#service-launcher:not([hidden])");assert.equal(await page.locator("#app-rail").isVisible(),false);await page.locator('[data-service="workspace"]').click();
  await page.goto(origin+"/?space=1");await page.setViewportSize({width:390,height:844});await page.locator('button[data-view="overview"]').click();await mark(page,"overview-narrow","#overview-view:not([hidden])");

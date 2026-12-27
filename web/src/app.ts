@@ -3,7 +3,7 @@ import { setupProfileIdentity } from "./profile-identity.js";
 import {installLiveAccountPanels} from "./live-account-panels.js";
 import {mountLiveAccountOverlay} from "./live-account-overlay.js";
 import type { AccountProfile } from "./person.js";
-import {workspaceRefreshFence,refreshAuthorizedWorkspace,accessFailure,type WorkspaceAuthority} from "./workspace-refresh.js";
+import {workspaceRefreshFence,refreshAuthorizedWorkspace,accessFailure,spaceSelectionView,type WorkspaceAuthority} from "./workspace-refresh.js";
 import { workspaceSession, type WorkspaceLocation } from "./workspace-session.js";
 import { Library } from "./library.js";
 import { documentLocation, spaceLocation, type DocumentLocation } from "./document-media.js";
@@ -670,18 +670,20 @@ async function switchSpace(spaceID: number, view: View) {
   const selection = ++navigationSelection;
   if (!state || !Array.from(spaceSelect.options).some(option => option.value === id)) return;
   if (state.selected === id && (state.loaded === id || state.settings)) {
+    const target=spaceSelectionView(view,state.role,Boolean(state.settings));
+    if(!target||!mountedAuthority(state))return;
     spaceNavigation.visited(spaceID, true);
-    const target=state.loaded===id||view==="settings"?view:"settings";if(account.dataset.activeView!==target)workspace.open(target,true);
+    if(account.dataset.activeView!==target)workspace.open(target,true);
     void revalidateSession();return;
   }
   const request = state.request;
   if (!await library.canLeave() || state !== spaceView || oldSelection(selection, request, state)) return;
   spaceSelect.value = id;
   library.clear();
-  const accessible = await loadSpace(state);
-  if (state !== spaceView || selection !== navigationSelection || state.request !== request + 1) return;
-  if (accessible) workspace.open(view, true);
-  else if (state.settings) workspace.open("settings", true);
+  await loadSpace(state);
+  if (state !== spaceView || selection !== navigationSelection || state.request !== request + 1 || !mountedAuthority(state)) return;
+  const target=spaceSelectionView(view,state.role,Boolean(state.settings));
+  if(target)workspace.open(target,true);
 }
 
 function oldSelection(selection: number, request: number, state: SpaceView) {
