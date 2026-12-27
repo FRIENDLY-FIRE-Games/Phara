@@ -81,6 +81,9 @@ jobs:
             npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
           fi
           bash deploy/load/platform-compose.sh
+          phara_npm_ci web
+          npm --prefix web run build
+          PHARA_LOCAL_SYNTHETIC=1 node deploy/load/task-tab-menu-overlay.mjs
 
       - name: Encrypted recovery, migration and browser workspace smoke
         shell: bash
