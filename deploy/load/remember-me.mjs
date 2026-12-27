@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import { chromium } from "playwright-core";
 
 if (process.env.GITHUB_ACTIONS !== "true") throw new Error("remember-me requires isolated CI accounts");
@@ -9,7 +10,7 @@ const fixture = JSON.parse(input);
 const origin = "http://127.0.0.1:8082";
 const browser = await chromium.launch({ executablePath: fixture.executablePath ?? undefined, headless: true });
 try {
-  const admin = await browser.newContext();
+  const admin = await browser.newContext({acceptDownloads:true});
   await admin.addCookies([{ name: "phara_session", value: fixture.adminToken, url: origin, httpOnly: true, sameSite: "Strict" }]);
   const settings = await admin.newPage();
   await settings.goto(origin);
@@ -44,6 +45,14 @@ try {
     assert.equal(await settings.locator('[data-console-panel]:not([hidden])').count(), 1);
     assert.equal(await settings.locator(`[data-console-section="${section}"]`).getAttribute("aria-current"), "page");
   }
+  // Actual server audit records the just-saved policy, filtered on the server.
+  await settings.locator('[data-console-section="audit"]').click();const audit=settings.locator("#server-audit");if(!await audit.evaluate(e=>e.open))await audit.locator("summary").click();
+  const adminSession=await settings.evaluate(async()=>{const r=await fetch("/api/auth/session",{credentials:"same-origin",cache:"no-store"});if(!r.ok)throw Error("session");return r.json();});
+  await audit.locator('[name="days"]').selectOption("1");await audit.locator('[name="module"]').selectOption("security");await audit.locator('[name="action"]').fill("settings.remember-me");await audit.locator('[name="actor"]').fill(String(adminSession.accountId));
+  const auditLoaded=settings.waitForResponse(r=>r.url().includes("/api/auth/admin/audit?")&&new URL(r.url()).searchParams.get("action")==="settings.remember-me"&&r.ok());await audit.getByRole("button",{name:"Применить фильтры",exact:true}).click();await auditLoaded;await audit.locator("tbody tr").first().waitFor();assert.ok((await audit.locator("tbody tr").allTextContents()).every(t=>t.includes("Настройка срока сохранения входа")));assert.ok(!(await audit.locator("tbody").textContent()).includes(adminSession.email));
+  const jsonDownload=settings.waitForEvent("download");await audit.getByRole("button",{name:"Экспорт JSON",exact:true}).click();const jsonFile=await jsonDownload,exported=JSON.parse(await readFile(await jsonFile.path(),"utf8"));assert.equal(exported.filters.action,"settings.remember-me");assert.equal(exported.truncated,false);assert.ok(exported.events.length>=1&&exported.events.every(e=>e.action==="settings.remember-me"&&e.actorId===adminSession.accountId));assert.ok(!JSON.stringify(exported).includes(adminSession.email));
+  const csvDownload=settings.waitForEvent("download");await audit.getByRole("button",{name:"Экспорт CSV",exact:true}).click();const csvFile=await csvDownload,csvText=await readFile(await csvFile.path(),"utf8");assert.ok(csvText.includes('"settings.remember-me"'));assert.ok(!csvText.includes(adminSession.email));
+  await settings.setViewportSize({width:390,height:844});assert.ok(await settings.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));await settings.setViewportSize({width:1280,height:850});await settings.locator('[data-console-section="sessions"]').click();
   assert.equal(await settings.locator(".app-rail").isVisible(), false);
   const [navBounds, panelBounds] = await Promise.all([settings.locator(".console-navigation").boundingBox(), settings.locator("#console-sessions").boundingBox()]);
   assert.ok(navBounds.x + navBounds.width <= panelBounds.x + 1, "system navigation must sit left of the active settings panel");
@@ -71,6 +80,7 @@ try {
   await resumed.goto(origin);
   await resumed.locator('#account:not([hidden])').waitFor();
   assert.equal(await resumed.locator('#account-email').textContent(), fixture.email);
+  const deniedAudit=await resumed.evaluate(async()=>{const s=await (await fetch("/api/auth/session",{credentials:"same-origin"})).json();return (await fetch("/api/auth/admin/audit?export=1",{headers:{"X-Phara-Account":String(s.accountId)},credentials:"same-origin"})).status;});assert.equal(deniedAudit,403);
   await resumed.goto(origin+"/?service=system-console");await resumed.locator("#service-launcher:not([hidden])").waitFor();assert.equal(await resumed.locator('[data-service="system-console"]').isVisible(),false,"non-administrator must not have a system console");await resumed.locator('[data-service="workspace"]').click();
   assert.equal(await resumed.locator("#admin-settings").isVisible(),false);
   async function closePersonalSettings() {

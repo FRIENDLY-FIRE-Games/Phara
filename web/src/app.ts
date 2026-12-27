@@ -1,3 +1,4 @@
+import {setupAdminAudit} from "./admin-audit.js";
 import {setupPersonalCLIConnections} from "./personal-cli-connections.js";
 import {setupVoicePreferencesSettings} from "./voice-preferences-settings.js";
 import {accountView,hasMessengerReturn,writeAccountRoute,messengerReturnRoute,finishAccountSession} from "./account-chrome.js";
@@ -268,7 +269,11 @@ const library = new Library(api, () => workspace.open("documents", true), id => 
 }, () => tasksEnabled);
 const clearDocumentSearch = setupDocumentSearch(api, (space, task) => openTaskFromView("search", space, task), () => tasksEnabled);
 const cliAccess = setupCLIAccess(api);
-const serverAudit = setupAudit("server-audit", api);
+const serverAudit=setupAdminAudit(async<T>(route:string)=>{
+  const epoch=sessionEpoch,actor=confirmedAccount;
+  if(!verifiedSession||!verifiedAdmin||!actor)throw new APIError(403,"admin",null);
+  try{return await api<T>(route);}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
+});
 const spaceAudit = setupAudit("space-audit", api);
 async function prepareCurrentTab() {
   if (!tasks.canLeave()) {
@@ -456,7 +461,7 @@ async function loadAccount() {
   else if (launcher || restoredLauncher) workspace.open("launcher");
   else if (nativeShell.newTab) workspace.open("spaces-directory");
   else if (restore) workspace.open(restore.view);
-  if (verifiedAdmin) serverAudit.show("/api/audit");
+  if (verifiedAdmin) serverAudit.show();
   if (verifiedAdmin) {
     void loadDomains();
     void loadSessionSettings();
