@@ -12,7 +12,7 @@ jobs:
   dependencies:
     if: >-
       (github.event_name == 'pull_request') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('["self-hosted","phara-linux","phara-ci","phara-{0}-{1}-dependencies"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

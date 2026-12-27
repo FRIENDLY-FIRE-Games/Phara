@@ -5,6 +5,11 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      rehearsal:
+        description: "Test only: build/sign with an ephemeral rehearsal identity, never publish or deploy"
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths: ['clients/release/**', 'deploy/publish-client-release.sh', '.github/workflows/native-release-workflow.yml']
@@ -20,21 +25,22 @@ jobs:
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && format('["self-hosted","phara-linux","phara-ci","phara-{0}-{1}-test-catalog"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs && bash clients/release/publish.test.sh
+      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs && bash clients/release/publish.test.sh
   prepare:
     if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' && (
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     needs: test-catalog
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-prepare"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       actions: read
@@ -48,14 +54,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
+          REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal == true }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$RELEASE_SHA" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]]
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
           test -n "$PHARA_RELEASE_PUBLIC_KEY" || { echo "Configure PHARA_RELEASE_PUBLIC_KEY before publishing." >&2; exit 1; }
-          deployed=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-vps.yml/runs" -f head_sha="$RELEASE_SHA" -f branch=main -f status=success --jq '.workflow_runs | length')
-          test "$deployed" -ge 1 || { echo "The website commit must have deployed successfully." >&2; exit 1; }
+          if [[ "$REHEARSAL" != true ]]; then
+            deployed=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-vps.yml/runs" -f head_sha="$RELEASE_SHA" -f branch=main -f status=success --jq '.workflow_runs | length')
+            test "$deployed" -ge 1 || { echo "The website commit must have deployed successfully." >&2; exit 1; }
+          fi
           build=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
           test "$GITHUB_RUN_ATTEMPT" -lt 100
           test "$build" -le 2100000000
@@ -65,7 +74,7 @@ jobs:
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_name: phara-windows-${{ github.run_attempt }}
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-windows","phara-production","phara-{0}-{1}-windows"]', github.run_id, github.run_attempt) || '"windows-2025"') }}
+    runs-on: windows-2025
     timeout-minutes: 30
     env:
       PHARA_VERSION: ${{ needs.prepare.outputs.version }}
@@ -104,16 +113,20 @@ jobs:
           path: clients/desktop/dist/Phara-Setup.exe
           if-no-files-found: error
           retention-days: 7
-  android:
+  android-build:
     needs: prepare
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
-      artifact_name: phara-android-${{ github.run_attempt }}
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-android"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      artifact_name: phara-android-unsigned-${{ github.run_attempt }}
+      apk_sha: ${{ steps.unsigned.outputs.apk_sha }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
       PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
+      PHARA_ANDROID_UNSIGNED: '1'
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -123,54 +136,162 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
-            cp -- /opt/phara-public-android/gradle-8.13-bin.zip "$RUNNER_TEMP/gradle.zip"
-          else
-            curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
-          fi
+          curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
-          if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
-            bash deploy/load/verify-self-hosted-android.sh
-          else
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
-          fi
-      - name: Test and assemble signed Android release
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - id: unsigned
+        name: Test and assemble unsigned APK (no production secrets)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$RUNNER_TEMP/gradle-8.13/bin/gradle" --no-daemon -p clients/android testReleaseUnitTest assembleRelease
+          apk=clients/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk"
+          test ! -L "$apk"
+          test "$(stat -c '%s' "$apk")" -gt 0
+          test "$(stat -c '%s' "$apk")" -le 536870912
+          if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk" >/dev/null 2>&1; then echo 'Expected unsigned APK.' >&2; exit 1; fi
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
+          install -m 0600 "$apk" "$RUNNER_TEMP/Phara-unsigned.apk"
+          printf 'apk_sha=%s\n' "$(sha256sum "$RUNNER_TEMP/Phara-unsigned.apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-android-unsigned-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/Phara-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+  android-sign:
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.rehearsal == true) && 'signing-rehearsal' || 'production-android-signing' }}
+    needs: [prepare, android-build]
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      artifact_name: phara-android-${{ github.run_attempt }}
+      apk_sha: ${{ steps.signed.outputs.apk_sha }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    env:
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+      PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+      ANDROID_CERT_SHA256: ${{ vars.PHARA_ANDROID_CERT_SHA256 }}
+    steps:
+      # No source checkout, build tool dependency execution, or cache restoration
+      # in the production signer. Install the official pinned SDK before keys exist.
+      - name: Prepare signer and verify exact unsigned artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.android-build.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.android-build.outputs.artifact_digest }}
+          ARTIFACT_NAME: ${{ needs.android-build.outputs.artifact_name }}
+          APK_SHA: ${{ needs.android-build.outputs.apk_sha }}
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ && "$APK_SHA" =~ ^[a-f0-9]{64}$ && "$ANDROID_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          test "$ARTIFACT_NAME" = "phara-android-unsigned-$GITHUB_RUN_ATTEMPT"
+          test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg name "$ARTIFACT_NAME" --arg digest "sha256:$ARTIFACT_DIGEST" --arg sha "$RELEASE_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" '.name == $name and .digest == $digest and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 536870912 and .workflow_run.id == $run and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "main" and .workflow_run.head_sha == $sha' >/dev/null
+          umask 077
+          archive="$RUNNER_TEMP/phara-unsigned.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$archive"
+          echo "$ARTIFACT_DIGEST  $archive" | sha256sum --check
+          export ARCHIVE="$archive" APK="$RUNNER_TEMP/Phara-unsigned.apk"
+          # Avoid archive path traversal, links, duplicate entries and oversized extraction.
+          python3 - <<'PY'
+          import os, stat, shutil, zipfile
+          with zipfile.ZipFile(os.environ['ARCHIVE']) as z:
+              entries=z.infolist()
+              if len(entries)!=1 or entries[0].filename!='Phara-unsigned.apk' or not 0<entries[0].file_size<=536870912 or stat.S_ISLNK(entries[0].external_attr>>16):
+                  raise SystemExit('unexpected unsigned artifact contents')
+              with z.open(entries[0]) as src, open(os.environ['APK'],'xb') as dst:
+                  shutil.copyfileobj(src,dst)
+          with zipfile.ZipFile(os.environ['APK']) as apk:
+              names=[entry.filename for entry in apk.infolist()]
+              if apk.start_dir>=16:
+                  with open(os.environ['APK'],'rb') as raw:
+                      raw.seek(apk.start_dir-16)
+                      if raw.read(16)==b'APK Sig Block 42':
+                          raise SystemExit('unexpected APK signing block')
+              if len(names)!=len(set(names)) or any(name.upper().startswith('META-INF/') and (name.upper().endswith(('.RSA','.DSA','.EC','.SF')) or name.upper().split('/')[-1].startswith('SIG-')) for name in names):
+                  raise SystemExit('unexpected signed or ambiguous APK')
+          PY
+          echo "$APK_SHA  $APK" | sha256sum --check
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if "$tools/apksigner" verify "$APK" >/dev/null 2>&1; then echo 'Expected unsigned APK.' >&2; exit 1; fi
+          "$tools/aapt" dump badging "$APK" | grep -F "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
+          "$tools/zipalign" -c -P 16 4 "$APK"
+          test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA"
+      - id: signed
+        name: Sign verified APK using stable protected identity
         shell: bash
         env:
           PHARA_ANDROID_STORE_PASSWORD: ${{ secrets.PHARA_ANDROID_STORE_PASSWORD }}
           PHARA_ANDROID_KEYSTORE_B64: ${{ secrets.PHARA_ANDROID_KEYSTORE_B64 }}
+          APK_SHA: ${{ needs.android-build.outputs.apk_sha }}
         run: |
           set -euo pipefail
           : "${PHARA_ANDROID_STORE_PASSWORD:?Configure Android signing secret}" "${PHARA_ANDROID_KEYSTORE_B64:?Configure Android keystore}"
+          [[ "$APK_SHA" =~ ^[a-f0-9]{64}$ && "$ANDROID_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           umask 077
-          export PHARA_ANDROID_KEYSTORE="$RUNNER_TEMP/phara-release.p12"
-          trap 'rm -f -- "$PHARA_ANDROID_KEYSTORE"' EXIT
-          printf '%s' "$PHARA_ANDROID_KEYSTORE_B64" | base64 -d > "$PHARA_ANDROID_KEYSTORE"
-          export PHARA_ANDROID_KEY_ALIAS=phara
-          export PHARA_ANDROID_KEY_PASSWORD="$PHARA_ANDROID_STORE_PASSWORD"
-          "$RUNNER_TEMP/gradle-8.13/bin/gradle" --no-daemon -p clients/android testReleaseUnitTest assembleRelease
-          apk=clients/android/app/build/outputs/apk/release/app-release.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
-          cp "$apk" "$RUNNER_TEMP/Phara.apk"
+          keydir=$(mktemp -d "$RUNNER_TEMP/phara-signing.XXXXXXXX")
+          trap 'rm -f -- "$keydir/key.p12"; rmdir -- "$keydir"' EXIT
+          printf '%s' "$PHARA_ANDROID_KEYSTORE_B64" | base64 -d > "$keydir/key.p12"
+          unset PHARA_ANDROID_KEYSTORE_B64
+          input="$RUNNER_TEMP/Phara-unsigned.apk"
+          output="$RUNNER_TEMP/Phara.apk"
+          echo "$APK_SHA  $input" | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          # Check the stable public fingerprint before signing. Password is an
+          # environment reference, never a command-line value or printed bytes.
+          cert=$(keytool -exportcert -storetype PKCS12 -keystore "$keydir/key.p12" -storepass:env PHARA_ANDROID_STORE_PASSWORD -alias phara | sha256sum | cut -d' ' -f1)
+          test "$cert" = "$ANDROID_CERT_SHA256"
+          "$tools/apksigner" sign --ks "$keydir/key.p12" --ks-type PKCS12 --ks-key-alias phara --ks-pass env:PHARA_ANDROID_STORE_PASSWORD --key-pass env:PHARA_ANDROID_STORE_PASSWORD --out "$output" "$input"
+          rm -f -- "$keydir/key.p12"
+          unset PHARA_ANDROID_STORE_PASSWORD
+          verification=$("$tools/apksigner" verify --verbose --print-certs "$output")
+          test "$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' <<< "$verification")" = 1
+          test "$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$verification")" = "$ANDROID_CERT_SHA256"
+          grep -Eq '^Verified using v[23] scheme.*: true$' <<< "$verification"
+          "$tools/aapt" dump badging "$output" | grep -F "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
+          "$tools/zipalign" -c -P 16 4 "$output"
+          test "$(stat -c '%s' "$output")" -gt 0
+          test "$(stat -c '%s' "$output")" -le 536870912
+          printf 'apk_sha=%s\n' "$(sha256sum "$output" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: phara-android-${{ github.run_attempt }}
           path: ${{ runner.temp }}/Phara.apk
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
   publish:
-    needs: [prepare, windows, android]
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-publish"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.rehearsal == true) }}
+    environment: production-release-publish
+    needs: [prepare, windows, android-sign]
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
+      actions: read
     env:
       RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
       PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
@@ -186,8 +307,24 @@ jobs:
           path: release
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: ${{ needs.android.outputs.artifact_name }}
+          name: ${{ needs.android-sign.outputs.artifact_name }}
           path: release
+      - name: Verify the exact protected Android signer output
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.android-sign.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.android-sign.outputs.artifact_digest }}
+          ARTIFACT_NAME: ${{ needs.android-sign.outputs.artifact_name }}
+          APK_SHA: ${{ needs.android-sign.outputs.apk_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ && "$APK_SHA" =~ ^[a-f0-9]{64}$ ]]
+          test "$ARTIFACT_NAME" = "phara-android-$GITHUB_RUN_ATTEMPT"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg name "$ARTIFACT_NAME" --arg digest "sha256:$ARTIFACT_DIGEST" --arg sha "$RELEASE_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" '.name == $name and .digest == $digest and .expired == false and .workflow_run.id == $run and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "main" and .workflow_run.head_sha == $sha' >/dev/null
+          test -f release/Phara.apk
+          test ! -L release/Phara.apk
+          echo "$APK_SHA  release/Phara.apk" | sha256sum --check
       - name: Sign release manifest and publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -198,6 +335,8 @@ jobs:
           set -euo pipefail
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
           tag="v$PHARA_VERSION"
+          # Only the owner can create release tags; CI must never create or move them.
+          gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" | jq -e --arg sha "$RELEASE_SHA" '.object.type == "commit" and .object.sha == $sha' >/dev/null
           if gh release view "$tag" --json tagName >/dev/null 2>&1; then echo 'Release version already exists; use a new run.' >&2; exit 1; fi
           latest=$(gh release list --limit 30 --json tagName,isDraft,isPrerelease --jq '[.[] | select(.isDraft == false and .isPrerelease == false) | .tagName | select(test("^v1[.]0[.][0-9]+$"))] | .[]' | sed 's/^v1[.]0[.]//' | sort -n | tail -1)
           if [[ -n "$latest" ]] && ((latest >= PHARA_BUILD_NUMBER)); then echo 'Do not publish an older client release.' >&2; exit 1; fi
@@ -205,7 +344,7 @@ jobs:
           (cd release && sha256sum -c SHA256SUMS)
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
           gh release create "$tag" release/Phara-Setup.exe release/Phara.apk release/latest.json release/SHA256SUMS \
-            --target "$RELEASE_SHA" --title "Phara $PHARA_VERSION" \
+            --verify-tag --title "Phara $PHARA_VERSION" \
             --notes "Windows and Android packages for the successfully deployed web commit $RELEASE_SHA." --latest
       - name: Publish authenticated update mirror over existing VPS SSH
         env:
@@ -251,9 +390,9 @@ jobs:
           test "$actual_sums" = "$expected_sums"
 
   cleanup-artifacts:
-    needs: [prepare, windows, android, publish]
-    if: ${{ needs.publish.result == 'success' }}
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-cleanup-artifacts"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    needs: [prepare, windows, android-build, android-sign, publish]
+    if: ${{ always() && (needs.publish.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.rehearsal == true && needs.prepare.result == 'success' && needs.windows.result == 'success' && needs.android-build.result == 'success' && needs.android-sign.result == 'success')) }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
@@ -261,17 +400,19 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       WINDOWS_ARTIFACT_ID: ${{ needs.windows.outputs.artifact_id }}
       WINDOWS_ARTIFACT_NAME: ${{ needs.windows.outputs.artifact_name }}
-      ANDROID_ARTIFACT_ID: ${{ needs.android.outputs.artifact_id }}
-      ANDROID_ARTIFACT_NAME: ${{ needs.android.outputs.artifact_name }}
+      UNSIGNED_ARTIFACT_ID: ${{ needs.android-build.outputs.artifact_id }}
+      UNSIGNED_ARTIFACT_NAME: ${{ needs.android-build.outputs.artifact_name }}
+      ANDROID_ARTIFACT_ID: ${{ needs.android-sign.outputs.artifact_id }}
+      ANDROID_ARTIFACT_NAME: ${{ needs.android-sign.outputs.artifact_name }}
     steps:
       - name: Delete only verified artifacts from this successful run
         shell: bash
         run: |
           set -euo pipefail
-          for pair in "$WINDOWS_ARTIFACT_ID:$WINDOWS_ARTIFACT_NAME" "$ANDROID_ARTIFACT_ID:$ANDROID_ARTIFACT_NAME"; do
+          for pair in "$WINDOWS_ARTIFACT_ID:$WINDOWS_ARTIFACT_NAME" "$UNSIGNED_ARTIFACT_ID:$UNSIGNED_ARTIFACT_NAME" "$ANDROID_ARTIFACT_ID:$ANDROID_ARTIFACT_NAME"; do
             id=${pair%%:*}
             name=${pair#*:}
-            [[ "$id" =~ ^[1-9][0-9]*$ && "$name" =~ ^phara-(windows|android)-[1-9][0-9]*$ ]]
+            [[ "$id" =~ ^[1-9][0-9]*$ && "$name" =~ ^phara-(windows|android-unsigned|android)-[1-9][0-9]*$ ]]
             listed=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100")
             if ! jq -e --argjson id "$id" 'any(.[].artifacts[]; .id == $id)' <<< "$listed" >/dev/null; then
               echo "Artifact $id already absent from this run."
@@ -285,7 +426,7 @@ jobs:
   prune-releases:
     needs: [prepare, publish]
     if: ${{ needs.publish.result == 'success' }}
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-prune-releases"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write

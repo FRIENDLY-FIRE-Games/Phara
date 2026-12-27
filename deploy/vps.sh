@@ -58,6 +58,20 @@ fi
 
 docker image load --input "$stage/phara-image.tar.gz"
 docker image inspect --format '{{.Id}}' "$PHARA_IMAGE"
+# Load the separately verified backup tool image while the deployment lock is held.
+# An existing workspace image setting is never overwritten. The old messenger
+# image remains active until the new release and .env are committed together.
+if [[ -e "$stage/phara-backup-image.tar.gz" || -L "$stage/phara-backup-image.tar.gz" ]]; then
+  [[ -f "$stage/phara-backup-image.tar.gz" && ! -L "$stage/phara-backup-image.tar.gz" ]] || messenger_fail 'Invalid messenger backup image archive.'
+  backup_image="phara-backup:$commit"
+  docker image load --input "$stage/phara-backup-image.tar.gz"
+  backup_revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$backup_image")
+  [[ "$backup_revision" == "$commit" ]] || messenger_fail 'Messenger backup image revision mismatch.'
+  [[ $(docker image inspect --format '{{.Architecture}}:{{.Config.User}}' "$backup_image") == amd64:10001:10001 ]] || messenger_fail 'Messenger backup image identity mismatch.'
+  sed -E '/^[[:space:]]*(export[[:space:]]+)?PHARA_MESSENGER_BACKUP_IMAGE[[:space:]]*[:=]/d' "$stage/next.env" > "$stage/backup.next.env"
+  printf '\nPHARA_MESSENGER_BACKUP_IMAGE=%s\n' "$backup_image" >> "$stage/backup.next.env"
+  mv -f -- "$stage/backup.next.env" "$stage/next.env"
+fi
 if [[ ! -f deploy/Caddyfile ]]; then
   install -D -m 0644 "$stage/deploy/Caddyfile" deploy/Caddyfile
 fi

@@ -14,16 +14,22 @@ concurrency:
   queue: max
 
 jobs:
-  deploy:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ${{ fromJSON(vars.PHARA_SELF_HOSTED_RELEASE == 'true' && format('["self-hosted","phara-linux","phara-production","phara-{0}-{1}-deploy"]', github.run_id, github.run_attempt) || '"ubuntu-24.04"') }}
+  build:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      app_sha: ${{ steps.images.outputs.app_sha }}
+      backup_sha: ${{ steps.images.outputs.backup_sha }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
 
-      - name: Build release
+      - id: images
+        name: Build release (no deployment credentials)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,6 +40,71 @@ jobs:
           image="phara:$GITHUB_SHA"
           docker build --platform linux/amd64 --tag "$image" .
           docker image save "$image" | gzip > "$RUNNER_TEMP/phara-image.tar.gz"
+          backup_image="phara-backup:$GITHUB_SHA"
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" --file deploy/backup.Dockerfile --tag "$backup_image" .
+          docker image save "$backup_image" | gzip > "$RUNNER_TEMP/phara-backup-image.tar.gz"
+          for file in phara-image.tar.gz phara-backup-image.tar.gz; do
+            test -f "$RUNNER_TEMP/$file" && test ! -L "$RUNNER_TEMP/$file"
+            test "$(stat -c '%s' "$RUNNER_TEMP/$file")" -gt 0
+          done
+          printf 'app_sha=%s\nbackup_sha=%s\n' "$(sha256sum "$RUNNER_TEMP/phara-image.tar.gz" | cut -d' ' -f1)" "$(sha256sum "$RUNNER_TEMP/phara-backup-image.tar.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-deploy-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/phara-image.tar.gz
+            ${{ runner.temp }}/phara-backup-image.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  deploy:
+    needs: build
+    environment: production-deploy
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the exact deployment artifact on a fresh runner
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+          APP_SHA: ${{ needs.build.outputs.app_sha }}
+          BACKUP_SHA: ${{ needs.build.outputs.backup_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ && "$APP_SHA" =~ ^[a-f0-9]{64}$ && "$BACKUP_SHA" =~ ^[a-f0-9]{64}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg name "phara-deploy-$GITHUB_RUN_ATTEMPT" --arg digest "sha256:$ARTIFACT_DIGEST" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" '.name == $name and .digest == $digest and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 1073741824 and .workflow_run.id == $run and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "main" and .workflow_run.head_sha == $sha' >/dev/null
+          umask 077
+          export ARCHIVE="$RUNNER_TEMP/phara-deploy.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$ARCHIVE"
+          echo "$ARTIFACT_DIGEST  $ARCHIVE" | sha256sum --check
+          python3 - <<'PY'
+          import os, stat, shutil, zipfile
+          expected={'phara-image.tar.gz','phara-backup-image.tar.gz'}
+          with zipfile.ZipFile(os.environ['ARCHIVE']) as z:
+              entries=z.infolist()
+              if len(entries)!=2 or {e.filename for e in entries}!=expected or any(e.is_dir() or stat.S_ISLNK(e.external_attr>>16) or not 0<e.file_size<=1073741824 for e in entries) or sum(e.file_size for e in entries)>1073741824:
+                  raise SystemExit('unexpected deployment artifact contents')
+              for e in entries:
+                  with z.open(e) as src, open(os.path.join(os.environ['RUNNER_TEMP'],e.filename),'xb') as dst:
+                      shutil.copyfileobj(src,dst)
+          PY
+          echo "$APP_SHA  $RUNNER_TEMP/phara-image.tar.gz" | sha256sum --check
+          echo "$BACKUP_SHA  $RUNNER_TEMP/phara-backup-image.tar.gz" | sha256sum --check
+          rm -f -- "$ARCHIVE"
 
       - name: Deploy over SSH
         shell: bash
@@ -73,7 +144,7 @@ jobs:
             compose.messenger.yaml deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example \
             deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/workspace-local-backup.py deploy/workspace-local-backup.compose.yaml \
             deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer \
-            -C "$RUNNER_TEMP" phara-image.tar.gz |
+            -C "$RUNNER_TEMP" phara-image.tar.gz phara-backup-image.tar.gz |
             ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$credentials/key" \
               -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$credentials/known_hosts" -o GlobalKnownHostsFile=/dev/null \
@@ -90,3 +161,23 @@ jobs:
             --connect-timeout 5 --max-time 10 --retry 12 --retry-delay 5 --retry-all-errors \
             "${PHARA_PUBLIC_URL%/}/readyz")
           test "$ready" = ready
+
+  cleanup-deployment-artifact:
+    needs: [build, deploy]
+    if: ${{ needs.deploy.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Remove only this successfully deployed image artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg digest "sha256:$ARTIFACT_DIGEST" --arg name "phara-deploy-$GITHUB_RUN_ATTEMPT" --argjson run "$GITHUB_RUN_ID" '.name == $name and .digest == $digest and .workflow_run.id == $run' >/dev/null
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"
