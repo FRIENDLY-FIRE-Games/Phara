@@ -25,6 +25,9 @@ var repositoryDraftSchema string
 //go:embed sql/presentation_schema_draft.sql
 var presentationDraftSchema string
 
+//go:embed sql/comment_schema_draft.sql
+var commentDraftSchema string
+
 func TestStructuralRequestDigest(t *testing.T) {
 	b := testBoard()
 	req := StructuralRequest{Operation: OperationIdentity{Protocol: SchemaVersion, BoardID: b.ID, Generation: b.Generation, BaseSeq: 0, ClientID: testID(2), OpID: testID(3)}, Changes: []StructuralChange{{Action: Created, ID: testID(4), Kind: Frame, Geometry: Geometry{Width: 100, Height: 100}}}}
@@ -109,6 +112,7 @@ func TestRepositoryHostedDraft(t *testing.T) {
         INSERT INTO fixture_members VALUES(1,1,'editor',false,0),(1,2,'reader',false,0),(2,3,'editor',false,0),(1,4,'',true,0),(1,5,'editor',false,1),(1,6,'editor',false,0),(1,7,'editor',false,0);`)
 	exec(repositoryDraftSchema)
 	exec(presentationDraftSchema)
+	exec(commentDraftSchema)
 	exec(`INSERT INTO phara_board_policy(space_id,enabled,allow_view,allow_comment,allow_edit) VALUES(1,true,true,true,true); INSERT INTO phara_board_policy(space_id) VALUES(2)`)
 	// Synthetic authorizer derives access from DB under identity/space/member
 	// locks. Production still must wire existing workspace rules, no test bypass.
@@ -289,6 +293,7 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	t.Run("persistent presentation", func(t *testing.T) { testHostedPresentation(t, ctx, pool, repo, b, s, other) })
 	t.Run("transaction transform fence", func(t *testing.T) { testHostedTransformFence(t, ctx, pool, repo, b, s, other) })
 	t.Run("live HTTP admission", func(t *testing.T) { testHostedLiveHTTP(t, ctx, pool, repo, b, s, other) })
+	t.Run("persistent comments", func(t *testing.T) { testHostedComments(t, ctx, pool, repo, b, s, fresh.ID) })
 	exec(`UPDATE fixture_members SET role='reader' WHERE space_id=1 AND account_id=1`)
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrForbidden)
