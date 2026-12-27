@@ -60,6 +60,49 @@ web server still works and sign in again once: credentials and service workers
 are intentionally not copied from the old profile. The server-side data persists.
 Do not enable the bundled release or disable the old web server until signed
 installed-client login, update and real Android WebView/device checks pass.
+## Hosted installed-client rehearsal before the release opt-in
+
+After this workflow change is reviewed on current `main`, explicitly dispatch
+`Phara native client releases` with **both** `rehearsal=true` and
+`rehearsal_bundled_ui=true`. The second input is rejected without the first.
+The run snapshots bundled mode for both platforms without touching
+`PHARA_BUNDLED_UI_RELEASE`, embeds a fresh test-only RSA public key (the private
+key is discarded), and signs the Android APK with a fresh disposable PKCS#12 in
+the rehearsal-only step. No production signing secret, publication, release tag,
+VPS operation, or user account is used. Rehearsal artifacts expire after one day
+and successful acceptance cleans only its exact artifacts.
+
+Windows acceptance installs the exact rehearsal NSIS on a clean standard
+GitHub-hosted Windows runner, checks the installed EXE/ASAR SHA against the build,
+validates all 23 packaged assets, launches the real installed app in a disposable
+profile, and exercises the existing two-peer synthetic HTTPS login, activation
+link, strict Origin/cookie/range/WSS, launcher and actual messenger send/render
+scenario. Only the exact temporary test CA is trusted on that disposable runner;
+no TLS verification is disabled, and the fixture certificate is removed.
+Windows NSIS does not have a production Authenticode certificate configured here:
+package integrity and updater RSA manifest signing are separate from Authenticode.
+
+Android acceptance downloads the exact rehearsal-signed immutable APK by artifact
+ID/digest/hash, verifies its certificate, package/version, minSdk 28 and packaged
+asset digests, then installs it on a disposable standard hosted API33 Google APIs
+x86-64 emulator with hardware acceleration. It verifies the installed APK hash,
+opens real native chooser/login screens, tests two isolated local HTTPS servers,
+exact Origin, cookie isolation, absence of remote UI requests and retained
+session after relaunch. The CA is trusted only inside that disposable userdebug
+emulator, never in the app or any real phone. KVM, emulator image availability,
+actual WebView features and all runtime assertions must pass; inability to run
+is a blocker, not evidence of compatibility. API33 runtime is not proof of API28
+runtime or a physical device. No personal computer is used as a runner.
+
+This rehearsal deliberately cannot update production-installed clients: the
+Android signing certificate and embedded release RSA key differ from the stable
+identities. It does not publish an update or establish a real production upgrade.
+After rehearsal passes, a separately authorized stable signed bundled release
+while web is still online must be checked for real installer/updater identity,
+existing client migration, activation/recovery/CLI, and actual Android WebView
+on a supported device. Keep `PHARA_BUNDLED_UI_RELEASE=0` and API-only gates off
+until the appropriate acceptance is complete. A failed or skipped acceptance
+must never be reported as a successful installed-device test.
 ## Release and rollback gates
 
 1. Build the ordinary server transition image with web enabled; leave running
