@@ -64,3 +64,18 @@ export function parseConsoleAggregate(raw:unknown):ConsoleAggregate|undefined {
  else if((h.state==="limit"||h.state==="unavailable")&&!["days7","days30","days90"].some(key=>Object.hasOwn(h,key)))history={state:h.state};else return;
  return {asOf:raw.asOf,rowLimit:raw.rowLimit,historyLimit:raw.historyLimit,metrics,retainedTaskCreations:history};
 }
+
+export type MessengerOverview={asOf:string;rowLimit:number;activeChannels:{state:"exact";value:number}|{state:"limit"|"unavailable"};retainedMessages:{state:"exact";total:number;days7:number;days30:number;days90:number}|{state:"limit"|"unavailable"}};
+export function parseMessengerOverview(raw:unknown):MessengerOverview|undefined{
+ const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
+ const keys=(v:Record<string,unknown>,expected:string[])=>Object.keys(v).length===expected.length&&expected.every(k=>Object.hasOwn(v,k));
+ const count=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0&&v<=50000;
+ if(!obj(raw)||!keys(raw,["asOf","rowLimit","activeChannels","retainedMessages"])||typeof raw.asOf!=="string"||raw.asOf.length>64||!Number.isFinite(Date.parse(raw.asOf))||raw.rowLimit!==50000||!obj(raw.activeChannels)||!obj(raw.retainedMessages))return;
+ const c=raw.activeChannels,m=raw.retainedMessages;
+ let activeChannels:MessengerOverview["activeChannels"],retainedMessages:MessengerOverview["retainedMessages"];
+ if(c.state==="exact"&&keys(c,["state","value"])&&count(c.value))activeChannels={state:"exact",value:c.value};
+ else if((c.state==="limit"||c.state==="unavailable")&&keys(c,["state"]))activeChannels={state:c.state};else return;
+ if(m.state==="exact"&&keys(m,["state","total","days7","days30","days90"])&&count(m.total)&&count(m.days7)&&count(m.days30)&&count(m.days90)&&m.days7<=m.days30&&m.days30<=m.days90&&m.days90<=m.total)retainedMessages={state:"exact",total:m.total,days7:m.days7,days30:m.days30,days90:m.days90};
+ else if((m.state==="limit"||m.state==="unavailable")&&keys(m,["state"]))retainedMessages={state:m.state};else return;
+ return {asOf:raw.asOf,rowLimit:raw.rowLimit,activeChannels,retainedMessages};
+}
