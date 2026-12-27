@@ -56,6 +56,9 @@ func (c *Collaboration) recheckConnection(connection ID, canView, canEdit bool) 
 			if !canView {
 				delete(c.members, id)
 			} else if !canEdit {
+				if c.timer != nil && c.timer.owner == id {
+					c.timer = nil
+				}
 				m.lease = nil
 			}
 		}

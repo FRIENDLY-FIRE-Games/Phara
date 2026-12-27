@@ -57,6 +57,9 @@ type collaborator struct {
 	lastCommand        uint64
 	commandKind        string
 	commandFence       uint64
+	timerSeq           uint64
+	timerAction        string
+	timerSeconds       int
 }
 
 // One transient coordinator for one board/generation on one authoritative
@@ -72,6 +75,7 @@ type Collaboration struct {
 	nextParticipant, nextFence uint64
 	members                    map[uint64]*collaborator
 	closed                     bool
+	timer                      *facilitatorTimer
 }
 
 func NewCollaboration(board Board, now func() time.Time) (*Collaboration, error) {
@@ -93,6 +97,7 @@ func (c *Collaboration) tick() time.Time {
 			m.lease = nil
 		}
 	}
+	c.expireTimer(now)
 	return now
 }
 func (c *Collaboration) scopeMatches(a CollaborationAdmission) bool {
@@ -115,6 +120,9 @@ func (c *Collaboration) member(a CollaborationAdmission, id uint64, need Permiss
 		return nil, ErrForbidden
 	}
 	if p&Edit == 0 {
+		if c.timer != nil && c.timer.owner == id {
+			c.timer = nil
+		}
 		m.lease = nil
 	}
 	if p&need == 0 {
@@ -523,7 +531,13 @@ func (c *Collaboration) Disconnect(connection ID) {
 		}
 	}
 }
-func (c *Collaboration) Close() { c.mu.Lock(); defer c.mu.Unlock(); c.closed = true; clear(c.members) }
+func (c *Collaboration) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	c.timer = nil
+	clear(c.members)
+}
 
 // Timer-driven expiry may be triggered without a client message. Publication
 // still requires a freshly authorized consumer Snapshot, never a global feed.

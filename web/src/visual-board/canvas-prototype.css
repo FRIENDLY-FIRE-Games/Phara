@@ -28,3 +28,5 @@
 .visual-board-linked-card{position:absolute;right:10px;top:10px;z-index:3;max-width:min(300px,65%);padding:10px;background:var(--surface,#202328);border-radius:8px;display:grid;gap:6px;overflow-wrap:anywhere}.visual-board-linked-card[hidden]{display:none}.visual-board-linked-card p{margin:0;color:var(--muted,#aaa5a2);font-size:12px}
 
 .visual-board-layout-copy-note{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:4;max-width:60%;padding:6px 10px;background:var(--surface,#202328);border-radius:5px;font-size:12px;pointer-events:none}.visual-board-layout-copy-note[hidden]{display:none}
+
+.visual-board-facilitator-timer{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap;color:var(--accent,#ff914d)}.visual-board-facilitator-timer[hidden]{display:none}

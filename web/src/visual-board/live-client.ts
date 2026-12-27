@@ -6,7 +6,8 @@ import {MAX_COORDINATE,type Point} from "./geometry.js";
 export type LiveTransport={request(scope:Scope,body:Readonly<Record<string,unknown>>,signal:AbortSignal):Promise<unknown>};
 export type LivePeer=Readonly<{participant:number;accountId:number;seq:number;cursor?:Point;selected:readonly string[]}>;
 export type LiveStatus="idle"|"joining"|"connected"|"offline"|"revoked";
-export type LiveView=Readonly<{status:LiveStatus;peers:readonly LivePeer[];lease:"none"|"acquiring"|"held";participant?:number}>;
+export type LiveTimer=Readonly<{ownerParticipant:number;durationSeconds:number;remainingMs:number}>;
+export type LiveView=Readonly<{status:LiveStatus;peers:readonly LivePeer[];lease:"none"|"acquiring"|"held";participant?:number;timer?:LiveTimer;timerBusy:boolean}>;
 type Grant={fence:number;targets:readonly string[];deadline:number;epoch:number};
 const uuid=(v:unknown):v is string=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v)&&v!=="00000000-0000-0000-0000-000000000000";
 const number=(v:unknown,min:number):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=min;
@@ -17,14 +18,15 @@ const same=(a:readonly string[],b:readonly string[])=>a.length===b.length&&a.eve
 const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 const conflict=()=>new BoardFailure("conflict"),network=()=>new BoardFailure("network");
 function parsePeers(raw:unknown,own:number):readonly LivePeer[]{
- if(!exact(raw,["ok","presence"])||raw.ok!==true||!Array.isArray(raw.presence)||raw.presence.length>30)throw network();const peers:LivePeer[]=[],seen=new Set<number>();
+ if(!exact(raw,["ok","presence"],["timer"])||raw.ok!==true||!Array.isArray(raw.presence)||raw.presence.length>30)throw network();const peers:LivePeer[]=[],seen=new Set<number>();
  for(const p of raw.presence){if(!exact(p,["participant","accountId","seq"],["cursor","selected"])||!number(p.participant,1)||seen.has(p.participant)||!number(p.accountId,1)||!number(p.seq,0)||(p.cursor!==undefined&&!point(p.cursor))||(p.selected!==undefined&&(!Array.isArray(p.selected)||p.selected.length>32||!p.selected.every(uuid)||new Set(p.selected).size!==p.selected.length)))throw network();seen.add(p.participant);if(p.participant!==own)peers.push(Object.freeze({participant:p.participant,accountId:p.accountId,seq:p.seq,cursor:p.cursor?Object.freeze({...p.cursor as Point}):undefined,selected:Object.freeze([...(p.selected as string[]|undefined??[])])}));}return Object.freeze(peers);
 }
+function parseTimer(raw:unknown):LiveTimer|undefined{if(raw===undefined)return; if(!exact(raw,["ownerParticipant","durationSeconds","remainingMs"])||!number(raw.ownerParticipant,1)||!number(raw.durationSeconds,10)||raw.durationSeconds>1800||!number(raw.remainingMs,1)||raw.remainingMs>raw.durationSeconds*1000)throw network();return {ownerParticipant:raw.ownerParticipant,durationSeconds:raw.durationSeconds,remainingMs:raw.remainingMs};}
 export class LiveBoardClient{
  readonly board:StructuralBoardClient;
  private readonly clientId:string;
  private status:LiveStatus="idle";
- private peers:readonly LivePeer[]=[];
+ private peers:readonly LivePeer[]=[];private facilitator?:{ownerParticipant:number;durationSeconds:number;deadline:number;seen:number};private timerCommand=false;
  private connection?:string;private participant?:number;private generation?:number;private boardId?:string;
  private active?:Grant;private acquiring=false;private leaseEpoch=0;private connectionEpoch=0;private stopped=false;private running=false;
  private seq=0;private presenceSeq=0;private desired:{cursor?:Point;selected:readonly string[]}={selected:[]};private dirty=true;private lastPresence=0;
@@ -35,8 +37,12 @@ export class LiveBoardClient{
   const origin=new URL(scope.server);if(origin.protocol!=="https:"||origin.origin!==scope.server)throw Error("invalid live origin");this.clientId=newID();if(!uuid(this.clientId))throw Error("invalid live client ID");let first=true;this.board=new StructuralBoardClient(scope,{read,apply:(s,r,a)=>this.applyWire(s,r,a)},()=>{if(first){first=false;return this.clientId;}return newID();},pageSize);this.scope=this.board.scope;
   this.board.subscribe(v=>{if(v.status==="revoked"||v.status==="denied")this.revoke();else if(v.board&&(this.generation!==undefined&&(v.board.id!==this.boardId||v.board.generation!==this.generation)))this.revoke();});
  }
- snapshot():LiveView{return Object.freeze({status:this.status,peers:this.peers,lease:this.acquiring?"acquiring":this.active?"held":"none",participant:this.participant});}
+ snapshot():LiveView{return Object.freeze({status:this.status,peers:this.peers,lease:this.acquiring?"acquiring":this.active?"held":"none",participant:this.participant,timer:this.currentTimer(),timerBusy:this.timerCommand});}
  subscribe(fn:(v:LiveView)=>void){this.listeners.add(fn);return()=>this.listeners.delete(fn);}
+ private currentTimer():LiveTimer|undefined{const timer=this.facilitator,now=this.now();if(this.status!=="connected"||!timer||now-timer.seen>3500||now>=timer.deadline)return;return {ownerParticipant:timer.ownerParticipant,durationSeconds:timer.durationSeconds,remainingMs:Math.ceil(timer.deadline-now)};}
+ private setTimer(timer:LiveTimer|undefined,started:number){this.facilitator=timer?{ownerParticipant:timer.ownerParticipant,durationSeconds:timer.durationSeconds,deadline:started+timer.remainingMs,seen:this.now()}:undefined;}
+ async startTimer(seconds:number){if(this.timerCommand||this.status!=="connected"||!this.board.canEdit||this.currentTimer()||!number(seconds,10)||seconds>1800)return false;this.timerCommand=true;this.changed();const started=this.now();try{const raw=await this.send("timer-start",{seq:++this.seq,durationSeconds:seconds});if(!exact(raw,["ok","timer"])||raw.ok!==true)throw network();const timer=parseTimer(raw.timer);if(!timer||timer.ownerParticipant!==this.participant||timer.durationSeconds!==seconds)throw network();this.setTimer(timer,started);return true;}catch{return false;}finally{this.timerCommand=false;this.changed();}}
+ async stopTimer(){if(this.timerCommand||this.status!=="connected"||this.currentTimer()?.ownerParticipant!==this.participant||!this.board.canEdit)return false;this.timerCommand=true;this.changed();try{const raw=await this.send("timer-stop",{seq:++this.seq});if(!exact(raw,["ok"])||raw.ok!==true)throw network();this.facilitator=undefined;return true;}catch{return false;}finally{this.timerCommand=false;this.changed();}}
  private changed(){const v=this.snapshot();for(const f of this.listeners){try{f(v);}catch{/* observers cannot grant leases */}}}
  get canStart(){return this.status==="connected"&&this.board.canEdit&&!this.acquiring&&!this.active&&!this.applying;}
  get hasLease(){return this.status==="connected"&&!!this.active&&this.now()<this.active.deadline;}
@@ -57,14 +63,14 @@ export class LiveBoardClient{
    if(this.connection!==raw.connection||this.participant!==raw.participant){this.seq=0;this.presenceSeq=0;}this.connection=raw.connection;this.participant=raw.participant;this.status="connected";this.dirty=true;this.lastPresence=0;this.changed();if(!this.timer)this.timer=setInterval(()=>void this.tick(),100);void this.tick();return true;
   }catch{if(!this.stopped)this.offline();return false;}
  }
- private offline(){if(this.stopped)return;this.connectionEpoch++;this.status="offline";this.peers=[];this.active=undefined;this.leaseEpoch++;this.changed();}
+ private offline(){if(this.stopped)return;this.connectionEpoch++;this.status="offline";this.peers=[];this.facilitator=undefined;this.active=undefined;this.leaseEpoch++;this.changed();}
  setPresence(cursor:Point|undefined,selected:readonly string[]){const c=cursor&&point(cursor)?Object.freeze({...cursor}):undefined,ids=[...new Set(selected.filter(uuid))].slice(0,32);if(this.desired.cursor?.x===c?.x&&this.desired.cursor?.y===c?.y&&same(this.desired.selected,ids))return;this.desired={cursor:c,selected:ids};this.dirty=true;}
  private grant(raw:unknown,ids:readonly string[],started:number,fence?:number):Grant{
   if(!exact(raw,["ok","grant"])||raw.ok!==true||!exact(raw.grant,["participant","fence","targets","expiresAt"])||raw.grant.participant!==this.participant||!number(raw.grant.fence,1)||(fence!==undefined&&raw.grant.fence!==fence)||!Array.isArray(raw.grant.targets)||!raw.grant.targets.every(uuid)||!same(sorted(raw.grant.targets),sorted(ids))||typeof raw.grant.expiresAt!=="string"||!Number.isFinite(Date.parse(raw.grant.expiresAt))||this.now()>=started+4500)throw network();return {fence:raw.grant.fence,targets:Object.freeze(sorted(ids)),deadline:started+4500,epoch:this.connectionEpoch};
  }
- private async tick(){if(this.stopped||this.status!=="connected"||this.running||this.queued)return;this.running=true;const epoch=this.connectionEpoch;
+ private async tick(){if(this.facilitator&&!this.currentTimer()){this.facilitator=undefined;this.changed();}if(this.stopped||this.status!=="connected"||this.running||this.queued)return;this.running=true;const epoch=this.connectionEpoch;
   try{const lease=this.active;if(lease&&this.now()>=lease.deadline){this.active=undefined;this.changed();}else if(lease&&lease.deadline-this.now()<2200&&!this.applying){const start=this.now(),raw=await this.send("renew",{seq:++this.seq,fence:lease.fence});if(this.active===lease)this.active=this.grant(raw,lease.targets,start,lease.fence);this.changed();return;}
-   if(this.dirty||this.now()-this.lastPresence>=1000){const desired=this.desired;this.dirty=false;const raw=await this.send("presence",{seq:++this.presenceSeq,...(desired.cursor?{cursor:desired.cursor}:{}),selected:desired.selected});this.lastPresence=this.now();if(this.status==="connected"&&!this.stopped){const next=parsePeers(raw,this.participant!),visualChanged=next.length!==this.peers.length||next.some((p,i)=>{const old=this.peers[i];return !old||p.participant!==old.participant||p.accountId!==old.accountId||p.cursor?.x!==old.cursor?.x||p.cursor?.y!==old.cursor?.y||!same(p.selected,old.selected);});this.peers=next;if(visualChanged)this.changed();}}
+   if(this.dirty||this.now()-this.lastPresence>=1000){const desired=this.desired;this.dirty=false;const started=this.now(),raw=await this.send("presence",{seq:++this.presenceSeq,...(desired.cursor?{cursor:desired.cursor}:{}),selected:desired.selected});this.lastPresence=this.now();if(this.status==="connected"&&!this.stopped){const next=parsePeers(raw,this.participant!),visualChanged=next.length!==this.peers.length||next.some((p,i)=>{const old=this.peers[i];return !old||p.participant!==old.participant||p.accountId!==old.accountId||p.cursor?.x!==old.cursor?.x||p.cursor?.y!==old.cursor?.y||!same(p.selected,old.selected);});const timer=parseTimer((raw as Record<string,unknown>).timer);if(timer&&timer.ownerParticipant!==this.participant&&!next.some(p=>p.participant===timer.ownerParticipant))throw network();const had=!!this.facilitator;this.setTimer(timer,started);this.peers=next;if(visualChanged||had||timer)this.changed();}}
   }catch(e){if(epoch!==this.connectionEpoch)return;if(e instanceof BoardFailure&&e.kind==="conflict"&&this.active){this.active=undefined;this.changed();}else if(!this.stopped)this.offline();}finally{this.running=false;}
  }
  async beginTransform(ids:readonly string[]):Promise<boolean>{
@@ -81,5 +87,5 @@ export class LiveBoardClient{
   if(s!==this.scope||this.status!=="connected"||!this.applying||op.clientId!==this.clientId||op.boardId!==this.boardId||op.generation!==this.generation)throw conflict();const lease=this.active,fence=this.retrying?0:lease?.fence;if(fence===undefined||!this.retrying&&(!this.hasLease||!same(sorted(op.operations.map(c=>c.id)),lease!.targets)))throw conflict();const raw=await this.send("apply",{fence,operation:op},signal);if(!exact(raw,["ok","ack"])||raw.ok!==true)throw network();return raw.ack;
  }
  async disconnect(){if(this.stopped)return;try{if(this.status==="connected")await this.send("leave");}catch{/* lease expires server-side */}finally{this.revoke();}}
- revoke(){if(this.stopped)return;this.stopped=true;this.connectionEpoch++;this.status="revoked";this.life.abort();this.active=undefined;this.acquiring=false;this.leaseEpoch++;this.peers=[];if(this.timer)clearInterval(this.timer);this.timer=undefined;this.board.revoke();this.changed();this.listeners.clear();}
+ revoke(){if(this.stopped)return;this.stopped=true;this.connectionEpoch++;this.status="revoked";this.life.abort();this.active=undefined;this.acquiring=false;this.leaseEpoch++;this.peers=[];this.facilitator=undefined;if(this.timer)clearInterval(this.timer);this.timer=undefined;this.board.revoke();this.changed();this.listeners.clear();}
 }

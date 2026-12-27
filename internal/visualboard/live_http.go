@@ -106,20 +106,22 @@ type liveWire struct {
 	ClientID                ID     `json:"clientId"`
 	Connection              ID     `json:"connection"`
 	Participant, Seq, Fence uint64
+	DurationSeconds         int         `json:"durationSeconds"`
 	Cursor                  *liveCursor `json:"cursor"`
 	Selected, Targets       []ID
 	Operation               *liveWireOperation `json:"operation"`
 }
 type liveResult struct {
-	Connection  ID              `json:"connection,omitempty"`
-	Participant uint64          `json:"participant,omitempty"`
-	Presence    *[]PresenceView `json:"presence,omitempty"`
-	Grant       *TransformGrant `json:"grant,omitempty"`
-	Ack         *StructuralAck  `json:"ack,omitempty"`
-	OK          bool            `json:"ok"`
+	Connection  ID                    `json:"connection,omitempty"`
+	Participant uint64                `json:"participant,omitempty"`
+	Presence    *[]PresenceView       `json:"presence,omitempty"`
+	Grant       *TransformGrant       `json:"grant,omitempty"`
+	Ack         *StructuralAck        `json:"ack,omitempty"`
+	OK          bool                  `json:"ok"`
+	Timer       *FacilitatorTimerView `json:"timer,omitempty"`
 }
 
-var liveJSONKeys = map[string]bool{"action": true, "boardId": true, "generation": true, "clientId": true, "connection": true, "participant": true, "seq": true, "fence": true, "cursor": true, "selected": true, "targets": true, "operation": true, "protocol": true, "baseSeq": true, "opId": true, "operations": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
+var liveJSONKeys = map[string]bool{"action": true, "durationSeconds": true, "boardId": true, "generation": true, "clientId": true, "connection": true, "participant": true, "seq": true, "fence": true, "cursor": true, "selected": true, "targets": true, "operation": true, "protocol": true, "baseSeq": true, "opId": true, "operations": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
 
 func liveJSONValue(d *json.Decoder, depth int) bool {
 	if depth > 9 {
@@ -222,6 +224,10 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		required = append(required, "seq", "targets")
 	case "renew", "release":
 		required = append(required, "seq", "fence")
+	case "timer-start":
+		required = append(required, "seq", "durationSeconds")
+	case "timer-stop":
+		required = append(required, "seq")
 	case "apply":
 		required = append(required, "fence", "operation")
 	default:
@@ -256,6 +262,14 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		}
 	case "renew", "release":
 		if !validSequence(out.Seq) || !validSequence(out.Fence) {
+			return out, 400
+		}
+	case "timer-start":
+		if !validSequence(out.Seq) || out.DurationSeconds < MinFacilitatorSeconds || out.DurationSeconds > MaxFacilitatorSeconds {
+			return out, 400
+		}
+	case "timer-stop":
+		if !validSequence(out.Seq) {
 			return out, 400
 		}
 	case "apply":
@@ -535,12 +549,22 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 				result.Presence = &p
+				result.Timer, err = h.cfg.Hub.TimerSnapshot(a, peer.participant)
+				if err != nil {
+					return err
+				}
 				h.mu.Lock()
 				heartbeat = wire.Seq > peer.lastPresence
 				if heartbeat {
 					peer.lastPresence = wire.Seq
 				}
 				h.mu.Unlock()
+			case "timer-start":
+				var err error
+				result.Timer, err = h.cfg.Hub.StartTimer(a, peer.participant, wire.Seq, wire.DurationSeconds)
+				return err
+			case "timer-stop":
+				return h.cfg.Hub.StopTimer(a, peer.participant, wire.Seq)
 			case "acquire":
 				g, err := h.cfg.Hub.Acquire(a, peer.participant, wire.Seq, wire.Targets, objects)
 				if err != nil {
