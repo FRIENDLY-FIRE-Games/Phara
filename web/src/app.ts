@@ -9,6 +9,7 @@ import {installLiveAccountPanels} from "./live-account-panels.js";
 import {setupDeviceShortcutSettings} from "./device-shortcut-settings.js";
 import {mountLiveAccountOverlay} from "./live-account-overlay.js";
 import type { AccountProfile } from "./person.js";
+import {workspaceRefreshFence,refreshAuthorizedWorkspace,accessFailure,spaceSelectionView,sessionRevalidationQueue,changedVerifiedAccount,type WorkspaceAuthority} from "./workspace-refresh.js";
 import { workspaceSession, type WorkspaceLocation } from "./workspace-session.js";
 import { Library } from "./library.js";
 import { documentLocation, spaceLocation, type DocumentLocation } from "./document-media.js";
@@ -88,9 +89,10 @@ const spaceOwnerChange = document.querySelector<HTMLFormElement>("#space-owner-c
 const spaceOwnerTOTP = document.querySelector<HTMLFormElement>("#space-owner-totp")!;
 type SpaceDetail = Space & { timeZone: string; settings?: SpaceSettings };
 type SpaceSettings = { ownerEmail: string; domains: string[]; teams: { id: number; name: string; role: SpaceRole }[] };
-type SpaceView = { admin: boolean; email: string; accountId?:number; request: number; selected?: string; loaded?: string; settings?: SpaceSettings };
+type SpaceView = { admin: boolean; email: string; accountId?:number; request: number; selected?: string; loaded?: string; role?: SpaceRole; detail?: SpaceDetail; settings?: SpaceSettings; spaces?: Space[] };
 let spaceView: SpaceView | undefined;
 let navigationSelection = 0;
+const mountedRefresh=workspaceRefreshFence();
 let tasksEnabled = false;
 const roleLabels = { "": "Без доступа", reader: "Читатель", editor: "Редактор" };
 type Team = { id: number; name: string; canManage: boolean };
@@ -122,6 +124,8 @@ function show(view: HTMLElement) {
   taskNotifications.setSignedIn(view === account);
   if (view !== account) {
     sessionEpoch++;
+    mountedRefresh.cancel();
+    cancelSessionChecks();
     confirmedAccount = undefined;
     verifiedSession = false; verifiedAdmin = false;
     serviceLauncher.clear();
@@ -132,7 +136,7 @@ function show(view: HTMLElement) {
     shortcutSettings.clear();voicePreferences.clear();personalCLI.clear();
     profileIdentity.clear();
     sidebarLayout.clear();
-    workspace.identity("");
+    workspace.identity("");workspace.space();
     workspace.setAdmin(false);
     spaceNavigation.clear();
     navigationSelection++;
@@ -146,8 +150,8 @@ function show(view: HTMLElement) {
     teamView = undefined;
     spaceView = undefined;
     teamMembers.replaceChildren(); teamSelect.replaceChildren(); spaceSelect.replaceChildren();
-    spaceOwner.textContent = ""; spaceDomainInput.value = ""; spaceTeamSelect.replaceChildren();
-    spaceAccess.hidden = true; spaceSettings.hidden = true;
+    spaceOwner.textContent = ""; spaceDomainInput.value = "";spaceTimeZoneInput.value=""; spaceTeamSelect.replaceChildren();spaceRoleSelect.value="";spaceOwnerChange.reset();spaceOwnerTOTP.reset();
+    spaceAccess.textContent="";spaceAccess.hidden = true; spaceSettings.hidden = true;
     bindNativeAccount();
   }
   for (const section of [login, registration, totp, activation, account, resetRequest, passwordRecovery, totpRecovery]) {
@@ -164,7 +168,7 @@ class APIError extends Error {
   }
 }
 
-async function api<T>(route: string, body?: Record<string, unknown>, method = body === undefined ? "GET" : "POST"): Promise<T> {
+async function api<T>(route: string, body?: Record<string, unknown>, method = body === undefined ? "GET" : "POST", signal?:AbortSignal): Promise<T> {
   const sessionCheck = route === "session" || route === "/api/auth/session";
   const publicRoute = sessionCheck || ["registration", "login", "totp", "activation", "activate", "register", "password-reset", "password-reset/complete", "totp-recovery/prepare", "totp-recovery/complete"].includes(route);
   const epoch = sessionEpoch;
@@ -176,12 +180,18 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(10000),
+    signal: signal?AbortSignal.any([signal,AbortSignal.timeout(10000)]):AbortSignal.timeout(10000),
   });
+  if(signal?.aborted)throw new DOMException("Request cancelled","AbortError");
+  if(epoch===sessionEpoch&&verifiedSession&&((!publicRoute&&response.status===401)||(sessionCheck&&[401,403].includes(response.status)))){
+    if(sessionCheck)invalidateConfirmedSession();else invalidateBoundSession();
+    throw new APIError(response.status,"auth",null);
+  }
+  if(signal&&[403,404].includes(response.status))throw new APIError(response.status,"library-access",null);
   const data = await response.json().catch(error => { if(response.ok) throw error; return {error:[401,403].includes(response.status)?"auth":"request-failed"}; });
+  if(signal?.aborted)throw new DOMException("Request cancelled","AbortError");
   if (!publicRoute && epoch !== sessionEpoch) throw new APIError(401,"auth",null);
   if (!response.ok) {
-    if (!sessionCheck && response.status === 401 && verifiedSession) void revalidateSession();
     throw new APIError(response.status, data.error, data);
   }
   return data as T;
@@ -217,6 +227,7 @@ const workspace = setupWorkspaceView(view => {
   tasks.setActive(view === "tasks");
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
+  if(verifiedSession&&!restoringWorkspace&&spaceView?.loaded&&["overview","documents","tasks"].includes(view))void revalidateSession();
 },(panel,from)=>liveSettings.open(panel,from));
 returnMessenger.addEventListener("click",()=>{const target=messengerReturnRoute(location.search,nativeShell.available),epoch=sessionEpoch;if(target&&verifiedSession)void prepareCurrentTab().then(allowed=>{if(allowed&&verifiedSession&&epoch===sessionEpoch)location.assign(target);});});
 const launcherActive = () => verifiedSession && Number.isSafeInteger(confirmedAccount) && !!confirmedAccount && !account.hidden && account.dataset.activeView === "launcher";
@@ -296,7 +307,9 @@ async function prepareCurrentTab() {
   if (!allowed) message.textContent = "Дождитесь сохранения документа, прежде чем закрыть или обновить вкладку.";
   return allowed;
 }
-let checkingSession = false;
+const sessionChecks=sessionRevalidationQueue();
+let boundSessionProbe:AbortController|undefined;
+function cancelSessionChecks(){sessionChecks.cancel();boundSessionProbe?.abort();boundSessionProbe=undefined;}
 function clearPrivateRoute() {
   const url = new URL(location.href);
   for (const key of ["space", "document", "mention", "version", "revision", "accountView", "returnService", "returnChannel"]) url.searchParams.delete(key);
@@ -308,28 +321,49 @@ function forgetWorkspace() {
   clearPrivateRoute();
 }
 function invalidateVerifiedSession(){forgetWorkspace();show(login);window.location.reload();}
+function invalidateConfirmedSession(){
+  if(!verifiedSession)return;
+  forgetWorkspace();login.reset();totp.reset();message.textContent="Сеанс завершён. Войдите снова.";
+  void showLogin(); // showLogin clears mounted private data synchronously, before its optional registration request.
+}
+function invalidateBoundSession(){
+  if(!verifiedSession)return;
+  const previous=confirmedAccount;
+  // A private 401 is authoritative denial of the old scope. Scrub it
+  // synchronously, then check only the public session endpoint. Never retry
+  // the failed request or restore the same account from a private 401.
+  invalidateConfirmedSession();
+  const epoch=sessionEpoch,controller=new AbortController();boundSessionProbe=controller;
+  void api<unknown>("session",undefined,"GET",controller.signal).then(fresh=>{
+    if(boundSessionProbe===controller&&!controller.signal.aborted&&epoch===sessionEpoch&&!verifiedSession&&!login.hidden&&changedVerifiedAccount(previous,fresh))window.location.reload();
+  }).catch(()=>{}).finally(()=>{if(boundSessionProbe===controller)boundSessionProbe=undefined;});
+}
 async function revalidateSession() {
-  if (checkingSession || account.hidden || !verifiedSession) return;
-  checkingSession = true;
-  const expected = confirmedAccount, epoch = sessionEpoch;
+  if (account.hidden || !verifiedSession) return;
+  const controller=sessionChecks.begin();if(!controller)return;
+  const expected = confirmedAccount, epoch = sessionEpoch, state=spaceView;
   try {
-    const session = await api<{accountId: number;admin:boolean}>("session");
-    if (epoch !== sessionEpoch || account.hidden || (session.accountId === expected && serverConsoleAllowed(session)===verifiedAdmin)) return;
-    // A cookie changed in another tab. Never submit the old account's data as
-    // the new account, or display the old account while reloading.
-    invalidateVerifiedSession();
-  } catch (error) {
-    if (error instanceof APIError && [401,403].includes(error.status) && epoch === sessionEpoch && !account.hidden) {
-      forgetWorkspace(); login.reset(); totp.reset();
-      message.textContent = "Сеанс завершён. Войдите снова.";
-      await showLogin();
+    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean}>("session",undefined,"GET",controller.signal);
+    if (controller.signal.aborted||epoch !== sessionEpoch || account.hidden) return;
+    if(session.accountId!==expected || typeof session.admin!=="boolean" || serverConsoleAllowed(session)!==verifiedAdmin || (state&&spaceView===state&&session.admin!==state.admin)){
+      // Account or administrative authority changed: scrub old private route,
+      // including console, and re-enter only through a newly verified boot.
+      invalidateVerifiedSession();return;
     }
-    // Transport failures aren't proof of revocation; retry on reconnect/focus.
-  } finally { checkingSession = false; }
+    if(state&&spaceView===state&&(session.tasksEnabled!==false)!==tasksEnabled){
+      // A feature change cannot retain an old privileged DOM. Preserve only the
+      // ordinary account-scoped location hint for the newly verified boot.
+      show(login);window.location.reload();return;
+    }
+    if(state&&spaceView===state&&!sessionChecks.pending(controller))void refreshMountedSpace(state);
+  } catch (error) {
+    if (error instanceof APIError && [401,403].includes(error.status) && epoch === sessionEpoch && !account.hidden) invalidateConfirmedSession();
+    // Transport failures are not proof of revocation; retry on reconnect/focus.
+  } finally { if(sessionChecks.finish(controller)&&epoch===sessionEpoch&&verifiedSession&&!account.hidden)void revalidateSession(); }
 }
 const nativeShell = setupNativeShell({
   prepareLeave: prepareCurrentTab,
-  sessionInvalidated: () => void revalidateSession(),
+  sessionInvalidated: () => {if(verifiedSession){forgetWorkspace();show(login);window.location.reload();}},
   checkUpdates() {
     if (!account.hidden) {liveSettings.clear();workspace.open("account-settings", true);}
     else message.textContent = "Войдите на сервер, чтобы проверить обновления приложения.";
@@ -368,7 +402,7 @@ function rememberWorkspace() {
 window.addEventListener("focus", () => void revalidateSession());
 window.addEventListener("online", () => { if (!bootShell.hidden) void start(); else void revalidateSession(); });
 window.addEventListener("pagehide", event => {
-  rememberWorkspace();
+  mountedRefresh.cancel();cancelSessionChecks();rememberWorkspace();
   // BFCache retains a live DOM. Never flash the prior user's private view on
   // a back/forward navigation before the cookie is validated again.
   if (event.persisted && verifiedSession) { account.hidden = true; bootShell.hidden = false; }
@@ -436,6 +470,7 @@ async function loadAccount() {
   const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile }>("session");
   if (recoveryToken || activationToken) return;
   sessionEpoch++;
+  mountedRefresh.cancel();cancelSessionChecks();
   serviceLauncher.clear();
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
@@ -510,8 +545,10 @@ async function loadAccount() {
 }
 
 async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentLocation, chooseSpace = false, restore?: WorkspaceLocation) {
+  const request=state.request;
   const [spaces, recent] = await Promise.all([api<Space[]>("/api/spaces"), spaceNavigation.preferredSpace()]);
-  if (spaceView !== state) return;
+  if (spaceView !== state||state.request!==request) return;
+  state.spaces=spaces;
   settingsPages.consoleMetric("spaces",spaces.length);spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
   const candidate = preferred ?? recent;
   if (chooseSpace) spaceSelect.value = "";
@@ -540,7 +577,7 @@ async function openTaskFromView(view: View, spaceID: number, taskID: number, com
       const spaces = await api<Space[]>("/api/spaces");
       if (!stillOpen() || state.request !== request) return;
       if (!spaces.some(space => space.id === spaceID && space.role)) throw new Error("library-access");
-      settingsPages.consoleMetric("spaces",spaces.length);spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
+      state.spaces=spaces;settingsPages.consoleMetric("spaces",spaces.length);spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
       spaceNavigation.setSpaces(spaces);
     }
     spaceSelect.value = id;
@@ -564,7 +601,7 @@ async function openDocumentNotification(view: View, spaceID: number, documentID:
       const spaces = await api<Space[]>("/api/spaces");
       if (!stillOpen() || state.request !== request) return;
       if (!spaces.some(space => space.id === spaceID && space.role)) throw new Error("library-access");
-      settingsPages.consoleMetric("spaces",spaces.length);spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
+      state.spaces=spaces;settingsPages.consoleMetric("spaces",spaces.length);spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
       spaceNavigation.setSpaces(spaces);
     }
     spaceSelect.value = id; library.clear();
@@ -576,87 +613,120 @@ async function openDocumentNotification(view: View, spaceID: number, documentID:
   await library.follow(documentID);
 }
 
-async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLocation) {
-  const request = ++state.request;
-  const id = spaceSelect.value;
-  state.selected = id;
-  state.loaded = undefined;
-  state.settings = undefined;
-  spaceAccess.hidden = true;
-  spaceSettings.hidden = true;
-  settingsPages.setSpace(false, true);
-  workspace.space();
-  cliAccess.clearSpace();
-  spaceAudit.clear();
-  tasks.setSpace();
-  if (!id) {
-    settingsPages.setSpace(false);
-    spaceNavigation.selected();
-    library.clear();
-    return;
-  }
-  try {
-    const detail = await api<SpaceDetail>(`/api/spaces/${id}`);
-    if (spaceView !== state || request !== state.request) return;
-    workspace.space(detail.name);
-    spaceNavigation.selected(detail.id);
-    spaceNavigation.visited(detail.id);
-    library.show(id, detail.role, state.email, state.accountId);
-    if (tasksEnabled) tasks.setSpace(id);
-    state.loaded = detail.role ? id : undefined;
-    if (link && detail.role) await library.follow(link.documentId, link.mention);
-    spaceAccess.textContent = detail.role ? `Роль для документов · ${roleLabels[detail.role]}` : "Доступ к документам отсутствует.";
-    spaceAccess.hidden = false;
-    const settings = detail.settings;
-    if (!settings) {
-      settingsPages.setSpace(false);
-      return Boolean(detail.role);
-    }
-    state.settings = settings;
-    cliAccess.showSpace(id);
-    spaceAudit.show(`/api/spaces/${id}/audit`);
-    spaceOwner.textContent = `Владелец · ${settings.ownerEmail}`;
-    spaceTimeZoneInput.value = detail.timeZone;
-    spaceDomainInput.value = settings.domains.join("\n");
-    spaceTeamSelect.replaceChildren(...settings.teams.map(team =>
-      new Option(`${team.name} · ${roleLabels[team.role]}`, String(team.id))));
-    if (settings.teams.some(team => String(team.id) === preferredTeam)) spaceTeamSelect.value = preferredTeam;
-    spaceRoleSelect.value = settings.teams.find(team => String(team.id) === spaceTeamSelect.value)?.role ?? "";
-    spaceTeam.hidden = settings.teams.length === 0;
-    spaceOwnerChange.reset();
-    spaceOwnerChange.hidden = !state.admin;
-    spaceOwnerTOTP.reset();
-    spaceOwnerTOTP.hidden = !state.admin || state.email === settings.ownerEmail;
-    spaceSettings.hidden = false;
-    settingsPages.setSpace(true);
-    return Boolean(detail.role);
-  } catch (error) {
-    if (spaceView === state && request === state.request) {
-      spaceNavigation.selected();
-      settingsPages.setSpace(false);
-      showError(error, "Не удалось открыть пространство.");
-    }
-  }
+function mountedAuthority(state:SpaceView):WorkspaceAuthority|undefined{
+  const id=state.loaded??(state.settings?state.selected:undefined);
+  if(!verifiedSession||account.hidden||spaceView!==state||!Number.isSafeInteger(confirmedAccount)||!confirmedAccount||state.accountId!==confirmedAccount||!id||state.selected!==id||spaceSelect.value!==id||(!state.role&&!state.settings))return;
+  return {accountId:confirmedAccount,origin:location.origin,space:id,epoch:sessionEpoch,request:state.request};
 }
-
+function clearSpaceSettings(){
+  cliAccess.clearSpace();spaceAudit.clear();spaceOwner.textContent="";spaceTimeZoneInput.value="";spaceDomainInput.value="";spaceTeamSelect.replaceChildren();spaceRoleSelect.value="";spaceOwnerChange.reset();spaceOwnerTOTP.reset();spaceSettings.hidden=true;settingsPages.setSpace(false);
+}
+function clearMountedSpace(state:SpaceView){
+  state.loaded=undefined;state.role=undefined;state.detail=undefined;state.settings=undefined;spaceAccess.hidden=true;spaceAccess.textContent="";workspace.space();library.clear();tasks.setSpace();clearDocumentSearch();clearSpaceSettings();
+}
+function applySpaceDetail(state:SpaceView,detail:SpaceDetail,preferredTeam="",warm=false,explicitSettings=false){
+  const previous=state.detail,priorSettings=state.settings,id=String(detail.id),settings=detail.settings;
+  state.detail=detail;state.role=detail.role;state.loaded=detail.role?id:undefined;state.settings=settings;
+  workspace.space(detail.name);
+  if(!warm){spaceNavigation.selected(detail.id);spaceNavigation.visited(detail.id);library.show(id,detail.role,state.email,state.accountId);if(tasksEnabled)tasks.setSpace(id);}
+  spaceAccess.textContent=detail.role?`Роль для документов · ${roleLabels[detail.role]}`:"Доступ к документам отсутствует.";spaceAccess.hidden=false;
+  if(!settings){clearSpaceSettings();if(warm&&priorSettings&&account.dataset.activeView==="settings")workspace.open("overview");return;}
+  if(!warm||!priorSettings){cliAccess.showSpace(id);spaceAudit.show(`/api/spaces/${id}/audit`);}
+  spaceOwner.textContent=`Владелец · ${settings.ownerEmail}`;
+  // Refresh only unchanged controls. A focus refresh must not wipe a form the
+  // user is editing, but a revoked manager loses its whole settings surface.
+  if(!warm||explicitSettings||!previous||spaceTimeZoneInput.value===previous.timeZone)spaceTimeZoneInput.value=detail.timeZone;
+  if(!warm||explicitSettings||!priorSettings||spaceDomainInput.value===priorSettings.domains.join("\n"))spaceDomainInput.value=settings.domains.join("\n");
+  const selectedTeam=preferredTeam||spaceTeamSelect.value,oldRole=spaceRoleSelect.value,previousTeamRole=priorSettings?.teams.find(team=>String(team.id)===selectedTeam)?.role;
+  if(!warm||explicitSettings||JSON.stringify(priorSettings?.teams)!==JSON.stringify(settings.teams)){
+    spaceTeamSelect.replaceChildren(...settings.teams.map(team=>new Option(`${team.name} · ${roleLabels[team.role]}`,String(team.id))));
+    if(settings.teams.some(team=>String(team.id)===selectedTeam))spaceTeamSelect.value=selectedTeam;
+    if(!warm||explicitSettings||oldRole===previousTeamRole||spaceTeamSelect.value!==selectedTeam)spaceRoleSelect.value=settings.teams.find(team=>String(team.id)===spaceTeamSelect.value)?.role??"";
+  }
+  spaceTeam.hidden=settings.teams.length===0;
+  if(!warm||explicitSettings){spaceOwnerChange.reset();spaceOwnerTOTP.reset();}
+  spaceOwnerChange.hidden=!state.admin;spaceOwnerTOTP.hidden=!state.admin||state.email===settings.ownerEmail;spaceSettings.hidden=false;settingsPages.setSpace(true);
+}
+function validSpaceSummary(space:Space){return !!space&&Number.isSafeInteger(space.id)&&space.id>0&&typeof space.name==="string"&&typeof space.emoji==="string"&&["","reader","editor"].includes(space.role)&&typeof space.canManage==="boolean";}
+function validSpaceDetail(detail:SpaceDetail,id:string){const settings=detail?.settings;return validSpaceSummary(detail)&&String(detail.id)===id&&typeof detail.timeZone==="string"&&detail.canManage===Boolean(settings)&&(!settings||typeof settings.ownerEmail==="string"&&Array.isArray(settings.domains)&&settings.domains.every(v=>typeof v==="string")&&Array.isArray(settings.teams)&&settings.teams.every(t=>Number.isSafeInteger(t.id)&&t.id>0&&typeof t.name==="string"&&["","reader","editor"].includes(t.role)));}
+function setWarmSpaces(state:SpaceView,spaces:Space[]){
+  if(JSON.stringify(state.spaces)===JSON.stringify(spaces))return;
+  state.spaces=spaces;const id=spaceSelect.value;spaceSelect.replaceChildren(...spaces.map(space=>new Option(space.name,String(space.id))));spaceSelect.value=id;spaceNavigation.setSpaces(spaces);
+}
+function revokeMountedSpace(state:SpaceView,id:string){
+  mountedRefresh.cancel();state.request++;navigationSelection++;clearMountedSpace(state);
+  state.selected=undefined;settingsPages.consoleMetric("spaces",undefined);setWarmSpaces(state,(state.spaces??[]).filter(s=>String(s.id)!==id));spaceSelect.value="";spaceNavigation.selected();
+  if(["overview","documents","tasks","settings","search"].includes(account.dataset.activeView??""))workspace.open("spaces-directory");
+  message.textContent="Доступ к пространству изменился. Выберите доступное пространство.";rememberWorkspace();
+}
+async function refreshMountedSpace(state:SpaceView,preferredTeam="",explicitSettings=false){
+  const authority=mountedAuthority(state);if(!authority)return false;
+  const id=authority.space,ticket=mountedRefresh.begin(authority,()=>mountedAuthority(state));let authorized=true;
+  try{await refreshAuthorizedWorkspace({signal:ticket.signal,valid:ticket.valid,
+    detail:signal=>api<SpaceDetail>(`/api/spaces/${id}`,undefined,"GET",signal),
+    apply(detail){
+      if(!validSpaceDetail(detail,id)){authorized=false;revokeMountedSpace(state,id);return false;}
+      if(!detail.role&&!detail.settings){authorized=false;revokeMountedSpace(state,id);return false;}
+      if(detail.role!==state.role||Boolean(detail.settings)!==Boolean(state.settings)){
+        // Clear all data belonging to the former privilege before mounting the
+        // newly authorized scope, without waiting for any secondary response.
+        mountedRefresh.cancel();state.request++;navigationSelection++;clearMountedSpace(state);setWarmSpaces(state,(state.spaces??[]).map(space=>String(space.id)===id?{id:detail.id,name:detail.name,emoji:detail.emoji,role:detail.role,canManage:detail.canManage}:space));applySpaceDetail(state,detail,preferredTeam);
+        if(!detail.role&&["overview","documents","tasks","search"].includes(account.dataset.activeView??""))workspace.open("settings");
+        authorized=Boolean(detail.role);return false;
+      }
+      applySpaceDetail(state,detail,preferredTeam,true,explicitSettings);return true;
+    },
+    async secondary(signal,valid){
+      try{const spaces=await api<Space[]>("/api/spaces",undefined,"GET",signal);if(!valid())return;
+        if(!Array.isArray(spaces)||spaces.some(space=>!validSpaceSummary(space))||new Set(spaces.map(space=>space.id)).size!==spaces.length){authorized=false;revokeMountedSpace(state,id);setWarmSpaces(state,[]);return;}
+        const selected=spaces.find(space=>String(space.id)===id);
+        if(!selected||selected.role!==state.role||selected.canManage!==Boolean(state.settings)){
+          authorized=false;revokeMountedSpace(state,id);settingsPages.consoleMetric("spaces",spaces.length);setWarmSpaces(state,spaces);return;
+        }
+        settingsPages.consoleMetric("spaces",spaces.length);setWarmSpaces(state,spaces);
+      }catch(error){if(!valid())return;const status=accessFailure(error);if(status){if(status===401)invalidateBoundSession();else{authorized=false;revokeMountedSpace(state,id);setWarmSpaces(state,[]);}return;}/* A temporary list failure cannot erase an authorized mounted view. */}
+      if(!valid())return;
+      const view=account.dataset.activeView;if(view==="documents"||view==="overview")await library.refreshMounted(signal);else if(view==="tasks")await tasks.refreshMounted(signal);
+    },
+    revoke(status){authorized=false;if(status===401)invalidateBoundSession();else revokeMountedSpace(state,id);},
+    failure(error){if(explicitSettings)showError(error,"Не удалось обновить пространство.");},
+  });return authorized&&spaceView===state&&state.loaded===id;}
+  finally{ticket.finish();}
+}
+async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLocation) {
+  const id=spaceSelect.value;
+  if(!link&&state.selected===id&&mountedAuthority(state))return refreshMountedSpace(state,preferredTeam,true);
+  mountedRefresh.cancel();const request=++state.request;state.selected=id;clearMountedSpace(state);settingsPages.setSpace(false,true);
+  if(!id){settingsPages.setSpace(false);spaceNavigation.selected();return;}
+  try{
+    const detail=await api<SpaceDetail>(`/api/spaces/${id}`);
+    if(spaceView!==state||request!==state.request)return;
+    if(!validSpaceDetail(detail,id))throw new Error("invalid-space-detail");
+    applySpaceDetail(state,detail,preferredTeam);
+    if(link&&detail.role)await library.follow(link.documentId,link.mention);
+    return Boolean(detail.role);
+  }catch(error){if(spaceView===state&&request===state.request){spaceNavigation.selected();settingsPages.setSpace(false);showError(error,"Не удалось открыть пространство.");}}
+}
 async function switchSpace(spaceID: number, view: View) {
   const state = spaceView;
   const id = String(spaceID);
   const selection = ++navigationSelection;
   if (!state || !Array.from(spaceSelect.options).some(option => option.value === id)) return;
   if (state.selected === id && (state.loaded === id || state.settings)) {
+    const target=spaceSelectionView(view,state.role,Boolean(state.settings));
+    if(!target||!mountedAuthority(state))return;
     spaceNavigation.visited(spaceID, true);
-    workspace.open(state.loaded === id || view === "settings" ? view : "settings", true);
-    return;
+    if(account.dataset.activeView!==target)workspace.open(target,true);
+    void revalidateSession();return;
   }
   const request = state.request;
   if (!await library.canLeave() || state !== spaceView || oldSelection(selection, request, state)) return;
   spaceSelect.value = id;
   library.clear();
-  const accessible = await loadSpace(state);
-  if (state !== spaceView || selection !== navigationSelection || state.request !== request + 1) return;
-  if (accessible) workspace.open(view, true);
-  else if (state.settings) workspace.open("settings", true);
+  await loadSpace(state);
+  if (state !== spaceView || selection !== navigationSelection || state.request !== request + 1 || !mountedAuthority(state)) return;
+  const target=spaceSelectionView(view,state.role,Boolean(state.settings));
+  if(target)workspace.open(target,true);
 }
 
 function oldSelection(selection: number, request: number, state: SpaceView) {
@@ -932,6 +1002,7 @@ openRegistration.addEventListener("click", () => {
 document.querySelector("#registration-back")!.addEventListener("click", () => void showLogin());
 
 onSubmit(login, async (data) => {
+  cancelSessionChecks();
   const result = await api<{ totpRequired: boolean; totpEnrollmentRequired?: boolean }>("login",
     { email: String(data.get("email")), password: String(data.get("password")), rememberMe: data.has("rememberMe") });
   if (result.totpEnrollmentRequired) {
@@ -964,6 +1035,7 @@ document.querySelector<HTMLButtonElement>("#back")!.addEventListener("click", ()
 
 async function endAccount(switching: boolean) {
   if (logout.disabled || switchAccount.disabled) return;
+  cancelSessionChecks();
   logout.disabled = switchAccount.disabled = true;
   try {
     if (!await finishAccountSession({canLeave:()=>nativeShell.available?prepareCurrentTab():library.canLeave(),prepareSessionEnd:()=>nativeShell.prepareSessionEnd(),logout:()=>api("logout",{}),sessionEnded:()=>nativeShell.sessionEnded(),onDenied:()=>{message.textContent="Не удалось сохранить все вкладки этого сервера. Завершите редактирование и повторите выход.";}})) return;
