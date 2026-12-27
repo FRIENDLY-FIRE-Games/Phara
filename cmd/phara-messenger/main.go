@@ -105,7 +105,7 @@ func run(ctx context.Context, args []string) error {
 	go hub.Run(ctx, db)
 	server := messenger.Server{Store: store, Identity: identity, Hub: hub, ReceiptKey: messenger.ReceiptKey(secret), PublicOrigin: publicOrigin, Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: ticketKeys, KeyNotAfter: ticketLimits}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: webhookKeys, KeyNotAfter: webhookLimits}}
 	// Uploads are opt-in only after verified independent DB/probe volume disk
-	// topology and a fresh schema-8 recovery point. Reads remain available.
+	// topology and a fresh schema-9 recovery point. Reads remain available.
 	if os.Getenv("PHARA_MESSENGER_ATTACHMENTS_ENABLED") == "true" && messenger.AttachmentDiskSpace() {
 		server.Attachments = messenger.AttachmentDiskSpace
 	}

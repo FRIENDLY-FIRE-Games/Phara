@@ -41,15 +41,17 @@ var (
 )
 
 type MessageAttachment struct {
-	ID          string `json:"id"`
-	Filename    string `json:"filename"`
-	Size        int    `json:"size"`
-	ContentType string `json:"contentType"`
+	ID           string `json:"id"`
+	Filename     string `json:"filename"`
+	Size         int    `json:"size"`
+	ContentType  string `json:"contentType"`
+	Presentation string `json:"presentation,omitempty"`
 }
 type attachmentUpload struct {
-	Filename    string
-	ContentType string
-	Data        []byte
+	Filename     string
+	ContentType  string
+	Data         []byte
+	Presentation string
 }
 
 // Exactly one basename, never a path. Reject controls, directional formatting,
@@ -87,7 +89,7 @@ func validateAttachmentUploads(files []attachmentUpload) (int, error) {
 	}
 	total := 0
 	for _, f := range files {
-		if len(f.Data) == 0 || !validAttachmentFilename(f.Filename) || f.ContentType != attachmentContentType(f.Data) {
+		if len(f.Data) == 0 || !validAttachmentFilename(f.Filename) || f.ContentType != attachmentContentType(f.Data) || (f.Presentation != "" && f.Presentation != imagePresentation) {
 			return 0, ErrAttachmentInput
 		}
 		if len(f.Data) > maxAttachmentFileBytes || len(f.Data) > maxAttachmentMessageBytes-total {
@@ -102,14 +104,15 @@ func attachmentRequestHash(base [32]byte, files []attachmentUpload) [32]byte {
 		return base
 	}
 	type fingerprint struct {
-		Filename    string
-		ContentType string
-		Size        int
-		Hash        [32]byte
+		Filename     string
+		ContentType  string
+		Size         int
+		Hash         [32]byte
+		Presentation string `json:",omitempty"`
 	}
 	items := make([]fingerprint, len(files))
 	for i, f := range files {
-		items[i] = fingerprint{f.Filename, f.ContentType, len(f.Data), sha256.Sum256(f.Data)}
+		items[i] = fingerprint{f.Filename, f.ContentType, len(f.Data), sha256.Sum256(f.Data), f.Presentation}
 	}
 	encoded, _ := json.Marshal(struct {
 		Message [32]byte
@@ -161,8 +164,8 @@ func reserveAttachmentQuota(ctx context.Context, tx pgx.Tx, account int64, chann
 func insertAttachments(ctx context.Context, tx pgx.Tx, channel, message string, files []attachmentUpload) ([]MessageAttachment, error) {
 	out := make([]MessageAttachment, 0, len(files))
 	for i, f := range files {
-		item := MessageAttachment{platform.RandomID(), f.Filename, len(f.Data), f.ContentType}
-		if _, err := tx.Exec(ctx, `INSERT INTO messenger_message_attachments(id,channel_id,message_id,position,filename,content_type,size,data) VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7,$8)`, item.ID, channel, message, i+1, item.Filename, item.ContentType, item.Size, f.Data); err != nil {
+		item := MessageAttachment{platform.RandomID(), f.Filename, len(f.Data), f.ContentType, f.Presentation}
+		if _, err := tx.Exec(ctx, `INSERT INTO messenger_message_attachments(id,channel_id,message_id,position,filename,content_type,size,data,presentation) VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5,$6,$7,$8,$9)`, item.ID, channel, message, i+1, item.Filename, item.ContentType, item.Size, f.Data, item.Presentation); err != nil {
 			return nil, err
 		}
 		out = append(out, item)
@@ -194,7 +197,7 @@ func (s Store) loadAttachment(ctx context.Context, cap platform.Capability, chan
 		if _, err = actionVisible(ctx, tx, cap.Subject, channel, message, access, false); err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, `SELECT id::text,filename,size,content_type,data FROM messenger_message_attachments WHERE channel_id=$1::uuid AND message_id=$2::uuid AND id=$3::uuid`, channel, message, id).Scan(&item.ID, &item.Filename, &item.Size, &item.ContentType, &data)
+		err = tx.QueryRow(ctx, `SELECT id::text,filename,size,content_type,data,presentation FROM messenger_message_attachments WHERE channel_id=$1::uuid AND message_id=$2::uuid AND id=$3::uuid`, channel, message, id).Scan(&item.ID, &item.Filename, &item.Size, &item.ContentType, &data, &item.Presentation)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errChannelNotFound
 		}
@@ -203,7 +206,7 @@ func (s Store) loadAttachment(ctx context.Context, cap platform.Capability, chan
 	if err != nil {
 		return MessageAttachment{}, nil, err
 	}
-	if item.Size < 1 || item.Size > maxAttachmentFileBytes || len(data) != item.Size || !validAttachmentFilename(item.Filename) || item.ContentType != attachmentContentType(data) {
+	if item.Size < 1 || item.Size > maxAttachmentFileBytes || len(data) != item.Size || !validAttachmentFilename(item.Filename) || item.ContentType != attachmentContentType(data) || (item.Presentation != "" && (item.Presentation != imagePresentation || (item.ContentType != "image/png" && item.ContentType != "image/jpeg"))) {
 		return MessageAttachment{}, nil, ErrAttachmentStorage
 	}
 	return item, data, nil

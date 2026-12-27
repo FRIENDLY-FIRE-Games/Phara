@@ -63,7 +63,7 @@ func parseMessageMultipart(w http.ResponseWriter, r *http.Request, boundary stri
 			part.Close()
 			continue
 		}
-		if name != "files" || len(params) != 2 || !validAttachmentFilename(params["filename"]) {
+		if (name != "files" && name != "images") || len(params) != 2 || !validAttachmentFilename(params["filename"]) {
 			return input, nil, ErrAttachmentInput
 		}
 		if len(files) >= maxAttachmentFiles {
@@ -81,7 +81,11 @@ func parseMessageMultipart(w http.ResponseWriter, r *http.Request, boundary stri
 			return input, nil, ErrAttachmentLimit
 		}
 		total += len(raw)
-		files = append(files, attachmentUpload{Filename: params["filename"], ContentType: attachmentContentType(raw), Data: raw})
+		file := attachmentUpload{Filename: params["filename"], ContentType: attachmentContentType(raw), Data: raw}
+		if name == "images" {
+			file.Presentation = imagePresentation
+		}
+		files = append(files, file)
 		part.Close()
 	}
 	if first || len(files) == 0 {

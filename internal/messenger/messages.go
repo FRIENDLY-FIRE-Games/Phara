@@ -112,7 +112,7 @@ func (a messageAccess) allows(created time.Time) bool {
 }
 
 const messageColumnsBase = `m.id::text,m.channel_id::text,m.message_seq,m.author_id,m.client_message_id::text,m.created_at,m.version,m.schema_version,m.body_json,m.plain_text,COALESCE(m.thread_root_id::text,'')`
-const messageColumns = messageColumnsBase + `,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id::text,'filename',a.filename,'size',a.size,'contentType',a.content_type) ORDER BY a.position) FROM messenger_message_attachments a WHERE a.channel_id=m.channel_id AND a.message_id=m.id),'[]'::jsonb)`
+const messageColumns = messageColumnsBase + `,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id::text,'filename',a.filename,'size',a.size,'contentType',a.content_type,'presentation',a.presentation) ORDER BY a.position) FROM messenger_message_attachments a WHERE a.channel_id=m.channel_id AND a.message_id=m.id),'[]'::jsonb)`
 
 type messageScanner interface{ Scan(...any) error }
 
@@ -240,7 +240,7 @@ func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capa
 	if !input.Reference.valid() || (input.ThreadRootID != "" && !platform.ValidID(input.ThreadRootID)) {
 		return result, ErrMessageReference
 	}
-	total, err := validateAttachmentUploads(files)
+	_, err := validateAttachmentUploads(files)
 	if err != nil {
 		return result, err
 	}
@@ -256,6 +256,29 @@ func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capa
 		return result, err
 	}
 	hash := attachmentRequestHash(messageRequestHash(body, input), files)
+	// Hash original wire bytes and presentation, not a lossy output. This
+	// keeps exact retry semantics and existing raw M008 fingerprints.
+	files, total, err := canonicalizeAttachmentImages(ctx, files)
+	if err != nil {
+		return result, err
+	}
+	// Image processing may take longer than raw upload validation; recheck
+	// online revocation after transforming pixels as well as inside the tx.
+	for _, file := range files {
+		if file.Presentation == imagePresentation {
+			if recheck == nil {
+				return result, errors.New("identity facade unavailable")
+			}
+			allowed, err := recheck.Check(ctx, ticket)
+			if err != nil {
+				return result, err
+			}
+			if !allowed || cap.ExpiresAt <= time.Now().Unix() {
+				return result, errIdentityDenied
+			}
+			break
+		}
+	}
 	ids := mentionIDs(body)
 	var found bool
 	if recheck == nil {

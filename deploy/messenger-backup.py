@@ -49,12 +49,16 @@ TABLES = ('messenger_channels','messenger_channel_members','messenger_messages',
 # Retain the exact old M007 inventory for old authenticated recovery points.
 # M008 includes attachment row/byte counts from the SAME exported snapshot.
 ATTACHMENT_COUNTS = ('messenger_message_attachments','messenger_attachment_bytes')
+IMAGE_COUNTS = ('messenger_attachment_images','messenger_attachment_image_bytes')
 def meta_expression(schema):
     require(type(schema) is int and schema>=7,'invalid messenger snapshot schema')
     counts = ["'%s',(SELECT count(*) FROM %s)" % (t,t) for t in TABLES]
     if schema>=8:
         counts += ["'messenger_message_attachments',(SELECT count(*) FROM messenger_message_attachments)",
                    "'messenger_attachment_bytes',(SELECT COALESCE(sum(size),0) FROM messenger_message_attachments)"]
+    if schema>=9:
+        counts += ["'messenger_attachment_images',(SELECT count(*) FROM messenger_message_attachments WHERE presentation='image')",
+                   "'messenger_attachment_image_bytes',(SELECT COALESCE(sum(size),0) FROM messenger_message_attachments WHERE presentation='image')"]
     return "json_build_object('serverScope',(SELECT server_scope::text FROM messenger_platform_config WHERE singleton)," \
            "'schema',(SELECT max(version) FROM messenger_schema_migrations),'postgresMajor',current_setting('server_version_num')::integer / 10000," \
            "'capturedAt',clock_timestamp(),'counts',json_build_object("+','.join(counts)+'))'
@@ -298,10 +302,14 @@ def metadata(value, scope):
     require(isinstance(value,dict) and value.get('serverScope') == scope and type(value.get('schema')) is int and value['schema']>=7 and
             type(value.get('postgresMajor')) is int and value['postgresMajor']>=17,'messenger scope/schema metadata mismatch')
     counts=value.get('counts')
-    expected=set(TABLES)|(set(ATTACHMENT_COUNTS) if value['schema']>=8 else set())
+    expected=set(TABLES)|(set(ATTACHMENT_COUNTS) if value['schema']>=8 else set())|(set(IMAGE_COUNTS) if value['schema']>=9 else set())
     require(isinstance(counts,dict) and set(counts)==expected and all(type(n) is int and n>=0 for n in counts.values()),'invalid messenger inventory')
     if value['schema']>=8:
         require(counts['messenger_message_attachments']<=512 and counts['messenger_message_attachments']<=counts['messenger_attachment_bytes']<=32<<20,'messenger attachment inventory outside recovery bound')
+    if value['schema']>=9:
+        require(counts['messenger_attachment_images']<=counts['messenger_message_attachments'] and
+                counts['messenger_attachment_images']<=counts['messenger_attachment_image_bytes']<=counts['messenger_attachment_bytes'] and
+                (counts['messenger_attachment_images']!=0 or counts['messenger_attachment_image_bytes']==0),'messenger image inventory outside recovery bound')
     stamp=datetime.fromisoformat(value['capturedAt'])
     require(stamp.tzinfo is not None,'messenger snapshot timestamp missing timezone')
     return value

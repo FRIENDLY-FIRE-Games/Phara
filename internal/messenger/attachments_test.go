@@ -24,7 +24,11 @@ func attachmentForm(t *testing.T, input string, files []attachmentUpload) ([]byt
 		t.Fatal(err)
 	}
 	for _, f := range files {
-		part, err := form.CreateFormFile("files", f.Filename)
+		name := "files"
+		if f.Presentation != "" {
+			name = f.Presentation + "s"
+		}
+		part, err := form.CreateFormFile(name, f.Filename)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,9 +110,9 @@ func TestAttachmentUnauthenticatedBeforePayload(t *testing.T) {
 }
 func TestAttachmentRequestHashAndQuotas(t *testing.T) {
 	base := sha256.Sum256([]byte("canonical message"))
-	a := attachmentUpload{"a.txt", "text/plain", []byte("abc")}
-	b := attachmentUpload{"b.txt", "text/plain", []byte("abc")}
-	c := attachmentUpload{"a.txt", "text/plain", []byte("xyz")}
+	a := attachmentUpload{"a.txt", "text/plain", []byte("abc"), ""}
+	b := attachmentUpload{"b.txt", "text/plain", []byte("abc"), ""}
+	c := attachmentUpload{"a.txt", "text/plain", []byte("xyz"), ""}
 	h := attachmentRequestHash(base, []attachmentUpload{a})
 	if h == base || h != attachmentRequestHash(base, []attachmentUpload{a}) || h == attachmentRequestHash(base, []attachmentUpload{b}) || h == attachmentRequestHash(base, []attachmentUpload{c}) || attachmentRequestHash(base, []attachmentUpload{a, b}) == attachmentRequestHash(base, []attachmentUpload{b, a}) {
 		t.Fatal("incorrect attachment hash")
