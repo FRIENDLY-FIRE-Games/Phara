@@ -31,6 +31,9 @@ var commentDraftSchema string
 //go:embed sql/version_schema_draft.sql
 var versionDraftSchema string
 
+//go:embed sql/team_template_schema_draft.sql
+var teamTemplateDraftSchema string
+
 func TestStructuralRequestDigest(t *testing.T) {
 	b := testBoard()
 	req := StructuralRequest{Operation: OperationIdentity{Protocol: SchemaVersion, BoardID: b.ID, Generation: b.Generation, BaseSeq: 0, ClientID: testID(2), OpID: testID(3)}, Changes: []StructuralChange{{Action: Created, ID: testID(4), Kind: Frame, Geometry: Geometry{Width: 100, Height: 100}}}}
@@ -112,11 +115,18 @@ func TestRepositoryHostedDraft(t *testing.T) {
         CREATE TABLE fixture_members(space_id bigint REFERENCES phara_spaces(id),account_id bigint REFERENCES phara_accounts(id),role text NOT NULL,can_manage boolean NOT NULL DEFAULT false,service_scope integer NOT NULL DEFAULT 0,PRIMARY KEY(space_id,account_id));
         INSERT INTO phara_spaces VALUES(1),(2);
         INSERT INTO phara_accounts VALUES(1,true,true),(2,true,true),(3,true,true),(4,true,true),(5,true,false),(6,false,true),(7,true,true);
-        INSERT INTO fixture_members VALUES(1,1,'editor',false,0),(1,2,'reader',false,0),(2,3,'editor',false,0),(1,4,'',true,0),(1,5,'editor',false,1),(1,6,'editor',false,0),(1,7,'editor',false,0);`)
+        INSERT INTO fixture_members VALUES(1,1,'editor',false,0),(1,2,'reader',false,0),(2,3,'editor',false,0),(1,4,'',true,0),(1,5,'editor',false,1),(1,6,'editor',false,0),(1,7,'editor',false,0);
+        CREATE TABLE phara_teams(id bigint PRIMARY KEY);
+        CREATE TABLE phara_team_members(team_id bigint REFERENCES phara_teams(id),account_id bigint REFERENCES phara_accounts(id),PRIMARY KEY(team_id,account_id));
+        CREATE TABLE phara_space_teams(space_id bigint REFERENCES phara_spaces(id),team_id bigint REFERENCES phara_teams(id),role text NOT NULL,PRIMARY KEY(space_id,team_id));
+        INSERT INTO phara_teams VALUES(1),(2);
+        INSERT INTO phara_team_members VALUES(1,1),(1,2),(1,3),(1,5),(2,7);
+        INSERT INTO phara_space_teams VALUES(1,1,'reader'),(1,2,'editor'),(2,1,'editor');`)
 	exec(repositoryDraftSchema)
 	exec(presentationDraftSchema)
 	exec(commentDraftSchema)
 	exec(versionDraftSchema)
+	exec(teamTemplateDraftSchema)
 	exec(`INSERT INTO phara_board_policy(space_id,enabled,allow_view,allow_comment,allow_edit) VALUES(1,true,true,true,true); INSERT INTO phara_board_policy(space_id) VALUES(2)`)
 	// Synthetic authorizer derives access from DB under identity/space/member
 	// locks. Production still must wire existing workspace rules, no test bypass.
@@ -301,6 +311,7 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	t.Run("persistent named versions", func(t *testing.T) { testHostedNamedVersions(t, ctx, pool, repo, b, s) })
 	t.Run("text object authority", func(t *testing.T) { testHostedTextAdmission(t, ctx, pool, repo, b, s, fresh.ID) })
 	t.Run("atomic native workflow template", func(t *testing.T) { testHostedWorkflowTemplate(t, ctx, pool, repo, s) })
+	t.Run("team template capture and current team ACL", func(t *testing.T) { testHostedTeamTemplate(t, ctx, pool, repo, s) })
 	exec(`UPDATE fixture_members SET role='reader' WHERE space_id=1 AND account_id=1`)
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrForbidden)
@@ -323,6 +334,10 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	wantErr(t, err, ErrForbidden)
 
 	exec(`UPDATE phara_board_policy SET enabled=true WHERE space_id=1; UPDATE phara_visual_boards SET generation=2 WHERE space_id=1`)
+	_, err = repo.ReadTeamTemplate(ctx, s, b.ID, b.Generation, 1, testID(970))
+	wantErr(t, err, ErrConflict)
+	_, err = repo.ReadTeamTemplate(ctx, s, b.ID, 2, 1, testID(970))
+	wantErr(t, err, ErrForbidden)
 	_, err = repo.ReadNamedVersion(ctx, s, b.ID, b.Generation, testID(350))
 	wantErr(t, err, ErrConflict)
 	priorVersion, err := repo.ReadNamedVersion(ctx, s, b.ID, 2, testID(350))
