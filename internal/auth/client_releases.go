@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,13 +19,14 @@ const maxClientReleaseBytes = 512 << 20
 var releaseHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 type clientRelease struct {
-	Platform     string `json:"platform"`
-	Version      string `json:"version"`
-	Build        int    `json:"build"`
-	Size         int64  `json:"size"`
-	SHA256       string `json:"sha256"`
-	Signature    string `json:"signature"`
-	DownloadPath string `json:"downloadPath,omitempty"`
+	Platform     string          `json:"platform"`
+	Version      string          `json:"version"`
+	Build        int             `json:"build"`
+	Size         int64           `json:"size"`
+	SHA256       string          `json:"sha256"`
+	Signature    string          `json:"signature"`
+	DownloadPath string          `json:"downloadPath,omitempty"`
+	Delta        json.RawMessage `json:"delta,omitempty"`
 }
 
 type clientReleaseCatalog struct {
@@ -51,6 +54,48 @@ func (r clientRelease) valid(platform string) bool {
 		r.DownloadPath == ""
 }
 
+// A malformed optional block map must not disable the ordinary signed release.
+// This validates bounded shape only; the updater authenticates both RSA
+// signatures, every reused block, and the final exact installer digest.
+func (r clientRelease) validatedDelta() json.RawMessage {
+	if r.Platform != "windows" || len(r.Delta) == 0 || len(r.Delta) > 14000 {
+		return nil
+	}
+	var delta struct {
+		Version   int    `json:"version"`
+		Map       string `json:"map"`
+		Signature string `json:"signature"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(r.Delta))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&delta) != nil || delta.Version != 1 || len(delta.Map) > 12288 || len(delta.Signature) > 684 {
+		return nil
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(delta.Map)
+	if err != nil || len(raw) == 0 || len(raw) > 9216 || len(raw)%36 != 0 || base64.StdEncoding.EncodeToString(raw) != delta.Map {
+		return nil
+	}
+	signature, err := base64.StdEncoding.Strict().DecodeString(delta.Signature)
+	if err != nil || (len(signature) != 256 && len(signature) != 384 && len(signature) != 512) || base64.StdEncoding.EncodeToString(signature) != delta.Signature {
+		return nil
+	}
+	var size int64
+	for i := 0; i < len(raw); i += 36 {
+		length := int64(binary.BigEndian.Uint32(raw[i : i+4]))
+		if length == 0 || length > 4<<20 || (i+36 < len(raw) && length < 2<<20) {
+			return nil
+		}
+		size += length
+	}
+	if size != r.Size {
+		return nil
+	}
+	clean, err := json.Marshal(delta)
+	if err != nil {
+		return nil
+	}
+	return clean
+}
 func readClientRelease(files fs.FS, platform string) (clientRelease, error) {
 	var release clientRelease
 	if releaseFilename(platform) == "" {
@@ -77,6 +122,7 @@ func readClientRelease(files fs.FS, platform string) (clientRelease, error) {
 	} else {
 		release = catalog.Android
 	}
+	release.Delta = release.validatedDelta()
 	if !release.valid(platform) {
 		return release, fs.ErrNotExist
 	}
