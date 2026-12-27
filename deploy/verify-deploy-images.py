@@ -21,6 +21,14 @@ RECEIPT = 'phara-deploy-identities.json'
 ARCHIVES = {'app': 'phara-image.tar.gz', 'backup': 'phara-backup-image.tar.gz'}
 REPOS = {'app': 'phara', 'backup': 'phara-backup'}
 REVISION = 'org.opencontainers.image.revision'
+OCI_MANIFEST = 'application/vnd.oci.image.manifest.v1+json'
+DOCKER_MANIFEST = 'application/vnd.docker.distribution.manifest.v2+json'
+MANIFEST_TYPES = {OCI_MANIFEST, DOCKER_MANIFEST}
+CONFIG_TYPES = {'application/vnd.oci.image.config.v1+json', 'application/vnd.docker.container.image.v1+json'}
+LAYER_TYPES = {'application/vnd.oci.image.layer.v1.tar', 'application/vnd.oci.image.layer.v1.tar+gzip',
+               'application/vnd.oci.image.layer.v1.tar+zstd', 'application/vnd.docker.image.rootfs.diff.tar',
+               'application/vnd.docker.image.rootfs.diff.tar.gzip'}
+
 HEX = re.compile(r'[0-9a-f]{64}')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
 SHA = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})')
@@ -109,11 +117,62 @@ def image_config(raw, config_name, commit, layers):
             'revision': commit, 'rootfsType': 'layers', 'diffIds': diffs}
 
 
+def descriptor(value, types):
+    require(isinstance(value, dict) and isinstance(value.get('mediaType'), str) and value['mediaType'] in types and
+            isinstance(value.get('digest'), str) and DIGEST.fullmatch(value['digest']) and
+            type(value.get('size')) is int and 0 < value['size'] <= MAX_TAR_BYTES,
+            'invalid OCI content descriptor')
+    return {key: value[key] for key in ('mediaType', 'digest', 'size')}
+
+
+def blob_path(digest):
+    return 'blobs/sha256/' + digest.removeprefix('sha256:')
+
+
+def verify_oci_manifest(index, blobs, documents, config_name, layers, tag, config_id):
+    # Old docker-save format has no OCI index. Only the exact config ID can be
+    # proven on an old/classic daemon, never a manifest ID invented from inspect.
+    if index is None:
+        require(not config_name.startswith('blobs/sha256/'), 'modern image archive lacks OCI index')
+        return None
+    require(isinstance(index, dict) and index.get('schemaVersion') == 2 and
+            isinstance(index.get('manifests'), list) and len(index['manifests']) == 1,
+            'ambiguous OCI image index')
+    selected = index['manifests'][0]
+    manifest_ref = descriptor(selected, MANIFEST_TYPES)
+    annotations = selected.get('annotations', {})
+    require(isinstance(annotations, dict), 'invalid OCI index annotations')
+    named = annotations.get('io.containerd.image.name')
+    ref = annotations.get('org.opencontainers.image.ref.name')
+    require(named is None or named in (tag, 'docker.io/library/' + tag),
+            'OCI image name differs from release tag')
+    require(ref is None or ref in (tag, tag.split(':', 1)[1]), 'OCI image ref differs from release tag')
+    name = blob_path(manifest_ref['digest'])
+    require(blobs.get(name) == manifest_ref['size'] and name in documents,
+            'OCI manifest blob missing or digest/size mismatch')
+    manifest = documents[name]
+    require(manifest.get('schemaVersion') == 2 and manifest.get('mediaType', manifest_ref['mediaType']) == manifest_ref['mediaType'] and
+            isinstance(manifest.get('layers'), list) and len(manifest['layers']) == len(layers),
+            'invalid OCI image manifest')
+    config = descriptor(manifest.get('config'), CONFIG_TYPES)
+    require(config['digest'] == config_id and blob_path(config['digest']) == config_name and
+            blobs.get(config_name) == config['size'], 'OCI manifest config differs from verified release config')
+    for layer, actual_path in zip(manifest['layers'], layers):
+        linked = descriptor(layer, LAYER_TYPES)
+        require(blob_path(linked['digest']) == canonical(actual_path) and
+                blobs.get(canonical(actual_path)) == linked['size'],
+                'OCI manifest ordered layer linkage mismatch')
+    return manifest_ref
+
+
 def derive_image(path, kind, commit, expected_sha):
     sha, count = archive_hash(path)
     require(sha == expected_sha, 'image archive digest mismatch')
     manifest = None
+    index = None
     candidates = {}
+    documents = {}
+    blobs = {}
     regular_names = set()
     seen = set()
     total = 0
@@ -136,6 +195,34 @@ def derive_image(path, kind, commit, expected_sha):
             if name == 'manifest.json':
                 require(0 < entry.size <= MAX_METADATA, 'invalid image manifest size')
                 manifest = read_json(archive.extractfile(entry).read(MAX_METADATA + 1))
+            elif name == 'index.json':
+                require(0 < entry.size <= MAX_METADATA, 'invalid OCI index size')
+                index = read_json(archive.extractfile(entry).read(MAX_METADATA + 1))
+                require(isinstance(index, dict), 'invalid OCI image index')
+            elif name.startswith('blobs/sha256/') and digest_filename(name):
+                expected = digest_filename(name)
+                digest = hashlib.sha256()
+                stream = archive.extractfile(entry)
+                raw = None
+                if 0 < entry.size <= MAX_METADATA:
+                    raw = stream.read(MAX_METADATA + 1)
+                    digest.update(raw)
+                else:
+                    while data := stream.read(CHUNK):
+                        digest.update(data)
+                require(digest.hexdigest() == expected, 'OCI blob content digest mismatch')
+                blobs[name] = entry.size
+                if raw and raw.lstrip().startswith(b'{'):
+                    try:
+                        value = read_json(raw)
+                    except (Invalid, ValueError, UnicodeError):
+                        continue
+                    if isinstance(value, dict) and 'rootfs' in value and 'config' in value:
+                        require(len(candidates) < 8, 'too many image config candidates')
+                        candidates[name] = raw
+                    if isinstance(value, dict) and 'schemaVersion' in value and 'config' in value and 'layers' in value:
+                        require(len(documents) < 8, 'too many OCI manifest candidates')
+                        documents[name] = value
             elif digest_filename(name) and 0 < entry.size <= MAX_METADATA:
                 raw = archive.extractfile(entry).read(MAX_METADATA + 1)
                 if raw.lstrip().startswith(b'{'):
@@ -156,8 +243,10 @@ def derive_image(path, kind, commit, expected_sha):
     require(config_name in candidates and isinstance(layers, list) and 1 <= len(layers) <= MAX_LAYERS and
             all(isinstance(item, str) and canonical(item) in regular_names and canonical(item) != config_name for item in layers),
             'image archive manifest/config/layers mismatch')
+    identity = image_config(candidates[config_name], config_name, commit, layers)
+    manifest_ref = verify_oci_manifest(index, blobs, documents, config_name, layers, tag, identity['id'])
     return {'archiveSha256': sha, 'archiveBytes': count, 'tag': tag,
-            'identity': image_config(candidates[config_name], config_name, commit, layers)}
+            'identity': identity, 'manifest': manifest_ref}
 
 
 def artifact_record(run, attempt, artifact, digest):
@@ -168,7 +257,7 @@ def artifact_record(run, attempt, artifact, digest):
 
 def derive(stage, commit, app_sha, backup_sha, run, attempt, artifact, digest):
     require(SHA.fullmatch(commit) and HEX.fullmatch(app_sha) and HEX.fullmatch(backup_sha), 'invalid release identity')
-    record = {'format': 1, 'sourceSha': commit, 'artifact': artifact_record(run, attempt, artifact, digest), 'images': {}}
+    record = {'format': 2, 'sourceSha': commit, 'artifact': artifact_record(run, attempt, artifact, digest), 'images': {}}
     for kind, expected in (('app', app_sha), ('backup', backup_sha)):
         record['images'][kind] = derive_image(stage / ARCHIVES[kind], kind, commit, expected)
     require(sum(v['archiveBytes'] for v in record['images'].values()) <= MAX_ARCHIVE, 'image pair exceeds archive limit')
@@ -181,14 +270,14 @@ def verified_receipt(stage, commit):
     raw = regular(stage / RECEIPT, MAX_METADATA).read_bytes()
     receipt = read_json(raw)
     require(isinstance(receipt, dict) and set(receipt) == {'format', 'sourceSha', 'artifact', 'images'} and
-            type(receipt['format']) is int and receipt['format'] == 1 and receipt['sourceSha'] == commit and
+            type(receipt['format']) is int and receipt['format'] == 2 and receipt['sourceSha'] == commit and
             isinstance(receipt['artifact'], dict) and isinstance(receipt['images'], dict) and
             set(receipt['images']) == set(ARCHIVES), 'invalid release image identity receipt')
     art = receipt['artifact']
     require(set(art) == {'run', 'buildAttempt', 'id', 'sha256'} and
             art == artifact_record(art['run'], art['buildAttempt'], art['id'], art['sha256']), 'invalid receipt artifact')
     for kind, record in receipt['images'].items():
-        require(isinstance(record, dict) and set(record) == {'archiveSha256', 'archiveBytes', 'tag', 'identity'} and
+        require(isinstance(record, dict) and set(record) == {'archiveSha256', 'archiveBytes', 'tag', 'identity', 'manifest'} and
                 record['tag'] == REPOS[kind] + ':' + commit and isinstance(record['archiveSha256'], str) and
                 HEX.fullmatch(record['archiveSha256']) and type(record['archiveBytes']) is int and
                 0 < record['archiveBytes'] <= MAX_ARCHIVE and isinstance(record['identity'], dict), 'invalid receipt image')
@@ -199,6 +288,9 @@ def verified_receipt(stage, commit):
                 isinstance(identity['id'], str) and DIGEST.fullmatch(identity['id']) and
                 isinstance(identity['diffIds'], list) and 1 <= len(identity['diffIds']) <= MAX_LAYERS and
                 all(isinstance(x, str) and DIGEST.fullmatch(x) for x in identity['diffIds']), 'invalid receipt config identity')
+        if record['manifest'] is not None:
+            require(record['manifest'] == descriptor(record['manifest'], MANIFEST_TYPES) and
+                    record['manifest']['digest'] != identity['id'], 'invalid receipt manifest identity')
         # Verify the original transported archive bytes on VPS; no decompression
         # and no Docker load are needed when the content-addressed image matches.
         require(archive_hash(stage / ARCHIVES[kind]) == (record['archiveSha256'], record['archiveBytes']),
@@ -220,6 +312,28 @@ def inspect_image(tag, runner=subprocess.run):
     return None
 
 
+def matches_identity(record, actual, runner=subprocess.run):
+    expected = record['identity']
+    # Docker's classic image store uses the exact immutable config digest.
+    if actual == expected:
+        return True
+    # Docker 29's containerd image store uses the OCI manifest digest instead.
+    # This is not a fallback to similar fields: the manifest's exact bytes were
+    # authenticated from the archive and linked to this config and ordered layers.
+    manifest = record['manifest']
+    if manifest is None or actual != {**expected, 'id': manifest['digest']}:
+        return False
+    result = runner(['docker', 'image', 'inspect', '--format', '{{json .Descriptor}}', record['tag']],
+                    capture_output=True, timeout=30)
+    if result.returncode != 0 or not 0 < len(result.stdout) <= MAX_METADATA:
+        return False
+    try:
+        # Descriptor is corroboration only, never the trusted source of the ID.
+        return descriptor(read_json(result.stdout), MANIFEST_TYPES) == manifest
+    except (Invalid, ValueError, TypeError):
+        return False
+
+
 def ensure(stage, commit, runner=subprocess.run):
     records = verified_receipt(stage, commit)
     missing = []
@@ -231,14 +345,14 @@ def ensure(stage, commit, runner=subprocess.run):
         if actual is None:
             missing.append(kind)
         else:
-            require(actual == record['identity'], 'existing deployment image identity mismatch')
+            require(matches_identity(record, actual, runner), 'existing deployment image identity mismatch')
     for kind in missing:
         print('Loading verified ' + kind + ' image')
         result = runner(['docker', 'image', 'load', '--input', str(stage / ARCHIVES[kind])], capture_output=True, timeout=600)
         require(result.returncode == 0, 'verified image load failed')
     for kind in ARCHIVES:
         record = records[kind]
-        require(inspect_image(record['tag'], runner) == record['identity'], 'final deployment image identity mismatch')
+        require(matches_identity(record, inspect_image(record['tag'], runner), runner), 'final deployment image identity mismatch')
         if kind not in missing:
             print('Reusing exact verified ' + kind + ' image')
 
