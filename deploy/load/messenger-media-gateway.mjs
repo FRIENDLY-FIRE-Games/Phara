@@ -5,6 +5,7 @@ import {randomUUID} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {chromium} from "playwright-core";
 import {summarize,samplesDelta} from "./messenger-media-metrics.mjs";
+import {installFixtureICEGuard} from "./messenger-media-ice-policy.mjs";
 
 const origin=process.env.PHARA_MEDIA_TEST_URL;
 if(process.env.GITHUB_ACTIONS!=="true"||process.env.PHARA_MEDIA_COMPOSE_FIXTURE!=="1"||origin!=="http://127.0.0.1:19081")throw Error("explicit isolated Compose media fixture required");
@@ -25,12 +26,10 @@ try{
  async function actor(token){
   const ctx=await browser.newContext({viewport:{width:640,height:480},serviceWorkers:"block",permissions:[]});await ctx.addCookies([{name:"phara_session",value:token,url:origin,httpOnly:true,sameSite:"Strict"}]);
   const page=await ctx.newPage();page.on("pageerror",()=>errors++);page.setDefaultTimeout(20000);
-  await page.addInitScript(({forceRelay})=>{
+  await page.addInitScript(installFixtureICEGuard,forceRelay);
+  await page.addInitScript(()=>{
    window.__fixtureCaptureAttempts=0;const media=navigator.mediaDevices;if(media){for(const k of ["getUserMedia","getDisplayMedia"])if(typeof media[k]==="function")Object.defineProperty(media,k,{configurable:true,value:()=>{window.__fixtureCaptureAttempts++;return Promise.reject(new Error("real-device-capture-forbidden"));}});}
-   const Native=window.RTCPeerConnection;window.__fixtureRTC=[];
-   window.RTCPeerConnection=new Proxy(Native,{construct(target,args){const config=args[0]||{};const pc=Reflect.construct(target,[forceRelay?{...config,iceTransportPolicy:"relay"}:config]);window.__fixtureRTC.push(pc);
-    if(forceRelay){const original=pc.setConfiguration.bind(pc);pc.setConfiguration=c=>original({...c,iceTransportPolicy:"relay"});}return pc;}});
-  },{forceRelay});
+  });
   await ctx.route("**/*",route=>{const url=new URL(route.request().url());if(url.origin!==origin)return route.abort();if(url.pathname==="/__media_fixture__")return route.fulfill({contentType:"text/html",body:'<!doctype html><meta charset="utf-8"><title>Synthetic fixture</title><script src="/__media_fixture__.js"></script>'});if(url.pathname==="/__media_fixture__.js")return route.fulfill({contentType:"text/javascript",body:script});return route.continue();});
   await page.goto(origin+"/__media_fixture__");await page.waitForFunction(()=>!!window.mediaFixture);
   const identity=await page.evaluate(()=>mediaFixture.init());return{ctx,page,accountId:identity.accountId};
@@ -73,7 +72,7 @@ try{
  stage="measure actual RTP and selected ICE transport";
  await sleep(2000);const first=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.stats())));const at=performance.now();const [activeText]=await Promise.all([textProbe("media"),sleep(seconds*1000)]);requireOK(activeText.errors===0,"text probe during media failed");
  const last=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.stats()))),elapsed=performance.now()-at,deltas=last.map((x,i)=>samplesDelta(first[i],x,elapsed));
- requireOK(last.every(x=>!x.heartbeatError&&!x.disconnected&&x.captureAttempts===0&&x.pairs.length>0),"actual connection/state/no device access");
+ requireOK(last.every(x=>!x.heartbeatError&&!x.disconnected&&x.captureAttempts===0&&x.pairs.length>0&&x.pairs.every(p=>p.remoteLoopback===true)),"actual connection/state/no device access/literal SFU remote address");
  requireOK(deltas.every(x=>x.audioPackets>0&&x.audioOutBytes>0),"actual flowing audio RTP both directions");
  if(mode==="av")requireOK(deltas.every(x=>x.videoFrames>0&&x.videoInBytes>0&&x.videoOutBytes>0),"actual flowing video decoded");
  if(forceRelay)requireOK(last.every(x=>x.pairs.every(p=>p.local==="relay")),"forced relay selected candidate required");
