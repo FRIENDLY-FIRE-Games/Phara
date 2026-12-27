@@ -79,6 +79,7 @@ button.messenger-quiet:hover{background:var(--raised);}
 #messenger-channel-detail:not([hidden]){min-height:0;}
 .messenger-chat-host{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;position:relative;overflow:hidden;}
 .messenger-chat-status{display:flex;align-items:center;justify-content:space-between;gap:.45rem;padding:.28rem .8rem;flex:none;color:var(--muted);font-size:.77rem;min-height:1.9rem;}
+.messenger-chat-status:has(.messenger-chat-connection.visually-hidden):not(:has(.messenger-chat-small:not([hidden]))){padding:0;min-height:0;gap:0;}
 .messenger-chat-small{border:0;background:transparent;color:var(--accent-hover);font-size:.82rem;padding:.22rem .45rem;min-height:1.8rem;}
 .messenger-timeline{flex:1;min-height:0;overflow:auto;overflow-anchor:none;scrollbar-width:thin;padding-inline:clamp(.65rem,2.3vw,1.8rem);}
 .messenger-timeline-spacer{height:0;pointer-events:none;}
