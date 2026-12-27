@@ -81,39 +81,42 @@ PY
 messenger_attachment_disk_preflight() {
   local db probe view paths_raw image revision identity image_id cid mounts operation result rc=0
   local -a paths
+  # Only fixed diagnostic codes; never print inspected metadata or env values.
   view='{{json .Driver}} {{json .Options}} {{json .Name}} {{json (index .Labels "com.docker.compose.project")}} {{json .Mountpoint}}'
-  db=$(docker volume inspect --format "$view" phara_messenger-postgres-data) || return 1
-  probe=$(docker volume inspect --format "$view" phara_messenger-attachment-space-probe) || return 1
+  db=$(docker volume inspect --format "$view" phara_messenger-postgres-data) || { printf '%s\n' 'Attachment preflight: db-volume-inspect' >&2; return 1; }
+  probe=$(docker volume inspect --format "$view" phara_messenger-attachment-space-probe) || { printf '%s\n' 'Attachment preflight: probe-volume-inspect' >&2; return 1; }
   paths_raw=$(python3 -I - "$db" "$probe" <<'PYTHON'
 import json,posixpath,re,sys
 try:
-    parser=json.JSONDecoder(); paths=[]
+    parser=json.JSONDecoder(); paths=[]; reason='volume-metadata'
     for raw,expected in zip(sys.argv[1:],('phara_messenger-postgres-data','phara_messenger-attachment-space-probe'),strict=True):
         fields=[]
         for _ in range(5):
             value,end=parser.raw_decode(raw.lstrip()); raw=raw.lstrip()[end:];fields.append(value)
         driver,options,name,project,path=fields
+        reason='volume-metadata'
         if raw.strip() or driver!='local' or options not in (None,{}) or name!=expected or project!='phara' or not isinstance(path,str) or not re.fullmatch(r'/[A-Za-z0-9_./-]+',path) or any(p in ('','.', '..') for p in path.split('/')[1:]) or posixpath.normpath(path)!=path or not path.endswith('/volumes/'+expected+'/_data') or path.endswith('/'):raise ValueError()
         paths.append(path)
+    reason='volume-parent'
     if paths[0].rsplit('/',2)[0]!=paths[1].rsplit('/',2)[0]:raise ValueError()
     sys.stdout.buffer.write(('\n'.join(paths)+'\n').encode('ascii'))
 except (ValueError,TypeError):
-    sys.exit(1)
+    print('Attachment preflight: '+reason,file=sys.stderr);sys.exit(1)
 PYTHON
   ) || return 1
   mapfile -t paths <<< "$paths_raw"
-  [[ ${#paths[@]} == 2 ]] || return 1
+  [[ ${#paths[@]} == 2 ]] || { printf '%s\n' 'Attachment preflight: volume-path-count' >&2; return 1; }
   # Pin the already-installed active recovery tool by exact revision and image
   # ID; never use a tag selected by inherited shell state, never pull an image.
-  messenger_private_file .messenger.release || return 1
+  messenger_private_file .messenger.release || { printf '%s\n' 'Attachment preflight: release-marker' >&2; return 1; }
   revision=$(<.messenger.release)
-  [[ "$revision" =~ ^phara:([0-9a-f]{40}|[0-9a-f]{64})$ ]] || return 1
+  [[ "$revision" =~ ^phara:([0-9a-f]{40}|[0-9a-f]{64})$ ]] || { printf '%s\n' 'Attachment preflight: release-revision' >&2; return 1; }
   revision=${revision#phara:}
-  image=$(sed -n 's/^PHARA_MESSENGER_BACKUP_IMAGE=//p' .env) || return 1
-  [[ "$image" == "phara-backup:$revision" ]] || return 1
-  identity=$(docker image inspect --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{.Architecture}}:{{.Config.User}}' "$image") || return 1
+  image=$(sed -n 's/^PHARA_MESSENGER_BACKUP_IMAGE=//p' .env) || { printf '%s\n' 'Attachment preflight: backup-image-config' >&2; return 1; }
+  [[ "$image" == "phara-backup:$revision" ]] || { printf '%s\n' 'Attachment preflight: backup-image-tag' >&2; return 1; }
+  identity=$(docker image inspect --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{.Architecture}}:{{.Config.User}}' "$image") || { printf '%s\n' 'Attachment preflight: backup-image-inspect' >&2; return 1; }
   image_id=${identity%% *}
-  [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ && "$identity" == "$image_id $revision amd64:10001:10001" ]] || return 1
+  [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ && "$identity" == "$image_id $revision amd64:10001:10001" ]] || { printf '%s\n' 'Attachment preflight: backup-image-identity' >&2; return 1; }
   operation=$(cat <<'PYTHON'
 import os,stat,sys
 try:
@@ -124,20 +127,36 @@ try:
     # read-only mounts; reject symlink redirection or unexpected mount topology.
     # A filesystem-relative root differing from that absolute path is ambiguous
     # without privileged host traversal and therefore fails closed.
+    reason='mountinfo-read'
     with open('/proc/self/mountinfo',encoding='ascii') as handle: info=[line.split() for line in handle]
     roots=[];devices=[]
     for target,name,source in zip(targets,names,sys.argv[1:],strict=True):
+        reason='mount-record'
         records=[row for row in info if row[4]==target]
         if len(records)!=1 or any(row[4].startswith(target+'/') for row in info):raise ValueError()
-        row=records[0];root=row[3];actual=os.lstat(target)
-        if not stat.S_ISDIR(actual.st_mode) or os.path.realpath(target)!=target or 'ro' not in row[5].split(',') or not root.endswith('/volumes/'+name+'/_data') or root!=source or row[2]!=f'{os.major(actual.st_dev)}:{os.minor(actual.st_dev)}':raise ValueError()
+        row=records[0];root=row[3];reason='mount-root-stat';actual=os.lstat(target)
+        reason='mount-target'
+        if not stat.S_ISDIR(actual.st_mode) or os.path.realpath(target)!=target:raise ValueError()
+        reason='mount-readonly'
+        if 'ro' not in row[5].split(','):raise ValueError()
+        reason='mount-source-suffix'
+        if not root.endswith('/volumes/'+name+'/_data'):raise ValueError()
+        reason='mount-source-root'
+        if root!=source:raise ValueError()
+        reason='mount-device'
+        if row[2]!=f'{os.major(actual.st_dev)}:{os.minor(actual.st_dev)}':raise ValueError()
         roots.append(root.rsplit('/',2)[0]);devices.append(actual.st_dev)
+    reason='mount-common-device'
     if roots[0]!=roots[1] or devices[0]!=devices[1]:raise ValueError()
+    reason='mount-statvfs'
     fs=os.statvfs(targets[1])
-    if not fs.f_flag & os.ST_RDONLY or fs.f_bavail*fs.f_frsize < (1<<30)+2*(8<<20)*4:raise ValueError()
+    reason='mount-statvfs-readonly'
+    if not fs.f_flag & os.ST_RDONLY:raise ValueError()
+    reason='mount-free-reserve'
+    if fs.f_bavail*fs.f_frsize < (1<<30)+2*(8<<20)*4:raise ValueError()
     print('verified')
 except (OSError,ValueError,TypeError,IndexError):
-    sys.exit(1)
+    print('Attachment preflight: '+reason,file=sys.stderr);sys.exit(1)
 PYTHON
   ) || return 1
   # The backup image inherits PostgreSQL's VOLUME at this exact destination;
@@ -146,9 +165,9 @@ PYTHON
     --security-opt no-new-privileges --pids-limit 16 --memory 64m --memory-swap 64m --cpus 0.25 \
     --mount "type=bind,source=${paths[0]},target=/var/lib/postgresql/data,readonly,bind-recursive=disabled" \
     --mount "type=bind,source=${paths[1]},target=/run/phara-volume-probe,readonly,bind-recursive=disabled" \
-    --entrypoint /usr/bin/python3 "$image_id" -I -B -c "$operation" "${paths[@]}") || return 1
-  [[ "$cid" =~ ^[0-9a-f]{64}$ ]] || return 1
-  mounts=$(docker container inspect --format '{{json .Mounts}}' "$cid") || rc=1
+    --entrypoint /usr/bin/python3 "$image_id" -I -B -c "$operation" "${paths[@]}") || { printf '%s\n' 'Attachment preflight: container-create' >&2; return 1; }
+  [[ "$cid" =~ ^[0-9a-f]{64}$ ]] || { printf '%s\n' 'Attachment preflight: container-id' >&2; return 1; }
+  mounts=$(docker container inspect --format '{{json .Mounts}}' "$cid") || { printf '%s\n' 'Attachment preflight: container-mount-inspect' >&2; rc=1; }
   if [[ "$rc" == 0 ]]; then
     python3 -I - "$mounts" "${paths[@]}" <<'PYTHON' || rc=1
 import json,sys
@@ -159,17 +178,17 @@ try:
         if row.get('Type')!='bind' or row.get('RW') is not False or row.get('Propagation')!='rprivate' or expected.pop(row.get('Destination'),None)!=row.get('Source'):raise ValueError()
     if expected:raise ValueError()
 except (ValueError,TypeError,AttributeError):
-    sys.exit(1)
+    print('Attachment preflight: container-mount-identity',file=sys.stderr);sys.exit(1)
 PYTHON
   fi
   if [[ "$rc" == 0 ]]; then
     # Preserve the exact trailing newline using a sentinel, and reject any
     # unexpected stdout. stderr is not data; report the generic gate failure.
-    result=$(timeout --signal=TERM --kill-after=5s 20s docker start --attach "$cid" && printf '.') || rc=1
-    [[ "$result" == $'verified\n.' ]] || rc=1
+    result=$(timeout --signal=TERM --kill-after=5s 20s docker start --attach "$cid" && printf '.') || { printf '%s\n' 'Attachment preflight: container-start-or-probe' >&2; rc=1; }
+    [[ "$result" == $'verified\n.' ]] || { printf '%s\n' 'Attachment preflight: container-output' >&2; rc=1; }
   fi
   # Only the newly-created ephemeral container; bind data never removed.
-  docker rm --force --volumes "$cid" >/dev/null || rc=1
+  docker rm --force --volumes "$cid" >/dev/null || { printf '%s\n' 'Attachment preflight: container-cleanup' >&2; rc=1; }
   [[ "$rc" == 0 ]]
 }
 messenger_compose_setup() {
