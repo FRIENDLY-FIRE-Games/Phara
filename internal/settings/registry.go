@@ -96,6 +96,7 @@ func registry() []Field {
 		profileText("profile.team", "Команда", "Описание команды в профиле, не роль или членство.", 0, 100),
 		profileText("profile.bio", "О себе", "Описание профиля.", 0, 500),
 		profileText("profile.status", "Статус", "Краткий текст текущего статуса.", 0, 100),
+		enumField("profile.availability", "profile", "Доступность", "Ручной статус доступности, не фактическое присутствие или управление звонками.", Profile, "", []string{"", "available", "away", "busy", "offline"}, false, false, Ordinary),
 		profileText("profile.work-email", "Рабочий email", "Рабочий контакт; identity API проверяет формат и видимость.", 0, 254),
 		profileText("profile.work-phone", "Рабочий телефон", "Рабочий контакт, скрыт до явного согласия.", 0, 48),
 		profileText("profile.work-messenger", "Рабочий мессенджер", "Текстовый рабочий контакт, не внешний запрос.", 0, 120),

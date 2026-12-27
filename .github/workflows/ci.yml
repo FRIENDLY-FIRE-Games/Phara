@@ -113,6 +113,7 @@ jobs:
           source deploy/load/self-hosted-go-cache.sh
           phara_go_build "$legacy_dir" --platform linux/amd64 --tag phara:legacy
           docker build --file deploy/backup.Dockerfile --tag phara-backup:ci .
+          timeout --signal=TERM --kill-after=15s 5m bash deploy/load/messenger-attachment-recovery.sh
           # A disposable HTTP S3-compatible implementation exercises the real AWS CLI path.
           docker run -d --name phara-s3-ci -p 127.0.0.1:19090:9090 \
             adobe/s3mock@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
@@ -178,7 +179,7 @@ jobs:
           docker run -d --name phara-workspace-ci --network host \
             -v "$fixture_dir/restore-data:/var/lib/phara" \
             -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TASKS_ENABLED=1 \
-            -e PHARA_ADDR=127.0.0.1:8081 -e PHARA_BASE_URL=http://127.0.0.1:8081 phara:ci serve
+            -e PHARA_PROFILE_DETAILS_ENABLED=1 -e PHARA_ADDR=127.0.0.1:8081 -e PHARA_BASE_URL=http://127.0.0.1:8081 phara:ci serve
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8081/readyz >/dev/null; then break; fi
             sleep 1
@@ -240,6 +241,7 @@ jobs:
           PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-actions.mjs
           node deploy/load/messenger-actions-component.mjs
           PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-voice-ui.mjs
+          PHARA_MESSENGER_STATIC_DIST="$fixture_dir/launcher-dist" node deploy/load/messenger-attachments-ui.mjs
 
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/collaboration.mjs
@@ -329,6 +331,9 @@ jobs:
 
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/profile-identity.mjs
+
+          PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+            node deploy/load/profile-details.mjs
 
       - name: Account registration and recovery on fresh fixture
         run: python3 -B deploy/load/accounts.py

@@ -5,6 +5,8 @@ import {setupPersonalCLIConnections} from "./personal-cli-connections.js";
 import {setupVoicePreferencesSettings} from "./voice-preferences-settings.js";
 import {accountView,hasMessengerReturn,writeAccountRoute,messengerReturnRoute,finishAccountSession} from "./account-chrome.js";
 import { setupProfileIdentity } from "./profile-identity.js";
+import {makeProfileDetailsDraftAPI,verifiedProfileDetailsScope} from "./profile-details-draft-api.js";
+import {mountProfileDetailsDraft} from "./profile-details-draft.js";
 import {installLiveAccountPanels} from "./live-account-panels.js";
 import {setupDeviceShortcutSettings} from "./device-shortcut-settings.js";
 import {mountLiveAccountOverlay} from "./live-account-overlay.js";
@@ -38,6 +40,7 @@ const readiness = document.querySelector<HTMLElement>("#status")!;
 const bootShell = document.querySelector<HTMLElement>("#boot-shell")!;
 const bootRetry = document.querySelector<HTMLElement>("#boot-retry")!;
 let confirmedAccount: number | undefined;
+let profileDetailsScope: string | undefined;
 let verifiedSession = false, verifiedAdmin = false;
 let restoringWorkspace = false;
 let sessionEpoch = 0;
@@ -131,7 +134,7 @@ function show(view: HTMLElement) {
     sessionEpoch++;
     mountedRefresh.cancel();
     cancelSessionChecks();
-    confirmedAccount = undefined;
+    confirmedAccount = undefined; profileDetailsScope = undefined;
     verifiedSession = false; verifiedAdmin = false;
     serviceLauncher.clear();
     restoringWorkspace = false;
@@ -139,7 +142,7 @@ function show(view: HTMLElement) {
     liveSettings.clear();currentSessionSettings.clear();
     settingsPages.clear();
     shortcutSettings.clear();voicePreferences.clear();inboxPreference.clear();personalCLI.clear();chatPreferences.clear();
-    profileIdentity.clear();
+    profileIdentity.clear();profileDetails.clear();
     sidebarLayout.clear();panelLayoutReset.clear();
     workspace.identity("");workspace.space();
     workspace.setAdmin(false);
@@ -226,7 +229,7 @@ const workspace = setupWorkspaceView(view => {
   returnMessenger.hidden = !hasMessengerReturn(location.search) || !["profile","account-settings","appearance","system-console"].includes(view);
   if (view === "launcher") serviceLauncher.refresh(); else serviceLauncher.clear();
   if (view === "account-settings") {clientUpdates.openSettings();personalCLI.refreshIfOpen();} else personalCLI.cancel();
-  if (view === "profile") profileIdentity.open();
+  if (view === "profile") {profileIdentity.open();void profileDetails.open();} else profileDetails.clear();
   if (view === "appearance") settingsPages.openAppearance();else settingsPages.cancelAppearanceTransfer();
   if (view === "system-console") settingsPages.openConsole();else settingsPages.closeConsole();
   const warmTaskAuthority=view==="tasks"&&!restoringWorkspace&&spaceView?.loaded?mountedAuthority(spaceView):undefined;
@@ -275,6 +278,8 @@ async function loadAdminOverview(route:"/api/auth/admin/overview"|"/api/messenge
 }
 const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"),()=>loadAdminOverview("/api/auth/admin/overview"),()=>loadAdminOverview("/api/messenger/v1/admin/overview"),()=>serverAudit.leave());
 const profileIdentity = setupProfileIdentity(api,()=>void revalidateSession());
+const memberProfileHost=document.createElement("div");teamMembers.after(memberProfileHost);
+const profileDetails=mountProfileDetailsDraft(accountPanels.profile,memberProfileHost,makeProfileDetailsDraftAPI(()=>verifiedSession&&confirmedAccount&&profileDetailsScope&&!account.hidden?{accountId:confirmedAccount,serverScope:profileDetailsScope,epoch:sessionEpoch,origin:location.origin}:undefined,invalidateBoundSession));
 const shortcutSettings=setupDeviceShortcutSettings(accountPanels.shortcuts);
 const voicePreferences=setupVoicePreferencesSettings(accountPanels.voice,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
 const personalCLI=setupPersonalCLIConnections(accountPanels.security,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
@@ -284,7 +289,7 @@ const chatPreferences=setupChatPreferences(accountPanels.chat,()=>verifiedSessio
 });
 const callDevices=setupCallDeviceSettings(accountPanels.devices,()=>undefined);
 const currentSessionSettings=setupCurrentSessionSettings(accountPanels.security,()=>verifiedSession&&!account.hidden?confirmedAccount:undefined,()=>void revalidateSession());
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="security")currentSessionSettings.clear();if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{currentSessionSettings.clear();voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();},onSelect:panel=>{if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security"){personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance")settingsPages.cancelAppearanceTransfer();if(panel==="profile")profileIdentity.open();else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else {personalCLI.open();currentSessionSettings.open();}}});
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="profile")profileDetails.clear();if(panel==="security")currentSessionSettings.clear();if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{profileDetails.clear();if(account.dataset.activeView==="profile"&&verifiedSession)void profileDetails.open();currentSessionSettings.clear();voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();},onSelect:panel=>{if(panel!=="profile")profileDetails.clear();if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security"){personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance")settingsPages.cancelAppearanceTransfer();if(panel==="profile"){profileIdentity.open();void profileDetails.open();}else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else {personalCLI.open();currentSessionSettings.open();}}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const panelLayoutActor=()=>verifiedSession&&!account.hidden&&account.dataset.activeView!=="launcher"&&account.dataset.activeView!=="system-console"?confirmedAccount:undefined;
@@ -357,11 +362,13 @@ function invalidateBoundSession(){
 }
 async function revalidateSession() {
   if (account.hidden || !verifiedSession) return;
+  profileDetails.closeMember();
   const controller=sessionChecks.begin();if(!controller)return;
   const expected = confirmedAccount, epoch = sessionEpoch, state=spaceView;
   try {
-    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean}>("session",undefined,"GET",controller.signal);
+    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown}>("session",undefined,"GET",controller.signal);
     if (controller.signal.aborted||epoch !== sessionEpoch || account.hidden) return;
+    if(verifiedProfileDetailsScope(session.profileDetailsScope)!==profileDetailsScope){profileDetails.clear();show(login);window.location.reload();return;}
     if(session.accountId!==expected || typeof session.admin!=="boolean" || serverConsoleAllowed(session)!==verifiedAdmin || (state&&spaceView===state&&session.admin!==state.admin)){
       // Account or administrative authority changed: scrub old private route,
       // including console, and re-enter only through a newly verified boot.
@@ -419,7 +426,7 @@ function rememberWorkspace() {
 window.addEventListener("focus", () => void revalidateSession());
 window.addEventListener("online", () => { if (!bootShell.hidden) void start(); else void revalidateSession(); });
 window.addEventListener("pagehide", event => {
-  mountedRefresh.cancel();cancelSessionChecks();rememberWorkspace();
+  profileDetails.clear();mountedRefresh.cancel();cancelSessionChecks();rememberWorkspace();
   // BFCache retains a live DOM. Never flash the prior user's private view on
   // a back/forward navigation before the cookie is validated again.
   if (event.persisted && verifiedSession) { account.hidden = true; bootShell.hidden = false; }
@@ -484,13 +491,14 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 }
 
 async function loadAccount() {
-  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile }>("session");
+  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown }>("session");
   if (recoveryToken || activationToken) return;
   sessionEpoch++;
   mountedRefresh.cancel();cancelSessionChecks();
   serviceLauncher.clear();
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
+  profileDetails.clear();profileDetailsScope=verifiedProfileDetailsScope(session.profileDetailsScope);
   bindNativeAccount(session.accountId);
   shortcutSettings.show(session.accountId);
   inboxPreference.show(session.accountId);
@@ -833,7 +841,7 @@ async function loadTeamRoster(state: TeamView) {
   const request = ++state.rosterRequest;
   const team = state.teams.find(item => item.id === Number(teamSelect.value));
   teamRoster.hidden = true;
-  teamMembers.replaceChildren();
+  profileDetails.closeMember();teamMembers.replaceChildren();
   if (!team?.canManage) return;
   const route = `teams/${team.id}/members`;
   try {
@@ -851,6 +859,7 @@ async function loadTeamRoster(state: TeamView) {
         row.append(teamAction(state, team, "Исключить",
           () => api(`${route}/${member.id}`, undefined, "DELETE")));
       }
+      if(profileDetails.available()){const open=document.createElement("button");open.type="button";open.className="button-quiet";open.textContent="Рабочий профиль";open.addEventListener("click",()=>{if(teamView===state&&request===state.rosterRequest&&!teamRoster.hidden)void profileDetails.openMember(member.id,member.email);});row.append(open);}
       teamMembers.append(row);
     }
     teamRoster.hidden = false;
