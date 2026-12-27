@@ -40,6 +40,10 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
                 <label data-settings-search-description="Сократить декоративные переходы и плавную прокрутку"><input id="motion-reduced" type="checkbox" disabled> Уменьшать анимации на этом устройстве</label>
                 <p class="muted">Системная настройка уменьшения движения всегда учитывается. Загрузка, прогресс и действия остаются доступны.</p>
                 <p id="motion-effective" class="muted"></p><p id="motion-status" role="status" class="muted"></p><button id="motion-reset" type="button" class="button-quiet" disabled>Сбросить настройку анимаций</button>
+              </section><section class="surface" aria-label="Размер основного текста"><h2>Размер основного текста</h2>
+                <label data-settings-search-description="Размер текста документов, описаний задач, комментариев и сообщений">Размер текста в содержимом<select id="content-text-size" disabled><option value="normal">Обычный (100%)</option><option value="large">Крупный (115%)</option><option value="extra-large">Очень крупный (130%)</option></select></label>
+                <p class="muted">Изменяет основной текст в документах, описаниях задач, комментариях и чате. Заголовки, кнопки и панели остаются прежними. Масштаб системы и браузера не меняется.</p>
+                <p id="content-text-status" role="status" class="muted"></p><button id="content-text-reset" type="button" class="button-quiet" disabled>Сбросить размер текста</button>
               </section>
             </section>
 <section id="shortcuts-view" class="standalone-view personal-view" hidden>

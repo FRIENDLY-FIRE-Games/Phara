@@ -10,6 +10,11 @@ export function themeStorageKey(origin:string,accountId?:number):string|undefine
 export function motionStorageKey(origin:string,accountId?:number):string|undefined{const scope=appearanceScope(origin,accountId);return scope?`phara:appearance-motion:v1:${scope}`:undefined;}
 export function readReducedMotion(storage:Pick<Storage,"getItem">,key:string){try{return storage.getItem(key)==="reduced";}catch{return false;}}
 export const effectiveReducedMotion=(local:boolean,system:boolean)=>local||system;
+export type ContentTextSize="normal"|"large"|"extra-large";
+export const defaultContentTextSize:ContentTextSize="normal";
+export const isContentTextSize=(value:unknown):value is ContentTextSize=>value==="normal"||value==="large"||value==="extra-large";
+export function contentTextStorageKey(origin:string,accountId?:number):string|undefined{const scope=appearanceScope(origin,accountId);return scope?`phara:appearance-content-size:v1:${scope}`:undefined;}
+export function readContentTextSize(storage:Pick<Storage,"getItem">,key:string):ContentTextSize{try{const value=storage.getItem(key);if(isContentTextSize(value))return value;}catch{}return defaultContentTextSize;}
 export function readTheme(storage:Pick<Storage,"getItem">,key:string):Theme{
  try{const value=storage.getItem(key);if(isTheme(value))return value;}catch{}return defaultTheme;
 }
