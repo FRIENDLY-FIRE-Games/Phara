@@ -14,16 +14,16 @@ const sha="b".repeat(40),previous="a".repeat(40),cert="c".repeat(64),repo="FRIEN
 const hash=b=>createHash("sha256").update(b).digest("hex");
 const raw=(file,status="M",oldMode="100644",newMode="100644")=>Buffer.from(`:${oldMode} ${newMode} 1234567 abcdef0 ${status}\0${file}\0`);
 function fixture(){
- const inputs={event:"workflow_run",sha,repo,key,mode:"0",cert},catalog={},sumLines=[],files=new Map(),assets=[];
+ const inputs={event:"workflow_run",sha,repo,repoId:"1480755663",key,mode:"0",cert},catalog={},sumLines=[],files=new Map(),assets=[];
  const asset=(name,bytes)=>{const a={id:assets.length+1,name,size:bytes.length,state:"uploaded",digest:`sha256:${hash(bytes)}`};assets.push(a);files.set(a.id,bytes);};
  for(const [platform,name] of [["windows","Phara-Setup.exe"],["android","Phara.apk"]]){
   const bytes=Buffer.from(platform),r={platform,version:tag.slice(1),build:301,size:bytes.length,sha256:hash(bytes)};
   r.signature=sign("sha256",Buffer.from(signedPayload(r)),privateKey).toString("base64");catalog[platform]=r;asset(name,bytes);sumLines.push(`${r.sha256}  ${name}`);
  }
  const catalogBytes=Buffer.from(JSON.stringify(catalog,null,2)+"\n");asset("latest.json",catalogBytes);sumLines.push(`${hash(catalogBytes)}  latest.json`);asset("SHA256SUMS",Buffer.from(sumLines.join("\n")+"\n"));
- const latest={id:4,tag_name:tag,draft:false,prerelease:false,name:"Phara 1.0.301",author:{login:"github-actions[bot]"},published_at:"2026-12-27T00:00:00Z",body:notes(previous,"0",key,cert),assets};
+ const latest={id:4,tag_name:tag,draft:false,prerelease:false,immutable:true,name:"Phara 1.0.301",author:{login:"github-actions[bot]"},published_at:"2026-12-27T00:00:00Z",body:notes(previous,"0",key,cert),assets};
  const ref={ref:`refs/tags/${tag}`,object:{type:"commit",sha:previous}};
- const run={id:1,head_sha:previous,head_branch:"main",head_repository:{full_name:repo},path:".github/workflows/native-release-workflow.yml",event:"workflow_run",status:"completed",conclusion:"success",run_number:3,run_attempt:1};
+ const run={id:1,head_sha:previous,head_branch:"main",head_repository:{full_name:repo,id:1480755663},repository:{full_name:repo,id:1480755663},path:".github/workflows/native-release-workflow.yml",event:"workflow_run",status:"completed",conclusion:"success",run_number:3,run_attempt:1};
  const jobs=[{name:"publish",conclusion:"success",steps:[{name:"Sign release manifest and publish GitHub Release",conclusion:"success"},{name:"Publish authenticated update mirror over existing VPS SSH",conclusion:"success"}]}];
  const io={publicRepo:()=>true,main:()=>sha,head:()=>sha,latest:()=>structuredClone(latest),releases:()=>[structuredClone(latest)],tag:()=>ref,ancestor:()=>true,diff:()=>raw("deploy/backup.py"),download:id=>files.get(id),runs:()=>[run],jobs:()=>jobs};
  return {inputs,io,latest,ref,run,jobs,files};
@@ -60,18 +60,29 @@ test("manual and rehearsal always build, invalid mode or mode transition never s
  latest.body=notes(previous,"1",key,cert);assert.equal(decision({...inputs,mode:"1"},io),false);assert.equal(decision(inputs,io),true);
 });
 test("missing prior release, unsigned/forged metadata, invalid tag, stale main or ancestry never skip",()=>{
- const mutations=[f=>f.io.latest=()=>null,f=>f.latest.body=`Windows and Android packages for the successfully deployed web commit ${previous}.`,f=>f.latest.name="manual",f=>f.latest.author.login="owner",f=>f.latest.draft=true,f=>f.latest.prerelease=true,f=>f.latest.assets.pop(),f=>f.latest.assets[0].digest=undefined,f=>f.latest.assets[0].size=99,f=>f.latest.assets[2].digest="sha256:"+"d".repeat(64),f=>f.ref.object.sha=sha,f=>f.ref.object.type="tag",f=>f.io.ancestor=()=>false,f=>f.io.publicRepo=()=>false,f=>f.io.head=()=>previous,f=>f.io.main=()=>previous,f=>f.inputs.cert="",f=>f.inputs.cert="d".repeat(64),f=>f.inputs.key="invalid",f=>f.io.download=()=>Buffer.from("bad"),f=>f.io.releases=()=>[],f=>f.io.releases=()=>[{...f.latest,assets:[]}],f=>f.io.releases=()=>[f.latest,{...f.latest,id:5,tag_name:"v1.0.401"}],f=>{f.io.latest=()=>{throw Error("offline")}},f=>{let count=0;f.io.latest=()=>++count===1?structuredClone(f.latest):{...f.latest,id:5}}];
+ const mutations=[f=>f.io.latest=()=>null,f=>f.latest.body=`Windows and Android packages for the successfully deployed web commit ${previous}.`,f=>f.latest.name="manual",f=>f.latest.author.login="owner",f=>f.latest.draft=true,f=>f.latest.prerelease=true,f=>f.latest.immutable=false,f=>delete f.latest.immutable,f=>f.latest.immutable="true",f=>f.latest.assets.pop(),f=>f.latest.assets[0].digest=undefined,f=>f.latest.assets[0].size=99,f=>f.latest.assets[2].digest="sha256:"+"d".repeat(64),f=>f.ref.object.sha=sha,f=>f.ref.object.type="tag",f=>f.io.ancestor=()=>false,f=>f.io.publicRepo=()=>false,f=>f.inputs.repoId="1480755664",f=>delete f.inputs.repoId,f=>f.io.head=()=>previous,f=>f.io.main=()=>previous,f=>f.inputs.cert="",f=>f.inputs.cert="d".repeat(64),f=>f.inputs.key="invalid",f=>f.io.download=()=>Buffer.from("bad"),f=>f.io.releases=()=>[],f=>f.io.releases=()=>[{...f.latest,assets:[]}],f=>f.io.releases=()=>[{...f.latest,immutable:false}],f=>f.io.releases=()=>[f.latest,{...f.latest,id:5,tag_name:"v1.0.401"}],f=>{f.io.latest=()=>{throw Error("offline")}},f=>{let count=0;f.io.latest=()=>++count===1?structuredClone(f.latest):{...f.latest,id:5}},f=>{let count=0;f.io.latest=()=>++count===1?structuredClone(f.latest):{...f.latest,immutable:false}}];
  for(const mutate of mutations){const f=fixture();mutate(f);assert.equal(decision(f.inputs,f.io),true,mutate.toString());}
 });
 test("partial publish or mirror failure, wrong workflow source/build/attempt, or ambiguous job never skip",()=>{
- for(const mutate of [f=>f.io.runs=()=>[],f=>f.run.head_sha=sha,f=>f.run.run_attempt=2,f=>f.run.event="pull_request",f=>f.run.conclusion="failure",f=>f.jobs[0].steps[1].conclusion="failure",f=>f.jobs[0].conclusion="skipped",f=>f.io.jobs=()=>[],f=>f.io.jobs=()=>[...f.jobs,...f.jobs]]){const f=fixture();mutate(f);assert.equal(decision(f.inputs,f.io),true,mutate.toString());}
+ for(const mutate of [f=>f.io.runs=()=>[],f=>f.run.head_sha=sha,f=>f.run.head_repository.id=1,f=>delete f.run.head_repository.id,f=>f.run.repository.id=1,f=>f.run.run_attempt=2,f=>f.run.event="pull_request",f=>f.run.conclusion="failure",f=>f.jobs[0].steps[1].conclusion="failure",f=>f.jobs[0].conclusion="skipped",f=>f.io.jobs=()=>[],f=>f.io.jobs=()=>[...f.jobs,...f.jobs]]){const f=fixture();mutate(f);assert.equal(decision(f.inputs,f.io),true,mutate.toString());}
+});
+test("optional nested catalog metadata preserves verification of the signed full asset; unknown assets do not skip",()=>{
+ const {inputs,io,latest,files}=fixture(),catalogAsset=latest.assets.find(a=>a.name==="latest.json"),sumsAsset=latest.assets.find(a=>a.name==="SHA256SUMS");
+ const catalog=JSON.parse(files.get(catalogAsset.id));catalog.windows.delta={fixture:true,signature:sign("sha256",Buffer.from("synthetic optional metadata"),privateKey).toString("base64")};
+ const bytes=Buffer.from(JSON.stringify(catalog,null,2)+"\n"),sums=Buffer.from(files.get(sumsAsset.id).toString().replace(/^[a-f0-9]{64}  latest\.json$/m,`${hash(bytes)}  latest.json`));
+ for(const [a,b] of [[catalogAsset,bytes],[sumsAsset,sums]]){a.size=b.length;a.digest=`sha256:${hash(b)}`;files.set(a.id,b);}
+ assert.equal(decision(inputs,io),false,"nested optional metadata does not change the full-package signature contract");
+ latest.assets.push({id:9,name:"unknown-delta.bin",size:1,state:"uploaded",digest:"sha256:"+"d".repeat(64)});
+ assert.equal(decision(inputs,io),true,"unrecognized asset set must not skip");
 });
 test("new metadata remains compatible with generated retention; gate jobs never require production env",()=>{
- const {latest}=fixture(),releases=[301,201,101,71,61,51].map((n,i)=>({...latest,id:i+1,tag_name:`v1.0.${n}`,name:`Phara 1.0.${n}`}));
+ const {latest}=fixture(),releases=[301,201,101,71,61,51].map((n,i)=>({...latest,id:i+1,tag_name:`v1.0.${n}`,immutable:false,name:`Phara 1.0.${n}`}));
  assert.deepEqual(selectPrunable(releases,releases[0],tag),[{id:6,tag:"v1.0.51"}]);
  const workflow=readFileSync(path.join(__dirname,"../../.github/workflows/native-release-workflow.yml"),"utf8");
  const section=(a,b)=>workflow.slice(workflow.indexOf(`\n  ${a}:\n`),workflow.indexOf(`\n  ${b}:\n`));
  assert.doesNotMatch(section("prepare","windows"),/environment:|secrets\.|contents: write/);
+ assert.match(section("prepare","windows"),/actions: read/);
+ assert.match(section("prepare","windows"),/test "\$GITHUB_REPOSITORY_ID" = 1480755663/);
  for(const [a,b] of [["windows","android-build"],["android-build","android-sign"],["android-sign","publish"],["publish","cleanup-artifacts"]])assert.match(section(a,b),/if:.*needs\.prepare\.outputs\.release_required == 'true'/);
  assert.match(section("android-sign","publish"),/test "\$EXPECTED_CERT" = "\$ANDROID_CERT_SHA256"/);
  assert.match(section("publish","cleanup-artifacts"),/PHARA_ANDROID_CERT_SHA256: \$\{\{ needs\.android-sign\.outputs\.cert_sha \}\}/);

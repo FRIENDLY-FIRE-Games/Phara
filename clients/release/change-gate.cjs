@@ -5,6 +5,7 @@ const {signedPayload}=require("./manifest.cjs");
 const SHA=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const HASH=/^[a-f0-9]{64}$/;
 const TAG=/^v1\.0\.([1-9][0-9]{0,9})$/;
+const REPO_ID=1480755663;
 const ASSETS=["Phara-Setup.exe","Phara.apk","latest.json","SHA256SUMS"].sort();
 const NOTES=/^Windows and Android packages for the successfully deployed web commit ((?:[a-f0-9]{40}|[a-f0-9]{64}))\.\nNative release inputs: mode=([01]); rsa-sha256=([a-f0-9]{64}); android-cert-sha256=([a-f0-9]{64})\.\s*$/;
 const hash=bytes=>createHash("sha256").update(bytes).digest("hex");
@@ -24,13 +25,13 @@ function buildOf(release){
 }
 function sameRelease(a,b){
   if(!a||!b)return false;
-  const snapshot=r=>JSON.stringify([r.id,r.tag_name,r.name,r.body,r.draft,r.prerelease,r.author?.login,r.published_at,r.updated_at,
+  const snapshot=r=>JSON.stringify([r.id,r.tag_name,r.name,r.body,r.draft,r.prerelease,r.immutable,r.author?.login,r.published_at,r.updated_at,
     (r.assets??[]).map(a=>[a.id,a.name,a.size,a.state,a.digest]).sort((a,b)=>a[0]-b[0])]);
   return snapshot(a)===snapshot(b);
 }
 function provenance(latest, releases, inputs){
   const build=buildOf(latest), metadata=NOTES.exec(latest?.body??"");
-  if(!build||!metadata||!Number.isSafeInteger(latest.id)||latest.id<1||latest.name!==`Phara ${latest.tag_name.slice(1)}`||latest.author?.login!=="github-actions[bot]"||!latest.published_at)return null;
+  if(!build||!metadata||latest.immutable!==true||!Number.isSafeInteger(latest.id)||latest.id<1||latest.name!==`Phara ${latest.tag_name.slice(1)}`||latest.author?.login!=="github-actions[bot]"||!latest.published_at)return null;
   if(metadata[2]!==modeOf(inputs.mode)||metadata[3]!==releaseKey(inputs.key).fingerprint||metadata[4]!==inputs.cert)return null;
   if(!Array.isArray(releases)||releases.some(r=>buildOf(r)>build))return null;
   const head=releases.filter(r=>r.id===latest.id);
@@ -54,7 +55,7 @@ function catalogMatches(source, catalogBytes, sumsBytes, spki){
   sums.push(`${hash(catalogBytes)}  latest.json`);
   return sumsBytes.toString("utf8")===sums.join("\n")+"\n";
 }
-function matchingRun(r,source,repo){return r?.head_sha===source.sha&&r.head_branch==="main"&&r.head_repository?.full_name===repo&&r.path===".github/workflows/native-release-workflow.yml"&&["workflow_run","workflow_dispatch"].includes(r.event)&&r.status==="completed"&&r.conclusion==="success"&&Number.isSafeInteger(r.id)&&Number.isSafeInteger(r.run_number)&&Number.isInteger(r.run_attempt)&&r.run_attempt>0&&r.run_attempt<100&&r.run_number*100+r.run_attempt===source.build;}
+function matchingRun(r,source,repo){return r?.head_sha===source.sha&&r.head_branch==="main"&&r.head_repository?.full_name===repo&&r.head_repository?.id===REPO_ID&&r.repository?.id===REPO_ID&&r.repository?.full_name===repo&&r.path===".github/workflows/native-release-workflow.yml"&&["workflow_run","workflow_dispatch"].includes(r.event)&&r.status==="completed"&&r.conclusion==="success"&&Number.isSafeInteger(r.id)&&Number.isSafeInteger(r.run_number)&&Number.isInteger(r.run_attempt)&&r.run_attempt>0&&r.run_attempt<100&&r.run_number*100+r.run_attempt===source.build;}
 function mirrorSucceeded(jobs){const publish=jobs.filter(j=>j.name==="publish");return publish.length===1&&publish[0].conclusion==="success"&&["Sign release manifest and publish GitHub Release","Publish authenticated update mirror over existing VPS SSH"].every(name=>publish[0].steps?.some(s=>s.name===name&&s.conclusion==="success"));}
 // Deliberately small allowlist: path alone cannot establish compatibility of
 // API/WS/auth/schema changes. Unknown paths, locks, UI, native inputs, workflows,
@@ -80,7 +81,7 @@ function changesServerOnly(raw){
 function decision(inputs, io){
   if(inputs.event!=="workflow_run")return true; // manual and rehearsal always build
   try{
-    if(!SHA.test(inputs.sha)||inputs.repo!=="FRIENDLY-FIRE-Games/Phara"||!HASH.test(inputs.cert)||!io.publicRepo()||io.main()!==inputs.sha||io.head()!==inputs.sha)return true;
+    if(!SHA.test(inputs.sha)||inputs.repo!=="FRIENDLY-FIRE-Games/Phara"||inputs.repoId!==String(REPO_ID)||!HASH.test(inputs.cert)||!io.publicRepo()||io.main()!==inputs.sha||io.head()!==inputs.sha)return true;
     const latest=io.latest(),source=provenance(latest,io.releases(),inputs);
     if(!source||!tagMatches(io.tag(source.tag),source)||!io.ancestor(source.sha,inputs.sha))return true;
     if(!changesServerOnly(io.diff(source.sha,inputs.sha)))return true;
@@ -89,19 +90,19 @@ function decision(inputs, io){
     const runs=io.runs(source.sha).filter(r=>matchingRun(r,source,inputs.repo));
     if(runs.length!==1||!mirrorSucceeded(io.jobs(runs[0].id,runs[0].run_attempt)))return true;
     const current=io.latest();
-    return !(sameRelease(current,latest)&&tagMatches(io.tag(source.tag),source)&&io.main()===inputs.sha);
+    return !(sameRelease(current,latest)&&tagMatches(io.tag(source.tag),source)&&io.publicRepo()&&io.main()===inputs.sha);
   }catch{return true;} // Unavailable/ambiguous evidence means BUILD, never skip.
 }
 module.exports={modeOf,notes,provenance,tagMatches,catalogMatches,matchingRun,mirrorSucceeded,changesServerOnly,decision};
 if(require.main===module){
-  const env=process.env,inputs={event:env.GITHUB_EVENT_NAME,repo:env.GITHUB_REPOSITORY,sha:env.RELEASE_SHA,key:env.PHARA_RELEASE_PUBLIC_KEY,mode:env.PHARA_BUNDLED_UI_RELEASE,cert:env.PHARA_ANDROID_CERT_SHA256};
+  const env=process.env,inputs={event:env.GITHUB_EVENT_NAME,repo:env.GITHUB_REPOSITORY,repoId:env.GITHUB_REPOSITORY_ID,sha:env.RELEASE_SHA,key:env.PHARA_RELEASE_PUBLIC_KEY,mode:env.PHARA_BUNDLED_UI_RELEASE,cert:env.PHARA_ANDROID_CERT_SHA256};
   if(process.argv[2]==="notes")process.stdout.write(notes(inputs.sha,inputs.mode,inputs.key,inputs.cert));
   else {
     const base=`repos/${inputs.repo}`;
     const run=(cmd,args,maxBuffer=8*1024*1024)=>execFileSync(cmd,args,{maxBuffer,timeout:60000,stdio:["ignore","pipe","ignore"]});
     const api=(endpoint,...args)=>JSON.parse(run("gh",["api",`${base}/${endpoint}`,...args]));
     const git=(...args)=>run("git",args);
-    const io={publicRepo:()=>{const r=JSON.parse(run("gh",["api",base]));return r.full_name===inputs.repo&&r.private===false&&r.visibility==="public";},main:()=>api("git/ref/heads/main").object.sha,head:()=>git("rev-parse","HEAD").toString().trim(),latest:()=>api("releases/latest"),releases:()=>api("releases?per_page=100","--paginate","--slurp").flat(),tag:tag=>api(`git/ref/tags/${tag}`),ancestor:(a,b)=>{git("merge-base","--is-ancestor",a,b);return true;},diff:(a,b)=>git("diff","--raw","-z","--find-renames","--no-ext-diff",a,b,"--"),download:id=>run("gh",["api",`${base}/releases/assets/${id}`,"-H","Accept: application/octet-stream"],65536),runs:sha=>api(`actions/workflows/native-release-workflow.yml/runs?head_sha=${sha}&branch=main&status=success&per_page=100`,"--paginate","--slurp").flatMap(p=>p.workflow_runs),jobs:(id,attempt)=>api(`actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`,"--paginate","--slurp").flatMap(p=>p.jobs)};
+    const io={publicRepo:()=>{const r=JSON.parse(run("gh",["api",base]));return r.full_name===inputs.repo&&r.id===REPO_ID&&r.private===false&&r.visibility==="public";},main:()=>api("git/ref/heads/main").object.sha,head:()=>git("rev-parse","HEAD").toString().trim(),latest:()=>api("releases/latest"),releases:()=>api("releases?per_page=100","--paginate","--slurp").flat(),tag:tag=>api(`git/ref/tags/${tag}`),ancestor:(a,b)=>{git("merge-base","--is-ancestor",a,b);return true;},diff:(a,b)=>git("diff","--raw","-z","--find-renames","--no-ext-diff",a,b,"--"),download:id=>run("gh",["api",`${base}/releases/assets/${id}`,"-H","Accept: application/octet-stream"],65536),runs:sha=>api(`actions/workflows/native-release-workflow.yml/runs?head_sha=${sha}&branch=main&status=success&per_page=100`,"--paginate","--slurp").flatMap(p=>p.workflow_runs),jobs:(id,attempt)=>api(`actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`,"--paginate","--slurp").flatMap(p=>p.jobs)};
     process.stdout.write(decision(inputs,io)?"true":"false");
   }
 }
