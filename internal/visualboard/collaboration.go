@@ -29,9 +29,10 @@ type CollaborationAdmission struct {
 }
 
 type PresenceUpdate struct {
-	Seq      uint64 `json:"seq"`
-	Cursor   *Point `json:"cursor,omitempty"`
-	Selected []ID   `json:"selected,omitempty"`
+	Seq       uint64           `json:"seq"`
+	Cursor    *Point           `json:"cursor,omitempty"`
+	Selected  []ID             `json:"selected,omitempty"`
+	Presenter *PresenterUpdate `json:"presenter,omitempty"`
 }
 type PresenceView struct {
 	Participant uint64 `json:"participant"`
@@ -60,6 +61,10 @@ type collaborator struct {
 	timerSeq           uint64
 	timerAction        string
 	timerSeconds       int
+	presenterSeq       uint64
+	presenterAction    string
+	presenterCamera    PresenterCamera
+	presenterStopped   uint64
 }
 
 // One transient coordinator for one board/generation on one authoritative
@@ -76,6 +81,8 @@ type Collaboration struct {
 	members                    map[uint64]*collaborator
 	closed                     bool
 	timer                      *facilitatorTimer
+	presenter                  *PresenterView
+	nextPresenter              uint64
 }
 
 func NewCollaboration(board Board, now func() time.Time) (*Collaboration, error) {
@@ -98,6 +105,7 @@ func (c *Collaboration) tick() time.Time {
 		}
 	}
 	c.expireTimer(now)
+	c.expirePresenter()
 	return now
 }
 func (c *Collaboration) scopeMatches(a CollaborationAdmission) bool {
@@ -120,6 +128,9 @@ func (c *Collaboration) member(a CollaborationAdmission, id uint64, need Permiss
 		return nil, ErrForbidden
 	}
 	if p&Edit == 0 {
+		if c.presenter != nil && c.presenter.OwnerParticipant == id {
+			c.presenter = nil
+		}
 		if c.timer != nil && c.timer.owner == id {
 			c.timer = nil
 		}
@@ -216,7 +227,7 @@ func (c *Collaboration) UpdatePresence(a CollaborationAdmission, id uint64, u Pr
 	if e != nil {
 		return e
 	}
-	if !validSequence(u.Seq) || !validCursor(u.Cursor) || len(u.Selected) > MaxPresenceSelection {
+	if !validSequence(u.Seq) || !validCursor(u.Cursor) || len(u.Selected) > MaxPresenceSelection || u.Presenter != nil && (!validSequence(u.Presenter.Session) || !u.Presenter.Camera.valid()) {
 		return ErrInvalid
 	}
 	graph, e := liveGraph(a.Board, objects)
@@ -228,12 +239,15 @@ func (c *Collaboration) UpdatePresence(a CollaborationAdmission, id uint64, u Pr
 		return e
 	}
 	if u.Seq <= m.presence.Seq {
-		if u.Seq == m.presence.Seq && samePoint(u.Cursor, m.presence.Cursor) && sameIDs(ids, m.presence.Selected) {
+		if u.Seq == m.presence.Seq && samePoint(u.Cursor, m.presence.Cursor) && sameIDs(ids, m.presence.Selected) && samePresenterUpdate(u.Presenter, m.presence.Presenter) {
 			return nil
 		}
 		return ErrConflict
 	}
-	m.presence = PresenceUpdate{Seq: u.Seq, Cursor: clonePoint(u.Cursor), Selected: ids}
+	m.presence = PresenceUpdate{Seq: u.Seq, Cursor: clonePoint(u.Cursor), Selected: ids, Presenter: clonePresenterUpdate(u.Presenter)}
+	if u.Presenter != nil && c.presenter != nil && c.presenter.OwnerParticipant == id && c.presenter.Session == u.Presenter.Session && c.permissions(a)&Edit != 0 {
+		c.presenter.Camera = u.Presenter.Camera
+	}
 	m.expires = now.Add(PresenceTTL)
 	return nil
 }
@@ -536,6 +550,7 @@ func (c *Collaboration) Close() {
 	defer c.mu.Unlock()
 	c.closed = true
 	c.timer = nil
+	c.presenter = nil
 	clear(c.members)
 }
 

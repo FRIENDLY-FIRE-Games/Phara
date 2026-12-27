@@ -59,6 +59,20 @@ type liveHTTP struct {
 	tokens float64
 }
 type liveCursor struct{ X, Y *float64 }
+type livePresenterCamera struct{ X, Y, Scale *float64 }
+type livePresenterUpdate struct {
+	Session *uint64              `json:"session"`
+	Camera  *livePresenterCamera `json:"camera"`
+}
+
+func (p *livePresenterCamera) domain() (PresenterCamera, bool) {
+	if p == nil || p.X == nil || p.Y == nil || p.Scale == nil {
+		return PresenterCamera{}, false
+	}
+	c := PresenterCamera{*p.X, *p.Y, *p.Scale}
+	return c, c.valid()
+}
+
 type liveWireGeometry struct{ X, Y, Width, Height, Rotation *float64 }
 type liveWireChange struct {
 	Action   string            `json:"action"`
@@ -100,11 +114,14 @@ func (o *liveWireOperation) domain() (StructuralRequest, error) {
 }
 
 type liveWire struct {
-	Action                  string `json:"action"`
-	BoardID                 ID     `json:"boardId"`
-	Generation              int64  `json:"generation"`
-	ClientID                ID     `json:"clientId"`
-	Connection              ID     `json:"connection"`
+	PresenterCamera         *livePresenterCamera `json:"camera"`
+	Presenter               *livePresenterUpdate `json:"presenter"`
+	PresenterSession        uint64               `json:"session"`
+	Action                  string               `json:"action"`
+	BoardID                 ID                   `json:"boardId"`
+	Generation              int64                `json:"generation"`
+	ClientID                ID                   `json:"clientId"`
+	Connection              ID                   `json:"connection"`
 	Participant, Seq, Fence uint64
 	DurationSeconds         int         `json:"durationSeconds"`
 	Cursor                  *liveCursor `json:"cursor"`
@@ -119,9 +136,10 @@ type liveResult struct {
 	Ack         *StructuralAck        `json:"ack,omitempty"`
 	OK          bool                  `json:"ok"`
 	Timer       *FacilitatorTimerView `json:"timer,omitempty"`
+	Presenter   *PresenterView        `json:"presenter,omitempty"`
 }
 
-var liveJSONKeys = map[string]bool{"action": true, "durationSeconds": true, "boardId": true, "generation": true, "clientId": true, "connection": true, "participant": true, "seq": true, "fence": true, "cursor": true, "selected": true, "targets": true, "operation": true, "protocol": true, "baseSeq": true, "opId": true, "operations": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
+var liveJSONKeys = map[string]bool{"action": true, "durationSeconds": true, "camera": true, "presenter": true, "session": true, "scale": true, "boardId": true, "generation": true, "clientId": true, "connection": true, "participant": true, "seq": true, "fence": true, "cursor": true, "selected": true, "targets": true, "operation": true, "protocol": true, "baseSeq": true, "opId": true, "operations": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
 
 func liveJSONValue(d *json.Decoder, depth int) bool {
 	if depth > 9 {
@@ -219,11 +237,15 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 	case "join", "leave":
 	case "presence":
 		required = append(required, "seq")
-		optional = append(optional, "cursor", "selected")
+		optional = append(optional, "cursor", "selected", "presenter")
 	case "acquire":
 		required = append(required, "seq", "targets")
 	case "renew", "release":
 		required = append(required, "seq", "fence")
+	case "presenter-start":
+		required = append(required, "seq", "camera")
+	case "presenter-stop":
+		required = append(required, "seq", "session")
 	case "timer-start":
 		required = append(required, "seq", "durationSeconds")
 	case "timer-stop":
@@ -253,6 +275,11 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 	}
 	switch out.Action {
 	case "presence":
+		if out.Presenter != nil {
+			if _, ok := out.Presenter.Camera.domain(); !ok || out.Presenter.Session == nil || !validSequence(*out.Presenter.Session) {
+				return out, 400
+			}
+		}
 		if !validSequence(out.Seq) || len(out.Selected) > MaxPresenceSelection || out.Cursor != nil && (out.Cursor.X == nil || out.Cursor.Y == nil) {
 			return out, 400
 		}
@@ -262,6 +289,14 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		}
 	case "renew", "release":
 		if !validSequence(out.Seq) || !validSequence(out.Fence) {
+			return out, 400
+		}
+	case "presenter-start":
+		if _, ok := out.PresenterCamera.domain(); !ok || !validSequence(out.Seq) {
+			return out, 400
+		}
+	case "presenter-stop":
+		if !validSequence(out.Seq) || !validSequence(out.PresenterSession) {
 			return out, 400
 		}
 	case "timer-start":
@@ -538,6 +573,10 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				result.Participant = n
 			case "presence":
 				u := PresenceUpdate{Seq: wire.Seq, Selected: wire.Selected}
+				if wire.Presenter != nil {
+					camera, _ := wire.Presenter.Camera.domain()
+					u.Presenter = &PresenterUpdate{Session: *wire.Presenter.Session, Camera: camera}
+				}
 				if wire.Cursor != nil {
 					u.Cursor = &Point{*wire.Cursor.X, *wire.Cursor.Y}
 				}
@@ -549,6 +588,10 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 				result.Presence = &p
+				result.Presenter, err = h.cfg.Hub.PresenterSnapshot(a, peer.participant)
+				if err != nil {
+					return err
+				}
 				result.Timer, err = h.cfg.Hub.TimerSnapshot(a, peer.participant)
 				if err != nil {
 					return err
@@ -559,6 +602,13 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					peer.lastPresence = wire.Seq
 				}
 				h.mu.Unlock()
+			case "presenter-start":
+				camera, _ := wire.PresenterCamera.domain()
+				var err error
+				result.Presenter, err = h.cfg.Hub.StartPresenter(a, peer.participant, wire.Seq, camera)
+				return err
+			case "presenter-stop":
+				return h.cfg.Hub.StopPresenter(a, peer.participant, wire.Seq, wire.PresenterSession)
 			case "timer-start":
 				var err error
 				result.Timer, err = h.cfg.Hub.StartTimer(a, peer.participant, wire.Seq, wire.DurationSeconds)

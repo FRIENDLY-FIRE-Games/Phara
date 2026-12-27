@@ -40,6 +40,20 @@ func TestDraftLiveHTTPDecode(t *testing.T) {
 			t.Fatal("invalid timer wire accepted", status)
 		}
 	}
+	for _, suffix := range []string{`"action":"presenter-start","camera":{"x":0,"y":0,"scale":1}}`, `"action":"presenter-stop","session":1}`, `"action":"presence","presenter":{"session":1,"camera":{"x":0,"y":0,"scale":0.02}}}`} {
+		r := httptest.NewRequest("POST", "https://fixture.test/x", strings.NewReader(base+suffix))
+		r.Header.Set("Content-Type", "application/json")
+		if _, status := decodeLive(httptest.NewRecorder(), r); status != 0 {
+			t.Fatal("valid presenter wire rejected", status)
+		}
+	}
+	for _, suffix := range []string{`"action":"presenter-start","camera":{"x":0,"y":0,"scale":9}}`, `"action":"presenter-start","camera":{"x":0,"y":0,"scale":null}}`, `"action":"presenter-start","camera":{"x":0,"y":0,"scale":1,"width":10}}`, `"action":"presenter-stop","session":0}`, `"action":"presence","presenter":{"session":0,"camera":{"x":0,"y":0,"scale":1}}}`, `"action":"timer-stop","session":1}`} {
+		r := httptest.NewRequest("POST", "https://fixture.test/x", strings.NewReader(base+suffix))
+		r.Header.Set("Content-Type", "application/json")
+		if _, status := decodeLive(httptest.NewRecorder(), r); status != 400 {
+			t.Fatal("invalid presenter wire accepted", status)
+		}
+	}
 	for _, raw := range []string{`{"action":"join","action":"join"}`, `{"action":"join","BoardId":"x"}`, `{"action":"join","accountId":7}`, `{"action":"join","boardId":"10000000-0000-4000-8000-000000000001","generation":1,"clientId":"10000000-0000-4000-8000-000000000002","connection":null}`, `{"action":"apply","boardId":"10000000-0000-4000-8000-000000000001","generation":1,"clientId":"10000000-0000-4000-8000-000000000002","connection":"10000000-0000-4000-8000-000000000003","participant":1,"fence":null,"operation":{}}`} {
 		r := httptest.NewRequest("POST", "https://fixture.test/x", strings.NewReader(raw))
 		r.Header.Set("Content-Type", "application/json")
@@ -220,6 +234,26 @@ func testHostedLiveHTTP(t *testing.T, ctx context.Context, pool *pgxpool.Pool, r
 		t.Fatal("nonhost timer stop", code)
 	}
 	advance()
+	code, present := call("a", "https://fixture.test", command("presenter-start", clientA, a, map[string]any{"seq": 1, "camera": map[string]any{"x": 10, "y": 20, "scale": 1}}))
+	if code != 200 || present.Presenter == nil || present.Presenter.OwnerParticipant != a.Participant {
+		t.Fatal("presenter start", code, present)
+	}
+	sessionID := present.Presenter.Session
+	advance()
+	code, present = call("a", "https://fixture.test", command("presence", clientA, a, map[string]any{"seq": 2, "presenter": map[string]any{"session": sessionID, "camera": map[string]any{"x": 40, "y": -30, "scale": 0.5}}}))
+	if code != 200 || present.Presenter == nil || present.Presenter.Camera.X != 40 {
+		t.Fatal("presenter camera", code, present)
+	}
+	advance()
+	code, present = call("b", "https://fixture.test", command("presence", clientB, c, map[string]any{"seq": 1}))
+	if code != 200 || present.Presenter == nil || present.Presenter.Camera.X != 40 || present.Presenter.Camera.Scale != 0.5 {
+		t.Fatal("presenter peer projection", code, present)
+	}
+	advance()
+	if code, _ = call("b", "https://fixture.test", command("presenter-stop", clientB, c, map[string]any{"seq": 1, "session": sessionID})); code != 409 {
+		t.Fatal("nonowner stopped presenter", code)
+	}
+	advance()
 	if code, _ = call("b", "https://fixture.test", command("acquire", clientA, a, map[string]any{"seq": 1, "targets": []ID{sticky.ID}})); code != 404 {
 		t.Fatal("connection impersonation", code)
 	}
@@ -315,7 +349,7 @@ func testHostedLiveHTTP(t *testing.T, ctx context.Context, pool *pgxpool.Pool, r
 	}
 	advance()
 	code, pres = call("b", "https://fixture.test", command("presence", clientB, c, map[string]any{"seq": 2}))
-	if code != 200 || pres.Timer != nil || pres.Presence == nil || len(*pres.Presence) != 1 || (*pres.Presence)[0].AccountID != bScope.AccountID {
+	if code != 200 || pres.Timer != nil || pres.Presenter != nil || pres.Presence == nil || len(*pres.Presence) != 1 || (*pres.Presence)[0].AccountID != bScope.AccountID {
 		t.Fatal("deactivated peer projected", code, pres)
 	}
 	if code, _ = call("a", "https://fixture.test", apply); code != 401 {
@@ -331,12 +365,17 @@ func testHostedLiveHTTP(t *testing.T, ctx context.Context, pool *pgxpool.Pool, r
 	if code != 200 || timer.Timer == nil {
 		t.Fatal("new host timer", code)
 	}
+	advance()
+	code, present = call("b", "https://fixture.test", command("presenter-start", clientB, c, map[string]any{"seq": 2, "camera": map[string]any{"x": 0, "y": 0, "scale": 1}}))
+	if code != 200 || present.Presenter == nil {
+		t.Fatal("new presenter start", code)
+	}
 	if _, e = pool.Exec(ctx, `UPDATE fixture_members SET role='reader' WHERE account_id=7 AND space_id=1`); e != nil {
 		t.Fatal(e)
 	}
 	advance()
 	code, pres = call("b", "https://fixture.test", command("presence", clientB, c, map[string]any{"seq": 3}))
-	if code != 200 || pres.Timer != nil || pres.Presence == nil || len(*pres.Presence) != 1 {
+	if code != 200 || pres.Timer != nil || pres.Presenter != nil || pres.Presence == nil || len(*pres.Presence) != 1 {
 		t.Fatal("reader lost presence", code, pres)
 	}
 	clock.Add((PresenceTTL + time.Second).Nanoseconds())
