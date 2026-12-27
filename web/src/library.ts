@@ -1,4 +1,5 @@
 import {accessFailure} from "./workspace-refresh.js";
+import {folderEntries,reconcileLibraryList,validFolderContents,type Folder,type FolderContents,type LibraryEntry} from "./library-list.js";
 import { pickEditorEmoji } from "./emoji-rich-text.js";
 import { attachEmojiInput,emojiText } from "./emoji-picker.js";
 import { setupDocumentTree, type TreeRef } from "./document-tree.js";
@@ -18,12 +19,6 @@ import { PublicationReview, type PublicationChoices } from "./publication-review
 import { CollaborativeEditor, deviceRecoveryCopies, keepManualCopy } from "./collaborative-editor.js";
 
 export type Request = <T>(path: string, body?: Record<string, unknown>, method?: string, signal?:AbortSignal) => Promise<T>;
-type Folder = { id: number; parentId: number | null; parentDocumentId?: number | null; name: string };
-type FolderContents = {
-  folder: Folder | null;
-  folders: Folder[];
-  documents: { id: number; title: string; published: boolean }[];
-};
 type Content = { title: string; body: JSONContent };
 export type DocumentDetails = {
   id: number;
@@ -113,6 +108,7 @@ export class Library {
   private readonly richToolbar: ReturnType<typeof mountRichToolbar>;
   private scope?: { id: string; writable: boolean; identity: string };
   private folder?: Folder | null;
+  private mountedFolder?: {scope:object;id:number|null;navigation:number};
   private current?: Editing;
   private checklistElement?: Element;
   private linkSearch?: LinkSearch;
@@ -269,7 +265,7 @@ export class Library {
   clear() {
     this.scope = undefined;this.pendingNavigation=undefined;this.loadingFolder=undefined;
     this.renamePending=undefined;
-    this.folder = undefined;
+    this.folder = undefined;this.mountedFolder=undefined;
     this.closeEditor();
     this.tree.setScope(undefined);
     overviewDocuments.replaceChildren();
@@ -427,28 +423,27 @@ export class Library {
       const query = folderId ? `?folder=${folderId}` : "";
       const result = await this.api<FolderContents>(`${this.path(scope.id)}/library${query}`,undefined,"GET",signal);
       if (signal?.aborted || scope !== this.scope || request !== this.folderRequest || navigation !== this.navigation) return;
+      if(!validFolderContents(result,folderId))throw Error("invalid-library-folder");
+      // Same current mounted folder only, after the actual bound, authorized
+      // response. Explicit navigation/cold/account changes never reuse rows.
+      const previous=this.mountedFolder,reuse=!!signal&&previous?.scope===scope&&previous.id===folderId&&previous.navigation===navigation;
+      const priorLabel=this.folder?.name??"Папки и документы",nextLabel=result.folder?.name??"Папки и документы";
       this.folder = result.folder;
-      folderName.textContent = "Документы";
-      emojiText(overviewFolder,result.folder?.name ?? "Папки и документы");
+      if(folderName.textContent!=="Документы")folderName.textContent = "Документы";
+      if(!reuse||priorLabel!==nextLabel)emojiText(overviewFolder,nextLabel);
       overviewUp.hidden = !result.folder;
       for (const button of createControls) button.hidden = !scope.writable;
       overviewEmpty.hidden = result.folders.length > 0 || result.documents.length > 0;
-      const folderEntry = (item: Folder) => entry(item.name, () => this.browse(item.id));
-      const documentEntry = (item: FolderContents["documents"][number]) =>
-        entry(item.published ? item.title : `${item.title} · Черновик`, () => this.selectDocument(item.id), item.id);
-      overviewDocuments.replaceChildren(...result.folders.map(folderEntry), ...result.documents.map(documentEntry));
+      const open=(item:LibraryEntry,quick=false)=>async()=>{
+        if(quick)this.showDocuments();
+        if(item.kind==="folder")await this.browse(item.id);else await this.selectDocument(item.id);
+      };
+      const create=(item:LibraryEntry,quick=false)=>{const row=entry(item.label,open(item,quick),item.kind==="document"?item.id:undefined);if(item.kind==="folder")row.querySelector("button")!.dataset.folderId=String(item.id);return row;};
+      const update=(row:HTMLElement,item:LibraryEntry)=>emojiText(row.querySelector("button")!,item.label);
+      reconcileLibraryList(overviewDocuments,folderEntries(result),reuse,item=>create(item),update);
       overview.hidden = false;
-      const topFolders = result.folders.slice(0, 4);
-      overviewEntries.replaceChildren(
-        ...topFolders.map(folder => entry(folder.name, async () => {
-          this.showDocuments();
-          await this.browse(folder.id);
-        })),
-        ...result.documents.slice(0, 6 - topFolders.length).map(item => entry(item.title, async () => {
-          this.showDocuments();
-          await this.selectDocument(item.id);
-        }, item.id)),
-      );
+      reconcileLibraryList(overviewEntries,folderEntries(result,true),reuse,item=>create(item,true),update);
+      this.mountedFolder={scope,id:folderId,navigation};
       overviewLibrary.hidden = overviewEntries.childElementCount === 0;
       highlightDocument(this.current?.detail.id);
       libraryStatus.textContent = "";

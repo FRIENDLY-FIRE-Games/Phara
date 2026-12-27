@@ -75,9 +75,9 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("check application data directory: %w", err)
 	}
 	webFiles := os.DirFS(envOr("PHARA_WEB_DIR", "web/dist"))
-	handler, err := newHandler(webFiles, func(ctx context.Context) error {
-		return checkSchema(ctx, db)
-	})
+	readiness := func(ctx context.Context) error { return checkSchema(ctx, db) }
+	accounts.SetDiagnosticsReadiness(readiness)
+	handler, err := newHandler(webFiles, readiness)
 	if err != nil {
 		return err
 	}

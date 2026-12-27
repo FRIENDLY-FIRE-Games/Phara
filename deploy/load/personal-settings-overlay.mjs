@@ -17,11 +17,23 @@ const appCSS=await readFile(resolve(root,"web/src/app.css"),"utf8");
 const bootstrap=`
 import {createSettingsModel,validateValue} from "./personal-settings-model.ts";
 import {mountPersonalSettingsOverlay,makeConsoleLauncherTile} from "./personal-settings-overlay.ts";
-import {applyAccountTheme} from "./account-chrome.ts";
+import {setupAppearanceSettings} from "./appearance-settings.ts";
+import {themeStorageKey} from "./appearance-model.ts";
 const fixture=${JSON.stringify(fixture)},state=structuredClone(fixture);
+// Bind the actual theme controller to the fixture's exact verified actor and
+// isolated origin. The typed synthetic overlay drives its real radio controls;
+// it does not duplicate theme resolution, persistence, or logout behavior.
+const expectedOrigin="https://settings-overlay-fixture.invalid",themeKey=themeStorageKey(expectedOrigin,fixture.accountId);
+if(location.origin!==expectedOrigin||fixture.accountId!==7||!themeKey)throw Error("invalid synthetic theme actor");
+localStorage.removeItem(themeKey);const themeHost=document.createElement("section");themeHost.hidden=true;
+for(const value of ["dark","light","system"]){const radio=document.createElement("input");radio.type="radio";radio.name="theme";radio.value=value;themeHost.append(radio);}
+const themeStatus=document.createElement("p");themeStatus.id="appearance-status";const themeReset=document.createElement("button");themeReset.type="button";themeReset.id="appearance-reset";themeHost.append(themeStatus,themeReset);document.body.append(themeHost);
+const themeController=setupAppearanceSettings(themeHost);themeController.show(fixture.accountId);
+function setFixtureTheme(value){const control=[...themeHost.querySelectorAll('input[name="theme"]')].find(input=>input.value===value);if(!control||control.disabled)throw Error("invalid synthetic theme selection");control.checked=true;control.dispatchEvent(new Event("change"));}
+
 const test=window.__settingsFixture={mode:"normal",requests:[],ticks:0,openedConsole:0};
 const call=document.querySelector("#call-ticks");
-setInterval(()=>call.textContent=String(++test.ticks),35);
+const timer=setInterval(()=>call.textContent=String(++test.ticks),35);
 if(navigator.mediaDevices)for(const method of ["getUserMedia","getDisplayMedia"])Object.defineProperty(navigator.mediaDevices,method,{value:()=>{throw Error("actual capture forbidden in settings fixture")}});
 const draft=document.querySelector("#work-draft");draft.value="Несохранённый черновик";draft.setSelectionRange(2,7);
 document.querySelector("#work-scroll").scrollTop=160;
@@ -44,10 +56,11 @@ function reply(req,signal){
   },90);
  });
 }
-const model=createSettingsModel(state,reply,70),overlay=mountPersonalSettingsOverlay({model,onTheme:applyAccountTheme});
+const model=createSettingsModel(state,reply,70),overlay=mountPersonalSettingsOverlay({model,onTheme:setFixtureTheme});
+test.cleanup=()=>{clearInterval(timer);overlay.destroy();themeController.clear();localStorage.removeItem(themeKey);themeHost.remove();};
 const gear=document.querySelector("#settings-gear");gear.onclick=()=>overlay.open(gear);
 const tiles=document.querySelector("#service-tiles");
-test.setRole=(role)=>{tiles.querySelector("[data-service=system-console]")?.remove();const verified=role!=="signed-out";const serverAdmin=role==="admin"?fixture.adminConsole:role==="space"?fixture.spaceConsole:fixture.memberConsole;const tile=makeConsoleLauncherTile({verified,serverAdmin,service:{id:"system-console",route:"/console/",enabled:true,availability:"available"}},()=>{test.openedConsole++;const tab=document.createElement("button");tab.textContent="Системная консоль";tab.id="synthetic-console-tab";document.querySelector("#synthetic-tabs").append(tab);});if(tile)tiles.append(tile);};
+test.setRole=(role)=>{tiles.querySelector("[data-service=system-console]")?.remove();const verified=role!=="signed-out";if(!verified)themeController.clear();const serverAdmin=role==="admin"?fixture.adminConsole:role==="space"?fixture.spaceConsole:fixture.memberConsole;const tile=makeConsoleLauncherTile({verified,serverAdmin,service:{id:"system-console",route:"/console/",enabled:true,availability:"available"}},()=>{test.openedConsole++;const tab=document.createElement("button");tab.textContent="Системная консоль";tab.id="synthetic-console-tab";document.querySelector("#synthetic-tabs").append(tab);});if(tile)tiles.append(tile);};
 test.setRole("member");
 `;
 const bundle=(await build({stdin:{contents:bootstrap,resolveDir:resolve(root,"web/src"),sourcefile:"synthetic-settings-fixture.ts",loader:"ts"},bundle:true,format:"esm",write:false,platform:"browser"})).outputFiles[0].text;
@@ -69,7 +82,7 @@ try{
  const gear=page.locator("#settings-gear"),overlay=page.locator(".personal-settings-overlay");await gear.click();await overlay.waitFor();
  const box=await overlay.boundingBox();assert.ok(box&&box.x===0&&box.y===0&&box.width>=1279&&box.height>=849);assert.equal(await overlay.getByRole("heading",{name:"Профиль",exact:true}).isVisible(),true);assert.equal(await overlay.locator('[data-field="profile.handle"] input').inputValue(),"fixture");
  assert.equal(await page.locator("#synthetic-tabs > button").count(),baseline.tabs);await page.waitForFunction(t=>__settingsFixture.ticks>t,baseline.ticks+2);
- await overlay.locator('[data-section="appearance"]').click();const theme=overlay.locator('[data-field="appearance.theme"] select');await theme.selectOption("light");await overlay.locator(".personal-settings-save [role=status]").filter({hasText:"Сохранено."}).waitFor();await page.waitForFunction(()=>document.documentElement.dataset.theme==="light");
+ await overlay.locator('[data-section="appearance"]').click();const theme=overlay.locator('[data-field="appearance.theme"] select');await theme.selectOption("light");await overlay.locator(".personal-settings-save [role=status]").filter({hasText:"Сохранено."}).waitFor();await page.waitForFunction(()=>document.documentElement.dataset.theme==="light");assert.equal(await page.evaluate(()=>localStorage.getItem("phara:appearance:v2:"+location.origin+":7")),"light");
  const search=overlay.getByRole("combobox",{name:"Поиск настроек"});await search.fill("плотность");await search.press("ArrowDown");await search.press("Enter");const density=overlay.locator('[data-field="appearance.density"] select');assert.ok(await density.evaluate(node=>document.activeElement===node));assert.ok(await overlay.locator('[data-field="appearance.density"]').evaluate(node=>node.classList.contains("personal-settings-highlight")));
  await search.fill("звук");await overlay.getByRole("option").filter({hasText:"Звук"}).first().click();const sound=overlay.locator('[data-field="notifications.sound"]');assert.equal(await sound.getByRole("switch").isDisabled(),true);await sound.getByText("Установлено администратором сервера.",{exact:true}).waitFor();
  const badge=overlay.locator('[data-field="notifications.badges"]').getByRole("switch");await page.evaluate(()=>__settingsFixture.mode="offline");await badge.uncheck();await overlay.locator(".personal-settings-save [role=status]").filter({hasText:"Не удалось сохранить. Правки остались здесь."}).waitFor();assert.equal(await badge.isChecked(),false);await page.evaluate(()=>__settingsFixture.mode="normal");await overlay.getByRole("button",{name:"Повторить",exact:true}).click();await overlay.locator(".personal-settings-save [role=status]").filter({hasText:"Сохранено."}).waitFor();
@@ -80,5 +93,5 @@ try{
  assert.deepEqual({...after,ticks:baseline.ticks},baseline);assert.ok(after.ticks>baseline.ticks);
  await page.setViewportSize({width:390,height:844});await gear.click();await overlay.waitFor();assert.equal(await overlay.getByRole("heading",{name:"Профиль",exact:true}).isVisible(),true);await overlay.getByRole("button",{name:"← Назад",exact:true}).click();await search.waitFor();const account=overlay.getByRole("button",{name:/Аккаунт/});await account.click();assert.equal(await overlay.locator('[data-section="profile"]').isVisible(),false);await account.click();assert.equal(await overlay.locator('[data-section="profile"]').isVisible(),true);await search.fill("счётчики");await search.press("Enter");await overlay.locator('[data-field="notifications.badges"]').waitFor();assert.equal(await overlay.evaluate(e=>e.scrollWidth),390);await overlay.getByRole("button",{name:"← Назад",exact:true}).click();await search.waitFor();await overlay.getByRole("button",{name:"← Назад",exact:true}).click();await overlay.waitFor({state:"hidden"});
  assert.equal(await page.locator('[data-service="system-console"]').count(),0);await page.evaluate(()=>__settingsFixture.setRole("space"));assert.equal(await page.locator('[data-service="system-console"]').count(),0);await page.evaluate(()=>__settingsFixture.setRole("admin"));assert.equal(await page.locator("#service-tiles > button").last().getAttribute("data-service"),"system-console");await page.locator('[data-service="system-console"]').click();await page.locator("#synthetic-console-tab").waitFor();assert.equal(await overlay.isVisible(),false);assert.equal(await page.evaluate(()=>__settingsFixture.openedConsole),1);
- assert.deepEqual(errors,[]);await ctx.close();console.log("PASS isolated compiled personal settings overlay: split, draft, scroll and simulated call, search/jump/keyboard, autosave/error/conflict, policy lock, 390px Back, separate admin console tile");
+ await page.evaluate(()=>__settingsFixture.cleanup());assert.equal(await page.locator("html").getAttribute("data-theme"),null);assert.equal(await page.evaluate(()=>localStorage.getItem("phara:appearance:v2:"+location.origin+":7")),null);assert.deepEqual(errors,[]);await ctx.close();console.log("PASS isolated compiled personal settings overlay: split, draft, scroll and simulated call, search/jump/keyboard, autosave/error/conflict, policy lock, 390px Back, separate admin console tile");
 }finally{await browser.close();}

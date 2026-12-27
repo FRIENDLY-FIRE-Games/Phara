@@ -12,7 +12,7 @@ const defaultClock:TimerPort={now:()=>Date.now(),set:(fn,delay)=>window.setTimeo
 function socketURL(origin:string){const url=new URL("/api/messenger/v1/voice/events",origin);if(url.protocol==="https:")url.protocol="wss:";else if(url.protocol==="http:"&&["localhost","127.0.0.1"].includes(url.hostname))url.protocol="ws:";else throw Error("voice-social-insecure");return url.toString();}
 function sameIdentity(a?:VoiceSocialIdentity,b?:VoiceSocialIdentity){return !!identityKey(a)&&identityKey(a)===identityKey(b);}
 export class VoiceSocialClient{
- private identity?:VoiceSocialIdentity;private scope?:VoiceSocialScope;private ws?:Socket;private generation=0;private ownerGeneration=0;private onlineReady=false;private blocked=false;private retries=0;private reconnectTimer?:unknown;private handshakeTimer?:unknown;private requestAbort=new AbortController();private preferenceAbort?:AbortController;private nextClientSequence=1;private latestClientSequence=0;private prefs?:VoiceSocialPreferences;
+ private identity?:VoiceSocialIdentity;private scope?:VoiceSocialScope;private ws?:Socket;private generation=0;private ownerGeneration=0;private onlineReady=false;private blocked=false;private retries=0;private reconnectTimer?:unknown;private handshakeTimer?:unknown;private requestAbort=new AbortController();private preferenceAbort?:AbortController;private preferenceRefreshPending=false;private nextClientSequence=1;private latestClientSequence=0;private prefs?:VoiceSocialPreferences;
  private readonly clock:TimerPort;private readonly createSocket:(url:string)=>Socket;private readonly randomID:()=>string;private readonly isOnline:()=>boolean;private readonly projection:VoiceSocialProjection;private readonly ringsPending=new Set<string>();
  constructor(private readonly options:VoiceSocialOptions){
   this.clock=options.clock??defaultClock;this.createSocket=options.socket??(url=>new WebSocket(url));this.randomID=options.randomID??(()=>crypto.randomUUID());this.isOnline=options.online??(()=>navigator.onLine);
@@ -27,7 +27,7 @@ export class VoiceSocialClient{
  private closeSocket(){this.clearTimer("handshakeTimer");const ws=this.ws;this.ws=undefined;if(ws){ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;try{ws.close(1000,"scope");}catch{}}this.setReady(false);this.projection.resetStream();}
  private clearScope(){this.generation++;this.clearTimer("reconnectTimer");this.requestAbort.abort();this.requestAbort=new AbortController();this.closeSocket();this.projection.resetScope();this.ringsPending.clear();this.scope=undefined;this.nextClientSequence=1;this.latestClientSequence=0;this.blocked=false;this.retries=0;}
  setIdentity(value?:VoiceSocialIdentity){
-  const next=identityKey(value);if(next===identityKey(this.identity))return;this.ownerGeneration++;this.preferenceAbort?.abort();this.preferenceAbort=undefined;this.clearScope();this.identity=next&&value?{...value}:undefined;this.prefs=undefined;this.options.onPreferences?.();if(this.identity)void this.loadPreferences();
+  const next=identityKey(value);if(next===identityKey(this.identity))return;this.ownerGeneration++;this.preferenceAbort?.abort();this.preferenceAbort=undefined;this.preferenceRefreshPending=false;this.clearScope();this.identity=next&&value?{...value}:undefined;this.prefs=undefined;this.options.onPreferences?.();if(this.identity)void this.loadPreferences();
  }
  setScope(value?:VoiceSocialScope){
   const accepted=value&&scopeKey(value)&&sameIdentity(value,this.identity)?value:undefined;if(scopeKey(accepted)===scopeKey(this.scope)){this.syncParticipants();return;}
@@ -51,17 +51,19 @@ export class VoiceSocialClient{
  private scheduleReconnect(delay?:number){if(this.reconnectTimer!==undefined||this.blocked||!this.scope||!this.isOnline())return;const g=this.generation;this.reconnectTimer=this.clock.set(()=>{this.reconnectTimer=undefined;if(this.live(g))this.connect();},delay??Math.min(15000,600*2**Math.min(this.retries++,5)));}
  networkOffline(){this.clearTimer("reconnectTimer");this.closeSocket();}
  networkOnline(){if(this.scope&&!this.blocked)this.connect();}
+ refreshPreferences(){if(!this.identity)return;if(this.preferenceAbort){this.preferenceRefreshPending=true;return;}void this.loadPreferences();}
+ private finishPreferences(abort:AbortController){if(this.preferenceAbort!==abort)return;this.preferenceAbort=undefined;if(this.preferenceRefreshPending){this.preferenceRefreshPending=false;this.refreshPreferences();}}
  async loadPreferences():Promise<VoiceSocialPreferences|undefined>{
   const identity=this.identity;if(!identity)return;const g=this.ownerGeneration;this.preferenceAbort?.abort();const abort=new AbortController();this.preferenceAbort=abort;
   try{const raw=await this.options.api.requestJSON<unknown>("/voice/preferences","GET",undefined,abort.signal);if(abort.signal.aborted||g!==this.ownerGeneration)return;const prefs=normalizePreferences(raw,identity.accountId);if(!prefs)throw Error("voice-preferences");this.prefs=prefs;this.options.onPreferences?.(this.preferences());return this.preferences();}
   catch(e){if(!abort.signal.aborted&&g===this.ownerGeneration){this.prefs=undefined;this.options.onPreferences?.();if(e instanceof MessengerError&&e.status===401)this.options.onAuthLost();}return undefined;}
-  finally{if(this.preferenceAbort===abort)this.preferenceAbort=undefined;}
+  finally{this.finishPreferences(abort);}
  }
  async savePreferences(input:VoiceSocialPreferences):Promise<boolean>{
   const identity=this.identity;if(!identity||!this.prefs||input.version!==this.prefs.version)return false;const prefs=normalizePreferences(input,identity.accountId);if(!prefs)return false;const g=this.ownerGeneration;this.preferenceAbort?.abort();const abort=new AbortController();this.preferenceAbort=abort;
   try{const raw=await this.options.api.requestJSON<unknown>("/voice/preferences","PUT",prefs,abort.signal);if(abort.signal.aborted||g!==this.ownerGeneration)return false;const saved=normalizePreferences(raw,identity.accountId);if(!saved)throw Error("voice-preferences");this.prefs=saved;this.options.onPreferences?.(this.preferences());return true;}
   catch(e){if(abort.signal.aborted||g!==this.ownerGeneration)return false;if(e instanceof MessengerError&&e.status===401){this.options.onAuthLost();return false;}if(e instanceof MessengerError&&e.status===409){await this.loadPreferences();this.options.note("Настройки изменились. Проверьте обновлённые значения.");}else this.options.note("Не удалось сохранить настройки вызовов.");return false;}
-  finally{if(this.preferenceAbort===abort)this.preferenceAbort=undefined;}
+  finally{this.finishPreferences(abort);}
  }
  private reportError(error:unknown){if(error instanceof MessengerError&&error.status===401){this.options.onAuthLost();return;}if(error instanceof MessengerError&&error.status===429)this.options.note("Слишком много сигналов. Повторите позже.");else if(error instanceof MessengerError&&[403,404].includes(error.status))this.options.note("Участник или голосовой сеанс недоступен.");else this.options.note("Не удалось отправить сигнал.");}
  async ring(accountId:number,participantId:string){

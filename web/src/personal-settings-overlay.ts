@@ -1,5 +1,6 @@
 import {consoleTileAllowed,searchSettings,type SettingsModel,type FieldDescriptor,type Value} from "./personal-settings-model.js";
-import {isTheme,type Theme} from "./account-chrome.js";
+import {isTheme} from "./appearance-model.js";
+import type {Theme} from "./account-chrome.js";
 
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,classname?:string,text?:string)=>{const node=document.createElement(tag);if(classname)node.className=classname;if(text!==undefined)node.textContent=text;return node;};
 const button=(text:string,action:()=>void,classname="button-quiet")=>{const b=el("button",classname,text);b.type="button";b.addEventListener("click",action);return b;};
