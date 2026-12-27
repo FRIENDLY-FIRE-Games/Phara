@@ -340,6 +340,15 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if e == nil {
 		t.Fatal("foreign cookie accepted")
 	}
+	// Run standalone picker against exact fixture source and destination with
+	// same real cookie. Its deterministic request is subsequently replayed
+	// by the HTTP and repository assertions below, not a second insertion.
+	mux.HandleFunc("GET /api/spaces/{space}/board/presentation", app.boardPresentationHandler(true))
+	mux.HandleFunc("GET /api/spaces/{space}/board/team-template/catalog", app.boardTeamTemplateHandler(true, teamCatalog))
+	mux.HandleFunc("GET /api/spaces/{space}/board/team-template/read", app.boardTeamTemplateHandler(true, teamRead))
+	mux.HandleFunc("POST /api/spaces/{space}/board/team-template/transfer", app.boardTeamTemplateHandler(true, teamTransfer))
+	// The malformed/stale transfer assertions below must precede the accepted
+	// picker operation, so run the browser immediately before receipt replay.
 	// Exercise the actual unregistered HTTP adapters with the migrated DB
 	// and authenticated cookie, not a synthetic authorizer or fake UI.
 	teamCall := func(action boardTeamAction, method, query, body, session string) *httptest.ResponseRecorder {
@@ -411,6 +420,13 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	}
 	if w = teamCall(teamTransfer, "POST", "", transferBody, tokens[3]); w.Code == 200 {
 		t.Fatal("foreign HTTP cookie accepted")
+	}
+	teamBrowser := exec.CommandContext(ctx, "node", "deploy/load/visual-board-real-team-template.mjs")
+	teamBrowser.Env = cmd.Env
+	teamBrowser.Stdout = os.Stdout
+	teamBrowser.Stderr = os.Stderr
+	if e = teamBrowser.Run(); e != nil {
+		t.Fatal("actual team picker", e)
 	}
 	w = teamCall(teamTransfer, "POST", "", transferBody, token)
 	var ack visualboard.StructuralAck
