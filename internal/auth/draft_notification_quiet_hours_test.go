@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"regexp"
 	"strconv"
 	"testing"
@@ -343,6 +344,15 @@ func TestDraftQuietHoursStrictRequestUnregistered(t *testing.T) {
 			t.Fatal("invalid request accepted")
 		}
 	}
+	validAdmin := `{"version":1,"mandatory":false,"schedule":{"enabled":false,"zone":"UTC","startMinute":0,"endMinute":0}}`
+	if _, e := draftQuietAdminInput([]byte(validAdmin)); e != nil {
+		t.Fatal("valid ordinary admin request rejected")
+	}
+	for _, raw := range []string{`{"version":1,"mandatory":null,"schedule":{"enabled":false,"zone":"UTC","startMinute":0,"endMinute":0}}`, `{"version":1,"mandatory":false,"mandatory":true,"schedule":{"enabled":false,"zone":"UTC","startMinute":0,"endMinute":0}}`, `{"version":1,"mandatory":false,"schedule":null}`, `{"version":1,"mandatory":false,"schedule":{"enabled":false,"zone":"UTC","startMinute":0,"endMinute":0},"accountId":7}`} {
+		if _, e := draftQuietAdminInput([]byte(raw)); e == nil {
+			t.Fatal("invalid admin policy input accepted")
+		}
+	}
 	mux := http.NewServeMux()
 	(&Service{}).Register(mux)
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
@@ -350,8 +360,136 @@ func TestDraftQuietHoursStrictRequestUnregistered(t *testing.T) {
 		if p != "" {
 			t.Fatal("draft unexpectedly reachable in production mux")
 		}
+		_, p = mux.Handler(httptest.NewRequest(method, draftQuietAdminRoute, nil))
+		if p != "" {
+			t.Fatal("admin draft unexpectedly registered")
+		}
 	}
 }
+
+// The actual schema admits just one server admin; each request still needs
+// an independently verified current MFA session. Mandatory policy writes are
+// deliberately not implemented: there is no real fresh step-up contract yet.
+const draftQuietAdminRoute = "/api/auth/admin/notification-quiet-hours-default"
+const draftQuietAuditAction = "settings.notification-quiet-hours-default"
+
+var draftQuietStepUp = errors.New("quiet-hours-step-up-required")
+var draftQuietAdminDenied = errors.New("quiet-hours-admin-denied")
+
+func draftQuietAdminInput(raw []byte) (draftQuietPolicy, error) {
+	var out draftQuietPolicy
+	obj, e := draftQuietObject(raw, "version", "mandatory", "schedule")
+	if e != nil || !draftQuietNumber(obj["version"], &out.Version) || out.Version <= 0 || bytes.Equal(bytes.TrimSpace(obj["mandatory"]), []byte("null")) || json.Unmarshal(obj["mandatory"], &out.Mandatory) != nil {
+		return out, draftQuietInvalid
+	}
+	fields, e := draftQuietObject(obj["schedule"], "enabled", "zone", "startMinute", "endMinute")
+	if e != nil {
+		return out, e
+	}
+	for _, v := range fields {
+		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return out, draftQuietInvalid
+		}
+	}
+	if json.Unmarshal(obj["schedule"], &out.Schedule) != nil || !out.Schedule.valid() {
+		return out, draftQuietInvalid
+	}
+	return out, nil
+}
+func (s *Service) draftQuietAdmin(w http.ResponseWriter, r *http.Request) {
+	bound := ownCurrentSessionActor(r.Header.Values("X-Phara-Account"))
+	if bound == 0 {
+		invalidCredentials(w)
+		return
+	}
+	if r.URL.RawQuery != "" {
+		respond(w, 400, map[string]string{"error": "quiet-hours-query"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
+	account, ok := s.requireAdminAccount(w, r)
+	if !ok {
+		return
+	}
+	if account.ID != bound {
+		invalidCredentials(w)
+		return
+	}
+	var input *draftQuietPolicy
+	if r.Method == http.MethodPut {
+		var raw json.RawMessage
+		if !readJSON(w, r, &raw, 1024) {
+			return
+		}
+		p, e := draftQuietAdminInput(raw)
+		if e != nil {
+			respond(w, 400, map[string]string{"error": "quiet-hours-invalid"})
+			return
+		}
+		input = &p
+	}
+	var out draftQuietPolicy
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		// Recheck the exact own session and actual global role + MFA in the same
+		// transaction as the default update and metadata-only audit. No role or
+		// session mutation. Lock order matches the personal policy reader.
+		var id int64
+		var admin bool
+		e := tx.QueryRow(ctx, `SELECT a.id,a.is_first_admin AND w.mfa_verified FROM phara_accounts a JOIN phara_web_sessions w ON w.account_id=a.id WHERE a.id=$1 AND w.token_hash=$2 AND w.expires_at>$3 AND a.activated_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id) FOR UPDATE OF a FOR SHARE OF w`, account.ID, hashToken(s.cookieToken(r, "phara_session")), s.now().UTC()).Scan(&id, &admin)
+		if e != nil {
+			return e
+		}
+		if !admin {
+			return draftQuietAdminDenied
+		}
+		query := `SELECT version,mandatory,enabled,zone,start_minute,end_minute FROM phara_draft_notification_quiet_policy WHERE singleton FOR SHARE`
+		if input != nil {
+			query = `SELECT version,mandatory,enabled,zone,start_minute,end_minute FROM phara_draft_notification_quiet_policy WHERE singleton FOR UPDATE`
+		}
+		e = tx.QueryRow(ctx, query).Scan(&out.Version, &out.Mandatory, &out.Schedule.Enabled, &out.Schedule.Zone, &out.Schedule.Start, &out.Schedule.End)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return draftQuietInvalid
+		}
+		if e != nil {
+			return e
+		}
+		if out.Version <= 0 || !out.Schedule.valid() {
+			return draftQuietInvalid
+		}
+		if input == nil {
+			return nil
+		}
+		if input.Version != out.Version {
+			return draftQuietConflict
+		}
+		if input.Mandatory || out.Mandatory {
+			return draftQuietStepUp
+		}
+		e = tx.QueryRow(ctx, `UPDATE phara_draft_notification_quiet_policy SET version=version+1,enabled=$1,zone=$2,start_minute=$3,end_minute=$4 WHERE singleton AND version=$5 AND NOT mandatory RETURNING version`, input.Schedule.Enabled, input.Schedule.Zone, input.Schedule.Start, input.Schedule.End, input.Version).Scan(&out.Version)
+		if e != nil {
+			return e
+		}
+		out.Schedule = input.Schedule
+		return recordAudit(ctx, tx, s.now(), auditEvent{actor: id, action: draftQuietAuditAction, origin: "web"})
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		invalidCredentials(w)
+	case errors.Is(err, draftQuietAdminDenied):
+		forbiddenAdmin(w)
+	case errors.Is(err, draftQuietConflict):
+		respond(w, 409, map[string]string{"error": "quiet-hours-conflict"})
+	case errors.Is(err, draftQuietStepUp):
+		respond(w, 409, map[string]string{"error": "quiet-hours-step-up-required"})
+	case err != nil:
+		internalError(w, err)
+	default:
+		respond(w, 200, out)
+	}
+}
+
 func TestDraftQuietHoursPostgres(t *testing.T) {
 	dsn := os.Getenv("PHARA_TEST_QUIET_HOURS_DRAFT_URL")
 	if dsn == "" {
@@ -483,4 +621,113 @@ func TestDraftQuietHoursPostgres(t *testing.T) {
 	if got := call(b, "GET", "", 200); got.Own.Version != 0 || got.Source != "default" {
 		t.Fatal("other actor changed")
 	}
+	beforeA, beforeB := call(a, "GET", "", 200), call(b, "GET", "", 200)
+	testDraftQuietAdminDefault(t, ctx, db, s, now, b.id, b.cookie)
+	afterA, afterB := call(a, "GET", "", 200), call(b, "GET", "", 200)
+	if !reflect.DeepEqual(beforeA.Own, afterA.Own) || !reflect.DeepEqual(beforeB.Own, afterB.Own) {
+		t.Fatal("admin default changed personal choices")
+	}
+}
+
+func testDraftQuietAdminDefault(t *testing.T, ctx context.Context, db *pgxpool.Pool, s *Service, now time.Time, memberID int64, memberCookie string) {
+	// The production schema restricts is_first_admin to exactly one account.
+	// Use two independently valid MFA-backed sessions of that one real admin.
+	var adminID int64
+	if e := db.QueryRow(ctx, `INSERT INTO phara_accounts(email,activated_at,totp_secret,is_first_admin) VALUES('quiet-hours-admin@example.test',$1,'',true) RETURNING id`, now).Scan(&adminID); e != nil {
+		t.Fatal(e)
+	}
+	session := func(mfa bool) string {
+		cookie, digest := newToken()
+		if _, e := db.Exec(ctx, `INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES($1,$2,$3,$4)`, digest, adminID, now.Add(time.Hour), mfa); e != nil {
+			t.Fatal(e)
+		}
+		return cookie
+	}
+	adminA, adminB, noMFA := session(true), session(true), session(false)
+	if _, e := db.Exec(ctx, `INSERT INTO phara_spaces(name,owner_id) VALUES('quiet-hours-synthetic-space',$1)`, memberID); e != nil {
+		t.Fatal(e)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+draftQuietAdminRoute, s.draftQuietAdmin)
+	mux.HandleFunc("PUT "+draftQuietAdminRoute, s.sameOrigin(s.draftQuietAdmin))
+	send := func(account int64, cookie, method, raw string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, draftQuietAdminRoute, bytes.NewBufferString(raw))
+		req.Header.Set("X-Phara-Account", strconv.FormatInt(account, 10))
+		req.AddCookie(&http.Cookie{Name: "phara_session", Value: cookie})
+		if method == http.MethodPut {
+			req.Header.Set("Origin", "http://127.0.0.1:18080")
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, req)
+		return res
+	}
+	call := func(account int64, cookie, method, raw string, want int) draftQuietPolicy {
+		res := send(account, cookie, method, raw)
+		if res.Code != want || res.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("unexpected admin default response %d", res.Code)
+		}
+		var out draftQuietPolicy
+		if want == 200 {
+			if json.Unmarshal(res.Body.Bytes(), &out) != nil {
+				t.Fatal("invalid policy response")
+			}
+		}
+		return out
+	}
+	initial := call(adminID, adminA, "GET", "", 200)
+	if initial.Version != 3 || initial.Mandatory {
+		t.Fatal("wrong initial policy")
+	}
+	other := call(adminID, adminB, "GET", "", 200)
+	if other != initial {
+		t.Fatal("two admin clients see different policy")
+	}
+	call(memberID, memberCookie, "GET", "", 403)
+	call(adminID, noMFA, "GET", "", 403)
+	payload := `{"version":3,"mandatory":false,"schedule":{"enabled":true,"zone":"Asia/Tokyo","startMinute":1,"endMinute":2}}`
+	call(memberID, memberCookie, "PUT", payload, 403)
+	call(adminID, noMFA, "PUT", payload, 403)
+	// The two independently authenticated clients race the same version; only
+	// the successful change must have a metadata-only audit row.
+	ready := make(chan struct{})
+	codes := make(chan int, 2)
+	for _, cookie := range []string{adminA, adminB} {
+		go func(cookie string) { <-ready; codes <- send(adminID, cookie, "PUT", payload).Code }(cookie)
+	}
+	close(ready)
+	first, second := <-codes, <-codes
+	if !(first == 200 && second == 409 || first == 409 && second == 200) {
+		t.Fatalf("admin default concurrent statuses %d %d", first, second)
+	}
+	saved := call(adminID, adminB, "GET", "", 200)
+	if saved.Version != 4 || saved.Mandatory || saved.Schedule.Zone != "Asia/Tokyo" {
+		t.Fatal("wrong saved default")
+	}
+	call(adminID, adminA, "PUT", payload, 409)
+	// Mandatory change is rejected even with a valid MFA session. A fixture-only
+	// seeded mandatory policy cannot be relaxed through the ordinary writer.
+	mandatory := `{"version":4,"mandatory":true,"schedule":{"enabled":false,"zone":"UTC","startMinute":0,"endMinute":0}}`
+	res := send(adminID, adminA, "PUT", mandatory)
+	if res.Code != 409 || !bytes.Contains(res.Body.Bytes(), []byte("quiet-hours-step-up-required")) {
+		t.Fatal("mandatory change not blocked")
+	}
+	if latest := call(adminID, adminB, "GET", "", 200); latest != saved {
+		t.Fatal("blocked mandatory changed policy")
+	}
+	if _, e := db.Exec(ctx, `UPDATE phara_draft_notification_quiet_policy SET mandatory=true,version=5 WHERE singleton`); e != nil {
+		t.Fatal(e)
+	}
+	blocked := send(adminID, adminB, "PUT", `{"version":5,"mandatory":false,"schedule":{"enabled":false,"zone":"UTC","startMinute":0,"endMinute":0}}`)
+	if blocked.Code != 409 || !bytes.Contains(blocked.Body.Bytes(), []byte("quiet-hours-step-up-required")) {
+		t.Fatal("mandatory relaxation not blocked")
+	}
+	if latest := call(adminID, adminA, "GET", "", 200); !latest.Mandatory || latest.Version != 5 || latest.Schedule != saved.Schedule {
+		t.Fatal("blocked relaxation changed policy")
+	}
+	var auditCount, metadataCount int
+	if e := db.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE actor_id=$1 AND origin='web' AND outcome='success' AND space_id IS NULL AND object_kind IS NULL AND object_id IS NULL AND related_id IS NULL AND role IS NULL AND window_start IS NULL) FROM phara_audit_events WHERE action=$2`, adminID, draftQuietAuditAction).Scan(&auditCount, &metadataCount); e != nil || auditCount != 1 || metadataCount != 1 {
+		t.Fatal("policy commit/audit mismatch")
+	}
+	t.Log("admin default CAS: two genuine MFA sessions, one commit and one conflict, nonadmin and mandatory denied, metadata-only audit atomic")
 }

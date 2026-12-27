@@ -72,3 +72,4 @@ jobs:
             grep -Fq -- "--- PASS: $test (" "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           done
           grep -Fq 'concurrent own-preference CAS: exactly one committed write and one stale conflict' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          grep -Fq 'admin default CAS: two genuine MFA sessions, one commit and one conflict, nonadmin and mandatory denied, metadata-only audit atomic' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
