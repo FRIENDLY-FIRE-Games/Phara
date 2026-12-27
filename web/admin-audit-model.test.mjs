@@ -19,3 +19,17 @@ test("CSV formula and delimiter neutralization; JSON exports canonical metadata 
  for(const danger of ["=2+2","+2","-2","@value","  =2","\t=2","\uFEFF=2","\u0000=2"])assert.ok(auditCSVCell(danger).startsWith(`"'`),danger);assert.equal(auditCSVCell('a,"b"'),'"a,""b"""');assert.equal(auditCSVCell(7),'"7"');
  const clean=decodeAdminAudit({...page,limit:1000,truncated:true,scanLimited:true,events:[{...event,privateContent:"never export"}]},filters,undefined,true);const csv=auditExport(clean,filters,"csv"),json=auditExport(clean,filters,"json");assert.match(csv.name,/-partial\.csv$/);assert.ok(csv.text.includes(`"' =2+2"`));assert.ok(!csv.text.includes("never export"));const parsed=JSON.parse(json.text);assert.equal(parsed.truncated,true);assert.equal(parsed.scanLimit,10000);assert.equal(parsed.events[0].privateContent,undefined);
 });
+
+test("page and filtered exports include explicit coverage and redaction, including empty CSV",()=>{
+ const byName={...filters,actor:"private-input-not-exported",action:"arbitrary.input.marker"};
+ const clean=decodeAdminAudit({...page,events:[{...event,rawCredential:"never-export"}]},filters,101);
+ const json=auditExport(clean,byName,"json",{kind:"page",before:101}),csv=auditExport(clean,byName,"csv",{kind:"page",before:101});
+ assert.match(json.name,/-page-partial\.json$/);assert.match(csv.name,/-page-partial\.csv$/);
+ const data=JSON.parse(json.text);assert.equal(data.schemaVersion,1);assert.equal(data.eventCount,1);assert.equal(data.scope,"page");assert.equal(data.completeFilter,false);assert.equal(data.before,101);assert.equal(data.nextBefore,null);assert.equal(data.truncated,true);assert.equal(data.filters.actorFilter,"name");assert.equal(data.filters.actionFiltered,true);assert.match(data.redaction,/metadata-only/);
+ for(const file of [json,csv]){assert.ok(!file.text.includes("private-input-not-exported"));assert.ok(!file.text.includes("arbitrary.input.marker"));assert.ok(!file.text.includes("never-export"));}
+ assert.ok(csv.text.includes('"manifest","page","false"'));assert.ok(csv.text.includes('"event"'));assert.ok(csv.text.includes(`"' =2+2"`));
+ const empty=auditExport({...page,events:[]},filters,"csv",{kind:"page"});
+ assert.equal(empty.text.trimEnd().split("\r\n").length,2);assert.ok(empty.text.includes('"manifest","page","true"'));
+ const all=JSON.parse(auditExport({...page,limit:1000,events:[]},filters,"json").text);assert.equal(all.scope,"filter");assert.equal(all.completeFilter,true);assert.equal(all.truncated,false);
+ const partial=JSON.parse(auditExport({...page,limit:1000,truncated:true,scanLimited:true},filters,"json").text);assert.equal(partial.completeFilter,false);assert.equal(partial.scanLimited,true);
+});
