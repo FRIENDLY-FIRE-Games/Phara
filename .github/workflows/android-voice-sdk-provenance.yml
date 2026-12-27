@@ -1,0 +1,30 @@
+name: Phara Android voice publisher signature evidence (hosted, isolated)
+on:
+  pull_request:
+    branches: [main]
+    paths: ['clients/android/voice-experimental/provenance/**', '.github/workflows/android-voice-sdk-provenance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-publisher-signatures:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Validate exact candidate scope (no downloads)
+        run: |
+          python3 -B clients/android/voice-experimental/provenance/test-verify-publisher-signatures.py
+          python3 clients/android/voice-experimental/provenance/verify-publisher-signatures.py --validate-only
+      - name: Verify fixed public artifacts and detached signatures, never execute JARs
+        run: python3 clients/android/voice-experimental/provenance/verify-publisher-signatures.py --output "$RUNNER_TEMP/phara-voice-signature-evidence.json"
+      - name: Upload only exact proof JSON (not binaries or keyring)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-voice-publisher-signature-evidence
+          path: ${{ runner.temp }}/phara-voice-signature-evidence.json
+          if-no-files-found: error
+          retention-days: 7
