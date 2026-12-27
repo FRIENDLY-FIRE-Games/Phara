@@ -68,28 +68,64 @@ try{
  // Hold the new unbound session proof: the previous private DOM must already
  // be gone, and only the verified different actor may re-enter.
  const boundCtx=await context(editor),boundPage=await boundCtx.newPage();boundPage.setDefaultTimeout(20000);
- await open(boundPage);await boundPage.locator('button[data-view="tasks"]').click();await boundPage.locator("#task-area:not([hidden])").waitFor();
- await boundPage.waitForFunction(()=>{const refresh=document.querySelector("#task-refresh");return refresh&&!refresh.disabled&&!refresh.hidden&&document.querySelector("#space-select")?.value==="1";});
- let releaseBefore,oldProof,releaseAfter,newProof,sessionAttempts=0,oldAccount;
- const beforeHeld=new Promise(r=>releaseBefore=r),beforeSeen=new Promise(r=>oldProof=r),afterHeld=new Promise(r=>releaseAfter=r),afterSeen=new Promise(r=>newProof=r);
+ // A mounted task-refresh button proves the task read is ready, not that
+ // the independent session coalescer has drained a previous focus/boot read.
+ // Observe real network lifecycle from before navigation, without changing
+ // the worker, session transport or application's authority policy.
+ const taskReads=new Set(["/api/spaces/1/tasks","/api/spaces/1/task-views"]),pendingSessions=new Set(),requestEvidence=[];
+ let drainSession;
+ const report=(kind,r,status)=>{const u=new URL(r.url());if(u.origin!==origin||(!taskReads.has(u.pathname)&&u.pathname!=="/api/auth/session"))return;requestEvidence.push([kind,u.pathname,status]);if(requestEvidence.length>40)requestEvidence.shift();};
+ boundPage.on("request",r=>{if(r.url()===sessionURL)pendingSessions.add(r);report("request",r);});
+ const settled=(kind,r)=>{if(r.url()===sessionURL){pendingSessions.delete(r);if(!pendingSessions.size)drainSession?.();}report(kind,r);};
+ boundPage.on("requestfinished",r=>settled("finished",r));boundPage.on("requestfailed",r=>settled("failed",r));boundPage.on("response",r=>report("response",r,r.status()));
+ async function observed(promise,phase){
+  let timer;const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(phase()+": "+JSON.stringify(requestEvidence.slice(-20)))),20000);});
+  try{return await Promise.race([promise,deadline]);}finally{clearTimeout(timer);}
+ }
+ let releaseBefore,oldProof,releaseAfter,newProof,enterBefore,sessionAttempts=0,oldAccount,sessionArmed=false;
+ const beforeHeld=new Promise(r=>releaseBefore=r),beforeSeen=new Promise(r=>oldProof=r),beforeEntered=new Promise(r=>enterBefore=r),afterHeld=new Promise(r=>releaseAfter=r),afterSeen=new Promise(r=>newProof=r);
  await boundPage.route(sessionURL,async route=>{
+  if(!sessionArmed){await route.continue().catch(()=>{});return;}
   const attempt=++sessionAttempts;if(attempt>2){await route.continue().catch(()=>{});return;}
-  const response=await route.fetch();assert.equal(response.status(),200);const actor=await response.json();
-  if(attempt===1){assert.equal(actor.email,editor.email);oldAccount=actor.accountId;oldProof();await beforeHeld;}
-  else{assert.equal(actor.email,reader.email);assert.notEqual(actor.accountId,oldAccount);newProof();await afterHeld;}
-  await route.fulfill({response}).catch(()=>{});
+  const captured=attempt===1?oldProof:newProof;
+  if(attempt===1)enterBefore();
+  let stage="unbound request";
+  try{
+   assert.equal(route.request().method(),"GET");
+   assert.equal(route.request().headers()["x-phara-account"],undefined);
+   stage="real upstream session";
+   const response=await route.fetch({maxRedirects:0});
+   assert.equal(response.status(),200);
+   stage="verified session actor";
+   const actor=await response.json();
+   if(attempt===1){assert.equal(actor.email,editor.email);assert.ok(Number.isSafeInteger(actor.accountId)&&actor.accountId>0);oldAccount=actor.accountId;captured({ok:true});await beforeHeld;}
+   else{assert.equal(actor.email,reader.email);assert.ok(Number.isSafeInteger(actor.accountId)&&actor.accountId>0);assert.notEqual(actor.accountId,oldAccount);captured({ok:true});await afterHeld;}
+   await route.fulfill({response}).catch(()=>{});
+  }catch{captured({ok:false,stage});await route.abort().catch(()=>{});}
  });
- await triggerWarm(boundPage,beforeSeen);
+ await open(boundPage);await boundPage.locator('button[data-view="tasks"]').click();await boundPage.locator("#task-area:not([hidden])").waitFor();
+ await boundPage.bringToFront();
+ await boundPage.waitForFunction(()=>{const refresh=document.querySelector("#task-refresh");return document.visibilityState==="visible"&&document.hasFocus()&&refresh&&!refresh.disabled&&!refresh.hidden&&document.querySelector("#space-select")?.value==="1";});
+ assert.equal(await boundPage.locator("#account-email").textContent(),editor.email,"mounted editor identity before old-session capture");
+ // Drain any real session traffic already sent by boot/focusing/navigation.
+ // A trailing coalesced request appearing just after drain is also valid: it
+ // can be captured after arming, with the original editor cookie still live.
+ let beforePhase="previous session did not settle";
+ const before=await observed((async()=>{
+  while(pendingSessions.size)await new Promise(r=>drainSession=r);
+  drainSession=undefined;sessionArmed=true;beforePhase="no actual session route entered";
+  await boundPage.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await beforeEntered;beforePhase="entered session route did not capture upstream response";
+  return beforeSeen;
+ })(),()=>beforePhase);
+ assert.equal(before.ok,true,"actual old session capture failed: "+(before.stage??""));
  // refreshTasks requests the task page and view catalog concurrently. Either
  // exact GET may be rejected first and scrub the UI before the other response.
  // Forward a real request and preserve its actual server response; never
  // manufacture a 401 or supply a replacement cookie/account header.
- const taskReads=new Set(["/api/spaces/1/tasks","/api/spaces/1/task-views"]);
  const taskRead=url=>url.origin===origin&&taskReads.has(url.pathname);
  let resolveDenied,rejectDenied,armed=false,claimed=false;
  const boundDenied=new Promise((resolve,reject)=>{resolveDenied=resolve;rejectDenied=reject;});
- const requestEvidence=[];
- boundPage.on("response",response=>{const url=new URL(response.url());if(new Set([...taskReads,"/api/auth/session"]).has(url.pathname)&&url.origin===origin)requestEvidence.push([url.pathname,response.status()]);});
  await boundPage.route(taskRead,async route=>{
   if(!armed||claimed){await route.continue().catch(()=>{});return;}
   claimed=true;
@@ -115,7 +151,7 @@ try{
   // no auto-action wait that allows an unrelated late refresh to race the click.
   const clicked=await boundPage.evaluate(()=>{const refresh=document.querySelector("#task-refresh");if(!refresh||refresh.disabled||refresh.hidden)return false;refresh.click();return true;});
   assert.equal(clicked,true,"mounted task refresh remained enabled");
-  await Promise.race([boundDenied,bounded]);await Promise.race([afterSeen,bounded]);
+  await Promise.race([boundDenied,bounded]);const after=await Promise.race([afterSeen,bounded]);assert.equal(after.ok,true,"actual new session capture failed: "+(after.stage??""));
  }finally{clearTimeout(deadline);}
  await boundPage.locator("#login").waitFor();assert.equal(await boundPage.locator("#account").isVisible(),false);assert.equal(await boundPage.locator("#account-email").textContent(),"");
  releaseBefore();releaseAfter();
