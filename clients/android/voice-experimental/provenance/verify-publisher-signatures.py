@@ -179,34 +179,51 @@ def keyring(name, key, work):
     fetch(key["keyUrl"],keyfile,key["keySha256"],cap=2*1024*1024,key_packets=packets)
     base=["gpg","--no-options","--homedir",str(home),"--batch","--no-auto-key-retrieve"]
     # Import public keys in a disposable preparation keyring; export ONLY exact approved primary.
-    command([*base,"--import",str(keyfile)])
-    listing=command([*base,"--with-colons","--list-keys",key["primary"]])
-    primary=None;kind=None;signer=None
-    for line in listing.splitlines():
-        fields=line.split(":")
-        if fields[0] in ("pub","sub"):
-            kind=fields[0];capabilities=fields[11];validity=fields[1]
-        if fields[0]=="fpr":
-            fingerprint=fields[9]
-            if kind=="pub":
-                require(primary is None, "more than one exported primary")
-                primary=fingerprint
-            if fingerprint==key["signer"]:
-                require("s" in capabilities and validity not in {"r","e","d","i"}, "signing key unusable")
-                signer=fingerprint
-    require(primary==key["primary"] and signer==key["signer"], "public signing key fingerprint mismatch")
+    command([*base,"--import",str(keyfile)],binary=True)
+    listing=command([*base,"--with-colons","--list-keys",key["primary"]],binary=True)
+    validate_key_listing(listing,key)
     narrow=directory/"exact-key.gpg"
     narrow.write_bytes(command([*base,"--export",key["primary"]],binary=True))
     require(narrow.stat().st_size>0, "empty exact keyring")
     return directory,narrow
 
 
+def validate_key_listing(listing,key):
+    # GnuPG colon listings can carry arbitrary public UID octets. Interpret
+    # only documented protocol fields as ASCII, never decode/display UIDs.
+    require(isinstance(listing,bytes), "binary key listing required")
+    primary=None;signer=None;kind=None
+    for line in listing.splitlines():
+        fields=line.split(b":")
+        if fields[0] in (b"pub",b"sub"):
+            require(kind is None and len(fields)>11, "malformed public key listing")
+            kind=fields[0];capabilities=fields[11].decode("ascii");validity=fields[1].decode("ascii")
+        elif fields[0]==b"fpr":
+            require(kind is not None and len(fields)>9, "malformed public key fingerprint record")
+            fingerprint=fields[9].decode("ascii")
+            require(re.fullmatch(r"[A-F0-9]{40}",fingerprint) is not None, "invalid public key fingerprint")
+            if kind==b"pub":
+                require(primary is None, "more than one exported primary")
+                primary=fingerprint
+            if fingerprint==key["signer"]:
+                require(signer is None and "s" in capabilities and validity not in {"r","e","d","i"}, "signing key unusable")
+                signer=fingerprint
+            kind=None
+    require(kind is None and primary==key["primary"] and signer==key["signer"], "public signing key fingerprint mismatch")
+
+
 def validate_status(status,key,row):
-    records=[line.removeprefix("[GNUPG:] ").split() for line in status.splitlines() if line.startswith("[GNUPG:] ")]
-    require(not any(r and r[0] in BAD_SIG for r in records), "bad/expired/revoked signature status")
-    valid=[r for r in records if r and r[0]=="VALIDSIG"]
+    # GOODSIG includes the opaque user ID, which is not an authenticity input.
+    # Keep raw status bytes, fail on known BAD status tags, decode only VALIDSIG.
+    if isinstance(status,str):
+        status=status.encode("utf-8")
+    require(isinstance(status,bytes), "binary signature status required")
+    records=[line.removeprefix(b"[GNUPG:] ").split() for line in status.splitlines() if line.startswith(b"[GNUPG:] ")]
+    bad={item.encode("ascii") for item in BAD_SIG}
+    require(not any(r and r[0] in bad for r in records), "bad/expired/revoked signature status")
+    valid=[r for r in records if r and r[0]==b"VALIDSIG"]
     require(len(valid)==1 and len(valid[0]) in (10,11), "exact single signature required")
-    fields=valid[0];primary=fields[10] if len(fields)==11 else fields[1]
+    fields=[value.decode("ascii") for value in valid[0]];primary=fields[10] if len(fields)==11 else fields[1]
     require(fields[1]==key["signer"] and primary==key["primary"] and fields[8]==str(row["hashAlgorithm"]) and fields[8] in ("8","9","10") and fields[9]=="00", "signature signer/primary/algorithm mismatch")
     return {"signer":fields[1],"primary":primary,"digestAlgorithm":int(fields[8]),"signatureTimestamp":fields[3]}
 
@@ -225,7 +242,7 @@ def proof(manifest, output):
         fetch(row["url"]+".asc",sig,row["signatureSha256"],size=row["signatureSize"],cap=row["signatureSize"])
         verification_home=directory/"verify-home"
         verification_home.mkdir(mode=0o700,exist_ok=True)
-        status=command(["gpgv","--homedir",str(verification_home),"--keyring",str(narrow),"--status-fd","1",str(sig),str(target)])
+        status=command(["gpgv","--homedir",str(verification_home),"--keyring",str(narrow),"--status-fd","1",str(sig),str(target)],binary=True)
         evidence.append({**row,**validate_status(status,key,row),"verified":True})
         target.unlink();sig.unlink()
     require(len(evidence)==35, "incomplete exact proof")

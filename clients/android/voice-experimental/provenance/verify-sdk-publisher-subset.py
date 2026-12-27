@@ -144,7 +144,7 @@ def proof(m,output):
         artifact=work/f'artifact-{i}.jar';signature=work/f'artifact-{i}.asc'
         source.fetch(row['url'],artifact,row['sha256'],size=row['size'],sha512=row['sha512'],cap=row['size'])
         source.fetch(row['url']+'.asc',signature,row['signatureSha256'],size=row['signatureSize'],cap=row['signatureSize'])
-        result=source.command(['gpgv','--homedir',str(home),'--keyring',str(narrow),'--status-fd','1',str(signature),str(artifact)])
+        result=source.command(['gpgv','--homedir',str(home),'--keyring',str(narrow),'--status-fd','1',str(signature),str(artifact)],binary=True)
         signed.append({**row,**source.validate_status(result,key,row),'verified':True});artifact.unlink();signature.unlink()
     legacy=[google_proof(row) for row in m['directGoogleLegacy']]
     direct=[]

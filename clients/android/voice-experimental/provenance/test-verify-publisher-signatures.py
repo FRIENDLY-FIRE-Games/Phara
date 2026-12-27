@@ -30,6 +30,21 @@ class ProofTest(unittest.TestCase):
         commons=next(x for x in data['artifacts'] if x['key']=='commons');ck=data['keys']['commons']
         primary=f"[GNUPG:] VALIDSIG {ck['signer']} 2020-01-01 1577836800 0 4 0 1 10 00"
         self.assertEqual(m.validate_status(primary,ck,commons)['primary'],ck['primary'])
+    def test_binary_gpg_uid_does_not_change_fingerprint_or_status_checks(self):
+        data=m.load_manifest();key=data['keys']['kotlin'];row=next(r for r in data['artifacts'] if r['key']=='kotlin')
+        def key_record(kind,valid=b"-",caps=b"sc"):
+            return b":".join([kind,valid,b"",b"",b"",b"",b"",b"",b"",b"",b"",caps,b""])
+        def fpr(value):return b"fpr:::::::::"+value.encode("ascii")+b":"
+        listing=b"\n".join([key_record(b"pub"),fpr(key['primary']),b"uid:::::::::arbitrary-\xc3-byte-\xff:",key_record(b"sub"),fpr(key['signer'])])
+        m.validate_key_listing(listing,key)
+        for bad in (listing.replace(key['primary'].encode(),b"A"*40),listing.replace(key['signer'].encode(),b"B"*40),listing.replace(key_record(b"sub"),key_record(b"sub",valid=b"e")),listing.replace(key_record(b"sub"),key_record(b"sub",caps=b"e")),listing.replace(fpr(key['signer']),b"fpr:::::::::\xff:"),listing+b"\n"+fpr(key['signer'])):
+            with self.assertRaises((ValueError,UnicodeDecodeError)):m.validate_key_listing(bad,key)
+        ok=f"[GNUPG:] VALIDSIG {key['signer']} 2024-01-01 1704067200 0 4 0 1 10 00 {key['primary']}".encode("ascii")
+        non_utf8=b"[GNUPG:] GOODSIG 1234 arbitrary-\xc3-\xff-user-id\n"
+        self.assertEqual(m.validate_status(non_utf8+ok,key,row)['signer'],key['signer'])
+        for bad in (non_utf8+ok+b"\n[GNUPG:] REVKEYSIG 1234 \xff",non_utf8+ok+b"\n[GNUPG:] EXPKEYSIG 1234 \xc3",ok.replace(key['signer'].encode(),b"\xff"*40),ok+b"\n"+ok):
+            with self.assertRaises((ValueError,UnicodeDecodeError)):m.validate_status(bad,key,row)
+
     def test_only_exact_known_key_armor_header_order_can_vary(self):
         packets=b"123456789"  # CRC-24 known test vector 0x21cf02
         begin=b"-----BEGIN PGP PUBLIC KEY BLOCK-----\n"
