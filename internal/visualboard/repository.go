@@ -426,52 +426,60 @@ func (r *Repository) apply(ctx context.Context, scope Scope, req StructuralReque
 		if err = validateStoredPresentation(b, objects, presentation); err != nil {
 			return err
 		}
-		seq := b.Revision + 1
-		if _, err = tx.Exec(ctx, `INSERT INTO phara_board_operations(board_id,seq,generation,actor_id,client_id,op_id,request_sha256) VALUES($1::uuid,$2,$3,$4,$5::uuid,$6::uuid,$7)`, string(b.ID), seq, b.Generation, v.AccountID, string(op.ClientID), string(op.OpID), digest[:]); err != nil {
-			return err
-		}
-		results := make([]TargetResult, 0, len(req.Changes))
-		for i, c := range req.Changes {
-			o := objects[c.ID]
-			g := o.Geometry
-			if c.Action == Created {
-				_, err = tx.Exec(ctx, `INSERT INTO phara_board_objects(board_id,id,parent_id,kind,revision,x,y,width,height,rotation) VALUES($1::uuid,$2::uuid,NULLIF($3,'')::uuid,$4,$5,$6,$7,$8,$9,$10)`, string(b.ID), string(o.ID), string(o.ParentID), string(o.Kind), o.Revision, g.X, g.Y, g.Width, g.Height, g.Rotation)
-			} else {
-				command, updateErr := tx.Exec(ctx, `UPDATE phara_board_objects SET parent_id=NULLIF($3,'')::uuid,revision=$4,x=$5,y=$6,width=$7,height=$8,rotation=$9 WHERE board_id=$1::uuid AND id=$2::uuid AND revision=$10 AND deleted_at IS NULL`, string(b.ID), string(o.ID), string(o.ParentID), o.Revision, g.X, g.Y, g.Width, g.Height, g.Rotation, c.Expected)
-				err = updateErr
-				if err == nil && command.RowsAffected() != 1 {
-					return ErrConflict
-				}
-			}
-			if err != nil {
-				return err
-			}
-			if _, err = tx.Exec(ctx, `INSERT INTO phara_board_operation_targets(board_id,seq,position,object_id,object_revision,action) VALUES($1::uuid,$2,$3,$4::uuid,$5,$6)`, string(b.ID), seq, i+1, string(o.ID), o.Revision, string(c.Action)); err != nil {
-				return err
-			}
-			results = append(results, TargetResult{ID: o.ID, Revision: o.Revision, Action: c.Action})
-		}
-		if template != nil {
-			for _, label := range template.presentation.Labels {
-				if _, err = tx.Exec(ctx, `INSERT INTO phara_board_labels(board_id,object_id,label,color) VALUES($1::uuid,$2::uuid,$3,$4)`, string(b.ID), string(label.ObjectID), label.Label, string(label.Color)); err != nil {
-					return err
-				}
-			}
-			for _, line := range template.presentation.Lines {
-				if err = writePresentationLine(ctx, tx, b, PresentationChange{Entity: LineEntity, Action: Created, ID: line.ID, Line: &line}); err != nil {
-					return err
-				}
-				if _, err = tx.Exec(ctx, `INSERT INTO phara_board_operation_targets(board_id,seq,position,object_id,object_revision,action) VALUES($1::uuid,$2,$3,$4::uuid,1,$5)`, string(b.ID), seq, len(results)+1, string(line.ID), string(Created)); err != nil {
-					return err
-				}
-				results = append(results, TargetResult{ID: line.ID, Revision: 1, Action: Created})
-			}
-		}
-		ack = StructuralAck{OpID: op.OpID, Generation: b.Generation, Seq: seq, Targets: results}
-		return nil
+		ack, err = writeStructuralDecision(ctx, tx, b, v, req, digest, objects, template)
+		return err
 	})
 	if err != nil {
 		return StructuralAck{}, err
 	}
 	return ack, nil
+}
+
+// writeStructuralDecision persists a fully validated prospective decision using
+// the caller-owned transaction and already locked destination board.
+func writeStructuralDecision(ctx context.Context, tx pgx.Tx, b Board, v Viewer, req StructuralRequest, digest RequestHash, objects map[ID]Object, template *nativeTemplatePlan) (StructuralAck, error) {
+	op := req.Operation
+	var err error
+	seq := b.Revision + 1
+	if _, err = tx.Exec(ctx, `INSERT INTO phara_board_operations(board_id,seq,generation,actor_id,client_id,op_id,request_sha256) VALUES($1::uuid,$2,$3,$4,$5::uuid,$6::uuid,$7)`, string(b.ID), seq, b.Generation, v.AccountID, string(op.ClientID), string(op.OpID), digest[:]); err != nil {
+		return StructuralAck{}, err
+	}
+	results := make([]TargetResult, 0, len(req.Changes))
+	for i, c := range req.Changes {
+		o := objects[c.ID]
+		g := o.Geometry
+		if c.Action == Created {
+			_, err = tx.Exec(ctx, `INSERT INTO phara_board_objects(board_id,id,parent_id,kind,revision,x,y,width,height,rotation) VALUES($1::uuid,$2::uuid,NULLIF($3,'')::uuid,$4,$5,$6,$7,$8,$9,$10)`, string(b.ID), string(o.ID), string(o.ParentID), string(o.Kind), o.Revision, g.X, g.Y, g.Width, g.Height, g.Rotation)
+		} else {
+			command, updateErr := tx.Exec(ctx, `UPDATE phara_board_objects SET parent_id=NULLIF($3,'')::uuid,revision=$4,x=$5,y=$6,width=$7,height=$8,rotation=$9 WHERE board_id=$1::uuid AND id=$2::uuid AND revision=$10 AND deleted_at IS NULL`, string(b.ID), string(o.ID), string(o.ParentID), o.Revision, g.X, g.Y, g.Width, g.Height, g.Rotation, c.Expected)
+			err = updateErr
+			if err == nil && command.RowsAffected() != 1 {
+				return StructuralAck{}, ErrConflict
+			}
+		}
+		if err != nil {
+			return StructuralAck{}, err
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO phara_board_operation_targets(board_id,seq,position,object_id,object_revision,action) VALUES($1::uuid,$2,$3,$4::uuid,$5,$6)`, string(b.ID), seq, i+1, string(o.ID), o.Revision, string(c.Action)); err != nil {
+			return StructuralAck{}, err
+		}
+		results = append(results, TargetResult{ID: o.ID, Revision: o.Revision, Action: c.Action})
+	}
+	if template != nil {
+		for _, label := range template.presentation.Labels {
+			if _, err = tx.Exec(ctx, `INSERT INTO phara_board_labels(board_id,object_id,label,color) VALUES($1::uuid,$2::uuid,$3,$4)`, string(b.ID), string(label.ObjectID), label.Label, string(label.Color)); err != nil {
+				return StructuralAck{}, err
+			}
+		}
+		for _, line := range template.presentation.Lines {
+			if err = writePresentationLine(ctx, tx, b, PresentationChange{Entity: LineEntity, Action: Created, ID: line.ID, Line: &line}); err != nil {
+				return StructuralAck{}, err
+			}
+			if _, err = tx.Exec(ctx, `INSERT INTO phara_board_operation_targets(board_id,seq,position,object_id,object_revision,action) VALUES($1::uuid,$2,$3,$4::uuid,1,$5)`, string(b.ID), seq, len(results)+1, string(line.ID), string(Created)); err != nil {
+				return StructuralAck{}, err
+			}
+			results = append(results, TargetResult{ID: line.ID, Revision: 1, Action: Created})
+		}
+	}
+	return StructuralAck{OpID: op.OpID, Generation: b.Generation, Seq: seq, Targets: results}, nil
 }

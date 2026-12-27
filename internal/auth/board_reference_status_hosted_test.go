@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -289,4 +291,83 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 		t.Fatal("actual browser task audit/revoke proof", e)
 	}
 	t.Log("actual Board status picker HTTPS -> canonical task CAS and audit, revoked write denied PASS")
+	// Real migrated workspace + actual current browser cookie authorization,
+	// independent from synthetic repository race/rollback fixtures. No endpoint.
+	for _, name := range []string{"presentation_schema_draft.sql", "team_template_schema_draft.sql"} {
+		raw, e := os.ReadFile(filepath.Join("internal", "visualboard", "sql", name))
+		if e != nil {
+			t.Fatal(e)
+		}
+		run(string(raw))
+	}
+	run(`INSERT INTO phara_team_members(team_id,account_id) VALUES(1,2); INSERT INTO phara_space_teams(space_id,team_id,role) VALUES(2,1,'editor'); INSERT INTO phara_board_policy(space_id,enabled,allow_view,allow_edit) VALUES(2,true,true,true)`)
+	reqForTransfer := func(account int, session string) *http.Request {
+		r := httptest.NewRequest("POST", server.URL+"/fixture/team-transfer", nil)
+		r.Header.Set("Origin", server.URL)
+		r.Header.Set("X-Phara-Account", fmt.Sprint(account))
+		r.AddCookie(&http.Cookie{Name: app.cookieName("phara_session"), Value: session})
+		return r
+	}
+	source, destination := visualboard.Scope{AccountID: 2, SpaceID: 1}, visualboard.Scope{AccountID: 2, SpaceID: 2}
+	single, e := app.boardRepository(reqForTransfer(2, token), source)
+	if e != nil {
+		t.Fatal(e)
+	}
+	destRepo, e := app.boardRepository(reqForTransfer(2, token), destination)
+	if e != nil {
+		t.Fatal(e)
+	}
+	db, e := destRepo.Open(ctx, destination)
+	if e != nil {
+		t.Fatal(e)
+	}
+	id := func(s string) visualboard.ID { return visualboard.ID("10000000-0000-4000-8000-000000000" + s) }
+	sourceOp := visualboard.OperationIdentity{Protocol: 1, BoardID: board.ID, Generation: board.Generation, BaseSeq: 1, ClientID: id("a10"), OpID: id("a11")}
+	seeded, e := single.ApplyWorkflowTemplate(ctx, source, visualboard.WorkflowTemplateRequest{Operation: sourceOp, X: 300, Y: 300, FrameID: id("a12"), FirstID: id("a13"), SecondID: id("a14"), ArrowID: id("a15")})
+	if e != nil || seeded.Seq != 2 {
+		t.Fatal("actual auth source workflow", e, seeded)
+	}
+	meta, e := single.SaveTeamTemplate(ctx, source, visualboard.TeamTemplateRequest{BoardID: board.ID, FrameID: id("a12"), TemplateID: id("a16"), TeamID: 1, Generation: board.Generation, Revision: 2, Name: "Actual team workflow", ShareNativeContent: true, IncludeText: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	layout, e := single.ReadTeamTemplate(ctx, source, board.ID, board.Generation, 1, meta.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	q := visualboard.TeamTemplateTransfer{SourceBoardID: board.ID, TemplateID: meta.ID, SourceGeneration: board.Generation, SourceRevision: 2, TeamID: 1, LayoutSHA256: layout.LayoutSHA256, Operation: visualboard.OperationIdentity{Protocol: 1, BoardID: db.ID, Generation: db.Generation, BaseSeq: db.Revision, ClientID: id("a17"), OpID: id("a18")}, X: 50, Y: 50, FreshIDs: []visualboard.ID{id("a19"), id("a20"), id("a21"), id("a22")}, ShareIntoDestination: true}
+	_, e = app.applyBoardTeamTransfer(reqForTransfer(2, tokens[3]), source, destination, q)
+	if e == nil {
+		t.Fatal("foreign cookie accepted")
+	}
+	ack, e := app.applyBoardTeamTransfer(reqForTransfer(2, token), source, destination, q)
+	if e != nil || ack.Seq != db.Revision+1 || len(ack.Targets) != 4 {
+		t.Fatal("actual cross-space decision", e, ack)
+	}
+	retryAck, e := app.applyBoardTeamTransfer(reqForTransfer(2, token), source, destination, q)
+	if e != nil || !reflect.DeepEqual(ack, retryAck) {
+		t.Fatal("actual transfer receipt retry", e)
+	}
+	// Destination grant revoked with source still current; prior receipt denied.
+	run(`DELETE FROM phara_space_teams WHERE space_id=2 AND team_id=1`)
+	_, e = app.applyBoardTeamTransfer(reqForTransfer(2, token), source, destination, q)
+	if !errors.Is(e, visualboard.ErrForbidden) {
+		t.Fatal("destination revoke", e)
+	}
+	run(`INSERT INTO phara_space_teams(space_id,team_id,role) VALUES(2,1,'editor'); DELETE FROM phara_team_members WHERE team_id=1 AND account_id=2`)
+	_, e = app.applyBoardTeamTransfer(reqForTransfer(2, token), source, destination, q)
+	if !errors.Is(e, visualboard.ErrForbidden) {
+		t.Fatal("source team revoke", e)
+	}
+	run(`INSERT INTO phara_team_members(team_id,account_id) VALUES(1,2); DELETE FROM phara_web_sessions WHERE token_hash=$1`, hashToken(token))
+	_, e = app.applyBoardTeamTransfer(reqForTransfer(2, token), source, destination, q)
+	if !errors.Is(e, errBoardSession) {
+		t.Fatal("session revoke", e)
+	}
+	e = pool.QueryRow(ctx, `SELECT (SELECT revision=2 FROM phara_visual_boards WHERE id=$1::uuid) AND (SELECT revision=1 FROM phara_visual_boards WHERE id=$2::uuid) AND (SELECT count(*)=3 FROM phara_board_objects WHERE board_id=$2::uuid AND deleted_at IS NULL) AND (SELECT count(*)=3 FROM phara_board_labels WHERE board_id=$2::uuid) AND (SELECT count(*)=1 FROM phara_board_lines WHERE board_id=$2::uuid AND from_object=$3::uuid AND to_object=$4::uuid) AND (SELECT count(*)=1 FROM phara_board_operations WHERE board_id=$2::uuid)`, string(board.ID), string(db.ID), string(q.FreshIDs[1]), string(q.FreshIDs[2])).Scan(&good)
+	if e != nil || !good {
+		t.Fatal("actual transfer destination proof", e)
+	}
+	t.Log("actual workspace cookie / team scope / cross-space atomic transfer and revoke proof PASS")
+
 }

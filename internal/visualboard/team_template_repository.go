@@ -2,6 +2,7 @@ package visualboard
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"time"
@@ -28,8 +29,9 @@ type TeamTemplateMeta struct {
 	Omitted     bool   `json:"omitted"`
 }
 type TeamTemplate struct {
-	Meta   TeamTemplateMeta   `json:"meta"`
-	Layout TeamTemplateLayout `json:"layout"`
+	Meta         TeamTemplateMeta   `json:"meta"`
+	Layout       TeamTemplateLayout `json:"layout"`
+	LayoutSHA256 string             `json:"layoutSha256"`
 }
 
 // The source's existing workspace authorizer locks space/team policy,
@@ -155,6 +157,7 @@ func (r *Repository) ReadTeamTemplate(ctx context.Context, scope Scope, board ID
 			return ErrInvalid
 		}
 		out.Meta.ID = id
+		out.LayoutSHA256 = hex.EncodeToString(digest)
 		out.Layout, e = decodeTeamTemplate(raw, digest, out.Meta.IncludeText)
 		if e != nil {
 			return e

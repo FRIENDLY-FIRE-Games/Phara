@@ -312,6 +312,7 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	t.Run("text object authority", func(t *testing.T) { testHostedTextAdmission(t, ctx, pool, repo, b, s, fresh.ID) })
 	t.Run("atomic native workflow template", func(t *testing.T) { testHostedWorkflowTemplate(t, ctx, pool, repo, s) })
 	t.Run("team template capture and current team ACL", func(t *testing.T) { testHostedTeamTemplate(t, ctx, pool, repo, s) })
+	t.Run("atomic cross-space team template transfer", func(t *testing.T) { testHostedTeamTransfer(t, ctx, pool, repo, s) })
 	exec(`UPDATE fixture_members SET role='reader' WHERE space_id=1 AND account_id=1`)
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrForbidden)
