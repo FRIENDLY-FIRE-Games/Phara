@@ -32,4 +32,4 @@ for i in $(seq 1 60);do if [[ "$(ready || true)" == "$database" ]];then break;fi
 docker run --rm -e CGO_ENABLED=0 -e GOTOOLCHAIN=local -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org  --mount "type=bind,src=$repo,dst=/src,readonly" --mount "type=bind,src=$work,dst=/out" -w /src  golang:1.27-bookworm go test -mod=readonly -c -o /out/browser.test ./internal/auth
 [[ -f "$work/browser.test" && ! -L "$work/browser.test" && "$(ready)" == "$database" ]]
 cd "$repo"
-PHARA_BOARD_BROWSER_SOCKET="$work/socket" PHARA_BOARD_BROWSER_DB="$database" "$work/browser.test" -test.run '^TestBoardBrowserHostedDraft$' -test.v -test.count=1 -test.timeout=120s
+PHARA_BOARD_BROWSER_SOCKET="$work/socket" PHARA_BOARD_BROWSER_DB="$database" "$work/browser.test" -test.run '^(TestBoardBrowserHostedDraft|TestBoardReferenceHostedDraft)$' -test.v -test.count=1 -test.timeout=120s
