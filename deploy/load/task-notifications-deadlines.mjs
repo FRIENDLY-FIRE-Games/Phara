@@ -136,6 +136,28 @@ try {
   const toggle = b.page.locator("#task-notification-toggle");
   const popup = b.page.locator("#task-notification-popover");
   const assignedNote = b.page.locator("#task-notification-popover-list button").filter({hasText:card.number}).filter({hasText:"Вас назначили исполнителем"});
+  // Explicit personal default only changes the next authorized inbox opening.
+  const settingId="#workspace-inbox-unread-default",resetId="#workspace-inbox-default-reset",modal=b.page.locator("#live-personal-settings");
+  async function openInboxSettings(page){const m=page.locator("#live-personal-settings");await page.locator("#personal-settings-button").click();await m.locator('[data-section="voice"]:visible').click();await m.locator(settingId+":enabled").waitFor();return m;}
+  async function closeSettings(modal){await modal.locator(".personal-settings-back").click();await modal.waitFor({state:"hidden"});}
+  const identity=await (await b.page.request.get(origin+"/api/auth/session")).json(),key=`phara:workspace-inbox-default:v1:${origin}:${identity.accountId}`;
+  await openInboxSettings(b.page);assert.equal(await modal.locator(settingId).isChecked(),false);await modal.locator(settingId).check();assert.equal(await b.page.evaluate(key=>localStorage.getItem(key),key),"unread");await closeSettings(modal);
+  // A new same-account tab cannot issue any inbox request before the actual session response.
+  const peer=await b.context.newPage();peer.setDefaultTimeout(20000);const inboxRequests=[];
+  peer.on("request",request=>{if(new URL(request.url()).pathname==="/api/content-notifications")inboxRequests.push(request.url());});
+  let releaseSession;const sessionGate=new Promise(resolve=>releaseSession=resolve);await peer.route("**/api/auth/session",async route=>{await sessionGate;await route.continue();},{times:1});
+  try{const entered=peer.waitForRequest(request=>new URL(request.url()).pathname==="/api/auth/session");await peer.goto(origin+"/?space=1",{waitUntil:"domcontentloaded"});await entered;assert.equal(await peer.locator("#account").isVisible(),false);assert.equal(inboxRequests.length,0);}finally{releaseSession();}
+  await peer.locator("#account:not([hidden])").waitFor();const filteredResponse=peer.waitForResponse(item=>item.url().endsWith("/api/content-notifications?unread=1"));await peer.locator("#task-notification-toggle").click();assert.ok((await filteredResponse).ok());assert.equal(await peer.locator("#task-notification-popup-filter").isChecked(),true);
+  await peer.locator("#task-notification-open-page").click();await peer.locator("#task-notifications-view:not([hidden])").waitFor();assert.equal(await peer.locator("#task-notification-filter").isChecked(),true);
+  const peerAll=peer.waitForResponse(item=>item.url().endsWith("/api/content-notifications"));await peer.locator("#task-notification-filter").uncheck();assert.ok((await peerAll).ok());await peer.locator("#task-notification-list button").filter({hasText:card.number}).filter({hasText:"Вас назначили исполнителем"}).waitFor();assert.equal(await peer.evaluate(key=>localStorage.getItem(key),key),"unread","manual override must not rewrite preference");
+  await peer.locator('button[data-view="tasks"]').click();const reopened=peer.waitForResponse(item=>item.url().endsWith("/api/content-notifications?unread=1"));await peer.locator("#task-notification-toggle").click();assert.ok((await reopened).ok());assert.equal(await peer.locator("#task-notification-popup-filter").isChecked(),true);await peer.keyboard.press("Escape");await peer.locator("#task-notification-popover").waitFor({state:"hidden"});
+  await toggle.click();await b.page.locator("#task-notification-open-page").click();await b.page.locator("#task-notifications-view:not([hidden])").waitFor();assert.equal(await b.page.locator("#task-notification-filter").isChecked(),true);
+  const peerModal=await openInboxSettings(peer);assert.equal(await peerModal.locator(settingId).isChecked(),true);await peerModal.locator(resetId).click();assert.equal(await peer.evaluate(key=>localStorage.getItem(key),key),null);
+  await closeSettings(peerModal);await b.page.waitForFunction(()=>!document.querySelector("#workspace-inbox-unread-default").checked);assert.equal(await b.page.locator("#task-notification-filter").isChecked(),true,"reset elsewhere must not alter visible manual filter");await b.page.locator('button[data-view="tasks"]').click();
+  const afterReset=b.page.waitForResponse(item=>item.url().endsWith("/api/content-notifications"));await toggle.click();assert.ok((await afterReset).ok());assert.equal(await b.page.locator("#task-notification-popup-filter").isChecked(),false);await assignedNote.waitFor();await b.page.keyboard.press("Escape");await popup.waitFor({state:"hidden"});await peer.close();
+  // Inject only another actor's local key in the reader's separate synthetic context.
+  await r.page.evaluate(key=>localStorage.setItem(key,"unread"),key);const readerModal=await openInboxSettings(r.page);assert.equal(await readerModal.locator(settingId).isChecked(),false);await closeSettings(readerModal);await r.page.evaluate(key=>localStorage.removeItem(key),key);
+  console.log("PASS account-local default for popup/full inbox, next-open filter, cross-tab reset, verified session and another actor");
   await toggle.click();
   await assignedNote.waitFor();
   assert.equal(await b.page.locator("#task-notifications-view").isVisible(),false);

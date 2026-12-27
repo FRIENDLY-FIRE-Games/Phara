@@ -70,8 +70,14 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
   </section>
 </section>
 <section id="voice-preferences-view" class="standalone-view personal-view" hidden>
-  <div class="view-heading"><div><h1>Вызовы и сигналы</h1></div></div>
-  <section class="surface">
+  <div class="view-heading"><div><h1>Уведомления</h1></div></div>
+  <section class="surface" aria-label="Уведомления командного пространства">
+    <h2>Уведомления командного пространства</h2>
+    <label data-settings-search-description="Фильтр непрочитанных при открытии списка задач и документов"><input id="workspace-inbox-unread-default" type="checkbox" disabled> При открытии показывать только непрочитанные</label>
+    <p class="muted">На этом устройстве при следующем открытии списка уведомлений командного пространства, включая выпадающее окно. Ручной фильтр в открытом списке, доставка, счётчик и сообщения мессенджера не меняются.</p>
+    <p id="workspace-inbox-default-status" role="status" class="muted"></p><button id="workspace-inbox-default-reset" type="button" class="button-quiet" disabled>Сбросить фильтр по умолчанию</button>
+  </section>
+  <section class="surface"><h2>Вызовы и сигналы</h2>
     <p class="muted">Настройки входящих вызовов синхронизируются на этом сервере. Они не отключают микрофон, звук разговора или уведомления о сообщениях.</p>
     <label data-settings-search-description="Входящие голосовые сигналы"><input id="voice-ring-enabled" type="checkbox" disabled> Принимать вызовы</label>
     <label data-settings-search-description="Отключить сигналы голосовых вызовов"><input id="voice-ring-dnd" type="checkbox" disabled> Не беспокоить (вызовы)</label>
