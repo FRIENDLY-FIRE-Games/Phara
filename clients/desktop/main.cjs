@@ -7,7 +7,7 @@ const {OFFICIAL_ORIGIN,sameOrigin,requestAllowed,cleanText,probeServer,externalH
 const {Registry,partition,restoreUrl,uuid,MAX_LIVE}=require("./registry.cjs");
 const {SHELL_URL,verifyShell,verifyGuest,tabContext,validEmojiPNG}=require("./ipc-security.cjs");
 const {validateRelease,jsonResponse}=require("./release.cjs");
-const {downloadWithDelta,cleanCacheStaging,verifyInstaller,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
+const {downloadWithDelta,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
 const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
 const Dock=require("./dock-layout.cjs");
 const {UnreadBadges,badgeKey,serviceOf,fetchUnread}=require("./unread-badges.cjs");
@@ -451,8 +451,8 @@ ipcMain.handle("phara:install",async(event,version,requestId)=>{
       panelOpen=true;layout();window.webContents.focus();
       assertSource();await requireSession();await persist();
       for(const ses of profiles.values()){ses.flushStorageData();await ses.cookies.flushStore();}
-      report({stage:"verifying"});await verifyInstaller(installer,release,key,controller.signal);
-      await requireSession();assertSource();report({stage:"ready"});report({stage:"installing"});
+      report({stage:"verifying"});const proof=await verifyInstaller(installer,release,key,controller.signal);
+      await requireSession();await assertInstallerIdentity(installer,proof);assertSource();report({stage:"ready"});report({stage:"installing"});
       const child=spawn(installer,[],{detached:true,stdio:"ignore"});
       await new Promise((resolve,reject)=>{child.once("spawn",resolve);child.once("error",reject);});child.unref();launched=true;
       setTimeout(()=>{closeAllowed=true;app.quit();},300);return {status:"started"};

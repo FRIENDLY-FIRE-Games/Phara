@@ -3,7 +3,7 @@ const fs=require("node:fs/promises");
 const path=require("node:path");
 const {createHash}=require("node:crypto");
 const {canonicalOrigin}=require("./server-url.cjs");
-const {validateRelease,downloadVerified}=require("./release.cjs");
+const {validateRelease,downloadVerified,realDirectory,ordinaryFile,removeOwnedFile}=require("./release.cjs");
 const {MAX_SIZE,scanBlocks,verifiedBlocks}=require("./delta-blockmap.cjs");
 const CACHE_FILE="installer.cache", STAGE_FILE="installer.next", HEADER_MAX=4096;
 const MAX_RANGES=64, MAX_DELTA_FRACTION=.5, IDLE_MS=60000, TOTAL_MS=30*60000;
@@ -11,8 +11,10 @@ function sessionCheck(signal){if(signal?.aborted)throw Error("session-expired");
 function unsafe(error){return ["session-expired","invalid-release-path","untrusted-release-origin","invalid-download-origin"].includes(error?.message);}
 async function writeAll(file,bytes,offset){let n=0;while(n<bytes.length){const {bytesWritten}=await file.write(bytes,n,bytes.length-n,offset+n);if(!bytesWritten)throw Error("download-storage-failed");n+=bytesWritten;}}
 async function readAll(file,length,offset){const bytes=Buffer.alloc(length);let n=0;while(n<length){const {bytesRead}=await file.read(bytes,n,length-n,offset+n);if(!bytesRead)throw Error("invalid-cache");n+=bytesRead;}return bytes;}
-async function ordinary(filename){try{const info=await fs.lstat(filename);if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1)throw Error("unsafe-cache");return info;}catch(error){if(error.code==="ENOENT")return undefined;throw error;}}
-async function safeDirectory(directory){await fs.mkdir(directory,{mode:0o700}).catch(error=>{if(error.code!=="EEXIST")throw error;});const info=await fs.lstat(directory);if(!info.isDirectory()||info.isSymbolicLink())throw Error("unsafe-cache");}
+function identity(info){return {dev:info.dev,ino:info.ino,size:info.size,mtime:info.mtimeMs,ctime:info.ctimeMs};}
+function sameIdentity(a,b){return a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtime===b.mtime&&a.ctime===b.ctime;}
+async function ordinary(filename){await realDirectory(path.dirname(filename));try{return await ordinaryFile(filename);}catch(error){if(error.code==="ENOENT")return undefined;throw error;}}
+async function safeDirectory(directory){await realDirectory(path.dirname(directory));await fs.mkdir(directory,{mode:0o700}).catch(error=>{if(error.code!=="EEXIST")throw error;});await realDirectory(directory);}
 async function openCache(directory,release,key,signal){
  await safeDirectory(directory);const filename=path.join(directory,CACHE_FILE),before=await ordinary(filename);if(!before||before.size>MAX_SIZE+HEADER_MAX+4||before.size<5)throw Error("cache-missing");
  const file=await fs.open(filename,"r");try{
@@ -28,15 +30,15 @@ async function replaceCache(directory,installer,release,signal){
  await safeDirectory(directory);const filename=path.join(directory,CACHE_FILE),staging=path.join(directory,STAGE_FILE);
  // No recursive cleanup or path from server metadata. Both names are fixed,
  // existing links/special files are rejected. Only one committed cache survives.
- await ordinary(filename);if(await ordinary(staging))await fs.unlink(staging);
+ await ordinary(filename);const stale=await ordinary(staging);if(stale)await removeOwnedFile(staging,stale,await realDirectory(directory));
  const meta={platform:release.platform,version:release.version,build:release.build,size:release.size,sha256:release.sha256,signature:release.signature,downloadPath:release.downloadPath};const json=Buffer.from(JSON.stringify(meta));if(json.length>HEADER_MAX)throw Error("invalid-cache");
- const header=Buffer.alloc(4);header.writeUInt32BE(json.length);let output,input,owned=false;
+ const header=Buffer.alloc(4);header.writeUInt32BE(json.length);let output,input,created,parent,owned=false;
  try{
-  output=await fs.open(staging,"wx",0o600);owned=true;input=await fs.open(installer,"r");const info=await input.stat();if(!info.isFile()||info.size!==release.size)throw Error("invalid-package");
+  parent=await realDirectory(directory);output=await fs.open(staging,"wx",0o600);owned=true;created=await output.stat();const installerInfo=await ordinary(installer);if(!installerInfo||installerInfo.size!==release.size)throw Error("invalid-package");input=await fs.open(installer,"r");const info=await input.stat();if(!info.isFile()||info.nlink!==1||!sameIdentity(identity(info),identity(installerInfo)))throw Error("invalid-package");
   await writeAll(output,header,0);await writeAll(output,json,4);let size=0;const sha=createHash("sha256");
   for await(const part of input.createReadStream({autoClose:false,highWaterMark:256*1024})){sessionCheck(signal);if(size+part.length>release.size)throw Error("invalid-package");sha.update(part);await writeAll(output,part,4+json.length+size);size+=part.length;}
-  if(size!==release.size||sha.digest("hex")!==release.sha256)throw Error("invalid-package");sessionCheck(signal);await output.sync();await output.close();output=undefined;await ordinary(filename);await fs.rename(staging,filename);owned=false;
- }finally{await input?.close().catch(()=>{});await output?.close().catch(()=>{});if(owned)await fs.unlink(staging).catch(()=>{});}
+  if(size!==release.size||sha.digest("hex")!==release.sha256)throw Error("invalid-package");sessionCheck(signal);await output.sync();await output.close();output=undefined;await ordinary(filename);const currentStage=await ordinary(staging),currentParent=await realDirectory(directory);if(!currentStage||currentStage.ino!==created.ino||currentStage.dev!==created.dev||currentParent.ino!==parent.ino||currentParent.dev!==parent.dev)throw Error("unsafe-update-path");await fs.rename(staging,filename);owned=false;
+ }finally{await input?.close().catch(()=>{});await output?.close().catch(()=>{});if(owned)await removeOwnedFile(staging,created,parent);}
 }
 function planBlocks(current,old){
  const byHash=new Map(old.map(block=>[`${block.length}:${block.sha256}`,block.offset]));const plan=[];let missing=0,ranges=0;
@@ -60,11 +62,11 @@ async function range(fetcher,url,start,length,total,overall,source,deadline,appe
 async function reconstruct(fetcher,release,directory,cacheDirectory,key,report,origin,{signal,idleMs=IDLE_MS,totalMs=TOTAL_MS}={}){
  if(canonicalOrigin(origin)!==origin||release.downloadPath!==`/api/client-releases/windows/${release.version}/download`)throw Error("invalid-download-origin");
  const target=verifiedBlocks(release,key);sessionCheck(signal);report({stage:"verifying"});const old=await openCache(cacheDirectory,release,key,signal);
- const output=path.join(directory,"Phara-Setup.exe");let file,owned=false,complete=false;
+ const output=path.join(directory,"Phara-Setup.exe");let file,created,parent,owned=false,complete=false;
  try{
   const {plan,missing,ranges}=planBlocks(target,old.blocks);if(missing>release.size*MAX_DELTA_FRACTION||ranges>MAX_RANGES)throw Error("delta-not-beneficial");
   const deadline=AbortSignal.timeout(totalMs),overall=signal?AbortSignal.any([signal,deadline]):deadline;
-  file=await fs.open(output,"wx",0o600);owned=true;let written=0,downloaded=0;const sha=createHash("sha256");
+  parent=await realDirectory(directory);file=await fs.open(output,"wx",0o600);owned=true;created=await file.stat();let written=0,downloaded=0;const sha=createHash("sha256");
   const append=async bytes=>{sessionCheck(signal);if(deadline.aborted)throw Error("delta-timeout");if(written+bytes.length>release.size)throw Error("invalid-package");await writeAll(file,bytes,written);sha.update(bytes);written+=bytes.length;};
   if(missing)report({stage:"downloading",received:0,total:missing});
   for(const block of plan){sessionCheck(signal);if(block.offset!==written)throw Error("invalid-block-map");
@@ -72,30 +74,31 @@ async function reconstruct(fetcher,release,directory,cacheDirectory,key,report,o
    else await range(fetcher,origin+release.downloadPath,block.offset,block.length,release.size,overall,signal,deadline,async bytes=>{await append(bytes);downloaded+=bytes.length;report({stage:"downloading",received:downloaded,total:missing});},idleMs);
   }
   report({stage:"verifying"});sessionCheck(signal);if(written!==release.size||downloaded!==missing||sha.digest("hex")!==release.sha256)throw Error("invalid-package");await file.close();file=undefined;complete=true;return output;
- }finally{await old.file.close().catch(()=>{});await file?.close().catch(()=>{});if(owned&&!complete)await fs.unlink(output);}
+ }finally{await old.file.close().catch(()=>{});await file?.close().catch(()=>{});if(owned&&!complete)await removeOwnedFile(output,created,parent);}
 }
 async function downloadWithDelta(fetcher,release,directory,cacheDirectory,key,report,origin,opts={}){
  // Authenticate the unchanged complete-file v1 signature at this boundary,
  // regardless of whether the optional map or previously cached file is valid.
  validateRelease(release,release.version,0,key);let installer;
  if(release.delta)try{installer=await reconstruct(fetcher,release,directory,cacheDirectory,key,report,origin,opts);}catch(error){sessionCheck(opts.signal);if(unsafe(error))throw error;}
- if(!installer)installer=await downloadVerified(fetcher,release,directory,report,origin,opts);
+ if(!installer){await realDirectory(directory);installer=await downloadVerified(fetcher,release,directory,report,origin,opts); }
  sessionCheck(opts.signal);await fetcher.assertSession?.();
  try{await replaceCache(cacheDirectory,installer,release,opts.signal);}catch(error){sessionCheck(opts.signal);if(unsafe(error)||error?.message==="invalid-package")throw error;/* A storage failure may not block an independently verified installer. */}
  sessionCheck(opts.signal);await fetcher.assertSession?.();return installer;
 }
-async function cleanCacheStaging(directory){try{const info=await fs.lstat(directory);if(!info.isDirectory()||info.isSymbolicLink())return;const staging=path.join(directory,STAGE_FILE);if(await ordinary(staging))await fs.unlink(staging);}catch{/* Cache is optional. Unknown files are not touched. */}}
+async function cleanCacheStaging(directory){try{await realDirectory(path.dirname(directory));const parent=await realDirectory(directory),staging=path.join(directory,STAGE_FILE),info=await ordinary(staging);if(info)await removeOwnedFile(staging,info,parent);}catch{/* Cache is optional. Unknown files are not touched. */}}
 async function verifyInstaller(filename,release,key,signal){
- validateRelease(release,release.version,0,key);sessionCheck(signal);const before=await ordinary(filename);if(!before||before.size!==release.size)throw Error("invalid-package");const file=await fs.open(filename,"r");
- try{const info=await file.stat();if(!info.isFile()||info.nlink!==1||info.ino!==before.ino||info.dev!==before.dev||info.size!==release.size)throw Error("invalid-package");let size=0;const sha=createHash("sha256");for await(const part of file.createReadStream({autoClose:false,highWaterMark:256*1024})){sessionCheck(signal);size+=part.length;if(size>release.size)throw Error("invalid-package");sha.update(part);}if(size!==release.size||sha.digest("hex")!==release.sha256)throw Error("invalid-package");sessionCheck(signal);}finally{await file.close();}
+ validateRelease(release,release.version,0,key);sessionCheck(signal);const parent=await realDirectory(path.dirname(filename)),before=await ordinary(filename);if(!before||before.size!==release.size)throw Error("invalid-package");const file=await fs.open(filename,"r");
+ try{const info=await file.stat();if(!info.isFile()||info.nlink!==1||!sameIdentity(identity(info),identity(before)))throw Error("invalid-package");let size=0;const sha=createHash("sha256");for await(const part of file.createReadStream({autoClose:false,highWaterMark:256*1024})){sessionCheck(signal);size+=part.length;if(size>release.size)throw Error("invalid-package");sha.update(part);}if(size!==release.size||sha.digest("hex")!==release.sha256||!sameIdentity(identity(await file.stat()),identity(before)))throw Error("invalid-package");sessionCheck(signal);const proof={file:identity(before),parent:{dev:parent.dev,ino:parent.ino}};await assertInstallerIdentity(filename,proof);return proof;}finally{await file.close();}
 }
+async function assertInstallerIdentity(filename,proof){const parent=await realDirectory(path.dirname(filename)),file=await ordinary(filename);if(!file||parent.dev!==proof.parent.dev||parent.ino!==proof.parent.ino||!sameIdentity(identity(file),proof.file))throw Error("invalid-package");}
 function handoffDirectory(tempRoot,userData){return path.join(tempRoot,`phara-update-handoff-${createHash("sha256").update(path.resolve(userData)).digest("hex").slice(0,20)}`);}
 async function cleanInstallerHandoff(tempRoot,userData,strict=false){
  const directory=handoffDirectory(tempRoot,userData),filename=path.join(directory,"Phara-Setup.exe");
- try{let info;try{info=await fs.lstat(directory);}catch(error){if(error.code==="ENOENT")return;throw error;}
+ try{await realDirectory(tempRoot);let info;try{info=await realDirectory(directory);}catch(error){if(error.code==="ENOENT")return;throw error;}
   if(!info.isDirectory()||info.isSymbolicLink())throw Error("unsafe-handoff");const names=await fs.readdir(directory);if(names.some(name=>name!=="Phara-Setup.exe"))throw Error("unsafe-handoff");
-  if(await ordinary(filename))await fs.unlink(filename);await fs.rmdir(directory);
+  const installer=await ordinary(filename);if(installer)await removeOwnedFile(filename,installer,info);const current=await realDirectory(directory);if(current.dev!==info.dev||current.ino!==info.ino)throw Error("unsafe-handoff");await fs.rmdir(directory);
  }catch(error){if(strict)throw Error("download-storage-failed",{cause:error});}
 }
-async function prepareInstallerHandoff(tempRoot,userData){await cleanInstallerHandoff(tempRoot,userData,true);const directory=handoffDirectory(tempRoot,userData);await fs.mkdir(directory,{mode:0o700});return directory;}
-module.exports={downloadWithDelta,planBlocks,cleanCacheStaging,verifyInstaller,prepareInstallerHandoff,cleanInstallerHandoff};
+async function prepareInstallerHandoff(tempRoot,userData){await realDirectory(tempRoot);await cleanInstallerHandoff(tempRoot,userData,true);const directory=handoffDirectory(tempRoot,userData);await fs.mkdir(directory,{mode:0o700});await realDirectory(directory);return directory;}
+module.exports={downloadWithDelta,planBlocks,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff};

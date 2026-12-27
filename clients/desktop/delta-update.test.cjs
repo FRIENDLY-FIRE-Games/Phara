@@ -2,7 +2,7 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const fs=require("node:fs/promises"),os=require("node:os"),path=require("node:path"),https=require("node:https"),tls=require("node:tls");
 const {createHash,generateKeyPairSync,sign}=require("node:crypto"),{execFileSync}=require("node:child_process"),{Readable}=require("node:stream");
-const {signedPayload,ORIGIN}=require("./release.cjs"),{downloadWithDelta,planBlocks,cleanCacheStaging,verifyInstaller,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
+const {signedPayload,ORIGIN}=require("./release.cjs"),{downloadWithDelta,planBlocks,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
 const {scanBlocks,encodeBlocks,decodeBlocks,deltaPayload,verifiedBlocks,MIN,MAX,MAX_RECORDS}=require("./delta-blockmap.cjs");
 const {authenticatedFetcher}=require("./update-source.cjs");
 const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048}),key=publicKey.export({format:"der",type:"spki"});
@@ -86,4 +86,17 @@ test("only own known temporary handoff is cleaned; extra files and hardlinks fai
  const f=await fixture(t),profile=path.join(f.root,"profile"),other=path.join(f.root,"other"),dir=await prepareInstallerHandoff(f.root,profile),otherDir=await prepareInstallerHandoff(f.root,other);assert.notEqual(dir,otherDir);
  await fs.writeFile(path.join(dir,"Phara-Setup.exe"),"own bytes");await fs.writeFile(path.join(otherDir,"Phara-Setup.exe"),"other profile");await cleanInstallerHandoff(f.root,profile);await assert.rejects(fs.stat(dir),{code:"ENOENT"});assert.equal(await fs.readFile(path.join(otherDir,"Phara-Setup.exe"),"utf8"),"other profile");
  assert.equal(await prepareInstallerHandoff(f.root,profile),dir);const foreign=path.join(f.root,"foreign");await fs.writeFile(foreign,"do not touch");await fs.link(foreign,path.join(dir,"Phara-Setup.exe"));await assert.rejects(prepareInstallerHandoff(f.root,profile),/download-storage-failed/);assert.equal(await fs.readFile(foreign,"utf8"),"do not touch");await fs.unlink(path.join(dir,"Phara-Setup.exe"));await fs.writeFile(path.join(dir,"unknown.txt"),"keep");await cleanInstallerHandoff(f.root,profile);assert.equal(await fs.readFile(path.join(dir,"unknown.txt"),"utf8"),"keep");
+});
+test("parent junction does not redirect cache writes, full download, or handoff cleanup",async t=>{
+ const f=await fixture(t),outside=path.join(f.root,"outside"),junction=path.join(f.root,"junction");await fs.mkdir(outside);await fs.mkdir(path.join(outside,"cache"));await fs.mkdir(path.join(outside,"output"));await fs.mkdir(path.join(outside,"temp"));await fs.symlink(outside,junction,process.platform==="win32"?"junction":"dir");
+ const stale=path.join(outside,"cache","installer.next");await fs.writeFile(stale,"not our staging file");await cleanCacheStaging(path.join(junction,"cache"));assert.equal(await fs.readFile(stale,"utf8"),"not our staging file");
+ const small=Buffer.from("small signed installer"),r=await release(small,11),safe=await f.output();let calls=0;
+ const file=await downloadWithDelta(async(_,{offset,end})=>{calls++;return response(small,offset,end);},r,safe,path.join(junction,"cache"),key,()=>{},ORIGIN,opts);await verifyFile(file,small);assert.equal(calls,1);assert.deepEqual(await fs.readdir(path.join(outside,"cache")),["installer.next"]);
+ await assert.rejects(downloadWithDelta(async()=>{calls++;throw Error("no network");},r,path.join(junction,"output"),f.cache,key,()=>{},ORIGIN,opts),/unsafe-update-path/);assert.equal(calls,1);assert.deepEqual(await fs.readdir(path.join(outside,"output")),[]);
+ await assert.rejects(prepareInstallerHandoff(path.join(junction,"temp"),f.root),/unsafe-update-path/);await cleanInstallerHandoff(path.join(junction,"temp"),f.root);assert.deepEqual(await fs.readdir(path.join(outside,"temp")),[]);
+});
+
+test("post-verification identity check rejects a replaced installer after session check",async t=>{
+ const f=await fixture(t),r=await release(Buffer.from("signed installer content"),9),dir=await f.output(),file=path.join(dir,"Phara-Setup.exe");await fs.writeFile(file,"signed installer content");const proof=await verifyInstaller(file,r,key);await assertInstallerIdentity(file,proof);
+ const replace=path.join(dir,"replacement");await fs.writeFile(replace,"signed installer contenX");await fs.rename(replace,file);await assert.rejects(assertInstallerIdentity(file,proof),/invalid-package/);
 });

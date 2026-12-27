@@ -19,6 +19,17 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
+      - name: Measure exact immutable public installers for this delta PR (hosted only)
+        if: >-
+          github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.ref == 'feat/windows-delta-updates' &&
+          github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 &&
+          runner.environment == 'github-hosted'
+        timeout-minutes: 8
+        env:
+          PHARA_MEASURE_PUBLIC_DELTA: '1'
+          PHARA_BENCHMARK_EVENT_ACTION: ${{ github.event.action }}
+          PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
+        run: node clients/release/measure-public-delta.cjs
       - name: Install pinned desktop dependencies
         shell: pwsh
         run: |
