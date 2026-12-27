@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real hosted Docker archive/inspect/load contract, isolated scratch fixtures only."""
 import gzip
+import hashlib
 import importlib.util
 import os
 import json
@@ -21,6 +22,78 @@ def docker(*args):
 def require(condition, message):
     if not condition:
         raise AssertionError(message)
+
+
+def check_containerd_pruning(stage, context, commit, tags, target_runner, target_docker):
+    # A fresh isolated target already contains only the fixture's current pair.
+    # Produce two separately addressed old classic-save images; only these two
+    # may be removed by the real production selection function.
+    old_commit=secrets.token_hex(20)
+    old_tags={kind:repo+':'+old_commit for kind,repo in m.REPOS.items()}
+    unrecorded='phara:'+secrets.token_hex(20)
+    all_old=[*old_tags.values(),unrecorded]
+    for tag in all_old:
+        require(m.inspect_image(tag) is None and m.inspect_image(tag,target_runner) is None,
+                'unexpected old fixture tag')
+    container_name='phara-prune-fixture-'+secrets.token_hex(12)
+    own_container=False
+    def target_read(*args):return target_docker(*args).decode()
+    try:
+        root=stage/'prune-root';root.mkdir()
+        old_stage=stage/'obsolete';old_stage.mkdir()
+        for kind,tag in old_tags.items():
+            (context/'fixture').write_text(old_commit+':'+kind,encoding='utf-8')
+            docker('build','--network','none','--platform','linux/amd64','--provenance=false','--label',
+                   m.REVISION+'='+old_commit,'--tag',tag,str(context))
+            path=old_stage/m.ARCHIVES[kind]
+            with gzip.open(path,'wb') as archive:archive.write(docker('image','save',tag))
+        app,backup=(m.archive_hash(old_stage/m.ARCHIVES[k])[0] for k in ('app','backup'))
+        m.derive(old_stage,old_commit,app,backup,'1','1','1','0'*64)
+        receipt_sha=hashlib.sha256((old_stage/m.RECEIPT).read_bytes()).hexdigest()
+        prune.load_and_record(root,old_stage,old_commit,receipt_sha,m,target_runner,target_read)
+        provenance=prune.read_provenance(root)
+        require(set(provenance)==set(old_tags.values()),'only actual verified archive loads receive provenance')
+        prune.load_and_record(root,old_stage,old_commit,receipt_sha,m,target_runner,target_read)
+        require(prune.read_provenance(root)==provenance,'reusing an existing tag must not change proof')
+        for tag in old_tags.values():
+            loaded=m.inspect_image(tag,target_runner)
+            aliases,digests=prune.inspected_tag(target_read,tag,loaded['id'])
+            require(aliases=={tag} and digests,'without local proof the generated digest remains protected')
+            aliases,digests=prune.inspected_tag(target_read,tag,loaded['id'],provenance)
+            require(aliases=={tag} and not digests,'recorded exact local digest eligible')
+        # An independently loaded third exact canonical image has the same
+        # generated alias metadata, but no authenticated local load proof.
+        (context/'fixture').write_text(unrecorded,encoding='utf-8')
+        docker('build','--network','none','--platform','linux/amd64','--provenance=false','--label',
+               m.REVISION+'='+unrecorded.split(':')[1],'--tag',unrecorded,str(context))
+        path=stage/'unrecorded.tar.gz'
+        with gzip.open(path,'wb') as archive:archive.write(docker('image','save',unrecorded))
+        target_docker('image','load','--input',str(path))
+        absent_proof=m.inspect_image(unrecorded,target_runner)
+        _,protected=prune.inspected_tag(target_read,unrecorded,absent_proof['id'],provenance)
+        require(protected,'an unrecorded own manifest digest must stay protected')
+        # Docker create records a stopped container reference; nothing is run.
+        target_docker('container','create','--name',container_name,'--network','none','--entrypoint','/fixture',tags['app'])
+        own_container=True
+        (root/'.env').write_text('PHARA_IMAGE='+tags['app']+'\\nPHARA_MESSENGER_BACKUP_IMAGE='+tags['backup']+'\\n',encoding='utf-8')
+        removed=[]
+        def run(*args):
+            if args[:2]==('image','rm'):
+                require(args[2:4]==('--no-prune','--') and args[4] in old_tags.values(),
+                        'refuse any nonfixture or forced removal')
+                removed.append(args[4])
+            return target_read(*args)
+        count,error=prune.prune(commit,root,run,{})
+        require(error is None and count==2 and set(removed)==set(old_tags.values()),'obsolete exact containerd tags were not removed')
+        require(prune.read_provenance(root)=={},'consumed proof remained after deletion')
+        for tag in old_tags.values():require(m.inspect_image(tag,target_runner) is None,'obsolete tag remains')
+        for tag in [*tags.values(),unrecorded]:require(m.inspect_image(tag,target_runner) is not None,'protected fixture image removed')
+        print('Real isolated containerd authenticated local provenance cleanup removed only two obsolete unreferenced recorded tags PASS')
+    finally:
+        if own_container:target_docker('container','rm',container_name)
+        for tag in all_old:
+            if m.inspect_image(tag,target_runner) is not None:target_docker('image','rm',tag)
+            if m.inspect_image(tag) is not None:docker('image','rm',tag)
 
 
 def main():
@@ -119,6 +192,8 @@ def main():
                         require(m.matches_identity(identities[kind],actual,target_runner),'containerd identity differs from archive')
                     target_ops.clear();m.ensure(stage,commit,target_runner)
                     require(not target_ops,'containerd pair must reuse with zero loads')
+                    check_containerd_pruning(stage,context,commit,tags,target_runner,target_docker)
+                    target_ops.clear()
                     target_docker('image','tag',tags['backup'],tags['app'])
                     try:m.ensure(stage,commit,target_runner)
                     except m.Invalid as error:require(str(error)=='existing deployment image identity mismatch','unexpected target drift error')

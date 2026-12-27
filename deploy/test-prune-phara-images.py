@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Synthetic Docker command contract; no real Docker or production config."""
+import hashlib
 import importlib.util
+import types
 import json
 import os
 import subprocess
@@ -41,6 +43,7 @@ class DockerFixture:
                      ALIAS_UNRELATED:iid("4"), "unrelated:keep":iid("4"), DIGEST_ALIAS:iid("5"),
                      "phara:latest":iid("7"), "phara-backup:dev":iid("8"), "phara:ABC":iid("9"), "postgres:17":iid("0")}
         self.used = {"a"*64:iid("a"), "b"*64:iid("f"), "c"*64:iid("0")}
+        self.driver = [["driver-type","io.containerd.snapshotter.v1"]]; self.descriptors = {}; self.tag_times = {}
         self.digests = {iid("5"): ["registry.example/other@"+iid("5")]}
         self.commands = []; self.removed = []; self.list_count = 0
         self.fail_inspect = None; self.fail_remove = None; self.malformed_images = False
@@ -63,12 +66,16 @@ class DockerFixture:
         if args[:2] == ("container", "inspect"):
             assert args[2:5] == ("--format", "{{.Image}}", "--")
             return self.used[args[5]]+"\n"
+        if args == ("info", "--format", "{{json .DriverStatus}}"):
+            return json.dumps(self.driver)
         if args[:2] == ("image", "inspect"):
             assert args[2] == "--format" and args[4] == "--"
             ref=args[5]
             if ref == self.fail_inspect or ref not in self.tags: raise cleanup.UnsafeCleanup("fixture inspection failure")
             identity = self.tags[ref]
             if args[3] == "{{.Id}}": return identity+"\n"
+            if args[3] == "{{json .Descriptor}}":return json.dumps(self.descriptors.get(ref))
+            if args[3] == "{{json .Metadata.LastTagTime}}":return json.dumps(self.tag_times.get(ref))
             assert args[3] == "{{.Id}}\t{{json .RepoTags}}\t{{json .RepoDigests}}"
             aliases = [name for name, value in self.tags.items() if value == identity]
             return f"{identity}\t{json.dumps(aliases)}\t{json.dumps(self.digests.get(identity, []))}\n"
@@ -102,6 +109,73 @@ class CleanupTests(unittest.TestCase):
         for ref in [CURRENT,CURRENT_BACKUP,WORKSPACE_BACKUP,MESSENGER_BACKUP,STOPPED,ALIAS_CURRENT,ALIAS_BACKUP,ALIAS_STOPPED,ALIAS_UNRELATED,DIGEST_ALIAS,"unrelated:keep","phara:latest","phara-backup:dev","phara:ABC","postgres:17"]:
             self.assertIn(ref,run.tags)
         self.assertTrue(all("--no-prune" in args and "--force" not in args for args in run.commands if args[:2]==("image","rm")))
+
+    def test_only_exact_generated_containerd_manifest_digest_is_not_protected(self):
+        def generated(run, ref):
+            repo,revision=ref.split(":");identity=run.tags[ref]
+            run.digests[identity]=[repo+"@"+identity]
+            run.tag_times[ref]="2026-12-27T07:29:17.481103977Z"
+            run.descriptors[ref]={"digest":identity,"mediaType":"application/vnd.oci.image.manifest.v1+json","size":1315,
+                                 "annotations":{"io.containerd.image.name":"docker.io/library/"+ref,"org.opencontainers.image.ref.name":revision}}
+        run=DockerFixture();generated(run,OLD_RUNTIME);generated(run,OLD_BACKUP)
+        def record(run,refs):
+            prior=cleanup.read_provenance(self.root)
+            cleanup.write_provenance(self.root,{ref:{"id":run.tags[ref],"tagTime":run.tag_times[ref]} for ref in refs},prior)
+        record(run,[OLD_RUNTIME,OLD_BACKUP])
+        _,count,error=self.run_prune(run);self.assertIsNone(error);self.assertEqual(count,2)
+        self.assertCountEqual(run.removed,[OLD_RUNTIME,OLD_BACKUP]);self.assertEqual(cleanup.read_provenance(self.root),{})
+        for case in ("unrecorded","retagged","classic","foreign-digest","multiple-digest","wrong-id","index-media","bad-size","wrong-name","wrong-revision","extra-alias","missing-descriptor","ambiguous-driver"):
+            with self.subTest(case=case):
+                run=DockerFixture();generated(run,OLD_RUNTIME);d=run.descriptors[OLD_RUNTIME]
+                record(run,[] if case=="unrecorded" else [OLD_RUNTIME])
+                if case=="unrecorded":pass
+                elif case=="retagged":run.tag_times[OLD_RUNTIME]="2026-12-28T07:29:17.481103977Z"
+                elif case=="classic":run.driver=[]
+                elif case=="foreign-digest":run.digests[iid("b")]=["other@"+iid("b")]
+                elif case=="multiple-digest":run.digests[iid("b")].append("other@"+iid("b"))
+                elif case=="wrong-id":d["digest"]=iid("c")
+                elif case=="index-media":d["mediaType"]="application/vnd.oci.image.index.v1+json"
+                elif case=="bad-size":d["size"]=0
+                elif case=="wrong-name":d["annotations"]["io.containerd.image.name"]="docker.io/library/other:"+OLD_RUNTIME.split(":")[1]
+                elif case=="wrong-revision":d["annotations"]["org.opencontainers.image.ref.name"]="0"*40
+                elif case=="extra-alias":run.tags[tag("phara","0")]=iid("b")
+                elif case=="missing-descriptor":del run.descriptors[OLD_RUNTIME]
+                else:run.driver.append(["driver-type","io.containerd.snapshotter.v1"])
+                _,count,error=self.run_prune(run);self.assertIsNone(error);self.assertEqual(count,1)
+                self.assertEqual(run.removed,[OLD_BACKUP]);self.assertIn(OLD_RUNTIME,run.tags)
+
+    def test_provenance_records_only_observed_load_after_complete_verification(self):
+        run=DockerFixture();stage=self.root/"stage";stage.mkdir()
+        receipt=stage/"phara-deploy-identities.json"
+        rows={}
+        for kind,ref in (("app",OLD_RUNTIME),("backup",OLD_BACKUP)):
+            repo,revision=ref.split(":");identity=run.tags[ref]
+            run.digests[identity]=[repo+"@"+identity]
+            run.tag_times[ref]="2026-12-27T07:29:17.481103977Z"
+            run.descriptors[ref]={"digest":identity,"mediaType":"application/vnd.oci.image.manifest.v1+json","size":1315,
+                                  "annotations":{"io.containerd.image.name":"docker.io/library/"+ref,"org.opencontainers.image.ref.name":revision}}
+            rows[kind]={"tag":ref,"manifest":{"digest":identity}}
+        raw=json.dumps({"images":rows}).encode();receipt.write_bytes(raw);sha=hashlib.sha256(raw).hexdigest()
+        def runner(args,**kwargs):return types.SimpleNamespace(returncode=0)
+        class Verifier:
+            ARCHIVES={"app":"app.tar.gz","backup":"backup.tar.gz"}
+            action="reuse"
+            def ensure(self,stage,commit,observe):
+                if self.action in ("load-app","fail-final"):observe(["docker","image","load","--input",str(stage/self.ARCHIVES["app"])])
+                if self.action=="fail-final":raise RuntimeError("final verification failed")
+        verifier=Verifier()
+        cleanup.load_and_record(self.root,stage,COMMIT,sha,verifier,runner,run)
+        self.assertEqual(cleanup.read_provenance(self.root),{})
+        verifier.action="fail-final"
+        with self.assertRaises(RuntimeError):cleanup.load_and_record(self.root,stage,COMMIT,sha,verifier,runner,run)
+        self.assertEqual(cleanup.read_provenance(self.root),{})
+        verifier.action="load-app";cleanup.load_and_record(self.root,stage,COMMIT,sha,verifier,runner,run)
+        evidence=cleanup.read_provenance(self.root)
+        self.assertEqual(evidence,{OLD_RUNTIME:{"id":iid("b"),"tagTime":run.tag_times[OLD_RUNTIME]}})
+        verifier.action="reuse";cleanup.load_and_record(self.root,stage,COMMIT,sha,verifier,runner,run)
+        self.assertEqual(cleanup.read_provenance(self.root),evidence)
+        _,count,error=self.run_prune(run);self.assertIsNone(error);self.assertEqual(count,1)
+        self.assertEqual(run.removed,[OLD_RUNTIME]);self.assertIn(OLD_BACKUP,run.tags);self.assertEqual(cleanup.read_provenance(self.root),{})
 
     def test_ambiguity_fails_closed_before_any_deletion(self):
         for scenario in ("invalid-list","invalid-container","inspect-failure","configured-missing","no-active"):

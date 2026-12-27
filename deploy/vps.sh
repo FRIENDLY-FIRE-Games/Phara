@@ -70,7 +70,11 @@ verified_images=false
 if [[ -n "$receipt_sha" || -e "$stage/phara-deploy-identities.json" || -L "$stage/phara-deploy-identities.json" ]]; then
   [[ "$receipt_sha" =~ ^[0-9a-f]{64}$ && -f "$stage/phara-deploy-identities.json" && ! -L "$stage/phara-deploy-identities.json" && -f "$stage/deploy/verify-deploy-images.py" && ! -L "$stage/deploy/verify-deploy-images.py" ]] || messenger_fail 'Invalid deployment image identity receipt.'
   [[ $(sha256sum "$stage/phara-deploy-identities.json" | cut -d' ' -f1) == "$receipt_sha" ]] || messenger_fail 'Deployment image identity receipt digest mismatch.'
-  python3 -I "$stage/deploy/verify-deploy-images.py" ensure "$stage" "$commit" || messenger_fail 'Deployment image identity verification failed.'
+  if [[ -f "$stage/deploy/prune-phara-images.py" && ! -L "$stage/deploy/prune-phara-images.py" ]]; then
+    python3 -B -I "$stage/deploy/prune-phara-images.py" ensure-local "$stage" "$commit" "$receipt_sha" || messenger_fail 'Deployment image identity verification failed.'
+  else
+    python3 -I "$stage/deploy/verify-deploy-images.py" ensure "$stage" "$commit" || messenger_fail 'Deployment image identity verification failed.'
+  fi
   verified_images=true
 fi
 if [[ "$verified_images" != true ]]; then docker image load --input "$stage/phara-image.tar.gz"; fi
