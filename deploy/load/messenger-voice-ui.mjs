@@ -51,6 +51,7 @@ try{
   const u=new URL(route.request().url()),path=u.pathname,method=route.request().method();if(u.origin!==origin)return route.abort();
   if(path==="/messenger/voice-shell.js"){moduleLoads++;return route.fulfill({body:androidMode?androidSynthetic:synthetic,contentType:"text/javascript"});}
   if(path==="/api/emojis")return route.fulfill({json:{custom:[],categories:[],recent:[],tone:0}});
+  if(path==="/api/auth/session"){return route.fulfill({json:{accountId:account,email:"fixture@example.invalid",admin:false,profile:{id:account,email:"fixture@example.invalid",handle:"owner",displayName:"Owner",avatarRevision:0,version:1}}});}
   if(path.startsWith("/api/messenger/v1/")){
    const rest=path.slice("/api/messenger/v1".length),reply=(json,status=200)=>route.fulfill({json,status});if(rest==="/session")return reply({accountId:account,serverScope:scope,platformAdmin:false,capabilities:["durable-chat-v1","message-actions-v1",...(cap?["voice-v1","voice-social-v1"]:[])]});assert.equal(route.request().headers()["x-phara-account"],String(account));
    if(rest==="/channels")return reply({channels:channels()});if(rest==="/navigation/preferences")return reply({version:1,categories:[{id:"default-text",name:"Текстовые",collapsed:false,channelIds:accessible.has(text)?[text]:[]},{id:"default-voice",name:"Голосовые",collapsed:false,channelIds:[voice1,voice2].filter(x=>accessible.has(x))}],directOrder:[]});

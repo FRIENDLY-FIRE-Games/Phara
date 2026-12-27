@@ -1,4 +1,4 @@
-type Theme = "dark" | "light" | "system";
+import {accountTheme,applyAccountTheme,themeKey,isTheme,type Theme} from "./account-chrome.js";
 
 function element<T extends HTMLElement = HTMLElement>(id: string) {
   return document.querySelector<T>(`#${id}`)!;
@@ -21,10 +21,8 @@ export function setupSettingsPages() {
   let theme: Theme = "dark";
   let consoleSection = "sessions";
 
-  function themeKey() { return `phara:appearance:${email.toLowerCase()}`; }
-  function isTheme(value: string | null): value is Theme { return value === "dark" || value === "light" || value === "system"; }
   function applyTheme() {
-    document.documentElement.dataset.theme = theme === "system" ? (media.matches ? "light" : "dark") : theme;
+    applyAccountTheme(theme);
     for (const control of themes) control.checked = control.value === theme;
   }
   media.addEventListener("change", () => { if (email && theme === "system") applyTheme(); });
@@ -33,7 +31,7 @@ export function setupSettingsPages() {
     theme = control.value;
     applyTheme();
     try {
-      localStorage.setItem(themeKey(), theme);
+      localStorage.setItem(themeKey(email), theme);
       appearanceStatus.textContent = "Оформление сохранено.";
     } catch { appearanceStatus.textContent = "Оформление изменено до закрытия страницы."; }
   });
@@ -65,11 +63,7 @@ export function setupSettingsPages() {
       element("profile-email").textContent = element("profile-email-detail").textContent = email;
       element("profile-role").textContent = admin ? "Администратор сервера" : "Пользователь";
       element("profile-avatar").textContent = email.slice(0, 1).toUpperCase();
-      theme = "dark";
-      try {
-        const saved = localStorage.getItem(themeKey());
-        if (isTheme(saved)) theme = saved;
-      } catch { /* Use the default theme if storage is unavailable. */ }
+      theme = accountTheme(email);
       appearanceStatus.textContent = "";
       applyTheme();
       if (admin) selectConsoleSection("sessions");

@@ -58,7 +58,7 @@ export function setupVoiceShell(options:Options){
   const compact=matchMedia("(max-width:900px)");
   function syncVideo(){if(!client||!panelID)return;const host=!compact.matches||body.dataset.voiceChat!=="true"?voiceHost.querySelector<HTMLElement>(".messenger-voice-stream-host")??undefined:undefined;client.setVideoHost(host);}
   compact.addEventListener("change",syncVideo);
-  function setChatVisible(show:boolean){body.dataset.voiceChat=String(show);chatToggle.setAttribute("aria-expanded",String(show));chatToggle.textContent=show?"Скрыть чат":"Чат канала";syncVideo();}
+  function setChatVisible(show:boolean){body.dataset.voiceChat=String(show);chatToggle.setAttribute("aria-expanded",String(show));chatToggle.setAttribute("aria-label",show?"Скрыть чат":"Чат канала");chatToggle.title=show?"Скрыть чат":"Чат канала";syncVideo();}
   chatToggle.onclick=()=>setChatVisible(body.dataset.voiceChat!=="true");
   async function select(channel?:Channel,identity?:Session,explicit=false){
     if(disposed)return;const owner=keyOf(identity);if(scope&&scope!==owner)clear();const id=channel?.member?channel.id:"";if(selected!==id){selected=id;intent++;}
