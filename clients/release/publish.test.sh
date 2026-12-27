@@ -23,6 +23,24 @@ printf 'android' > "$stage/Phara.apk"
 node clients/release/manifest.cjs "$stage" 6
 if bash "$publisher" "$stage" 1.0.6 "$root"; then echo 'rollback accepted'; exit 1; fi
 test -f "$builds/1.0.7/Phara.apk"
+# A Windows map is optional for old releases, but unknown metadata fields,
+# bad signed map shape, or mismatching block hashes must never publish.
+node clients/release/manifest.cjs "$stage" 8 >/dev/null
+cp "$stage/latest.json" "$temp/good-catalog.json"
+node -e 'const fs=require("fs"),file=process.argv[1],data=JSON.parse(fs.readFileSync(file));const map=Buffer.from(data.windows.delta.map,"base64");map[4]^=1;data.windows.delta.map=map.toString("base64");fs.writeFileSync(file,JSON.stringify(data))' "$stage/latest.json"
+if bash "$publisher" "$stage" 1.0.8 "$root"; then echo 'wrong block digest accepted'; exit 1; fi
+cp "$temp/good-catalog.json" "$stage/latest.json"
+node -e 'const fs=require("fs"),file=process.argv[1],data=JSON.parse(fs.readFileSync(file));data.android.delta=data.windows.delta;fs.writeFileSync(file,JSON.stringify(data))' "$stage/latest.json"
+if bash "$publisher" "$stage" 1.0.8 "$root"; then echo 'Android delta accepted'; exit 1; fi
+cp "$temp/good-catalog.json" "$stage/latest.json"
+node -e 'const fs=require("fs"),file=process.argv[1],data=JSON.parse(fs.readFileSync(file));delete data.windows.delta;fs.writeFileSync(file,JSON.stringify(data))' "$stage/latest.json"
+# Older shape is retained and validated through the same immutable directory
+# checks; subsequent existing tests publish the next full signed package.
+mkdir "$temp/legacy-shape"
+cp "$stage/Phara-Setup.exe" "$stage/Phara.apk" "$stage/latest.json" "$temp/legacy-shape/"
+mkdir "$temp/legacy-mirror"
+bash "$publisher" "$temp/legacy-shape" 1.0.8 "$temp/legacy-mirror"
+test -f "$temp/legacy-mirror/builds/1.0.8/Phara-Setup.exe"
 
 # An exact, independently signed disposable fixture at each old/future path.
 make_release() {

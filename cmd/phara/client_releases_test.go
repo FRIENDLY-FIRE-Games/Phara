@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -35,7 +36,17 @@ func verifyClientReleaseDelivery(t *testing.T, ctx context.Context, app *auth.Se
 			"sha256":    fmt.Sprintf("%x", sha256.Sum256(data)),
 			"signature": base64.StdEncoding.EncodeToString(make([]byte, 256))}
 	}
-	catalog, err := json.Marshal(map[string]any{"windows": manifest("windows", windows), "android": manifest("android", android)})
+	windowsMeta, androidMeta := manifest("windows", windows), manifest("android", android)
+	// Optional map is forwarded only for Windows; the unchanged v1 manifest
+	// and existing authenticated Range endpoint remain compatible.
+	block := make([]byte, 36)
+	binary.BigEndian.PutUint32(block, uint32(len(windows)))
+	digest := sha256.Sum256(windows)
+	copy(block[4:], digest[:])
+	fakeDelta := map[string]any{"version": 1, "map": base64.StdEncoding.EncodeToString(block), "signature": base64.StdEncoding.EncodeToString(make([]byte, 256))}
+	windowsMeta["delta"] = fakeDelta
+	androidMeta["delta"] = fakeDelta
+	catalog, err := json.Marshal(map[string]any{"windows": windowsMeta, "android": androidMeta})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +84,7 @@ func verifyClientReleaseDelivery(t *testing.T, ctx context.Context, app *auth.Se
 		var meta struct {
 			Version, DownloadPath, SHA256 string
 			Size                          int64
+			Delta                         json.RawMessage
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil {
 			t.Fatal(err)
@@ -80,6 +92,9 @@ func verifyClientReleaseDelivery(t *testing.T, ctx context.Context, app *auth.Se
 		if meta.Version != "1.0.7" || meta.DownloadPath != route+platform+"/1.0.7/download" ||
 			meta.Size != int64(len(expected)) || meta.SHA256 != fmt.Sprintf("%x", sha256.Sum256(expected)) {
 			t.Fatalf("unexpected metadata: %#v", meta)
+		}
+		if platform == "windows" && !strings.Contains(string(meta.Delta), `"version":1`) || platform == "android" && len(meta.Delta) != 0 {
+			t.Fatalf("unexpected delta metadata for %s", platform)
 		}
 		rec = request(meta.DownloadPath, token, "")
 		if rec.Code != 200 || rec.Body.String() != string(expected) || rec.Header().Get("Cache-Control") != "private, no-store" ||

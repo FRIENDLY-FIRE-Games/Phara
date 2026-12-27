@@ -3,6 +3,7 @@
 const assert=require("node:assert/strict"),fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os"),https=require("node:https");
 const {execFileSync}=require("node:child_process"),{X509Certificate,generateKeyPairSync,sign,createHash}=require("node:crypto");
 const {signedPayload}=require("./release.cjs"),{_electron}=require(process.env.PHARA_SMOKE_PLAYWRIGHT_PATH||"../../deploy/load/node_modules/playwright-core");
+const {Readable}=require("node:stream"),{scanBlocks,encodeBlocks,deltaPayload}=require("./delta-blockmap.cjs");
 const electronPath=require("electron"),mainPath=path.join(__dirname,"main.cjs"),cookie="S".repeat(43);
 async function waitFor(fn){const deadline=Date.now()+10000;while(Date.now()<deadline){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,80));}throw Error("native update smoke timeout");}
 async function run(){
@@ -14,8 +15,8 @@ async function run(){
     execFileSync(openssl,["req","-x509","-newkey","rsa:2048","-nodes","-days","1","-keyout",key,"-out",cert,"-subj","/CN=localhost","-addext","subjectAltName=DNS:localhost,IP:127.0.0.1"],{stdio:"ignore",windowsHide:true});
     const certBytes=await fs.readFile(cert),fingerprint=new X509Certificate(certBytes).fingerprint256.replaceAll(":","").toLowerCase();
     const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048}),testPublic=publicKey.export({format:"der",type:"spki"});
-    const testPackage=Buffer.alloc(8*1024*1024,0x53),offsets=[];
-    const release={platform:"windows",version:"1.0.999999",build:999999,size:testPackage.length,sha256:createHash("sha256").update(testPackage).digest("hex"),downloadPath:"/api/client-releases/windows/1.0.999999/download"};
+    let testPackage=Buffer.alloc(12*1024*1024,0x53),second=false,deltaBytes=0;const offsets=[],deltaRanges=[];
+    let release={platform:"windows",version:"1.0.999999",build:999999,size:testPackage.length,sha256:createHash("sha256").update(testPackage).digest("hex"),downloadPath:"/api/client-releases/windows/1.0.999999/download"};
     release.signature=sign("sha256",Buffer.from(signedPayload(release)),privateKey).toString("base64");
     let unauthorized=0;
     server=https.createServer({key:await fs.readFile(key),cert:certBytes},(req,res)=>{
@@ -25,6 +26,12 @@ async function run(){
         if(req.headers.cookie!==`__Host-phara_session=${cookie}`){unauthorized++;res.writeHead(401).end();return;}
         if(p==="/api/auth/session"){res.setHeader("Content-Type","application/json");res.end(JSON.stringify({email:"fixture@example.test"}));return;}
         if(p==="/api/client-releases/windows"){res.setHeader("Content-Type","application/json");res.end(JSON.stringify(release));return;}
+        if(second){
+          const range=req.headers.range||"",match=/^bytes=(\d+)-(\d+)$/.exec(range),start=match?Number(match[1]):0,end=match?Number(match[2]):testPackage.length-1;
+          if(start<0||end<start||end>=testPackage.length){res.writeHead(416).end();return;}
+          const bytes=testPackage.subarray(start,end+1);deltaRanges.push(range);deltaBytes+=bytes.length;
+          res.writeHead(match?206:200,{"Content-Type":"application/octet-stream","Content-Length":String(bytes.length),...(match?{"Content-Range":`bytes ${start}-${end}/${testPackage.length}`}:{})});res.end(bytes);return;
+        }
         const offset=req.headers.range?Number(/^bytes=(\d+)-$/.exec(req.headers.range)?.[1]):0;
         if(!Number.isSafeInteger(offset)||offset<0||offset>=testPackage.length){res.writeHead(416).end();return;}
         offsets.push(offset);const headers={"Content-Type":"application/octet-stream","Content-Length":String(testPackage.length-offset)};
@@ -49,7 +56,20 @@ async function run(){
     const outcome=await guest(`window.pharaNative.install(${JSON.stringify(release.version)},p=>window.__progress.push(p)).then(()=>"unexpected-success",e=>String(e.message))`);
     assert.match(outcome,/leave-denied/);assert.equal(unauthorized,0);assert.equal(offsets.length,2);assert.equal(offsets[0],0);assert.ok(offsets[1]>0&&offsets[1]<testPackage.length);
     const reports=await guest("window.__progress");assert.ok(reports.some(p=>p.stage==="retrying"&&p.received===offsets[1]));assert.ok(reports.some(p=>p.stage==="downloading"&&p.received===testPackage.length));assert.ok(reports.some(p=>p.stage==="verifying"));assert.ok(!reports.some(p=>p.stage==="installing"));
+    assert.equal(await app.evaluate(()=>Boolean(globalThis.__installerLaunchAttempt)),false);assert.deepEqual(await fs.readdir(updates),[]);
+    // The dirty guard left an independently verified cache but no executable
+    // handoff. A second signed release with a small change must be received
+    // through the actual Electron IPC using bounded ranges, then denied again.
+    testPackage=Buffer.from(testPackage);testPackage[1024*1024+123]=0x54;
+    release={platform:"windows",version:"1.0.1000000",build:1000000,size:testPackage.length,sha256:createHash("sha256").update(testPackage).digest("hex"),downloadPath:"/api/client-releases/windows/1.0.1000000/download"};
+    release.signature=sign("sha256",Buffer.from(signedPayload(release)),privateKey).toString("base64");const {blocks}=await scanBlocks(Readable.from([testPackage]),testPackage.length),map=encodeBlocks(blocks);
+    release.delta={version:1,map,signature:sign("sha256",Buffer.from(deltaPayload(release,map)),privateKey).toString("base64")};second=true;
+    await guest("window.__progress=[]");const deltaOutcome=await guest(`window.pharaNative.install(${JSON.stringify(release.version)},p=>window.__progress.push(p)).then(()=>"unexpected-success",e=>String(e.message))`);
+    assert.match(deltaOutcome,/leave-denied/);assert.equal(unauthorized,0);assert.ok(deltaRanges.length&&deltaRanges.every(r=>/^bytes=\d+-\d+$/.test(r)));assert.ok(deltaBytes>0&&deltaBytes<testPackage.length/2,`actual delta bytes ${deltaBytes}/${testPackage.length}`);
+    const deltaReports=await guest("window.__progress");assert.ok(deltaReports.some(p=>p.stage==="downloading"&&p.received===deltaBytes&&p.total===deltaBytes));assert.ok(deltaReports.some(p=>p.stage==="verifying"));assert.ok(!deltaReports.some(p=>p.stage==="installing"));
+    const cached=path.join(profile,"verified-installer-v1");assert.deepEqual(await fs.readdir(cached),["installer.cache"]);const envelope=await fs.readFile(path.join(cached,"installer.cache")),header=envelope.readUInt32BE();assert.equal(createHash("sha256").update(envelope.subarray(4+header)).digest("hex"),release.sha256);
     assert.equal(await app.evaluate(()=>Boolean(globalThis.__installerLaunchAttempt)),false);assert.deepEqual(await fs.readdir(updates),[]);await guest("window.__dirty=false");
+    console.log(`PASS real Electron delta guest IPC: ${deltaBytes}/${testPackage.length} bytes, exact cache, dirty guard, no installer launch`);
     console.log("PASS real Electron guest IPC, authenticated signed update download resumed, final verification, dirty guard, no installer launch");
   }finally{if(app)await Promise.race([app.close().catch(()=>{}),new Promise(resolve=>setTimeout(()=>{try{app.process().kill();}catch{};resolve();},4000))]);if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}await fs.rm(temp,{recursive:true,force:true}).catch(()=>{});clearTimeout(deadline);}
 }
