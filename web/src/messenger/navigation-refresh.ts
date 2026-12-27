@@ -1,5 +1,5 @@
 import {MessengerError} from "./api.js";
-import type {Channel,Preferences,Session} from "./model.js";
+import {validChannelAuthority,type Channel,type Preferences,type Session} from "./model.js";
 export type AuthorizedNavigation<T>={identity:Session;channels:Channel[];platform:T};
 function authority(value:Session){
  if(!Number.isSafeInteger(value?.accountId)||value.accountId<=0||typeof value.serverScope!=="string"||!value.serverScope||typeof value.platformAdmin!=="boolean"||!Array.isArray(value.capabilities)||value.capabilities.some(c=>typeof c!=="string"))throw new MessengerError(401,"messenger-session");
@@ -7,7 +7,7 @@ function authority(value:Session){
 }
 function memberList(list:Channel[]):Channel[]{
  if(!Array.isArray(list)||list.length>1000)throw Error("messenger-channel-list");const ids=new Set<string>();
- for(const c of list){if(!c||typeof c.id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(c.id)||ids.has(c.id)||typeof c.member!=="boolean")throw Error("messenger-channel-list");ids.add(c.id);}
+ for(const c of list){if(!c||typeof c.id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(c.id)||ids.has(c.id)||typeof c.member!=="boolean"||!validChannelAuthority(c))throw Error("messenger-channel-list");ids.add(c.id);}
  return list.filter(c=>c.member===true);
 }
 function transientPreferenceFailure(error:unknown){return error instanceof MessengerError?error.status===429||error.status>=500:error instanceof TypeError||error instanceof DOMException&&error.name==="TimeoutError";}

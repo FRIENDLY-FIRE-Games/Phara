@@ -1,5 +1,9 @@
 export type Person = { accountId: number; displayName: string; handle: string; avatarUrl?: string };
 export type Channel = { id: string; kind: "text" | "voice" | "direct"; visibility: "public" | "private" | "direct"; name: string; description: string; emoji: string; creatorId: number; version: number; canManage: boolean; member: boolean; unread?:number; peer?: Person };
+// Channel.version advances on server-side join/remove/rejoin as well as
+// metadata edits. It is not a membership receipt for a detached history.
+export function validChannelAuthority(c:Channel){return Number.isSafeInteger(c.version)&&c.version>0&&Number.isSafeInteger(c.creatorId)&&c.creatorId>0&&typeof c.canManage==="boolean"&&(c.kind==="direct"?c.visibility==="direct":(c.kind==="text"||c.kind==="voice")&&(c.visibility==="public"||c.visibility==="private"));}
+export function sameChannelAuthority(a:Channel,b:Channel){return a.id===b.id&&a.member===true&&b.member===true&&validChannelAuthority(a)&&validChannelAuthority(b)&&a.version===b.version&&a.kind===b.kind&&a.visibility===b.visibility&&a.creatorId===b.creatorId&&a.canManage===b.canManage&&a.peer?.accountId===b.peer?.accountId;}
 export type Category = { id: string; name: string; collapsed: boolean; channelIds: string[] };
 export type Preferences = { version: number; categories: Category[]; directOrder: string[] };
 export type Session = { accountId: number; serverScope: string; platformAdmin: boolean; capabilities: string[] };
