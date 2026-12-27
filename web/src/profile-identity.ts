@@ -1,3 +1,4 @@
+import {paintAccountHeader} from "./account-chrome.js";
 import type { Request } from "./library.js";
 import { nativeSessionHeaders } from "./native-session.js";
 import { type AccountProfile, paintPersonAvatar, personLabel } from "./person.js";
@@ -24,8 +25,6 @@ export function setupProfileIdentity(api: Request) {
   const reload = section.querySelector<HTMLButtonElement>("#profile-reload")!;
   const headerAvatar = document.querySelector<HTMLElement>("#account-avatar")!;
   const profileAvatar = document.querySelector<HTMLElement>("#profile-avatar")!;
-  const accountName = document.querySelector<HTMLElement>("#account-display-name")!;
-  const accountHandle = document.querySelector<HTMLElement>("#account-handle")!;
   const profileName = document.querySelector<HTMLElement>("#profile-display-name")!;
   const profileHandle = document.querySelector<HTMLElement>("#profile-handle")!;
   const controls = Array.from(section.querySelectorAll<HTMLInputElement|HTMLButtonElement>("input,button"));
@@ -46,9 +45,9 @@ export function setupProfileIdentity(api: Request) {
     current = next;
     section.hidden = !next;
     const label = next ? personLabel(next) : email;
-    accountName.textContent = profileName.textContent = label;
-    accountHandle.textContent = profileHandle.textContent = next ? "@" + next.handle : "";
-    paintPersonAvatar(headerAvatar,next,email);
+    profileName.textContent = label;
+    profileHandle.textContent = next ? "@" + next.handle : "";
+    paintAccountHeader(email,next);
     paintPersonAvatar(profileAvatar,next,email);
     if (!dirty || resetForm) {
       displayName.value = next?.displayName ?? "";
