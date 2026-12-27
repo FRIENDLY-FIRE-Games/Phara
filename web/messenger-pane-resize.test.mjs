@@ -1,0 +1,6 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {build} from "esbuild";
+const result=await build({entryPoints:["src/messenger/pane-resize.ts"],bundle:true,format:"esm",platform:"node",write:false});const {widthKey,readWidths,paneLimits,rightLimit}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
+test("pane widths are account and server scoped, invalid storage clamped",()=>{let serverScope="00000000-0000-4000-8000-000000000001";assert.notEqual(widthKey({serverScope,accountId:7}),widthKey({serverScope,accountId:8}));assert.equal(widthKey({serverScope:"unknown",accountId:7}),undefined);assert.equal(widthKey(undefined),undefined);assert.equal(widthKey({serverScope,accountId:-1}),undefined);assert.deepEqual(readWidths("bad"),{left:240,right:360});assert.deepEqual(readWidths('{"left":9000,"right":-1}'),{left:460,right:220});});
+test("wide and constrained desktop bounds reserve mounted adjacent content",()=>{for(const total of [781,900,901,1280,1920]){const left=paneLimits(total,true,false).leftMax,right=rightLimit(total,left);assert.ok(left>=180&&left<=460);assert.ok(right>=220&&right<=640);assert.ok(total-left-right-8>=300);}assert.ok(901-paneLimits(901,false,true).leftMax>=608);});

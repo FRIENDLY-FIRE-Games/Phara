@@ -42,9 +42,15 @@ jobs:
         run: |
           node --test deploy/runner/*.test.cjs
           bash deploy/test-messenger-vps.sh
+          python3 -B deploy/test-prune-phara-images.py
           python3 -B deploy/test-messenger-backup.py
           python3 -B deploy/test-workspace-local-backup.py
+          python3 -B deploy/test-deploy-image-identities.py
           bash deploy/test-backup-scratch-compose.sh
+
+      - name: Real isolated Docker image identity retry contract
+        shell: bash
+        run: python3 -B deploy/test-deploy-image-identities-docker.py
 
       - name: Build release (includes TypeScript checks)
         run: |
