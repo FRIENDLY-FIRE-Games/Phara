@@ -104,7 +104,10 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
     <label data-settings-search-description="Отключить сигналы голосовых вызовов"><input id="voice-ring-dnd" type="checkbox" disabled> Не беспокоить (вызовы)</label>
     <p id="voice-preferences-status" role="status" class="muted"></p>
     <div class="action-row"><button id="voice-preferences-reset" type="button" class="button-quiet" disabled>Сбросить эти настройки</button><button id="voice-preferences-reload" type="button" class="button-quiet">Обновить</button></div>
-    <p class="muted">Индивидуальные исключения участников сохраняются; ими можно управлять в настройках голосового канала.</p>
+    <p class="muted">Сброс общих флагов не меняет персональные исключения. Добавлять исключения можно в настройках голосового канала.</p>
+    <h3>Персональные исключения звонков</h3><p id="voice-exclusion-count" role="status" class="muted"></p>
+    <button id="voice-exclusion-reset" type="button" class="button-quiet" disabled>Снять все персональные исключения</button>
+    <div id="voice-exclusion-confirmation" role="group" aria-label="Подтверждение снятия персональных исключений" hidden><p id="voice-exclusion-confirmation-text"></p><div class="action-row"><button id="voice-exclusion-confirm" type="button" disabled>Подтвердить снятие</button><button id="voice-exclusion-cancel" type="button" class="button-quiet">Отмена</button></div></div>
   </section>
 </section>
 <section id="security-view" class="standalone-view personal-view" hidden>
