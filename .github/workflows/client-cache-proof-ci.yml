@@ -1,0 +1,62 @@
+name: Workspace UI restoration proof fixture
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/client-cache-proof-ci.yml'
+      - 'deploy/load/client-cache-proof-fixture.sh'
+      - 'clients/desktop/client-cache-*.cjs'
+      - 'web/src/client-cache-domain.ts'
+      - 'internal/auth/workspace_restoration*.go'
+      - 'internal/auth/testdata/workspace_restoration_authority_draft.sql'
+      - 'cmd/phara/migrations/**'
+      - 'go.mod'
+      - 'go.sum'
+permissions:
+  contents: read
+concurrency:
+  group: phara-cache-proof-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  workspace-proof-pg-tls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Real isolated PostgreSQL and HTTPS host adapter proof
+        shell: bash
+        run: bash deploy/load/client-cache-proof-fixture.sh
+  windows-schema2-dpapi:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Require actual hosted Windows, no personal PC fallback
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') { throw 'Hosted Windows fixture required' }
+      - name: Prepare exact locked Electron and codec
+        shell: pwsh
+        run: |
+          npm --prefix clients/desktop ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop dependencies failed' }
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Codec dependencies failed' }
+          node -e "if(!require('node:fs').existsSync(require('./clients/desktop/node_modules/electron')))throw Error('Electron binary unavailable')"
+          if ($LASTEXITCODE -ne 0) { throw 'Electron unavailable' }
+      - name: Verify native schema2 encrypted vault across processes and broker denial
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          node clients/desktop/client-cache-safe-storage-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Actual hosted DPAPI proof failed' }
