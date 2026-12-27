@@ -5,7 +5,7 @@ const scope="00000000-0000-4000-8000-000000000010";
 const summary=(accountId,unread)=>({accountId,serviceId:"messenger",serverScope:scope,unread});
 test("numeric scope, exact route and current signed-in identity",()=>{
  assert.equal(serviceOf({signedIn:true,accountId:7}),"workspace");assert.equal(serviceOf({signedIn:true,accountId:7,service:"messenger"}),"messenger");
- for(const c of [{signedIn:false,accountId:7},{signedIn:true,accountId:"7"},{signedIn:true,accountId:7,service:"launcher"}])assert.equal(serviceOf(c),null);
+ for(const c of [{signedIn:false,accountId:7},{signedIn:true,accountId:"7"},{signedIn:true,accountId:7,service:"launcher"},{signedIn:true,accountId:7,service:"system-console"}])assert.equal(serviceOf(c),null);
  assert.equal(tabContext({signedIn:true,accountId:7,service:"messenger"},"https://site.test/messenger/").accountId,7);
  assert.equal(tabContext({signedIn:false,accountId:7},"https://site.test/").accountId,undefined);
  assert.equal(parseCount(summary(7,123),"messenger",7),123);assert.equal(parseCount(summary(8,123),"messenger",7),null);

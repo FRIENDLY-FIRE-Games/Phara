@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 const result = await build({entryPoints:["src/service-launcher.ts"],bundle:true,format:"esm",platform:"node",write:false});
-const {messengerAvailability,messengerRoute,setupServiceLauncher} = await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
+const {messengerAvailability,messengerRoute,consoleRequested,consoleRoute,serverConsoleAllowed,writeServiceRoute,setupServiceLauncher} = await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
 const descriptor = {id:"messenger",enabled:true,availability:"available",route:"/messenger/",capabilities:["platform-session-v1","webhook-v1"]};
 const registry = (...services) => ({services});
 test("launcher requires one exact available authenticated messenger descriptor, never trusts remote routes",()=>{
@@ -24,9 +24,9 @@ test("entry check, fresh recheck, stale response and failure cannot open a diffe
   const host=new Element();
   globalThis.document={querySelector:()=>host,createElement:()=>new Element(),createElementNS:()=>new Element()};
   try{
-    let active=true,opened=0,workspace=0;const queue=[];
-    const launcher=setupServiceLauncher(()=>workspace++,()=>new Promise((resolve,reject)=>queue.push({resolve,reject})),()=>active,()=>opened++);
-    const [work,messenger]=host.children;
+    let active=true,admin=false,opened=0,workspace=0,consoleOpened=0;const queue=[];
+    const launcher=setupServiceLauncher(()=>workspace++,()=>new Promise((resolve,reject)=>queue.push({resolve,reject})),()=>active,()=>opened++,()=>admin,()=>consoleOpened++);
+    const [work,messenger,consoleTile]=host.children;assert.equal(consoleTile.dataset.service,"system-console");assert.equal(consoleTile.hidden,true);
     const tick=()=>new Promise(resolve=>setImmediate(resolve));
     assert.equal(messenger.disabled,true);work.events.click();assert.equal(workspace,1);
     launcher.refresh();queue.shift().resolve(registry(descriptor));await tick();assert.equal(messenger.disabled,false);
@@ -34,5 +34,16 @@ test("entry check, fresh recheck, stale response and failure cannot open a diffe
     launcher.refresh();const old=queue.shift();launcher.clear();active=false;old.resolve(registry(descriptor));await tick();assert.equal(messenger.disabled,true);assert.equal(opened,0);
     active=true;launcher.refresh();queue.shift().reject(new Error("offline"));await tick();assert.equal(messenger.disabled,true);
     launcher.refresh();queue.shift().resolve(registry(descriptor));await tick();messenger.events.click();queue.shift().resolve(registry(descriptor));await tick();assert.equal(opened,1);
+    consoleTile.events.click();assert.equal(consoleOpened,0);admin=true;launcher.refresh();assert.equal(consoleTile.hidden,false);consoleTile.events.click();assert.equal(consoleOpened,1);queue.shift().resolve(registry());await tick();admin=false;consoleTile.events.click();assert.equal(consoleOpened,1);launcher.refresh();assert.equal(consoleTile.hidden,true);queue.shift().resolve(registry());await tick();
   } finally {delete globalThis.document;}
+});
+test("fixed console route strips private state and accepts only one service",()=>{
+  const id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  assert.equal(consoleRoute("?space=7&document=9&nativeInstance="+id,true),"/?service=system-console&nativeInstance="+id);
+  assert.equal(consoleRoute("?nativeInstance="+id,false),"/?service=system-console");
+  for(const s of ["?service=system-console&service=launcher","?service=system-console&space=7","?service=system-console&document=9"])assert.equal(consoleRequested(s),false);
+  assert.equal(consoleRequested("?service=system-console"),true);
+  assert.equal(serverConsoleAllowed({accountId:7,admin:true}),true);for(const malformed of [{admin:true},{accountId:7,role:"owner"},{accountId:7,admin:"true"},{accountId:0,admin:true},{accountId:8,admin:false}])assert.equal(serverConsoleAllowed(malformed),false);
+  const url=new URL("https://fixture.invalid/?space=7&document=9&nativeTab=new");
+  writeServiceRoute(url,"system-console");assert.equal(url.search,"?service=system-console");
 });

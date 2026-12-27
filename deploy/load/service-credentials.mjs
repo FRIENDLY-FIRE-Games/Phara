@@ -37,13 +37,14 @@ async function session(token) {
   return { context, page };
 }
 async function openServiceAccounts(page) {
-  await page.locator("#system-console-button").click();
+  if(!await page.locator("#system-console-view").isVisible()){await page.locator("#services-launcher-button").click();await page.locator('[data-service="system-console"]').click();}await page.locator("#system-console-view:not([hidden])").waitFor();
   await page.locator('[data-console-section="service-accounts"]').click();
   await page.locator("#service-accounts[open]").waitFor();
 }
 async function openSpaceSettings(page) {
   if (await page.locator("#system-console-view").isVisible()) {
     await page.locator(".console-back").click();
+    await page.locator('[data-service="workspace"]').click();await page.locator('[data-directory-space="2"]').click();await page.waitForFunction(()=>document.querySelector("#space-select").value==="2");
   } else {
     await page.locator('button[data-view="overview"]').click();
   }
