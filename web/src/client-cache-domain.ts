@@ -132,7 +132,7 @@ export function encodeUIRestoration(value:unknown):string|undefined{const dto=va
 export function decodeUIRestoration(raw:unknown):UIRestoration|undefined{
  if(typeof raw!=="string"||raw.length>UI_RECORD_MAX||encoder.encode(raw).length>UI_RECORD_MAX)return;try{return validateUIRestoration(JSON.parse(raw));}catch{return;}
 }
-function matchesRestore(k:CacheKey,v:UIRestoration){return k.subject.kind==="workspace-ui"&&v.type==="workspace"&&k.subject.spaceId===v.spaceId||k.subject.kind==="messenger-ui"&&v.type==="messenger"&&k.subject.channelId===v.channelId;}
+export function matchesRestore(k:CacheKey,v:UIRestoration){return k.subject.kind==="workspace-ui"&&v.type==="workspace"&&k.subject.spaceId===v.spaceId||k.subject.kind==="messenger-ui"&&v.type==="messenger"&&k.subject.channelId===v.channelId;}
 
 export type CacheOperation=Readonly<{generation:number}>;
 type Pending={operation:CacheOperation;key:CacheKey};
