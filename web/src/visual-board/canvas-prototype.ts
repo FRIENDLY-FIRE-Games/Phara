@@ -3,12 +3,14 @@ import type {StructuralBoardClient,Change,View as ClientView} from "./structural
 import type {LiveBoardClient} from "./live-client.js";
 import type {BoardTextClient} from "./collaborative-text.js";
 import {mountBoardTextEditor} from "./collaborative-text-editor.js";
+import {ToolBoardClient,nearestAnchor,anchorPosition,type ToolKind} from "./tool-client.js";
+import {drawLine,palette as toolColors,type Color,type Endpoint} from "./presentation.js";
 import {BoardNavigation,NAV_PAGE,minimapCamera,focusBounds} from "./navigation.js";
 
 // Standalone prototype: only synthetic callers mount this file. No API,
 // credential, network, persistent storage or document HTML. A scoped injected
 // synthetic client is optional; the ordinary prototype remains view-only.
-export type CanvasPrototypeOptions={initialCamera?:Camera;labels?:ReadonlyMap<string,string>;client?:StructuralBoardClient;live?:LiveBoardClient;text?:BoardTextClient};
+export type CanvasPrototypeOptions={initialCamera?:Camera;labels?:ReadonlyMap<string,string>;client?:StructuralBoardClient;live?:LiveBoardClient;text?:BoardTextClient;tools?:ToolBoardClient};
 const MINI_WIDTH=164,MINI_HEIGHT=100,COLS=32,ROWS=20;
 const MAX_PIXELS=8e6;
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
@@ -28,15 +30,15 @@ function palette(root:HTMLElement):Palette{
   const style=getComputedStyle(root),color=(key:string,fallback:string)=>style.getPropertyValue(key).trim()||fallback;
   return {background:color("--canvas","#17191d"),surface:color("--surface","#202328"),raised:color("--raised","#2a2e35"),edge:color("--edge","#3a3e45"),ink:color("--ink","#f4f1ed"),muted:color("--muted","#aaa5a2"),accent:color("--accent","#ff914d"),soft:color("--accent-soft","#30221d")};
 }
-function drawObject(ctx:CanvasRenderingContext2D,o:WorldObject,c:Camera,v:Viewport,label:string,p:Palette){
+function drawObject(ctx:CanvasRenderingContext2D,o:WorldObject,c:Camera,v:Viewport,label:string,p:Palette,fill?:string){
   const origin=worldToScreen(c,v,o),w=o.width*c.scale,h=o.height*c.scale,frame=o.kind==="frame"||o.kind==="group";
   ctx.save();ctx.translate(origin.x,origin.y);ctx.rotate(o.angle);
   ctx.lineWidth=1;ctx.strokeStyle=p.edge;
   if(o.kind==="group")ctx.setLineDash([5,4]);
-  if(o.kind!=="group"){ctx.fillStyle=o.kind==="sticky"?p.soft:frame?p.background:p.surface;ctx.fillRect(0,0,w,h);}
+  if(o.kind!=="group"){ctx.fillStyle=fill??(o.kind==="sticky"?p.soft:frame?p.background:p.surface);ctx.fillRect(0,0,w,h);}
   ctx.strokeRect(0,0,w,h);ctx.setLineDash([]);
   // Bounded plain text only. Canvas fillText never evaluates markup/URLs.
-  if(c.scale>=.18&&w>=18&&h>=12){ctx.fillStyle=frame?p.muted:p.ink;ctx.font="12px system-ui, sans-serif";ctx.textBaseline="top";ctx.save();ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();ctx.fillText(label,6,5,Math.max(1,w-12));ctx.restore();}
+  if(c.scale>=.18&&w>=18&&h>=12){ctx.fillStyle=fill?"#202328":frame?p.muted:p.ink;ctx.font="12px system-ui, sans-serif";ctx.textBaseline="top";ctx.save();ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();ctx.fillText(label,6,5,Math.max(1,w-12));ctx.restore();}
   ctx.restore();
 }
 function drawMinimap(ctx:CanvasRenderingContext2D,mini:HTMLCanvasElement,map:Overview|undefined,c:Camera,v:Viewport,p:Palette){
@@ -51,23 +53,29 @@ function drawMinimap(ctx:CanvasRenderingContext2D,mini:HTMLCanvasElement,map:Ove
 }
 
 export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:CanvasPrototypeOptions={}){
-  const live=options.live,client=live?.board??options.client,emptyScene=new SceneIndex("10000000-0000-4000-8000-000000000000",[]);
+  const live=options.live,tools=options.tools;if(live&&tools)throw Error("tool creation is not supported by bound live transforms");const client=live?.board??tools?.board??options.client,emptyScene=new SceneIndex("10000000-0000-4000-8000-000000000000",[]);
   if(client)scene=client.snapshot().scene??emptyScene;
   const textClient=options.text;function matchingText(candidate:SceneIndex,view?:ClientView){if(!textClient)return false;const scope=textClient.scope,o=candidate.get(scope.objectId),b=view?.board;return candidate.boardId===scope.boardId&&o?.kind===scope.kind&&(!client||client.scope.server===scope.server&&client.scope.accountId===scope.accountId&&client.scope.spaceId===scope.spaceId&&b?.id===scope.boardId&&b.generation===scope.generation);}
   if(textClient&&!matchingText(scene,client?.snapshot()))throw Error("text scope does not match board object");
-  const root=element("section","visual-board-prototype");root.setAttribute("aria-label","Визуальная доска");
+  const root=element("section","visual-board-prototype");if(tools)root.classList.add("has-tools");root.setAttribute("aria-label","Визуальная доска");
   const top=element("div","visual-board-toolbar"),title=element("strong");title.textContent="Доска";
   const out=element("output","visual-board-status");out.setAttribute("aria-live","polite");
   const minus=button("Уменьшить масштаб","−"),plus=button("Увеличить масштаб","+"),fit=button("Показать всю доску","По размеру");
   const handTool=button("Hand tool","H"),fitSelected=button("Fit selection","F");handTool.setAttribute("aria-pressed","false");fitSelected.disabled=true;top.append(title,out,handTool,minus,plus,fit,fitSelected);
-  const creates=client&&!live?[["frame",button("Create frame","Frame")],["sticky",button("Create sticky","Sticky")],["shape",button("Create shape","Shape")]] as const:[];
+  const creates=client&&!live&&!tools?[["frame",button("Create frame","Frame")],["sticky",button("Create sticky","Sticky")],["shape",button("Create shape","Shape")]] as const:[];
   const refresh=button("Refresh board","Refresh"),retry=button("Retry board operation","Retry"),reconnect=button("Reconnect board","Reconnect");
   if(client){for(const [,control] of creates)top.append(control);top.append(refresh,retry);if(live)top.append(reconnect);}
   const stage=element("div","visual-board-stage"),surface=element("canvas","visual-board-surface");surface.tabIndex=0;surface.setAttribute("aria-label","Полотно: стрелки перемещение, плюс и минус масштаб, Escape снять выделение");
   const hint=element("p","visual-board-hint");hint.textContent="Пробел + перетаскивание или средняя кнопка — перемещение · Колесо — масштаб · Shift — выделение";
   const mini=element("canvas","visual-board-minimap");mini.setAttribute("aria-hidden","true");const miniControl=button("Navigate minimap","");miniControl.className="visual-board-minimap-control";miniControl.append(mini);
   const list=element("details","visual-board-object-panel"),summary=element("summary"),rows=element("div","visual-board-object-list"),treeTools=element("div","visual-board-tree-tools"),expandAll=button("Expand all frames","+"),collapseAll=button("Collapse all frames","−"),previousPage=button("Previous tree page","‹"),nextPage=button("Next tree page","›"),treeCount=element("output","visual-board-tree-count");summary.textContent="Объекты";rows.setAttribute("role","tree");rows.setAttribute("aria-label","Board object tree");treeCount.setAttribute("aria-live","polite");treeTools.append(expandAll,collapseAll,previousPage,nextPage,treeCount);list.append(summary,treeTools,rows);
-  stage.append(surface,miniControl,list,hint);root.append(top,stage);host.append(root);
+  type Mode="select"|"hand"|"frame"|"sticky"|"text"|"shape"|"connector";
+  let mode:Mode="select",connectorFrom:Endpoint|undefined,selectedLine:string|undefined,propertyKey="";
+  const palettePanel=element("div","visual-board-tool-palette"),properties=element("section","visual-board-properties"),toolMessage=element("output","visual-board-tool-message");palettePanel.setAttribute("role","toolbar");palettePanel.setAttribute("aria-label","Board creation tools");properties.setAttribute("aria-label","Object properties");toolMessage.setAttribute("aria-live","polite");
+  const toolButtons:readonly [Mode,HTMLButtonElement][]=[["select",button("Select objects","↖")],["hand",button("Pan board","H")],["sticky",button("Sticky tool","▧")],["text",button("Text tool","T")],["shape",button("Rectangle tool","□")],["frame",button("Frame tool","▣")],["connector",button("Connector tool","↗")]];
+  const groupButton=button("Group selection","G"),duplicateButton=button("Duplicate selection","⧉"),deleteButton=button("Delete selection","⌫"),colorSelect=element("select"),widthInput=element("input"),heightInput=element("input"),rotateInput=element("input"),applyProperties=button("Apply geometry","Apply");colorSelect.setAttribute("aria-label","Object color");for(const c of Object.keys(toolColors)){const option=element("option");option.value=c;option.textContent=c;colorSelect.append(option);}
+  for(const [input,name] of [[widthInput,"Object width"],[heightInput,"Object height"],[rotateInput,"Object rotation"]] as const){input.type="number";input.step="any";input.setAttribute("aria-label",name);const label=element("label");label.textContent=name;label.append(input);properties.append(label);}properties.append(colorSelect,applyProperties,toolMessage);for(const [,control] of toolButtons)palettePanel.append(control);palettePanel.append(groupButton,duplicateButton,deleteButton);
+  if(tools){stage.append(palettePanel,properties);}stage.append(surface,miniControl,list,hint);root.append(top,stage);host.append(root);
   const mainCtx=surface.getContext("2d"),miniCtx=mini.getContext("2d");if(!mainCtx||!miniCtx){root.remove();throw Error("Canvas2D unavailable");}
   let extent=scene.extent(),map=buildOverview(scene,{width:MINI_WIDTH,height:MINI_HEIGHT},COLS,ROWS);const labels=new Map<string,string>(),abort=new AbortController();
   if(options.labels&&extent)for(const o of scene.query(extent).items)labels.set(o.id,textLabel(options.labels.get(o.id),o.kind));
@@ -85,9 +93,9 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   const textEditor=textClient?mountBoardTextEditor(stage,textClient):undefined;
   function syncTextLabel(){if(!textClient)return;const value=textClient.snapshot();if(matchingText(scene,client?.snapshot())&&value.status!=="revoked"&&value.status!=="conflict")labels.set(textClient.scope.objectId,textLabel(value.value,scene.get(textClient.scope.objectId)!.kind));else labels.delete(textClient.scope.objectId);}
   const unsubscribeText=textClient?.subscribe(v=>{syncTextLabel();if(v.status==="revoked"||v.status==="conflict"){mainCtx!.setTransform(1,0,0,1,0,0);mainCtx!.clearRect(0,0,surface.width,surface.height);}schedule();});syncTextLabel();
-  const label=(o:WorldObject)=>labels.get(o.id)??o.kind;
+  const label=(o:WorldObject)=>labels.get(o.id)??tools?.snapshot().presentation?.style(o.id)?.label??o.kind;
   function updateList(focus=false){
-    fitSelected.disabled=state.selected.length===0;miniControl.disabled=!map;textEditor?.setVisible(!!textClient&&state.selected.length===1&&state.selected[0]===textClient.scope.objectId&&matchingText(scene,client?.snapshot()));
+    fitSelected.disabled=state.selected.length===0;miniControl.disabled=!map;updateToolControls();textEditor?.setVisible(!!textClient&&state.selected.length===1&&state.selected[0]===textClient.scope.objectId&&matchingText(scene,client?.snapshot()));
     if(!list.open)return;const primary=state.selected[0]??"";if(primary!==lastSelection){lastSelection=primary;if(primary)navigation.reveal(primary);}
     const view=navigation.snapshot(),key=JSON.stringify([view.revision,state.selected]);if(key===lastKeys&&!focus)return;lastKeys=key;
     const active=(document.activeElement as HTMLElement|null)?.dataset.boardObject,fragment=document.createDocumentFragment(),selected=new Set(state.selected);
@@ -98,14 +106,15 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
       if(target!==summary){const row=target.getBoundingClientRect(),panel=list.getBoundingClientRect(),tools=treeTools.getBoundingClientRect(),top=Math.max(panel.top,tools.bottom);if(row.top<top)list.scrollTop-=top-row.top;else if(row.bottom>panel.bottom)list.scrollTop+=row.bottom-panel.bottom;}}
 
   }
-  function goTo(id:string){const o=scene.get(id);if(!o)return;endDrag();end();navigation.focus(id);state={...state,selected:[id],camera:camera({x:(o.bounds.minX+o.bounds.maxX)/2,y:(o.bounds.minY+o.bounds.maxY)/2},state.camera.scale)};publish();schedule();}
+  function goTo(id:string){const o=scene.get(id);if(!o)return;endDrag();end();selectedLine=undefined;connectorFrom=undefined;navigation.focus(id);state={...state,selected:[id],camera:camera({x:(o.bounds.minX+o.bounds.maxX)/2,y:(o.bounds.minY+o.bounds.maxY)/2},state.camera.scale)};publish();schedule();}
   function paint(){
     frame=0;if(disposed)return;
     const rect=surface.getBoundingClientRect();if(rect.width<1||rect.height<1)return;
     v={width:rect.width,height:rect.height};if(initialFit){state=interaction(fitCamera(extent,v));initialFit=false;}
     const backing=setBacking(surface,v),p=palette(root);mainCtx!.setTransform(backing.x,0,0,backing.y,0,0);mainCtx!.fillStyle=p.background;mainCtx!.fillRect(0,0,v.width,v.height);
     updateDragPreview();const culled=(drag?.preview??scene).visible(state.camera,v),selected=new Set(state.selected);
-    for(const o of culled.items)drawObject(mainCtx!,o,state.camera,v,label(o),p);
+    const presentation=tools?.snapshot().presentation;if(presentation)for(const l of presentation.visibleLines(viewportBounds(state.camera,v,16)))drawLine(mainCtx!,l,state.camera,v,selectedLine===l.line.id);
+    for(const o of culled.items){const style=presentation?.style(o.id);drawObject(mainCtx!,o,state.camera,v,label(o),p,style?toolColors[style.color]:undefined);}
     // Overlay last so a selected frame is outlined even below its children.
     for(const o of culled.items){if(!selected.has(o.id))continue;const origin=worldToScreen(state.camera,v,o);mainCtx!.save();mainCtx!.translate(origin.x,origin.y);mainCtx!.rotate(o.angle);mainCtx!.strokeStyle=p.accent;mainCtx!.lineWidth=2;mainCtx!.strokeRect(0,0,o.width*state.camera.scale,o.height*state.camera.scale);mainCtx!.restore();}
     if(live){
@@ -116,9 +125,11 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
       for(const o of culled.items){const color=byID.get(o.id);if(!color)continue;const at=worldToScreen(state.camera,v,o);mainCtx!.save();mainCtx!.translate(at.x,at.y);mainCtx!.rotate(o.angle);mainCtx!.strokeStyle=color;mainCtx!.lineWidth=2;mainCtx!.setLineDash([4,3]);mainCtx!.strokeRect(0,0,o.width*state.camera.scale,o.height*state.camera.scale);mainCtx!.restore();}
       if(state.selected.length===1){const o=(drag?.preview??scene).get(state.selected[0]);if(o&&["frame","group","sticky","text","shape"].includes(o.kind)){const h=resizeHandle(o);mainCtx!.fillStyle=p.accent;mainCtx!.fillRect(h.x-4,h.y-4,8,8);}}
     }
+    if(tools&&connectorFrom?.anchor&&cursor){const o=scene.get(connectorFrom.anchor.objectId),from=o?anchorPosition(o,connectorFrom):undefined;if(from){const a=worldToScreen(state.camera,v,from),b=worldToScreen(state.camera,v,cursor);mainCtx!.save();mainCtx!.strokeStyle=toolColors.sky;mainCtx!.lineWidth=2;mainCtx!.setLineDash([6,4]);mainCtx!.beginPath();mainCtx!.moveTo(a.x,a.y);mainCtx!.lineTo(b.x,b.y);mainCtx!.stroke();mainCtx!.restore();}}
+    if(tools&&state.selected.length===1){const o=(drag?.preview??scene).get(state.selected[0]);if(o&&["frame","group","sticky","text","shape"].includes(o.kind)){const h=resizeHandle(o);mainCtx!.fillStyle=p.accent;mainCtx!.fillRect(h.x-4,h.y-4,8,8);}}
     stats={visible:culled.items.length,drawn:culled.items.length,tested:culled.testedObjects,visited:culled.visitedNodes};
     drawMinimap(miniCtx!,mini,map,state.camera,v,p);
-    const status=`${Math.round(state.camera.scale*100)}% · Выбрано: ${state.selected.length}`;const display=live?`${status} · ${client!.snapshot().status} · ${live.snapshot().status} · ${live.snapshot().lease}`:client?`${status} · ${client.snapshot().status}`:status;if(out.textContent!==display)out.textContent=display;
+    const status=`${Math.round(state.camera.scale*100)}% · Выбрано: ${state.selected.length}`;const display=tools?`${status} · ${tools.snapshot().status}${tools.snapshot().message?" · "+tools.snapshot().message:""}`:live?`${status} · ${client!.snapshot().status} · ${live.snapshot().status} · ${live.snapshot().lease}`:client?`${status} · ${client.snapshot().status}`:status;if(out.textContent!==display)out.textContent=display;
     surface.classList.toggle("is-panning",Boolean(state.pan||drag));surface.classList.toggle("is-hand",hand||space);updateList();
   }
   function schedule(){if(!disposed&&!frame)frame=requestAnimationFrame(paint);}
@@ -132,12 +143,12 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   function end(pointerId=state.pan?.pointerId){if(pointerId===undefined||state.pan?.pointerId!==pointerId)return;state=pointerEnd(state,pointerId);release(pointerId);schedule();}
   function endDrag(pointerId=drag?.pointerId,commit=false,last?:Point){
     if(pointerId===undefined||drag?.pointerId!==pointerId)return;const finished=drag;drag=undefined;if(last)finished.last=last;release(pointerId);schedule();
-    if(commit&&client?.canEdit&&finished.granted&&(!live||live.hasLease)&&moved(finished)){let changes:readonly Change[];try{changes=preview(finished).changes;}catch{live?.cancelTransform();return;}if(live)void live.commit(changes);else void client.apply(changes);}else live?.cancelTransform();
+    if(commit&&client?.canEdit&&finished.granted&&(!live||live.hasLease)&&moved(finished)){let changes:readonly Change[];try{changes=preview(finished).changes;}catch{live?.cancelTransform();return;}if(live)void live.commit(changes);else if(tools)void tools.structural(changes);else void client.apply(changes);}else live?.cancelTransform();
   }
   // Interactive controls reflect authorization and operation state immediately;
   // canvas paint can be delayed by a busy or background renderer.
   function updateControls(){
-    if(client){for(const [,control] of creates)control.disabled=!client.canEdit;refresh.disabled=!client.canRefresh;retry.disabled=!client.canRetry||!!live&&live.snapshot().status!=="connected";if(live)reconnect.disabled=!["idle","offline"].includes(live.snapshot().status);}
+    if(client){for(const [,control] of creates)control.disabled=!client.canEdit;refresh.disabled=tools?!tools.canRefresh:!client.canRefresh;retry.disabled=tools?!tools.canRetry:!client.canRetry||!!live&&live.snapshot().status!=="connected";if(live)reconnect.disabled=!["idle","offline"].includes(live.snapshot().status);}
   }
   function clientChanged(next:ClientView){
     updateControls();
@@ -148,11 +159,28 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     if(newScene!==scene){endDrag();scene=newScene;navigation.replace(scene,!next.scene);lastKeys="";extent=scene.extent();map=buildOverview(scene,{width:MINI_WIDTH,height:MINI_HEIGHT},COLS,ROWS);state={...state,selected:state.selected.filter(id=>scene.get(id)!==undefined)};syncTextLabel();}
     schedule();
   }
+  function setMode(next:Mode){endDrag();end();mode=next;hand=next==="hand";handTool.setAttribute("aria-pressed",String(hand));connectorFrom=undefined;updateToolControls();schedule();}
+  function toolTarget(){return selectedLine??(state.selected.length===1?state.selected[0]:undefined);}
+  function textBusy(id:string|undefined){return !!textClient&&id===textClient.scope.objectId&&textClient.snapshot().status!=="revoked";}
+  function updateToolControls(){if(!tools)return;const view=tools.snapshot(),editable=tools.canEdit,id=toolTarget(),o=id?scene.get(id):undefined,line=id?view.page?.lines.find(l=>l.id===id):undefined,style=id?view.presentation?.style(id):undefined,protectedText=textBusy(id),structuralEditable=!!o&&["frame","group","sticky","text","shape"].includes(o.kind),canColor=!!line||!!o&&["frame","sticky","text","shape"].includes(o.kind);
+    for(const [name,control] of toolButtons){control.disabled=!editable&&name!=="select"&&name!=="hand";control.setAttribute("aria-pressed",String(mode===name));}groupButton.disabled=!editable||state.selected.length<2;duplicateButton.disabled=!editable||!structuralEditable||protectedText;deleteButton.disabled=!editable||(!line&&!structuralEditable)||protectedText;properties.hidden=!id||protectedText;const g=id?client?.snapshot().objects.find(x=>x.id===id)?.geometry:undefined,key=JSON.stringify([id,g?.width,g?.height,g?.rotation,line?.revision,style?.color]);if(key!==propertyKey){propertyKey=key;widthInput.value=g?String(g.width):"";heightInput.value=g?String(g.height):"";rotateInput.value=g?String(g.rotation):"";colorSelect.value=line?.color??style?.color??"slate";}
+    for(const input of [widthInput,heightInput,rotateInput])input.disabled=!editable||!structuralEditable;applyProperties.disabled=!editable||!structuralEditable;colorSelect.disabled=!editable||!canColor||protectedText;toolMessage.textContent=view.message??(mode==="connector"?connectorFrom?"Select second anchor":"Select first anchor":"Rectangle geometry; no other shape variants yet");}
+  function selectToolResult(id:string|undefined){if(!id)return;selectedLine=undefined;state={...state,selected:[id]};publish();schedule();}
+  function duplicateTool(){const id=toolTarget();if(!tools||!id||textBusy(id))return;void tools.duplicate(id).then(selectToolResult);}
+  function deleteTool(){const id=toolTarget();if(!tools||!id||textBusy(id))return;void tools.remove(id).then(ok=>{if(ok){selectedLine=undefined;state={...state,selected:[]};publish();schedule();}});}
+  function groupTool(){if(tools)void tools.group(state.selected).then(selectToolResult);}
+  function toolPointer(e:PointerEvent,input:{point:Point;viewport:Viewport}):boolean{if(!tools||e.button!==0||space||hand||e.shiftKey)return false;const world=screenToWorld(state.camera,input.viewport,input.point);cursor=world;
+    if(mode==="connector"){if(!tools.canEdit)return true;const o=scene.hit(state.camera,input.viewport,input.point);if(!o||!["frame","sticky","text","shape"].includes(o.kind))return true;const anchor=nearestAnchor(o,world);if(!connectorFrom){connectorFrom=anchor;state={...state,selected:[o.id]};selectedLine=undefined;publish();schedule();}else if(connectorFrom.anchor?.objectId!==o.id){const from=connectorFrom;connectorFrom=undefined;void tools.connector(from,anchor,"sky").then(id=>{if(id){selectedLine=id;state={...state,selected:[]};publish();setMode("select");}});}return true;}
+    if(["frame","sticky","text","shape"].includes(mode)){if(!tools.canEdit)return true;const selected=state.selected.length===1?scene.get(state.selected[0]):undefined,parent=selected&&(selected.kind==="frame"||selected.kind==="group")?selected.id:undefined;void tools.create(mode as ToolKind,world,parent).then(id=>{if(id){selectToolResult(id);setMode("select");}});return true;}
+    const hit=tools.snapshot().presentation?.hit(state.camera,input.viewport,input.point);if(hit&&!scene.get(hit)){selectedLine=hit;state={...state,selected:[]};publish();schedule();return true;}selectedLine=undefined;return false;
+  }
   const listener={signal:abort.signal};
+  for(const [name,control] of toolButtons)control.addEventListener("click",()=>setMode(name),listener);groupButton.addEventListener("click",groupTool,listener);duplicateButton.addEventListener("click",duplicateTool,listener);deleteButton.addEventListener("click",deleteTool,listener);colorSelect.addEventListener("change",()=>{const id=toolTarget();if(tools&&id&&!textBusy(id))void tools.color(id,colorSelect.value as Color);},listener);applyProperties.addEventListener("click",()=>{const id=toolTarget();if(tools&&id)void tools.properties(id,widthInput.valueAsNumber,heightInput.valueAsNumber,rotateInput.valueAsNumber);},listener);
+
   surface.addEventListener("pointerdown",e=>{
-    if(drag)return;const input=inputFrame(e);if(!input)return;v=input.viewport;
-    const previous=state,editable=client?.canEdit&&(!live||live.canStart)&&e.button===0&&!space&&!hand&&!e.shiftKey;
-    const selectedObject=live&&editable&&previous.selected.length===1?scene.get(previous.selected[0]):undefined,handle=selectedObject?resizeHandle(selectedObject):undefined,resize=!!handle&&Math.hypot(input.point.x-handle.x,input.point.y-handle.y)<=10;
+    if(drag)return;const input=inputFrame(e);if(!input)return;v=input.viewport;if(toolPointer(e,input)){e.preventDefault();surface.focus({preventScroll:true});return;}
+    const previous=state,editable=client?.canEdit&&(!tools||tools.canEdit)&&(!live||live.canStart)&&e.button===0&&!space&&!hand&&!e.shiftKey;
+    const selectedObject=(live||tools)&&editable&&previous.selected.length===1?scene.get(previous.selected[0]):undefined,handle=selectedObject?resizeHandle(selectedObject):undefined,resize=!!handle&&Math.hypot(input.point.x-handle.x,input.point.y-handle.y)<=10;
     const hit=editable?(resize?selectedObject:scene.hit(state.camera,v,input.point)):undefined;
     state=pointerStart(state,scene,v,{pointerId:e.pointerId,button:e.button,point:input.point,space:space||hand,shift:e.shiftKey});if(state===previous&&!resize)return;
     if(hit&&!state.pan){if(previous.selected.includes(hit.id))state={...state,selected:previous.selected};const gesture:Drag={pointerId:e.pointerId,start:{x:e.clientX,y:e.clientY},last:{x:e.clientX,y:e.clientY},ids:[...state.selected],dirty:false,resize,granted:!live};drag=gesture;if(live)void live.beginTransform(gesture.ids).then(ok=>{if(drag!==gesture)return;if(!ok){endDrag(gesture.pointerId);return;}gesture.granted=true;gesture.dirty=true;schedule();});}
@@ -161,8 +189,8 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     if(state.pan||drag){try{surface.setPointerCapture(e.pointerId);}catch{endDrag(e.pointerId);end(e.pointerId);}}
     schedule();
   },listener);
-  surface.addEventListener("pointermove",e=>{if(live){const input=inputFrame(e);if(input){cursor=screenToWorld(state.camera,input.viewport,input.point);publish();}}if(drag?.pointerId===e.pointerId){if(e.buttons===0){endDrag(e.pointerId);return;}drag.last={x:e.clientX,y:e.clientY};drag.dirty=true;schedule();return;}if(state.pan?.pointerId!==e.pointerId)return;if(e.buttons===0){end(e.pointerId);return;}const input=inputFrame(e);if(!input)return;v=input.viewport;state=pointerMove(state,e.pointerId,input.point);schedule();},listener);
-  surface.addEventListener("pointerleave",()=>{cursor=undefined;publish();},listener);
+  surface.addEventListener("pointermove",e=>{if(live||tools&&mode==="connector"){const input=inputFrame(e);if(input){cursor=screenToWorld(state.camera,input.viewport,input.point);publish();if(tools&&connectorFrom)schedule();}}if(drag?.pointerId===e.pointerId){if(e.buttons===0){endDrag(e.pointerId);return;}drag.last={x:e.clientX,y:e.clientY};drag.dirty=true;schedule();return;}if(state.pan?.pointerId!==e.pointerId)return;if(e.buttons===0){end(e.pointerId);return;}const input=inputFrame(e);if(!input)return;v=input.viewport;state=pointerMove(state,e.pointerId,input.point);schedule();},listener);
+  surface.addEventListener("pointerleave",()=>{cursor=undefined;publish();if(tools&&connectorFrom)schedule();},listener);
   surface.addEventListener("pointerup",e=>{endDrag(e.pointerId,true,{x:e.clientX,y:e.clientY});end(e.pointerId);},listener);
   for(const event of ["pointercancel","lostpointercapture"] as const)surface.addEventListener(event,e=>{endDrag(e.pointerId);end(e.pointerId);},listener);
   surface.addEventListener("auxclick",e=>{if(e.button===1)e.preventDefault();},listener);
@@ -170,11 +198,11 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   function zoom(factor:number){endDrag();state={...state,camera:zoomCamera(state.camera,v,{x:v.width/2,y:v.height/2},state.camera.scale*factor)};schedule();}
   function fitAll(){endDrag();end();state={...state,camera:fitCamera(extent,v)};schedule();}
   function fitCurrentSelection(){const bounds=focusBounds(scene,state.selected);if(!bounds)return;endDrag();end();state={...state,camera:fitCamera(bounds,v)};schedule();}
-  function setHand(value:boolean){endDrag();end();hand=value;handTool.setAttribute("aria-pressed",String(hand));schedule();}
+  function setHand(value:boolean){if(tools){setMode(value?"hand":"select");return;}endDrag();end();hand=value;handTool.setAttribute("aria-pressed",String(hand));schedule();}
   function navigateMini(event:MouseEvent){if(!map)return;endDrag();end();const rect=mini.getBoundingClientRect();if(rect.width<1||rect.height<1)return;const relative=event.detail===0?{x:.5,y:.5}:{x:(event.clientX-rect.left)/rect.width,y:(event.clientY-rect.top)/rect.height};state={...state,camera:minimapCamera(state.camera,map,relative)};schedule();}
   miniControl.addEventListener("click",navigateMini,listener);miniControl.addEventListener("keydown",e=>{if(!map||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();endDrag();end();state={...state,camera:panCamera(state.camera,{x:e.key==="ArrowLeft"?60:e.key==="ArrowRight"?-60:0,y:e.key==="ArrowUp"?60:e.key==="ArrowDown"?-60:0})};schedule();},listener);
   surface.addEventListener("keydown",e=>{
-    if(e.altKey||e.ctrlKey||e.metaKey)return;
+    if(tools&&!e.altKey&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="d"){e.preventDefault();duplicateTool();return;}if(tools&&!e.altKey&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="g"){e.preventDefault();groupTool();return;}if(e.altKey||e.ctrlKey||e.metaKey)return;
     const step=e.shiftKey?160:60;
     if(e.code==="Space"){endDrag();space=true;schedule();e.preventDefault();return;}
     if(e.key==="+"||e.key==="=")zoom(1.25);
@@ -183,7 +211,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     else if(e.key.toLowerCase()==="f")fitCurrentSelection();
     else if(e.key.toLowerCase()==="h")setHand(true);
     else if(e.key.toLowerCase()==="v")setHand(false);
-    else if(e.key==="Escape"){endDrag();end();state={...state,selected:[]};publish();schedule();}
+    else if(e.key==="Delete"&&tools)deleteTool();else if(e.key==="Escape"){endDrag();end();selectedLine=undefined;connectorFrom=undefined;state={...state,selected:[]};publish();schedule();}
     else if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)){
       endDrag();state={...state,camera:panCamera(state.camera,{x:e.key==="ArrowLeft"?step:e.key==="ArrowRight"?-step:0,y:e.key==="ArrowUp"?step:e.key==="ArrowDown"?-step:0})};schedule();
     }else return;
@@ -196,12 +224,12 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   rows.addEventListener("click",e=>{const target=e.target as HTMLElement,b=target.closest<HTMLButtonElement>("button[data-board-object]"),id=b?.dataset.boardObject;if(!id||!scene.get(id))return;if(target.dataset.treeToggle){navigation.toggle(id);updateList(true);}else{goTo(id);updateList(true);}},listener);
   rows.addEventListener("keydown",e=>{const id=(e.target as HTMLElement).dataset.boardObject;if(!id)return;navigation.focus(id);switch(e.key){case "ArrowUp":navigation.step(-1);break;case "ArrowDown":navigation.step(1);break;case "Home":navigation.first();break;case "End":navigation.last();break;case "ArrowRight":navigation.right();break;case "ArrowLeft":navigation.left();break;case "Enter":case " ":goTo(id);break;default:return;}e.preventDefault();updateList(true);},listener);
   expandAll.addEventListener("click",()=>{navigation.expandAll();updateList();},listener);collapseAll.addEventListener("click",()=>{navigation.collapseAll();updateList();},listener);previousPage.addEventListener("click",()=>{navigation.page(-1);updateList(true);},listener);nextPage.addEventListener("click",()=>{navigation.page(1);updateList(true);},listener);
-  const unsubscribe=client?.subscribe(clientChanged),unsubscribeLive=live?.subscribe(next=>{if(drag&&(next.status!=="connected"||drag.granted&&next.lease!=="held"))endDrag();updateControls();schedule();});updateControls();
+  const unsubscribe=client?.subscribe(clientChanged),unsubscribeTools=tools?.subscribe(v=>{if(v.status==="revoked"){selectedLine=undefined;connectorFrom=undefined;}else if(v.status==="ready"&&selectedLine&&!v.page?.lines.some(l=>l.id===selectedLine))selectedLine=undefined;updateControls();updateToolControls();schedule();}),unsubscribeLive=live?.subscribe(next=>{if(drag&&(next.status!=="connected"||drag.granted&&next.lease!=="held"))endDrag();updateControls();schedule();});updateControls();
   for(const [kind,control] of creates)control.addEventListener("click",()=>{if(!client?.canEdit)return;endDrag();const selected=state.selected.length===1?scene.get(state.selected[0]):undefined,parent=selected&&(selected.kind==="frame"||selected.kind==="group")?selected.id:undefined;try{const change=client.createAt(kind,state.camera.center,parent);const pending=client.apply([change]);if(client.snapshot().scene?.get(change.id))state={...state,selected:[change.id]};schedule();void pending;}catch{/* invalid candidate */}},listener);
-  refresh.addEventListener("click",()=>{endDrag();void client?.load();},listener);retry.addEventListener("click",()=>{if(live)void live.retry();else void client?.retry();},listener);reconnect.addEventListener("click",()=>{if(live)void live.connect();},listener);
+  refresh.addEventListener("click",()=>{endDrag();if(tools)void tools.refresh();else void client?.load();},listener);retry.addEventListener("click",()=>{if(live)void live.retry();else if(tools)void tools.retry();else void client?.retry();},listener);reconnect.addEventListener("click",()=>{if(live)void live.connect();},listener);
   const observer=new ResizeObserver(schedule);observer.observe(stage);schedule();
   return {
-    snapshot:()=>({camera:structuredClone(state.camera),selected:[...state.selected],pan:state.pan?.pointerId,drag:drag?.pointerId,clientStatus:client?.snapshot().status,live:live?.snapshot(),hand,tree:navigation.snapshot(),viewport:{...v},stats:{...stats}}),
-    dispose(){if(disposed)return;endDrag();end();disposed=true;unsubscribe?.();unsubscribeLive?.();unsubscribeText?.();textEditor?.dispose();textClient?.close();if(live)live.revoke();else client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
+    snapshot:()=>({camera:structuredClone(state.camera),selected:[...state.selected],pan:state.pan?.pointerId,drag:drag?.pointerId,clientStatus:client?.snapshot().status,live:live?.snapshot(),tools:tools?.snapshot().status,selectedLine,mode,hand,tree:navigation.snapshot(),viewport:{...v},stats:{...stats}}),
+    dispose(){if(disposed)return;endDrag();end();disposed=true;unsubscribe?.();unsubscribeTools?.();unsubscribeLive?.();unsubscribeText?.();textEditor?.dispose();textClient?.close();if(live)live.revoke();else if(tools)tools.revoke();else client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
   };
 }

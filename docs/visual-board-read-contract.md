@@ -487,3 +487,52 @@ server persistence, board history/version integration, production transport,
 transactional text ACL and measured load remain separate prerequisites. No
 schema draft or migration is needed for this isolated in-memory stage; no SQL,
 production routes, external network/secret, new dependency or activation.
+
+
+### Standalone tool palette and supported object operations
+
+`tool-client.ts` stitches the already tested structural and separate
+presentation repository contracts via injected transport, not real HTTP or
+pretend new persistence. A compact left toolbar offers Select/Hand, sticky,
+text, rectangle and frame placement on pointer world position, selected
+frame/group as creation parent, connector first/second live object anchor
+(midpoint side chosen in its rotated local axes; dashed preview while choosing),
+group selected siblings, duplicate and delete. Rectangle geometry is the only
+shape representation; width/height/rotation and the fixed presentation color
+are actual versioned operations. No circle/diamond/other variants are
+advertised or stored until a separately reviewed metadata schema. Text
+properties use existing plain label/color records; active collaborative text
+object is protected against conflicting label/color/delete/duplicate operations
+in this prototype. Grouping creates an actual zero-rotation parent and reparent
+updates children in the same structural request, preserving world pose. Shift
+selection and Ctrl/Meta+G/D, Delete on focused canvas are scoped keyboard
+operations; no arbitrary nested task/media/reference content or source copying.
+
+Duplicate intentionally supports plain leaf geometry or empty supported
+container only, using fresh ID and local offset; label/linked line/child
+content is refused with a clear message rather than silently copied or lost.
+Delete a connector explicitly via its own expected revision/tombstone; a leaf
+object with attached live lines or children is refused until they have been
+explicitly removed. A leaf deletion uses actual `ObjectEntity Deleted` and
+existing label cleanup. No silent connector cascade. Color uses existing
+`LabelEntity Updated` or `LineEntity Updated`, preserving the existing label,
+line endpoints and exact current version. Arbitrary frame reparent, full rich
+subtree duplicate, shape variants, text integration with durable label revision
+and mass delete are future explicit contracts, not fake controls.
+
+Tool adapter pins the presentation to current structural board/gen/revision,
+validates it through PresentationScene; separate presentation mutations use
+canonical operation ID/current expected versions and typed acknowledgement,
+then reconcile the authoritative structural+presentation snapshot. Lost ACK
+keeps the exact request and blocks refresh/new edit until retry; scope revoke
+cancels it. Existing structural retry path unchanged. Tool palette and geometry
+creation are unavailable in live-bound transform-only mode (no lease bypass).
+The UI uses bounded existing viewport culling plus presentation line culling,
+not per-object DOM, and existing nested text editor remains separately scoped.
+Fixture `tool-fixture.ts` is synthetic operation-shape server only; SQL
+repository acceptance was earlier, no live persistence/HTTP route changed.
+Pure regression exercises actual supported requests with shared revisions,
+parent/pose preservation, endpoint anchor, linked delete refusal/explicit
+cleanup, geometry duplicate, and one commit across accepted-lost ACK retry.
+Hosted browser fixture adds actual pointer tool creation, grouping, properties,
+connector selection/delete and duplicate; no PC browser or production testing.
