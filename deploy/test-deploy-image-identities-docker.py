@@ -2,6 +2,8 @@
 """Real hosted Docker archive/inspect/load contract, isolated scratch fixtures only."""
 import gzip
 import importlib.util
+import os
+import json
 import pathlib
 import secrets
 import subprocess
@@ -44,7 +46,7 @@ def main():
         try:
             for kind, tag in tags.items():
                 (context / 'fixture').write_text(commit + ':' + kind, encoding='utf-8')
-                docker('build', '--network', 'none', '--platform', 'linux/amd64', '--label', m.REVISION + '=' + commit,
+                docker('build', '--network', 'none', '--platform', 'linux/amd64', '--provenance=false', '--label', m.REVISION + '=' + commit,
                        '--tag', tag, str(context))
                 path = stage / m.ARCHIVES[kind]
                 # Match the production docker image save | gzip format. The
@@ -70,7 +72,7 @@ def main():
             else:
                 raise AssertionError('drifted tag unexpectedly accepted')
             require(not operations, 'tag drift must not perform any load')
-            require(m.inspect_image(tags['app']) == identities['backup']['identity'], 'drifted tag overwritten')
+            require(m.matches_identity({**identities['backup'], 'tag':tags['app']}, m.inspect_image(tags['app'])), 'drifted tag overwritten')
 
             docker('image', 'rm', tags['app'], tags['backup'])
             for tag in tags.values():
@@ -78,11 +80,56 @@ def main():
             m.ensure(stage, commit, observed_runner)
             require(operations == list(m.ARCHIVES.values()), 'missing pair must load both exact archives')
             for kind, tag in tags.items():
-                require(m.inspect_image(tag) == identities[kind]['identity'], 'loaded image identity differs from archive')
+                require(m.matches_identity(identities[kind], m.inspect_image(tag)), 'loaded image identity differs from archive')
             operations.clear()
             m.ensure(stage, commit, observed_runner)
             require(not operations, 'loaded pair must be reusable with zero loads')
             print('Real Docker archive, exact reuse, mismatch refusal, and missing-pair load PASS')
+            target = os.environ.get('PHARA_TEST_CONTAINERD_HOST')
+            if target:
+                require(os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted' and os.environ.get('CI') == 'true',
+                        'containerd cross-store test requires a disposable hosted runner')
+                root = pathlib.Path(os.environ['RUNNER_TEMP']).resolve()
+                socket = pathlib.Path(target.removeprefix('unix://')).resolve()
+                require(target.startswith('unix://') and socket.parent.parent == root and
+                        socket.parent.name.startswith('phara-image-store.') and socket.name == 'docker.sock',
+                        'target must be the owned isolated socket')
+                env = {**os.environ, 'DOCKER_HOST':target}
+                env.pop('DOCKER_CONTEXT', None)
+                target_ops=[]
+                def target_runner(args, **kwargs):
+                    if args[:3] == ['docker','image','load']:
+                        target_ops.append(pathlib.Path(args[-1]).name)
+                    return subprocess.run(args, env=env, **kwargs)
+                def target_docker(*args):
+                    return target_runner(['docker',*args],check=True,stdout=subprocess.PIPE,timeout=120).stdout
+                driver=json.loads(target_docker('info','--format','{{json .DriverStatus}}'))
+                require(['driver-type','io.containerd.snapshotter.v1'] in driver, 'target is not a containerd image store')
+                for kind,tag in tags.items():
+                    require(m.inspect_image(tag)['id']==identities[kind]['identity']['id'],
+                            'source must be classic config-addressed Docker')
+                    require(identities[kind]['manifest'] is not None, 'source archive must have exact manifest descriptor')
+                    require(m.inspect_image(tag,target_runner) is None,'unexpected pre-existing isolated tag')
+                try:
+                    m.ensure(stage,commit,target_runner)
+                    require(target_ops==list(m.ARCHIVES.values()),'cross-store missing pair must load exact archives')
+                    for kind,tag in tags.items():
+                        actual=m.inspect_image(tag,target_runner)
+                        require(actual['id']==identities[kind]['manifest']['digest'],'containerd must use exact archive manifest digest')
+                        require(m.matches_identity(identities[kind],actual,target_runner),'containerd identity differs from archive')
+                    target_ops.clear();m.ensure(stage,commit,target_runner)
+                    require(not target_ops,'containerd pair must reuse with zero loads')
+                    target_docker('image','tag',tags['backup'],tags['app'])
+                    try:m.ensure(stage,commit,target_runner)
+                    except m.Invalid as error:require(str(error)=='existing deployment image identity mismatch','unexpected target drift error')
+                    else:raise AssertionError('drifted containerd tag accepted')
+                    require(not target_ops,'containerd drift must not load images')
+                    print('Real classic Docker-save -> isolated containerd manifest-addressed load/reuse/drift refusal PASS')
+                finally:
+                    for tag in tags.values():
+                        if m.inspect_image(tag,target_runner) is not None:
+                            target_docker('image','rm',tag)
+
         finally:
             # Never prune or remove any existing image or other tag. Each
             # candidate was proven absent before this test created it.
