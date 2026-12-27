@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/visualboard"
 )
@@ -294,7 +293,7 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	t.Log("actual Board status picker HTTPS -> canonical task CAS and audit, revoked write denied PASS")
 	// Real migrated workspace + actual current browser cookie authorization,
 	// independent from synthetic repository race/rollback fixtures. No endpoint.
-	for _, name := range []string{"presentation_schema_draft.sql", "team_template_schema_draft.sql"} {
+	for _, name := range []string{"presentation_schema_draft.sql", "team_template_schema_draft.sql", "team_template_withdrawal_schema_draft.sql"} {
 		raw, e := os.ReadFile(filepath.Join("internal", "visualboard", "sql", name))
 		if e != nil {
 			t.Fatal(e)
@@ -360,23 +359,29 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if !errors.Is(e, visualboard.ErrForbidden) {
 		t.Fatal("source team revoke", e)
 	}
-	// Parameterized pgx statements must be separate, retaining the original
-	// atomic fixture transition (restore membership, revoke exact session).
-	e = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		if _, e := tx.Exec(ctx, `INSERT INTO phara_team_members(team_id,account_id) VALUES(1,2)`); e != nil {
-			return e
-		}
-		tag, e := tx.Exec(ctx, `DELETE FROM phara_web_sessions WHERE token_hash=$1`, hashToken(token))
-		if e != nil {
-			return e
-		}
-		if tag.RowsAffected() != 1 {
-			return fmt.Errorf("expected exactly one fixture session revoked")
-		}
-		return nil
-	})
+	run(`INSERT INTO phara_team_members(team_id,account_id) VALUES(1,2)`)
+	catalog, e := single.ListTeamTemplates(ctx, source, board.ID, board.Generation, 1)
+	if e != nil || len(catalog) != 1 || !catalog[0].CanWithdraw || catalog[0].Meta.ID != meta.ID {
+		t.Fatal("actual authorized template catalog", e)
+	}
+	e = single.WithdrawTeamTemplate(ctx, source, visualboard.TeamTemplateWithdrawRequest{BoardID: board.ID, TemplateID: meta.ID, Generation: board.Generation, TeamID: 1, LayoutSHA256: catalog[0].LayoutSHA256, Confirm: true})
 	if e != nil {
-		t.Fatal("restore membership and revoke exact fixture cookie", e)
+		t.Fatal("actual template withdrawal", e)
+	}
+	catalog, e = single.ListTeamTemplates(ctx, source, board.ID, board.Generation, 1)
+	if e != nil || len(catalog) != 0 {
+		t.Fatal("withdrawn template remained listed", e)
+	}
+	_, e = app.applyBoardTeamTransfer(reqForTransfer(2, token), source, destination, q)
+	if !errors.Is(e, visualboard.ErrForbidden) {
+		t.Fatal("actual withdrawn template transfer/replay", e)
+	}
+	// Membership was restored before the authorized catalog/withdrawal
+	// assertions. Revoke the exact cookie in a separate parameterized
+	// statement and verify one affected row, not a multi-command Exec.
+	tag, e := pool.Exec(ctx, `DELETE FROM phara_web_sessions WHERE token_hash=$1`, hashToken(token))
+	if e != nil || tag.RowsAffected() != 1 {
+		t.Fatal("expected exactly one fixture session revoked", e)
 	}
 	_, e = app.applyBoardTeamTransfer(reqForTransfer(2, token), source, destination, q)
 	if !errors.Is(e, errBoardSession) {

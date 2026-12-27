@@ -78,8 +78,12 @@ func (r *Repository) SaveTeamTemplate(ctx context.Context, scope Scope, q TeamTe
 		}
 		var frame string
 		var generation, revision, creator int64
-		e = tx.QueryRow(ctx, `SELECT source_frame_id::text,generation,revision,creator_id,name,include_text,omitted FROM phara_board_team_templates WHERE source_board_id=$1::uuid AND team_id=$2 AND id=$3::uuid`, string(b.ID), q.TeamID, string(q.TemplateID)).Scan(&frame, &generation, &revision, &creator, &out.Name, &out.IncludeText, &out.Omitted)
+		var active bool
+		e = tx.QueryRow(ctx, `SELECT t.source_frame_id::text,t.generation,t.revision,t.creator_id,t.name,t.include_text,t.omitted,`+activeTemplatePredicate+` FROM phara_board_team_templates t WHERE t.source_board_id=$1::uuid AND t.team_id=$2 AND t.id=$3::uuid`, string(b.ID), q.TeamID, string(q.TemplateID)).Scan(&frame, &generation, &revision, &creator, &out.Name, &out.IncludeText, &out.Omitted, &active)
 		if e == nil {
+			if !active {
+				return ErrForbidden
+			}
 			if frame != string(q.FrameID) || generation != q.Generation || revision != q.Revision || creator != v.AccountID || out.Name != q.Name || out.IncludeText != q.IncludeText {
 				return ErrConflict
 			}
@@ -146,7 +150,7 @@ func (r *Repository) ReadTeamTemplate(ctx context.Context, scope Scope, board ID
 			return e
 		}
 		var raw, digest []byte
-		e = tx.QueryRow(ctx, `SELECT name,include_text,omitted,payload,payload_sha256 FROM phara_board_team_templates WHERE source_board_id=$1::uuid AND team_id=$2 AND id=$3::uuid AND generation=$4`, string(b.ID), team, string(id), generation).Scan(&out.Meta.Name, &out.Meta.IncludeText, &out.Meta.Omitted, &raw, &digest)
+		e = tx.QueryRow(ctx, `SELECT t.name,t.include_text,t.omitted,t.payload,t.payload_sha256 FROM phara_board_team_templates t WHERE t.source_board_id=$1::uuid AND t.team_id=$2 AND t.id=$3::uuid AND t.generation=$4 AND `+activeTemplatePredicate+``, string(b.ID), team, string(id), generation).Scan(&out.Meta.Name, &out.Meta.IncludeText, &out.Meta.Omitted, &raw, &digest)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return ErrForbidden
 		}

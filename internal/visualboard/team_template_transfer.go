@@ -169,7 +169,7 @@ func (r *Repository) ApplyTeamTemplateTransfer(ctx context.Context, source, dest
 		}
 		var raw, digest []byte
 		var includeText, omitted bool
-		e := tx.QueryRow(ctx, `SELECT payload,payload_sha256,include_text,omitted FROM phara_board_team_templates WHERE source_board_id=$1::uuid AND team_id=$2 AND id=$3::uuid AND generation=$4`, string(src.board.ID), q.TeamID, string(q.TemplateID), q.SourceGeneration).Scan(&raw, &digest, &includeText, &omitted)
+		e := tx.QueryRow(ctx, `SELECT t.payload,t.payload_sha256,t.include_text,t.omitted FROM phara_board_team_templates t WHERE t.source_board_id=$1::uuid AND t.team_id=$2 AND t.id=$3::uuid AND t.generation=$4 AND `+activeTemplatePredicate+``, string(src.board.ID), q.TeamID, string(q.TemplateID), q.SourceGeneration).Scan(&raw, &digest, &includeText, &omitted)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return ErrForbidden
 		}
