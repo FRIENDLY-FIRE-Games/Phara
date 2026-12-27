@@ -31,11 +31,12 @@ final class AndroidPrivateTaskPayloadFixture {
     // Exact Go TestPrivateTaskSnapshotCanonicalFixture and Node privateTaskVector.
     static byte[] vector(){return "{\"schema\":1,\"target\":{\"kind\":\"task\",\"spaceId\":11,\"taskId\":12,\"version\":4},\"title\":\"<Title & \uD83D\uDD12>\",\"text\":\"text \\\"quote\\\" \\\\ slash\\nnext\\tline\"}".getBytes(StandardCharsets.UTF_8);}
     static final class Target {
-        final Scope scope; final String tab,kind; final long space,task,version;
+        final Scope scope; final String tab,kind,channel,message; final long space,task,version;
         Target(Scope scope,String tab,long space,long task,long version){this(scope,tab,"task",space,task,version);}
-        Target(Scope scope,String tab,String kind,long space,long object,long version){this.scope=scope;this.tab=tab;this.kind=kind;this.space=space;this.task=object;this.version=version;}
-        boolean valid(){return scope!=null&&scope.valid()&&id(tab)&&("task".equals(kind)||"document".equals(kind))&&positive(space)&&positive(task)&&positive(version);}
-        byte[] bytes()throws IOException{return encode(out->{out.writeUTF(PURPOSE);scope.write(out);out.writeUTF(tab);out.writeUTF(kind);out.writeLong(space);out.writeLong(task);out.writeLong(version);});}
+        Target(Scope scope,String tab,String kind,long space,long object,long version){this.scope=scope;this.tab=tab;this.kind=kind;this.space=space;this.task=object;this.version=version;this.channel=null;this.message=null;}
+        Target(Scope scope,String tab,String channel,String message,long version){this.scope=scope;this.tab=tab;this.kind="message";this.channel=channel;this.message=message;this.version=version;this.space=0;this.task=0;}
+        boolean valid(){return scope!=null&&scope.valid()&&id(tab)&&positive(version)&&("message".equals(kind)?id(channel)&&id(message):("task".equals(kind)||"document".equals(kind))&&positive(space)&&positive(task)&&channel==null&&message==null);}
+        byte[] bytes()throws IOException{return encode(out->{out.writeUTF(PURPOSE);scope.write(out);out.writeUTF(tab);out.writeUTF(kind);if("message".equals(kind)){out.writeUTF(channel);out.writeUTF(message);}else{out.writeLong(space);out.writeLong(task);}out.writeLong(version);});}
         boolean same(Target t)throws IOException{return t!=null&&t.valid()&&Arrays.equals(bytes(),t.bytes());}
     }
     static Target target(){return new Target(new Scope("https://private-task-fixture.invalid:8443",fixtureId(1),fixtureId(2),7,3),fixtureId(3),11,12,4);}

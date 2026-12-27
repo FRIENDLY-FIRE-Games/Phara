@@ -29,7 +29,11 @@ func TestPrivateMessageReceiptLiveIdentityFixture(t *testing.T) {
 	if os.Getenv("PHARA_TEST_MESSAGE_LIVE_IDENTITY") != "1" {
 		t.Skip("requires dedicated two-database live identity fixture")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	budget := 40 * time.Second
+	if os.Getenv("PHARA_TEST_MESSAGE_LIVE_PROVIDER") == "1" {
+		budget = 200 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	defer cancel()
 	marker := os.Getenv("PHARA_TEST_RESTORATION_AUTHORITY_CLUSTER")
 	if !regexp.MustCompile("^phara-cache-proof-[0-9a-f]{24}$").MatchString(marker) {
@@ -312,6 +316,9 @@ func TestPrivateMessageReceiptLiveIdentityFixture(t *testing.T) {
 	must(e)
 	if bytes.Contains([]byte(p.SessionBinding), []byte(readerCap.SessionID)) {
 		t.Fatal("raw session identity exposed")
+	}
+	if os.Getenv("PHARA_TEST_MESSAGE_LIVE_PROVIDER") == "1" {
+		runMessageLiveProvider(t, idDB, ia, store, platform.Signer{KeyID: "cache-fixture", Key: private}, verifier, gateway, service, reader, otherToken, ownerCap, ownerTicket, identity)
 	}
 	t.Log("private-message-live-identity: actual cookie ticket + live identity introspection + independent PG stores + pre-webhook and propagated revocation + member interval PASS")
 }

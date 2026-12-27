@@ -17,4 +17,14 @@ public class AndroidLivePrivateReceiptFixtureTest {
         assertFalse(java.util.Arrays.equals(AndroidLivePrivateReceiptFixture.MAGIC_LIVE,AndroidLivePrivateReceiptFixture.MAGIC_DOCUMENT_LIVE));assertNotEquals(AndroidLivePrivateReceiptFixture.DIRECTORY_LIVE,AndroidLivePrivateReceiptFixture.DIRECTORY_DOCUMENT_LIVE);
         assertTrue(java.util.Arrays.asList(AndroidLivePrivateReceiptFixture.fields(AndroidLivePrivateReceiptFixture.CONFIG,"document")).contains("documentId"));assertFalse(java.util.Arrays.asList(AndroidLivePrivateReceiptFixture.fields(AndroidLivePrivateReceiptFixture.CONFIG,"document")).contains("taskId"));assertTrue(java.util.Arrays.asList(AndroidLivePrivateReceiptFixture.CONFIG).contains("taskId"));
     }
+
+    @Test public void messageExactVectorScopeAndSeparateAad()throws Exception{
+        String channel="aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",message="cccccccc-1111-2222-3333-dddddddddddd";
+        byte[] raw=("{\"schema\":1,\"target\":{\"kind\":\"message\",\"channelId\":\""+channel+"\",\"messageId\":\""+message+"\",\"version\":1},\"messageSeq\":1,\"text\":\"<Plain fixture \uD83D\uDD12>\"}").getBytes(StandardCharsets.UTF_8);
+        assertTrue(AndroidLivePrivateReceiptFixture.canonicalMessagePayload(channel,message,1,raw));assertFalse(AndroidLivePrivateReceiptFixture.canonicalMessagePayload(message,channel,1,raw));assertFalse(AndroidLivePrivateReceiptFixture.canonicalMessagePayload(channel,message,2,raw));
+        AndroidPrivateTaskPayloadFixture.Target task=AndroidPrivateTaskPayloadFixture.target(),msg=new AndroidPrivateTaskPayloadFixture.Target(task.scope,task.tab,channel,message,1);
+        assertTrue(msg.valid());assertFalse(task.same(msg));assertFalse(AndroidPrivateTaskPayloadFixture.exactVectorTarget(msg));assertFalse(msg.same(new AndroidPrivateTaskPayloadFixture.Target(task.scope,task.tab,message,channel,1)));
+        assertFalse(java.util.Arrays.equals(AndroidLivePrivateReceiptFixture.MAGIC_MESSAGE_LIVE,AndroidLivePrivateReceiptFixture.MAGIC_LIVE));assertFalse(java.util.Arrays.equals(AndroidLivePrivateReceiptFixture.MAGIC_MESSAGE_LIVE,AndroidLivePrivateReceiptFixture.MAGIC_DOCUMENT_LIVE));assertNotEquals(AndroidLivePrivateReceiptFixture.DIRECTORY_MESSAGE_LIVE,AndroidLivePrivateReceiptFixture.DIRECTORY_DOCUMENT_LIVE);
+        assertTrue(java.util.Arrays.asList(AndroidLivePrivateReceiptFixture.fields(AndroidLivePrivateReceiptFixture.CONFIG,"message")).contains("channelId"));assertFalse(java.util.Arrays.asList(AndroidLivePrivateReceiptFixture.fields(AndroidLivePrivateReceiptFixture.CONFIG,"message")).contains("spaceId"));
+    }
 }

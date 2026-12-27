@@ -59,6 +59,25 @@ try {
     if (-not ($proofOutput | Where-Object { [string]$_ -clike '*actual private published document receipt: manual gen1 plain current publication, exact native codec, draft/rich/anchor/session/revoke/lineage/version/digest/expiry denial and observed publication row-lock race PASS*' })) { throw 'Actual document receipt proof missing' }
     if (-not ($proofOutput | Where-Object { [string]$_ -clike '--- PASS: TestPrivateDocumentSnapshotCanonicalFixture *' })) { throw 'Document canonical fixture missing' }
     if (-not ($proofOutput | Where-Object { [string]$_ -clike '--- PASS: TestWorkspaceRestorationAuthorityDraftFixture *' })) { throw 'Actual fresh PG authority suite missing' }
+    foreach ($db in @('phara_cache_message_identity_fixture','phara_cache_message_messenger_fixture')) {
+        & $tools.createdb -h 127.0.0.1 -p $port -U phara_fixture $db
+        if ($LASTEXITCODE -ne 0) { throw 'Owned message database create failed' }
+        $identity=(& $tools.psql -X -v ON_ERROR_STOP=1 -Atq -h 127.0.0.1 -p $port -U phara_fixture -d $db -c "SELECT current_database()='$db' AND inet_server_addr()=inet '127.0.0.1' AND inet_client_addr()=inet '127.0.0.1' AND inet_server_port()=$port AND current_setting('listen_addresses')='127.0.0.1' AND current_setting('cluster_name')='$marker' AND NOT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname='public')" | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $identity -cne 't') { throw 'Owned fresh message database guard failed' }
+    }
+    $env:PHARA_TEST_MESSAGE_IDENTITY_DATABASE_URL="postgres://phara_fixture:fixture@127.0.0.1:$port/phara_cache_message_identity_fixture?sslmode=disable"
+    $env:PHARA_TEST_MESSAGE_MESSENGER_DATABASE_URL="postgres://phara_fixture:fixture@127.0.0.1:$port/phara_cache_message_messenger_fixture?sslmode=disable"
+    $env:DATABASE_URL=$env:PHARA_TEST_MESSAGE_IDENTITY_DATABASE_URL
+    & go run ./cmd/phara migrate
+    if ($LASTEXITCODE -ne 0) { throw 'Owned message identity fixture migration failed' }
+    $env:PHARA_TEST_MESSAGE_LIVE_IDENTITY='1'
+    $env:PHARA_TEST_MESSAGE_LIVE_PROVIDER='1'
+    $messageOutput=@(& go test ./internal/messenger -run '^TestPrivateMessageReceiptLiveIdentityFixture$' -count=1 -timeout 4m -v 2>&1)
+    $messageExit=$LASTEXITCODE
+    $messageOutput | Write-Output
+    if ($messageExit -ne 0) { throw 'Actual message receipt/provider proof failed' }
+    if (-not ($messageOutput | Where-Object { [string]$_ -clike '*private-live-message-boundary: PASS (actual hosted DPAPI, distinct processes); actual same-server PG/TLS receipt before/after, identity epoch revoke and expiry denial*' })) { throw 'Actual live message provider marker missing' }
+    if (-not ($messageOutput | Where-Object { [string]$_ -clike '--- PASS: TestPrivateMessageReceiptLiveIdentityFixture *' })) { throw 'Actual live identity message suite missing' }
 } finally {
     # Stop only the exact disposable data directory. No service control, no
     # process-name kill, no cleanup if owned identity or port release uncertain.

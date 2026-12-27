@@ -81,9 +81,9 @@ else
   grep -Fq 'private-live-document-boundary: PASS (synthetic protector); actual same-server PG/TLS receipt before/after, revoke/rejoin/lineage and expiry denial' <<<"$output"
 fi
 
-# Optional only in the dedicated hosted Linux proof job. Keep existing native
-# provider paths unchanged; these are two fresh DBs in the same owned cluster.
-if [[ ${PHARA_TEST_MESSAGE_LIVE_IDENTITY:-} == 1 ]]; then
+# Dedicated Linux proof or actual Android provider job, using two fresh DBs
+# in the same owned cluster. Earlier workspace task/document proof unchanged.
+if [[ ${PHARA_TEST_MESSAGE_LIVE_IDENTITY:-} == 1 || ${PHARA_TEST_PRIVATE_LIVE_ANDROID:-} == 1 ]]; then
   owned_container || { echo 'Owned cluster missing before message proof' >&2; exit 1; }
   for database in phara_cache_message_identity_fixture phara_cache_message_messenger_fixture; do
     docker exec -e PGPASSWORD=fixture "$owned" createdb -h 127.0.0.1 -p 55439 -U phara_fixture "$database"
@@ -92,8 +92,14 @@ if [[ ${PHARA_TEST_MESSAGE_LIVE_IDENTITY:-} == 1 ]]; then
   export PHARA_TEST_MESSAGE_IDENTITY_DATABASE_URL='postgres://phara_fixture:fixture@127.0.0.1:55439/phara_cache_message_identity_fixture?sslmode=disable'
   export PHARA_TEST_MESSAGE_MESSENGER_DATABASE_URL='postgres://phara_fixture:fixture@127.0.0.1:55439/phara_cache_message_messenger_fixture?sslmode=disable'
   DATABASE_URL="$PHARA_TEST_MESSAGE_IDENTITY_DATABASE_URL" go run ./cmd/phara migrate
-  if ! message_output=$(go test ./internal/messenger -run '^TestPrivateMessageReceiptLiveIdentityFixture$' -count=1 -timeout 50s -v 2>&1); then printf '%s\n' "$message_output" >&2; exit 1; fi
+  export PHARA_TEST_MESSAGE_LIVE_IDENTITY=1 PHARA_TEST_MESSAGE_LIVE_PROVIDER=1
+  if ! message_output=$(go test ./internal/messenger -run '^TestPrivateMessageReceiptLiveIdentityFixture$' -count=1 -timeout 4m -v 2>&1); then printf '%s\n' "$message_output" >&2; exit 1; fi
   printf '%s\n' "$message_output"
   grep -Fq 'private-message-live-identity: actual cookie ticket + live identity introspection + independent PG stores + pre-webhook and propagated revocation + member interval PASS' <<<"$message_output"
   grep -Eq '^--- PASS: TestPrivateMessageReceiptLiveIdentityFixture ' <<<"$message_output"
+  if [[ ${PHARA_TEST_PRIVATE_LIVE_ANDROID:-} == 1 ]]; then
+    grep -Fq 'private-live-message-boundary: PASS (actual hosted Android Keystore, distinct processes); actual same-server PG/TLS receipt before/after, identity epoch revoke and expiry denial' <<<"$message_output"
+  else
+    grep -Fq 'private-live-message-boundary: PASS (synthetic protector); actual same-server PG/TLS receipt before/after, identity epoch revoke and expiry denial' <<<"$message_output"
+  fi
 fi
