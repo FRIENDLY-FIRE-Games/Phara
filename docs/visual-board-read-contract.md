@@ -75,3 +75,65 @@ same board and generation with same-board FKs, typed endpoint constraints,
 transactional reflow/deletion, versioned receipts, authorization and CRDT
 text. This stage intentionally neither adds tables nor changes protocol 1;
 that contract and its hosted concurrency/schema tests require a later stage.
+
+
+### Draft transient collaboration authority
+
+`internal/visualboard/collaboration.go` is a pure, single-process coordinator,
+not a WebSocket route or durable source of board authority. Exactly one hub
+instance per server/board/space/generation accepts at most 30 live participants;
+human workspace `View` is required for presence and `Edit` for transforms.
+Admission is internal and must be rebuilt from current verified workspace
+session, policy and actual authorized connection on every action. The socket
+must bind a unique server-created transport nonce and the admitted operation
+client UUID; participant numbers and fences are never credentials or globally
+valid IDs. Do not send session/connection/client identity or fence tokens in
+presence broadcasts. A recipient must be freshly authorized before each
+projection; lifecycle revocation/account disable/membership loss/board-policy
+change must synchronously disconnect or revoke affected members before future
+broadcasts. Reader downgrade releases edit leases. A reset retires the whole
+old coordinator (`Close`); restart/reconnect requires a fresh authenticated
+connection and fresh transient sequences, not replay of old presence.
+
+Presence is limited to finite cursor and 32 validated live object IDs. A fresh
+strictly increasing safe-integer sequence extends the 30s presence TTL; exact
+same-sequence retry is idempotent and does not prolong it. Removed objects are
+filtered at read. Connection loss and explicit leave release everything; a
+periodic `Sweep` expires silent users even without traffic. Future transport
+must coalesce/rate-limit cursor updates (e.g. 10–20Hz) and apply bounded
+backpressure; do not broadcast an unbounded queue or persist ephemeral state.
+The current pure implementation validates the supplied authoritative graph on
+each action, not a measured high-frequency 10k server path. Production should
+reuse an immutable validated graph by exact board revision under the same
+authority instead of rebuilding it per cursor.
+
+Each participant may hold one 5s lease of up to 200 non-overlapping live
+structural targets; ancestor/descendant conflicts block frame/group moves
+against contained object moves, while independent siblings remain editable.
+The authority serializes claims, uses monotonic safe-integer fences, rejects
+expired or revoked claims and checks exact target sets. Renew uses a fresh
+command sequence and exact fence; duplicate renew cannot extend expiry, failed
+acquire retries cannot opportunistically become live, and duplicate release is
+idempotent. No board-wide edit lock, no lease for arbitrary source references
+or service tokens. The existing document/task ACL remains separate.
+
+**Required durable integration:** current `CheckTransform` is a pure guard,
+not sufficient by itself before an asynchronous database transaction. A future
+adapter must serialize lease validation/expiry and the first-time structural
+write/commit under one authoritative board synchronization boundary; use the
+same current board row, generation, membership/session/policy, live object
+revisions and exact admitted client/target fence. Revalidate conflicts for both
+old and proposed hierarchy on reparent/delete/reset, and prevent all alternate
+write paths (including CLI/MCP) from moving a leased object/ancestor/descendant
+without the same guard. Either keep one authoritative process with consistent
+lock order and bounded commit interval, or use transactional persistent lease
+fencing with monotonic authority epochs, never independent process-local hubs
+for the same board. Receipt lookup precedes lease validation for an already
+committed exact retry, but only after current ACL/generation/digest checks;
+first-time writes must satisfy live lease and optimistic version checks. Never
+reconstruct a lost lease from a durable receipt. No new API, SQL, live routing,
+external requests or production activation at this stage. Synthetic tests
+exercise 30 concurrent users on a 10k graph, one winning conflicting lease,
+independent siblings, scope/identity mismatch, replay, expiry, revocation and
+terminal old-generation shutdown. Actual realtime transport, database commit
+races and production capacity remain required separately.

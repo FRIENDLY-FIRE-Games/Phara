@@ -189,4 +189,4 @@ docker run --rm -e CGO_ENABLED=0 -e GOTOOLCHAIN=local -e GOPROXY=https://proxy.g
 docker cp "$work/board.test" "$container:/tmp/board.test"
 docker exec -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted \
     -e "PHARA_BOARD_TEST_DSN=postgres://phara:fixture@127.0.0.1:55689/$database?sslmode=disable" \
-    "$container" /tmp/board.test -test.run '^TestRepositoryHostedDraft$' -test.v -test.count=1
+    "$container" /tmp/board.test -test.run '^(TestRepositoryHostedDraft|TestDraftPresentation|TestCollaboration.*)$' -test.v -test.count=1
