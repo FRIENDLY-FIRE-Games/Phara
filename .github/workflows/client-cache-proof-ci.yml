@@ -8,6 +8,8 @@ on:
       - 'clients/desktop/client-cache-*.cjs'
       - 'web/src/client-cache-domain.ts'
       - 'internal/auth/workspace_restoration*.go'
+      - 'internal/auth/private_task_snapshot*.go'
+      - 'internal/auth/testdata/private_task_snapshot_receipt_fixture.sql'
       - 'internal/auth/testdata/workspace_restoration_authority_draft.sql'
       - 'cmd/phara/migrations/**'
       - 'go.mod'

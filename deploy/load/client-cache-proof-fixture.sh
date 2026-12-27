@@ -65,7 +65,9 @@ go run ./cmd/phara migrate
 export PHARA_TEST_RESTORATION_AUTHORITY_FIXTURE=1
 export PHARA_TEST_RESTORATION_AUTHORITY_DATABASE_URL="$DATABASE_URL"
 export PHARA_TEST_RESTORATION_AUTHORITY_CLUSTER="$name"
-if ! output=$(go test ./internal/auth -run '^TestWorkspaceRestorationAuthorityDraftFixture$' -count=1 -v 2>&1); then printf '%s\n' "$output" >&2; exit 1; fi
+if ! output=$(go test ./internal/auth -run '^(TestWorkspaceRestorationAuthorityDraftFixture|TestPrivateTaskSnapshotCanonicalFixture)$' -count=1 -v 2>&1); then printf '%s\n' "$output" >&2; exit 1; fi
 printf '%s\n' "$output"
 grep -Fq 'actual PG + TLS + host adapter + encrypted vault with revoke/rejoin PASS' <<<"$output"
 grep -Eq '^--- PASS: TestWorkspaceRestorationAuthorityDraftFixture ' <<<"$output"
+grep -Fq 'actual private task snapshot receipt: scoped current read, canonical Node codec, revoke/rejoin, version/digest/rich/expiry/session denial and observed row-lock race PASS' <<<"$output"
+grep -Eq '^--- PASS: TestPrivateTaskSnapshotCanonicalFixture ' <<<"$output"

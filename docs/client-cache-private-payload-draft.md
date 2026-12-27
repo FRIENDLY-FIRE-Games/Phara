@@ -30,3 +30,7 @@ For synthetic tests, prepare exact canonical bytes; refuse unless current indepe
 ## Local verification
 
 9 dedicated synthetic unit cases: bounded canonical three projection types and malformed/oversize/credential/rich/accessor rejection; distinct metadata receipt denied; real AES-GCM with synthetic protected key and no plaintext in ciphertext; exact origin/port/server/profile/account/tab/object/version/digest and actual session/ACL lineage checks; revoke/hide/receipt expiry, provider unavailable/wrong key/clock rollback fail closed; stale async before/after crypto and terminal logout purge; one record replacement; rollback between operations. Combined 32/32 desktop cache tests (23 existing metadata host/vault + 9 draft) PASS. No real account data, provider, storage or runtime behavior tested.
+
+### First actual server-side fixture successor
+
+The [private plain-task receipt fixture](client-cache-private-task-receipt-fixture.md) now implements and tests actual current plaintext task server canonical projection/digest authorization in Go test-only code and a separate explicitly installed synthetic receipt table. Existing UI receipt remains insufficient, no production route/migration/host transport/real private storage was added. Rich tasks and documents/messages remain unimplemented.
