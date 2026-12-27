@@ -14,7 +14,14 @@ android {
     }
 }
 kotlin { jvmToolchain(17) }
+// Explicitly inventory AGP's exact detached Linux AAPT2 tool artifact without
+// replacing the compiler chosen by AGP at actual assemble/test execution.
+val pharaAapt2Inventory by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
 dependencies {
+    add(pharaAapt2Inventory.name, "com.android.tools.build:aapt2:8.13.2-14304508:linux")
     implementation("io.livekit:livekit-android:2.32.0") { version { strictly("2.32.0") } }
     implementation("com.squareup.okhttp3:okhttp:4.12.0") { version { strictly("4.12.0") } }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.6.0")
@@ -28,16 +35,23 @@ dependencyLocking {
     if (providers.gradleProperty("pharaVoiceDependencyReviewOnly").orNull != "true") lockMode.set(org.gradle.api.artifacts.dsl.LockMode.STRICT)
 }
 
-// Resolve metadata AND real artifact files for independently reviewed locks/checksums.
-// This does not assemble, install, execute SDK code, or access any device.
+// Inventory actual assembleDebug + testDebugUnitTest target artifacts and
+// compiler/toolchain dependencies, not unrelated instrumentation/lint variants.
+// A local self-project artifact has no build output in review-only mode. Filter
+// only that artifact; keep the external graph and strict verification/locks.
 tasks.register("pharaDependencyInventory") {
     doLast {
-        fun resolveConfigurations(configurations: org.gradle.api.artifacts.ConfigurationContainer) {
-            configurations.filter { it.isCanBeResolved }.sortedBy { it.name }.forEach { configuration ->
-                configuration.resolve()
-            }
+        val required = listOf("debugCompileClasspath", "debugRuntimeClasspath", "debugUnitTestCompileClasspath", "debugUnitTestRuntimeClasspath", "kotlinCompilerClasspath", "pharaAapt2Inventory")
+        val optional = listOf("debugAnnotationProcessorClasspath", "debugUnitTestAnnotationProcessorClasspath", "kotlinCompilerPluginClasspath", "kotlinCompilerPluginClasspathDebug", "kotlinCompilerPluginClasspathDebugUnitTest", "kotlinBuildToolsApiClasspath", "androidJdkImage", "androidApis", "coreLibraryDesugaring")
+        fun resolveArtifacts(configuration: org.gradle.api.artifacts.Configuration) {
+            check(configuration.isCanBeResolved) { "Inventory configuration not resolvable: ${configuration.name}" }
+            configuration.incoming.artifactView {
+                componentFilter { id -> id !is org.gradle.api.artifacts.component.ProjectComponentIdentifier || id.projectPath != ":" }
+                lenient(false)
+            }.files.files
         }
-        resolveConfigurations(buildscript.configurations)
-        resolveConfigurations(configurations)
+        buildscript.configurations.filter { it.isCanBeResolved }.sortedBy { it.name }.forEach(::resolveArtifacts)
+        required.forEach { resolveArtifacts(configurations.getByName(it)) }
+        optional.forEach { name -> configurations.findByName(name)?.takeIf { it.isCanBeResolved }?.let(::resolveArtifacts) }
     }
 }

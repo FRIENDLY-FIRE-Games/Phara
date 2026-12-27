@@ -36,6 +36,32 @@ def aar(path, *, changed=False, extra=None, reverse=False, extra_class=None):
 
 
 class SourceBuildTest(unittest.TestCase):
+    def test_inventory_targets_actual_tasks_without_blanket_self_artifact_resolution(self):
+        source = (ROOT / "build.gradle").read_text(encoding="utf-8")
+        sdk = (ROOT.parent / "build.gradle.kts").read_text(encoding="utf-8")
+        for text, required, aapt2 in (
+            (source, {"releaseCompileClasspath", "releaseRuntimeClasspath", "kotlinCompilerClasspath", "pharaAapt2Inventory"}, "7.4.1-8841542"),
+            (sdk, {"debugCompileClasspath", "debugRuntimeClasspath", "debugUnitTestCompileClasspath", "debugUnitTestRuntimeClasspath", "kotlinCompilerClasspath", "pharaAapt2Inventory"}, "8.13.2-14304508"),
+        ):
+            line = next(line for line in text.splitlines() if "required = " in line)
+            import re
+            self.assertEqual(set(re.findall(r"['\"]([A-Za-z0-9]+)['\"]", line)), required)
+            self.assertIn(f"com.android.tools.build:aapt2:{aapt2}:linux", text)
+            self.assertIn("configuration.incoming.artifactView", text)
+            self.assertIn("ProjectComponentIdentifier", text)
+            self.assertIn("id.projectPath", text)
+            self.assertIn("lenient(false)", text)
+            self.assertIn("lockAllConfigurations()", text)
+            self.assertIn("LockMode.STRICT", text)
+            self.assertNotIn("configuration.resolve()", text)
+            self.assertNotIn("debugAndroidTestCompileClasspath", text)
+        # Inventory fix cannot replace strict actual target builds with a green review.
+        workflow = (ROOT.parents[3] / ".github/workflows/android-voice-sdk-experiment.yml").read_text(encoding="utf-8")
+        shell = (ROOT / "run-source-build.sh").read_text(encoding="utf-8")
+        self.assertIn("--offline --dependency-verification strict testDebugUnitTest assembleDebug", workflow)
+        self.assertIn("--offline --dependency-verification strict --rerun-tasks", shell)
+        self.assertIn("assembleRelease", shell)
+
     def test_exact_audited_manifest(self):
         self.assertEqual(len(m.manifest()), 37)
         self.assertEqual(m.digest((ROOT / "source-manifest.sha256").read_bytes()), m.SOURCE_MANIFEST)
