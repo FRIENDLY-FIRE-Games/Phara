@@ -21,7 +21,7 @@ type TeamTemplateTransfer struct {
 	ShareIntoDestination                     bool
 }
 
-func (q TeamTemplateTransfer) validate() error {
+func (q TeamTemplateTransfer) Validate() error {
 	op := q.Operation
 	if !q.SourceBoardID.Valid() || !q.TemplateID.Valid() || q.SourceBoardID == op.BoardID || q.SourceGeneration < 1 || q.SourceGeneration > MaxWireInteger || q.SourceRevision < 1 || q.SourceRevision > MaxWireInteger || q.TeamID < 1 || q.TeamID > MaxWireInteger || !q.ShareIntoDestination || op.Protocol != SchemaVersion || !op.BoardID.Valid() || !op.ClientID.Valid() || !op.OpID.Valid() || op.Generation < 1 || op.Generation > MaxWireInteger || op.BaseSeq < 0 || op.BaseSeq > MaxWireInteger || len(q.FreshIDs) < 1 || len(q.FreshIDs) > MaxOperationTargets || !bounded(q.X, -MaxCoordinate, MaxCoordinate) || !bounded(q.Y, -MaxCoordinate, MaxCoordinate) {
 		return ErrInvalid
@@ -39,7 +39,7 @@ func (q TeamTemplateTransfer) validate() error {
 	return nil
 }
 func planTemplateTransfer(q TeamTemplateTransfer, layout TeamTemplateLayout, includeText bool) (StructuralRequest, *nativeTemplatePlan, error) {
-	if q.validate() != nil || layout.Validate(includeText) != nil || len(q.FreshIDs) != len(layout.Objects)+len(layout.Lines) {
+	if q.Validate() != nil || layout.Validate(includeText) != nil || len(q.FreshIDs) != len(layout.Objects)+len(layout.Lines) {
 		return StructuralRequest{}, nil, ErrInvalid
 	}
 	req := StructuralRequest{Operation: q.Operation, Changes: []StructuralChange{}}
@@ -113,7 +113,7 @@ type transferAuthority struct {
 // same current human/session in both scopes. Production scope adapter factory
 // is separate from ordinary Board tools; no registered API or bound live writer.
 func (r *Repository) ApplyTeamTemplateTransfer(ctx context.Context, source, destination Scope, q TeamTemplateTransfer) (StructuralAck, error) {
-	if q.validate() != nil {
+	if q.Validate() != nil {
 		return StructuralAck{}, ErrInvalid
 	}
 	if r.collaboration != nil || source.AccountID < 1 || source.AccountID != destination.AccountID || source.SpaceID < 1 || destination.SpaceID < 1 || source.SpaceID == destination.SpaceID {

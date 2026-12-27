@@ -340,14 +340,89 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if e == nil {
 		t.Fatal("foreign cookie accepted")
 	}
-	ack, e := app.applyBoardTeamTransfer(reqForTransfer(2, token), source, destination, q)
-	if e != nil || ack.Seq != db.Revision+1 || len(ack.Targets) != 4 {
-		t.Fatal("actual cross-space decision", e, ack)
+	// Exercise the actual unregistered HTTP adapters with the migrated DB
+	// and authenticated cookie, not a synthetic authorizer or fake UI.
+	teamCall := func(action boardTeamAction, method, query, body, session string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, server.URL+"/fixture/team-template"+query, strings.NewReader(body))
+		r.SetPathValue("space", "1")
+		r.Header.Set("Origin", server.URL)
+		r.Header.Set("X-Phara-Account", "2")
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(&http.Cookie{Name: app.cookieName("phara_session"), Value: session})
+		w := httptest.NewRecorder()
+		app.boardTeamTemplateHandler(true, action).ServeHTTP(w, r)
+		return w
 	}
-	retryAck, e := app.applyBoardTeamTransfer(reqForTransfer(2, token), source, destination, q)
-	if e != nil || !reflect.DeepEqual(ack, retryAck) {
-		t.Fatal("actual transfer receipt retry", e)
+	query := url.Values{"boardId": {string(board.ID)}, "generation": {fmt.Sprint(board.Generation)}, "teamId": {"1"}}
+	w := teamCall(teamCatalog, "GET", "?"+query.Encode(), "", token)
+	var listed struct {
+		Items []visualboard.TeamTemplateCatalogEntry `json:"items"`
 	}
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &listed) != nil || len(listed.Items) != 1 || listed.Items[0].Meta.ID != meta.ID || !listed.Items[0].CanWithdraw {
+		t.Fatal("actual HTTP catalog", w.Code, w.Body.String())
+	}
+	query.Set("templateId", string(meta.ID))
+	w = teamCall(teamRead, "GET", "?"+query.Encode(), "", token)
+	var preview visualboard.TeamTemplate
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &preview) != nil || !reflect.DeepEqual(preview, layout) {
+		t.Fatal("actual HTTP native preview", w.Code)
+	}
+	wire := boardTeamTransferWire{SourceBoardID: q.SourceBoardID, TemplateID: q.TemplateID, SourceGeneration: q.SourceGeneration, SourceRevision: q.SourceRevision, TeamID: q.TeamID, LayoutSHA256: preview.LayoutSHA256, DestinationSpaceID: destination.SpaceID, BoardID: q.Operation.BoardID, Protocol: q.Operation.Protocol, Generation: q.Operation.Generation, BaseSeq: &q.Operation.BaseSeq, ClientID: q.Operation.ClientID, OpID: q.Operation.OpID, X: &q.X, Y: &q.Y, FreshIDs: q.FreshIDs, ShareIntoDestination: true}
+	bodyFor := func(v any) string {
+		raw, e := json.Marshal(v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(raw)
+	}
+	transferBody := bodyFor(wire)
+	wrongOrigin := httptest.NewRequest("POST", server.URL+"/fixture/team-template", strings.NewReader(transferBody))
+	wrongOrigin.SetPathValue("space", "1")
+	wrongOrigin.Header.Set("Content-Type", "application/json")
+	wrongOrigin.Header.Set("Origin", "https://foreign.invalid")
+	wrongOrigin.Header.Set("X-Phara-Account", "2")
+	wrongOrigin.AddCookie(&http.Cookie{Name: app.cookieName("phara_session"), Value: token})
+	w = httptest.NewRecorder()
+	app.boardTeamTemplateHandler(true, teamTransfer).ServeHTTP(w, wrongOrigin)
+	if w.Code != 403 {
+		t.Fatal("cross-origin transfer accepted", w.Code)
+	}
+
+	for _, bad := range []string{strings.Replace(transferBody, `"shareIntoDestination":true`, `"shareIntoDestination":false`, 1), strings.TrimSuffix(transferBody, "}") + `,"sourceId":7}`, strings.TrimSuffix(transferBody, "}") + `,"teamId":1}`} {
+		if w = teamCall(teamTransfer, "POST", "", bad, token); w.Code != 400 {
+			t.Fatal("invalid HTTP transfer accepted", w.Code)
+		}
+	}
+	staleWire := wire
+	staleWire.SourceRevision--
+	if w = teamCall(teamTransfer, "POST", "", bodyFor(staleWire), token); w.Code != 409 {
+		t.Fatal("stale source revision accepted", w.Code)
+	}
+	dupeWire := wire
+	dupeWire.FreshIDs = append([]visualboard.ID(nil), wire.FreshIDs...)
+	dupeWire.FreshIDs[1] = dupeWire.FreshIDs[0]
+	if w = teamCall(teamTransfer, "POST", "", bodyFor(dupeWire), token); w.Code != 400 {
+		t.Fatal("duplicate fresh IDs accepted", w.Code)
+	}
+	badWire := wire
+	badWire.LayoutSHA256 = strings.Repeat("a", 64)
+	if w = teamCall(teamTransfer, "POST", "", bodyFor(badWire), token); w.Code != 409 {
+		t.Fatal("bad digest accepted", w.Code)
+	}
+	if w = teamCall(teamTransfer, "POST", "", transferBody, tokens[3]); w.Code == 200 {
+		t.Fatal("foreign HTTP cookie accepted")
+	}
+	w = teamCall(teamTransfer, "POST", "", transferBody, token)
+	var ack visualboard.StructuralAck
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &ack) != nil || ack.Seq != db.Revision+1 || len(ack.Targets) != 4 {
+		t.Fatal("actual HTTP cross-space decision", w.Code, w.Body.String())
+	}
+	w = teamCall(teamTransfer, "POST", "", transferBody, token)
+	var retryAck visualboard.StructuralAck
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &retryAck) != nil || !reflect.DeepEqual(ack, retryAck) {
+		t.Fatal("actual HTTP transfer receipt retry", w.Code)
+	}
+
 	// Destination grant revoked with source still current; prior receipt denied.
 	run(`DELETE FROM phara_space_teams WHERE space_id=2 AND team_id=1`)
 	_, e = app.applyBoardTeamTransfer(reqForTransfer(2, token), source, destination, q)
@@ -364,9 +439,18 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if e != nil || len(catalog) != 1 || !catalog[0].CanWithdraw || catalog[0].Meta.ID != meta.ID {
 		t.Fatal("actual authorized template catalog", e)
 	}
-	e = single.WithdrawTeamTemplate(ctx, source, visualboard.TeamTemplateWithdrawRequest{BoardID: board.ID, TemplateID: meta.ID, Generation: board.Generation, TeamID: 1, LayoutSHA256: catalog[0].LayoutSHA256, Confirm: true})
-	if e != nil {
-		t.Fatal("actual template withdrawal", e)
+	withdrawBody := bodyFor(boardTeamWithdrawWire{BoardID: board.ID, TemplateID: meta.ID, Generation: board.Generation, TeamID: 1, LayoutSHA256: catalog[0].LayoutSHA256, Confirm: true})
+	if w = teamCall(teamWithdraw, "POST", "", withdrawBody, token); w.Code != 204 {
+		t.Fatal("actual HTTP withdrawal", w.Code, w.Body.String())
+	}
+	if w = teamCall(teamWithdraw, "POST", "", withdrawBody, token); w.Code != 204 {
+		t.Fatal("HTTP withdrawal retry", w.Code)
+	}
+	if w = teamCall(teamRead, "GET", "?"+query.Encode(), "", token); w.Code != 404 {
+		t.Fatal("withdrawn HTTP preview", w.Code)
+	}
+	if w = teamCall(teamTransfer, "POST", "", transferBody, token); w.Code != 404 {
+		t.Fatal("withdrawn HTTP transfer", w.Code)
 	}
 	catalog, e = single.ListTeamTemplates(ctx, source, board.ID, board.Generation, 1)
 	if e != nil || len(catalog) != 0 {
