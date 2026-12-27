@@ -5,6 +5,7 @@ const assert=require("node:assert/strict"),path=require("node:path"),fs=require(
 const {spawn}=require("node:child_process"),{createHash,randomBytes}=require("node:crypto");
 const {WindowsUIRestorationStore,windowsSafeStorageProtector,pathDiagnostic,DIRECTORY,FILE}=require("./client-cache-store.cjs");
 const {createWindowsUIRestorationHost}=require("./client-cache-host.cjs");
+const {PRIVATE_FIXTURE_DIR,runPrivateTaskPersistenceFixture}=require("./client-cache-private-dpapi-fixture.cjs");
 const PREFIX="phara-cache-dpapi-fixture-";
 function hosted(){return process.platform==="win32"&&process.env.GITHUB_ACTIONS==="true"&&process.env.RUNNER_ENVIRONMENT==="github-hosted"&&process.env.RUNNER_OS==="Windows";}
 function runnerTemp(){const value=process.env.RUNNER_TEMP;assert.ok(value&&path.isAbsolute(value)&&!value.startsWith("\\\\"),"canonical hosted runner temp required");return fs.realpathSync(value);}
@@ -61,6 +62,7 @@ async function child(){
    marker("purge");assert.equal(await store.purge(),true,"purge failed");assert.deepEqual(await fsp.readdir(directory),[]);
   }
   marker("host-broker-proof");await brokerFixture(base,mode,codec,provider);
+  marker("private-task-dpapi-proof");await runPrivateTaskPersistenceFixture(base,mode,codec,provider);
   marker("no-renderer");assert.equal(BrowserWindow.getAllWindows().length,0);app.exit(0);
  }catch(error){console.error(`Hosted UI-cache DPAPI fixture failed: ${mode}/${phase}`);app.exit(1);}
 }
@@ -71,8 +73,8 @@ function runChild(executable,base,mode){return new Promise((resolve,reject)=>{
 async function launch(){
  if(!hosted())throw Error("hosted Windows DPAPI fixture only; never run on personal PC");const base=await fsp.mkdtemp(path.join(runnerTemp(),PREFIX));verifyTemp(base);
  try{
-  await fsp.mkdir(path.join(base,DIRECTORY),{mode:0o700});await fsp.mkdir(path.join(base,"host-broker"),{mode:0o700});await fsp.mkdir(path.join(base,"host-broker",DIRECTORY),{mode:0o700});const esbuild=require("../../web/node_modules/esbuild");await esbuild.build({entryPoints:[path.resolve(__dirname,"../../web/src/client-cache-domain.ts")],bundle:true,format:"cjs",platform:"node",outfile:path.join(base,"codec.cjs")});
-  const executable=require("electron");assert.ok(fs.existsSync(executable));await runChild(executable,base,"write");await runChild(executable,base,"read");console.log("PASS hosted Windows safeStorage: DPAPI wrapped AES UI vault survives separate no-window Electron processes, exact live scope, tamper rejection and purge; synthetic schema2 host-broker proof, changed lineage and denial");
+  await fsp.mkdir(path.join(base,DIRECTORY),{mode:0o700});await fsp.mkdir(path.join(base,PRIVATE_FIXTURE_DIR),{mode:0o700});await fsp.mkdir(path.join(base,"host-broker"),{mode:0o700});await fsp.mkdir(path.join(base,"host-broker",DIRECTORY),{mode:0o700});const esbuild=require("../../web/node_modules/esbuild");await esbuild.build({entryPoints:[path.resolve(__dirname,"../../web/src/client-cache-domain.ts")],bundle:true,format:"cjs",platform:"node",outfile:path.join(base,"codec.cjs")});
+  const executable=require("electron");assert.ok(fs.existsSync(executable));await runChild(executable,base,"write");await runChild(executable,base,"read");console.log("PASS hosted Windows safeStorage: DPAPI wrapped AES UI vault survives separate no-window Electron processes, exact live scope, tamper rejection and purge; synthetic schema2 host-broker proof, changed lineage and denial");console.log("PASS hosted Windows DPAPI private task snapshot across separate processes; synthetic authority only, distinct format, tamper/lineage denial and purge");
  }finally{verifyTemp(base);await fsp.rm(base,{recursive:true,force:true});}
 }
 if(process.versions.electron)child().catch(e=>{console.error("Hosted DPAPI fixture failed:",e.message);require("electron").app.exit(1);});else launch().catch(e=>{console.error("Hosted DPAPI fixture failed:",e.message);process.exitCode=1;});

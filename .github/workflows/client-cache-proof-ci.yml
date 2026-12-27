@@ -60,5 +60,9 @@ jobs:
         shell: pwsh
         timeout-minutes: 3
         run: |
-          node clients/desktop/client-cache-safe-storage-smoke.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'Actual hosted DPAPI proof failed' }
+          $proofOutput = @(node clients/desktop/client-cache-safe-storage-smoke.cjs 2>&1)
+          $proofExit = $LASTEXITCODE
+          $proofOutput | Write-Output
+          if ($proofExit -ne 0) { throw 'Actual hosted DPAPI proof failed' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-task-dpapi=PASS-write (synthetic authority)' })) { throw 'Private task DPAPI write proof missing' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-task-dpapi=PASS-read (synthetic authority; tamper and purge)' })) { throw 'Private task DPAPI read proof missing' }
