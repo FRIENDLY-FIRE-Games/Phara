@@ -34,7 +34,7 @@ class Tests(unittest.TestCase):
         with patch.object(m,'_fetch_exact_ranges') as ranges, patch.object(m.source,'fetch') as ordinary:
             for i,row in enumerate(rows):m.fetch_artifact(row,i,dest)
             self.assertEqual(ordinary.call_count,54)
-            ranges.assert_called_once_with(m.COMPILER_URL,dest,m.COMPILER_SIZE,m.COMPILER_SHA256,m.COMPILER_SHA512,m.COMPILER_ETAG,m.COMPILER_CHUNK)
+            ranges.assert_called_once_with(m.COMPILER_TRANSPORT_URL,dest,m.COMPILER_SIZE,m.COMPILER_SHA256,m.COMPILER_SHA512,m.COMPILER_ETAG,m.COMPILER_CHUNK)
         row=rows[25]
         for mutate in (lambda r:r.update(url='https://repo1.maven.org/maven2/other.jar'),lambda r:r.update(size=1),lambda r:r.update(sha256='0'*64),lambda r:r.update(sha512='0'*128),lambda r:r.update(file='another.jar'),lambda r:r.update(signatureSha256='0'*64)):
             bad=copy.deepcopy(row);mutate(bad)
@@ -42,9 +42,13 @@ class Tests(unittest.TestCase):
             ranges.assert_not_called()
         with patch.object(m,'_fetch_exact_ranges') as ranges,self.assertRaises(ValueError):m.fetch_compiler_range(row,24,dest)
         ranges.assert_not_called()
+        for bad_url in ('http://repo1.maven.org/maven2/other.jar','https://repo1.maven.org/maven2/other.jar',m.COMPILER_TRANSPORT_URL+'?extra=1','https://other.invalid'+m.urllib.parse.urlsplit(m.COMPILER_URL).path):
+            with patch.object(m,'COMPILER_TRANSPORT_URL',bad_url),patch.object(m,'_fetch_exact_ranges') as ranges,self.assertRaises(ValueError):m.fetch_compiler_range(row,25,dest)
+            ranges.assert_not_called()
+        self.assertEqual(m.urllib.parse.urlsplit(m.COMPILER_TRANSPORT_URL).path,m.urllib.parse.urlsplit(m.COMPILER_URL).path)
 
     def test_strict_ordered_ranges_cleanup_and_digest(self):
-        data=b'abcdefghijklmnopq';size=len(data);chunk=3;url=m.COMPILER_URL;etag=m.COMPILER_ETAG
+        data=b'abcdefghijklmnopq';size=len(data);chunk=3;url=m.COMPILER_TRANSPORT_URL;etag=m.COMPILER_ETAG
         h256=hashlib.sha256(data).hexdigest();h512=hashlib.sha512(data).hexdigest()
         class Response(io.BytesIO):
             def __init__(self,body,status,headers,url):super().__init__(body);self.status=status;self.headers=headers;self.url=url

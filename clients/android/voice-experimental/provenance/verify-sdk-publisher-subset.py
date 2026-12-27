@@ -8,6 +8,7 @@ import pathlib
 import re
 import sys
 import urllib.request
+import urllib.parse
 import urllib.error
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -134,12 +135,16 @@ def google_proof(row):
 
 
 # The reviewed row 25's full GET repeatedly returned an unapproved redirect
-# on hosted CI. Same canonical host and path support exact Range/If-Range.
+# on hosted CI, including Range GET. Use only the explicitly reviewed alternate
+# official canonical host and exact same artifact path; keep all manifest pins.
 COMPILER_INDEX=25
 COMPILER_SIZE=57669938
 COMPILER_CHUNK=8*1024*1024
 COMPILER_ETAG='"76f57085aa760be91d57ca6f4d12d65a"'
 COMPILER_URL=source.ARTIFACT_ROOT+'org/jetbrains/kotlin/kotlin-compiler-embeddable/2.3.10/kotlin-compiler-embeddable-2.3.10.jar'
+# Sonatype documents repo1.maven.org as its other canonical TLS endpoint.
+# Only this reviewed row may use this explicit alternate transport; no fallback.
+COMPILER_TRANSPORT_URL='https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-compiler-embeddable/2.3.10/kotlin-compiler-embeddable-2.3.10.jar'
 COMPILER_SHA256='ac6a182785345380b5db5085dbeea3f5f0e925e2e100e54ab059b5787d4f6e40'
 COMPILER_SHA512='c1621a6ecdcb45286601378ee0724f462741e8dfc44236d6e52e1f0b2bc6696ad9276dd3835cbdcdc016b38be4b1bb72e83d11495f0f8cc8159e97db8f8181f0'
 
@@ -176,7 +181,9 @@ def fetch_compiler_range(row,index,dest):
     require(index==COMPILER_INDEX and (row['group'],row['name'],row['version'],row['file'])==('org.jetbrains.kotlin','kotlin-compiler-embeddable','2.3.10','kotlin-compiler-embeddable-2.3.10.jar'),'unexpected range artifact coordinate')
     require(row['url']==COMPILER_URL and row['size']==COMPILER_SIZE and row['sha256']==COMPILER_SHA256 and row['sha512']==COMPILER_SHA512 and row['key']=='kotlin' and row['hashAlgorithm']==10 and row['signatureSize']==689 and row['signatureSha256']=='9808db5867094bb17a7bd9094f55a94745155e39f461f7ecb98cc5011d48b37a','reviewed compiler proof pins drift')
     require((COMPILER_SIZE+COMPILER_CHUNK-1)//COMPILER_CHUNK==7,'compiler range count drift')
-    _fetch_exact_ranges(COMPILER_URL,dest,COMPILER_SIZE,COMPILER_SHA256,COMPILER_SHA512,COMPILER_ETAG,COMPILER_CHUNK)
+    original=urllib.parse.urlsplit(COMPILER_URL);transport=urllib.parse.urlsplit(COMPILER_TRANSPORT_URL)
+    require(transport.scheme=='https' and transport.netloc=='repo1.maven.org' and transport.path==original.path and not transport.query and not transport.fragment,'reviewed alternate canonical transport drift')
+    _fetch_exact_ranges(COMPILER_TRANSPORT_URL,dest,COMPILER_SIZE,COMPILER_SHA256,COMPILER_SHA512,COMPILER_ETAG,COMPILER_CHUNK)
 
 
 def fetch_artifact(row,index,dest):
@@ -213,7 +220,9 @@ def proof(m,output):
         reviewed_fetch(row,i,'artifact',lambda:fetch_artifact(row,i,artifact))
         reviewed_fetch(row,i,'signature',lambda:source.fetch(row['url']+'.asc',signature,row['signatureSha256'],size=row['signatureSize'],cap=row['signatureSize']))
         result=source.command(['gpgv','--homedir',str(home),'--keyring',str(narrow),'--status-fd','1',str(signature),str(artifact)],binary=True)
-        signed.append({**row,**source.validate_status(result,key,row),'verified':True});artifact.unlink();signature.unlink()
+        evidence={**row,**source.validate_status(result,key,row),'verified':True}
+        if i==COMPILER_INDEX:evidence['artifactTransportSource']=COMPILER_TRANSPORT_URL
+        signed.append(evidence);artifact.unlink();signature.unlink()
     legacy=[reviewed_fetch(row,i,'direct-google',lambda:google_proof(row)) for i,row in enumerate(m['directGoogleLegacy'])]
     direct=[]
     for i,row in enumerate(m['directMavenLegacy']):
