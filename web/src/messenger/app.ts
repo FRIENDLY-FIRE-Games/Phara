@@ -1,18 +1,22 @@
+import {setupAccountMenu,paintAccountHeader,accountTheme,applyAccountTheme,themeKey,sharedAccountRoute,sharedLauncherRoute,finishAccountSession,type AccountView} from "../account-chrome.js";
+import type {AccountProfile} from "../person.js";
 import { renderEmoji, openEmojiPicker, type EmojiAPI } from "../emoji-picker.js";
 import { MessengerAPI, MessengerError, type ChannelInput } from "./api.js";
 import { setupMessengerChat } from "./chat.js";
 import {setupNativeShell} from "../native-shell.js";
 import type {setupVoiceShell} from "./voice-shell.js";
 import {validatedUnread} from "./receipt-model.js";
-import { channelName, defaultCategories, deleteCategory, emptyPreferences, moveCategory, moveChannel, personName, reconcile, shiftBefore, type Category, type Channel, type Person, type Preferences, type Session } from "./model.js";
+import { channelName, defaultCategories, isUngrouped, ungroupedDestination, deleteCategory, emptyPreferences, moveCategory, moveChannel, personName, reconcile, shiftBefore, type Category, type Channel, type Person, type Preferences, type Session } from "./model.js";
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const button=(text:string,action:()=>void,label?:string)=>{const b=document.createElement("button");b.type="button";b.textContent=text;if(label){b.title=label;b.setAttribute("aria-label",label);}b.addEventListener("click",action);return b;};
 const api=new MessengerAPI();
-const nativeShell=setupNativeShell({prepareLeave:async()=>{if(voice?.hasActive()){note("Выйдите из голосового канала перед закрытием или обновлением.");return false;}if(chat.hasUnsent()){note("Отправьте или завершите черновики перед закрытием.");return false;}return true;},sessionInvalidated:()=>resetView("Сеанс завершён. Войдите снова.",true),checkUpdates:()=>note("Обновления доступны в настройках аккаунта Phara.")});
+const accountMenu=setupAccountMenu();
+const nativeShell=setupNativeShell({prepareLeave:canLeaveMessenger,sessionInvalidated:()=>resetView("Сеанс завершён. Войдите снова.",true),checkUpdates:()=>void openShared("account-settings")});
 nativeShell.setService("messenger");
 const shell=$("messenger-shell"), sidebar=$("messenger-sidebar"), categoriesHost=$("messenger-categories"), directHost=$("messenger-direct-list"), feedback=$("messenger-feedback");
 const channelDialog=$<HTMLDialogElement>("messenger-channel-dialog"), channelForm=$<HTMLFormElement>("messenger-channel-form"), categoryDialog=$<HTMLDialogElement>("messenger-category-dialog"), categoryForm=$<HTMLFormElement>("messenger-category-form"), orderDialog=$<HTMLDialogElement>("messenger-order-dialog"), lookupDialog=$<HTMLDialogElement>("messenger-lookup-dialog");
 let session:Session|undefined,channels:Channel[]=[],prefs:Preferences=emptyPreferences(),selected:string|undefined,editingChannel:Channel|undefined,editingCategory:Category|undefined,emoji="",closeEmoji:(()=>void)|undefined;
+let accountEmail="",endingAccount=false;
 let voice:ReturnType<typeof setupVoiceShell>|undefined,voiceLoad:Promise<typeof import("./voice-shell.js")>|undefined,voiceSelection=0;
 let unreadTimer=0,unreadAbort:AbortController|undefined,reportedUnread:number|undefined;let epoch=0,refreshAbort:AbortController|undefined,lookupAbort:AbortController|undefined,refreshing=false,pending=false,feedbackTimer=0;
 function note(message:string){feedback.textContent=message;window.clearTimeout(feedbackTimer);feedbackTimer=window.setTimeout(()=>feedback.textContent="",6000);}
@@ -21,26 +25,35 @@ function authFailure(e:unknown){return e instanceof MessengerError&&e.status===4
 function readChannelURL(){return new URLSearchParams(location.search).get("channel")||undefined;}
 function writeChannelURL(id?:string){const url=new URL(location.href);if(id)url.searchParams.set("channel",id);else url.searchParams.delete("channel");if(url.href!==location.href)history.replaceState(null,"",url);}
 function resetView(message:string,login=false){
+  closeAddMenu();accountEmail="";paintAccountHeader("");accountMenu.close();$("header-profile").hidden=true;$("system-console-button").hidden=true;document.documentElement.removeAttribute("data-theme");closeChannelPanel();panelChannel=undefined;knownMembers=undefined;setMobileChannel(false);
   epoch++;voiceSelection++;voice?.clear();nativeShell.setSignedIn(false);window.clearTimeout(unreadTimer);unreadTimer=0;reportedUnread=undefined;unreadAbort?.abort();unreadAbort=undefined;chat.clear();refreshAbort?.abort();lookupAbort?.abort();api.clear();session=undefined;channels=[];prefs=emptyPreferences();selected=undefined;editingChannel=undefined;editingCategory=undefined;closeEmoji?.();closeEmoji=undefined;pending=false;
   for(const dialog of [channelDialog,categoryDialog,orderDialog,lookupDialog])if(dialog.open)dialog.close();
-  categoriesHost.replaceChildren();directHost.replaceChildren();$("messenger-lookup-results").replaceChildren();$("messenger-member-list").replaceChildren();$("messenger-channel-name").textContent="";$("messenger-channel-description").textContent="";$("messenger-channel-icon").replaceChildren();
-  channelForm.reset();categoryForm.reset();$("messenger-emoji-pick").textContent="☺";$("messenger-order-title").textContent="Действия";$("messenger-order-actions").replaceChildren();$("messenger-lookup-title").textContent="";$("messenger-lookup-status").textContent="";$<HTMLInputElement>("messenger-lookup-query").value="";memberRows=[];memberChannel=undefined;feedback.textContent="";shell.hidden=true;$("messenger-unavailable").hidden=false;$("messenger-unavailable").querySelector("h1")!.textContent=login?"Войдите в Phara":"Мессенджер недоступен";$("messenger-connection-message").textContent=message;$("messenger-retry").hidden=login;$("messenger-signin").hidden=!login;writeChannelURL();
+  categoriesHost.replaceChildren();directHost.replaceChildren();$("messenger-lookup-results").replaceChildren();$("messenger-member-list").replaceChildren();$("messenger-channel-name").textContent="Каналы";$("messenger-channel-description").textContent="";$("messenger-channel-icon").replaceChildren();$("messenger-channel-icon").hidden=true;$("messenger-channel-members").hidden=true;$("messenger-channel-info").hidden=true;$("messenger-member-count").hidden=true;$("messenger-participants-list").replaceChildren();
+  channelForm.reset();categoryForm.reset();$("messenger-emoji-pick").textContent="☺";$("messenger-order-title").textContent="Действия";$("messenger-order-actions").replaceChildren();$("messenger-lookup-title").textContent="";$("messenger-lookup-status").textContent="";$<HTMLInputElement>("messenger-lookup-query").value="";memberRows=[];memberChannel=undefined;feedback.textContent="";shell.hidden=true;$("messenger-unavailable").hidden=false;$("messenger-unavailable").querySelector("h1")!.textContent=login?"Войдите в Phara":"Мессенджер недоступен";$("messenger-connection-message").textContent=message;$("messenger-retry").hidden=login;$("messenger-signin").hidden=!login;$<HTMLAnchorElement>("messenger-signin").href=sharedLauncherRoute(location.search,nativeShell.available);writeChannelURL();
 }
-function applyTheme(s:Session){const key=`phara:messenger:theme:${s.serverScope}:${s.accountId}`;let theme=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";try{const saved=localStorage.getItem(key);if(saved==="light"||saved==="dark")theme=saved;}catch{}document.documentElement.dataset.theme=theme;}
+async function canLeaveMessenger(){if(voice?.hasActive()){note("Выйдите из голосового канала перед переходом или обновлением.");return false;}if(chat.hasUnsent()){note("Отправьте или завершите черновики перед переходом.");return false;}return true;}
+async function openShared(view?:AccountView){const identity=session,current=epoch;accountMenu.close();if(identity&&!await canLeaveMessenger())return;if(current!==epoch||identity?.accountId!==session?.accountId||identity?.serverScope!==session?.serverScope)return;location.assign(view&&identity?sharedAccountRoute(view,location.search,nativeShell.available,selected):sharedLauncherRoute(location.search,nativeShell.available));}
+async function platformAccount(identity:Session,signal:AbortSignal){
+ try{const response=await fetch("/api/auth/session",{credentials:"same-origin",cache:"no-store",redirect:"error",signal});if([401,403].includes(response.status))throw new MessengerError(401,"account-session");if(!response.ok)return;const value=await response.json() as {accountId:number;email:string;admin:boolean;profile?:AccountProfile};if(value.accountId!==identity.accountId)throw new MessengerError(401,"account-session-changed");if(typeof value.email!=="string"||!value.email)return;return value;}catch(error){if(authFailure(error)||signal.aborted)throw error;return undefined;}
+}
+function showAccountHeader(identity:Session,platform?:Awaited<ReturnType<typeof platformAccount>>){if(platform){accountEmail=platform.email;paintAccountHeader(accountEmail,platform.profile?.id===identity.accountId?platform.profile:undefined);}else if(!accountEmail)paintAccountHeader("Аккаунт");$("header-profile").hidden=false;$("system-console-button").hidden=!identity.platformAdmin||platform?.admin===false;applyAccountTheme(accountEmail?accountTheme(accountEmail):"dark");}
+window.addEventListener("storage",event=>{if(accountEmail&&event.key===themeKey(accountEmail))applyAccountTheme(accountTheme(accountEmail));});window.matchMedia("(prefers-color-scheme: light)").addEventListener("change",()=>{if(accountEmail&&accountTheme(accountEmail)==="system")applyAccountTheme("system");});
+async function endAccount(switching:boolean){const identity=session,current=epoch;if(!identity||endingAccount)return;endingAccount=true;accountMenu.close();try{const done=await finishAccountSession({canLeave:canLeaveMessenger,prepareSessionEnd:()=>nativeShell.prepareSessionEnd(),logout:async()=>{if(epoch!==current||session?.accountId!==identity.accountId||session?.serverScope!==identity.serverScope)throw new MessengerError(401,"account-session");const response=await fetch("/api/auth/logout",{method:"POST",headers:{"Content-Type":"application/json","X-Phara-Account":String(identity.accountId)},body:"{}",credentials:"same-origin",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(10000)});if(!response.ok)throw new MessengerError(response.status,"logout");},sessionEnded:()=>nativeShell.sessionEnded(),onDenied:()=>note("Не удалось сохранить все вкладки этого сервера. Завершите редактирование и повторите выход.")});if(done){resetView(switching?"Войдите под другим аккаунтом.":"Сеанс завершён.",true);location.assign(sharedLauncherRoute(location.search,nativeShell.available));}}catch(error){if(authFailure(error))resetView(errorMessage(error),true);else note("Не удалось завершить сеанс.");}finally{endingAccount=false;}}
+function setMobileChannel(value:boolean){shell.dataset.mobileChannel=String(value);$("messenger-header").dataset.mobileChannel=String(value);}
 function channel(id?:string){return channels.find(c=>c.id===id&&c.member);}
-function choose(id?:string,focus=false,joinVoice=false){const c=channel(id);selected=c?.id;writeChannelURL(selected);shell.dataset.mobileChannel=String(Boolean(c));render();if(joinVoice&&c?.kind==="voice")void configureVoice(c,true);if(focus&&c)$("messenger-content").focus();}
+function choose(id?:string,focus=false,joinVoice=false){const c=channel(id);selected=c?.id;writeChannelURL(selected);setMobileChannel(Boolean(c));render();if(joinVoice&&c?.kind==="voice")void configureVoice(c,true);if(focus&&c)$("messenger-content").focus();}
 async function configureVoice(c?:Channel,explicit=false){const identity=session,current=epoch; if(!identity||!c?.member||c.kind!=="voice"||!identity.capabilities.includes("voice-v1")){voiceSelection++;void voice?.select(c,identity);return;}const generation=explicit?++voiceSelection:voiceSelection;try{if(!voice){voiceLoad??=import("./voice-shell.js");const module=await voiceLoad;if(epoch!==current||selected!==c.id||session?.accountId!==identity.accountId||session.serverScope!==identity.serverScope)return;voice??=module.setupVoiceShell({api,session:()=>session,channel,open:id=>choose(id,true),onAuthLost:()=>resetView("Сеанс завершён. Войдите снова.",true),onNote:note,audioHost:$("messenger-voice-audio"),voiceHost:$("messenger-voice-host"),body:$("messenger-channel-body"),chatToggle:$<HTMLButtonElement>("messenger-voice-chat-toggle"),activeHost:$("messenger-active-voice"),emojiAPI,socialNoticeHost:$("messenger-voice-social-notice")});}if(epoch===current&&selected===c.id&&(!explicit||generation===voiceSelection))await voice.select(c,identity,explicit);}catch{if(epoch===current){voiceLoad=undefined;note("Голосовой модуль недоступен. Текстовый чат работает.");}}}
 async function refresh(){
-  if(refreshing||pending)return;refreshing=true;shell.setAttribute("aria-busy","true");refreshAbort?.abort();const controller=new AbortController();refreshAbort=controller;const current=epoch;
+  if(refreshing||pending||endingAccount)return;refreshing=true;shell.setAttribute("aria-busy","true");refreshAbort?.abort();const controller=new AbortController();refreshAbort=controller;const current=epoch;
   try{
     const identity=await api.session(controller.signal);
-    const [list,preferences]=await Promise.all([api.channels(controller.signal),api.preferences(controller.signal)]);
+    const [list,preferences,platform]=await Promise.all([api.channels(controller.signal),api.preferences(controller.signal),platformAccount(identity,controller.signal)]);
     if(current!==epoch||controller.signal.aborted)return;
-    const first=!session;session=identity;nativeShell.setSignedIn(true,identity.accountId);channels=list.filter(c=>c.member);prefs=reconcile(preferences,channels);applyTheme(identity);
+    const first=!session;session=identity;nativeShell.setSignedIn(true,identity.accountId);channels=list.filter(c=>c.member);prefs=reconcile(preferences,channels);showAccountHeader(identity,platform);
     const target=channel(selected??readChannelURL());selected=target?.id;writeChannelURL(selected);
     if(editingChannel&&!channel(editingChannel.id)&&channelDialog.open)channelDialog.close();
     if(lookupMode==="members"&&lookupDialog.open&&!channel(memberChannel))lookupDialog.close();
-    if(first)shell.dataset.mobileChannel=String(Boolean(selected));else if(!selected)shell.dataset.mobileChannel="false";
+    if(first)setMobileChannel(Boolean(selected));else if(!selected)setMobileChannel(false);
     $("messenger-unavailable").hidden=true;shell.hidden=false;render();
   }catch(e){if(!controller.signal.aborted&&current===epoch)resetView(errorMessage(e),authFailure(e));}
   finally{if(refreshAbort===controller){refreshing=false;shell.removeAttribute("aria-busy");}}
@@ -52,28 +65,35 @@ function avatar(person:Person|undefined,fallback:string){
 }
 function icon(c:Channel){if(c.kind==="direct")return avatar(c.peer,c.name);const node=document.createElement("span");node.className="messenger-row-icon";node.setAttribute("aria-hidden","true");if(c.emoji){renderEmoji(node,c.emoji);return node;}const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("fill","none");svg.setAttribute("stroke","currentColor");svg.setAttribute("stroke-width","1.7");svg.setAttribute("stroke-linecap","round");svg.setAttribute("stroke-linejoin","round");const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",c.kind==="voice"?"M3 9h4l5-4v14l-5-4H3z M16 9a4 4 0 0 1 0 6 M19 6a8 8 0 0 1 0 12":c.visibility==="private"?"M7 10V7a5 5 0 0 1 10 0v3 M5 10h14v11H5z M12 14v3":"M10 3 6 21 M18 3l-4 18 M4 9h17 M3 15h17");svg.append(path);node.append(svg);return node;}
 function quiet(text:string,action:()=>void,label:string){const b=button(text,action,label);b.classList.add("messenger-quiet");return b;}
-function moveHandle(kind:"category"|"channel",id:string,action:()=>void,label:string){const b=quiet("⠿",action,label);b.classList.add("messenger-drag");b.addEventListener("pointerdown",e=>startDrag(e,b,kind,id));return b;}
 function renderChannel(c:Channel,group:string){
   const row=document.createElement("div");row.className="messenger-row";row.dataset.channelId=c.id;row.dataset.group=group;row.dataset.selected=String(selected===c.id);
   const control=button("",()=>choose(c.id,true,true));control.className="messenger-row-select";control.dataset.focusKey=`channel:${c.id}`;if(selected===c.id)control.setAttribute("aria-current","page");
   const label=document.createElement("span");label.className="messenger-row-label";label.textContent=channelName(c);control.title=channelName(c);control.append(icon(c),label);if(Number.isSafeInteger(c.unread)&&c.unread!>0){const badge=document.createElement("span");badge.className="messenger-unread-badge";badge.textContent=c.unread!>99?"99+":String(c.unread);badge.setAttribute("aria-hidden","true");control.setAttribute("aria-label",`${channelName(c)}, непрочитанных: ${c.unread}`);control.append(badge);}
   const action=()=>openChannelActions(c.id,group);const more=quiet("…",action,`Действия: ${channelName(c)}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`channel-actions:${c.id}`;
-  row.append(moveHandle("channel",c.id,action,`Переместить ${channelName(c)}`),control,more);row.addEventListener("contextmenu",e=>{e.preventDefault();action();});return row;
+  bindDrag(control,"channel",c.id);row.append(control,more);row.addEventListener("contextmenu",e=>{e.preventDefault();if(!drag?.active)action();});return row;
 }
 function renderCategory(cat:Category){
   const wrap=document.createElement("section");wrap.className="messenger-category";wrap.dataset.categoryId=cat.id;
   const head=document.createElement("div");head.className="messenger-category-heading";head.dataset.categoryHead=cat.id;
   const toggle=button("",()=>void savePrefs({...prefs,categories:prefs.categories.map(c=>c.id===cat.id?{...c,collapsed:!c.collapsed}:c)}));toggle.className="messenger-category-toggle";toggle.dataset.focusKey=`category:${cat.id}`;toggle.setAttribute("aria-expanded",String(!cat.collapsed));const chevron=document.createElement("span");chevron.textContent=cat.collapsed?"▸":"▾";chevron.setAttribute("aria-hidden","true");const name=document.createElement("strong");name.textContent=cat.name;toggle.append(chevron,name);
-  const action=()=>openCategoryActions(cat.id);const more=quiet("…",action,`Действия категории ${cat.name}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`category-actions:${cat.id}`;head.append(moveHandle("category",cat.id,action,`Переместить категорию ${cat.name}`),toggle,more);wrap.append(head);
+  const action=()=>openCategoryActions(cat.id);const more=quiet("…",action,`Действия категории ${cat.name}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`category-actions:${cat.id}`;bindDrag(toggle,"category",cat.id);head.append(toggle,more);wrap.append(head);
   if(!cat.collapsed)for(const id of cat.channelIds){const c=channel(id);if(c)wrap.append(renderChannel(c,cat.id));}return wrap;
 }
+type ChannelPanel="info"|"members";
+let panelMode:ChannelPanel|undefined,panelChannel:string|undefined,knownMembers:readonly Person[]|undefined;
+function channelType(c:Channel){return c.kind==="direct"?"Личный диалог":`${c.visibility==="private"?"Приватный":"Публичный"} ${c.kind==="voice"?"голосовой":"текстовый"} канал`;}
+function closeChannelPanel(restoreFocus=false){const trigger=panelMode==="info"?$("messenger-channel-info"):$("messenger-channel-members");panelMode=undefined;$("messenger-channel-panel").hidden=true;$("messenger-channel-members").setAttribute("aria-expanded","false");$("messenger-channel-info").setAttribute("aria-expanded","false");$("messenger-participants-list").replaceChildren();$("messenger-channel-description").textContent="";if(restoreFocus&&!trigger.hidden)trigger.focus();}
+function renderChannelPanel(c?:Channel){const count=$("messenger-member-count"),membersButton=$("messenger-channel-members");count.hidden=!c||knownMembers===undefined;count.textContent=knownMembers===undefined?"":String(knownMembers.length);membersButton.setAttribute("aria-label",knownMembers===undefined?"Участники":`Участники (${knownMembers.length})`);if(!c||!panelMode)return;const info=panelMode==="info";$("messenger-channel-panel").hidden=false;$("messenger-info-content").hidden=!info;$("messenger-participants-content").hidden=info;$("messenger-channel-panel-title").textContent=info?"Информация о канале":"Участники";$("messenger-channel-type").textContent=channelType(c);const description=$("messenger-channel-description");description.textContent=c.description||(c.kind==="voice"&&!session?.capabilities.includes("voice-v1")?"Голос недоступен. Чат работает.":"");description.hidden=!description.textContent;$("messenger-channel-edit").hidden=!c.canManage||c.kind==="direct";$("messenger-info-pins").hidden=!session?.capabilities.includes("message-actions-v1");$("messenger-participants-manage").hidden=!c.canManage||c.kind==="direct";$("messenger-participants-status").textContent=knownMembers===undefined?"Участники пока недоступны.":knownMembers.length?"":"Нет участников.";$("messenger-participants-list").replaceChildren(...(knownMembers??[]).map(person=>lookupRow(avatar(person,personName(person)),personName(person),person.handle?"@"+person.handle:"")));}
+function rememberMembers(id:string,people:readonly Person[]|undefined){if(id!==selected||!channel(id))return;knownMembers=people;renderChannelPanel(channel(id));}
+function openChannelPanel(mode:ChannelPanel){const c=channel(selected);if(!c)return;if(panelMode===mode){closeChannelPanel(true);return;}chat.closeThread();panelMode=mode;$("messenger-channel-info").setAttribute("aria-expanded",String(mode==="info"));$("messenger-channel-members").setAttribute("aria-expanded",String(mode==="members"));renderChannelPanel(c);$("messenger-channel-panel-close").focus();if(mode==="members")chat.refreshPeople();}
 function render(){
   if(!session)return;
   const focusKey=sidebar.contains(document.activeElement)?(document.activeElement as HTMLElement)?.dataset.focusKey:undefined;
-  categoriesHost.replaceChildren(...prefs.categories.map(renderCategory));directHost.replaceChildren(...prefs.directOrder.flatMap(id=>{const c=channel(id);return c?[renderChannel(c,"direct")]:[];}));
+  categoriesHost.replaceChildren(...prefs.categories.flatMap(cat=>isUngrouped(cat)?cat.channelIds.flatMap(id=>{const c=channel(id);return c?[renderChannel(c,cat.id)]:[];}):[renderCategory(cat)]));directHost.replaceChildren(...prefs.directOrder.flatMap(id=>{const c=channel(id);return c?[renderChannel(c,"direct")]:[];}));
   if(!prefs.directOrder.length){const empty=document.createElement("p");empty.className="messenger-dm-empty";empty.textContent="Нет личных диалогов";directHost.append(empty);}
   const c=channel(selected);$("messenger-no-channel").hidden=Boolean(c);$("messenger-channel-detail").hidden=!c;
-  if(c){const mark=$("messenger-channel-icon"),description=$("messenger-channel-description");mark.replaceChildren(icon(c));mark.title=c.kind==="direct"?"Личный диалог":c.kind==="voice"?"Голосовой канал":c.visibility==="private"?"Приватный канал":"Публичный канал";$("messenger-channel-name").textContent=channelName(c);description.textContent=c.description||(c.kind==="voice"&&!session.capabilities.includes("voice-v1")?"Голос недоступен. Чат работает.":c.visibility==="private"?"Приватный канал":"");description.hidden=!description.textContent;$("messenger-channel-edit").hidden=!c.canManage||c.kind==="direct";$("messenger-channel-members").hidden=c.kind==="direct";}
+  if(panelChannel!==c?.id){closeChannelPanel();panelChannel=c?.id;knownMembers=undefined;}
+  const mark=$("messenger-channel-icon"),title=$("messenger-channel-name");mark.hidden=!c;$("messenger-channel-members").hidden=!c;$("messenger-channel-info").hidden=!c;mark.replaceChildren(...(c?[icon(c)]:[]));title.textContent=c?channelName(c):"Каналы";title.title=c?channelName(c):"";if(c)mark.title=channelType(c);else mark.removeAttribute("title");renderChannelPanel(c);
   const accessible=new Set(channels.filter(item=>item.member).map(item=>item.id));chat.prune(accessible);voice?.prune(accessible);chat.setChannel(c);void configureVoice(c);
   const origin=focusKey&&Array.from(sidebar.querySelectorAll<HTMLElement>("[data-focus-key]")).find(el=>el.dataset.focusKey===focusKey);if(origin)origin.focus({preventScroll:true});
 }
@@ -114,7 +134,7 @@ async function refreshUnread(){if(!session?.capabilities.includes("receipts-v1")
   catch(e){if(current===epoch&&!ctrl.signal.aborted&&authFailure(e))resetView(errorMessage(e),true);}
   finally{if(unreadAbort===ctrl)unreadAbort=undefined;}
 }
-const chat=setupMessengerChat({host:$("messenger-chat-host"),request:(route,method,body,signal)=>api.requestJSON(route,method,body,signal),channels:()=>channels,onOpenChannel:id=>choose(id,true),session:()=>session,verifySession:()=>api.session(),emojiAPI,onAuthLost:()=>resetView("Сеанс завершён. Войдите снова.",true),onUnreadChanged:()=>scheduleUnread(),onChannelLost:id=>{channels=channels.filter(c=>c.id!==id);prefs=reconcile(prefs,channels);if(selected===id)choose();else render();note("Доступ к каналу отозван.");void refresh();}});
+const chat=setupMessengerChat({host:$("messenger-chat-host"),searchButton:$<HTMLButtonElement>("messenger-search"),onMembersChanged:rememberMembers,onThreadOpened:()=>closeChannelPanel(),request:(route,method,body,signal)=>api.requestJSON(route,method,body,signal),channels:()=>channels,onOpenChannel:id=>choose(id,true),session:()=>session,verifySession:()=>api.session(),emojiAPI,onAuthLost:()=>resetView("Сеанс завершён. Войдите снова.",true),onUnreadChanged:()=>scheduleUnread(),onChannelLost:id=>{channels=channels.filter(c=>c.id!==id);prefs=reconcile(prefs,channels);if(selected===id)choose();else render();note("Доступ к каналу отозван.");void refresh();}});
 $("messenger-emoji-pick").addEventListener("click",()=>{closeEmoji?.();closeEmoji=openEmojiPicker({anchor:$("messenger-emoji-pick"),api:emojiAPI,accountId:session?.accountId,onSelect:value=>{emoji=value;renderEmoji($("messenger-emoji-pick"),value);},onClose:()=>closeEmoji=undefined});});
 $("messenger-emoji-clear").addEventListener("click",()=>{emoji="";renderEmoji($("messenger-emoji-pick"),"☺");});
 channelDialog.addEventListener("close",()=>{closeEmoji?.();closeEmoji=undefined;});
@@ -128,12 +148,12 @@ function showCategoryForm(c?:Category){editingCategory=c;categoryForm.reset();fi
 categoryForm.addEventListener("submit",e=>{e.preventDefault();const name=field(categoryForm,"name").value.trim();if(!name)return;const cat=editingCategory;const next={...prefs,categories:cat?prefs.categories.map(c=>c.id===cat.id?{...c,name}:c):[...prefs.categories,{id:crypto.randomUUID(),name,collapsed:false,channelIds:[]}]};categoryDialog.close();void savePrefs(next);});
 function item(text:string,action:()=>void,disabled=false){const b=button(text,()=>{orderDialog.close();action();});b.disabled=disabled;return b;}
 function orderDialogContent(title:string){$("messenger-order-title").textContent=title;const host=$("messenger-order-actions");host.replaceChildren();return host;}
-function openCategoryActions(id:string){const c=prefs.categories.find(cat=>cat.id===id);if(!c||pending)return;const host=orderDialogContent(c.name),ids=prefs.categories.map(cat=>cat.id);for(const direction of [-1,1] as const){const before=shiftBefore(ids,id,direction);host.append(item(direction===-1?"Переместить выше":"Переместить ниже",()=>{if(before!==null)void savePrefs(moveCategory(prefs,id,before));},before===null));}
+function openCategoryActions(id:string){const c=prefs.categories.find(cat=>cat.id===id);if(!c||pending)return;const host=orderDialogContent(c.name),ids=prefs.categories.filter(cat=>!isUngrouped(cat)).map(cat=>cat.id);for(const direction of [-1,1] as const){const before=shiftBefore(ids,id,direction);host.append(item(direction===-1?"Переместить выше":"Переместить ниже",()=>{if(before!==null)void savePrefs(moveCategory(prefs,id,before));},before===null));}
   host.append(item("Переименовать",()=>showCategoryForm(c)));if(!defaultCategories().some(cat=>cat.id===id))host.append(item("Удалить категорию (каналы сохранятся)",()=>void savePrefs(deleteCategory(prefs,id,channels))));showDialog(orderDialog);}
-function openChannelActions(id:string,group:string){const c=channel(id);if(!c||pending)return;const host=orderDialogContent(channelName(c)),ids=group==="direct"?prefs.directOrder:prefs.categories.find(cat=>cat.id===group)?.channelIds??[];for(const direction of [-1,1] as const){const before=shiftBefore(ids,id,direction);host.append(item(direction===-1?"Переместить выше":"Переместить ниже",()=>{if(before!==null)void savePrefs(moveChannel(prefs,id,group,before));},before===null));}
+function openChannelActions(id:string,group:string){const c=channel(id);if(!c||pending)return;const host=orderDialogContent(channelName(c)),source=prefs.categories.find(cat=>cat.id===group),flat=source&&isUngrouped(source)?prefs.categories.filter(isUngrouped).flatMap(cat=>cat.channelIds.map(id=>({id,group:cat.id}))):undefined,ids=flat?flat.map(item=>item.id):group==="direct"?prefs.directOrder:source?.channelIds??[];for(const direction of [-1,1] as const){const before=shiftBefore(ids,id,direction),neighbor=flat?.[ids.indexOf(id)+direction];host.append(item(direction===-1?"Переместить выше":"Переместить ниже",()=>{if(before===null)return;if(neighbor){const target=prefs.categories.find(cat=>cat.id===neighbor.group)!.channelIds;void savePrefs(moveChannel(prefs,id,neighbor.group,direction<0?neighbor.id:target[target.indexOf(neighbor.id)+1]));}else void savePrefs(moveChannel(prefs,id,group,before));},before===null));}
   if(c.kind!=="direct"){
-    const label=document.createElement("label"),select=document.createElement("select");label.textContent="Переместить в категорию";select.append(new Option("Выберите категорию",""),...prefs.categories.filter(cat=>cat.id!==group).map(cat=>new Option(cat.name,cat.id)));select.addEventListener("change",()=>{if(select.value){orderDialog.close();void savePrefs(moveChannel(prefs,id,select.value));}});label.append(select);host.append(label);
-    host.append(item("Участники",()=>openLookup("members",id)));if(c.canManage)host.append(item("Настройки канала",()=>showChannelForm(c)));
+    const label=document.createElement("label"),select=document.createElement("select");label.textContent="Переместить в категорию";select.append(new Option("Выберите категорию",""),...prefs.categories.filter(cat=>cat.id!==group&&!isUngrouped(cat)).map(cat=>new Option(cat.name,cat.id)));const ungrouped=ungroupedDestination(prefs,c.kind);if(ungrouped&&ungrouped!==group&&!prefs.categories.find(cat=>cat.id===group&&isUngrouped(cat)))select.append(new Option("Без категории",ungrouped));select.addEventListener("change",()=>{if(select.value){orderDialog.close();void savePrefs(moveChannel(prefs,id,select.value));}});label.append(select);host.append(label);
+    host.append(item("Участники",()=>{choose(id,true);openChannelPanel("members");}));if(c.canManage)host.append(item("Настройки канала",()=>showChannelForm(c)));
     if(c.visibility==="public"&&session?.accountId!==c.creatorId)host.append(item("Покинуть канал",()=>{
       if(!session||!confirm(`Покинуть ${c.name}?`))return;const account=session.accountId;
       void mutation(()=>api.remove(c.id,account),async()=>{channels=channels.filter(item=>item.id!==c.id);prefs=reconcile(prefs,channels);if(selected===c.id)choose();else render();await refresh();});
@@ -144,32 +164,37 @@ type Drag={pointer:number;kind:"category"|"channel";id:string;handle:HTMLButtonE
 let drag:Drag|undefined;
 function clearDrop(){if(drag?.drop)delete drag.drop.node.dataset.drop;if(drag)drag.drop=undefined;}
 function startDrag(e:PointerEvent,handle:HTMLButtonElement,kind:Drag["kind"],id:string){
-  if(e.button!==0||pending||refreshing||drag)return;
+  if(e.button!==0||e.pointerType==="touch"||pending||refreshing||drag)return;
   drag={pointer:e.pointerId,kind,id,handle,x:e.clientX,y:e.clientY,active:false};handle.setPointerCapture(e.pointerId);
 }
-sidebar.addEventListener("pointermove",e=>{
-  if(!drag||drag.pointer!==e.pointerId)return;if(!drag.active&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;drag.active=true;e.preventDefault();clearDrop();
-  const hover=document.elementFromPoint(e.clientX,e.clientY) as HTMLElement|null;if(!hover||!sidebar.contains(hover))return;
+function updateDrop(x:number,y:number){if(!drag)return;clearDrop();
+  const hover=document.elementFromPoint(x,y) as HTMLElement|null;if(!hover||!sidebar.contains(hover))return;
   const row=hover.closest<HTMLElement>("[data-channel-id]"),head=hover.closest<HTMLElement>("[data-category-head]");
   const d=drag;
   if(d.kind==="category"){
     const target=head??hover.closest<HTMLElement>("[data-category-id]")?.querySelector<HTMLElement>("[data-category-head]");if(!target)return;
-    const id=target.dataset.categoryHead!,ids=prefs.categories.map(c=>c.id);if(id===d.id)return;const after=e.clientY>target.getBoundingClientRect().top+target.offsetHeight/2;
+    const id=target.dataset.categoryHead!,ids=prefs.categories.filter(c=>!isUngrouped(c)).map(c=>c.id);if(id===d.id)return;const after=y>target.getBoundingClientRect().top+target.offsetHeight/2;
     d.drop={target:id,before:after?ids[ids.indexOf(id)+1]:id,node:target,position:after?"after":"before"};
   }else if(row){
     const id=row.dataset.channelId!,group=row.dataset.group!,source=channel(d.id);if(!source||id===d.id||(source.kind==="direct")!==(group==="direct"))return;
-    const ids=group==="direct"?prefs.directOrder:prefs.categories.find(c=>c.id===group)?.channelIds??[];const after=e.clientY>row.getBoundingClientRect().top+row.offsetHeight/2;d.drop={target:group,before:after?ids[ids.indexOf(id)+1]:id,node:row,position:after?"after":"before"};
+    const ids=group==="direct"?prefs.directOrder:prefs.categories.find(c=>c.id===group)?.channelIds??[];const after=y>row.getBoundingClientRect().top+row.offsetHeight/2;d.drop={target:group,before:after?ids[ids.indexOf(id)+1]:id,node:row,position:after?"after":"before"};
   }else if(head&&channel(d.id)?.kind!=="direct")d.drop={target:head.dataset.categoryHead!,node:head,position:"inside"};
   if(d.drop)d.drop.node.dataset.drop=d.drop.position;
-});
-function endDrag(e:PointerEvent,cancelled=false){
-  if(!drag||drag.pointer!==e.pointerId)return;const d=drag,drop=d.drop;clearDrop();drag=undefined;if(d.handle.hasPointerCapture(e.pointerId))d.handle.releasePointerCapture(e.pointerId);
-  if(!d.active)return; // A tap opens the accessible action menu instead.
-  e.preventDefault();if(!cancelled){const suppress=(event:Event)=>{event.preventDefault();event.stopImmediatePropagation();};d.handle.addEventListener("click",suppress,{capture:true,once:true});window.setTimeout(()=>d.handle.removeEventListener("click",suppress,true),0);}
-  if(!cancelled&&drop)void savePrefs(d.kind==="category"?moveCategory(prefs,d.id,drop.before):moveChannel(prefs,d.id,drop.target,drop.before));
 }
-sidebar.addEventListener("pointerup",e=>endDrag(e));sidebar.addEventListener("pointercancel",e=>endDrag(e,true));sidebar.addEventListener("lostpointercapture",e=>endDrag(e,true));
-
+function finishDrag(cancelled=false){if(!drag)return;const d=drag,drop=d.drop;clearDrop();drag=undefined;if(d.pointer>=0&&d.handle.hasPointerCapture(d.pointer))d.handle.releasePointerCapture(d.pointer);if(!d.active)return;
+  if(!cancelled){const suppress=(event:Event)=>{event.preventDefault();event.stopImmediatePropagation();};d.handle.addEventListener("click",suppress,{capture:true,once:true});window.setTimeout(()=>d.handle.removeEventListener("click",suppress,true),d.pointer===-1?350:0);if(drop)void savePrefs(d.kind==="category"?moveCategory(prefs,d.id,drop.before):moveChannel(prefs,d.id,drop.target,drop.before));}
+}
+sidebar.addEventListener("pointermove",e=>{if(!drag||drag.pointer!==e.pointerId)return;if(!drag.active&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;drag.active=true;e.preventDefault();updateDrop(e.clientX,e.clientY);});
+function endPointer(e:PointerEvent,cancelled=false){if(drag?.pointer!==e.pointerId)return;if(drag.active)e.preventDefault();finishDrag(cancelled);}
+sidebar.addEventListener("pointerup",e=>endPointer(e));sidebar.addEventListener("pointercancel",e=>endPointer(e,true));sidebar.addEventListener("lostpointercapture",e=>endPointer(e,true));
+// Touch scroll remains native until a deliberate long hold; then subsequent
+// cancelable touch moves reorder the same row without a second grip.
+let touchHold:{identifier:number;x:number;y:number;timer:number}|undefined;
+function clearTouch(){if(touchHold)window.clearTimeout(touchHold.timer);touchHold=undefined;}
+function bindDrag(control:HTMLButtonElement,kind:Drag["kind"],id:string){control.addEventListener("pointerdown",e=>startDrag(e,control,kind,id));control.addEventListener("touchstart",e=>{if(e.touches.length!==1||pending||refreshing||drag)return;clearTouch();const t=e.changedTouches[0];if(!t)return;touchHold={identifier:t.identifier,x:t.clientX,y:t.clientY,timer:window.setTimeout(()=>{if(touchHold&&touchHold.identifier===t.identifier&&!pending&&!refreshing&&!drag){drag={pointer:-1,kind,id,handle:control,x:t.clientX,y:t.clientY,active:true};}},320)};},{passive:true});}
+sidebar.addEventListener("touchmove",e=>{if(!touchHold)return;const t=Array.from(e.touches).find(value=>value.identifier===touchHold!.identifier);if(!t){clearTouch();return;}if(drag?.pointer===-1){if(e.cancelable)e.preventDefault();updateDrop(t.clientX,t.clientY);}else if(Math.hypot(t.clientX-touchHold.x,t.clientY-touchHold.y)>8)clearTouch();},{passive:false});
+sidebar.addEventListener("touchend",e=>{if(!touchHold||!Array.from(e.changedTouches).some(t=>t.identifier===touchHold!.identifier))return;if(drag?.pointer===-1){if(e.cancelable)e.preventDefault();finishDrag();}clearTouch();},{passive:false});
+sidebar.addEventListener("touchcancel",()=>{if(drag?.pointer===-1)finishDrag(true);clearTouch();});
 type LookupMode="directory"|"direct"|"members";
 let lookupMode:LookupMode="directory",memberChannel:string|undefined,memberRows:Person[]=[],lookupTimer=0;
 const lookupQuery=$<HTMLInputElement>("messenger-lookup-query"),lookupStatus=$("messenger-lookup-status"),lookupResults=$("messenger-lookup-results");
@@ -199,7 +224,7 @@ async function runLookup(){
     let c:Channel|undefined;
     if(mode==="members"){
       c=channel(id);if(!c){lookupDialog.close();return;}
-      const list=await api.members(c.id,controller.signal);if(!alive())return;memberRows=list;renderMembers(c);
+      const list=await api.members(c.id,controller.signal);if(!alive())return;memberRows=list;renderMembers(c);rememberMembers(c.id,list);
       if(!c.canManage||c.visibility!=="private"){lookupStatus.textContent="";return;}
     }
     const list=await api.people(query,controller.signal);if(!alive())return;
@@ -212,9 +237,17 @@ async function runLookup(){
 }
 lookupQuery.addEventListener("input",()=>{lookupAbort?.abort();lookupResults.replaceChildren();window.clearTimeout(lookupTimer);lookupTimer=window.setTimeout(()=>void runLookup(),180);});
 lookupDialog.addEventListener("close",()=>{lookupAbort?.abort();window.clearTimeout(lookupTimer);lookupResults.replaceChildren();$("messenger-member-list").replaceChildren();memberRows=[];});
+const addButton=$<HTMLButtonElement>("messenger-channel-add"),addMenu=$("messenger-channel-add-menu");
+function closeAddMenu(focus=false){if(addMenu.hidden)return;addMenu.hidden=true;addButton.setAttribute("aria-expanded","false");if(focus)addButton.focus();}
+addButton.addEventListener("click",()=>{if(!addMenu.hidden){closeAddMenu();return;}addMenu.hidden=false;addButton.setAttribute("aria-expanded","true");addMenu.querySelector<HTMLButtonElement>("button")?.focus();});
+addMenu.addEventListener("click",event=>{if(event.target instanceof Element&&event.target.closest("button"))closeAddMenu();});document.addEventListener("click",event=>{if(event.target instanceof Node&&!addMenu.contains(event.target)&&!addButton.contains(event.target))closeAddMenu();});document.addEventListener("keydown",event=>{if(!event.defaultPrevented&&event.key==="Escape"&&!addMenu.hidden){event.preventDefault();closeAddMenu(true);}});
 $("messenger-create").addEventListener("click",()=>showChannelForm());$("messenger-directory").addEventListener("click",()=>openLookup("directory"));$("messenger-direct-create").addEventListener("click",()=>openLookup("direct"));$("messenger-category-create").addEventListener("click",()=>showCategoryForm());
-$("messenger-channel-edit").addEventListener("click",()=>{const c=channel(selected);if(c)showChannelForm(c);});$("messenger-channel-members").addEventListener("click",()=>openLookup("members",selected));
-$("messenger-back").addEventListener("click",()=>{shell.dataset.mobileChannel="false";sidebar.querySelector<HTMLElement>('[aria-current="page"]')?.focus();});
+$("messenger-channel-edit").addEventListener("click",()=>{const c=channel(selected);if(c)showChannelForm(c);});$("messenger-channel-members").addEventListener("click",()=>openChannelPanel("members"));
+$("messenger-channel-info").addEventListener("click",()=>openChannelPanel("info"));$("messenger-channel-panel-close").addEventListener("click",()=>closeChannelPanel(true));$("messenger-participants-manage").addEventListener("click",()=>openLookup("members",selected));$("messenger-info-pins").addEventListener("click",()=>chat.showPins());
+$("messenger-back").addEventListener("click",()=>{closeChannelPanel();setMobileChannel(false);sidebar.querySelector<HTMLElement>('[aria-current="page"]')?.focus();});
+$("messenger-home").addEventListener("click",()=>void openShared());$("services-launcher-button").addEventListener("click",()=>void openShared());$("system-console-button").addEventListener("click",()=>{if(session?.platformAdmin)void openShared("system-console");});
+for(const control of document.querySelectorAll<HTMLButtonElement>("[data-account-view]"))control.addEventListener("click",()=>void openShared(control.dataset.accountView as AccountView));$("logout").addEventListener("click",()=>void endAccount(false));$("switch-account").addEventListener("click",()=>void endAccount(true));
+document.addEventListener("keydown",event=>{if(event.defaultPrevented)return;if(event.key==="Escape"&&panelMode&&!document.querySelector("dialog[open]")){event.preventDefault();closeChannelPanel(true);return;}if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==="f"&&!document.querySelector('dialog[open]:not([aria-label="Поиск в канале"])')&&$("messenger-search").getClientRects().length&&chat.focusSearch())event.preventDefault();});
 $("messenger-refresh").addEventListener("click",()=>void refresh());$("messenger-retry").addEventListener("click",()=>void refresh());
 window.addEventListener("focus",()=>{if(session&&!pending){void refresh();chat.refreshPeople();}});
 window.setInterval(()=>{if(session&&!document.hidden&&!pending)void refresh();},60_000);window.setInterval(scheduleUnread,5000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)scheduleUnread();});

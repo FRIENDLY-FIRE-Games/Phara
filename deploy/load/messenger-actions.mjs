@@ -26,6 +26,7 @@ try{
  await ctx.route("**/*",async route=>{
   const url=new URL(route.request().url()),path=url.pathname,method=route.request().method();if(url.origin!==origin)return route.abort();
   if(path==="/api/emojis")return route.fulfill({json:{custom:[],categories:[],recent:[],tone:0}});
+  if(path==="/api/auth/session"){return route.fulfill({json:{accountId:owner,email:"fixture@example.invalid",admin:true,profile:{id:owner,email:"fixture@example.invalid",handle:"owner",displayName:"Owner",avatarRevision:0,version:1}}});}
   if(path.startsWith("/api/messenger/v1/")){
    const rest=path.slice("/api/messenger/v1".length),reply=(json,status=200)=>route.fulfill({json,status});if(rest==="/session")return reply({accountId:owner,serverScope:scope,platformAdmin:true,capabilities:["durable-chat-v1","receipts-v1","message-actions-v1"]});assert.equal(route.request().headers()["x-phara-account"],String(owner));requests.push({rest,method,data:route.request().postDataJSON()});
    if(rest==="/channels")return reply({channels:channels()});if(rest==="/navigation/preferences")return reply({version:1,categories:[{id:"default-text",name:"Каналы",collapsed:false,channelIds:accessible?[channel]:[]},{id:"default-voice",name:"Голосовые",collapsed:false,channelIds:[]}],directOrder:[dm]});if(rest==="/unread"){const list=channels().map(c=>({channelId:c.id,unread:c.unread}));return reply({channels:list,unread:list.reduce((n,c)=>n+c.unread,0)});}

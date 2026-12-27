@@ -46,13 +46,11 @@ function rectStyle(element,rect){element.style.left=`${rect.x}px`;element.style.
 function renderTab(server,group,tab){
   const row=document.createElement("div"),selected=tab.id===group.activeTabId,caption=tabCaption(tab);
   row.className=`tab${selected?" selected":""}`;row.dataset.tabId=tab.id;
-  const grip=button("⋮⋮","tab-grip",async()=>{await api.selectTab(server.id,tab.id);await choosePanel("layout");},`Переместить ${caption}`);
-  grip.title="Перетащите вкладку в другую область";grip.dataset.dockTab=tab.id;grip.disabled=state.busy;
   const select=button(caption,"tab-select",async()=>{await choosePanel(null);await api.selectTab(server.id,tab.id);},caption);
-  addTabIcon(select,tab);select.setAttribute("role","tab");select.setAttribute("aria-selected",String(selected));select.title=caption;select.disabled=state.busy;
+  addTabIcon(select,tab);select.setAttribute("role","tab");select.setAttribute("aria-selected",String(selected));select.title=caption;select.dataset.dockTab=tab.id;select.disabled=state.busy;
   const close=button("×","tab-close",async()=>{await choosePanel(null);await api.closeTab(server.id,tab.id);},`Закрыть ${caption}`);close.disabled=state.busy;
   const badge=document.createElement("span");badge.className="native-tab-unread";badge.setAttribute("aria-hidden","true");badge.hidden=true;
-  row.append(grip,select,badge);
+  row.append(select,badge);
   if(!group.primary){const back=button("↖","tab-undock",()=>moveBack(server,tab),`Вернуть ${caption} в верхние вкладки`);back.title="Вернуть в верхние вкладки";back.disabled=state.busy;row.append(back);}
   row.append(close);return row;
 }
@@ -272,7 +270,7 @@ async function finishGesture(event){
     if(g.kind==="tab"&&g.moved&&g.target&&!g.target.blocked)await api.moveTab(g.serverId,g.tabId,g.target.group,g.target.placement,g.target.index);
     else if(g.kind==="split"&&g.moved)await api.resizeSplit(g.serverId,g.splitId,g.ratio);
   }catch(error){showMessage(human(error));}finally{await api.setDrag(false,g.token).catch(()=>{});setWorking(false);}
-  if(g.kind==="tab"&&!g.moved)void run(async()=>{await api.selectTab(g.serverId,g.tabId);await choosePanel("layout");});
+  if(g.kind==="tab"&&!g.moved)void run(async()=>{await choosePanel(null);await api.selectTab(g.serverId,g.tabId);});
 }
 document.addEventListener("pointerdown",beginGesture);document.addEventListener("pointermove",moveGesture);document.addEventListener("pointerup",event=>{
   if(!gesture&&event.pointerId===cancelledPointerId){cancelledPointerId=null;suppressClickUntil=performance.now()+150;event.preventDefault();return;}
