@@ -40,7 +40,7 @@ class SourceBuildTest(unittest.TestCase):
         source = (ROOT / "build.gradle").read_text(encoding="utf-8")
         sdk = (ROOT.parent / "build.gradle.kts").read_text(encoding="utf-8")
         for text, required, aapt2 in (
-            (source, {"releaseCompileClasspath", "releaseRuntimeClasspath", "kotlinCompilerClasspath", "pharaAapt2Inventory"}, "7.4.1-8841542"),
+            (source, {"releaseCompileClasspath", "releaseRuntimeClasspath", "kotlinCompilerClasspath", "pharaAapt2Inventory", "pharaLintInventory"}, "7.4.1-8841542"),
             (sdk, {"debugCompileClasspath", "debugRuntimeClasspath", "debugUnitTestCompileClasspath", "debugUnitTestRuntimeClasspath", "kotlinCompilerClasspath", "pharaAapt2Inventory"}, "8.13.2-14304508"),
         ):
             line = next(line for line in text.splitlines() if "required = " in line)
@@ -61,6 +61,29 @@ class SourceBuildTest(unittest.TestCase):
         self.assertIn("--offline --dependency-verification strict testDebugUnitTest assembleDebug", workflow)
         self.assertIn("--offline --dependency-verification strict --rerun-tasks", shell)
         self.assertIn("assembleRelease", shell)
+
+    def test_lint_supplement_preserves_reviewed_pins_and_lock_scope(self):
+        def artifact(name, digit="a"):
+            return f'<artifact name="{name}"><sha256 value="{digit*64}"/><sha512 value="{"b"*128}"/></artifact>'
+        def component(group,name,version,entries):
+            return f'<component group="{group}" name="{name}" version="{version}">{entries}</component>'
+        def metadata(entries):
+            return f'<verification-metadata xmlns="https://schema.gradle.org/dependency-verification"><configuration><verify-metadata>true</verify-metadata><verify-signatures>false</verify-signatures></configuration><components>{entries}</components></verification-metadata>'
+        baseline=component("example","lib","1",artifact("lib-1.jar"))
+        lint=component("com.android.tools.lint","lint-gradle","30.4.1",artifact("lint-gradle-30.4.1.jar")+artifact("lint-gradle-30.4.1.pom"))
+        old_lock="example:lib:1=releaseCompileClasspath\nempty=androidApis\n"
+        new_lock=old_lock+"com.android.tools.lint:lint-gradle:30.4.1=pharaLintInventory\n"
+        with tempfile.TemporaryDirectory() as temp:
+            p=pathlib.Path(temp); old=p/"old.xml";new=p/"new.xml";ol=p/"old.lock";nl=p/"new.lock"
+            old.write_text(metadata(baseline));new.write_text(metadata(baseline+lint));ol.write_text(old_lock);nl.write_text(new_lock)
+            m.verify_lint_supplement(old,new,ol,nl)
+            for changed in (metadata(lint), metadata(baseline.replace("a"*64,"c"*64)+lint), metadata(baseline)):
+                new.write_text(changed)
+                with self.assertRaises(ValueError): m.verify_lint_supplement(old,new,ol,nl)
+            new.write_text(metadata(baseline+lint))
+            for changed in (new_lock.replace("releaseCompileClasspath","runtimeClasspath"),new_lock+"another:tool:1=runtimeClasspath\n",old_lock):
+                nl.write_text(changed)
+                with self.assertRaises(ValueError): m.verify_lint_supplement(old,new,ol,nl)
 
     def test_dual_checksum_metadata_rejects_permissive_trust_and_missing_pins(self):
         digest256 = "a" * 64

@@ -19,10 +19,15 @@ android {
 }
 // AGP selects this exact Google Maven Linux AAPT2 artifact through a detached
 // configuration. Inventory it explicitly; do not override AGP's tool selection.
-configurations { pharaAapt2Inventory { canBeConsumed = false; canBeResolved = true } }
+configurations {
+    pharaAapt2Inventory { canBeConsumed = false; canBeResolved = true }
+    // AGP 7.4.1 extractReleaseAnnotations resolves this detached lint runtime.
+    pharaLintInventory { canBeConsumed = false; canBeResolved = true }
+}
 dependencies {
     implementation 'androidx.annotation:annotation:1.3.0'
     pharaAapt2Inventory 'com.android.tools.build:aapt2:7.4.1-8841542:linux'
+    pharaLintInventory 'com.android.tools.lint:lint-gradle:30.4.1'
 }
 dependencyLocking {
     lockAllConfigurations()
@@ -33,7 +38,7 @@ tasks.register('pharaDependencyInventory') {
         // assembleRelease only: AndroidTest/debug/lint model configurations are
         // not target inputs, and raw resolution of their self-project artifacts
         // is ambiguous. Resolve every external artifact on the selected graph.
-        def required = ['releaseCompileClasspath', 'releaseRuntimeClasspath', 'kotlinCompilerClasspath', 'pharaAapt2Inventory']
+        def required = ['releaseCompileClasspath', 'releaseRuntimeClasspath', 'kotlinCompilerClasspath', 'pharaAapt2Inventory', 'pharaLintInventory']
         def optional = ['releaseAnnotationProcessorClasspath', 'kotlinCompilerPluginClasspath', 'kotlinCompilerPluginClasspathRelease', 'kotlinBuildToolsApiClasspath', 'androidJdkImage', 'androidApis', 'coreLibraryDesugaring']
         def resolveArtifacts = { configuration ->
             if (!configuration.canBeResolved) throw new GradleException("Inventory configuration not resolvable: ${configuration.name}")

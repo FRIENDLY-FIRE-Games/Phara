@@ -43,6 +43,20 @@ if [[ ! -e "$first/gradle/verification-metadata.xml" && ! -e "$first/gradle.lock
 fi
 # Partial review was already rejected by stage; compare toolchain exact, never generate locks in build mode.
 cmp -- "$first/toolchain.reviewed.sha256" "$review/toolchain.reviewed.sha256"
+# The first real strict build identified an exact detached AGP lint tool missing
+# from the reviewed inventory. Generate only an additive candidate in the staged
+# copy, never regenerate approved inputs or build with unreviewed new dependencies.
+if ! grep -Fq 'artifact name="lint-gradle-30.4.1.jar"' "$first/gradle/verification-metadata.xml"; then
+  echo "bf3aecbf39a05fb44b12d362ad08e404feda1c6147b23e0c3cb840d5d98b5f08  $first/gradle/verification-metadata.xml" | sha256sum --check
+  echo "3cb448a05302d7810eee14f2b3d59728393048b6cdaeb05c2a58263fd4e95a60  $first/gradle.lockfile" | sha256sum --check
+  "$gradle" "${args[@]}" -p "$first" -PpharaAudioReviewOnly=true --write-verification-metadata sha256,sha512 --write-locks pharaDependencyInventory
+  python3 "$root/source-build.py" verify-lint-supplement "$root/gradle/verification-metadata.xml" "$first/gradle/verification-metadata.xml" "$root/gradle.lockfile" "$first/gradle.lockfile"
+  copy_review
+  echo 'review=true' >> "$GITHUB_OUTPUT"
+  echo 'ready=false' >> "$GITHUB_OUTPUT"
+  echo '::notice::Exact AGP detached lint supplement requires independent review; no source or SDK compilation performed'
+  exit 0
+fi
 "$gradle" "${args[@]}" -p "$first" --dependency-verification strict pharaDependencyInventory
 python3 "$root/source-build.py" stage "$source" "$second"
 # Independent project trees and local Gradle homes; only copy the reviewed resolved input cache.

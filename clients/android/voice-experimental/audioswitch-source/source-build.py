@@ -82,6 +82,40 @@ def verify_metadata(path):
     print(f"Explicit strong checksum metadata guard passed for {len(names)} artifacts; provenance review remains independent")
 
 
+def verify_lint_supplement(baseline, candidate, baseline_lock, candidate_lock):
+    """Only exact new detached lint closure can extend the reviewed inventory."""
+    verify_metadata(baseline)
+    verify_metadata(candidate)
+    ns = "{https://schema.gradle.org/dependency-verification}"
+    def rows(path):
+        return {
+            (c.attrib["group"], c.attrib["name"], c.attrib["version"], a.attrib["name"]):
+            tuple(sorted((x.tag, x.attrib["value"]) for x in a))
+            for c in ET.fromstring(path.read_bytes()).find(ns + "components") for a in c
+        }
+    before, after = rows(baseline), rows(candidate)
+    require(all(after.get(k) == v for k, v in before.items()), "supplement changed or removed reviewed artifact pin")
+    lint = ("com.android.tools.lint", "lint-gradle", "30.4.1")
+    require(all((*lint, "lint-gradle-30.4.1." + suffix) in after for suffix in ("jar", "pom")), "exact lint tool inventory missing")
+    def locks(path):
+        output = {}
+        for line in path.read_text().splitlines():
+            if not line or line.startswith("#"):
+                continue
+            coordinate, separator, configurations = line.partition("=")
+            require(separator and coordinate not in output and (coordinate == "empty" or re.fullmatch(r"[A-Za-z0-9._+-]+:[A-Za-z0-9._+-]+:[A-Za-z0-9._+-]+", coordinate)), "unsafe lock inventory")
+            values = configurations.split(",")
+            require(all(re.fullmatch(r"[A-Za-z0-9._+-]+", value) for value in values) and len(values) == len(set(values)), "invalid lock configurations")
+            output[coordinate] = set(values)
+        return output
+    old, new = locks(baseline_lock), locks(candidate_lock)
+    require(all(new.get(k, set()) - {"pharaLintInventory"} == v for k, v in old.items()), "supplement changed reviewed lock scope")
+    require(all(v == {"pharaLintInventory"} for k, v in new.items() if k not in old), "supplement added unrelated lock scope")
+    require("pharaLintInventory" in new.get(":".join(lint), set()), "exact lint lock missing")
+    require(len(after) > len(before), "empty lint supplement")
+    print(f"Reviewed {len(before)} artifact pins preserved; {len(after)-len(before)} new lint closure pins require independent review")
+
+
 def manifest():
     content = (ROOT / "source-manifest.sha256").read_bytes()
     require(digest(content) == SOURCE_MANIFEST, "reviewed source manifest drift")
@@ -233,12 +267,12 @@ def package(first, second, license_path, repo, pins):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, args in [("stage", ("repo", "target")), ("toolchain", ("java_home", "sdk", "output")), ("package", ("first", "second", "license_path", "repo", "pins")), ("verify-metadata", ("path",))]:
+    for name, args in [("stage", ("repo", "target")), ("toolchain", ("java_home", "sdk", "output")), ("package", ("first", "second", "license_path", "repo", "pins")), ("verify-metadata", ("path",)), ("verify-lint-supplement", ("baseline", "candidate", "baseline_lock", "candidate_lock"))]:
         command = commands.add_parser(name)
         for arg in args:
             command.add_argument(arg, type=pathlib.Path)
     args = vars(parser.parse_args())
-    operations = {"stage": stage, "toolchain": toolchain, "package": package, "verify-metadata": verify_metadata}
+    operations = {"stage": stage, "toolchain": toolchain, "package": package, "verify-metadata": verify_metadata, "verify-lint-supplement": verify_lint_supplement}
     operations[args.pop("command")](**args)
 
 
