@@ -8,6 +8,7 @@ const origin = process.env.PHARA_LOAD_URL;
 if (origin !== "http://127.0.0.1:8081" || process.env.GITHUB_ACTIONS !== "true") {
   throw new Error("Choice field acceptance requires isolated CI");
 }
+await import("./task-field-settings-race.mjs");
 const fixture = JSON.parse(await readFile(process.env.PHARA_LOAD_FIXTURE,"utf8"));
 const [author, peer] = fixture.users.filter(user => user.role === "editor" && user.space === 1);
 const observer = fixture.users.find(user => user.role === "reader" && user.space === 1);
@@ -62,10 +63,33 @@ async function openFields(page) {
   await page.locator(formSelector).waitFor();
 }
 async function saveField(page) {
-  await page.locator(formSelector + ' button[type="submit"]').click();
+  const form = page.locator(formSelector), select = page.locator("#task-field-select");
+  const prior = await select.inputValue();
+  const expected = {name:(await form.locator('[name="name"]').inputValue()).trim(),type:await form.locator('[name="type"]').inputValue()};
+  const route=origin+"/api/spaces/1/task-fields"+(prior?"/"+prior:"");
+  const [response]=await Promise.all([
+    page.waitForResponse(r=>r.url()===route&&r.request().method()===(prior?"PUT":"POST")),
+    form.locator('button[type="submit"]').click(),
+  ]);
+  assert.equal(response.status(),prior?200:201);
+  const saved=await response.json(), id=saved.id;
+  assert.ok(Number.isSafeInteger(id)&&id>0);
+  assert.ok(Number.isSafeInteger(saved.version)&&saved.version>0);
+  assert.equal(saved.name,expected.name);
+  assert.equal(saved.type,expected.type);
+  if(prior)assert.equal(id,Number(prior));
   await page.locator("#task-field-settings-message").filter({hasText:"Поле сохранено."}).waitFor();
-  const id = Number(await page.locator("#task-field-select").inputValue());
-  assert.ok(id > 0);
+  // The success message is set before the asynchronous task-page refresh has
+  // finished. Wait for the real workspace operation, not a timing threshold.
+  await page.locator("#task-admin-tab:enabled").waitFor();
+  await form.locator('button[type="submit"]:enabled').waitFor();
+  assert.equal(await select.inputValue(),String(id));
+  const catalog=await page.request.get(base);
+  assert.ok(catalog.ok());
+  const definitions=await catalog.json();
+  assert.equal(definitions.canManage,true);
+  const persisted=definitions[saved.type+"Fields"].find(field=>field.id===id);
+  assert.deepEqual(persisted,saved,"successful UI save must match the persisted field definition");
   return id;
 }
 async function createField(page,type,name,position,configure) {
