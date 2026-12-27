@@ -19,6 +19,10 @@ test("authoritative removed membership is excluded before pending preferences an
  const slow=deferred(),f=fixture({channels:async()=>[{...channel,member:false}],preferences:()=>slow.promise});const p=refreshMessengerNavigation(f.o);await tick();assert.deepEqual(f.events.at(-1),["authorized",[]]);slow.resolve(prefs);await p;assert.deepEqual(f.events.at(-1),["updated-prefs",prefs]);
  for(const bad of [[channel,channel],[{...channel,member:"true"}],[{...channel,id:"../other"}],Array.from({length:1001},(_,i)=>({...channel,id:id(100+i)})),undefined]){const x=fixture({channels:async()=>bad});await assert.rejects(refreshMessengerNavigation(x.o));assert.equal(x.events.some(e=>Array.isArray(e)&&e[0]==="authorized"),false);assert.equal(x.events.includes("preferences"),false);}
 });
+test("optional platform profile absence is not additional authority; current gateway member check still required",async()=>{
+ let observed;const f=fixture({platform:async()=>undefined,onWarmAuthorized:x=>{observed=x;}});await refreshMessengerNavigation(f.o);assert.deepEqual(observed.channels,[channel]);assert.equal(observed.platform,undefined);assert.equal(observed.identity,identity);
+ const mismatch=fixture({platform:async()=>{throw new MessengerError(401,"account-session-changed");}});await assert.rejects(refreshMessengerNavigation(mismatch.o),e=>e.status===401);assert.equal(mismatch.events.some(e=>Array.isArray(e)&&e[0]==="authorized"),false);assert.equal(mismatch.events.includes("preferences"),false);
+});
 test("account, server, role or capabilities transition cannot reuse old mounted view",async()=>{
  for(const other of [{...identity,accountId:8},{...identity,serverScope:id(3)},{...identity,platformAdmin:true},{...identity,capabilities:["durable-chat-v1"]}]){const f=fixture({session:async()=>other});await refreshMessengerNavigation(f.o);assert.deepEqual(f.events,["authority-changed"]);}
  const f=fixture({session:async()=>({...identity,capabilities:[...identity.capabilities].reverse()})});await refreshMessengerNavigation(f.o);assert.ok(f.events.some(e=>Array.isArray(e)&&e[0]==="authorized"));
