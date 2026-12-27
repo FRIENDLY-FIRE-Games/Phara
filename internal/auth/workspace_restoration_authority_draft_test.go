@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"regexp"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ func TestWorkspaceRestorationAuthorityDraftFixture(t *testing.T) {
 		t.Skip("requires own fresh migrated authority draft fixture")
 	}
 	config, err := pgxpool.ParseConfig(dsn)
-	if err != nil || config.ConnConfig.Host != "127.0.0.1" || config.ConnConfig.Database != "phara_restoration_authority_fixture" || config.ConnConfig.Port == 5432 {
+	if err != nil || config.ConnConfig.Host != "127.0.0.1" || config.ConnConfig.Database != "phara_restoration_authority_fixture" || config.ConnConfig.Port == 0 || config.ConnConfig.Port == 5432 || len(config.ConnConfig.Fallbacks) != 0 || config.ConnConfig.TLSConfig != nil {
 		t.Fatal("expected dedicated non-default loopback authority fixture")
 	}
 	config.MaxConns = 4
@@ -70,13 +71,23 @@ func TestWorkspaceRestorationAuthorityDraftFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	var name string
-	var loopback bool
+	var name, listen, cluster string
+	var serverLoopback, clientLoopback bool
+	var port uint16
 	var count int64
 	var schema int
-	if err = db.QueryRow(ctx, `SELECT current_database(),inet_server_addr()=inet '127.0.0.1',(SELECT count(*) FROM phara_accounts),(SELECT max(version) FROM phara_schema_migrations)`).Scan(&name, &loopback, &count, &schema); err != nil || name != "phara_restoration_authority_fixture" || !loopback || count != 0 || schema < 66 {
-		t.Fatal("fresh empty migrated fixture required")
+	expectedCluster := os.Getenv("PHARA_TEST_RESTORATION_AUTHORITY_CLUSTER")
+	if os.Getenv("GITHUB_ACTIONS") == "true" && (os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || !regexp.MustCompile(`^phara-cache-proof-[0-9a-f]{24}$`).MatchString(expectedCluster)) {
+		t.Fatal("fixture guard: hosted cluster marker required")
 	}
+	if err = db.QueryRow(ctx, `SELECT current_database(),inet_server_addr()=inet '127.0.0.1',inet_client_addr()=inet '127.0.0.1',inet_server_port(),current_setting('listen_addresses'),current_setting('cluster_name'),(SELECT count(*) FROM phara_accounts),(SELECT max(version) FROM phara_schema_migrations)`).Scan(&name, &serverLoopback, &clientLoopback, &port, &listen, &cluster, &count, &schema); err != nil {
+		t.Fatal("fixture guard: query/schema unavailable (redacted)")
+	}
+	if reason := workspaceAuthorityFixtureGuard(name, serverLoopback, clientLoopback, port, config.ConnConfig.Port, listen, cluster, expectedCluster, count, schema); reason != "" {
+		t.Fatalf("fixture guard: %s", reason)
+	}
+	t.Log("fixture guard: exact database, actual loopback, empty migrated schema and expected cluster verified")
+
 	exec := func(sql string, args ...any) {
 		t.Helper()
 		if _, e := db.Exec(ctx, sql, args...); e != nil {
@@ -512,4 +523,53 @@ func TestWorkspaceRestorationAuthorityDraftFixture(t *testing.T) {
 	denied(4, taskRoot)
 	bump("account reactivate", `UPDATE phara_accounts SET activated_at=now() WHERE id=4`)
 	denied(4, taskRoot)
+}
+
+// Return only fixed component names, not server/database addresses or credentials.
+func workspaceAuthorityFixtureGuard(name string, serverLoopback, clientLoopback bool, actualPort, expectedPort uint16, listen, cluster, expectedCluster string, count int64, schema int) string {
+	switch {
+	case name != "phara_restoration_authority_fixture":
+		return "database identity"
+	case !serverLoopback:
+		return "server address is not literal loopback"
+	case !clientLoopback:
+		return "client address is not literal loopback"
+	case expectedPort == 0 || expectedPort == 5432 || actualPort != expectedPort:
+		return "nondefault port identity"
+	case listen != "127.0.0.1":
+		return "listen address is not literal loopback only"
+	case expectedCluster != "" && cluster != expectedCluster:
+		return "cluster identity"
+	case count != 0:
+		return "preexisting accounts"
+	case schema < 66:
+		return "migration version"
+	default:
+		return ""
+	}
+}
+
+func TestWorkspaceAuthorityFixtureGuard(t *testing.T) {
+	type sample struct {
+		name                             string
+		server, client                   bool
+		port, expectedPort               uint16
+		listen, cluster, expectedCluster string
+		count                            int64
+		schema                           int
+	}
+	valid := sample{"phara_restoration_authority_fixture", true, true, 55439, 55439, "127.0.0.1", "fixture", "fixture", 0, 66}
+	test := func(v sample) string {
+		return workspaceAuthorityFixtureGuard(v.name, v.server, v.client, v.port, v.expectedPort, v.listen, v.cluster, v.expectedCluster, v.count, v.schema)
+	}
+	if test(valid) != "" {
+		t.Fatal("valid loopback fixture rejected")
+	}
+	for name, change := range map[string]func(*sample){"database identity": func(v *sample) { v.name = "other" }, "server address is not literal loopback": func(v *sample) { v.server = false }, "client address is not literal loopback": func(v *sample) { v.client = false }, "nondefault port identity": func(v *sample) { v.port = 5432 }, "listen address is not literal loopback only": func(v *sample) { v.listen = "*" }, "cluster identity": func(v *sample) { v.cluster = "other" }, "preexisting accounts": func(v *sample) { v.count = 1 }, "migration version": func(v *sample) { v.schema = 65 }} {
+		v := valid
+		change(&v)
+		if test(v) != name {
+			t.Fatalf("fixture guard did not reject %s", name)
+		}
+	}
 }

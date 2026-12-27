@@ -1,41 +1,70 @@
 #!/usr/bin/env bash
-# Disposable hosted-only fixture. No user/production DB, cert trust-store change,
-# persistent service, runtime route, secrets or production migration activation.
+# Disposable hosted-only fixture. PostgreSQL must see actual loopback itself,
+# not a bridge/NAT destination. No public bind, live DB, real secrets or route.
 set -euo pipefail
-[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux ]] || { echo 'Hosted Linux fixture required' >&2; exit 1; }
+umask 077
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux && $(uname -s) == Linux ]] || { echo 'Hosted Linux fixture required' >&2; exit 1; }
 [[ ${GITHUB_RUN_ID:-} =~ ^[0-9]+$ && ${GITHUB_RUN_ATTEMPT:-} =~ ^[0-9]+$ ]] || { echo 'Exact hosted run identity required' >&2; exit 1; }
+[[ $# == 0 && ( -z ${DOCKER_HOST:-} || $DOCKER_HOST == unix:///var/run/docker.sock ) && ( -z ${DOCKER_CONTEXT:-} || $DOCKER_CONTEXT == default ) ]] || { echo 'Local hosted Docker context required' >&2; exit 1; }
+[[ $(docker context inspect default --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock ]] || { echo 'Local Docker socket required' >&2; exit 1; }
 [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]] || { echo 'Node 24 required' >&2; exit 1; }
-# Use the exact Go toolchain from go.mod, through Go's verified toolchain
-# distribution. No new setup action/version or arbitrary downloaded executable.
 export GOTOOLCHAIN=go1.27.5
 [[ $(go env GOVERSION) == go1.27.5 ]] || { echo 'Exact Go toolchain required' >&2; exit 1; }
-name="phara-cache-proof-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+nonce=$(openssl rand -hex 12)
+[[ $nonce =~ ^[0-9a-f]{24}$ ]] || exit 1
+name="phara-cache-proof-$nonce"
+work=$(mktemp -d /tmp/phara-cache-proof.XXXXXXXX)
+[[ $work =~ ^/tmp/phara-cache-proof\.[A-Za-z0-9]{8}$ && ! -L $work ]] || exit 1
 owned=''
-cleanup() {
-  if [[ $owned =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$owned" >/dev/null || true; fi
+owned_container(){
+  [[ $owned =~ ^[0-9a-f]{64}$ ]] && [[ $(docker container inspect -f '{{index .Config.Labels "phara.cache-proof"}}:{{.Name}}:{{.HostConfig.NetworkMode}}' "$owned" 2>/dev/null || true) == "$nonce:/$name:host" ]]
+}
+cleanup(){
+  rc=$?; trap - EXIT
+  if [[ -z $owned && -f $work/cid && ! -L $work/cid ]]; then owned=$(<"$work/cid"); fi
+  if [[ -n $owned ]]; then
+    if owned_container; then
+      docker rm -fv "$owned" >/dev/null || rc=1
+      if ! listeners=$(ss -H -ltn 'sport = :55439') || [[ -n $listeners ]]; then echo 'Owned fixture loopback port not released' >&2; rc=1; fi
+    else
+      echo 'Owned fixture identity unavailable during cleanup; no unrelated removal' >&2; rc=1
+    fi
+  fi
+  if [[ $work =~ ^/tmp/phara-cache-proof\.[A-Za-z0-9]{8}$ && -d $work && ! -L $work ]]; then rm -f -- "$work/cid"; rmdir -- "$work" || rc=1; fi
+  exit "$rc"
 }
 trap cleanup EXIT
-# Existing exact PostgreSQL fixture image/version; fixed loopback nondefault port,
-# collision fails instead of contacting any preexisting database.
-owned=$(docker run --detach --rm --name "$name" --memory=768m --cpus=2 \
-  -p 127.0.0.1:55439:5432 \
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# Host network on the disposable hosted VM removes Docker DNAT, but PostgreSQL
+# listens ONLY on 127.0.0.1:55439 (no publish, no IPv6/wildcard). Fail if occupied.
+listeners=$(ss -H -ltn 'sport = :55439')
+[[ -z $listeners ]] || { echo 'Dedicated loopback port occupied' >&2; exit 1; }
+if docker container inspect "$name" >/dev/null 2>&1; then echo 'Fixture container name occupied' >&2; exit 1; fi
+docker run -d --name "$name" --cidfile "$work/cid" --label "phara.cache-proof=$nonce" --network host \
+  --memory=768m --cpus=2 \
   -e POSTGRES_DB=phara_restoration_authority_fixture \
-  -e POSTGRES_USER=phara_fixture -e POSTGRES_PASSWORD=fixture \
-  postgres:17.12 -c shared_buffers=64MB -c max_connections=12)
-[[ $owned =~ ^[0-9a-f]{64}$ ]] || { echo 'Owned PostgreSQL identity missing' >&2; exit 1; }
-[[ $(docker port "$owned" 5432/tcp) == '127.0.0.1:55439' ]] || { echo 'Exact loopback mapping missing' >&2; exit 1; }
+  -e POSTGRES_USER=phara_fixture -e POSTGRES_PASSWORD=fixture -e PGPORT=55439 \
+  postgres:17.12 postgres -p 55439 -c listen_addresses=127.0.0.1 -c cluster_name="$name" -c shared_buffers=64MB -c max_connections=12 >/dev/null
+owned=$(<"$work/cid")
+owned_container || { echo 'Exact owned host-network fixture missing' >&2; exit 1; }
+# Unique cluster marker is a non-secret synthetic admission ID, NOT trusted
+# production scope. Prove exact DB/address/port/bind/marker before migration.
+psql_fixture(){ docker exec -e PGPASSWORD=fixture "$owned" psql -X -v ON_ERROR_STOP=1 -Atq -h 127.0.0.1 -p 55439 -U phara_fixture -d phara_restoration_authority_fixture "$@"; }
 ready=false
-for _ in $(seq 1 30); do
-  if docker exec "$owned" pg_isready -h 127.0.0.1 -U phara_fixture -d phara_restoration_authority_fixture >/dev/null 2>&1; then ready=true; break; fi
+for _ in $(seq 1 45); do
+  owned_container || { echo 'Owned PostgreSQL exited' >&2; exit 1; }
+  if [[ $(psql_fixture -c "SELECT current_database()='phara_restoration_authority_fixture' AND inet_server_addr()=inet '127.0.0.1' AND inet_client_addr()=inet '127.0.0.1' AND inet_server_port()=55439 AND current_setting('listen_addresses')='127.0.0.1' AND current_setting('cluster_name')='$name' AND to_regclass('public.phara_accounts') IS NULL AND to_regclass('public.phara_schema_migrations') IS NULL" 2>/dev/null || true) == t ]]; then ready=true; break; fi
   sleep 1
 done
-[[ $ready == true ]] || { echo 'Owned PostgreSQL unavailable' >&2; exit 1; }
+[[ $ready == true ]] || { echo 'Owned cluster loopback/identity/fresh schema guard failed' >&2; exit 1; }
+echo 'Hosted PostgreSQL owned cluster + actual loopback + fresh empty schema verified'
 export DATABASE_URL='postgres://phara_fixture:fixture@127.0.0.1:55439/phara_restoration_authority_fixture?sslmode=disable'
 export PHARA_AUTH_KEY='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
-# Force empty fixture-only schema and explicit local-only test opt-in.
 go run ./cmd/phara migrate
 export PHARA_TEST_RESTORATION_AUTHORITY_FIXTURE=1
 export PHARA_TEST_RESTORATION_AUTHORITY_DATABASE_URL="$DATABASE_URL"
+export PHARA_TEST_RESTORATION_AUTHORITY_CLUSTER="$name"
 if ! output=$(go test ./internal/auth -run '^TestWorkspaceRestorationAuthorityDraftFixture$' -count=1 -v 2>&1); then printf '%s\n' "$output" >&2; exit 1; fi
 printf '%s\n' "$output"
 grep -Fq 'actual PG + TLS + host adapter + encrypted vault with revoke/rejoin PASS' <<<"$output"
