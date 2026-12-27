@@ -15,8 +15,16 @@ async function audioContext(){if(!ac)ac=new AudioContext();if(ac.state!=="runnin
 function cleanRemote(track){const x=remote.get(track.sid);if(!x)return;if(x.element){try{track.detach(x.element);}catch{}x.element.remove();}remote.delete(track.sid);}
 room.on(RoomEvent.TrackSubscribed,(track,pub,participant)=>{
  const entry={track,pub,participant:participant.identity};
- if(track.kind===Track.Kind.Video){
-  const element=track.attach();element.muted=true;element.autoplay=true;element.playsInline=true;element.style.cssText="width:100px;height:60px;display:inline-block";document.body.append(element);void element.play().catch(()=>{});entry.element=element;
+ if(track.kind===Track.Kind.Video||track.kind===Track.Kind.Audio){
+  const element=track.attach();entry.element=element;element.autoplay=true;element.playsInline=true;
+  if(track.kind===Track.Kind.Video){element.muted=true;element.style.cssText="width:100px;height:60px;display:inline-block";}
+  // The actual hosted-only browser is launched with --mute-audio. Keep the
+  // synthetic audio element playing (not muted/volume-zero) so Chromium has
+  // a playout consumer and actually decodes incoming RTP. The separate zero
+  // gain analyser cannot by itself be relied on to start remote playout.
+  else{element.muted=false;element.volume=1;entry.playback="pending";}
+  document.body.append(element);
+  void element.play().then(()=>{if(track.kind===Track.Kind.Audio)entry.playback="playing";},()=>{if(track.kind===Track.Kind.Audio)entry.playback="failed";});
  }
  remote.set(track.sid,entry);
 });
@@ -91,7 +99,7 @@ async function publishVideo(kind){
  const stream=canvas.captureStream(15),track=stream.getVideoTracks()[0];check(track,"canvas-track-unavailable");
  try{const p=await room.localParticipant.publishTrack(track,{source:kind==="screen"?Track.Source.ScreenShare:Track.Source.Camera,simulcast:false,videoEncoding:{maxBitrate:300000,maxFramerate:15}});check(p?.track,"video-publish");localTracks.set(kind,{track,p});}catch(e){track.stop();clearInterval(timer);throw e;}
 }
-function remoteState(){return Array.from(remote.values()).map(x=>({participant:x.participant,source:x.pub.source,kind:x.track.kind,muted:x.pub.isMuted}));}
+function remoteState(){return Array.from(remote.values()).map(x=>({participant:x.participant,source:x.pub.source,kind:x.track.kind,muted:x.pub.isMuted,playbackReady:x.track.kind===Track.Kind.Audio&&x.playback==="playing"&&x.element?.paused===false&&x.element.readyState>=2,playbackFailed:x.playback==="failed"}));}
 async function presence(channel){return api.requestJSON("/channels/"+channel+"/voice/presence");}
 async function stopSource(kind){const item=localTracks.get(kind);if(!item)return;try{await room.localParticipant.unpublishTrack(item.track,true);}finally{item.track.stop();localTracks.delete(kind);}if(kind==="microphone")await beat(true);}
 async function moderate(channel,account,muted){try{await api.requestJSON("/channels/"+channel+"/voice/members/"+account+"/moderation","PUT",{muted});return 204;}catch(e){return e.status||0;}}
@@ -108,7 +116,7 @@ async function stats(){
    if(s.type==="candidate-pair"&&(s.selected===true||s.nominated===true&&s.state==="succeeded"))fallback.add(s.id);
    if((s.type==="inbound-rtp"||s.type==="outbound-rtp")&&["audio","video"].includes(s.kind||s.mediaType)){
     const o={key:index+":"+s.id,direction:s.type==="inbound-rtp"?"in":"out",kind:s.kind||s.mediaType};
-    for(const k of ["bytesReceived","bytesSent","packetsReceived","packetsSent","packetsLost","jitter","framesDecoded","framesDropped","framesEncoded","totalAudioEnergy","totalSamplesReceived"])if(Number.isFinite(s[k]))o[k]=s[k];
+    for(const k of ["bytesReceived","bytesSent","packetsReceived","packetsSent","packetsLost","jitter","framesDecoded","framesDropped","framesEncoded","totalAudioEnergy","totalSamplesReceived","totalSamplesDuration"])if(Number.isFinite(s[k]))o[k]=s[k];
     report.streams.push(o);
    }
   }
@@ -121,7 +129,8 @@ function audioTrackState(track){return{live:track.readyState==="live",enabled:tr
 async function probeReceiver(track){try{const stats=await track.getReceiverStats();const out={};for(const k of ["totalAudioEnergy","totalSamplesDuration","concealedSamples","silentConcealedSamples"])if(Number.isFinite(stats?.[k])&&stats[k]>=0)out[k]=stats[k];return out;}catch{return {};}}
 async function armProbe(participant){
  if(probe)clearInterval(probe.timer);const item=Array.from(remote.values()).find(x=>x.participant===participant&&x.pub.source===Track.Source.Microphone);check(item,"probe-track-unavailable");
- const context=await audioContext(),src=context.createMediaStreamSource(new MediaStream([item.track.mediaStreamTrack])),an=context.createAnalyser(),silence=context.createGain();an.fftSize=512;silence.gain.value=0;src.connect(an);an.connect(silence);silence.connect(context.destination);
+ const stream=item.element?.srcObject;check(item.playback==="playing"&&item.element.paused===false&&stream instanceof MediaStream&&stream.getAudioTracks().length===1&&stream.getAudioTracks()[0]===item.track.mediaStreamTrack,"probe exact playing remote audio stream");
+ const context=await audioContext(),src=context.createMediaStreamSource(stream),an=context.createAnalyser(),silence=context.createGain();an.fftSize=512;silence.gain.value=0;src.connect(an);an.connect(silence);silence.connect(context.destination);
  const hits=[],samples=new Float32Array(an.fftSize),levels=[];let active=false;
  const before=await probeReceiver(item.track),start=Date.now(),audioStart=context.currentTime;
  const timer=setInterval(()=>{an.getFloatTimeDomainData(samples);let energy=0;for(const x of samples)energy+=x*x;const rms=Math.sqrt(energy/samples.length),at=Date.now();if(levels.length<1024)levels.push([at,rms]);if(rms>.018&&!active){hits.push(at);active=true;}else if(rms<.009)active=false;},10);

@@ -24,7 +24,7 @@ const script=bundle.outputFiles[0].text;
 const requireOK=(condition,label)=>{if(!condition)throw Error(label);};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitFor(fn,label,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(await fn())return;await sleep(150);}throw Error(label);}
-let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount,onsetStep,onsetDiagnostic;
+let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount,onsetStep,onsetDiagnostic,playbackDiagnostic,decodeDiagnostic;
 function assertStatus(actual,expected){expectedStatus=expected;actualStatus=httpStatus(actual);requireOK(actual===expected,"fixture HTTP status");}
 function recordWire(list,event){if(list.length<32)list.push(event);}
 
@@ -134,16 +134,27 @@ try{
   const all=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.remoteState())));
   return all.every((list,i)=>list.filter(x=>x.source==="microphone").length===count-1&&(mode!=="av"||list.filter(x=>x.source==="camera").length===count-1&&(i===0||list.some(x=>x.source==="screen_share"))));
  },"all remote tracks subscribed",25000);
+ stage="actual SDK remote audio playback consumers";
+ await waitFor(async()=>{
+  const all=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.remoteState())));
+  playbackDiagnostic=all.map(list=>{const microphones=list.filter(x=>x.source==="microphone");return{subscribed:microphones.length,playing:microphones.filter(x=>x.playbackReady===true).length,failed:microphones.filter(x=>x.playbackFailed===true).length};});
+  requireOK(playbackDiagnostic.every(x=>x.failed===0),"SDK audio playback rejected");
+  return playbackDiagnostic.every(x=>x.subscribed===count-1&&x.playing===count-1&&x.failed===0);
+ },"all SDK audio playback consumers playing",25000);
+ console.log("MESSENGER_MEDIA_AUDIO_CONSUMERS "+JSON.stringify(playbackDiagnostic));
  stage="measure actual RTP and selected ICE transport";
  await sleep(2000);const first=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.stats())));const at=performance.now();const [activeText]=await Promise.all([textProbe("media"),sleep(seconds*1000)]);requireOK(activeText.errors===0,"text probe during media failed");
  const last=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.stats()))),elapsed=performance.now()-at,deltas=last.map((x,i)=>samplesDelta(first[i],x,elapsed));
  requireOK(last.every(x=>!x.heartbeatError&&!x.disconnected&&x.captureAttempts===0&&x.pairs.length>0&&x.pairs.every(p=>p.remoteLoopback===true)),"actual connection/state/no device access/literal SFU remote address");
  requireOK(deltas.every(x=>x.audioPackets>0&&x.audioOutBytes>0),"actual flowing audio RTP both directions");
+ decodeDiagnostic=deltas.map(x=>({streams:x.decodedAudioStreams,samples:x.decodedAudioSamples,seconds:x.decodedAudioSeconds,energy:x.decodedAudioEnergy,packets:x.audioPackets}));
+ requireOK(deltas.every(x=>x.decodedAudioStreams>=count-1&&x.decodedAudioSamples>0&&x.decodedAudioSeconds>0&&x.decodedAudioEnergy>0),"actual nonzero audio decode for each subscribed stream");
+ console.log("MESSENGER_MEDIA_AUDIO_DECODE "+JSON.stringify(decodeDiagnostic));
  if(mode==="av")requireOK(deltas.every(x=>x.videoFrames>0&&x.videoInBytes>0&&x.videoOutBytes>0),"actual flowing video decoded");
  if(forceRelay)requireOK(last.every(x=>x.pairs.every(p=>p.local==="relay")),"forced relay selected candidate required");
  const sum=k=>deltas.reduce((n,x)=>n+x[k],0),kbps=k=>sum(k)*8/elapsed;
  const selected={};for(const x of last)for(const p of x.pairs){const key=p.local+"/"+p.remote+"/"+p.protocol;selected[key]=(selected[key]||0)+1;}
- report={peers:count,mode,forcedRelay:forceRelay,measurementSeconds:elapsed/1000,textProbeBaseline:baselineText,textProbeDuringMedia:activeText,joinMs:summarize(joins.map(x=>x.joinMs)),audioInKbps:kbps("audioInBytes"),audioOutKbps:kbps("audioOutBytes"),videoInKbps:kbps("videoInBytes"),videoOutKbps:kbps("videoOutBytes"),audioReceivedPackets:sum("audioPackets"),videoDecodedFrames:sum("videoFrames"),videoDroppedFrames:sum("droppedFrames"),receivedPackets:sum("receivedPackets"),lostPackets:sum("lostPackets"),counterResets:sum("counterResets"),newStreams:sum("newStreams"),packetLossPercent:(sum("lostPackets")/(sum("receivedPackets")+sum("lostPackets")))*100,jitterMs:summarize(deltas.flatMap(x=>x.jitterMs)),selectedPairRttMs:summarize(deltas.flatMap(x=>x.rttMs)),selectedPairs:selected};
+ report={peers:count,mode,forcedRelay:forceRelay,measurementSeconds:elapsed/1000,textProbeBaseline:baselineText,textProbeDuringMedia:activeText,joinMs:summarize(joins.map(x=>x.joinMs)),audioInKbps:kbps("audioInBytes"),audioOutKbps:kbps("audioOutBytes"),videoInKbps:kbps("videoInBytes"),videoOutKbps:kbps("videoOutBytes"),audioReceivedPackets:sum("audioPackets"),decodedAudioStreams:sum("decodedAudioStreams"),decodedAudioSamples:sum("decodedAudioSamples"),decodedAudioSeconds:sum("decodedAudioSeconds"),decodedAudioEnergy:sum("decodedAudioEnergy"),videoDecodedFrames:sum("videoFrames"),videoDroppedFrames:sum("droppedFrames"),receivedPackets:sum("receivedPackets"),lostPackets:sum("lostPackets"),counterResets:sum("counterResets"),newStreams:sum("newStreams"),packetLossPercent:(sum("lostPackets")/(sum("receivedPackets")+sum("lostPackets")))*100,jitterMs:summarize(deltas.flatMap(x=>x.jitterMs)),selectedPairRttMs:summarize(deltas.flatMap(x=>x.rttMs)),selectedPairs:selected};
  stage="synthetic onset latency (not real microphone-to-speaker)";
  onsetStep="arm-receiver";await peer.page.evaluate(id=>mediaFixture.armProbe(id),ownerID);
  onsetStep="pulse-publisher";const publisher=await owner.page.evaluate(()=>mediaFixture.pulse());
@@ -175,6 +186,8 @@ try{
  // Fail with a fixed stage label only; exception stack or browser Call Log
  // can include ephemeral JWT/signal URLs, so never print raw error.
  console.error("FAIL isolated synthetic media stage: "+stage);
+ if(stage==="actual SDK remote audio playback consumers")console.error("MESSENGER_MEDIA_AUDIO_CONSUMERS "+JSON.stringify(playbackDiagnostic));
+ if(stage==="measure actual RTP and selected ICE transport"&&decodeDiagnostic)console.error("MESSENGER_MEDIA_AUDIO_DECODE "+JSON.stringify(decodeDiagnostic));
  if(onsetStep)console.error("MESSENGER_MEDIA_ONSET_FAILURE "+JSON.stringify({step:onsetStep,priorRTPEvidence:report,onset:onsetDiagnostic}));
  if(joinActor){
   // DevTools handshake events can be dispatched after the socket close.

@@ -2,11 +2,11 @@
 export const summarize=values=>{const a=values.filter(Number.isFinite).sort((a,b)=>a-b),p=n=>a.length?a[Math.max(0,Math.ceil(a.length*n/100)-1)]:null;return{count:a.length,p50:p(50),p95:p(95),p99:p(99),max:p(100)};};
 export function samplesDelta(before,after,elapsed){
  if(!Number.isFinite(elapsed)||elapsed<=0)throw Error("invalid sample interval");
- const prev=new Map(before.streams.map(s=>[s.key,s])),rates={audioInBytes:0,audioOutBytes:0,videoInBytes:0,videoOutBytes:0,audioPackets:0,videoFrames:0,droppedFrames:0,lostPackets:0,receivedPackets:0,jitterMs:[],rttMs:[],counterResets:0,newStreams:0};
+ const prev=new Map(before.streams.map(s=>[s.key,s])),rates={audioInBytes:0,audioOutBytes:0,videoInBytes:0,videoOutBytes:0,audioPackets:0,decodedAudioStreams:0,decodedAudioSamples:0,decodedAudioEnergy:0,decodedAudioSeconds:0,videoFrames:0,droppedFrames:0,lostPackets:0,receivedPackets:0,jitterMs:[],rttMs:[],counterResets:0,newStreams:0};
  for(const s of after.streams){
   const p=prev.get(s.key);if(!p){rates.newStreams++;continue;}
   const d=k=>{const value=(s[k]||0)-(p[k]||0);if(value<0)rates.counterResets++;return Math.max(0,value);};
-  if(s.direction==="in"){rates[s.kind+"InBytes"]+=d("bytesReceived");rates.receivedPackets+=d("packetsReceived");rates.lostPackets+=d("packetsLost");if(s.kind==="audio")rates.audioPackets+=d("packetsReceived");else{rates.videoFrames+=d("framesDecoded");rates.droppedFrames+=d("framesDropped");}if(Number.isFinite(s.jitter))rates.jitterMs.push(s.jitter*1000);}
+  if(s.direction==="in"){rates[s.kind+"InBytes"]+=d("bytesReceived");rates.receivedPackets+=d("packetsReceived");rates.lostPackets+=d("packetsLost");if(s.kind==="audio"){rates.audioPackets+=d("packetsReceived");const samples=d("totalSamplesReceived"),duration=d("totalSamplesDuration"),energy=d("totalAudioEnergy");rates.decodedAudioSamples+=samples;rates.decodedAudioSeconds+=duration;rates.decodedAudioEnergy+=energy;if(samples>0&&duration>0&&energy>0)rates.decodedAudioStreams++;}else{rates.videoFrames+=d("framesDecoded");rates.droppedFrames+=d("framesDropped");}if(Number.isFinite(s.jitter))rates.jitterMs.push(s.jitter*1000);}
   else rates[s.kind+"OutBytes"]+=d("bytesSent");
  }
  for(const p of after.pairs)if(Number.isFinite(p.rttMs))rates.rttMs.push(p.rttMs);

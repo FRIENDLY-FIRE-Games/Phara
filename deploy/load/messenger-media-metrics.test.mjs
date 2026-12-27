@@ -21,3 +21,12 @@ test("onset evidence contains bounded aggregate RMS and relative timing only",()
  const receiver={...clock,hits:[1100,1960],levels:[[900,.001],[1100,.08],[1200,.004],[1800,.003],[1960,.08],[2820,.001]],before:{totalAudioEnergy:1,ignored:"secret"},after:{totalAudioEnergy:2,ignored:"secret"}};
  const result=onsetEvidence(publisher,receiver);assert.equal(result.windows.length,3);assert.deepEqual(result.windows.map(x=>x.onsetOffsetsMs),[[100],[100],[]]);assert.equal(result.samples.above,2);assert.equal(result.samples.below,4);assert.deepEqual(result.receivedAudioDelta,{totalAudioEnergy:1});assert.equal(result.beforeFirst.count,1);assert.equal(result.windows[0].pulseMs,160);assert.equal(result.windows[0].quiet.count,1);assert.ok(!JSON.stringify(result).includes("secret"));assert.equal(result.timerGapsMs.max,860);
 });
+
+test("RTP packets without decoded audio fail decoded-stream evidence",()=>{
+ const stream={key:"audio",direction:"in",kind:"audio",bytesReceived:100,packetsReceived:10,totalSamplesReceived:0,totalSamplesDuration:0,totalAudioEnergy:0};
+ const before={streams:[stream],pairs:[]};
+ const silent=samplesDelta(before,{streams:[{...stream,bytesReceived:200,packetsReceived:20}],pairs:[]},1000);
+ assert.equal(silent.audioPackets,10);assert.equal(silent.decodedAudioStreams,0);
+ const played=samplesDelta(before,{streams:[{...stream,bytesReceived:200,packetsReceived:20,totalSamplesReceived:48000,totalSamplesDuration:1,totalAudioEnergy:.002}],pairs:[]},1000);
+ assert.equal(played.decodedAudioStreams,1);assert.equal(played.decodedAudioSamples,48000);assert.equal(played.decodedAudioSeconds,1);assert.equal(played.decodedAudioEnergy,.002);
+});
