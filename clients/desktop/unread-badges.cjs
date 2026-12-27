@@ -2,7 +2,7 @@ const {getSessionCookie}=require("./update-source.cjs");
 const {jsonResponse}=require("./release.cjs");
 const paths={workspace:"/api/content-notifications?summary=1",messenger:"/api/messenger/v1/unread/summary"};
 const validAccount=id=>Number.isSafeInteger(id)&&id>0;
-const serviceOf=context=>!context?.signedIn||!validAccount(context.accountId)||context.service==="launcher"?null:context.service==="messenger"?"messenger":"workspace";
+const serviceOf=context=>!context?.signedIn||!validAccount(context.accountId)||(context.service==="launcher"||context.service==="system-console")?null:context.service==="messenger"?"messenger":"workspace";
 const badgeKey=(serverId,epoch,accountId,service)=>validAccount(accountId)&&Object.hasOwn(paths,service)?JSON.stringify([serverId,epoch,accountId,service]):null;
 function parseCount(data,service,accountId){
   if(!data||!Number.isSafeInteger(data.unread)||data.unread<0)return null;

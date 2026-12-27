@@ -9,7 +9,7 @@ function route(value: unknown): WorkspaceLocation | undefined {
   if (!value || typeof value !== "object") return;
   const r = value as WorkspaceLocation;
   if (!views.has(r.view)) return;
-  const result: WorkspaceLocation = { view: r.view, space: r.view === "launcher" ? undefined : id(r.space) };
+  const result: WorkspaceLocation = { view: r.view, space: r.view === "launcher" || r.view === "system-console" ? undefined : id(r.space) };
   if (result.space && r.view === "documents") { result.document = id(r.document); result.folder = id(r.folder); }
   if (result.space && r.view === "tasks" && r.tasks && typeof r.tasks === "object") {
     const t = r.tasks; result.tasks = { layout: typeof t.layout === "string" && layouts.has(t.layout) ? t.layout : undefined, card: id(t.card), viewId: t.viewId === 0 ? 0 : id(t.viewId), viewVersion: t.viewVersion === 0 ? 0 : id(t.viewVersion) };

@@ -6,7 +6,7 @@ import { chromium } from "playwright-core";
 const dist=process.env.PHARA_MESSENGER_STATIC_DIST;
 if(!dist || process.env.PHARA_LOCAL_SYNTHETIC!=="1")throw Error("launcher browser test requires explicit static synthetic fixture");
 const origin="https://launcher-fixture.test",tab="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-const service={id:"messenger",route:"/messenger/",enabled:true,availability:"available",capabilities:["platform-session-v1","webhook-v1"]};
+const workspaceService={id:"workspace",route:"/",enabled:true,availability:"available",capabilities:["workspace-v1"]};const service={id:"messenger",route:"/messenger/",enabled:true,availability:"available",capabilities:["platform-session-v1","webhook-v1"]};
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
 async function open(accountId,viewport={width:1280,height:850},native=false){
   let mode="disabled",signedIn=true,platformMode="verified",currentProfile={id:accountId,email:`fixture${accountId}@example.invalid`,displayName:"Fixture",handle:"fixture",avatarRevision:0,version:1};const observed=[],errors=[];
@@ -23,12 +23,15 @@ async function open(accountId,viewport={width:1280,height:850},native=false){
       assert.equal(observed.at(-1),String(accountId));
       if(!signedIn||mode==="auth")return reply({error:"platform-session"},401);
       if(mode==="offline")return reply({error:"platform-unavailable"},503);
-      if(mode==="malformed")return reply({services:[{...service,route:"https://other.invalid/messenger/"}]});
-      return reply({services:[{...service,enabled:mode!=="disabled",availability:mode}]});
+      if(mode==="malformed")return reply({services:[workspaceService,{...service,route:"https://other.invalid/messenger/"}]});
+      return reply({services:[workspaceService,{...service,enabled:mode!=="disabled",availability:mode}]});
     }
     if(path==="/api/auth/profile"){assert.equal(request.headers()["x-phara-account"],String(accountId));if(!signedIn)return reply({error:"auth"},401);if(request.method()==="PUT"){const data=request.postDataJSON();assert.equal(data.version,currentProfile.version);assert.equal(typeof data.displayName,"string");currentProfile={...currentProfile,displayName:data.displayName,handle:data.handle,version:currentProfile.version+1};}return reply(currentProfile);}
     if(path==="/api/auth/navigation")return reply({visibleTabs:["overview","documents","tasks"],recentSpaces:[]});
-    if(path==="/api/spaces"||path==="/api/auth/teams")return reply([]);
+    if(path==="/api/spaces")return reply(accountId===8?[{id:2,name:"Fixture owned space",role:"owner"}]:[{id:1,name:"Fixture workspace",role:"owner"},{id:2,name:"Fixture workspace two",role:"owner"}]);
+    if(path==="/api/auth/teams")return reply(accountId===7?[{id:1,name:"Fixture team",canManage:false}]:[]);
+    if(path==="/api/auth/admin/registration-domains")return accountId===7?reply({domains:["fixture.invalid"]}):reply({error:"forbidden"},403);
+    if(path==="/api/auth/admin/session-settings")return accountId===7?reply({rememberDays:30}):reply({error:"forbidden"},403);
     if(path==="/api/auth/registration")return reply({enabled:false});
     if(path==="/api/content-notifications")return reply({unread:0,notifications:[],items:[]});
     if(path==="/api/messenger/v1/session")return signedIn?reply({accountId,serverScope:"00000000-0000-4000-8000-000000000010",platformAdmin:accountId===7,capabilities:[]}):reply({error:"messenger-session"},401);
@@ -48,6 +51,7 @@ async function open(accountId,viewport={width:1280,height:850},native=false){
   await page.goto(url);await page.locator("#service-launcher:not([hidden])").waitFor();await ready(false);
   assert.equal(await page.locator("#app-rail").isVisible(),false);
   assert.equal(await page.locator('[data-service="workspace"]').isEnabled(),true);
+  assert.equal(await page.locator("#service-tiles > button:last-child").getAttribute("data-service"),"system-console");assert.equal(await page.locator('[data-service="system-console"]').isVisible(),accountId===7);
   return {ctx,page,tile,errors,observed,refresh,ready,mode:next=>{mode=next;},platformMode:next=>{platformMode=next;},signOut:()=>{signedIn=false;}};
 }
 try{
@@ -66,23 +70,46 @@ try{
   assert.equal(new URL(first.page.url()).pathname,"/messenger/");
   const messengerURL=first.page.url();await first.page.locator("#personal-settings-button").click();const live=first.page.locator("#live-personal-settings");await live.waitFor();await first.page.locator("#profile-editing:not([hidden])").waitFor();assert.equal(first.page.url(),messengerURL);await first.page.locator("#profile-identity-form [name=displayName]").fill("Fixture renamed");await first.page.locator("#profile-identity-form button[type=submit]").click();await first.page.locator("#profile-edit-status").filter({hasText:"Профиль сохранён."}).waitFor();assert.equal(await first.page.locator("#account-display-name").textContent(),"Fixture renamed");await live.locator(".personal-settings-back").click();await live.waitFor({state:"hidden"});assert.equal(first.page.url(),messengerURL);assert.equal(new URL(first.page.url()).searchParams.get("nativeInstance"),tab);await first.page.waitForFunction(()=>document.activeElement?.id==="personal-settings-button");
   await first.page.locator("#profile-toggle").click();await first.page.locator('[data-account-view="appearance"]').click();await live.locator("#appearance-view:not([hidden])").waitFor();await first.page.locator('input[name="theme"][value="light"]').check();await live.locator(".personal-settings-back").click();await live.waitFor({state:"hidden"});assert.equal(first.page.url(),messengerURL);await first.page.waitForFunction(()=>document.documentElement.dataset.theme==="light");
-  await first.page.locator("#system-console-button").click();await first.page.locator("#system-console-view:not([hidden])").waitFor();await first.page.locator("#return-messenger").click();await first.page.locator("#messenger-shell:not([hidden])").waitFor();
+  assert.equal(await first.page.locator("#system-console-button").count(),0);
+  await first.page.locator("#services-launcher-button").click();await first.page.locator("#service-launcher:not([hidden])").waitFor();
+  await first.page.locator('[data-service="system-console"]').click();await first.page.locator("#system-console-view:not([hidden])").waitFor();
+  assert.equal(await first.page.locator("#app-rail").isVisible(),false);assert.equal(new URL(first.page.url()).searchParams.get("service"),"system-console");
+  assert.equal(new URL(first.page.url()).searchParams.get("nativeInstance"),tab);
+  await first.page.waitForFunction(()=>window.__contexts.at(-1)?.service==="system-console"&&window.__contexts.at(-1)?.signedIn&&!window.__contexts.at(-1)?.spaceId);
+  await first.page.locator("#console-overview:not([hidden])").waitFor();
+  assert.equal(await first.page.locator("[data-console-panel]:not([hidden])").count(),1);
+  for(const [metric,value] of [["spaces","2"],["teams","1"],["domains","1"],["rememberDays","30"]]){const observed=first.page.locator(`[data-console-metric="${metric}"]:not([hidden]) dd`);await observed.waitFor();assert.equal(await observed.textContent(),value);}
+  await first.page.locator('[data-console-service="messenger"]:not([hidden]) dd[data-availability="available"]').waitFor();
+  first.mode("malformed");await first.page.locator("#console-overview-refresh").click();await first.page.locator("#console-overview-refresh:not([disabled])").waitFor();assert.equal(await first.page.locator('[data-console-service="messenger"]').isVisible(),false);assert.equal(await first.page.locator('[data-console-service="workspace"]').isVisible(),true);first.mode("available");
+  const sessions=first.page.locator('[data-console-section="sessions"]'),group=first.page.locator(".console-nav-group").filter({has:sessions});
+  await group.locator("summary").click();assert.equal(await sessions.isVisible(),false);
+  const search=first.page.locator("#console-search");await search.fill("запомнить дни");await search.press("Enter");
+  await first.page.locator("#console-sessions:not([hidden])").waitFor();await first.page.waitForFunction(()=>document.activeElement?.getAttribute("name")==="rememberDays"&&document.activeElement?.closest("label")?.classList.contains("console-jump-highlight"));
+  assert.equal(await sessions.getAttribute("aria-current"),"page");assert.equal(await sessions.isVisible(),true);
+  await first.page.reload();await first.page.locator("#console-sessions:not([hidden])").waitFor();assert.equal(new URL(first.page.url()).searchParams.get("service"),"system-console");
+  await first.page.setViewportSize({width:390,height:844});await first.page.locator('[data-console-section="overview"]').click();await first.page.locator("#console-overview:not([hidden])").waitFor();assert.ok(await first.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+  await search.fill("несуществующий параметр");await first.page.locator("#console-search-empty:not([hidden])").waitFor();await search.press("Escape");assert.equal(await first.page.locator("#console-search-results").isVisible(),false);
+  await first.page.setViewportSize({width:1280,height:850});
+  await first.page.locator(".console-back").click();await first.page.locator("#service-launcher:not([hidden])").waitFor();await first.ready(true);
+  await first.tile.click();await first.page.locator("#messenger-shell:not([hidden])").waitFor();
   // Optional platform lookup failure must never expose an unverified console
   // or settings identity. A role disagreement in either direction is fatal.
   for(const id of [7,8]){
     const f=await open(id);
     f.platformMode("offline");await f.page.goto(origin+"/messenger/");await f.page.locator("#messenger-shell:not([hidden])").waitFor();
-    assert.equal(await f.page.locator("#system-console-button").isVisible(),false);assert.equal(await f.page.locator("#personal-settings-button").isVisible(),false);
+    assert.equal(await f.page.locator("#system-console-button").count(),0);assert.equal(await f.page.locator("#personal-settings-button").isVisible(),false);
     f.platformMode("verified");await f.page.reload();await f.page.locator("#messenger-shell:not([hidden])").waitFor();
-    assert.equal(await f.page.locator("#system-console-button").isVisible(),id===7);assert.equal(await f.page.locator("#personal-settings-button").isVisible(),true);
-    f.platformMode("offline");const refresh=f.page.waitForResponse(r=>r.url()===origin+"/api/auth/session"&&r.status()===503);await f.page.evaluate(()=>window.dispatchEvent(new Event("online")));await refresh;await f.page.waitForFunction(()=>!document.getElementById("messenger-shell").hasAttribute("aria-busy")&&document.getElementById("system-console-button").hidden);
-    assert.equal(await f.page.locator("#system-console-button").isVisible(),false);
+    assert.equal(await f.page.locator("#system-console-button").count(),0);assert.equal(await f.page.locator("#personal-settings-button").isVisible(),true);
+    f.platformMode("offline");const refresh=f.page.waitForResponse(r=>r.url()===origin+"/api/auth/session"&&r.status()===503);await f.page.evaluate(()=>window.dispatchEvent(new Event("online")));await refresh;await f.page.waitForFunction(()=>!document.getElementById("messenger-shell").hasAttribute("aria-busy")&&!document.getElementById("system-console-button"));
+    assert.equal(await f.page.locator("#system-console-button").count(),0);
     f.platformMode("wrong-role");await f.page.reload();await f.page.locator("#messenger-unavailable:not([hidden]) #messenger-signin:not([hidden])").waitFor();assert.equal(await f.page.locator("#messenger-shell").isVisible(),false);
     f.platformMode("wrong-account");await f.page.reload();await f.page.locator("#messenger-unavailable:not([hidden]) #messenger-signin:not([hidden])").waitFor();assert.equal(await f.page.locator("#personal-settings-button").isVisible(),false);
     assert.deepEqual(f.errors,[]);await f.ctx.close();
   }
+  const revoked=await open(7);revoked.platformMode("wrong-role");await revoked.page.locator('[data-service="system-console"]').click();await revoked.page.waitForFunction(()=>!document.getElementById("account").hidden&&!document.getElementById("service-launcher").hidden&&document.querySelector('[data-service="system-console"]').hidden);
+  assert.equal(await revoked.page.locator("#admin-settings").isVisible(),false);assert.notEqual(new URL(revoked.page.url()).searchParams.get("service"),"system-console");assert.deepEqual(revoked.errors,[]);await revoked.ctx.close();
   // Separate browser/account remains on launcher, workspace is independently usable.
-  assert.equal(await second.tile.isDisabled(),true);await second.page.locator('[data-service="workspace"]').click();await second.page.locator("#spaces-directory:not([hidden])").waitFor();assert.equal(await second.page.locator("#system-console-button").isVisible(),false);await second.page.locator("#personal-settings-button").click();const mobile=second.page.locator("#live-personal-settings");await mobile.waitFor();assert.equal(await mobile.locator("#profile-view").isVisible(),true);assert.equal(await second.page.locator("#account").getAttribute("data-active-view"),"spaces-directory");await mobile.locator(".personal-settings-back").click();await mobile.getByRole("combobox",{name:"Поиск настроек"}).waitFor();await mobile.locator(".personal-settings-back").click();await mobile.waitFor({state:"hidden"});assert.equal(await second.page.locator("#spaces-directory").isVisible(),true);
+  assert.equal(await second.tile.isDisabled(),true);await second.page.goto(origin+"/?service=system-console");await second.page.locator("#service-launcher:not([hidden])").waitFor();assert.equal(await second.page.locator('[data-service="system-console"]').isVisible(),false);assert.equal(await second.page.locator("#admin-settings").isVisible(),false);await second.page.locator('[data-service="workspace"]').click();await second.page.locator("#spaces-directory:not([hidden])").waitFor();assert.equal(await second.page.locator("#system-console-button").isVisible(),false);await second.page.locator("#personal-settings-button").click();const mobile=second.page.locator("#live-personal-settings");await mobile.waitFor();assert.equal(await mobile.locator("#profile-view").isVisible(),true);assert.equal(await second.page.locator("#account").getAttribute("data-active-view"),"spaces-directory");await mobile.locator(".personal-settings-back").click();await mobile.getByRole("combobox",{name:"Поиск настроек"}).waitFor();await mobile.locator(".personal-settings-back").click();await mobile.waitFor({state:"hidden"});assert.equal(await second.page.locator("#spaces-directory").isVisible(),true);
   await second.page.locator('#services-launcher-button').click();await second.page.locator("#service-launcher:not([hidden])").waitFor();await second.ready(false);
   await second.refresh("available",true);second.signOut();await second.tile.click();await second.page.locator("#login:not([hidden])").waitFor();assert.equal(new URL(second.page.url()).pathname,"/");
   await first.page.locator("#profile-toggle").click();await first.page.locator("#logout").click();await first.page.locator("#login:not([hidden])").waitFor();assert.equal(new URL(first.page.url()).pathname,"/");
