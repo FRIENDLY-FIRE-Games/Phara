@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {build} from "esbuild";
 const result=await build({entryPoints:["src/console-model.ts"],bundle:true,format:"esm",platform:"node",write:false});
-const {consoleSection,consolePreferenceKey,consoleMetric,consoleServices,parseConsoleAggregate,searchConsole}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
+const {consoleSection,consolePreferenceKey,consoleMetric,consoleServices,parseConsoleAggregate,parseMessengerOverview,searchConsole}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
 test("console remembered section is a closed enum partitioned by a verified numeric account",()=>{
  assert.equal(consoleSection(null),"overview");assert.equal(consoleSection("../secret"),"overview");assert.equal(consoleSection("audit"),"audit");assert.equal(consoleSection("users"),"users");assert.equal(consoleSection("diagnostics"),"diagnostics");assert.ok(searchConsole("СОЕДИНЕНИЯ POSTGRESQL").some(e=>e.section==="diagnostics"));assert.ok(searchConsole("ПОИСК ПОЛЬЗОВАТЕЛЯ").some(e=>e.section==="users"&&e.target==="#admin-users input[name=q]"));
  assert.notEqual(consolePreferenceKey(7),consolePreferenceKey(8));for(const bad of [null,undefined,"7",0,-1,NaN])assert.equal(consolePreferenceKey(bad),undefined);
@@ -36,4 +36,11 @@ test("aggregate response has exact safe counters and honest limited/unavailable/
   {...snapshot,retainedTaskCreations:{state:"unavailable",days7:0}},
  ])assert.equal(parseConsoleAggregate(malformed),undefined);
  assert.ok(parseConsoleAggregate({...snapshot,retainedTaskCreations:{state:"unavailable"}}));
+});
+
+test("Messenger aggregates accept only exact bounded counters, no identities or partial values",()=>{
+ const snapshot={asOf:"2027-01-01T00:00:00Z",rowLimit:50000,activeChannels:{state:"exact",value:0},retainedMessages:{state:"exact",total:4,days7:1,days30:2,days90:3}};
+ assert.deepEqual(parseMessengerOverview(snapshot),snapshot);
+ assert.ok(parseMessengerOverview({...snapshot,activeChannels:{state:"limit"},retainedMessages:{state:"unavailable"}}));
+ for(const bad of [{...snapshot,secret:"marker"},{...snapshot,activeChannels:{state:"exact",value:50001}},{...snapshot,activeChannels:{state:"limit",value:1}},{...snapshot,retainedMessages:{...snapshot.retainedMessages,days90:5}},{...snapshot,retainedMessages:{...snapshot.retainedMessages,users:[]}}])assert.equal(parseMessengerOverview(bad),undefined);
 });

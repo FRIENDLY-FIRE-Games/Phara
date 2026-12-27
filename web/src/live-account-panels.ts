@@ -52,6 +52,13 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
                 <label data-settings-search-description="Вертикальные отступы списка задач и сообщений">Плотность на широком экране<select id="list-density" disabled><option value="comfortable">Обычная</option><option value="compact">Компактная</option></select></label>
                 <p class="muted">Уменьшает вертикальные отступы в списке задач и сообщениях, а также между категориями каналов. Только на широком экране с мышью. Мобильное и сенсорное управление, дерево документов, доска и размеры кнопок не меняются.</p>
                 <p id="density-status" role="status" class="muted"></p><button id="density-reset" type="button" class="button-quiet" disabled>Сбросить плотность</button>
+              </section><section class="surface" aria-label="Перенос внешнего вида">
+                <h2>Перенос внешнего вида</h2><p class="muted">Только пять сохранённых настроек внешнего вида на этом устройстве. Профиль, данные аккаунта, системные настройки ОС и другие сведения не включаются.</p>
+                <button id="appearance-export" type="button" class="button-quiet" disabled>Показать JSON для копирования</button>
+                <div id="appearance-export-result" hidden><label>Экспорт внешнего вида<textarea id="appearance-export-text" readonly rows="8" spellcheck="false"></textarea></label><button id="appearance-download" type="button" class="button-quiet" hidden>Скачать JSON</button></div>
+                <label data-settings-search-description="Импорт и экспорт внешнего вида">Вставьте JSON внешнего вида<textarea id="appearance-import-text" rows="6" maxlength="1024" spellcheck="false" disabled></textarea></label><button id="appearance-preview" type="button" class="button-quiet" disabled>Проверить и показать изменения</button>
+                <div id="appearance-import-plan" hidden><p>Проверьте сравнение и примените каждую настройку отдельно. Общего применения нет. Закрытие просмотра не отменяет уже подтверждённые изменения.</p><ul id="appearance-import-rows"></ul><button id="appearance-import-cancel" type="button" class="button-quiet">Закрыть просмотр</button></div>
+                <p id="appearance-portable-status" role="status" class="muted"></p>
               </section>
             </section>
 <section id="shortcuts-view" class="standalone-view personal-view" hidden>

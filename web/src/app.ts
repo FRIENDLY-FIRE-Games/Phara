@@ -225,7 +225,7 @@ const workspace = setupWorkspaceView(view => {
   if (view === "launcher") serviceLauncher.refresh(); else serviceLauncher.clear();
   if (view === "account-settings") {clientUpdates.openSettings();personalCLI.refreshIfOpen();} else personalCLI.cancel();
   if (view === "profile") profileIdentity.open();
-  if (view === "appearance") settingsPages.openAppearance();
+  if (view === "appearance") settingsPages.openAppearance();else settingsPages.cancelAppearanceTransfer();
   if (view === "system-console") settingsPages.openConsole();else settingsPages.closeConsole();
   tasks.setActive(view === "tasks");
   taskNotifications.setActive(view === "notifications");
@@ -265,10 +265,12 @@ document.querySelector<HTMLButtonElement>("#services-launcher-button")!.addEvent
     rememberWorkspace();
   });
 });
-const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"),async()=>{
+async function loadAdminOverview(route:"/api/auth/admin/overview"|"/api/messenger/v1/admin/overview"){
   const epoch=sessionEpoch,actor=confirmedAccount;
-  try{return await api<unknown>("/api/auth/admin/overview");}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
-});
+  if(!verifiedSession||!verifiedAdmin||!actor)throw new APIError(403,"admin",null);
+  try{return await api<unknown>(route);}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
+}
+const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"),()=>loadAdminOverview("/api/auth/admin/overview"),()=>loadAdminOverview("/api/messenger/v1/admin/overview"));
 const profileIdentity = setupProfileIdentity(api,()=>void revalidateSession());
 const shortcutSettings=setupDeviceShortcutSettings(accountPanels.shortcuts);
 const voicePreferences=setupVoicePreferencesSettings(accountPanels.voice,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
@@ -278,7 +280,7 @@ const chatPreferences=setupChatPreferences(accountPanels.chat,()=>verifiedSessio
  if(!response.ok)throw Error("chat-unavailable");return response.json();
 });
 const callDevices=setupCallDeviceSettings(accountPanels.devices,()=>undefined);
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onClose:()=>{personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();},onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else personalCLI.open();}});
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onClose:()=>{personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();},onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance")settingsPages.cancelAppearanceTransfer();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else personalCLI.open();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
