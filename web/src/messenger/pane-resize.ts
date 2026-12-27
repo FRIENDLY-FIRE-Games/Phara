@@ -1,3 +1,4 @@
+import {resetLayoutKey} from "../panel-layout-reset.js";
 import type {Session} from "./model.js";
 export type PaneWidths={left:number;right:number};
 const DEFAULTS:PaneWidths={left:240,right:360};
@@ -40,5 +41,5 @@ export function setupMessengerPaneResize(shell:HTMLElement,sidebar:HTMLElement,i
  const observer=new ResizeObserver(update);observer.observe(shell);const visibility=new MutationObserver(update);for(const node of [shell,info,thread,body])visibility.observe(node,{attributes:true,attributeFilter:["hidden","data-voice","data-voice-chat"]});for(const mq of [desktop,infoDesktop,threadDesktop])mq.addEventListener("change",update);
  window.addEventListener("keydown",e=>{if(e.key==="Escape"&&drag){e.preventDefault();stop(false);}},true);
  window.addEventListener("storage",e=>{if(key&&e.key===key&&!drag){preferred=read();apply();}});
- return {setScope(identity?:Session){const next=widthKey(identity);if(next===key)return;stop(false);key=next;preferred=read();apply();}};
+ return {canReset(identity?:Session){return !!key&&key===widthKey(identity);},reset(identity?:Session){return resetLayoutKey(key,widthKey(identity),k=>localStorage.removeItem(k),()=>{stop(false);preferred={...DEFAULTS};apply();});},setScope(identity?:Session){const next=widthKey(identity);if(next===key)return;stop(false);key=next;preferred=read();apply();}};
 }
