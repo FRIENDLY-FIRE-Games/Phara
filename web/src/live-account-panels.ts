@@ -70,6 +70,10 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
     </details>
   </section>
 </section>
+<section id="call-devices-view" class="standalone-view personal-view" hidden><div class="view-heading"><div><h1>Устройства звонка</h1></div></div><section class="surface">
+ <button id="call-devices-refresh" type="button" class="button-quiet" disabled>Показать устройства</button><p id="call-devices-status" role="status" class="muted"></p>
+ <div id="call-device-controls" hidden><label data-settings-search-description="Микрофон текущего звонка">Микрофон<select id="call-device-microphone" disabled></select></label><label>Выход звука<select id="call-device-speaker" disabled></select></label></div>
+ </section></section>
 <section id="chat-preferences-view" class="standalone-view personal-view" hidden>
  <div class="view-heading"><div><h1>Отправка сообщений</h1></div></div><section class="surface">
   <label data-settings-search-description="Отправка сообщения клавишей Enter или перенос строки"><input id="chat-enter-send" type="checkbox" disabled> Enter отправляет сообщение</label>
@@ -102,16 +106,16 @@ const noticeMarkup = `<aside id="client-update-notice" aria-label="Обновл�
             <button id="client-update-later" type="button" class="button-quiet">Позже</button>
           </div>
         </aside>`;
-export type AccountPanel = "profile"|"appearance"|"shortcuts"|"voice"|"security"|"updates"|"chat";
+export type AccountPanel = "profile"|"appearance"|"shortcuts"|"voice"|"security"|"updates"|"chat"|"devices";
 export function installLiveAccountPanels(){
  const template=document.createElement("template");template.innerHTML=panelMarkup;
- const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!,shortcuts=template.content.querySelector<HTMLElement>("#shortcuts-view")!,voice=template.content.querySelector<HTMLElement>("#voice-preferences-view")!,security=template.content.querySelector<HTMLElement>("#security-view")!,updates=template.content.querySelector<HTMLElement>("#updates-view")!,chat=template.content.querySelector<HTMLElement>("#chat-preferences-view")!;
+ const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!,shortcuts=template.content.querySelector<HTMLElement>("#shortcuts-view")!,voice=template.content.querySelector<HTMLElement>("#voice-preferences-view")!,security=template.content.querySelector<HTMLElement>("#security-view")!,updates=template.content.querySelector<HTMLElement>("#updates-view")!,chat=template.content.querySelector<HTMLElement>("#chat-preferences-view")!,devices=template.content.querySelector<HTMLElement>("#call-devices-view")!;
  let privateHost:HTMLElement|undefined;
- for(const [id,panel] of [["profile",profile],["appearance",appearance],["shortcuts",shortcuts],["voice",voice],["security",security],["updates",updates],["chat",chat]] as const){
+ for(const [id,panel] of [["profile",profile],["appearance",appearance],["shortcuts",shortcuts],["voice",voice],["security",security],["updates",updates],["chat",chat],["devices",devices]] as const){
   const slot=document.querySelector<HTMLElement>(`[data-account-panel-slot="${id}"]`);
   if(slot){if(id==="security"||id==="updates")panel.hidden=false;slot.replaceWith(panel);}else{if(!privateHost){privateHost=document.createElement("div");privateHost.hidden=true;document.body.append(privateHost);}privateHost.append(panel);}
  }
- const notice=document.createElement("template");notice.innerHTML=noticeMarkup;document.querySelector("[data-client-update-notice-slot]")!.replaceWith(notice.content);return{profile,appearance,shortcuts,voice,security,updates,chat};
+ const notice=document.createElement("template");notice.innerHTML=noticeMarkup;document.querySelector("[data-client-update-notice-slot]")!.replaceWith(notice.content);return{profile,appearance,shortcuts,voice,security,updates,chat,devices};
 }
 export function paintAccountPanelDetails(email:string,admin:boolean){
  document.querySelector<HTMLElement>("#profile-email")!.textContent=email;

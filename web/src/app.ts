@@ -21,6 +21,7 @@ import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
+import {setupCallDeviceSettings} from "./call-device-settings.js";
 import {setupChatPreferences} from "./chat-preferences-settings.js";
 import { setupClientUpdates } from "./client-updates.js";
 import { setupSettingsPages } from "./settings-pages.js";
@@ -275,7 +276,8 @@ const chatPreferences=setupChatPreferences(accountPanels.chat,()=>verifiedSessio
  const response=await fetch("/api/messenger/v1/session",{credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"X-Phara-Account":String(actor)},signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])});
  if(!response.ok)throw Error("chat-unavailable");return response.json();
 });
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onClose:()=>{personalCLI.cancel();chatPreferences.clear();},onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice")voicePreferences.open();else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else personalCLI.open();}});
+const callDevices=setupCallDeviceSettings(accountPanels.devices,()=>undefined);
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onClose:()=>{personalCLI.cancel();chatPreferences.clear();callDevices.clear();},onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice")voicePreferences.open();else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else personalCLI.open();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
