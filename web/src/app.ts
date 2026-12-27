@@ -27,6 +27,7 @@ import {setupChatPreferences} from "./chat-preferences-settings.js";
 import { setupClientUpdates } from "./client-updates.js";
 import { setupSettingsPages } from "./settings-pages.js";
 import {setupPanelLayoutReset} from "./panel-layout-reset.js";
+import {setupCurrentSessionSettings} from "./current-session-settings.js";
 import { setupSidebarLayout } from "./sidebar-layout.js";
 import { setupNativeShell } from "./native-shell.js";
 import { accountLink } from "./account-link.js";
@@ -135,7 +136,7 @@ function show(view: HTMLElement) {
     serviceLauncher.clear();
     restoringWorkspace = false;
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
-    liveSettings.clear();
+    liveSettings.clear();currentSessionSettings.clear();
     settingsPages.clear();
     shortcutSettings.clear();voicePreferences.clear();inboxPreference.clear();personalCLI.clear();chatPreferences.clear();
     profileIdentity.clear();
@@ -282,7 +283,8 @@ const chatPreferences=setupChatPreferences(accountPanels.chat,()=>verifiedSessio
  if(!response.ok)throw Error("chat-unavailable");return response.json();
 });
 const callDevices=setupCallDeviceSettings(accountPanels.devices,()=>undefined);
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();},onSelect:panel=>{if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance")settingsPages.cancelAppearanceTransfer();if(panel==="profile")profileIdentity.open();else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else personalCLI.open();}});
+const currentSessionSettings=setupCurrentSessionSettings(accountPanels.security,()=>verifiedSession&&!account.hidden?confirmedAccount:undefined,()=>void revalidateSession());
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="security")currentSessionSettings.clear();if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{currentSessionSettings.clear();voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();},onSelect:panel=>{if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security"){personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance")settingsPages.cancelAppearanceTransfer();if(panel==="profile")profileIdentity.open();else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else {personalCLI.open();currentSessionSettings.open();}}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const panelLayoutActor=()=>verifiedSession&&!account.hidden&&account.dataset.activeView!=="launcher"&&account.dataset.activeView!=="system-console"?confirmedAccount:undefined;

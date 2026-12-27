@@ -117,6 +117,11 @@ try {
   await resumed.locator("#client-updates").waitFor();
   assert.equal(await resumed.locator("#space-settings").isVisible(),false);
   assert.equal(await resumed.locator("#admin-settings").isVisible(),false);
+  await closePersonalSettings();
+  const metadataResponse=resumed.waitForResponse(r=>new URL(r.url()).pathname==="/api/auth/personal/current-session"&&r.status()===200);
+  await resumed.locator("#personal-settings-button").click();const sessionModal=resumed.locator("#live-personal-settings");await sessionModal.locator('[data-section="security"]').click();
+  const metadata=await metadataResponse;assert.equal(metadata.headers()["cache-control"],"no-store");const currentSession=await metadata.json();assert.deepEqual(Object.keys(currentSession).sort(),["accountId","asOf","expiresAt"]);assert.equal(metadata.request().headers()["x-phara-account"],String(currentSession.accountId));assert.ok(Date.parse(currentSession.expiresAt)>Date.parse(currentSession.asOf));
+  await sessionModal.locator("#current-session-details").waitFor();assert.equal(await sessionModal.locator("#current-session-expiry").getAttribute("datetime"),currentSession.expiresAt);assert.equal(await sessionModal.locator("#current-session-asof").getAttribute("datetime"),currentSession.asOf);await closePersonalSettings();assert.equal(await resumed.locator("#current-session-expiry").textContent(),"");
   await accountPage("appearance");
   await resumed.locator('input[name="theme"][value="light"]').check();
   assert.equal(await resumed.locator("html").getAttribute("data-theme"),"light");
