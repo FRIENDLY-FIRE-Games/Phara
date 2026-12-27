@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/visualboard"
 )
@@ -359,7 +360,24 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if !errors.Is(e, visualboard.ErrForbidden) {
 		t.Fatal("source team revoke", e)
 	}
-	run(`INSERT INTO phara_team_members(team_id,account_id) VALUES(1,2); DELETE FROM phara_web_sessions WHERE token_hash=$1`, hashToken(token))
+	// Parameterized pgx statements must be separate, retaining the original
+	// atomic fixture transition (restore membership, revoke exact session).
+	e = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, e := tx.Exec(ctx, `INSERT INTO phara_team_members(team_id,account_id) VALUES(1,2)`); e != nil {
+			return e
+		}
+		tag, e := tx.Exec(ctx, `DELETE FROM phara_web_sessions WHERE token_hash=$1`, hashToken(token))
+		if e != nil {
+			return e
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("expected exactly one fixture session revoked")
+		}
+		return nil
+	})
+	if e != nil {
+		t.Fatal("restore membership and revoke exact fixture cookie", e)
+	}
 	_, e = app.applyBoardTeamTransfer(reqForTransfer(2, token), source, destination, q)
 	if !errors.Is(e, errBoardSession) {
 		t.Fatal("session revoke", e)
