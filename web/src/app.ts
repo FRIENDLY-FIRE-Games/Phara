@@ -26,6 +26,7 @@ import {setupCallDeviceSettings} from "./call-device-settings.js";
 import {setupChatPreferences} from "./chat-preferences-settings.js";
 import { setupClientUpdates } from "./client-updates.js";
 import { setupSettingsPages } from "./settings-pages.js";
+import {setupPanelLayoutReset} from "./panel-layout-reset.js";
 import { setupSidebarLayout } from "./sidebar-layout.js";
 import { setupNativeShell } from "./native-shell.js";
 import { accountLink } from "./account-link.js";
@@ -138,7 +139,7 @@ function show(view: HTMLElement) {
     settingsPages.clear();
     shortcutSettings.clear();voicePreferences.clear();inboxPreference.clear();personalCLI.clear();chatPreferences.clear();
     profileIdentity.clear();
-    sidebarLayout.clear();
+    sidebarLayout.clear();panelLayoutReset.clear();
     workspace.identity("");workspace.space();
     workspace.setAdmin(false);
     spaceNavigation.clear();
@@ -280,9 +281,11 @@ const chatPreferences=setupChatPreferences(accountPanels.chat,()=>verifiedSessio
  if(!response.ok)throw Error("chat-unavailable");return response.json();
 });
 const callDevices=setupCallDeviceSettings(accountPanels.devices,()=>undefined);
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();},onSelect:panel=>{if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance")settingsPages.cancelAppearanceTransfer();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else personalCLI.open();}});
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();},onSelect:panel=>{if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance")settingsPages.cancelAppearanceTransfer();if(panel==="profile")profileIdentity.open();else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else personalCLI.open();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
+const panelLayoutActor=()=>verifiedSession&&!account.hidden&&account.dataset.activeView!=="launcher"&&account.dataset.activeView!=="system-console"?confirmedAccount:undefined;
+const panelLayoutReset=setupPanelLayoutReset(accountPanels.appearance,"На этом устройстве: ширина и сворачивание боковой панели командного пространства. Документы, задачи и окно не сбрасываются.",()=>sidebarLayout.canReset(panelLayoutActor()),()=>sidebarLayout.reset(panelLayoutActor()));
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
 const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current),
   (space, doc, current) => openDocumentNotification(account.dataset.activeView as View, space, doc, current), () => nativeShell.refreshUnread());
