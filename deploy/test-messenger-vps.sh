@@ -14,9 +14,40 @@ cat > "$work/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "$MOCK_LOG"
+if [[ $1 == volume ]]; then
+ [[ $2 == inspect && ${MOCK_VOLUME_CASE:-missing} != missing ]] || exit 1
+ name=${!#}; path="/var/lib/docker/volumes/$name/_data"; driver=local; options=null; project=phara
+ case ${MOCK_VOLUME_CASE:-valid} in
+  foreign) project=other;; option) options='{"device":"/foreign"}';; driver) driver=foreign;; noncanonical) path="/var/lib/docker/../docker/volumes/$name/_data";; injected) path="/var/lib/docker,readonly/volumes/$name/_data";; mismatched) [[ $name == *probe ]] && path="/other/volumes/$name/_data";;
+ esac
+ printf '"%s" %s "%s" "%s" "%s"\n' "$driver" "$options" "$name" "$project" "$path"
+ exit 0
+fi
+if [[ $1 == create ]]; then
+ [[ ${MOCK_VOLUME_CASE:-missing} != createfail ]] || exit 1
+ printf '%064d\n' 7
+ exit 0
+fi
+if [[ $1 == container ]]; then
+ [[ $2 == inspect ]]
+ rw=false; [[ ${MOCK_VOLUME_CASE:-} != writable ]] || rw=true
+ source=/var/lib/docker/volumes/phara_messenger-attachment-space-probe/_data
+ [[ ${MOCK_VOLUME_CASE:-} != wrongmount ]] || source=/unexpected
+ printf '[{"Type":"bind","Source":"/var/lib/docker/volumes/phara_messenger-postgres-data/_data","Destination":"/var/lib/postgresql/data","RW":false,"Propagation":"rprivate"},{"Type":"bind","Source":"%s","Destination":"/run/phara-volume-probe","RW":%s,"Propagation":"rprivate"}]\n' "$source" "$rw"
+ exit 0
+fi
+if [[ $1 == start ]]; then
+ [[ ${MOCK_VOLUME_CASE:-} != runfail ]] || exit 1
+ printf 'verified\n'; [[ ${MOCK_VOLUME_CASE:-} != extra ]] || printf 'unexpected\n'
+ exit 0
+fi
+if [[ $1 == rm ]]; then [[ ${MOCK_VOLUME_CASE:-} != removefail ]]; exit; fi
 if [[ $1 == image ]]; then
  if [[ $2 == inspect ]]; then
-  if [[ "$*" == *'org.opencontainers.image.revision'* ]]; then
+  if [[ "$*" == *'.Id'* && "$*" == *'org.opencontainers.image.revision'* ]]; then
+   tag=${!#}; revision="${tag#*:}"; [[ ${MOCK_VOLUME_CASE:-} != imagedrift ]] || revision=wrong
+   printf 'sha256:%064d %s amd64:10001:10001\n' 8 "$revision"
+  elif [[ "$*" == *'org.opencontainers.image.revision'* ]]; then
    tag=${!#}; if [[ ${MOCK_BACKUP_IMAGE_DRIFT:-0} == 1 ]]; then echo wrong;else echo "${tag#*:}";fi
   elif [[ "$*" == *'.Architecture'* ]]; then echo 'amd64:10001:10001'; else echo 'sha256:fixture';fi
  fi
@@ -76,7 +107,7 @@ printf '%s:600\n' "$(id -u)"
 MOCK
  cat > "$work/bin/python3" <<'MOCK'
 #!/usr/bin/env bash
-exec python "$@"
+MSYS2_ARG_CONV_EXCL=/var/lib/docker/volumes/ exec python "$@"
 MOCK
  chmod +x "$work/bin/stat" "$work/bin/python3"
 else
@@ -144,6 +175,28 @@ printf 'PHARA_MESSENGER_ATTACHMENTS_ENABLED=true\n' >> .messenger.env
 : > "$MOCK_LOG"
 if bash deploy/messenger-vps.sh prepare; then exit 1;fi
 ! grep -Eq 'up .*messenger-postgres|run .*messenger-migrate' "$MOCK_LOG"
+# The production probe may not traverse the private Docker data directory.
+# Only two exact, already-existing inspected roots are mounted read-only and
+# an immutable installed image runs with no network or elevated capabilities.
+source deploy/messenger-vps.sh
+: > "$MOCK_LOG"
+MOCK_VOLUME_CASE=valid messenger_attachment_disk_preflight
+grep -q '^create --pull never --network none --read-only --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --memory 64m --memory-swap 64m' "$MOCK_LOG"
+grep -q 'source=/var/lib/docker/volumes/phara_messenger-postgres-data/_data,target=/var/lib/postgresql/data,readonly,bind-recursive=disabled' "$MOCK_LOG"
+grep -q 'source=/var/lib/docker/volumes/phara_messenger-attachment-space-probe/_data,target=/run/phara-volume-probe,readonly,bind-recursive=disabled' "$MOCK_LOG"
+grep -q '^rm --force --volumes ' "$MOCK_LOG"
+! grep -Eq '^create .*--privileged|^create .*--env|^create .*type=volume' "$MOCK_LOG"
+for bad in foreign option driver noncanonical injected mismatched imagedrift; do
+  : > "$MOCK_LOG"
+  if MOCK_VOLUME_CASE="$bad" messenger_attachment_disk_preflight; then exit 1;fi
+  ! grep -q '^create ' "$MOCK_LOG"
+done
+for bad in writable wrongmount runfail extra removefail; do
+  : > "$MOCK_LOG"
+  if MOCK_VOLUME_CASE="$bad" messenger_attachment_disk_preflight; then exit 1;fi
+  grep -q '^rm --force --volumes ' "$MOCK_LOG"
+  if [[ "$bad" == writable || "$bad" == wrongmount ]]; then ! grep -q '^start ' "$MOCK_LOG";fi
+done
 sed -i '/^PHARA_MESSENGER_ATTACHMENTS_ENABLED=/d' .messenger.env
 : > "$MOCK_LOG"
 bash deploy/messenger-vps.sh prepare
