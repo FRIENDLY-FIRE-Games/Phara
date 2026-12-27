@@ -7,7 +7,7 @@ const path=require("node:path");
 function vaultFileSystem(runtime=process.versions,load=require){const api=load(runtime.electron?"original-fs":"node:fs");if(!api?.promises)throw Error("private-ui-cache-filesystem-unavailable");return api.promises;}
 const fs=vaultFileSystem();
 const {randomBytes,randomUUID,createCipheriv,createDecipheriv,createHash}=require("node:crypto");
-const DIRECTORY="private-ui-restoration-v1",FILE="vault-v1.bin",SCHEMA=1;
+const DIRECTORY="private-ui-restoration-v1",FILE="vault-v1.bin",SCHEMA=2;
 const MAX_RECORDS=8,MAX_PLAIN=256*1024,MAX_ENVELOPE=384*1024,MAX_WRAPPED=8192,MAX_PENDING=16,MAX_AGE=24*60*60*1000;
 const MAX_CLOCK_DRIFT=1000,LIVE_AGE=30_000;
 const STAGING=/^\.vault-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
@@ -27,12 +27,12 @@ function windowsSafeStorageProtector(safeStorage,platform=process.platform){
 function clock(p){if(!exact(p,["bootId","wallMs","monoMs"])||!uuid(p.bootId)||!safeInteger(p.wallMs)||!safeInteger(p.monoMs,0))return;return {...p};}
 function elapsed(a,b){if(!a||!b||a.bootId!==b.bootId||b.wallMs<a.wallMs||b.monoMs<a.monoMs)return;const dw=b.wallMs-a.wallMs,dm=b.monoMs-a.monoMs;if(Math.abs(dw-dm)>MAX_CLOCK_DRIFT)return;return Math.max(dw,dm);}
 function authorized(codec,source,key){try{
- const s=source();if(!exact(s,["key","bindingId","sessionBinding","revocationGeneration","permissionGeneration","sessionExpiresAt","previouslyAuthorized","metadataDigest","liveAuthorization","clock"])||!uuid(s.bindingId)||!uuid(s.sessionBinding)||!safeInteger(s.revocationGeneration)||!safeInteger(s.permissionGeneration)||!safeInteger(s.sessionExpiresAt)||s.previouslyAuthorized!==true||!digest(s.metadataDigest))return;
- const bound=codec.validateCacheKey(s.key),id=bound&&codec.cacheKeyID(bound);if(!bound||bound.scope.profile.platform!=="windows"||id!==codec.cacheKeyID(key))return;
- const checked=clock(s.liveAuthorization),now=clock(s.clock),age=elapsed(checked,now);if(age===undefined||age>LIVE_AGE)return;const effective=Math.max(now.wallMs,checked.wallMs+age);if(!safeInteger(effective)||effective>=s.sessionExpiresAt)return;
- return {key:bound,id,scopeId:codec.cacheScopeID(bound.scope),bindingId:s.bindingId,sessionBinding:s.sessionBinding,revocationGeneration:s.revocationGeneration,permissionGeneration:s.permissionGeneration,sessionExpiresAt:s.sessionExpiresAt,metadataDigest:s.metadataDigest,clock:now,effective};
+ const s=source();if(!exact(s,["key","bindingId","sessionBinding","sessionEpoch","permissionEpoch","permissionLineage","sessionExpiresAt","receiptExpiresAt","previouslyAuthorized","metadataDigest","liveAuthorization","clock"])||!uuid(s.bindingId)||!uuid(s.sessionBinding)||!safeInteger(s.sessionEpoch)||!safeInteger(s.permissionEpoch)||!uuid(s.permissionLineage)||!safeInteger(s.receiptExpiresAt)||s.receiptExpiresAt>s.sessionExpiresAt||!safeInteger(s.sessionExpiresAt)||s.previouslyAuthorized!==true||!digest(s.metadataDigest))return;
+ const bound=codec.validateCacheKey(s.key),id=bound&&codec.cacheKeyID(bound);if(!bound||bound.scope.authGeneration!==s.sessionEpoch||bound.scope.profile.platform!=="windows"||id!==codec.cacheKeyID(key))return;
+ const checked=clock(s.liveAuthorization),now=clock(s.clock),age=elapsed(checked,now);if(age===undefined||age>LIVE_AGE)return;const effective=Math.max(now.wallMs,checked.wallMs+age);if(!safeInteger(effective)||effective>=s.receiptExpiresAt)return;
+ return {key:bound,id,scopeId:codec.cacheScopeID(bound.scope),bindingId:s.bindingId,sessionBinding:s.sessionBinding,sessionEpoch:s.sessionEpoch,permissionEpoch:s.permissionEpoch,permissionLineage:s.permissionLineage,sessionExpiresAt:s.sessionExpiresAt,receiptExpiresAt:s.receiptExpiresAt,metadataDigest:s.metadataDigest,clock:now,effective};
 }catch{return;}}
-function sameAuthority(a,b){return !!b&&a.id===b.id&&a.bindingId===b.bindingId&&a.sessionBinding===b.sessionBinding&&a.revocationGeneration===b.revocationGeneration&&a.permissionGeneration===b.permissionGeneration&&a.sessionExpiresAt===b.sessionExpiresAt&&a.metadataDigest===b.metadataDigest&&elapsed(a.clock,b.clock)!==undefined&&b.effective>=a.effective;}
+function sameAuthority(a,b){return !!b&&a.id===b.id&&a.bindingId===b.bindingId&&a.sessionBinding===b.sessionBinding&&a.sessionEpoch===b.sessionEpoch&&a.permissionEpoch===b.permissionEpoch&&a.permissionLineage===b.permissionLineage&&a.receiptExpiresAt===b.receiptExpiresAt&&a.sessionExpiresAt===b.sessionExpiresAt&&a.metadataDigest===b.metadataDigest&&elapsed(a.clock,b.clock)!==undefined&&b.effective>=a.effective;}
 function aad(scopeId){return Buffer.from(JSON.stringify(["phara-private-ui-restoration",SCHEMA,scopeId]),"utf8");}
 async function protect(protector,scopeId,plain){
  if(!await protector.available()||!Buffer.isBuffer(plain)||plain.length>MAX_PLAIN)throw error();const key=randomBytes(32),nonce=randomBytes(12); // fresh data key per atomic vault replacement
@@ -48,12 +48,12 @@ async function unprotect(protector,scopeId,envelope){
 function decodeVault(codec,scopeId,plain){
  const v=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plain));if(!exact(v,["schema","scope","records"])||v.schema!==SCHEMA||codec.cacheScopeID(v.scope)!==scopeId||!Array.isArray(v.records)||v.records.length>MAX_RECORDS)throw error();
  const records=[],seen=new Set();for(const r of v.records){
-  if(!exact(r,["key","sessionBinding","revocationGeneration","permissionGeneration","verifiedAt","expiresAt","sessionExpiresAt","metadataDigest","view"])||!uuid(r.sessionBinding)||!safeInteger(r.revocationGeneration)||!safeInteger(r.permissionGeneration)||!safeInteger(r.verifiedAt)||!safeInteger(r.expiresAt)||!safeInteger(r.sessionExpiresAt)||!digest(r.metadataDigest)||r.expiresAt<=r.verifiedAt||r.expiresAt-r.verifiedAt>MAX_AGE||r.expiresAt>r.sessionExpiresAt)throw error();
+  if(!exact(r,["key","sessionBinding","sessionEpoch","permissionEpoch","permissionLineage","receiptExpiresAt","verifiedAt","expiresAt","sessionExpiresAt","metadataDigest","view"])||!uuid(r.sessionBinding)||!safeInteger(r.sessionEpoch)||!safeInteger(r.permissionEpoch)||!uuid(r.permissionLineage)||!safeInteger(r.receiptExpiresAt)||r.receiptExpiresAt>r.sessionExpiresAt||r.expiresAt>r.receiptExpiresAt||!safeInteger(r.verifiedAt)||!safeInteger(r.expiresAt)||!safeInteger(r.sessionExpiresAt)||!digest(r.metadataDigest)||r.expiresAt<=r.verifiedAt||r.expiresAt-r.verifiedAt>MAX_AGE||r.expiresAt>r.sessionExpiresAt)throw error();
   const key=codec.validateCacheKey(r.key),id=key&&codec.cacheKeyID(key),encoded=codec.encodeUIRestoration(r.view),view=encoded&&codec.decodeUIRestoration(encoded);if(!key||!id||seen.has(id)||codec.cacheScopeID(key.scope)!==scopeId||!view||sha256(encoded)!==r.metadataDigest||!codec.matchesRestore(key,view))throw error();seen.add(id);records.push({...r,key,view});
  }return {schema:SCHEMA,scope:codec.validateCacheScope(v.scope),records};
 }
 function encodeVault(v){const plain=Buffer.from(JSON.stringify(v),"utf8");if(plain.length>MAX_PLAIN){plain.fill(0);return;}return plain;}
-function liveRecord(r,a){return r.sessionBinding===a.sessionBinding&&r.revocationGeneration===a.revocationGeneration&&r.sessionExpiresAt===a.sessionExpiresAt&&r.verifiedAt<=a.effective&&r.expiresAt>a.effective;}
+function liveRecord(r,a){return r.sessionBinding===a.sessionBinding&&r.sessionEpoch===a.sessionEpoch&&r.permissionLineage===a.permissionLineage&&r.permissionEpoch===a.permissionEpoch&&r.receiptExpiresAt===a.receiptExpiresAt&&r.sessionExpiresAt===a.sessionExpiresAt&&r.verifiedAt<=a.effective&&r.expiresAt>a.effective;}
 function samePath(a,b){return process.platform==="win32"?a.toLowerCase()===b.toLowerCase():a===b;}
 // Use exact native integer identity, not rounded JS numbers; fail closed if
 // the filesystem cannot supply a stable file ID. Codes contain no paths/data.
@@ -105,15 +105,15 @@ class WindowsUIRestorationStore {
  async _load(a){const dir=await directoryIdentity(this.directory),bytes=await boundedRead(this.file);if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw pathError("CACHE_DIR_IDENTITY");if(!bytes)return {dir,vault:{schema:SCHEMA,scope:a.key.scope,records:[]}};let plain;try{plain=await unprotect(this.protector,a.scopeId,bytes);return {dir,vault:decodeVault(this.codec,a.scopeId,plain)};}finally{plain?.fill(0);}}
  read(value){return this._operation(value,async(key,first,generation)=>{
   const {vault}=await this._load(first),current=await this._current(key,first,generation),r=vault.records.find(item=>this.codec.cacheKeyID(item.key)===current.id);
-  if(!r||!liveRecord(r,current)||r.permissionGeneration!==current.permissionGeneration||r.metadataDigest!==current.metadataDigest)return;
+  if(!r||!liveRecord(r,current)||r.permissionEpoch!==current.permissionEpoch||r.metadataDigest!==current.metadataDigest)return;
   this._assertCurrent(key,first,generation);return this.codec.validateUIRestoration(r.view);
  },undefined);}
  write(value,metadata){let raw;try{raw=this.codec.encodeUIRestoration(metadata);if(!raw)return Promise.resolve(false);}catch{return Promise.resolve(false);}
   return this._operation(value,async(key,first,generation)=>{
    const view=this.codec.decodeUIRestoration(raw);if(!view||sha256(raw)!==first.metadataDigest||!this.codec.matchesRestore(key,view))return false;
    const {dir,vault}=await this._load(first),current=await this._current(key,first,generation);
-   const expiresAt=Math.min(current.sessionExpiresAt,current.effective+MAX_AGE);if(!safeInteger(expiresAt)||expiresAt<=current.effective)return false;
-   vault.records=vault.records.filter(r=>this.codec.cacheKeyID(r.key)!==current.id&&liveRecord(r,current));vault.records.push({key,sessionBinding:current.sessionBinding,revocationGeneration:current.revocationGeneration,permissionGeneration:current.permissionGeneration,verifiedAt:current.effective,expiresAt,sessionExpiresAt:current.sessionExpiresAt,metadataDigest:current.metadataDigest,view});
+   const expiresAt=Math.min(current.receiptExpiresAt,current.effective+MAX_AGE);if(!safeInteger(expiresAt)||expiresAt<=current.effective)return false;
+   vault.records=vault.records.filter(r=>this.codec.cacheKeyID(r.key)!==current.id&&liveRecord(r,current));vault.records.push({key,sessionBinding:current.sessionBinding,sessionEpoch:current.sessionEpoch,permissionEpoch:current.permissionEpoch,permissionLineage:current.permissionLineage,receiptExpiresAt:current.receiptExpiresAt,verifiedAt:current.effective,expiresAt,sessionExpiresAt:current.sessionExpiresAt,metadataDigest:current.metadataDigest,view});
    while(vault.records.length>MAX_RECORDS)vault.records.shift();let plain=encodeVault(vault);while(!plain&&vault.records.length>1){vault.records.shift();plain=encodeVault(vault);}if(!plain)return false;
    let encrypted;try{encrypted=await protect(this.protector,current.scopeId,plain);}finally{plain.fill(0);}
    const committed=await this._replace(dir,encrypted,key,first,generation);try{await this._current(key,first,generation);this._assertCurrent(key,first,generation);}catch{try{const info=await regular(this.file);if(info&&sameIdentity(info,committed)&&sameIdentity(dir,await directoryIdentity(this.directory)))await fs.unlink(this.file);}catch{/* stale encrypted vault still cannot be read; host purge required */}return false;}return true;

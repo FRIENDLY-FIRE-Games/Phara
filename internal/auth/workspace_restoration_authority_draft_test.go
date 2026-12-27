@@ -118,6 +118,7 @@ func TestWorkspaceRestorationAuthorityDraftFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(string(sql))
+	runWorkspaceProofBridgeFixture(t, s, cookies[4], overview)
 	epoch := func() (string, int64) {
 		t.Helper()
 		var lineage string
