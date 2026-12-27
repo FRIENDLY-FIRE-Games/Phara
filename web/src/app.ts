@@ -206,7 +206,7 @@ const workspace = setupWorkspaceView(view => {
   if (view === "account-settings") clientUpdates.openSettings();
   if (view === "profile") profileIdentity.open();
   if (view === "appearance") settingsPages.openAppearance();
-  if (view === "system-console") settingsPages.openConsole();
+  if (view === "system-console") settingsPages.openConsole();else settingsPages.closeConsole();
   tasks.setActive(view === "tasks");
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
@@ -244,7 +244,7 @@ document.querySelector<HTMLButtonElement>("#services-launcher-button")!.addEvent
     rememberWorkspace();
   });
 });
-const settingsPages = setupSettingsPages();
+const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"));
 const profileIdentity = setupProfileIdentity(api,()=>void revalidateSession());
 const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>account.dataset.activeView!==id,onSelect:panel=>{if(panel==="profile")profileIdentity.open();else settingsPages.openAppearance();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
@@ -431,7 +431,7 @@ async function loadAccount() {
   for (const control of account.querySelectorAll<HTMLElement>("[data-task-feature]")) control.hidden = !tasksEnabled;
   workspace.setTasksEnabled(tasksEnabled);
   workspace.identity(session.email);
-  settingsPages.showAccount(session.email, verifiedAdmin);
+  settingsPages.showAccount(session.email, verifiedAdmin,session.accountId);
   profileIdentity.show(session.email,session.accountId,session.profile);
   sidebarLayout.showAccount(session.email, session.accountId);
   tasks.showAccount(session.email, session.accountId);
@@ -484,7 +484,7 @@ async function loadAccount() {
 async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentLocation, chooseSpace = false, restore?: WorkspaceLocation) {
   const [spaces, recent] = await Promise.all([api<Space[]>("/api/spaces"), spaceNavigation.preferredSpace()]);
   if (spaceView !== state) return;
-  spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
+  settingsPages.consoleMetric("spaces",spaces.length);spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
   const candidate = preferred ?? recent;
   if (chooseSpace) spaceSelect.value = "";
   else if (spaces.some(space => space.id === candidate)) spaceSelect.value = String(candidate);
@@ -512,7 +512,7 @@ async function openTaskFromView(view: View, spaceID: number, taskID: number, com
       const spaces = await api<Space[]>("/api/spaces");
       if (!stillOpen() || state.request !== request) return;
       if (!spaces.some(space => space.id === spaceID && space.role)) throw new Error("library-access");
-      spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
+      settingsPages.consoleMetric("spaces",spaces.length);spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
       spaceNavigation.setSpaces(spaces);
     }
     spaceSelect.value = id;
@@ -536,7 +536,7 @@ async function openDocumentNotification(view: View, spaceID: number, documentID:
       const spaces = await api<Space[]>("/api/spaces");
       if (!stillOpen() || state.request !== request) return;
       if (!spaces.some(space => space.id === spaceID && space.role)) throw new Error("library-access");
-      spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
+      settingsPages.consoleMetric("spaces",spaces.length);spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
       spaceNavigation.setSpaces(spaces);
     }
     spaceSelect.value = id; library.clear();
@@ -705,7 +705,7 @@ onSubmit(spaceOwnerTOTP, async (data) => {
 async function loadTeams(state: TeamView, preferredTeam?: number) {
   const teams = await api<Team[]>("teams");
   if (teamView !== state) return;
-  state.teams = teams;
+  state.teams = teams;settingsPages.consoleMetric("teams",teams.length);
   teamSelect.replaceChildren(...teams.map(team => new Option(team.name, String(team.id))));
   if (teams.some(team => team.id === preferredTeam)) teamSelect.value = String(preferredTeam);
   teamPicker.hidden = teams.length === 0;
@@ -792,7 +792,7 @@ async function loadSessionSettings() {
   submit.disabled = true;
   try {
     const result = await api<{ rememberDays: number }>("admin/session-settings");
-    rememberDays.value = String(result.rememberDays);
+    rememberDays.value = String(result.rememberDays);settingsPages.consoleMetric("rememberDays",result.rememberDays);
     submit.disabled = false;
   } catch (error) {
     showError(error, "Не удалось загрузить настройки входа.");
@@ -804,7 +804,7 @@ async function loadDomains() {
   submit.disabled = true;
   try {
     const result = await api<{ domains: string[] }>("admin/registration-domains");
-    domainsInput.value = result.domains.join("\n");
+    domainsInput.value = result.domains.join("\n");settingsPages.consoleMetric("domains",result.domains.length);
     submit.disabled = false;
   } catch (error) {
     showError(error, "Не удалось загрузить список доменов.");
@@ -823,14 +823,14 @@ async function showLogin() {
 
 onSubmit(sessionSettings, async (data) => {
   const result = await api<{ rememberDays: number }>("admin/session-settings", { rememberDays: Number(data.get("rememberDays")) }, "PUT");
-  rememberDays.value = String(result.rememberDays);
+  rememberDays.value = String(result.rememberDays);settingsPages.consoleMetric("rememberDays",result.rememberDays);
   message.textContent = "Срок сохранения входа обновлён.";
 }, "Не удалось сохранить настройки входа.", false);
 
 onSubmit(domains, async (data) => {
   const values = String(data.get("domains")).split(/\r?\n/).map(value => value.trim()).filter(Boolean);
   const result = await api<{ domains: string[] }>("admin/registration-domains", { domains: values }, "PUT");
-  domainsInput.value = result.domains.join("\n");
+  domainsInput.value = result.domains.join("\n");settingsPages.consoleMetric("domains",result.domains.length);
   message.textContent = "Домены регистрации сохранены.";
 }, "Не удалось сохранить домены.", false);
 

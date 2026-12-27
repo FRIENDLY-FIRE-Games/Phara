@@ -850,23 +850,49 @@
                   <aside class="console-navigation" aria-label="Навигация системной консоли">
                     <button class="console-back button-quiet" type="button" data-open-view="launcher"><span aria-hidden="true">←</span> Вернуться в Phara</button>
                     <h2 class="console-brand">Системная консоль</h2>
-                    <nav aria-label="Настройки сервиса">
-                      <div class="console-nav-group"><h3>Пользователи</h3>
-                        <button type="button" data-console-section="invite" aria-controls="console-invite">Приглашения</button>
-                        <button type="button" data-console-section="teams" aria-controls="console-teams">Команды</button>
-                      </div>
-                      <div class="console-nav-group"><h3>Доступ и безопасность</h3>
-                        <button type="button" data-console-section="sessions" aria-current="page" aria-controls="console-sessions">Вход и сеансы</button>
-                        <button type="button" data-console-section="domains" aria-controls="console-domains">Домены регистрации</button>
-                        <button type="button" data-console-section="service-accounts" aria-controls="console-service-accounts">Служебные записи</button>
-                      </div>
-                      <div class="console-nav-group"><h3>Мониторинг</h3>
-                        <button type="button" data-console-section="audit" aria-controls="console-audit">Журнал аудита</button>
-                      </div>
+                    <input id="console-search" type="search" role="combobox" aria-label="Поиск настроек сервера" placeholder="Поиск настроек" autocomplete="off" maxlength="160" aria-autocomplete="list" aria-expanded="false" aria-controls="console-search-results">
+                    <div id="console-search-results" role="listbox" aria-label="Результаты поиска" hidden></div>
+                    <p id="console-search-empty" role="status" hidden>Ничего не найдено.</p>
+                    <nav id="console-nav" aria-label="Настройки сервера">
+                      <button class="console-overview-button" type="button" data-console-section="overview" aria-controls="console-overview" aria-current="page"><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Обзор</button>
+                      <details class="console-nav-group" open><summary><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 19v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 5"/></svg> Пользователи</summary>
+                        <div class="console-nav-items">
+                          <button type="button" data-console-section="invite" aria-controls="console-invite">Приглашения</button>
+                          <button type="button" data-console-section="teams" aria-controls="console-teams">Команды</button>
+                        </div>
+                      </details>
+                      <details class="console-nav-group" open><summary><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6zM9 12l2 2 4-5"/></svg> Вход и безопасность</summary>
+                        <div class="console-nav-items">
+                          <button type="button" data-console-section="sessions" aria-controls="console-sessions">Вход и сеансы</button>
+                          <button type="button" data-console-section="domains" aria-controls="console-domains">Домены регистрации</button>
+                          <button type="button" data-console-section="service-accounts" aria-controls="console-service-accounts">Служебные записи</button>
+                        </div>
+                      </details>
+                      <details class="console-nav-group" open><summary><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 13h4l3-7 4 12 3-5h4"/></svg> Мониторинг</summary>
+                        <div class="console-nav-items">
+                          <button type="button" data-console-section="audit" aria-controls="console-audit">Журнал аудита</button>
+                        </div>
+                      </details>
                     </nav>
                   </aside>
                   <div class="console-content" aria-label="Параметры сервиса">
-                    <section class="surface console-panel" id="console-sessions" data-console-panel="sessions" aria-labelledby="console-sessions-title">
+                    <section class="console-panel" id="console-overview" data-console-panel="overview" aria-labelledby="console-overview-title" hidden>
+                      <div class="section-heading"><h1 id="console-overview-title">Обзор</h1><button id="console-overview-refresh" class="button-quiet" type="button" aria-label="Обновить состояние сервисов" title="Обновить состояние сервисов"><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
+                      <h2>Текущие данные</h2>
+                      <dl class="console-metrics" aria-label="Сводка текущих данных">
+                        <div hidden data-console-metric="spaces"><dt>Пространства</dt><dd></dd></div>
+                        <div hidden data-console-metric="teams"><dt>Команды</dt><dd></dd></div>
+                        <div hidden data-console-metric="domains"><dt>Домены регистрации в настройках</dt><dd></dd></div>
+                        <div hidden data-console-metric="rememberDays"><dt>Запоминание входа, дней</dt><dd></dd></div>
+                      </dl>
+                      <h2>Доступность сервисов</h2>
+                      <dl class="console-service-status" aria-label="Доступность сервисов по реестру">
+                        <div hidden data-console-service="workspace"><dt>Пространство команды</dt><dd></dd></div>
+                        <div hidden data-console-service="messenger"><dt>Мессенджер</dt><dd></dd></div>
+                      </dl>
+                      <p id="console-overview-status" class="muted" role="status"></p>
+                    </section>
+                    <section class="surface console-panel" id="console-sessions" data-console-panel="sessions" aria-labelledby="console-sessions-title" hidden>
                       <h1 id="console-sessions-title">Вход и сеансы</h1>
                     <form id="session-settings">
                       <label>Срок «Запомнить меня» (дней) <input name="rememberDays" type="number" min="1" max="365" step="1" required></label>

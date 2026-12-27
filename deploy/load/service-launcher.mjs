@@ -6,7 +6,7 @@ import { chromium } from "playwright-core";
 const dist=process.env.PHARA_MESSENGER_STATIC_DIST;
 if(!dist || process.env.PHARA_LOCAL_SYNTHETIC!=="1")throw Error("launcher browser test requires explicit static synthetic fixture");
 const origin="https://launcher-fixture.test",tab="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-const service={id:"messenger",route:"/messenger/",enabled:true,availability:"available",capabilities:["platform-session-v1","webhook-v1"]};
+const workspaceService={id:"workspace",route:"/",enabled:true,availability:"available",capabilities:["workspace-v1"]};const service={id:"messenger",route:"/messenger/",enabled:true,availability:"available",capabilities:["platform-session-v1","webhook-v1"]};
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
 async function open(accountId,viewport={width:1280,height:850},native=false){
   let mode="disabled",signedIn=true,platformMode="verified",currentProfile={id:accountId,email:`fixture${accountId}@example.invalid`,displayName:"Fixture",handle:"fixture",avatarRevision:0,version:1};const observed=[],errors=[];
@@ -23,12 +23,15 @@ async function open(accountId,viewport={width:1280,height:850},native=false){
       assert.equal(observed.at(-1),String(accountId));
       if(!signedIn||mode==="auth")return reply({error:"platform-session"},401);
       if(mode==="offline")return reply({error:"platform-unavailable"},503);
-      if(mode==="malformed")return reply({services:[{...service,route:"https://other.invalid/messenger/"}]});
-      return reply({services:[{...service,enabled:mode!=="disabled",availability:mode}]});
+      if(mode==="malformed")return reply({services:[workspaceService,{...service,route:"https://other.invalid/messenger/"}]});
+      return reply({services:[workspaceService,{...service,enabled:mode!=="disabled",availability:mode}]});
     }
     if(path==="/api/auth/profile"){assert.equal(request.headers()["x-phara-account"],String(accountId));if(!signedIn)return reply({error:"auth"},401);if(request.method()==="PUT"){const data=request.postDataJSON();assert.equal(data.version,currentProfile.version);assert.equal(typeof data.displayName,"string");currentProfile={...currentProfile,displayName:data.displayName,handle:data.handle,version:currentProfile.version+1};}return reply(currentProfile);}
     if(path==="/api/auth/navigation")return reply({visibleTabs:["overview","documents","tasks"],recentSpaces:[]});
-    if(path==="/api/spaces")return reply(accountId===8?[{id:2,name:"Fixture owned space",role:"owner"}]:[]);if(path==="/api/auth/teams")return reply([]);
+    if(path==="/api/spaces")return reply(accountId===8?[{id:2,name:"Fixture owned space",role:"owner"}]:[{id:1,name:"Fixture workspace",role:"owner"},{id:2,name:"Fixture workspace two",role:"owner"}]);
+    if(path==="/api/auth/teams")return reply(accountId===7?[{id:1,name:"Fixture team",canManage:false}]:[]);
+    if(path==="/api/auth/admin/registration-domains")return accountId===7?reply({domains:["fixture.invalid"]}):reply({error:"forbidden"},403);
+    if(path==="/api/auth/admin/session-settings")return accountId===7?reply({rememberDays:30}):reply({error:"forbidden"},403);
     if(path==="/api/auth/registration")return reply({enabled:false});
     if(path==="/api/content-notifications")return reply({unread:0,notifications:[],items:[]});
     if(path==="/api/messenger/v1/session")return signedIn?reply({accountId,serverScope:"00000000-0000-4000-8000-000000000010",platformAdmin:accountId===7,capabilities:[]}):reply({error:"messenger-session"},401);
@@ -73,7 +76,20 @@ try{
   assert.equal(await first.page.locator("#app-rail").isVisible(),false);assert.equal(new URL(first.page.url()).searchParams.get("service"),"system-console");
   assert.equal(new URL(first.page.url()).searchParams.get("nativeInstance"),tab);
   await first.page.waitForFunction(()=>window.__contexts.at(-1)?.service==="system-console"&&window.__contexts.at(-1)?.signedIn&&!window.__contexts.at(-1)?.spaceId);
-  await first.page.reload();await first.page.locator("#system-console-view:not([hidden])").waitFor();assert.equal(new URL(first.page.url()).searchParams.get("service"),"system-console");
+  await first.page.locator("#console-overview:not([hidden])").waitFor();
+  assert.equal(await first.page.locator("[data-console-panel]:not([hidden])").count(),1);
+  for(const [metric,value] of [["spaces","2"],["teams","1"],["domains","1"],["rememberDays","30"]]){const observed=first.page.locator(`[data-console-metric="${metric}"]:not([hidden]) dd`);await observed.waitFor();assert.equal(await observed.textContent(),value);}
+  await first.page.locator('[data-console-service="messenger"]:not([hidden]) dd[data-availability="available"]').waitFor();
+  first.mode("malformed");await first.page.locator("#console-overview-refresh").click();await first.page.locator("#console-overview-refresh:not([disabled])").waitFor();assert.equal(await first.page.locator('[data-console-service="messenger"]').isVisible(),false);assert.equal(await first.page.locator('[data-console-service="workspace"]').isVisible(),true);first.mode("available");
+  const sessions=first.page.locator('[data-console-section="sessions"]'),group=first.page.locator(".console-nav-group").filter({has:sessions});
+  await group.locator("summary").click();assert.equal(await sessions.isVisible(),false);
+  const search=first.page.locator("#console-search");await search.fill("запомнить дни");await search.press("Enter");
+  await first.page.locator("#console-sessions:not([hidden])").waitFor();await first.page.waitForFunction(()=>document.activeElement?.getAttribute("name")==="rememberDays"&&document.activeElement?.closest("label")?.classList.contains("console-jump-highlight"));
+  assert.equal(await sessions.getAttribute("aria-current"),"page");assert.equal(await sessions.isVisible(),true);
+  await first.page.reload();await first.page.locator("#console-sessions:not([hidden])").waitFor();assert.equal(new URL(first.page.url()).searchParams.get("service"),"system-console");
+  await first.page.setViewportSize({width:390,height:844});await first.page.locator('[data-console-section="overview"]').click();await first.page.locator("#console-overview:not([hidden])").waitFor();assert.ok(await first.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+  await search.fill("несуществующий параметр");await first.page.locator("#console-search-empty:not([hidden])").waitFor();await search.press("Escape");assert.equal(await first.page.locator("#console-search-results").isVisible(),false);
+  await first.page.setViewportSize({width:1280,height:850});
   await first.page.locator(".console-back").click();await first.page.locator("#service-launcher:not([hidden])").waitFor();await first.ready(true);
   await first.tile.click();await first.page.locator("#messenger-shell:not([hidden])").waitFor();
   // Optional platform lookup failure must never expose an unverified console
