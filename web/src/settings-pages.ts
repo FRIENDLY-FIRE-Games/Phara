@@ -1,3 +1,4 @@
+import {setupAppearancePortability} from "./appearance-portability-settings.js";
 import {setupListDensitySettings} from "./list-density-settings.js";
 import {setupAccentColorSettings} from "./accent-settings.js";
 import {setupConsoleNavigation} from "./console-navigation.js";
@@ -18,6 +19,7 @@ export function setupSettingsPages(loadRegistry:()=>Promise<unknown>,loadAggrega
   const consoleTeams = element("console-teams");
   const unavailable = element("space-settings-unavailable");
   const appearance=setupAppearanceSettings(element("appearance-view")),motion=setupReducedMotionSettings(element("appearance-view")),contentText=setupContentTextSettings(element("appearance-view")),accentSettings=setupAccentColorSettings(element("appearance-view")),densitySettings=setupListDensitySettings(element("appearance-view"));
+  const portable=setupAppearancePortability(element("appearance-view"),{theme:appearance,reducedMotion:motion,contentTextSize:contentText,accentColor:accentSettings,listDensity:densitySettings});
   let admin=false;
   return {
     showAccount(accountEmail: string, isAdmin: boolean,accountId?:number) {
@@ -28,13 +30,14 @@ export function setupSettingsPages(loadRegistry:()=>Promise<unknown>,loadAggrega
       teams.classList.toggle("surface", !admin);
       teamsSlot.hidden = admin;
       paintAccountPanelDetails(accountEmail,admin);
-      appearance.show(accountId);motion.show(accountId);contentText.show(accountId);accentSettings.show(accountId);densitySettings.show(accountId);
+      appearance.show(accountId);motion.show(accountId);contentText.show(accountId);accentSettings.show(accountId);densitySettings.show(accountId);portable.show(accountId);
       consoleNav.showAccount(admin,accountId);
     },
     openConsole() { consoleNav.open(); },
     closeConsole() { consoleNav.close(); },
     consoleMetric:consoleNav.metric,
-    openAppearance() { appearance.open();motion.open();contentText.open();accentSettings.open();densitySettings.open(); },
+    openAppearance() { appearance.open();motion.open();contentText.open();accentSettings.open();densitySettings.open();portable.open(); },
+    cancelAppearanceTransfer(){portable.cancelTransfer();},
     setSpace(canManage: boolean, loading = false) {
       unavailable.hidden = canManage;
       unavailable.textContent = loading ? "Загружаем настройки пространства…" : "Нет доступных настроек выбранного пространства.";
@@ -47,7 +50,7 @@ export function setupSettingsPages(loadRegistry:()=>Promise<unknown>,loadAggrega
       teamsSlot.hidden = false;
       teams.classList.add("surface");
       consoleNav.clear();
-      appearance.clear();motion.clear();contentText.clear();accentSettings.clear();densitySettings.clear();
+      appearance.clear();motion.clear();contentText.clear();accentSettings.clear();densitySettings.clear();portable.clear();
       paintAccountPanelDetails("",false);
     },
   };
