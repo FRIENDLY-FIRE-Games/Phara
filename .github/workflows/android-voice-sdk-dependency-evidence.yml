@@ -1,0 +1,30 @@
+name: Phara Android voice SDK dependency evidence (hosted, isolated)
+on:
+  pull_request:
+    branches: [main]
+    paths: ['clients/android/voice-experimental/provenance/sdk-publisher-proof-candidate.json', 'clients/android/voice-experimental/provenance/verify-sdk-publisher-subset.py', 'clients/android/voice-experimental/provenance/test-verify-sdk-publisher-subset.py', '.github/workflows/android-voice-sdk-dependency-evidence.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-sdk-publisher-evidence:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Validate exact SDK evidence subset and rejection tests
+        run: |
+          python3 -B clients/android/voice-experimental/provenance/test-verify-sdk-publisher-subset.py
+          python3 -B clients/android/voice-experimental/provenance/verify-sdk-publisher-subset.py --validate-only
+      - name: Verify fixed strong signatures and separate official legacy byte proof (never execute artifacts)
+        run: python3 -B clients/android/voice-experimental/provenance/verify-sdk-publisher-subset.py "$RUNNER_TEMP/phara-voice-sdk-dependency-evidence.json"
+      - name: Upload evidence JSON only (not binaries or keyrings)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-voice-sdk-dependency-evidence
+          path: ${{ runner.temp }}/phara-voice-sdk-dependency-evidence.json
+          if-no-files-found: error
+          retention-days: 7
