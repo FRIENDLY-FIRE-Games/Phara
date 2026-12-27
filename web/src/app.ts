@@ -659,7 +659,7 @@ function setWarmSpaces(state:SpaceView,spaces:Space[]){
   state.spaces=spaces;const id=spaceSelect.value;spaceSelect.replaceChildren(...spaces.map(space=>new Option(space.name,String(space.id))));spaceSelect.value=id;spaceNavigation.setSpaces(spaces);
 }
 function revokeMountedSpace(state:SpaceView,id:string){
-  mountedRefresh.cancel();state.request++;navigationSelection++;clearMountedSpace(state);
+  mountedRefresh.cancel();state.request++;navigationSelection++;library.revokeAuthority();clearMountedSpace(state);
   state.selected=undefined;settingsPages.consoleMetric("spaces",undefined);setWarmSpaces(state,(state.spaces??[]).filter(s=>String(s.id)!==id));spaceSelect.value="";spaceNavigation.selected();
   if(["overview","documents","tasks","settings","search"].includes(account.dataset.activeView??""))workspace.open("spaces-directory");
   message.textContent="Доступ к пространству изменился. Выберите доступное пространство.";rememberWorkspace();
@@ -675,7 +675,7 @@ async function refreshMountedSpace(state:SpaceView,preferredTeam="",explicitSett
       if(detail.role!==state.role||Boolean(detail.settings)!==Boolean(state.settings)){
         // Clear all data belonging to the former privilege before mounting the
         // newly authorized scope, without waiting for any secondary response.
-        mountedRefresh.cancel();state.request++;navigationSelection++;clearMountedSpace(state);setWarmSpaces(state,(state.spaces??[]).map(space=>String(space.id)===id?{id:detail.id,name:detail.name,emoji:detail.emoji,role:detail.role,canManage:detail.canManage}:space));applySpaceDetail(state,detail,preferredTeam);
+        mountedRefresh.cancel();state.request++;navigationSelection++;if(state.role==="editor"&&detail.role!=="editor")library.revokeAuthority();clearMountedSpace(state);setWarmSpaces(state,(state.spaces??[]).map(space=>String(space.id)===id?{id:detail.id,name:detail.name,emoji:detail.emoji,role:detail.role,canManage:detail.canManage}:space));applySpaceDetail(state,detail,preferredTeam);
         if(!detail.role&&["overview","documents","tasks","search"].includes(account.dataset.activeView??""))workspace.open("settings");
         authorized=Boolean(detail.role);return false;
       }

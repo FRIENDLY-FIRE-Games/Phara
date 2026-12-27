@@ -274,13 +274,22 @@ try {
     await manager(a.page, "DELETE", memberRoute + "/" + bID);
     removed = true;
     await b.context.setOffline(false);
-    await b.page.locator("#document-status").filter({ hasText: "Право редактирования отозвано." }).waitFor();
-    await b.page.locator(content + '[contenteditable="false"]').waitFor();
+    // Removing the only team grant removes reading as well as writing. The
+    // mounted private document must disappear, even if the scope authority
+    // response arrives before the collaboration sync sees its denial.
+    await b.page.locator("#spaces-directory:not([hidden])").waitFor();
+    assert.equal(await b.page.locator(content).count(),0);
+    assert.equal((await b.page.request.get(origin+"/api/spaces/1")).status(),404);
+    const retained=await b.page.evaluate(prefix=>Object.keys(localStorage).filter(key=>key.startsWith(prefix)).map(key=>{const value=JSON.parse(localStorage.getItem(key));return {confirmed:value.confirm===true,hasUpdate:typeof value.update==="string"&&value.update.length>0};}),"phara-collaboration:"+encodeURIComponent(editors[1].email)+":/api/spaces/1/documents/20:");
+    assert.ok(retained.some(copy=>copy.confirmed&&copy.hasUpdate),"revoked device update must require explicit confirmation");
     await lacks(a.page, "RevokedLocalMarker");
     await manager(a.page, "PUT", memberRoute, { email: editors[1].email });
     removed = false;
+    const authority=await b.page.request.get(origin+"/api/spaces/1");assert.equal(authority.status(),200);assert.equal((await authority.json()).role,"editor");
+    const detail=await b.page.request.get(route(20));assert.equal(detail.status(),200);assert.equal((await detail.json()).canEdit,true);
+    await open(b.page,20,false);
     await b.page.locator("#recover-collaboration").waitFor();
-    await lacks(a.page, "RevokedLocalMarker");
+    await lacks(a.page, "RevokedLocalMarker");await lacks(b.page,"RevokedLocalMarker");
     assert.equal(await b.page.locator(content).getAttribute("contenteditable"), "false");
     await b.page.locator("#recover-collaboration").click();
     await saved(b.page);

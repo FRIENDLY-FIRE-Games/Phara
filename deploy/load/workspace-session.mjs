@@ -67,7 +67,9 @@ try{
  // binding after the cookie changed. The real server rejects the mismatch.
  // Hold the new unbound session proof: the previous private DOM must already
  // be gone, and only the verified different actor may re-enter.
- const boundCtx=await context(editor),boundPage=await boundCtx.newPage();await open(boundPage);await boundPage.locator('button[data-view="tasks"]').click();await boundPage.locator("#task-refresh").waitFor();
+ const boundCtx=await context(editor),boundPage=await boundCtx.newPage();boundPage.setDefaultTimeout(20000);
+ await open(boundPage);await boundPage.locator('button[data-view="tasks"]').click();await boundPage.locator("#task-area:not([hidden])").waitFor();
+ await boundPage.waitForFunction(()=>{const refresh=document.querySelector("#task-refresh");return refresh&&!refresh.disabled&&!refresh.hidden&&document.querySelector("#space-select")?.value==="1";});
  let releaseBefore,oldProof,releaseAfter,newProof,sessionAttempts=0,oldAccount;
  const beforeHeld=new Promise(r=>releaseBefore=r),beforeSeen=new Promise(r=>oldProof=r),afterHeld=new Promise(r=>releaseAfter=r),afterSeen=new Promise(r=>newProof=r);
  await boundPage.route(sessionURL,async route=>{
@@ -78,9 +80,43 @@ try{
   await route.fulfill({response}).catch(()=>{});
  });
  await triggerWarm(boundPage,beforeSeen);
- await boundCtx.addCookies([{name:"phara_session",value:reader.token,url:origin,httpOnly:true,sameSite:"Strict"}]);
- const boundDenied=boundPage.waitForResponse(r=>new URL(r.url()).pathname==="/api/spaces/1/tasks"&&r.status()===401&&r.request().headers()["x-phara-account"]===String(oldAccount));
- await boundPage.locator("#task-refresh").click();await boundDenied;await afterSeen;
+ // refreshTasks requests the task page and view catalog concurrently. Either
+ // exact GET may be rejected first and scrub the UI before the other response.
+ // Forward a real request and preserve its actual server response; never
+ // manufacture a 401 or supply a replacement cookie/account header.
+ const taskReads=new Set(["/api/spaces/1/tasks","/api/spaces/1/task-views"]);
+ const taskRead=url=>url.origin===origin&&taskReads.has(url.pathname);
+ let resolveDenied,rejectDenied,armed=false,claimed=false;
+ const boundDenied=new Promise((resolve,reject)=>{resolveDenied=resolve;rejectDenied=reject;});
+ const requestEvidence=[];
+ boundPage.on("response",response=>{const url=new URL(response.url());if(new Set([...taskReads,"/api/auth/session"]).has(url.pathname)&&url.origin===origin)requestEvidence.push([url.pathname,response.status()]);});
+ await boundPage.route(taskRead,async route=>{
+  if(!armed||claimed){await route.continue().catch(()=>{});return;}
+  claimed=true;
+  try{
+   const request=route.request(),headers=await request.allHeaders();
+   assert.equal(request.method(),"GET");assert.equal(headers["x-phara-account"],String(oldAccount),"actual mounted request keeps previous account binding");
+   const cookie=(headers.cookie??"").split(";").map(value=>value.trim());
+   assert.ok(cookie.includes("phara_session="+reader.token)&&!cookie.includes("phara_session="+editor.token),"actual mounted request carries the reader cookie, not editor cookie");
+   const response=await route.fetch({maxRedirects:0});
+   assert.equal(response.status(),401,"real server rejects mismatched account binding");
+   console.log("PASS real bound read rejected",new URL(request.url()).pathname);
+   // The other concurrent read may race, but the verified response reaches
+   // the actual application when its request remains live.
+   await route.fulfill({response}).catch(()=>{});
+   resolveDenied();
+  }catch(error){rejectDenied(error);await route.abort().catch(()=>{});}
+ });
+ await boundCtx.addCookies([{name:"phara_session",value:reader.token,url:origin,httpOnly:true,sameSite:"Strict"}]);armed=true;
+ let deadline;
+ const bounded=new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error("bound read/proof timeout: "+JSON.stringify(requestEvidence.slice(-20)))),20000);});
+ try{
+  // Dispatch the same actual refresh control after confirming it is enabled;
+  // no auto-action wait that allows an unrelated late refresh to race the click.
+  const clicked=await boundPage.evaluate(()=>{const refresh=document.querySelector("#task-refresh");if(!refresh||refresh.disabled||refresh.hidden)return false;refresh.click();return true;});
+  assert.equal(clicked,true,"mounted task refresh remained enabled");
+  await Promise.race([boundDenied,bounded]);await Promise.race([afterSeen,bounded]);
+ }finally{clearTimeout(deadline);}
  await boundPage.locator("#login").waitFor();assert.equal(await boundPage.locator("#account").isVisible(),false);assert.equal(await boundPage.locator("#account-email").textContent(),"");
  releaseBefore();releaseAfter();
  await boundPage.waitForFunction(email=>document.querySelector("#account-email").textContent===email&&!document.querySelector("#account").hidden,reader.email);
