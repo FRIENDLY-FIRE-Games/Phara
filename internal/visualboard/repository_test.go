@@ -288,6 +288,7 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	wantErr(t, err, ErrConflict)
 	t.Run("persistent presentation", func(t *testing.T) { testHostedPresentation(t, ctx, pool, repo, b, s, other) })
 	t.Run("transaction transform fence", func(t *testing.T) { testHostedTransformFence(t, ctx, pool, repo, b, s, other) })
+	t.Run("live HTTP admission", func(t *testing.T) { testHostedLiveHTTP(t, ctx, pool, repo, b, s, other) })
 	exec(`UPDATE fixture_members SET role='reader' WHERE space_id=1 AND account_id=1`)
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrForbidden)

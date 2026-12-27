@@ -287,3 +287,61 @@ must produce no ACK or revision increment and release the mutex for exact retry.
 It also tests wrong connection, no fence on first-time write, closed alternate
 write paths, expired lease receipt replay, revocation and newly admitted exact
 recovery. Tests are synthetic database only, not a production deployment.
+
+
+### Isolated live HTTP draft transport (polling, not WebSocket)
+
+`internal/visualboard/live_http.go` provides an explicit, single-board,
+server/generation-bound POST handler; `internal/auth/board_live.go` is a private
+factory that uses the existing real `requireAccount`, exact cookie token hash,
+`boardRepository` transaction authorizer and current workspace membership.
+Neither factory is registered in `Service.Register`; no public route, feature
+enable, migration or secret is introduced. Test mux is the only registration.
+Exact configured HTTPS Origin is mandatory (one header), no bearer credentials,
+query parameters or client-supplied account/session/role; strict bounded JSON
+rejects duplicate/unknown fields and malformed numeric identities. Session
+hash is stored only in the bounded server registry, never sent; random logical
+connection ID is bound to the exact authenticated account/session/client and
+participant. It is not a bearer token. A retry of join reuses that active
+connection; leave cancels; 30s presence TTL and authenticated poll expiry sweep
+remove abandoned ones. Receipt retry uses the current joined identity, not an
+old transient connection.
+
+This is real HTTP request/response semantics with no push queue: at most 30
+logical participants, 4 per account, 8 simultaneous requests, one in-flight
+request per connection, 50ms per-connection minimum interval, 600/s aggregate
+bucket with burst 60, 128KiB request and 64KiB response. Busy/rate-limited
+requests get 429 instead of accumulating unbounded work. Presence/heartbeat
+uses monotonic sequence and at most 32 selected IDs; duplicate heartbeat does
+not prolong the hub or registry TTL. Acquire/renew/release use existing
+fences; apply delegates to `ApplyTransform` and returns only a verified receipt.
+No long-lived WebSocket, server broadcast, reconnect push, CRDT or media claim.
+
+Before each transient decision, the actual workspace/policy and board row are
+locked in the same order as the fenced repository. Every bounded current peer
+is rechecked for live session/account/space role independently: revoke removes
+peer and lease before the next permitted presence snapshot, read-only downgrade
+releases edit lease while retaining View. The caller also receives the existing
+transaction-authorized viewer, not a peer snapshot role. Peer reads avoid
+locking other account rows out of order. Transport's map lock is never held
+across database/hub calls. Failed DB decision disconnects transient identity
+where needed; no ack on failure. The single-board polling prototype serializes
+transient DB decisions on the board row and revalidates the live graph; do not
+claim efficient 30-client realtime performance from this stage. Future
+production needs proactive auth/session revoke integration, WebSocket bounded
+broadcast/backpressure or measured polling, indexed immutable graph and peer
+projection cache with correct invalidation, shared authority across **all**
+write paths, actual Auth/DB deployment/recovery gates and load acceptance.
+
+Hosted repository fixture mounts the draft handler on an isolated in-process
+HTTP mux with synthetic authenticated session records and actual PostgreSQL
+workspace authorization/transactions. It verifies exact origin, two distinct
+participants, same-session join replay, connection/identity impersonation,
+rate limit, live cursor, conflicting leases, an actual blocked deferred COMMIT
+with concurrent duplicate rejected 429, exact lost-response receipt retry
+committed once, silent account/session deactivation redacted from another
+participant's poll, lease reassignment, reader downgrade/expiry and no old
+session rejoin. This is not a real user session, socket, production server or
+actual WebSocket test. Existing production session adapter is reused by the
+unregistered factory and must separately pass full real auth integration
+before promotion.
