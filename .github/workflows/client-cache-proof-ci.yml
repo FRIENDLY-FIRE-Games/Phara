@@ -12,6 +12,7 @@ on:
       - 'internal/auth/workspace_restoration*.go'
       - 'internal/auth/private_task_snapshot*.go'
       - 'internal/auth/private_document_snapshot*.go'
+      - 'internal/messenger/private_message*.go'
       - 'internal/auth/testdata/private_document_snapshot_receipt_fixture.sql'
       - 'internal/auth/private_task_live_provider_fixture_test.go'
       - 'internal/auth/testdata/private_task_snapshot_receipt_fixture.sql'
@@ -37,6 +38,8 @@ jobs:
           node-version: '24'
       - name: Real isolated PostgreSQL and HTTPS host adapter proof
         shell: bash
+        env:
+          PHARA_TEST_MESSAGE_LIVE_IDENTITY: '1'
         run: bash deploy/load/client-cache-proof-fixture.sh
   windows-schema2-dpapi:
     runs-on: windows-2025
