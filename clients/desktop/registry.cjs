@@ -29,7 +29,7 @@ function sanitizeState(value){
     for(const tab of record.tabs){
       if(!tab||!uuid(tab.id)||tabs.has(tab.id)||tabs.size>=MAX_SERVERS*MAX_TABS)throw new Error("invalid-registry");
       tabs.add(tab.id);
-      server.tabs.push({id:tab.id,spaceId:["launcher","messenger"].includes(tab.service)?null:safeSpace(tab.spaceId)?tab.spaceId:null,title:tab.service==="messenger"?"Мессенджер":tab.service==="launcher"?"Приложения":cleanText(tab.title,100)||"Новое пространство",emoji:["launcher","messenger"].includes(tab.service)?"":cleanText(tab.emoji,16),...(["launcher","messenger"].includes(tab.service)?{service:tab.service}:{})});
+      server.tabs.push({id:tab.id,spaceId:["launcher","messenger","system-console"].includes(tab.service)?null:safeSpace(tab.spaceId)?tab.spaceId:null,title:tab.service==="system-console"?"Системная консоль":tab.service==="messenger"?"Мессенджер":tab.service==="launcher"?"Приложения":cleanText(tab.title,100)||"Новое пространство",emoji:["launcher","messenger","system-console"].includes(tab.service)?"":cleanText(tab.emoji,16),...(["launcher","messenger","system-console"].includes(tab.service)?{service:tab.service}:{})});
     }
     if(!server.tabs.length)server.tabs.push(makeTab());
     server.activeTabId=server.tabs.some(t=>t.id===record.activeTabId)?record.activeTabId:server.tabs[0].id;
@@ -104,5 +104,5 @@ class Registry{
     this.writes=next;return next;
   }
 }
-function restoreUrl(server,tab){if(tab.service==="messenger")return `${server.origin}/messenger/?nativeInstance=${tab.id}`;return `${server.origin}/${tab.service==="launcher"?"?nativeTab=new&service=launcher":safeSpace(tab.spaceId)?`?space=${tab.spaceId}`:"?nativeTab=new"}&nativeInstance=${tab.id}`;}
+function restoreUrl(server,tab){if(tab.service==="system-console")return `${server.origin}/?service=system-console&nativeInstance=${tab.id}`;if(tab.service==="messenger")return `${server.origin}/messenger/?nativeInstance=${tab.id}`;return `${server.origin}/${tab.service==="launcher"?"?nativeTab=new&service=launcher":safeSpace(tab.spaceId)?`?space=${tab.spaceId}`:"?nativeTab=new"}&nativeInstance=${tab.id}`;}
 module.exports={Registry,partition,restoreUrl,sanitizeState,uuid,safeSpace,MAX_LIVE};
