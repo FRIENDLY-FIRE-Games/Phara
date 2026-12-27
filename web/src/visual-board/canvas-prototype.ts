@@ -64,6 +64,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   const handTool=button("Hand tool","H"),fitSelected=button("Fit selection","F");handTool.setAttribute("aria-pressed","false");fitSelected.disabled=true;top.append(title,out,handTool,minus,plus,fit,fitSelected);
   const creates=client&&!live&&!tools?[["frame",button("Create frame","Frame")],["sticky",button("Create sticky","Sticky")],["shape",button("Create shape","Shape")]] as const:[];
   const historyControls=!!client&&!live&&!tools,undo=button("Undo geometry edit","↶"),redo=button("Redo geometry edit","↷");if(historyControls)top.append(undo,redo);
+  const exportAll=button("Export board SVG","SVG"),exportFrame=button("Export selected frame SVG","Frame SVG");if(tools&&!textClient)top.append(exportAll,exportFrame);
   const refresh=button("Refresh board","Refresh"),retry=button("Retry board operation","Retry"),reconnect=button("Reconnect board","Reconnect");
   if(client){for(const [,control] of creates)top.append(control);top.append(refresh,retry);if(live)top.append(reconnect);}
   const stage=element("div","visual-board-stage"),surface=element("canvas","visual-board-surface");surface.tabIndex=0;surface.setAttribute("aria-label","Полотно: стрелки перемещение, плюс и минус масштаб, Escape снять выделение");
@@ -96,7 +97,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   const unsubscribeText=textClient?.subscribe(v=>{syncTextLabel();if(v.status==="revoked"||v.status==="conflict"){mainCtx!.setTransform(1,0,0,1,0,0);mainCtx!.clearRect(0,0,surface.width,surface.height);}schedule();});syncTextLabel();
   const label=(o:WorldObject)=>labels.get(o.id)??tools?.snapshot().presentation?.style(o.id)?.label??o.kind;
   function updateList(focus=false){
-    fitSelected.disabled=state.selected.length===0;miniControl.disabled=!map;updateToolControls();textEditor?.setVisible(!!textClient&&state.selected.length===1&&state.selected[0]===textClient.scope.objectId&&matchingText(scene,client?.snapshot()));
+    fitSelected.disabled=state.selected.length===0;miniControl.disabled=!map;exportAll.disabled=!tools?.canEdit;exportFrame.disabled=!tools?.canEdit||state.selected.length!==1||scene.get(state.selected[0])?.kind!=="frame";updateToolControls();textEditor?.setVisible(!!textClient&&state.selected.length===1&&state.selected[0]===textClient.scope.objectId&&matchingText(scene,client?.snapshot()));
     if(!list.open)return;const primary=state.selected[0]??"";if(primary!==lastSelection){lastSelection=primary;if(primary)navigation.reveal(primary);}
     const view=navigation.snapshot(),key=JSON.stringify([view.revision,state.selected]);if(key===lastKeys&&!focus)return;lastKeys=key;
     const active=(document.activeElement as HTMLElement|null)?.dataset.boardObject,fragment=document.createDocumentFragment(),selected=new Set(state.selected);
@@ -149,7 +150,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   // Interactive controls reflect authorization and operation state immediately;
   // canvas paint can be delayed by a busy or background renderer.
   function updateControls(){
-    if(client){undo.disabled=!client.canUndo;redo.disabled=!client.canRedo;for(const [,control] of creates)control.disabled=!client.canEdit;refresh.disabled=tools?!tools.canRefresh:!client.canRefresh;retry.disabled=tools?!tools.canRetry:!client.canRetry||!!live&&live.snapshot().status!=="connected";if(live)reconnect.disabled=!["idle","offline"].includes(live.snapshot().status);}
+    if(client){exportAll.disabled=!tools?.canEdit;exportFrame.disabled=!tools?.canEdit||state.selected.length!==1||scene.get(state.selected[0])?.kind!=="frame";undo.disabled=!client.canUndo;redo.disabled=!client.canRedo;for(const [,control] of creates)control.disabled=!client.canEdit;refresh.disabled=tools?!tools.canRefresh:!client.canRefresh;retry.disabled=tools?!tools.canRetry:!client.canRetry||!!live&&live.snapshot().status!=="connected";if(live)reconnect.disabled=!["idle","offline"].includes(live.snapshot().status);}
   }
   function clientChanged(next:ClientView){
     updateControls();
@@ -230,6 +231,8 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   expandAll.addEventListener("click",()=>{navigation.expandAll();updateList();},listener);collapseAll.addEventListener("click",()=>{navigation.collapseAll();updateList();},listener);previousPage.addEventListener("click",()=>{navigation.page(-1);updateList(true);},listener);nextPage.addEventListener("click",()=>{navigation.page(1);updateList(true);},listener);
   const unsubscribe=client?.subscribe(clientChanged),unsubscribeTools=tools?.subscribe(v=>{if(v.status==="revoked"){selectedLine=undefined;connectorFrom=undefined;}else if(v.status==="ready"&&selectedLine&&!v.page?.lines.some(l=>l.id===selectedLine))selectedLine=undefined;updateControls();updateToolControls();schedule();}),unsubscribeLive=live?.subscribe(next=>{if(drag&&(next.status!=="connected"||drag.granted&&next.lease!=="held"))endDrag();updateControls();schedule();});updateControls();
   for(const [kind,control] of creates)control.addEventListener("click",()=>{if(!client?.canEdit)return;endDrag();const selected=state.selected.length===1?scene.get(state.selected[0]):undefined,parent=selected&&(selected.kind==="frame"||selected.kind==="group")?selected.id:undefined;try{const change=client.createAt(kind,state.camera.center,parent);const pending=client.apply([change]);if(client.snapshot().scene?.get(change.id))state={...state,selected:[change.id]};schedule();void pending;}catch{/* invalid candidate */}},listener);
+  function downloadSVG(frameId?:string){if(!tools||textClient)return;try{const data=tools.exportSVG(frameId),url=URL.createObjectURL(new Blob([data],{type:"image/svg+xml;charset=utf-8"}));try{const a=element("a");a.href=url;a.download=frameId?"board-frame.svg":"board.svg";root.append(a);a.click();a.remove();}finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}}catch{toolMessage.textContent="SVG export unavailable. Refresh board or choose a supported frame.";}}
+  exportAll.addEventListener("click",()=>downloadSVG(),listener);exportFrame.addEventListener("click",()=>{if(state.selected.length===1)downloadSVG(state.selected[0]);},listener);
   refresh.addEventListener("click",()=>{endDrag();if(tools)void tools.refresh();else void client?.load();},listener);retry.addEventListener("click",()=>{if(live)void live.retry();else if(tools)void tools.retry();else void client?.retry();},listener);reconnect.addEventListener("click",()=>{if(live)void live.connect();},listener);
   const observer=new ResizeObserver(schedule);observer.observe(stage);schedule();
   return {

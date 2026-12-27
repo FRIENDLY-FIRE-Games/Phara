@@ -1,5 +1,6 @@
 import {StructuralBoardClient,BoardFailure,type BoardMeta,type BoardObject,type Change,type Scope,type Transport} from "./structural-client.js";
 import {PresentationScene,palette,type Color,type LabelStyle,type Line,type Endpoint} from "./presentation.js";
+import {exportBoardSVG} from "./svg-export.js";
 import {MAX_COORDINATE,type Geometry,type Point,type WorldObject} from "./geometry.js";
 
 // Draft-only adapter maps the existing separate repository contract to a typed
@@ -51,6 +52,9 @@ export class ToolBoardClient{
  // Structural receipt semantics are delegated to the existing client. The
  // separately pinned presentation is refreshed only after accepted geometry.
  async structural(changes:readonly Change[]):Promise<boolean>{if(!this.canEdit)return false;this.busy=true;this.clear();this.status="pending";this.changed();try{const ok=await this.board.apply(changes);if(!ok){if(!this.stopped){if(this.board.snapshot().status==="ready"){await this.loadPresentation();this.notice(new Error("Invalid structural change; nothing sent"));}else{this.status=this.board.canRetry?"uncertain":"conflict";this.changed();}}return false;}if(this.board.snapshot().status!=="ready"&&!await this.board.load()){this.fail(new BoardFailure("conflict"));return false;}return await this.loadPresentation();}finally{this.busy=false;this.changed();}}
+ // Deliberately only current committed/pinned editable scope; no export from a
+ // pending, stale, revoked or independently cached snapshot.
+ exportSVG(frameId?:string):string{if(!this.canEdit||!this.page||!this.presentation||!sameBoard(this.board.snapshot().board,this.page.board))throw Error("Refresh authorized board before export");return exportBoardSVG(this.presentation,frameId);}
  async create(kind:ToolKind,at:Point,parentId?:string){if(!this.canEdit)return;try{const c=this.board.createAt(kind,at,parentId);return await this.structural([c])?c.id:undefined;}catch(e){this.notice(e);}}
  async group(ids:readonly string[]){if(!this.canEdit)return;try{const group=this.newID(),ops=groupChanges(this.board.snapshot().objects,ids,group);return await this.structural(ops)?group:undefined;}catch(e){this.notice(e);}}
  private notice(e:unknown){this.message=e instanceof Error?e.message:"Unsupported operation";this.changed();}
