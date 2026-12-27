@@ -71,3 +71,4 @@ grep -Fq 'actual PG + TLS + host adapter + encrypted vault with revoke/rejoin PA
 grep -Eq '^--- PASS: TestWorkspaceRestorationAuthorityDraftFixture ' <<<"$output"
 grep -Fq 'actual private task snapshot receipt: scoped current read, canonical Node codec, revoke/rejoin, version/digest/rich/expiry/session denial and observed row-lock race PASS' <<<"$output"
 grep -Eq '^--- PASS: TestPrivateTaskSnapshotCanonicalFixture ' <<<"$output"
+grep -Fq 'private-live-boundary: PASS (synthetic protector); actual same-server PG/TLS receipt before/after, revoke/rejoin/lineage and expiry denial' <<<"$output"

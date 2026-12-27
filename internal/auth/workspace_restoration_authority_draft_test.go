@@ -64,7 +64,11 @@ func TestWorkspaceRestorationAuthorityDraftFixture(t *testing.T) {
 		t.Fatal("expected dedicated non-default loopback authority fixture")
 	}
 	config.MaxConns = 4
-	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
+	fixtureTimeout := 75 * time.Second
+	if os.Getenv("PHARA_TEST_PRIVATE_LIVE_DPAPI") == "1" {
+		fixtureTimeout = 240 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureTimeout)
 	defer cancel()
 	db, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {

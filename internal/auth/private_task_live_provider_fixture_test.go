@@ -1,0 +1,176 @@
+package auth
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"phara/internal/platform"
+)
+
+// Test-only HTTPS route on an explicitly owned synthetic loopback server.
+// This file is never compiled into production. No persistent credential or proof
+// transfer between CI jobs; one fresh actual server/session throughout the run.
+const livePrivateTaskFixturePath = "/fixture/private-task-snapshot-proof-v1"
+
+type livePrivateTaskFixtureRequest struct {
+	Nonce     string `json:"nonce"`
+	Operation string `json:"operation"`
+	ProfileID string `json:"profileId"`
+	TabID     string `json:"tabId"`
+	SpaceID   int64  `json:"spaceId"`
+	TaskID    int64  `json:"taskId"`
+	Version   int64  `json:"version"`
+}
+
+func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, k privateTaskSnapshotKey) {
+	t.Helper()
+	native := os.Getenv("PHARA_TEST_PRIVATE_LIVE_DPAPI") == "1"
+	if native && (runtime.GOOS != "windows" || os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("RUNNER_OS") != "Windows") {
+		t.Fatal("live provider fixture requires actual hosted Windows")
+	}
+	timeout := 20 * time.Second
+	mode := "synthetic"
+	if native {
+		timeout = 150 * time.Second
+		mode = "hosted-dpapi"
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
+	defer cancel()
+	live := &Service{db: s.db, secure: true, now: time.Now}
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !strings.HasPrefix(live.origin, "https://127.0.0.1:") || r.TLS == nil || r.Host != strings.TrimPrefix(live.origin, "https://") || r.URL.Path != livePrivateTaskFixturePath || r.URL.RawQuery != "" || r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
+			w.WriteHeader(403)
+			return
+		}
+		var in livePrivateTaskFixtureRequest
+		raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 2048))
+		if e != nil || json.Unmarshal(raw, &in) != nil || !platform.ValidID(in.Nonce) {
+			w.WriteHeader(403)
+			return
+		}
+		exact, e := json.Marshal(in)
+		if e != nil || !bytes.Equal(raw, exact) {
+			w.WriteHeader(403)
+			return
+		}
+		if in.ProfileID != k.selection.profileID || in.TabID != k.selection.tabID || in.SpaceID != k.selection.spaceID || in.TaskID != k.selection.taskID || in.Version != k.version {
+			w.WriteHeader(403)
+			return
+		}
+		n := calls.Add(1)
+		want := "inspect"
+		if n == 1 || n == 7 {
+			want = "enroll"
+		}
+		if n > 9 || in.Operation != want {
+			t.Error("unexpected private fixture proof sequence")
+			w.WriteHeader(503)
+			return
+		}
+		if n == 9 { // Actual stored receipt expiry, not a local clock or client claim.
+			if changed, err := live.db.Exec(ctx, `UPDATE phara_private_task_snapshot_receipt_fixture SET enrolled_at=now()-interval '2 minutes',expires_at=now()-interval '1 minute' WHERE account_id=4`); err != nil || changed.RowsAffected() != 1 {
+				t.Error("fixture expiry mutation failed")
+				w.WriteHeader(503)
+				return
+			}
+		}
+		var receipt privateTaskSnapshotReceipt
+		var payload []byte
+		if want == "enroll" {
+			receipt, payload, e = live.enrollPrivateTaskSnapshotFixture(r, k)
+		} else {
+			receipt, e = live.inspectPrivateTaskSnapshotFixture(r, k)
+		}
+		defer clear(payload)
+		if n == 6 || n == 9 {
+			if !errors.Is(e, errRestorationDenied) || payload != nil {
+				t.Error("real revoked/expired private receipt not denied")
+				w.WriteHeader(503)
+				return
+			}
+			w.WriteHeader(403)
+			return
+		}
+		if e != nil {
+			t.Error("live private receipt unavailable (redacted)")
+			w.WriteHeader(503)
+			return
+		}
+		if n == 5 { // Proof was valid at first observation; actual ACL changes before
+			// the child sees it, then independently rechecks after provider decrypt.
+			if changed, err := live.db.Exec(ctx, `DELETE FROM phara_team_members WHERE team_id=2 AND account_id=4`); err != nil || changed.RowsAffected() != 1 {
+				t.Error("fixture revoke failed")
+				w.WriteHeader(503)
+				return
+			}
+			if changed, err := live.db.Exec(ctx, `INSERT INTO phara_team_members(team_id,account_id) VALUES(2,4)`); err != nil || changed.RowsAffected() != 1 {
+				t.Error("fixture rejoin failed")
+				w.WriteHeader(503)
+				return
+			}
+			if _, e = live.db.Exec(ctx, `SELECT public.phara_rotate_workspace_acl_lineage_draft()`); e != nil {
+				t.Error("fixture lineage rotation failed")
+				w.WriteHeader(503)
+				return
+			}
+		}
+		a := receipt.admission
+		response := map[string]any{"nonce": in.Nonce, "purpose": receipt.purpose, "origin": live.origin, "serverScope": a.serverScope, "profileId": a.selection.profileID, "tabId": a.selection.tabID, "accountId": a.accountID, "spaceId": a.selection.spaceID, "taskId": a.selection.taskID, "version": receipt.version, "sessionBinding": a.sessionBinding, "sessionEpoch": a.sessionEpoch, "authorityLineage": receipt.epoch.lineage, "authorityEpoch": receipt.epoch.value, "sessionExpiresAt": a.sessionExpiresAt.UnixMilli(), "receiptExpiresAt": receipt.expiresAt.UnixMilli(), "payloadDigest": hex.EncodeToString(receipt.digest[:])}
+		if want == "enroll" {
+			response["payload"] = base64.StdEncoding.EncodeToString(payload)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(response)
+	}))
+	defer server.Close()
+	live.origin = server.URL
+	if !strings.HasPrefix(server.URL, "https://127.0.0.1:") {
+		t.Fatal("literal loopback TLS fixture required")
+	}
+	var scope string
+	if e := live.db.QueryRow(ctx, `SELECT server_scope::text FROM phara_platform_config WHERE singleton`).Scan(&scope); e != nil || !platform.ValidID(scope) {
+		t.Fatal("actual fixture server scope unavailable")
+	}
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	input, e := json.Marshal(map[string]any{"origin": server.URL, "ca": string(ca), "cookie": cookie, "serverScope": scope, "accountId": 4, "profileId": k.selection.profileID, "tabId": k.selection.tabID, "spaceId": k.selection.spaceID, "taskId": k.selection.taskID, "version": k.version})
+	if e != nil {
+		t.Fatal("fixture input failed")
+	}
+	defer clear(input)
+	cmd := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "clients", "desktop", "client-cache-private-live-fixture-run.cjs"), mode)
+	// No real credentials/deployment env passed to child, synthetic cookie only
+	// over stdin. Hosted provider needs its own disposable profile/runner temp.
+	for _, key := range []string{"PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "RUNNER_TEMP", "GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "RUNNER_OS", "COMSPEC", "ProgramFiles", "ProgramFiles(x86)"} {
+		if val, ok := os.LookupEnv(key); ok {
+			cmd.Env = append(cmd.Env, key+"="+val)
+		}
+	}
+	cmd.Stdin = bytes.NewReader(input)
+	out, e := cmd.CombinedOutput()
+	marker := "private-live-boundary: PASS (synthetic protector)"
+	if native {
+		marker = "private-live-boundary: PASS (actual hosted DPAPI, distinct processes)"
+	}
+	if e != nil || !strings.Contains(string(out), marker) || calls.Load() != 9 {
+		t.Fatalf("live private provider boundary failed (redacted; calls=%d)", calls.Load())
+	}
+	t.Log(marker + "; actual same-server PG/TLS receipt before/after, revoke/rejoin/lineage and expiry denial")
+}

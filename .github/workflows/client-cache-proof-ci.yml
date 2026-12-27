@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/client-cache-proof-ci.yml'
       - 'deploy/load/client-cache-proof-fixture.sh'
+      - 'deploy/load/client-cache-live-private-provider.ps1'
       - 'clients/desktop/client-cache-*.cjs'
       - 'web/src/client-cache-domain.ts'
       - 'internal/auth/workspace_restoration*.go'
@@ -35,7 +36,7 @@ jobs:
         run: bash deploy/load/client-cache-proof-fixture.sh
   windows-schema2-dpapi:
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -66,3 +67,7 @@ jobs:
           if ($proofExit -ne 0) { throw 'Actual hosted DPAPI proof failed' }
           if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-task-dpapi=PASS-write (synthetic authority)' })) { throw 'Private task DPAPI write proof missing' }
           if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-task-dpapi=PASS-read (synthetic authority; tamper and purge)' })) { throw 'Private task DPAPI read proof missing' }
+      - name: Verify actual live PostgreSQL private receipt and hosted DPAPI in same job
+        shell: pwsh
+        timeout-minutes: 9
+        run: pwsh -NoLogo -NoProfile -NonInteractive -File deploy/load/client-cache-live-private-provider.ps1

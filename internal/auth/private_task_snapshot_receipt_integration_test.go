@@ -63,7 +63,11 @@ func verifyPrivateTaskNodeCodec(t *testing.T, raw []byte) {
 
 func runPrivateTaskSnapshotFixture(t *testing.T, s *Service, cookies []string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	fixtureTimeout := 30 * time.Second
+	if os.Getenv("PHARA_TEST_PRIVATE_LIVE_DPAPI") == "1" {
+		fixtureTimeout = 180 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureTimeout)
 	defer cancel()
 	exec := func(sql string, args ...any) {
 		t.Helper()
@@ -108,6 +112,7 @@ func runPrivateTaskSnapshotFixture(t *testing.T, s *Service, cookies []string) {
 	if e != nil || detail.Title != title || detail.Description != text || detail.Version != k.version || len(detail.DescriptionBody) != 0 || len(detail.DescriptionMentions) != 0 {
 		t.Fatal("current task projection did not match actual scoped read")
 	}
+	runLivePrivateTaskProviderFixture(t, s, cookies[4], k)
 	enroll := func(account int, key privateTaskSnapshotKey) privateTaskSnapshotReceipt {
 		t.Helper()
 		r, raw, x := s.enrollPrivateTaskSnapshotFixture(request(account), key)

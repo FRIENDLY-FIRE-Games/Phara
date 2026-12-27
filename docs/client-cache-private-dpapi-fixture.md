@@ -15,3 +15,7 @@ The first process verifies synthetic authority twice, writes protected task snap
 ## Verification status
 
 Local 35/35 focused cache tests passed (9 prior private draft, 23 metadata host/store, 3 new fixture tests). Synthetic envelope roundtrip/wrong fields/base64/noncanonical/oversize/tamper/wrong AAD and explicit ordinary Node/personal-PC refusal before provider/file access verified, exact Go vector length checked. No actual DPAPI/provider or Electron launch on personal PC. Actual native two-process persistence must pass next hosted Windows job; prior green metadata provider results do not prove this new payload format. Linux actual PG private task receipt acceptance from separate predecessor remains its own evidence; hosted successor must re-run both. No production activation; genuine live per-object server proof transport and native lifecycle/atomic persistent storage/retention/purge approval remain gates.
+
+### Same-job actual live server proof successor
+
+See [live private provider fixture](client-cache-private-live-provider-fixture.md). The previous synthetic authority proof is preserved; a separate same-job hosted Windows test now actually challenges the live synthetic PostgreSQL-backed server receipt before/after provider crypto, not a Linux artifact. Local actual server/wire with plain Node synthetic protector passed; hosted actual DPAPI successor still pending. No production/private persistence enabled.

@@ -69,4 +69,8 @@ async function runPrivateTaskPersistenceFixture(base,mode,codec,provider){
   }
  }catch(e){if(ownedInfo)await purgeOwned(fs,owner,ownedInfo).catch(()=>{});throw e;}finally{vector.raw.fill(0);opened?.fill(0);wipePrivateRecord(record);}
 }
-module.exports={PRIVATE_FIXTURE_DIR,privateTaskVector,syntheticCurrentProof,runPrivateTaskPersistenceFixture};
+async function createHostedPrivateTaskFileFixture(base){
+ const fs=vaultFileSystem(),owner=await verifiedDirectory(fs,base);let known;
+ return {async write(bytes){known=await writeOwned(fs,owner,bytes);},async read(){const result=await readOwned(fs,owner);known=result.info;return result.bytes;},async purge(){await checkDirectory(fs,owner);const names=await fs.readdir(owner.dir);if(!names.length){known=undefined;return;}assert.deepEqual(names,[PRIVATE_FILE]);const current=await infoFile(fs,owner.file);if(known)assert.ok(identity(known,current));await purgeOwned(fs,owner,current);known=undefined;}};
+}
+module.exports={PRIVATE_FIXTURE_DIR,privateTaskVector,syntheticCurrentProof,runPrivateTaskPersistenceFixture,createHostedPrivateTaskFileFixture};
