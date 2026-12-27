@@ -31,8 +31,8 @@ services:
     networks: [live-read]
     volumes:
       - live-app-data:/var/lib/phara:ro
-      - ./deploy/backup.py:/opt/phara/backup.py:ro
-      - ./deploy/messenger-backup.py:/opt/phara/messenger-backup.py:ro
+      - ./deploy/workspace-backup-common.py:/opt/phara/backup.py:ro
+      - ./deploy/workspace-backup-storage.py:/opt/phara/messenger-backup.py:ro
       - ./deploy/workspace-local-backup.py:/opt/phara/workspace-local-backup.py:ro
       - type: bind
         source: ./.backup.recipients
@@ -73,8 +73,8 @@ services:
     networks: [restore-data]
     volumes:
       - restore-app-data:/var/lib/phara
-      - ./deploy/backup.py:/opt/phara/backup.py:ro
-      - ./deploy/messenger-backup.py:/opt/phara/messenger-backup.py:ro
+      - ./deploy/workspace-backup-common.py:/opt/phara/backup.py:ro
+      - ./deploy/workspace-backup-storage.py:/opt/phara/messenger-backup.py:ro
       - ./deploy/workspace-local-backup.py:/opt/phara/workspace-local-backup.py:ro
       - type: bind
         source: ./.workspace-backups
