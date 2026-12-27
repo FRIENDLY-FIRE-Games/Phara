@@ -59,6 +59,9 @@ try {
   await a.locator('[data-task-layout="table"]').focus();
   await a.keyboard.press("Alt+ArrowLeft");
   assert.deepEqual((await tabOrder(a)).slice(0, 2), ["table", "board"]);
+  // The documented non-remappable Delete command hides a focused tab; restore it via the actual picker.
+  await a.locator('[data-task-layout="board"]').focus();await a.keyboard.press("Delete");assert.equal(await a.locator('[data-task-layout="board"]').count(),0);
+  await a.locator("#task-tab-add").click();await a.locator('[data-task-tab-open="board"]').click();await a.locator('[data-task-layout="board"]').waitFor();
   await a.locator('[data-task-layout="board"]').click();
   await a.locator("#task-board").waitFor();
   await a.locator('[data-tab-id="board"] .task-tab-close').click();
