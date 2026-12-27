@@ -84,6 +84,20 @@ func validLinkedSource(s LinkedSource, expected SourceBinding) bool {
 	return false
 }
 
+func (v LinkedReferenceView) Validate(q ReferenceReadRequest, space int64) error {
+	if q.Validate() != nil || space < 1 || space > MaxWireInteger || v.BoardID != q.BoardID || v.Generation != q.Generation || v.BoardRevision != q.BoardRevision || v.ObjectID != q.ObjectID || v.ObjectRevision != q.ObjectRevision || v.Available != (v.Target != nil) {
+		return ErrInvalid
+	}
+	if !v.Available {
+		return nil
+	}
+	t := v.Target
+	if t.SpaceID != space || !validLinkedSource(LinkedSource{Binding: SourceBinding{Kind: t.Kind, SpaceID: t.SpaceID, TargetID: t.TargetID}, Title: t.Title, Version: t.Version, Task: t.Task, CanEditSource: t.CanEditSource}, SourceBinding{Kind: t.Kind, SpaceID: space, TargetID: t.TargetID}) {
+		return ErrInvalid
+	}
+	return nil
+}
+
 // Read-only same-space native source projection. Cross-space bindings are
 // deliberately locked even if policy allows them; production target lock
 // ordering and independent workspace authorization must be reviewed first.

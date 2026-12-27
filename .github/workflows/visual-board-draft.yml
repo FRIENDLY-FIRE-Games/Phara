@@ -19,10 +19,12 @@ on:
       - 'web/visual-board-tool-palette.test.mjs'
       - 'web/visual-board-comments.test.mjs'
       - 'web/visual-board-versions.test.mjs'
+      - 'web/visual-board-linked-reference.test.mjs'
       - 'web/package.json'
       - 'web/package-lock.json'
       - 'deploy/load/visual-board-canvas.mjs'
       - 'deploy/load/visual-board-real-comments.mjs'
+      - 'deploy/load/visual-board-real-references.mjs'
       - 'deploy/load/package.json'
       - 'deploy/load/package-lock.json'
       - 'deploy/load/self-hosted-go-cache.sh'
@@ -76,8 +78,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
-          node --test web/visual-board-versions.test.mjs web/visual-board-comments.test.mjs web/visual-board-geometry.test.mjs web/visual-board-client.test.mjs web/visual-board-presentation.test.mjs web/visual-board-scoped-reconciliation.test.mjs web/visual-board-live-client.test.mjs web/visual-board-navigation.test.mjs web/visual-board-collaborative-text.test.mjs web/visual-board-tool-palette.test.mjs
-          (cd web && ./node_modules/.bin/tsc --ignoreConfig --noEmit --strict --target ES2022 --module ES2022 --moduleResolution bundler --lib DOM,ES2022 src/visual-board/geometry.ts src/visual-board/structural-client.ts src/visual-board/canvas-prototype.ts src/visual-board/presentation.ts src/visual-board/presentation-prototype.ts src/visual-board/scoped-reconciliation.ts src/visual-board/live-client.ts src/visual-board/live-fixture.ts src/visual-board/navigation.ts src/visual-board/collaborative-text.ts src/visual-board/collaborative-text-editor.ts src/visual-board/tool-client.ts src/visual-board/tool-fixture.ts src/visual-board/svg-export.ts src/visual-board/comment-client.ts src/visual-board/comment-panel.ts src/visual-board/comment-fixture.ts src/visual-board/version-browser.ts src/visual-board/version-fixture.ts)
+          node --test web/visual-board-linked-reference.test.mjs web/visual-board-versions.test.mjs web/visual-board-comments.test.mjs web/visual-board-geometry.test.mjs web/visual-board-client.test.mjs web/visual-board-presentation.test.mjs web/visual-board-scoped-reconciliation.test.mjs web/visual-board-live-client.test.mjs web/visual-board-navigation.test.mjs web/visual-board-collaborative-text.test.mjs web/visual-board-tool-palette.test.mjs
+          (cd web && ./node_modules/.bin/tsc --ignoreConfig --noEmit --strict --target ES2022 --module ES2022 --moduleResolution bundler --lib DOM,ES2022 src/visual-board/geometry.ts src/visual-board/structural-client.ts src/visual-board/canvas-prototype.ts src/visual-board/presentation.ts src/visual-board/presentation-prototype.ts src/visual-board/scoped-reconciliation.ts src/visual-board/live-client.ts src/visual-board/live-fixture.ts src/visual-board/navigation.ts src/visual-board/collaborative-text.ts src/visual-board/collaborative-text-editor.ts src/visual-board/tool-client.ts src/visual-board/tool-fixture.ts src/visual-board/svg-export.ts src/visual-board/comment-client.ts src/visual-board/comment-panel.ts src/visual-board/comment-fixture.ts src/visual-board/version-browser.ts src/visual-board/version-fixture.ts src/visual-board/linked-reference.ts)
           browser="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$browser" ]; then export PHARA_LOAD_BROWSER="$browser"; fi
           PHARA_LOCAL_SYNTHETIC=1 node deploy/load/visual-board-canvas.mjs

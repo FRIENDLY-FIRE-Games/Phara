@@ -2,6 +2,7 @@ import {camera,interaction,panCamera,pointerStart,pointerMove,pointerEnd,worldTo
 import type {StructuralBoardClient,Change,View as ClientView} from "./structural-client.js";
 import type {LiveBoardClient} from "./live-client.js";
 import type {BoardTextClient} from "./collaborative-text.js";
+import type {LinkedReferenceGate} from "./linked-reference.js";
 import type {CommentClient} from "./comment-client.js";
 import {mountBoardComments} from "./comment-panel.js";
 import {mountBoardTextEditor} from "./collaborative-text-editor.js";
@@ -12,7 +13,7 @@ import {BoardNavigation,NAV_PAGE,minimapCamera,focusBounds} from "./navigation.j
 // Standalone prototype: only synthetic callers mount this file. No API,
 // credential, network, persistent storage or document HTML. A scoped injected
 // synthetic client is optional; the ordinary prototype remains view-only.
-export type CanvasPrototypeOptions={initialCamera?:Camera;labels?:ReadonlyMap<string,string>;client?:StructuralBoardClient;live?:LiveBoardClient;text?:BoardTextClient;tools?:ToolBoardClient;comments?:CommentClient;presentation?:PresentationScene};
+export type CanvasPrototypeOptions={initialCamera?:Camera;labels?:ReadonlyMap<string,string>;client?:StructuralBoardClient;live?:LiveBoardClient;text?:BoardTextClient;tools?:ToolBoardClient;comments?:CommentClient;presentation?:PresentationScene;linked?:LinkedReferenceGate};
 const MINI_WIDTH=164,MINI_HEIGHT=100,COLS=32,ROWS=20;
 const MAX_PIXELS=8e6;
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
@@ -57,7 +58,8 @@ function drawMinimap(ctx:CanvasRenderingContext2D,mini:HTMLCanvasElement,map:Ove
 export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:CanvasPrototypeOptions={}){
   const live=options.live,tools=options.tools;if(live&&tools)throw Error("tool creation is not supported by bound live transforms");const client=live?.board??tools?.board??options.client,emptyScene=new SceneIndex("10000000-0000-4000-8000-000000000000",[]);
   if(client)scene=client.snapshot().scene??emptyScene;
-  const historical=options.presentation;if(historical){if(client||options.text||options.comments||historical.scene!==scene)throw Error("historical preview is read-only");}
+  const historical=options.presentation;if(historical){if(client||options.text||options.comments||options.linked||historical.scene!==scene)throw Error("historical preview is read-only");}
+  const linked=options.linked;if(linked&&(!client||linked.board!==client||tools||live||options.text||options.comments))throw Error("linked cards require matching standalone board");
   const comments=options.comments;if(comments&&(!client||tools||live||options.text||client.scope.server!==comments.scope.server||client.scope.accountId!==comments.scope.accountId||client.scope.spaceId!==comments.scope.spaceId||client.snapshot().board?.id!==comments.board.id||client.snapshot().board?.generation!==comments.board.generation))throw Error("comments require matching admitted standalone structural board");
   const textClient=options.text;function matchingText(candidate:SceneIndex,view?:ClientView){if(!textClient)return false;const scope=textClient.scope,o=candidate.get(scope.objectId),b=view?.board;return candidate.boardId===scope.boardId&&o?.kind===scope.kind&&(!client||client.scope.server===scope.server&&client.scope.accountId===scope.accountId&&client.scope.spaceId===scope.spaceId&&b?.id===scope.boardId&&b.generation===scope.generation);}
   if(textClient&&!matchingText(scene,client?.snapshot()))throw Error("text scope does not match board object");
@@ -82,6 +84,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   const toolButtons:readonly [Mode,HTMLButtonElement][]=[["select",button("Select objects","↖")],["hand",button("Pan board","H")],["sticky",button("Sticky tool","▧")],["text",button("Text tool","T")],["shape",button("Rectangle tool","□")],["frame",button("Frame tool","▣")],["connector",button("Connector tool","↗")]];
   const groupButton=button("Group selection","G"),duplicateButton=button("Duplicate selection","⧉"),deleteButton=button("Delete selection","⌫"),colorSelect=element("select"),widthInput=element("input"),heightInput=element("input"),rotateInput=element("input"),applyProperties=button("Apply geometry","Apply");colorSelect.setAttribute("aria-label","Object color");for(const c of Object.keys(toolColors)){const option=element("option");option.value=c;option.textContent=c;colorSelect.append(option);}
   for(const [input,name] of [[widthInput,"Object width"],[heightInput,"Object height"],[rotateInput,"Object rotation"]] as const){input.type="number";input.step="any";input.setAttribute("aria-label",name);const label=element("label");label.textContent=name;label.append(input);properties.append(label);}properties.append(colorSelect,applyProperties,toolMessage);for(const [,control] of toolButtons)palettePanel.append(control);palettePanel.append(groupButton,duplicateButton,deleteButton);
+  const linkedPanel=element("section","visual-board-linked-card"),linkedTitle=element("strong"),linkedDetail=element("p"),linkedRefresh=button("Refresh linked card","Refresh linked card");linkedPanel.setAttribute("aria-label","Linked reference card");linkedPanel.append(linkedTitle,linkedDetail,linkedRefresh);linkedPanel.hidden=true;if(linked)stage.append(linkedPanel);
   if(tools){stage.append(palettePanel,properties);}stage.append(surface,miniControl,list,hint);root.append(top,stage);host.append(root);
   const mainCtx=surface.getContext("2d"),miniCtx=mini.getContext("2d");if(!mainCtx||!miniCtx){root.remove();throw Error("Canvas2D unavailable");}
   let extent=scene.extent(),map=buildOverview(scene,{width:MINI_WIDTH,height:MINI_HEIGHT},COLS,ROWS);const labels=new Map<string,string>(),abort=new AbortController();
@@ -102,9 +105,11 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   const unsubscribeComments=comments?.subscribe(v=>{commentButton.disabled=v.status==="revoked";if(v.status!=="ready"||!v.canComment)placingComment=false;});
   function syncTextLabel(){if(!textClient)return;const value=textClient.snapshot();if(matchingText(scene,client?.snapshot())&&value.status!=="revoked"&&value.status!=="conflict")labels.set(textClient.scope.objectId,textLabel(value.value,scene.get(textClient.scope.objectId)!.kind));else labels.delete(textClient.scope.objectId);}
   const unsubscribeText=textClient?.subscribe(v=>{syncTextLabel();if(v.status==="revoked"||v.status==="conflict"){mainCtx!.setTransform(1,0,0,1,0,0);mainCtx!.clearRect(0,0,surface.width,surface.height);}schedule();});syncTextLabel();
-  const label=(o:WorldObject)=>labels.get(o.id)??(tools?.snapshot().presentation??historical)?.style(o.id)?.label??o.kind;
+  function renderLinked(){if(!linked)return;const v=linked.snapshot(),o=v.objectId?scene.get(v.objectId):undefined,t=v.target;linkedPanel.hidden=!o||o.kind!=="reference"||v.status==="revoked";linkedTitle.textContent=t?.title??"Linked reference unavailable";linkedDetail.textContent=t?.task?`${t.task.number} · ${t.task.status}${t.task.archived?" · Archived":""} · version ${t.version}`:t?`Published document · version ${t.version}`:v.status==="loading"?"Checking access…":"No current access or target unavailable";linkedRefresh.disabled=v.status==="loading"||!o;}
+  const unsubscribeLinked=linked?.subscribe(()=>{renderLinked();mainCtx!.setTransform(1,0,0,1,0,0);mainCtx!.clearRect(0,0,surface.width,surface.height);schedule();});
+  const label=(o:WorldObject)=>{const v=linked?.snapshot();if(o.kind==="reference"&&linked)return v?.objectId===o.id&&v.target?textLabel(v.target.title,"Linked reference"):"Linked reference";return labels.get(o.id)??(tools?.snapshot().presentation??historical)?.style(o.id)?.label??o.kind;};
   function updateList(focus=false){
-    fitSelected.disabled=state.selected.length===0;miniControl.disabled=!map;exportAll.disabled=!tools?.canEdit;exportFrame.disabled=!tools?.canEdit||state.selected.length!==1||scene.get(state.selected[0])?.kind!=="frame";updateToolControls();textEditor?.setVisible(!!textClient&&state.selected.length===1&&state.selected[0]===textClient.scope.objectId&&matchingText(scene,client?.snapshot()));
+    fitSelected.disabled=state.selected.length===0;miniControl.disabled=!map;const linkedSelection=state.selected.length===1&&scene.get(state.selected[0])?.kind==="reference"?state.selected[0]:undefined;linked?.select(linkedSelection);renderLinked();exportAll.disabled=!tools?.canEdit;exportFrame.disabled=!tools?.canEdit||state.selected.length!==1||scene.get(state.selected[0])?.kind!=="frame";updateToolControls();textEditor?.setVisible(!!textClient&&state.selected.length===1&&state.selected[0]===textClient.scope.objectId&&matchingText(scene,client?.snapshot()));
     if(!list.open)return;const primary=state.selected[0]??"";if(primary!==lastSelection){lastSelection=primary;if(primary)navigation.reveal(primary);}
     const view=navigation.snapshot(),key=JSON.stringify([view.revision,state.selected]);if(key===lastKeys&&!focus)return;lastKeys=key;
     const active=(document.activeElement as HTMLElement|null)?.dataset.boardObject,fragment=document.createDocumentFragment(),selected=new Set(state.selected);
@@ -185,7 +190,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     const hit=tools.snapshot().presentation?.hit(state.camera,input.viewport,input.point);if(hit&&!scene.get(hit)){selectedLine=hit;state={...state,selected:[]};publish();schedule();return true;}selectedLine=undefined;return false;
   }
   const listener={signal:abort.signal};
-  commentButton.addEventListener("click",()=>{placingComment=false;commentPanel?.show();},listener);
+  commentButton.addEventListener("click",()=>{placingComment=false;commentPanel?.show();},listener);linkedRefresh.addEventListener("click",()=>void linked?.refresh(),listener);
   for(const [name,control] of toolButtons)control.addEventListener("click",()=>setMode(name),listener);groupButton.addEventListener("click",groupTool,listener);duplicateButton.addEventListener("click",duplicateTool,listener);deleteButton.addEventListener("click",deleteTool,listener);colorSelect.addEventListener("change",()=>{const id=toolTarget();if(tools&&id&&!textBusy(id))void tools.color(id,colorSelect.value as Color);},listener);applyProperties.addEventListener("click",()=>{const id=toolTarget();if(tools&&id)void tools.properties(id,widthInput.valueAsNumber,heightInput.valueAsNumber,rotateInput.valueAsNumber);},listener);
 
   surface.addEventListener("pointerdown",e=>{
@@ -248,6 +253,6 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   const observer=new ResizeObserver(schedule);observer.observe(stage);schedule();
   return {
     snapshot:()=>({camera:structuredClone(state.camera),selected:[...state.selected],pan:state.pan?.pointerId,drag:drag?.pointerId,clientStatus:client?.snapshot().status,live:live?.snapshot(),tools:tools?.snapshot().status,selectedLine,mode,hand,tree:navigation.snapshot(),viewport:{...v},stats:{...stats}}),
-    dispose(){if(disposed)return;endDrag();end();disposed=true;unsubscribe?.();unsubscribeTools?.();unsubscribeLive?.();unsubscribeText?.();unsubscribeComments?.();commentPanel?.dispose();textEditor?.dispose();textClient?.close();if(live)live.revoke();else if(tools)tools.revoke();else client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
+    dispose(){if(disposed)return;endDrag();end();disposed=true;unsubscribe?.();unsubscribeTools?.();unsubscribeLive?.();unsubscribeText?.();unsubscribeComments?.();unsubscribeLinked?.();linked?.close();linkedTitle.textContent="";linkedDetail.textContent="";commentPanel?.dispose();textEditor?.dispose();textClient?.close();if(live)live.revoke();else if(tools)tools.revoke();else client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
   };
 }
