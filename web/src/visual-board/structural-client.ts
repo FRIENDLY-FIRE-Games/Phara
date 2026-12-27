@@ -69,7 +69,7 @@ export class StructuralBoardClient {
   private active?:AbortController;
   private retryable?:Pending;
   private readonly listeners=new Set<(view:View)=>void>();
-  constructor(scope:Scope,transport:Transport,newID=()=>crypto.randomUUID(),pageSize=200){
+  constructor(scope:Scope,transport:Transport,newID:()=>string=()=>crypto.randomUUID(),pageSize=200){
     if(!scope.server||!integer(scope.accountId,1)||!integer(scope.spaceId,1)||!integer(pageSize,1)||pageSize>200)throw Error("invalid board scope");
     this.scope=Object.freeze({...scope});this.transport=transport;this.newID=newID;this.clientId=newID();if(!id(this.clientId))throw Error("invalid client identity");this.pageSize=pageSize;
   }
@@ -81,8 +81,10 @@ export class StructuralBoardClient {
   private alive(epoch:number,controller:AbortController){return !this.stopped&&epoch===this.epoch&&!controller.signal.aborted;}
   revoke(){if(this.stopped)return;this.stopped=true;this.active?.abort();++this.epoch;this.clear("revoked");this.listeners.clear();}
   get canEdit(){return this.view.status==="ready"&&this.view.access?.canEdit===true;}
+  get canRetry(){return !this.stopped&&this.view.status==="uncertain"&&this.retryable!==undefined;}
+  get canRefresh(){return !this.stopped&&this.view.status!=="pending"&&this.view.status!=="loading"&&!this.canRetry;}
   async load():Promise<boolean>{
-    if(this.stopped||this.view.status==="pending")return false;
+    if(!this.canRefresh)return false;
     const {epoch,controller}=this.begin();this.clear("loading");
     try{
       let request:SnapshotRequest={limit:this.pageSize},first:ReturnType<typeof parsePage>|undefined;const objects:BoardObject[]=[];let pages=0;

@@ -137,3 +137,51 @@ exercise 30 concurrent users on a 10k graph, one winning conflicting lease,
 independent siblings, scope/identity mismatch, replay, expiry, revocation and
 terminal old-generation shutdown. Actual realtime transport, database commit
 races and production capacity remain required separately.
+
+
+### Combined scoped reconciliation and task-reference gate
+
+`web/src/visual-board/scoped-reconciliation.ts` is an injected, in-memory
+client contract and synthetic integration test only. `ScopedBoardSession`
+owns exactly one verified HTTPS origin (including port), account and space;
+its adapter must obtain current auth independently. Every activation creates
+new structural and reference instances even if all server-issued IDs collide.
+Synchronous logout, account disable, origin/account/space switch, or board
+revocation discards old rendered state and aborts references, snapshot reads
+and pending writes. Delayed responses must match the exact current instance,
+operation or request and cannot repaint a replacement session.
+
+An accepted structural operation with missing/corrupt acknowledgement keeps
+its exact request only in that live instance. The UI blocks full refresh while
+an unresolved receipt is available, so refresh cannot silently lose the same
+idempotency key. Explicit retry returns the original receipt (current ACL and
+digest verified by server), then normal refresh reconciles authoritative state.
+Uncertain snapshot-only failure has no retry receipt and can refresh instead.
+Revocation destroys the in-memory pending record, with no automatic repost
+under a new account/session. This is not a persistent encrypted pending queue.
+
+The `TaskCardGate` requests at most 32 visible task reference projections by
+board object ID, board/generation/board revision and object revision, not source
+IDs. A future adapter must derive the reference slot and source binding from
+server state then enforce `ProjectReference` and live source/task ACL, including
+field permissions; board visibility/edit alone is insufficient. Envelope and
+literal bounded task-label DTO are strict; unavailable must contain no target.
+A source-only denial or invalidation redacts/aborts only that projection and
+must not disable legitimate structural board operations. Distinguish a verified
+board/session denial, which revokes the whole instance, from source denial;
+never conflate generic network failure with permission loss. Conservative
+prototype clears task details on any board-state transition and on separate
+source-ACL invalidation; refetch only from current authorized ready board. It
+never opens source links, renders source HTML, writes task fields, persists
+source IDs or projects offline task details from a board cache grant. A future
+cache implementation must independently prove live source authorization and
+purge/lock on permission loss; see client-cache-plan.md (no grant implied here).
+
+The combined fixture injects accepted-but-lost ACK with an exact idempotent
+receipt, source-only access revocation including a stale in-flight task result,
+blocked refresh until retry, delayed fresh snapshot and independent board edit.
+It also tests origin/account replacement and deactivation with colliding board,
+object, account and operation IDs, stale snapshot/task/ACK suppression and
+no replay on a fresh instance. Its server side is deliberately synthetic;
+actual authenticated transport, server source lookup, transaction/receipt and
+cache-encryption/retention acceptance remain separate deployment gates.

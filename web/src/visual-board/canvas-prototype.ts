@@ -112,7 +112,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   // Interactive controls reflect authorization and operation state immediately;
   // canvas paint can be delayed by a busy or background renderer.
   function updateControls(){
-    if(client){for(const [,control] of creates)control.disabled=!client.canEdit;refresh.disabled=["loading","pending","revoked"].includes(client.snapshot().status);retry.disabled=client.snapshot().status!=="uncertain";}
+    if(client){for(const [,control] of creates)control.disabled=!client.canEdit;refresh.disabled=!client.canRefresh;retry.disabled=!client.canRetry;}
   }
   function clientChanged(next:ClientView){
     updateControls();
