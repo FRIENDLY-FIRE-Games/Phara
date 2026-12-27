@@ -170,7 +170,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
   function renderDirectory() {
     const term = directoryFilter.value.trim().toLocaleLowerCase("ru");
     const filtered = spaces.filter(space => space.name.toLocaleLowerCase("ru").includes(term));
-    directoryCount.textContent = `${filtered.length} из ${spaces.length}`;
+    directoryCount.textContent = term ? `${filtered.length} из ${spaces.length}` : "";
     directoryEmpty.hidden = filtered.length !== 0;
     directoryList.replaceChildren(...filtered.map(space => {
       const row = document.createElement("li");
@@ -190,17 +190,15 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
         edit.addEventListener("click", () => openEmoji(space));
         iconControl = edit;
       }
-      const label = document.createElement("div");
-      label.className = "space-directory-name";
       const control = button(space.name, space.id, space.role ? "overview" : "settings", "space-directory-open");
       control.dataset.directorySpace = String(space.id);
       if (space.id === selected) control.setAttribute("aria-current", "true");
-      const role = document.createElement("small");
-      role.textContent = roleText[space.role] + (space.canManage && space.role ? " · Управление" : "");
-      label.append(control, role);
-      const action = button("Открыть", space.id, space.role ? "overview" : "settings", "button-quiet space-directory-action");
-      action.setAttribute("aria-label", `Открыть ${space.name}`);
-      row.append(iconControl, label, action);
+      const name = document.createElement("strong"), role = document.createElement("small");
+      name.textContent = space.name;
+      role.textContent = roleText[space.role] + (space.canManage && space.role ? " (управление)" : "");
+      control.replaceChildren(name, role);
+      control.title = `Открыть ${space.name}`;
+      row.append(iconControl, control);
       return row;
     }));
   }

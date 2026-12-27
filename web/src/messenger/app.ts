@@ -4,7 +4,7 @@ import { setupMessengerChat } from "./chat.js";
 import {setupNativeShell} from "../native-shell.js";
 import type {setupVoiceShell} from "./voice-shell.js";
 import {validatedUnread} from "./receipt-model.js";
-import { channelEmoji, channelName, defaultCategories, deleteCategory, emptyPreferences, moveCategory, moveChannel, personName, reconcile, shiftBefore, type Category, type Channel, type Person, type Preferences, type Session } from "./model.js";
+import { channelName, defaultCategories, deleteCategory, emptyPreferences, moveCategory, moveChannel, personName, reconcile, shiftBefore, type Category, type Channel, type Person, type Preferences, type Session } from "./model.js";
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const button=(text:string,action:()=>void,label?:string)=>{const b=document.createElement("button");b.type="button";b.textContent=text;if(label){b.title=label;b.setAttribute("aria-label",label);}b.addEventListener("click",action);return b;};
 const api=new MessengerAPI();
@@ -50,13 +50,13 @@ function avatar(person:Person|undefined,fallback:string){
   if(person?.avatarUrl&&Number.isSafeInteger(person.accountId)&&person.accountId>0&&new RegExp(`^/api/messenger/v1/people/${person.accountId}/avatar\\?rev=\\d+$`).test(person.avatarUrl)){const image=document.createElement("img");image.alt="";image.loading="lazy";image.addEventListener("error",()=>node.textContent=initial,{once:true});image.src=person.avatarUrl;node.replaceChildren(image);}
   return node;
 }
-function icon(c:Channel){if(c.kind==="direct")return avatar(c.peer,c.name);const node=document.createElement("span");node.className="messenger-row-icon";node.setAttribute("aria-hidden","true");renderEmoji(node,channelEmoji(c));return node;}
+function icon(c:Channel){if(c.kind==="direct")return avatar(c.peer,c.name);const node=document.createElement("span");node.className="messenger-row-icon";node.setAttribute("aria-hidden","true");if(c.emoji){renderEmoji(node,c.emoji);return node;}const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("fill","none");svg.setAttribute("stroke","currentColor");svg.setAttribute("stroke-width","1.7");svg.setAttribute("stroke-linecap","round");svg.setAttribute("stroke-linejoin","round");const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",c.kind==="voice"?"M3 9h4l5-4v14l-5-4H3z M16 9a4 4 0 0 1 0 6 M19 6a8 8 0 0 1 0 12":c.visibility==="private"?"M7 10V7a5 5 0 0 1 10 0v3 M5 10h14v11H5z M12 14v3":"M10 3 6 21 M18 3l-4 18 M4 9h17 M3 15h17");svg.append(path);node.append(svg);return node;}
 function quiet(text:string,action:()=>void,label:string){const b=button(text,action,label);b.classList.add("messenger-quiet");return b;}
 function moveHandle(kind:"category"|"channel",id:string,action:()=>void,label:string){const b=quiet("⠿",action,label);b.classList.add("messenger-drag");b.addEventListener("pointerdown",e=>startDrag(e,b,kind,id));return b;}
 function renderChannel(c:Channel,group:string){
   const row=document.createElement("div");row.className="messenger-row";row.dataset.channelId=c.id;row.dataset.group=group;row.dataset.selected=String(selected===c.id);
   const control=button("",()=>choose(c.id,true,true));control.className="messenger-row-select";control.dataset.focusKey=`channel:${c.id}`;if(selected===c.id)control.setAttribute("aria-current","page");
-  const label=document.createElement("span");label.className="messenger-row-label";label.textContent=channelName(c);control.title=channelName(c);control.append(icon(c),label);if(Number.isSafeInteger(c.unread)&&c.unread!>0){const badge=document.createElement("span");badge.className="messenger-unread-badge";badge.textContent=c.unread!>99?"99+":String(c.unread);badge.setAttribute("aria-hidden","true");control.setAttribute("aria-label",`${channelName(c)} · ${c.unread} непрочитанных`);control.append(badge);}
+  const label=document.createElement("span");label.className="messenger-row-label";label.textContent=channelName(c);control.title=channelName(c);control.append(icon(c),label);if(Number.isSafeInteger(c.unread)&&c.unread!>0){const badge=document.createElement("span");badge.className="messenger-unread-badge";badge.textContent=c.unread!>99?"99+":String(c.unread);badge.setAttribute("aria-hidden","true");control.setAttribute("aria-label",`${channelName(c)}, непрочитанных: ${c.unread}`);control.append(badge);}
   const action=()=>openChannelActions(c.id,group);const more=quiet("…",action,`Действия: ${channelName(c)}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`channel-actions:${c.id}`;
   row.append(moveHandle("channel",c.id,action,`Переместить ${channelName(c)}`),control,more);row.addEventListener("contextmenu",e=>{e.preventDefault();action();});return row;
 }
@@ -73,7 +73,7 @@ function render(){
   categoriesHost.replaceChildren(...prefs.categories.map(renderCategory));directHost.replaceChildren(...prefs.directOrder.flatMap(id=>{const c=channel(id);return c?[renderChannel(c,"direct")]:[];}));
   if(!prefs.directOrder.length){const empty=document.createElement("p");empty.className="messenger-dm-empty";empty.textContent="Нет личных диалогов";directHost.append(empty);}
   const c=channel(selected);$("messenger-no-channel").hidden=Boolean(c);$("messenger-channel-detail").hidden=!c;
-  if(c){renderEmoji($("messenger-channel-icon"),c.kind==="direct"?"💬":channelEmoji(c));$("messenger-channel-name").textContent=channelName(c);$("messenger-channel-description").textContent=c.description||({public:"Публичный канал",private:"Приватный канал",direct:"Личные сообщения"}[c.visibility]);$("messenger-channel-edit").hidden=!c.canManage||c.kind==="direct";$("messenger-channel-members").hidden=c.kind==="direct";if(c.kind==="voice")$("messenger-channel-description").textContent=(c.description?c.description+" · ":"")+"Текстовый чат голосового канала";}
+  if(c){const mark=$("messenger-channel-icon"),description=$("messenger-channel-description");mark.replaceChildren(icon(c));mark.title=c.kind==="direct"?"Личный диалог":c.kind==="voice"?"Голосовой канал":c.visibility==="private"?"Приватный канал":"Публичный канал";$("messenger-channel-name").textContent=channelName(c);description.textContent=c.description||(c.kind==="voice"&&!session.capabilities.includes("voice-v1")?"Голос недоступен. Чат работает.":c.visibility==="private"?"Приватный канал":"");description.hidden=!description.textContent;$("messenger-channel-edit").hidden=!c.canManage||c.kind==="direct";$("messenger-channel-members").hidden=c.kind==="direct";}
   const accessible=new Set(channels.filter(item=>item.member).map(item=>item.id));chat.prune(accessible);voice?.prune(accessible);chat.setChannel(c);void configureVoice(c);
   const origin=focusKey&&Array.from(sidebar.querySelectorAll<HTMLElement>("[data-focus-key]")).find(el=>el.dataset.focusKey===focusKey);if(origin)origin.focus({preventScroll:true});
 }
@@ -175,7 +175,7 @@ let lookupMode:LookupMode="directory",memberChannel:string|undefined,memberRows:
 const lookupQuery=$<HTMLInputElement>("messenger-lookup-query"),lookupStatus=$("messenger-lookup-status"),lookupResults=$("messenger-lookup-results");
 function openLookup(mode:LookupMode,id?:string){
   if(!session||pending)return;const c=mode==="members"?channel(id):undefined;if(mode==="members"&&!c)return;
-  lookupAbort?.abort();lookupMode=mode;memberChannel=id;memberRows=[];lookupQuery.value="";lookupResults.replaceChildren();$("messenger-member-list").replaceChildren();lookupStatus.textContent="";$("messenger-lookup-title").textContent=mode==="directory"?"Все публичные каналы":mode==="direct"?"Новый личный диалог":`Участники · ${channelName(c!)}`;
+  lookupAbort?.abort();lookupMode=mode;memberChannel=id;memberRows=[];lookupQuery.value="";lookupResults.replaceChildren();$("messenger-member-list").replaceChildren();lookupStatus.textContent="";$("messenger-lookup-title").textContent=mode==="directory"?"Все публичные каналы":mode==="direct"?"Новый личный диалог":`Участники: ${channelName(c!)}`;
   $("messenger-lookup-members").hidden=mode!=="members";$("messenger-lookup-label").hidden=mode==="members"&&!(c?.canManage&&c.visibility==="private");lookupQuery.placeholder=mode==="directory"?"Название канала":"Имя или @тег";
   showDialog(lookupDialog);if(!$("messenger-lookup-label").hidden)lookupQuery.focus();void runLookup();
 }

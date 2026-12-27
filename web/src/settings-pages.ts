@@ -63,7 +63,7 @@ export function setupSettingsPages() {
       teams.classList.toggle("surface", !admin);
       teamsSlot.hidden = admin;
       element("profile-email").textContent = element("profile-email-detail").textContent = email;
-      element("profile-role").textContent = element("profile-role-detail").textContent = admin ? "Администратор сервера" : "Пользователь";
+      element("profile-role").textContent = admin ? "Администратор сервера" : "Пользователь";
       element("profile-avatar").textContent = email.slice(0, 1).toUpperCase();
       theme = "dark";
       try {
@@ -93,7 +93,7 @@ export function setupSettingsPages() {
       consoleSection = "sessions";
       appearanceStatus.textContent = "";
       document.documentElement.removeAttribute("data-theme");
-      for (const id of ["profile-email", "profile-email-detail", "profile-role", "profile-role-detail", "profile-avatar"]) element(id).textContent = "";
+      for (const id of ["profile-email", "profile-email-detail", "profile-role", "profile-avatar"]) element(id).textContent = "";
     },
   };
 }

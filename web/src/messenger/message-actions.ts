@@ -94,12 +94,12 @@ export function setupMessageActions(options:MessageActionOptions){
       const source=btn("",()=>options.onJump(r.channelId,r.messageId),"messenger-source-preview");source.setAttribute("aria-label","Перейти к исходному сообщению");
       const heading=el("span","messenger-source-label",r.kind==="forward"?"Переслано":r.kind==="quote"?"Цитата":"Ответ");
       const label=personName(options.people().get(r.authorId),"Пользователь");
-      heading.append(document.createTextNode(" · "+(r.channelName?r.channelName+" · ":"")+label));
+      heading.append(el("span","messenger-source-meta",r.channelName?`${r.channelName}, ${label}`:label));
       source.append(heading,el("span","messenger-source-text",r.text||"Сообщение"));slot.reference.append(source);
     }
   }
   slot.thread.replaceChildren();slot.thread.hidden=!!slot.message.threadRootId||!c?.threadCount;
-  if(!slot.thread.hidden&&c){const count=c.threadCount;slot.thread.append(btn(`Обсуждение · ${count}`,()=>options.onThread(slot.message.id),"messenger-thread-count"));}
+  if(!slot.thread.hidden&&c){const count=c.threadCount;slot.thread.append(btn(`Обсуждение (${count})`,()=>options.onThread(slot.message.id),"messenger-thread-count"));}
  }
  function paintRows(){for(const slot of rows)paintReference(slot);}
  function paintPins(){
