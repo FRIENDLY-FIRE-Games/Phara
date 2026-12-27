@@ -11,10 +11,18 @@ final class NativeProtocol {
     }
     static boolean messengerContext(String origin,String url,boolean main,boolean signedIn,String service){
         if(!main||!ServerAddress.sameOrigin(origin,url))return false;
-        return !signedIn||messengerFrame(origin,url,true)=="messenger".equals(service);
+        if(!signedIn)return true;return messengerFrame(origin,url,true)=="messenger".equals(service)&&consoleFrame(origin,url,true)=="system-console".equals(service);
+    }
+    static boolean consoleFrame(String origin,String url,boolean main){
+        if(!main||!ServerAddress.sameOrigin(origin,url))return false;
+        try{java.net.URI uri=java.net.URI.create(url);if(!"/".equals(uri.getRawPath())||uri.getRawQuery()==null)return false;int count=0;boolean match=false;for(String part:uri.getRawQuery().split("&")){String[] pair=part.split("=",2);String key=java.net.URLDecoder.decode(pair[0],"UTF-8");if("space".equals(key)||"document".equals(key))return false;if("service".equals(key)){count++;match=pair.length==2&&"system-console".equals(java.net.URLDecoder.decode(pair[1],"UTF-8"));}}return count==1&&match;}catch(Exception invalid){return false;}
     }
     static String tabRoute(String id,long spaceId,boolean directory,boolean launcher,boolean messenger){
+        return tabRoute(id,spaceId,directory,launcher,messenger,false);
+    }
+    static String tabRoute(String id,long spaceId,boolean directory,boolean launcher,boolean messenger,boolean console){
         if(!ServerAddress.validId(id))throw new IllegalArgumentException("invalid-tab");
+        if(console)return "/?service=system-console&nativeInstance="+id;
         return (messenger?"/messenger/?":launcher?"/?nativeTab=new&service=launcher&":spaceId>0?"/?space="+spaceId+"&":directory?"/?nativeTab=new&":"/?")+"nativeInstance="+id;
     }
     static String sessionCookie(String raw){

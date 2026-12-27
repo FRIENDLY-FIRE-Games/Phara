@@ -164,7 +164,7 @@ public final class MainActivity extends Activity {
         NativeRegistry.Server server=registry==null?null:registry.server(registry.active);LiveTab active=visible;
         long account=active==null?0:active.badgeAccountId;int services=0;String cookie=active==null?null:badgeCookie(active);
         if(!badgePaused&&!disposed&&server!=null&&validated.contains(server.id)&&active!=null&&active.server==server&&active.alive&&active.signedIn&&!active.failed&&account>0&&cookie!=null){
-            for(LiveTab item:live.values())if(item.server==server&&item.alive&&item.signedIn&&!item.failed&&item.badgeAccountId==account&&!item.tab.launcher)services|=item.tab.messenger?UnreadBadges.MESSENGER:UnreadBadges.WORKSPACE;
+            for(LiveTab item:live.values())if(item.server==server&&item.alive&&item.signedIn&&!item.failed&&item.badgeAccountId==account&&!item.tab.launcher&&!item.tab.console)services|=item.tab.messenger?UnreadBadges.MESSENGER:UnreadBadges.WORKSPACE;
         }
         String scope=services==0?"":server.id+":"+server.profile+":"+active.tab.id+":"+active.generation+":"+account+":"+services;
         if(scope.equals(badgeScope)&&(scope.isEmpty()||badgeScopeCookie.equals(cookie)))return false;clearBadges();badgeScope=scope;badgeScopeCookie=scope.isEmpty()?"":cookie;badgeAccount=account;badgeServices=services;
@@ -190,7 +190,7 @@ public final class MainActivity extends Activity {
         });
     }
     private long tabUnread(LiveTab item){
-        if(item==null||badgeScope.isEmpty()||!item.alive||!item.signedIn||item.badgeAccountId!=badgeAccount||item.tab.launcher||android.os.SystemClock.elapsedRealtime()-badgeAt>35000)return 0;
+        if(item==null||badgeScope.isEmpty()||!item.alive||!item.signedIn||item.badgeAccountId!=badgeAccount||item.tab.launcher||item.tab.console||android.os.SystemClock.elapsedRealtime()-badgeAt>35000)return 0;
         return item.tab.messenger?messengerUnread:workspaceUnread;
     }
     private void renderToolbar(){
@@ -383,19 +383,19 @@ public final class MainActivity extends Activity {
             if("context".equals(action)){
                 JSONObject context=request.getJSONObject("context");if(!(context.opt("signedIn") instanceof Boolean))return;
                 boolean now=context.getBoolean("signedIn");String service=context.optString("service");if(!NativeProtocol.messengerContext(item.server.origin,item.view.getUrl(),true,now,service))return;
-                long nextAccount=now?UnreadBadges.integer(context.opt("accountId")):0;
+                long nextAccount=now?UnreadBadges.integer(context.opt("accountId")):0;if(now&&"system-console".equals(service)&&nextAccount<=0)return;
                 boolean newLogin=item.knownContext&&now&&(!item.signedIn||item.badgeAccountId>0&&nextAccount>0&&item.badgeAccountId!=nextAccount);
                 if(item.knownContext&&item.signedIn&&(!now||newLogin)){revokeVoice(item);item.generation++;}
                 item.shell=reply;item.signedIn=now;item.badgeAccountId=nextAccount;item.knownContext=true;
                 if(newLogin){item.server.clearDisplay(item.tab);for(LiveTab other:live.values())if(other!=item&&other.server==item.server){revokeVoice(other);other.signedIn=false;other.badgeAccountId=0;other.generation++;other.clearEmoji();send(other,newMessage("sessionInvalidated"));}}
                 item.tab.title=item.signedIn?ServerProbe.label(context.optString("title"),"Новая вкладка"):"Вход";
-                if(item.signedIn){item.tab.launcher="launcher".equals(service);item.tab.messenger="messenger".equals(service);item.tab.spaceId=item.tab.launcher||item.tab.messenger?0:Math.max(0,context.optLong("spaceId",0));if(item.tab.messenger){item.tab.title="Мессенджер";item.tab.directory=true;}if(item.tab.launcher){item.tab.title="Приложения";item.tab.directory=true;}}
-                item.tab.emoji=item.signedIn&&!item.tab.launcher&&!item.tab.messenger?NativeRegistry.boundedEmoji(context.optString("emoji")):"";
+                if(item.signedIn){item.tab.launcher="launcher".equals(service);item.tab.messenger="messenger".equals(service);item.tab.console="system-console".equals(service);item.tab.spaceId=item.tab.launcher||item.tab.messenger||item.tab.console?0:Math.max(0,context.optLong("spaceId",0));if(item.tab.console){item.tab.title="Системная консоль";item.tab.directory=true;}if(item.tab.messenger){item.tab.title="Мессенджер";item.tab.directory=true;}if(item.tab.launcher){item.tab.title="Приложения";item.tab.directory=true;}}
+                item.tab.emoji=item.signedIn&&!item.tab.launcher&&!item.tab.messenger&&!item.tab.console?NativeRegistry.boundedEmoji(context.optString("emoji")):"";
                 String png=item.signedIn&&item.tab.spaceId>0?context.optString("emojiPNG"):"";
                 if(!png.equals(item.emojiPNG)){item.clearEmoji();byte[] valid=NativeProtocol.emojiPNG(png);if(valid!=null){Bitmap decoded=BitmapFactory.decodeByteArray(valid,0,valid.length);if(decoded!=null&&decoded.getWidth()==32&&decoded.getHeight()==32){item.emojiPNG=png;item.emojiBitmap=decoded;}}}
                 if(item.tab.spaceId>0)item.tab.directory=false;save();if(item.server.id.equals(registry.active))renderToolbar();
             }else if("refreshUnread".equals(action)){
-                if(item.alive&&item.signedIn&&item.badgeAccountId>0&&visible!=null&&item.server==visible.server&&item.badgeAccountId==visible.badgeAccountId&&!item.tab.launcher)wakeBadges();
+                if(item.alive&&item.signedIn&&item.badgeAccountId>0&&visible!=null&&item.server==visible.server&&item.badgeAccountId==visible.badgeAccountId&&!item.tab.launcher&&!item.tab.console)wakeBadges();
             }else if("prepareLeaveResult".equals(action)){
                 if(item.shell!=null&&item.pending!=null&&item.pending.equals(request.optString("id"))&&request.opt("allowed") instanceof Boolean)item.completeLeave(request.getBoolean("allowed"));
             }else if("prepareSessionEnd".equals(action)){
