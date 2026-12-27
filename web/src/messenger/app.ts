@@ -2,6 +2,7 @@ import {setupAccountMenu,paintAccountHeader,accountTheme,applyAccountTheme,theme
 import type {AccountProfile} from "../person.js";
 import { renderEmoji, openEmojiPicker, type EmojiAPI } from "../emoji-picker.js";
 import { MessengerAPI, MessengerError, type ChannelInput } from "./api.js";
+import {UUID} from "./message-model.js";
 import { setupMessengerChat } from "./chat.js";
 import {setupNativeShell} from "../native-shell.js";
 import type {setupVoiceShell} from "./voice-shell.js";
@@ -23,7 +24,8 @@ function note(message:string){feedback.textContent=message;window.clearTimeout(f
 function errorMessage(e:unknown){if(e instanceof MessengerError){if(e.status===401)return "Сеанс завершён. Войдите снова.";if(e.status===403||e.status===404)return "Доступ к каналу или действию отсутствует.";if(e.status===409)return "Данные изменились на другом устройстве. Список обновлён.";if(e.status===429)return "Слишком много запросов. Повторите позже.";if(e.status===400)return "Проверьте название, параметры и эмодзи.";}return "Не удалось выполнить действие. Повторите позже.";}
 function authFailure(e:unknown){return e instanceof MessengerError&&e.status===401;}
 function readChannelURL(){return new URLSearchParams(location.search).get("channel")||undefined;}
-function writeChannelURL(id?:string){const url=new URL(location.href);if(id)url.searchParams.set("channel",id);else url.searchParams.delete("channel");if(url.href!==location.href)history.replaceState(null,"",url);}
+function readMessageURL(){const id=new URLSearchParams(location.search).get("message");return id&&UUID.test(id)?id:undefined;}
+function writeChannelURL(id?:string){const url=new URL(location.href);url.searchParams.delete("message");if(id)url.searchParams.set("channel",id);else url.searchParams.delete("channel");if(url.href!==location.href)history.replaceState(null,"",url);}
 function resetView(message:string,login=false){
   closeAddMenu();accountEmail="";paintAccountHeader("");accountMenu.close();$("header-profile").hidden=true;$("system-console-button").hidden=true;document.documentElement.removeAttribute("data-theme");closeChannelPanel();panelChannel=undefined;knownMembers=undefined;setMobileChannel(false);
   epoch++;voiceSelection++;voice?.clear();nativeShell.setSignedIn(false);window.clearTimeout(unreadTimer);unreadTimer=0;reportedUnread=undefined;unreadAbort?.abort();unreadAbort=undefined;chat.clear();refreshAbort?.abort();lookupAbort?.abort();api.clear();session=undefined;channels=[];prefs=emptyPreferences();selected=undefined;editingChannel=undefined;editingCategory=undefined;closeEmoji?.();closeEmoji=undefined;pending=false;
@@ -50,11 +52,11 @@ async function refresh(){
     const [list,preferences,platform]=await Promise.all([api.channels(controller.signal),api.preferences(controller.signal),platformAccount(identity,controller.signal)]);
     if(current!==epoch||controller.signal.aborted)return;
     const first=!session;session=identity;nativeShell.setSignedIn(true,identity.accountId);channels=list.filter(c=>c.member);prefs=reconcile(preferences,channels);showAccountHeader(identity,platform);
-    const target=channel(selected??readChannelURL());selected=target?.id;writeChannelURL(selected);
+    const target=channel(selected??readChannelURL()),message=readMessageURL();selected=target?.id;writeChannelURL(selected);
     if(editingChannel&&!channel(editingChannel.id)&&channelDialog.open)channelDialog.close();
     if(lookupMode==="members"&&lookupDialog.open&&!channel(memberChannel))lookupDialog.close();
     if(first)setMobileChannel(Boolean(selected));else if(!selected)setMobileChannel(false);
-    $("messenger-unavailable").hidden=true;shell.hidden=false;render();
+    $("messenger-unavailable").hidden=true;shell.hidden=false;render();if(message&&selected)void chat.openMessageLink(selected,message);
   }catch(e){if(!controller.signal.aborted&&current===epoch)resetView(errorMessage(e),authFailure(e));}
   finally{if(refreshAbort===controller){refreshing=false;shell.removeAttribute("aria-busy");}}
 }
@@ -256,5 +258,5 @@ window.addEventListener("beforeunload",event=>{if(chat.hasUnsent()||voice?.hasAc
 // No message or channel data is cached across a changed identity or BFCache navigation.
 window.addEventListener("pagehide",e=>{voiceSelection++;voice?.clear();if(e.persisted){shell.hidden=true;$("messenger-unavailable").hidden=false;}});
 window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
-window.addEventListener("popstate",()=>{if(session)choose(readChannelURL());});
+window.addEventListener("popstate",()=>{if(session){const message=readMessageURL();choose(readChannelURL());if(message&&selected)void chat.openMessageLink(selected,message);}});
 void refresh();
