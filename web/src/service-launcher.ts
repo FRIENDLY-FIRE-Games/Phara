@@ -12,6 +12,7 @@ export function launcherRequested(search = location.search): boolean {
   const query = new URLSearchParams(search);
   return query.get("service") === "launcher" && !query.has("space") && !query.has("document");
 }
+export function serverConsoleAllowed(session:{accountId?:unknown;admin?:unknown}):boolean{return typeof session.accountId==="number"&&Number.isSafeInteger(session.accountId)&&session.accountId>0&&session.admin===true;}
 export function consoleRequested(search = location.search): boolean {
   const query = new URLSearchParams(search); return query.getAll("service").length === 1 && query.get("service") === "system-console" && !query.has("space") && !query.has("document");
 }

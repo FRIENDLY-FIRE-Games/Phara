@@ -10,7 +10,7 @@ import { setupDocumentSearch } from "./document-search.js";
 import { setupCLIAccess } from "./cli-access.js";
 import { setupAudit } from "./audit.js";
 import { setupWorkspaceView, type View } from "./workspace-view.js";
-import { launcherRequested, consoleRequested, consoleRoute, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
+import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
@@ -218,7 +218,7 @@ const serviceLauncher = setupServiceLauncher(
   () => api<unknown>("/api/platform/services"), launcherActive,
   () => location.assign(messengerRoute(location.search, nativeShell.available)),
   ()=>verifiedAdmin,
-  ()=>{const epoch=sessionEpoch,actor=confirmedAccount;void api<{accountId:number;admin:boolean}>("session").then(fresh=>{if(!launcherActive()||epoch!==sessionEpoch)return;if(fresh.accountId!==actor||fresh.admin!==true){void revalidateSession();return;}location.assign(consoleRoute(location.search,nativeShell.available));}).catch(()=>void revalidateSession());},
+  ()=>{const epoch=sessionEpoch,actor=confirmedAccount;void api<{accountId:number;admin:boolean}>("session").then(fresh=>{if(!launcherActive()||epoch!==sessionEpoch)return;if(fresh.accountId!==actor||!serverConsoleAllowed(fresh)){invalidateVerifiedSession();return;}location.assign(consoleRoute(location.search,nativeShell.available));}).catch(()=>void revalidateSession());},
 );
 const workspaceLinkForm = document.querySelector<HTMLFormElement>("#native-workspace-link")!;
 workspaceLinkForm.addEventListener("submit", event => {
@@ -280,18 +280,17 @@ function forgetWorkspace() {
   sessionCache.clear(confirmedAccount);
   clearPrivateRoute();
 }
+function invalidateVerifiedSession(){forgetWorkspace();show(login);window.location.reload();}
 async function revalidateSession() {
   if (checkingSession || account.hidden || !verifiedSession) return;
   checkingSession = true;
   const expected = confirmedAccount, epoch = sessionEpoch;
   try {
     const session = await api<{accountId: number;admin:boolean}>("session");
-    if (epoch !== sessionEpoch || account.hidden || (session.accountId === expected && (session.admin===true)===verifiedAdmin)) return;
+    if (epoch !== sessionEpoch || account.hidden || (session.accountId === expected && serverConsoleAllowed(session)===verifiedAdmin)) return;
     // A cookie changed in another tab. Never submit the old account's data as
     // the new account, or display the old account while reloading.
-    forgetWorkspace();
-    show(login);
-    window.location.reload();
+    invalidateVerifiedSession();
   } catch (error) {
     if (error instanceof APIError && [401,403].includes(error.status) && epoch === sessionEpoch && !account.hidden) {
       forgetWorkspace(); login.reset(); totp.reset();
@@ -411,7 +410,7 @@ async function loadAccount() {
   if (recoveryToken || activationToken) return;
   sessionEpoch++;
   serviceLauncher.clear();
-  verifiedSession = true; verifiedAdmin = session.admin===true;
+  verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
   bindNativeAccount(session.accountId);
   const saved = session.accountId ? sessionCache.load(session.accountId) : undefined;

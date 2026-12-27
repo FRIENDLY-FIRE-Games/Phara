@@ -1216,7 +1216,7 @@ code {
 .theme-preview-system i:first-child { background: #3a3e45; }
 .theme-preview-system i:last-child { background: #d3cec7; }
 #account[data-active-view="system-console"] { grid-template-columns: minmax(0, 1fr); }
-#account[data-active-view="system-console"] :is(.app-rail, #sidebar-collapse-toggle) { display: none; }
+#account[data-active-view="system-console"] :is(.app-rail, #sidebar-collapse-toggle,.search-shortcut,#task-notification-control) { display: none; }
 .system-console-view.standalone-view { max-inline-size: none; padding: 0; margin: 0; }
 .console-shell { display: grid; grid-template-columns: 16.25rem minmax(0, 1fr); min-block-size: calc(100svh - var(--header-height)); }
 .console-navigation { align-self: start; position: sticky; inset-block-start: var(--header-height); min-inline-size: 0; padding: 1.2rem .8rem 2rem; background: var(--sidebar); border-inline-end: 1px solid var(--edge); min-block-size: calc(100svh - var(--header-height)); max-block-size: calc(100svh - var(--header-height)); overflow-y: auto; }
@@ -1752,9 +1752,9 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 .task-tab-option > span:first-child { flex:1 1 5rem; }
 
 /* The launcher is a service-neutral surface, not a workspace sidebar view. */
-#account:is([data-active-view="launcher"],[data-active-view="system-console"]) { grid-template-columns:minmax(0,1fr); }
-#account:is([data-active-view="launcher"],[data-active-view="system-console"]) :is(.app-rail,#sidebar-collapse-toggle,#active-space-name,#breadcrumb-divider,.search-shortcut,#task-notification-control) { display:none; }
-#account[data-active-view="launcher"] #services-launcher-button {display:none;}
+#account[data-active-view="launcher"] { grid-template-columns:minmax(0,1fr); }
+#account[data-active-view="launcher"] :is(.app-rail,#sidebar-collapse-toggle,#active-space-name,#breadcrumb-divider,.search-shortcut,#task-notification-control,#services-launcher-button) { display:none; }
+
 #service-launcher:not([hidden]) { display:grid; place-items:center; min-block-size:calc(100svh - var(--header-height)); padding:clamp(1rem,4vw,3rem); }
 .service-launcher-content { width:100%; max-width:32rem; text-align:center; }
 .service-launcher-content h1 { margin:0 0 1.35rem; }
@@ -1767,9 +1767,9 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 .service-tile:disabled { opacity:.62; cursor:default; }
 .service-tile small { color:var(--muted); }
 @media (max-width:720px) {
-  #account:is([data-active-view="launcher"],[data-active-view="system-console"]) { grid-template-rows:auto auto minmax(0,1fr); }
-  #account:is([data-active-view="launcher"],[data-active-view="system-console"]) #app-feedback { grid-row:2; }
-  #account:is([data-active-view="launcher"],[data-active-view="system-console"]) #account-main { grid-row:3; }
+  #account[data-active-view="launcher"] { grid-template-rows:auto auto minmax(0,1fr); }
+  #account[data-active-view="launcher"] #app-feedback { grid-row:2; }
+  #account[data-active-view="launcher"] #account-main { grid-row:3; }
 }
 /* Phara surfaces: retain one meaningful separator and avoid nested card chrome. */
 :is(.personal-view,.settings-grid,.console-content) .surface, .space-directory, .space-create-surface {

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 const result = await build({entryPoints:["src/service-launcher.ts"],bundle:true,format:"esm",platform:"node",write:false});
-const {messengerAvailability,messengerRoute,consoleRequested,consoleRoute,writeServiceRoute,setupServiceLauncher} = await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
+const {messengerAvailability,messengerRoute,consoleRequested,consoleRoute,serverConsoleAllowed,writeServiceRoute,setupServiceLauncher} = await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
 const descriptor = {id:"messenger",enabled:true,availability:"available",route:"/messenger/",capabilities:["platform-session-v1","webhook-v1"]};
 const registry = (...services) => ({services});
 test("launcher requires one exact available authenticated messenger descriptor, never trusts remote routes",()=>{
@@ -43,6 +43,7 @@ test("fixed console route strips private state and accepts only one service",()=
   assert.equal(consoleRoute("?nativeInstance="+id,false),"/?service=system-console");
   for(const s of ["?service=system-console&service=launcher","?service=system-console&space=7","?service=system-console&document=9"])assert.equal(consoleRequested(s),false);
   assert.equal(consoleRequested("?service=system-console"),true);
+  assert.equal(serverConsoleAllowed({accountId:7,admin:true}),true);for(const malformed of [{admin:true},{accountId:7,role:"owner"},{accountId:7,admin:"true"},{accountId:0,admin:true},{accountId:8,admin:false}])assert.equal(serverConsoleAllowed(malformed),false);
   const url=new URL("https://fixture.invalid/?space=7&document=9&nativeTab=new");
   writeServiceRoute(url,"system-console");assert.equal(url.search,"?service=system-console");
 });

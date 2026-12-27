@@ -28,7 +28,7 @@ async function open(accountId,viewport={width:1280,height:850},native=false){
     }
     if(path==="/api/auth/profile"){assert.equal(request.headers()["x-phara-account"],String(accountId));if(!signedIn)return reply({error:"auth"},401);if(request.method()==="PUT"){const data=request.postDataJSON();assert.equal(data.version,currentProfile.version);assert.equal(typeof data.displayName,"string");currentProfile={...currentProfile,displayName:data.displayName,handle:data.handle,version:currentProfile.version+1};}return reply(currentProfile);}
     if(path==="/api/auth/navigation")return reply({visibleTabs:["overview","documents","tasks"],recentSpaces:[]});
-    if(path==="/api/spaces"||path==="/api/auth/teams")return reply([]);
+    if(path==="/api/spaces")return reply(accountId===8?[{id:2,name:"Fixture owned space",role:"owner"}]:[]);if(path==="/api/auth/teams")return reply([]);
     if(path==="/api/auth/registration")return reply({enabled:false});
     if(path==="/api/content-notifications")return reply({unread:0,notifications:[],items:[]});
     if(path==="/api/messenger/v1/session")return signedIn?reply({accountId,serverScope:"00000000-0000-4000-8000-000000000010",platformAdmin:accountId===7,capabilities:[]}):reply({error:"messenger-session"},401);
