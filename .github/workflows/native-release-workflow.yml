@@ -48,12 +48,14 @@ jobs:
       sha: ${{ steps.version.outputs.sha }}
       build: ${{ steps.version.outputs.build }}
       version: ${{ steps.version.outputs.version }}
+      bundled_ui: ${{ steps.version.outputs.bundled_ui }}
     steps:
       - id: version
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
+          BUNDLED_UI: ${{ vars.PHARA_BUNDLED_UI_RELEASE || '0' }}
           REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal == true }}
         shell: bash
         run: |
@@ -68,7 +70,8 @@ jobs:
           build=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
           test "$GITHUB_RUN_ATTEMPT" -lt 100
           test "$build" -le 2100000000
-          printf 'sha=%s\nbuild=%s\nversion=1.0.%s\n' "$RELEASE_SHA" "$build" "$build" >> "$GITHUB_OUTPUT"
+          [[ "$BUNDLED_UI" == 0 || "$BUNDLED_UI" == 1 ]]
+          printf 'sha=%s\nbuild=%s\nversion=1.0.%s\nbundled_ui=%s\n' "$RELEASE_SHA" "$build" "$build" "$BUNDLED_UI" >> "$GITHUB_OUTPUT"
   windows:
     needs: prepare
     outputs:
@@ -78,6 +81,7 @@ jobs:
     timeout-minutes: 30
     env:
       PHARA_VERSION: ${{ needs.prepare.outputs.version }}
+      PHARA_BUNDLED_UI: ${{ needs.prepare.outputs.bundled_ui }}
       PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -89,6 +93,12 @@ jobs:
           node-version: '24'
       - shell: pwsh
         run: |
+          if ($env:PHARA_BUNDLED_UI -eq '1') {
+            npm --prefix web ci --ignore-scripts --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw 'web dependency install failed' }
+            npm --prefix web run build
+            if ($LASTEXITCODE -ne 0) { throw 'web build failed' }
+          }
           npm --prefix clients/desktop version $env:PHARA_VERSION --no-git-tag-version --allow-same-version
           if ($LASTEXITCODE -ne 0) { throw 'version failed' }
           npm --prefix clients/desktop ci --no-audit --no-fund
@@ -105,6 +115,8 @@ jobs:
             npm --prefix clients/desktop run package
           }
           if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
+          node clients/desktop/verify-native-ui-package.cjs clients/desktop/dist/win-unpacked/resources/app.asar
+          if ($LASTEXITCODE -ne 0) { throw 'packaged native UI verification failed' }
           Get-Item clients/desktop/dist/Phara-Setup.exe
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -126,6 +138,7 @@ jobs:
       PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
       PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
       PHARA_ANDROID_UNSIGNED: '1'
+      PHARA_BUNDLED_UI: ${{ needs.prepare.outputs.bundled_ui }}
       RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -144,6 +157,18 @@ jobs:
           echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        if: needs.prepare.outputs.bundled_ui == '1'
+        with:
+          node-version: '24'
+      - name: Build exact local UI before unsigned Android build
+        if: needs.prepare.outputs.bundled_ui == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix web run build
+          node web/stage-native-ui.mjs android
       - id: unsigned
         name: Test and assemble unsigned APK (no production secrets)
         shell: bash
@@ -159,6 +184,7 @@ jobs:
           test "$(stat -c '%s' "$apk")" -le 536870912
           if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk" >/dev/null 2>&1; then echo 'Expected unsigned APK.' >&2; exit 1; fi
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
+          if [[ "$PHARA_BUNDLED_UI" == 1 ]]; then cmp <(unzip -p "$apk" assets/native-ui/manifest.json) clients/android/app/build/generated/pharaNativeAssets/native-ui/manifest.json; fi
           install -m 0600 "$apk" "$RUNNER_TEMP/Phara-unsigned.apk"
           printf 'apk_sha=%s\n' "$(sha256sum "$RUNNER_TEMP/Phara-unsigned.apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - id: upload

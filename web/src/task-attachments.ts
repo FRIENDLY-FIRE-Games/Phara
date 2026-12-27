@@ -47,7 +47,7 @@ export async function uploadTaskAttachment(route: string, file: File) {
   const response = await fetch(route, {
     method: "POST",
     headers: nativeSessionHeaders({ "X-Phara-Filename": encodeURIComponent(file.name) }),
-    body: file,
+    body: file, redirect: "error",
   });
   if (!response.ok) {
     const data = await response.json().catch(() => undefined);

@@ -15,6 +15,8 @@ import { setupClientUpdates } from "./client-updates.js";
 import { setupSettingsPages } from "./settings-pages.js";
 import { setupSidebarLayout } from "./sidebar-layout.js";
 import { setupNativeShell } from "./native-shell.js";
+import { accountLink } from "./account-link.js";
+import { nativeWorkspaceLink } from "./native-workspace-link.js";
 import { bindNativeAccount, nativeSessionHeaders } from "./native-session.js";
 
 const readiness = document.querySelector<HTMLElement>("#status")!;
@@ -28,6 +30,7 @@ let booting = false;
 let bootRetryTimer = 0;
 const message = document.querySelector<HTMLElement>("#auth-message")!;
 const login = document.querySelector<HTMLFormElement>("#login")!;
+const nativeAccountLink = document.querySelector<HTMLFormElement>("#native-account-link")!;
 const registration = document.querySelector<HTMLFormElement>("#registration")!;
 const totp = document.querySelector<HTMLFormElement>("#totp")!;
 const activation = document.querySelector<HTMLFormElement>("#activation")!;
@@ -138,6 +141,8 @@ function show(view: HTMLElement) {
   for (const section of [login, registration, totp, activation, account, resetRequest, passwordRecovery, totpRecovery]) {
     section.hidden = section !== view;
   }
+  nativeAccountLink.reset();
+  nativeAccountLink.hidden = view !== login || !nativeShell.available;
   workspace.showAccount(view === account);
 }
 
@@ -158,7 +163,7 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
     headers: sessionCheck ? headers : nativeSessionHeaders(headers),
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
-    redirect: route === "/api/platform/services" ? "error" : undefined,
+    redirect: "error",
     signal: AbortSignal.timeout(10000),
   });
   const data = await response.json().catch(error => { if(response.ok) throw error; return {error:[401,403].includes(response.status)?"auth":"request-failed"}; });
@@ -203,6 +208,18 @@ const serviceLauncher = setupServiceLauncher(
   () => api<unknown>("/api/platform/services"), launcherActive,
   () => location.assign(messengerRoute(location.search, nativeShell.available)),
 );
+const workspaceLinkForm = document.querySelector<HTMLFormElement>("#native-workspace-link")!;
+workspaceLinkForm.addEventListener("submit", event => {
+  event.preventDefault();
+  if (!nativeShell.available || !launcherActive()) return;
+  const note = workspaceLinkForm.querySelector<HTMLElement>("[role=status]")!;
+  const target = nativeWorkspaceLink(String(new FormData(workspaceLinkForm).get("link") ?? ""), location.origin, new URLSearchParams(location.search).get("nativeInstance"));
+  workspaceLinkForm.reset();
+  if (!target) { note.textContent = "Ссылка должна вести на документ, пространство или канал выбранного сервера."; return; }
+  note.textContent = "";
+  const epoch = sessionEpoch;
+  void prepareCurrentTab().then(allowed => { if (allowed && launcherActive() && epoch === sessionEpoch) location.assign(target); });
+});
 window.addEventListener("focus", serviceLauncher.refresh);
 window.addEventListener("online", serviceLauncher.refresh);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) serviceLauncher.refresh(); });
@@ -277,6 +294,7 @@ const nativeShell = setupNativeShell({
     else message.textContent = "Войдите на сервер, чтобы проверить обновления приложения.";
   },
 });
+workspaceLinkForm.hidden = !nativeShell.available;
 const sessionCache = workspaceSession(nativeShell.available);
 const skeletonTitles = { launcher: "Приложения", overview: "Обзор", documents: "Документы", tasks: "Задачи", notifications: "Уведомления", search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы", profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид", "system-console": "Настройки" };
 const cachedView = sessionCache.hint();
@@ -924,17 +942,34 @@ async function endAccount(switching: boolean) {
 logout.addEventListener("click", () => void endAccount(false));
 switchAccount.addEventListener("click", () => void endAccount(true));
 
+function beginRecovery(kind: "password-recovery" | "totp-recovery", token: string) {
+  clearRecovery();
+  activationToken = "";
+  recoveryToken = token;
+  message.textContent = "";
+  show(kind === "password-recovery" ? passwordRecovery : totpRecovery);
+}
+
+nativeAccountLink.addEventListener("submit", event => {
+  event.preventDefault();
+  if (!nativeShell.available || login.hidden) return;
+  const link = accountLink(String(new FormData(nativeAccountLink).get("link") ?? ""), location.origin);
+  nativeAccountLink.reset();
+  if (!link) { message.textContent = "Введите действующую ссылку из письма для выбранного сервера."; return; }
+  if (link.kind === "activate") {
+    clearRecovery();
+    activationToken = link.token;
+    void start();
+  } else beginRecovery(link.kind, link.token);
+});
+
 function openRecoveryLink(): boolean {
   const fields = new URLSearchParams(location.hash.slice(1));
   const passwordToken = fields.get("password-recovery");
   const totpToken = fields.get("totp-recovery");
   if (!passwordToken && !totpToken) return false;
-  clearRecovery();
-  activationToken = "";
-  recoveryToken = passwordToken ?? totpToken ?? "";
   history.replaceState(null, "", location.pathname + location.search);
-  message.textContent = "";
-  show(passwordToken ? passwordRecovery : totpRecovery);
+  beginRecovery(passwordToken ? "password-recovery" : "totp-recovery", passwordToken ?? totpToken ?? "");
   return true;
 }
 
@@ -993,4 +1028,4 @@ window.addEventListener("hashchange", () => {
 
 void start();
 
-if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/workspace-shell-worker.js", { updateViaCache: "none" }).catch(() => { /* Online startup remains available. */ });
+if (!nativeShell.available && "serviceWorker" in navigator) void navigator.serviceWorker.register("/workspace-shell-worker.js", { updateViaCache: "none" }).catch(() => { /* Online startup remains available. */ });

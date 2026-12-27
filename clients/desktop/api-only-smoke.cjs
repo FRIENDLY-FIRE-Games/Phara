@@ -1,0 +1,106 @@
+// Actual opt-in Electron using local packaged assets and isolated TLS API peers only.
+const assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),https=require('node:https');
+const {execFileSync}=require('node:child_process'),{X509Certificate,createHash}=require('node:crypto');
+const {_electron}=require(process.env.PHARA_SMOKE_PLAYWRIGHT_PATH||'../../deploy/load/node_modules/playwright-core');
+const electronPath=process.env.PHARA_SMOKE_ELECTRON_PATH||require('electron'),mainPath=path.join(__dirname,'main.cjs');
+const caps=['native-tabs-v1','native-prepare-leave-v1','native-session-v1'],cookieName='__Host-phara_session',channelID='00000000-0000-4000-8000-000000000022',messageID='00000000-0000-4000-8000-000000000023',scopeID='00000000-0000-4000-8000-000000000024';
+async function waitFor(fn,description){const until=Date.now()+15000;while(Date.now()<until){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,80));}throw Error('timeout: '+description);}
+async function run(){
+ const temp=await fs.mkdtemp(path.join(os.tmpdir(),'phara-api-only-smoke-'));let app;const servers=[],records=[],sockets=new Set();let phase='setup';
+ const hardDeadline=setTimeout(()=>{console.error('API-only smoke timeout: '+phase);try{app?.process().kill();}catch{};process.exit(1);},100000);
+ try{
+  const cert=path.join(temp,'cert.pem'),key=path.join(temp,'key.pem');
+  execFileSync(process.env.PHARA_SMOKE_OPENSSL||'C:/Program Files/Git/usr/bin/openssl.exe',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',key,'-out',cert,'-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1'],{stdio:'ignore',windowsHide:true});
+  const certBytes=await fs.readFile(cert),keyBytes=await fs.readFile(key),fingerprint=new X509Certificate(certBytes).fingerprint256.replaceAll(':','').toLowerCase();
+  const bodyBytes=Buffer.alloc(2*1024*1024,0x71);
+  let otherOrigin='';
+  async function fixture(name,token,accountId){
+   let origin='',message;const email=name.toLowerCase()+'@fixture.example.test';const server=https.createServer({key:keyBytes,cert:certBytes},async(req,res)=>{
+    const p=new URL(req.url,origin).pathname;const record={name,path:p,method:req.method,origin:req.headers.origin??'',cookie:req.headers.cookie??''};records.push(record);
+    function json(body,status=200){res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(body));}
+    const authenticated=record.cookie===`${cookieName}=${token}`;
+    if(p==='/'){if(name==='Beta')res.writeHead(200,{'Content-Type':'text/html'}).end('<script>window.__remoteExecuted=true</script>');else res.writeHead(204).end();return;}
+    if(p==='/api/client-info'){json({product:'phara',protocolVersion:1,serverName:name,capabilities:caps});return;}
+    if(p==='/api/auth/registration'){json({enabled:false});return;}
+    if(p==='/api/auth/login'&&req.method==='POST'){
+     let body='';for await(const chunk of req){body+=chunk;if(body.length>4096){res.writeHead(413).end();return;}}
+     record.body=JSON.parse(body);if(record.origin!==origin||record.body.email!==email||record.body.password!=='synthetic-fixture-only-password'){json({error:'auth'},403);return;}
+     res.setHeader('Set-Cookie',`${cookieName}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600`);json({totpRequired:false});return;
+    }
+    if(p==='/api/auth/session'){json(authenticated?{accountId,email,admin:false,tasksEnabled:false}:{error:'auth'},authenticated?200:401);return;}
+    if(p==='/api/auth/activation'){let body='';for await(const chunk of req)body+=chunk;record.body=JSON.parse(body);json({email,totpRequired:false});return;}
+    if(p==='/api/fixture/echo'&&authenticated){let body='';for await(const chunk of req)body+=chunk;record.body=body;json({accountId,body,origin:record.origin});return;}
+    if(p==='/api/fixture/stream'&&authenticated){const offset=req.headers.range?1024:0;const headers={'Content-Type':'application/octet-stream','Content-Length':String(bodyBytes.length-offset)};if(offset)headers['Content-Range']=`bytes ${offset}-${bodyBytes.length-1}/${bodyBytes.length}`;res.writeHead(offset?206:200,headers);res.end(bodyBytes.subarray(offset));return;}
+    if(p==='/api/fixture/redirect'){res.writeHead(302,{Location:otherOrigin+'/api/fixture/target'}).end();return;}
+    if(p==='/api/fixture/target'){json({unexpected:true});return;}
+    if(p.startsWith('/api/messenger/v1/')){
+     if(!authenticated){json({error:'auth'},401);return;}
+     if(p==='/api/messenger/v1/session'){json({accountId,serverScope:scopeID,platformAdmin:false,capabilities:[]});return;}
+     if(req.headers['x-phara-account']!==String(accountId)){json({error:'account'},403);return;}
+     if(p==='/api/messenger/v1/channels'){json({channels:[{id:channelID,kind:'text',visibility:'public',name:'Fixture channel',description:'Synthetic',emoji:'',creatorId:accountId,version:1,canManage:true,member:true,unread:0}]});return;}
+     if(p==='/api/messenger/v1/navigation/preferences'){json({version:1,categories:[{id:'default-text',name:'Text',collapsed:false,channelIds:[channelID]}],directOrder:[]});return;}
+     if(p==='/api/messenger/v1/unread'){json({unread:0,channels:[{channelId:channelID,unread:0}]});return;}
+     if(p==='/api/messenger/v1/unread/summary'){json({accountId,serverScope:scopeID,serviceId:'messenger',unread:0});return;}
+     if(p===`/api/messenger/v1/channels/${channelID}/members`){json({people:[{accountId,displayName:name,handle:name.toLowerCase()}]});return;}
+     if(p===`/api/messenger/v1/channels/${channelID}/events`){json({events:[],cursor:message?1:0,more:false});return;}
+     if(p===`/api/messenger/v1/channels/${channelID}/messages`){
+      if(req.method==='GET'){json({messages:message?[message]:[],serverCursor:message?1:0,more:false});return;}
+      if(req.method==='POST'){
+       let body='';for await(const chunk of req)body+=chunk;record.body=JSON.parse(body);
+       if(record.origin!==origin||record.body.schemaVersion!==1||!record.body.clientMessageId){json({error:'origin'},403);return;}
+       const text=record.body.body?.content?.[0]?.content?.[0]?.text;
+       message={id:messageID,channelId:channelID,messageSeq:1,authorId:accountId,clientMessageId:record.body.clientMessageId,createdAt:new Date().toISOString(),version:1,schemaVersion:1,body:record.body.body,plainText:text};
+       json({message,eventSeq:1,duplicate:false});return;
+      }
+     }
+    }
+    if(p==='/api/spaces'||p==='/api/teams'){json([]);return;}
+    if(p==='/api/content-notifications'){json({unread:0});return;}
+    if(p==='/api/platform/services'){json({services:[]});return;}
+    if(p.startsWith('/api/')){json({error:'fixture-unhandled'},404);return;}
+    res.writeHead(404,{'Content-Type':'text/javascript'}).end('globalThis.__remoteExecuted=true');
+   });
+   server.on('upgrade',(req,socket)=>{
+    sockets.add(socket);socket.on('close',()=>sockets.delete(socket));socket.on('error',()=>socket.destroy());const p=new URL(req.url,origin).pathname;records.push({name,path:p,method:'UPGRADE',origin:req.headers.origin??'',cookie:req.headers.cookie??''});
+    if(p!=='/api/messenger/v1/ws'||req.headers.origin!==origin||req.headers.cookie!==`${cookieName}=${token}`||!req.headers['sec-websocket-key']){socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');return;}
+    const accept=createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+accept+'\r\n\r\n');const msg=Buffer.from('fixture-'+name);socket.write(Buffer.concat([Buffer.from([0x81,msg.length]),msg]));socket.on('data',()=>socket.end(Buffer.from([0x88,0x00])));
+   });
+   servers.push(server);await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));origin=`https://127.0.0.1:${server.address().port}`;return origin;
+  }
+  const a=await fixture('Alpha','A'.repeat(43),7),b=await fixture('Beta','B'.repeat(43),8);otherOrigin=b;
+  const profile=path.join(temp,'profile');await fs.mkdir(profile);const harness=path.join(temp,'main.cjs');
+  await fs.writeFile(harness,`const {app,dialog}=require('electron');app.setPath('userData',${JSON.stringify(profile)});app.setPath('sessionData',${JSON.stringify(profile)});app.on('browser-window-created',(_e,w)=>w.hide());app.on('session-created',ses=>{ses.setCertificateVerifyProc((request,callback)=>{const expected=request.hostname==='127.0.0.1'&&new (require('node:crypto').X509Certificate)(request.certificate.data).fingerprint256.replaceAll(':','').toLowerCase()===${JSON.stringify(fingerprint)};callback(expected?0:-3);});});app.on('certificate-error',(event,_contents,url,_error,certificate,callback)=>{const expected=${JSON.stringify([a,b])}.includes(new URL(url).origin)&&new (require('node:crypto').X509Certificate)(certificate.data).fingerprint256.replaceAll(':','').toLowerCase()===${JSON.stringify(fingerprint)};if(expected){event.preventDefault();callback(true);}else callback(false);});const oldDialog=dialog.showMessageBox;dialog.showMessageBox=(win,opts)=>opts?.title==='Добавить сервер?'?Promise.resolve({response:0}):oldDialog(win,opts);require(${JSON.stringify(mainPath)});`);
+  phase='launch';app=await _electron.launch({executablePath:electronPath,args:[harness],env:{...process.env,PHARA_BUNDLED_UI:'1',NODE_EXTRA_CA_CERTS:cert},timeout:20000});const shell=await app.firstWindow();shell.setDefaultTimeout(10000);
+  const guests=()=>app.evaluate(({webContents})=>webContents.getAllWebContents().filter(c=>c.getURL().startsWith('https://127.0.0.1:')).map(c=>({id:c.id,url:c.getURL()})));
+  const evalGuest=(id,script)=>app.evaluate(({webContents},{id,script})=>webContents.fromId(id).executeJavaScript(script),{id,script});
+  async function add(origin){if(!await shell.locator('#server-panel').isVisible())await shell.locator('#server-menu').click();await shell.locator('#show-add').click();await shell.locator('#address').fill(origin);await shell.locator('#probe').click();await shell.locator('#confirm-form:not([hidden])').waitFor();await shell.locator('#confirm').click();return (await waitFor(async()=> (await guests()).find(g=>g.url.startsWith(origin)), 'guest for '+origin)).id;}
+  async function login(id,name){await waitFor(()=>evalGuest(id,`!!document.querySelector('#login:not([hidden])')&&!!window.pharaShell`),'local login');await evalGuest(id,`(()=>{const form=document.querySelector('#login');form.elements.email.value=${JSON.stringify(name.toLowerCase()+'@fixture.example.test')};form.elements.password.value='synthetic-fixture-only-password';form.requestSubmit();return true})()`);try{await waitFor(()=>evalGuest(id,`!!document.querySelector('#account:not([hidden])')`),'authenticated account '+name)}catch(e){console.error('login diagnostic',await evalGuest(id,`({valid:document.querySelector('#login').checkValidity(),message:document.querySelector('#message')?.textContent,invalid:Array.from(document.querySelectorAll('#login :invalid'),el=>el.name)})`),records.map(r=>({name:r.name,path:r.path,method:r.method,origin:r.origin,cookiePresent:!!r.cookie,bodyPresent:!!r.body})));throw e}}
+  phase='alpha boot';const aid=await add(a);try{await waitFor(()=>evalGuest(aid,`!!document.querySelector('#native-account-link:not([hidden])')`),'local native link form');}catch(e){console.error('guest diagnostic fetch',await evalGuest(aid,`fetch('/api/auth/session').then(async r=>({status:r.status,text:await r.text()})).catch(e=>({err:e.message}))`));console.error('guest diagnostic',await evalGuest(aid,`({url:location.href,title:document.title,ready:document.readyState,login:!!document.querySelector('#login'),loginHidden:document.querySelector('#login')?.hidden,link:!!document.querySelector('#native-account-link'),linkHidden:document.querySelector('#native-account-link')?.hidden,bridge:!!window.pharaShell,body:document.body?.textContent?.slice(0,200),scripts:Array.from(document.scripts,s=>s.src)})`),records.map(r=>({name:r.name,path:r.path,method:r.method})));throw e}assert.equal(records.filter(r=>!r.path.startsWith('/api/')).length,0,'local UI must never request remote assets');console.log('PASS actual built local login boot; remote root/HTML/JS/CSS not requested');
+  phase='activation link';const activationToken='R'.repeat(43);const pasteLink=value=>evalGuest(aid,`(()=>{const form=document.querySelector('#native-account-link');form.elements.link.value=${JSON.stringify(value)};form.requestSubmit();return form.elements.link.value})()`);
+  assert.equal(await pasteLink(b+'/#activate='+activationToken),'');assert.equal(records.filter(r=>r.path==='/api/auth/activation').length,0);
+  assert.equal(await pasteLink(a+'/#activate='+activationToken),'');await waitFor(()=>evalGuest(aid,`!!document.querySelector('#activation:not([hidden])')`),'activation form');const activations=records.filter(r=>r.path==='/api/auth/activation');assert.equal(activations.length,1);assert.equal(activations[0].name,'Alpha');assert.equal(activations[0].origin,a);assert.equal(activations[0].body.token,activationToken);assert.equal(await evalGuest(aid,`location.href.includes(${JSON.stringify(activationToken)})||[...Object.values(localStorage),...Object.values(sessionStorage)].some(v=>v.includes(${JSON.stringify(activationToken)}))`),false);
+  await evalGuest(aid,`location.reload();true`);await waitFor(()=>evalGuest(aid,`!!document.querySelector('#login:not([hidden])')`),'login after cancelled/reloaded activation');console.log('PASS actual pasted activation link origin binding and no token persistence/navigation');
+  phase='alpha login';await login(aid,'Alpha');assert.ok(records.some(r=>r.path==='/api/auth/login'&&r.origin===a&&r.name==='Alpha'));assert.ok(records.some(r=>r.path==='/api/auth/session'&&r.name==='Alpha'&&r.cookie===`${cookieName}=${'A'.repeat(43)}`));console.log('PASS actual same-origin login Origin, Set-Cookie and authenticated session');
+  phase='API stream';const echo=await evalGuest(aid,`fetch('/api/fixture/echo',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"synthetic":true}'}).then(r=>r.json())`);assert.deepEqual(echo,{accountId:7,body:'{"synthetic":true}',origin:a});
+  const bytes=await evalGuest(aid,`fetch('/api/fixture/stream',{headers:{Range:'bytes=1024-'}}).then(async r=>{const b=await r.arrayBuffer();return {status:r.status,size:b.byteLength,range:r.headers.get('Content-Range'),hash:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),v=>v.toString(16).padStart(2,'0')).join('')}})`);assert.deepEqual(bytes,{status:206,size:bodyBytes.length-1024,range:`bytes 1024-${bodyBytes.length-1}/${bodyBytes.length}`,hash:createHash('sha256').update(bodyBytes.subarray(1024)).digest('hex')});assert.equal(await evalGuest(aid,`fetch('/api/fixture/redirect').then(r=>r.status)`),502);assert.ok(!records.some(r=>r.path==='/api/fixture/target'));console.log('PASS same-origin API POST/Origin, authenticated range bytes and strict redirect rejection');
+  phase='WSS';const wss=await evalGuest(aid,`new Promise((resolve,reject)=>{const ws=new WebSocket(location.origin.replace('https:','wss:')+'/api/messenger/v1/ws');ws.onmessage=e=>{ws.close();resolve(e.data)};ws.onerror=()=>reject(Error('WebSocket failed'));setTimeout(()=>reject(Error('WebSocket timed out')),5000)})`);assert.equal(wss,'fixture-Alpha');console.log('PASS actual TLS WebSocket cookie and Origin');
+  const foreign=await evalGuest(aid,`Promise.all([fetch(${JSON.stringify(b+'/api/fixture/echo')},{method:'POST',body:'foreign'}).then(()=>false,()=>true),new Promise(resolve=>{const ws=new WebSocket(${JSON.stringify(b.replace('https:','wss:')+'/api/messenger/v1/ws')});ws.onopen=()=>{ws.close();resolve(false)};ws.onerror=()=>resolve(true);setTimeout(()=>resolve(false),5000)})])`);assert.deepEqual(foreign,[true,true]);assert.equal(records.filter(r=>r.name==='Beta').length,0);console.log('PASS actual foreign-port API and WebSocket requests blocked');
+  phase='actual messenger';await evalGuest(aid,`location.assign('/?service=launcher');true`);
+  await waitFor(()=>evalGuest(aid,`!!document.querySelector('#service-launcher:not([hidden]) #native-workspace-link:not([hidden])')`),'native launcher link form');
+  const openLink=value=>evalGuest(aid,`(()=>{const form=document.querySelector('#native-workspace-link');form.elements.link.value=${JSON.stringify(value)};form.requestSubmit();return true})()`);
+  await openLink(b+'/messenger/?channel='+channelID);assert.equal(await evalGuest(aid,'location.origin'),a);
+  await openLink(a+'/messenger/?channel='+channelID);
+  await waitFor(()=>evalGuest(aid,`document.querySelector('#messenger-channel-name')?.textContent==='Fixture channel'&&!!document.querySelector('.messenger-message-editor[contenteditable="true"]')`),'actual text channel composer');
+  await evalGuest(aid,`(()=>{document.querySelector('.messenger-message-editor[contenteditable="true"]').focus();return true})()`);
+  await app.evaluate(({webContents},id)=>webContents.fromId(id).insertText('Synthetic local message'),aid);
+  try{await waitFor(()=>evalGuest(aid,`!document.querySelector('.messenger-send').disabled&&document.querySelector('.messenger-message-editor').textContent.includes('Synthetic local message')`),'composer enabled');await evalGuest(aid,`document.querySelector('.messenger-send').click();true`);await waitFor(()=>records.some(r=>r.path===`/api/messenger/v1/channels/${channelID}/messages`&&r.method==='POST'&&r.origin===a),'actual text send');}catch(error){console.error('synthetic messenger diagnostic',await evalGuest(aid,`({editor:document.querySelector('.messenger-message-editor')?.textContent,disabled:document.querySelector('.messenger-send')?.disabled,note:document.querySelector('.messenger-chat-note')?.textContent,connection:document.querySelector('.messenger-chat-connection')?.textContent})`),records.filter(r=>r.path.startsWith('/api/messenger/')).map(r=>({path:r.path,method:r.method,origin:r.origin})));throw error}
+  await waitFor(()=>evalGuest(aid,`!!document.querySelector('[data-message-id="${messageID}"]')&&document.querySelector('#messenger-chat-host').textContent.includes('Synthetic local message')`),'confirmed text render');
+  await evalGuest(aid,`location.assign('/');true`);await waitFor(()=>evalGuest(aid,`document.querySelector('#account')&&!document.querySelector('#account').hidden`),'workspace return');
+  console.log('PASS actual bundled text messenger channel login and confirmed message send/render (synthetic API server)');
+  phase='beta isolation';const bid=await add(b);await login(bid,'Beta');assert.ok(records.some(r=>r.name==='Beta'&&r.path==='/api/auth/session'&&r.cookie===`${cookieName}=${'B'.repeat(43)}`));assert.ok(!records.some(r=>(r.name==='Alpha'&&r.cookie.includes('B'.repeat(43)))||(r.name==='Beta'&&r.cookie.includes('A'.repeat(43)))));assert.equal(await evalGuest(bid,`fetch('/api/auth/session').then(r=>r.json()).then(j=>j.accountId)`),8);assert.equal(await evalGuest(aid,`fetch('/api/auth/session').then(r=>r.json()).then(j=>j.accountId)`),7);
+  await evalGuest(bid,`(()=>{const script=document.createElement('script');script.src='/evil.js';document.head.append(script);return true})()`);await new Promise(r=>setTimeout(r,300));assert.equal(await evalGuest(bid,'Boolean(window.__remoteExecuted)'),false);assert.equal(records.filter(r=>!r.path.startsWith('/api/')).length,0);console.log('PASS distinct port profiles/cookies and blocked remote executable fallback');
+  phase='done';console.log('PASS API-only opt-in runtime (not packaged or real server/device)');
+ }finally{if(app)await Promise.race([app.close().catch(()=>{}),new Promise(resolve=>setTimeout(()=>{try{app.process().kill()}catch{}resolve()},4000))]);for(const socket of sockets)socket.destroy();for(const server of servers){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}const resolved=await fs.realpath(temp);if(path.dirname(resolved)===await fs.realpath(os.tmpdir())&&path.basename(resolved).startsWith('phara-api-only-smoke-'))await fs.rm(resolved,{recursive:true,force:true}).catch(()=>{});clearTimeout(hardDeadline);}
+}
+run().then(()=>process.exit(0),e=>{console.error(e);process.exit(1)});

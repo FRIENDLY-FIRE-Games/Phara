@@ -98,7 +98,7 @@ export function renderCompactBody(container:HTMLElement,body:RichBody,people:Com
  container.replaceChildren(render(body));container.classList.add("compact-rich-render");if(!ids.size)return;
  const id=space();if(!id||account===undefined)return;const current=()=>referenceContextCurrent(account,id,nativeAccountID(),space());
  void (async()=>{
-  if(!current())return;const response=await fetch(`/api/spaces/${id}/rich-task-targets?ids=${[...ids.keys()].join(",")}`,{cache:"no-store",headers:nativeSessionHeaders(undefined,account),signal:AbortSignal.timeout(10000)});if(!response.ok||!current())return;
+  if(!current())return;const response=await fetch(`/api/spaces/${id}/rich-task-targets?ids=${[...ids.keys()].join(",")}`,{cache:"no-store",redirect:"error",headers:nativeSessionHeaders(undefined,account),signal:AbortSignal.timeout(10000)});if(!response.ok||!current())return;
   const data=await response.json() as {scope:string;tasks:{id:number;spaceId:number;number:string;title:string}[]};if(!current())return;for(const task of data.tasks)for(const {attrs,el:span} of ids.get(task.id)??[]){if(!referenceTargetMatches(attrs,data.scope,task.spaceId)||!span.isConnected)continue;const button=document.createElement("button");button.type="button";button.className="button-quiet rich-task-reference";emojiText(button,task.title);button.title="#"+task.number;button.addEventListener("click",()=>{if(current())window.dispatchEvent(new CustomEvent("phara-open-rich-task",{detail:{taskId:task.id,spaceId:task.spaceId}}));});span.replaceChildren(button);}
  })().catch(()=>{});
 }

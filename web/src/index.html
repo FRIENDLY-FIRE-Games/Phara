@@ -31,6 +31,12 @@
               <button id="open-registration" type="button" hidden>Зарегистрироваться</button>
               <button id="open-password-reset" type="button">Забыли пароль?</button>
             </form>
+            <form id="native-account-link" hidden>
+              <label>Ссылка из письма об активации или восстановлении
+                <input name="link" type="password" maxlength="1024" autocomplete="off" required>
+              </label>
+              <button type="submit">Открыть ссылку в приложении</button>
+            </form>
             <form id="registration" hidden>
               <h2>Регистрация</h2>
               <label>Рабочая почта <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
@@ -199,7 +205,7 @@
           <div id="app-feedback"></div>
           <div id="account-main" class="app-main" tabindex="-1">
             <section id="service-launcher" aria-labelledby="service-launcher-title" hidden>
-              <div class="service-launcher-content"><h1 id="service-launcher-title">Приложения</h1><div id="service-tiles" class="service-tiles"></div></div>
+              <div class="service-launcher-content"><h1 id="service-launcher-title">Приложения</h1><div id="service-tiles" class="service-tiles"></div><form id="native-workspace-link" hidden><label>Открыть ссылку Phara<input name="link" type="url" placeholder="https://…" required maxlength="2048" autocomplete="off" spellcheck="false"></label><button type="submit">Открыть</button><p role="status" class="form-note"></p></form></div>
             </section>
             <section id="spaces-directory" class="standalone-view" hidden>
               <div class="view-heading">
@@ -752,10 +758,17 @@
               <div class="personal-settings-stack">
                 <section class="surface" id="account-settings">
                   <h2>Подключения к аккаунту</h2>
+                  <form id="cli-native-link" hidden>
+                    <label>Ссылка из команды phara login --no-browser на этом компьютере
+                      <input name="link" type="password" maxlength="2048" autocomplete="off" required>
+                    </label>
+                    <button type="submit">Проверить ссылку CLI</button>
+                  </form>
                   <section id="cli-approval" aria-labelledby="cli-approval-title" hidden>
                     <h2 id="cli-approval-title">Подключение CLI</h2>
                     <p>Разрешить этому подключению работать с документами от вашего имени?</p>
                     <button id="cli-approve" type="button">Подтвердить подключение CLI</button>
+                    <button id="cli-native-callback" type="button" hidden>Открыть локальное подтверждение CLI</button>
                     <button id="cli-decline" type="button">Отмена</button>
                     <p id="cli-approval-status" role="status"></p>
                   </section>

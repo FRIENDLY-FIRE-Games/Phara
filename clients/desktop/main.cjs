@@ -10,6 +10,8 @@ const {validateRelease,jsonResponse,downloadVerified}=require("./release.cjs");
 const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
 const Dock=require("./dock-layout.cjs");
 const {UnreadBadges,badgeKey,serviceOf,fetchUnread}=require("./unread-badges.cjs");
+const NativeUI=require("./native-ui.cjs");
+let bundledUI=null;
 const {entryAllowed,verifyVoiceProof,createPermissionGate}=require("./voice-native.cjs");
 const {createDesktopCaptureBroker}=require("./voice-capture.cjs");
 
@@ -100,13 +102,14 @@ function configureNavigation(contents,allowed){
   contents.on("will-attach-webview",event=>event.preventDefault());
 }
 function profile(server){
-  const key=partition(server);
+  const key=bundledUI?NativeUI.bundledPartition(server):partition(server);
   let ses=profiles.get(key);
   if(!ses){
     ses=session.fromPartition(key);
     configurePermissions(ses,server);
     // Same-host/different-port servers are still separate browser profiles.
-    ses.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>callback({cancel:!requestAllowed(details.url,server.origin,details.resourceType)}));
+    ses.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>callback({cancel:!(bundledUI?NativeUI.allowRequest(details.url,server.origin,details.resourceType,bundledUI):requestAllowed(details.url,server.origin,details.resourceType))}));
+    if(bundledUI)ses.protocol.handle("https",NativeUI.nativeHandler(ses,server.origin,bundledUI));
     profiles.set(key,ses);
     ses.cookies.on("changed",(_event,cookie)=>{if(cookie.name==="__Host-phara_session"&&server.id===activeServer()?.id){badgePoller.invalidate();notify();}});
   }
@@ -169,17 +172,19 @@ function setDrag(value,token,splitId){
   layout();notify();
 }
 async function clearRetired(record){
-  const ses=profile(record);
-  try{await ses.clearStorageData();await ses.clearCache();ses.flushStorageData();await ses.cookies.flushStore();}
-  finally{profiles.delete(partition(record));}
+  for(const key of [partition(record),NativeUI.bundledPartition(record)]){
+    const ses=session.fromPartition(key);
+    try{await ses.clearStorageData();await ses.clearCache();ses.flushStorageData();await ses.cookies.flushStore();}
+    finally{profiles.delete(key);}
+  }
   registry.cleaned(record.profileId);await persist();
 }
 function serverFor(id){const server=registry.get(id);if(!server)throw new Error("unknown-server");return server;}
 function tabFor(server,id){const tab=registry.tab(server,id);if(!tab)throw new Error("unknown-tab");return tab;}
-function guest(event){return verifyGuest(event,guestIds.get(event.sender.id),registry);}
+function guest(event){const entry=verifyGuest(event,guestIds.get(event.sender.id),registry);if(bundledUI&&!NativeUI.canNavigate(event.senderFrame.url,entry.server.origin))throw Error("untrusted-frame");return entry;}
 function maybeGuest(event){try{return guest(event);}catch{return undefined;}}
 function sendTo(entry,channel,...args){
-  try{const contents=entry.view.webContents;if(!contents.isDestroyed()&&sameOrigin(contents.mainFrame.url,entry.server.origin))contents.mainFrame.send(channel,...args);}catch{/* stale frame */}
+  try{const contents=entry.view.webContents;if(!contents.isDestroyed()&&(bundledUI?NativeUI.canNavigate(contents.mainFrame.url,entry.server.origin):sameOrigin(contents.mainFrame.url,entry.server.origin)))contents.mainFrame.send(channel,...args);}catch{/* stale frame */}
 }
 function cancelPending(entry){
   if(entry.pending){clearTimeout(entry.pending.timer);entry.pending.resolve(false);entry.pending=null;}
@@ -203,7 +208,7 @@ function openView(server,tab){
   const entry={view,server,tab,contentsId:contents.id,documentGeneration:0,voiceEpoch:0,everLoaded:false,ready:false,crashed:false,context:undefined,pending:null,error:"",theme:"dark"};
   entries.set(tab.id,entry); guestIds.set(contents.id,entry);window.contentView.addChildView(view);
   view.setBackgroundColor("#111317");view.setVisible(false);
-  configureNavigation(contents,url=>sameOrigin(url,server.origin));
+  configureNavigation(contents,url=>bundledUI?NativeUI.canNavigate(url,server.origin):sameOrigin(url,server.origin));
   contents.on("did-start-navigation",details=>{
     if(details.isMainFrame&&!details.isSameDocument){revokeNativeVoice(entry);entry.documentGeneration++;entry.ready=false;entry.context=undefined;entry.error="";cancelPending(entry);notify();}
   });
@@ -466,6 +471,9 @@ async function closeWindow(event){
   }catch{panelOpen=false;layout();setError("leave-denied");}finally{closing=false;busy=false;prepareFocus=false;notify();}
 }
 async function createWindow(){
+  const mode=app.isPackaged?JSON.parse(await fs.readFile(path.join(__dirname,"build/native-ui-mode.json"),"utf8")): {bundled:process.env.PHARA_BUNDLED_UI==="1"};
+  if(typeof mode.bundled!=="boolean")throw Error("native-ui-mode");
+  if(mode.bundled)bundledUI=await NativeUI.readBundle(path.join(__dirname,"build/native-ui"));
   registry=new Registry(app.getPath("userData"));await registry.load();
   let cleanupFailed=false;
   for(const record of [...registry.state.retiredProfiles])try{await clearRetired(record);}catch{cleanupFailed=true;}

@@ -29,7 +29,7 @@ function documentPeople(path: string) {
   const pending = new Set<number>();
   let scope: string | undefined, timer = 0, destroyed = false;
   async function get<T>(url: string): Promise<T> {
-    const response = await fetch(url, { cache: "no-store", headers: nativeSessionHeaders(undefined, account), signal: abort.signal });
+    const response = await fetch(url, { cache: "no-store", redirect: "error", headers: nativeSessionHeaders(undefined, account), signal: abort.signal });
     if (!response.ok) throw Error("document-person-query");
     return response.json() as Promise<T>;
   }
