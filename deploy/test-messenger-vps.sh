@@ -44,7 +44,7 @@ MOCK
 cat > "$work/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
-u=${!#}; case "$u" in https://phara-fixture.invalid/readyz) echo ready;; https://phara-fixture.invalid/api/platform/services) echo 401;; https://phara-fixture.invalid/api/messenger/v1/session) if [[ ${MOCK_HTTP_FAIL:-0} == 1 ]]; then echo 503;else echo 401;fi;; https://phara-fixture.invalid/internal/platform/ticket) echo 404;; *) exit 1;; esac
+u=${!#}; case "$u" in https://phara-fixture.invalid/readyz) if [[ ${MOCK_READY_FAIL:-0} == 1 ]]; then exit 1;else echo ready;fi;; https://phara-fixture.invalid/api/platform/services) echo 401;; https://phara-fixture.invalid/api/messenger/v1/session) if [[ ${MOCK_HTTP_FAIL:-0} == 1 ]]; then echo 503;else echo 401;fi;; https://phara-fixture.invalid/internal/platform/ticket) echo 404;; *) exit 1;; esac
 MOCK
 cat > "$work/bin/flock" <<'MOCK'
 #!/usr/bin/env bash
@@ -97,19 +97,34 @@ printf 'keep unchanged\n' > "$root/client-releases/latest.json"
 printf '%s\n' "$root/deploy/Caddyfile" > "$MOCK_MOUNT"
 sha1=$(printf 'a%.0s' {1..64});sha2=$(printf 'b%.0s' {1..64});sha3=$(printf 'c%.0s' {1..64})
 printf 'PHARA_BASE_URL=https://phara-fixture.invalid\nPHARA_IMAGE=phara:%s\n' "$sha1" > "$root/.env"
-stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/messenger-vps.sh deploy/provision-platform.sh deploy/provision-messenger.sh .env.messenger.example deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer;do mkdir -p "$(dirname -- "$root/$name/$f")"; cp "$repo/$f" "$root/$name/$f";done;touch "$root/$name/phara-image.tar.gz"; }
+stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/prune-phara-images.py deploy/messenger-vps.sh deploy/provision-platform.sh deploy/provision-messenger.sh .env.messenger.example deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer;do mkdir -p "$(dirname -- "$root/$name/$f")"; cp "$repo/$f" "$root/$name/$f";done;
+ # The actual independent cleanup helper has its own synthetic Docker tests.
+ # This recorder verifies invocation happens only after the deployment commit.
+ cat > "$root/$name/deploy/prune-phara-images.py" <<'MOCK'
+import os,sys
+from pathlib import Path
+commit=sys.argv[1]
+assert f'PHARA_IMAGE=phara:{commit}' in Path('.env').read_text().splitlines()
+assert Path('compose.yaml').is_file() and Path('.messenger.release').read_text().strip()==f'phara:{commit}'
+Path('.cleanup-observed').write_text(commit+'\n')
+sys.exit(1 if os.environ.get('MOCK_PRUNE_FAIL')=='1' else 0)
+MOCK
+ touch "$root/$name/phara-image.tar.gz"
+}
 cd "$root"
 printf 'PHARA_BACKUP_IMAGE=workspace:fixture\n' >> .env
 stage bad-backup-image;touch bad-backup-image/phara-backup-image.tar.gz
 if MOCK_BACKUP_IMAGE_DRIFT=1 bash bad-backup-image/deploy/vps.sh "$root/bad-backup-image" "$sha1"; then exit 1;fi
 ! grep -Eq 'stop app|up .*app' "$MOCK_LOG"
 ! grep -q '^PHARA_MESSENGER_BACKUP_IMAGE=' .env
+[[ ! -e .cleanup-observed ]]
 : > "$MOCK_LOG"
 stage disabled;touch disabled/phara-backup-image.tar.gz
 bash disabled/deploy/vps.sh "$root/disabled" "$sha1"
 grep -Fxq "PHARA_MESSENGER_BACKUP_IMAGE=phara-backup:$sha1" .env
 grep -Fxq 'PHARA_BACKUP_IMAGE=workspace:fixture' .env
 [[ ! -e .messenger.enabled && $(<.messenger.release) == "phara:$sha1" ]]
+[[ $(<.cleanup-observed) == "$sha1" ]]
 ! grep -Eq 'up .*messenger-postgres|run .*messenger-migrate|stop .*messenger' "$MOCK_LOG"
 python3 -I - <<'PY'
 import base64, os
@@ -158,19 +173,52 @@ if MOCK_HTTP_FAIL=1 bash deploy/messenger-vps.sh enable; then exit 1; fi
 [[ ! -e .messenger.enabled && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile" ]]
 bash deploy/messenger-vps.sh enable
 [[ $(<.messenger.enabled) == text-v1 && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile.messenger" ]]
+# Low/missing memory must abort enabled updates before any Docker image load;
+# the independent actual backup status gate below remains mandatory.
+: > "$MOCK_LOG";stage blocked-memory
+if MOCK_LOW_MEMORY=1 bash blocked-memory/deploy/vps.sh "$root/blocked-memory" "$sha2"; then exit 1; fi
+! grep -Eq 'image load|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+: > "$MOCK_LOG"
+if MOCK_MISSING_MEMORY=1 bash blocked-memory/deploy/vps.sh "$root/blocked-memory" "$sha2"; then exit 1; fi
+! grep -Eq 'image load|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+[[ $(<.messenger.release) == "phara:$sha1" ]]
+# A receipt without its separately authenticated argument cannot request reuse.
+: > "$MOCK_LOG";stage blocked-receipt
+printf '{}\n' > "$root/blocked-receipt/phara-deploy-identities.json"
+cp "$repo/deploy/verify-deploy-images.py" "$root/blocked-receipt/deploy/verify-deploy-images.py"
+if bash blocked-receipt/deploy/vps.sh "$root/blocked-receipt" "$sha2"; then exit 1; fi
+! grep -Eq 'image load|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+if bash blocked-receipt/deploy/vps.sh "$root/blocked-receipt" "$sha2" "$(printf 'd%.0s' {1..64})"; then exit 1; fi
+! grep -Eq 'image load|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+if bash blocked-receipt/deploy/vps.sh "$root/blocked-receipt" "$sha2" "$(sha256sum "$root/blocked-receipt/phara-deploy-identities.json" | cut -d' ' -f1)"; then exit 1; fi
+! grep -Eq 'image load|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+
 : > "$MOCK_LOG";stage blocked-backup
 if MOCK_BACKUP_FAIL=1 bash blocked-backup/deploy/vps.sh "$root/blocked-backup" "$sha2"; then exit 1; fi
 ! grep -Eq 'stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
-[[ $(<.messenger.release) == "phara:$sha1" ]]
+[[ $(<.messenger.release) == "phara:$sha1" && $(<.cleanup-observed) == "$sha1" ]]
 : > "$MOCK_LOG";stage enabled
 bash enabled/deploy/vps.sh "$root/enabled" "$sha2"
 grep -q 'up .*postgres messenger-postgres' "$MOCK_LOG";grep -q 'stop app platform messenger' "$MOCK_LOG";grep -q 'run .*messenger-migrate' "$MOCK_LOG";grep -q 'up .*app platform messenger' "$MOCK_LOG";grep -q 'no-recreate caddy' "$MOCK_LOG"
 [[ $(<.messenger.release) == "phara:$sha2" && $(<.messenger.enabled) == text-v1 ]]
+[[ $(<.cleanup-observed) == "$sha2" ]]
 : > "$MOCK_LOG";stage changed;echo '# changed' >> changed/deploy/Caddyfile.messenger
 if bash changed/deploy/vps.sh "$root/changed" "$sha3"; then exit 1; fi
 ! grep -Eq 'stop |image load' "$MOCK_LOG"
+[[ $(<.cleanup-observed) == "$sha2" ]]
 bash deploy/messenger-vps.sh disable
 [[ ! -e .messenger.enabled && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile" && $(<client-releases/latest.json) == 'keep unchanged' ]]
+# In disabled mode failed post-commit public readiness skips cleanup, while
+# an ordinary cleanup error cannot undo a healthy committed deployment.
+rm -f -- .cleanup-observed
+stage post-health-fail
+MOCK_READY_FAIL=1 bash post-health-fail/deploy/vps.sh "$root/post-health-fail" "$sha3"
+[[ ! -e .cleanup-observed && $(<.messenger.release) == "phara:$sha3" ]]
+grep -Fxq "PHARA_IMAGE=phara:$sha3" .env
+stage cleanup-fail
+MOCK_PRUNE_FAIL=1 bash cleanup-fail/deploy/vps.sh "$root/cleanup-fail" "$sha2"
+[[ $(<.cleanup-observed) == "$sha2" && $(<.messenger.release) == "phara:$sha2" ]]
+grep -Fxq "PHARA_IMAGE=phara:$sha2" .env
 printf 'PHARA_BACKUP_PREFIX=fixture/messenger\n' > .backup.env
 if bash deploy/messenger-vps.sh backup-status; then exit 1; fi
 rm -f -- .backup.env
@@ -206,4 +254,4 @@ printf 'text-v1\n' > .messenger.transition;chmod 600 .messenger.transition
 stage blocked
 if bash blocked/deploy/vps.sh "$root/blocked" "$sha3"; then exit 1; fi
 [[ $(<.messenger.release) == "phara:$sha2" ]]
-echo 'PASS simulated disabled/prepare/backup gate/enable/failed public check rollback/enabled update/config guard/disable/release preservation/invalid env/interrupted maintenance'
+echo 'PASS simulated disabled/prepare/backup gate/enable/failed public check rollback/enabled update/config guard/disable/release preservation/invalid env/interrupted maintenance/post-commit cleanup ordering and failure isolation'
