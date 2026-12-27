@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {anonymousAllocate,allocationResult,samplesDelta,summarize,onsetEvidence} from "./messenger-media-metrics.mjs";
+import {anonymousAllocate,allocationResult,samplesDelta,summarize,onsetEvidence,selectedPairEvidence,natSelectedTransportMatches} from "./messenger-media-metrics.mjs";
 test("nearest rank latency, empty and invalid samples",()=>{assert.deepEqual(summarize([5,1,3,NaN]),{count:3,p50:3,p95:5,p99:5,max:5});assert.equal(summarize([]).p95,null);});
 test("RTP counter deltas, units, reset/new track detection",()=>{
  const before={streams:[{key:"a",direction:"in",kind:"audio",bytesReceived:10,packetsReceived:3,packetsLost:2}],pairs:[]};
@@ -29,4 +29,36 @@ test("RTP packets without decoded audio fail decoded-stream evidence",()=>{
  assert.equal(silent.audioPackets,10);assert.equal(silent.decodedAudioStreams,0);
  const played=samplesDelta(before,{streams:[{...stream,bytesReceived:200,packetsReceived:20,totalSamplesReceived:48000,totalSamplesDuration:1,totalAudioEnergy:.002}],pairs:[]},1000);
  assert.equal(played.decodedAudioStreams,1);assert.equal(played.decodedAudioSamples,48000);assert.equal(played.decodedAudioSeconds,1);assert.equal(played.decodedAudioEnergy,.002);
+});
+
+// A real selected peer-reflexive candidate can be TURN-backed after a hairpin
+// address rewrite, but only its own exact relayProtocol + URL prove this.
+test("routed TURN selected relay or relay-derived prflx requires exact mode and endpoint",()=>{
+ const remote={candidateType:"host",address:"198.18.0.1",protocol:"udp",port:7882};
+ const urls={udp:"turn:198.18.0.1:3478?transport=udp",tls:"turns:turn.fixture.invalid:443?transport=tcp"};
+ for(const mode of ["udp","tls"]){
+  const local={candidateType:"relay",protocol:"udp",relayProtocol:mode,url:urls[mode],address:"DO_NOT_PRINT"};
+  const evidence=(l=local,r=remote,selected=true)=>selectedPairEvidence(l,r,mode,selected);
+  assert.equal(natSelectedTransportMatches(evidence(),mode),true);
+  assert.equal(natSelectedTransportMatches(evidence({...local,candidateType:"prflx"}),mode),true);
+  for(const invalid of [
+   evidence({...local,candidateType:"host"}),evidence({...local,candidateType:"srflx"}),
+   evidence({...local,candidateType:"prflx",relayProtocol:undefined}),evidence({...local,candidateType:"prflx",url:undefined}),
+   evidence({...local,relayProtocol:mode==="udp"?"tls":"udp"}),evidence({...local,url:urls[mode==="udp"?"tls":"udp"]}),
+   evidence({...local,url:urls[mode]+"&secret=DO_NOT_PRINT"}),evidence({...local,url:"turns:evil.invalid:443?transport=tcp"}),
+   evidence({...local,protocol:"tcp"}),evidence({...local,protocol:undefined}),evidence(local,{...remote,candidateType:undefined}),evidence(local,{...remote,address:"10.77.88.2"}),evidence(local,{...remote,port:3478}),
+   evidence(local,{...remote,port:undefined}),evidence(local,{...remote,protocol:"tcp",port:7881}),evidence(local,remote,false),evidence(null,remote,true)
+  ])assert.equal(natSelectedTransportMatches(invalid,mode),false);
+  assert.equal(JSON.stringify(evidence()).includes("198.18.0.1"),false);assert.equal(JSON.stringify(evidence()).includes(urls[mode]),false);assert.equal(JSON.stringify(evidence()).includes("DO_NOT_PRINT"),false);
+ }
+});
+test("direct NAT forbids relay metadata including relay-derived prflx; diagnostics do not expose raw values",()=>{
+ const local={candidateType:"prflx",protocol:"udp"},remote={candidateType:"host",address:"198.18.0.1",protocol:"udp",port:7882};
+ const evidence=(l=local,r=remote)=>selectedPairEvidence(l,r,"direct",true);
+ for(const type of ["host","srflx","prflx"])assert.equal(natSelectedTransportMatches(evidence({...local,candidateType:type}),"direct"),true);
+ for(const invalid of [evidence({...local,candidateType:"relay"}),evidence({...local,relayProtocol:"udp"}),evidence({...local,url:"TURN:198.18.0.1:3478"}),evidence(local,{...remote,port:40000}),evidence({candidateType:"DO_NOT_PRINT",protocol:"DO_NOT_PRINT",relayProtocol:"DO_NOT_PRINT",url:"DO_NOT_PRINT"})]){
+  assert.equal(natSelectedTransportMatches(invalid,"direct"),false);assert.equal(JSON.stringify(invalid).includes("DO_NOT_PRINT"),false);
+ }
+ const loopback=selectedPairEvidence({...local,candidateType:"relay",relayProtocol:"udp"},{...remote,address:"127.0.0.1"},undefined,true);
+ assert.equal(loopback.remoteLoopback,true);assert.equal(loopback.local,"relay");assert.equal(loopback.remotePortMatch,undefined);
 });

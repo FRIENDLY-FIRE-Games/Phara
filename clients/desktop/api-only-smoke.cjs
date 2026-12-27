@@ -9,13 +9,13 @@ const caps=['native-tabs-v1','native-prepare-leave-v1','native-session-v1'],cook
 async function waitFor(fn,description){const until=Date.now()+15000;while(Date.now()<until){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,80));}throw Error('timeout: '+description);}
 async function run(){
  const tempRoot=await fs.realpath(os.tmpdir()),temp=await fs.mkdtemp(path.join(tempRoot,'phara-api-only-smoke-'));let app,fixtureThumbprint,fixtureTrusted=false;const servers=[],records=[],sockets=new Set();let phase='setup';
- function removeFixtureTrust(){if(fixtureTrusted){execFileSync('certutil.exe',['-user','-delstore','Root',fixtureThumbprint],{stdio:'ignore',windowsHide:true});fixtureTrusted=false;}}
+ function removeFixtureTrust(){if(fixtureTrusted){execFileSync('certutil.exe',['-user','-delstore','Root',fixtureThumbprint],{stdio:'ignore',windowsHide:true,timeout:15000});fixtureTrusted=false;}}
  const hardDeadline=setTimeout(()=>{console.error('API-only smoke timeout: '+phase);try{app?.process().kill();}catch{};try{removeFixtureTrust();}catch(error){console.error('fixture trust cleanup failed',error.message);}process.exit(1);},100000);
  try{
   const cert=path.join(temp,'cert.pem'),key=path.join(temp,'key.pem');
-  execFileSync(process.env.PHARA_SMOKE_OPENSSL||'C:/Program Files/Git/usr/bin/openssl.exe',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',key,'-out',cert,'-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1'],{stdio:'ignore',windowsHide:true});
+  execFileSync(process.env.PHARA_SMOKE_OPENSSL||'C:/Program Files/Git/usr/bin/openssl.exe',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',key,'-out',cert,'-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1'],{stdio:'ignore',windowsHide:true,timeout:15000});
   const certBytes=await fs.readFile(cert),keyBytes=await fs.readFile(key),certificate=new X509Certificate(certBytes),fingerprint=certificate.fingerprint256.replaceAll(':','').toLowerCase();
-  if(packagedPath){fixtureThumbprint=certificate.fingerprint.replaceAll(':','');if(!/^[A-F0-9]{40}$/.test(fixtureThumbprint))throw Error('invalid fixture thumbprint');execFileSync('certutil.exe',['-f','-user','-addstore','Root',cert],{stdio:'ignore',windowsHide:true});fixtureTrusted=true;}
+  if(packagedPath){fixtureThumbprint=certificate.fingerprint.replaceAll(':','');if(!/^[A-F0-9]{40}$/.test(fixtureThumbprint))throw Error('invalid fixture thumbprint');console.log('Adding only the disposable TLS fixture certificate to hosted user trust.');fixtureTrusted=true;execFileSync('certutil.exe',['-f','-user','-addstore','Root',cert],{stdio:'ignore',windowsHide:true,timeout:15000});console.log('Disposable TLS fixture certificate installed.');}
   const bodyBytes=Buffer.alloc(2*1024*1024,0x71);
   let otherOrigin='';
   async function fixture(name,token,accountId){

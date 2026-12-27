@@ -32,3 +32,8 @@ test("reject DNS/private/public ICE destinations and wrong protocol/port",()=>{
  assert.throws(()=>pc.addIceCandidate({candidate:literal.replace("127.0.0.1","10.0.0.1"),address:"127.0.0.1"}),/mismatch/);
  const d=window.__fixtureICEDiagnostics;assert.equal(d.peers,8);assert.equal(d.serverRejects,14);assert.equal(d.candidateRejects,8);assert.equal(d.addressMismatch,1);assert.equal(d.remoteCandidates,0);
 });
+test("NAT fixture validates and selects only exact embedded UDP or TLS endpoint",async()=>{
+ class Peer{constructor(config){this.config=config;}setConfiguration(config){this.config=config;}addIceCandidate(value){return value;}setRemoteDescription(value){return value;}}
+ const servers=[{urls:["turn:198.18.0.1:3478?transport=udp","turns:turn.fixture.invalid:443?transport=tcp"],username:"synthetic",credential:"synthetic"}];
+ for(const natMode of ["direct","udp","tls"]){globalThis.window={RTCPeerConnection:Peer};installFixtureICEGuard({natMode,forceRelay:natMode!=="direct"});const C=window.RTCPeerConnection,pc=new C({iceServers:servers});assert.equal(pc.config.iceTransportPolicy,natMode==="direct"?"all":"relay");assert.deepEqual(pc.config.iceServers.flatMap(s=>s.urls),natMode==="direct"?[]:[servers[0].urls[natMode==="udp"?0:1]]);await pc.addIceCandidate({candidate:"candidate:1 1 udp 123 198.18.0.1 7882 typ host",address:"198.18.0.1"});assert.throws(()=>pc.addIceCandidate({candidate:"candidate:1 1 udp 123 198.18.0.1 3478 typ host"}),/port-outside-contract/);for(const url of ["turns:turn.fixture.invalid:5349?transport=tcp","turns:evil.invalid:443?transport=tcp","turn:10.77.88.2:3478?transport=udp"])assert.throws(()=>new C({iceServers:[{urls:url}]}),/outside-loopback/);}
+});

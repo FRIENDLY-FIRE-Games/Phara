@@ -12,6 +12,28 @@ export function samplesDelta(before,after,elapsed){
  for(const p of after.pairs)if(Number.isFinite(p.rttMs))rates.rttMs.push(p.rttMs);
  return{...rates,elapsedMs:elapsed};
 }
+// Chromium may represent a selected TURN-backed connection as a local prflx
+// candidate after a hairpin NAT changes its mapped address. libwebrtc retains
+// the relay protocol and URL on that candidate and exposes both in RTC stats.
+// A plain prflx type is NEVER proof of relay; exact selected-candidate TURN
+// metadata is required. Only categorical/boolean evidence crosses the browser.
+export function selectedPairEvidence(local,remote,natMode,explicitSelected){
+ const type=value=>["host","srflx","prflx","relay"].includes(value)?value:"unknown";
+ const protocol=value=>["udp","tcp"].includes(value)?value:"unknown";
+ const relayProtocol=local?.relayProtocol===undefined?undefined:["udp","tls","tcp"].includes(local.relayProtocol)?local.relayProtocol:"unknown";
+ const address=remote?.address||remote?.ip;
+ const relayURL=typeof local?.url==="string"?local.url:"";
+ return {local:type(local?.candidateType),remote:type(remote?.candidateType),protocol:protocol(natMode?local?.protocol:local?.protocol||remote?.protocol),remoteProtocol:protocol(remote?.protocol),relayProtocol,
+  explicitSelected:explicitSelected===true,remoteLoopback:(natMode?["198.18.0.1"]:["127.0.0.1","::1"]).includes(address),
+  remotePortMatch:natMode?((remote?.protocol==="udp"&&remote.port===7882)||(natMode==="direct"&&remote?.protocol==="tcp"&&remote.port===7881)):undefined,
+  relayURLPresent:/^turns?:/i.test(relayURL),relayURLMatch:natMode==="udp"?/^turn:198\.18\.0\.1:3478(?:\?transport=udp)?$/.test(relayURL):natMode==="tls"?/^turns:turn\.fixture\.invalid:443\?transport=tcp$/.test(relayURL):undefined};
+}
+export function natSelectedTransportMatches(pair,mode){
+ if(pair.explicitSelected!==true||pair.remoteLoopback!==true||pair.remotePortMatch!==true||pair.remote==="unknown"||pair.protocol!==pair.remoteProtocol)return false;
+ if(mode==="direct")return ["host","srflx","prflx"].includes(pair.local)&&["udp","tcp"].includes(pair.protocol)&&pair.relayProtocol===undefined&&pair.relayURLPresent===false;
+ return ["udp","tls"].includes(mode)&&["relay","prflx"].includes(pair.local)&&pair.protocol==="udp"&&pair.relayProtocol===mode&&pair.relayURLMatch===true;
+}
+
 // RFC 8489 STUN / RFC 8656 TURN Allocate, no authentication, UDP transport.
 // This is used only against the explicit loopback synthetic fixture.
 export function anonymousAllocate(transaction){
