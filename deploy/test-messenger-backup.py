@@ -111,6 +111,39 @@ class BackupTest(unittest.TestCase):
         for key,bad in [('PGHOST','postgres'),('PGDATABASE','phara'),('PGUSER','phara'),('PHARA_BACKUP_PREFIX','fixture'),('PHARA_PLATFORM_SCOPE',OTHER+'x')]:
             with patch.dict(os.environ,{**FIXTURE,key:bad},clear=True),self.assertRaises(E):m.configuration()
 
+    def test_schema8_attachment_inventory_and_legacy_schema7(self):
+        data=info();self.assertEqual(m.metadata(data,SCOPE),data)
+        self.assertNotIn('messenger_message_attachments',m.meta_expression(7))
+        data8={**data,'schema':8,'counts':{**data['counts'],'messenger_message_attachments':2,'messenger_attachment_bytes':123}}
+        self.assertEqual(m.metadata(data8,SCOPE),data8)
+        self.assertIn('messenger_attachment_bytes',m.meta_expression(8))
+        with self.assertRaises(E):m.metadata({**data,'schema':8},SCOPE)
+        with self.assertRaises(E):m.metadata({**data8,'counts':{**data8['counts'],'messenger_attachment_bytes':(32<<20)+1}},SCOPE)
+        with self.assertRaises(E):m.metadata({**data8,'counts':{**data8['counts'],'messenger_message_attachments':513}},SCOPE)
+        with self.assertRaises(E):m.metadata({**data8,'schema':7},SCOPE)
+
+    def test_schema8_authenticated_archive_restore_inventory(self):
+        data={**info(),'schema':8,'counts':{**info()['counts'],'messenger_message_attachments':8,'messenger_attachment_bytes':32<<20}}
+        def dump(path,scope):path.write_bytes(b'fake schema8 maximum attachment inventory');return data.copy()
+        with tempfile.TemporaryDirectory() as name:
+            recipients=Path(name)/'recipients';recipients.write_text('fixture only');store=Store()
+            with patch.object(m,'dump_snapshot',dump),patch.object(m.common,'process',fake_age),redirect_stdout(io.StringIO()):m.create(store,SCOPE,recipients,KEY)
+            point=next(iter(store.points()));self.assertEqual(m.marker_record(store,point,SCOPE,KEY)['schema'],8)
+            @contextmanager
+            def fake_decrypt(args,stdout=None,stderr=None):yield types.SimpleNamespace(stdout=io.BytesIO(Path(args[-1]).read_bytes()),wait=lambda:0)
+            def fake_query(sql):
+                if sql==m.EMPTY:return 't'
+                if sql=='SHOW server_version_num':return '170012'
+                self.assertIn('messenger_attachment_bytes',sql);return json.dumps(data)
+            with patch.dict(os.environ,{'PHARA_MESSENGER_RESTORE_PROJECT':'phara-messenger-restore-abcdef'},clear=True),patch.object(m,'query',side_effect=fake_query),patch.object(m.common,'process',fake_decrypt),patch.object(m.subprocess,'run') as command,redirect_stdout(io.StringIO()):
+                m.restore(store,SCOPE,point,KEY);self.assertEqual(command.call_count,2)
+            corrupt={**data,'counts':{**data['counts'],'messenger_attachment_bytes':(32<<20)-1}}
+            def mismatch(sql):
+                if sql==m.EMPTY:return 't'
+                if sql=='SHOW server_version_num':return '170012'
+                return json.dumps(corrupt)
+            with patch.dict(os.environ,{'PHARA_MESSENGER_RESTORE_PROJECT':'phara-messenger-restore-abcdef'},clear=True),patch.object(m,'query',side_effect=mismatch),patch.object(m.common,'process',fake_decrypt),patch.object(m.subprocess,'run'),self.assertRaises(E):m.restore(store,SCOPE,point,KEY)
+
     def test_metadata_and_exact_archive(self):
         with tempfile.TemporaryDirectory() as name:
             root=Path(name);dump=root/'source.dump';dump.write_bytes(b'fixture');stage=root/'out';stage.mkdir()

@@ -72,7 +72,7 @@ func TestM003UpgradeWithExistingChannel(t *testing.T) {
 	}
 	var versions string
 	var rows int
-	if err = db.QueryRow(ctx, `SELECT string_agg(version::text,',' ORDER BY version) FROM messenger_schema_migrations`).Scan(&versions); err != nil || versions != "1,2,3,4,5,6,7" {
+	if err = db.QueryRow(ctx, `SELECT string_agg(version::text,',' ORDER BY version) FROM messenger_schema_migrations`).Scan(&versions); err != nil || versions != "1,2,3,4,5,6,7,8" {
 		t.Fatal("migration order", versions, err)
 	}
 	if err = db.QueryRow(ctx, `SELECT count(*) FROM messenger_channels c JOIN messenger_channel_members m ON c.id=m.channel_id WHERE c.id=$1::uuid AND c.name='Seeded M002' AND m.account_id=42`, channel).Scan(&rows); err != nil || rows != 1 {
