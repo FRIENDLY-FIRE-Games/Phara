@@ -1,3 +1,4 @@
+import {setupPersonalCLIConnections} from "./personal-cli-connections.js";
 import {setupVoicePreferencesSettings} from "./voice-preferences-settings.js";
 import {accountView,hasMessengerReturn,writeAccountRoute,messengerReturnRoute,finishAccountSession} from "./account-chrome.js";
 import { setupProfileIdentity } from "./profile-identity.js";
@@ -125,7 +126,7 @@ function show(view: HTMLElement) {
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     liveSettings.clear();
     settingsPages.clear();
-    shortcutSettings.clear();voicePreferences.clear();
+    shortcutSettings.clear();voicePreferences.clear();personalCLI.clear();
     profileIdentity.clear();
     sidebarLayout.clear();
     workspace.identity("");
@@ -206,7 +207,7 @@ const workspace = setupWorkspaceView(view => {
   nativeShell.setService(view === "launcher" || view === "system-console" ? view : "workspace");
   returnMessenger.hidden = !hasMessengerReturn(location.search) || !["profile","account-settings","appearance","system-console"].includes(view);
   if (view === "launcher") serviceLauncher.refresh(); else serviceLauncher.clear();
-  if (view === "account-settings") clientUpdates.openSettings();
+  if (view === "account-settings") {clientUpdates.openSettings();personalCLI.refreshIfOpen();} else personalCLI.cancel();
   if (view === "profile") profileIdentity.open();
   if (view === "appearance") settingsPages.openAppearance();
   if (view === "system-console") settingsPages.openConsole();else settingsPages.closeConsole();
@@ -254,7 +255,8 @@ const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/service
 const profileIdentity = setupProfileIdentity(api,()=>void revalidateSession());
 const shortcutSettings=setupDeviceShortcutSettings(accountPanels.shortcuts);
 const voicePreferences=setupVoicePreferencesSettings(accountPanels.voice,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>account.dataset.activeView!==id,onSelect:panel=>{if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else voicePreferences.open();}});
+const personalCLI=setupPersonalCLIConnections(accountPanels.security,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&account.dataset.activeView!==id,onClose:()=>personalCLI.cancel(),onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice")voicePreferences.open();else personalCLI.open();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));

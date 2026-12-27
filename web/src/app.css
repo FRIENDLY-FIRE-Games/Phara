@@ -1919,3 +1919,11 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 
 #voice-preferences-view label { display:flex; align-items:center; gap:.65rem; min-width:0; }
 #voice-preferences-view input[type="checkbox"] { inline-size:1.15rem; block-size:1.15rem; min-block-size:0; margin:0; flex:none; }
+
+#account-settings > #security-view { padding:0; margin:0; }
+#account-settings > #security-view > .view-heading { display:none; }
+#account-settings > #security-view > .surface { padding:0; border:0; background:transparent; }
+#cli-connection-list { list-style:none; padding:0; margin:.75rem 0 0; }
+#cli-connection-list li { padding:.65rem 0; border-block-end:1px solid var(--edge); overflow-wrap:anywhere; }
+#cli-connection-list li p { margin:0 0 .45rem; }
+#cli-connection-list li button { margin-inline-end:.4rem; }
