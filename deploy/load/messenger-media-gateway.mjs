@@ -8,6 +8,7 @@ import {chromium} from "playwright-core";
 import {summarize,samplesDelta,onsetEvidence,natSelectedTransportMatches} from "./messenger-media-metrics.mjs";
 import {installFixtureICEGuard} from "./messenger-media-ice-policy.mjs";
 import {browserDiagnostic,wireRoute,httpStatus,socketFailure,handshakeEvidence,pageErrorEvidence,failure} from "./messenger-media-diagnostics.mjs";
+import {quietMicPair} from "./messenger-media-moderation.mjs";
 import {rawUpgrade} from "./messenger-media-raw-probe.mjs";
 import {browserSocketPreflight} from "./messenger-media-browser-preflight.mjs";
 
@@ -175,9 +176,21 @@ try{
  // Assert actual server-side mute is visible to the other SDK participant.
  moderationStep="remote-mute";await waitFor(async()=>{const list=await owner.page.evaluate(()=>mediaFixture.remoteState());const m=list.find(x=>x.participant===peerID&&x.source==="microphone");moderationEvidence.remoteMic=!m?"absent":m.muted?"muted":"live";return !m||m.muted;},"remote microphone administratively muted");
  moderationStep="stop-source";await peer.page.evaluate(()=>mediaFixture.stopSource("microphone"));
- moderationStep="rogue-mic-denied";moderationEvidence.roguePublished=Boolean(await peer.page.evaluate(()=>mediaFixture.rogueMicrophone()));requireOK(!moderationEvidence.roguePublished,"server denied re-publish of administratively muted microphone");
+ // The manager's successful SFU RPC does not synchronously update the SDK
+ // participant's cached permissions. Observe the actual denial first, then
+ // issue exactly one rogue publication under that permission.
+ async function micPair(){const [local,remote]=await Promise.all([peer.page.evaluate(()=>mediaFixture.localMicState()),owner.page.evaluate(id=>mediaFixture.remoteMicState(id),peerID)]);return {local,remote};}
+ moderationStep="mute-permission-ack";let deniedBaseline;
+ await waitFor(async()=>{const {local,remote}=await micPair();moderationEvidence.muteAck={local,remote};requireOK(local.connected&&remote.connected&&remote.present,"moderated participant still connected");if(local.permission!=="denied"||local.published||remote.published)return false;deniedBaseline={local:local.events,remote:remote.events};return quietMicPair(local,remote,deniedBaseline);},"actual SDK microphone permission denial and unpublish",10000);
+ moderationStep="rogue-mic-denied";moderationEvidence.rogue=await peer.page.evaluate(()=>mediaFixture.rogueMicrophone());moderationEvidence.roguePublished=moderationEvidence.rogue.published;requireOK(!moderationEvidence.roguePublished&&moderationEvidence.rogue.denied===true,"SDK explicitly denied re-publish of administratively muted microphone");
+ const afterRogue=await micPair();requireOK(afterRogue.local.permission==="denied"&&quietMicPair(afterRogue.local,afterRogue.remote,deniedBaseline),"rogue microphone never published");
  moderationStep="camera-independent";if(mode==="av"){moderationEvidence.cameraLive=(await owner.page.evaluate(()=>mediaFixture.remoteState())).some(x=>x.participant===peerID&&x.source==="camera"&&!x.muted);requireOK(moderationEvidence.cameraLive,"camera independent of microphone moderation");}
- moderationStep="manager-release";moderationEvidence.managerRelease=httpStatus(await owner.page.evaluate(({channel,account})=>mediaFixture.moderate(channel,account,false),{channel,account:peer.accountId}));requireOK(moderationEvidence.managerRelease===204,"release moderation without auto-unmute");moderationStep="explicit-republish";await peer.page.evaluate(()=>mediaFixture.publishAudio());await waitFor(async()=>{const list=await owner.page.evaluate(()=>mediaFixture.remoteState());moderationEvidence.republished=list.some(x=>x.participant===peerID&&x.source==="microphone"&&!x.muted);return moderationEvidence.republished;},"explicit republish after moderation release");
+ moderationStep="manager-release";moderationEvidence.managerRelease=httpStatus(await owner.page.evaluate(({channel,account})=>mediaFixture.moderate(channel,account,false),{channel,account:peer.accountId}));requireOK(moderationEvidence.managerRelease===204,"release moderation without auto-unmute");
+ moderationStep="release-permission-ack";
+ await waitFor(async()=>{const {local,remote}=await micPair();moderationEvidence.releaseAck={local,remote};requireOK(quietMicPair(local,remote,deniedBaseline),"no unsolicited microphone during permission transition");return local.permission==="allowed";},"actual SDK microphone permission restored",10000);
+ await sleep(350);const released=await micPair();moderationEvidence.releaseQuiet={local:released.local,remote:released.remote};requireOK(released.local.permission==="allowed"&&quietMicPair(released.local,released.remote,deniedBaseline),"permission release did not auto-publish microphone");
+ // No retry: only after the actual permitted state, deliberately publish once.
+ moderationStep="explicit-republish";moderationEvidence.explicit=await peer.page.evaluate(()=>mediaFixture.publishAudioOnce());requireOK(moderationEvidence.explicit.published===true,"explicit microphone publish succeeded once");await waitFor(async()=>{const {local,remote}=await micPair(),list=await owner.page.evaluate(()=>mediaFixture.remoteState());moderationEvidence.republished=list.some(x=>x.participant===peerID&&x.source==="microphone"&&!x.muted);moderationEvidence.localRepublish=local;return local.connected&&local.permission==="allowed"&&local.published&&local.events===deniedBaseline.local+1&&remote.connected&&remote.present&&remote.published&&remote.events>deniedBaseline.remote&&moderationEvidence.republished;},"explicit republish after moderation release");
  moderationStep="membership-revoke";const revokedAt=performance.now();moderationEvidence.revoke=httpStatus((await req(owner,"/channels/"+channel+"/members/"+peer.accountId,"DELETE")).status());requireOK(moderationEvidence.revoke===204,"membership revoke");
  moderationStep="media-revoke";await waitFor(async()=>{const a=await peer.page.evaluate(()=>mediaFixture.status());const list=await owner.page.evaluate(()=>mediaFixture.remoteState());moderationEvidence.peerStopped=Boolean(a.disconnected||a.heartbeatError);moderationEvidence.peerTracksGone=!list.some(x=>x.participant===peerID);return moderationEvidence.peerStopped&&moderationEvidence.peerTracksGone;},"real media revoke",15000);
  report.revocationObservedMs=performance.now()-revokedAt;
