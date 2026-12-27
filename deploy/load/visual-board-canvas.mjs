@@ -13,6 +13,8 @@ const css=(await readFile(new URL("../../web/src/app.css",import.meta.url),"utf8
 const fixture=await build({stdin:{contents:`
 import {SceneIndex,camera,worldToScreen} from "./visual-board/geometry.js";
 import {mountCanvasPrototype} from "./visual-board/canvas-prototype.js";
+import {PresentationScene} from "./visual-board/presentation.js";
+import {mountPresentationFixture} from "./visual-board/presentation-prototype.js";
 import {StructuralBoardClient,BoardFailure} from "./visual-board/structural-client.js";
 const id=n=>"10000000-0000-4000-8000-"+n.toString(16).padStart(12,"0"),board=id(1);
 const make=(n,kind,x,y,width,height,parentId)=>({id:id(n),boardId:board,kind,parentId,geometry:{x,y,width,height,rotation:0}});
@@ -21,6 +23,11 @@ const hostile='<img src="https://not-allowed.invalid/x" onerror="window.__boardP
 const labels=new Map([[id(2),"Outer frame"],[id(3),"Nested frame"],[id(4),hostile]]);
 const mounted=mountCanvasPrototype(document.querySelector("#fixture"),scene,{initialCamera:camera(),labels});
 window.fixture={mounted,hostile,leaf:id(4),point(n){const o=scene.get(id(n)),s=mounted.snapshot();return worldToScreen(s.camera,s.viewport,{x:o.x+o.width/2,y:o.y+o.height/2});}};
+window.fixture.startPresentation=()=>{
+ const a=id(900),b=id(901),line=id(902),host=document.querySelector("#fixture"),objects=[make(900,"sticky",-200,-40,100,80),make(901,"shape",100,-40,100,80)];
+ const model=new PresentationScene(board,objects,{labels:[{objectId:a,label:hostile,color:"sand"},{objectId:b,label:"Shape",color:"mint"}],lines:[{id:line,from:{anchor:{objectId:a,side:"right"}},to:{anchor:{objectId:b,side:"left"}},color:"sky",arrow:true}]});
+ window.presentation={mounted:mountPresentationFixture(host,model),a,b,line};
+};
 window.fixture.startStructural=async()=>{
  const scope={server:"synthetic-structural",accountId:7,spaceId:9};let meta={id:board,spaceId:9,schema:1,generation:1,revision:1},mode="",release,signal,nextId=500;
  const baseFrame=id(101),baseChild=id(102),baseShape=id(103);
@@ -132,5 +139,18 @@ try{
  await page.evaluate(()=>{window.structural.client.revoke();window.structural.release();});await waitPaint();assert.equal(await page.evaluate(()=>window.structural.aborted()),true);assert.equal(await page.evaluate(()=>window.structural.client.snapshot().status),"revoked");assert.equal(await page.evaluate(()=>window.structural.client.snapshot().objects.length),0);assert.equal(await page.evaluate(()=>window.structural.mounted.snapshot().stats.drawn),0);
  assert.deepEqual(await page.evaluate(()=>window.structural.controls.at(-1)),{status:"revoked",disabled:[true,true,true]});
  await page.evaluate(()=>window.structural.mounted.dispose());assert.equal(await page.locator(".visual-board-prototype").count(),0);
- assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);console.log("Visual board synthetic structural client paging/create/frame drag/receipt/rollback/revoke PASS");await context.close();
+ console.log("Visual board synthetic structural client paging/create/frame drag/receipt/rollback/revoke PASS");
+ await page.evaluate(()=>window.fixture.startPresentation());
+ const presentation=page.locator(".visual-board-presentation-fixture");
+ const presentationCanvas=presentation.locator("canvas");const position=async(x,y)=>{const box=await presentationCanvas.boundingBox();await page.mouse.click(box.x+x*box.width/800,box.y+y*box.height/480);};
+ await position(250,240);const a=await page.evaluate(()=>window.presentation.a);assert.equal(await page.evaluate(()=>window.presentation.mounted.snapshot().selected),a);
+ const label=page.getByRole("textbox",{name:"Object label"});assert.equal(await label.inputValue(),hostile);await label.fill("<b>literal</b>");await page.getByRole("combobox",{name:"Object color"}).selectOption("rose");await page.getByRole("button",{name:"Apply presentation"}).click();
+ assert.deepEqual(await page.evaluate(()=>window.presentation.mounted.snapshot().data.labels.find(l=>l.objectId===window.presentation.a)),{objectId:a,label:"<b>literal</b>",color:"rose"});
+ const linePixel=()=>presentationCanvas.evaluate(el=>Array.from(el.getContext("2d").getImageData(400,240,1,1).data));
+ assert.deepEqual(await linePixel(),[165,217,255,255],"actual sky connector pixel");
+ await position(400,240);assert.equal(await page.evaluate(()=>window.presentation.mounted.snapshot().selected),await page.evaluate(()=>window.presentation.line));assert.equal(await label.isDisabled(),true);
+ await page.getByRole("combobox",{name:"Object color"}).selectOption("sand");await page.getByRole("button",{name:"Apply presentation"}).click();assert.equal(await page.evaluate(()=>window.presentation.mounted.snapshot().data.lines[0].color),"sand");assert.deepEqual(await linePixel(),[255,229,156,255],"actual edited connector pixel");
+ assert.equal(await presentation.locator("img,script,b").count(),0);assert.equal(await page.evaluate(()=>window.__boardPwned),undefined);
+ await page.evaluate(()=>window.presentation.mounted.dispose());assert.equal(await presentation.count(),0);
+ assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);console.log("Visual board synthetic presentation literal label/color/connector selection PASS");await context.close();
 }finally{await browser.close();}

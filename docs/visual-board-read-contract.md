@@ -45,3 +45,33 @@ The mutation factory shares the actual `boardRepository`/`lockBoardWorkspaceView
 ## Synthetic structural client prototype
 
 `web/src/visual-board/structural-client.ts` is an injected transport-only model, no fetch/route/credential/persistence. It checks every page shape/scope, exact pinned metadata and ordering, total 10k bound, rejects private expanded fields, and indexes only complete validated graphs. Per-instance scope and request epochs, AbortController and revoke clear model/late responses; no cross-scope reuse. The optional Canvas prototype client renders bounded create frame/sticky/shape controls and pointer-captured structural drag preview; selected ancestor moves once and descendants follow local transforms, rotated parent inverse delta checked. Pointer cancel/lost capture/blur/zoom/unmount do not commit. Preview is rebuilt at most per animation frame and is not a measured 10k drag performance claim; incremental reflow is later. Confirmed operation sends named typed request/expected versions through injected transport, optimistically renders until exact ack; definite conflict rolls back and disables writes until refresh, deny/revoke clears scene/DOM/capture, unknown/corrupt acknowledgement rolls back visible guess but permits explicit exact same-key retry, valid receipt with sequence gap requires authoritative refresh. No production UI import, source/text/media/link authority, lease, offline editing or private pending storage. Existing static Canvas fixture remains; extended hosted-only browser fixture uses separate synthetic scope/pages and tests actual create/nested frame drag/cancel/ack/rollback/revoke. Pure tests validate contract; actual browser/production auth/recovery gates unchanged.
+
+
+### Draft presentation contract (not persisted or accepted by HTTP)
+
+`internal/visualboard/presentation.go` and `web/src/visual-board/presentation.ts`
+define a separate typed model for an already-authorized live board graph. A
+label row references one live frame/sticky/text/shape and carries only literal
+UTF-8 text (500 Unicode scalar values, 2,000 bytes, LF allowed, no other C0/C1
+controls) and a fixed palette enum. Canvas text is clipped and rendered with
+`fillText`, never HTML, URLs, CSS strings, or source projections. Labels are
+optional, at most one per object. A line has its own unique canonical UUID,
+fixed color and arrow flag, with exactly one endpoint variant per end: a finite
+world point or one of four midpoint sides of a live eligible object on this
+board. Connector IDs and structural IDs are disjoint; no connector-to-connector
+or private reference anchoring. Same-object anchors and identical free points
+are rejected; semantic diagram cycles between distinct shapes are legitimate.
+The combined graph/line count is bounded by the existing 10,000 entity budget.
+Nested frame rotations are composed before the side midpoint is resolved;
+reflow recomputes endpoints from current live geometry. A dangling endpoint
+fails validation (later deletion must transactionally detach or remove lines).
+The standalone synthetic editor selects a shape or line by precise geometry,
+edits literal label and fixed color, and renders lines/arrows. It is not the
+structural-client editor, contains no actual API/persistence, and cannot use
+source references. Line viewport filtering is a bounded linear scan in this
+prototype, not a 10k realtime performance claim. The eventual persistence
+schema should normalize label/object and connector endpoint rows under the
+same board and generation with same-board FKs, typed endpoint constraints,
+transactional reflow/deletion, versioned receipts, authorization and CRDT
+text. This stage intentionally neither adds tables nor changes protocol 1;
+that contract and its hosted concurrency/schema tests require a later stage.
