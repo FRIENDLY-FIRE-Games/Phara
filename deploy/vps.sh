@@ -104,3 +104,14 @@ fi
 messenger_install_files "$stage" "$commit"
 mv -f -- "$stage/compose.yaml" compose.yaml
 mv -f -- "$stage/next.env" .env
+
+# No rollback image retention. Only after the new configuration is committed
+# and public HTTPS is verified again, clean old Phara tags under this same lock.
+# Cleanup is best effort; ambiguity never turns a successful deploy into a rollback.
+if [[ -f "$stage/deploy/prune-phara-images.py" && ! -L "$stage/deploy/prune-phara-images.py" ]] && messenger_public_health "$MESSENGER_MODE"; then
+  if ! python3 -I "$stage/deploy/prune-phara-images.py" "$commit"; then
+    echo 'Warning: Phara Docker image cleanup incomplete; deployment remains committed.' >&2
+  fi
+else
+  echo 'Warning: Phara Docker image cleanup skipped; post-commit public health or helper unavailable.' >&2
+fi
