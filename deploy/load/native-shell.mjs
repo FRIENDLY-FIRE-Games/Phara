@@ -14,6 +14,18 @@ async function context(user){
   await ctx.addCookies([{name:"phara_session",value:user.token,url:origin,httpOnly:true,sameSite:"Strict"}]);
   return ctx;
 }
+// The native Check Updates command opens the current webview overlay, not a
+// legacy account page. It must leave the selected workspace view mounted.
+async function checkUpdatesOverlay(page,trigger,mobile=false){
+  const before=await page.evaluate(()=>({view:document.querySelector("#account")?.dataset.activeView,space:document.querySelector("#space-select")?.value,url:location.href}));
+  const mounted=await page.locator("#account").elementHandle(),taskArea=before.view==="tasks"?await page.locator("#task-area").elementHandle():undefined;
+  await trigger();const overlay=page.locator("#live-personal-settings");await overlay.waitFor();await overlay.locator("#updates-view:not([hidden]) #client-updates:not([hidden])").waitFor();
+  assert.equal(await page.locator("#account-settings-view").isVisible(),false);assert.equal(await overlay.locator('[data-section="updates"]').getAttribute("aria-current"),"page");
+  assert.deepEqual(await page.evaluate(()=>({view:document.querySelector("#account")?.dataset.activeView,space:document.querySelector("#space-select")?.value,url:location.href})),before);
+  assert.ok(await mounted.evaluate(node=>node.isConnected));if(taskArea)assert.ok(await taskArea.evaluate(node=>node.isConnected));assert.equal(await overlay.locator("#client-install-update").isVisible(),false,"shell-only fixture has no native updater bridge");
+  await overlay.locator(".personal-settings-back").click();if(mobile)await overlay.locator(".personal-settings-back").click();await overlay.waitFor({state:"hidden"});
+  assert.deepEqual(await page.evaluate(()=>({view:document.querySelector("#account")?.dataset.activeView,space:document.querySelector("#space-select")?.value,url:location.href})),before);assert.ok(await mounted.evaluate(node=>node.isConnected));if(taskArea){assert.ok(await taskArea.evaluate(node=>node.isConnected));await taskArea.dispose();}await mounted.dispose();
+}
 try {
   const ctx=await context(editor);
   await ctx.addInitScript(()=>{
@@ -64,10 +76,11 @@ try {
   await page.locator('button[data-view="tasks"]').click();
   await page.locator("#task-create-open").click();
   assert.equal(await page.evaluate(()=>window.__shellTest.leave()),false,"open task creation cannot be silently closed");
+  await page.evaluate(()=>window.__shellTest.updates());assert.equal(await page.locator("#task-create-dialog").evaluate(dialog=>dialog.open),true);assert.equal(await page.locator("#live-personal-settings").isVisible(),false,"native update menu must not replace an active task creation dialog");assert.equal(await page.evaluate(()=>window.__shellTest.leave()),false);
   await page.keyboard.press("Escape");
   await page.locator("#task-create-dialog").waitFor({state:"hidden"});
-  await page.evaluate(()=>window.__shellTest.updates());
-  await page.locator("#account-settings-view:not([hidden])").waitFor();
+  await checkUpdatesOverlay(page,()=>page.evaluate(()=>window.__shellTest.updates()));
+  assert.equal(await page.evaluate(()=>window.__shellTest.contexts.at(-1)?.spaceId),id);
   await page.locator("#profile-toggle").click();
   await page.locator("#switch-account").click();
   await page.waitForFunction(()=>document.querySelector("#auth-message").textContent.includes("Не удалось сохранить все вкладки"));
@@ -104,8 +117,7 @@ try {
   await mobile.waitForFunction(()=>window.__shellTest.messages.some(m=>m.action==='context'&&m.context.spaceId));
   await mobile.evaluate(()=>window.pharaShellAndroid.onmessage({data:JSON.stringify({action:"prepareLeave",id:"ci-request"})}));
   await mobile.waitForFunction(()=>window.__shellTest.messages.some(m=>m.action==='prepareLeaveResult'&&m.id==='ci-request'&&m.allowed===true));
-  await mobile.evaluate(()=>window.pharaShellAndroid.onmessage({data:JSON.stringify({action:"checkUpdates"})}));
-  await mobile.locator("#account-settings-view:not([hidden])").waitFor();
+  await checkUpdatesOverlay(mobile,()=>mobile.evaluate(()=>window.pharaShellAndroid.onmessage({data:JSON.stringify({action:"checkUpdates"})})),true);
   await mobile.locator("#profile-toggle").click();
   await mobile.locator("#switch-account").click();
   await mobile.waitForFunction(()=>document.querySelector("#auth-message").textContent.includes("Не удалось сохранить все вкладки"));

@@ -1,7 +1,6 @@
 import type { Request } from "./library.js";
 import { localCLIApproval, validCLICallback, type CLIApproval } from "./cli-link.js";
 
-type Connection = { id: number; createdAt: string; expiresAt?: string };
 type ServiceAccount = { id: number; name: string; credentials?: number[] };
 type SpaceGrant = { id: number; name: string; role: "" | "reader" | "editor" };
 
@@ -17,9 +16,6 @@ export function setupCLIAccess(api: Request) {
   function clearNativeCLI() {
     nativeForm.reset(); nativeRequest = undefined; callbackURL = ""; nativeCallback.hidden = true;
   }
-  const connections = element<HTMLDetailsElement>("cli-connections");
-  const connectionList = element<HTMLUListElement>("cli-connection-list");
-  const connectionStatus = element<HTMLElement>("cli-connections-status");
   const accounts = element<HTMLDetailsElement>("service-accounts");
   const accountList = element<HTMLUListElement>("service-account-list");
   const accountStatus = element<HTMLElement>("service-accounts-status");
@@ -89,9 +85,6 @@ export function setupCLIAccess(api: Request) {
     history.replaceState(null, "", url);
     approval.hidden = true;
   });
-  connections.addEventListener("toggle", () => {
-    if (connections.open) void loadConnections();
-  });
   accounts.addEventListener("toggle", () => {
     if (accounts.open) void loadAccounts();
   });
@@ -111,28 +104,6 @@ export function setupCLIAccess(api: Request) {
       if (access.open) void loadGrants();
     });
   });
-
-  async function loadConnections() {
-    const active = currentAccount;
-    if (!active) return;
-    try {
-      const list = await api<Connection[]>("/api/auth/cli/connections");
-      if (currentAccount !== active) return;
-      connectionStatus.textContent = list.length ? "" : "Активных подключений нет.";
-      connectionList.replaceChildren(...list.map(entry => {
-        const row = document.createElement("li");
-        const created = new Date(entry.createdAt).toLocaleString("ru");
-        row.textContent = `Подключение №${entry.id} · ${created} `;
-        row.append(button("Отозвать подключение", control => action(control, connectionStatus, async () => {
-          await api(`/api/auth/cli/connections/${entry.id}`, undefined, "DELETE");
-          if (currentAccount === active) await loadConnections();
-        })));
-        return row;
-      }));
-    } catch {
-      if (currentAccount === active) connectionStatus.textContent = "Не удалось загрузить подключения.";
-    }
-  }
 
   async function loadAccounts() {
     const active = currentAccount;
@@ -216,19 +187,16 @@ export function setupCLIAccess(api: Request) {
         approve.hidden = false;
       }
       if (!approval.hidden) approve.focus();
-      if (connections.open) void loadConnections();
       if (admin && accounts.open) void loadAccounts();
     },
     clearAccount() {
       currentAccount = undefined;
       clearNativeCLI();
-      connectionList.replaceChildren();
       accountList.replaceChildren();
       token.hidden = true;
       token.querySelector("code")!.textContent = "";
       approvalStatus.textContent = "";
       accountStatus.textContent = "";
-      connectionStatus.textContent = "";
       clearSpace();
     },
     showSpace(id: string) {

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -36,6 +37,16 @@ type Service struct {
 	uploadDiskReserve   uint64
 	tasksDisabled       bool
 	mentionLimiter      peopleRateLimiter
+	overviewMu          sync.Mutex
+	overviewNext        time.Time
+	adminAuditMu        sync.Mutex
+	adminAuditLimiter   peopleRateLimiter
+	adminUsersMu        sync.Mutex
+	adminUsersLimiter   peopleRateLimiter
+	startedAt           time.Time
+	diagnosticsReady    func(context.Context) error
+	diagnosticsMu       sync.Mutex
+	diagnosticsLimiter  peopleRateLimiter
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.
@@ -68,7 +79,7 @@ func New(db *pgxpool.Pool, baseURL, encodedKey string) (*Service, error) {
 	}
 	return &Service{
 		db: db, origin: normalizeOrigin(parsed), secure: parsed.Scheme == "https",
-		secrets: secrets, passwordSlots: make(chan struct{}, 2), dummyPassword: dummyPassword, now: time.Now,
+		secrets: secrets, passwordSlots: make(chan struct{}, 2), dummyPassword: dummyPassword, now: time.Now, startedAt: time.Now(),
 	}, nil
 }
 

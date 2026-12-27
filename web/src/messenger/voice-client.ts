@@ -2,6 +2,7 @@
  * messenger shell must explicitly create/dispose it for its current account
  * and server. No automatic camera/microphone permission or device capture. */
 import type { Room as LKRoom, RemoteTrack, RemoteTrackPublication, RemoteParticipant, LocalTrackPublication } from "livekit-client";
+import {supportsCallOutput} from "../call-device-model.js";
 import {VoiceAudioMixer,VoiceGainPreferences,clampVoiceGain} from "./voice-audio.js";
 import {nativeMediaBridge,startNativeVideoRelay,type NativeVoiceProof,type NativeVideoRelay} from "./voice-native-relay.js";
 import {attachAndroidVoiceLifecycle,isAndroidVoiceHost,type AndroidVoicePort} from "./voice-android.js";
@@ -9,7 +10,7 @@ export type VoicePhase="idle"|"connecting"|"connected"|"error";
 export type VoiceSession={id:string;channelId:string;accountId:number;participantId:string;muted:boolean;deafened:boolean;adminMuted?:boolean;connected:boolean};
 export type VoicePresence=Omit<VoiceSession,"id">;
 export type VoiceJoin={session:VoiceSession;token:string;tokenExpiresAt:string;signalUrl:string};
-export type VoiceMediaState={camera:boolean;sharing:boolean;speaking:string[];videos:{participantId:string;source:"camera"|"screen"}[];screens?:{participantId:string;subscribed:boolean}[];gainSupported:boolean;screenSupported:boolean;deviceCaptureSupported:boolean};
+export type VoiceMediaState={camera:boolean;sharing:boolean;speaking:string[];videos:{participantId:string;source:"camera"|"screen"}[];screens?:{participantId:string;subscribed:boolean}[];gainSupported:boolean;screenSupported:boolean;deviceCaptureSupported:boolean;outputSupported?:boolean};
 const emptyMedia=():VoiceMediaState=>({camera:false,sharing:false,speaking:[],videos:[],screens:[],gainSupported:false,screenSupported:false,deviceCaptureSupported:true});
 export type VoiceState={media:VoiceMediaState;adminMuted:boolean;phase:VoicePhase;channelId?:string;session?:VoiceSession;muted:boolean;deafened:boolean;error?:string;participants:VoicePresence[]};
 export interface VoiceAPI { requestJSON<T>(route:string,method?:string,body?:unknown,signal?:AbortSignal):Promise<T> }
@@ -48,7 +49,7 @@ export async function makeLiveKitVoiceTransport(audioHost:HTMLElement,onDisconne
  // not from attached tracks, so an unsubscribed screen can be resumed.
  const screenPublications=(participant:RemoteParticipant)=>[...participant.videoTrackPublications.values()].filter(pub=>pub.source===Track.Source.ScreenShare);
  const screens=()=>{if(closing)return [];const result:{participantId:string;subscribed:boolean}[]=[];if(room.localParticipant.isScreenShareEnabled)result.push({participantId:room.localParticipant.identity,subscribed:true});for(const participant of room.remoteParticipants.values())if(screenPublications(participant).length)result.push({participantId:participant.identity,subscribed:!hiddenScreens.has(participant.identity)});return result;};
- const emit=()=>{onMedia?.({camera:room.localParticipant.isCameraEnabled,sharing:room.localParticipant.isScreenShareEnabled,speaking:[...speaking],videos:[...videos.values()].map(({identity,source})=>({participantId:identity,source})),screens:screens(),gainSupported,screenSupported,deviceCaptureSupported});};
+ const emit=()=>{onMedia?.({camera:room.localParticipant.isCameraEnabled,sharing:room.localParticipant.isScreenShareEnabled,speaking:[...speaking],videos:[...videos.values()].map(({identity,source})=>({participantId:identity,source})),screens:screens(),gainSupported,screenSupported,deviceCaptureSupported,outputSupported:supportsCallOutput(gainSupported,typeof HTMLMediaElement!=="undefined"&&"setSinkId" in HTMLMediaElement.prototype,typeof AudioContext!=="undefined"&&"setSinkId" in AudioContext.prototype)});};
  const showVideo=(track:RemoteTrack|NonNullable<LocalTrackPublication["track"]>,identity:string,source:"camera"|"screen")=>{if(closing||videos.has(track)||!videoHost)return;const element=track.attach();element.autoplay=true;element.muted=true;if(element instanceof HTMLVideoElement)element.playsInline=true;element.className="messenger-voice-video";element.dataset.participant=identity;element.dataset.source=source;videoHost.append(element);videos.set(track,{element,identity,source});};
  const removeVideo=(track:RemoteTrack|NonNullable<LocalTrackPublication["track"]>)=>{const entry=videos.get(track);if(entry){track.detach(entry.element);entry.element.remove();videos.delete(track);}};
  const shouldSubscribe=(pub:RemoteTrackPublication,identity:string)=>pub.kind===Track.Kind.Audio||Boolean(videoHost&&(pub.source===Track.Source.Camera||pub.source===Track.Source.ScreenShare&&!hiddenScreens.has(identity)));

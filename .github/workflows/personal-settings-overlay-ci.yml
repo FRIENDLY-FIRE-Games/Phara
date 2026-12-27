@@ -8,6 +8,7 @@ on:
       - 'internal/settings/**'
       - 'web/src/personal-settings-*'
       - 'web/src/account-chrome.ts'
+      - 'web/src/appearance-*.ts'
       - 'web/src/person.ts'
       - 'web/tsconfig.json'
       - 'web/src/app.css'
