@@ -6,6 +6,7 @@ const {readFileSync,mkdtempSync,writeFileSync,mkdirSync,renameSync,rmSync}=requi
 const {execFileSync}=require("node:child_process");
 const path=require("node:path"),os=require("node:os");
 const {signedPayload}=require("./manifest.cjs");
+const {encodeBlocks,deltaPayload}=require("../desktop/delta-blockmap.cjs");
 const {modeOf,notes,changesServerOnly,decision}=require("./change-gate.cjs");
 const {selectPrunable}=require("./retention.cjs");
 const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048});
@@ -66,14 +67,27 @@ test("missing prior release, unsigned/forged metadata, invalid tag, stale main o
 test("partial publish or mirror failure, wrong workflow source/build/attempt, or ambiguous job never skip",()=>{
  for(const mutate of [f=>f.io.runs=()=>[],f=>f.run.head_sha=sha,f=>f.run.head_repository.id=1,f=>delete f.run.head_repository.id,f=>f.run.repository.id=1,f=>f.run.run_attempt=2,f=>f.run.event="pull_request",f=>f.run.conclusion="failure",f=>f.jobs[0].steps[1].conclusion="failure",f=>f.jobs[0].conclusion="skipped",f=>f.io.jobs=()=>[],f=>f.io.jobs=()=>[...f.jobs,...f.jobs]]){const f=fixture();mutate(f);assert.equal(decision(f.inputs,f.io),true,mutate.toString());}
 });
-test("optional nested catalog metadata preserves verification of the signed full asset; unknown assets do not skip",()=>{
- const {inputs,io,latest,files}=fixture(),catalogAsset=latest.assets.find(a=>a.name==="latest.json"),sumsAsset=latest.assets.find(a=>a.name==="SHA256SUMS");
- const catalog=JSON.parse(files.get(catalogAsset.id));catalog.windows.delta={fixture:true,signature:sign("sha256",Buffer.from("synthetic optional metadata"),privateKey).toString("base64")};
- const bytes=Buffer.from(JSON.stringify(catalog,null,2)+"\n"),sums=Buffer.from(files.get(sumsAsset.id).toString().replace(/^[a-f0-9]{64}  latest\.json$/m,`${hash(bytes)}  latest.json`));
- for(const [a,b] of [[catalogAsset,bytes],[sumsAsset,sums]]){a.size=b.length;a.digest=`sha256:${hash(b)}`;files.set(a.id,b);}
- assert.equal(decision(inputs,io),false,"nested optional metadata does not change the full-package signature contract");
- latest.assets.push({id:9,name:"unknown-delta.bin",size:1,state:"uploaded",digest:"sha256:"+"d".repeat(64)});
- assert.equal(decision(inputs,io),true,"unrecognized asset set must not skip");
+test("optional signed Windows delta shares publisher shape and 16KiB bound; invalid delta or unknown assets cannot skip",()=>{
+ function deltaFixture(){
+  const f=fixture(),catalogAsset=f.latest.assets.find(a=>a.name==="latest.json"),sumsAsset=f.latest.assets.find(a=>a.name==="SHA256SUMS");
+  const catalog=JSON.parse(f.files.get(catalogAsset.id)),r=catalog.windows,map=encodeBlocks([{length:r.size,sha256:r.sha256}]);
+  r.delta={version:1,map,signature:sign("sha256",Buffer.from(deltaPayload(r,map)),privateKey).toString("base64")};
+  function update(length){
+   let bytes=Buffer.from(JSON.stringify(catalog,null,2)+"\n");
+   if(length)bytes=Buffer.concat([bytes,Buffer.alloc(length-bytes.length,32)]);
+   const sums=Buffer.from(f.files.get(sumsAsset.id).toString().replace(/^[a-f0-9]{64}  latest\.json$/m,`${hash(bytes)}  latest.json`));
+   for(const [a,b] of [[catalogAsset,bytes],[sumsAsset,sums]]){a.size=b.length;a.digest=`sha256:${hash(b)}`;f.files.set(a.id,b);}
+  }
+  return {...f,catalog,update};
+ }
+ const valid=deltaFixture();valid.update();assert.equal(decision(valid.inputs,valid.io),false);
+ valid.update(16384);assert.equal(decision(valid.inputs,valid.io),false,"exact 16KiB metadata allowed");
+ valid.update(16385);assert.equal(decision(valid.inputs,valid.io),true,"oversized metadata cannot skip");
+ for(const mutate of [f=>f.catalog.windows.delta.signature=Buffer.alloc(256).toString("base64"),f=>f.catalog.windows.delta.map="bad",f=>f.catalog.windows.delta.version=2,f=>f.catalog.android.delta=f.catalog.windows.delta,f=>f.catalog.windows.unrecognized=true]){
+  const f=deltaFixture();mutate(f);f.update();assert.equal(decision(f.inputs,f.io),true,mutate.toString());
+ }
+ valid.update();valid.latest.assets.push({id:9,name:"unknown-delta.bin",size:1,state:"uploaded",digest:"sha256:"+"d".repeat(64)});
+ assert.equal(decision(valid.inputs,valid.io),true,"unrecognized asset set must not skip");
 });
 test("new metadata remains compatible with generated retention; gate jobs never require production env",()=>{
  const {latest}=fixture(),releases=[301,201,101,71,61,51].map((n,i)=>({...latest,id:i+1,tag_name:`v1.0.${n}`,immutable:false,name:`Phara 1.0.${n}`}));

@@ -2,6 +2,8 @@
 const {execFileSync}=require("node:child_process");
 const {createHash,createPublicKey,verify}=require("node:crypto");
 const {signedPayload}=require("./manifest.cjs");
+const {verifiedBlocks}=require("../desktop/delta-blockmap.cjs");
+const MAX_METADATA=16384;
 const SHA=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const HASH=/^[a-f0-9]{64}$/;
 const TAG=/^v1\.0\.([1-9][0-9]{0,9})$/;
@@ -38,10 +40,12 @@ function provenance(latest, releases, inputs){
   if(head.length!==1||!sameRelease(head[0],latest))return null;
   const assets=latest.assets??[];
   if(assets.length!==ASSETS.length||new Set(assets.map(a=>a.id)).size!==ASSETS.length||assets.map(a=>a.name).sort().some((name,i)=>name!==ASSETS[i])||assets.some(a=>!Number.isSafeInteger(a.id)||a.id<1||!Number.isSafeInteger(a.size)||a.size<1||a.size>536870912||a.state!=="uploaded"||!/^sha256:[a-f0-9]{64}$/.test(a.digest??"")))return null;
+  if(assets.some(a=>["latest.json","SHA256SUMS"].includes(a.name)&&a.size>MAX_METADATA))return null;
   return {sha:metadata[1],build,tag:latest.tag_name,assets};
 }
 function tagMatches(ref,source){return ref?.ref===`refs/tags/${source.tag}`&&ref.object?.type==="commit"&&ref.object.sha===source.sha;}
 function catalogMatches(source, catalogBytes, sumsBytes, spki){
+  if(catalogBytes.length>MAX_METADATA||sumsBytes.length>MAX_METADATA)return false;
   const asset=name=>source.assets.find(a=>a.name===name);
   for(const [name,bytes] of [["latest.json",catalogBytes],["SHA256SUMS",sumsBytes]])if(asset(name).size!==bytes.length||asset(name).digest!==`sha256:${hash(bytes)}`)return false;
   const catalog=JSON.parse(catalogBytes.toString("utf8"));
@@ -49,7 +53,12 @@ function catalogMatches(source, catalogBytes, sumsBytes, spki){
   const {key}=releaseKey(spki),sums=[];
   for(const [platform,name] of [["windows","Phara-Setup.exe"],["android","Phara.apk"]]){
     const r=catalog[platform],a=asset(name);
-    if(r?.platform!==platform||r.version!==source.tag.slice(1)||r.build!==source.build||r.size!==a.size||`sha256:${r.sha256}`!==a.digest||typeof r.signature!=="string"||!verify("sha256",Buffer.from(signedPayload(r)),key,Buffer.from(r.signature,"base64")))return false;
+    if(r?.platform!==platform||r.version!==source.tag.slice(1)||r.build!==source.build||r.size!==a.size||`sha256:${r.sha256}`!==a.digest||typeof r.signature!=="string")return false;
+    const delta=platform==="windows"&&Object.hasOwn(r,"delta");
+    if(Object.keys(r).sort().join(",")!==(delta?"build,delta,platform,sha256,signature,size,version":"build,platform,sha256,signature,size,version"))return false;
+    const signature=Buffer.from(r.signature,"base64");
+    if(![256,384,512].includes(signature.length)||signature.toString("base64")!==r.signature||!verify("sha256",Buffer.from(signedPayload(r)),key,signature))return false;
+    if(delta){try{verifiedBlocks(r,key.export({format:"der",type:"spki"}));}catch{return false;}}
     sums.push(`${r.sha256}  ${name}`);
   }
   sums.push(`${hash(catalogBytes)}  latest.json`);
@@ -102,7 +111,7 @@ if(require.main===module){
     const run=(cmd,args,maxBuffer=8*1024*1024)=>execFileSync(cmd,args,{maxBuffer,timeout:60000,stdio:["ignore","pipe","ignore"]});
     const api=(endpoint,...args)=>JSON.parse(run("gh",["api",`${base}/${endpoint}`,...args]));
     const git=(...args)=>run("git",args);
-    const io={publicRepo:()=>{const r=JSON.parse(run("gh",["api",base]));return r.full_name===inputs.repo&&r.id===REPO_ID&&r.private===false&&r.visibility==="public";},main:()=>api("git/ref/heads/main").object.sha,head:()=>git("rev-parse","HEAD").toString().trim(),latest:()=>api("releases/latest"),releases:()=>api("releases?per_page=100","--paginate","--slurp").flat(),tag:tag=>api(`git/ref/tags/${tag}`),ancestor:(a,b)=>{git("merge-base","--is-ancestor",a,b);return true;},diff:(a,b)=>git("diff","--raw","-z","--find-renames","--no-ext-diff",a,b,"--"),download:id=>run("gh",["api",`${base}/releases/assets/${id}`,"-H","Accept: application/octet-stream"],65536),runs:sha=>api(`actions/workflows/native-release-workflow.yml/runs?head_sha=${sha}&branch=main&status=success&per_page=100`,"--paginate","--slurp").flatMap(p=>p.workflow_runs),jobs:(id,attempt)=>api(`actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`,"--paginate","--slurp").flatMap(p=>p.jobs)};
+    const io={publicRepo:()=>{const r=JSON.parse(run("gh",["api",base]));return r.full_name===inputs.repo&&r.id===REPO_ID&&r.private===false&&r.visibility==="public";},main:()=>api("git/ref/heads/main").object.sha,head:()=>git("rev-parse","HEAD").toString().trim(),latest:()=>api("releases/latest"),releases:()=>api("releases?per_page=100","--paginate","--slurp").flat(),tag:tag=>api(`git/ref/tags/${tag}`),ancestor:(a,b)=>{git("merge-base","--is-ancestor",a,b);return true;},diff:(a,b)=>git("diff","--raw","-z","--find-renames","--no-ext-diff",a,b,"--"),download:id=>run("gh",["api",`${base}/releases/assets/${id}`,"-H","Accept: application/octet-stream"],MAX_METADATA),runs:sha=>api(`actions/workflows/native-release-workflow.yml/runs?head_sha=${sha}&branch=main&status=success&per_page=100`,"--paginate","--slurp").flatMap(p=>p.workflow_runs),jobs:(id,attempt)=>api(`actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`,"--paginate","--slurp").flatMap(p=>p.jobs)};
     process.stdout.write(decision(inputs,io)?"true":"false");
   }
 }

@@ -69,14 +69,35 @@ function responseRange(response, offset, total) {
   return restart;
 }
 
+function samePath(a,b){const x=path.resolve(a),y=path.resolve(b);return process.platform==="win32"?x.toLowerCase()===y.toLowerCase():x===y;}
+// Check the complete canonical path, not only the leaf lstat; on Windows
+// a junction in a parent can redirect even an ordinary-looking child file.
+async function realDirectory(directory){
+  const absolute=path.resolve(directory),root=path.parse(absolute).root;let current=root,canonical=await fs.realpath(root),info=await fs.lstat(root);
+  if(!info.isDirectory()||info.isSymbolicLink()||!samePath(canonical,root))throw Error("unsafe-update-path");
+  // Walk each component to reject junctions even in ancestors, and verify
+  // that each canonical child really has the preceding canonical parent.
+  // This permits legitimate case and Windows 8.3 basename aliases only.
+  for(const name of path.relative(root,absolute).split(path.sep).filter(Boolean)){
+    current=path.join(current,name);info=await fs.lstat(current);if(!info.isDirectory()||info.isSymbolicLink())throw Error("unsafe-update-path");
+    const resolved=await fs.realpath(current);if(!samePath(path.dirname(resolved),canonical))throw Error("unsafe-update-path");canonical=resolved;
+  }
+  return info;
+}
+async function ordinaryFile(filename){const parent=path.dirname(filename);await realDirectory(parent);const info=await fs.lstat(filename);if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1||!samePath(await fs.realpath(filename),path.join(await fs.realpath(parent),path.basename(filename))))throw Error("unsafe-update-path");return info;}
+async function removeOwnedFile(filename,created,parent){
+  if(!created||!parent)return;
+  try{const dir=await realDirectory(path.dirname(filename)),file=await ordinaryFile(filename);if(dir.dev===parent.dev&&dir.ino===parent.ino&&file.dev===created.dev&&file.ino===created.ino)await fs.unlink(filename);}catch{/* Never follow or delete a replaced path. */}
+}
 async function downloadVerified(fetcher, release, directory, report = () => {}, origin = ORIGIN,
   {signal, idleMs=DOWNLOAD_IDLE_MS, totalMs=DOWNLOAD_TOTAL_MS, attempts=DOWNLOAD_ATTEMPTS, backoffMs=1000} = {}) {
   if (canonicalOrigin(origin) !== origin || release.downloadPath !== `/api/client-releases/windows/${release.version}/download`) throw new Error("invalid-download-origin");
+  const parent=await realDirectory(directory);
   const output = path.join(directory, "Phara-Setup.exe");
   const deadline=AbortSignal.timeout(totalMs), overall=signal?AbortSignal.any([signal,deadline]):deadline;
-  let size=0, sha=createHash("sha256"), file, owned=false, complete=false;
+  let size=0, sha=createHash("sha256"), file, created, owned=false, complete=false;
   try {
-    file=await fs.open(output,"wx",0o600);owned=true;
+    file=await fs.open(output,"wx",0o600);owned=true;created=await file.stat();
     report({stage:"downloading",received:0,total:release.size});
     for(let attempt=1;attempt<=attempts;attempt++){
       checkTransfer(signal,deadline);
@@ -137,7 +158,7 @@ async function downloadVerified(fetcher, release, directory, report = () => {}, 
     await file.close();file=undefined;complete=true;return output;
   }finally{
     await file?.close().catch(()=>{});
-    if(owned&&!complete)await fs.rm(output,{force:true});
+    if(owned&&!complete)await removeOwnedFile(output,created,parent);
   }
 }
-module.exports = { ORIGIN, signedPayload, validateRelease, jsonResponse, downloadVerified };
+module.exports = { ORIGIN, signedPayload, validateRelease, jsonResponse, downloadVerified, realDirectory, ordinaryFile, removeOwnedFile };
