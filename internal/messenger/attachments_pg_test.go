@@ -53,7 +53,39 @@ func TestM008MessageAttachmentsHTTPAndACL(t *testing.T) {
 	}
 	defer db.Close()
 	store := Store{DB: db, Scope: platform.RandomID()}
+	// Exercise the real transition from a populated M008 DB, not only
+	// CREATE on a fresh M009 schema. Historical raw PNG remains raw.
+	for _, migration := range []string{migration001, migration002, migration003, migration004, migration005, migration006, migration007, migration008} {
+		if _, err = db.Exec(ctx, migration); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = db.Exec(ctx, `INSERT INTO messenger_platform_config(server_scope) VALUES($1::uuid)`, store.Scope); err != nil {
+		t.Fatal(err)
+	}
+	oldChannel, oldMessage, oldFile := platform.RandomID(), platform.RandomID(), platform.RandomID()
+	oldBytes := metadataPNG(t)
+	if _, err = db.Exec(ctx, `INSERT INTO messenger_channels(id,kind,visibility,name,creator_id) VALUES($1::uuid,'text','private','Old M008 fixture',99)`, oldChannel); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `INSERT INTO messenger_messages(id,channel_id,message_seq,author_id,client_message_id,schema_version,body_json,plain_text,request_hash) VALUES($1::uuid,$2::uuid,1,99,gen_random_uuid(),1,'{"type":"doc","content":[{"type":"paragraph"}]}','',decode(repeat('00',32),'hex'))`, oldMessage, oldChannel); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `INSERT INTO messenger_message_attachments(id,channel_id,message_id,position,filename,content_type,size,data) VALUES($1::uuid,$2::uuid,$3::uuid,1,'legacy.png','image/png',$4,$5)`, oldFile, oldChannel, oldMessage, len(oldBytes), oldBytes); err != nil {
+		t.Fatal(err)
+	}
 	if err = store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var oldMode string
+	var restoredBytes []byte
+	if err = db.QueryRow(ctx, `SELECT presentation,data FROM messenger_message_attachments WHERE id=$1::uuid`, oldFile).Scan(&oldMode, &restoredBytes); err != nil || oldMode != "" || !bytes.Equal(restoredBytes, oldBytes) {
+		t.Fatal("old raw attachment changed", err)
+	}
+	if _, err = db.Exec(ctx, `DELETE FROM messenger_messages WHERE id=$1::uuid`, oldMessage); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `DELETE FROM messenger_channels WHERE id=$1::uuid`, oldChannel); err != nil {
 		t.Fatal(err)
 	}
 	room, err := store.CreateChannel(ctx, 1, channelInput{Kind: "text", Visibility: "private", Name: "Attachment fixture"})
@@ -209,6 +241,67 @@ func TestM008MessageAttachmentsHTTPAndACL(t *testing.T) {
 	var count int
 	if e = db.QueryRow(ctx, `SELECT count(*) FROM messenger_message_attachments`).Scan(&count); e != nil || count != 0 {
 		t.Fatal("deleted payload leaked", count, e)
+	}
+	// Real M009 message and download: raw is byte exact, canonical only gets
+	// image presentation. Retry binds original bytes, order and mode.
+	imageOwner, imageMember := actorFor(7, true), actorFor(8, false)
+	imageRoom, e := store.CreateChannel(ctx, 7, channelInput{Kind: "text", Visibility: "private", Name: "Canonical image fixture"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = store.ChangeMember(ctx, 7, imageRoom.ID, 8, true); e != nil {
+		t.Fatal(e)
+	}
+	imageBase := "/api/messenger/v1/channels/" + imageRoom.ID + "/messages"
+	imageID := platform.RandomID()
+	imageRaw := metadataPNG(t)
+	mixed := []attachmentUpload{{Filename: "original.png", Data: imageRaw}, {Filename: "display.png", Data: imageRaw, Presentation: imagePresentation}}
+	imageWire, imageCT := attachmentForm(t, attachmentDoc(imageID), mixed)
+	w = req(imageOwner, http.MethodPost, imageBase, imageCT, imageWire)
+	var imageResult MessageResult
+	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &imageResult) != nil || len(imageResult.Message.Attachments) != 2 {
+		t.Fatal("image send", w.Code, w.Body.String())
+	}
+	original, canonical := imageResult.Message.Attachments[0], imageResult.Message.Attachments[1]
+	if original.Presentation != "" || canonical.Presentation != imagePresentation || canonical.ContentType != "image/png" {
+		t.Fatal("presentation metadata")
+	}
+	imagePath := imageBase + "/" + imageResult.Message.ID + "/attachments/"
+	w = req(imageMember, http.MethodGet, imagePath+original.ID, "", nil)
+	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), imageRaw) {
+		t.Fatal("original changed", w.Code)
+	}
+	w = req(imageMember, http.MethodGet, imagePath+canonical.ID, "", nil)
+	if w.Code != 200 || w.Header().Get("Content-Type") != "application/octet-stream" || bytes.Equal(w.Body.Bytes(), imageRaw) || bytes.Contains(w.Body.Bytes(), []byte("secret-synthetic-metadata")) {
+		t.Fatal("canonical binary unsafe", w.Code)
+	}
+	if w = req(outsider, http.MethodGet, imagePath+canonical.ID, "", nil); w.Code != 404 {
+		t.Fatal("image outsider", w.Code)
+	}
+	w = req(imageOwner, http.MethodPost, imageBase, imageCT, imageWire)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &retry) != nil || retry.Message.Attachments[1].ID != canonical.ID {
+		t.Fatal("image exact retry", w.Code)
+	}
+	mixed[1].Presentation = ""
+	imageWire, imageCT = attachmentForm(t, attachmentDoc(imageID), mixed)
+	if w = req(imageOwner, http.MethodPost, imageBase, imageCT, imageWire); w.Code != 409 {
+		t.Fatal("mode changing retry", w.Code)
+	}
+	imagePage, e := store.MessageHistory(ctx, 8, imageRoom.ID, 0, 50)
+	if e != nil || len(imagePage.Messages) != 1 || imagePage.Messages[0].Attachments[1].Presentation != imagePresentation {
+		t.Fatal("history presentation", e)
+	}
+	if e = store.ChangeMember(ctx, 7, imageRoom.ID, 8, false); e != nil {
+		t.Fatal(e)
+	}
+	if w = req(imageMember, http.MethodGet, imagePath+canonical.ID, "", nil); w.Code != 404 {
+		t.Fatal("image membership revoke", w.Code)
+	}
+	if e = store.DeleteMessage(ctx, imageOwner.cap, imageRoom.ID, imageResult.Message.ID, imageResult.Message.Version); e != nil {
+		t.Fatal(e)
+	}
+	if w = req(imageOwner, http.MethodGet, imagePath+canonical.ID, "", nil); w.Code != 404 {
+		t.Fatal("deleted image", w.Code)
 	}
 	// Failed reserve inside transaction rolls back stream, message and outbox.
 	badInput := MessageInput{ClientMessageID: platform.RandomID(), SchemaVersion: 1, Body: json.RawMessage(`{"type":"doc","content":[{"type":"paragraph"}]}`)}
