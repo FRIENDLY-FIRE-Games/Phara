@@ -16,6 +16,8 @@ const (
 	teamRead     boardTeamAction = "read"
 	teamWithdraw boardTeamAction = "withdraw"
 	teamTransfer boardTeamAction = "transfer"
+	teamPreview  boardTeamAction = "preview-capture"
+	teamSave     boardTeamAction = "save-capture"
 )
 
 type boardTeamQuery struct {
@@ -133,12 +135,12 @@ func (s *Service) boardTeamTemplateHandler(enabled bool, action boardTeamAction)
 				internalError(w, e)
 			}
 		}
-		if !enabled || s.origin == "" || (action != teamCatalog && action != teamRead && action != teamWithdraw && action != teamTransfer) {
+		if !enabled || s.origin == "" || (action != teamCatalog && action != teamRead && action != teamWithdraw && action != teamTransfer && action != teamPreview && action != teamSave) {
 			deny()
 			return
 		}
 		method := http.MethodGet
-		if action == teamWithdraw || action == teamTransfer {
+		if action == teamWithdraw || action == teamTransfer || action == teamSave {
 			method = http.MethodPost
 		}
 		if r.Method != method {
@@ -204,6 +206,44 @@ func (s *Service) boardTeamTemplateHandler(enabled bool, action boardTeamAction)
 					Items []visualboard.TeamTemplateCatalogEntry `json:"items"`
 				}{items}
 			}
+		case teamPreview:
+			q, ok := parseTeamCapturePreview(r.URL.RawQuery)
+			if !ok {
+				invalid()
+				return
+			}
+			repo, e := s.boardRepository(r, scope)
+			if e != nil {
+				fail(e)
+				return
+			}
+			preview, e := repo.PreviewTeamTemplate(r.Context(), scope, q)
+			if e != nil {
+				fail(e)
+				return
+			}
+			result = preview
+		case teamSave:
+			var wire boardTeamSaveWire
+			if !readBoardTypedJSON(w, r, &wire, 4096, teamSaveKeys) {
+				return
+			}
+			q := visualboard.TeamTemplateRequest{BoardID: wire.BoardID, FrameID: wire.FrameID, TemplateID: wire.TemplateID, Generation: wire.Generation, Revision: wire.Revision, TeamID: wire.TeamID, Name: wire.Name, IncludeText: wire.IncludeText, ShareNativeContent: wire.Confirm, ExpectedLayoutSHA256: wire.LayoutSHA256}
+			if q.ExpectedLayoutSHA256 == "" || q.Validate() != nil {
+				invalid()
+				return
+			}
+			repo, e := s.boardRepository(r, scope)
+			if e != nil {
+				fail(e)
+				return
+			}
+			meta, e := repo.SaveTeamTemplate(r.Context(), scope, q)
+			if e != nil {
+				fail(e)
+				return
+			}
+			result = meta
 		case teamWithdraw:
 			var wire boardTeamWithdrawWire
 			if !readBoardTypedJSON(w, r, &wire, 2048, teamWithdrawKeys) {

@@ -327,13 +327,80 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if e != nil || seeded.Seq != 2 {
 		t.Fatal("actual auth source workflow", e, seeded)
 	}
-	meta, e := single.SaveTeamTemplate(ctx, source, visualboard.TeamTemplateRequest{BoardID: board.ID, FrameID: id("a12"), TemplateID: id("a16"), TeamID: 1, Generation: board.Generation, Revision: 2, Name: "Actual team workflow", ShareNativeContent: true, IncludeText: true})
-	if e != nil {
-		t.Fatal(e)
+	teamCall := func(action boardTeamAction, method, query, body, session string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, server.URL+"/fixture/team-template"+query, strings.NewReader(body))
+		r.SetPathValue("space", "1")
+		r.Header.Set("Origin", server.URL)
+		r.Header.Set("X-Phara-Account", "2")
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(&http.Cookie{Name: app.cookieName("phara_session"), Value: session})
+		w := httptest.NewRecorder()
+		app.boardTeamTemplateHandler(true, action).ServeHTTP(w, r)
+		return w
 	}
+	// Current authorized selected-frame preview: default text OFF, then
+	// deliberate opt-in and exact digest confirmation. No capture before save.
+	captureQuery := url.Values{"boardId": {string(board.ID)}, "frameId": {string(id("a12"))}, "generation": {fmt.Sprint(board.Generation)}, "revision": {"2"}, "teamId": {"1"}}
+	wCapture := teamCall(teamPreview, "GET", "?"+captureQuery.Encode(), "", token)
+	var noText visualboard.TeamTemplatePreview
+	if wCapture.Code != 200 || json.Unmarshal(wCapture.Body.Bytes(), &noText) != nil || noText.IncludeText || !noText.Omitted || len(noText.Layout.Labels) != 3 {
+		t.Fatal("default text OFF preview", wCapture.Code, wCapture.Body.String())
+	}
+	for _, l := range noText.Layout.Labels {
+		if l.Label != "" {
+			t.Fatal("literal text leaked by default preview")
+		}
+	}
+	captureQuery.Set("includeText", "true")
+	wCapture = teamCall(teamPreview, "GET", "?"+captureQuery.Encode(), "", token)
+	var reviewed visualboard.TeamTemplatePreview
+	if wCapture.Code != 200 || json.Unmarshal(wCapture.Body.Bytes(), &reviewed) != nil || !reviewed.IncludeText || reviewed.Omitted || reviewed.LayoutSHA256 == noText.LayoutSHA256 || len(reviewed.Layout.Objects) != 3 || len(reviewed.Layout.Lines) != 1 {
+		t.Fatal("actual selected native frame review", wCapture.Code)
+	}
+	var countBefore int
+	if e = pool.QueryRow(ctx, `SELECT count(*) FROM phara_board_team_templates WHERE source_board_id=$1::uuid`, string(board.ID)).Scan(&countBefore); e != nil || countBefore != 0 {
+		t.Fatal("preview mutated templates", e)
+	}
+	saveWire := boardTeamSaveWire{BoardID: board.ID, FrameID: id("a12"), TemplateID: id("a16"), Generation: board.Generation, Revision: 2, TeamID: 1, Name: "Actual team workflow", IncludeText: true, LayoutSHA256: reviewed.LayoutSHA256, Confirm: true}
+	saveBody := func(v boardTeamSaveWire) string {
+		raw, e := json.Marshal(v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(raw)
+	}
+	badSave := saveWire
+	badSave.Confirm = false
+	if wCapture = teamCall(teamSave, "POST", "", saveBody(badSave), token); wCapture.Code != 400 {
+		t.Fatal("unconfirmed capture accepted", wCapture.Code)
+	}
+	badSave = saveWire
+	badSave.LayoutSHA256 = noText.LayoutSHA256
+	if wCapture = teamCall(teamSave, "POST", "", saveBody(badSave), token); wCapture.Code != 409 {
+		t.Fatal("wrong preview digest accepted", wCapture.Code)
+	}
+	badSave = saveWire
+	badSave.Revision--
+	if wCapture = teamCall(teamSave, "POST", "", saveBody(badSave), token); wCapture.Code != 409 {
+		t.Fatal("stale capture accepted", wCapture.Code)
+	}
+	wCapture = teamCall(teamSave, "POST", "", saveBody(saveWire), token)
+	var meta visualboard.TeamTemplateMeta
+	if wCapture.Code != 200 || json.Unmarshal(wCapture.Body.Bytes(), &meta) != nil || meta.ID != id("a16") || !meta.IncludeText || meta.Omitted {
+		t.Fatal("actual explicit capture save", wCapture.Code, wCapture.Body.String())
+	}
+	wCapture = teamCall(teamSave, "POST", "", saveBody(saveWire), token)
+	var captureRetry visualboard.TeamTemplateMeta
+	if wCapture.Code != 200 || json.Unmarshal(wCapture.Body.Bytes(), &captureRetry) != nil || captureRetry != meta {
+		t.Fatal("actual capture retry", wCapture.Code)
+	}
+	if e = pool.QueryRow(ctx, `SELECT count(*) FROM phara_board_team_templates WHERE source_board_id=$1::uuid`, string(board.ID)).Scan(&countBefore); e != nil || countBefore != 1 {
+		t.Fatal("capture duplicate", e)
+	}
+
 	layout, e := single.ReadTeamTemplate(ctx, source, board.ID, board.Generation, 1, meta.ID)
-	if e != nil {
-		t.Fatal(e)
+	if e != nil || layout.LayoutSHA256 != reviewed.LayoutSHA256 || !reflect.DeepEqual(layout.Layout, reviewed.Layout) {
+		t.Fatal("saved layout differs from preview", e)
 	}
 	q := visualboard.TeamTemplateTransfer{SourceBoardID: board.ID, TemplateID: meta.ID, SourceGeneration: board.Generation, SourceRevision: 2, TeamID: 1, LayoutSHA256: layout.LayoutSHA256, Operation: visualboard.OperationIdentity{Protocol: 1, BoardID: db.ID, Generation: db.Generation, BaseSeq: db.Revision, ClientID: id("a17"), OpID: id("a18")}, X: 50, Y: 50, FreshIDs: []visualboard.ID{id("a19"), id("a20"), id("a21"), id("a22")}, ShareIntoDestination: true}
 	_, e = app.applyBoardTeamTransfer(reqForTransfer(2, tokens[3]), source, destination, q)
@@ -351,17 +418,7 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	// picker operation, so run the browser immediately before receipt replay.
 	// Exercise the actual unregistered HTTP adapters with the migrated DB
 	// and authenticated cookie, not a synthetic authorizer or fake UI.
-	teamCall := func(action boardTeamAction, method, query, body, session string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, server.URL+"/fixture/team-template"+query, strings.NewReader(body))
-		r.SetPathValue("space", "1")
-		r.Header.Set("Origin", server.URL)
-		r.Header.Set("X-Phara-Account", "2")
-		r.Header.Set("Content-Type", "application/json")
-		r.AddCookie(&http.Cookie{Name: app.cookieName("phara_session"), Value: session})
-		w := httptest.NewRecorder()
-		app.boardTeamTemplateHandler(true, action).ServeHTTP(w, r)
-		return w
-	}
+
 	query := url.Values{"boardId": {string(board.ID)}, "generation": {fmt.Sprint(board.Generation)}, "teamId": {"1"}}
 	w := teamCall(teamCatalog, "GET", "?"+query.Encode(), "", token)
 	var listed struct {

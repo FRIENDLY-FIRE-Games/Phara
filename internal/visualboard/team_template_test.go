@@ -80,6 +80,30 @@ func testHostedTeamTemplate(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 	otherTeam.TeamID = 2
 	_, e = repo.SaveTeamTemplate(ctx, scope, otherTeam)
 	wantErr(t, e, ErrForbidden)
+	pins := TeamTemplatePreviewRequest{BoardID: b.ID, FrameID: root, Generation: b.Generation, Revision: b.Revision, TeamID: 1}
+	noText, e := repo.PreviewTeamTemplate(ctx, scope, pins)
+	wantErr(t, e, nil)
+	if noText.IncludeText || !noText.Omitted {
+		t.Fatal(noText)
+	}
+	for _, l := range noText.Layout.Labels {
+		if l.Label != "" {
+			t.Fatal("default preview text leaked")
+		}
+	}
+	_, e = repo.PreviewTeamTemplate(ctx, reader, pins)
+	wantErr(t, e, ErrForbidden)
+	pins.IncludeText = true
+	reviewed, e := repo.PreviewTeamTemplate(ctx, scope, pins)
+	wantErr(t, e, nil)
+	if reviewed.Omitted || reviewed.LayoutSHA256 == noText.LayoutSHA256 {
+		t.Fatal(reviewed)
+	}
+	badDigest := q
+	badDigest.ExpectedLayoutSHA256 = noText.LayoutSHA256
+	_, e = repo.SaveTeamTemplate(ctx, scope, badDigest)
+	wantErr(t, e, ErrConflict)
+	q.ExpectedLayoutSHA256 = reviewed.LayoutSHA256
 	var wg sync.WaitGroup
 	var metas [2]TeamTemplateMeta
 	var errs [2]error
@@ -117,6 +141,7 @@ func testHostedTeamTemplate(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 	_, e = repo.SaveTeamTemplate(ctx, scope, changed)
 	wantErr(t, e, ErrConflict)
 	changed.TemplateID = testID(971)
+	changed.ExpectedLayoutSHA256 = noText.LayoutSHA256
 	meta, e := repo.SaveTeamTemplate(ctx, scope, changed)
 	wantErr(t, e, nil)
 	if !meta.Omitted {

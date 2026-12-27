@@ -13,11 +13,17 @@ type TeamTemplateRequest struct {
 	TeamID, Generation, Revision    int64
 	Name                            string
 	ShareNativeContent, IncludeText bool
+	ExpectedLayoutSHA256            string // required by reviewed wire; empty only legacy draft repository tests
 }
 
 func (q TeamTemplateRequest) Validate() error {
 	if !q.BoardID.Valid() || !q.FrameID.Valid() || !q.TemplateID.Valid() || q.TeamID < 1 || q.TeamID > MaxWireInteger || q.Generation < 1 || q.Generation > MaxWireInteger || q.Revision < 1 || q.Revision > MaxWireInteger || !validVersionName(q.Name) || !q.ShareNativeContent {
 		return ErrInvalid
+	}
+	if q.ExpectedLayoutSHA256 != "" {
+		if _, e := ParseRequestHash(q.ExpectedLayoutSHA256); e != nil {
+			return e
+		}
 	}
 	return nil
 }
@@ -79,10 +85,14 @@ func (r *Repository) SaveTeamTemplate(ctx context.Context, scope Scope, q TeamTe
 		var frame string
 		var generation, revision, creator int64
 		var active bool
-		e = tx.QueryRow(ctx, `SELECT t.source_frame_id::text,t.generation,t.revision,t.creator_id,t.name,t.include_text,t.omitted,`+activeTemplatePredicate+` FROM phara_board_team_templates t WHERE t.source_board_id=$1::uuid AND t.team_id=$2 AND t.id=$3::uuid`, string(b.ID), q.TeamID, string(q.TemplateID)).Scan(&frame, &generation, &revision, &creator, &out.Name, &out.IncludeText, &out.Omitted, &active)
+		var storedDigest []byte
+		e = tx.QueryRow(ctx, `SELECT t.source_frame_id::text,t.generation,t.revision,t.creator_id,t.name,t.include_text,t.omitted,t.payload_sha256,`+activeTemplatePredicate+` FROM phara_board_team_templates t WHERE t.source_board_id=$1::uuid AND t.team_id=$2 AND t.id=$3::uuid`, string(b.ID), q.TeamID, string(q.TemplateID)).Scan(&frame, &generation, &revision, &creator, &out.Name, &out.IncludeText, &out.Omitted, &storedDigest, &active)
 		if e == nil {
 			if !active {
 				return ErrForbidden
+			}
+			if q.ExpectedLayoutSHA256 != "" && hex.EncodeToString(storedDigest) != q.ExpectedLayoutSHA256 {
+				return ErrConflict
 			}
 			if frame != string(q.FrameID) || generation != q.Generation || revision != q.Revision || creator != v.AccountID || out.Name != q.Name || out.IncludeText != q.IncludeText {
 				return ErrConflict
@@ -118,6 +128,9 @@ func (r *Repository) SaveTeamTemplate(ctx context.Context, scope Scope, q TeamTe
 		raw, digest, e := encodeTeamTemplate(layout, q.IncludeText)
 		if e != nil {
 			return e
+		}
+		if q.ExpectedLayoutSHA256 != "" && hex.EncodeToString(digest[:]) != q.ExpectedLayoutSHA256 {
+			return ErrConflict
 		}
 		_, e = tx.Exec(ctx, `INSERT INTO phara_board_team_templates(source_board_id,team_id,id,source_frame_id,generation,revision,creator_id,name,include_text,omitted,payload,payload_sha256) VALUES($1::uuid,$2,$3::uuid,$4::uuid,$5,$6,$7,$8,$9,$10,$11,$12)`, string(b.ID), q.TeamID, string(q.TemplateID), string(q.FrameID), b.Generation, b.Revision, v.AccountID, q.Name, q.IncludeText, layout.Omitted, raw, digest[:])
 		if e != nil {
