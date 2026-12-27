@@ -68,7 +68,7 @@ func (r *Repository) ApplyTransform(ctx context.Context, scope Scope, req Struct
 	}
 	ctx, cancel := context.WithTimeout(ctx, transformDecisionTimeout)
 	defer cancel()
-	return r.apply(ctx, scope, req, &a)
+	return r.apply(ctx, scope, req, &a, nil)
 }
 
 // This initial structural contract supports only create/update of geometry and
@@ -292,12 +292,18 @@ func (r *Repository) Apply(ctx context.Context, scope Scope, req StructuralReque
 	if r.collaboration != nil {
 		return StructuralAck{}, ErrForbidden
 	}
-	return r.apply(ctx, scope, req, nil)
+	return r.apply(ctx, scope, req, nil, nil)
 }
-func (r *Repository) apply(ctx context.Context, scope Scope, req StructuralRequest, admission *TransformAdmission) (StructuralAck, error) {
+func (r *Repository) apply(ctx context.Context, scope Scope, req StructuralRequest, admission *TransformAdmission, template *nativeTemplatePlan) (StructuralAck, error) {
 	digest, err := structuralDigest(req)
 	if err != nil {
 		return StructuralAck{}, err
+	}
+	if template != nil {
+		digest, err = nativeTemplateDigest(req, template.presentation)
+		if err != nil {
+			return StructuralAck{}, err
+		}
 	}
 	op := req.Operation
 	var ack StructuralAck
@@ -328,7 +334,7 @@ func (r *Repository) apply(ctx context.Context, scope Scope, req StructuralReque
 		if b.Generation != op.Generation || b.Generation > MaxWireInteger || b.Revision > MaxWireInteger || op.BaseSeq > b.Revision {
 			return ErrConflict
 		}
-		if admission != nil && (!v.Human || !r.boundBoardMatches(b)) {
+		if (admission != nil || template != nil) && (!v.Human || !r.boundBoardMatches(b)) {
 			return ErrForbidden
 		}
 		key := OperationKey{AccountID: v.AccountID, BoardID: b.ID, Generation: b.Generation, OpID: op.OpID}
@@ -348,7 +354,7 @@ func (r *Repository) apply(ctx context.Context, scope Scope, req StructuralReque
 			ack, err = ReplayStructuralReceipt(b, v, p, op, digest, stored)
 			return err
 		}
-		if b.Revision >= MaxWireInteger {
+		if b.Revision >= MaxWireInteger || (template != nil && op.BaseSeq != b.Revision) {
 			return ErrConflict
 		}
 		objects, err := readObjects(ctx, tx, b)
@@ -404,6 +410,19 @@ func (r *Repository) apply(ctx context.Context, scope Scope, req StructuralReque
 			}
 			objects[c.ID] = Object{ID: c.ID, BoardID: b.ID, ParentID: c.ParentID, Kind: c.Kind, Revision: c.Expected + 1, Geometry: c.Geometry}
 		}
+		if template != nil {
+			for _, line := range template.presentation.Lines {
+				exists, err := reservedEntity(ctx, tx, b, line.ID)
+				if err != nil {
+					return err
+				}
+				if exists {
+					return ErrConflict
+				}
+				presentation.Lines = append(presentation.Lines, VersionedLine{Line: line, Revision: 1})
+			}
+			presentation.Labels = append(presentation.Labels, template.presentation.Labels...)
+		}
 		if err = validateStoredPresentation(b, objects, presentation); err != nil {
 			return err
 		}
@@ -431,6 +450,22 @@ func (r *Repository) apply(ctx context.Context, scope Scope, req StructuralReque
 				return err
 			}
 			results = append(results, TargetResult{ID: o.ID, Revision: o.Revision, Action: c.Action})
+		}
+		if template != nil {
+			for _, label := range template.presentation.Labels {
+				if _, err = tx.Exec(ctx, `INSERT INTO phara_board_labels(board_id,object_id,label,color) VALUES($1::uuid,$2::uuid,$3,$4)`, string(b.ID), string(label.ObjectID), label.Label, string(label.Color)); err != nil {
+					return err
+				}
+			}
+			for _, line := range template.presentation.Lines {
+				if err = writePresentationLine(ctx, tx, b, PresentationChange{Entity: LineEntity, Action: Created, ID: line.ID, Line: &line}); err != nil {
+					return err
+				}
+				if _, err = tx.Exec(ctx, `INSERT INTO phara_board_operation_targets(board_id,seq,position,object_id,object_revision,action) VALUES($1::uuid,$2,$3,$4::uuid,1,$5)`, string(b.ID), seq, len(results)+1, string(line.ID), string(Created)); err != nil {
+					return err
+				}
+				results = append(results, TargetResult{ID: line.ID, Revision: 1, Action: Created})
+			}
 		}
 		ack = StructuralAck{OpID: op.OpID, Generation: b.Generation, Seq: seq, Targets: results}
 		return nil

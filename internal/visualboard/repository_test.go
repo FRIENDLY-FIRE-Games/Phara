@@ -300,6 +300,7 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	t.Run("persistent comments", func(t *testing.T) { testHostedComments(t, ctx, pool, repo, b, s, fresh.ID) })
 	t.Run("persistent named versions", func(t *testing.T) { testHostedNamedVersions(t, ctx, pool, repo, b, s) })
 	t.Run("text object authority", func(t *testing.T) { testHostedTextAdmission(t, ctx, pool, repo, b, s, fresh.ID) })
+	t.Run("atomic native workflow template", func(t *testing.T) { testHostedWorkflowTemplate(t, ctx, pool, repo, s) })
 	exec(`UPDATE fixture_members SET role='reader' WHERE space_id=1 AND account_id=1`)
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrForbidden)
