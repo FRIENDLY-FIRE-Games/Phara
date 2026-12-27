@@ -19,3 +19,9 @@ export function readTheme(storage:Pick<Storage,"getItem">,key:string):Theme{
  try{const value=storage.getItem(key);if(isTheme(value))return value;}catch{}return defaultTheme;
 }
 export function resolvedTheme(theme:Theme,light:boolean):"dark"|"light"{return theme==="system"?(light?"light":"dark"):theme;}
+
+export type AccentColor="orange"|"blue"|"teal"|"violet";
+export const defaultAccentColor:AccentColor="orange";
+export const isAccentColor=(value:unknown):value is AccentColor=>value==="orange"||value==="blue"||value==="teal"||value==="violet";
+export function accentStorageKey(origin:string,accountId?:number):string|undefined{const scope=appearanceScope(origin,accountId);return scope?`phara:appearance-accent:v1:${scope}`:undefined;}
+export function readAccentColor(storage:Pick<Storage,"getItem">,key:string):AccentColor{try{const value=storage.getItem(key);if(isAccentColor(value))return value;}catch{}return defaultAccentColor;}

@@ -31,6 +31,15 @@
   --accent-soft: #ffeadb;
   --action-ink: #fff;
 }
+/* Curated accents affect shared interactive tokens, never brand/artwork or forced system colors. */
+@media (forced-colors: none) {
+  :root[data-accent-color="blue"] { --accent: #78b8ff; --accent-hover: #aed5ff; --accent-soft: #203047; }
+  :root[data-accent-color="teal"] { --accent: #69d7c5; --accent-hover: #9ce8db; --accent-soft: #183833; }
+  :root[data-accent-color="violet"] { --accent: #c7a6ff; --accent-hover: #decaff; --accent-soft: #352848; }
+  :root[data-theme="light"][data-accent-color="blue"] { --accent: #1756a4; --accent-hover: #12417e; --accent-soft: #e4effd; }
+  :root[data-theme="light"][data-accent-color="teal"] { --accent: #00665d; --accent-hover: #004e47; --accent-soft: #e1f3ef; }
+  :root[data-theme="light"][data-accent-color="violet"] { --accent: #6136a6; --accent-hover: #492584; --accent-soft: #efe7fb; }
+}
 :root[data-theme="light"] mark { background: #ffe2b4; }
 :root[data-theme="light"] .task-board-column[data-completed="true"] h3 { color: #22623f; }
 

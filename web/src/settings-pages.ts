@@ -1,3 +1,4 @@
+import {setupAccentColorSettings} from "./accent-settings.js";
 import {setupConsoleNavigation} from "./console-navigation.js";
 import {setupContentTextSettings} from "./content-text-settings.js";
 import {setupReducedMotionSettings} from "./reduced-motion-settings.js";
@@ -15,7 +16,7 @@ export function setupSettingsPages(loadRegistry:()=>Promise<unknown>,loadAggrega
   const teamsSlot = element("workspace-teams-slot");
   const consoleTeams = element("console-teams");
   const unavailable = element("space-settings-unavailable");
-  const appearance=setupAppearanceSettings(element("appearance-view")),motion=setupReducedMotionSettings(element("appearance-view")),contentText=setupContentTextSettings(element("appearance-view"));
+  const appearance=setupAppearanceSettings(element("appearance-view")),motion=setupReducedMotionSettings(element("appearance-view")),contentText=setupContentTextSettings(element("appearance-view")),accentSettings=setupAccentColorSettings(element("appearance-view"));
   let admin=false;
   return {
     showAccount(accountEmail: string, isAdmin: boolean,accountId?:number) {
@@ -26,13 +27,13 @@ export function setupSettingsPages(loadRegistry:()=>Promise<unknown>,loadAggrega
       teams.classList.toggle("surface", !admin);
       teamsSlot.hidden = admin;
       paintAccountPanelDetails(accountEmail,admin);
-      appearance.show(accountId);motion.show(accountId);contentText.show(accountId);
+      appearance.show(accountId);motion.show(accountId);contentText.show(accountId);accentSettings.show(accountId);
       consoleNav.showAccount(admin,accountId);
     },
     openConsole() { consoleNav.open(); },
     closeConsole() { consoleNav.close(); },
     consoleMetric:consoleNav.metric,
-    openAppearance() { appearance.open();motion.open();contentText.open(); },
+    openAppearance() { appearance.open();motion.open();contentText.open();accentSettings.open(); },
     setSpace(canManage: boolean, loading = false) {
       unavailable.hidden = canManage;
       unavailable.textContent = loading ? "Загружаем настройки пространства…" : "Нет доступных настроек выбранного пространства.";
@@ -45,7 +46,7 @@ export function setupSettingsPages(loadRegistry:()=>Promise<unknown>,loadAggrega
       teamsSlot.hidden = false;
       teams.classList.add("surface");
       consoleNav.clear();
-      appearance.clear();motion.clear();contentText.clear();
+      appearance.clear();motion.clear();contentText.clear();accentSettings.clear();
       paintAccountPanelDetails("",false);
     },
   };

@@ -44,6 +44,10 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
                 <label data-settings-search-description="Размер текста документов, описаний задач, комментариев и сообщений">Размер текста в содержимом<select id="content-text-size" disabled><option value="normal">Обычный (100%)</option><option value="large">Крупный (115%)</option><option value="extra-large">Очень крупный (130%)</option></select></label>
                 <p class="muted">Изменяет основной текст в документах, описаниях задач, комментариях и чате. Заголовки, кнопки и панели остаются прежними. Масштаб системы и браузера не меняется.</p>
                 <p id="content-text-status" role="status" class="muted"></p><button id="content-text-reset" type="button" class="button-quiet" disabled>Сбросить размер текста</button>
+              </section><section class="surface" aria-label="Акцентный цвет"><h2>Акцентный цвет</h2>
+                <label data-settings-search-description="Цвет ссылок, выделения и основных кнопок">Цвет интерфейса<select id="accent-color" disabled><option value="orange">Оранжевый (Phara)</option><option value="blue">Синий</option><option value="teal">Бирюзовый</option><option value="violet">Фиолетовый</option></select></label>
+                <p class="muted">Цвет ссылок, выделения и основных кнопок в рабочих пространствах и мессенджере. Логотип, системные цвета и панель приложения не меняются. Только на этом устройстве.</p>
+                <p id="accent-status" role="status" class="muted"></p><button id="accent-reset" type="button" class="button-quiet" disabled>Сбросить акцентный цвет</button>
               </section>
             </section>
 <section id="shortcuts-view" class="standalone-view personal-view" hidden>
