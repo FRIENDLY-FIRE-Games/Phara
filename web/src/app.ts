@@ -6,7 +6,7 @@ import {installLiveAccountPanels} from "./live-account-panels.js";
 import {setupDeviceShortcutSettings} from "./device-shortcut-settings.js";
 import {mountLiveAccountOverlay} from "./live-account-overlay.js";
 import type { AccountProfile } from "./person.js";
-import {workspaceRefreshFence,refreshAuthorizedWorkspace,accessFailure,type WorkspaceAuthority} from "./workspace-refresh.js";
+import {workspaceRefreshFence,refreshAuthorizedWorkspace,accessFailure,spaceSelectionView,sessionRevalidationQueue,changedVerifiedAccount,type WorkspaceAuthority} from "./workspace-refresh.js";
 import { workspaceSession, type WorkspaceLocation } from "./workspace-session.js";
 import { Library } from "./library.js";
 import { documentLocation, spaceLocation, type DocumentLocation } from "./document-media.js";
@@ -122,7 +122,7 @@ function show(view: HTMLElement) {
   if (view !== account) {
     sessionEpoch++;
     mountedRefresh.cancel();
-    checkingSession?.abort();checkingSession=undefined;
+    cancelSessionChecks();
     confirmedAccount = undefined;
     verifiedSession = false; verifiedAdmin = false;
     serviceLauncher.clear();
@@ -181,7 +181,8 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
   });
   if(signal?.aborted)throw new DOMException("Request cancelled","AbortError");
   if(epoch===sessionEpoch&&verifiedSession&&((!publicRoute&&response.status===401)||(sessionCheck&&[401,403].includes(response.status)))){
-    invalidateConfirmedSession();throw new APIError(response.status,"auth",null);
+    if(sessionCheck)invalidateConfirmedSession();else invalidateBoundSession();
+    throw new APIError(response.status,"auth",null);
   }
   if(signal&&[403,404].includes(response.status))throw new APIError(response.status,"library-access",null);
   const data = await response.json().catch(error => { if(response.ok) throw error; return {error:[401,403].includes(response.status)?"auth":"request-failed"}; });
@@ -289,7 +290,9 @@ async function prepareCurrentTab() {
   if (!allowed) message.textContent = "Дождитесь сохранения документа, прежде чем закрыть или обновить вкладку.";
   return allowed;
 }
-let checkingSession:AbortController|undefined;
+const sessionChecks=sessionRevalidationQueue();
+let boundSessionProbe:AbortController|undefined;
+function cancelSessionChecks(){sessionChecks.cancel();boundSessionProbe?.abort();boundSessionProbe=undefined;}
 function clearPrivateRoute() {
   const url = new URL(location.href);
   for (const key of ["space", "document", "mention", "version", "revision", "accountView", "returnService", "returnChannel"]) url.searchParams.delete(key);
@@ -306,9 +309,21 @@ function invalidateConfirmedSession(){
   forgetWorkspace();login.reset();totp.reset();message.textContent="Сеанс завершён. Войдите снова.";
   void showLogin(); // showLogin clears mounted private data synchronously, before its optional registration request.
 }
+function invalidateBoundSession(){
+  if(!verifiedSession)return;
+  const previous=confirmedAccount;
+  // A private 401 is authoritative denial of the old scope. Scrub it
+  // synchronously, then check only the public session endpoint. Never retry
+  // the failed request or restore the same account from a private 401.
+  invalidateConfirmedSession();
+  const epoch=sessionEpoch,controller=new AbortController();boundSessionProbe=controller;
+  void api<unknown>("session",undefined,"GET",controller.signal).then(fresh=>{
+    if(boundSessionProbe===controller&&!controller.signal.aborted&&epoch===sessionEpoch&&!verifiedSession&&!login.hidden&&changedVerifiedAccount(previous,fresh))window.location.reload();
+  }).catch(()=>{}).finally(()=>{if(boundSessionProbe===controller)boundSessionProbe=undefined;});
+}
 async function revalidateSession() {
-  if (checkingSession || account.hidden || !verifiedSession) return;
-  const controller=new AbortController();checkingSession=controller;
+  if (account.hidden || !verifiedSession) return;
+  const controller=sessionChecks.begin();if(!controller)return;
   const expected = confirmedAccount, epoch = sessionEpoch, state=spaceView;
   try {
     const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean}>("session",undefined,"GET",controller.signal);
@@ -323,11 +338,11 @@ async function revalidateSession() {
       // ordinary account-scoped location hint for the newly verified boot.
       show(login);window.location.reload();return;
     }
-    if(state&&spaceView===state)void refreshMountedSpace(state);
+    if(state&&spaceView===state&&!sessionChecks.pending(controller))void refreshMountedSpace(state);
   } catch (error) {
     if (error instanceof APIError && [401,403].includes(error.status) && epoch === sessionEpoch && !account.hidden) invalidateConfirmedSession();
     // Transport failures are not proof of revocation; retry on reconnect/focus.
-  } finally { if(checkingSession===controller)checkingSession=undefined; }
+  } finally { if(sessionChecks.finish(controller)&&epoch===sessionEpoch&&verifiedSession&&!account.hidden)void revalidateSession(); }
 }
 const nativeShell = setupNativeShell({
   prepareLeave: prepareCurrentTab,
@@ -370,7 +385,7 @@ function rememberWorkspace() {
 window.addEventListener("focus", () => void revalidateSession());
 window.addEventListener("online", () => { if (!bootShell.hidden) void start(); else void revalidateSession(); });
 window.addEventListener("pagehide", event => {
-  mountedRefresh.cancel();checkingSession?.abort();checkingSession=undefined;rememberWorkspace();
+  mountedRefresh.cancel();cancelSessionChecks();rememberWorkspace();
   // BFCache retains a live DOM. Never flash the prior user's private view on
   // a back/forward navigation before the cookie is validated again.
   if (event.persisted && verifiedSession) { account.hidden = true; bootShell.hidden = false; }
@@ -438,7 +453,7 @@ async function loadAccount() {
   const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile }>("session");
   if (recoveryToken || activationToken) return;
   sessionEpoch++;
-  mountedRefresh.cancel();checkingSession?.abort();checkingSession=undefined;
+  mountedRefresh.cancel();cancelSessionChecks();
   serviceLauncher.clear();
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
@@ -652,11 +667,11 @@ async function refreshMountedSpace(state:SpaceView,preferredTeam="",explicitSett
           authorized=false;revokeMountedSpace(state,id);settingsPages.consoleMetric("spaces",spaces.length);setWarmSpaces(state,spaces);return;
         }
         settingsPages.consoleMetric("spaces",spaces.length);setWarmSpaces(state,spaces);
-      }catch(error){if(!valid())return;const status=accessFailure(error);if(status){if(status===401)invalidateConfirmedSession();else{authorized=false;revokeMountedSpace(state,id);setWarmSpaces(state,[]);}return;}/* A temporary list failure cannot erase an authorized mounted view. */}
+      }catch(error){if(!valid())return;const status=accessFailure(error);if(status){if(status===401)invalidateBoundSession();else{authorized=false;revokeMountedSpace(state,id);setWarmSpaces(state,[]);}return;}/* A temporary list failure cannot erase an authorized mounted view. */}
       if(!valid())return;
       const view=account.dataset.activeView;if(view==="documents"||view==="overview")await library.refreshMounted(signal);else if(view==="tasks")await tasks.refreshMounted(signal);
     },
-    revoke(status){authorized=false;if(status===401)invalidateConfirmedSession();else revokeMountedSpace(state,id);},
+    revoke(status){authorized=false;if(status===401)invalidateBoundSession();else revokeMountedSpace(state,id);},
     failure(error){if(explicitSettings)showError(error,"Не удалось обновить пространство.");},
   });return authorized&&spaceView===state&&state.loaded===id;}
   finally{ticket.finish();}
@@ -681,18 +696,20 @@ async function switchSpace(spaceID: number, view: View) {
   const selection = ++navigationSelection;
   if (!state || !Array.from(spaceSelect.options).some(option => option.value === id)) return;
   if (state.selected === id && (state.loaded === id || state.settings)) {
+    const target=spaceSelectionView(view,state.role,Boolean(state.settings));
+    if(!target||!mountedAuthority(state))return;
     spaceNavigation.visited(spaceID, true);
-    const target=state.loaded===id||view==="settings"?view:"settings";if(account.dataset.activeView!==target)workspace.open(target,true);
+    if(account.dataset.activeView!==target)workspace.open(target,true);
     void revalidateSession();return;
   }
   const request = state.request;
   if (!await library.canLeave() || state !== spaceView || oldSelection(selection, request, state)) return;
   spaceSelect.value = id;
   library.clear();
-  const accessible = await loadSpace(state);
-  if (state !== spaceView || selection !== navigationSelection || state.request !== request + 1) return;
-  if (accessible) workspace.open(view, true);
-  else if (state.settings) workspace.open("settings", true);
+  await loadSpace(state);
+  if (state !== spaceView || selection !== navigationSelection || state.request !== request + 1 || !mountedAuthority(state)) return;
+  const target=spaceSelectionView(view,state.role,Boolean(state.settings));
+  if(target)workspace.open(target,true);
 }
 
 function oldSelection(selection: number, request: number, state: SpaceView) {
@@ -968,6 +985,7 @@ openRegistration.addEventListener("click", () => {
 document.querySelector("#registration-back")!.addEventListener("click", () => void showLogin());
 
 onSubmit(login, async (data) => {
+  cancelSessionChecks();
   const result = await api<{ totpRequired: boolean; totpEnrollmentRequired?: boolean }>("login",
     { email: String(data.get("email")), password: String(data.get("password")), rememberMe: data.has("rememberMe") });
   if (result.totpEnrollmentRequired) {
@@ -1000,6 +1018,7 @@ document.querySelector<HTMLButtonElement>("#back")!.addEventListener("click", ()
 
 async function endAccount(switching: boolean) {
   if (logout.disabled || switchAccount.disabled) return;
+  cancelSessionChecks();
   logout.disabled = switchAccount.disabled = true;
   try {
     if (!await finishAccountSession({canLeave:()=>nativeShell.available?prepareCurrentTab():library.canLeave(),prepareSessionEnd:()=>nativeShell.prepareSessionEnd(),logout:()=>api("logout",{}),sessionEnded:()=>nativeShell.sessionEnded(),onDenied:()=>{message.textContent="Не удалось сохранить все вкладки этого сервера. Завершите редактирование и повторите выход.";}})) return;
