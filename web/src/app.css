@@ -1439,7 +1439,8 @@ code {
 }
 
 /* Task timeline: one grid and one horizontal/vertical scroller keep the
-   sticky tree aligned with calendar bars and the dependency overlay. */
+   sticky tree aligned with calendar bars and the dependency overlay. Keep
+   the grid's sticky layers local so task menus can overlay the calendar. */
 #task-timeline { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; min-width: 0; }
 #task-timeline[hidden] { display: none; }
 #task-area[data-layout="timeline"]:not([data-task-docked]) #task-more, #task-area[data-layout="timeline"]:not([data-task-docked]) #task-empty, #task-area[data-layout="timeline"]:not([data-task-docked]) .task-results-heading { display: none; }
@@ -1448,7 +1449,7 @@ code {
 .timeline-caption { font-size: .88rem; padding-right: .4rem; text-transform: capitalize; }
 .timeline-date-controls :is(button,select,input), .timeline-tree-controls button { font-size: .8rem; min-height: 2rem; padding: .3rem .5rem; }
 .timeline-date-controls input { width: 9.5rem; }
-.timeline-viewport { --timeline-label-width: 16.5rem; border: 1px solid var(--edge); border-radius: .55rem; overflow: auto; max-height: min(68vh, 55rem); min-width: 0; scroll-behavior: auto; }
+.timeline-viewport { isolation: isolate; --timeline-label-width: 16.5rem; border: 1px solid var(--edge); border-radius: .55rem; overflow: auto; max-height: min(68vh, 55rem); min-width: 0; scroll-behavior: auto; }
 .timeline-surface { width: calc(var(--timeline-label-width) + var(--timeline-width)); min-width: 100%; position: relative; }
 .timeline-grid-header, .timeline-row { display: grid; grid-template-columns: var(--timeline-label-width) minmax(var(--timeline-width),1fr); }
 .timeline-grid-header { position: sticky; top: 0; z-index: 5; height: 39px; background: var(--surface); border-bottom: 1px solid var(--edge); }
