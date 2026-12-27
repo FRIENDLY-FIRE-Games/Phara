@@ -75,6 +75,8 @@ grep -Eq '^--- PASS: TestPrivateDocumentSnapshotCanonicalFixture ' <<<"$output"
 grep -Fq 'actual private published document receipt: manual gen1 plain current publication, exact native codec, draft/rich/anchor/session/revoke/lineage/version/digest/expiry denial and observed publication row-lock race PASS' <<<"$output"
 if [[ ${PHARA_TEST_PRIVATE_LIVE_ANDROID:-} == 1 ]]; then
   grep -Fq 'private-live-boundary: PASS (actual hosted Android Keystore, distinct processes); actual same-server PG/TLS receipt before/after, revoke/rejoin/lineage and expiry denial' <<<"$output"
+  grep -Fq 'private-live-document-boundary: PASS (actual hosted Android Keystore, distinct processes); actual same-server PG/TLS receipt before/after, revoke/rejoin/lineage and expiry denial' <<<"$output"
 else
   grep -Fq 'private-live-boundary: PASS (synthetic protector); actual same-server PG/TLS receipt before/after, revoke/rejoin/lineage and expiry denial' <<<"$output"
+  grep -Fq 'private-live-document-boundary: PASS (synthetic protector); actual same-server PG/TLS receipt before/after, revoke/rejoin/lineage and expiry denial' <<<"$output"
 fi

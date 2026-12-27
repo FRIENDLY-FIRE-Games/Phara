@@ -36,15 +36,17 @@ import (
 // This file is never compiled into production. No persistent credential or proof
 // transfer between CI jobs; one fresh actual server/session throughout the run.
 const livePrivateTaskFixturePath = "/fixture/private-task-snapshot-proof-v1"
+const livePrivateDocumentFixturePath = "/fixture/private-document-snapshot-proof-v1"
 
 type livePrivateTaskFixtureRequest struct {
-	Nonce     string `json:"nonce"`
-	Operation string `json:"operation"`
-	ProfileID string `json:"profileId"`
-	TabID     string `json:"tabId"`
-	SpaceID   int64  `json:"spaceId"`
-	TaskID    int64  `json:"taskId"`
-	Version   int64  `json:"version"`
+	Nonce      string `json:"nonce"`
+	Operation  string `json:"operation"`
+	ProfileID  string `json:"profileId"`
+	TabID      string `json:"tabId"`
+	SpaceID    int64  `json:"spaceId"`
+	TaskID     int64  `json:"taskId,omitempty"`
+	DocumentID int64  `json:"documentId,omitempty"`
+	Version    int64  `json:"version"`
 }
 
 // Only fixed phase names emitted by the test harness may enter CI logs. Never
@@ -69,8 +71,54 @@ func TestPrivateLiveFixtureDiagnosticsRedacted(t *testing.T) {
 	}
 }
 
+// Common test-only wire/transport boundary. The object kind is chosen by the
+// trusted fixture, never a request parameter. Each callback re-admits the exact
+// current task or published document through its own receipt table.
+type livePrivateFixtureReceipt privateTaskSnapshotReceipt
+type livePrivateFixtureBinding struct {
+	selection workspaceRestorationSelection
+	version   int64
+	document  bool
+	observe   func(*Service, *http.Request, bool) (livePrivateFixtureReceipt, []byte, error)
+}
+
 func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, k privateTaskSnapshotKey) {
 	t.Helper()
+	if !k.valid() {
+		t.Fatal("bad task fixture selection")
+	}
+	runLivePrivateProviderFixture(t, s, cookie, livePrivateFixtureBinding{selection: k.selection, version: k.version, observe: func(live *Service, r *http.Request, enroll bool) (livePrivateFixtureReceipt, []byte, error) {
+		if enroll {
+			proof, raw, e := live.enrollPrivateTaskSnapshotFixture(r, k)
+			return livePrivateFixtureReceipt(proof), raw, e
+		}
+		proof, e := live.inspectPrivateTaskSnapshotFixture(r, k)
+		return livePrivateFixtureReceipt(proof), nil, e
+	}})
+}
+func runLivePrivateDocumentProviderFixture(t *testing.T, s *Service, cookie string, k privateDocumentSnapshotKey) {
+	t.Helper()
+	if !k.valid() {
+		t.Fatal("bad document fixture selection")
+	}
+	runLivePrivateProviderFixture(t, s, cookie, livePrivateFixtureBinding{selection: k.selection, version: k.version, document: true, observe: func(live *Service, r *http.Request, enroll bool) (livePrivateFixtureReceipt, []byte, error) {
+		if enroll {
+			proof, raw, e := live.enrollPrivateDocumentSnapshotFixture(r, k)
+			return livePrivateFixtureReceipt(proof), raw, e
+		}
+		proof, e := live.inspectPrivateDocumentSnapshotFixture(r, k)
+		return livePrivateFixtureReceipt(proof), nil, e
+	}})
+}
+func runLivePrivateProviderFixture(t *testing.T, s *Service, cookie string, binding livePrivateFixtureBinding) {
+	t.Helper()
+	selection, version := binding.selection, binding.version
+	path, idKey, objectID, markerPrefix := livePrivateTaskFixturePath, "taskId", selection.taskID, "private-live-boundary"
+	expirySQL := `UPDATE phara_private_task_snapshot_receipt_fixture SET enrolled_at=now()-interval '2 minutes',expires_at=now()-interval '1 minute' WHERE account_id=4`
+	if binding.document {
+		path, idKey, objectID, markerPrefix = livePrivateDocumentFixturePath, "documentId", selection.documentID, "private-live-document-boundary"
+		expirySQL = `UPDATE phara_private_document_snapshot_receipt_fixture SET enrolled_at=now()-interval '2 minutes',expires_at=now()-interval '1 minute' WHERE account_id=4`
+	}
 	native := os.Getenv("PHARA_TEST_PRIVATE_LIVE_DPAPI") == "1"
 	android := os.Getenv("PHARA_TEST_PRIVATE_LIVE_ANDROID") == "1"
 	if android && (native || runtime.GOOS != "linux" || os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("RUNNER_OS") != "Linux" || os.Getenv("CI") != "true" || !slices.Contains([]string{"28", "33"}, os.Getenv("PHARA_CACHE_FIXTURE_API"))) {
@@ -91,7 +139,7 @@ func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, 
 	var calls atomic.Int32
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if !strings.HasPrefix(live.origin, "https://127.0.0.1:") || r.TLS == nil || r.Host != strings.TrimPrefix(live.origin, "https://") || r.URL.Path != livePrivateTaskFixturePath || r.URL.RawQuery != "" || r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
+		if !strings.HasPrefix(live.origin, "https://127.0.0.1:") || r.TLS == nil || r.Host != strings.TrimPrefix(live.origin, "https://") || r.URL.Path != path || r.URL.RawQuery != "" || r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
 			w.WriteHeader(403)
 			return
 		}
@@ -106,7 +154,7 @@ func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, 
 			w.WriteHeader(403)
 			return
 		}
-		if in.ProfileID != k.selection.profileID || in.TabID != k.selection.tabID || in.SpaceID != k.selection.spaceID || in.TaskID != k.selection.taskID || in.Version != k.version {
+		if in.ProfileID != selection.profileID || in.TabID != selection.tabID || in.SpaceID != selection.spaceID || in.Version != version || (binding.document && (in.DocumentID != objectID || in.TaskID != 0)) || (!binding.document && (in.TaskID != objectID || in.DocumentID != 0)) {
 			w.WriteHeader(403)
 			return
 		}
@@ -121,19 +169,13 @@ func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, 
 			return
 		}
 		if n == 9 { // Actual stored receipt expiry, not a local clock or client claim.
-			if changed, err := live.db.Exec(ctx, `UPDATE phara_private_task_snapshot_receipt_fixture SET enrolled_at=now()-interval '2 minutes',expires_at=now()-interval '1 minute' WHERE account_id=4`); err != nil || changed.RowsAffected() != 1 {
+			if changed, err := live.db.Exec(ctx, expirySQL); err != nil || changed.RowsAffected() != 1 {
 				t.Error("fixture expiry mutation failed")
 				w.WriteHeader(503)
 				return
 			}
 		}
-		var receipt privateTaskSnapshotReceipt
-		var payload []byte
-		if want == "enroll" {
-			receipt, payload, e = live.enrollPrivateTaskSnapshotFixture(r, k)
-		} else {
-			receipt, e = live.inspectPrivateTaskSnapshotFixture(r, k)
-		}
+		receipt, payload, e := binding.observe(live, r, want == "enroll")
 		defer clear(payload)
 		if n == 6 || n == 9 {
 			if !errors.Is(e, errRestorationDenied) || payload != nil {
@@ -168,14 +210,23 @@ func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, 
 			}
 		}
 		a := receipt.admission
-		response := map[string]any{"nonce": in.Nonce, "purpose": receipt.purpose, "origin": live.origin, "serverScope": a.serverScope, "profileId": a.selection.profileID, "tabId": a.selection.tabID, "accountId": a.accountID, "spaceId": a.selection.spaceID, "taskId": a.selection.taskID, "version": receipt.version, "sessionBinding": a.sessionBinding, "sessionEpoch": a.sessionEpoch, "authorityLineage": receipt.epoch.lineage, "authorityEpoch": receipt.epoch.value, "sessionExpiresAt": a.sessionExpiresAt.UnixMilli(), "receiptExpiresAt": receipt.expiresAt.UnixMilli(), "payloadDigest": hex.EncodeToString(receipt.digest[:])}
+		observedObjectID := a.selection.taskID
+		if binding.document {
+			observedObjectID = a.selection.documentID
+		}
+		if a.selection != selection || observedObjectID != objectID || receipt.version != version || receipt.purpose != privateTaskSnapshotPurpose || a.accountID != 4 {
+			t.Error("fixture receipt target mismatch")
+			w.WriteHeader(503)
+			return
+		}
+		response := map[string]any{"nonce": in.Nonce, "purpose": receipt.purpose, "origin": live.origin, "serverScope": a.serverScope, "profileId": a.selection.profileID, "tabId": a.selection.tabID, "accountId": a.accountID, "spaceId": a.selection.spaceID, idKey: observedObjectID, "version": receipt.version, "sessionBinding": a.sessionBinding, "sessionEpoch": a.sessionEpoch, "authorityLineage": receipt.epoch.lineage, "authorityEpoch": receipt.epoch.value, "sessionExpiresAt": a.sessionExpiresAt.UnixMilli(), "receiptExpiresAt": receipt.expiresAt.UnixMilli(), "payloadDigest": hex.EncodeToString(receipt.digest[:])}
 		if want == "enroll" {
 			response["payload"] = base64.StdEncoding.EncodeToString(payload)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(response)
 	}))
-	if android { // Fresh per-job private key, never the public httptest default key.
+	if android || binding.document { // Fresh per-job private key, never the public httptest default key.
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			t.Fatal("fixture TLS key generation failed")
@@ -199,7 +250,7 @@ func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, 
 		t.Fatal("actual fixture server scope unavailable")
 	}
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
-	input, e := json.Marshal(map[string]any{"origin": server.URL, "ca": string(ca), "cookie": cookie, "serverScope": scope, "accountId": 4, "profileId": k.selection.profileID, "tabId": k.selection.tabID, "spaceId": k.selection.spaceID, "taskId": k.selection.taskID, "version": k.version})
+	input, e := json.Marshal(map[string]any{"origin": server.URL, "ca": string(ca), "cookie": cookie, "serverScope": scope, "accountId": 4, "profileId": selection.profileID, "tabId": selection.tabID, "spaceId": selection.spaceID, idKey: objectID, "version": version})
 	if e != nil {
 		t.Fatal("fixture input failed")
 	}
@@ -247,12 +298,12 @@ func runLivePrivateTaskProviderFixture(t *testing.T, s *Service, cookie string, 
 			}
 		}
 	}
-	marker := "private-live-boundary: PASS (synthetic protector)"
+	marker := markerPrefix + ": PASS (synthetic protector)"
 	if android {
-		marker = "private-live-boundary: PASS (actual hosted Android Keystore, distinct processes)"
+		marker = markerPrefix + ": PASS (actual hosted Android Keystore, distinct processes)"
 	}
 	if native {
-		marker = "private-live-boundary: PASS (actual hosted DPAPI, distinct processes)"
+		marker = markerPrefix + ": PASS (actual hosted DPAPI, distinct processes)"
 	}
 	if e != nil || !strings.Contains(string(out), marker) || calls.Load() != 9 {
 		t.Fatalf("live private provider boundary failed (redacted; calls=%d)", calls.Load())

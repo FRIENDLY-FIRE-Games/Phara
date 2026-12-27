@@ -1,8 +1,8 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),{randomBytes,createCipheriv,createDecipheriv,createHash}=require("node:crypto");
 const codec=require("../../web/src/client-cache-domain.ts");
-const {fixtureConfig,executePrivateLiveMode}=require("./client-cache-private-live-fixture.cjs");
-const {PURPOSE,encodeSnapshot,snapshotKey}=require("./client-cache-private-draft.cjs");
+const {fixtureConfig,fixtureKind,fixtureMarker,createLivePrivateTaskVerifier,createLivePrivateDocumentVerifier,exactDocumentVector,encodeDocumentEnvelope,decodeDocumentEnvelope,executePrivateLiveMode}=require("./client-cache-private-live-fixture.cjs");
+const {PURPOSE,encodeSnapshot,snapshotKey,encodePrivateEnvelope,decodePrivateEnvelope,wipePrivateRecord}=require("./client-cache-private-draft.cjs");
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,"0")}`;
 const input={origin:"https://127.0.0.1:55449",ca:"-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----\n",cookie:"A".repeat(43),serverScope:id(1),accountId:4,profileId:id(2),tabId:id(3),spaceId:1,taskId:12,version:4};
 test("live fixture configuration allows only literal HTTPS loopback, bounded single pin/canonical session and exact IDs",()=>{
@@ -18,4 +18,10 @@ test("provider-bound flow verifies current proof before disk read, after unwrap,
  assert.equal(await executePrivateLiveMode(codec,allow,storage,provider,"read"),"read");assert.deepEqual(events,["inspect","read","unwrap","inspect"]);events.length=0;
  let calls=0;assert.equal(await executePrivateLiveMode(codec,async()=>{events.push("inspect");return ++calls===1?{proof}:{denied:true};},storage,provider,"revoke"),"revoke-after-unwrap-no-release");assert.deepEqual(events,["inspect","read","unwrap","inspect","purge"]);assert.equal(current,undefined);
  await executePrivateLiveMode(codec,allow,storage,provider,"write");events.length=0;assert.equal(await executePrivateLiveMode(codec,async()=>{events.push("inspect");return {denied:true};},storage,provider,"expired"),"expired-before-unwrap");assert.deepEqual(events,["inspect","purge"]);assert.equal(current,undefined);raw.fill(0);secret.fill(0);
+});
+
+test("document fixture exact schema, separate marker/vector and separate envelope deny cross-kind reuse",()=>{
+ const doc={...input,documentId:12};delete doc.taskId;assert.deepEqual(fixtureConfig(codec,doc),doc);assert.equal(fixtureKind(doc),"document");assert.equal(fixtureMarker(doc),"private-live-document-boundary");assert.equal(fixtureMarker(input),"private-live-boundary");assert.throws(()=>fixtureConfig(codec,{...doc,taskId:12}));assert.throws(()=>createLivePrivateTaskVerifier(codec,doc));assert.throws(()=>createLivePrivateDocumentVerifier(codec,input));assert.equal(typeof createLivePrivateDocumentVerifier(codec,doc),"function");
+ const target={kind:"document",spaceId:1,documentId:12,version:4},raw=encodeSnapshot(codec,{schema:1,target,title:"<Published fixture 🔒>",text:"First \"plain\"\n\n\n\nLast 🔒"});assert.ok(exactDocumentVector(codec,raw,target));assert.ok(!exactDocumentVector(codec,raw,{...target,version:5}));assert.ok(!exactDocumentVector(codec,raw,{kind:"task",spaceId:1,taskId:12,version:4}));
+ const record={iv:Buffer.alloc(12),tag:Buffer.alloc(16),wrapped:Buffer.from([1]),ciphertext:Buffer.from([2])},task=encodePrivateEnvelope(record),document=encodeDocumentEnvelope(record);assert.notDeepEqual(task,document);assert.equal(decodeDocumentEnvelope(codec,task),undefined);assert.equal(decodePrivateEnvelope(codec,document),undefined);const decoded=decodeDocumentEnvelope(codec,document);assert.ok(decoded);assert.deepEqual(decoded,record);wipePrivateRecord(decoded);raw.fill(0);
 });

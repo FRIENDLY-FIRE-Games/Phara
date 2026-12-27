@@ -68,7 +68,11 @@ func verifyPrivateDocumentNodeCodec(t *testing.T, raw []byte) {
 
 func runPrivateDocumentSnapshotFixture(t *testing.T, s *Service, cookies []string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	fixtureTimeout := 30 * time.Second
+	if os.Getenv("PHARA_TEST_PRIVATE_LIVE_DPAPI") == "1" || os.Getenv("PHARA_TEST_PRIVATE_LIVE_ANDROID") == "1" {
+		fixtureTimeout = 180 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureTimeout)
 	defer cancel()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -156,6 +160,7 @@ func runPrivateDocumentSnapshotFixture(t *testing.T, s *Service, cookies []strin
 	if e != nil || expectedText != "First \"plain\"\n\n\n\nLast 🔒" {
 		t.Fatal("actual published text projection mismatch")
 	}
+	runLivePrivateDocumentProviderFixture(t, s, cookies[4], k)
 	enroll := func(actor int, key privateDocumentSnapshotKey) privateDocumentSnapshotReceipt {
 		t.Helper()
 		r, raw, e := s.enrollPrivateDocumentSnapshotFixture(request(actor), key)

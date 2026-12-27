@@ -64,7 +64,7 @@ func verifyPrivateTaskNodeCodec(t *testing.T, raw []byte) {
 func runPrivateTaskSnapshotFixture(t *testing.T, s *Service, cookies []string) {
 	t.Helper()
 	fixtureTimeout := 30 * time.Second
-	if os.Getenv("PHARA_TEST_PRIVATE_LIVE_DPAPI") == "1" {
+	if os.Getenv("PHARA_TEST_PRIVATE_LIVE_DPAPI") == "1" || os.Getenv("PHARA_TEST_PRIVATE_LIVE_ANDROID") == "1" {
 		fixtureTimeout = 180 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), fixtureTimeout)

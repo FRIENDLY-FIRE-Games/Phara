@@ -31,10 +31,11 @@ final class AndroidPrivateTaskPayloadFixture {
     // Exact Go TestPrivateTaskSnapshotCanonicalFixture and Node privateTaskVector.
     static byte[] vector(){return "{\"schema\":1,\"target\":{\"kind\":\"task\",\"spaceId\":11,\"taskId\":12,\"version\":4},\"title\":\"<Title & \uD83D\uDD12>\",\"text\":\"text \\\"quote\\\" \\\\ slash\\nnext\\tline\"}".getBytes(StandardCharsets.UTF_8);}
     static final class Target {
-        final Scope scope; final String tab; final long space,task,version;
-        Target(Scope scope,String tab,long space,long task,long version){this.scope=scope;this.tab=tab;this.space=space;this.task=task;this.version=version;}
-        boolean valid(){return scope!=null&&scope.valid()&&id(tab)&&positive(space)&&positive(task)&&positive(version);}
-        byte[] bytes()throws IOException{return encode(out->{out.writeUTF(PURPOSE);scope.write(out);out.writeUTF(tab);out.writeUTF("task");out.writeLong(space);out.writeLong(task);out.writeLong(version);});}
+        final Scope scope; final String tab,kind; final long space,task,version;
+        Target(Scope scope,String tab,long space,long task,long version){this(scope,tab,"task",space,task,version);}
+        Target(Scope scope,String tab,String kind,long space,long object,long version){this.scope=scope;this.tab=tab;this.kind=kind;this.space=space;this.task=object;this.version=version;}
+        boolean valid(){return scope!=null&&scope.valid()&&id(tab)&&("task".equals(kind)||"document".equals(kind))&&positive(space)&&positive(task)&&positive(version);}
+        byte[] bytes()throws IOException{return encode(out->{out.writeUTF(PURPOSE);scope.write(out);out.writeUTF(tab);out.writeUTF(kind);out.writeLong(space);out.writeLong(task);out.writeLong(version);});}
         boolean same(Target t)throws IOException{return t!=null&&t.valid()&&Arrays.equals(bytes(),t.bytes());}
     }
     static Target target(){return new Target(new Scope("https://private-task-fixture.invalid:8443",fixtureId(1),fixtureId(2),7,3),fixtureId(3),11,12,4);}
@@ -45,12 +46,12 @@ final class AndroidPrivateTaskPayloadFixture {
         boolean matchesDigest(byte[] raw)throws Exception{return raw!=null&&hash!=null&&MessageDigest.isEqual(hash,digest(raw));}
         byte[] aad()throws IOException{return encode(out->{out.writeUTF(PURPOSE);out.writeUTF(status);out.write(target.bytes());out.writeUTF(session);out.writeLong(epoch);out.writeUTF(lineage);out.writeLong(authorityEpoch);out.writeLong(sessionExpiry);out.writeLong(receiptExpiry);out.write(hash);});}
     }
-    static Proof proof(Target t)throws Exception{byte[] hash=digest(vector());StringBuilder hex=new StringBuilder();for(byte b:hash)hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));require(VECTOR_SHA256.contentEquals(hex));return new Proof(PURPOSE,"authorized",t,fixtureId(5),3,fixtureId(40),8,NOW+60000,NOW+30000,hash);}
+    static Proof proof(Target t)throws Exception{require(t!=null&&"task".equals(t.kind));byte[] hash=digest(vector());StringBuilder hex=new StringBuilder();for(byte b:hash)hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));require(VECTOR_SHA256.contentEquals(hex));return new Proof(PURPOSE,"authorized",t,fixtureId(5),3,fixtureId(40),8,NOW+60000,NOW+30000,hash);}
     static Clock point(){return new Clock(fixtureId(99),NOW,1000);}
     static void require(boolean value)throws IOException{if(!value)throw new IOException();}
     // Never accepts a metadata receipt, missing/deleted authority, noncanonical
     // payload or digest supplied by a renderer. This verifies ONLY the exact fixed vector.
-    static boolean exactVectorTarget(Target t){return t!=null&&t.valid()&&t.space==11&&t.task==12&&t.version==4;}
+    static boolean exactVectorTarget(Target t){return t!=null&&t.valid()&&"task".equals(t.kind)&&t.space==11&&t.task==12&&t.version==4;}
     static byte[] seal(Protector p,Target t,Proof proof,Clock now,byte[] raw)throws Exception{
         require(exactVectorTarget(t)&&proof!=null&&proof.valid(t,now)&&raw!=null&&raw.length==SIZE&&Arrays.equals(raw,vector())&&MessageDigest.isEqual(digest(raw),proof.hash));
         return p.seal(proof.aad(),raw);
@@ -65,7 +66,7 @@ final class AndroidPrivateTaskPayloadFixture {
     static final class NativeProtector implements Protector {
         private static final String PROVIDER="AndroidKeyStore";
         private final String alias;
-        NativeProtector(Target t)throws Exception{require(t.valid());StringBuilder hex=new StringBuilder();for(byte b:digest(t.bytes()))hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));alias="phara.private-task-payload-fixture-v1."+hex;}
+        NativeProtector(Target t)throws Exception{require(t.valid()&&"task".equals(t.kind));StringBuilder hex=new StringBuilder();for(byte b:digest(t.bytes()))hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));alias="phara.private-task-payload-fixture-v1."+hex;}
         private KeyStore keys()throws Exception{KeyStore k=KeyStore.getInstance(PROVIDER);k.load(null);return k;}
         boolean exists()throws Exception{return keys().containsAlias(alias);}
         private SecretKey key(boolean create)throws Exception{KeyStore k=keys();if(!k.containsAlias(alias)){require(create);KeyGenerator g=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,PROVIDER);g.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT).setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true).build());return g.generateKey();}java.security.Key key=k.getKey(alias,null);require(key instanceof SecretKey&&"AES".equalsIgnoreCase(key.getAlgorithm())&&key.getEncoded()==null);return (SecretKey)key;}

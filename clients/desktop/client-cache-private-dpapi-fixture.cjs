@@ -5,7 +5,7 @@
 const assert=require("node:assert/strict"),path=require("node:path"),{createHash}=require("node:crypto");
 const {vaultFileSystem}=require("./client-cache-store.cjs");
 const {PURPOSE,MAX_ENVELOPE,encodeSnapshot,decodeSnapshot,snapshotKey,privateProof,sealPrivateRecord,openPrivateRecord,encodePrivateEnvelope,decodePrivateEnvelope,wipePrivateRecord}=require("./client-cache-private-draft.cjs");
-const PRIVATE_FIXTURE_DIR="private-task-payload-fixture-v1",PRIVATE_FILE="snapshot.bin",PREFIX="phara-cache-dpapi-fixture-";
+const DOCUMENT_FIXTURE_DIR="private-document-payload-fixture-v1",PRIVATE_FIXTURE_DIR="private-task-payload-fixture-v1",PRIVATE_FILE="snapshot.bin",PREFIX="phara-cache-dpapi-fixture-";
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,"0")}`;
 const now=1_800_000_000_000,point={bootId:id(99),wallMs:now,monoMs:1000};
 // Exact deterministic vector used in Go TestPrivateTaskSnapshotCanonicalFixture.
@@ -28,10 +28,10 @@ async function directoryIdentity(fs,dir){
  for(let current=dir;;){const s=await fs.lstat(current,{bigint:true});assert.ok(s.isDirectory()&&!s.isSymbolicLink());if(!first){assert.ok(s.dev>=0n&&s.ino>0n);first=s;}const parent=path.dirname(current);if(parent===current)break;current=parent;}
  assert.ok(identity(first,await fs.lstat(dir,{bigint:true})));return first;
 }
-async function verifiedDirectory(fs,base){
+async function verifiedDirectory(fs,base,kind="task"){assert.ok(["task","document"].includes(kind));
  assert.ok(hosted(),"actual hosted Windows DPAPI fixture only");const root=process.env.RUNNER_TEMP;assert.ok(root&&path.isAbsolute(root)&&!root.startsWith("\\\\"));
  assert.ok(path.isAbsolute(base)&&samePath(path.resolve(base),base)&&path.basename(base).startsWith(PREFIX)&&samePath(path.dirname(base),await fs.realpath(root))&&samePath(await fs.realpath(base),base));
- const dir=path.join(base,PRIVATE_FIXTURE_DIR);return {dir,info:await directoryIdentity(fs,dir),file:path.join(dir,PRIVATE_FILE)};
+ const dir=path.join(base,kind==="document"?DOCUMENT_FIXTURE_DIR:PRIVATE_FIXTURE_DIR);return {dir,info:await directoryIdentity(fs,dir),file:path.join(dir,PRIVATE_FILE)};
 }
 async function checkDirectory(fs,owner){assert.ok(identity(owner.info,await directoryIdentity(fs,owner.dir)));}
 async function infoFile(fs,file){const info=await fs.lstat(file,{bigint:true});assert.ok(regular(info)&&info.size>0n&&info.size<=BigInt(MAX_ENVELOPE));return info;}
@@ -69,8 +69,10 @@ async function runPrivateTaskPersistenceFixture(base,mode,codec,provider){
   }
  }catch(e){if(ownedInfo)await purgeOwned(fs,owner,ownedInfo).catch(()=>{});throw e;}finally{vector.raw.fill(0);opened?.fill(0);wipePrivateRecord(record);}
 }
-async function createHostedPrivateTaskFileFixture(base){
- const fs=vaultFileSystem(),owner=await verifiedDirectory(fs,base);let known;
+async function createHostedPrivateTaskFileFixture(base){return createHostedPrivateFileFixture(base,"task");}
+async function createHostedPrivateDocumentFileFixture(base){return createHostedPrivateFileFixture(base,"document");}
+async function createHostedPrivateFileFixture(base,kind){
+ const fs=vaultFileSystem(),owner=await verifiedDirectory(fs,base,kind);let known;
  return {async write(bytes){known=await writeOwned(fs,owner,bytes);},async read(){const result=await readOwned(fs,owner);known=result.info;return result.bytes;},async purge(){await checkDirectory(fs,owner);const names=await fs.readdir(owner.dir);if(!names.length){known=undefined;return;}assert.deepEqual(names,[PRIVATE_FILE]);const current=await infoFile(fs,owner.file);if(known)assert.ok(identity(known,current));await purgeOwned(fs,owner,current);known=undefined;}};
 }
-module.exports={PRIVATE_FIXTURE_DIR,privateTaskVector,syntheticCurrentProof,runPrivateTaskPersistenceFixture,createHostedPrivateTaskFileFixture};
+module.exports={PRIVATE_FIXTURE_DIR,DOCUMENT_FIXTURE_DIR,createHostedPrivateDocumentFileFixture,privateTaskVector,syntheticCurrentProof,runPrivateTaskPersistenceFixture,createHostedPrivateTaskFileFixture};
