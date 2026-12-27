@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {failure,wireRoute,browserDiagnostic} from "./messenger-media-diagnostics.mjs";
+import {failure,wireRoute,browserDiagnostic,socketFailure,handshakeEvidence} from "./messenger-media-diagnostics.mjs";
 const origin="http://127.0.0.1:19081",secret="DO_NOT_PRINT_CREDENTIAL";
 test("signalling classification counts only approved categories, not names or values",()=>{
  const value=wireRoute("ws://127.0.0.1:19081/api/messenger/v1/voice/signal/rtc/v1?access_token="+secret+"&access_token="+secret+"&"+secret+"=x&capabilities="+secret,origin);
@@ -15,4 +15,22 @@ test("error and browser diagnostics never carry raw or unfamiliar properties",()
  const value=browserDiagnostic({join:{phase:secret,failure:{name:secret,status:secret,code:secret,reason:secret},heartbeat:{name:"ConnectionError",status:404,code:secret,reason:3}},ice:{peers:2,serverRejects:1,candidateRejects:secret,addressMismatch:0},token:secret});
  assert.equal(JSON.stringify(value).includes(secret),false);
  assert.equal(value.join.phase,"unknown");assert.equal(value.ice.candidateRejects,undefined);assert.equal(value.join.heartbeat.status,404);assert.equal(value.join.heartbeat.kind,"ConnectionError");assert.equal(browserDiagnostic(value).join.heartbeat.kind,"ConnectionError");
+});
+
+
+test("socket errors retain fixed categories only, never URL, token or upstream detail",()=>{
+ const text="WebSocket connection to 'ws://127.0.0.1:19081/api/messenger/v1/voice/signal/rtc/v1?access_token="+secret+"' failed: ";
+ assert.deepEqual(socketFailure(text+"Error during WebSocket handshake: Unexpected response code: 403"),{category:"handshake-http",status:403});
+ assert.deepEqual(socketFailure(text+"Error in connection establishment: net::ERR_CONNECTION_RESET"),{category:"ERR_CONNECTION_RESET"});
+ assert.deepEqual(socketFailure("net::ERR_EMPTY_RESPONSE",true),{category:"ERR_EMPTY_RESPONSE"});
+ assert.deepEqual(socketFailure(text+secret),{category:"other"});
+ assert.equal(socketFailure(secret),undefined);
+ assert.equal(JSON.stringify(socketFailure(text+"Unexpected response code: 401 "+secret)).includes(secret),false);
+});
+test("handshake evidence is boolean/categorical, not header contents",()=>{
+ const value=handshakeEvidence({Origin:origin,Cookie:"phara_session="+secret,Upgrade:"websocket",Connection:"keep-alive, Upgrade","Sec-WebSocket-Key":secret,"Sec-WebSocket-Version":"13",Authorization:secret},origin);
+ assert.deepEqual(value,{origin:"match",cookie:true,upgrade:true,connectionUpgrade:true,websocketKey:true,version13:true});
+ assert.equal(handshakeEvidence({origin:secret},origin).origin,"other");
+ assert.equal(handshakeEvidence({},origin).origin,"missing");
+ assert.equal(JSON.stringify(value).includes(secret),false);
 });

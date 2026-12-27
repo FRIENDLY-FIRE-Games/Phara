@@ -31,3 +31,40 @@ export function browserDiagnostic(value){
  return {join:{phase:phases.has(join?.phase)?join.phase:"unknown",failure:join?.failure?failure(join.failure):undefined,heartbeat:join?.heartbeat?failure(join.heartbeat):undefined},
   ice:{peers:small(ice?.peers),serverRejects:small(ice?.serverRejects),candidateRejects:small(ice?.candidateRejects),addressMismatch:small(ice?.addressMismatch)}};
 }
+
+
+// Browser/CDP may include a URL, header value or arbitrary upstream error in
+// its message. Only fixed transport categories and bounded status are returned.
+const netErrors=new Set(["ERR_CONNECTION_REFUSED","ERR_CONNECTION_CLOSED","ERR_CONNECTION_RESET","ERR_CONNECTION_ABORTED","ERR_CONNECTION_TIMED_OUT","ERR_TIMED_OUT","ERR_EMPTY_RESPONSE","ERR_INVALID_RESPONSE","ERR_HTTP2_PROTOCOL_ERROR","ERR_WS_UPGRADE","ERR_WS_PROTOCOL_ERROR","ERR_FAILED","ERR_ABORTED","ERR_BLOCKED_BY_CLIENT","ERR_BLOCKED_BY_RESPONSE","ERR_ADDRESS_UNREACHABLE","ERR_NAME_NOT_RESOLVED","ERR_CERT_AUTHORITY_INVALID","ERR_CERT_COMMON_NAME_INVALID","ERR_CERT_DATE_INVALID","ERR_SSL_PROTOCOL_ERROR","ERR_TUNNEL_CONNECTION_FAILED","ERR_PROXY_CONNECTION_FAILED"]);
+export function socketFailure(raw,knownSocket=false){
+ if(typeof raw!=="string")return knownSocket?{category:"other"}:undefined;
+ if(!knownSocket&&!/^WebSocket connection to /i.test(raw))return undefined;
+ // Do not match status or errors inside a credential-bearing URL. Browser
+ // messages have the fixed " failed: " delimiter; parse only the suffix.
+ const delimiter=raw.lastIndexOf(" failed: ");
+ const message=delimiter>=0?raw.slice(delimiter+9):raw;
+ const status=/^(?:Error during WebSocket handshake:\s*)?Unexpected response code:\s*([1-5][0-9]{2})\.?$/i.exec(message.trim());
+ if(status)return {category:"handshake-http",status:httpStatus(Number(status[1]))};
+ const net=/^(?:Error in connection establishment:\s*)?(?:net::)?(ERR_[A-Z0-9_]+)\.?$/.exec(message.trim());
+ if(net&&netErrors.has(net[1]))return {category:net[1]};
+ const allowed=[
+  [/^(?:Error during WebSocket handshake:\s*)?Connection closed before receiving a handshake response\.?$/i,"handshake-closed"],
+  [/^(?:Error during WebSocket handshake:\s*)?Incorrect ['"]Sec-WebSocket-Accept['"] header value\.?$/i,"handshake-accept"],
+  [/^(?:Error during WebSocket handshake:\s*)?Invalid status line\.?$/i,"handshake-status-line"],
+  [/^(?:Error during WebSocket handshake:\s*)?Missing ['"]Sec-WebSocket-Accept['"] header\.?$/i,"handshake-accept-missing"],
+  [/^(?:Error during WebSocket handshake:\s*)?Invalid ['"]Upgrade['"] header\.?$/i,"handshake-upgrade"]
+ ];
+ for(const [pattern,category] of allowed)if(pattern.test(message.trim()))return {category};
+ return {category:"other"};
+}
+export function handshakeEvidence(headers,origin){
+ const get=name=>Object.entries(headers||{}).find(([key])=>key.toLowerCase()===name)?.[1];
+ const suppliedOrigin=get("origin");
+ const connection=get("connection"),upgrade=get("upgrade"),version=get("sec-websocket-version");
+ return {origin:suppliedOrigin===undefined?"missing":suppliedOrigin===origin?"match":"other",
+  cookie:typeof get("cookie")==="string"&&get("cookie").length>0,
+  upgrade:typeof upgrade==="string"&&upgrade.toLowerCase()==="websocket",
+  connectionUpgrade:typeof connection==="string"&&connection.split(",").some(value=>value.trim().toLowerCase()==="upgrade"),
+  websocketKey:typeof get("sec-websocket-key")==="string"&&get("sec-websocket-key").length>0,
+  version13:version==="13"};
+}

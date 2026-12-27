@@ -6,7 +6,7 @@ import {fileURLToPath} from "node:url";
 import {chromium} from "playwright-core";
 import {summarize,samplesDelta} from "./messenger-media-metrics.mjs";
 import {installFixtureICEGuard} from "./messenger-media-ice-policy.mjs";
-import {browserDiagnostic,wireRoute,httpStatus} from "./messenger-media-diagnostics.mjs";
+import {browserDiagnostic,wireRoute,httpStatus,socketFailure,handshakeEvidence} from "./messenger-media-diagnostics.mjs";
 
 const origin=process.env.PHARA_MEDIA_TEST_URL;
 if(process.env.GITHUB_ACTIONS!=="true"||process.env.PHARA_MEDIA_COMPOSE_FIXTURE!=="1"||origin!=="http://127.0.0.1:19081")throw Error("explicit isolated Compose media fixture required");
@@ -36,12 +36,17 @@ try{
   const wire=[];let cdpReady=false;
   page.on("response",response=>{const route=wireRoute(response.url(),origin);if(route)recordWire(wire,{...route,kind:"http",status:httpStatus(response.status())});});
   page.on("requestfailed",request=>{const route=wireRoute(request.url(),origin);if(route)recordWire(wire,{...route,kind:"request-failed"});});
+  page.on("console",message=>{if(message.type()==="error"){const detail=socketFailure(message.text());if(detail)recordWire(wire,{kind:"browser-socket-error",...detail});}});
+  page.on("websocket",socket=>{const route=wireRoute(socket.url(),origin);if(route)socket.on("socketerror",error=>recordWire(wire,{...route,kind:"playwright-socket-error",...socketFailure(error,true)}));});
   try{
    const cdp=await ctx.newCDPSession(page),pending=new Map();
    await cdp.send("Network.enable");cdpReady=true;
    cdp.on("Network.webSocketCreated",event=>{const route=wireRoute(event.url,origin);if(route&&pending.size<16){pending.set(event.requestId,route);recordWire(wire,{...route,kind:"socket-created"});}});
+   cdp.on("Network.webSocketWillSendHandshakeRequest",event=>{const route=pending.get(event.requestId);if(route)recordWire(wire,{...route,kind:"socket-handshake-sent",...handshakeEvidence(event.request?.headers,origin)});});
    cdp.on("Network.webSocketHandshakeResponseReceived",event=>{const route=pending.get(event.requestId);if(route)recordWire(wire,{...route,kind:"socket-handshake",status:httpStatus(event.response?.status)});});
-   cdp.on("Network.webSocketClosed",event=>{const route=pending.get(event.requestId);if(route){recordWire(wire,{...route,kind:"socket-closed"});pending.delete(event.requestId);}});
+   cdp.on("Network.webSocketFrameError",event=>{const route=pending.get(event.requestId);if(route)recordWire(wire,{...route,kind:"socket-frame-error",...socketFailure(event.errorMessage,true)});});
+   cdp.on("Network.loadingFailed",event=>{const route=pending.get(event.requestId);if(route)recordWire(wire,{...route,kind:"socket-network-failed",...socketFailure(event.errorText,true)});});
+   cdp.on("Network.webSocketClosed",event=>{const route=pending.get(event.requestId);if(route){recordWire(wire,{...route,kind:"socket-closed"});}});
   }catch{/* CDP is diagnostic only; lack of it is visible in the report. */}
   await page.addInitScript(installFixtureICEGuard,forceRelay);
   await page.addInitScript(()=>{
@@ -131,6 +136,8 @@ try{
  // can include ephemeral JWT/signal URLs, so never print raw error.
  console.error("FAIL isolated synthetic media stage: "+stage);
  if(joinActor){
+  // DevTools handshake events can be dispatched after the socket close.
+  await sleep(250);
   let browserState;try{browserState=browserDiagnostic(await Promise.race([joinActor.page.evaluate(()=>mediaFixture.diagnostic()),sleep(1500).then(()=>null)]));}catch{/* No raw error. */}
   console.error("MESSENGER_MEDIA_JOIN_DIAGNOSTIC "+JSON.stringify({browser:browserState,wire:joinActor.wire,cdpReady:joinActor.cdpReady,expectedStatus,actualStatus,presenceCount:Number.isInteger(presenceCount)&&presenceCount>=0&&presenceCount<=count?presenceCount:undefined}));
  }
