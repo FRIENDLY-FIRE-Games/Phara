@@ -1,3 +1,4 @@
+import {accountView,hasMessengerReturn,writeAccountRoute,messengerReturnRoute,finishAccountSession} from "./account-chrome.js";
 import { setupProfileIdentity } from "./profile-identity.js";
 import type { AccountProfile } from "./person.js";
 import { workspaceSession, type WorkspaceLocation } from "./workspace-session.js";
@@ -192,8 +193,10 @@ window.addEventListener("phara-open-rich-task",event=>{
  })().catch(error=>showError(error,"Не удалось открыть задачу."));
 });
 const clientUpdates = setupClientUpdates(api, () => library.canLeave());
+const returnMessenger = document.querySelector<HTMLButtonElement>("#return-messenger")!;
 const workspace = setupWorkspaceView(view => {
   nativeShell.setService(view === "launcher" ? "launcher" : "workspace");
+  returnMessenger.hidden = !hasMessengerReturn(location.search) || !["profile","account-settings","appearance","system-console"].includes(view);
   if (view === "launcher") serviceLauncher.refresh(); else serviceLauncher.clear();
   if (view === "account-settings") clientUpdates.openSettings();
   if (view === "profile") profileIdentity.open();
@@ -202,6 +205,7 @@ const workspace = setupWorkspaceView(view => {
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
 });
+returnMessenger.addEventListener("click",()=>{const target=messengerReturnRoute(location.search,nativeShell.available),epoch=sessionEpoch;if(target&&verifiedSession)void prepareCurrentTab().then(allowed=>{if(allowed&&verifiedSession&&epoch===sessionEpoch)location.assign(target);});});
 const launcherActive = () => verifiedSession && Number.isSafeInteger(confirmedAccount) && !!confirmedAccount && !account.hidden && account.dataset.activeView === "launcher";
 const serviceLauncher = setupServiceLauncher(
   () => { workspace.open("spaces-directory", true); rememberWorkspace(); },
@@ -258,7 +262,7 @@ async function prepareCurrentTab() {
 let checkingSession = false;
 function clearPrivateRoute() {
   const url = new URL(location.href);
-  for (const key of ["space", "document", "mention", "version", "revision"]) url.searchParams.delete(key);
+  for (const key of ["space", "document", "mention", "version", "revision", "accountView", "returnService", "returnChannel"]) url.searchParams.delete(key);
   history.replaceState(null, "", url);
 }
 function forgetWorkspace() {
@@ -318,6 +322,7 @@ function rememberWorkspace() {
   const url = new URL(window.location.href);
   const oldSpace=url.searchParams.get("space"), oldDocument=url.searchParams.get("document");
   writeServiceRoute(url, view === "launcher" ? "launcher" : "workspace");
+  writeAccountRoute(url,view);
   if (space) url.searchParams.set("space",String(space)); else url.searchParams.delete("space");
   if (location.document) url.searchParams.set("document",String(location.document)); else url.searchParams.delete("document");
   if (oldSpace !== (space ? String(space) : null) || oldDocument !== (location.document ? String(location.document) : null)) for (const key of ["mention","version","revision"]) url.searchParams.delete(key);
@@ -407,7 +412,9 @@ async function loadAccount() {
   const link = documentLocation();
   const explicitSpace = spaceLocation();
   const launcher = launcherRequested();
-  const restore = !launcher && !link && !nativeShell.newTab && (!explicitSpace || explicitSpace === saved?.space) ? saved : undefined;
+  const requestedAccount = !link && !launcher ? accountView(location.search) : undefined;
+  const explicitAccount = requestedAccount === "system-console" && !session.admin ? undefined : requestedAccount;
+  const restore = !explicitAccount && !launcher && !link && !nativeShell.newTab && (!explicitSpace || explicitSpace === saved?.space) ? saved : undefined;
   const restoredLauncher = restore?.view === "launcher";
   restoringWorkspace = true;
   tasksEnabled = session.tasksEnabled !== false;
@@ -423,6 +430,7 @@ async function loadAccount() {
   cliAccess.showAccount(session.admin);
   if (!document.querySelector<HTMLElement>("#cli-approval")!.hidden) workspace.open("account-settings");
   else if (documentLocation()) workspace.open("documents");
+  else if (explicitAccount) workspace.open(explicitAccount);
   else if (launcher || restoredLauncher) workspace.open("launcher");
   else if (nativeShell.newTab) workspace.open("spaces-directory");
   else if (restore) workspace.open(restore.view);
@@ -441,7 +449,7 @@ async function loadAccount() {
   settingsPages.setSpace(false, true);
   workspace.space();
   spaceSelect.replaceChildren();
-  void loadSpaces(spaces, explicitSpace ?? restore?.space, link, (launcher || restoredLauncher || nativeShell.newTab) && !link, restore).catch(error => {
+  void loadSpaces(spaces, explicitSpace ?? restore?.space, link, Boolean(explicitAccount || launcher || restoredLauncher || nativeShell.newTab) && !link, restore).catch(error => {
     if (spaceView === spaces) {
       settingsPages.setSpace(false);
       showError(error, "Не удалось загрузить пространства.");
@@ -919,13 +927,7 @@ async function endAccount(switching: boolean) {
   if (logout.disabled || switchAccount.disabled) return;
   logout.disabled = switchAccount.disabled = true;
   try {
-    if (!await (nativeShell.available ? prepareCurrentTab() : library.canLeave())) return;
-    if (!await nativeShell.prepareSessionEnd()) {
-      message.textContent = "Не удалось сохранить все вкладки этого сервера. Завершите редактирование и повторите выход.";
-      return;
-    }
-    await api("logout", {});
-    nativeShell.sessionEnded();
+    if (!await finishAccountSession({canLeave:()=>nativeShell.available?prepareCurrentTab():library.canLeave(),prepareSessionEnd:()=>nativeShell.prepareSessionEnd(),logout:()=>api("logout",{}),sessionEnded:()=>nativeShell.sessionEnded(),onDenied:()=>{message.textContent="Не удалось сохранить все вкладки этого сервера. Завершите редактирование и повторите выход.";}})) return;
     // Never retain another account's password or session when returning to login.
     login.reset();
     totp.reset();

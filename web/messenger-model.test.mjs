@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 async function compiled(entry){const result=await build({entryPoints:[entry],bundle:true,format:"esm",platform:"node",write:false});return import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));}
-const {reconcile,emptyPreferences,moveCategory,moveChannel,deleteCategory,shiftBefore}=await compiled("src/messenger/model.ts");
+const {reconcile,emptyPreferences,moveCategory,moveChannel,deleteCategory,shiftBefore,isUngrouped,ungroupedDestination}=await compiled("src/messenger/model.ts");
 const {MessengerAPI,MessengerError}=await compiled("src/messenger/api.ts");
 const channel=(id,kind,member=true)=>({id,kind,member,visibility:kind==="direct"?"direct":"public",name:id,description:"",emoji:"",creatorId:7,version:1,canManage:true});
 const channels=[channel("a","text"),channel("b","voice"),channel("c","direct"),channel("private-revoked","text",false)];
@@ -30,4 +30,11 @@ test("actual API request contract uses fixed local routes, version and account b
  await api.remove("channel-id",9);assert.equal(calls.at(-1).url,"/api/messenger/v1/channels/channel-id/members/9");assert.throws(()=>api.join("../secret"));await assert.rejects(()=>api.requestJSON("/../auth/session"));
  fail=true;await assert.rejects(()=>api.savePreferences(emptyPreferences()),e=>e instanceof MessengerError&&e.status===409);fail=false;
  identity=8;await assert.rejects(()=>api.session(),e=>e.status===401);await assert.rejects(()=>api.direct(9),e=>e.status===401);
+});
+
+test("untouched protocol buckets remain flat, renamed categories preserve contents and collapse",()=>{
+ const p={version:3,categories:[{id:"default-text",name:"Team",collapsed:true,channelIds:["a"]},{id:"default-voice",name:"Голосовые",collapsed:false,channelIds:["b"]}],directOrder:["c"]};
+ const r=reconcile(p,channels);const group=r.categories.find(c=>c.name==="Team");
+ assert.equal(group.id,"legacy-default-text");assert.deepEqual(group.channelIds,["a"]);assert.equal(group.collapsed,true);assert.equal(isUngrouped(group),false);
+ assert.equal(ungroupedDestination(r,"text"),"default-text");assert.ok(r.categories.filter(isUngrouped).every(c=>["default-text","default-voice"].includes(c.id)));
 });
