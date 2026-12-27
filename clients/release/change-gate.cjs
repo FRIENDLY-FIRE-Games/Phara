@@ -68,21 +68,37 @@ function matchingRun(r,source,repo){return r?.head_sha===source.sha&&r.head_bran
 function mirrorSucceeded(jobs){const publish=jobs.filter(j=>j.name==="publish");return publish.length===1&&publish[0].conclusion==="success"&&["Sign release manifest and publish GitHub Release","Publish authenticated update mirror over existing VPS SSH"].every(name=>publish[0].steps?.some(s=>s.name===name&&s.conclusion==="success"));}
 // Deliberately small allowlist: path alone cannot establish compatibility of
 // API/WS/auth/schema changes. Unknown paths, locks, UI, native inputs, workflows,
-// migration and release-related files always require a release.
+// migration and release-related files always require a release unless a
+// specifically reviewed legacy-web-only file is listed below.
 function serverOnlyPath(path){
   if(path==="README.md"||/^docs\/[a-zA-Z0-9_.\/-]+\.md$/.test(path)&&!/(?:api|contract|protocol|release|native)/i.test(path))return true;
   if(/^(?:internal|cmd)\/[a-zA-Z0-9_\/-]+_test\.go$/.test(path))return true;
   return /^internal\/auth\/(?:upload_space(?:_linux|_windows|_other)|mail)\.go$/.test(path)||
     /^deploy\/(?:backup\.py|backup\.Dockerfile|backup\.compose\.yaml|backup-s3-lifecycle\.json|workspace-local-backup\.(?:py|compose\.yaml)|messenger-backup\.(?:py|compose\.yaml)|test-(?:backup-scratch-compose\.sh|workspace-local-backup\.py|messenger-backup\.py)|systemd\/phara-(?:(?:messenger-)?backup)(?:-status)?\.(?:service|timer))$/.test(path);
 }
-function changesServerOnly(raw){
+// Mode 0 downloads the UI from the deployed server. These exact messenger
+// views, styles and tests are not a native package input in that mode. Do not
+// admit arbitrary web paths: the legacy desktop icon, staging script, package
+// locks and any new/unknown or native bridge files remain build-required.
+const LEGACY_WEB_ONLY=new Set([
+  "deploy/load/messenger-voice-ui.mjs",
+  "web/messenger-voice-h.test.mjs",
+  "web/src/messenger/app.ts",
+  "web/src/messenger/index.html",
+  "web/src/messenger/messenger.css",
+  "web/src/messenger/voice-client.ts",
+  "web/src/messenger/voice-panel.css",
+  "web/src/messenger/voice-panel.ts",
+  "web/src/messenger/voice-shell.ts",
+]);
+function changesServerOnly(raw,mode){
   if(!raw.length)return true; // exact source or a no-op merge
   const fields=raw.toString("utf8").split("\0");if(fields.pop()!=="")return false;
   let added=false,deleted=false;
   while(fields.length){
     const header=fields.shift(),path=fields.shift();
     const status=/^:(000000|100644|100755) (000000|100644|100755) [a-f0-9]+ [a-f0-9]+ ([AMD])$/.exec(header);
-    if(!status||!path||!serverOnlyPath(path)||status[3]==="M"&&status[1]!==status[2])return false;
+    if(!status||!path||!(serverOnlyPath(path)||mode==="0"&&status[3]==="M"&&LEGACY_WEB_ONLY.has(path))||status[3]==="M"&&status[1]!==status[2])return false;
     added ||= status[3]==="A";deleted ||= status[3]==="D";
   }
   return !(added&&deleted); // ambiguous delete/add pair may be an unrecognized rename
@@ -90,10 +106,10 @@ function changesServerOnly(raw){
 function decision(inputs, io){
   if(inputs.event!=="workflow_run")return true; // manual and rehearsal always build
   try{
-    if(!SHA.test(inputs.sha)||inputs.repo!=="FRIENDLY-FIRE-Games/Phara"||inputs.repoId!==String(REPO_ID)||!HASH.test(inputs.cert)||!io.publicRepo()||io.main()!==inputs.sha||io.head()!==inputs.sha)return true;
+    if(!["0","1"].includes(inputs.mode)||!SHA.test(inputs.sha)||inputs.repo!=="FRIENDLY-FIRE-Games/Phara"||inputs.repoId!==String(REPO_ID)||!HASH.test(inputs.cert)||!io.publicRepo()||io.main()!==inputs.sha||io.head()!==inputs.sha)return true;
     const latest=io.latest(),source=provenance(latest,io.releases(),inputs);
     if(!source||!tagMatches(io.tag(source.tag),source)||!io.ancestor(source.sha,inputs.sha))return true;
-    if(!changesServerOnly(io.diff(source.sha,inputs.sha)))return true;
+    if(!changesServerOnly(io.diff(source.sha,inputs.sha),inputs.mode))return true;
     const asset=name=>source.assets.find(a=>a.name===name).id;
     if(!catalogMatches(source,io.download(asset("latest.json")),io.download(asset("SHA256SUMS")),inputs.key))return true;
     const runs=io.runs(source.sha).filter(r=>matchingRun(r,source,inputs.repo));

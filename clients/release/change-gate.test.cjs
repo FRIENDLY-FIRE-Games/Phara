@@ -41,6 +41,18 @@ test("server-only backup/storage and docs/tests skip; client/API/unknown always 
  assert.equal(changesServerOnly(Buffer.from(":100644 100644 a b R100\0docs/old.md\0docs/new.md\0")),false);
  assert.equal(changesServerOnly(Buffer.from("invalid")),false);
 });
+test("only reviewed server-delivered messenger UI paths skip in explicit legacy mode",()=>{
+ const paths=["deploy/load/messenger-voice-ui.mjs","web/messenger-voice-h.test.mjs","web/src/messenger/app.ts","web/src/messenger/index.html","web/src/messenger/messenger.css","web/src/messenger/voice-client.ts","web/src/messenger/voice-panel.css","web/src/messenger/voice-panel.ts","web/src/messenger/voice-shell.ts"];
+ const diff=Buffer.concat(paths.map(p=>raw(p)));
+ assert.equal(changesServerOnly(diff,"0"),true);assert.equal(changesServerOnly(diff,"1"),false);assert.equal(changesServerOnly(diff,undefined),false);assert.equal(changesServerOnly(diff,"unknown"),false);
+ const f=fixture();f.io.diff=()=>diff;assert.equal(decision(f.inputs,f.io),false);
+ f.latest.body=notes(previous,"1",key,cert);assert.equal(decision({...f.inputs,mode:"1"},f.io),true);f.latest.body=notes(previous,"0",key,cert);
+ for(const mode of [undefined,"","2","false"])assert.equal(decision({...f.inputs,mode},f.io),true);
+ for(const p of ["web/src/phara-icon.svg","web/stage-native-ui.mjs","web/package.json","web/package-lock.json","web/src/client-updates.ts","web/src/messenger/new-module.ts","clients/desktop/main.cjs","clients/android/app/build.gradle","clients/release/change-gate.cjs",".github/workflows/native-release-workflow.yml"]){f.io.diff=()=>Buffer.concat([diff,raw(p)]);assert.equal(decision(f.inputs,f.io),true,p);}
+ assert.equal(changesServerOnly(raw(paths[0],"M","100644","100755"),"0"),false);
+ assert.equal(changesServerOnly(raw(paths[0],"A","000000","100644"),"0"),false);assert.equal(changesServerOnly(raw(paths[0],"D","100644","000000"),"0"),false);
+ assert.equal(changesServerOnly(Buffer.from(":100644 100644 a b R100\0"+paths[0]+"\0"+paths[1]+"\0"),"0"),false);
+});
 test("real git merge compares complete deployed tree, not the last parent; rename cannot skip",()=>{
  const dir=mkdtempSync(path.join(os.tmpdir(),"phara-release-gate-"));
  try{
