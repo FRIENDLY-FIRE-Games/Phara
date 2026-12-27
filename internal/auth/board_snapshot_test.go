@@ -135,7 +135,7 @@ func TestBoardSnapshotDenialAndPinnedPages(t *testing.T) {
 		err    error
 		status int
 		body   string
-	}{{visualboard.ErrForbidden, 404, "board"}, {errBoardSnapshotSession, 401, "credentials"}, {visualboard.ErrConflict, 409, "board-snapshot-stale"}, {errors.New("PRIVATE-SOURCE-ERROR"), 500, "server"}} {
+	}{{visualboard.ErrForbidden, 404, "board"}, {errBoardSession, 401, "credentials"}, {visualboard.ErrConflict, 409, "board-snapshot-stale"}, {errors.New("PRIVATE-SOURCE-ERROR"), 500, "server"}} {
 		m := fixtureMux(boardSnapshotHTTP(true, fixtureOrigin, auth, func(*http.Request, visualboard.Scope, visualboard.SnapshotRequest) (visualboard.SnapshotPage, error) {
 			return fixtureBoardPage(fixtureObjectID), c.err
 		}))

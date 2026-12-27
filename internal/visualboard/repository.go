@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -47,20 +46,27 @@ type StructuralRequest struct {
 	Changes   []StructuralChange
 }
 
-func structuralDigest(req StructuralRequest) (RequestHash, error) {
+func (req StructuralRequest) Validate() error {
 	op := req.Operation
-	if op.Protocol != SchemaVersion || !op.BoardID.Valid() || !op.ClientID.Valid() || !op.OpID.Valid() || op.Generation <= 0 || op.BaseSeq < 0 || len(req.Changes) == 0 || len(req.Changes) > MaxOperationTargets {
-		return RequestHash{}, ErrInvalid
+	if op.Protocol != SchemaVersion || !op.BoardID.Valid() || !op.ClientID.Valid() || !op.OpID.Valid() || op.Generation <= 0 || op.Generation > MaxWireInteger || op.BaseSeq < 0 || op.BaseSeq > MaxWireInteger || len(req.Changes) == 0 || len(req.Changes) > MaxOperationTargets {
+		return ErrInvalid
 	}
 	seen := make(map[ID]bool, len(req.Changes))
 	for _, c := range req.Changes {
-		if !c.ID.Valid() || seen[c.ID] || (c.ParentID != "" && !c.ParentID.Valid()) || !(c.Kind == Frame || c.Kind == Group || c.Kind == Sticky || c.Kind == Text || c.Kind == Shape) || !c.Geometry.valid() {
-			return RequestHash{}, ErrInvalid
+		if !c.ID.Valid() || seen[c.ID] || (c.ParentID != "" && (!c.ParentID.Valid() || c.ParentID == c.ID)) || !(c.Kind == Frame || c.Kind == Group || c.Kind == Sticky || c.Kind == Text || c.Kind == Shape) || !c.Geometry.valid() {
+			return ErrInvalid
 		}
-		if !(c.Action == Created && c.Expected == 0 || c.Action == Updated && c.Expected > 0 && c.Expected < math.MaxInt64) {
-			return RequestHash{}, ErrInvalid
+		if !(c.Action == Created && c.Expected == 0 || c.Action == Updated && c.Expected > 0 && c.Expected < MaxWireInteger) {
+			return ErrInvalid
 		}
 		seen[c.ID] = true
+	}
+	return nil
+}
+
+func structuralDigest(req StructuralRequest) (RequestHash, error) {
+	if err := req.Validate(); err != nil {
+		return RequestHash{}, err
 	}
 	// Typed canonical payload only; no client-supplied digest, raw JSON or map.
 	raw, err := json.Marshal(req)
@@ -260,7 +266,7 @@ func (r *Repository) Apply(ctx context.Context, scope Scope, req StructuralReque
 		if b.ID != op.BoardID || Permissions(b, v, p)&Edit == 0 {
 			return ErrForbidden
 		}
-		if b.Generation != op.Generation || op.BaseSeq > b.Revision {
+		if b.Generation != op.Generation || b.Generation > MaxWireInteger || b.Revision > MaxWireInteger || op.BaseSeq > b.Revision {
 			return ErrConflict
 		}
 		key := OperationKey{AccountID: v.AccountID, BoardID: b.ID, Generation: b.Generation, OpID: op.OpID}
@@ -272,7 +278,7 @@ func (r *Repository) Apply(ctx context.Context, scope Scope, req StructuralReque
 			ack, err = ReplayStructuralReceipt(b, v, p, op, digest, stored)
 			return err
 		}
-		if b.Revision == math.MaxInt64 {
+		if b.Revision >= MaxWireInteger {
 			return ErrConflict
 		}
 		objects, err := readObjects(ctx, tx, b)

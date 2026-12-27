@@ -12,7 +12,7 @@ import (
 	"phara/internal/visualboard"
 )
 
-var errBoardSnapshotSession = errors.New("board session expired")
+var errBoardSession = errors.New("board session expired")
 
 type boardSnapshotAuth func(http.ResponseWriter, *http.Request) (browserSession, bool)
 type boardSnapshotRead func(*http.Request, visualboard.Scope, visualboard.SnapshotRequest) (visualboard.SnapshotPage, error)
@@ -23,12 +23,7 @@ type boardSnapshotRead func(*http.Request, visualboard.Scope, visualboard.Snapsh
 // Cookie web sessions only; CLI/service-token board reads are later work.
 func (s *Service) boardSnapshotHandler(enabled bool) http.HandlerFunc {
 	return boardSnapshotHTTP(enabled, s.origin, s.requireAccount, func(r *http.Request, scope visualboard.Scope, req visualboard.SnapshotRequest) (visualboard.SnapshotPage, error) {
-		repo, err := visualboard.NewRepository(s.db, func(ctx context.Context, tx pgx.Tx, current visualboard.Scope) (visualboard.Viewer, error) {
-			if current != scope {
-				return visualboard.Viewer{}, visualboard.ErrForbidden
-			}
-			return s.lockBoardSnapshotViewer(ctx, tx, r, current)
-		})
+		repo, err := s.boardRepository(r, scope)
 		if err != nil {
 			return visualboard.SnapshotPage{}, err
 		}
@@ -36,11 +31,21 @@ func (s *Service) boardSnapshotHandler(enabled bool) http.HandlerFunc {
 	})
 }
 
+// Bind the repository authorizer to this authenticated request and exact Scope.
+func (s *Service) boardRepository(r *http.Request, scope visualboard.Scope) (*visualboard.Repository, error) {
+	return visualboard.NewRepository(s.db, func(ctx context.Context, tx pgx.Tx, current visualboard.Scope) (visualboard.Viewer, error) {
+		if current != scope {
+			return visualboard.Viewer{}, visualboard.ErrForbidden
+		}
+		return s.lockBoardWorkspaceViewer(ctx, tx, r, current)
+	})
+}
+
 // Re-read current workspace role and cookie session INSIDE the repository
 // transaction, not from stale middleware or client-supplied account/role.
 // Space/team before account matches space ownership transfer; account before
 // session matches account deactivation/recovery that deletes web sessions.
-func (s *Service) lockBoardSnapshotViewer(ctx context.Context, tx pgx.Tx, r *http.Request, scope visualboard.Scope) (visualboard.Viewer, error) {
+func (s *Service) lockBoardWorkspaceViewer(ctx context.Context, tx pgx.Tx, r *http.Request, scope visualboard.Scope) (visualboard.Viewer, error) {
 	owner, err := lockLibraryPolicy(ctx, tx, scope.SpaceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return visualboard.Viewer{}, visualboard.ErrForbidden
@@ -51,31 +56,31 @@ func (s *Service) lockBoardSnapshotViewer(ctx context.Context, tx pgx.Tx, r *htt
 	var accountID int64
 	err = tx.QueryRow(ctx, `SELECT a.id FROM phara_accounts a WHERE a.id=$1 AND a.activated_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id) FOR SHARE OF a`, scope.AccountID).Scan(&accountID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return visualboard.Viewer{}, errBoardSnapshotSession
+		return visualboard.Viewer{}, errBoardSession
 	}
 	if err != nil {
 		return visualboard.Viewer{}, err
 	}
 	token := s.cookieToken(r, "phara_session")
 	if token == "" {
-		return visualboard.Viewer{}, errBoardSnapshotSession
+		return visualboard.Viewer{}, errBoardSession
 	}
 	err = tx.QueryRow(ctx, `SELECT account_id FROM phara_web_sessions WHERE token_hash=$1 AND account_id=$2 AND expires_at>$3 FOR SHARE`, hashToken(token), scope.AccountID, s.now()).Scan(&accountID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return visualboard.Viewer{}, errBoardSnapshotSession
+		return visualboard.Viewer{}, errBoardSession
 	}
 	if err != nil {
 		return visualboard.Viewer{}, err
 	}
 	current, err := s.querySession(r, tx)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return visualboard.Viewer{}, errBoardSnapshotSession
+		return visualboard.Viewer{}, errBoardSession
 	}
 	if err != nil {
 		return visualboard.Viewer{}, err
 	}
 	if current.ID != scope.AccountID || accountID != scope.AccountID {
-		return visualboard.Viewer{}, errBoardSnapshotSession
+		return visualboard.Viewer{}, errBoardSession
 	}
 	role, err := libraryRole(ctx, tx, scope.AccountID, scope.SpaceID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -193,7 +198,7 @@ func boardSnapshotHTTP(enabled bool, origin string, authorize boardSnapshotAuth,
 		}
 		page, err := read(r, visualboard.Scope{AccountID: account.ID, SpaceID: space}, req)
 		switch {
-		case errors.Is(err, errBoardSnapshotSession):
+		case errors.Is(err, errBoardSession):
 			invalidCredentials(w)
 			return
 		case errors.Is(err, visualboard.ErrForbidden):

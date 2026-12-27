@@ -42,6 +42,20 @@ func TestStructuralRequestDigest(t *testing.T) {
 	_, err = structuralDigest(req)
 	wantErr(t, err, ErrInvalid)
 	req.Changes[0].Kind = Frame
+	unsafe := req
+	unsafe.Operation.Generation = MaxWireInteger + 1
+	_, err = structuralDigest(unsafe)
+	wantErr(t, err, ErrInvalid)
+	unsafe = req
+	unsafe.Operation.BaseSeq = MaxWireInteger + 1
+	_, err = structuralDigest(unsafe)
+	wantErr(t, err, ErrInvalid)
+	unsafe = req
+	unsafe.Changes = append([]StructuralChange(nil), req.Changes...)
+	unsafe.Changes[0].Action = Updated
+	unsafe.Changes[0].Expected = MaxWireInteger
+	_, err = structuralDigest(unsafe)
+	wantErr(t, err, ErrInvalid)
 	req.Changes = append(req.Changes, req.Changes[0])
 	_, err = structuralDigest(req)
 	wantErr(t, err, ErrInvalid)
