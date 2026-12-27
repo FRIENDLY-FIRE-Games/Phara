@@ -16,7 +16,15 @@ on:
         default: false
   pull_request:
     branches: [main]
-    paths: ['clients/release/**', 'deploy/publish-client-release.sh', '.github/workflows/native-release-workflow.yml']
+    paths:
+      - 'clients/release/**'
+      - 'clients/desktop/api-only-smoke.cjs'
+      - 'clients/desktop/fixture-windows-trust.cjs'
+      - 'clients/desktop/fixture-windows-trust.test.cjs'
+      - 'clients/android/rehearsal-device-smoke.py'
+      - 'clients/android/rehearsal-emulator.sh'
+      - 'deploy/publish-client-release.sh'
+      - '.github/workflows/native-release-workflow.yml'
 concurrency:
   group: phara-native-releases-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   queue: max
@@ -36,7 +44,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs clients/release/native-rehearsal-policy.test.cjs && bash clients/release/publish.test.sh
+      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs clients/release/native-rehearsal-policy.test.cjs clients/desktop/fixture-windows-trust.test.cjs && bash clients/release/publish.test.sh
   prepare:
     if: >-
       github.repository == 'FRIENDLY-FIRE-Games/Phara' && (
