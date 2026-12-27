@@ -129,40 +129,12 @@ func (s *Service) inspectWorkspaceRestoration(r *http.Request, v workspaceRestor
 	}
 	var result workspaceRestorationAdmission
 	err = pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		var rawSession string
-		// Same live activated-human/expiry policy as querySession and
-		// PlatformReader.session. Use actual stable identity-owned 065 fields;
-		// never read unrelated credentials, email, service tickets, or content.
-		if e := tx.QueryRow(ctx, `SELECT c.server_scope::text,a.id,w.platform_session_id::text,w.platform_session_epoch,w.expires_at
-            FROM phara_web_sessions w JOIN phara_accounts a ON a.id=w.account_id
-            CROSS JOIN phara_platform_config c WHERE c.singleton AND w.token_hash=$1 AND w.expires_at>$2
-            AND a.id=$3 AND a.activated_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id)`, hashToken(token), observed, account).Scan(&result.serverScope, &result.accountID, &rawSession, &result.sessionEpoch, &result.sessionExpiresAt); e != nil {
-			return e
-		}
-		if result.accountID != account || !restorationID(result.sessionEpoch) || !result.sessionExpiresAt.After(observed) || result.sessionExpiresAt.UnixMilli() > restorationMaxSafeInteger {
-			return errRestorationDenied
-		}
-		binding, e := restorationSessionBinding(s.origin, result.serverScope, v.profileID, rawSession, result.accountID, result.sessionEpoch)
-		rawSession = ""
+		var e error
+		result, e = s.readRestorationSession(ctx, tx, v.profileID, account, token, observed)
 		if e != nil {
 			return e
 		}
-		result.sessionBinding = binding
-		// Actual existing library/task membership policy: owners/admin without
-		// content role do not implicitly gain content-route restoration access.
-		role, e := libraryRole(ctx, tx, result.accountID, v.spaceID)
-		if e != nil {
-			return e
-		}
-		if role != "reader" && role != "editor" {
-			return errRestorationDenied
-		}
-		if e = restorationObjectAdmission(ctx, tx, v, result.accountID, role); e != nil {
-			return e
-		}
-		result.selection = v
-		result.observedAt = observed
-		return nil
+		return admitRestorationSelection(ctx, tx, v, &result)
 	})
 	token = "" // ephemeral request-only string, never part of the result or logs
 	if err != nil {
@@ -180,6 +152,47 @@ func (s *Service) inspectWorkspaceRestoration(r *http.Request, v workspaceRestor
 	return result, nil
 }
 
+// Reusable only inside one explicitly bounded database transaction. Neither
+// result nor raw database identity is sent outside the internal authority layer.
+func (s *Service) readRestorationSession(ctx context.Context, tx pgx.Tx, profile string, account int64, token string, observed time.Time) (workspaceRestorationAdmission, error) {
+	result := workspaceRestorationAdmission{observedAt: observed}
+	var rawSession string
+	if e := tx.QueryRow(ctx, `SELECT c.server_scope::text,a.id,w.platform_session_id::text,w.platform_session_epoch,w.expires_at
+        FROM phara_web_sessions w JOIN phara_accounts a ON a.id=w.account_id
+        CROSS JOIN phara_platform_config c WHERE c.singleton AND w.token_hash=$1 AND w.expires_at>$2
+        AND a.id=$3 AND a.activated_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id)`, hashToken(token), observed, account).Scan(&result.serverScope, &result.accountID, &rawSession, &result.sessionEpoch, &result.sessionExpiresAt); e != nil {
+		return workspaceRestorationAdmission{}, e
+	}
+	if result.accountID != account || !restorationID(result.sessionEpoch) || !result.sessionExpiresAt.After(observed) || result.sessionExpiresAt.UnixMilli() > restorationMaxSafeInteger {
+		return workspaceRestorationAdmission{}, errRestorationDenied
+	}
+	binding, e := restorationSessionBinding(s.origin, result.serverScope, profile, rawSession, result.accountID, result.sessionEpoch)
+	rawSession = ""
+	if e != nil {
+		return workspaceRestorationAdmission{}, e
+	}
+	result.sessionBinding = binding
+	return result, nil
+}
+func admitRestorationSelection(ctx context.Context, tx pgx.Tx, v workspaceRestorationSelection, result *workspaceRestorationAdmission) error {
+	// Actual existing library/task membership policy: owners/admin without
+	// content role do not implicitly gain content-route restoration access.
+	if !v.valid() || result == nil {
+		return errRestorationDenied
+	}
+	role, e := libraryRole(ctx, tx, result.accountID, v.spaceID)
+	if e != nil {
+		return e
+	}
+	if role != "reader" && role != "editor" {
+		return errRestorationDenied
+	}
+	if e = restorationObjectAdmission(ctx, tx, v, result.accountID, role); e != nil {
+		return e
+	}
+	result.selection = v
+	return nil
+}
 func restorationObjectAdmission(ctx context.Context, tx pgx.Tx, v workspaceRestorationSelection, account int64, role string) error {
 	var visible bool
 	switch v.view {
