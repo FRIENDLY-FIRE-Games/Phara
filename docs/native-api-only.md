@@ -24,9 +24,7 @@ from the security of the deployed environment.
   APK assets only in that mode. APK signing and existing release-signature checks
   remain mandatory. In this candidate, bundled APK minSdk is 28 (Android 9) to
   guarantee a fresh WebView data directory without silently copying old workers or
-  credentials. The ordinary remote-UI APK remains minSdk 26. Do not cut over until
-  the supported API 26/27 migration is resolved or the support policy is explicitly
-  changed and affected clients have a migration path.
+  credentials. The ordinary remote-UI APK remains minSdk 26 during the transition. Android 9+ is the accepted new minimum; notify Android 8/8.1 users before API-only cutover.
 * Hosted test-only Windows and Android CI compile the exact web bundle and verify packaged resources without production secrets. The existing separate protected Android signing job is unchanged. Release preparation snapshots the public repository variable `PHARA_BUNDLED_UI_RELEASE` (default `0`, only `0` or `1` accepted) once for both platforms. Leave it at `0` until the signed-package and supported Android migration gates are accepted; do not revert it to `0` after API-only server cutover.
 * Browser navigation in the native client permits only `/` and `/messenger/` at
   the exact chosen HTTPS origin; static assets come from the packaged bundle.
@@ -51,42 +49,17 @@ from the security of the deployed environment.
   For ordinary document, space and channel links, open a new native launcher tab and paste the full selected-server HTTPS link into “Открыть ссылку Phara”. Only exact known routes and bounded IDs are accepted; the current native tab identifier wins, and activation/CLI tokens are excluded. This does not register an OS deep-link protocol. Do not publish a GUI-less cutover until this and email recovery work in real
   signed clients. CLI/API token auth and MCP remain available.
 
-## Android 8 / 8.1 (API 26/27): compatibility decision before opt-in
+## Android support and migration
 
-The existing ordinary APK supports API 26+. The opt-in bundled APK deliberately
-requires API 28 because `WebView.setDataDirectorySuffix` is unavailable before
-API 28. This is not permission to drop Android 8/8.1 support or to publish the
-bundled variant yet. A device without a safe migration would be unable to install
-that APK, and would lose access if the old web server were disabled.
-
-The pinned AndroidX WebKit 1.14.0 library is compatible with older Android APIs,
-but `MULTI_PROFILE` is a runtime WebView-provider feature, not a platform SDK
-promise. Its actual implementation also requires supported/enabled multi-process
-WebView. A supported provider can in principle create fresh **named** per-server
-profiles before the first page loads, including a new profile for the official
-legacy server, without reusing the default profile. This is a separate possible
-migration path for API 26/27: map registry profile IDs to a fresh bundled namespace,
-never copy cookies or service workers, require `MULTI_PROFILE` before creating
-any view, preserve per-server cookie/profile isolation, and clean/revoke both old
-and new retired profiles. Validate on real API 26 and 27 devices with old cached
-service workers, two ports, upgrade/logout/removal/relaunch and update signing.
-No device-level proof is available in this candidate.
-
-If the provider lacks multi-profile support, there is no equivalent safe automatic
-migration using the existing default WebView profile. `clearCache`, `WebStorage`
-and `removeAllCookies` alone do not prove that old service workers or Cache Storage
-are gone. Do not silently use that profile or relax HTTPS, CSRF, CORS or native
-bridge restrictions. Options are: (a) update System WebView if a supported provider
-is available and verify the feature; (b) an explicitly consented clean-data or
-reinstall migration with a separately verified first-run clean profile path (local
-server/tab settings and login would be reset; server data is unaffected); (c) a
-separate native transport architecture that does not execute remote UI, with its
-own reviewed authentication/isolation contract; or (d) explicitly change minimum
-supported Android to 9, provide the existing supported-device migration path and
-resolve affected old clients before disabling web. A temporary legacy UI release
-is compatible only while the server still serves web and is not sufficient for
-stage 2. Until an accepted and tested path or explicit support-policy decision,
-leave the production bundled release and API-only deployment gates disabled.
+Android 9 (API 28) and later is the accepted minimum for the new bundled client.
+The ordinary remote-UI APK remains compatible with API 26/27 during the transition;
+Android 8/8.1 devices cannot install the new APK and are no longer supported once
+API-only mode is activated. Announce this change before cutover. Users of supported
+Android and desktop versions must upgrade to the signed bundled client while the
+web server still works and sign in again once: credentials and service workers
+are intentionally not copied from the old profile. The server-side data persists.
+Do not enable the bundled release or disable the old web server until signed
+installed-client login, update and real Android WebView/device checks pass.
 ## Release and rollback gates
 
 1. Build the ordinary server transition image with web enabled; leave running

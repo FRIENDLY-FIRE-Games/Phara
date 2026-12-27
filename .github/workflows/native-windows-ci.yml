@@ -73,6 +73,6 @@ jobs:
           $app = Get-Item clients/desktop/dist/win-unpacked/Phara.exe
           if ($app.VersionInfo.ProductName -ne 'Phara') { throw 'wrong product name' }
           $archive = 'clients/desktop/dist/win-unpacked/resources/app.asar'
-          node -e "const asar=require('./clients/desktop/node_modules/@electron/asar'); const fs=require('node:fs'); const p=process.argv[1]; const mode=JSON.parse(asar.extractFile(p,'build/native-ui-mode.json')); if(mode.bundled!==true)throw Error('bundled mode missing');const m=JSON.parse(asar.extractFile(p,'build/native-ui/manifest.json'));if(m.assets.length!==23)throw Error('bundle missing');for(const a of m.assets){const b=asar.extractFile(p,'build/native-ui/'+a.file);if(require('node:crypto').createHash('sha256').update(b).digest('hex')!==a.sha256)throw Error('packaged UI asset mismatch')}" $archive
+          node clients/desktop/verify-native-ui-package.cjs $archive
           if ($LASTEXITCODE -ne 0) { throw 'packaged native UI verification failed' }
           Get-FileHash $installer.FullName -Algorithm SHA256

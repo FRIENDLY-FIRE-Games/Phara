@@ -115,6 +115,8 @@ jobs:
             npm --prefix clients/desktop run package
           }
           if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
+          node clients/desktop/verify-native-ui-package.cjs clients/desktop/dist/win-unpacked/resources/app.asar
+          if ($LASTEXITCODE -ne 0) { throw 'packaged native UI verification failed' }
           Get-Item clients/desktop/dist/Phara-Setup.exe
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
