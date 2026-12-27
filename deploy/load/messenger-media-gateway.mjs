@@ -7,6 +7,7 @@ import {chromium} from "playwright-core";
 import {summarize,samplesDelta} from "./messenger-media-metrics.mjs";
 import {installFixtureICEGuard} from "./messenger-media-ice-policy.mjs";
 import {browserDiagnostic,wireRoute,httpStatus,socketFailure,handshakeEvidence} from "./messenger-media-diagnostics.mjs";
+import {rawUpgrade} from "./messenger-media-raw-probe.mjs";
 
 const origin=process.env.PHARA_MEDIA_TEST_URL;
 if(process.env.GITHUB_ACTIONS!=="true"||process.env.PHARA_MEDIA_COMPOSE_FIXTURE!=="1"||origin!=="http://127.0.0.1:19081")throw Error("explicit isolated Compose media fixture required");
@@ -70,6 +71,26 @@ try{
  requireOK((await req(owner,"/channels/"+textChannel+"/voice/join","POST",{clientId:"b".repeat(32)})).status()===404,"text voice authorization");
  async function textProbe(label){const samples={send:[],history:[]};let failures=0;const included=Math.min(4,Math.max(1,seconds));await Promise.all(participants.map(async a=>{for(let i=0;i<included;i++){for(const operation of ["send","history"]){const at=performance.now();try{const r=operation==="send"?await req(a,"/channels/"+channel+"/messages","POST",{clientMessageId:randomUUID(),schemaVersion:1,body:{type:"doc",content:[{type:"paragraph",content:[{type:"text",text:"Synthetic "+label+" "+i}]}]}}):await req(a,"/channels/"+channel+"/messages?limit=20");if(r.status()!==(operation==="send"?201:200))failures++;else samples[operation].push(performance.now()-at);await r.dispose();}catch{failures++;}}await sleep(250);}}));return{attempted:participants.length*included*2,errors:failures,sendMs:summarize(samples.send),historyMs:summarize(samples.history)};}
  stage="baseline voice-channel text probe";const baselineText=await textProbe("baseline");requireOK(baselineText.errors===0,"baseline text probe failures");
+ // Independent fresh browser context for the already synthetic nonmember.
+ // It owns a different private channel/grant; never reuse an owner/peer token
+ // or connect it to the real media fixture room. Close it before testing owner.
+ stage="independent raw upgrade setup";
+ const probe=await actor(tokens[count]);actors.push(probe);joinActor=probe;
+ const probeCreated=await req(probe,"/channels","POST",{kind:"voice",name:"Synthetic raw upgrade room",description:"",emoji:"",visibility:"private"});
+ assertStatus(probeCreated.status(),201);
+ const probeChannel=(await probeCreated.json()).id;await probeCreated.dispose();
+ stage="independent exact SDK raw upgrade";expectedStatus=actualStatus=undefined;
+ let rawURL,rawResult;
+ try{
+  rawURL=await probe.page.evaluate(channel=>mediaFixture.captureProbeURL(channel),probeChannel);
+  rawResult=typeof rawURL==="string"?await rawUpgrade(rawURL,origin,tokens[count]):{category:"sdk-url-capture-missing"};
+ }catch{rawResult={category:"sdk-url-capture-failed"};}
+ finally{rawURL=undefined;}
+ console.log("MESSENGER_MEDIA_RAW_UPGRADE "+JSON.stringify(rawResult));
+ stage="independent raw upgrade cleanup";
+ await probe.page.evaluate(()=>mediaFixture.closeProbe());
+ await waitFor(async()=>{const p=await probe.page.evaluate(c=>mediaFixture.presence(c),probeChannel);return Array.isArray(p.participants)&&p.participants.length===0;},"raw probe session not released");
+ await probe.ctx.close();actors.pop();joinActor=undefined;
  stage="owner voice join";joinActor=owner;
  const joins=[await owner.page.evaluate(channel=>mediaFixture.join(channel),channel)];
  const ownerID=joins[0].participantId;
