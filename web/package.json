@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test native-workspace-link.test.mjs native-ui-assets.test.mjs account-link.test.mjs cli-link.test.mjs document-image-policy.test.mjs service-launcher.test.mjs account-chrome.test.mjs task-dock-model.test.mjs messenger-model.test.mjs messenger-chat-model.test.mjs messenger-receipts-model.test.mjs messenger-message-actions.test.mjs messenger-voice-client.test.mjs messenger-voice-h.test.mjs messenger-voice-social.test.mjs messenger-voice-android.test.mjs messenger-pane-resize.test.mjs visual-board-geometry.test.mjs",
+    "test": "node --test native-workspace-link.test.mjs native-ui-assets.test.mjs account-link.test.mjs cli-link.test.mjs document-image-policy.test.mjs service-launcher.test.mjs account-chrome.test.mjs task-dock-model.test.mjs messenger-model.test.mjs messenger-chat-model.test.mjs messenger-receipts-model.test.mjs messenger-message-actions.test.mjs messenger-voice-client.test.mjs messenger-voice-h.test.mjs messenger-voice-social.test.mjs messenger-voice-android.test.mjs messenger-pane-resize.test.mjs visual-board-geometry.test.mjs visual-board-client.test.mjs",
     "build": "tsc --noEmit && esbuild src/app.ts --bundle --minify --format=esm --outfile=dist/app.js && esbuild src/messenger/app.ts --bundle --minify --format=esm --outfile=dist/messenger/app.js --external:./voice-shell.js && esbuild src/messenger/voice-shell.ts --bundle --minify --format=esm --outfile=dist/messenger/voice-shell.js && node copy-assets.mjs"
   },
   "devDependencies": {
