@@ -166,6 +166,9 @@ export function setupTaskFieldSettings(api: Request, refresh: () => void) {
   const submit = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
   let route: string | undefined;
   let fields: TaskField[] = [];
+  // A task-page refresh can have started before a field mutation committed.
+  // Keep the confirmed mutation until the catalog contains its version or newer.
+  const pendingSaved = new Map<number, TaskField>();
   let selected: TaskField | undefined;
   let epoch = 0;
   let busy = false;
@@ -268,6 +271,7 @@ export function setupTaskFieldSettings(api: Request, refresh: () => void) {
     try {
       const saved = await api<TaskField>(route + (id ? "/" + id : ""), body, id ? "PUT" : "POST");
       if (request !== epoch) return;
+      pendingSaved.set(saved.id, saved);
       fields = [...fields.filter(field => field.id !== saved.id), saved];
       showOptions(saved.id);
       refresh();
@@ -287,6 +291,7 @@ export function setupTaskFieldSettings(api: Request, refresh: () => void) {
     if (route !== next) {
       route = next;
       epoch++;
+      pendingSaved.clear();
       setBusy(false);
       load(undefined);
       panel.open = false;
@@ -294,7 +299,11 @@ export function setupTaskFieldSettings(api: Request, refresh: () => void) {
     }
     panel.hidden = !route;
     if (fields !== definitions) {
-      fields = definitions;
+      for (const field of definitions) {
+        const saved = pendingSaved.get(field.id);
+        if (saved && field.version >= saved.version) pendingSaved.delete(field.id);
+      }
+      fields = pendingSaved.size ? [...definitions.filter(field => !pendingSaved.has(field.id)), ...pendingSaved.values()] : definitions;
       showOptions(selected?.id);
     }
   };
