@@ -39,7 +39,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || { echo "Deployment SHA is no longer current main." >&2; exit 1; }
           image="phara:$GITHUB_SHA"
-          docker build --platform linux/amd64 --tag "$image" .
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
           docker image save "$image" | gzip > "$RUNNER_TEMP/phara-image.tar.gz"
           backup_image="phara-backup:$GITHUB_SHA"
           docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" --file deploy/backup.Dockerfile --tag "$backup_image" .
@@ -111,6 +111,7 @@ jobs:
           PY
           echo "$APP_SHA  $RUNNER_TEMP/phara-image.tar.gz" | sha256sum --check
           echo "$BACKUP_SHA  $RUNNER_TEMP/phara-backup-image.tar.gz" | sha256sum --check
+          python3 -I deploy/verify-deploy-images.py derive "$RUNNER_TEMP" "$GITHUB_SHA" "$APP_SHA" "$BACKUP_SHA" "$GITHUB_RUN_ID" "$BUILD_ATTEMPT" "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
           rm -f -- "$ARCHIVE"
 
       - name: Deploy over SSH
@@ -130,6 +131,9 @@ jobs:
           [[ "$PHARA_PUBLIC_URL" =~ ^https://[a-zA-Z0-9.-]+/?$ ]]
           [[ "$GITHUB_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || { echo "Deployment SHA is no longer current main." >&2; exit 1; }
+          test -f "$RUNNER_TEMP/phara-deploy-identities.json" && test ! -L "$RUNNER_TEMP/phara-deploy-identities.json"
+          receipt_sha=$(sha256sum "$RUNNER_TEMP/phara-deploy-identities.json" | cut -d' ' -f1)
+          [[ "$receipt_sha" =~ ^[0-9a-f]{64}$ ]]
 
           umask 077
           credentials=$(mktemp -d)
@@ -147,17 +151,17 @@ jobs:
           REMOTE
           )
 
-          tar -cf - compose.yaml deploy/Caddyfile deploy/vps.sh \
+          tar -cf - compose.yaml deploy/Caddyfile deploy/vps.sh deploy/verify-deploy-images.py \
             compose.messenger.yaml deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example \
             deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/workspace-local-backup.py deploy/workspace-local-backup.compose.yaml \
             deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer \
-            -C "$RUNNER_TEMP" phara-image.tar.gz phara-backup-image.tar.gz |
+            -C "$RUNNER_TEMP" phara-image.tar.gz phara-backup-image.tar.gz phara-deploy-identities.json |
             ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$credentials/key" \
               -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$credentials/known_hosts" -o GlobalKnownHostsFile=/dev/null \
               -o ConnectTimeout=15 \
               -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
-              -- "$VPS_HOST" "$remote_command '$GITHUB_SHA'"
+              -- "$VPS_HOST" "$remote_command '$GITHUB_SHA' '$receipt_sha'"
 
       - name: Check public HTTPS
         shell: bash

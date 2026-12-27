@@ -44,6 +44,7 @@ jobs:
           bash deploy/test-messenger-vps.sh
           python3 -B deploy/test-messenger-backup.py
           python3 -B deploy/test-workspace-local-backup.py
+          python3 -B deploy/test-deploy-image-identities.py
           bash deploy/test-backup-scratch-compose.sh
 
       - name: Build release (includes TypeScript checks)
