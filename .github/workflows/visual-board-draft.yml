@@ -1,0 +1,29 @@
+name: Visual board draft contracts
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'internal/visualboard/**'
+      - '.github/workflows/visual-board-draft.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-visual-board-draft-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  visual-board-draft:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Isolated draft PostgreSQL constraints and concurrency
+        shell: bash
+        run: bash internal/visualboard/sql/run-hosted-draft.sh
