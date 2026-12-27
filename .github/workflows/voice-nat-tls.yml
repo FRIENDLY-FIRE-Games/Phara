@@ -1,0 +1,90 @@
+name: Isolated voice NAT and TURN TLS acceptance
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/voice-nat-tls.yml'
+      - 'deploy/load/messenger-media-nat*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-voice-nat-tls-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  media:
+    # Never use a self-hosted runner, hosted environment secret, deploy key,
+    # production endpoint or reusable artifact from a privileged workflow.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fixture: direct
+            relay: 0
+          - fixture: udp
+            relay: 1
+          - fixture: tls
+            relay: 1
+    name: NAT voice (${{ matrix.fixture }})
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Confirm hosted runner and pinned toolchain inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "$(uname -s)" = Linux
+          test -z "${DOCKER_HOST:-}" || test "$DOCKER_HOST" = unix:///var/run/docker.sock
+          docker context inspect default --format '{{.Endpoints.docker.Host}}' | grep -Fx unix:///var/run/docker.sock
+          node -e 'const p=require("./web/package-lock.json");if(p.packages["node_modules/livekit-client"].version!=="2.26.3")process.exit(1);const q=require("./deploy/load/package-lock.json");if(q.packages["node_modules/playwright-core"].version!=="1.65.2")process.exit(1)'
+          node --test deploy/load/messenger-media-metrics.test.mjs deploy/load/messenger-media-ice-policy.test.mjs deploy/load/messenger-media-diagnostics.test.mjs deploy/load/messenger-media-raw-probe.test.mjs deploy/load/messenger-media-browser-preflight.test.mjs deploy/load/messenger-media-topology.test.mjs deploy/load/messenger-media-nat.test.mjs
+      - name: Build exact candidate image
+        shell: bash
+        run: |
+          set -euo pipefail
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_build . --platform linux/amd64 --tag phara:ci
+      - name: Install only locked synthetic browser dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          source deploy/load/self-hosted-go-cache.sh
+          phara_npm_ci deploy/load
+          phara_npm_ci web
+          # Pinned Playwright Chromium, not an installed browser/profile from
+          # the workstation. Installation and media run are different steps.
+          npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+      - name: Confirm fixture-only NSS certificate tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          if ! command -v certutil >/dev/null; then
+            sudo -n apt-get update
+            sudo -n apt-get install -y --no-install-recommends libnss3-tools
+          fi
+          command -v certutil >/dev/null
+      - name: Real isolated gateway, SFU and generated NAT media
+        shell: bash
+        env:
+          PHARA_MEDIA_COMPOSE_FIXTURE: '1'
+          PHARA_MEDIA_PEERS: '2'
+          PHARA_MEDIA_MODE: audio
+          PHARA_MEDIA_SECONDS: '10'
+          PHARA_MEDIA_NAT_MODE: '${{ matrix.fixture }}'
+          PHARA_MEDIA_FORCE_RELAY: '${{ matrix.relay }}'
+        run: |
+          set -euo pipefail
+          # The harness creates all fixture secrets in memory and a temporary
+          # directory, checks exact loopback bindings, and cleans its project.
+          # No raw signalling or artifacts are uploaded on failure.
+          unset PHARA_LOAD_BROWSER
+          bash deploy/load/messenger-media-compose.sh

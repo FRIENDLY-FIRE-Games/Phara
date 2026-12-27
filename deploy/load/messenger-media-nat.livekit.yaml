@@ -1,0 +1,33 @@
+# Synthetic routed fixture ONLY. The benchmark IP is never placed on host.
+port: 7880
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+  node_ip: 198.18.0.1
+  ips:
+    includes: [10.77.88.2/32]
+room:
+  auto_create: false
+  max_participants: 8
+  empty_timeout: 60
+  departure_timeout: 15
+turn:
+  enabled: true
+  udp_port: 3478
+  tls_port: 5349
+  domain: turn.fixture.invalid
+  cert_file: /etc/livekit/turn.crt
+  key_file: /etc/livekit/turn.key
+  bind_addresses: [10.77.88.2]
+  relay_range_start: 40000
+  relay_range_end: 40063
+  # LiveKit v1.14.1 turnrelay.go explicitly denies 198.18.0.0/15 unless
+  # allowed. The actual peer is this fixture's advertised 1:1 NAT front,
+  # not the private bind address. Permit exactly that node /32; embedded
+  # getTURNLocalIPs includes node_ip and still limits it to SFU media ports.
+  allow_restricted_peer_cidrs: [198.18.0.1/32]
+keys:
+  REPLACE_SYNTHETIC_KEY: REPLACE_WITH_RANDOM_SYNTHETIC_SECRET_AT_LEAST_32_BYTES
+logging:
+  level: warn

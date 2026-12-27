@@ -186,6 +186,7 @@ if MOCK_MISSING_MEMORY=1 bash blocked-memory/deploy/vps.sh "$root/blocked-memory
 : > "$MOCK_LOG";stage blocked-receipt
 printf '{}\n' > "$root/blocked-receipt/phara-deploy-identities.json"
 cp "$repo/deploy/verify-deploy-images.py" "$root/blocked-receipt/deploy/verify-deploy-images.py"
+cp "$repo/deploy/prune-phara-images.py" "$root/blocked-receipt/deploy/prune-phara-images.py"
 if bash blocked-receipt/deploy/vps.sh "$root/blocked-receipt" "$sha2"; then exit 1; fi
 ! grep -Eq 'image load|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
 if bash blocked-receipt/deploy/vps.sh "$root/blocked-receipt" "$sha2" "$(printf 'd%.0s' {1..64})"; then exit 1; fi
