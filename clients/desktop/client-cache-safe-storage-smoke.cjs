@@ -2,7 +2,7 @@
 // Hosted Windows only. Two Electron main-process-only invocations; no window,
 // no Phara main/preload/runtime or user profile. Uses actual safeStorage DPAPI.
 const assert=require("node:assert/strict"),path=require("node:path"),os=require("node:os"),fs=require("node:fs"),fsp=require("node:fs/promises");
-const {spawn}=require("node:child_process"),{createHash}=require("node:crypto");
+const {spawn}=require("node:child_process"),{createHash,randomBytes}=require("node:crypto");
 const {WindowsUIRestorationStore,windowsSafeStorageProtector,DIRECTORY,FILE}=require("./client-cache-store.cjs");
 const PREFIX="phara-cache-dpapi-fixture-";
 function hosted(){return process.platform==="win32"&&process.env.GITHUB_ACTIONS==="true"&&process.env.RUNNER_ENVIRONMENT==="github-hosted"&&process.env.RUNNER_OS==="Windows";}
@@ -16,14 +16,27 @@ async function child(){
  if(!hosted())throw Error("hosted Windows DPAPI fixture only");const [, , base, mode]=process.argv;verifyTemp(base);assert.ok(mode==="write"||mode==="read");
  const {app,safeStorage,BrowserWindow}=require("electron");const profile=path.join(base,"electron-profile"),logs=path.join(base,"logs"),crash=path.join(base,"crash");for(const dir of [profile,logs,crash])fs.mkdirSync(dir,{recursive:true});
  app.setName("Phara-Synthetic-DPAPI-Only");app.setPath("userData",profile);app.setPath("sessionData",profile);app.setPath("logs",logs);app.setPath("crashDumps",crash);app.commandLine.appendSwitch("disable-background-networking");app.commandLine.appendSwitch("disable-gpu");
+ let phase="app-ready";
+ const marker=(name)=>{phase=name;console.log(`DPAPI ${mode}: ${name}`);};
  try{
-  await app.whenReady();assert.equal(BrowserWindow.getAllWindows().length,0,"no window or renderer");assert.equal(path.resolve(app.getPath("userData")).toLowerCase(),profile.toLowerCase());
-  const codec=require(path.join(base,"codec.cjs")),directory=path.join(base,DIRECTORY),store=new WindowsUIRestorationStore({directory,codec,protector:windowsSafeStorageProtector(safeStorage),authority:()=>authority(mode,codec)});
-  if(!safeStorage.isEncryptionAvailable()){assert.equal(await store.write(key,view),false);throw Error("Windows safeStorage unavailable; cache failed closed");}
-  if(mode==="write"){assert.equal(await store.write(key,view),true);const disk=await fsp.readFile(path.join(directory,FILE));assert.ok(!disk.includes(Buffer.from(scope.origin)));assert.ok(!disk.includes(Buffer.from('"cardId"')));assert.deepEqual(await fsp.readdir(directory),[FILE]);}
-  else{const restored=await store.read(key);assert.equal(restored?.tasks?.cardId,view.tasks.cardId);const f=path.join(directory,FILE),envelope=JSON.parse(await fsp.readFile(f,"utf8"));const tag=Buffer.from(envelope.tag,"base64");tag[0]^=1;envelope.tag=tag.toString("base64");await fsp.writeFile(f,JSON.stringify(envelope));assert.equal(await store.read(key),undefined);assert.equal(await store.write(key,view),false);assert.equal(await store.purge(),true);assert.deepEqual(await fsp.readdir(directory),[]);}
-  assert.equal(BrowserWindow.getAllWindows().length,0);app.exit(0);
- }catch(error){console.error("Hosted UI-cache DPAPI fixture failed:",error.message);app.exit(1);}
+  await app.whenReady();assert.equal(BrowserWindow.getAllWindows().length,0,"no window or renderer");assert.equal(path.resolve(app.getPath("userData")).toLowerCase(),profile.toLowerCase(),"fixture profile");
+  marker("codec-valid");const codec=require(path.join(base,"codec.cjs")),directory=path.join(base,DIRECTORY),provider=windowsSafeStorageProtector(safeStorage);
+  assert.ok(codec.validateCacheKey(key)&&codec.encodeUIRestoration(view)&&codec.matchesRestore(key,view),"fixture key/view rejected");
+  // Fixed, sanitized phase traces only; never raw provider error, path, key or metadata.
+  const trace=(target,name)=>{const inner=target[name].bind(target);target[name]=async(...args)=>{try{return await inner(...args);}catch(e){console.error(`DPAPI ${mode}: ${phase}: ${name} rejected (${e?.code==="EPERM"||e?.code==="EACCES"||e?.code==="ENOENT"?e.code:"redacted"})`);throw e;}};};
+  trace(provider,"wrap");trace(provider,"unwrap");const store=new WindowsUIRestorationStore({directory,codec,protector:provider,authority:()=>authority(mode,codec)});for(const name of ["_current","_load","_replace"])trace(store,name);
+  marker("async-provider-availability");if(!await provider.available()){assert.equal(await store.write(key,view),false,"unavailable provider must not persist");if(mode==="write")assert.deepEqual(await fsp.readdir(directory),[],"unavailable provider wrote a file");throw Error("Windows async safeStorage unavailable; fail-closed");}
+  marker("async-provider-roundtrip");const probe=randomBytes(32);let unwrapped;try{const wrapped=await provider.wrap(probe);unwrapped=await provider.unwrap(wrapped);assert.deepEqual(unwrapped,probe,"native provider roundtrip failed");}finally{probe.fill(0);unwrapped?.fill(0);}
+  if(mode==="write"){
+   marker("vault-write");assert.equal(await store.write(key,view),true,"store failed to write after successful native provider probe");
+   marker("encrypted-file");const disk=await fsp.readFile(path.join(directory,FILE));assert.ok(!disk.includes(Buffer.from(scope.origin)));assert.ok(!disk.includes(Buffer.from('"cardId"')));assert.deepEqual(await fsp.readdir(directory),[FILE]);
+  }else{
+   marker("vault-restart-read");const restored=await store.read(key);assert.equal(restored?.tasks?.cardId,view.tasks.cardId,"restart could not decrypt and validate exact authorized record");
+   marker("tamper-rejection");const f=path.join(directory,FILE),envelope=JSON.parse(await fsp.readFile(f,"utf8"));const tag=Buffer.from(envelope.tag,"base64");tag[0]^=1;envelope.tag=tag.toString("base64");await fsp.writeFile(f,JSON.stringify(envelope));assert.equal(await store.read(key),undefined);assert.equal(await store.write(key,view),false);
+   marker("purge");assert.equal(await store.purge(),true,"purge failed");assert.deepEqual(await fsp.readdir(directory),[]);
+  }
+  marker("no-renderer");assert.equal(BrowserWindow.getAllWindows().length,0);app.exit(0);
+ }catch(error){console.error(`Hosted UI-cache DPAPI fixture failed: ${mode}/${phase}`);app.exit(1);}
 }
 function runChild(executable,base,mode){return new Promise((resolve,reject)=>{
  const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;const p=spawn(executable,[__filename,base,mode],{env,stdio:"inherit",windowsHide:true});
