@@ -31,6 +31,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 		mux.HandleFunc("POST "+route, s.sameOrigin(handler))
 	}
 	mux.HandleFunc("GET /api/auth/session", s.session)
+	mux.HandleFunc("GET "+ownCurrentSessionRoute, s.ownCurrentSessionMetadata)
 	s.registerProfiles(mux)
 	s.registerPlatformRegistry(mux)
 	s.registerEmojiPicker(mux)
