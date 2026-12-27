@@ -105,10 +105,14 @@ func (r *Repository) lockScope(ctx context.Context, tx pgx.Tx, scope Scope) (Vie
 	}
 	return v, p, nil
 }
-func readBoard(ctx context.Context, tx pgx.Tx, spaceID int64) (Board, error) {
+func readBoard(ctx context.Context, tx pgx.Tx, spaceID int64, exclusive bool) (Board, error) {
 	var b Board
 	var id string
-	err := tx.QueryRow(ctx, `SELECT id::text,space_id,schema_version,generation,revision FROM phara_visual_boards WHERE space_id=$1 FOR UPDATE`, spaceID).Scan(&id, &b.SpaceID, &b.Schema, &b.Generation, &b.Revision)
+	lock := ` FOR SHARE`
+	if exclusive {
+		lock = ` FOR UPDATE`
+	}
+	err := tx.QueryRow(ctx, `SELECT id::text,space_id,schema_version,generation,revision FROM phara_visual_boards WHERE space_id=$1`+lock, spaceID).Scan(&id, &b.SpaceID, &b.Schema, &b.Generation, &b.Revision)
 	if err != nil {
 		return Board{}, err
 	}
@@ -137,7 +141,7 @@ func (r *Repository) Open(ctx context.Context, scope Scope) (Board, error) {
 		if err != nil {
 			return err
 		}
-		b, err := readBoard(ctx, tx, scope.SpaceID)
+		b, err := readBoard(ctx, tx, scope.SpaceID, true)
 		if errors.Is(err, pgx.ErrNoRows) {
 			id, randomErr := randomID()
 			if randomErr != nil {
@@ -150,7 +154,7 @@ func (r *Repository) Open(ctx context.Context, scope Scope) (Board, error) {
 			if _, err = tx.Exec(ctx, `INSERT INTO phara_visual_boards(id,space_id) VALUES($1::uuid,$2) ON CONFLICT(space_id) DO NOTHING`, string(id), scope.SpaceID); err != nil {
 				return err
 			}
-			b, err = readBoard(ctx, tx, scope.SpaceID)
+			b, err = readBoard(ctx, tx, scope.SpaceID, true)
 		}
 		if err != nil {
 			return err
@@ -246,7 +250,7 @@ func (r *Repository) Apply(ctx context.Context, scope Scope, req StructuralReque
 		if err != nil {
 			return err
 		}
-		b, err := readBoard(ctx, tx, scope.SpaceID)
+		b, err := readBoard(ctx, tx, scope.SpaceID, true)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrForbidden
 		}

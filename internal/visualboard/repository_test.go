@@ -137,6 +137,12 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	}
 	s := Scope{AccountID: 1, SpaceID: 1}
 	other := Scope{AccountID: 7, SpaceID: 1}
+	_, err = repo.ReadSnapshot(ctx, s, SnapshotRequest{Limit: 1})
+	wantErr(t, err, ErrForbidden) // read must not lazily create a missing board
+	wantErr(t, pool.QueryRow(ctx, `SELECT count(*) FROM phara_visual_boards`).Scan(&boardCount), nil)
+	if boardCount != 0 {
+		t.Fatal("snapshot read created a board")
+	}
 	b, err := repo.Open(ctx, s)
 	wantErr(t, err, nil) // first authorized open must return its committed board, not the initial ErrNoRows
 	wantErr(t, pool.QueryRow(ctx, `SELECT count(*) FROM phara_visual_boards WHERE space_id=1 AND id=$1::uuid`, string(b.ID)).Scan(&boardCount), nil)
@@ -151,6 +157,16 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	if reader, err := repo.Open(ctx, Scope{AccountID: 2, SpaceID: 1}); err != nil || reader != b {
 		t.Fatal("reader cannot open authorized board")
 	}
+	empty, err := repo.ReadSnapshot(ctx, Scope{AccountID: 2, SpaceID: 1}, SnapshotRequest{Limit: 1})
+	wantErr(t, err, nil)
+	if empty.Board != b || empty.Objects == nil || len(empty.Objects) != 0 || empty.Access.CanEdit || !empty.Access.CanComment {
+		t.Fatal("wrong empty reader snapshot")
+	}
+	for _, denied := range []Scope{{AccountID: 3, SpaceID: 2}, {AccountID: 4, SpaceID: 1}, {AccountID: 6, SpaceID: 1}} {
+		_, err = repo.ReadSnapshot(ctx, denied, SnapshotRequest{Limit: 1})
+		wantErr(t, err, ErrForbidden)
+	}
+
 	request := func(op int, base int64, changes ...StructuralChange) StructuralRequest {
 		return StructuralRequest{Operation: OperationIdentity{Protocol: SchemaVersion, BoardID: b.ID, Generation: b.Generation, BaseSeq: base, ClientID: testID(900), OpID: testID(op)}, Changes: changes}
 	}
@@ -162,6 +178,26 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	if ack.Seq != 1 || len(ack.Targets) != 2 || ack.Targets[0].ID != child.ID || ack.Targets[1].ID != frame.ID {
 		t.Fatalf("wrong first ack: %+v", ack)
 	}
+	firstPage, err := repo.ReadSnapshot(ctx, s, SnapshotRequest{Limit: 1})
+	wantErr(t, err, nil)
+	if firstPage.Board.Revision != 1 || len(firstPage.Objects) != 1 || firstPage.Objects[0].ID != frame.ID || firstPage.NextAfter != frame.ID || !firstPage.Access.CanEdit {
+		t.Fatal("wrong first snapshot page")
+	}
+	cursor := SnapshotRequest{Limit: 1, BoardID: b.ID, Generation: b.Generation, Revision: firstPage.Board.Revision, After: firstPage.NextAfter}
+	secondPage, err := repo.ReadSnapshot(ctx, s, cursor)
+	wantErr(t, err, nil)
+	if len(secondPage.Objects) != 1 || secondPage.Objects[0].ID != child.ID || secondPage.Objects[0].ParentID != frame.ID || secondPage.NextAfter != "" {
+		t.Fatal("wrong pinned continuation")
+	}
+	foreign := cursor
+	foreign.BoardID = testID(999)
+	_, err = repo.ReadSnapshot(ctx, s, foreign)
+	wantErr(t, err, ErrForbidden)
+	unknown := cursor
+	unknown.After = testID(998)
+	_, err = repo.ReadSnapshot(ctx, s, unknown)
+	wantErr(t, err, ErrConflict)
+
 	retry, err := repo.Apply(ctx, s, first)
 	wantErr(t, err, nil)
 	if !reflect.DeepEqual(retry, ack) {
@@ -185,6 +221,14 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	if updated.Seq != 2 || updated.Targets[0].Revision != 2 {
 		t.Fatal("version not advanced")
 	}
+	_, err = repo.ReadSnapshot(ctx, s, cursor)
+	wantErr(t, err, ErrConflict)
+	refreshed, err := repo.ReadSnapshot(ctx, s, SnapshotRequest{Limit: 2})
+	wantErr(t, err, nil)
+	if refreshed.Board.Revision != 2 || len(refreshed.Objects) != 2 || refreshed.Objects[1].Revision != 2 || refreshed.Objects[1].Geometry.X != 10 {
+		t.Fatal("fresh snapshot not authoritative")
+	}
+
 	_, err = repo.Apply(ctx, s, request(203, 1, move))
 	wantErr(t, err, ErrConflict)
 	retry, err = repo.Apply(ctx, s, first)
@@ -227,12 +271,24 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	exec(`UPDATE fixture_members SET role='reader' WHERE space_id=1 AND account_id=1`)
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrForbidden)
+	readOnly, err := repo.ReadSnapshot(ctx, s, SnapshotRequest{Limit: 2})
+	wantErr(t, err, nil)
+	if readOnly.Access.CanEdit {
+		t.Fatal("revoked edit permission remained in snapshot")
+	}
+
 	exec(`UPDATE fixture_members SET role='editor' WHERE space_id=1 AND account_id=1; UPDATE phara_accounts SET active=false WHERE id=1`)
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrForbidden)
+	_, err = repo.ReadSnapshot(ctx, s, SnapshotRequest{Limit: 1})
+	wantErr(t, err, ErrForbidden)
+
 	exec(`UPDATE phara_accounts SET active=true WHERE id=1; UPDATE phara_board_policy SET enabled=false WHERE space_id=1`)
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrForbidden)
+	_, err = repo.ReadSnapshot(ctx, s, SnapshotRequest{Limit: 1})
+	wantErr(t, err, ErrForbidden)
+
 	exec(`UPDATE phara_board_policy SET enabled=true WHERE space_id=1; UPDATE phara_visual_boards SET generation=2 WHERE space_id=1`)
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrConflict)
