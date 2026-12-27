@@ -137,6 +137,8 @@ run_phase(){
   grep -Fxq "INSTRUMENTATION_RESULT: cache-fixture=PASS-$phase" "$work/$phase.log"
   grep -Fxq "INSTRUMENTATION_RESULT: cache-fixture-api=$api" "$work/$phase.log"
   grep -Fxq "INSTRUMENTATION_RESULT: cache-fixture-schema=2" "$work/$phase.log"
+  grep -Fxq "INSTRUMENTATION_RESULT: private-task-keystore=PASS-$phase" "$work/$phase.log"
+  grep -Fxq 'INSTRUMENTATION_RESULT: private-task-purpose=private-snapshot-draft-v1' "$work/$phase.log"
   grep -Fxq 'INSTRUMENTATION_CODE: -1' "$work/$phase.log"
   if grep -Eq '^INSTRUMENTATION_(FAILED|ABORTED):' "$work/$phase.log"; then return 1; fi
 }
@@ -150,7 +152,11 @@ adb -s "$serial" shell command -v pidof > /dev/null
 adb -s "$serial" shell "if pidof '$app_id' >/dev/null; then exit 1; else exit 0; fi"
 phase=provider-restart-read
 run_phase read
+write_pid=$(sed -n 's/^INSTRUMENTATION_RESULT: cache-fixture-pid=//p' "$work/write.log")
+read_pid=$(sed -n 's/^INSTRUMENTATION_RESULT: cache-fixture-pid=//p' "$work/read.log")
+[[ "$write_pid" =~ ^[1-9][0-9]*$ && "$read_pid" =~ ^[1-9][0-9]*$ && "$write_pid" != "$read_pid" ]]
 check_emulator
 adb -s "$serial" uninstall "$test_id"
 adb -s "$serial" uninstall "$app_id"
 echo "PASS actual Android Keystore UI metadata vault schema 2 API $api: separate processes, atomic replacement, tamper rejection and purge."
+echo "PASS actual Android Keystore private-task payload API $api: separate process IDs; synthetic content proof, tamper rejection and exact purge."
