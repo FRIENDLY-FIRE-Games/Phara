@@ -265,10 +265,12 @@ document.querySelector<HTMLButtonElement>("#services-launcher-button")!.addEvent
     rememberWorkspace();
   });
 });
-const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"),async()=>{
+async function loadAdminOverview(route:"/api/auth/admin/overview"|"/api/messenger/v1/admin/overview"){
   const epoch=sessionEpoch,actor=confirmedAccount;
-  try{return await api<unknown>("/api/auth/admin/overview");}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
-});
+  if(!verifiedSession||!verifiedAdmin||!actor)throw new APIError(403,"admin",null);
+  try{return await api<unknown>(route);}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
+}
+const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"),()=>loadAdminOverview("/api/auth/admin/overview"),()=>loadAdminOverview("/api/messenger/v1/admin/overview"));
 const profileIdentity = setupProfileIdentity(api,()=>void revalidateSession());
 const shortcutSettings=setupDeviceShortcutSettings(accountPanels.shortcuts);
 const voicePreferences=setupVoicePreferencesSettings(accountPanels.voice,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
