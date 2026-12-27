@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {build} from "esbuild";
 const compiled=await build({stdin:{contents:'export * from "./src/messenger/navigation-refresh.ts";export * from "./src/messenger/api.ts";export * from "./src/messenger/model.ts";',resolveDir:process.cwd(),loader:"ts"},bundle:true,format:"esm",platform:"node",write:false});
-const {refreshMessengerNavigation,sameNavigationContent,MessengerAPI,MessengerError,emptyPreferences,reconcile}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+const {refreshMessengerNavigation,sameNavigationContent,sameChannelAuthority,validChannelAuthority,MessengerAPI,MessengerError,emptyPreferences,reconcile}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,"0")}`;
 const identity={accountId:7,serverScope:id(1),platformAdmin:false,capabilities:["durable-chat-v1","receipts-v1"]};
 const channel={id:id(2),kind:"text",visibility:"private",name:"Fixture channel",description:"",emoji:"",creatorId:7,version:1,canManage:true,member:true};
@@ -45,3 +45,10 @@ test("actual MessengerAPI stale session cannot rebind after clear or aborted ign
  const old=api.session();api.clear();const fresh=await api.session();assert.equal(fresh.accountId,8);delayed.resolve(Response.json(identity));await assert.rejects(old,e=>e.name==="AbortError");await api.channels();assert.equal(calls.at(-1).init.headers.get("X-Phara-Account"),"8");
  const slow=deferred(),abort=new AbortController(),another=new MessengerAPI(async()=>slow.promise);const request=another.session(abort.signal);abort.abort();slow.resolve(Response.json(identity));await assert.rejects(request,e=>e.name==="AbortError");await assert.rejects(()=>another.channels(),e=>e.status===401);
 });
+
+test("mounted channel authority requires exact positive version and current membership, not navigation identity alone",()=>{
+ assert.equal(sameChannelAuthority(channel,{...channel,name:"rename",unread:7}),true);
+ for(const c of [{...channel,version:2},{...channel,version:1.5},{...channel,member:false},{...channel,visibility:"public"},{...channel,canManage:false},{...channel,creatorId:8},{...channel,kind:"voice"}])assert.equal(sameChannelAuthority(channel,c),false);
+ assert.equal(validChannelAuthority({...channel,version:0}),false);assert.equal(validChannelAuthority({...channel,kind:"direct"}),false);
+});
+test("malformed channel authority is not treated as an unchanged warm member list",async()=>{const f=fixture({channels:async()=>[{...channel,version:0}]});await assert.rejects(refreshMessengerNavigation(f.o),/messenger-channel-list/);assert.equal(f.events.some(e=>Array.isArray(e)&&e[0]==="authorized"),false);});

@@ -1,7 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import {renderEmoji,type EmojiAPI} from "../emoji-picker.js";
 import { MessengerError } from "./api.js";
-import { personName, type Channel, type Person, type Session } from "./model.js";
+import { personName, sameChannelAuthority, type Channel, type Person, type Session } from "./model.js";
 import { EMPTY_MESSAGE, sequence, type MessageReferenceInput, acceptedEvents, historyPage, mergeMessages, validMessage, HISTORY_LIMIT, UUID, type Message, type Pending, type EventPage, type EventBatch, type HistoryPage, type MessageResult, type TimelineItem } from "./message-model.js";
 import { quoteRange, renderMessageBody, displayDate, displayTime, grouped, sameMessageDay } from "./message-render.js";
 import { MessageTimeline } from "./timeline.js";
@@ -31,7 +31,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
   let channel:Channel|undefined,identity:Session|undefined,ownerKey="",generation=0,controller:AbortController|undefined,replayController:AbortController|undefined,sendController=new AbortController();
   let composer:ReturnType<typeof setupMessageComposer>|undefined,people=new Map<number,Person>(),messages:Message[]=[],before:number|undefined,more=false,cursor=0,ready=false,loading=false,loadingOlder=false,tailDetached=false,newBelow=0;
   let socket:WebSocket|undefined,reconnectTimer=0,replayTimer=0,handshakeTimer=0,memberTimer=0,reconnectAttempts=0,replayBusy=false,noteTimer=0;
-  const drafts=new Map<string,JSONContent>(),pending=new Map<string,Pending[]>(),inFlight=new Set<string>();let flushing=false,memberRevision=0;let receipts:ReturnType<typeof createReceiptController>|undefined,statusTimer=0,proofRefreshes=0;let statusChain=Promise.resolve();const statusIDs=new Set<string>();
+  const drafts=new Map<string,JSONContent>(),pending=new Map<string,Pending[]>(),inFlight=new Map<string,{channelId:string;controller:AbortController}>();let flushing=false,memberRevision=0;let receipts:ReturnType<typeof createReceiptController>|undefined,statusTimer=0,proofRefreshes=0;let statusChain=Promise.resolve();const statusIDs=new Set<string>();
   const timeline=new MessageTimeline(renderRow,()=>{if(!tailDetached&&timeline.nearBottom()&&newBelow){newBelow=0;updateNewer();}});
   const mainPane=document.createElement("section"),threadHost=document.createElement("aside");mainPane.className="messenger-chat-main";
   let connected=false,mainReference:MessageReferenceInput|undefined,transitionRef:{reference:MessageReferenceInput;target:string}|undefined,transitionJump:{id:string;target:string}|undefined,referenceRevision=0;
@@ -79,18 +79,27 @@ export function setupMessengerChat(options:MessengerChatOptions){
   function render(jump=false){if(!channel)return;const items:TimelineItem[]=[...messages,...(tailDetached?[]:outgoing(channel.id).filter(p=>!p.threadRootId))];timeline.setItems(items,jump);empty.hidden=items.length>0||!ready;older.hidden=!ready||!more;older.disabled=loadingOlder;older.textContent=loadingOlder?"Загрузка…":"Загрузить предыдущие";updateNewer();thread.renderPending();syncVisible();}
   function clearTransport(){connected=false;if(actionsEnabled())actions.syncVisible([],false);syncVisible();window.clearTimeout(reconnectTimer);window.clearTimeout(replayTimer);window.clearTimeout(handshakeTimer);reconnectTimer=replayTimer=handshakeTimer=0;replayController?.abort();replayController=undefined;replayBusy=false;const old=socket;socket=undefined;if(old){old.onopen=old.onmessage=old.onclose=old.onerror=null;try{old.close(1000,"channel");}catch{}}}
   function teardownView(){generation++;lastVisible="";actions.clear();thread.close();removedIDs.clear();hiddenRoots.clear();receipts?.clear();receipts=undefined;interactions.clear();window.clearTimeout(statusTimer);statusTimer=0;proofRefreshes=0;statusChain=Promise.resolve();statusIDs.clear();searchButton.hidden=true;controller?.abort();controller=undefined;clearTransport();window.clearInterval(memberTimer);memberTimer=0;composer?.destroy();composer=undefined;people.clear();timeline.clear();messages=[];before=undefined;more=false;cursor=0;ready=false;loading=false;loadingOlder=false;tailDetached=false;newBelow=0;reconnectAttempts=0;empty.hidden=true;older.hidden=retry.hidden=newer.hidden=true;status("");note("");channel=undefined;}
+  function dropPending(id:string){const had=pending.delete(id);for(const attempt of inFlight.values())if(attempt.channelId===id)attempt.controller.abort();return had;}
   function clear(){teardownView();thread.clear();transitionRef=transitionJump=undefined;sendController.abort();sendController=new AbortController();pending.clear();drafts.clear();inFlight.clear();flushing=false;ownerKey="";identity=undefined;}
   function loseAuth(){clear();options.onAuthLost();}
-  function loseChannel(id:string){pending.delete(id);drafts.delete(id);thread.prune(new Set(options.channels().filter(c=>c.id!==id&&c.member).map(c=>c.id)));if(transitionRef&&(transitionRef.target===id||transitionRef.reference.channelId===id))transitionRef=undefined;if(transitionJump?.target===id)transitionJump=undefined;if(channel?.id===id){teardownView();options.onChannelLost(id);}}
+  function loseChannel(id:string){const active=channel?.id===id;if(active)teardownView();dropPending(id);drafts.delete(id);thread.prune(new Set(options.channels().filter(c=>c.id!==id&&c.member).map(c=>c.id)));if(transitionRef&&(transitionRef.target===id||transitionRef.reference.channelId===id))transitionRef=undefined;if(transitionJump?.target===id)transitionJump=undefined;if(active)options.onChannelLost(id);}
   function backendFailure(error:unknown,id:string){if(error instanceof MessengerError){if(error.status===401){loseAuth();return true;}if(error.status===403||error.status===404){loseChannel(id);return true;}}return false;}
-  function prune(ids:ReadonlySet<string>){thread.prune(ids);if(transitionRef&&(!ids.has(transitionRef.target)||!ids.has(transitionRef.reference.channelId)))transitionRef=undefined;if(transitionJump&&!ids.has(transitionJump.target))transitionJump=undefined;for(const id of drafts.keys())if(!ids.has(id))drafts.delete(id);for(const id of pending.keys())if(!ids.has(id))pending.delete(id);if(channel&&!ids.has(channel.id))teardownView();}
+  function prune(ids:ReadonlySet<string>){if(channel&&!ids.has(channel.id))teardownView();thread.prune(ids);if(transitionRef&&(!ids.has(transitionRef.target)||!ids.has(transitionRef.reference.channelId)))transitionRef=undefined;if(transitionJump&&!ids.has(transitionJump.target))transitionJump=undefined;for(const id of drafts.keys())if(!ids.has(id))drafts.delete(id);for(const id of pending.keys())if(!ids.has(id))dropPending(id);}
   function setChannel(value?:Channel){
     const session=options.session();const key=session?`${session.serverScope}:${session.accountId}`:"";if(ownerKey&&ownerKey!==key)clear();ownerKey=key;identity=session;
     if(!session||!value||!value.member){if(channel)teardownView();return;}
-    if(channel?.id===value.id){channel=value;return;}if(transitionRef&&transitionRef.target!==value.id)transitionRef=undefined;if(transitionJump&&transitionJump.target!==value.id)transitionJump=undefined;teardownView();channel=value;identity=session;controller=new AbortController();const current=generation;
+    const previous=channel?.id===value.id?channel:undefined;
+    if(previous&&sameChannelAuthority(previous,value)){channel=value;return;}
+    // An observed new version may be leave+rejoin while the channel stays
+    // listed. Its old receipt/rows and references are no longer authority.
+    // Preserve only manually typed top-level draft in the same actor/channel
+    // and audience; never automatically replay queued old-generation sends.
+    let dropped=false;
+    if(previous){dropped=dropPending(value.id);transitionRef=transitionJump=undefined;}
+    if(transitionRef&&transitionRef.target!==value.id)transitionRef=undefined;if(transitionJump&&transitionJump.target!==value.id)transitionJump=undefined;teardownView();if(previous){thread.prune(new Set(options.channels().filter(c=>c.id!==value.id&&c.member).map(c=>c.id)));if(previous.kind!==value.kind||previous.visibility!==value.visibility||previous.peer?.accountId!==value.peer?.accountId)drafts.delete(value.id);}channel=value;identity=session;controller=new AbortController();const current=generation;
     composer=setupMessageComposer({host:composeHost,session,emojiAPI:options.emojiAPI,draft:drafts.get(value.id),people,onDraft:body=>{if(generation!==current)return;if(body){drafts.delete(value.id);drafts.set(value.id,body);while(drafts.size>50)drafts.delete(drafts.keys().next().value!);}else drafts.delete(value.id);},onSend:(body,text)=>queueSend(body,text)});
     searchButton.hidden=!receiptsEnabled();if(receiptsEnabled())startReceiptController(value.id,current,session.accountId);
-    status("Загрузка…");void snapshot();void loadPeople(value.id,current);memberTimer=window.setInterval(()=>{if(!document.hidden)void loadPeople(value.id,current);},30_000);
+    status("Загрузка…");void snapshot();if(dropped)note("Доступ к каналу изменился. Ожидающие отправки не повторяются.");void loadPeople(value.id,current);memberTimer=window.setInterval(()=>{if(!document.hidden)void loadPeople(value.id,current);},30_000);
   }
   async function loadPeople(id:string,token:number){
     const revision=++memberRevision;try{const result=await request<{people:Person[]}>(`${path(id)}/members`,"GET",undefined,controller?.signal);if(!alive(token,id)||memberRevision!==revision)return;const next=new Map(result.people.filter(p=>Number.isSafeInteger(p.accountId)&&p.accountId>0).map(p=>[p.accountId,p]));
@@ -228,8 +237,8 @@ export function setupMessengerChat(options:MessengerChatOptions){
   async function transmit(id:string,clientID:string){
     const item=outgoing(id).find(p=>p.clientMessageId===clientID),currentController=sendController,key=ownerKey;if(!identity||!item||inFlight.has(clientID)||!item.retryable)return;
     if(!navigator.onLine){putPending({...item,status:"queued"});if(channel?.id===id)render();return;}
-    inFlight.add(clientID);putPending({...item,status:"pending",attempts:item.attempts+1,error:undefined});if(channel?.id===id)render();
-    const attempt=new AbortController(),abort=()=>attempt.abort();currentController.signal.addEventListener("abort",abort,{once:true});if(currentController.signal.aborted)abort();const timeout=window.setTimeout(abort,20_000);
+    putPending({...item,status:"pending",attempts:item.attempts+1,error:undefined});if(channel?.id===id)render();
+    const attempt=new AbortController(),abort=()=>attempt.abort();inFlight.set(clientID,{channelId:id,controller:attempt});currentController.signal.addEventListener("abort",abort,{once:true});if(currentController.signal.aborted)abort();const timeout=window.setTimeout(abort,20_000);
     try{
       const attemptSignal=attempt.signal;
       const result=await request<MessageResult>(`${path(id)}/messages`,"POST",{clientMessageId:clientID,schemaVersion:1,body:item.body,reference:item.reference,threadRootId:item.threadRootId},attemptSignal);
@@ -242,7 +251,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
       if(currentController!==sendController||ownerKey!==key||!outgoing(id).some(p=>p.clientMessageId===clientID))return;if(item.reference||item.threadRootId){if(e instanceof MessengerError&&e.status===401){loseAuth();return;}}else if(backendFailure(e,id))return;
       const retryable=transient(e);const queued=!navigator.onLine&&retryable;const error=e instanceof MessengerError&&e.status===400?"Сервер отклонил формат, тег или эмодзи.":e instanceof MessengerError&&e.status===409?"Идентификатор сообщения уже связан с другой отправкой.":"Подтверждение не получено. Повторная отправка использует тот же идентификатор.";
       putPending({...item,attempts:item.attempts+1,status:queued?"queued":"failed",retryable,error});if(channel?.id===id)render();
-    }finally{window.clearTimeout(timeout);currentController.signal.removeEventListener("abort",abort);if(currentController===sendController)inFlight.delete(clientID);}
+    }finally{window.clearTimeout(timeout);currentController.signal.removeEventListener("abort",abort);if(inFlight.get(clientID)?.controller===attempt)inFlight.delete(clientID);}
   }
   async function flushPending(){
     if(flushing||!identity||!navigator.onLine)return;flushing=true;const key=ownerKey,ctrl=sendController;
