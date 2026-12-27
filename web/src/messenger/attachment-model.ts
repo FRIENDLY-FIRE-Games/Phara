@@ -1,4 +1,5 @@
-import type {MessageInput} from "./message-model.js";
+import type {MessageInput,Pending} from "./message-model.js";
+import {sameChannelAuthority,type Channel} from "./model.js";
 
 export const ATTACHMENT_CAPABILITY="message-attachments-v1",IMAGE_CAPABILITY="message-images-v1";
 export const MAX_ATTACHMENTS=4,MAX_ATTACHMENT_BYTES=5*1024*1024,MAX_MESSAGE_ATTACHMENT_BYTES=8*1024*1024;
@@ -32,6 +33,11 @@ export function attachmentFilesError(files:readonly File[],grouped=true):string|
   total+=f.size;if(grouped&&total>MAX_MESSAGE_ATTACHMENT_BYTES)return "Все файлы сообщения должны занимать не больше 8 МБ.";
  }
 }
+// Attachment bytes are memory-only and may only be resent against the exact
+// selected current audience. No detached or changed-version retries.
+export const MAX_PENDING_ATTACHMENT_BYTES=16*1024*1024;
+export function pendingAttachmentFits(items:Iterable<readonly Pending[]>,files:readonly File[]){const retained=(f:File)=>f.size+(originalAttachment(f)===f?0:originalAttachment(f).size);let total=files.reduce((n,f)=>n+retained(f),0);for(const list of items)for(const p of list)for(const f of p.files??[])total+=retained(f);return total<=MAX_PENDING_ATTACHMENT_BYTES;}
+export function attachmentAudienceCurrent(saved:Channel|undefined,current:Channel|undefined){return !!saved&&!!current&&sameChannelAuthority(saved,current);}
 export function attachmentForm(message:MessageInput,files:readonly File[]):FormData{
  if(!files.length||attachmentFilesError(files))throw Error("invalid-attachment-files");
  const form=new FormData();form.append("message",JSON.stringify(message));

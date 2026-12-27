@@ -20,11 +20,14 @@ export function imageDimensions(header:ImageHeader):{width:number;height:number}
  const scale=Math.min(1,MAX_DIMENSION/Math.max(header.width,header.height),Math.sqrt(MAX_PIXELS/(header.width*header.height)));
  return {width:Math.max(1,Math.floor(header.width*scale)),height:Math.max(1,Math.floor(header.height*scale))};
 }
+// APNG animation control must precede the first IDAT. Refuse an incomplete
+// prefix before pixels rather than silently convert an animation to a still.
+export function staticPNGBeforePixels(bytes:Uint8Array){const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);let at=8;while(at+8<=bytes.length){const size=view.getUint32(at),kind=view.getUint32(at+4);if(kind===0x6163544c||kind===0x6663544c)return false;if(kind===0x49444154)return true;if(size>bytes.length-at-12)return false;at+=12+size;}return false;}
 function canvasBlob(canvas:HTMLCanvasElement,type:string,quality:number){return new Promise<Blob|undefined>(resolve=>canvas.toBlob(b=>resolve(b??undefined),type,quality));}
 export async function compressImage(file:File):Promise<File|undefined>{
  if(file.size<1||file.size>MAX_ATTACHMENT_BYTES)return;
  // Read only a bounded header before handing bytes to the browser decoder.
- const header=imageHeader(new Uint8Array(await file.slice(0,256*1024).arrayBuffer()));if(!header||!imageDimensions(header))return;
+ const prefix=new Uint8Array(await file.slice(0,256*1024).arrayBuffer());const header=imageHeader(prefix);if(!header||!imageDimensions(header)||header.type==="image/png"&&!staticPNGBeforePixels(prefix))return;
  let bitmap:ImageBitmap|undefined;
  try{
   // Type comes from signatures, not the uploaded MIME/extension. Never
@@ -56,7 +59,7 @@ export function openAttachmentDialog(options:{host:HTMLElement;initial:readonly 
  const note=document.createElement("p");note.className="messenger-attachment-status";note.setAttribute("role","status");const hint=document.createElement("p");hint.className="messenger-attachment-dialog-hint";hint.textContent=options.canImages?"JPEG и PNG сжимаются; остальные форматы отправляются без изменений.":"Изображения отправляются как обычные файлы.";
  const actions=document.createElement("div"),cancel=document.createElement("button"),send=document.createElement("button");actions.className="messenger-dialog-actions";cancel.type=send.type="button";cancel.textContent="Отмена";cancel.onclick=()=>dialog.close();send.textContent="Отправить";send.disabled=true;send.className="messenger-send";actions.append(cancel,send);
  dialog.append(head,list,input,add,caption,groupLabel,rawLabel,hint,note,actions);options.host.append(dialog);
- type Entry={original:File;prepared?:File;url?:string;busy:boolean};let entries:Entry[]=[],closed=false,imagesAllowed=options.canImages;
+ type Entry={original:File;prepared?:File;url?:string;busy:boolean};let entries:Entry[]=[],closed=false,imagesAllowed=options.canImages;let compression:Promise<void>=Promise.resolve();
  function revoke(entry:Entry){if(entry.url){URL.revokeObjectURL(entry.url);entry.url=undefined;}}
  function selected(){return entries.map(e=>!raw.checked&&e.prepared?e.prepared:e.original);}
  function update(){
@@ -71,7 +74,7 @@ export function openAttachmentDialog(options:{host:HTMLElement;initial:readonly 
   if(error){note.textContent=error;return;}
   for(const original of originals){
    const entry:Entry={original,busy:imagesAllowed};entries.push(entry);
-   if(imagesAllowed)void compressImage(original).catch(()=>undefined).then(prepared=>{if(closed||!imagesAllowed||!entries.includes(entry))return;entry.prepared=prepared;if(prepared)entry.url=URL.createObjectURL(prepared);}).finally(()=>{entry.busy=false;if(!closed)update();});
+   if(imagesAllowed)compression=compression.then(async()=>{if(closed||!imagesAllowed||!entries.includes(entry))return;const prepared=await compressImage(original).catch(()=>undefined);if(closed||!imagesAllowed||!entries.includes(entry))return;entry.prepared=prepared;if(prepared)entry.url=URL.createObjectURL(prepared);}).finally(()=>{entry.busy=false;if(!closed)update();});
   }
   update();
  }

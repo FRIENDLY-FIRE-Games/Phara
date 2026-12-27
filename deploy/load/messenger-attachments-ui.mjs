@@ -6,11 +6,11 @@ import {resolve,extname} from "node:path";
 import {createHash} from "node:crypto";
 import {chromium} from "playwright-core";
 const dist=process.env.PHARA_MESSENGER_STATIC_DIST,origin="https://messenger-attachment-fixture.test";
-if(!dist||process.env.GITHUB_ACTIONS!=="true"&&process.env.PHARA_LOCAL_SYNTHETIC!=="1")throw Error("explicit static synthetic fixture required");
+if(!dist||process.env.GITHUB_ACTIONS!=="true"||process.env.RUNNER_ENVIRONMENT!=="github-hosted")throw Error("explicit static synthetic fixture required");
 const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),channel=id(701),other=id(702),scope=id(703),account=7;
 const channels=[{id:channel,name:"Attachment fixture",kind:"text",visibility:"public",description:"",emoji:"",creatorId:account,version:1,canManage:true,member:true,unread:0},{id:other,name:"Other channel",kind:"text",visibility:"public",description:"",emoji:"",creatorId:account,version:1,canManage:true,member:true,unread:0}];
 const people=[{accountId:7,displayName:"Owner",handle:"owner"}],messages=new Map([[channel,[]],[other,[]]]),events=new Map([[channel,[]],[other,[]]]),stored=new Map(),byClient=new Map(),posts=[],downloads=[],sockets=[],pins=[];
-let serial=1000,uploads=true,images=true,failMode="ambiguous",revision=1;
+let serial=1000,uploads=false,images=false,failMode="ambiguous",revision=1;
 function broadcast(cid){for(const s of sockets.filter(s=>s.id===cid&&!s.closed)){const stream=events.get(cid),batch=stream.filter(e=>e.eventSeq>s.after);s.after=stream.at(-1)?.eventSeq??0;s.ws.send(JSON.stringify({type:"events",channelId:cid,cursor:s.after,more:false,events:batch}));}}
 function event(cid,type,value){const stream=events.get(cid);stream.push({eventSeq:(stream.at(-1)?.eventSeq??0)+1,type,...value});broadcast(cid);}
 function textOf(node){return node?.text??(node?.content??[]).map(textOf).join(node?.type==="doc"?"\n":"");}
@@ -49,10 +49,11 @@ try{
     if(method==="GET")return reply({messages:list.filter(m=>!m.threadRootId).slice(-50),serverCursor:events.get(cid).at(-1)?.eventSeq??0,more:false});
     let body,parts=[];const ct=request.headers()["content-type"]??"";
     if(ct.startsWith("multipart/form-data; boundary=")){
-     const form=await new Request("https://fixture.invalid/",{method:"POST",headers:{"Content-Type":ct},body:request.postDataBuffer()}).formData();const entries=[...form.entries()];assert.equal(entries[0][0],"message");body=JSON.parse(entries[0][1]);
+     const expected=String(channels.find(c=>c.id===cid).version);if(request.headers()["x-phara-channel-version"]!==expected){posts.push({rejectedAudience:true,version:request.headers()["x-phara-channel-version"]});return reply({error:"attachment-audience-changed"},409);}
+      const form=await new Request("https://fixture.invalid/",{method:"POST",headers:{"Content-Type":ct},body:request.postDataBuffer()}).formData();const entries=[...form.entries()];assert.equal(entries[0][0],"message");body=JSON.parse(entries[0][1]);
      for(const [field,f] of entries.slice(1)){assert.ok(["files","images"].includes(field));const bytes=Buffer.from(await f.arrayBuffer());parts.push({field,name:f.name,bytes,hash:createHash("sha256").update(bytes).digest("hex"),size:bytes.length,type:f.type});}
-    }else{assert.ok(ct.startsWith("application/json"));body=request.postDataJSON();}
-    const fingerprint=JSON.stringify({body,parts:parts.map(({bytes,...p})=>p)});posts.push({body,parts,fingerprint,ct});
+    }else{assert.ok(ct.startsWith("application/json"));assert.equal(request.headers()["x-phara-channel-version"],undefined);body=request.postDataJSON();}
+    const fingerprint=JSON.stringify({body,parts:parts.map(({bytes,...p})=>p)});posts.push({body,parts,fingerprint,ct,version:request.headers()["x-phara-channel-version"]});
     const old=byClient.get(body.clientMessageId);if(old){assert.equal(old.fingerprint,fingerprint);broadcast(cid);return reply({...old.result,duplicate:true});}
     if(failMode==="507"){failMode="";return reply({error:"attachment-storage-unavailable"},507);}
     if(failMode==="disabled"){failMode="";uploads=false;return reply({error:"attachment-disabled"},503);}
@@ -66,12 +67,15 @@ try{
   const name=path==="/messenger/"?"messenger/index.html":/^\/emoji-font\/\d+$/.test(path)?path.slice(1).replace("/","-")+".woff2":path.slice(1);if(!/^(?:messenger\/)?[\w.-]+$/.test(name))return route.abort();try{return route.fulfill({body:await readFile(resolve(dist,name)),contentType:typeMap[extname(name)]||"application/octet-stream"});}catch{return route.fulfill({status:404,body:""});}
  });
  await page.goto(origin+"/messenger/?channel="+channel);const main=page.locator(".messenger-chat-main"),editor=main.locator(".messenger-message-editor"),clip=main.getByRole("button",{name:"Прикрепить файлы",exact:true});
- await clip.waitFor();await page.waitForFunction(()=>!document.querySelector(".messenger-paperclip")?.disabled);
+ // M007 capability-absent client: no attachment dialog or POST, no change to text editor.
+ await page.waitForFunction(()=>document.querySelector(".messenger-message-editor")?.getAttribute("contenteditable")==="true");assert.equal(await clip.count(),0);
+ await editor.evaluate(el=>{const data=new DataTransfer();data.items.add(new File(["legacy"],"old.txt",{type:"text/plain"}));el.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));});assert.equal(await page.getByRole("dialog",{name:"Отправить файлы"}).count(),0);assert.equal(posts.length,0);
+ uploads=true;images=true;await page.reload();await clip.waitFor();await page.waitForFunction(()=>!document.querySelector(".messenger-paperclip")?.disabled);
  const choose=async(files,scope=main)=>{const [chooser]=await Promise.all([page.waitForEvent("filechooser"),scope.getByRole("button",{name:"Прикрепить файлы",exact:true}).click()]);await chooser.setFiles(files);return page.getByRole("dialog",{name:"Отправить файлы"});};
  const a={name:"first.txt",mimeType:"text/plain",buffer:Buffer.from("exact first")},b={name:"second.bin",mimeType:"application/octet-stream",buffer:Buffer.from([1,2,3])};
  let modal=await choose([a,b]);await modal.waitFor();assert.equal(await modal.getByLabel("Сгруппировать").isChecked(),true);await modal.getByRole("textbox",{name:"Подпись"}).fill("raw caption");await modal.getByRole("button",{name:"Отправить",exact:true}).click();
  await main.getByRole("button",{name:"Повторить",exact:true}).waitFor();await main.getByRole("button",{name:"Повторить",exact:true}).click();
- await main.getByText("raw caption",{exact:true}).waitFor();await main.getByRole("button",{name:/Скачать first.txt/}).waitFor();assert.equal(posts.length,2);assert.equal(posts[0].fingerprint,posts[1].fingerprint);assert.deepEqual(posts[0].parts.map(p=>p.field),["files","files"]);assert.equal(byClient.size,1);
+ await main.getByText("raw caption",{exact:true}).waitFor();await main.getByRole("button",{name:/Скачать first.txt/}).waitFor();assert.equal(posts.length,2);assert.equal(posts[0].fingerprint,posts[1].fingerprint);assert.equal(posts[0].version,"1");assert.equal(posts[1].version,"1");assert.deepEqual(posts[0].parts.map(p=>p.field),["files","files"]);assert.equal(byClient.size,1);
  const [download]=await Promise.all([page.waitForEvent("download"),main.getByRole("button",{name:/Скачать first.txt/}).click()]);assert.equal(download.suggestedFilename(),"first.txt");assert.deepEqual(await readFile(await download.path()),a.buffer);
  // Actual browser-generated PNG, then actual file clipboard event; no user clipboard/device.
  const png=await page.evaluate(async()=>{const canvas=document.createElement("canvas");canvas.width=80;canvas.height=40;const c=canvas.getContext("2d");c.fillStyle="#ff8c43";c.fillRect(0,0,80,40);const blob=await new Promise(r=>canvas.toBlob(r,"image/png"));return [...new Uint8Array(await blob.arrayBuffer())];});
@@ -89,8 +93,12 @@ try{
  failMode="507";modal=await choose([{name:"quota.txt",mimeType:"text/plain",buffer:Buffer.from("quota")}]);await modal.getByRole("button",{name:"Отправить",exact:true}).click();await main.getByText(/исчерпана квота вложений/).waitFor();const failed=posts.at(-1);await main.getByRole("button",{name:"Повторить",exact:true}).click();await main.getByRole("button",{name:/Скачать quota.txt/}).waitFor();assert.equal(posts.at(-1).fingerprint,failed.fingerprint);
  // Existing root + thread composer use same multipart flow.
  const root=messages.get(channel)[0];const rootRow=page.locator('[data-message-id="'+root.id+'"]');await rootRow.locator(".messenger-message-body").click({button:"right"});await page.getByRole("menuitem",{name:"Обсудить в треде"}).click();const threadPanel=page.locator(".messenger-thread-panel");await threadPanel.waitFor();modal=await choose([{name:"thread.txt",mimeType:"text/plain",buffer:Buffer.from("thread")}],threadPanel);await modal.getByRole("button",{name:"Отправить",exact:true}).click();await threadPanel.getByRole("button",{name:/Скачать thread.txt/}).waitFor();assert.equal(posts.at(-1).body.threadRootId,root.id);await threadPanel.getByRole("button",{name:"Закрыть тред"}).click();
+ // Deliberately change the server channel version during confirmed selection.
+ // Stale exact request is rejected before fixture reads/commits the file; user must select again.
+ modal=await choose([{name:"old-audience.txt",mimeType:"text/plain",buffer:Buffer.from("do not replay")}]);const beforeAudience=byClient.size;channels[0].version=2;await modal.getByRole("button",{name:"Отправить",exact:true}).click();await main.getByText(/Выберите вложения заново/).waitFor();assert.equal(posts.at(-1).rejectedAudience,true);assert.equal(posts.at(-1).version,"1");assert.equal(byClient.size,beforeAudience);assert.equal(await main.getByText("old-audience.txt",{exact:true}).count(),0);
+ await Promise.all([page.waitForResponse(r=>r.request().method()==="GET"&&new URL(r.url()).pathname===`/api/messenger/v1/channels/${channel}/messages`),page.evaluate(()=>window.dispatchEvent(new Event("focus")))]);await page.waitForFunction(()=>!document.querySelector(".messenger-paperclip")?.disabled);await page.waitForFunction(()=>document.querySelector(".messenger-message-editor")?.getAttribute("contenteditable")==="true");
  // Scoped channel draft selection is canceled on view change; no bytes posted.
  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
  failMode="disabled";modal=await choose([{name:"disabled.txt",mimeType:"text/plain",buffer:Buffer.from("no")}]);await modal.getByRole("button",{name:"Отправить",exact:true}).click();await clip.waitFor({state:"hidden"});assert.equal(await main.getByText("disabled.txt",{exact:true}).count(),0);
- assert.deepEqual(errors,[]);console.log("PASS actual compiled attachment UI mock: ordered multipart exact retry, filename/download, compressed pasted raster gallery, ungrouped raw drop and caption, normal paste, 4-file limit, quota retry, thread, mobile and capability revoke");
+ assert.deepEqual(errors,[]);console.log("PASS actual compiled attachment UI mock: ordered multipart exact retry, filename/download, compressed pasted raster gallery, ungrouped raw drop and caption, normal paste, 4-file limit, quota retry, thread, mobile, M007 absent capability, exact audience rejection and capability revoke");
 }finally{await browser.close();}

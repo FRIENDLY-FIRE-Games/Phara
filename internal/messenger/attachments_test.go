@@ -155,3 +155,29 @@ func TestAttachmentRequestHashAndQuotas(t *testing.T) {
 		t.Fatal("slot not released")
 	}
 }
+
+func TestAttachmentAdmissionVersionHeader(t *testing.T) {
+	for _, bad := range [][]string{nil, {"0"}, {"-1"}, {"01"}, {"+1"}, {"1 "}, {"9007199254740992"}, {"1", "1"}, {"garbage"}} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		for _, v := range bad {
+			r.Header.Add(attachmentVersionHeader, v)
+		}
+		if _, ok := attachmentVersion(r); ok {
+			t.Fatal("invalid version admitted", bad)
+		}
+	}
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.Header.Set(attachmentVersionHeader, "9007199254740991")
+	if n, ok := attachmentVersion(r); !ok || n != 9007199254740991 {
+		t.Fatal("valid version rejected")
+	}
+	a := messageAccess{MembershipID: 12, ChannelVersion: 4, Visibility: "private", JoinedAt: time.Now()}
+	if !sameAttachmentAdmission(a, a) {
+		t.Fatal("exact admission denied")
+	}
+	for _, b := range []messageAccess{{MembershipID: 13, ChannelVersion: 4, Visibility: "private", JoinedAt: a.JoinedAt}, {MembershipID: 12, ChannelVersion: 5, Visibility: "private", JoinedAt: a.JoinedAt}, {MembershipID: 12, ChannelVersion: 4, Visibility: "public", JoinedAt: a.JoinedAt}, {MembershipID: 12, ChannelVersion: 4, Visibility: "private", JoinedAt: a.JoinedAt.Add(time.Second)}} {
+		if sameAttachmentAdmission(a, b) {
+			t.Fatal("changed admission accepted")
+		}
+	}
+}

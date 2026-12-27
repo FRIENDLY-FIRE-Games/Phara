@@ -34,11 +34,24 @@ test("MessengerAPI sends FormData without overriding boundary; explicit bounded 
  const calls=[];let capabilities=["message-attachments-v1","message-images-v1"];let downloadResponse;
  const api=new MessengerAPI(async(path,options)=>{calls.push({path,options});if(path.endsWith("/session"))return Response.json({accountId:7,serverScope:id(9),capabilities,platformAdmin:false});if(path.includes("/attachments/"))return downloadResponse??new Response(new Uint8Array([1,2,3]),{headers:{"Content-Type":"application/octet-stream","Content-Length":"3"}});return Response.json({ok:true});});
  await api.session();
- const form=model.attachmentForm({clientMessageId:id(3),schemaVersion:1,body:empty},[file("x.bin")]);await api.requestJSON("/channels/"+id(1)+"/messages","POST",form);
- const request=calls.at(-1);assert.equal(request.options.body,form);assert.equal(request.options.headers.get("Content-Type"),null);assert.equal(request.options.headers.get("X-Phara-Account"),"7");assert.equal(request.options.credentials,"same-origin");
- await api.requestJSON("/channels/"+id(1)+"/messages","POST",{body:empty});assert.equal(calls.at(-1).options.headers.get("Content-Type"),"application/json");
+ const form=model.attachmentForm({clientMessageId:id(3),schemaVersion:1,body:empty},[file("x.bin")]);await api.requestJSON("/channels/"+id(1)+"/messages","POST",form,undefined,12);
+ const request=calls.at(-1);assert.equal(request.options.body,form);assert.equal(request.options.headers.get("Content-Type"),null);assert.equal(request.options.headers.get("X-Phara-Account"),"7");assert.equal(request.options.headers.get("X-Phara-Channel-Version"),"12");assert.equal(request.options.credentials,"same-origin");
+ await api.requestJSON("/channels/"+id(1)+"/messages","POST",{body:empty});assert.equal(calls.at(-1).options.headers.get("Content-Type"),"application/json");assert.equal(calls.at(-1).options.headers.get("X-Phara-Channel-Version"),null);
+ const blocked=calls.length;for(const invalid of [undefined,0,-1,1.5,NaN,Number.MAX_SAFE_INTEGER+1])await assert.rejects(api.requestJSON("/channels/"+id(1)+"/messages","POST",form,undefined,invalid));assert.equal(calls.length,blocked);
  const blob=await api.downloadAttachment(id(1),id(2),id(3),3);assert.equal(blob.type,"application/octet-stream");assert.deepEqual([...new Uint8Array(await blob.arrayBuffer())],[1,2,3]);assert.equal(calls.at(-1).options.headers["X-Phara-Account"],"7");assert.equal(calls.at(-1).options.redirect,"error");
  downloadResponse=new Response(new Uint8Array([1,2,3,4]),{headers:{"Content-Type":"application/octet-stream"}});await assert.rejects(api.downloadAttachment(id(1),id(2),id(3),3));
  downloadResponse=new Response("bad",{status:429,headers:{"Retry-After":"3"}});await assert.rejects(api.downloadAttachment(id(1),id(2),id(3),3),e=>e.status===429&&e.retryAfterSeconds===3);
  capabilities=[];await api.session();const before=calls.length;await assert.rejects(api.requestJSON("/channels/"+id(1)+"/messages","POST",form),e=>e.status===503);assert.equal(calls.length,before);
+});
+
+test("queued attachment scope and byte bounds do not silently reuse a changed audience",()=>{
+ const channel={id:id(1),kind:"text",visibility:"private",name:"synthetic",description:"",emoji:"",creatorId:7,version:4,canManage:true,member:true};
+ assert.ok(model.attachmentAudienceCurrent(channel,{...channel}));
+ for(const c of [undefined,{...channel,version:5},{...channel,member:false},{...channel,visibility:"public"},{...channel,id:id(2)}])assert.equal(model.attachmentAudienceCurrent(channel,c),false);
+ const big=new File([new Uint8Array(5*1024*1024)],"five.dat"),items=[[{files:[big,big]}],[{files:[big]}]];
+ assert.equal(model.pendingAttachmentFits(items,[new File([new Uint8Array(1024*1024)],"one.dat")]),true);assert.equal(model.pendingAttachmentFits(items,[big]),false);
+});
+
+test("animated PNG or truncated pre-pixel header is not a still preview",()=>{
+ const p=new Uint8Array(8+25+8+12);const v=new DataView(p.buffer);v.setUint32(8,13);v.setUint32(12,0x49484452);v.setUint32(33,8);v.setUint32(37,0x6163544c);assert.equal(dialog.staticPNGBeforePixels(p),false);v.setUint32(37,0x49444154);assert.equal(dialog.staticPNGBeforePixels(p),true);assert.equal(dialog.staticPNGBeforePixels(p.slice(0,38)),false);
 });

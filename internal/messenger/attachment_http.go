@@ -14,6 +14,17 @@ import (
 
 const maxAttachmentRequestBytes = maxAttachmentMessageBytes + MaxMessageJSON + 65536
 
+const attachmentVersionHeader = "X-Phara-Channel-Version"
+
+func attachmentVersion(r *http.Request) (int64, bool) {
+	values := r.Header.Values(attachmentVersionHeader)
+	if len(values) != 1 {
+		return 0, false
+	}
+	n, e := strconv.ParseInt(values[0], 10, 64)
+	return n, e == nil && n > 0 && n <= 9007199254740991 && strconv.FormatInt(n, 10) == values[0]
+}
+
 // Read one bounded multipart stream in memory. Never ParseMultipartForm:
 // that may spool arbitrary bodies to plaintext temporary files. First field
 // must be message JSON, and every remaining part must be a named file.
@@ -108,6 +119,8 @@ func attachmentError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrAttachmentInput):
 		response(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	case errors.Is(err, ErrAttachmentAudienceChanged):
+		response(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, ErrAttachmentLimit):
 		response(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
 	case errors.Is(err, ErrAttachmentStorage):
@@ -136,7 +149,7 @@ func (s Server) downloadAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.Hub.ReleaseAttachmentDownload()
-	_, data, err := s.Store.loadAttachment(r.Context(), cap, r.PathValue("id"), r.PathValue("message"), r.PathValue("attachment"))
+	_, data, admitted, err := s.Store.loadAttachment(r.Context(), cap, r.PathValue("id"), r.PathValue("message"), r.PathValue("attachment"))
 	if err != nil {
 		attachmentError(w, err)
 		return
@@ -154,6 +167,10 @@ func (s Server) downloadAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	if !allowed || cap.ExpiresAt <= s.now().Unix() {
 		denied(w)
+		return
+	}
+	if err = s.Store.confirmAttachmentDelivery(r.Context(), cap, r.PathValue("id"), r.PathValue("message"), r.PathValue("attachment"), admitted); err != nil {
+		attachmentError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")

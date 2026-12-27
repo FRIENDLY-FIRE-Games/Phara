@@ -72,9 +72,10 @@ type EventPage struct {
 }
 
 type messageAccess struct {
-	MembershipID int64
-	Visibility   string
-	JoinedAt     time.Time
+	MembershipID   int64
+	ChannelVersion int64
+	Visibility     string
+	JoinedAt       time.Time
 }
 
 func messageChannelAccess(ctx context.Context, tx pgx.Tx, account int64, channel string, write bool) (messageAccess, error) {
@@ -99,9 +100,9 @@ func messageChannelAccess(ctx context.Context, tx pgx.Tx, account int64, channel
 			return access, err
 		}
 	}
-	err := tx.QueryRow(ctx, `SELECT m.id,c.visibility,m.joined_at FROM messenger_channels c JOIN messenger_channel_members m ON m.channel_id=c.id
+	err := tx.QueryRow(ctx, `SELECT m.id,c.version,c.visibility,m.joined_at FROM messenger_channels c JOIN messenger_channel_members m ON m.channel_id=c.id
  WHERE c.id=$1::uuid AND m.account_id=$2 AND m.left_at IS NULL AND c.archived_at IS NULL`, channel, account).
-		Scan(&access.MembershipID, &access.Visibility, &access.JoinedAt)
+		Scan(&access.MembershipID, &access.ChannelVersion, &access.Visibility, &access.JoinedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return access, errChannelNotFound
 	}
@@ -227,9 +228,9 @@ func resolveMessageBody(ctx context.Context, identity ChannelIdentity, ticket st
 	return body, nil
 }
 func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket, channel string, input MessageInput, identity ChannelIdentity, recheck Introspector) (MessageResult, error) {
-	return s.sendMessageWithAttachments(ctx, cap, ticket, channel, input, identity, recheck, nil, nil)
+	return s.sendMessageWithAttachments(ctx, cap, ticket, channel, input, identity, recheck, nil, nil, nil)
 }
-func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capability, ticket, channel string, input MessageInput, identity ChannelIdentity, recheck Introspector, files []attachmentUpload, space AttachmentSpace) (MessageResult, error) {
+func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capability, ticket, channel string, input MessageInput, identity ChannelIdentity, recheck Introspector, files []attachmentUpload, space AttachmentSpace, admitted *messageAccess) (MessageResult, error) {
 	var result MessageResult
 	if cap.ExpiresAt <= time.Now().Unix() {
 		return result, errIdentityDenied
@@ -244,8 +245,13 @@ func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capa
 	if err != nil {
 		return result, err
 	}
-	if len(files) > 0 && space == nil {
-		return result, ErrAttachmentDisabled
+	if len(files) > 0 {
+		if space == nil {
+			return result, ErrAttachmentDisabled
+		}
+		if admitted == nil {
+			return result, ErrAttachmentInput
+		}
 	}
 	body, err := NormalizeMessageBody(input.Body, s.Scope)
 	if err != nil && (len(files) > 0 || input.Reference != nil && input.Reference.Kind == "forward") && emptyForwardBody(input.Body) {
@@ -295,6 +301,9 @@ func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capa
 			if err = s.checkActionSession(ctx, tx, cap); err != nil {
 				return err
 			}
+			if len(files) > 0 && !sameAttachmentAdmission(*admitted, access) {
+				return ErrAttachmentAudienceChanged
+			}
 			result, found, err = existingMessage(ctx, tx, cap.Subject, channel, input.ClientMessageID, access, hash)
 			if err != nil || found {
 				return err
@@ -342,6 +351,9 @@ func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capa
 		}
 		if revoked {
 			return errIdentityDenied
+		}
+		if len(files) > 0 && !sameAttachmentAdmission(*admitted, access) {
+			return ErrAttachmentAudienceChanged
 		}
 		result, found, err = existingMessage(ctx, tx, cap.Subject, channel, input.ClientMessageID, access, hash)
 		if err != nil || found {

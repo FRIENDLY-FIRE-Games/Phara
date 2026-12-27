@@ -11,8 +11,8 @@ export class MessengerAPI {
   private bound?:Session;private bindingGeneration=0;
   constructor(private readonly request:typeof fetch=(...args)=>fetch(...args)){}
   clear(){this.bound=undefined;this.bindingGeneration++;}
-  requestJSON<T>(route:string,method="GET",body?:unknown,signal?:AbortSignal):Promise<T>{return this.json<T>(route,method,body,signal,false);}
-  private async json<T>(route:string,method="GET",body?:unknown,signal?:AbortSignal,session=false):Promise<T>{
+  requestJSON<T>(route:string,method="GET",body?:unknown,signal?:AbortSignal,channelVersion?:number):Promise<T>{return this.json<T>(route,method,body,signal,false,channelVersion); }
+  private async json<T>(route:string,method="GET",body?:unknown,signal?:AbortSignal,session=false,channelVersion?:number):Promise<T>{
     if(!route.startsWith("/")||route.startsWith("//")||route.includes("\\")||route.includes("#"))throw new Error("Invalid messenger route");
     if(!new URL(base+route,"https://api.invalid").pathname.startsWith(base+"/"))throw new Error("Invalid messenger route");
     if(!session&&!this.bound)throw new MessengerError(401,"messenger-session");
@@ -20,6 +20,7 @@ export class MessengerAPI {
     if(multipart&&(method!=="POST"||!/^\/channels\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/messages$/.test(route)||!this.bound?.capabilities.includes(ATTACHMENT_CAPABILITY)))throw new MessengerError(503,"attachments-disabled");
     if(multipart&&body.has("images")&&!this.bound?.capabilities.includes(IMAGE_CAPABILITY))throw new MessengerError(503,"attachment-images-disabled");
     const headers=new Headers({Accept:"application/json"});
+    if(multipart){if(typeof channelVersion!=="number"||!Number.isSafeInteger(channelVersion)||channelVersion<1)throw Error("invalid-attachment-channel-version");headers.set("X-Phara-Channel-Version",String(channelVersion));}else if(channelVersion!==undefined)throw Error("unexpected-attachment-channel-version");
     if(body!==undefined&&!multipart)headers.set("Content-Type","application/json");
     if(!session&&this.bound)headers.set("X-Phara-Account",accountId(this.bound.accountId));
     const r=await this.request(base+route,{method,headers,credentials:"same-origin",cache:"no-store",redirect:"error",signal,body:body===undefined?undefined:multipart?body:JSON.stringify(body)});

@@ -9,14 +9,27 @@ import (
 	"fmt"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"phara/internal/platform"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+type attachmentReadHook struct {
+	io.Reader
+	before func()
+	once   sync.Once
+}
+
+func (r *attachmentReadHook) Read(p []byte) (int, error) {
+	r.once.Do(r.before)
+	return r.Reader.Read(p)
+}
 
 func TestM008MessageAttachmentsHTTPAndACL(t *testing.T) {
 	dsn := os.Getenv("PHARA_TEST_MESSENGER_DATABASE_URL")
@@ -134,6 +147,14 @@ func TestM008MessageAttachmentsHTTPAndACL(t *testing.T) {
 		identity.add(ticket)
 		return actor{cap, ticket}
 	}
+	currentVersion := func(channel string) int64 {
+		t.Helper()
+		var v int64
+		if err := db.QueryRow(ctx, `SELECT version FROM messenger_channels WHERE id=$1::uuid`, channel).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
 	owner, member, outsider, hidden, revoked := actorFor(1, true), actorFor(2, false), actorFor(3, true), actorFor(4, false), actorFor(5, false)
 	req := func(a actor, method, path, ct string, data []byte) *httptest.ResponseRecorder {
 		t.Helper()
@@ -143,6 +164,10 @@ func TestM008MessageAttachmentsHTTPAndACL(t *testing.T) {
 		r.Header.Set("Origin", origin)
 		if ct != "" {
 			r.Header.Set("Content-Type", ct)
+			if strings.HasPrefix(ct, "multipart/form-data;") {
+				parts := strings.Split(path, "/")
+				r.Header.Set(attachmentVersionHeader, fmt.Sprint(currentVersion(parts[5])))
+			}
 		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
@@ -161,10 +186,57 @@ func TestM008MessageAttachmentsHTTPAndACL(t *testing.T) {
 	deniedReq.Header.Set("X-Phara-Account", fmt.Sprint(outsider.cap.Subject))
 	deniedReq.Header.Set("Origin", origin)
 	deniedReq.Header.Set("Content-Type", ct)
+	deniedReq.Header.Set(attachmentVersionHeader, fmt.Sprint(currentVersion(room.ID)))
 	deniedW := httptest.NewRecorder()
 	handler.ServeHTTP(deniedW, deniedReq)
 	if deniedW.Code != 404 {
 		t.Fatal("outsider pre-read admission", deniedW.Code)
+	}
+	// Verify latest advertised channel revision before any attachment read.
+	staleReq := httptest.NewRequest(http.MethodPost, base, neverReadBody{t})
+	staleReq.Header.Set("X-Phara-Capability", member.ticket)
+	staleReq.Header.Set("X-Phara-Account", fmt.Sprint(member.cap.Subject))
+	staleReq.Header.Set("Origin", origin)
+	staleReq.Header.Set("Content-Type", ct)
+	staleReq.Header.Set(attachmentVersionHeader, fmt.Sprint(currentVersion(room.ID)+1))
+	staleW := httptest.NewRecorder()
+	handler.ServeHTTP(staleW, staleReq)
+	if staleW.Code != 409 || !strings.Contains(staleW.Body.String(), ErrAttachmentAudienceChanged.Error()) {
+		t.Fatal("stale attachment read", staleW.Code)
+	}
+	// Actual slow body callback revokes then recreates membership after pre-read
+	// admission. Current same account/member still cannot commit old file bytes.
+	fenceCreator, fenceMember := actorFor(9, true), actorFor(10, false)
+	fenceRoom, e := store.CreateChannel(ctx, fenceCreator.cap.Subject, channelInput{Kind: "text", Visibility: "private", Name: "Attachment admission fence"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = store.ChangeMember(ctx, 9, fenceRoom.ID, 10, true); e != nil {
+		t.Fatal(e)
+	}
+	fenceID := platform.RandomID()
+	fenceRaw, fenceCT := attachmentForm(t, attachmentDoc(fenceID), []attachmentUpload{{Filename: "fence.txt", Data: []byte("old audience")}})
+	fenceReq := httptest.NewRequest(http.MethodPost, "/api/messenger/v1/channels/"+fenceRoom.ID+"/messages", &attachmentReadHook{Reader: bytes.NewReader(fenceRaw), before: func() {
+		if e := store.ChangeMember(ctx, 9, fenceRoom.ID, 10, false); e != nil {
+			t.Fatal(e)
+		}
+		if e := store.ChangeMember(ctx, 9, fenceRoom.ID, 10, true); e != nil {
+			t.Fatal(e)
+		}
+	}})
+	fenceReq.Header.Set("X-Phara-Capability", fenceMember.ticket)
+	fenceReq.Header.Set("X-Phara-Account", "10")
+	fenceReq.Header.Set("Origin", origin)
+	fenceReq.Header.Set("Content-Type", fenceCT)
+	fenceReq.Header.Set(attachmentVersionHeader, fmt.Sprint(currentVersion(fenceRoom.ID)))
+	fenceW := httptest.NewRecorder()
+	handler.ServeHTTP(fenceW, fenceReq)
+	if fenceW.Code != 409 || !strings.Contains(fenceW.Body.String(), ErrAttachmentAudienceChanged.Error()) {
+		t.Fatal("changed admission accepted", fenceW.Code, fenceW.Body.String())
+	}
+	var fenceRows int
+	if e = db.QueryRow(ctx, `SELECT count(*) FROM messenger_messages WHERE client_message_id=$1::uuid`, fenceID).Scan(&fenceRows); e != nil || fenceRows != 0 {
+		t.Fatal("stale uploaded bytes committed", fenceRows, e)
 	}
 
 	w := req(owner, http.MethodPost, base, ct, raw)
@@ -199,6 +271,31 @@ func TestM008MessageAttachmentsHTTPAndACL(t *testing.T) {
 	if w = req(owner, http.MethodGet, strings.Replace(path, room.ID, other.ID, 1), "", nil); w.Code != 404 {
 		t.Fatal("cross-channel IDOR", w.Code)
 	}
+	// Migration-only M009 must remain capable of ordinary reads, not uploads.
+	enabledHandler := handler
+	disabledServer := server
+	disabledServer.Attachments = nil
+	handler = disabledServer.Handler()
+	sessionW := req(owner, http.MethodGet, "/api/messenger/v1/session", "", nil)
+	if sessionW.Code != 200 || strings.Contains(sessionW.Body.String(), "message-attachments-v1") || strings.Contains(sessionW.Body.String(), "message-images-v1") {
+		t.Fatal("disabled capability advertised", sessionW.Code)
+	}
+	disabledReq := httptest.NewRequest(http.MethodPost, base, neverReadBody{t})
+	disabledReq.Header.Set("X-Phara-Capability", owner.ticket)
+	disabledReq.Header.Set("X-Phara-Account", "1")
+	disabledReq.Header.Set("Origin", origin)
+	disabledReq.Header.Set("Content-Type", ct)
+	disabledReq.Header.Set(attachmentVersionHeader, fmt.Sprint(currentVersion(room.ID)))
+	disabledW := httptest.NewRecorder()
+	handler.ServeHTTP(disabledW, disabledReq)
+	if disabledW.Code != 503 {
+		t.Fatal("disabled upload read", disabledW.Code)
+	}
+	if w = req(member, http.MethodGet, path, "", nil); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), content) {
+		t.Fatal("disabled flag blocked lawful old download", w.Code)
+	}
+	handler = enabledHandler
+
 	page, e := store.MessageHistory(ctx, member.cap.Subject, room.ID, 0, 50)
 	if e != nil || len(page.Messages) != 1 || len(page.Messages[0].Attachments) != 1 || page.Messages[0].Attachments[0].ID != a.ID {
 		t.Fatal("history metadata", e)
@@ -207,17 +304,37 @@ func TestM008MessageAttachmentsHTTPAndACL(t *testing.T) {
 	if e != nil || len(events.Events) != 1 || events.Events[0].Message == nil || len(events.Events[0].Message.Attachments) != 1 {
 		t.Fatal("replay metadata", e)
 	}
+	_, _, hiddenAdmission, e := store.loadAttachment(ctx, hidden.cap, room.ID, result.Message.ID, a.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, _, memberAdmission, e := store.loadAttachment(ctx, member.cap, room.ID, result.Message.ID, a.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = store.confirmAttachmentDelivery(ctx, member.cap, room.ID, result.Message.ID, a.ID, memberAdmission); e != nil {
+		t.Fatal("current delivery denied", e)
+	}
 	if e = store.HideMessage(ctx, hidden.cap, room.ID, result.Message.ID); e != nil {
 		t.Fatal(e)
 	}
 	if w = req(hidden, http.MethodGet, path, "", nil); w.Code != 404 {
 		t.Fatal("hidden download", w.Code)
 	}
+	if e = store.confirmAttachmentDelivery(ctx, hidden.cap, room.ID, result.Message.ID, a.ID, hiddenAdmission); !errors.Is(e, errChannelNotFound) {
+		t.Fatal("hidden late binary delivery allowed", e)
+	}
 	if e = store.ChangeMember(ctx, 1, room.ID, member.cap.Subject, false); e != nil {
 		t.Fatal(e)
 	}
 	if w = req(member, http.MethodGet, path, "", nil); w.Code != 404 {
 		t.Fatal("revoked membership download", w.Code)
+	}
+	if e = store.ChangeMember(ctx, 1, room.ID, member.cap.Subject, true); e != nil {
+		t.Fatal(e)
+	}
+	if e = store.confirmAttachmentDelivery(ctx, member.cap, room.ID, result.Message.ID, a.ID, memberAdmission); !errors.Is(e, errChannelNotFound) {
+		t.Fatal("rejoined stale binary delivery allowed", e)
 	}
 	if _, e = db.Exec(ctx, `INSERT INTO messenger_session_revocations(session_id,account_id,session_epoch) VALUES($1::uuid,$2,$3)`, revoked.cap.SessionID, revoked.cap.Subject, revoked.cap.SessionEpoch); e != nil {
 		t.Fatal(e)
@@ -305,7 +422,11 @@ func TestM008MessageAttachmentsHTTPAndACL(t *testing.T) {
 	}
 	// Failed reserve inside transaction rolls back stream, message and outbox.
 	badInput := MessageInput{ClientMessageID: platform.RandomID(), SchemaVersion: 1, Body: json.RawMessage(`{"type":"doc","content":[{"type":"paragraph"}]}`)}
-	if _, e = store.sendMessageWithAttachments(ctx, owner.cap, owner.ticket, room.ID, badInput, nil, identity, []attachmentUpload{{Filename: "a.txt", ContentType: "text/plain", Data: []byte("x")}}, func() bool { return false }); !errors.Is(e, ErrAttachmentStorage) {
+	badAdmission, e := store.attachmentAdmission(ctx, owner.cap, room.ID, currentVersion(room.ID))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = store.sendMessageWithAttachments(ctx, owner.cap, owner.ticket, room.ID, badInput, nil, identity, []attachmentUpload{{Filename: "a.txt", ContentType: "text/plain", Data: []byte("x")}}, func() bool { return false }, &badAdmission); !errors.Is(e, ErrAttachmentStorage) {
 		t.Fatal("quota/space failure", e)
 	}
 	if e = db.QueryRow(ctx, `SELECT count(*) FROM messenger_messages WHERE client_message_id=$1::uuid`, badInput.ClientMessageID).Scan(&count); e != nil || count != 0 {
@@ -336,7 +457,12 @@ func TestM008MessageAttachmentsHTTPAndACL(t *testing.T) {
 		go func(channel string) {
 			<-start
 			input := MessageInput{ClientMessageID: platform.RandomID(), SchemaVersion: 1, Body: json.RawMessage(`{"type":"doc","content":[{"type":"paragraph"}]}`)}
-			_, err := store.sendMessageWithAttachments(ctx, quotaActor.cap, quotaActor.ticket, channel, input, nil, identity, []attachmentUpload{{Filename: "quota.txt", ContentType: "text/plain", Data: []byte("x")}}, func() bool { return true })
+			admitted, err := store.attachmentAdmission(ctx, quotaActor.cap, channel, 1)
+			if err != nil {
+				results <- err
+				return
+			}
+			_, err = store.sendMessageWithAttachments(ctx, quotaActor.cap, quotaActor.ticket, channel, input, nil, identity, []attachmentUpload{{Filename: "quota.txt", ContentType: "text/plain", Data: []byte("x")}}, func() bool { return true }, &admitted)
 			results <- err
 		}(c)
 	}

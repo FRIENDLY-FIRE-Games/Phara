@@ -172,19 +172,39 @@ func insertAttachments(ctx context.Context, tx pgx.Tx, channel, message string, 
 	}
 	return out, nil
 }
-func (s Store) attachmentAdmission(ctx context.Context, cap platform.Capability, channel string) error {
-	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		if _, err := messageChannelAccess(ctx, tx, cap.Subject, channel, false); err != nil {
+
+// A caller-selected channel revision is checked before reading any body and
+// exact membership lineage is retained across the bounded slow upload. A
+// leave/rejoin or metadata audience change must never replay old file bytes.
+var ErrAttachmentAudienceChanged = errors.New("attachment-audience-changed")
+
+func sameAttachmentAdmission(a, b messageAccess) bool {
+	return a.MembershipID > 0 && a.ChannelVersion > 0 && a.MembershipID == b.MembershipID && a.ChannelVersion == b.ChannelVersion && a.Visibility == b.Visibility && a.JoinedAt.Equal(b.JoinedAt)
+}
+func (s Store) attachmentAdmission(ctx context.Context, cap platform.Capability, channel string, expectedVersion int64) (messageAccess, error) {
+	var admitted messageAccess
+	e := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		access, err := messageChannelAccess(ctx, tx, cap.Subject, channel, false)
+		if err != nil {
 			return err
 		}
-		return s.checkActionSession(ctx, tx, cap)
+		if err = s.checkActionSession(ctx, tx, cap); err != nil {
+			return err
+		}
+		if expectedVersion < 1 || expectedVersion != access.ChannelVersion {
+			return ErrAttachmentAudienceChanged
+		}
+		admitted = access
+		return nil
 	})
+	return admitted, e
 }
-func (s Store) loadAttachment(ctx context.Context, cap platform.Capability, channel, message, id string) (MessageAttachment, []byte, error) {
+func (s Store) loadAttachment(ctx context.Context, cap platform.Capability, channel, message, id string) (MessageAttachment, []byte, messageAccess, error) {
 	var item MessageAttachment
 	var data []byte
+	var admitted messageAccess
 	if !platform.ValidID(id) || cap.ExpiresAt <= time.Now().Unix() {
-		return item, nil, errChannelNotFound
+		return item, nil, messageAccess{}, errChannelNotFound
 	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		access, err := messageChannelAccess(ctx, tx, cap.Subject, channel, false)
@@ -201,13 +221,45 @@ func (s Store) loadAttachment(ctx context.Context, cap platform.Capability, chan
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errChannelNotFound
 		}
+		if err == nil {
+			admitted = access
+		}
 		return err
 	})
 	if err != nil {
-		return MessageAttachment{}, nil, err
+		return MessageAttachment{}, nil, messageAccess{}, err
 	}
 	if item.Size < 1 || item.Size > maxAttachmentFileBytes || len(data) != item.Size || !validAttachmentFilename(item.Filename) || item.ContentType != attachmentContentType(data) || (item.Presentation != "" && (item.Presentation != imagePresentation || (item.ContentType != "image/png" && item.ContentType != "image/jpeg"))) {
-		return MessageAttachment{}, nil, ErrAttachmentStorage
+		return MessageAttachment{}, nil, messageAccess{}, ErrAttachmentStorage
 	}
-	return item, data, nil
+	return item, data, admitted, nil
+}
+
+// Complete the binary-read decision after online identity revalidation. Avoid
+// re-reading payload bytes or retaining a DB lock during network transfer.
+// A hide/delete/rejoin between the first read and this final read is denied.
+func (s Store) confirmAttachmentDelivery(ctx context.Context, cap platform.Capability, channel, message, id string, admitted messageAccess) error {
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		access, e := messageChannelAccess(ctx, tx, cap.Subject, channel, false)
+		if e != nil {
+			return e
+		}
+		if e = s.checkActionSession(ctx, tx, cap); e != nil {
+			return e
+		}
+		if !sameAttachmentAdmission(admitted, access) {
+			return errChannelNotFound
+		}
+		if _, e = actionVisible(ctx, tx, cap.Subject, channel, message, access, false); e != nil {
+			return e
+		}
+		var present bool
+		if e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM messenger_message_attachments WHERE channel_id=$1::uuid AND message_id=$2::uuid AND id=$3::uuid)`, channel, message, id).Scan(&present); e != nil {
+			return e
+		}
+		if !present {
+			return errChannelNotFound
+		}
+		return nil
+	})
 }

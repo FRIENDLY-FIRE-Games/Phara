@@ -112,9 +112,11 @@ func (s Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	contentType, params, typeErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	var input MessageInput
 	var files []attachmentUpload
+	var admitted *messageAccess
 	var err error
 	if typeErr == nil && contentType == "multipart/form-data" {
-		if len(params) != 1 || params["boundary"] == "" {
+		expectedVersion, validVersion := attachmentVersion(r)
+		if len(params) != 1 || params["boundary"] == "" || !validVersion {
 			attachmentError(w, ErrAttachmentInput)
 			return
 		}
@@ -128,10 +130,12 @@ func (s Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		defer s.Hub.ReleaseAttachmentUpload()
 		// Current channel ACL, session and disk headroom before reading any bytes.
-		if err = s.Store.attachmentAdmission(r.Context(), cap, r.PathValue("id")); err != nil {
-			attachmentError(w, err)
+		access, admissionErr := s.Store.attachmentAdmission(r.Context(), cap, r.PathValue("id"), expectedVersion)
+		if admissionErr != nil {
+			attachmentError(w, admissionErr)
 			return
 		}
+		admitted = &access
 		if !s.Attachments() {
 			attachmentError(w, ErrAttachmentStorage)
 			return
@@ -152,7 +156,7 @@ func (s Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		if typeErr != nil || contentType != "application/json" {
+		if typeErr != nil || contentType != "application/json" || len(r.Header.Values(attachmentVersionHeader)) != 0 {
 			response(w, http.StatusUnsupportedMediaType, map[string]string{"error": "json"})
 			return
 		}
@@ -166,7 +170,7 @@ func (s Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, err := s.Store.sendMessageWithAttachments(r.Context(), cap, r.Header.Get("X-Phara-Capability"), r.PathValue("id"), input, s.channelIdentity(), s.Identity, files, s.Attachments)
+	result, err := s.Store.sendMessageWithAttachments(r.Context(), cap, r.Header.Get("X-Phara-Capability"), r.PathValue("id"), input, s.channelIdentity(), s.Identity, files, s.Attachments, admitted)
 	if err != nil {
 		attachmentError(w, err)
 		return

@@ -1,3 +1,4 @@
+import type { Channel } from "./model.js";
 import type { JSONContent } from "@tiptap/core";
 import {validReceiptToken,validSummary,type ReceiptSummary} from "./receipt-model.js";
 import {validAttachments,type MessageAttachment} from "./attachment-model.js";
@@ -9,7 +10,7 @@ export type HistoryPage = {messages:Message[];before?:number;serverCursor:number
 export type EventItem = {eventSeq:number;type:"message.created";message:Message}|{eventSeq:number;type:"receipt.advanced"|"reaction.changed"|"pin.changed"|"message.hidden"|"message.deleted";messageIds:string[]};
 export type EventPage = {events:EventItem[];cursor:number;more:boolean};
 export type EventBatch = EventPage & {type:"events";channelId:string};
-export type Pending = {clientMessageId:string;channelId:string;authorId:number;createdAt:string;body:JSONContent;plainText:string;status:"pending"|"queued"|"failed";error?:string;attempts:number;retryable:boolean;reference?:MessageReferenceInput;threadRootId?:string;files?:readonly File[]};
+export type Pending = {clientMessageId:string;channelId:string;authorId:number;createdAt:string;body:JSONContent;plainText:string;status:"pending"|"queued"|"failed";error?:string;attempts:number;retryable:boolean;reference?:MessageReferenceInput;threadRootId?:string;files?:readonly File[];attachmentAuthority?:Channel};
 export type TimelineItem=Message|Pending;
 export const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const messageID=(item:TimelineItem)=>"id" in item?item.id:"pending:"+item.clientMessageId;
