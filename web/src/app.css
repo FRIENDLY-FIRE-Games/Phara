@@ -1929,6 +1929,10 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 .device-shortcut-row select { width:100%; min-width:0; }
 .device-shortcut-row small { display:block; margin-top:.3rem; }
 @media(max-width:480px){ .device-shortcut-row label { grid-template-columns:minmax(0,1fr); gap:.3rem; } }
+#appearance-import-rows {list-style:none;padding:0;margin:.55rem 0;}
+#appearance-import-rows li {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.45rem;padding:.45rem 0;border-block-end:1px solid var(--edge);}
+#appearance-import-rows li small {grid-column:1/-1;min-width:0;}
+@media(max-width:480px){#appearance-import-rows li{grid-template-columns:minmax(0,1fr);}}
 .shortcut-reference {margin:0;}
 .shortcut-reference > div {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:.65rem;padding:.65rem 0;border-block-end:1px solid var(--edge);min-width:0;}
 .shortcut-reference dt {font-weight:600;}
