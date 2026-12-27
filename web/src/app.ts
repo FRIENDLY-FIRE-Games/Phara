@@ -21,6 +21,7 @@ import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
+import {setupChatPreferences} from "./chat-preferences-settings.js";
 import { setupClientUpdates } from "./client-updates.js";
 import { setupSettingsPages } from "./settings-pages.js";
 import { setupSidebarLayout } from "./sidebar-layout.js";
@@ -133,7 +134,7 @@ function show(view: HTMLElement) {
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     liveSettings.clear();
     settingsPages.clear();
-    shortcutSettings.clear();voicePreferences.clear();personalCLI.clear();
+    shortcutSettings.clear();voicePreferences.clear();personalCLI.clear();chatPreferences.clear();
     profileIdentity.clear();
     sidebarLayout.clear();
     workspace.identity("");workspace.space();
@@ -270,7 +271,11 @@ const profileIdentity = setupProfileIdentity(api,()=>void revalidateSession());
 const shortcutSettings=setupDeviceShortcutSettings(accountPanels.shortcuts);
 const voicePreferences=setupVoicePreferencesSettings(accountPanels.voice,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
 const personalCLI=setupPersonalCLIConnections(accountPanels.security,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onClose:()=>personalCLI.cancel(),onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice")voicePreferences.open();else if(panel==="updates")clientUpdates.openSettings();else personalCLI.open();}});
+const chatPreferences=setupChatPreferences(accountPanels.chat,()=>verifiedSession&&confirmedAccount?{accountId:confirmedAccount,epoch:sessionEpoch}:undefined,async(signal,actor)=>{
+ const response=await fetch("/api/messenger/v1/session",{credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"X-Phara-Account":String(actor)},signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])});
+ if(!response.ok)throw Error("chat-unavailable");return response.json();
+});
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onClose:()=>{personalCLI.cancel();chatPreferences.clear();},onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice")voicePreferences.open();else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else personalCLI.open();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));

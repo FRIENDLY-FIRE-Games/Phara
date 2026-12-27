@@ -9,7 +9,7 @@ const origin="https://launcher-fixture.test",tab="aaaaaaaa-bbbb-cccc-dddd-eeeeee
 const workspaceService={id:"workspace",route:"/",enabled:true,availability:"available",capabilities:["workspace-v1"]};const service={id:"messenger",route:"/messenger/",enabled:true,availability:"available",capabilities:["platform-session-v1","webhook-v1"]};
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
 async function open(accountId,viewport={width:1280,height:850},native=false,updates=false){
-  let mode="disabled",signedIn=true,platformMode="verified",aggregateMode="verified",diagnosticsMode="verified",currentProfile={id:accountId,email:`fixture${accountId}@example.invalid`,displayName:"Fixture",handle:"fixture",avatarRevision:0,version:1};const observed=[],errors=[];let cliRows=[{id:accountId*10,createdAt:"2026-01-01T00:00:00Z",expiresAt:"2027-01-01T00:00:00Z"}],cliDeletions=0;let voiceMode="available",voicePrefs={version:0,ringEnabled:true,doNotDisturb:false,ignoredAccountIds:accountId===7?[99]:[]};
+  let mode="disabled",signedIn=true,platformMode="verified",aggregateMode="verified",diagnosticsMode="verified",chatMode="available",currentProfile={id:accountId,email:`fixture${accountId}@example.invalid`,displayName:"Fixture",handle:"fixture",avatarRevision:0,version:1};const observed=[],errors=[];let cliRows=[{id:accountId*10,createdAt:"2026-01-01T00:00:00Z",expiresAt:"2027-01-01T00:00:00Z"}],cliDeletions=0;let voiceMode="available",voicePrefs={version:0,ringEnabled:true,doNotDisturb:false,ignoredAccountIds:accountId===7?[99]:[]};
   const ctx=await browser.newContext({viewport,serviceWorkers:"block"});
   if(native)await ctx.addInitScript(()=>{window.__contexts=[];window.pharaShell={reportContext(x){window.__contexts.push(x)},onPrepareLeave(){},onSessionInvalidated(){},onCheckUpdates(){},prepareSessionEnd:async()=>true,sessionEnded(){}};});
   if(updates)await ctx.addInitScript(()=>{window.__testUpdateCalls=0;window.pharaNative={getInfo:async()=>({platform:"windows",version:"1.0.2",build:2}),install:async(version,progress)=>{window.__testUpdateCalls++;window.__testUpdateVersion=version;window.__testUpdateProgress=progress;return new Promise(resolve=>window.__testUpdateFinished=resolve);}};});
@@ -62,7 +62,7 @@ async function open(accountId,viewport={width:1280,height:850},native=false,upda
     }
     if(path==="/api/auth/registration")return reply({enabled:false});
     if(path==="/api/content-notifications")return reply({unread:0,notifications:[],items:[]});
-    if(path==="/api/messenger/v1/session")return signedIn?reply({accountId,serverScope:"00000000-0000-4000-8000-000000000010",platformAdmin:accountId===7,capabilities:[]}):reply({error:"messenger-session"},401);
+    if(path==="/api/messenger/v1/session"){if(chatMode==="unavailable")return reply({error:"unavailable"},503);if(request.headers()["x-phara-account"])assert.equal(request.headers()["x-phara-account"],String(accountId));return signedIn?reply({accountId,serverScope:"00000000-0000-4000-8000-000000000010",platformAdmin:accountId===7,capabilities:["durable-chat-v1"]}):reply({error:"messenger-session"},401);}
     if(path==="/api/messenger/v1/voice/preferences"){
       assert.equal(request.headers()["x-phara-account"],String(accountId));if(!signedIn)return reply({error:"auth"},401);
       if(voiceMode==="offline")return reply({error:"unavailable"},503);
@@ -86,7 +86,7 @@ async function open(accountId,viewport={width:1280,height:850},native=false,upda
   assert.equal(await page.locator("#app-rail").isVisible(),false);
   assert.equal(await page.locator('[data-service="workspace"]').isEnabled(),true);
   assert.equal(await page.locator("#service-tiles > button:last-child").getAttribute("data-service"),"system-console");assert.equal(await page.locator('[data-service="system-console"]').isVisible(),accountId===7);
-  return {ctx,page,tile,errors,observed,refresh,ready,mode:next=>{mode=next;},platformMode:next=>{platformMode=next;},aggregateMode:next=>{aggregateMode=next;},diagnosticsMode:next=>{diagnosticsMode=next;},voiceMode:next=>{voiceMode=next;},cliDeletions:()=>cliDeletions,signOut:()=>{signedIn=false;}};
+  return {ctx,page,tile,errors,observed,refresh,ready,mode:next=>{mode=next;},platformMode:next=>{platformMode=next;},aggregateMode:next=>{aggregateMode=next;},diagnosticsMode:next=>{diagnosticsMode=next;},chatMode:next=>{chatMode=next;},voiceMode:next=>{voiceMode=next;},cliDeletions:()=>cliDeletions,signOut:()=>{signedIn=false;}};
 }
 try{
   const updateFixture=await open(7,undefined,true,true);await updateFixture.refresh("available",true);await updateFixture.tile.click();await updateFixture.page.locator("#messenger-shell:not([hidden])").waitFor();
@@ -124,6 +124,9 @@ try{
   assert.equal(await second.page.evaluate(()=>document.documentElement.dataset.theme),"dark");await themePeer.close();
   // No native updater bridge: only the existing manual installer listing; no fabricated install action.
   await first.page.locator("#personal-settings-button").click();await live.locator('[data-section="updates"]').click();await live.locator("#client-update-status").filter({hasText:"Установщики пока не опубликованы"}).waitFor();assert.equal(await live.locator("#client-install-update").isVisible(),false);assert.equal(await live.locator("#client-check-updates").isVisible(),false);await live.locator(".personal-settings-back").click();await live.waitFor({state:"hidden"});assert.equal(first.page.url(),messengerURL);
+  // Workspace and Messenger settings bind the same existing local server/account key.
+  const chatPeer=await first.ctx.newPage();await chatPeer.goto(origin+"/?service=launcher");await chatPeer.locator('[data-service="workspace"]').click();await chatPeer.locator("#spaces-directory:not([hidden])").waitFor();await chatPeer.locator("#personal-settings-button").click();const chatPeerModal=chatPeer.locator("#live-personal-settings");await chatPeerModal.locator('[data-section="chat"]').click();const workspaceEnter=chatPeerModal.locator("#chat-enter-send");await workspaceEnter.uncheck();
+  await first.page.locator("#personal-settings-button").click();await live.locator('[data-section="chat"]').click();const messengerEnter=live.locator("#chat-enter-send");await live.locator("#chat-enter-send:not([disabled])").waitFor();assert.equal(await messengerEnter.isChecked(),false);await chatPeerModal.locator("#chat-enter-reset").click();await first.page.waitForFunction(()=>document.querySelector("#chat-enter-send").checked===true);assert.equal(await workspaceEnter.isChecked(),true);first.chatMode("unavailable");await chatPeerModal.locator('[data-section="profile"]').click();await chatPeerModal.locator('[data-section="chat"]').click();await chatPeerModal.locator("#chat-enter-status").filter({hasText:"недоступны"}).waitFor();assert.equal(await workspaceEnter.isDisabled(),true);first.chatMode("available");await live.locator(".personal-settings-back").click();await live.waitFor({state:"hidden"});await chatPeer.close();
   // Own CLI connections are available without navigating away or exposing tokens.
   await first.page.locator("#personal-settings-button").click();await live.locator('[data-section="security"]').click();
   const connections=live.locator("#cli-connection-list");await connections.locator('[data-connection-id="70"]').waitFor();

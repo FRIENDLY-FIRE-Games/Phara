@@ -70,6 +70,12 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
     </details>
   </section>
 </section>
+<section id="chat-preferences-view" class="standalone-view personal-view" hidden>
+ <div class="view-heading"><div><h1>Отправка сообщений</h1></div></div><section class="surface">
+  <label data-settings-search-description="Отправка сообщения клавишей Enter или перенос строки"><input id="chat-enter-send" type="checkbox" disabled> Enter отправляет сообщение</label>
+  <p class="muted">Ctrl+Enter (Cmd+Enter на Mac) всегда отправляет. В списках и блоках кода Enter сохраняет обычное поведение при редактировании.</p>
+  <p id="chat-enter-status" role="status" class="muted"></p><button id="chat-enter-reset" type="button" class="button-quiet" disabled>Сбросить настройку</button>
+ </section></section>
 <section id="updates-view" class="standalone-view personal-view" hidden><div class="view-heading"><div><h1>Приложения и обновления</h1></div></div><section id="client-updates" class="surface" hidden>
                   <p class="muted">В приложении установка проверяет подписанный пакет; в браузере доступны только опубликованные установщики.</p>
                   <p id="client-update-status" role="status"></p>
@@ -96,16 +102,16 @@ const noticeMarkup = `<aside id="client-update-notice" aria-label="Обновл�
             <button id="client-update-later" type="button" class="button-quiet">Позже</button>
           </div>
         </aside>`;
-export type AccountPanel = "profile"|"appearance"|"shortcuts"|"voice"|"security"|"updates";
+export type AccountPanel = "profile"|"appearance"|"shortcuts"|"voice"|"security"|"updates"|"chat";
 export function installLiveAccountPanels(){
  const template=document.createElement("template");template.innerHTML=panelMarkup;
- const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!,shortcuts=template.content.querySelector<HTMLElement>("#shortcuts-view")!,voice=template.content.querySelector<HTMLElement>("#voice-preferences-view")!,security=template.content.querySelector<HTMLElement>("#security-view")!,updates=template.content.querySelector<HTMLElement>("#updates-view")!;
+ const profile=template.content.querySelector<HTMLElement>("#profile-view")!,appearance=template.content.querySelector<HTMLElement>("#appearance-view")!,shortcuts=template.content.querySelector<HTMLElement>("#shortcuts-view")!,voice=template.content.querySelector<HTMLElement>("#voice-preferences-view")!,security=template.content.querySelector<HTMLElement>("#security-view")!,updates=template.content.querySelector<HTMLElement>("#updates-view")!,chat=template.content.querySelector<HTMLElement>("#chat-preferences-view")!;
  let privateHost:HTMLElement|undefined;
- for(const [id,panel] of [["profile",profile],["appearance",appearance],["shortcuts",shortcuts],["voice",voice],["security",security],["updates",updates]] as const){
+ for(const [id,panel] of [["profile",profile],["appearance",appearance],["shortcuts",shortcuts],["voice",voice],["security",security],["updates",updates],["chat",chat]] as const){
   const slot=document.querySelector<HTMLElement>(`[data-account-panel-slot="${id}"]`);
   if(slot){if(id==="security"||id==="updates")panel.hidden=false;slot.replaceWith(panel);}else{if(!privateHost){privateHost=document.createElement("div");privateHost.hidden=true;document.body.append(privateHost);}privateHost.append(panel);}
  }
- const notice=document.createElement("template");notice.innerHTML=noticeMarkup;document.querySelector("[data-client-update-notice-slot]")!.replaceWith(notice.content);return{profile,appearance,shortcuts,voice,security,updates};
+ const notice=document.createElement("template");notice.innerHTML=noticeMarkup;document.querySelector("[data-client-update-notice-slot]")!.replaceWith(notice.content);return{profile,appearance,shortcuts,voice,security,updates,chat};
 }
 export function paintAccountPanelDetails(email:string,admin:boolean){
  document.querySelector<HTMLElement>("#profile-email")!.textContent=email;
