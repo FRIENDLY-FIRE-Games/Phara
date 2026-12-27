@@ -1,6 +1,7 @@
 import {camera,interaction,panCamera,pointerStart,pointerMove,pointerEnd,worldToScreen,screenToWorld,viewportBounds,zoomCamera,wheelZoom,fitCamera,buildOverview,type Overview,SceneIndex,type WorldObject,type Camera,type Interaction,type Viewport,type Point} from "./geometry.js";
 import type {StructuralBoardClient,Change,View as ClientView} from "./structural-client.js";
 import type {LiveBoardClient} from "./live-client.js";
+import {BoardNavigation,NAV_PAGE,minimapCamera,focusBounds} from "./navigation.js";
 
 // Standalone prototype: only synthetic callers mount this file. No API,
 // credential, network, persistent storage or document HTML. A scoped injected
@@ -54,19 +55,20 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   const top=element("div","visual-board-toolbar"),title=element("strong");title.textContent="Доска";
   const out=element("output","visual-board-status");out.setAttribute("aria-live","polite");
   const minus=button("Уменьшить масштаб","−"),plus=button("Увеличить масштаб","+"),fit=button("Показать всю доску","По размеру");
-  top.append(title,out,minus,plus,fit);
+  const handTool=button("Hand tool","H"),fitSelected=button("Fit selection","F");handTool.setAttribute("aria-pressed","false");fitSelected.disabled=true;top.append(title,out,handTool,minus,plus,fit,fitSelected);
   const creates=client&&!live?[["frame",button("Create frame","Frame")],["sticky",button("Create sticky","Sticky")],["shape",button("Create shape","Shape")]] as const:[];
   const refresh=button("Refresh board","Refresh"),retry=button("Retry board operation","Retry"),reconnect=button("Reconnect board","Reconnect");
   if(client){for(const [,control] of creates)top.append(control);top.append(refresh,retry);if(live)top.append(reconnect);}
   const stage=element("div","visual-board-stage"),surface=element("canvas","visual-board-surface");surface.tabIndex=0;surface.setAttribute("aria-label","Полотно: стрелки перемещение, плюс и минус масштаб, Escape снять выделение");
   const hint=element("p","visual-board-hint");hint.textContent="Пробел + перетаскивание или средняя кнопка — перемещение · Колесо — масштаб · Shift — выделение";
-  const mini=element("canvas","visual-board-minimap");mini.setAttribute("aria-hidden","true");
-  const list=element("details","visual-board-object-panel"),summary=element("summary"),rows=element("div","visual-board-object-list");summary.textContent="Видимые объекты";rows.setAttribute("role","group");rows.setAttribute("aria-label","Видимые объекты доски");list.append(summary,rows);
-  stage.append(surface,mini,list,hint);root.append(top,stage);host.append(root);
+  const mini=element("canvas","visual-board-minimap");mini.setAttribute("aria-hidden","true");const miniControl=button("Navigate minimap","");miniControl.className="visual-board-minimap-control";miniControl.append(mini);
+  const list=element("details","visual-board-object-panel"),summary=element("summary"),rows=element("div","visual-board-object-list"),treeTools=element("div","visual-board-tree-tools"),expandAll=button("Expand all frames","+"),collapseAll=button("Collapse all frames","−"),previousPage=button("Previous tree page","‹"),nextPage=button("Next tree page","›"),treeCount=element("output","visual-board-tree-count");summary.textContent="Объекты";rows.setAttribute("role","tree");rows.setAttribute("aria-label","Board object tree");treeCount.setAttribute("aria-live","polite");treeTools.append(expandAll,collapseAll,previousPage,nextPage,treeCount);list.append(summary,treeTools,rows);
+  stage.append(surface,miniControl,list,hint);root.append(top,stage);host.append(root);
   const mainCtx=surface.getContext("2d"),miniCtx=mini.getContext("2d");if(!mainCtx||!miniCtx){root.remove();throw Error("Canvas2D unavailable");}
   let extent=scene.extent(),map=buildOverview(scene,{width:MINI_WIDTH,height:MINI_HEIGHT},COLS,ROWS);const labels=new Map<string,string>(),abort=new AbortController();
   if(options.labels&&extent)for(const o of scene.query(extent).items)labels.set(o.id,textLabel(options.labels.get(o.id),o.kind));
-  let v:Viewport={width:1,height:1},state:Interaction=interaction(options.initialCamera??camera()),initialFit=!options.initialCamera,disposed=false,space=false,frame=0,lastKeys="",lastVisible:readonly WorldObject[]=[];
+  let v:Viewport={width:1,height:1},state:Interaction=interaction(options.initialCamera??camera()),initialFit=!options.initialCamera,disposed=false,space=false,hand=false,frame=0,lastKeys="",lastSelection="";
+  const navigation=new BoardNavigation(scene);
   let stats={visible:0,drawn:0,tested:0,visited:0};
   type Drag={pointerId:number;start:Point;last:Point;ids:readonly string[];dirty:boolean;preview?:SceneIndex;resize?:boolean;granted:boolean};
   let drag:Drag|undefined;
@@ -77,21 +79,25 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   function resizeHandle(o:WorldObject,c=state.camera){return worldToScreen(c,v,{x:o.x+o.width*Math.cos(o.angle)-o.height*Math.sin(o.angle),y:o.y+o.width*Math.sin(o.angle)+o.height*Math.cos(o.angle)});}
   let cursor:Point|undefined;const publish=()=>live?.setPresence(cursor,state.selected);
   const label=(o:WorldObject)=>labels.get(o.id)??o.kind;
-  function updateList(){
-    if(!list.open)return;
-    const shown=lastVisible.slice(0,80),key=JSON.stringify([shown.map(o=>o.id),state.selected]);if(key===lastKeys)return;lastKeys=key;
-    const active=(document.activeElement as HTMLElement|null)?.dataset.boardObject;
-    const fragment=document.createDocumentFragment();for(const o of shown){const b=button(label(o),label(o));b.dataset.boardObject=o.id;b.setAttribute("aria-pressed",String(state.selected.includes(o.id)));fragment.append(b);}
-    if(lastVisible.length>shown.length){const more=element("p");more.textContent=`Ещё ${lastVisible.length-shown.length} объектов: приблизьте нужную область.`;fragment.append(more);}
-    // Preserve focus on the same visible object when selection/viewport changes.
-    rows.replaceChildren(fragment);if(active)(Array.from(rows.querySelectorAll<HTMLButtonElement>("button")).find(b=>b.dataset.boardObject===active)??summary).focus({preventScroll:true});
+  function updateList(focus=false){
+    fitSelected.disabled=state.selected.length===0;miniControl.disabled=!map;
+    if(!list.open)return;const primary=state.selected[0]??"";if(primary!==lastSelection){lastSelection=primary;if(primary)navigation.reveal(primary);}
+    const view=navigation.snapshot(),key=JSON.stringify([view.revision,state.selected]);if(key===lastKeys&&!focus)return;lastKeys=key;
+    const active=(document.activeElement as HTMLElement|null)?.dataset.boardObject,fragment=document.createDocumentFragment(),selected=new Set(state.selected);
+    for(const row of view.rows){const o=scene.get(row.id);if(!o)continue;const b=button(label(o),label(o));b.dataset.boardObject=o.id;b.setAttribute("role","treeitem");b.setAttribute("aria-level",String(row.level));b.setAttribute("aria-posinset",String(row.position));b.setAttribute("aria-setsize",String(row.setSize));b.setAttribute("aria-selected",String(selected.has(o.id)));b.tabIndex=row.id===view.active?0:-1;b.style.setProperty("--tree-indent",String(row.level-1));if(row.expanded!==undefined){b.setAttribute("aria-expanded",String(row.expanded));const marker=element("span","visual-board-tree-arrow");marker.textContent=row.expanded?"▾":"▸";marker.dataset.treeToggle="1";marker.setAttribute("aria-hidden","true");b.prepend(marker);}fragment.append(b);}
+    rows.replaceChildren(fragment);previousPage.disabled=view.offset===0;nextPage.disabled=view.offset+NAV_PAGE>=view.total;expandAll.disabled=view.total===0;collapseAll.disabled=view.total===0;treeCount.textContent=view.total?`${view.offset+1}–${Math.min(view.offset+NAV_PAGE,view.total)} / ${view.total}`:"0";
+    if(focus||active){const buttons=Array.from(rows.querySelectorAll<HTMLButtonElement>("button")),target=buttons.find(b=>b.dataset.boardObject===(focus?view.active:active))??buttons.find(b=>b.dataset.boardObject===view.active)??summary;target.focus({preventScroll:true});
+      // Scroll only the bounded object panel, never the outer workspace/canvas.
+      if(target!==summary){const row=target.getBoundingClientRect(),panel=list.getBoundingClientRect(),tools=treeTools.getBoundingClientRect(),top=Math.max(panel.top,tools.bottom);if(row.top<top)list.scrollTop-=top-row.top;else if(row.bottom>panel.bottom)list.scrollTop+=row.bottom-panel.bottom;}}
+
   }
+  function goTo(id:string){const o=scene.get(id);if(!o)return;endDrag();end();navigation.focus(id);state={...state,selected:[id],camera:camera({x:(o.bounds.minX+o.bounds.maxX)/2,y:(o.bounds.minY+o.bounds.maxY)/2},state.camera.scale)};publish();schedule();}
   function paint(){
     frame=0;if(disposed)return;
     const rect=surface.getBoundingClientRect();if(rect.width<1||rect.height<1)return;
     v={width:rect.width,height:rect.height};if(initialFit){state=interaction(fitCamera(extent,v));initialFit=false;}
     const backing=setBacking(surface,v),p=palette(root);mainCtx!.setTransform(backing.x,0,0,backing.y,0,0);mainCtx!.fillStyle=p.background;mainCtx!.fillRect(0,0,v.width,v.height);
-    updateDragPreview();const culled=(drag?.preview??scene).visible(state.camera,v),selected=new Set(state.selected);lastVisible=culled.items;
+    updateDragPreview();const culled=(drag?.preview??scene).visible(state.camera,v),selected=new Set(state.selected);
     for(const o of culled.items)drawObject(mainCtx!,o,state.camera,v,label(o),p);
     // Overlay last so a selected frame is outlined even below its children.
     for(const o of culled.items){if(!selected.has(o.id))continue;const origin=worldToScreen(state.camera,v,o);mainCtx!.save();mainCtx!.translate(origin.x,origin.y);mainCtx!.rotate(o.angle);mainCtx!.strokeStyle=p.accent;mainCtx!.lineWidth=2;mainCtx!.strokeRect(0,0,o.width*state.camera.scale,o.height*state.camera.scale);mainCtx!.restore();}
@@ -106,7 +112,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     stats={visible:culled.items.length,drawn:culled.items.length,tested:culled.testedObjects,visited:culled.visitedNodes};
     drawMinimap(miniCtx!,mini,map,state.camera,v,p);
     const status=`${Math.round(state.camera.scale*100)}% · Выбрано: ${state.selected.length}`;const display=live?`${status} · ${client!.snapshot().status} · ${live.snapshot().status} · ${live.snapshot().lease}`:client?`${status} · ${client.snapshot().status}`:status;if(out.textContent!==display)out.textContent=display;
-    surface.classList.toggle("is-panning",Boolean(state.pan||drag));updateList();
+    surface.classList.toggle("is-panning",Boolean(state.pan||drag));surface.classList.toggle("is-hand",hand||space);updateList();
   }
   function schedule(){if(!disposed&&!frame)frame=requestAnimationFrame(paint);}
   function inputFrame(event:MouseEvent):{point:Point;viewport:Viewport}|undefined{
@@ -129,18 +135,18 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   function clientChanged(next:ClientView){
     updateControls();
     // Clear captures and any previous scope pixels immediately on revoke/load.
-    if(!next.scene){endDrag();end();state=interaction(state.camera);labels.clear();rows.replaceChildren();lastKeys="";lastVisible=[];for(const [ctx,canvas] of [[mainCtx!,surface],[miniCtx!,mini]] as const){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);} }
+    if(!next.scene){endDrag();end();state=interaction(state.camera);labels.clear();rows.replaceChildren();treeCount.textContent="0";lastKeys="";lastSelection="";for(const [ctx,canvas] of [[mainCtx!,surface],[miniCtx!,mini]] as const){ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);} }
     const newScene=next.scene??emptyScene;
-    if(newScene!==scene){endDrag();scene=newScene;extent=scene.extent();map=buildOverview(scene,{width:MINI_WIDTH,height:MINI_HEIGHT},COLS,ROWS);state={...state,selected:state.selected.filter(id=>scene.get(id)!==undefined)};}
+    if(newScene!==scene){endDrag();scene=newScene;navigation.replace(scene,!next.scene);lastKeys="";extent=scene.extent();map=buildOverview(scene,{width:MINI_WIDTH,height:MINI_HEIGHT},COLS,ROWS);state={...state,selected:state.selected.filter(id=>scene.get(id)!==undefined)};}
     schedule();
   }
   const listener={signal:abort.signal};
   surface.addEventListener("pointerdown",e=>{
     if(drag)return;const input=inputFrame(e);if(!input)return;v=input.viewport;
-    const previous=state,editable=client?.canEdit&&(!live||live.canStart)&&e.button===0&&!space&&!e.shiftKey;
+    const previous=state,editable=client?.canEdit&&(!live||live.canStart)&&e.button===0&&!space&&!hand&&!e.shiftKey;
     const selectedObject=live&&editable&&previous.selected.length===1?scene.get(previous.selected[0]):undefined,handle=selectedObject?resizeHandle(selectedObject):undefined,resize=!!handle&&Math.hypot(input.point.x-handle.x,input.point.y-handle.y)<=10;
     const hit=editable?(resize?selectedObject:scene.hit(state.camera,v,input.point)):undefined;
-    state=pointerStart(state,scene,v,{pointerId:e.pointerId,button:e.button,point:input.point,space,shift:e.shiftKey});if(state===previous&&!resize)return;
+    state=pointerStart(state,scene,v,{pointerId:e.pointerId,button:e.button,point:input.point,space:space||hand,shift:e.shiftKey});if(state===previous&&!resize)return;
     if(hit&&!state.pan){if(previous.selected.includes(hit.id))state={...state,selected:previous.selected};const gesture:Drag={pointerId:e.pointerId,start:{x:e.clientX,y:e.clientY},last:{x:e.clientX,y:e.clientY},ids:[...state.selected],dirty:false,resize,granted:!live};drag=gesture;if(live)void live.beginTransform(gesture.ids).then(ok=>{if(drag!==gesture)return;if(!ok){endDrag(gesture.pointerId);return;}gesture.granted=true;gesture.dirty=true;schedule();});}
     cursor=screenToWorld(state.camera,v,input.point);publish();
     e.preventDefault();surface.focus({preventScroll:true});
@@ -155,30 +161,39 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   surface.addEventListener("wheel",e=>{endDrag();const input=inputFrame(e);if(!input)return;e.preventDefault();v=input.viewport;state={...state,camera:wheelZoom(state.camera,v,input.point,e.deltaY,e.deltaMode as 0|1|2)};schedule();},{signal:abort.signal,passive:false});
   function zoom(factor:number){endDrag();state={...state,camera:zoomCamera(state.camera,v,{x:v.width/2,y:v.height/2},state.camera.scale*factor)};schedule();}
   function fitAll(){endDrag();end();state={...state,camera:fitCamera(extent,v)};schedule();}
+  function fitCurrentSelection(){const bounds=focusBounds(scene,state.selected);if(!bounds)return;endDrag();end();state={...state,camera:fitCamera(bounds,v)};schedule();}
+  function setHand(value:boolean){endDrag();end();hand=value;handTool.setAttribute("aria-pressed",String(hand));schedule();}
+  function navigateMini(event:MouseEvent){if(!map)return;endDrag();end();const rect=mini.getBoundingClientRect();if(rect.width<1||rect.height<1)return;const relative=event.detail===0?{x:.5,y:.5}:{x:(event.clientX-rect.left)/rect.width,y:(event.clientY-rect.top)/rect.height};state={...state,camera:minimapCamera(state.camera,map,relative)};schedule();}
+  miniControl.addEventListener("click",navigateMini,listener);miniControl.addEventListener("keydown",e=>{if(!map||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();endDrag();end();state={...state,camera:panCamera(state.camera,{x:e.key==="ArrowLeft"?60:e.key==="ArrowRight"?-60:0,y:e.key==="ArrowUp"?60:e.key==="ArrowDown"?-60:0})};schedule();},listener);
   surface.addEventListener("keydown",e=>{
     if(e.altKey||e.ctrlKey||e.metaKey)return;
     const step=e.shiftKey?160:60;
-    if(e.code==="Space"){endDrag();space=true;e.preventDefault();return;}
+    if(e.code==="Space"){endDrag();space=true;schedule();e.preventDefault();return;}
     if(e.key==="+"||e.key==="=")zoom(1.25);
     else if(e.key==="-")zoom(1/1.25);
     else if(e.key==="0")fitAll();
+    else if(e.key.toLowerCase()==="f")fitCurrentSelection();
+    else if(e.key.toLowerCase()==="h")setHand(true);
+    else if(e.key.toLowerCase()==="v")setHand(false);
     else if(e.key==="Escape"){endDrag();end();state={...state,selected:[]};publish();schedule();}
     else if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)){
       endDrag();state={...state,camera:panCamera(state.camera,{x:e.key==="ArrowLeft"?step:e.key==="ArrowRight"?-step:0,y:e.key==="ArrowUp"?step:e.key==="ArrowDown"?-step:0})};schedule();
     }else return;
     e.preventDefault();
   },listener);
-  surface.addEventListener("keyup",e=>{if(e.code==="Space"){space=false;e.preventDefault();}},listener);
-  surface.addEventListener("blur",()=>{space=false;endDrag();end();},listener);
-  minus.addEventListener("click",()=>zoom(1/1.25),listener);plus.addEventListener("click",()=>zoom(1.25),listener);fit.addEventListener("click",fitAll,listener);
+  surface.addEventListener("keyup",e=>{if(e.code==="Space"){space=false;schedule();e.preventDefault();}},listener);
+  surface.addEventListener("blur",()=>{space=false;endDrag();end();schedule();},listener);
+  minus.addEventListener("click",()=>zoom(1/1.25),listener);plus.addEventListener("click",()=>zoom(1.25),listener);fit.addEventListener("click",fitAll,listener);fitSelected.addEventListener("click",fitCurrentSelection,listener);handTool.addEventListener("click",()=>setHand(!hand),listener);
   list.addEventListener("toggle",()=>{lastKeys="";schedule();},listener);
-  rows.addEventListener("click",e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>("button[data-board-object]");const id=b?.dataset.boardObject;if(!id||!scene.get(id))return;state={...state,selected:[id]};publish();schedule();},listener);
+  rows.addEventListener("click",e=>{const target=e.target as HTMLElement,b=target.closest<HTMLButtonElement>("button[data-board-object]"),id=b?.dataset.boardObject;if(!id||!scene.get(id))return;if(target.dataset.treeToggle){navigation.toggle(id);updateList(true);}else{goTo(id);updateList(true);}},listener);
+  rows.addEventListener("keydown",e=>{const id=(e.target as HTMLElement).dataset.boardObject;if(!id)return;navigation.focus(id);switch(e.key){case "ArrowUp":navigation.step(-1);break;case "ArrowDown":navigation.step(1);break;case "Home":navigation.first();break;case "End":navigation.last();break;case "ArrowRight":navigation.right();break;case "ArrowLeft":navigation.left();break;case "Enter":case " ":goTo(id);break;default:return;}e.preventDefault();updateList(true);},listener);
+  expandAll.addEventListener("click",()=>{navigation.expandAll();updateList();},listener);collapseAll.addEventListener("click",()=>{navigation.collapseAll();updateList();},listener);previousPage.addEventListener("click",()=>{navigation.page(-1);updateList(true);},listener);nextPage.addEventListener("click",()=>{navigation.page(1);updateList(true);},listener);
   const unsubscribe=client?.subscribe(clientChanged),unsubscribeLive=live?.subscribe(next=>{if(drag&&(next.status!=="connected"||drag.granted&&next.lease!=="held"))endDrag();updateControls();schedule();});updateControls();
   for(const [kind,control] of creates)control.addEventListener("click",()=>{if(!client?.canEdit)return;endDrag();const selected=state.selected.length===1?scene.get(state.selected[0]):undefined,parent=selected&&(selected.kind==="frame"||selected.kind==="group")?selected.id:undefined;try{const change=client.createAt(kind,state.camera.center,parent);const pending=client.apply([change]);if(client.snapshot().scene?.get(change.id))state={...state,selected:[change.id]};schedule();void pending;}catch{/* invalid candidate */}},listener);
   refresh.addEventListener("click",()=>{endDrag();void client?.load();},listener);retry.addEventListener("click",()=>{if(live)void live.retry();else void client?.retry();},listener);reconnect.addEventListener("click",()=>{if(live)void live.connect();},listener);
   const observer=new ResizeObserver(schedule);observer.observe(stage);schedule();
   return {
-    snapshot:()=>({camera:structuredClone(state.camera),selected:[...state.selected],pan:state.pan?.pointerId,drag:drag?.pointerId,clientStatus:client?.snapshot().status,live:live?.snapshot(),viewport:{...v},stats:{...stats}}),
+    snapshot:()=>({camera:structuredClone(state.camera),selected:[...state.selected],pan:state.pan?.pointerId,drag:drag?.pointerId,clientStatus:client?.snapshot().status,live:live?.snapshot(),hand,tree:navigation.snapshot(),viewport:{...v},stats:{...stats}}),
     dispose(){if(disposed)return;endDrag();end();disposed=true;unsubscribe?.();unsubscribeLive?.();if(live)live.revoke();else client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
   };
 }

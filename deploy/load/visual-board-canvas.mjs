@@ -72,9 +72,9 @@ try{
  const priorMini=await miniPixels();
  await clickWorld(4);state=await snap();assert.deepEqual(state.selected,[await page.evaluate(()=>window.fixture.leaf)]);
  const panel=page.locator(".visual-board-object-panel");await panel.locator("summary").click();await waitPaint();
- const hostile=await page.evaluate(()=>window.fixture.hostile);const literal=page.getByRole("button",{name:hostile,exact:true});assert.equal(await literal.getAttribute("aria-pressed"),"true");assert.equal(await literal.textContent(),hostile);
+ const hostile=await page.evaluate(()=>window.fixture.hostile);const literal=page.getByRole("treeitem",{name:hostile,exact:true});assert.equal(await literal.getAttribute("aria-selected"),"true");assert.equal(await literal.textContent(),hostile);
  assert.equal(await page.locator(".visual-board-prototype img,.visual-board-prototype script").count(),0);assert.equal(await page.evaluate(()=>window.__boardPwned),undefined);
- assert.equal(await page.getByRole("button",{name:"Outer frame",exact:true}).count(),1);assert.equal(await page.getByRole("button",{name:"Nested frame",exact:true}).count(),1);
+ assert.equal(await page.getByRole("treeitem",{name:"Outer frame",exact:true}).count(),1);assert.equal(await page.getByRole("treeitem",{name:"Nested frame",exact:true}).count(),1);
  await panel.locator("summary").click();await canvas.focus();
  const box=await canvas.boundingBox(),x=box.x+box.width*.55,y=box.y+box.height*.48;
  const before=(await snap()).camera;await page.mouse.move(x,y);await page.mouse.down({button:"middle"});await page.mouse.move(x+92,y+24,{steps:4});
@@ -108,6 +108,20 @@ try{
  console.log(`Trusted wheel anchor PASS (error ${errorX.toExponential(2)}, ${errorY.toExponential(2)} world units)`);
  await canvas.focus();const startX=zoomed.camera.center.x;await page.keyboard.press("ArrowRight");await waitPaint();assert.ok((await snap()).camera.center.x>startX);
  await page.keyboard.press("Escape");await waitPaint();assert.deepEqual((await snap()).selected,[]);
+ // Full nested tree is independent of viewport, bounded to one page and
+ // accessible by roving tree focus/expand/collapse. Center and F zoom selection.
+ await panel.locator("summary").click();await waitPaint();const outer=page.getByRole("treeitem",{name:"Outer frame",exact:true}),nested=page.getByRole("treeitem",{name:"Nested frame",exact:true});
+ assert.equal(await outer.getAttribute("aria-level"),"1");assert.equal(await nested.getAttribute("aria-level"),"2");assert.equal(await literal.getAttribute("aria-level"),"3");
+ await literal.focus();await page.keyboard.press("ArrowLeft");assert.equal(await nested.evaluate(el=>document.activeElement===el),true);await page.keyboard.press("ArrowLeft");assert.equal(await nested.getAttribute("aria-expanded"),"false");assert.equal(await literal.count(),0);await page.keyboard.press("ArrowRight");assert.equal(await nested.getAttribute("aria-expanded"),"true");await page.keyboard.press("ArrowRight");assert.equal(await literal.evaluate(el=>document.activeElement===el),true);await page.keyboard.press("Enter");await waitPaint();assert.deepEqual((await snap()).selected,[await page.evaluate(()=>window.fixture.leaf)]);
+ await page.getByRole("button",{name:"Collapse all frames"}).click();assert.equal(await outer.getAttribute("aria-expanded"),"false");assert.equal(await nested.count(),0);await page.getByRole("button",{name:"Expand all frames"}).click();assert.equal(await nested.count(),1);assert.ok(await panel.getByRole("treeitem").count()<=64);
+ await page.getByRole("button",{name:"Next tree page"}).click();assert.equal((await snap()).tree.offset,64);assert.ok(await panel.getByRole("treeitem").count()<=64);await page.keyboard.press("End");assert.equal((await snap()).tree.total,10000);assert.ok(await panel.getByRole("treeitem").count()<=64);await page.keyboard.press("Home");assert.equal((await snap()).tree.offset,0);await nested.click();await waitPaint();const centered=await snap();assert.ok(Math.abs(centered.camera.center.x-(-75))<1e-6&&Math.abs(centered.camera.center.y-(-10))<1e-6,"tree selection centers nested frame");
+ assert.equal(await page.getByRole("button",{name:"Fit selection"}).isDisabled(),false);await canvas.focus();await page.keyboard.press("f");await waitPaint();const fittedSelection=await snap();assert.ok(fittedSelection.camera.scale>centered.camera.scale);await page.getByRole("button",{name:"Fit selection"}).click();await waitPaint();assert.equal((await snap()).camera.scale,fittedSelection.camera.scale);
+ await panel.locator("summary").click();const minimapControl=page.getByRole("button",{name:"Navigate minimap"});const minimapBox=await mini.boundingBox();await page.mouse.click(minimapBox.x+minimapBox.width*.8,minimapBox.y+minimapBox.height*.75);await waitPaint();const miniMoved=await snap();assert.ok(miniMoved.camera.center.x>1000&&miniMoved.camera.center.y>1000);assert.equal(miniMoved.camera.scale,fittedSelection.camera.scale);
+ await minimapControl.focus();await page.keyboard.press("ArrowRight");await waitPaint();assert.ok((await snap()).camera.center.x>miniMoved.camera.center.x);
+ // Persistent hand tool uses captured LMB, V restores selection mode; existing
+ // middle/Space drags and actual wheel anchor assertions remain intact.
+ await canvas.focus();await page.keyboard.press("h");assert.equal((await snap()).hand,true);const handBefore=await snap();await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+48,y+24,{steps:2});assert.ok(Number.isInteger((await snap()).pan));await page.mouse.up();await waitPaint();const handAfter=await snap();assert.ok(Math.abs((handBefore.camera.center.x-handAfter.camera.center.x)*handBefore.camera.scale-48)<1);await page.keyboard.press("v");assert.equal((await snap()).hand,false);
+ console.log("Visual board nested tree/accessibility/minimap navigation/hand tool PASS");
  // Dispose with an actual capture still active. The detached surface must no
  // longer capture, and observer/listeners/root must be removed.
  await page.mouse.move(x,y);await page.mouse.down({button:"middle"});await page.mouse.move(x+10,y);const unmountId=(await snap()).pan;assert.ok(Number.isInteger(unmountId));

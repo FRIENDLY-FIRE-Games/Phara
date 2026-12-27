@@ -394,3 +394,36 @@ resize-handle movement, denied contention, exact receipt retry and revoke during
 capture. Neither test claims a real authenticated HTTP browser or WebSocket;
 actual server-side synthetic HTTP/PG proof is the previous stage. Production
 routes, migrations, collaborative text, source task content and cache remain OFF.
+
+
+### Standalone board navigation and minimap
+
+`web/src/visual-board/navigation.ts` and the existing unregistered Canvas2D
+prototype provide an actual nested frame/group/object tree independent of the
+current viewport. Expand/collapse one subtree or all, reveal selected object's
+ancestors, select and center any reachable tree item (including offscreen),
+and retain the nearest visible ancestor as focus after collapse. The tree
+flattens the already-validated scene only on hierarchy/expansion change,
+retains same-scene expanded IDs, and clears on scope revoke/new empty scene.
+A fixed 64-row page (previous/next) keeps DOM bounded even at 10k entities;
+roving treeitem tabindex, ARIA level/setsize/posinset/expanded/selected,
+Up/Down, Home/End, Left/Right for collapse/child navigation and Enter/Space
+for selection use actual state, not labels or DOM as authority. Only the tree
+collapses; it does not hide canvas objects or remove them from collaboration.
+No persisted preference or fake settings in this draft.
+
+The existing minimap grid becomes an accessible button: click maps the actual
+canvas-relative location to overview world coordinates, clamps at supported
+world bounds, and centers without changing zoom; arrows pan and Enter centers.
+Wheel zoom remains cursor-anchored, +/- controls, 0/fit-all existing, F/fit
+selection added, H persistent hand tool and V selection mode coexist with
+Space+LMB and middle-button captured pan, Shift selection and Escape clear.
+Navigation cancels any in-progress leased transform before changing camera;
+no tree/minimap operation moves a board object. Peer redraw does not rebuild
+the tree or spatial index. No new runtime import, routes, migration, network,
+private task content or production enable. Pure tests cover nested reveal and
+collapse, 10k bounded page and focus navigation, scope clear and minimap
+coordinate mapping/selection bounds. Hosted synthetic browser fixture exercises
+actual tree roles/keyboard/collapse/expand/page, centering/fit, minimap click
+and keyboard, persistent hand capture alongside existing 10k culling, wheel
+anchor and live lease/resize/revoke; not run on the user PC.
