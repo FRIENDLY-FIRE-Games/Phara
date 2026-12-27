@@ -2,7 +2,7 @@ name: Phara Windows client CI
 on:
   pull_request:
     branches: [main]
-    paths: ['clients/desktop/**', 'web/src/phara-icon.svg', '.github/workflows/native-windows-ci.yml']
+    paths: ['clients/desktop/**', 'web/**', '.github/workflows/native-windows-ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,9 +43,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'desktop smoke failed' }
           node clients/desktop/desktop-update-smoke.cjs
           if ($LASTEXITCODE -ne 0) { throw 'desktop updater smoke failed' }
+      - name: Build exact local UI and verify isolated bundled Electron runtime
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'web dependency install failed' }
+          npm --prefix web run build
+          if ($LASTEXITCODE -ne 0) { throw 'web build failed' }
+          node web/stage-native-ui.mjs desktop
+          if ($LASTEXITCODE -ne 0) { throw 'local UI staging failed' }
+          node clients/desktop/api-only-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'bundled workspace and messenger smoke failed' }
+          node clients/desktop/desktop-native-ui-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'bundled transport smoke failed' }
       - name: Assemble test-only Windows installer (ephemeral key)
         shell: pwsh
         run: |
+          $env:PHARA_BUNDLED_UI = '1'
           $env:PHARA_RELEASE_PUBLIC_KEY = node -e "process.stdout.write(require('node:crypto').generateKeyPairSync('rsa',{modulusLength:2048}).publicKey.export({format:'der',type:'spki'}).toString('base64'))"
           if ($env:RUNNER_ENVIRONMENT -eq 'self-hosted') {
             pwsh -NoLogo -NoProfile -NonInteractive -File clients/desktop/self-hosted-windows.ps1 -Action package
@@ -57,4 +72,7 @@ jobs:
           if ($installer.Length -lt 1000000) { throw 'invalid installer size' }
           $app = Get-Item clients/desktop/dist/win-unpacked/Phara.exe
           if ($app.VersionInfo.ProductName -ne 'Phara') { throw 'wrong product name' }
+          $archive = 'clients/desktop/dist/win-unpacked/resources/app.asar'
+          node -e "const asar=require('./clients/desktop/node_modules/@electron/asar'); const fs=require('node:fs'); const p=process.argv[1]; const mode=JSON.parse(asar.extractFile(p,'build/native-ui-mode.json')); if(mode.bundled!==true)throw Error('bundled mode missing');const m=JSON.parse(asar.extractFile(p,'build/native-ui/manifest.json'));if(m.assets.length!==23)throw Error('bundle missing');for(const a of m.assets){const b=asar.extractFile(p,'build/native-ui/'+a.file);if(require('node:crypto').createHash('sha256').update(b).digest('hex')!==a.sha256)throw Error('packaged UI asset mismatch')}" $archive
+          if ($LASTEXITCODE -ne 0) { throw 'packaged native UI verification failed' }
           Get-FileHash $installer.FullName -Algorithm SHA256

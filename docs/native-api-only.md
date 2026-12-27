@@ -7,9 +7,9 @@ remain essential: not serving HTML is not an authentication boundary, and any
 HTTP client can still send API requests. A public source repository is separate
 from the security of the deployed environment.
 
-## Candidate build and trust boundary
+## Stage 1: candidate build and trust boundary
 
-* Keep the existing web-serving image and `PHARA_WEB_ENABLED=1` during migration.
+* Keep the existing web-serving image throughout stage 1. Stage 1 changes only the native clients, shared UI and hosted test/release packaging. Existing installed clients and browsers continue to work.
 * In a clean, trusted release checkout, perform the normal pinned web build
   (`npm ci --ignore-scripts` and normal reviewed build steps in `web/`). Stage only
   the explicit 23 compiled UI assets with `node web/stage-native-ui.mjs desktop`
@@ -27,6 +27,7 @@ from the security of the deployed environment.
   credentials. The ordinary remote-UI APK remains minSdk 26. Do not cut over until
   the supported API 26/27 migration is resolved or the support policy is explicitly
   changed and affected clients have a migration path.
+* Hosted test-only Windows and Android CI compile the exact web bundle and verify packaged resources without production secrets. The existing separate protected Android signing job is unchanged. Release preparation snapshots the public repository variable `PHARA_BUNDLED_UI_RELEASE` (default `0`, only `0` or `1` accepted) once for both platforms. Leave it at `0` until the signed-package and supported Android migration gates are accepted; do not revert it to `0` after API-only server cutover.
 * Browser navigation in the native client permits only `/` and `/messenger/` at
   the exact chosen HTTPS origin; static assets come from the packaged bundle.
   Electron's per-server HTTPS handler forwards only same-origin API requests,
@@ -47,7 +48,7 @@ from the security of the deployed environment.
   Desktop CLI: use `phara login --no-browser`, paste the printed approval link
   in the selected server's native Account Settings CLI/API authorization form,
   confirm, then explicitly open the verified local CLI callback on that desktop.
-  Do not publish a GUI-less cutover until this and email recovery work in real
+  For ordinary document, space and channel links, open a new native launcher tab and paste the full selected-server HTTPS link into “Открыть ссылку Phara”. Only exact known routes and bounded IDs are accepted; the current native tab identifier wins, and activation/CLI tokens are excluded. This does not register an OS deep-link protocol. Do not publish a GUI-less cutover until this and email recovery work in real
   signed clients. CLI/API token auth and MCP remain available.
 
 ## Release and rollback gates
@@ -75,7 +76,7 @@ from the security of the deployed environment.
    clients depend on the web UI even to access update controls. Publish a verified
    first-install channel (e.g. GitHub Releases) and clearly announce a migration
    window. Check legacy service-worker cache behavior on previously used browsers.
-4. After the native rollout and all gates, set `PHARA_WEB_ENABLED=0` on transition
+4. **Stage 2 (separate server PR only after stage 1 signed release/device acceptance):** after the native rollout and all gates, set `PHARA_WEB_ENABLED=0` on transition
    image for a reversible switch; check public root blank, static paths 404,
    readiness, API and release endpoints, WebSockets and real native clients.
    Separately build `docker build --target api-only ...` (equivalent audited CI
@@ -102,13 +103,13 @@ from the security of the deployed environment.
   remote root/HTML/JS/CSS requests, strict same-origin login Origin and Set-Cookie
   session, valid/foreign activation-link handling, authenticated 2 MiB range bytes,
   denied redirect without target request, WSS Origin/cookie, denied foreign-port
-  HTTP/WSS, distinct session cookies, remote executable fallback blocked. Real
+  HTTP/WSS, distinct session cookies, blank-root and existing web-serving peer compatibility, remote executable fallback blocked. Actual bundled text messenger channel composer and confirmed message POST/render exercised with synthetic API; supplemental real Electron transport smoke covers multipart upload and same-origin download as well. Real
   Chromium omits the Origin header on the intercepted protocol Request; the
   adapter restores it exclusively from the exact selected browser-owned
   initiatorOrigin, denying unsafe requests with absent, opaque, foreign, or
   conflicting origin and non-CORS mode. No server CSRF relaxation.
+* Local Java 17 compilation against cached Android API36 and two JVM path/origin tests passed; not an APK or WebView device test.
 * Signed client package builds, actual installed-app update/rollback, Android
   WebView/device integration, real servers and production migration have not yet
-  been verified. CI release configuration is intentionally
-  not switched by this candidate. This is a safe staged engineering change, not a
+  been verified. The release packaging is opt-in only; no server or repository variable is changed. This is a safe staged engineering change, not a
   claim of complete migration or of public repository readiness.

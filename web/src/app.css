@@ -1813,3 +1813,11 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
   .settings-grid { gap:1.25rem; }
   .console-content { padding:.85rem .75rem 1.3rem; }
 }
+/* Native-only launcher link entry shares the compact, borderless service surface. */
+#native-workspace-link:not([hidden]) { display:flex; flex-wrap:wrap; align-items:end; justify-content:center; gap:.5rem; margin:1.35rem auto 0; max-inline-size:32rem; }
+#native-workspace-link label { flex:1 1 16rem; min-inline-size:0; text-align:left; color:var(--muted); font-size:.85rem; }
+#native-workspace-link input { inline-size:100%; min-inline-size:0; }
+#native-workspace-link button[type="submit"] { background:var(--surface); border-color:var(--edge); color:var(--ink); }
+#native-workspace-link button[type="submit"]:hover:not(:disabled) { background:var(--raised); }
+#native-workspace-link [role=status] { flex-basis:100%; margin:0; text-align:left; color:var(--muted); }
+#native-workspace-link [role=status]:empty { display:none; }

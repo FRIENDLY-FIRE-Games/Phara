@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, realpath, rm } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join, dirname, basename, resolve } from "node:path";
 import { assets, stageNativeUI } from "./stage-native-ui.mjs";
-import desktop from "../clients/desktop/native-ui.cjs";
+import { createHash } from "node:crypto";
 
 test("staging copies only exact routes; worker, extras and arbitrary files are never packaged", async(t)=>{
   const base=await mkdtemp(join(tmpdir(),"phara-native-ui-"));
@@ -20,9 +20,7 @@ test("staging copies only exact routes; worker, extras and arbitrary files are n
   assert.equal(manifest.assets.length,assets.length);
   assert.equal(manifest.assets.some(asset=>asset.file.includes("worker")||asset.file.includes("secret")),false);
   await assert.rejects(readFile(join(dest,"untracked-secret.txt")));
-  assert.equal((await desktop.readBundle(dest)).size,assets.length);
-  await writeFile(join(dest,"app.js"),"tampered asset");
-  await assert.rejects(desktop.readBundle(dest),/native-ui-integrity/);
+  for(const entry of manifest.assets){const bytes=await readFile(join(dest,entry.file));assert.equal(bytes.length,entry.size);assert.equal(createHash("sha256").update(bytes).digest("hex"),entry.sha256);}
   await writeFile(join(dest,"unexpected.txt"),"unexpected");
   await assert.rejects(stageNativeUI(source,dest),/unexpected staged asset/);
 });

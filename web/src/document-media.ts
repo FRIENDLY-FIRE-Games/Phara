@@ -87,7 +87,7 @@ export async function uploadDocumentImage(path: string, image: File): Promise<{ 
     method: "POST",
     headers: nativeSessionHeaders(),
     body: image,
-    cache: "no-store",
+    cache: "no-store", redirect: "error",
     signal: AbortSignal.timeout(30000),
   });
   const payload = await response.json();

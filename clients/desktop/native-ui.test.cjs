@@ -45,3 +45,14 @@ test("unsafe bundled API calls preserve only browser-owned exact origin",async()
   assert.equal(calls.length,2);
   for(const {opts} of calls){assert.equal(opts.headers.get("origin"),origin);assert.equal(opts.redirect,"error");assert.equal(opts.bypassCustomProtocolHandlers,true);}
 });
+
+test("loaded native manifest validates every asset digest and fails closed on tampering",async t=>{
+  const fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os");
+  const {assets:routes,stageNativeUI}=await import("../../web/stage-native-ui.mjs");
+  const temp=await fs.mkdtemp(path.join(os.tmpdir(),"phara-native-integrity-")),owned=await fs.realpath(temp),root=await fs.realpath(os.tmpdir());
+  t.after(async()=>{if(path.dirname(owned)===root&&path.basename(owned).startsWith("phara-native-integrity-")&&await fs.realpath(temp)===owned)await fs.rm(owned,{recursive:true});});
+  const source=path.join(temp,"dist"),dest=path.join(temp,"native-ui");await fs.mkdir(source);
+  for(const [,name] of routes){await fs.mkdir(path.dirname(path.join(source,name)),{recursive:true});await fs.writeFile(path.join(source,name),name);}
+  await stageNativeUI(source,dest);const {readBundle}=require("./native-ui.cjs");assert.equal((await readBundle(dest)).size,routes.length);
+  await fs.writeFile(path.join(dest,"app.js"),"tampered asset");await assert.rejects(readBundle(dest),/native-ui-integrity/);
+});

@@ -16,6 +16,7 @@ import { setupSettingsPages } from "./settings-pages.js";
 import { setupSidebarLayout } from "./sidebar-layout.js";
 import { setupNativeShell } from "./native-shell.js";
 import { accountLink } from "./account-link.js";
+import { nativeWorkspaceLink } from "./native-workspace-link.js";
 import { bindNativeAccount, nativeSessionHeaders } from "./native-session.js";
 
 const readiness = document.querySelector<HTMLElement>("#status")!;
@@ -162,7 +163,7 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
     headers: sessionCheck ? headers : nativeSessionHeaders(headers),
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
-    redirect: route === "/api/platform/services" ? "error" : undefined,
+    redirect: "error",
     signal: AbortSignal.timeout(10000),
   });
   const data = await response.json().catch(error => { if(response.ok) throw error; return {error:[401,403].includes(response.status)?"auth":"request-failed"}; });
@@ -207,6 +208,18 @@ const serviceLauncher = setupServiceLauncher(
   () => api<unknown>("/api/platform/services"), launcherActive,
   () => location.assign(messengerRoute(location.search, nativeShell.available)),
 );
+const workspaceLinkForm = document.querySelector<HTMLFormElement>("#native-workspace-link")!;
+workspaceLinkForm.addEventListener("submit", event => {
+  event.preventDefault();
+  if (!nativeShell.available || !launcherActive()) return;
+  const note = workspaceLinkForm.querySelector<HTMLElement>("[role=status]")!;
+  const target = nativeWorkspaceLink(String(new FormData(workspaceLinkForm).get("link") ?? ""), location.origin, new URLSearchParams(location.search).get("nativeInstance"));
+  workspaceLinkForm.reset();
+  if (!target) { note.textContent = "Ссылка должна вести на документ, пространство или канал выбранного сервера."; return; }
+  note.textContent = "";
+  const epoch = sessionEpoch;
+  void prepareCurrentTab().then(allowed => { if (allowed && launcherActive() && epoch === sessionEpoch) location.assign(target); });
+});
 window.addEventListener("focus", serviceLauncher.refresh);
 window.addEventListener("online", serviceLauncher.refresh);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) serviceLauncher.refresh(); });
@@ -281,6 +294,7 @@ const nativeShell = setupNativeShell({
     else message.textContent = "Войдите на сервер, чтобы проверить обновления приложения.";
   },
 });
+workspaceLinkForm.hidden = !nativeShell.available;
 const sessionCache = workspaceSession(nativeShell.available);
 const skeletonTitles = { launcher: "Приложения", overview: "Обзор", documents: "Документы", tasks: "Задачи", notifications: "Уведомления", search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы", profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид", "system-console": "Настройки" };
 const cachedView = sessionCache.hint();
