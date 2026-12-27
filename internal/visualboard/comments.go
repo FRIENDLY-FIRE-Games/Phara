@@ -40,31 +40,82 @@ type CommentRequest struct {
 	Body             string
 }
 type CommentReceipt struct {
-	Seq      int64
-	ThreadID ID
-	Revision int64
-	Action   string
+	Seq      int64  `json:"seq"`
+	ThreadID ID     `json:"threadId"`
+	Revision int64  `json:"revision"`
+	Action   string `json:"action"`
 }
 type CommentThread struct {
-	ID                ID
-	CreatorID         int64
-	Anchor            *CommentAnchor
-	AnchorUnavailable bool
-	Revision          int64
-	Resolved          bool
+	ID                ID             `json:"id"`
+	CreatorID         int64          `json:"creatorId"`
+	Anchor            *CommentAnchor `json:"anchor,omitempty"`
+	AnchorUnavailable bool           `json:"anchorUnavailable"`
+	Revision          int64          `json:"revision"`
+	Resolved          bool           `json:"resolved"`
+	CanResolve        bool           `json:"canResolve"`
 }
 type CommentMessage struct {
-	Seq, ActorID int64
-	Body         string
-	CreatedAt    time.Time
+	Seq       int64     `json:"seq"`
+	ActorID   int64     `json:"actorId"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 type CommentPage struct {
-	Seq      int64
-	Threads  []CommentThread
-	Messages []CommentMessage
-	More     bool
+	Seq        int64            `json:"seq"`
+	CanComment bool             `json:"canComment"`
+	Threads    []CommentThread  `json:"threads,omitempty"`
+	Messages   []CommentMessage `json:"messages,omitempty"`
+	More       bool             `json:"more"`
+}
+type CommentReadRequest struct {
+	BoardID                ID
+	Generation, CommentSeq int64
+	ThreadID, After        ID
+	AfterSeq               int64
+	Limit                  int
 }
 
+func (q CommentReadRequest) Validate() error {
+	if !q.BoardID.Valid() || q.Generation < 1 || q.Generation > MaxWireInteger || q.CommentSeq < 0 || q.CommentSeq > maxCommentCommands || q.Limit < 1 || q.Limit > MaxCommentPage || q.AfterSeq < 0 || q.AfterSeq > maxCommentCommands || q.AfterSeq > q.CommentSeq || q.ThreadID != "" && !q.ThreadID.Valid() || q.After != "" && !q.After.Valid() || q.ThreadID != "" && q.After != "" || q.ThreadID == "" && q.AfterSeq != 0 || q.CommentSeq == 0 && (q.After != "" || q.AfterSeq != 0) {
+		return ErrInvalid
+	}
+	return nil
+}
+func (p CommentPage) Validate(q CommentReadRequest) error {
+	if q.Validate() != nil || p.Seq < 0 || p.Seq > maxCommentCommands || q.CommentSeq > 0 && p.Seq != q.CommentSeq {
+		return ErrInvalid
+	}
+	if q.ThreadID == "" {
+		if p.Threads == nil || p.Messages != nil || len(p.Threads) > q.Limit || p.More && len(p.Threads) != q.Limit {
+			return ErrInvalid
+		}
+		prev := q.After
+		for _, t := range p.Threads {
+			if !t.ID.Valid() || t.ID <= prev || t.CreatorID < 1 || t.CreatorID > MaxWireInteger || t.Revision < 1 || t.Revision > p.Seq || t.AnchorUnavailable && t.Anchor != nil || !t.AnchorUnavailable && !t.Anchor.valid() || t.CanResolve && !p.CanComment {
+				return ErrInvalid
+			}
+			prev = t.ID
+		}
+		return nil
+	}
+	if p.Messages == nil || p.Threads != nil || len(p.Messages) > q.Limit || p.More && len(p.Messages) != q.Limit {
+		return ErrInvalid
+	}
+	prev := q.AfterSeq
+	for _, m := range p.Messages {
+		if m.Seq <= prev || m.Seq > p.Seq || m.ActorID < 1 || m.ActorID > MaxWireInteger || !validCommentBody(m.Body) || m.CreatedAt.IsZero() {
+			return ErrInvalid
+		}
+		prev = m.Seq
+	}
+	return nil
+}
+func (r CommentReceipt) Validate(q CommentRequest) error {
+	if q.Validate() != nil || r.ThreadID != q.ThreadID || r.Action != q.Action || r.Seq < 1 || r.Seq > maxCommentCommands || r.Revision != q.ExpectedRevision+1 || r.Revision > r.Seq {
+		return ErrInvalid
+	}
+	return nil
+}
 func validCommentPoint(p *CommentPoint) bool {
 	return p != nil && !math.IsNaN(p.X) && !math.IsNaN(p.Y) && math.Abs(p.X) <= MaxCoordinate && math.Abs(p.Y) <= MaxCoordinate
 }
@@ -278,17 +329,18 @@ func (r *Repository) ApplyComment(ctx context.Context, scope Scope, q CommentReq
 // A read is reauthorized on every page, including empty and historic cursors.
 // Pinned commentSeq isolates pagination; board tombstones redact object anchors.
 func (r *Repository) ReadComments(ctx context.Context, scope Scope, board ID, generation, commentSeq int64, thread, after ID, afterSeq int64, limit int) (CommentPage, error) {
-	if !board.Valid() || generation < 1 || generation > MaxWireInteger || commentSeq < 0 || commentSeq > maxCommentCommands || limit < 1 || limit > MaxCommentPage || afterSeq < 0 || afterSeq > maxCommentCommands || thread != "" && !thread.Valid() || after != "" && !after.Valid() || thread != "" && after != "" || thread == "" && afterSeq != 0 || commentSeq == 0 && (after != "" || afterSeq != 0) {
+	if (CommentReadRequest{BoardID: board, Generation: generation, CommentSeq: commentSeq, ThreadID: thread, After: after, AfterSeq: afterSeq, Limit: limit}).Validate() != nil {
 		return CommentPage{}, ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var page CommentPage
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
-		b, _, _, err := r.commentScope(ctx, tx, scope, board, generation, false)
+		b, viewer, perm, err := r.commentScope(ctx, tx, scope, board, generation, false)
 		if err != nil {
 			return err
 		}
+		page.CanComment = perm&Comment != 0
 		id, g := string(b.ID), b.Generation
 		err = tx.QueryRow(ctx, `SELECT seq FROM phara_board_comment_state WHERE board_id=$1::uuid AND generation=$2`, id, g).Scan(&page.Seq)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -313,6 +365,7 @@ func (r *Repository) ReadComments(ctx context.Context, scope Scope, board ID, ge
 					return err
 				}
 				t.ID = ID(sid)
+				t.CanResolve = page.CanComment && (viewer.AccountID == t.CreatorID || perm&Edit != 0)
 				if oid != "" {
 					if available {
 						t.Anchor = &CommentAnchor{ObjectID: ID(oid)}

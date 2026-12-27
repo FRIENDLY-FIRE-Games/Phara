@@ -129,12 +129,12 @@ func testHostedComments(t *testing.T, ctx context.Context, pool *pgxpool.Pool, r
 	wantErr(t, err, ErrForbidden)
 	threads, err := repo.ReadComments(ctx, reader, b.ID, b.Generation, 0, "", "", 0, 1)
 	wantErr(t, err, nil)
-	if !threads.More || len(threads.Threads) != 1 || threads.Threads[0].Anchor.ObjectID != anchor || threads.Threads[0].Resolved {
+	if !threads.More || len(threads.Threads) != 1 || threads.Threads[0].Anchor.ObjectID != anchor || threads.Threads[0].Resolved || !threads.CanComment || !threads.Threads[0].CanResolve {
 		t.Fatal("thread list anchor")
 	}
 	next, err := repo.ReadComments(ctx, reader, b.ID, b.Generation, threads.Seq, "", threads.Threads[0].ID, 0, 1)
 	wantErr(t, err, nil)
-	if len(next.Threads) != 1 || !reflect.DeepEqual(next.Threads[0].Anchor, free.Anchor) {
+	if len(next.Threads) != 1 || !reflect.DeepEqual(next.Threads[0].Anchor, free.Anchor) || next.Threads[0].CanResolve {
 		t.Fatal("point anchor pagination")
 	}
 	deleted, err := repo.ApplyPresentation(ctx, editor, PresentationRequest{Operation: OperationIdentity{Protocol: 1, BoardID: b.ID, Generation: b.Generation, BaseSeq: created.Seq, ClientID: testID(321), OpID: testID(323)}, Changes: []PresentationChange{{Entity: ObjectEntity, Action: Deleted, ID: anchor, Expected: 1}}})
@@ -150,8 +150,11 @@ func testHostedComments(t *testing.T, ctx context.Context, pool *pgxpool.Pool, r
 	exec(`UPDATE phara_board_policy SET allow_comment=false WHERE space_id=1`)
 	_, err = repo.ApplyComment(ctx, reader, q)
 	wantErr(t, err, ErrForbidden)
-	_, err = repo.ReadComments(ctx, reader, b.ID, b.Generation, 0, "", "", 0, 1)
+	readonly, err := repo.ReadComments(ctx, reader, b.ID, b.Generation, 0, "", "", 0, 1)
 	wantErr(t, err, nil)
+	if readonly.CanComment || readonly.Threads[0].CanResolve {
+		t.Fatal("revoked comment rights projected")
+	}
 	exec(`UPDATE phara_board_policy SET allow_comment=true WHERE space_id=1`)
 	exec(`UPDATE phara_accounts SET active=false WHERE id=2`)
 	_, err = repo.ApplyComment(ctx, reader, q)

@@ -112,7 +112,7 @@ func (wire boardWireOperation) domain() (visualboard.StructuralRequest, error) {
 // including escaped duplicate keys, before decoding into the exact typed DTO.
 var boardWireKeys = map[string]bool{"protocol": true, "boardId": true, "generation": true, "baseSeq": true, "clientId": true, "opId": true, "operations": true, "action": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
 
-func boardJSONValue(dec *json.Decoder, depth int) bool {
+func boardJSONValue(dec *json.Decoder, depth int, keys map[string]bool) bool {
 	if depth > 8 {
 		return false
 	}
@@ -132,11 +132,11 @@ func boardJSONValue(dec *json.Decoder, depth int) bool {
 				return false
 			}
 			key, ok := keyToken.(string)
-			if !ok || seen[key] || !boardWireKeys[key] {
+			if !ok || seen[key] || !keys[key] {
 				return false
 			}
 			seen[key] = true
-			if !boardJSONValue(dec, depth+1) {
+			if !boardJSONValue(dec, depth+1, keys) {
 				return false
 			}
 		}
@@ -146,7 +146,7 @@ func boardJSONValue(dec *json.Decoder, depth int) bool {
 		count := 0
 		for dec.More() {
 			count++
-			if count > visualboard.MaxOperationTargets || !boardJSONValue(dec, depth+1) {
+			if count > visualboard.MaxOperationTargets || !boardJSONValue(dec, depth+1, keys) {
 				return false
 			}
 		}
@@ -159,6 +159,9 @@ func boardJSONValue(dec *json.Decoder, depth int) bool {
 	}
 }
 func readBoardMutationJSON(w http.ResponseWriter, r *http.Request, target any, maxBytes int64) bool {
+	return readBoardTypedJSON(w, r, target, maxBytes, boardWireKeys)
+}
+func readBoardTypedJSON(w http.ResponseWriter, r *http.Request, target any, maxBytes int64, keys map[string]bool) bool {
 	contentTypes := r.Header.Values("Content-Type")
 	if len(contentTypes) != 1 {
 		respond(w, http.StatusUnsupportedMediaType, map[string]string{"error": "json"})
@@ -202,7 +205,7 @@ func readBoardMutationJSON(w http.ResponseWriter, r *http.Request, target any, m
 	}
 	tokens := json.NewDecoder(bytes.NewReader(raw))
 	tokens.UseNumber()
-	if !boardJSONValue(tokens, 0) {
+	if !boardJSONValue(tokens, 0, keys) {
 		return invalid()
 	}
 	if _, err = tokens.Token(); err != io.EOF {
