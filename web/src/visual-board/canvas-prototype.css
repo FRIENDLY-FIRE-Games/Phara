@@ -34,3 +34,5 @@
 .visual-board-prototype.has-live .visual-board-toolbar{flex-wrap:wrap}.visual-board-voting-controls{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0}.visual-board-voting-controls[hidden]{display:none}.visual-board-voting-controls select{max-width:180px;font:inherit;color:var(--ink,#f4f1ed);background:var(--surface,#202328);border:1px solid var(--edge,#3a3e45);border-radius:4px}.visual-board-voting{font-size:12px;max-width:360px;overflow-wrap:anywhere}
 
 .visual-board-template-panel{position:absolute;top:8px;right:8px;z-index:5;display:grid;gap:6px;max-width:min(260px,80%);padding:10px;background:var(--surface,#202328);border-radius:6px}.visual-board-template-panel[hidden]{display:none}.visual-board-template-panel p{margin:0;font-size:12px;color:var(--muted,#aaa5a2)}
+
+.visual-board-version-browser.has-layout-copy{grid-template-rows:auto auto auto auto minmax(0,1fr)}.visual-board-version-copy{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.visual-board-version-copy[hidden]{display:none}.visual-board-version-copy output{font-size:12px;color:var(--muted,#aaa5a2)}
