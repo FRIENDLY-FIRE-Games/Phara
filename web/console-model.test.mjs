@@ -4,7 +4,7 @@ import {build} from "esbuild";
 const result=await build({entryPoints:["src/console-model.ts"],bundle:true,format:"esm",platform:"node",write:false});
 const {consoleSection,consolePreferenceKey,consoleMetric,consoleServices,parseConsoleAggregate,searchConsole}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
 test("console remembered section is a closed enum partitioned by a verified numeric account",()=>{
- assert.equal(consoleSection(null),"overview");assert.equal(consoleSection("../secret"),"overview");assert.equal(consoleSection("audit"),"audit");
+ assert.equal(consoleSection(null),"overview");assert.equal(consoleSection("../secret"),"overview");assert.equal(consoleSection("audit"),"audit");assert.equal(consoleSection("users"),"users");assert.ok(searchConsole("ПОИСК ПОЛЬЗОВАТЕЛЯ").some(e=>e.section==="users"&&e.target==="#admin-users input[name=q]"));
  assert.notEqual(consolePreferenceKey(7),consolePreferenceKey(8));for(const bad of [null,undefined,"7",0,-1,NaN])assert.equal(consolePreferenceKey(bad),undefined);
 });
 test("console search uses only actual static titles/descriptions with case and ё normalization",()=>{
