@@ -218,6 +218,9 @@ jobs:
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/sidebar-navigation.mjs
 
+          PHARA_LOCAL_SYNTHETIC=1 PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+            PHARA_UI_SCREENSHOTS="$RUNNER_TEMP/phara-ui-polish" node deploy/load/ui-polish.mjs
+
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
             node deploy/load/workspace-session.mjs
           PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \

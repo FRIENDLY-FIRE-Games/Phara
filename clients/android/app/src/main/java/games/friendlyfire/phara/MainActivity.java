@@ -52,7 +52,7 @@ import java.util.function.Consumer;
 /** Trusted native chrome. Every WebView belongs to one validated server profile for its lifetime. */
 public final class MainActivity extends Activity {
     private static final int PICK_FILES=100,MAX_LIVE=12;
-    private static final int BACKGROUND=Color.rgb(17,19,23),BAR=Color.rgb(37,39,45),EDGE=Color.rgb(58,62,69),TEXT=Color.rgb(221,224,230),ACCENT=Color.rgb(83,143,255);
+    private static final int BACKGROUND=Color.rgb(17,19,23),BAR=Color.rgb(23,25,29),EDGE=Color.rgb(58,62,69),TEXT=Color.rgb(244,241,237),ACCENT=Color.rgb(255,145,77);
     private final ExecutorService discovery=Executors.newSingleThreadExecutor();
     private final ExecutorService badgeExecutor=Executors.newSingleThreadExecutor();
     private String badgeScope="",badgeScopeCookie=""; private long badgeGeneration,badgeAccount,workspaceUnread,messengerUnread,badgeAt;
@@ -154,7 +154,7 @@ public final class MainActivity extends Activity {
         if(retry!=null){Button b=button(label,label);b.setTextColor(ACCENT);b.setOnClickListener(v->retry.run());box.addView(b,new LinearLayout.LayoutParams(-1,dp(50)));}
         content.addView(box,new FrameLayout.LayoutParams(-1,-1));renderToolbar();
     }
-    private void chooser(){registry.active=null;screen("Выберите сервер Phara\n\nСначала добавьте адрес сервера, затем войдите в свой аккаунт.","Добавить сервер",this::promptServer);save();}
+    private void chooser(){registry.active=null;screen("Выберите или добавьте сервер Phara","Добавить сервер",this::promptServer);save();}
     private String badgeCookie(LiveTab item){try{return item.alive?NativeProtocol.sessionCookie(item.cookies.getCookie(item.server.origin)):null;}catch(Exception ignored){return null;}}
     private void clearBadges(){badgeGeneration++;badgeScope="";badgeScopeCookie="";badgeAccount=0;badgeServices=0;workspaceUnread=messengerUnread=badgeAt=0;}
     private boolean syncBadgeScope(){
@@ -200,11 +200,11 @@ public final class MainActivity extends Activity {
         if(server==null)return;
         for(NativeRegistry.Tab tab:server.tabs) {
             LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
-            boolean active=tab.id.equals(server.activeTab);row.setBackgroundColor(active?Color.rgb(55,58,66):BAR);
+            boolean active=tab.id.equals(server.activeTab);row.setBackgroundColor(active?Color.rgb(48,34,29):BAR);
             LiveTab item=live.get(tab.id);Bitmap icon=item!=null&&item.signedIn?item.emojiBitmap:null;
             String title=icon!=null||tab.emoji.isEmpty()?tab.title:tab.emoji+" "+tab.title;
             long unread=tabUnread(item);
-            Button label=button(title,"Открыть "+tab.title+(unread>0?" · "+unread+" непрочитанных":""));label.setTextSize(13);label.setMaxWidth(dp(190));label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setEnabled(!preparing&&!probing&&!installGuard);
+            Button label=button(title,"Открыть "+tab.title+(unread>0?" · "+unread+" непрочитанных":""));label.setTextSize(13);if(active)label.setTextColor(Color.rgb(255,176,128));label.setMaxWidth(dp(190));label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setEnabled(!preparing&&!probing&&!installGuard);
             if(icon!=null){BitmapDrawable drawable=new BitmapDrawable(getResources(),icon);drawable.setBounds(0,0,dp(17),dp(17));label.setCompoundDrawablesRelative(drawable,null,null,null);label.setCompoundDrawablePadding(dp(5));}
             label.setOnClickListener(v->activate(server,tab));row.addView(label,new LinearLayout.LayoutParams(-2,dp(40)));
             if(unread>0){TextView badge=new TextView(this);badge.setText(UnreadBadges.caption(unread));badge.setTextSize(10);badge.setTextColor(Color.WHITE);badge.setGravity(Gravity.CENTER);badge.setMinWidth(dp(18));badge.setPadding(dp(4),0,dp(4),0);badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);android.graphics.drawable.GradientDrawable pill=new android.graphics.drawable.GradientDrawable();pill.setCornerRadius(dp(9));pill.setColor(Color.rgb(177,37,66));badge.setBackground(pill);row.addView(badge,new LinearLayout.LayoutParams(-2,dp(18)));}

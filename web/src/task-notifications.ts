@@ -169,8 +169,8 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
     taskNumber.textContent = note.number ? `${note.number} ` : "";
     task.append(taskNumber, note.title);
     event.className = "notification-event";
-    const label = note.deadlineDate ? labels[note.kind] + " · " + taskDateLabel(note.deadlineDate) : labels[note.kind];
-    event.textContent = note.readAt ? label : "Непрочитано · " + label;
+    const label = note.deadlineDate ? labels[note.kind] + " (" + taskDateLabel(note.deadlineDate) + ")" : labels[note.kind];
+    event.textContent = note.readAt ? label : "Непрочитано. " + label;
     time.dateTime = note.createdAt;
     time.textContent = dateFormat.format(new Date(note.createdAt));
     content.append(task, event, time);

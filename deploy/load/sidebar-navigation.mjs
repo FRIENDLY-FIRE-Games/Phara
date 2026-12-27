@@ -120,7 +120,7 @@ try {
   assert.equal(await page.locator('#space-switcher-toggle #current-space-label').isVisible(),false);
   assert.ok(await page.locator('#space-switcher-toggle #current-space-emoji').isVisible());
   assert.equal(await page.locator('.app-nav .rail-label').first().isVisible(),false);
-  assert.ok(await page.getByRole("button",{name:"Документы",exact:true}).isVisible());
+  assert.ok(await page.locator("#app-rail").getByRole("button",{name:"Документы",exact:true}).isVisible());
   await nav.click();
   const menuBounds=await page.locator("#space-switcher-menu").boundingBox();
   assert.ok(menuBounds && menuBounds.x>await width() && menuBounds.x+menuBounds.width<=1280,"compact spaces menu opens beside the rail");

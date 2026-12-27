@@ -25,7 +25,7 @@
     </section>
     <section id="server-panel" class="panel" hidden>
       <div class="panel-heading"><h1>Выберите сервер</h1><button class="quiet dismiss-panel" type="button" aria-label="Закрыть список серверов">×</button></div>
-      <p class="muted">Войдите на нужный сервер Phara. Ваши аккаунты, сессии и пространства разделены по серверам.</p>
+      <p class="muted">Аккаунты и сессии изолированы по серверам.</p>
       <div id="server-list"></div>
       <button id="show-add" type="button" class="primary">＋ Добавить сервер</button>
       <form id="add-form" hidden>
@@ -35,7 +35,7 @@
       </form>
       <form id="confirm-form" hidden>
         <h3 id="confirmed-name"></h3><p class="origin" id="confirmed-origin"></p>
-        <p class="muted">Это отдельный сервер. Вы будете вводить пароль только на указанном адресе. Продолжайте, если доверяете ему.</p>
+        <p class="muted">Продолжайте, только если доверяете этому серверу. Пароль вводится на указанном адресе.</p>
         <label for="label">Название в приложении</label><input id="label" maxlength="100" required>
         <button id="confirm" type="submit" class="primary">Добавить и открыть</button>
       </form>
@@ -46,7 +46,7 @@
     </section>
     <section id="layout-panel" class="panel" hidden>
       <div class="panel-heading"><h2>Расположение вкладок</h2><button class="quiet dismiss-panel" aria-label="Закрыть расположение вкладок" type="button">×</button></div>
-      <p class="muted">Перетаскивайте вкладки за ⋮⋮ в верхнюю полосу, к краям или в центр рабочей области. Размеры меняются за разделители.</p>
+      <p class="muted">Перетаскивайте вкладки за ручку. Размер меняется разделителем.</p>
       <div id="layout-groups"></div>
       <p id="layout-current" class="muted"></p>
       <label for="layout-target">Целевая область</label><select id="layout-target"></select>
