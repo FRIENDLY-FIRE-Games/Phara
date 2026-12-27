@@ -58,6 +58,7 @@ type collaborator struct {
 	lastCommand        uint64
 	commandKind        string
 	commandFence       uint64
+	votingSeq          uint64
 	timerSeq           uint64
 	timerAction        string
 	timerSeconds       int
@@ -83,6 +84,8 @@ type Collaboration struct {
 	timer                      *facilitatorTimer
 	presenter                  *PresenterView
 	nextPresenter              uint64
+	voting                     *facilitatorVoting
+	nextVoting                 uint64
 }
 
 func NewCollaboration(board Board, now func() time.Time) (*Collaboration, error) {
@@ -106,6 +109,7 @@ func (c *Collaboration) tick() time.Time {
 	}
 	c.expireTimer(now)
 	c.expirePresenter()
+	c.expireVoting(now)
 	return now
 }
 func (c *Collaboration) scopeMatches(a CollaborationAdmission) bool {
@@ -130,6 +134,9 @@ func (c *Collaboration) member(a CollaborationAdmission, id uint64, need Permiss
 	if p&Edit == 0 {
 		if c.presenter != nil && c.presenter.OwnerParticipant == id {
 			c.presenter = nil
+		}
+		if c.voting != nil && c.voting.owner == id {
+			c.voting = nil
 		}
 		if c.timer != nil && c.timer.owner == id {
 			c.timer = nil
@@ -551,6 +558,7 @@ func (c *Collaboration) Close() {
 	c.closed = true
 	c.timer = nil
 	c.presenter = nil
+	c.voting = nil
 	clear(c.members)
 }
 

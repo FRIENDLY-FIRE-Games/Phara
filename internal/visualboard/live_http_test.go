@@ -54,6 +54,20 @@ func TestDraftLiveHTTPDecode(t *testing.T) {
 			t.Fatal("invalid presenter wire accepted", status)
 		}
 	}
+	for _, suffix := range []string{`"action":"voting-start","choices":["10000000-0000-4000-8000-000000000001","10000000-0000-4000-8000-000000000002"]}`, `"action":"voting-cast","round":1,"choice":"10000000-0000-4000-8000-000000000001"}`, `"action":"voting-stop","round":1}`} {
+		r := httptest.NewRequest("POST", "https://fixture.test/x", strings.NewReader(base+suffix))
+		r.Header.Set("Content-Type", "application/json")
+		if _, status := decodeLive(httptest.NewRecorder(), r); status != 0 {
+			t.Fatal("valid vote wire rejected", status)
+		}
+	}
+	for _, suffix := range []string{`"action":"voting-start","choices":["10000000-0000-4000-8000-000000000001","10000000-0000-4000-8000-000000000001"]}`, `"action":"voting-cast","round":0,"choice":"10000000-0000-4000-8000-000000000001"}`, `"action":"voting-stop","round":1,"choice":"10000000-0000-4000-8000-000000000001"}`, `"action":"voting-cast","round":1,"choice":"10000000-0000-4000-8000-000000000001","accountId":7}`, `"action":"presence","round":1}`} {
+		r := httptest.NewRequest("POST", "https://fixture.test/x", strings.NewReader(base+suffix))
+		r.Header.Set("Content-Type", "application/json")
+		if _, status := decodeLive(httptest.NewRecorder(), r); status != 400 {
+			t.Fatal("invalid vote wire accepted", status)
+		}
+	}
 	for _, raw := range []string{`{"action":"join","action":"join"}`, `{"action":"join","BoardId":"x"}`, `{"action":"join","accountId":7}`, `{"action":"join","boardId":"10000000-0000-4000-8000-000000000001","generation":1,"clientId":"10000000-0000-4000-8000-000000000002","connection":null}`, `{"action":"apply","boardId":"10000000-0000-4000-8000-000000000001","generation":1,"clientId":"10000000-0000-4000-8000-000000000002","connection":"10000000-0000-4000-8000-000000000003","participant":1,"fence":null,"operation":{}}`} {
 		r := httptest.NewRequest("POST", "https://fixture.test/x", strings.NewReader(raw))
 		r.Header.Set("Content-Type", "application/json")
@@ -232,6 +246,33 @@ func testHostedLiveHTTP(t *testing.T, ctx context.Context, pool *pgxpool.Pool, r
 	advance()
 	if code, _ = call("b", "https://fixture.test", command("timer-stop", clientB, c, map[string]any{"seq": 1})); code != 409 {
 		t.Fatal("nonhost timer stop", code)
+	}
+	advance()
+	choices := []ID{testID(601), sticky.ID}
+	code, vote := call("a", "https://fixture.test", command("voting-start", clientA, a, map[string]any{"seq": 1, "choices": choices}))
+	if code != 200 || vote.Voting == nil || !vote.Voting.Open || vote.Voting.Results != nil {
+		t.Fatal("vote start", code, vote)
+	}
+	round := vote.Voting.Round
+	advance()
+	code, vote = call("b", "https://fixture.test", command("voting-cast", clientB, c, map[string]any{"seq": 1, "round": round, "choice": sticky.ID}))
+	if code != 200 || vote.Voting.OwnChoice != sticky.ID || vote.Voting.Results != nil {
+		t.Fatal("private ballot", code, vote)
+	}
+	advance()
+	code, vote = call("a", "https://fixture.test", command("presence", clientA, a, map[string]any{"seq": 1, "cursor": map[string]any{"x": 3, "y": 4}, "selected": []ID{sticky.ID}}))
+	if code != 200 || vote.Voting == nil || vote.Voting.OwnChoice != "" || vote.Voting.Results != nil {
+		t.Fatal("private host view", code, vote)
+	}
+	advance()
+	code, _ = call("b", "https://fixture.test", command("voting-cast", clientB, c, map[string]any{"seq": 2, "round": round, "choice": testID(601)}))
+	if code != 409 {
+		t.Fatal("duplicate different ballot", code)
+	}
+	advance()
+	code, vote = call("a", "https://fixture.test", command("voting-stop", clientA, a, map[string]any{"seq": 2, "round": round}))
+	if code != 200 || vote.Voting.Open || len(vote.Voting.Results) != 2 || vote.Voting.Results[1].Count != 1 {
+		t.Fatal("aggregate reveal", code, vote)
 	}
 	advance()
 	code, present := call("a", "https://fixture.test", command("presenter-start", clientA, a, map[string]any{"seq": 1, "camera": map[string]any{"x": 10, "y": 20, "scale": 1}}))

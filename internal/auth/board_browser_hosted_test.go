@@ -170,6 +170,42 @@ func TestBoardBrowserHostedDraft(t *testing.T) {
 		}
 		return repo.ApplyComment(r.Context(), s, q)
 	}))
+	hub, e := visualboard.NewCollaboration(board, time.Now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer hub.Close()
+	mux.Handle("POST /api/spaces/{space}/board/live", visualboard.NewDraftLiveHTTP(visualboard.LiveHTTPConfig{Enabled: true, Origin: origin, Board: board, Hub: hub, Now: time.Now,
+		Authorize: func(w http.ResponseWriter, r *http.Request) (visualboard.LiveIdentity, bool) {
+			account, ok := auth(w, r)
+			if !ok {
+				return visualboard.LiveIdentity{}, false
+			}
+			token, _ := cookie(r)
+			return visualboard.LiveIdentity{AccountID: account.ID, SessionKey: sha256.Sum256([]byte(token))}, true
+		},
+		Repository: func(r *http.Request, scope visualboard.Scope) (*visualboard.Repository, error) {
+			repo, e := repository(r, scope)
+			if e != nil {
+				return nil, e
+			}
+			return repo.WithCollaboration(hub)
+		},
+		CheckPeer: func(ctx context.Context, tx pgx.Tx, scope visualboard.Scope, id visualboard.LiveIdentity) (visualboard.Viewer, error) {
+			if id.AccountID != scope.AccountID {
+				return visualboard.Viewer{}, visualboard.ErrForbidden
+			}
+			var role string
+			e := tx.QueryRow(ctx, `SELECT m.role FROM fixture_members m JOIN phara_accounts a ON a.id=m.account_id JOIN fixture_sessions s ON s.account_id=a.id WHERE a.active AND m.space_id=$1 AND a.id=$2 AND s.token_hash=$3`, scope.SpaceID, scope.AccountID, id.SessionKey[:]).Scan(&role)
+			if errors.Is(e, pgx.ErrNoRows) {
+				return visualboard.Viewer{}, visualboard.ErrForbidden
+			}
+			if e != nil {
+				return visualboard.Viewer{}, e
+			}
+			return visualboard.Viewer{AccountID: scope.AccountID, SpaceID: scope.SpaceID, Role: visualboard.Role(role), Active: true, Human: true}, nil
+		}, SessionExpired: func(e error) bool { return errors.Is(e, errBoardSession) },
+	}))
 	// The sole control endpoint disables the currently authenticated synthetic
 	// reader session. It cannot change another account or any real database.
 	mux.HandleFunc("POST /fixture/revoke-self", func(w http.ResponseWriter, r *http.Request) {

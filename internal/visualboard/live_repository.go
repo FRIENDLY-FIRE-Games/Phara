@@ -59,6 +59,9 @@ func (c *Collaboration) recheckConnection(connection ID, canView, canEdit bool) 
 				if c.presenter != nil && c.presenter.OwnerParticipant == id {
 					c.presenter = nil
 				}
+				if c.voting != nil && c.voting.owner == id {
+					c.voting = nil
+				}
 				if c.timer != nil && c.timer.owner == id {
 					c.timer = nil
 				}

@@ -123,6 +123,9 @@ type liveWire struct {
 	ClientID                ID                   `json:"clientId"`
 	Connection              ID                   `json:"connection"`
 	Participant, Seq, Fence uint64
+	VotingRound             uint64      `json:"round"`
+	VotingChoice            ID          `json:"choice"`
+	VotingChoices           []ID        `json:"choices"`
 	DurationSeconds         int         `json:"durationSeconds"`
 	Cursor                  *liveCursor `json:"cursor"`
 	Selected, Targets       []ID
@@ -135,11 +138,12 @@ type liveResult struct {
 	Grant       *TransformGrant       `json:"grant,omitempty"`
 	Ack         *StructuralAck        `json:"ack,omitempty"`
 	OK          bool                  `json:"ok"`
+	Voting      *VotingView           `json:"voting,omitempty"`
 	Timer       *FacilitatorTimerView `json:"timer,omitempty"`
 	Presenter   *PresenterView        `json:"presenter,omitempty"`
 }
 
-var liveJSONKeys = map[string]bool{"action": true, "durationSeconds": true, "camera": true, "presenter": true, "session": true, "scale": true, "boardId": true, "generation": true, "clientId": true, "connection": true, "participant": true, "seq": true, "fence": true, "cursor": true, "selected": true, "targets": true, "operation": true, "protocol": true, "baseSeq": true, "opId": true, "operations": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
+var liveJSONKeys = map[string]bool{"round": true, "choice": true, "choices": true, "action": true, "durationSeconds": true, "camera": true, "presenter": true, "session": true, "scale": true, "boardId": true, "generation": true, "clientId": true, "connection": true, "participant": true, "seq": true, "fence": true, "cursor": true, "selected": true, "targets": true, "operation": true, "protocol": true, "baseSeq": true, "opId": true, "operations": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
 
 func liveJSONValue(d *json.Decoder, depth int) bool {
 	if depth > 9 {
@@ -246,6 +250,12 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		required = append(required, "seq", "camera")
 	case "presenter-stop":
 		required = append(required, "seq", "session")
+	case "voting-start":
+		required = append(required, "seq", "choices")
+	case "voting-cast":
+		required = append(required, "seq", "round", "choice")
+	case "voting-stop":
+		required = append(required, "seq", "round")
 	case "timer-start":
 		required = append(required, "seq", "durationSeconds")
 	case "timer-stop":
@@ -289,6 +299,25 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		}
 	case "renew", "release":
 		if !validSequence(out.Seq) || !validSequence(out.Fence) {
+			return out, 400
+		}
+	case "voting-start":
+		if !validSequence(out.Seq) || len(out.VotingChoices) < 2 || len(out.VotingChoices) > MaxVotingChoices {
+			return out, 400
+		}
+		seen := map[ID]bool{}
+		for _, id := range out.VotingChoices {
+			if !id.Valid() || seen[id] {
+				return out, 400
+			}
+			seen[id] = true
+		}
+	case "voting-cast":
+		if !validSequence(out.Seq) || !validSequence(out.VotingRound) || !out.VotingChoice.Valid() {
+			return out, 400
+		}
+	case "voting-stop":
+		if !validSequence(out.Seq) || !validSequence(out.VotingRound) {
 			return out, 400
 		}
 	case "presenter-start":
@@ -592,6 +621,10 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					return err
 				}
+				result.Voting, err = h.cfg.Hub.VotingSnapshot(a, peer.participant, objects)
+				if err != nil {
+					return err
+				}
 				result.Timer, err = h.cfg.Hub.TimerSnapshot(a, peer.participant)
 				if err != nil {
 					return err
@@ -609,6 +642,18 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return err
 			case "presenter-stop":
 				return h.cfg.Hub.StopPresenter(a, peer.participant, wire.Seq, wire.PresenterSession)
+			case "voting-start":
+				var err error
+				result.Voting, err = h.cfg.Hub.StartVoting(a, peer.participant, wire.Seq, wire.VotingChoices, objects)
+				return err
+			case "voting-cast":
+				var err error
+				result.Voting, err = h.cfg.Hub.CastVote(a, peer.participant, wire.Seq, wire.VotingRound, wire.VotingChoice, objects)
+				return err
+			case "voting-stop":
+				var err error
+				result.Voting, err = h.cfg.Hub.StopVoting(a, peer.participant, wire.Seq, wire.VotingRound, objects)
+				return err
 			case "timer-start":
 				var err error
 				result.Timer, err = h.cfg.Hub.StartTimer(a, peer.participant, wire.Seq, wire.DurationSeconds)
