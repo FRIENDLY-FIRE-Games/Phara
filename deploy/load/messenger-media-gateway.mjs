@@ -5,7 +5,7 @@ import {createRequire} from "node:module";
 import {randomUUID} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {chromium} from "playwright-core";
-import {summarize,samplesDelta} from "./messenger-media-metrics.mjs";
+import {summarize,samplesDelta,onsetEvidence} from "./messenger-media-metrics.mjs";
 import {installFixtureICEGuard} from "./messenger-media-ice-policy.mjs";
 import {browserDiagnostic,wireRoute,httpStatus,socketFailure,handshakeEvidence} from "./messenger-media-diagnostics.mjs";
 import {rawUpgrade} from "./messenger-media-raw-probe.mjs";
@@ -24,7 +24,7 @@ const script=bundle.outputFiles[0].text;
 const requireOK=(condition,label)=>{if(!condition)throw Error(label);};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitFor(fn,label,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(await fn())return;await sleep(150);}throw Error(label);}
-let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount;
+let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount,onsetStep,onsetDiagnostic;
 function assertStatus(actual,expected){expectedStatus=expected;actualStatus=httpStatus(actual);requireOK(actual===expected,"fixture HTTP status");}
 function recordWire(list,event){if(list.length<32)list.push(event);}
 
@@ -145,11 +145,14 @@ try{
  const selected={};for(const x of last)for(const p of x.pairs){const key=p.local+"/"+p.remote+"/"+p.protocol;selected[key]=(selected[key]||0)+1;}
  report={peers:count,mode,forcedRelay:forceRelay,measurementSeconds:elapsed/1000,textProbeBaseline:baselineText,textProbeDuringMedia:activeText,joinMs:summarize(joins.map(x=>x.joinMs)),audioInKbps:kbps("audioInBytes"),audioOutKbps:kbps("audioOutBytes"),videoInKbps:kbps("videoInBytes"),videoOutKbps:kbps("videoOutBytes"),audioReceivedPackets:sum("audioPackets"),videoDecodedFrames:sum("videoFrames"),videoDroppedFrames:sum("droppedFrames"),receivedPackets:sum("receivedPackets"),lostPackets:sum("lostPackets"),counterResets:sum("counterResets"),newStreams:sum("newStreams"),packetLossPercent:(sum("lostPackets")/(sum("receivedPackets")+sum("lostPackets")))*100,jitterMs:summarize(deltas.flatMap(x=>x.jitterMs)),selectedPairRttMs:summarize(deltas.flatMap(x=>x.rttMs)),selectedPairs:selected};
  stage="synthetic onset latency (not real microphone-to-speaker)";
- await peer.page.evaluate(id=>mediaFixture.armProbe(id),ownerID);
- const markers=await owner.page.evaluate(()=>mediaFixture.pulse()),hits=await peer.page.evaluate(()=>mediaFixture.endProbe());
- await owner.page.evaluate(()=>mediaFixture.restoreTone());
- const latency=markers.map(m=>{const h=hits.find(x=>x>=m&&x<m+700);return h===undefined?null:h-m;}).filter(Number.isFinite);
+ onsetStep="arm-receiver";await peer.page.evaluate(id=>mediaFixture.armProbe(id),ownerID);
+ onsetStep="pulse-publisher";const publisher=await owner.page.evaluate(()=>mediaFixture.pulse());
+ onsetStep="collect-receiver";const receiver=await peer.page.evaluate(()=>mediaFixture.endProbe());
+ onsetStep="restore-publisher";await owner.page.evaluate(()=>mediaFixture.restoreTone());
+ onsetStep="three-observations";requireOK(receiver!==null,"probe receiver missing");onsetDiagnostic=onsetEvidence(publisher,receiver);
+ const latency=publisher.marks.map(m=>{const h=receiver.hits.find(x=>x>=m&&x<m+700);return h===undefined?null:h-m;}).filter(Number.isFinite);
  requireOK(latency.length===3&&latency.every(x=>x>=0),"synthetic tone onset observations");report.syntheticToneOnsetMs=summarize(latency);
+ console.log("MESSENGER_MEDIA_ONSET_DIAGNOSTIC "+JSON.stringify(onsetDiagnostic));onsetStep=undefined;
  stage="actual admin moderation and revocation";
  requireOK(await peer.page.evaluate(({channel,account})=>mediaFixture.moderate(channel,account,true),{channel,account:owner.accountId})===404,"nonmanager moderation denied");
  requireOK(await owner.page.evaluate(({channel,account})=>mediaFixture.moderate(channel,account,true),{channel,account:peer.accountId})===204,"moderation accepted");
@@ -172,6 +175,7 @@ try{
  // Fail with a fixed stage label only; exception stack or browser Call Log
  // can include ephemeral JWT/signal URLs, so never print raw error.
  console.error("FAIL isolated synthetic media stage: "+stage);
+ if(onsetStep)console.error("MESSENGER_MEDIA_ONSET_FAILURE "+JSON.stringify({step:onsetStep,priorRTPEvidence:report,onset:onsetDiagnostic}));
  if(joinActor){
   // DevTools handshake events can be dispatched after the socket close.
   await sleep(250);

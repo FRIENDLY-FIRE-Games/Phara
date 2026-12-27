@@ -31,3 +31,13 @@ export function allocationResult(packet,transaction){
  }
  return undefined;
 }
+
+// Aggregate synthetic RMS only; do not emit absolute clock times or raw samples.
+export function onsetEvidence(publisher,receiver){
+ const {marks,offs}=publisher,{hits,levels}=receiver;
+ const levelSummary=(from,to)=>{const a=levels.filter(([t])=>t>=from&&t<to).map(([,v])=>v).filter(Number.isFinite);return{...summarize(a),below:a.filter(x=>x<.009).length,above:a.filter(x=>x>.018).length};};
+ const clock=x=>({wallMs:x.wallMs,audioMs:x.audioMs,running:x.running,track:x.track});
+ const delta={};for(const k of ["totalAudioEnergy","totalSamplesDuration","concealedSamples","silentConcealedSamples"])if(Number.isFinite(receiver.before[k])&&Number.isFinite(receiver.after[k]))delta[k]=receiver.after[k]-receiver.before[k];
+ const gaps=levels.slice(1).map(([t],i)=>t-levels[i][0]);
+ return{publisher:clock(publisher),receiver:clock(receiver),receivedAudioDelta:delta,timerGapsMs:summarize(gaps),samples:levelSummary(-Infinity,Infinity),beforeFirst:levelSummary(-Infinity,marks[0]),windows:marks.map((m,i)=>({pulseMs:offs[i]-m,onsetOffsetsMs:hits.filter(t=>t>=m&&t<m+700).map(t=>t-m).slice(0,16),levels:levelSummary(m,m+700),quiet:levelSummary(m+700,marks[i+1]??Infinity)})),hits:Math.min(hits.length,1024)};
+}

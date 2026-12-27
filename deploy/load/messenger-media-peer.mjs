@@ -116,18 +116,22 @@ async function stats(){
  }
  return report;
 }
+function audioTrackState(track){return{live:track.readyState==="live",enabled:track.enabled===true,muted:track.muted===true};}
+// Numeric receiver counters only, restricted to the exact synthetic source.
+async function probeReceiver(track){try{const stats=await track.getReceiverStats();const out={};for(const k of ["totalAudioEnergy","totalSamplesDuration","concealedSamples","silentConcealedSamples"])if(Number.isFinite(stats?.[k])&&stats[k]>=0)out[k]=stats[k];return out;}catch{return {};}}
 async function armProbe(participant){
  if(probe)clearInterval(probe.timer);const item=Array.from(remote.values()).find(x=>x.participant===participant&&x.pub.source===Track.Source.Microphone);check(item,"probe-track-unavailable");
  const context=await audioContext(),src=context.createMediaStreamSource(new MediaStream([item.track.mediaStreamTrack])),an=context.createAnalyser(),silence=context.createGain();an.fftSize=512;silence.gain.value=0;src.connect(an);an.connect(silence);silence.connect(context.destination);
- const hits=[],samples=new Float32Array(an.fftSize);let active=false;
- const timer=setInterval(()=>{an.getFloatTimeDomainData(samples);let energy=0;for(const x of samples)energy+=x*x;const rms=Math.sqrt(energy/samples.length);if(rms>.018&&!active){hits.push(Date.now());active=true;}else if(rms<.009)active=false;},10);
- probe={hits,timer,src,an,silence};return true;
+ const hits=[],samples=new Float32Array(an.fftSize),levels=[];let active=false;
+ const before=await probeReceiver(item.track),start=Date.now(),audioStart=context.currentTime;
+ const timer=setInterval(()=>{an.getFloatTimeDomainData(samples);let energy=0;for(const x of samples)energy+=x*x;const rms=Math.sqrt(energy/samples.length),at=Date.now();if(levels.length<1024)levels.push([at,rms]);if(rms>.018&&!active){hits.push(at);active=true;}else if(rms<.009)active=false;},10);
+ probe={hits,levels,timer,src,an,silence,context,item,before,start,audioStart};return true;
 }
-async function pulse(){const entry=localTracks.get("microphone");check(entry?.gain,"probe-publisher");entry.gain.gain.value=0;await sleep(450);const marks=[];for(let i=0;i<3;i++){marks.push(Date.now());entry.gain.gain.value=.12;await sleep(160);entry.gain.gain.value=0;await sleep(700);}await sleep(350);return marks;}
-function endProbe(){if(!probe)return [];clearInterval(probe.timer);const hits=probe.hits.slice();probe.src.disconnect();probe.an.disconnect();probe.silence.disconnect();probe=undefined;return hits;}
+async function pulse(){const entry=localTracks.get("microphone");check(entry?.gain,"probe-publisher");const start=Date.now(),audioStart=ac.currentTime;entry.gain.gain.value=0;await sleep(450);const marks=[],offs=[];for(let i=0;i<3;i++){marks.push(Date.now());entry.gain.gain.value=.12;await sleep(160);entry.gain.gain.value=0;offs.push(Date.now());await sleep(700);}await sleep(350);return{marks,offs,wallMs:Date.now()-start,audioMs:(ac.currentTime-audioStart)*1000,running:ac.state==="running",track:audioTrackState(entry.track)};}
+async function endProbe(){if(!probe)return null;const p=probe;probe=undefined;clearInterval(p.timer);const wallMs=Date.now()-p.start,audioMs=(p.context.currentTime-p.audioStart)*1000,running=p.context.state==="running",track=audioTrackState(p.item.track.mediaStreamTrack);p.src.disconnect();p.an.disconnect();p.silence.disconnect();return{hits:p.hits.slice(0,1024),levels:p.levels,wallMs,audioMs,running,track,before:p.before,after:await probeReceiver(p.item.track)};}
 function restoreTone(){const entry=localTracks.get("microphone");if(entry)entry.gain.gain.value=.035;}
 async function close(){
- clearInterval(heartbeatTimer);endProbe();
+ clearInterval(heartbeatTimer);await endProbe();
  for(const kind of [...localTracks.keys()])try{await stopSource(kind);}catch{}
  for(const {oscillator,dest} of oscillators){try{oscillator.stop();}catch{}for(const t of dest.stream.getTracks())t.stop();}
  for(const timer of timers)clearInterval(timer);

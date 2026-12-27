@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {anonymousAllocate,allocationResult,samplesDelta,summarize} from "./messenger-media-metrics.mjs";
+import {anonymousAllocate,allocationResult,samplesDelta,summarize,onsetEvidence} from "./messenger-media-metrics.mjs";
 test("nearest rank latency, empty and invalid samples",()=>{assert.deepEqual(summarize([5,1,3,NaN]),{count:3,p50:3,p95:5,p99:5,max:5});assert.equal(summarize([]).p95,null);});
 test("RTP counter deltas, units, reset/new track detection",()=>{
  const before={streams:[{key:"a",direction:"in",kind:"audio",bytesReceived:10,packetsReceived:3,packetsLost:2}],pairs:[]};
@@ -13,4 +13,11 @@ test("TURN allocate packet, transaction match, denial vs anonymous success",()=>
  assert.deepEqual(allocationResult(deny,tx),{accepted:false,code:401});assert.equal(allocationResult(deny,Buffer.alloc(12,2)),undefined);
  assert.equal(allocationResult(deny.subarray(0,25),tx),undefined);
  deny.writeUInt16BE(0x0103,0);assert.deepEqual(allocationResult(deny,tx),{accepted:true});
+});
+
+test("onset evidence contains bounded aggregate RMS and relative timing only",()=>{
+ const clock={wallMs:3000,audioMs:2999,running:true,track:{live:true,enabled:true,muted:false}};
+ const publisher={...clock,marks:[1000,1860,2720],offs:[1160,2020,2880]};
+ const receiver={...clock,hits:[1100,1960],levels:[[900,.001],[1100,.08],[1200,.004],[1800,.003],[1960,.08],[2820,.001]],before:{totalAudioEnergy:1,ignored:"secret"},after:{totalAudioEnergy:2,ignored:"secret"}};
+ const result=onsetEvidence(publisher,receiver);assert.equal(result.windows.length,3);assert.deepEqual(result.windows.map(x=>x.onsetOffsetsMs),[[100],[100],[]]);assert.equal(result.samples.above,2);assert.equal(result.samples.below,4);assert.deepEqual(result.receivedAudioDelta,{totalAudioEnergy:1});assert.equal(result.beforeFirst.count,1);assert.equal(result.windows[0].pulseMs,160);assert.equal(result.windows[0].quiet.count,1);assert.ok(!JSON.stringify(result).includes("secret"));assert.equal(result.timerGapsMs.max,860);
 });
