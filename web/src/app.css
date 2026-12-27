@@ -31,6 +31,15 @@
   --accent-soft: #ffeadb;
   --action-ink: #fff;
 }
+/* Curated accents affect shared interactive tokens, never brand/artwork or forced system colors. */
+@media (forced-colors: none) {
+  :root[data-accent-color="blue"] { --accent: #78b8ff; --accent-hover: #aed5ff; --accent-soft: #203047; }
+  :root[data-accent-color="teal"] { --accent: #69d7c5; --accent-hover: #9ce8db; --accent-soft: #183833; }
+  :root[data-accent-color="violet"] { --accent: #c7a6ff; --accent-hover: #decaff; --accent-soft: #352848; }
+  :root[data-theme="light"][data-accent-color="blue"] { --accent: #1756a4; --accent-hover: #12417e; --accent-soft: #e4effd; }
+  :root[data-theme="light"][data-accent-color="teal"] { --accent: #00665d; --accent-hover: #004e47; --accent-soft: #e1f3ef; }
+  :root[data-theme="light"][data-accent-color="violet"] { --accent: #6136a6; --accent-hover: #492584; --accent-soft: #efe7fb; }
+}
 :root[data-theme="light"] mark { background: #ffe2b4; }
 :root[data-theme="light"] .task-board-column[data-completed="true"] h3 { color: #22623f; }
 
@@ -1904,7 +1913,10 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
  .personal-settings-days{justify-content:flex-start;}
  .personal-settings-save p{flex-basis:100%;min-width:0;}
 }
-@media(prefers-reduced-motion:reduce){.personal-settings-overlay *{scroll-behavior:auto;transition:none;}}
+/* Preference reduces decorative movement, not functional indicators or media. */
+:root[data-motion="reduced"],:root[data-motion="reduced"] *{scroll-behavior:auto!important;}
+:root[data-motion="reduced"] .sidebar-resize::before,:root[data-motion="reduced"] .sidebar-collapse-toggle svg,:root[data-motion="reduced"] .service-tile-icon,:root[data-motion="reduced"] .personal-settings-overlay *{transition:none;}
+@media(prefers-reduced-motion:reduce){:root,:root *{scroll-behavior:auto!important;}.service-tile-icon,.personal-settings-overlay *{transition:none;}}
 
 .live-account-overlay .personal-settings-content>.personal-view{margin:0;padding:0;max-inline-size:58rem;}
 .live-account-overlay .personal-settings-content>.personal-view[hidden]{display:none;}
@@ -1917,6 +1929,14 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 .device-shortcut-row select { width:100%; min-width:0; }
 .device-shortcut-row small { display:block; margin-top:.3rem; }
 @media(max-width:480px){ .device-shortcut-row label { grid-template-columns:minmax(0,1fr); gap:.3rem; } }
+.shortcut-reference {margin:0;}
+.shortcut-reference > div {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:.65rem;padding:.65rem 0;border-block-end:1px solid var(--edge);min-width:0;}
+.shortcut-reference dt {font-weight:600;}
+.shortcut-reference dd {margin:0;min-width:0;}
+.shortcut-reference kbd {display:inline-block;font:inherit;font-weight:600;padding:.1rem .35rem;border-radius:.25rem;background:var(--raised);overflow-wrap:anywhere;max-width:100%;}
+.shortcut-reference small {display:block;margin-top:.3rem;}
+@media(max-width:480px){.shortcut-reference > div{grid-template-columns:minmax(0,1fr);gap:.3rem;}}
+
 
 #voice-preferences-view label { display:flex; align-items:center; gap:.65rem; min-width:0; }
 #voice-preferences-view input[type="checkbox"] { inline-size:1.15rem; block-size:1.15rem; min-block-size:0; margin:0; flex:none; }
@@ -1951,3 +1971,24 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 .diagnostics-group {margin-block:.75rem; min-width:0;}
 .diagnostics-group .console-metrics {min-width:0;}
 .diagnostics-group .console-metrics dd {overflow-wrap:anywhere;}
+
+/* Content-only type scale. Keep root rem, fixed rails, toolbars, forms and
+   navigation untouched; variable-height bodies wrap and scroll as before. */
+:root[data-content-text-size="large"]{--phara-content-scale:1.15;}
+:root[data-content-text-size="extra-large"]{--phara-content-scale:1.3;}
+:root[data-content-text-size] :is(#document-editor,#document-history-editor,#document-recovery-editor) .tiptap,
+:root[data-content-text-size] :is(.task-comment-body,.compact-rich-render,.compact-prosemirror){font-size:calc(1rem * var(--phara-content-scale));}
+:root[data-content-text-size] #task-description{font-size:calc(.88rem * var(--phara-content-scale));}
+:root[data-content-text-size] .task-description-text{font-size:calc(100% * var(--phara-content-scale));}
+:root[data-content-text-size] .messenger-message-body{font-size:calc(.94rem * var(--phara-content-scale));}
+
+/* Compact density removes only vertical list whitespace. Preserve touch/narrow
+   layouts, explicit control dimensions, document tree and board geometry. */
+@media (min-width: 901px) and (hover: hover) and (pointer: fine) {
+  @media not (any-pointer: coarse) {
+    :root[data-list-density="compact"] #task-table tbody td { padding-block: .28rem; }
+    :root[data-list-density="compact"] .messenger-message-row { padding-block: .06rem; }
+    :root[data-list-density="compact"] .messenger-message-line { padding-block: .12rem; }
+    :root[data-list-density="compact"] .messenger-category { padding-block: .08rem .14rem; }
+  }
+}

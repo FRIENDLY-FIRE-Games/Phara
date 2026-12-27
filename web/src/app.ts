@@ -21,6 +21,7 @@ import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
+import {setupWorkspaceInboxPreference} from "./workspace-inbox-preference.js";
 import {setupCallDeviceSettings} from "./call-device-settings.js";
 import {setupChatPreferences} from "./chat-preferences-settings.js";
 import { setupClientUpdates } from "./client-updates.js";
@@ -135,7 +136,7 @@ function show(view: HTMLElement) {
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     liveSettings.clear();
     settingsPages.clear();
-    shortcutSettings.clear();voicePreferences.clear();personalCLI.clear();chatPreferences.clear();
+    shortcutSettings.clear();voicePreferences.clear();inboxPreference.clear();personalCLI.clear();chatPreferences.clear();
     profileIdentity.clear();
     sidebarLayout.clear();
     workspace.identity("");workspace.space();
@@ -279,12 +280,13 @@ const chatPreferences=setupChatPreferences(accountPanels.chat,()=>verifiedSessio
  if(!response.ok)throw Error("chat-unavailable");return response.json();
 });
 const callDevices=setupCallDeviceSettings(accountPanels.devices,()=>undefined);
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onClose:()=>{personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();},onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice")voicePreferences.open();else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else personalCLI.open();}});
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onClose:()=>{personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();},onSelect:panel=>{if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else personalCLI.open();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
 const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current),
   (space, doc, current) => openDocumentNotification(account.dataset.activeView as View, space, doc, current), () => nativeShell.refreshUnread());
+const inboxPreference=setupWorkspaceInboxPreference(accountPanels.voice,taskNotifications.setDefaultUnreadOnly);
 const library = new Library(api, () => workspace.open("documents", true), id => {
   workspace.open("tasks", true);
   tasks.showCard(id);
@@ -485,6 +487,7 @@ async function loadAccount() {
   confirmedAccount = session.accountId;
   bindNativeAccount(session.accountId);
   shortcutSettings.show(session.accountId);
+  inboxPreference.show(session.accountId);
   const saved = session.accountId ? sessionCache.load(session.accountId) : undefined;
   const previous = sessionCache.previousAccount();
   // An internally-generated URL belongs to its verified account, unlike a
