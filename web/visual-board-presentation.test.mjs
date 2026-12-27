@@ -2,8 +2,8 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {build} from "esbuild";
 import {fileURLToPath} from "node:url";
-const compiled=await build({stdin:{contents:`export * from './presentation.js';export * from './presentation-projection.js';export * from './structural-client.js';export {camera,worldToScreen} from './geometry.js';`,resolveDir:fileURLToPath(new URL("./src/visual-board/",import.meta.url)),loader:"ts"},bundle:true,format:"esm",platform:"node",write:false});
-const {PresentationScene,PresentationProjection,StructuralBoardClient,BoardFailure,validLabel,camera,worldToScreen}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+const compiled=await build({stdin:{contents:`export * from './presentation.js';export * from './presentation-projection.js';export * from './workflow-template-chooser.js';export * from './structural-client.js';export {camera,worldToScreen} from './geometry.js';`,resolveDir:fileURLToPath(new URL("./src/visual-board/",import.meta.url)),loader:"ts"},bundle:true,format:"esm",platform:"node",write:false});
+const {PresentationScene,PresentationProjection,WorkflowTemplateChooser,StructuralBoardClient,BoardFailure,validLabel,camera,worldToScreen}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
 const id=n=>`10000000-0000-4000-8000-${n.toString(16).padStart(12,"0")}`,board=id(1);
 const obj=(n,kind,x,y,parentId,rotation=0)=>({id:id(n),boardId:board,kind,parentId,geometry:{x,y,width:40,height:30,rotation}});
 const objects=[obj(2,"frame",0,0,undefined,90),obj(3,"sticky",10,10,id(2)),obj(4,"shape",180,60),obj(5,"reference",0,200)];
@@ -42,4 +42,23 @@ test("projection rejects foreign anchors, duplicate cursor and denied authority 
  assert.equal(await projection.refresh(),false);assert.equal(projection.snapshot(),undefined);
  mode="cursor";assert.equal(await projection.refresh(),false);assert.equal(projection.snapshot(),undefined);
  mode="deny";assert.equal(await projection.refresh(),false);assert.equal(client.snapshot().status,"revoked");assert.equal(projection.snapshot(),undefined);projection.close();
+});
+
+function workflowFixture(){
+ let meta={id:board,spaceId:1,schema:1,generation:1,revision:0},native=[],labels=[],lines=[],n=1000,receipt,mode="lose",readFailure=false,hold,writeCalls=[];
+ const scope={server:"https://fixture.invalid",spaceId:1,accountId:7},client=new StructuralBoardClient(scope,{async read(){return {board:meta,access:{canComment:true,canEdit:true},objects:structuredClone(native)};},apply(){throw Error("ordinary structural writes unavailable");}},()=>id(n++));
+ const projection=new PresentationProjection(client,async(s,q)=>{if(readFailure)throw new BoardFailure("network");return {board:meta,kind:q.kind,labels:q.kind==="labels"?labels:[],lines:q.kind==="lines"?lines:[]};});
+ const chooser=new WorkflowTemplateChooser(client,projection,async(s,q)=>{writeCalls.push(structuredClone(q));if(mode==="deny")throw new BoardFailure("denied");if(mode==="conflict")throw new BoardFailure("conflict");if(mode==="hold")await new Promise(r=>hold=r);if(receipt){assert.deepEqual(writeCalls[0],q);return receipt;}
+  const geometry=(x,y,width,height)=>({x,y,width,height,rotation:0});native=[{id:q.frameId,boardId:board,kind:"frame",revision:1,geometry:geometry(q.x,q.y,600,240)},{id:q.firstId,boardId:board,parentId:q.frameId,kind:"shape",revision:1,geometry:geometry(40,80,200,100)},{id:q.secondId,boardId:board,parentId:q.frameId,kind:"shape",revision:1,geometry:geometry(360,80,200,100)}];labels=[{objectId:q.frameId,label:"Simple workflow",color:"slate"},{objectId:q.firstId,label:"Start",color:"sky"},{objectId:q.secondId,label:"Finish",color:"mint"}];lines=[{id:q.arrowId,color:"slate",arrow:true,revision:1,from:{anchor:{objectId:q.firstId,side:"right"}},to:{anchor:{objectId:q.secondId,side:"left"}}}];meta={...meta,revision:1};receipt={opId:q.opId,generation:1,seq:1,targets:[q.frameId,q.firstId,q.secondId,q.arrowId].map(id=>({id,revision:1,action:"created"}))};if(mode==="lose")throw new BoardFailure("network");if(mode==="corrupt")return {...receipt,targets:receipt.targets.slice(0,3)};return receipt;
+ },()=>id(n++));return {chooser,client,projection,writeCalls,mode(m){mode=m;},failRead(){readFailure=true;},release(){hold();}};
+}
+test("rich template preview/cancel, mixed receipt exact retry then verified fresh geometry and presentation",async()=>{
+ const f=workflowFixture(),c=f.chooser;assert.equal(await c.refresh(),true);assert.equal(c.preview({x:600,y:420}),true);assert.equal(c.snapshot().preview.data.labels.length,3);c.cancel();assert.equal(f.writeCalls.length,0);
+ assert.equal(c.preview({x:600,y:420}),true);assert.equal(await c.confirm(),false);assert.equal(c.snapshot().status,"uncertain");assert.equal(c.canPreview,false);assert.equal(c.canRefresh,false);assert.equal(f.client.snapshot().objects.length,0);assert.equal(await c.retry(),true);assert.deepEqual(f.writeCalls[0],f.writeCalls[1]);assert.equal(f.client.snapshot().board.revision,1);assert.equal(f.projection.snapshot().data.labels.length,3);assert.equal(c.snapshot().status,"accepted");c.close();
+});
+test("rich template invalid ACK retries original only, known ACK plus failed read cannot retry write, revoke/stale guard",async()=>{
+ const f=workflowFixture(),c=f.chooser;f.mode("corrupt");await c.refresh();c.preview({x:0,y:0});assert.equal(await c.confirm(),false);assert.equal(c.snapshot().status,"uncertain");assert.equal(await c.retry(),true);assert.equal(f.writeCalls.length,2);c.close();
+ const g=workflowFixture();g.mode("ok");await g.chooser.refresh();g.chooser.preview({x:0,y:0});g.failRead();assert.equal(await g.chooser.confirm(),false);assert.equal(g.chooser.snapshot().status,"unavailable");assert.equal(await g.chooser.retry(),false);assert.equal(g.writeCalls.length,1);g.chooser.close();
+ const h=workflowFixture();h.mode("hold");await h.chooser.refresh();h.chooser.preview({x:0,y:0});const pending=h.chooser.confirm();h.client.revoke();h.release();assert.equal(await pending,false);assert.equal(h.chooser.snapshot().status,"revoked");assert.equal(h.projection.snapshot(),undefined);h.chooser.close();
+ const k=workflowFixture();await k.chooser.refresh();k.chooser.preview({x:0,y:0});await k.client.load();assert.equal(await k.chooser.confirm(),false);assert.equal(k.writeCalls.length,0);k.chooser.close();
 });

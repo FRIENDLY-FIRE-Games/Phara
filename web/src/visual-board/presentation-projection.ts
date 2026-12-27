@@ -18,7 +18,7 @@ export class PresentationProjection {
  private closed=false;
  private readonly listeners=new Set<()=>void>();
  private readonly unsubscribe:()=>void;
- constructor(private readonly board:StructuralBoardClient,private readonly read:PresentationTransport,private readonly limit=32){
+ constructor(readonly board:StructuralBoardClient,private readonly read:PresentationTransport,private readonly limit=32){
   if(!Number.isInteger(limit)||limit<1||limit>32)throw Error("invalid presentation page size");
   this.unsubscribe=board.subscribe(()=>this.clear());
  }

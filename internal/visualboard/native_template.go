@@ -15,6 +15,11 @@ type WorkflowTemplateRequest struct {
 	FrameID, FirstID, SecondID, ArrowID ID
 }
 
+func (q WorkflowTemplateRequest) Validate() error {
+	_, _, err := workflowTemplate(q)
+	return err
+}
+
 type nativeTemplatePlan struct {
 	presentation Presentation
 }

@@ -162,35 +162,13 @@ func TestBoardBrowserHostedDraft(t *testing.T) {
 		}
 		return repo.ReadPresentationPage(r.Context(), scope, q)
 	}))
-	// Fixed synthetic seed only: no caller template data or production route.
-	// Execute only after the existing version sequence, under the editor cookie.
-	mux.HandleFunc("POST /fixture/seed-presentation", func(w http.ResponseWriter, r *http.Request) {
-		origins := r.Header.Values("Origin")
-		if len(origins) != 1 || origins[0] != origin || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
-			http.Error(w, "fixture", 403)
-			return
-		}
-		account, ok := auth(w, r)
-		if !ok {
-			return
-		}
-		if account.ID != editor.AccountID {
-			http.Error(w, "fixture", 403)
-			return
-		}
-		repo, e := repository(r, editor)
+	mux.HandleFunc("POST /api/spaces/{space}/board/workflow-template", boardWorkflowHTTP(true, origin, auth, func(r *http.Request, scope visualboard.Scope, q visualboard.WorkflowTemplateRequest) (visualboard.StructuralAck, error) {
+		repo, e := repository(r, scope)
 		if e != nil {
-			http.Error(w, "fixture", 500)
-			return
+			return visualboard.StructuralAck{}, e
 		}
-		id := func(s string) visualboard.ID { return visualboard.ID("10000000-0000-4000-8000-000000000" + s) }
-		ack, e := repo.ApplyWorkflowTemplate(r.Context(), editor, visualboard.WorkflowTemplateRequest{Operation: visualboard.OperationIdentity{Protocol: 1, BoardID: board.ID, Generation: 1, BaseSeq: 6, ClientID: id("710"), OpID: id("711")}, X: 300, Y: 300, FrameID: id("712"), FirstID: id("713"), SecondID: id("714"), ArrowID: id("715")})
-		if e != nil || ack.Seq != 7 || len(ack.Targets) != 4 {
-			http.Error(w, "fixture", 500)
-			return
-		}
-		w.WriteHeader(204)
-	})
+		return repo.ApplyWorkflowTemplate(r.Context(), scope, q)
+	}))
 	mux.HandleFunc("GET /api/spaces/{space}/board/versions", boardVersionsHTTP(true, origin, auth, func(r *http.Request, scope visualboard.Scope, q boardVersionQuery) ([]visualboard.NamedVersionMeta, error) {
 		repo, e := repository(r, scope)
 		if e != nil {

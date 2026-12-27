@@ -36,3 +36,8 @@
 .visual-board-template-panel{position:absolute;top:8px;right:8px;z-index:5;display:grid;gap:6px;max-width:min(260px,80%);padding:10px;background:var(--surface,#202328);border-radius:6px}.visual-board-template-panel[hidden]{display:none}.visual-board-template-panel p{margin:0;font-size:12px;color:var(--muted,#aaa5a2)}
 
 .visual-board-version-browser.has-layout-copy{grid-template-rows:auto auto auto auto minmax(0,1fr)}.visual-board-version-copy{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.visual-board-version-copy[hidden]{display:none}.visual-board-version-copy output{font-size:12px;color:var(--muted,#aaa5a2)}
+
+.visual-board-workflow-chooser { display:grid;grid-template-rows:auto auto minmax(0,1fr);height:100%;min-height:0;gap:4px; }
+.visual-board-workflow-chooser[hidden] {display:none;}
+.visual-board-workflow-chooser > div:first-child {display:flex;flex-wrap:wrap;gap:4px;}
+.visual-board-workflow-view {min-height:0;overflow:hidden;}
