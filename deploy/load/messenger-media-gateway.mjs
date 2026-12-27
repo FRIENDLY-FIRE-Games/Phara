@@ -1,5 +1,6 @@
 // Real isolated gateway + pinned LiveKit SDK + generated media; no API/WS
-// mocks. Only the harness document/script are intercepted.
+// mocks. Navigate a real inert readiness document, then inject the fixture
+// bundle through Playwright; a fulfilled navigation can block WebSocket.
 import {createRequire} from "node:module";
 import {randomUUID} from "node:crypto";
 import {fileURLToPath} from "node:url";
@@ -8,6 +9,7 @@ import {summarize,samplesDelta} from "./messenger-media-metrics.mjs";
 import {installFixtureICEGuard} from "./messenger-media-ice-policy.mjs";
 import {browserDiagnostic,wireRoute,httpStatus,socketFailure,handshakeEvidence} from "./messenger-media-diagnostics.mjs";
 import {rawUpgrade} from "./messenger-media-raw-probe.mjs";
+import {browserSocketPreflight} from "./messenger-media-browser-preflight.mjs";
 
 const origin=process.env.PHARA_MEDIA_TEST_URL;
 if(process.env.GITHUB_ACTIONS!=="true"||process.env.PHARA_MEDIA_COMPOSE_FIXTURE!=="1"||origin!=="http://127.0.0.1:19081")throw Error("explicit isolated Compose media fixture required");
@@ -28,6 +30,8 @@ function recordWire(list,event){if(list.length<32)list.push(event);}
 
 try{
  browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true,args:["--mute-audio","--autoplay-policy=no-user-gesture-required","--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows"]});
+ stage="same browser WebSocket preflight";const preflight=await browserSocketPreflight(browser);console.log("MESSENGER_MEDIA_BROWSER_PREFLIGHT "+JSON.stringify(preflight));
+ requireOK(preflight.some(x=>x.fixture==="actual-ready-document"&&x.opened===true&&x.serverUpgrades===1),"actual readiness-document WebSocket preflight");
  async function actor(token){
   const ctx=await browser.newContext({viewport:{width:640,height:480},serviceWorkers:"block",permissions:[]});await ctx.addCookies([{name:"phara_session",value:token,url:origin,httpOnly:true,sameSite:"Strict"}]);
   const page=await ctx.newPage();page.on("pageerror",()=>errors++);page.setDefaultTimeout(20000);
@@ -36,7 +40,7 @@ try{
   // them). Raw URL, headers or query values are never retained or printed.
   const wire=[];let cdpReady=false;
   page.on("response",response=>{const route=wireRoute(response.url(),origin);if(route)recordWire(wire,{...route,kind:"http",status:httpStatus(response.status())});});
-  page.on("requestfailed",request=>{const route=wireRoute(request.url(),origin);if(route)recordWire(wire,{...route,kind:"request-failed"});});
+  page.on("requestfailed",request=>{const route=wireRoute(request.url(),origin);if(route)recordWire(wire,{...route,kind:"request-failed",...socketFailure(request.failure()?.errorText,true)});});
   page.on("console",message=>{if(message.type()==="error"){const detail=socketFailure(message.text());if(detail)recordWire(wire,{kind:"browser-socket-error",...detail});}});
   page.on("websocket",socket=>{const route=wireRoute(socket.url(),origin);if(route)socket.on("socketerror",error=>recordWire(wire,{...route,kind:"playwright-socket-error",...socketFailure(error,true)}));});
   try{
@@ -53,8 +57,18 @@ try{
   await page.addInitScript(()=>{
    window.__fixtureCaptureAttempts=0;const media=navigator.mediaDevices;if(media){for(const k of ["getUserMedia","getDisplayMedia"])if(typeof media[k]==="function")Object.defineProperty(media,k,{configurable:true,value:()=>{window.__fixtureCaptureAttempts++;return Promise.reject(new Error("real-device-capture-forbidden"));}});}
   });
-  await ctx.route("**/*",route=>{const url=new URL(route.request().url());if(url.origin!==origin)return route.abort();if(url.pathname==="/__media_fixture__")return route.fulfill({contentType:"text/html",body:'<!doctype html><meta charset="utf-8"><title>Synthetic fixture</title><script src="/__media_fixture__.js"></script>'});if(url.pathname==="/__media_fixture__.js")return route.fulfill({contentType:"text/javascript",body:script});return route.continue();});
-  await page.goto(origin+"/__media_fixture__");await page.waitForFunction(()=>!!window.mediaFixture);
+  // Keep the original same-HTTP-origin routing boundary. The readiness
+  // document is a genuine response from the gateway, not route.fulfill:
+  // a synthetic fulfilled navigation prevented WebSocket even though its
+  // location.origin/secureContext were correct. Only the harness bundle
+  // is evaluated by the test driver; no CSP/browser flags are relaxed.
+  await ctx.route("**/*",route=>{
+   const url=new URL(route.request().url());if(url.origin!==origin){if(["ws:","wss:"].includes(url.protocol))recordWire(wire,{kind:"fixture-route-blocked-ws"});return route.abort();}
+   return route.continue();
+  });
+  const doc=await page.goto(origin+"/readyz");
+  requireOK(doc?.status()===200&&page.url()===origin+"/readyz"&&(await doc.text())==="ready\n","actual gateway readiness document");
+  await page.evaluate(script);await page.waitForFunction(()=>!!window.mediaFixture);
   const identity=await page.evaluate(()=>mediaFixture.init());return{ctx,page,accountId:identity.accountId,wire,cdpReady};
  }
  stage="authenticate synthetic actors";
