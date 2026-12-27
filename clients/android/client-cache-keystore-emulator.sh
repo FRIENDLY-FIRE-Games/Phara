@@ -136,6 +136,7 @@ run_phase(){
   timeout 90 adb -s "$serial" shell am instrument -w -e isolated-cache-fixture 1 -e expected-api "$api" -e phase "$phase" "$test_id/$runner" | tr -d '\r' | tee "$work/$phase.log"
   grep -Fxq "INSTRUMENTATION_RESULT: cache-fixture=PASS-$phase" "$work/$phase.log"
   grep -Fxq "INSTRUMENTATION_RESULT: cache-fixture-api=$api" "$work/$phase.log"
+  grep -Fxq "INSTRUMENTATION_RESULT: cache-fixture-schema=2" "$work/$phase.log"
   grep -Fxq 'INSTRUMENTATION_CODE: -1' "$work/$phase.log"
   if grep -Eq '^INSTRUMENTATION_(FAILED|ABORTED):' "$work/$phase.log"; then return 1; fi
 }
@@ -152,4 +153,4 @@ run_phase read
 check_emulator
 adb -s "$serial" uninstall "$test_id"
 adb -s "$serial" uninstall "$app_id"
-echo "PASS actual Android Keystore UI metadata vault API $api: separate processes, atomic replacement, tamper rejection and purge."
+echo "PASS actual Android Keystore UI metadata vault schema 2 API $api: separate processes, atomic replacement, tamper rejection and purge."
