@@ -6,6 +6,7 @@ on:
       - '.github/workflows/client-cache-proof-ci.yml'
       - 'deploy/load/client-cache-proof-fixture.sh'
       - 'deploy/load/client-cache-live-private-provider.ps1'
+      - 'deploy/load/client-cache-live-private-pipe.ps1'
       - 'clients/desktop/client-cache-*.cjs'
       - 'web/src/client-cache-domain.ts'
       - 'internal/auth/workspace_restoration*.go'

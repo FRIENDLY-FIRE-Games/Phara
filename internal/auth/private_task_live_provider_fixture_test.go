@@ -43,7 +43,7 @@ type livePrivateTaskFixtureRequest struct {
 // print exception text, process output, paths, request bodies or credentials.
 func privateLiveFixturePhases(raw []byte) []string {
 	const prefix = "private-live-phase="
-	allowed := []string{"runner-module-entry", "child-module-entry", "runner-entry", "runner-input", "runner-hosted-check", "runner-config", "runner-owned-base", "runner-codec-bundled", "runner-electron-found", "runner-spawn", "runner-child-pid", "runner-stdin-ended", "runner-stdin-error", "runner-spawn-error", "runner-child-timeout", "runner-child-zero-exit", "runner-child-nonzero-exit", "child-entry", "child-arguments", "child-owned-base", "child-input", "child-profile", "child-ready", "child-codec", "child-storage", "child-provider", "child-wire-first", "child-wire-next", "child-mode-complete", "child-refused"}
+	allowed := []string{"runner-module-entry", "child-module-entry", "pipe-ready", "pipe-input", "pipe-peer", "pipe-complete", "pipe-refused", "runner-pipe-error", "runner-pipe-input-ended", "runner-entry", "runner-input", "runner-hosted-check", "runner-config", "runner-owned-base", "runner-codec-bundled", "runner-electron-found", "runner-spawn", "runner-child-pid", "runner-stdin-ended", "runner-stdin-error", "runner-spawn-error", "runner-child-timeout", "runner-child-zero-exit", "runner-child-nonzero-exit", "child-entry", "child-arguments", "child-owned-base", "child-input", "child-profile", "child-ready", "child-codec", "child-storage", "child-provider", "child-wire-first", "child-wire-next", "child-mode-complete", "child-refused"}
 	var phases []string
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSuffix(line, "\r")
