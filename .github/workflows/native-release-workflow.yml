@@ -32,7 +32,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs && bash clients/release/publish.test.sh
+      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs && bash clients/release/publish.test.sh
   prepare:
     if: >-
       github.repository == 'FRIENDLY-FIRE-Games/Phara' && (
@@ -49,7 +49,14 @@ jobs:
       build: ${{ steps.version.outputs.build }}
       version: ${{ steps.version.outputs.version }}
       bundled_ui: ${{ steps.version.outputs.bundled_ui }}
+      expected_cert: ${{ steps.version.outputs.expected_cert }}
+      release_required: ${{ steps.gate.outputs.required }}
     steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - id: version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -57,10 +64,12 @@ jobs:
           PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
           BUNDLED_UI: ${{ vars.PHARA_BUNDLED_UI_RELEASE || '0' }}
           REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal == true }}
+          EXPECTED_CERT: ${{ vars.PHARA_ANDROID_CERT_PUBLIC_SHA256 }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$RELEASE_SHA" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]]
+          test "$GITHUB_REPOSITORY_ID" = 1480755663
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
           test -n "$PHARA_RELEASE_PUBLIC_KEY" || { echo "Configure PHARA_RELEASE_PUBLIC_KEY before publishing." >&2; exit 1; }
           if [[ "$REHEARSAL" != true ]]; then
@@ -70,10 +79,39 @@ jobs:
           build=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
           test "$GITHUB_RUN_ATTEMPT" -lt 100
           test "$build" -le 2100000000
-          [[ "$BUNDLED_UI" == 0 || "$BUNDLED_UI" == 1 ]]
-          printf 'sha=%s\nbuild=%s\nversion=1.0.%s\nbundled_ui=%s\n' "$RELEASE_SHA" "$build" "$build" "$BUNDLED_UI" >> "$GITHUB_OUTPUT"
+          [[ "$BUNDLED_UI" =~ ^[01]$ ]]
+          if [[ "$BUNDLED_UI" == 1 ]]; then
+            test -f web/stage-native-ui.mjs
+            test -f clients/desktop/verify-native-ui-package.cjs
+            test -f clients/android/app/src/main/java/games/friendlyfire/phara/NativeUIAssets.java
+          fi
+          if [[ -n "$EXPECTED_CERT" && "$REHEARSAL" != true ]]; then
+            [[ "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ ]]
+          else
+            EXPECTED_CERT=
+          fi
+          printf 'sha=%s\nbuild=%s\nversion=1.0.%s\nbundled_ui=%s\nexpected_cert=%s\n' "$RELEASE_SHA" "$build" "$build" "$BUNDLED_UI" "$EXPECTED_CERT" >> "$GITHUB_OUTPUT"
+      - id: gate
+        name: Build native clients unless the deployed change is provably server-only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.version.outputs.sha }}
+          PHARA_BUNDLED_UI_RELEASE: ${{ steps.version.outputs.bundled_ui }}
+          PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
+          PHARA_ANDROID_CERT_SHA256: ${{ steps.version.outputs.expected_cert }}
+        run: |
+          set -euo pipefail
+          required=$(node clients/release/change-gate.cjs) || required=true
+          [[ "$required" =~ ^(true|false)$ ]]
+          test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA"
+          printf 'required=%s\n' "$required" >> "$GITHUB_OUTPUT"
+          if [[ "$required" == false ]]; then
+            echo 'Native release skipped: previous signed release and successful mirror verified; no client-impacting changes.'
+          fi
   windows:
     needs: prepare
+    if: ${{ needs.prepare.outputs.release_required == 'true' }}
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_name: phara-windows-${{ github.run_attempt }}
@@ -127,6 +165,7 @@ jobs:
           retention-days: 7
   android-build:
     needs: prepare
+    if: ${{ needs.prepare.outputs.release_required == 'true' }}
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
@@ -198,11 +237,13 @@ jobs:
   android-sign:
     environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.rehearsal == true) && 'signing-rehearsal' || 'production-android-signing' }}
     needs: [prepare, android-build]
+    if: ${{ needs.prepare.outputs.release_required == 'true' }}
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
       artifact_name: phara-android-${{ github.run_attempt }}
       apk_sha: ${{ steps.signed.outputs.apk_sha }}
+      cert_sha: ${{ steps.signed.outputs.cert_sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -212,6 +253,7 @@ jobs:
       RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
       PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
       ANDROID_CERT_SHA256: ${{ vars.PHARA_ANDROID_CERT_SHA256 }}
+      EXPECTED_CERT: ${{ needs.prepare.outputs.expected_cert }}
     steps:
       # No source checkout, build tool dependency execution, or cache restoration
       # in the production signer. Install the official pinned SDK before keys exist.
@@ -227,6 +269,7 @@ jobs:
           set -euo pipefail
           test "${RUNNER_ENVIRONMENT:-}" = github-hosted
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ && "$APK_SHA" =~ ^[a-f0-9]{64}$ && "$ANDROID_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          if [[ -n "$EXPECTED_CERT" ]]; then test "$EXPECTED_CERT" = "$ANDROID_CERT_SHA256"; fi
           test "$ARTIFACT_NAME" = "phara-android-unsigned-$GITHUB_RUN_ATTEMPT"
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg name "$ARTIFACT_NAME" --arg digest "sha256:$ARTIFACT_DIGEST" --arg sha "$RELEASE_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" '.name == $name and .digest == $digest and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 536870912 and .workflow_run.id == $run and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "main" and .workflow_run.head_sha == $sha' >/dev/null
@@ -300,7 +343,7 @@ jobs:
           "$tools/zipalign" -c -P 16 4 "$output"
           test "$(stat -c '%s' "$output")" -gt 0
           test "$(stat -c '%s' "$output")" -le 536870912
-          printf 'apk_sha=%s\n' "$(sha256sum "$output" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          printf 'apk_sha=%s\ncert_sha=%s\n' "$(sha256sum "$output" | cut -d' ' -f1)" "$cert" >> "$GITHUB_OUTPUT"
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -310,7 +353,7 @@ jobs:
           compression-level: 0
           retention-days: 7
   publish:
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.rehearsal == true) }}
+    if: ${{ needs.prepare.outputs.release_required == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.rehearsal == true) }}
     environment: production-release-publish
     needs: [prepare, windows, android-sign]
     runs-on: ubuntu-24.04
@@ -356,6 +399,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PHARA_RELEASE_SIGNING_KEY: ${{ secrets.PHARA_RELEASE_SIGNING_KEY }}
           PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
+          PHARA_BUNDLED_UI_RELEASE: ${{ needs.prepare.outputs.bundled_ui }}
+          PHARA_ANDROID_CERT_SHA256: ${{ needs.android-sign.outputs.cert_sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -369,9 +414,10 @@ jobs:
           node clients/release/manifest.cjs release "$PHARA_BUILD_NUMBER"
           (cd release && sha256sum -c SHA256SUMS)
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
+          notes=$(node clients/release/change-gate.cjs notes)
           gh release create "$tag" release/Phara-Setup.exe release/Phara.apk release/latest.json release/SHA256SUMS \
             --verify-tag --title "Phara $PHARA_VERSION" \
-            --notes "Windows and Android packages for the successfully deployed web commit $RELEASE_SHA." --latest
+            --notes "$notes" --latest
       - name: Publish authenticated update mirror over existing VPS SSH
         env:
           VPS_HOST: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
