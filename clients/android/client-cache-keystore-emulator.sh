@@ -6,6 +6,8 @@ test "${GITHUB_ACTIONS:-}" = true
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 test "${CI:-}" = true
 test "${PHARA_CACHE_FIXTURE_ACCEPTANCE:-}" = true
+api=${PHARA_CACHE_FIXTURE_API:?Explicit acceptance API required}
+case "$api" in 28|33) ;; *) echo 'Only the reviewed API28/API33 Google APIs images are allowed.' >&2; exit 1;; esac
 test "$(uname -s)" = Linux
 test "$(uname -m)" = x86_64
 grep -qx 'ID=ubuntu' /etc/os-release
@@ -73,9 +75,15 @@ if ! (test -r /dev/kvm && test -w /dev/kvm); then
   sudo -n setfacl --no-mask -m "u:$uid:rw-,m::$mask" -- /dev/kvm
   test -r /dev/kvm && test -w /dev/kvm
 fi
-# Same pinned API33 Google APIs x86_64 image as existing hosted rehearsal.
-image='system-images;android-33;google_apis;x86_64'
+# Exact allowlisted official Google APIs x86_64 images; API33 is the existing rehearsal, API28 the Android 9 minimum.
+image="system-images;android-$api;google_apis;x86_64"
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' "$image"
+props="$ANDROID_HOME/system-images/android-$api/google_apis/x86_64/source.properties"
+test -f "$props" && test ! -L "$props"
+properties=$(tr -d '\r' < "$props")
+grep -Fxq "AndroidVersion.ApiLevel=$api" <<< "$properties"
+grep -Fxq 'SystemImage.Abi=x86_64' <<< "$properties"
+grep -Fxq 'SystemImage.TagId=google_apis' <<< "$properties"
 emulator -accel-check
 export ANDROID_AVD_HOME="$work/avd"
 mkdir "$ANDROID_AVD_HOME"
@@ -97,7 +105,7 @@ check_emulator(){
   kill -0 "$pid"
   test "$(adb devices | awk 'NR>1 && NF {print $1}')" = "$serial"
   test "$(adb -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r')" = 1
-  test "$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" = 33
+  test "$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" = "$api"
   [[ $(adb -s "$serial" shell getprop ro.build.type | tr -d '\r') =~ ^(userdebug|eng)$ ]]
 }
 boot; check_emulator
@@ -114,8 +122,9 @@ check_emulator
 run_phase(){
   local phase=$1
   check_emulator
-  timeout 90 adb -s "$serial" shell am instrument -w -e isolated-cache-fixture 1 -e phase "$phase" "$test_id/$runner" | tr -d '\r' | tee "$work/$phase.log"
+  timeout 90 adb -s "$serial" shell am instrument -w -e isolated-cache-fixture 1 -e expected-api "$api" -e phase "$phase" "$test_id/$runner" | tr -d '\r' | tee "$work/$phase.log"
   grep -Fxq "INSTRUMENTATION_RESULT: cache-fixture=PASS-$phase" "$work/$phase.log"
+  grep -Fxq "INSTRUMENTATION_RESULT: cache-fixture-api=$api" "$work/$phase.log"
   grep -Fxq 'INSTRUMENTATION_CODE: -1' "$work/$phase.log"
   if grep -Eq '^INSTRUMENTATION_(FAILED|ABORTED):' "$work/$phase.log"; then return 1; fi
 }
@@ -130,4 +139,4 @@ run_phase read
 check_emulator
 adb -s "$serial" uninstall "$test_id"
 adb -s "$serial" uninstall "$app_id"
-echo 'PASS actual Android Keystore UI metadata vault: separate processes, tamper rejection and purge.'
+echo "PASS actual Android Keystore UI metadata vault API $api: separate processes, atomic replacement, tamper rejection and purge."
