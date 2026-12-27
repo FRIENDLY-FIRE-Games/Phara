@@ -21,6 +21,18 @@ const pane=id=>'[data-task-view-pane="'+id+'"]';
 const canvas="#task-dock-canvas";
 try{
   const {page,context}=await open(users[0]);await page.locator('[data-task-layout="table"]').click();
+  // Change actual table spacing while retaining selected card and row/control nodes.
+  const row=page.locator("#task-table tbody tr").first();await row.waitFor();await row.locator("button[data-task-id]").click();await page.locator("#task-card:not([hidden])").waitFor();
+  const selected=page.locator("#task-table tbody tr[data-selected]");await selected.waitFor();const selectedNode=await selected.elementHandle(),cell=selected.locator(".task-summary-cell"),button=cell.locator("button[data-task-id]");
+  const dimensions=()=>cell.evaluate(el=>({padding:parseFloat(getComputedStyle(el).paddingBlockStart),height:el.parentElement.getBoundingClientRect().height,buttonHeight:el.querySelector("button").getBoundingClientRect().height,id:el.parentElement.dataset.taskNumber}));
+  const defaultSpacing=await dimensions();
+  await page.locator("#personal-settings-button").click();const densityModal=page.locator("#live-personal-settings");await densityModal.locator('[data-section="appearance"]').click();await densityModal.locator("#list-density").selectOption("compact");await densityModal.locator(".personal-settings-back").click();await densityModal.waitFor({state:"hidden"});
+  const compactSpacing=await dimensions();assert.ok(compactSpacing.padding<defaultSpacing.padding&&compactSpacing.height<defaultSpacing.height);assert.equal(compactSpacing.buttonHeight,defaultSpacing.buttonHeight);assert.equal(compactSpacing.id,defaultSpacing.id);assert.ok(await selectedNode.evaluate(el=>el.isConnected));assert.equal(await button.getAttribute("aria-current"),"true");
+  await page.locator("#task-card-back").click();await page.locator("#task-card").waitFor({state:"hidden"});
+  const touch=await context.newCDPSession(page);await touch.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});await page.waitForFunction(()=>matchMedia("(any-pointer: coarse)").matches);assert.equal(await row.locator(".task-summary-cell").evaluate(el=>parseFloat(getComputedStyle(el).paddingBlockStart)),defaultSpacing.padding);await touch.send("Emulation.setTouchEmulationEnabled",{enabled:false});await touch.detach();await page.waitForFunction(()=>!matchMedia("(any-pointer: coarse)").matches);
+  await page.setViewportSize({width:390,height:844});assert.equal(await row.locator(".task-summary-cell").evaluate(el=>getComputedStyle(el).paddingBlockStart),"0px");assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+  await page.locator("#personal-settings-button").click();await densityModal.locator('[data-section="appearance"]').click();await densityModal.locator("#density-reset").click();await densityModal.locator(".personal-settings-back").click();await densityModal.waitFor({state:"hidden"});
+  await page.setViewportSize({width:1500,height:980});assert.equal(await row.locator(".task-summary-cell").evaluate(el=>parseFloat(getComputedStyle(el).paddingBlockStart)),defaultSpacing.padding);await selectedNode.dispose();
   const original=await page.locator("#task-table").evaluate(el=>({width:el.getBoundingClientRect().width,rows:el.querySelectorAll("tbody tr").length}));
   assert.ok(original.rows>0);
   // Drag links to the right of the list. Both panes must be usable and visible.

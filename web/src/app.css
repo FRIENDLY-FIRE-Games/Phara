@@ -1973,3 +1973,14 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 :root[data-content-text-size] #task-description{font-size:calc(.88rem * var(--phara-content-scale));}
 :root[data-content-text-size] .task-description-text{font-size:calc(100% * var(--phara-content-scale));}
 :root[data-content-text-size] .messenger-message-body{font-size:calc(.94rem * var(--phara-content-scale));}
+
+/* Compact density removes only vertical list whitespace. Preserve touch/narrow
+   layouts, explicit control dimensions, document tree and board geometry. */
+@media (min-width: 901px) and (hover: hover) and (pointer: fine) {
+  @media not (any-pointer: coarse) {
+    :root[data-list-density="compact"] #task-table tbody td { padding-block: .28rem; }
+    :root[data-list-density="compact"] .messenger-message-row { padding-block: .06rem; }
+    :root[data-list-density="compact"] .messenger-message-line { padding-block: .12rem; }
+    :root[data-list-density="compact"] .messenger-category { padding-block: .08rem .14rem; }
+  }
+}

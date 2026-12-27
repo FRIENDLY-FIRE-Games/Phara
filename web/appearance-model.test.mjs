@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {build} from "esbuild";
 const result=await build({entryPoints:["src/appearance-model.ts"],bundle:true,format:"esm",platform:"node",write:false});
-const {themeStorageKey,motionStorageKey,readTheme,resolvedTheme,defaultTheme,readReducedMotion,effectiveReducedMotion,contentTextStorageKey,readContentTextSize,isContentTextSize,defaultContentTextSize,accentStorageKey,isAccentColor,readAccentColor,defaultAccentColor}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
+const {themeStorageKey,motionStorageKey,readTheme,resolvedTheme,defaultTheme,readReducedMotion,effectiveReducedMotion,contentTextStorageKey,readContentTextSize,isContentTextSize,defaultContentTextSize,accentStorageKey,isAccentColor,readAccentColor,defaultAccentColor,densityStorageKey,isListDensity,readListDensity,defaultListDensity}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
 const origin="https://fixture.invalid";
 test("theme scope is stable account ID and exact origin, never an email or ambiguous route",()=>{
  const key=themeStorageKey(origin,7);
@@ -61,4 +61,13 @@ test("curated dark and light accent palettes provide AA text and button contrast
   }
  }
  assert.ok(css.includes("@media (forced-colors: none)"));
+});
+
+test("density is limited to desktop list spacing choices, exact scope and default",()=>{
+ const key=densityStorageKey(origin,7);assert.equal(key,"phara:appearance-density:v1:https://fixture.invalid:7");assert.notEqual(key,accentStorageKey(origin,7));assert.notEqual(key,densityStorageKey(origin,8));assert.notEqual(key,densityStorageKey(origin+":8443",7));assert.equal(densityStorageKey(origin+"/",7),undefined);assert.equal(densityStorageKey(origin,0),undefined);
+ assert.ok(isListDensity("comfortable")&&isListDensity("compact"));for(const value of ["tiny","dense","0",null,7])assert.equal(readListDensity({getItem:()=>value},key),defaultListDensity);
+ assert.equal(readListDensity({getItem:()=>"compact"},key),"compact");assert.equal(readListDensity({getItem(){throw Error("denied");}},key),"comfortable");
+ const css=readFileSync(new URL("./src/app.css",import.meta.url),"utf8");const scoped=css.slice(css.lastIndexOf("/* Compact density"));
+ assert.match(scoped,/@media \(min-width: 901px\) and \(hover: hover\) and \(pointer: fine\)/);assert.ok(scoped.includes("@media not (any-pointer: coarse)"));
+ assert.deepEqual([...scoped.matchAll(/:root\[data-list-density="compact"\] ([^{}]+) \{([^{}]+)\}/g)].map(([,selector,rules])=>[selector.trim(),rules.trim().split(":")[0]]),[["#task-table tbody td","padding-block"],[".messenger-message-row","padding-block"],[".messenger-message-line","padding-block"],[".messenger-category","padding-block"]]);
 });

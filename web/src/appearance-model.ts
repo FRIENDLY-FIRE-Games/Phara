@@ -25,3 +25,9 @@ export const defaultAccentColor:AccentColor="orange";
 export const isAccentColor=(value:unknown):value is AccentColor=>value==="orange"||value==="blue"||value==="teal"||value==="violet";
 export function accentStorageKey(origin:string,accountId?:number):string|undefined{const scope=appearanceScope(origin,accountId);return scope?`phara:appearance-accent:v1:${scope}`:undefined;}
 export function readAccentColor(storage:Pick<Storage,"getItem">,key:string):AccentColor{try{const value=storage.getItem(key);if(isAccentColor(value))return value;}catch{}return defaultAccentColor;}
+
+export type ListDensity="comfortable"|"compact";
+export const defaultListDensity:ListDensity="comfortable";
+export const isListDensity=(value:unknown):value is ListDensity=>value==="comfortable"||value==="compact";
+export function densityStorageKey(origin:string,accountId?:number):string|undefined{const scope=appearanceScope(origin,accountId);return scope?`phara:appearance-density:v1:${scope}`:undefined;}
+export function readListDensity(storage:Pick<Storage,"getItem">,key:string):ListDensity{try{const value=storage.getItem(key);if(isListDensity(value))return value;}catch{}return defaultListDensity;}

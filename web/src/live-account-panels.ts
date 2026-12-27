@@ -48,6 +48,10 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
                 <label data-settings-search-description="Цвет ссылок, выделения и основных кнопок">Цвет интерфейса<select id="accent-color" disabled><option value="orange">Оранжевый (Phara)</option><option value="blue">Синий</option><option value="teal">Бирюзовый</option><option value="violet">Фиолетовый</option></select></label>
                 <p class="muted">Цвет ссылок, выделения и основных кнопок в рабочих пространствах и мессенджере. Логотип, системные цвета и панель приложения не меняются. Только на этом устройстве.</p>
                 <p id="accent-status" role="status" class="muted"></p><button id="accent-reset" type="button" class="button-quiet" disabled>Сбросить акцентный цвет</button>
+              </section><section class="surface" aria-label="Плотность списков"><h2>Плотность списков</h2>
+                <label data-settings-search-description="Вертикальные отступы списка задач и сообщений">Плотность на широком экране<select id="list-density" disabled><option value="comfortable">Обычная</option><option value="compact">Компактная</option></select></label>
+                <p class="muted">Уменьшает вертикальные отступы в списке задач и сообщениях, а также между категориями каналов. Только на широком экране с мышью. Мобильное и сенсорное управление, дерево документов, доска и размеры кнопок не меняются.</p>
+                <p id="density-status" role="status" class="muted"></p><button id="density-reset" type="button" class="button-quiet" disabled>Сбросить плотность</button>
               </section>
             </section>
 <section id="shortcuts-view" class="standalone-view personal-view" hidden>
