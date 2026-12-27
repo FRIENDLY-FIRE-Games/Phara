@@ -40,3 +40,24 @@ export function consoleServices(value:unknown):Partial<Record<"workspace"|"messe
  }
  return result;
 }
+
+export const aggregateKeys=["accounts","activeAccounts","tasks","documents","attachmentBytes"] as const;
+export type AggregateKey=typeof aggregateKeys[number];
+type AggregateMetric={state:"exact";value:number}|{state:"limit"|"unavailable"};
+type AggregateHistory={state:"exact";days7:number;days30:number;days90:number}|{state:"limit"|"unavailable"};
+export type ConsoleAggregate={asOf:string;rowLimit:number;historyLimit:number;metrics:Record<AggregateKey,AggregateMetric>;retainedTaskCreations:AggregateHistory};
+const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==="object"&&!Array.isArray(value);
+const nonNegative=(value:unknown):value is number=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=0;
+export function parseConsoleAggregate(raw:unknown):ConsoleAggregate|undefined {
+ if(!record(raw)||typeof raw.asOf!=="string"||raw.asOf.length>64||!Number.isFinite(Date.parse(raw.asOf))||!nonNegative(raw.rowLimit)||raw.rowLimit<1||raw.rowLimit>100_000||!nonNegative(raw.historyLimit)||raw.historyLimit<1||raw.historyLimit>raw.rowLimit||!record(raw.metrics)||!record(raw.retainedTaskCreations))return;
+ const metrics={} as Record<AggregateKey,AggregateMetric>;
+ for(const key of aggregateKeys){const m=raw.metrics[key];if(!record(m))return;
+  if(m.state==="exact"&&nonNegative(m.value)&&(key==="attachmentBytes"||m.value<=raw.rowLimit))metrics[key]={state:"exact",value:m.value};
+  else if((m.state==="limit"||m.state==="unavailable")&&!Object.hasOwn(m,"value"))metrics[key]={state:m.state};else return;
+ }
+ if(metrics.accounts.state!==metrics.activeAccounts.state||metrics.accounts.state==="exact"&&metrics.activeAccounts.state==="exact"&&metrics.activeAccounts.value>metrics.accounts.value)return;
+ const h=raw.retainedTaskCreations;let history:AggregateHistory;
+ if(h.state==="exact"&&nonNegative(h.days7)&&nonNegative(h.days30)&&nonNegative(h.days90)&&h.days7<=h.days30&&h.days30<=h.days90&&metrics.tasks.state==="exact"&&h.days90<=metrics.tasks.value&&metrics.tasks.value<=raw.historyLimit)history={state:"exact",days7:h.days7,days30:h.days30,days90:h.days90};
+ else if((h.state==="limit"||h.state==="unavailable")&&!["days7","days30","days90"].some(key=>Object.hasOwn(h,key)))history={state:h.state};else return;
+ return {asOf:raw.asOf,rowLimit:raw.rowLimit,historyLimit:raw.historyLimit,metrics,retainedTaskCreations:history};
+}

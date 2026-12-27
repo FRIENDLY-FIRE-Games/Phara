@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {build} from "esbuild";
 const result=await build({entryPoints:["src/console-model.ts"],bundle:true,format:"esm",platform:"node",write:false});
-const {consoleSection,consolePreferenceKey,consoleMetric,consoleServices,searchConsole}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
+const {consoleSection,consolePreferenceKey,consoleMetric,consoleServices,parseConsoleAggregate,searchConsole}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
 test("console remembered section is a closed enum partitioned by a verified numeric account",()=>{
  assert.equal(consoleSection(null),"overview");assert.equal(consoleSection("../secret"),"overview");assert.equal(consoleSection("audit"),"audit");
  assert.notEqual(consolePreferenceKey(7),consolePreferenceKey(8));for(const bad of [null,undefined,"7",0,-1,NaN])assert.equal(consolePreferenceKey(bad),undefined);
@@ -21,4 +21,19 @@ test("dashboard metric and service status reject invented, missing and malformed
  assert.deepEqual(consoleServices({services:[workspace,workspace,{...messenger,enabled:"false"},{id:"unknown",availability:"available"}]}),{});
  assert.deepEqual(consoleServices({services:[{...workspace,route:"https://other.invalid"}, {...messenger,capabilities:[]}]}),{});
  assert.deepEqual(consoleServices(null),{});
+});
+test("aggregate response has exact safe counters and honest limited/unavailable/history states",()=>{
+ const exact=value=>({state:"exact",value}),snapshot={asOf:"2027-01-01T00:00:00Z",rowLimit:50000,historyLimit:10000,metrics:{accounts:exact(3),activeAccounts:exact(2),tasks:exact(3),documents:{state:"limit"},attachmentBytes:exact(323)},retainedTaskCreations:{state:"exact",days7:1,days30:2,days90:3}};
+ assert.deepEqual(parseConsoleAggregate(snapshot),snapshot);
+ for(const malformed of [
+  {...snapshot,asOf:"nonsense"},
+  {...snapshot,metrics:{...snapshot.metrics,documents:{state:"limit",value:0}}},
+  {...snapshot,metrics:{...snapshot.metrics,accounts:exact(1)}},
+  {...snapshot,metrics:{...snapshot.metrics,accounts:{state:"limit"}}},
+  {...snapshot,metrics:{...snapshot.metrics,attachmentBytes:exact(Number.MAX_SAFE_INTEGER+1)}},
+  {...snapshot,retainedTaskCreations:{state:"exact",days7:3,days30:2,days90:3}},
+  {...snapshot,retainedTaskCreations:{state:"exact",days7:1,days30:2,days90:4}},
+  {...snapshot,retainedTaskCreations:{state:"unavailable",days7:0}},
+ ])assert.equal(parseConsoleAggregate(malformed),undefined);
+ assert.ok(parseConsoleAggregate({...snapshot,retainedTaskCreations:{state:"unavailable"}}));
 });

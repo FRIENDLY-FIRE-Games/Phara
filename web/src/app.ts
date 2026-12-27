@@ -244,7 +244,10 @@ document.querySelector<HTMLButtonElement>("#services-launcher-button")!.addEvent
     rememberWorkspace();
   });
 });
-const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"));
+const settingsPages = setupSettingsPages(()=>api<unknown>("/api/platform/services"),async()=>{
+  const epoch=sessionEpoch,actor=confirmedAccount;
+  try{return await api<unknown>("/api/auth/admin/overview");}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
+});
 const profileIdentity = setupProfileIdentity(api,()=>void revalidateSession());
 const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>account.dataset.activeView!==id,onSelect:panel=>{if(panel==="profile")profileIdentity.open();else settingsPages.openAppearance();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));

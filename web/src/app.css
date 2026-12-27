@@ -1242,6 +1242,14 @@ code {
 .console-metrics > div { background:var(--surface); padding:.75rem; border-radius:.35rem; min-width:0; }
 .console-metrics dt,.console-service-status dt { color:var(--muted); font-size:.85rem; }
 .console-metrics dd { font-size:1.65rem; font-weight:650; margin:.35rem 0 0; font-variant-numeric:tabular-nums; }
+.console-metrics dd { overflow-wrap:anywhere; }
+.console-metrics dd.console-metric-unavailable { font-size:.95rem; color:var(--muted); font-weight:550; }
+.console-history-chart { display:grid; gap:.55rem; margin:.75rem 0 1.4rem; }
+.console-history-chart > div { display:grid; grid-template-columns:5rem minmax(0,1fr); align-items:center; gap:.65rem; }
+.console-history-chart dt { color:var(--muted); }
+.console-history-chart dd { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.65rem; margin:0; font-variant-numeric:tabular-nums; }
+.console-history-bar { block-size:.7rem; border-radius:.2rem; background:var(--raised); position:relative; }
+.console-history-bar::before { content:""; position:absolute; inset-block:0; inset-inline-start:0; inline-size:var(--bar-fill,0%); background:var(--accent); border-radius:inherit; }
 .console-service-status { margin:.8rem 0; }
 .console-service-status > div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.4rem; border-block-end:1px solid var(--edge); padding:.65rem 0; }
 .console-service-status dd { margin:0; font-weight:600; }

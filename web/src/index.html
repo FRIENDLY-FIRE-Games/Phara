@@ -877,7 +877,7 @@
                   </aside>
                   <div class="console-content" aria-label="Параметры сервиса">
                     <section class="console-panel" id="console-overview" data-console-panel="overview" aria-labelledby="console-overview-title" hidden>
-                      <div class="section-heading"><h1 id="console-overview-title">Обзор</h1><button id="console-overview-refresh" class="button-quiet" type="button" aria-label="Обновить состояние сервисов" title="Обновить состояние сервисов"><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
+                      <div class="section-heading"><h1 id="console-overview-title">Обзор</h1><button id="console-overview-refresh" class="button-quiet" type="button" aria-label="Обновить агрегаты и состояние сервисов" title="Обновить агрегаты и состояние сервисов"><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
                       <h2>Текущие данные</h2>
                       <dl class="console-metrics" aria-label="Сводка текущих данных">
                         <div hidden data-console-metric="spaces"><dt>Пространства</dt><dd></dd></div>
@@ -885,6 +885,25 @@
                         <div hidden data-console-metric="domains"><dt>Домены регистрации в настройках</dt><dd></dd></div>
                         <div hidden data-console-metric="rememberDays"><dt>Запоминание входа, дней</dt><dd></dd></div>
                       </dl>
+                      <h2>Объём данных сервера</h2>
+                      <dl class="console-metrics" aria-label="Агрегированные данные сервера">
+                        <div hidden data-console-aggregate="accounts"><dt>Учётные записи пользователей</dt><dd></dd></div>
+                        <div hidden data-console-aggregate="activeAccounts"><dt>Активированные учётные записи</dt><dd></dd></div>
+                        <div hidden data-console-aggregate="tasks"><dt>Сохранённые задачи, включая архив</dt><dd></dd></div>
+                        <div hidden data-console-aggregate="documents"><dt>Сохранённые документы</dt><dd></dd></div>
+                        <div hidden data-console-aggregate="attachmentBytes"><dt>Учтённые вложения, байт</dt><dd></dd></div>
+                      </dl>
+                      <p id="console-aggregate-status" class="muted" role="status"></p>
+                      <section id="console-task-history" hidden aria-labelledby="console-task-history-title">
+                        <h2 id="console-task-history-title">Сохранённые задачи, созданные за период</h2>
+                        <p class="muted">Учитываются только задачи, которые существуют сейчас.</p>
+                        <dl class="console-history-chart">
+                          <div data-console-history="days7"><dt>7 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days30"><dt>30 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days90"><dt>90 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                        </dl>
+                      </section>
+                      <p id="console-history-status" class="muted" role="status"></p>
                       <h2>Доступность сервисов</h2>
                       <dl class="console-service-status" aria-label="Доступность сервисов по реестру">
                         <div hidden data-console-service="workspace"><dt>Пространство команды</dt><dd></dd></div>
