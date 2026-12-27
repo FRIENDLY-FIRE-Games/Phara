@@ -313,11 +313,16 @@ function render(){
   }
   const progress=state.update;const native=$("native-progress");native.hidden=!progress;
   if(progress){
-    const descriptions={checking:"Проверка обновления…",confirming:"Подтвердите обновление",downloading:"Скачивание…",retrying:"Восстановление связи…",verifying:"Проверка пакета…",ready:"Готово к установке",installing:"Запуск установщика…"};
+    const descriptions={checking:"Проверка обновления…",confirming:"Подтвердите обновление",downloading:"Скачивание…",retrying:"Восстановление связи…",verifying:"Проверка пакета…",caching:"Сохранение проверенного пакета…",ready:"Готово к установке",installing:"Запуск установщика…"};
     const known=(progress.stage==="downloading"||progress.stage==="retrying")&&Number.isFinite(progress.received)&&Number.isFinite(progress.total)&&progress.total>0;
     const meter=native.querySelector("progress");
     if(known){meter.max=progress.total;meter.value=progress.received;}else meter.removeAttribute("value");
-    $("native-progress-label").textContent=known?`${progress.stage==="retrying"?"Повтор":"Обновление"} ${Math.floor(progress.received/progress.total*100)}%`:descriptions[progress.stage]||"Обновление…";
+    const reasons={"cache-missing":"нет сохранённого пакета","cache-invalid":"кэш не прошёл проверку","cache-unavailable":"кэш недоступен","map-missing":"нет карты обновления","map-invalid":"карта не прошла проверку","insufficient-reuse":"недостаточно совпадений","range-failed":"не удалось скачать части","delta-failed":"частичное обновление недоступно"};
+    const mode=progress.mode==="delta"?"Частичное обновление":progress.mode==="full"?"Полное обновление":"Обновление";
+    const bytes=n=>n>=1e6?`${(n/1e6).toLocaleString("ru",{maximumFractionDigits:1})} МБ`:n>=1e3?`${Math.floor(n/1e3)} КБ`:`${n} Б`;
+    const reason=progress.mode==="full"&&Object.hasOwn(reasons,progress.fallback)?` · ${reasons[progress.fallback]}`:"";
+    const cache=progress.cache==="saved"?" · пакет сохранён для следующего обновления":progress.cache==="unavailable"?" · пакет не сохранён, следующее обновление может быть полным":"";
+    $("native-progress-label").textContent=(known?`${mode} ${Math.floor(progress.received/progress.total*100)}% · ${bytes(progress.received)} / ${bytes(progress.total)} по сети${reason}`:(descriptions[progress.stage]||"Обновление…"))+cache;
   }
   const actionStatus=$("action-status");actionStatus.hidden=!state.error;actionStatus.textContent=state.error?human(state.error):"";actionStatus.title=actionStatus.textContent;
   if(state.error){$("connection-error").textContent=human(state.error);showMessage(human(state.error));if(!panel&&!hasPage())void choosePanel(server?"connection":"servers");}

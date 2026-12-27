@@ -424,13 +424,15 @@ ipcMain.handle("phara:install",async(event,version,requestId)=>{
   if(entry!==activeEntry()||entry.context?.signedIn!==true||!validated.has(server.id)||updater||busy||typeof version!=="string"||!/^1\.0\.[1-9]\d{0,9}$/.test(version))throw new Error("invalid-version");
   if(requestId!==undefined&&!uuid(requestId))throw new Error("invalid-request");
   const controller=new AbortController(),startEpoch=epoch(server),sessionAtStart=profile(server),generation=entry.documentGeneration;
-  updater={server,controller,progress:null};let lastReport=0,directory,launched=false;
+  updater={server,controller,progress:null};let lastReport=0,directory,launched=false,diagnostics={};
   const assertSource=()=>{if(controller.signal.aborted||entries.get(entry.tab.id)!==entry||entry.view.webContents.isDestroyed()||entry.documentGeneration!==generation||entry.context?.signedIn!==true||!sameOrigin(entry.view.webContents.mainFrame.url,server.origin)||registry.get(server.id)!==server||epoch(server)!==startEpoch||profile(server)!==sessionAtStart||!validated.has(server.id))throw new Error("session-expired");};
   const fetcher=authenticatedFetcher({session:sessionAtStart,origin:server.origin,assertSource,signal:controller.signal});
   const requireSession=async()=>{const result=await jsonResponse(await fetcher(`${server.origin}/api/auth/session`));if(typeof result?.email!=="string"||!result.email)throw new Error("session-expired");await fetcher.assertSession();assertSource();};
   const report=progress=>{
     const now=Date.now();if(progress.stage==="downloading"&&progress.received!==0&&progress.received!==progress.total&&now-lastReport<100)return;
-    lastReport=now;if(updater)updater.progress=progress;notify();
+    lastReport=now;
+    if(progress.mode){diagnostics={mode:progress.mode,...(progress.fallback?{fallback:progress.fallback}:{}),...(progress.cache?{cache:progress.cache}:{})};}
+    progress={...diagnostics,...progress};if(updater)updater.progress=progress;notify();
     if(requestId&&entries.get(entry.tab.id)===entry)sendTo(entry,"phara:install-progress",requestId,progress);
   };
   try{
