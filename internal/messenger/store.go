@@ -12,7 +12,7 @@ import (
 	"phara/internal/platform"
 )
 
-const schemaVersion = 7
+const schemaVersion = 8
 const migration001 = `
 CREATE TABLE messenger_schema_migrations(version integer PRIMARY KEY);
 CREATE TABLE messenger_platform_config(singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),server_scope uuid NOT NULL UNIQUE);
@@ -100,6 +100,11 @@ func (s Store) Migrate(ctx context.Context) error {
 		}
 		if version <= 6 {
 			if _, err := tx.Exec(ctx, migration007); err != nil {
+				return err
+			}
+		}
+		if version <= 7 {
+			if _, err := tx.Exec(ctx, migration008); err != nil {
 				return err
 			}
 		}
