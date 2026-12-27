@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'internal/visualboard/**'
+      - 'internal/auth/board*.go'
       - 'web/src/visual-board/**'
       - 'web/src/app.css'
       - 'web/visual-board-geometry.test.mjs'
@@ -21,6 +22,7 @@ on:
       - 'web/package.json'
       - 'web/package-lock.json'
       - 'deploy/load/visual-board-canvas.mjs'
+      - 'deploy/load/visual-board-real-comments.mjs'
       - 'deploy/load/package.json'
       - 'deploy/load/package-lock.json'
       - 'deploy/load/self-hosted-go-cache.sh'
@@ -79,3 +81,12 @@ jobs:
           browser="$(command -v google-chrome || command -v chromium || true)"
           if [ -n "$browser" ]; then export PHARA_LOAD_BROWSER="$browser"; fi
           PHARA_LOCAL_SYNTHETIC=1 node deploy/load/visual-board-canvas.mjs
+
+      - name: Real isolated PostgreSQL Board comments through HTTPS browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          browser="$(command -v google-chrome || command -v chromium || true)"
+          if [ -n "$browser" ]; then export PHARA_LOAD_BROWSER="$browser"; fi
+          bash internal/visualboard/sql/run-hosted-browser.sh
