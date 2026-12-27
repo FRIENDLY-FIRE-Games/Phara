@@ -15,10 +15,10 @@ const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const exact=(value,names)=>{if(!value||typeof value!=="object"||![Object.prototype,null].includes(Object.getPrototypeOf(value)))return false;const props=Object.getOwnPropertyDescriptors(value),keys=Reflect.ownKeys(props);return keys.length===names.length&&keys.every(k=>typeof k==="string"&&names.includes(k)&&"value" in props[k]&&props[k].enumerable);};
 function b64(raw,max,expected){if(typeof raw!=="string"||raw.length>Math.ceil(max/3)*4||!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))throw error();const b=Buffer.from(raw,"base64");if(!b.length||b.length>max||expected!==undefined&&b.length!==expected||b.toString("base64")!==raw)throw error();return b;}
 function windowsSafeStorageProtector(safeStorage,platform=process.platform){
- // This is the only proposed production protector. No Linux/basic_text or
- // cleartext fallback; safeStorage must already be ready in the Windows host.
- const available=()=>{try{return platform==="win32"&&safeStorage?.isEncryptionAvailable()===true&&typeof safeStorage.encryptString==="function"&&typeof safeStorage.decryptString==="function";}catch{return false;}};
- return {available,wrap(key){if(!available()||!Buffer.isBuffer(key)||key.length!==32)throw error();const sealed=safeStorage.encryptString(key.toString("base64"));if(!Buffer.isBuffer(sealed)||!sealed.length||sealed.length>MAX_WRAPPED)throw error();return sealed;},unwrap(sealed){if(!available()||!Buffer.isBuffer(sealed)||!sealed.length||sealed.length>MAX_WRAPPED)throw error();return b64(safeStorage.decryptString(sealed),32,32);}};
+ // Electron 45+ async provider; lazy initialization after ready. No deprecated
+ // sync path, non-Windows, plaintext, or unavailable-provider fallback.
+ const available=async()=>{try{return platform==="win32"&&typeof safeStorage?.isAsyncEncryptionAvailable==="function"&&typeof safeStorage.encryptStringAsync==="function"&&typeof safeStorage.decryptStringAsync==="function"&&await safeStorage.isAsyncEncryptionAvailable()===true;}catch{return false;}};
+ return {available,async wrap(key){if(!await available()||!Buffer.isBuffer(key)||key.length!==32)throw error();const sealed=await safeStorage.encryptStringAsync(key.toString("base64"));if(!Buffer.isBuffer(sealed)||!sealed.length||sealed.length>MAX_WRAPPED)throw error();return sealed;},async unwrap(sealed){if(!await available()||!Buffer.isBuffer(sealed)||!sealed.length||sealed.length>MAX_WRAPPED)throw error();const opened=await safeStorage.decryptStringAsync(sealed);if(!exact(opened,["result","shouldReEncrypt"])||opened.shouldReEncrypt!==false)throw error();return b64(opened.result,32,32);}};
 }
 function clock(p){if(!exact(p,["bootId","wallMs","monoMs"])||!uuid(p.bootId)||!safeInteger(p.wallMs)||!safeInteger(p.monoMs,0))return;return {...p};}
 function elapsed(a,b){if(!a||!b||a.bootId!==b.bootId||b.wallMs<a.wallMs||b.monoMs<a.monoMs)return;const dw=b.wallMs-a.wallMs,dm=b.monoMs-a.monoMs;if(Math.abs(dw-dm)>MAX_CLOCK_DRIFT)return;return Math.max(dw,dm);}
@@ -30,14 +30,14 @@ function authorized(codec,source,key){try{
 }catch{return;}}
 function sameAuthority(a,b){return !!b&&a.id===b.id&&a.bindingId===b.bindingId&&a.sessionBinding===b.sessionBinding&&a.revocationGeneration===b.revocationGeneration&&a.permissionGeneration===b.permissionGeneration&&a.sessionExpiresAt===b.sessionExpiresAt&&a.metadataDigest===b.metadataDigest&&elapsed(a.clock,b.clock)!==undefined&&b.effective>=a.effective;}
 function aad(scopeId){return Buffer.from(JSON.stringify(["phara-private-ui-restoration",SCHEMA,scopeId]),"utf8");}
-function protect(protector,scopeId,plain){
- if(!protector.available()||!Buffer.isBuffer(plain)||plain.length>MAX_PLAIN)throw error();const key=randomBytes(32),nonce=randomBytes(12); // fresh data key per atomic vault replacement
- try{const wrapper=protector.wrap(key);if(!Buffer.isBuffer(wrapper)||!wrapper.length||wrapper.length>MAX_WRAPPED)throw error();const c=createCipheriv("aes-256-gcm",key,nonce);c.setAAD(aad(scopeId));const encrypted=Buffer.concat([c.update(plain),c.final()]);const envelope=Buffer.from(JSON.stringify({schema:SCHEMA,wrapped:wrapper.toString("base64"),nonce:nonce.toString("base64"),tag:c.getAuthTag().toString("base64"),ciphertext:encrypted.toString("base64")}),"utf8");if(envelope.length>MAX_ENVELOPE)throw error();return envelope;}
+async function protect(protector,scopeId,plain){
+ if(!await protector.available()||!Buffer.isBuffer(plain)||plain.length>MAX_PLAIN)throw error();const key=randomBytes(32),nonce=randomBytes(12); // fresh data key per atomic vault replacement
+ try{const wrapper=await protector.wrap(key);if(!Buffer.isBuffer(wrapper)||!wrapper.length||wrapper.length>MAX_WRAPPED)throw error();const c=createCipheriv("aes-256-gcm",key,nonce);c.setAAD(aad(scopeId));const encrypted=Buffer.concat([c.update(plain),c.final()]);const envelope=Buffer.from(JSON.stringify({schema:SCHEMA,wrapped:wrapper.toString("base64"),nonce:nonce.toString("base64"),tag:c.getAuthTag().toString("base64"),ciphertext:encrypted.toString("base64")}),"utf8");if(envelope.length>MAX_ENVELOPE)throw error();return envelope;}
  finally{key.fill(0);}
 }
-function unprotect(protector,scopeId,envelope){
- if(!protector.available()||!Buffer.isBuffer(envelope)||!envelope.length||envelope.length>MAX_ENVELOPE)throw error();const e=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(envelope));if(!exact(e,["schema","wrapped","nonce","tag","ciphertext"])||e.schema!==SCHEMA)throw error();
- const wrapped=b64(e.wrapped,MAX_WRAPPED),nonce=b64(e.nonce,12,12),tag=b64(e.tag,16,16),ciphertext=b64(e.ciphertext,MAX_PLAIN);const key=protector.unwrap(wrapped);let partial;
+async function unprotect(protector,scopeId,envelope){
+ if(!await protector.available()||!Buffer.isBuffer(envelope)||!envelope.length||envelope.length>MAX_ENVELOPE)throw error();const e=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(envelope));if(!exact(e,["schema","wrapped","nonce","tag","ciphertext"])||e.schema!==SCHEMA)throw error();
+ const wrapped=b64(e.wrapped,MAX_WRAPPED),nonce=b64(e.nonce,12,12),tag=b64(e.tag,16,16),ciphertext=b64(e.ciphertext,MAX_PLAIN);const key=await protector.unwrap(wrapped);let partial;
  try{if(!Buffer.isBuffer(key)||key.length!==32)throw error();const d=createDecipheriv("aes-256-gcm",key,nonce);d.setAAD(aad(scopeId));d.setAuthTag(tag);partial=d.update(ciphertext);return Buffer.concat([partial,d.final()]);}
  finally{if(Buffer.isBuffer(key))key.fill(0);partial?.fill(0);}
 }
@@ -77,32 +77,33 @@ class WindowsUIRestorationStore {
   this.directory=directory;this.file=path.join(directory,FILE);this.protector=protector;this.codec=codec;this.authority=authority;this.tail=Promise.resolve();this.generation=0;this.queued=0;
  }
  _key(value){const key=this.codec.validateCacheKey(value);if(!key||key.scope.profile.platform!=="windows"||!['workspace-ui','messenger-ui'].includes(key.subject.kind))return;return key;}
- _current(key,first,generation){if(generation!==this.generation||!this.protector.available())throw error();const a=authorized(this.codec,this.authority,key);if(!sameAuthority(first,a))throw error();return a;}
+ _assertCurrent(key,first,generation){if(generation!==this.generation)throw error();const a=authorized(this.codec,this.authority,key);if(!sameAuthority(first,a))throw error();return a;}
+ async _current(key,first,generation){if(generation!==this.generation||!await this.protector.available())throw error();return this._assertCurrent(key,first,generation);}
  _submit(task){const next=this.tail.then(task,task);this.tail=next.then(()=>{},()=>{});return next;}
- _operation(value,work,fallback){let key,first;try{key=this._key(value);if(!key||!this.protector.available()||this.queued>=MAX_PENDING)return Promise.resolve(fallback);first=authorized(this.codec,this.authority,key);if(!first)return Promise.resolve(fallback);}catch{return Promise.resolve(fallback);}
-  const generation=this.generation;this.queued++;return this._submit(async()=>{try{this._current(key,first,generation);return await work(key,first,generation);}catch{return fallback;}finally{this.queued--;}});
+ _operation(value,work,fallback){let key,first;try{key=this._key(value);if(!key||this.queued>=MAX_PENDING)return Promise.resolve(fallback);first=authorized(this.codec,this.authority,key);if(!first)return Promise.resolve(fallback);}catch{return Promise.resolve(fallback);}
+  const generation=this.generation;this.queued++;return this._submit(async()=>{try{await this._current(key,first,generation);return await work(key,first,generation);}catch{return fallback;}finally{this.queued--;}});
  }
- async _load(a){const dir=await directoryIdentity(this.directory),bytes=await boundedRead(this.file);if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw error();if(!bytes)return {dir,vault:{schema:SCHEMA,scope:a.key.scope,records:[]}};let plain;try{plain=unprotect(this.protector,a.scopeId,bytes);return {dir,vault:decodeVault(this.codec,a.scopeId,plain)};}finally{plain?.fill(0);}}
+ async _load(a){const dir=await directoryIdentity(this.directory),bytes=await boundedRead(this.file);if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw error();if(!bytes)return {dir,vault:{schema:SCHEMA,scope:a.key.scope,records:[]}};let plain;try{plain=await unprotect(this.protector,a.scopeId,bytes);return {dir,vault:decodeVault(this.codec,a.scopeId,plain)};}finally{plain?.fill(0);}}
  read(value){return this._operation(value,async(key,first,generation)=>{
-  const {vault}=await this._load(first),current=this._current(key,first,generation),r=vault.records.find(item=>this.codec.cacheKeyID(item.key)===current.id);
+  const {vault}=await this._load(first),current=await this._current(key,first,generation),r=vault.records.find(item=>this.codec.cacheKeyID(item.key)===current.id);
   if(!r||!liveRecord(r,current)||r.permissionGeneration!==current.permissionGeneration||r.metadataDigest!==current.metadataDigest)return;
-  return this.codec.validateUIRestoration(r.view);
+  this._assertCurrent(key,first,generation);return this.codec.validateUIRestoration(r.view);
  },undefined);}
  write(value,metadata){let raw;try{raw=this.codec.encodeUIRestoration(metadata);if(!raw)return Promise.resolve(false);}catch{return Promise.resolve(false);}
   return this._operation(value,async(key,first,generation)=>{
    const view=this.codec.decodeUIRestoration(raw);if(!view||sha256(raw)!==first.metadataDigest||!this.codec.matchesRestore(key,view))return false;
-   const {dir,vault}=await this._load(first),current=this._current(key,first,generation);
+   const {dir,vault}=await this._load(first),current=await this._current(key,first,generation);
    const expiresAt=Math.min(current.sessionExpiresAt,current.effective+MAX_AGE);if(!safeInteger(expiresAt)||expiresAt<=current.effective)return false;
    vault.records=vault.records.filter(r=>this.codec.cacheKeyID(r.key)!==current.id&&liveRecord(r,current));vault.records.push({key,sessionBinding:current.sessionBinding,revocationGeneration:current.revocationGeneration,permissionGeneration:current.permissionGeneration,verifiedAt:current.effective,expiresAt,sessionExpiresAt:current.sessionExpiresAt,metadataDigest:current.metadataDigest,view});
    while(vault.records.length>MAX_RECORDS)vault.records.shift();let plain=encodeVault(vault);while(!plain&&vault.records.length>1){vault.records.shift();plain=encodeVault(vault);}if(!plain)return false;
-   let encrypted;try{encrypted=protect(this.protector,current.scopeId,plain);}finally{plain.fill(0);}
-   const committed=await this._replace(dir,encrypted,key,first,generation);try{this._current(key,first,generation);}catch{try{const info=await regular(this.file);if(info&&sameIdentity(info,committed)&&sameIdentity(dir,await directoryIdentity(this.directory)))await fs.unlink(this.file);}catch{/* stale encrypted vault still cannot be read; host purge required */}return false;}return true;
+   let encrypted;try{encrypted=await protect(this.protector,current.scopeId,plain);}finally{plain.fill(0);}
+   const committed=await this._replace(dir,encrypted,key,first,generation);try{await this._current(key,first,generation);this._assertCurrent(key,first,generation);}catch{try{const info=await regular(this.file);if(info&&sameIdentity(info,committed)&&sameIdentity(dir,await directoryIdentity(this.directory)))await fs.unlink(this.file);}catch{/* stale encrypted vault still cannot be read; host purge required */}return false;}return true;
   },false);
  }
  async _replace(dir,encrypted,key,first,generation){
   if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw error();const staging=path.join(this.directory,`.vault-${randomUUID()}.tmp`);let made=false,committed=false,handle;
   try{handle=await fs.open(staging,"wx",0o600);made=true;await handle.writeFile(encrypted);await handle.sync();await handle.close();handle=undefined;
-   if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw error();await regular(this.file);this._current(key,first,generation);const identity=await regular(staging);if(!identity)throw error();this._current(key,first,generation);await fs.rename(staging,this.file);committed=true;return identity;
+   if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw error();await regular(this.file);await this._current(key,first,generation);const identity=await regular(staging);if(!identity)throw error();await this._current(key,first,generation);this._assertCurrent(key,first,generation);await fs.rename(staging,this.file);committed=true;return identity;
   }finally{await handle?.close().catch(()=>{});if(made&&!committed)try{if(sameIdentity(dir,await directoryIdentity(this.directory))&&await regular(staging))await fs.unlink(staging);}catch{/* encrypted orphan, future host purge only */}}
  }
  /** Host-only logout/revoke/disposal. Cancels queued operations before removing exact owned files. */
