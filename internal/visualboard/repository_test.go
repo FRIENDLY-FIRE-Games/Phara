@@ -28,6 +28,9 @@ var presentationDraftSchema string
 //go:embed sql/comment_schema_draft.sql
 var commentDraftSchema string
 
+//go:embed sql/version_schema_draft.sql
+var versionDraftSchema string
+
 func TestStructuralRequestDigest(t *testing.T) {
 	b := testBoard()
 	req := StructuralRequest{Operation: OperationIdentity{Protocol: SchemaVersion, BoardID: b.ID, Generation: b.Generation, BaseSeq: 0, ClientID: testID(2), OpID: testID(3)}, Changes: []StructuralChange{{Action: Created, ID: testID(4), Kind: Frame, Geometry: Geometry{Width: 100, Height: 100}}}}
@@ -113,6 +116,7 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	exec(repositoryDraftSchema)
 	exec(presentationDraftSchema)
 	exec(commentDraftSchema)
+	exec(versionDraftSchema)
 	exec(`INSERT INTO phara_board_policy(space_id,enabled,allow_view,allow_comment,allow_edit) VALUES(1,true,true,true,true); INSERT INTO phara_board_policy(space_id) VALUES(2)`)
 	// Synthetic authorizer derives access from DB under identity/space/member
 	// locks. Production still must wire existing workspace rules, no test bypass.
@@ -294,6 +298,7 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	t.Run("transaction transform fence", func(t *testing.T) { testHostedTransformFence(t, ctx, pool, repo, b, s, other) })
 	t.Run("live HTTP admission", func(t *testing.T) { testHostedLiveHTTP(t, ctx, pool, repo, b, s, other) })
 	t.Run("persistent comments", func(t *testing.T) { testHostedComments(t, ctx, pool, repo, b, s, fresh.ID) })
+	t.Run("persistent named versions", func(t *testing.T) { testHostedNamedVersions(t, ctx, pool, repo, b, s) })
 	exec(`UPDATE fixture_members SET role='reader' WHERE space_id=1 AND account_id=1`)
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrForbidden)
@@ -316,6 +321,13 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	wantErr(t, err, ErrForbidden)
 
 	exec(`UPDATE phara_board_policy SET enabled=true WHERE space_id=1; UPDATE phara_visual_boards SET generation=2 WHERE space_id=1`)
+	_, err = repo.ReadNamedVersion(ctx, s, b.ID, b.Generation, testID(350))
+	wantErr(t, err, ErrConflict)
+	priorVersion, err := repo.ReadNamedVersion(ctx, s, b.ID, 2, testID(350))
+	wantErr(t, err, nil)
+	if priorVersion.Meta.Generation != 1 || priorVersion.Snapshot.Board.Generation != 1 {
+		t.Fatal("historic version generation changed")
+	}
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrConflict)
 	badRepo, err := NewRepository(pool, func(_ context.Context, _ pgx.Tx, scope Scope) (Viewer, error) {
