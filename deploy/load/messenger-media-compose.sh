@@ -18,6 +18,12 @@ peers="${PHARA_MEDIA_PEERS:-2}"
 mode="${PHARA_MEDIA_MODE:-audio}"
 seconds="${PHARA_MEDIA_SECONDS:-10}"
 relay="${PHARA_MEDIA_FORCE_RELAY:-0}"
+nat_mode="${PHARA_MEDIA_NAT_MODE:-}"
+if [[ -n "$nat_mode" ]]; then
+  [[ "$nat_mode" =~ ^(direct|udp|tls)$ && "$peers" == 2 && "$mode" == audio && "$seconds" == 10 ]] || { echo "Invalid isolated NAT test matrix" >&2; exit 2; }
+  [[ ( "$nat_mode" == direct && "$relay" == 0 ) || ( "$nat_mode" != direct && "$relay" == 1 ) ]] || exit 2
+  command -v certutil >/dev/null
+fi
 [[ "$peers" =~ ^[2-8]$ && ( "$mode" == audio || "$mode" == av ) && "$seconds" =~ ^([1-9]|[1-5][0-9]|60)$ && ( "$relay" == 0 || "$relay" == 1 ) ]] || { echo 'Invalid media fixture settings (peers 2..8, audio/av, seconds 1..60, relay 0/1)' >&2; exit 2; }
 # Fixed port contract for the test client; never kill anything occupying it.
 command -v ss >/dev/null
@@ -35,7 +41,7 @@ existing_containers="$(docker container ls -aq --filter "label=com.docker.compos
 existing_volumes="$(docker volume ls -q --filter "label=com.docker.compose.project=$project")"
 existing_networks="$(docker network ls -q --filter "label=com.docker.compose.project=$project")"
 [[ -z "$existing_containers$existing_volumes$existing_networks" ]] || { echo "Synthetic project collision" >&2; exit 2; }
-work="$(mktemp -d)"
+if [[ -n "$nat_mode" ]]; then work="$(mktemp -d /tmp/phara-media-ci.XXXXXXXX)"; else work="$(mktemp -d)"; fi
 chmod 700 "$work"
 : > "$work/empty.env"
 mkdir -m 700 "$work/empty-releases"
@@ -66,11 +72,16 @@ YAML
 base=(docker compose --env-file "$work/empty.env" --project-name "$project" -f compose.yaml)
 overlay=(docker compose --env-file "$work/empty.env" --project-name "$project" -f compose.yaml -f compose.messenger.yaml -f compose.voice-spike.yaml -f "$work/fixture-caps.yaml")
 # Do not accept arbitrary compose flags or files through the test invocation.
+if [[ -n "$nat_mode" ]]; then
+  overlay+=(-f deploy/load/messenger-media-nat.overlay.yaml)
+  source deploy/load/messenger-media-nat-setup.sh
+fi
 
 cleanup(){
   code=$?
   trap - EXIT INT TERM
   if [[ -n "${sampler:-}" ]]; then kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true; fi
+  if [[ -n "$nat_mode" ]]; then nat_cleanup_links || code=1; fi
   # Only remove the unique, synthetic Compose project we created.
   if ! "${overlay[@]}" down -v --remove-orphans >/dev/null 2>&1; then
     "${base[@]}" down -v --remove-orphans >/dev/null 2>&1 || code=1
@@ -80,6 +91,13 @@ cleanup(){
   remains+="$(docker network ls -q --filter "label=com.docker.compose.project=$project")" || code=1
   if [[ -n "$remains" ]]; then echo "Fixture project cleanup incomplete" >&2; code=1; fi
   rm -f -- "$work/empty.env" "$work/ed25519.pem" "$work/voice.yaml" "$work/caddy.log" "$work/stats.log" "$work/fixture-caps.yaml" "$work/service.log"
+  if [[ -n "$nat_mode" ]]; then
+    # Remove only explicitly created CA files and the isolated NSS profile.
+    rm -f -- "$work/ca.key" "$work/ca.crt" "$work/ca.srl" "$work/turn.csr" "$work/turn.key" "$work/turn.crt" "$work/turn.ext"
+    if [[ -d "$work/browser-home" ]]; then
+      if [[ "$work" =~ ^/tmp/phara-media-ci\.[A-Za-z0-9]{8}$ && ! -L "$work" && ! -L "$work/browser-home" ]]; then rm -rf -- "$work/browser-home" || code=1; else code=1; fi
+    fi
+  fi
   rmdir -- "$work/empty-releases" "$work" || true
   exit "$code"
 }
@@ -102,7 +120,27 @@ export PHARA_PLATFORM_SIGNING_SEED="$(openssl pkey -in "$work/ed25519.pem" -outf
 export PHARA_PLATFORM_PUBLIC_KEY="$(openssl pkey -in "$work/ed25519.pem" -pubout -outform DER | tail -c 32 | base64 | tr -d '\n')"
 export PHARA_VOICE_SFU_KEY="fixture$(openssl rand -hex 12)" PHARA_VOICE_SFU_SECRET="$(openssl rand -hex 32)"
 export PHARA_VOICE_SPIKE_CONFIG="$work/voice.yaml"
-sed -e "s/REPLACE_SYNTHETIC_KEY/$PHARA_VOICE_SFU_KEY/g" -e "s/REPLACE_WITH_RANDOM_SYNTHETIC_SECRET_AT_LEAST_32_BYTES/$PHARA_VOICE_SFU_SECRET/g" deploy/livekit-voice-spike.example.yaml > "$work/voice.yaml"
+voice_template=deploy/livekit-voice-spike.example.yaml
+if [[ -n "$nat_mode" ]]; then
+  voice_template=deploy/load/messenger-media-nat.livekit.yaml
+  # Ephemeral test CA, no host trust modifications or certificate bypass.
+  umask 077
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=Phara-fixture-CA -addext basicConstraints=critical,CA:TRUE -keyout "$work/ca.key" -out "$work/ca.crt" >/dev/null 2>&1
+  openssl req -new -newkey rsa:2048 -nodes -subj /CN=turn.fixture.invalid -keyout "$work/turn.key" -out "$work/turn.csr" >/dev/null 2>&1
+  printf '%s\n' 'subjectAltName=DNS:turn.fixture.invalid' 'basicConstraints=critical,CA:FALSE' 'extendedKeyUsage=serverAuth' > "$work/turn.ext"
+  openssl x509 -req -in "$work/turn.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -CAcreateserial -days 1 -extfile "$work/turn.ext" -out "$work/turn.crt" >/dev/null 2>&1
+  openssl verify -CAfile "$work/ca.crt" -verify_hostname turn.fixture.invalid "$work/turn.crt" >/dev/null
+  chmod 644 "$work/turn.crt" "$work/turn.key"
+  rm -f -- "$work/ca.key" "$work/turn.csr" "$work/ca.srl"
+  export PHARA_MEDIA_NAT_CERT="$work/turn.crt" PHARA_MEDIA_NAT_KEY="$work/turn.key" PHARA_MEDIA_NAT_CA="$work/ca.crt"
+  export PHARA_MEDIA_NAT_MODE="$nat_mode" PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+  export PHARA_MEDIA_NAT_HOME="$work/browser-home"
+  mkdir -m 700 -p "$PHARA_MEDIA_NAT_HOME/.pki/nssdb"
+  certutil -N --empty-password -d "sql:$PHARA_MEDIA_NAT_HOME/.pki/nssdb"
+  certutil -A -n phara-fixture-ca -t 'C,,' -i "$work/ca.crt" -d "sql:$PHARA_MEDIA_NAT_HOME/.pki/nssdb"
+  umask 022
+fi
+sed -e "s/REPLACE_SYNTHETIC_KEY/$PHARA_VOICE_SFU_KEY/g" -e "s/REPLACE_WITH_RANDOM_SYNTHETIC_SECRET_AT_LEAST_32_BYTES/$PHARA_VOICE_SFU_SECRET/g" "$voice_template" > "$work/voice.yaml"
 chmod 644 "$work/voice.yaml" # parent directory mode 700; isolated container can read mounted file
 # Pinned overlay publishes no SFU ports; the test process enters only the
 # exact verified internal SFU namespace, then drops all privilege.
@@ -119,6 +157,15 @@ for id in "$sfu" "$gateway" "$messenger"; do [[ "$id" =~ ^[0-9a-f]{64}$ ]]; done
 # Select only topology fields; full Docker inspect contains synthetic secrets.
 container_view='{"id":{{json .Id}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"running":{{json .State.Running}},"pid":{{json .State.Pid}},"privileged":{{json .HostConfig.Privileged}},"networkMode":{{json .HostConfig.NetworkMode}},"portBindings":{{json .HostConfig.PortBindings}},"ports":{{json .NetworkSettings.Ports}},"networks":{{json .NetworkSettings.Networks}}}'
 network_view='{"name":{{json .Name}},"project":{{json (index .Labels "com.docker.compose.project")}},"network":{{json (index .Labels "com.docker.compose.network")}},"internal":{{json .Internal}},"driver":{{json .Driver}},"subnets":{{json .IPAM.Config}},"containers":{{json .Containers}}}'
+if [[ -n "$nat_mode" ]]; then
+  router="$("${overlay[@]}" ps -q nat-router)"; client="$("${overlay[@]}" ps -q nat-client)"
+  [[ "$router" =~ ^[0-9a-f]{64}$ && "$client" =~ ^[0-9a-f]{64}$ ]]
+  topology="$(docker inspect -f "$container_view" "$sfu" "$gateway" "$messenger" "$router" "$client"; docker network inspect -f "$network_view" "$project"_voice-control "$project"_voice-media)"
+  verified="$(printf '%s\n' "$topology" | node deploy/load/messenger-media-nat-topology.mjs "$project")"
+  read -r sfu_pid router_pid client_pid sfu_ip_a extra <<< "$verified"
+  [[ -z "${extra:-}" ]]; nat_setup
+  target_pid="$client_pid"; PHARA_MEDIA_CADDY_IP=198.18.0.1; sfu_ip_b=198.18.0.2
+else
 topology="$(
   docker inspect -f "$container_view" "$sfu" "$gateway" "$messenger"
   docker network inspect -f "$network_view" "$project"_voice-control "$project"_voice-media
@@ -131,9 +178,12 @@ read -r sfu_pid PHARA_MEDIA_CADDY_IP sfu_ip_a sfu_ip_b extra <<< "$verified"
 PHARA_MEDIA_HOST_NETNS="$(readlink /proc/self/ns/net)"
 PHARA_MEDIA_EXPECTED_NETNS="$(/usr/bin/sudo -n /usr/bin/readlink "/proc/$sfu_pid/ns/net")"
 [[ "$PHARA_MEDIA_HOST_NETNS" =~ ^net:\[[0-9]+\]$ && "$PHARA_MEDIA_EXPECTED_NETNS" =~ ^net:\[[0-9]+\]$ && "$PHARA_MEDIA_HOST_NETNS" != "$PHARA_MEDIA_EXPECTED_NETNS" ]]
+target_pid="$sfu_pid"
+fi
 PHARA_MEDIA_NETNS_UID="$(id -u)" PHARA_MEDIA_NETNS_GID="$(id -g)"
 [[ "$PHARA_MEDIA_NETNS_UID" =~ ^[1-9][0-9]*$ && "$PHARA_MEDIA_NETNS_GID" =~ ^[1-9][0-9]*$ ]]
 PHARA_MEDIA_NETNS_IPS="$sfu_ip_a $sfu_ip_b"
+if [[ -n "$nat_mode" ]]; then PHARA_MEDIA_NETNS_IPS=198.18.0.2; fi
 export PHARA_MEDIA_CADDY_IP PHARA_MEDIA_HOST_NETNS PHARA_MEDIA_EXPECTED_NETNS PHARA_MEDIA_NETNS_UID PHARA_MEDIA_NETNS_GID PHARA_MEDIA_NETNS_IPS
 node_bin="$(command -v node)"
 setpriv_bin=/usr/bin/setpriv
@@ -171,8 +221,8 @@ set +e
 # host namespace. The unprivileged process rechecks namespace/interface/routes
 # and zero capabilities before opening its fixed gateway bridge or Chromium.
 timeout --signal=TERM --kill-after=15s 5m /usr/bin/sudo -n \
-  --preserve-env=HOME,GITHUB_ACTIONS,RUNNER_ENVIRONMENT,PHARA_MEDIA_COMPOSE_FIXTURE,PHARA_MEDIA_TEST_URL,PHARA_MEDIA_PEERS,PHARA_MEDIA_MODE,PHARA_MEDIA_SECONDS,PHARA_MEDIA_FORCE_RELAY,PHARA_MEDIA_TOKENS_JSON,PHARA_MEDIA_CADDY_IP,PHARA_MEDIA_HOST_NETNS,PHARA_MEDIA_EXPECTED_NETNS,PHARA_MEDIA_NETNS_UID,PHARA_MEDIA_NETNS_GID,PHARA_MEDIA_NETNS_IPS \
-  "$nsenter_bin" --target "$sfu_pid" --net -- "$setpriv_bin" --reuid "$PHARA_MEDIA_NETNS_UID" --regid "$PHARA_MEDIA_NETNS_GID" \
+  --preserve-env=HOME,GITHUB_ACTIONS,RUNNER_ENVIRONMENT,PHARA_MEDIA_COMPOSE_FIXTURE,PHARA_MEDIA_TEST_URL,PHARA_MEDIA_PEERS,PHARA_MEDIA_MODE,PHARA_MEDIA_SECONDS,PHARA_MEDIA_FORCE_RELAY,PHARA_MEDIA_TOKENS_JSON,PHARA_MEDIA_CADDY_IP,PHARA_MEDIA_HOST_NETNS,PHARA_MEDIA_EXPECTED_NETNS,PHARA_MEDIA_NETNS_UID,PHARA_MEDIA_NETNS_GID,PHARA_MEDIA_NETNS_IPS,PHARA_MEDIA_NAT_MODE,PHARA_MEDIA_NAT_CA,PHARA_MEDIA_NAT_HOME,PLAYWRIGHT_BROWSERS_PATH \
+  "$nsenter_bin" --target "$target_pid" --net -- "$setpriv_bin" --reuid "$PHARA_MEDIA_NETNS_UID" --regid "$PHARA_MEDIA_NETNS_GID" \
   --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs -- "$node_bin" deploy/load/messenger-media-netns.mjs
 test_code=$?
 set -e
@@ -198,6 +248,10 @@ patterns = {
     "ice_failure": "ice connection failed",
     "dtls": "dtls",
     "turn": "turn",
+    "turn_permission_admin_prohibited": "permission request administratively prohibited",
+    "turn_permission_denied": "permission denied for client",
+    "turn_no_permission_added": "no permission added",
+    "turn_allocate_failed": "failed to allocate",
     "signal_failure": "failed to send signal",
 }
 counts = {key: 0 for key in patterns}

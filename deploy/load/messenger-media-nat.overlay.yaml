@@ -1,0 +1,45 @@
+# Additional TEST-ONLY Compose overlay for the routed/NAT fixture.
+# No host bindings and no external network: client has network_mode:none.
+services:
+  caddy:
+    ports: !reset []
+    networks:
+      default: {}
+      messenger-control: {}
+      voice-media:
+        ipv4_address: 10.77.88.4
+  livekit:
+    networks:
+      voice-control: {}
+      voice-media:
+        ipv4_address: 10.77.88.2
+    volumes:
+      - ${PHARA_MEDIA_NAT_CERT:?Set fixture cert}:/etc/livekit/turn.crt:ro
+      - ${PHARA_MEDIA_NAT_KEY:?Set fixture key}:/etc/livekit/turn.key:ro
+  nat-router:
+    image: postgres:17.12
+    entrypoint: ["/bin/sh", "-c", "exec sleep 3600"]
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 64m
+    cpus: 0.1
+    networks:
+      voice-media:
+        ipv4_address: 10.77.88.3
+  nat-client:
+    image: postgres:17.12
+    entrypoint: ["/bin/sh", "-c", "exec sleep 3600"]
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 64m
+    cpus: 0.1
+    network_mode: none
+networks:
+  voice-media:
+    ipam:
+      config:
+        - subnet: 10.77.88.0/29

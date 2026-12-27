@@ -40,3 +40,18 @@ test("installed acceptance is hosted-only and verifies exact artifact, profile a
  assert.match(device,/hosted rehearsal only/);assert.match(device,/cross-port cookie leakage/);assert.match(device,/remote UI asset was fetched/);assert.match(device,/isolated remembered session after relaunch/);
  const cleanup=job("cleanup-artifacts","prune-releases");assert.match(cleanup,/needs\.android-install-acceptance\.result == 'success'/);
 });
+
+test("hosted KVM access is exact-device, uid-scoped and restored; installer waits only on its own bounded handle",()=>{
+ const emulator=read("clients/android/rehearsal-emulator.sh"),win=job("windows","android-build");
+ assert.ok(emulator.indexOf('test "${RUNNER_ENVIRONMENT:-}" = github-hosted')<emulator.indexOf('sudo -n setfacl'));
+ assert.match(emulator,/! -c \/dev\/kvm \|\| -L \/dev\/kvm.*!= a:e8/);
+ assert.match(emulator,/kvm_identity=\$\(stat -c '%d:%i:%t:%T' \/dev\/kvm\)/);
+ assert.match(emulator,/\[\[ "\$mask" =~ \^rw\[x-\]\$ \]\]/);
+ assert.match(emulator,/setfacl --no-mask -m "u:\$uid:rw-,m::\$mask" -- \/dev\/kvm/);
+ assert.match(emulator,/setfacl --restore="\$work\/kvm\.acl"/);
+ assert.match(emulator,/cmp -s "\$work\/kvm\.acl" "\$work\/kvm\.restored\.acl"/);
+ assert.match(emulator,/emulator -accel-check/);
+ assert.doesNotMatch(emulator,/chmod .*\/dev\/kvm|setfacl.*o::|emulator .* -no-accel/);
+ assert.match(win,/\$process\.WaitForExit\(120000\)/);
+ assert.doesNotMatch(win,/Start-Process -FilePath \$installer[^\n]*-Wait/);
+});

@@ -5,9 +5,10 @@ import {createRequire} from "node:module";
 import {randomUUID} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {chromium} from "playwright-core";
-import {summarize,samplesDelta,onsetEvidence} from "./messenger-media-metrics.mjs";
+import {summarize,samplesDelta,onsetEvidence,natSelectedTransportMatches} from "./messenger-media-metrics.mjs";
 import {installFixtureICEGuard} from "./messenger-media-ice-policy.mjs";
 import {browserDiagnostic,wireRoute,httpStatus,socketFailure,handshakeEvidence,pageErrorEvidence,failure} from "./messenger-media-diagnostics.mjs";
+import {quietMicPair} from "./messenger-media-moderation.mjs";
 import {rawUpgrade} from "./messenger-media-raw-probe.mjs";
 import {browserSocketPreflight} from "./messenger-media-browser-preflight.mjs";
 
@@ -15,6 +16,7 @@ const origin=process.env.PHARA_MEDIA_TEST_URL;
 if(process.env.GITHUB_ACTIONS!=="true"||process.env.PHARA_MEDIA_COMPOSE_FIXTURE!=="1"||origin!=="http://127.0.0.1:19081")throw Error("explicit isolated Compose media fixture required");
 const count=Number(process.env.PHARA_MEDIA_PEERS||2),mode=process.env.PHARA_MEDIA_MODE||"audio",seconds=Number(process.env.PHARA_MEDIA_SECONDS||10),forceRelay=process.env.PHARA_MEDIA_FORCE_RELAY==="1";
 if(!Number.isInteger(count)||count<2||count>8||!["audio","av"].includes(mode)||!Number.isInteger(seconds)||seconds<1||seconds>60)throw Error("invalid bounded media fixture settings");
+const natMode=process.env.PHARA_MEDIA_NAT_MODE||"";if(natMode&&(!["direct","udp","tls"].includes(natMode)||count!==2||mode!=="audio"||seconds!==10||forceRelay!==(natMode!=="direct")))throw Error("invalid isolated NAT fixture");
 let tokens=[];try{tokens=JSON.parse(process.env.PHARA_MEDIA_TOKENS_JSON||"[]");}catch{throw Error("invalid fixture credential set");}
 if(!Array.isArray(tokens)||tokens.length!==count+1||!tokens.every(t=>typeof t==="string"&&/^[A-Za-z0-9_-]{43}$/.test(t))||new Set(tokens).size!==tokens.length)throw Error("unique synthetic fixture tokens required");
 const requireWeb=createRequire(new URL("../../web/package.json",import.meta.url));
@@ -24,12 +26,12 @@ const script=bundle.outputFiles[0].text;
 const requireOK=(condition,label)=>{if(!condition)throw Error(label);};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitFor(fn,label,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(await fn())return;await sleep(150);}throw Error(label);}
-let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount,onsetStep,onsetDiagnostic,playbackDiagnostic,decodeDiagnostic,cleanupDiagnostic,cleanupStep,finalPresenceDiagnostic,moderationStep;const moderationEvidence={};const pageErrors=[];
+let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount,onsetStep,onsetDiagnostic,playbackDiagnostic,decodeDiagnostic,cleanupDiagnostic,cleanupStep,finalPresenceDiagnostic,moderationStep,natTransportDiagnostic;const moderationEvidence={};const pageErrors=[];
 function assertStatus(actual,expected){expectedStatus=expected;actualStatus=httpStatus(actual);requireOK(actual===expected,"fixture HTTP status");}
 function recordWire(list,event){if(list.length<32)list.push(event);}
 
 try{
- browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true,args:["--mute-audio","--autoplay-policy=no-user-gesture-required","--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows"]});
+ browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true,args:["--mute-audio","--autoplay-policy=no-user-gesture-required","--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows",...(natMode?["--host-resolver-rules=MAP turn.fixture.invalid 198.18.0.1, EXCLUDE localhost"]:[])]});
  stage="same browser WebSocket preflight";const preflight=await browserSocketPreflight(browser);console.log("MESSENGER_MEDIA_BROWSER_PREFLIGHT "+JSON.stringify(preflight));
  requireOK(preflight.some(x=>x.fixture==="actual-ready-document"&&x.opened===true&&x.serverUpgrades===1),"actual readiness-document WebSocket preflight");
  async function actor(token){
@@ -55,7 +57,7 @@ try{
    cdp.on("Network.webSocketFrameReceived",event=>{if(pending.has(event.requestId)){frames.received=Math.min(10000,frames.received+1);if(event.response?.opcode===2)frames.receivedBinary=Math.min(10000,frames.receivedBinary+1);}});
    cdp.on("Network.webSocketClosed",event=>{const route=pending.get(event.requestId);if(route){recordWire(wire,{...route,kind:"socket-closed"});}});
   }catch{/* CDP is diagnostic only; lack of it is visible in the report. */}
-  await page.addInitScript(installFixtureICEGuard,forceRelay);
+  await page.addInitScript(installFixtureICEGuard,natMode?{forceRelay,natMode}:forceRelay);
   await page.addInitScript(()=>{
    window.__fixtureCaptureAttempts=0;const media=navigator.mediaDevices;if(media){for(const k of ["getUserMedia","getDisplayMedia"])if(typeof media[k]==="function")Object.defineProperty(media,k,{configurable:true,value:()=>{window.__fixtureCaptureAttempts++;return Promise.reject(new Error("real-device-capture-forbidden"));}});}
   });
@@ -146,16 +148,18 @@ try{
  stage="measure actual RTP and selected ICE transport";
  await sleep(2000);const first=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.stats())));const at=performance.now();const [activeText]=await Promise.all([textProbe("media"),sleep(seconds*1000)]);requireOK(activeText.errors===0,"text probe during media failed");
  const last=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.stats()))),elapsed=performance.now()-at,deltas=last.map((x,i)=>samplesDelta(first[i],x,elapsed));
+ if(natMode)natTransportDiagnostic=last.map(x=>({pairCount:Math.min(x.pairs.length,1024),pairs:x.pairs.slice(0,8).map(p=>({local:p.local,remote:p.remote,protocol:p.protocol,remoteProtocol:p.remoteProtocol,relayProtocol:p.relayProtocol,relayURLMatch:p.relayURLMatch,relayURLPresent:p.relayURLPresent,remoteAddressMatch:p.remoteLoopback,remotePortMatch:p.remotePortMatch,explicitSelected:p.explicitSelected}))}));
  requireOK(last.every(x=>!x.heartbeatError&&!x.disconnected&&x.captureAttempts===0&&x.pairs.length>0&&x.pairs.every(p=>p.remoteLoopback===true)),"actual connection/state/no device access/literal SFU remote address");
  requireOK(deltas.every(x=>x.audioPackets>0&&x.audioOutBytes>0),"actual flowing audio RTP both directions");
  decodeDiagnostic=deltas.map(x=>({streams:x.decodedAudioStreams,samples:x.decodedAudioSamples,seconds:x.decodedAudioSeconds,energy:x.decodedAudioEnergy,packets:x.audioPackets}));
  requireOK(deltas.every(x=>x.decodedAudioStreams>=count-1&&x.decodedAudioSamples>0&&x.decodedAudioSeconds>0&&x.decodedAudioEnergy>0),"actual nonzero audio decode for each subscribed stream");
  console.log("MESSENGER_MEDIA_AUDIO_DECODE "+JSON.stringify(decodeDiagnostic));
  if(mode==="av")requireOK(deltas.every(x=>x.videoFrames>0&&x.videoInBytes>0&&x.videoOutBytes>0),"actual flowing video decoded");
- if(forceRelay)requireOK(last.every(x=>x.pairs.every(p=>p.local==="relay")),"forced relay selected candidate required");
+ if(forceRelay&&!natMode)requireOK(last.every(x=>x.pairs.every(p=>p.local==="relay")),"forced relay selected candidate required");
+ if(natMode){requireOK(last.every(x=>x.pairs.every(p=>natSelectedTransportMatches(p,natMode))),"exact NAT selected media transport required");console.log("MESSENGER_MEDIA_NAT_TRANSPORT "+JSON.stringify(natTransportDiagnostic));}
  const sum=k=>deltas.reduce((n,x)=>n+x[k],0),kbps=k=>sum(k)*8/elapsed;
  const selected={};for(const x of last)for(const p of x.pairs){const key=p.local+"/"+p.remote+"/"+p.protocol;selected[key]=(selected[key]||0)+1;}
- report={peers:count,mode,forcedRelay:forceRelay,measurementSeconds:elapsed/1000,textProbeBaseline:baselineText,textProbeDuringMedia:activeText,joinMs:summarize(joins.map(x=>x.joinMs)),audioInKbps:kbps("audioInBytes"),audioOutKbps:kbps("audioOutBytes"),videoInKbps:kbps("videoInBytes"),videoOutKbps:kbps("videoOutBytes"),audioReceivedPackets:sum("audioPackets"),decodedAudioStreams:sum("decodedAudioStreams"),decodedAudioSamples:sum("decodedAudioSamples"),decodedAudioSeconds:sum("decodedAudioSeconds"),decodedAudioEnergy:sum("decodedAudioEnergy"),videoDecodedFrames:sum("videoFrames"),videoDroppedFrames:sum("droppedFrames"),receivedPackets:sum("receivedPackets"),lostPackets:sum("lostPackets"),counterResets:sum("counterResets"),newStreams:sum("newStreams"),packetLossPercent:(sum("lostPackets")/(sum("receivedPackets")+sum("lostPackets")))*100,jitterMs:summarize(deltas.flatMap(x=>x.jitterMs)),selectedPairRttMs:summarize(deltas.flatMap(x=>x.rttMs)),selectedPairs:selected};
+ report={peers:count,mode,forcedRelay:forceRelay,natMode:natMode||undefined,measurementSeconds:elapsed/1000,textProbeBaseline:baselineText,textProbeDuringMedia:activeText,joinMs:summarize(joins.map(x=>x.joinMs)),audioInKbps:kbps("audioInBytes"),audioOutKbps:kbps("audioOutBytes"),videoInKbps:kbps("videoInBytes"),videoOutKbps:kbps("videoOutBytes"),audioReceivedPackets:sum("audioPackets"),decodedAudioStreams:sum("decodedAudioStreams"),decodedAudioSamples:sum("decodedAudioSamples"),decodedAudioSeconds:sum("decodedAudioSeconds"),decodedAudioEnergy:sum("decodedAudioEnergy"),videoDecodedFrames:sum("videoFrames"),videoDroppedFrames:sum("droppedFrames"),receivedPackets:sum("receivedPackets"),lostPackets:sum("lostPackets"),counterResets:sum("counterResets"),newStreams:sum("newStreams"),packetLossPercent:(sum("lostPackets")/(sum("receivedPackets")+sum("lostPackets")))*100,jitterMs:summarize(deltas.flatMap(x=>x.jitterMs)),selectedPairRttMs:summarize(deltas.flatMap(x=>x.rttMs)),selectedPairs:selected};
  stage="synthetic onset latency (not real microphone-to-speaker)";
  onsetStep="arm-receiver";await peer.page.evaluate(id=>mediaFixture.armProbe(id),ownerID);
  onsetStep="pulse-publisher";const publisher=await owner.page.evaluate(()=>mediaFixture.pulse());
@@ -172,9 +176,21 @@ try{
  // Assert actual server-side mute is visible to the other SDK participant.
  moderationStep="remote-mute";await waitFor(async()=>{const list=await owner.page.evaluate(()=>mediaFixture.remoteState());const m=list.find(x=>x.participant===peerID&&x.source==="microphone");moderationEvidence.remoteMic=!m?"absent":m.muted?"muted":"live";return !m||m.muted;},"remote microphone administratively muted");
  moderationStep="stop-source";await peer.page.evaluate(()=>mediaFixture.stopSource("microphone"));
- moderationStep="rogue-mic-denied";moderationEvidence.roguePublished=Boolean(await peer.page.evaluate(()=>mediaFixture.rogueMicrophone()));requireOK(!moderationEvidence.roguePublished,"server denied re-publish of administratively muted microphone");
+ // The manager's successful SFU RPC does not synchronously update the SDK
+ // participant's cached permissions. Observe the actual denial first, then
+ // issue exactly one rogue publication under that permission.
+ async function micPair(){const [local,remote]=await Promise.all([peer.page.evaluate(()=>mediaFixture.localMicState()),owner.page.evaluate(id=>mediaFixture.remoteMicState(id),peerID)]);return {local,remote};}
+ moderationStep="mute-permission-ack";let deniedBaseline;
+ await waitFor(async()=>{const {local,remote}=await micPair();moderationEvidence.muteAck={local,remote};requireOK(local.connected&&remote.connected&&remote.present,"moderated participant still connected");if(local.permission!=="denied"||local.published||remote.published)return false;deniedBaseline={local:local.events,remote:remote.events};return quietMicPair(local,remote,deniedBaseline);},"actual SDK microphone permission denial and unpublish",10000);
+ moderationStep="rogue-mic-denied";moderationEvidence.rogue=await peer.page.evaluate(()=>mediaFixture.rogueMicrophone());moderationEvidence.roguePublished=moderationEvidence.rogue.published;requireOK(!moderationEvidence.roguePublished&&moderationEvidence.rogue.denied===true,"SDK explicitly denied re-publish of administratively muted microphone");
+ const afterRogue=await micPair();requireOK(afterRogue.local.permission==="denied"&&quietMicPair(afterRogue.local,afterRogue.remote,deniedBaseline),"rogue microphone never published");
  moderationStep="camera-independent";if(mode==="av"){moderationEvidence.cameraLive=(await owner.page.evaluate(()=>mediaFixture.remoteState())).some(x=>x.participant===peerID&&x.source==="camera"&&!x.muted);requireOK(moderationEvidence.cameraLive,"camera independent of microphone moderation");}
- moderationStep="manager-release";moderationEvidence.managerRelease=httpStatus(await owner.page.evaluate(({channel,account})=>mediaFixture.moderate(channel,account,false),{channel,account:peer.accountId}));requireOK(moderationEvidence.managerRelease===204,"release moderation without auto-unmute");moderationStep="explicit-republish";await peer.page.evaluate(()=>mediaFixture.publishAudio());await waitFor(async()=>{const list=await owner.page.evaluate(()=>mediaFixture.remoteState());moderationEvidence.republished=list.some(x=>x.participant===peerID&&x.source==="microphone"&&!x.muted);return moderationEvidence.republished;},"explicit republish after moderation release");
+ moderationStep="manager-release";moderationEvidence.managerRelease=httpStatus(await owner.page.evaluate(({channel,account})=>mediaFixture.moderate(channel,account,false),{channel,account:peer.accountId}));requireOK(moderationEvidence.managerRelease===204,"release moderation without auto-unmute");
+ moderationStep="release-permission-ack";
+ await waitFor(async()=>{const {local,remote}=await micPair();moderationEvidence.releaseAck={local,remote};requireOK(quietMicPair(local,remote,deniedBaseline),"no unsolicited microphone during permission transition");return local.permission==="allowed";},"actual SDK microphone permission restored",10000);
+ await sleep(350);const released=await micPair();moderationEvidence.releaseQuiet={local:released.local,remote:released.remote};requireOK(released.local.permission==="allowed"&&quietMicPair(released.local,released.remote,deniedBaseline),"permission release did not auto-publish microphone");
+ // No retry: only after the actual permitted state, deliberately publish once.
+ moderationStep="explicit-republish";moderationEvidence.explicit=await peer.page.evaluate(()=>mediaFixture.publishAudioOnce());requireOK(moderationEvidence.explicit.published===true,"explicit microphone publish succeeded once");await waitFor(async()=>{const {local,remote}=await micPair(),list=await owner.page.evaluate(()=>mediaFixture.remoteState());moderationEvidence.republished=list.some(x=>x.participant===peerID&&x.source==="microphone"&&!x.muted);moderationEvidence.localRepublish=local;return local.connected&&local.permission==="allowed"&&local.published&&local.events===deniedBaseline.local+1&&remote.connected&&remote.present&&remote.published&&remote.events>deniedBaseline.remote&&moderationEvidence.republished;},"explicit republish after moderation release");
  moderationStep="membership-revoke";const revokedAt=performance.now();moderationEvidence.revoke=httpStatus((await req(owner,"/channels/"+channel+"/members/"+peer.accountId,"DELETE")).status());requireOK(moderationEvidence.revoke===204,"membership revoke");
  moderationStep="media-revoke";await waitFor(async()=>{const a=await peer.page.evaluate(()=>mediaFixture.status());const list=await owner.page.evaluate(()=>mediaFixture.remoteState());moderationEvidence.peerStopped=Boolean(a.disconnected||a.heartbeatError);moderationEvidence.peerTracksGone=!list.some(x=>x.participant===peerID);return moderationEvidence.peerStopped&&moderationEvidence.peerTracksGone;},"real media revoke",15000);
  report.revocationObservedMs=performance.now()-revokedAt;
@@ -193,6 +209,7 @@ try{
  if(stage==="actual SDK remote audio playback consumers")console.error("MESSENGER_MEDIA_AUDIO_CONSUMERS "+JSON.stringify(playbackDiagnostic));
  if(stage==="measure actual RTP and selected ICE transport"&&decodeDiagnostic)console.error("MESSENGER_MEDIA_AUDIO_DECODE "+JSON.stringify(decodeDiagnostic));
  if(moderationStep)console.error("MESSENGER_MEDIA_MODERATION_FAILURE "+JSON.stringify({step:moderationStep,evidence:moderationEvidence,failure:failure(error)}));
+ if(natTransportDiagnostic&&stage==="measure actual RTP and selected ICE transport")console.error("MESSENGER_MEDIA_NAT_TRANSPORT "+JSON.stringify(natTransportDiagnostic));
  if(cleanupStep)console.error("MESSENGER_MEDIA_CLEANUP "+JSON.stringify({step:cleanupStep,actors:cleanupDiagnostic,presence:finalPresenceDiagnostic,errors,pageErrors,failure:failure(error)}));
  if(onsetStep)console.error("MESSENGER_MEDIA_ONSET_FAILURE "+JSON.stringify({step:onsetStep,priorRTPEvidence:report,onset:onsetDiagnostic}));
  if(joinActor){
