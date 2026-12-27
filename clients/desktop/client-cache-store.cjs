@@ -1,7 +1,11 @@
 "use strict";
 // Host-only proposed Windows UI restoration vault. Not imported by main/preload.
 // A trusted host must supply the already-reviewed shared codec and live authority.
-const fs=require("node:fs/promises"),path=require("node:path");
+const path=require("node:path");
+// Electron patches node:fs for virtual ASAR entries. A physical vault must never
+// use virtual/archive path semantics. No fallback if native original-fs is absent.
+function vaultFileSystem(runtime=process.versions,load=require){const api=load(runtime.electron?"original-fs":"node:fs");if(!api?.promises)throw Error("private-ui-cache-filesystem-unavailable");return api.promises;}
+const fs=vaultFileSystem();
 const {randomBytes,randomUUID,createCipheriv,createDecipheriv,createHash}=require("node:crypto");
 const DIRECTORY="private-ui-restoration-v1",FILE="vault-v1.bin",SCHEMA=1;
 const MAX_RECORDS=8,MAX_PLAIN=256*1024,MAX_ENVELOPE=384*1024,MAX_WRAPPED=8192,MAX_PENDING=16,MAX_AGE=24*60*60*1000;
@@ -51,17 +55,32 @@ function decodeVault(codec,scopeId,plain){
 function encodeVault(v){const plain=Buffer.from(JSON.stringify(v),"utf8");if(plain.length>MAX_PLAIN){plain.fill(0);return;}return plain;}
 function liveRecord(r,a){return r.sessionBinding===a.sessionBinding&&r.revocationGeneration===a.revocationGeneration&&r.sessionExpiresAt===a.sessionExpiresAt&&r.verifiedAt<=a.effective&&r.expiresAt>a.effective;}
 function samePath(a,b){return process.platform==="win32"?a.toLowerCase()===b.toLowerCase():a===b;}
-function sameIdentity(a,b){return a.dev===b.dev&&a.ino===b.ino;}
+// Use exact native integer identity, not rounded JS numbers; fail closed if
+// the filesystem cannot supply a stable file ID. Codes contain no paths/data.
+const PATH_CODES=new Set(["CACHE_DIR_SHAPE","CACHE_DIR_REALPATH","CACHE_DIR_CANONICAL","CACHE_DIR_ANCESTOR_STAT","CACHE_DIR_ANCESTOR_LINK","CACHE_DIR_IDENTITY","CACHE_FILE_STAT","CACHE_FILE_UNSAFE","CACHE_FILE_SIZE","CACHE_FILE_OPEN","CACHE_FILE_IDENTITY","CACHE_FILE_TRUNCATED","CACHE_FILE_CHANGED"]);
+const OS_CODES=new Set(["ENOENT","EACCES","EPERM","ENOTDIR","EINVAL","EIO","EBUSY","UNKNOWN","ERR_INVALID_ARG_TYPE","ERR_INVALID_ARG_VALUE","ERR_INVALID_STATE"]);
+function pathError(code,cause,depth){const e=error();e.code=code;if(OS_CODES.has(cause?.code))e.osCode=cause.code;if(Number.isInteger(depth)&&depth>=0&&depth<=64)e.depth=depth;return e;}
+function pathDiagnostic(e){return PATH_CODES.has(e?.code)?[e.code,OS_CODES.has(e.osCode)?e.osCode:undefined,Number.isInteger(e.depth)&&e.depth>=0&&e.depth<=64?`depth-${e.depth}`:undefined].filter(Boolean).join("/"):OS_CODES.has(e?.code)?e.code:"redacted";}
+function validIdentity(s){return !!s&&typeof s.dev==="bigint"&&s.dev>=0n&&typeof s.ino==="bigint"&&s.ino>0n;}
+function sameIdentity(a,b){return validIdentity(a)&&validIdentity(b)&&a.dev===b.dev&&a.ino===b.ino;}
+const nativeStat={bigint:true};
 async function directoryIdentity(dir){
- const resolved=path.resolve(dir);if(!samePath(resolved,dir)||path.basename(dir)!==DIRECTORY||!samePath(await fs.realpath(dir),dir))throw error();
- // Reject symlink/junction ancestors, not just the leaf.
- for(let current=dir;;){const s=await fs.lstat(current);if(!s.isDirectory()||s.isSymbolicLink())throw error();const parent=path.dirname(current);if(parent===current)break;current=parent;}
- return fs.lstat(dir);
+ const resolved=path.resolve(dir);if(!samePath(resolved,dir)||path.basename(dir)!==DIRECTORY)throw pathError("CACHE_DIR_SHAPE");let actual;
+ try{actual=await fs.realpath(dir);}catch(e){throw pathError("CACHE_DIR_REALPATH",e);}
+ if(typeof actual!=="string"||!samePath(actual,dir))throw pathError("CACHE_DIR_CANONICAL");
+ // Reject symlink/junction ancestors, not just the leaf. Do not ignore drive root.
+ let first,depth=0;for(let current=dir;;){let s;try{s=await fs.lstat(current,nativeStat);}catch(e){throw pathError("CACHE_DIR_ANCESTOR_STAT",e,depth);}
+  if(!s.isDirectory()||s.isSymbolicLink())throw pathError("CACHE_DIR_ANCESTOR_LINK",undefined,depth);if(depth===0)first=s;const parent=path.dirname(current);if(parent===current)break;current=parent;depth++;
+ }
+ let last;try{last=await fs.lstat(dir,nativeStat);}catch(e){throw pathError("CACHE_DIR_IDENTITY",e);}
+ if(!last.isDirectory()||last.isSymbolicLink()||!sameIdentity(first,last))throw pathError("CACHE_DIR_IDENTITY");return last;
 }
-async function regular(filename){try{const info=await fs.lstat(filename);if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1)throw error();return info;}catch(e){if(e.code==="ENOENT")return;throw e;}}
+async function regular(filename){let info;try{info=await fs.lstat(filename,nativeStat);}catch(e){if(e.code==="ENOENT")return;throw pathError("CACHE_FILE_STAT",e);}
+ if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1n||!validIdentity(info))throw pathError("CACHE_FILE_UNSAFE");return info;
+}
 async function boundedRead(filename){
- const pre=await regular(filename);if(!pre)return;if(pre.size<1||pre.size>MAX_ENVELOPE)throw error();const h=await fs.open(filename,"r");try{
-  const opened=await h.stat();if(!opened.isFile()||opened.nlink!==1||!sameIdentity(pre,opened)||opened.size!==pre.size)throw error();const bytes=Buffer.alloc(pre.size);let used=0;while(used<bytes.length){const {bytesRead}=await h.read(bytes,used,bytes.length-used,used);if(!bytesRead)throw error();used+=bytesRead;}const after=await regular(filename),end=await h.stat();if(!after||!sameIdentity(pre,after)||!sameIdentity(pre,end)||end.size!==pre.size||after.size!==pre.size||end.mtimeMs!==pre.mtimeMs||after.mtimeMs!==pre.mtimeMs)throw error();return bytes;
+ const pre=await regular(filename);if(!pre)return;if(pre.size<1n||pre.size>BigInt(MAX_ENVELOPE))throw pathError("CACHE_FILE_SIZE");let h;try{h=await fs.open(filename,"r");}catch(e){throw pathError("CACHE_FILE_OPEN",e);}try{
+  const opened=await h.stat(nativeStat);if(!opened.isFile()||opened.nlink!==1n||!sameIdentity(pre,opened)||opened.size!==pre.size)throw pathError("CACHE_FILE_IDENTITY");const bytes=Buffer.alloc(Number(pre.size));let used=0;while(used<bytes.length){const {bytesRead}=await h.read(bytes,used,bytes.length-used,used);if(!bytesRead)throw pathError("CACHE_FILE_TRUNCATED");used+=bytesRead;}const after=await regular(filename),end=await h.stat(nativeStat);if(!after||!sameIdentity(pre,after)||!sameIdentity(pre,end)||end.size!==pre.size||after.size!==pre.size||end.mtimeMs!==pre.mtimeMs||after.mtimeMs!==pre.mtimeMs)throw pathError("CACHE_FILE_CHANGED");return bytes;
  }finally{await h.close();}
 }
 /**
@@ -83,7 +102,7 @@ class WindowsUIRestorationStore {
  _operation(value,work,fallback){let key,first;try{key=this._key(value);if(!key||this.queued>=MAX_PENDING)return Promise.resolve(fallback);first=authorized(this.codec,this.authority,key);if(!first)return Promise.resolve(fallback);}catch{return Promise.resolve(fallback);}
   const generation=this.generation;this.queued++;return this._submit(async()=>{try{await this._current(key,first,generation);return await work(key,first,generation);}catch{return fallback;}finally{this.queued--;}});
  }
- async _load(a){const dir=await directoryIdentity(this.directory),bytes=await boundedRead(this.file);if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw error();if(!bytes)return {dir,vault:{schema:SCHEMA,scope:a.key.scope,records:[]}};let plain;try{plain=await unprotect(this.protector,a.scopeId,bytes);return {dir,vault:decodeVault(this.codec,a.scopeId,plain)};}finally{plain?.fill(0);}}
+ async _load(a){const dir=await directoryIdentity(this.directory),bytes=await boundedRead(this.file);if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw pathError("CACHE_DIR_IDENTITY");if(!bytes)return {dir,vault:{schema:SCHEMA,scope:a.key.scope,records:[]}};let plain;try{plain=await unprotect(this.protector,a.scopeId,bytes);return {dir,vault:decodeVault(this.codec,a.scopeId,plain)};}finally{plain?.fill(0);}}
  read(value){return this._operation(value,async(key,first,generation)=>{
   const {vault}=await this._load(first),current=await this._current(key,first,generation),r=vault.records.find(item=>this.codec.cacheKeyID(item.key)===current.id);
   if(!r||!liveRecord(r,current)||r.permissionGeneration!==current.permissionGeneration||r.metadataDigest!==current.metadataDigest)return;
@@ -101,16 +120,16 @@ class WindowsUIRestorationStore {
   },false);
  }
  async _replace(dir,encrypted,key,first,generation){
-  if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw error();const staging=path.join(this.directory,`.vault-${randomUUID()}.tmp`);let made=false,committed=false,handle;
+  if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw pathError("CACHE_DIR_IDENTITY");const staging=path.join(this.directory,`.vault-${randomUUID()}.tmp`);let made=false,committed=false,handle;
   try{handle=await fs.open(staging,"wx",0o600);made=true;await handle.writeFile(encrypted);await handle.sync();await handle.close();handle=undefined;
-   if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw error();await regular(this.file);await this._current(key,first,generation);const identity=await regular(staging);if(!identity)throw error();await this._current(key,first,generation);this._assertCurrent(key,first,generation);await fs.rename(staging,this.file);committed=true;return identity;
+   if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw pathError("CACHE_DIR_IDENTITY");await regular(this.file);await this._current(key,first,generation);const identity=await regular(staging);if(!identity)throw error();await this._current(key,first,generation);this._assertCurrent(key,first,generation);await fs.rename(staging,this.file);committed=true;return identity;
   }finally{await handle?.close().catch(()=>{});if(made&&!committed)try{if(sameIdentity(dir,await directoryIdentity(this.directory))&&await regular(staging))await fs.unlink(staging);}catch{/* encrypted orphan, future host purge only */}}
  }
  /** Host-only logout/revoke/disposal. Cancels queued operations before removing exact owned files. */
  purge(){this.generation++;return this._submit(async()=>{try{
-  const dir=await directoryIdentity(this.directory);if(await regular(this.file)){if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw error();await fs.unlink(this.file);}const names=await fs.readdir(this.directory);if(names.length>MAX_PENDING+MAX_RECORDS+1)return false;
-  for(const name of names){if(!STAGING.test(name))continue;const filename=path.join(this.directory,name);if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw error();if(await regular(filename))await fs.unlink(filename);}
+  const dir=await directoryIdentity(this.directory);if(await regular(this.file)){if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw pathError("CACHE_DIR_IDENTITY");await fs.unlink(this.file);}const names=await fs.readdir(this.directory);if(names.length>MAX_PENDING+MAX_RECORDS+1)return false;
+  for(const name of names){if(!STAGING.test(name))continue;const filename=path.join(this.directory,name);if(!sameIdentity(dir,await directoryIdentity(this.directory)))throw pathError("CACHE_DIR_IDENTITY");if(await regular(filename))await fs.unlink(filename);}
   return sameIdentity(dir,await directoryIdentity(this.directory));
  }catch{return false;}});}
 }
-module.exports={WindowsUIRestorationStore,windowsSafeStorageProtector,DIRECTORY,FILE,MAX_RECORDS,MAX_PLAIN,MAX_ENVELOPE,MAX_AGE};
+module.exports={WindowsUIRestorationStore,windowsSafeStorageProtector,vaultFileSystem,pathDiagnostic,DIRECTORY,FILE,MAX_RECORDS,MAX_PLAIN,MAX_ENVELOPE,MAX_AGE};

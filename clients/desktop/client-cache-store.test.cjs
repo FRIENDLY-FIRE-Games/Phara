@@ -2,7 +2,7 @@
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os");
 const {randomBytes,createCipheriv,createDecipheriv,createHash}=require("node:crypto");
 const codec=require("../../web/src/client-cache-domain.ts"); // Node 24 shared exact structural DTO codec, not a second schema
-const {WindowsUIRestorationStore,windowsSafeStorageProtector,DIRECTORY,FILE,MAX_RECORDS,MAX_ENVELOPE,MAX_AGE}=require("./client-cache-store.cjs");
+const {WindowsUIRestorationStore,windowsSafeStorageProtector,vaultFileSystem,pathDiagnostic,DIRECTORY,FILE,MAX_RECORDS,MAX_ENVELOPE,MAX_AGE}=require("./client-cache-store.cjs");
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,"0")}`;
 const scope={origin:"https://vault-fixture.invalid:8443",serverInstance:id(1),profile:{platform:"windows",id:id(2)},accountId:7,authGeneration:3};
 const key=(spaceId=11,s=scope)=>({scope:s,tabId:id(3),subject:{kind:"workspace-ui",spaceId}});
@@ -66,4 +66,10 @@ test("async provider only: missing/throwing provider and rotation requests fail 
 test("revocation while async provider wraps key cannot commit a stale encrypted vault",async t=>{
  const f=await fixture(t),k=key();let enter,release;const entered=new Promise(r=>enter=r),hold=new Promise(r=>release=r),encrypt=f.safe.encryptStringAsync;
  f.safe.encryptStringAsync=async value=>{enter();await hold;return encrypt(value);};const pending=f.store.write(k,view());await entered;const purge=f.store.purge();release();assert.equal(await pending,false);assert.equal(await purge,true);assert.deepEqual(await fs.readdir(f.directory),[]);
+});
+test("Electron vault requires original-fs physical filesystem and never falls back to virtual ASAR fs",()=>{
+ const calls=[],physical={promises:{native:true}};const load=name=>{calls.push(name);return physical;};assert.equal(vaultFileSystem({electron:"45.8.2"},load),physical.promises);assert.deepEqual(calls,["original-fs"]);calls.length=0;assert.equal(vaultFileSystem({},load),physical.promises);assert.deepEqual(calls,["node:fs"]);calls.length=0;assert.throws(()=>vaultFileSystem({electron:"45.8.2"},name=>{calls.push(name);throw Error("unavailable");}));assert.deepEqual(calls,["original-fs"]);
+});
+test("empty original physical directory accepted, missing directory and hostile path diagnostics fail closed",async t=>{
+ const f=await fixture(t),k=key();const empty=await f.store._load({key:k});assert.deepEqual(empty.vault.records,[]);assert.equal(typeof empty.dir.ino,"bigint");assert.ok(empty.dir.ino>0n);await fs.rmdir(f.directory);await assert.rejects(f.store._load({key:k}),e=>{assert.equal(pathDiagnostic(e),"CACHE_DIR_REALPATH/ENOENT");return true;});assert.equal(await f.store.write(k,view()),false);await fs.mkdir(f.directory);assert.ok(await f.store.write(k,view()));assert.equal(pathDiagnostic(Object.assign(Error("private path"),{code:"secret-file-name"})),"redacted");
 });
