@@ -6,7 +6,8 @@ const {randomUUID}=require("node:crypto");
 const {OFFICIAL_ORIGIN,sameOrigin,requestAllowed,cleanText,probeServer,externalHttpURL}=require("./server-url.cjs");
 const {Registry,partition,restoreUrl,uuid,MAX_LIVE}=require("./registry.cjs");
 const {SHELL_URL,verifyShell,verifyGuest,tabContext,validEmojiPNG}=require("./ipc-security.cjs");
-const {validateRelease,jsonResponse,downloadVerified}=require("./release.cjs");
+const {validateRelease,jsonResponse}=require("./release.cjs");
+const {downloadWithDelta,cleanCacheStaging,verifyInstaller,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
 const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
 const Dock=require("./dock-layout.cjs");
 const {UnreadBadges,badgeKey,serviceOf,fetchUnread}=require("./unread-badges.cjs");
@@ -435,13 +436,14 @@ ipcMain.handle("phara:install",async(event,version,requestId)=>{
   try{
     report({stage:"checking"});
     const keyPath=app.isPackaged?path.join(process.resourcesPath,"release-key.spki"):path.join(__dirname,"build","release-key.spki");
-    const release=validateRelease(await jsonResponse(await fetcher(`${server.origin}/api/client-releases/windows`)),version,currentBuild,await fs.readFile(keyPath));
+    const key=await fs.readFile(keyPath);
+    const release=validateRelease(await jsonResponse(await fetcher(`${server.origin}/api/client-releases/windows`)),version,currentBuild,key);
     assertSource();if(entry!==activeEntry())throw new Error("session-expired");
     report({stage:"confirming"});
     const choice=await dialog.showMessageBox(window,{type:"question",title:"Обновление Phara",message:`Установить Phara ${release.version}?`,detail:`Текущая версия: ${currentVersion}. Источник: ${server.origin}.\nПеред установкой будут сохранены все открытые вкладки.`,buttons:["Установить","Позже"],defaultId:1,cancelId:1});
     if(choice.response!==0)return {status:"cancelled"};
-    assertSource();if(entry!==activeEntry())throw new Error("session-expired");directory=await fs.mkdtemp(path.join(app.getPath("temp"),"phara-update-"));
-    const installer=await downloadVerified(fetcher,release,directory,report,server.origin,{signal:controller.signal});
+    assertSource();if(entry!==activeEntry())throw new Error("session-expired");directory=await prepareInstallerHandoff(app.getPath("temp"),app.getPath("userData"));
+    const installer=await downloadWithDelta(fetcher,release,directory,path.join(app.getPath("userData"),"verified-installer-v1"),key,report,server.origin,{signal:controller.signal});
     assertSource();await requireSession();
     return await runExclusive(async()=>{
       if(!await prepareEntries([...entries.values()]))throw new Error("leave-denied");
@@ -449,12 +451,13 @@ ipcMain.handle("phara:install",async(event,version,requestId)=>{
       panelOpen=true;layout();window.webContents.focus();
       assertSource();await requireSession();await persist();
       for(const ses of profiles.values()){ses.flushStorageData();await ses.cookies.flushStore();}
+      report({stage:"verifying"});await verifyInstaller(installer,release,key,controller.signal);
       await requireSession();assertSource();report({stage:"ready"});report({stage:"installing"});
       const child=spawn(installer,[],{detached:true,stdio:"ignore"});
       await new Promise((resolve,reject)=>{child.once("spawn",resolve);child.once("error",reject);});child.unref();launched=true;
       setTimeout(()=>{closeAllowed=true;app.quit();},300);return {status:"started"};
     });
-  }catch(error){panelOpen=false;layout();setError(error);throw error;}finally{updater=null;notify();if(directory&&!launched)await fs.rm(directory,{recursive:true,force:true});}
+  }catch(error){panelOpen=false;layout();setError(error);throw error;}finally{if(directory&&!launched)await cleanInstallerHandoff(app.getPath("temp"),app.getPath("userData"));updater=null;notify();}
 });
 
 async function closeWindow(event){
@@ -474,6 +477,8 @@ async function createWindow(){
   const mode=app.isPackaged?JSON.parse(await fs.readFile(path.join(__dirname,"build/native-ui-mode.json"),"utf8")): {bundled:process.env.PHARA_BUNDLED_UI==="1"};
   if(typeof mode.bundled!=="boolean")throw Error("native-ui-mode");
   if(mode.bundled)bundledUI=await NativeUI.readBundle(path.join(__dirname,"build/native-ui"));
+  await cleanCacheStaging(path.join(app.getPath("userData"),"verified-installer-v1"));
+  await cleanInstallerHandoff(app.getPath("temp"),app.getPath("userData"));
   registry=new Registry(app.getPath("userData"));await registry.load();
   let cleanupFailed=false;
   for(const record of [...registry.state.retiredProfiles])try{await clearRetired(record);}catch{cleanupFailed=true;}

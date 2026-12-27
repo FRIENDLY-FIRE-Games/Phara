@@ -28,18 +28,49 @@ def digest(file):
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             sha.update(chunk)
     return sha.hexdigest()
+def delta_blocks(meta, platform):
+    fields = {"platform", "version", "build", "size", "sha256", "signature"}
+    if platform != "windows" or "delta" not in meta:
+        assert set(meta) == fields
+        return []
+    assert set(meta) == fields | {"delta"}
+    delta = meta["delta"]
+    assert set(delta) == {"version", "map", "signature"} and type(delta["version"]) is int and delta["version"] == 1
+    assert len(base64.b64decode(delta["signature"], validate=True)) in {256,384,512}
+    assert isinstance(delta["map"], str) and 0 < len(delta["map"]) <= 12288
+    raw = base64.b64decode(delta["map"], validate=True)
+    assert base64.b64encode(raw).decode() == delta["map"] and 0 < len(raw) <= 9216 and len(raw) % 36 == 0
+    blocks = []
+    for i in range(0, len(raw), 36):
+        length = int.from_bytes(raw[i:i+4], "big")
+        assert 0 < length <= 4 * 1024 * 1024 and (i+36 == len(raw) or length >= 2 * 1024 * 1024)
+        blocks.append((length, raw[i+4:i+36]))
+    assert sum(length for length, _ in blocks) == meta["size"]
+    return blocks
+
+def verify_blocks(stream, blocks):
+    if not blocks:
+        return
+    stream.seek(0)
+    for length, digest in blocks:
+        data = stream.read(length)
+        assert len(data) == length and hashlib.sha256(data).digest() == digest
+    assert not stream.read(1)
+
 latest = stage / "latest.json"
 assert regular(latest).st_size <= 16384
 catalog = json.loads(latest.read_text())
 assert set(catalog) == {"windows", "android"}
 for platform, filename in (("windows","Phara-Setup.exe"), ("android","Phara.apk")):
     meta = catalog[platform]
-    assert set(meta) == {"platform","version","build","size","sha256","signature"}
+    blocks = delta_blocks(meta, platform)
     assert meta["platform"] == platform and meta["version"] == version and meta["build"] == build
     assert len(base64.b64decode(meta["signature"], validate=True)) in {256,384,512}
     file = stage / filename
     assert 0 < meta["size"] <= 512 * 1024 * 1024
     assert regular(file).st_size == meta["size"] and digest(file) == meta["sha256"]
+    with file.open("rb") as stream:
+        verify_blocks(stream, blocks)
 current = root / "latest.json"
 assert not current.is_symlink()
 if current.exists():
@@ -118,6 +149,35 @@ def read_catalog(parent):
         assert len(raw) == info.st_size
         return raw, identity(info)
 
+def delta_blocks(meta, platform):
+    fields = {"platform", "version", "build", "size", "sha256", "signature"}
+    if platform != "windows" or "delta" not in meta:
+        assert set(meta) == fields
+        return []
+    assert set(meta) == fields | {"delta"}
+    delta = meta["delta"]
+    assert set(delta) == {"version", "map", "signature"} and type(delta["version"]) is int and delta["version"] == 1
+    assert len(base64.b64decode(delta["signature"], validate=True)) in {256,384,512}
+    assert isinstance(delta["map"], str) and 0 < len(delta["map"]) <= 12288
+    raw = base64.b64decode(delta["map"], validate=True)
+    assert base64.b64encode(raw).decode() == delta["map"] and 0 < len(raw) <= 9216 and len(raw) % 36 == 0
+    blocks = []
+    for i in range(0, len(raw), 36):
+        length = int.from_bytes(raw[i:i+4], "big")
+        assert 0 < length <= 4 * 1024 * 1024 and (i+36 == len(raw) or length >= 2 * 1024 * 1024)
+        blocks.append((length, raw[i+4:i+36]))
+    assert sum(length for length, _ in blocks) == meta["size"]
+    return blocks
+
+def verify_blocks(stream, blocks):
+    if not blocks:
+        return
+    stream.seek(0)
+    for length, digest in blocks:
+        data = stream.read(length)
+        assert len(data) == length and hashlib.sha256(data).digest() == digest
+    assert not stream.read(1)
+
 def check_release(parent, version):
     assert set(os.listdir(parent)) == FILES
     raw, catalog_inode = read_catalog(parent)
@@ -126,7 +186,7 @@ def check_release(parent, version):
     inodes = {"latest.json": catalog_inode}
     for platform, name in (("windows", "Phara-Setup.exe"), ("android", "Phara.apk")):
         meta = catalog[platform]
-        assert set(meta) == {"platform", "version", "build", "size", "sha256", "signature"}
+        blocks = delta_blocks(meta, platform)
         assert meta["platform"] == platform and meta["version"] == version
         assert type(meta["build"]) is int and meta["build"] == int(version.rsplit(".", 1)[1])
         assert len(base64.b64decode(meta["signature"], validate=True)) in {256, 384, 512}
@@ -138,6 +198,7 @@ def check_release(parent, version):
                 assert size <= info.st_size
                 sha.update(chunk)
             assert size == info.st_size and sha.hexdigest() == meta["sha256"]
+            verify_blocks(stream, blocks)
             inodes[name] = identity(info)
     return raw, inodes
 

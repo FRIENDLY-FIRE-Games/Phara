@@ -53,6 +53,8 @@
       "build/native-ui/messenger/voice-social.css",
       "preload.cjs",
       "release.cjs",
+      "delta-blockmap.cjs",
+      "delta-update.cjs",
       "registry.cjs",
       "dock-layout.cjs",
       "server-url.cjs",

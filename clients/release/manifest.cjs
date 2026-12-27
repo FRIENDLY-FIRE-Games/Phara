@@ -3,6 +3,7 @@ const {createReadStream} = require("node:fs");
 const path = require("node:path");
 const {createHash,createPrivateKey,createPublicKey,sign} = require("node:crypto");
 const MAX_SIZE = 512*1024*1024;
+const {mapFile,encodeBlocks,deltaPayload}=require("../desktop/delta-blockmap.cjs");
 
 function signedPayload(r) {
   return `phara-release-v1\n${r.platform}\n${r.version}\n${r.build}\n${r.size}\n${r.sha256}\n`;
@@ -31,10 +32,12 @@ async function prepare(directory,build,keyPem,publicSpki) {
     const asset=await hashFile(path.join(directory,name));
     const r={platform,version:`1.0.${build}`,build,...asset};
     r.signature=sign("sha256",Buffer.from(signedPayload(r)),privateKey).toString("base64");
+    if(platform==="windows"){const {blocks,sha256}=await mapFile(path.join(directory,name),r.size);if(sha256!==r.sha256)throw Error("release changed while mapping");const map=encodeBlocks(blocks);r.delta={version:1,map,signature:sign("sha256",Buffer.from(deltaPayload(r,map)),privateKey).toString("base64")};}
     catalog[platform]=r;
     sums.push(`${r.sha256}  ${name}`);
   }
   const text=JSON.stringify(catalog,null,2)+"\n";
+  if(Buffer.byteLength(text)>16384)throw Error("release metadata too large");
   await fs.writeFile(path.join(directory,"latest.json"),text,{mode:0o644});
   sums.push(`${createHash("sha256").update(text).digest("hex")}  latest.json`);
   await fs.writeFile(path.join(directory,"SHA256SUMS"),sums.join("\n")+"\n",{mode:0o644});
