@@ -138,6 +138,49 @@ try{
  await triggerWarm(pendingPage,oldStarted);await pendingPage.route(origin+"/api/auth/session",r=>r.fulfill({status:401,contentType:"application/json",body:'{"error":"auth"}'}));const sessionDenied=pendingPage.waitForResponse(r=>r.url()===origin+"/api/auth/session"&&r.status()===401);await triggerWarm(pendingPage,sessionDenied);
  await pendingPage.locator("#login").waitFor();assert.equal(await pendingPage.locator("#account").isVisible(),false);releaseOld();await oldDone;await pendingPage.waitForFunction(()=>document.querySelector("#account").hidden&&document.querySelector("#account-email").textContent==="");await pendingCtx.close();
  console.log("PASS warm document editor identity, space denial and session revoke during pending refresh");
+ // Actual same-folder warm list: retain the exact focused, already authorized
+ // rows while a live response is pending AND after unchanged data arrives.
+ const folderCtx=await context(editor),folderPage=await folderCtx.newPage();folderPage.setDefaultTimeout(20000);
+ const folderURL=origin+"/api/spaces/1/library?folder=1",folderTreePath="/api/spaces/1/library/tree";
+ const createdFolder=await folderCtx.request.post(origin+"/api/spaces/1/folders",{headers:{Origin:origin},data:{name:"ZZZ CI warm list synthetic",parentId:1}});
+ assert.equal(createdFolder.status(),201);const temporaryFolder=(await createdFolder.json()).id;assert.ok(Number.isSafeInteger(temporaryFolder));
+ const tempSelector=`#workspace-documents button[data-folder-id="${temporaryFolder}"]`;
+ async function openFixtureFolder(){
+  await open(folderPage,origin+"/?space=1");await folderPage.locator('button[data-view="documents"]').click();
+  // Re-entry may restore this exact folder from the existing account-scoped
+  // location hint, but the live API must have populated the current list.
+  const rootFolder=folderPage.locator('#workspace-documents button[data-folder-id="1"]'),seedDoc=folderPage.locator('#workspace-documents button[data-document-id="1"]');
+  await folderPage.waitForFunction(()=>!!document.querySelector('#workspace-documents button[data-folder-id="1"],#workspace-documents button[data-document-id="1"]'));
+  if(await rootFolder.isVisible())await rootFolder.click();await seedDoc.waitFor();await folderPage.locator('#library-documents [data-tree-open]').first().waitFor();
+ }
+ await openFixtureFolder();await folderPage.locator(tempSelector).waitFor();
+ const stableID=await folderPage.locator('#workspace-documents button[data-document-id]').first().getAttribute('data-document-id'),stableSelector=`#workspace-documents button[data-document-id="${stableID}"]`;
+ await folderPage.locator(stableSelector).focus();await folderPage.evaluate(({stableSelector,stableID,tempSelector})=>{
+  const row=document.querySelector(stableSelector),quick=document.querySelector(`#overview-entries button[data-document-id="${stableID}"]`);if(!row||!quick)throw Error("fixture rows missing");
+  let scroll=row.parentElement;while(scroll&&!(scroll.scrollHeight>scroll.clientHeight&&/auto|scroll/.test(getComputedStyle(scroll).overflowY)))scroll=scroll.parentElement;
+  window.__warmList={row,quick,removed:document.querySelector(tempSelector),scroll,scrollTop:scroll?.scrollTop??0};
+ },{stableSelector,stableID,tempSelector});
+ let enterFolder,releaseFolder;const folderStarted=new Promise(r=>enterFolder=r),folderHold=new Promise(r=>releaseFolder=r);
+ await folderPage.route(folderURL,async route=>{enterFolder();try{const response=await route.fetch();await folderHold;await route.fulfill({response});}catch{await route.abort().catch(()=>{});}});
+ await triggerWarm(folderPage,folderStarted);
+ const stable=()=>folderPage.evaluate(({stableSelector,stableID})=>{const f=window.__warmList;return f.row===document.querySelector(stableSelector)&&f.quick===document.querySelector(`#overview-entries button[data-document-id="${stableID}"]`)&&document.activeElement===f.row&&(f.scroll?.scrollTop??0)===f.scrollTop;},{stableSelector,stableID});
+ assert.equal(await stable(),true,"already authorized focused row stays mounted while delayed response is pending");
+ const folderResponse=folderPage.waitForResponse(r=>r.url()===folderURL&&r.status()===200),treeAfterFolder=folderPage.waitForResponse(r=>new URL(r.url()).pathname===folderTreePath&&new URL(r.url()).searchParams.get("kind")==="root"&&r.status()===200);releaseFolder();await folderResponse;await treeAfterFolder;await folderPage.unroute(folderURL);assert.equal(await stable(),true,"unchanged fresh folder response keeps DOM/focus/scroll");
+ // Move only the newly created synthetic child, not seeded data. The real
+ // authorized folder response must remove the old row, while retained rows stay.
+ const moved=await folderCtx.request.put(origin+folderTreePath+"/move",{headers:{Origin:origin},data:{node:{kind:"folder",id:temporaryFolder},parent:{kind:"root",id:0},expectedParent:{kind:"folder",id:1}}});assert.equal(moved.status(),200);
+ const freshFolder=folderPage.waitForResponse(r=>r.url()===folderURL&&r.status()===200);await triggerWarm(folderPage,freshFolder);await folderPage.locator(tempSelector).waitFor({state:"detached"});
+ assert.equal(await folderPage.evaluate(()=>!window.__warmList.removed.isConnected&&window.__warmList.row.isConnected&&window.__warmList.quick.isConnected&&document.activeElement===window.__warmList.row),true,"authoritative removal without replacing retained focused row");
+ // An explicit folder 403 is authoritative; clear the entire revoked mounted
+ // scope before another result can reuse any private row.
+ await folderPage.route(folderURL,r=>r.fulfill({status:403,contentType:"application/json",body:'{"error":"library-access"}'}));const folderDenied=folderPage.waitForResponse(r=>r.url()===folderURL&&r.status()===403);await triggerWarm(folderPage,folderDenied);await folderPage.locator("#spaces-directory:not([hidden])").waitFor();assert.equal(await folderPage.locator("#workspace-documents button,#overview-entries button").count(),0);await folderPage.unroute(folderURL);
+ // Re-enter only via a fresh verified route, then deliver an old folder proof
+ // after a newer revoked-space response clears private UI. It cannot remount.
+ await openFixtureFolder();let lateStart,lateCapture,lateFail,lateRelease,lateFinish;const lateStarted=new Promise(r=>lateStart=r),lateCaptured=new Promise((r,j)=>{lateCapture=r;lateFail=j;}),lateHold=new Promise(r=>lateRelease=r),lateDone=new Promise(r=>lateFinish=r);
+ await folderPage.route(folderURL,async route=>{lateStart();try{const response=await route.fetch({timeout:15000});assert.equal(response.status(),200);lateCapture();await lateHold;await route.fulfill({response});}catch{lateFail(Error("old authorized folder fixture capture failed"));await lateHold;await route.abort().catch(()=>{});}finally{lateFinish();}});
+ await triggerWarm(folderPage,lateStarted);await lateCaptured;await folderPage.route(detailURL,r=>r.fulfill({status:403,contentType:"application/json",body:'{"error":"space"}'}));const newerDenial=folderPage.waitForResponse(r=>r.url()===detailURL&&r.status()===403);await triggerWarm(folderPage,newerDenial);await folderPage.locator("#spaces-directory:not([hidden])").waitFor();lateRelease();await lateDone;assert.equal(await folderPage.locator("#workspace-documents button,#overview-entries button").count(),0);await folderCtx.close();
+ console.log("PASS warm mounted folder retains focused DOM/scroll, real moved row removed, 403 and stale response clear scope");
+
  const native=await context(editor);await native.addInitScript(()=>{window.pharaShell={reportContext(){},onPrepareLeave(){},onSessionInvalidated(){},onCheckUpdates(){},prepareSessionEnd:async()=>true,sessionEnded(){}};});
  const first=await native.newPage(),second=await native.newPage(),one="11111111-1111-4111-8111-111111111111",two="22222222-2222-4222-8222-222222222222";
  await open(first,origin+`/?space=1&nativeInstance=${one}`);await first.locator('button[data-view="tasks"]').click();await first.locator('[data-task-layout="board"]').click();await first.locator("#task-board").waitFor();await saved(first,"board");
