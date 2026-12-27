@@ -7,19 +7,19 @@ const staticDist=process.env.PHARA_MESSENGER_STATIC_DIST,origin=staticDist?"http
 if(process.env.GITHUB_ACTIONS!=="true"||(!staticDist&&origin!=="http://127.0.0.1:8081"))throw Error("chat browser requires isolated fixture");
 const channel="00000000-0000-4000-8000-000000000101",other="00000000-0000-4000-8000-000000000102",scope="00000000-0000-4000-8000-000000000103";
 let accessible=true,otherAccessible=true,platformUnavailable=false,platformMismatch=false,preferenceError=0,nextPreferenceGate;
-const preferenceGates=[];
+const preferenceGates=[];let nextHistoryGate,otherCutoff=0;
 function holdPreferences(override){let enter,release,finish;const gate={override,entered:new Promise(r=>enter=r),wait:new Promise(r=>release=r),finished:new Promise(r=>finish=r),enter:()=>enter(),release:()=>release(),finish:()=>finish()};preferenceGates.push(gate);nextPreferenceGate=gate;return gate;}
-async function gateEntered(gate){let timer;try{await Promise.race([gate.entered,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error("preferences request did not reach fixture")),10000))]);}finally{clearTimeout(timer);}}
+async function gateEntered(gate,kind="preferences"){let timer;try{await Promise.race([gate.entered,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error(kind+" request did not reach fixture")),10000))]);}finally{clearTimeout(timer);}}
 const profile={id:7,email:"fixture@example.invalid",handle:"owner",displayName:"Owner",avatarRevision:0,version:1};let profileReads=0;
 const people=[{accountId:7,displayName:"Owner",handle:"owner"},{accountId:8,displayName:"Colleague",handle:"colleague"}];
 const makeChannel=(id,name)=>({id,name,kind:"text",visibility:"public",description:"",emoji:"",creatorId:7,version:1,canManage:true,member:true});
-const channels=[makeChannel(channel,"Chat fixture"),makeChannel(other,"Other fixture")];
+const channels=[makeChannel(channel,"Chat fixture"),{...makeChannel(other,"Other fixture"),visibility:"private"}];
 const body=text=>({type:"doc",content:[{type:"paragraph",content:[{type:"text",text}]}]});
 const stores=new Map([[channel,[]],[other,[]]]),events=new Map([[channel,[]],[other,[]]]),byClient=new Map(),posts=[],acks=[],subscriptions=[];let sockets=[],injectRace=true,ambiguity=true,holdReconnect=false,historyFailure=false;
 function textOf(node){return node.type==="text"?node.text:node.type==="userMention"?"@"+node.attrs.handleSnapshot:node.type==="hardBreak"?"\n":(node.content??[]).map(textOf).join("");}
 function add(id,author,document,clientMessageId){const list=stores.get(id),seq=list.length+1;const message={id:crypto.randomUUID(),channelId:id,messageSeq:seq,authorId:author,...(clientMessageId?{clientMessageId}:{}),createdAt:new Date(Date.UTC(2026,0,1,10,0,seq*20)).toISOString(),version:1,schemaVersion:1,body:document,plainText:textOf(document)};list.push(message);events.get(id).push({eventSeq:seq,type:"message.created",message});return message;}
 for(let i=1;i<=130;i++)add(channel,i%3===0?7:8,body(`History message ${i}`));
-function broadcast(id){for(const s of sockets.filter(s=>s.id===id&&!s.closed)){const batch=events.get(id).filter(e=>e.eventSeq>s.after);s.after=stores.get(id).length;try{s.ws.send(JSON.stringify({type:"events",channelId:id,cursor:s.after,more:false,events:batch}));}catch{}}}
+function broadcast(id){for(const s of sockets.filter(s=>s.id===id&&!s.closed)){const batch=events.get(id).filter(e=>e.eventSeq>s.after&&(id!==other||e.message.messageSeq>=otherCutoff));s.after=stores.get(id).length;try{s.ws.send(JSON.stringify({type:"events",channelId:id,cursor:s.after,more:false,events:batch}));}catch{}}}
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
 try{
  const ctx=await browser.newContext({viewport:{width:1280,height:850},serviceWorkers:"block"});const page=await ctx.newPage();const errors=[];page.on("pageerror",e=>errors.push(e.message));
@@ -50,11 +50,13 @@ try{
    }
    const m=/^\/channels\/([^/]+)\/(messages|events|members)$/.exec(rest);if(!m)throw Error(`Unexpected ${method} ${rest}`);const id=m[1];if(id===channel&&!accessible||id===other&&!otherAccessible)return reply({error:"channel-not-found"},404);
    if(m[2]==="members")return reply({people});
-   if(m[2]==="events")return reply({events:events.get(id).filter(e=>e.eventSeq>Number(url.searchParams.get("after")||0)),cursor:stores.get(id).length,more:false});
+   if(m[2]==="events")return reply({events:events.get(id).filter(e=>e.eventSeq>Number(url.searchParams.get("after")||0)&&(id!==other||e.message.messageSeq>=otherCutoff)),cursor:stores.get(id).length,more:false});
    if(method==="GET"){
     if(historyFailure&&id===other){historyFailure=false;return reply({error:"unavailable"},503);}
-    const before=Number(url.searchParams.get("before")||Number.MAX_SAFE_INTEGER),limit=Number(url.searchParams.get("limit")||50),all=stores.get(id).filter(m=>m.messageSeq<before),messages=all.slice(-limit),more=all.length>limit;
-    return reply({messages,...(more?{before:messages[0].messageSeq}:{}),more,serverCursor:stores.get(id).length});
+    const before=Number(url.searchParams.get("before")||Number.MAX_SAFE_INTEGER),limit=Number(url.searchParams.get("limit")||50),all=stores.get(id).filter(m=>m.messageSeq<before&&(id!==other||m.messageSeq>=otherCutoff)),messages=all.slice(-limit),more=all.length>limit;
+    const value={messages,...(more?{before:messages[0].messageSeq}:{}),more,serverCursor:stores.get(id).length};
+    const gate=id===other&&nextHistoryGate;if(gate){nextHistoryGate=undefined;gate.enter();try{await gate.wait;return await reply(value);}catch{return;}finally{gate.finish();}}
+    return reply(value);
    }
    const data=route.request().postDataJSON();assert.equal(data.schemaVersion,1);posts.push(data);const prior=byClient.get(data.clientMessageId);
    if(prior){broadcast(id);return reply({...prior,duplicate:true});}
@@ -118,6 +120,21 @@ try{
  await page.setViewportSize({width:1280,height:850});await waitNavigationIdle();await editor.fill("Other private draft");const listGate=holdPreferences({version:2,categories:[{id:"default-text",name:"\u041a\u0430\u043d\u0430\u043b\u044b",collapsed:false,channelIds:[other]}],directOrder:[]});otherAccessible=false;await page.locator("#messenger-refresh").click();await gateEntered(listGate);await page.locator(`[data-channel-id="${other}"]`).waitFor({state:"detached"});await editor.waitFor({state:"detached"});assert.equal(await page.getByText("Other private draft",{exact:true}).count(),0);assert.equal(await page.locator("#messenger-shell").getAttribute("aria-busy"),"true");listGate.release();await listGate.finished;await waitNavigationIdle();assert.equal(await page.locator(`[data-channel-id="${other}"]`).count(),0);
  // Re-enter via fresh ordinary list, then a non-transient preference denial is
  // fatal (unlike the warm 503). An actual mismatched platform identity is fatal too.
- otherAccessible=true;await page.locator("#messenger-refresh").click();await waitNavigationIdle();await page.locator(`[data-channel-id="${other}"] .messenger-row-select`).click();await editor.waitFor();await page.waitForFunction(()=>document.querySelector(".messenger-chat-connection")?.textContent==="\u041f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u043e");await editor.fill("Should clear on denial");preferenceError=403;await page.locator("#messenger-refresh").click();await page.locator("#messenger-shell").waitFor({state:"hidden"});await editor.waitFor({state:"detached"});assert.equal(await page.getByText("Should clear on denial",{exact:true}).count(),0);await waitNavigationIdle();platformMismatch=true;await page.locator("#messenger-retry").click();await page.locator("#messenger-signin").waitFor();assert.ok(await page.locator("#messenger-shell").isHidden());assert.equal(await editor.count(),0);assert.deepEqual(errors,[]);
+ otherAccessible=true;add(other,8,body("Old private membership message"));await page.locator("#messenger-refresh").click();await waitNavigationIdle();await page.locator(`[data-channel-id="${other}"] .messenger-row-select`).click();await editor.waitFor();await page.getByText("Old private membership message",{exact:true}).waitFor();await page.waitForFunction(()=>document.querySelector(".messenger-chat-connection")?.textContent==="\u041f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u043e");
+ // Simulate leave+rejoin while the channel stays in the observed member list:
+ // the server increments the global channel version and authorizes history
+ // only from the new private membership interval. Hold that actual history
+ // request, proving old content is scrubbed before any current rows arrive.
+ await editor.fill("Typed unsent draft");
+ const oldRow=await page.getByText("Old private membership message",{exact:true}).elementHandle();
+ const newMarker=add(other,8,body("Current private membership message"));otherCutoff=newMarker.messageSeq;channels[1]={...channels[1],version:channels[1].version+2};
+ let startHistory,releaseHistory,finishHistory;const historyGate={entered:new Promise(r=>startHistory=r),wait:new Promise(r=>releaseHistory=r),finished:new Promise(r=>finishHistory=r),enter:()=>startHistory(),release:()=>releaseHistory(),finish:()=>finishHistory()};preferenceGates.push(historyGate);nextHistoryGate=historyGate;
+ const postsBeforeVersion=posts.length;
+ await page.locator("#messenger-refresh").click();await gateEntered(historyGate,"current history");
+ assert.equal(await oldRow.evaluate(node=>node.isConnected),false);assert.equal(await page.getByText("Old private membership message",{exact:true}).count(),0);assert.equal(await page.getByText("Current private membership message",{exact:true}).count(),0);
+ assert.equal(await editor.textContent(),"Typed unsent draft");assert.equal(await editor.getAttribute("contenteditable"),"false");assert.equal(posts.length,postsBeforeVersion);
+ historyGate.release();await historyGate.finished;await page.getByText("Current private membership message",{exact:true}).waitFor();await waitNavigationIdle();
+ assert.equal(await page.getByText("Old private membership message",{exact:true}).count(),0);assert.equal(await editor.textContent(),"Typed unsent draft");await page.waitForFunction(()=>document.querySelector(".messenger-message-editor")?.getAttribute("contenteditable")==="true");assert.equal(posts.length,postsBeforeVersion);await oldRow.dispose();
+ await editor.fill("Should clear on denial");preferenceError=403;await page.locator("#messenger-refresh").click();await page.locator("#messenger-shell").waitFor({state:"hidden"});await editor.waitFor({state:"detached"});assert.equal(await page.getByText("Should clear on denial",{exact:true}).count(),0);await waitNavigationIdle();platformMismatch=true;await page.locator("#messenger-retry").click();await page.locator("#messenger-signin").waitFor();assert.ok(await page.locator("#messenger-shell").isHidden());assert.equal(await editor.count(),0);assert.deepEqual(errors,[]);
  console.log("PASS D browser actual bundle: Markdown/mention/emoji, pending idempotency, offline queue, snapshot race and WS ACK/replay, virtualized history, scoped draft, revoke, 390px mobile, warm refresh DOM/scroll/draft, early membership invalidation, stale prefs and auth/error guards");
 }finally{for(const gate of preferenceGates)gate.release();await browser.close();}

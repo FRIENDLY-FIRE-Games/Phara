@@ -113,6 +113,8 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
 <section id="security-view" class="standalone-view personal-view" hidden>
   <div class="view-heading"><div><h1>Подключения CLI</h1></div></div>
   <section class="surface">
+    <h2>Текущий сеанс</h2><p class="muted">Срок действия текущего входа на этом сервере, подтверждённый при проверке. Сеанс может завершиться раньше, а другие сеансы здесь не перечисляются.</p><dl id="current-session-details" hidden><dt>Действует до</dt><dd><time id="current-session-expiry"></time></dd><dt>Проверено</dt><dd><time id="current-session-asof"></time></dd></dl><button id="current-session-refresh" type="button" class="button-quiet" disabled>Проверить срок сеанса</button><p id="current-session-status" role="status" class="muted"></p>
+  </section><section class="surface">
     <details id="cli-connections">
       <summary>Подключения CLI</summary>
       <p class="muted">Активные подключения CLI и внешних инструментов от имени вашего аккаунта на этом сервере. Отзыв отключает выбранное подключение; для продолжения работы потребуется новый вход в CLI. Сеанс приложения останется активен.</p>
