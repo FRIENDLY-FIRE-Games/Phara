@@ -1,0 +1,93 @@
+# Explicit independent backup/restore overlay. No changes to the workspace backup service.
+x-messenger-backup: &messenger-backup
+  image: ${PHARA_BACKUP_IMAGE:-phara-backup:dev}
+  pull_policy: never
+  profiles: [maintenance]
+  entrypoint: [python3, -I, /opt/phara/messenger-backup.py]
+  env_file:
+    - .messenger-backup.env
+    - .messenger-backup.auth.env
+  # No plaintext dump or process memory may spill into the writable layer or swap.
+  tmpfs:
+    - /run/phara-messenger-scratch:rw,noexec,nosuid,nodev,noswap,size=268435456,mode=0700,uid=10001,gid=10001
+  mem_limit: 512m
+  memswap_limit: 512m
+  read_only: true
+  ulimits:
+    core:
+      soft: 0
+      hard: 0
+  environment: &messenger-backup-environment
+    PHARA_MESSENGER_BACKUP_BACKEND: s3
+    HOME: /run/phara-messenger-scratch
+    TMPDIR: /run/phara-messenger-scratch
+    PGHOST: messenger-postgres
+    PGPORT: "5432"
+    PGDATABASE: messenger
+    PGUSER: phara_messenger
+    PGPASSWORD: ${PHARA_MESSENGER_DB_PASSWORD:?Set messenger runtime password}
+    PGSSLMODE: disable
+    PHARA_PLATFORM_SCOPE: ${PHARA_PLATFORM_SCOPE:?Set existing server scope}
+  networks: [messenger-data, messenger-backup-egress]
+  volumes:
+    - ./deploy/messenger-backup-common.py:/opt/phara/backup.py:ro
+    - ./deploy/messenger-backup.py:/opt/phara/messenger-backup.py:ro
+
+services:
+  messenger-backup:
+    <<: *messenger-backup
+    volumes:
+      - ./deploy/messenger-backup-common.py:/opt/phara/backup.py:ro
+      - ./deploy/messenger-backup.py:/opt/phara/messenger-backup.py:ro
+      - type: bind
+        source: ${PHARA_BACKUP_RECIPIENTS_PATH:-.backup.recipients}
+        target: /run/phara-backup/recipients.txt
+        read_only: true
+        bind:
+          create_host_path: false
+  messenger-restore:
+    <<: *messenger-backup
+    environment:
+      <<: *messenger-backup-environment
+      PHARA_MESSENGER_RESTORE_PROJECT: ${COMPOSE_PROJECT_NAME:-phara}
+  # The explicitly selected local backend has no storage egress, and only its
+  # dedicated ciphertext directory is writable. Never auto-create the bind.
+  messenger-local-backup:
+    <<: *messenger-backup
+    environment:
+      <<: *messenger-backup-environment
+      PHARA_MESSENGER_BACKUP_BACKEND: local
+    networks: [messenger-data]
+    volumes:
+      - ./deploy/messenger-backup-common.py:/opt/phara/backup.py:ro
+      - ./deploy/messenger-backup.py:/opt/phara/messenger-backup.py:ro
+      - type: bind
+        source: ./.backup.recipients
+        target: /run/phara-backup/recipients.txt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./.messenger-backups
+        target: /run/phara-messenger-backups
+        bind:
+          create_host_path: false
+  messenger-local-restore:
+    <<: *messenger-backup
+    environment:
+      <<: *messenger-backup-environment
+      PHARA_MESSENGER_BACKUP_BACKEND: local
+      PHARA_MESSENGER_RESTORE_PROJECT: ${COMPOSE_PROJECT_NAME:-phara}
+    networks: [messenger-data]
+    volumes:
+      - ./deploy/messenger-backup-common.py:/opt/phara/backup.py:ro
+      - ./deploy/messenger-backup.py:/opt/phara/messenger-backup.py:ro
+      - type: bind
+        source: ./.messenger-backups
+        target: /run/phara-messenger-backups
+        read_only: true
+        bind:
+          create_host_path: false
+
+networks:
+  messenger-backup-egress: {}

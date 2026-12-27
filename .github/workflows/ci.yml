@@ -39,7 +39,11 @@ jobs:
           fetch-depth: 0 # build the exact historical schema-049 release for the rollback rehearsal
 
       - name: Test isolated runner admission and coordinator (synthetic only)
-        run: node --test deploy/runner/*.test.cjs
+        run: |
+          node --test deploy/runner/*.test.cjs
+          bash deploy/test-messenger-vps.sh
+          python3 -B deploy/test-messenger-backup.py
+          python3 -B deploy/test-workspace-local-backup.py
 
       - name: Build release (includes TypeScript checks)
         run: |

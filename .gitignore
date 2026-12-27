@@ -4,6 +4,15 @@
 .backup.env
 .backup.env.*
 .backup.recipients
+.messenger.env
+.messenger.env.*
+.messenger-backup.env
+.messenger-backup.env.*
+.messenger-backup.auth.env
+.messenger-backups/
+.messenger.enabled
+.messenger.transition
+.messenger.release
 *.agekey
 *.key
 *.pem
@@ -30,3 +39,7 @@
 /clients/desktop/node_modules/
 /clients/desktop/build/
 /clients/desktop/dist/
+
+/.workspace-backups/
+/.workspace-backup.auth.env
+/.workspace-restore.env

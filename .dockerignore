@@ -2,6 +2,13 @@
 .env*
 .backup.env
 .backup.recipients
+.messenger.env*
+.messenger-backup.env*
+.messenger-backup.auth.env
+.messenger-backups/
+.messenger.enabled
+.messenger.transition
+.messenger.release
 .build
 data
 docs
@@ -11,3 +18,7 @@ phara.exe
 web/dist
 web/node_modules
 deploy/load/node_modules
+
+.workspace-backups/
+.workspace-backup.auth.env
+.workspace-restore.env

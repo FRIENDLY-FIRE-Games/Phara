@@ -1,0 +1,97 @@
+# Explicit standalone one-time workspace recovery tools: not part of live compose.
+x-local: &local
+  image: ${PHARA_BACKUP_IMAGE:-phara-backup:dev}
+  pull_policy: never
+  entrypoint: [python3, -I, /opt/phara/workspace-local-backup.py]
+  env_file: .workspace-backup.auth.env
+  tmpfs:
+    - /run/phara-messenger-scratch:rw,noexec,nosuid,nodev,noswap,size=268435456,mode=0700,uid=10001,gid=10001
+  read_only: true
+  mem_limit: 512m
+  memswap_limit: 512m
+  ulimits:
+    core:
+      soft: 0
+      hard: 0
+  environment: &env
+    HOME: /run/phara-messenger-scratch
+    TMPDIR: /run/phara-messenger-scratch
+    PHARA_WORKSPACE_BACKUP_PROJECT: ${COMPOSE_PROJECT_NAME:?explicit project required}
+    PGHOST: postgres
+    PGPORT: "5432"
+    PGDATABASE: phara
+    PGUSER: phara
+    PGPASSWORD: ${POSTGRES_PASSWORD:-}
+    PGSSLMODE: disable
+
+services:
+  workspace-backup:
+    <<: *local
+    profiles: [capture]
+    networks: [live-read]
+    volumes:
+      - live-app-data:/var/lib/phara:ro
+      - ./deploy/workspace-backup-common.py:/opt/phara/backup.py:ro
+      - ./deploy/workspace-backup-storage.py:/opt/phara/messenger-backup.py:ro
+      - ./deploy/workspace-local-backup.py:/opt/phara/workspace-local-backup.py:ro
+      - type: bind
+        source: ./.backup.recipients
+        target: /run/phara-backup/recipients.txt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./.workspace-backups
+        target: /run/phara-workspace-backups
+        bind:
+          create_host_path: false
+  restore-postgres:
+    image: postgres:17.12
+    pull_policy: never
+    profiles: [rehearsal]
+    networks: [restore-data]
+    environment:
+      POSTGRES_DB: phara
+      POSTGRES_USER: phara
+      POSTGRES_PASSWORD: ${PHARA_WORKSPACE_RESTORE_PASSWORD:-}
+    mem_limit: 256m
+    memswap_limit: 256m
+    volumes:
+      - restore-db:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, phara, -d, phara]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  workspace-restore:
+    <<: *local
+    profiles: [rehearsal]
+    environment:
+      <<: *env
+      PGHOST: restore-postgres
+      PGPASSWORD: ${PHARA_WORKSPACE_RESTORE_PASSWORD:-}
+    networks: [restore-data]
+    volumes:
+      - restore-app-data:/var/lib/phara
+      - ./deploy/workspace-backup-common.py:/opt/phara/backup.py:ro
+      - ./deploy/workspace-backup-storage.py:/opt/phara/messenger-backup.py:ro
+      - ./deploy/workspace-local-backup.py:/opt/phara/workspace-local-backup.py:ro
+      - type: bind
+        source: ./.workspace-backups
+        target: /run/phara-workspace-backups
+        read_only: true
+        bind:
+          create_host_path: false
+
+networks:
+  live-read:
+    external: true
+    name: phara_default
+  restore-data:
+    internal: true
+volumes:
+  live-app-data:
+    external: true
+    name: phara_app-data
+  restore-db: {}
+  restore-app-data: {}
