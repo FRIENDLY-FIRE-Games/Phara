@@ -1,4 +1,5 @@
-import {accessFailure} from "./workspace-refresh.js";
+import {accessFailure,sameWorkspaceAuthority,type WorkspaceAuthority} from "./workspace-refresh.js";
+import {activeTaskReads,warmTaskEntry} from "./task-warm-refresh.js";
 import type {TaskMentionRef} from "./task-mentions.js";
 import { attachEmojiInput,emojiText,appendEmojiText } from "./emoji-picker.js";
 import {compactDisplayText,equalRichBody,type RichBody} from "./compact-editor.js";
@@ -106,7 +107,7 @@ function taskFilterSearch({ completion, mine, unassigned, archived, fieldFilters
 }
 
 type SpaceTasks = TaskViewSettings & {
-  id: string; route: string; busy: boolean; query: string; searchArchive: boolean;
+  id: string; route: string; busy: boolean; query: string; searchArchive: boolean; authority?:WorkspaceAuthority;
   page?: Page; paged?:boolean; card?: Detail; views?: TaskViewCatalog; reopenView?: boolean; documentResults?: LinkedDocument[];
   pendingCard?: { id: number; commentId?: number };
 };
@@ -232,7 +233,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   let extraLayout: string | undefined;
   let pendingLocation: TaskLocation | undefined;
   let settingsOpen = false;
-  let accountKey: string | undefined;
+  let accountKey: string | undefined,accountGeneration:number|undefined;
   const tabs = setupTaskWorkspaceTabs(id => {
     if (!state?.page || state.busy || state.archived) return;
     if (!links.canLeave() || inlineCreating || !boardFields.canLeave()) return;
@@ -283,7 +284,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const attachmentContent = document.querySelector<HTMLElement>("#task-attachment-content")!;
   const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
   let state: SpaceTasks | undefined;
-  let taskRevision=0;
+  let taskRevision=0, warmReturnPending=false;
   let editing = false;
   const bulk = setupTaskBulk(api, id => showCard(id), () => void refreshTasks());
   const copy = setupTaskCopy(api, openRelatedTask, id => {
@@ -335,6 +336,24 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       ...card.employeeValues.map(field => ({ ...field, type: "employee" as const }))];
   }
 
+  function renderBulkTools(page:Page|undefined,showTable:boolean,blocked:boolean,cards:Card[]){
+    const bulkEditor=active&&showTable&&page?.role==="editor";
+    const bulkSearch = state ? taskFilterSearch(state) : undefined;
+    bulk.render(active && state && page?.role && page.code && showTable && !blocked ? {
+      route: state.route + "/bulk",
+      search: bulkSearch?.size ? "?" + bulkSearch : "",
+      editor: bulkEditor,
+      hasCards: cards.length > 0,
+      statuses: page.workflow?.statuses ?? [],
+      fields: taskDefinitions(page).filter(field => !field.hidden && !field.archived),
+    } : undefined);
+  }
+  function resumeWarmTools(scope:SpaceTasks,copyAuthorized:boolean){
+    const page=scope.page,visibleViews=tabs.shown(),tabsVisible=!filterField.hidden&&!scope.archived,blocked=Boolean(page?.fieldFilterProblems?.length),showTable=!settingsOpen&&(!tabsVisible||visibleViews.includes("table"));
+    renderBulkTools(page,showTable,blocked,blocked?[]:page?.tasks??[]);
+    links.setSpace(active&&!settingsOpen&&tabsVisible&&visibleViews.includes("links")&&page?.role?scope.id:undefined);
+    const card=scope.card;if(copyAuthorized&&card&&page?.role==="editor")copy.render(`${scope.route}/${card.id}/copy`,{...card,values:cardFieldValues(card)});else copy.render();
+  }
   function render(commentId?: number) {
     const page = state?.page;
     const card = state?.card;
@@ -410,15 +429,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     for (const column of tableColumns) column.hidden = hiddenColumns.includes(column.dataset.taskColumn as TaskColumn);
     const bulkEditor = active && showTable && page?.role === "editor";
     list.replaceChildren(...(table.hidden ? [] : cards.map(item => renderTableRow(item, hiddenColumns, card?.id, bulkEditor))));
-    const bulkSearch = state ? taskFilterSearch(state) : undefined;
-    bulk.render(active && state && page?.role && page.code && showTable && !blocked ? {
-      route: state.route + "/bulk",
-      search: bulkSearch?.size ? "?" + bulkSearch : "",
-      editor: bulkEditor,
-      hasCards: cards.length > 0,
-      statuses: page.workflow?.statuses ?? [],
-      fields: taskDefinitions(page).filter(field => !field.hidden && !field.archived),
-    } : undefined);
+    renderBulkTools(page,showTable,blocked,cards);
     boardFields.configure(state?.route ?? "", page ? taskDefinitions(page) : [], page?.board);
     board.render(showBoard && !blocked ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor");
     links.setSpace(active && !settingsOpen && tabsVisible && visibleViews.includes("links") && page?.role ? state?.id : undefined);
@@ -1005,16 +1016,17 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       && (scope.mine !== "watching" || card.watching);
   }
 
+  function taskSummary(card:Card):Card{const {id,number,title,statusId,status,completed,version,assigneeId,assigneeEmail,archived,kind,parentId,assignedToMe,createdByMe,watching,watchingManually,dueDate,overdue,assigneePerson}=card;return {id,number,title,statusId,status,completed,version,assigneeId,assigneeEmail,archived,kind,parentId,assignedToMe,createdByMe,watching,watchingManually,dueDate,overdue,assigneePerson};}
   function updateList(scope: SpaceTasks, card: Card, created = false) {
     if (!scope.page) return;
     const items = scope.page.tasks;
     const index = items.findIndex(item => item.id === card.id);
     const matches = matchesFilters(scope, card);
     if (index >= 0) {
-      if (matches) items[index] = card;
+      if (matches) items[index] = taskSummary(card);
       else items.splice(index, 1);
     } else if (created && matches && !scope.query && !scope.fieldFilters.length) {
-      items.unshift(card);
+      items.unshift(taskSummary(card));
     }
     if (scope.page.board && "dateValues" in card) {
       const detail=card as Detail;
@@ -1034,7 +1046,11 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       await loadPage(scope);
       if (state !== scope || !scope.page?.role) return;
     }
-    if (scope.card?.id !== id) {
+    installCard(scope,card,commentId);
+  }
+
+  function installCard(scope:SpaceTasks,card:Detail,commentId?:number){
+    if (scope.card?.id !== card.id) {
       cardPanel.scrollTop = 0;
       editing = false;
       cardActions.open = false;
@@ -1517,28 +1533,66 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     }
     if (state === scope) message.textContent = "";
   }, "Не удалось загрузить список задач.");
-  async function refreshMounted(signal:AbortSignal){
-    const scope=state,revision=taskRevision,previous=scope?.page,catalog=scope?.views,card=scope?.card;
-    // Never disable controls or recreate a live task editor/draft in a silent
-    // refresh. User-initiated refresh retains its existing edit-saving path.
+  // Server denies this selected object: scrub its display, editor, document
+  // search, history/comments/attachments and any cached row immediately.
+  function denyMountedCard(scope:SpaceTasks,card:Detail){
+    if(state!==scope||scope.card!==card)return;
+    taskRevision++;scope.card=undefined;scope.documentResults=undefined;scope.pendingCard=undefined;
+    if(scope.page){scope.page.tasks=scope.page.tasks.filter(item=>item.id!==card.id);if(scope.page.board)scope.page.board.cards=scope.page.board.cards.filter(item=>item.id!==card.id);}
+    editing=false;edit.reset();editMentions.clear();editFields.render([]);editParent.configure(undefined,"task");documentSearch.reset();
+    cardActions.open=false;historyPanel.open=false;timelineRevision++;render();message.textContent="Доступ к карточке изменился.";
+  }
+  async function refreshMounted(signal:AbortSignal,authority:WorkspaceAuthority){
+    const scope=state,revision=taskRevision,previous=scope?.page,catalog=scope?.views,card=scope?.card,reenter=warmReturnPending;
     const idle=()=>Boolean(scope&&state===scope&&active&&!scope.busy&&!editing&&!inlineCreating&&!createDialog.open&&!settingsOpen&&links.canLeave()&&boardFields.canLeave()&&discussion.canLeave()&&workflow.canLeave());
-    if(!scope||!previous||!catalog||!idle()||signal.aborted)return;
+    if(!scope||!scope.authority||!sameWorkspaceAuthority(scope.authority,authority)||String(authority.accountId)!==accountKey||!previous||!catalog||!idle()||signal.aborted)return;
     const search=taskFilterSearch(scope);search.set("board","1");const query=search.toString(),layout=scope.layout,extra=extraLayout;
-    const current=()=>!signal.aborted&&idle()&&taskRevision===revision&&scope.page===previous&&scope.views===catalog&&scope.card===card&&scope.layout===layout&&extraLayout===extra;
+    const selectedCurrent=()=>!signal.aborted&&state===scope&&scope.card===card;
+    const current=()=>selectedCurrent()&&idle()&&taskRevision===revision&&scope.page===previous&&scope.views===catalog&&scope.layout===layout&&extraLayout===extra;
+    const sameRole=(page:Page)=>page.role===previous.role&&page.canManage===previous.canManage&&page.code===previous.code;
+    const resetScope=()=>{setSpace(undefined);setSpace(scope.id,authority);};
     try{
-      const page=await api<Page>(scope.route+(query?"?"+query:""),undefined,"GET",signal);
+      let page=await api<Page>(scope.route+(query?"?"+query:""),undefined,"GET",signal);
       if(signal.aborted||state!==scope)return;
-      // A task-specific permission or capability change discards the old
-      // private result immediately; never wait for the view-catalog request.
-      if(page.role!==previous.role||page.canManage!==previous.canManage||page.code!==previous.code){setSpace(undefined);setSpace(scope.id);return;}
-      if(!current()||scope.paged||catalog.canRead!==Boolean(page.role)||catalog.canManage!==page.canManage||!page.code)return;
+      if(!sameRole(page)){resetScope();return;}
+      if(!current()||catalog.canRead!==Boolean(page.role)||catalog.canManage!==page.canManage||!page.code)return;
+      // On an actual warm return, reconcile catalog and selected object after
+      // the page's fresh role proof. On ordinary focus refresh only the selected
+      // object is additionally checked. Denial never waits for catalog.
+      const secondary=await activeTaskReads({signal,current,selectedCurrent,
+        catalog:reenter?()=>api<TaskViewCatalog>(taskViewsRoute(scope.id),undefined,"GET",signal):undefined,
+        detail:card?()=>api<Detail>(`${scope.route}/${card.id}`,undefined,"GET",signal):undefined,
+        denySelected:()=>{if(card)denyMountedCard(scope,card);}});
+      if(!secondary||!current())return;
+      const freshCatalog=secondary.catalog,detail=secondary.card;
+      if(freshCatalog&&(freshCatalog.canRead!==Boolean(page.role)||freshCatalog.canManage!==page.canManage)){resetScope();return;}
       const latest=taskFilterSearch(scope);latest.set("board","1");if(latest.toString()!==query)return;
-      if(JSON.stringify(previous)===JSON.stringify(page))return;
-      // Prefetched page and matching catalog take the synchronous apply path;
-      // preserve the user's layout, selected card and scroll across rendering.
-      const columns=Array.from(area.querySelectorAll<HTMLElement>("[data-status-id]")).map(el=>[el.dataset.statusId,el.scrollTop] as const),scroll=[area.scrollLeft,area.scrollTop] as const;
-      await loadPage(scope,undefined,{},undefined,page);
-      if(state!==scope||signal.aborted)return;area.scrollLeft=scroll[0];area.scrollTop=scroll[1];for(const [id,top] of columns){const el=area.querySelector<HTMLElement>(`[data-status-id="${id}"]`);if(el)el.scrollTop=top;}
+      const selectedChanged=Boolean(freshCatalog&&freshCatalog.selectedId!==catalog.selectedId);
+      let openedView:TaskViewCatalog|undefined,filters:Partial<TaskFilters>={};
+      if(selectedChanged&&freshCatalog){
+        filters=viewSettings(freshCatalog);openedView=freshCatalog;
+        const nextSearch=taskFilterSearch({...scope,...filters});nextSearch.set("board","1");
+        page=await api<Page>(scope.route+"?"+nextSearch,undefined,"GET",signal);
+        if(signal.aborted||state!==scope)return;if(!sameRole(page)){resetScope();return;}if(!current())return;
+      }
+      if(reenter&&freshCatalog)warmReturnPending=false;
+      const columns=Array.from(area.querySelectorAll<HTMLElement>("[data-status-id]")).map(el=>[el.dataset.statusId,el.scrollTop] as const),scroll=[area.scrollLeft,area.scrollTop] as const,detailScroll=cardPanel.scrollTop;
+      const pageChanged=selectedChanged||(!scope.paged&&JSON.stringify(previous)!==JSON.stringify(page));
+      const catalogChanged=freshCatalog&&JSON.stringify(freshCatalog)!==JSON.stringify(catalog);
+      if(freshCatalog&&!selectedChanged)scope.views=freshCatalog;
+      if(pageChanged){await loadPage(scope,undefined,filters,openedView,page);if(state!==scope||signal.aborted||taskRevision!==revision||!idle()||scope.card!==card)return;}
+      else if(catalogChanged)viewPanel.render(scope.views,scope.hiddenColumns);
+      let copyAuthorized=false;
+      if(card&&detail&&detail.id===card.id&&Number.isSafeInteger(detail.version)&&detail.version>=card.version&&state===scope&&scope.card===card&&idle()&&taskRevision===revision){
+        const listed=scope.page?.tasks.find(item=>item.id===card.id);const roleStatus=scope.page?.workflow?.statuses.find(status=>status.id===detail.statusId);
+        if((!listed||listed.version<=detail.version)&&(!scope.page?.workflow||roleStatus&&roleStatus.name===detail.status&&roleStatus.completed===detail.completed)){
+          copyAuthorized=true;if(JSON.stringify(card)!==JSON.stringify(detail))installCard(scope,detail);
+          void discussion.refresh();
+        }
+      }
+      if(state!==scope||signal.aborted||taskRevision!==revision)return;
+      if(reenter)resumeWarmTools(scope,copyAuthorized);
+      if(pageChanged||card!==scope.card){area.scrollLeft=scroll[0];area.scrollTop=scroll[1];cardPanel.scrollTop=detailScroll;for(const [id,top] of columns){const el=area.querySelector<HTMLElement>(`[data-status-id="${id}"]`);if(el)el.scrollTop=top;}}
     }catch(error){if(!signal.aborted&&state===scope&&accessFailure(error))throw error;}
   }
   refresh.addEventListener("click", () => void refreshTasks());
@@ -1760,32 +1814,35 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     canLeave: () => links.canLeave() && boardFields.canLeave() && !inlineCreating && !state?.busy && !editing && !createDialog.open && discussion.canLeave() && workflow.canLeave(),
     showCard,
     refreshMounted,
-    setActive(next: boolean) {
+    setActive(next: boolean, bound?:WorkspaceAuthority) {
       const entered = next && !active;
       if(next!==active)taskRevision++;active = next;
       if (!next) {
-        boardFields.close();if(inlineCreating)finishInline();
+        warmReturnPending=false;boardFields.close();if(inlineCreating)finishInline();
         links.setSpace();
         bulk.render();
         copy.render();
       }
       if (entered && state) {
+        if(bound&&String(bound.accountId)===accountKey&&(!state.authority||!sameWorkspaceAuthority(bound,state.authority))){setSpace(bound.space,bound);return;}
         if (state.busy) state.reopenView = true;
+        else if(warmTaskEntry({bound:Boolean(bound&&state.authority&&bound.space===state.id&&String(bound.accountId)===accountKey&&sameWorkspaceAuthority(bound,state.authority)),hasPage:Boolean(state.page),hasCatalog:Boolean(state.views),canRead:Boolean(state.page?.role),busy:state.busy,settings:settingsOpen}))warmReturnPending=true;
         else void refreshTasks(!state.page);
       }
     },
-    showAccount(email?: string, accountId?: number) {
-      accountKey = email ? String(accountId ?? email.toLowerCase()) : undefined;
+    showAccount(email?: string, accountId?: number, generation?:number) {
+      const next=email ? String(accountId ?? email.toLowerCase()) : undefined;
+      if((accountKey!==next||accountGeneration!==generation)&&state)setSpace();accountKey=next;accountGeneration=generation;
     },
     setSpace,
   };
-  function setSpace(id?:string){
-      if (state?.id === id) return;taskRevision++;
+  function setSpace(id?:string,authority?:WorkspaceAuthority){
+      if(state?.id===id&&(!state?.authority&&!authority||state?.authority&&authority&&sameWorkspaceAuthority(state.authority,authority)))return;taskRevision++;warmReturnPending=false;
       boardFields.close();if(inlineCreating)finishInline();
       extraLayout = undefined;
       createMentions.clear(); editMentions.clear();
       pendingLocation = undefined;
-      state = id ? { ...standardTaskView, query: "", searchArchive: false, id, route: `/api/spaces/${id}/tasks`, busy: false } : undefined;
+      state = id ? { ...standardTaskView, query: "", searchArchive: false, id, route: `/api/spaces/${id}/tasks`, busy: false,authority:authority?{...authority}:undefined } : undefined;
       editing = false;
       if (createDialog.open) createDialog.close();
       settingsOpen = false;

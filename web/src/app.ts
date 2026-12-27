@@ -26,6 +26,7 @@ import {setupCallDeviceSettings} from "./call-device-settings.js";
 import {setupChatPreferences} from "./chat-preferences-settings.js";
 import { setupClientUpdates } from "./client-updates.js";
 import { setupSettingsPages } from "./settings-pages.js";
+import {setupPanelLayoutReset} from "./panel-layout-reset.js";
 import { setupSidebarLayout } from "./sidebar-layout.js";
 import { setupNativeShell } from "./native-shell.js";
 import { accountLink } from "./account-link.js";
@@ -138,7 +139,7 @@ function show(view: HTMLElement) {
     settingsPages.clear();
     shortcutSettings.clear();voicePreferences.clear();inboxPreference.clear();personalCLI.clear();chatPreferences.clear();
     profileIdentity.clear();
-    sidebarLayout.clear();
+    sidebarLayout.clear();panelLayoutReset.clear();
     workspace.identity("");workspace.space();
     workspace.setAdmin(false);
     spaceNavigation.clear();
@@ -227,7 +228,8 @@ const workspace = setupWorkspaceView(view => {
   if (view === "profile") profileIdentity.open();
   if (view === "appearance") settingsPages.openAppearance();else settingsPages.cancelAppearanceTransfer();
   if (view === "system-console") settingsPages.openConsole();else settingsPages.closeConsole();
-  tasks.setActive(view === "tasks");
+  const warmTaskAuthority=view==="tasks"&&!restoringWorkspace&&spaceView?.loaded?mountedAuthority(spaceView):undefined;
+  tasks.setActive(view === "tasks",warmTaskAuthority);
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
   if(verifiedSession&&!restoringWorkspace&&spaceView?.loaded&&["overview","documents","tasks"].includes(view))void revalidateSession();
@@ -280,9 +282,11 @@ const chatPreferences=setupChatPreferences(accountPanels.chat,()=>verifiedSessio
  if(!response.ok)throw Error("chat-unavailable");return response.json();
 });
 const callDevices=setupCallDeviceSettings(accountPanels.devices,()=>undefined);
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();},onSelect:panel=>{if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance")settingsPages.cancelAppearanceTransfer();if(panel==="profile")profileIdentity.open();else if(panel==="appearance")settingsPages.openAppearance();else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else personalCLI.open();}});
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();},onSelect:panel=>{if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security")personalCLI.cancel();if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance")settingsPages.cancelAppearanceTransfer();if(panel==="profile")profileIdentity.open();else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else personalCLI.open();}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
+const panelLayoutActor=()=>verifiedSession&&!account.hidden&&account.dataset.activeView!=="launcher"&&account.dataset.activeView!=="system-console"?confirmedAccount:undefined;
+const panelLayoutReset=setupPanelLayoutReset(accountPanels.appearance,"На этом устройстве: ширина и сворачивание боковой панели командного пространства. Документы, задачи и окно не сбрасываются.",()=>sidebarLayout.canReset(panelLayoutActor()),()=>sidebarLayout.reset(panelLayoutActor()));
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
 const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current),
   (space, doc, current) => openDocumentNotification(account.dataset.activeView as View, space, doc, current), () => nativeShell.refreshUnread());
@@ -509,7 +513,7 @@ async function loadAccount() {
   settingsPages.showAccount(session.email, verifiedAdmin,session.accountId);
   profileIdentity.show(session.email,session.accountId,session.profile);
   sidebarLayout.showAccount(session.email, session.accountId);
-  tasks.showAccount(session.email, session.accountId);
+  tasks.showAccount(session.email, session.accountId,sessionEpoch);
   workspace.setAdmin(verifiedAdmin);
   if(consoleEntry&&!verifiedAdmin){const url=new URL(location.href);writeServiceRoute(url,"launcher");history.replaceState(null,"",url);nativeShell.setService("launcher");}
   show(account);
@@ -640,7 +644,7 @@ function applySpaceDetail(state:SpaceView,detail:SpaceDetail,preferredTeam="",wa
   const previous=state.detail,priorSettings=state.settings,id=String(detail.id),settings=detail.settings;
   state.detail=detail;state.role=detail.role;state.loaded=detail.role?id:undefined;state.settings=settings;
   workspace.space(detail.name);
-  if(!warm){spaceNavigation.selected(detail.id);spaceNavigation.visited(detail.id);library.show(id,detail.role,state.email,state.accountId);if(tasksEnabled)tasks.setSpace(id);}
+  if(!warm){spaceNavigation.selected(detail.id);spaceNavigation.visited(detail.id);library.show(id,detail.role,state.email,state.accountId);if(tasksEnabled)tasks.setSpace(id,mountedAuthority(state));}
   spaceAccess.textContent=detail.role?`Роль для документов · ${roleLabels[detail.role]}`:"Доступ к документам отсутствует.";spaceAccess.hidden=false;
   if(!settings){clearSpaceSettings();if(warm&&priorSettings&&account.dataset.activeView==="settings")workspace.open("overview");return;}
   if(!warm||!priorSettings){cliAccess.showSpace(id);spaceAudit.show(`/api/spaces/${id}/audit`);}
@@ -698,7 +702,7 @@ async function refreshMountedSpace(state:SpaceView,preferredTeam="",explicitSett
         settingsPages.consoleMetric("spaces",spaces.length);setWarmSpaces(state,spaces);
       }catch(error){if(!valid())return;const status=accessFailure(error);if(status){if(status===401)invalidateBoundSession();else{authorized=false;revokeMountedSpace(state,id);setWarmSpaces(state,[]);}return;}/* A temporary list failure cannot erase an authorized mounted view. */}
       if(!valid())return;
-      const view=account.dataset.activeView;if(view==="documents"||view==="overview")await library.refreshMounted(signal);else if(view==="tasks")await tasks.refreshMounted(signal);
+      const view=account.dataset.activeView;if(view==="documents"||view==="overview")await library.refreshMounted(signal);else if(view==="tasks")await tasks.refreshMounted(signal,authority);
     },
     revoke(status){authorized=false;if(status===401)invalidateBoundSession();else revokeMountedSpace(state,id);},
     failure(error){if(explicitSettings)showError(error,"Не удалось обновить пространство.");},

@@ -168,6 +168,18 @@ try {
   await other.close();
   console.log("PASS pointer and keyboard resize, compact menus, reload, narrow/mobile bounds and account isolation");
 
+  // Actual personal reset expands the current rail and clears only this actor's key.
+  const actor=(await (await page.request.get(origin+"/api/auth/session")).json()).accountId;
+  const layoutKey=`phara:sidebar-layout:id:${actor}`,legacyKey="phara:sidebar-layout:email:fixture@example.invalid";
+  await page.evaluate(key=>localStorage.setItem(key,"legacy-sentinel"),legacyKey);
+  const peer=await context.newPage();await peer.goto(origin);await peer.locator("#account:not([hidden])").waitFor();
+  await page.bringToFront();await collapse.click();await peer.waitForFunction(()=>document.querySelector("#sidebar-collapse-toggle").getAttribute("aria-expanded")==="false");
+  const mounted=await page.evaluateHandle(()=>document.querySelector("#overview-view"));
+  await page.locator("#personal-settings-button").click();const modal=page.locator("#live-personal-settings");await modal.locator('[data-section="appearance"]').click();await modal.locator("#panel-layout-reset").click();
+  await modal.locator(".personal-settings-back").click();await modal.waitFor({state:"hidden"});assert.equal(await width(),240);assert.equal(await collapse.getAttribute("aria-expanded"),"true");assert.ok(await mounted.evaluate(node=>node.isConnected&&node===document.querySelector("#overview-view")));await mounted.dispose();
+  await peer.waitForFunction(()=>document.querySelector("#sidebar-collapse-toggle").getAttribute("aria-expanded")==="true"&&Math.round(document.querySelector("#app-rail").getBoundingClientRect().width)===240);await peer.close();
+  assert.deepEqual(await page.evaluate(({layoutKey,legacyKey})=>[localStorage.getItem(layoutKey),localStorage.getItem(legacyKey)],{layoutKey,legacyKey}),[null,"legacy-sentinel"]);
+  await page.reload();await page.locator("#account:not([hidden])").waitFor();assert.equal(await width(),240);
   await config.click();
   await page.locator('input[name="sidebar-tab"][value="documents"]').uncheck();
   await page.locator('input[name="sidebar-tab"][value="tasks"]').uncheck();

@@ -1,3 +1,4 @@
+import {resetLayoutKey} from "./panel-layout-reset.js";
 const DEFAULT_WIDTH = 240;
 const MIN_WIDTH = 192;
 const MAX_WIDTH = 420;
@@ -114,7 +115,10 @@ export function setupSidebarLayout() {
     render();
   });
 
+  const verifiedKey=(id:number|undefined)=>Number.isSafeInteger(id)&&id!>0?`phara:sidebar-layout:id:${id}`:undefined;
   return {
+    canReset(id:number|undefined){return !!storageKey&&storageKey===verifiedKey(id);},
+    reset(id:number|undefined){return resetLayoutKey(storageKey,verifiedKey(id),key=>localStorage.removeItem(key),()=>{finish(false);layout=defaultLayout();render();});},
     showAccount(email: string, accountID?: number) {
       finish(false);
       // localStorage is origin-specific in a browser and partition-specific in native
