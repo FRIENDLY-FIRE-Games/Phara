@@ -51,6 +51,42 @@ from the security of the deployed environment.
   For ordinary document, space and channel links, open a new native launcher tab and paste the full selected-server HTTPS link into “Открыть ссылку Phara”. Only exact known routes and bounded IDs are accepted; the current native tab identifier wins, and activation/CLI tokens are excluded. This does not register an OS deep-link protocol. Do not publish a GUI-less cutover until this and email recovery work in real
   signed clients. CLI/API token auth and MCP remain available.
 
+## Android 8 / 8.1 (API 26/27): compatibility decision before opt-in
+
+The existing ordinary APK supports API 26+. The opt-in bundled APK deliberately
+requires API 28 because `WebView.setDataDirectorySuffix` is unavailable before
+API 28. This is not permission to drop Android 8/8.1 support or to publish the
+bundled variant yet. A device without a safe migration would be unable to install
+that APK, and would lose access if the old web server were disabled.
+
+The pinned AndroidX WebKit 1.14.0 library is compatible with older Android APIs,
+but `MULTI_PROFILE` is a runtime WebView-provider feature, not a platform SDK
+promise. Its actual implementation also requires supported/enabled multi-process
+WebView. A supported provider can in principle create fresh **named** per-server
+profiles before the first page loads, including a new profile for the official
+legacy server, without reusing the default profile. This is a separate possible
+migration path for API 26/27: map registry profile IDs to a fresh bundled namespace,
+never copy cookies or service workers, require `MULTI_PROFILE` before creating
+any view, preserve per-server cookie/profile isolation, and clean/revoke both old
+and new retired profiles. Validate on real API 26 and 27 devices with old cached
+service workers, two ports, upgrade/logout/removal/relaunch and update signing.
+No device-level proof is available in this candidate.
+
+If the provider lacks multi-profile support, there is no equivalent safe automatic
+migration using the existing default WebView profile. `clearCache`, `WebStorage`
+and `removeAllCookies` alone do not prove that old service workers or Cache Storage
+are gone. Do not silently use that profile or relax HTTPS, CSRF, CORS or native
+bridge restrictions. Options are: (a) update System WebView if a supported provider
+is available and verify the feature; (b) an explicitly consented clean-data or
+reinstall migration with a separately verified first-run clean profile path (local
+server/tab settings and login would be reset; server data is unaffected); (c) a
+separate native transport architecture that does not execute remote UI, with its
+own reviewed authentication/isolation contract; or (d) explicitly change minimum
+supported Android to 9, provide the existing supported-device migration path and
+resolve affected old clients before disabling web. A temporary legacy UI release
+is compatible only while the server still serves web and is not sufficient for
+stage 2. Until an accepted and tested path or explicit support-policy decision,
+leave the production bundled release and API-only deployment gates disabled.
 ## Release and rollback gates
 
 1. Build the ordinary server transition image with web enabled; leave running
