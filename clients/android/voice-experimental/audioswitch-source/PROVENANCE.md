@@ -1,0 +1,24 @@
+# Source-only AudioSwitch dependency provenance review
+
+Scope: experimental isolated GitHub-hosted AAR reproduction only. Ordinary APK and media runtime remain unchanged. The source commit/tree and 37-blob source manifest continue to be checked before either build. SDK dependency review and compilation are separate; the source AAR/POM must first match independent reviewed reproduction pins.
+
+The candidate inventory from [run 52055976444](https://github.com/FRIENDLY-FIRE-Games/Phara/actions/runs/52055976444) (artifact 17954865806, zip SHA256 `c82dce5b8387114feb3b4cb2643b89277fb91eee924ad6f6891e75d681b0175b`) and separate [run 52059128368](https://github.com/FRIENDLY-FIRE-Games/Phara/actions/runs/52059128368) (artifact 17956035361, zip SHA256 `009bf97b49dd0a747f4352bfbed5a0f8fbe96f77a7803a0f06a1cd0498574e3c`) produced identical three files:
+
+| Reviewed source input | SHA256 |
+|---|---|
+| `gradle/verification-metadata.xml` (373 artifacts, 214 components) | `bf3aecbf39a05fb44b12d362ad08e404feda1c6147b23e0c3cb840d5d98b5f08` |
+| `gradle.lockfile` | `3cb448a05302d7810eee14f2b3d59728393048b6cdaeb05c2a58263fd4e95a60` |
+| `toolchain.reviewed.sha256` | `1fee8bf17890004b082d1b702babbcd6283f07fc7da9d45ca96eaf056ed8bca3` |
+
+Every explicit dual-checksum artifact row was individually compared against reviewed evidence, zero mismatches:
+
+- 117: official Google Maven or Maven Central publisher SHA256 and SHA512 sidecars.
+- 156: independently fetched exact official publisher text POM/module bytes, both SHA256 and SHA512 matching.
+- 65: strong SHA256 corroboration in independently maintained official consumer verification metadata, explicitly accepted for this limited experiment; not original publisher signatures. Sources include JetBrains Kotlin [v1.9.25 exact commit](https://github.com/JetBrains/kotlin/tree/870720e57422ff0586dd251030fdd9dfaa445d4b), Gradle [v7.6.1](https://github.com/gradle/gradle/tree/3905fe8ac072bbd925c70ddbddddf4463341f4b4), [v8.13](https://github.com/gradle/gradle/tree/073314332697ba45c16c0a0ce1891fa6794179ff), and AndroidX [pinned source](https://android.googlesource.com/platform/frameworks/support/+/0432bf7333840db1ad9fe0af0378c82c95921846). The two unsigned legacy JARs (`javax.inject:javax.inject:1`, `net.sf.kxml:kxml2:2.3.0`) match exact AOSP and JetBrains metadata, not signatures. No broad Gradle trust rule, alternate digest, or ignored key was accepted.
+- 35: actual detached signatures verified over exact binaries with strong SHA512 signatures and exact publisher signer/primary fingerprints by [isolated hosted proof run 52059128094](https://github.com/FRIENDLY-FIRE-Games/Phara/actions/runs/52059128094). Exact candidate manifest is in `../provenance/signature-proof-candidate.json`. Artifact 17955347414 (zip SHA256 `4fe39ecf8e0b444a083e9f288c4c2e4b01023e4ecc2205f93b182d718f5e99a8`) matched all 35 rows, 90,718,157 bytes. The proof never executed these binaries.
+
+The four JDK11 fingerprints match across separate official GitHub-hosted runner images, which are trusted as the no-secret experiment toolchain. GitHub [pinned image documentation](https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md) and [installation source](https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/scripts/build/install-java-tools.sh) identify Temurin JDK 11.0.33+1 installed through the Adoptium signed PPA. This is not a claim that the original JDK package signature was independently verified; direct PPA metadata was unavailable during review. Exact drift remains a failing condition, never a silent refresh.
+
+All six installed Google SDK member hashes also independently match exact official archive bytes in [hosted run 52060326115](https://github.com/FRIENDLY-FIRE-Games/Phara/actions/runs/52060326115) (artifact 17956306769, zip SHA256 `e1fe4f3f528b73591c724823b9f979889692d1284bb7befa59c9d12d9a4a8551`). The official Google repository metadata publishes the expected sizes and SHA1; the isolated proof recorded strong archive SHA256 and verified individual strong member hashes against both earlier inventories. Platform archive SHA256 `1d69fe1d7f9788d82ff3a374faf4f6ccc9d1d372aa84a86b5bcfb517523b0b3f`, build-tools archive SHA256 `24593500aa95d2f99fb4f10658aae7e65cb519be6cd33fa164f15f27f3c4a2d6`. This is direct official archive/member corroboration, not an archive signature claim.
+
+Next stage: strict pinned dependency resolution, two fresh offline/no-build-cache `assembleRelease` builds, exact equality of AAR member bytes and deterministic canonical archive/POM. Unexpected dependency, compiler, toolchain or output difference must fail closed. The workflow intentionally fails its final review gate after producing candidate source AAR/POM checksums; no SDK compilation until those checksums are reviewed, and no SDK binary or ordinary APK changes.

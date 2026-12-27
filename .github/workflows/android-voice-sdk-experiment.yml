@@ -37,7 +37,7 @@ jobs:
         shell: bash
         run: bash clients/android/voice-experimental/audioswitch-source/run-source-build.sh
       - name: Resolve SDK inventory or strictly compile the SDK
-        if: steps.audio.outputs.ready == 'true'
+        if: steps.audio.outputs.ready == 'true' && steps.audio.outputs.artifact_reviewed == 'true'
         id: experiment
         shell: bash
         env:
