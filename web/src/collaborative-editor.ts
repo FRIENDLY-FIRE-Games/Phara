@@ -84,6 +84,29 @@ export class CollaborativeEditor {
     this.schedule(0);
   }
 
+  // An outer space/document authority check can win the race with sync's
+  // own denial. Persist the confirmation fence before the owner destroys
+  // this editor; no revoked private DOM or automatic replay is needed.
+  revokeAuthority() {
+    if (this.closed) return;
+    this.revoked = true;
+    if (!this.dirty&&!this.needsConfirmation) return;
+    this.needsConfirmation = true;
+    // Keep an already stored copy fenced even if updating the current
+    // snapshot encounters a storage quota error. Only our exact keys and
+    // unchanged previously observed snapshots may be touched.
+    for (const [key,expected] of [[this.storageKey,undefined] as const,...this.deviceUpdates]) {
+      try {
+        const raw=localStorage.getItem(key);
+        if(!raw||(expected!==undefined&&raw!==expected))continue;
+        const backup=JSON.parse(raw) as DeviceUpdate;
+        if((backup.generation??1)!==this.generation||typeof backup.update!=="string"||backup.confirm)continue;
+        localStorage.setItem(key,JSON.stringify({...backup,confirm:true}));
+      }catch{/* The existing dirty-copy handling remains authoritative. */}
+    }
+    this.persist();
+  }
+
   close() {
     this.closed = true;
     window.clearTimeout(this.timer);

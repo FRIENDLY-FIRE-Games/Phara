@@ -264,6 +264,8 @@ export class Library {
     void this.loadFolder(null);
   }
 
+  revokeAuthority() { this.current?.collaboration?.revokeAuthority(); }
+
   clear() {
     this.scope = undefined;this.pendingNavigation=undefined;this.loadingFolder=undefined;
     this.renamePending=undefined;
@@ -336,7 +338,7 @@ export class Library {
       let detail:DocumentDetails;try{detail=await this.api<DocumentDetails>(this.documentPath(doc),undefined,"GET",signal);}catch(error){if(signal.aborted||scope!==this.scope||doc!==this.current||navigation!==this.navigation)return;throw error;}
       if(signal.aborted||scope!==this.scope||doc!==this.current||navigation!==this.navigation)return;
       if(detail.id!==doc.detail.id||typeof detail.canEdit!=="boolean")throw new Error("invalid-document-detail");
-      if(detail.canEdit!==doc.detail.canEdit){this.open(detail,"Права доступа к документу изменились.");return;}
+      if(detail.canEdit!==doc.detail.canEdit){if(!detail.canEdit)doc.collaboration?.revokeAuthority();this.open(detail,"Права доступа к документу изменились.");return;}
       // Do not recreate an open editor or overwrite local/yjs drafts. Its
       // existing collaboration/revision mechanisms own body updates.
       void this.refreshTaskLinks();
