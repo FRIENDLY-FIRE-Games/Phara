@@ -9,6 +9,7 @@ import {resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {chromium} from "playwright-core";
 if(process.env.GITHUB_ACTIONS!=="true"||process.env.PHARA_LOCAL_SYNTHETIC!=="1")throw Error("personal settings requires explicit isolated hosted synthetic fixture");
+if(process.env.PHARA_SETTINGS_BUNDLE_ONLY!=="1"&&process.env.RUNNER_ENVIRONMENT!=="github-hosted")throw Error("personal settings browser fixture requires GitHub-hosted runner");
 const root=fileURLToPath(new URL("../../",import.meta.url));
 const requireWeb=createRequire(new URL("../../web/package.json",import.meta.url)),{build}=requireWeb("esbuild");
 const fixture=JSON.parse(await readFile(resolve(root,"web/personal-settings-fixture.json"),"utf8"));
@@ -55,12 +56,15 @@ body{display:flex;flex-direction:column;min-height:100vh;}#synthetic-header{disp
 </style></head><body><header id="synthetic-header"><strong>Phara</strong><div id="synthetic-tabs"><button type="button">Рабочее пространство</button><button type="button">Мессенджер</button></div><button id="settings-gear" type="button">Личные настройки</button></header><main id="split"><section id="work-scroll"><div style="height:160px">Документы</div><textarea id="work-draft" aria-label="Черновик"></textarea><div style="height:330px">Задачи</div></section><section id="call-panel"><h2>Синтетический звонок · подключено</h2><p id="call-ticks">0</p></section></main><div id="service-tiles"><button type="button" class="service-tile" data-service="workspace">Команда</button><button type="button" class="service-tile" data-service="messenger">Мессенджер</button></div><script type="module" src="/fixture.js"></script></body></html>`;
 const origin="https://settings-overlay-fixture.invalid";
 if(process.env.PHARA_SETTINGS_BUNDLE_ONLY==="1"){console.log("PASS isolated compiled fixture bundle (browser not launched)");process.exit(0);}
-const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
+const browser=await chromium.launch({headless:true});
 try{
- const ctx=await browser.newContext({viewport:{width:1280,height:850},serviceWorkers:"block"}),page=await ctx.newPage(),errors=[];
+ const ctx=await browser.newContext({viewport:{width:1280,height:850},serviceWorkers:"block"}),errors=[],blocked={http:0,ws:0};
+ await ctx.routeWebSocket("**/*",socket=>{blocked.ws++;socket.close({code:1008,reason:"Synthetic fixture: no sockets permitted"});});
+ const page=await ctx.newPage();page.setDefaultTimeout(15000);
  page.on("pageerror",error=>errors.push(error.message));
- await ctx.route("**/*",route=>{const url=new URL(route.request().url());if(url.origin!==origin)return route.abort();const assets={"/":[html,"text/html; charset=utf-8"],"/app.css":[appCSS,"text/css"],"/settings.css":[settingsCSS,"text/css"],"/fixture.js":[bundle,"text/javascript"]};const value=assets[url.pathname];return value?route.fulfill({body:value[0],contentType:value[1]}):route.fulfill({status:404,body:""});});
+ await ctx.route("**/*",route=>{const url=new URL(route.request().url());if(url.origin!==origin||route.request().method()!=="GET"||url.search){blocked.http++;return route.abort();}const assets={"/":[html,"text/html; charset=utf-8"],"/app.css":[appCSS,"text/css"],"/settings.css":[settingsCSS,"text/css"],"/fixture.js":[bundle,"text/javascript"]};const value=assets[url.pathname];return value?route.fulfill({body:value[0],contentType:value[1]}):route.fulfill({status:404,body:""});});
  await page.goto(origin+"/");await page.waitForFunction(()=>window.__settingsFixture?.ticks>1);
+ const denied=await page.evaluate(async()=>{const http=await fetch("https://outside-settings-fixture.invalid/blocked",{mode:"no-cors"}).then(()=>false,()=>true);const ws=await new Promise(resolve=>{const s=new WebSocket("wss://outside-settings-fixture.invalid/blocked");const timer=setTimeout(()=>{s.close();resolve(false);},2000);s.onopen=()=>{clearTimeout(timer);s.close();resolve(false);};s.onclose=()=>{clearTimeout(timer);resolve(true);};s.onerror=()=>{clearTimeout(timer);resolve(true);};});return {http,ws};});assert.deepEqual(denied,{http:true,ws:true});assert.ok(blocked.http>=1&&blocked.ws>=1,"fixture must intercept all external HTTP and WebSocket attempts");
  const baseline=await page.evaluate(()=>({draft:document.querySelector("#work-draft").value,start:document.querySelector("#work-draft").selectionStart,end:document.querySelector("#work-draft").selectionEnd,scroll:document.querySelector("#work-scroll").scrollTop,ticks:window.__settingsFixture.ticks,split:document.querySelector("#split").getBoundingClientRect().width,tabs:document.querySelector("#synthetic-tabs").children.length}));
  const gear=page.locator("#settings-gear"),overlay=page.locator(".personal-settings-overlay");await gear.click();await overlay.waitFor();
  const box=await overlay.boundingBox();assert.ok(box&&box.x===0&&box.y===0&&box.width>=1279&&box.height>=849);assert.equal(await overlay.getByRole("heading",{name:"Профиль",exact:true}).isVisible(),true);assert.equal(await overlay.locator('[data-field="profile.handle"] input').inputValue(),"fixture");
