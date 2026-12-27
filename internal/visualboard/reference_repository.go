@@ -110,49 +110,12 @@ func (r *Repository) ReadLinkedReference(ctx context.Context, scope Scope, q Ref
 	defer cancel()
 	var out LinkedReferenceView
 	e := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
-		v, p, e := r.lockScope(ctx, tx, scope)
+		v, perm, admitted, binding, e := r.lockLinkedBinding(ctx, tx, scope, q, false)
 		if e != nil {
 			return e
 		}
-		b, e := readBoard(ctx, tx, scope.SpaceID, false)
-		if errors.Is(e, pgx.ErrNoRows) {
-			e = ErrForbidden
-		}
-		if e != nil {
-			return e
-		}
-		perm := Permissions(b, v, p)
-		if !v.Human || perm&View == 0 || !r.boundBoardMatches(b) || b.ID != q.BoardID {
-			return ErrForbidden
-		}
-		if b.Generation != q.Generation || b.Revision != q.BoardRevision {
-			return ErrConflict
-		}
-		var slot string
-		var revision int64
-		e = tx.QueryRow(ctx, `SELECT reference_slot::text,revision FROM phara_board_objects WHERE board_id=$1::uuid AND id=$2::uuid AND kind='reference' AND deleted_at IS NULL FOR SHARE`, string(b.ID), string(q.ObjectID)).Scan(&slot, &revision)
-		if errors.Is(e, pgx.ErrNoRows) {
-			return ErrForbidden
-		}
-		if e != nil {
-			return e
-		}
-		if revision != q.ObjectRevision {
-			return ErrConflict
-		}
-		if !ID(slot).Valid() {
-			return ErrInvalid
-		}
-		out = LinkedReferenceView{BoardID: b.ID, Generation: b.Generation, BoardRevision: b.Revision, ObjectID: q.ObjectID, ObjectRevision: revision}
-		var binding SourceBinding
-		e = tx.QueryRow(ctx, `SELECT source_kind,source_space_id,target_id FROM phara_board_references WHERE board_id=$1::uuid AND object_id=$2::uuid AND slot=$3::uuid FOR SHARE`, string(b.ID), string(q.ObjectID), slot).Scan(&binding.Kind, &binding.SpaceID, &binding.TargetID)
-		if errors.Is(e, pgx.ErrNoRows) {
-			return nil
-		}
-		if e != nil {
-			return e
-		}
-		if !binding.valid() || binding.SpaceID != b.SpaceID || binding.TargetID > MaxWireInteger {
+		out = admitted
+		if !binding.valid() {
 			return nil
 		}
 		found, e := lookup(ctx, tx, v, binding)
@@ -178,4 +141,58 @@ func (r *Repository) ReadLinkedReference(ctx context.Context, scope Scope, q Ref
 		return LinkedReferenceView{}, e
 	}
 	return out, nil
+}
+
+// Shared current reference fence. The source binding is only returned to trusted
+// in-transaction adapters; no caller can choose or mutate it. A bound live
+// collaboration repository has no source write authority yet.
+func (r *Repository) lockLinkedBinding(ctx context.Context, tx pgx.Tx, scope Scope, q ReferenceReadRequest, write bool) (Viewer, Permission, LinkedReferenceView, SourceBinding, error) {
+	var out LinkedReferenceView
+	var binding SourceBinding
+	var perm Permission
+	v, p, e := r.lockScope(ctx, tx, scope)
+	if e != nil {
+		return v, perm, out, binding, e
+	}
+	b, e := readBoard(ctx, tx, scope.SpaceID, false)
+	if errors.Is(e, pgx.ErrNoRows) {
+		e = ErrForbidden
+	}
+	if e != nil {
+		return v, perm, out, binding, e
+	}
+	perm = Permissions(b, v, p)
+	if !v.Human || perm&View == 0 || (write && (perm&Edit == 0 || r.collaboration != nil)) || !r.boundBoardMatches(b) || b.ID != q.BoardID {
+		return v, perm, out, binding, ErrForbidden
+	}
+	if b.Generation != q.Generation || b.Revision != q.BoardRevision {
+		return v, perm, out, binding, ErrConflict
+	}
+	var slot string
+	var revision int64
+	e = tx.QueryRow(ctx, `SELECT reference_slot::text,revision FROM phara_board_objects WHERE board_id=$1::uuid AND id=$2::uuid AND kind='reference' AND deleted_at IS NULL FOR SHARE`, string(b.ID), string(q.ObjectID)).Scan(&slot, &revision)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return v, perm, out, binding, ErrForbidden
+	}
+	if e != nil {
+		return v, perm, out, binding, e
+	}
+	if revision != q.ObjectRevision {
+		return v, perm, out, binding, ErrConflict
+	}
+	if !ID(slot).Valid() {
+		return v, perm, out, binding, ErrInvalid
+	}
+	out = LinkedReferenceView{BoardID: b.ID, Generation: b.Generation, BoardRevision: b.Revision, ObjectID: q.ObjectID, ObjectRevision: revision}
+	e = tx.QueryRow(ctx, `SELECT source_kind,source_space_id,target_id FROM phara_board_references WHERE board_id=$1::uuid AND object_id=$2::uuid AND slot=$3::uuid FOR SHARE`, string(b.ID), string(q.ObjectID), slot).Scan(&binding.Kind, &binding.SpaceID, &binding.TargetID)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return v, perm, out, SourceBinding{}, nil
+	}
+	if e != nil {
+		return v, perm, out, binding, e
+	}
+	if !binding.valid() || binding.SpaceID != b.SpaceID || binding.TargetID > MaxWireInteger {
+		return v, perm, out, SourceBinding{}, nil
+	}
+	return v, perm, out, binding, nil
 }
