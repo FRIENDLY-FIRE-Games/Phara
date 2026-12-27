@@ -40,7 +40,6 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
   const profileMenu = setupAccountMenu();
   let tasksEnabled = false;
   let admin = false;
-  const consoleButton = document.querySelector<HTMLButtonElement>("#system-console-button")!;
   let sidebarTabs = new Set<SidebarTab>(defaultSidebarTabs);
   function applySidebarTabs() {
     for (const button of buttons) {
@@ -76,7 +75,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
     // Rich editor owns formatting shortcuts while focused; global search still
     // opens with Ctrl+K outside the editor.
     if (event.defaultPrevented||document.querySelector("#live-personal-settings[open]")) return;
-    if (account.hidden || event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+    if (account.hidden || account.dataset.activeView==="system-console" || account.dataset.activeView==="launcher" || event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey) || event.altKey) return;
     event.preventDefault();
     open("search", true);
   });
@@ -85,8 +84,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
     open,
     setAdmin(value: boolean) {
       admin = value;
-      consoleButton.hidden = !value;
-      if (!value && account.dataset.activeView === "system-console") open("overview");
+      if (!value && account.dataset.activeView === "system-console") open("launcher");
     },
     setSidebarTabs(tabs: SidebarTab[]) {
       sidebarTabs = new Set(tabs);
