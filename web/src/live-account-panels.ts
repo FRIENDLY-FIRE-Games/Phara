@@ -45,6 +45,12 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
     <div id="device-shortcut-fields"></div>
     <p id="device-shortcut-status" role="status" class="muted"></p>
     <button id="device-shortcut-reset" type="button" class="button-quiet" disabled>Сбросить сочетания</button>
+    <details id="shortcut-portable"><summary>Перенос горячих клавиш</summary><p class="muted">Только четыре текущих сочетания клавиш. Идентификаторы аккаунта, данные профиля, история и другие настройки не включаются.</p>
+      <button id="shortcut-export" type="button" class="button-quiet" disabled>Показать JSON для копирования</button>
+      <div id="shortcut-export-result" hidden><label>Экспорт горячих клавиш<textarea id="shortcut-export-text" readonly rows="8" spellcheck="false"></textarea></label><button id="shortcut-download" type="button" class="button-quiet" hidden>Скачать JSON</button></div>
+      <label data-settings-search-description="Импорт и экспорт горячих клавиш">Вставьте JSON горячих клавиш<textarea id="shortcut-import-text" rows="6" maxlength="2048" spellcheck="false" disabled></textarea></label><button id="shortcut-preview" type="button" class="button-quiet" disabled>Проверить и показать изменения</button>
+      <div id="shortcut-import-plan" hidden><p>Будут заменены только перечисленные сочетания на этом устройстве в текущем аккаунте.</p><ul id="shortcut-import-changes"></ul><div class="action-row"><button id="shortcut-apply" type="button" disabled>Применить сочетания</button><button id="shortcut-cancel" type="button" class="button-quiet">Отмена</button></div></div><p id="shortcut-portable-status" role="status" class="muted"></p>
+    </details>
   </section>
 </section>
 <section id="voice-preferences-view" class="standalone-view personal-view" hidden>

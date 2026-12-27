@@ -1,3 +1,4 @@
+import {sameShortcuts,exportPortableShortcuts} from "./device-shortcut-portable.js";
 import {defaultShortcuts,matchesShortcut,parseStoredShortcuts,shortcutDisplay,shortcutStorageKey,validateShortcuts,type ShortcutAssignments,type ShortcutId} from "./device-shortcut-model.js";
 
 let activeKey:string|undefined,assignments=defaultShortcuts();
@@ -13,7 +14,7 @@ export function deviceShortcutsBound(){return !!activeKey;}
 export function observeDeviceShortcuts(observer:()=>void){observers.add(observer);observer();return()=>{observers.delete(observer);};}
 export function deviceShortcutLabel(id:ShortcutId){return shortcutDisplay(assignments[id],typeof navigator!=="undefined"&&/Mac|iPhone|iPad/.test(navigator.platform));}
 export function deviceShortcutMatches(id:ShortcutId,event:KeyboardEvent){return matchesShortcut(assignments[id],event);}
-export type ShortcutSaveError="unverified"|"invalid"|"conflict"|"storage";
+export type ShortcutSaveError="unverified"|"invalid"|"conflict"|"storage"|"stale";
 export function saveDeviceShortcut(id:ShortcutId,binding:string):ShortcutSaveError|undefined{
  if(!activeKey)return "unverified";
  // Merge against the latest local copy, not a stale setting from another tab.
@@ -21,6 +22,12 @@ export function saveDeviceShortcut(id:ShortcutId,binding:string):ShortcutSaveErr
  const error=validateShortcuts(candidate);if(error)return error;
  try{localStorage.setItem(activeKey,JSON.stringify({version:1,values:candidate}));}catch{return "storage";}
  assignments=candidate;publish();
+}
+export function exportCurrentDeviceShortcuts(){if(!activeKey)return;try{return exportPortableShortcuts(parseStoredShortcuts(localStorage.getItem(activeKey)));}catch{return;}}
+export function applyDeviceShortcuts(values:ShortcutAssignments,expected:ShortcutAssignments):ShortcutSaveError|undefined{
+ if(!activeKey)return "unverified";const error=validateShortcuts(values);if(error)return error;
+ try{const latest=parseStoredShortcuts(localStorage.getItem(activeKey));if(!sameShortcuts(latest,expected))return "stale";localStorage.setItem(activeKey,JSON.stringify({version:1,values}));}catch{return "storage";}
+ assignments={...values};publish();
 }
 export function resetDeviceShortcuts():ShortcutSaveError|undefined{
  if(!activeKey)return "unverified";try{localStorage.removeItem(activeKey);}catch{return "storage";}
