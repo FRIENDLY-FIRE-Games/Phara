@@ -13,6 +13,8 @@ function shape(value:unknown,required:readonly string[],optional:readonly string
  if(required.some(k=>!Object.prototype.hasOwnProperty.call(own,k))||keys.some(k=>!("value" in own[k as string])||!own[k as string].enumerable))return;
  return Object.fromEntries(keys.map(k=>[k,own[k as string].value]));
 }
+// Shared strict structural helpers for the unconnected auth-grant model.
+export {shape as strictCacheObject,IS as validCacheUUID,integer as validCacheInteger};
 function oneOf<T extends string>(v:unknown,set:readonly T[]):v is T{return typeof v==="string"&&set.includes(v as T);}
 function validOptional<T>(v:unknown,predicate:(x:unknown)=>x is T):v is T|undefined{return v===undefined||predicate(v);}
 export function canonicalCacheOrigin(value:unknown):string|undefined{
