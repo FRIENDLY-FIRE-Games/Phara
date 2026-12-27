@@ -1,3 +1,4 @@
+import {setupAccountMenu} from "./account-chrome.js";
 export type SidebarTab = "overview" | "documents" | "tasks";
 export type View = SidebarTab | "launcher" | "notifications" | "search" | "settings" | "spaces-directory" | "profile" | "account-settings" | "appearance" | "system-console";
 export const defaultSidebarTabs: SidebarTab[] = ["overview", "documents", "tasks"];
@@ -36,30 +37,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
   };
   const buttons = Array.from(account.querySelectorAll<HTMLButtonElement>("[data-view], [data-sidebar-tab]"));
   const activeView = document.querySelector<HTMLElement>("#active-view-name")!;
-  const profile = document.querySelector<HTMLElement>("#header-profile")!;
-  const profileToggle = document.querySelector<HTMLButtonElement>("#profile-toggle")!;
-  const profileMenu = document.querySelector<HTMLElement>("#profile-menu")!;
-  function closeProfile(restoreFocus = false) {
-    if (profileMenu.hidden) return;
-    profileMenu.hidden = true;
-    profileToggle.setAttribute("aria-expanded", "false");
-    if (restoreFocus) profileToggle.focus();
-  }
-  profileToggle.addEventListener("click", () => {
-    if (!profileMenu.hidden) {
-      closeProfile();
-      return;
-    }
-    profileMenu.hidden = false;
-    profileToggle.setAttribute("aria-expanded", "true");
-    profileMenu.querySelector<HTMLButtonElement>("button")?.focus();
-  });
-  document.addEventListener("click", event => {
-    if (event.target instanceof Node && !profile.contains(event.target)) closeProfile();
-  });
-  profile.addEventListener("focusout", event => {
-    if (event.relatedTarget instanceof Node && !profile.contains(event.relatedTarget)) closeProfile();
-  });
+  const profileMenu = setupAccountMenu();
   let tasksEnabled = false;
   let admin = false;
   const consoleButton = document.querySelector<HTMLButtonElement>("#system-console-button")!;
@@ -73,7 +51,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
   const open = (view: View, focus = false) => {
     if (!tasksEnabled && view === "tasks") return;
     if (view === "system-console" && !admin) return;
-    closeProfile();
+    profileMenu.close();
     for (const [name, panel] of Object.entries(views)) panel.hidden = name !== view;
     account.dataset.activeView = view;
     activeView.textContent = viewNames[view];
@@ -98,11 +76,6 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void) {
     // Rich editor owns formatting shortcuts while focused; global search still
     // opens with Ctrl+K outside the editor.
     if (event.defaultPrevented) return;
-    if (event.key === "Escape" && !profileMenu.hidden) {
-      event.preventDefault();
-      closeProfile(true);
-      return;
-    }
     if (account.hidden || event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey) || event.altKey) return;
     event.preventDefault();
     open("search", true);
