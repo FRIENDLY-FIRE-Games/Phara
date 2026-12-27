@@ -1,0 +1,43 @@
+/* Standalone synthetic Board prototype, not imported by the application. */
+.visual-board-prototype{display:grid;grid-template-rows:auto minmax(0,1fr);height:100%;min-height:240px;min-width:0;color:var(--ink,#f4f1ed);background:var(--canvas,#17191d);font:14px/1.4 "Segoe UI",system-ui,sans-serif;overflow:hidden}
+.visual-board-toolbar{display:flex;align-items:center;gap:6px;padding:8px 12px;background:var(--surface,#202328);border-bottom:1px solid var(--edge,#3a3e45)}
+.visual-board-status{margin-inline-start:auto;color:var(--muted,#aaa5a2);white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.visual-board-prototype button,.visual-board-object-panel summary{font:inherit;color:var(--ink,#f4f1ed);background:var(--surface,#202328);border:1px solid var(--edge,#3a3e45);border-radius:5px;padding:5px 8px;cursor:pointer}
+.visual-board-prototype button:hover,.visual-board-object-panel summary:hover{background:var(--raised,#2a2e35)}
+.visual-board-prototype button:focus-visible,.visual-board-object-panel summary:focus-visible,.visual-board-surface:focus-visible{outline:2px solid var(--accent,#ff914d);outline-offset:-2px}
+.visual-board-stage{position:relative;min-width:0;min-height:0;overflow:hidden}
+.visual-board-surface{display:block;width:100%;height:100%;touch-action:none;cursor:default}
+.visual-board-surface.is-hand{cursor:grab}.visual-board-surface.is-panning{cursor:grabbing}
+.visual-board-prototype .visual-board-minimap-control{position:absolute;right:10px;bottom:10px;width:166px;height:102px;padding:0;overflow:hidden}.visual-board-minimap{display:block;width:100%;height:100%;pointer-events:none}
+.visual-board-object-panel{position:absolute;left:8px;top:8px;max-width:min(280px,80%);max-height:calc(100% - 48px);background:var(--surface,#202328);border-radius:6px;overflow:auto}
+.visual-board-object-list{display:grid;gap:3px;padding:6px}
+.visual-board-object-list button{text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-inline-start:calc(8px + var(--tree-indent,0)*12px)}.visual-board-tree-arrow{display:inline-block;width:16px;text-align:center}.visual-board-tree-tools{display:flex;align-items:center;gap:3px;padding:6px;position:sticky;top:0;background:var(--surface,#202328);z-index:1}.visual-board-tree-tools button{padding:3px 6px}.visual-board-tree-count{font-size:11px;white-space:nowrap;color:var(--muted,#aaa5a2)}
+.visual-board-object-list button[aria-selected="true"]{border-color:var(--accent,#ff914d);background:var(--accent-soft,#30221d)}
+.visual-board-object-list p,.visual-board-hint{margin:0;color:var(--muted,#aaa5a2);font-size:12px}
+.visual-board-hint{position:absolute;left:10px;right:184px;bottom:10px;pointer-events:none}
+@media (max-width:520px){.visual-board-toolbar{flex-wrap:wrap}.visual-board-status{margin-inline-start:0}.visual-board-prototype .visual-board-minimap-control{width:122px;height:76px}.visual-board-hint{right:140px;font-size:10px}}
+
+.visual-board-text-editor{position:absolute;right:10px;top:10px;max-width:min(280px,80%);padding:8px;background:var(--surface,#202328);border:1px solid var(--edge,#3a3e45);border-radius:6px;display:grid;gap:6px;z-index:2}.visual-board-text-editor[hidden]{display:none}.visual-board-text-editor textarea{box-sizing:border-box;min-width:0;width:100%;resize:vertical;font:inherit;color:var(--ink,#f4f1ed);background:var(--canvas,#17191d);border:1px solid var(--edge,#3a3e45);border-radius:4px;padding:5px}.visual-board-text-editor>div{display:flex;flex-wrap:wrap;gap:3px}.visual-board-text-editor output{font-size:11px;color:var(--muted,#aaa5a2)}
+
+.visual-board-tool-palette{position:absolute;left:8px;top:8px;z-index:3;display:grid;gap:3px;padding:4px;background:var(--surface,#202328);border-radius:6px;max-height:calc(100% - 22px);overflow:auto}.visual-board-tool-palette button{width:34px;height:34px;padding:3px;font-size:17px}.visual-board-tool-palette button[aria-pressed="true"]{border-color:var(--accent,#ff914d);background:var(--accent-soft,#30221d)}.visual-board-prototype.has-tools .visual-board-object-panel{left:58px}.visual-board-properties{position:absolute;right:10px;top:10px;z-index:2;display:grid;gap:5px;width:min(180px,55%);padding:8px;background:var(--surface,#202328);border-radius:6px}.visual-board-properties[hidden]{display:none}.visual-board-properties label{display:grid;font-size:11px;color:var(--muted,#aaa5a2)}.visual-board-properties input,.visual-board-properties select{box-sizing:border-box;width:100%;min-width:0;font:inherit;color:var(--ink,#f4f1ed);background:var(--canvas,#17191d);border:1px solid var(--edge,#3a3e45);border-radius:4px;padding:4px}.visual-board-tool-message{font-size:11px;color:var(--muted,#aaa5a2)}
+
+.visual-board-comments{position:absolute;right:10px;top:10px;z-index:4;width:min(320px,75%);max-height:calc(100% - 130px);overflow:auto;background:var(--surface,#202328);border-radius:8px;padding:10px;display:grid;gap:6px}.visual-board-comments[hidden]{display:none}.visual-board-comments textarea{box-sizing:border-box;width:100%;min-height:70px;resize:vertical;font:inherit;color:var(--ink,#f4f1ed);background:var(--canvas,#17191d);border:1px solid var(--edge,#3a3e45)}.visual-board-comments [aria-label="Comment threads"],.visual-board-comments [aria-label="Thread messages"]{display:grid;gap:4px}.visual-board-comments article p{margin:2px 0;white-space:pre-wrap;overflow-wrap:anywhere}.visual-board-comments small,.visual-board-comments output{color:var(--muted,#aaa5a2);font-size:11px}
+
+.visual-board-version-browser{height:100%;display:grid;grid-template-rows:auto auto auto minmax(0,1fr);gap:6px;min-height:0;background:var(--canvas,#17191d);color:var(--ink,#f4f1ed);padding:8px}.visual-board-version-browser[hidden]{display:none}.visual-board-version-browser [aria-label="Version history"]{display:flex;gap:6px;overflow:auto;max-height:100px}.visual-board-version-browser button{font:inherit}.visual-board-version-preview{min-height:0;overflow:hidden}
+
+.visual-board-linked-card{position:absolute;right:10px;top:10px;z-index:3;max-width:min(300px,65%);padding:10px;background:var(--surface,#202328);border-radius:8px;display:grid;gap:6px;overflow-wrap:anywhere}.visual-board-linked-card[hidden]{display:none}.visual-board-linked-card p{margin:0;color:var(--muted,#aaa5a2);font-size:12px}
+
+.visual-board-layout-copy-note{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:4;max-width:60%;padding:6px 10px;background:var(--surface,#202328);border-radius:5px;font-size:12px;pointer-events:none}.visual-board-layout-copy-note[hidden]{display:none}
+
+.visual-board-facilitator-timer{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap;color:var(--accent,#ff914d)}.visual-board-facilitator-timer[hidden]{display:none}
+
+.visual-board-prototype.has-live .visual-board-toolbar{flex-wrap:wrap}.visual-board-voting-controls{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0}.visual-board-voting-controls[hidden]{display:none}.visual-board-voting-controls select{max-width:180px;font:inherit;color:var(--ink,#f4f1ed);background:var(--surface,#202328);border:1px solid var(--edge,#3a3e45);border-radius:4px}.visual-board-voting{font-size:12px;max-width:360px;overflow-wrap:anywhere}
+
+.visual-board-template-panel{position:absolute;top:8px;right:8px;z-index:5;display:grid;gap:6px;max-width:min(260px,80%);padding:10px;background:var(--surface,#202328);border-radius:6px}.visual-board-template-panel[hidden]{display:none}.visual-board-template-panel p{margin:0;font-size:12px;color:var(--muted,#aaa5a2)}
+
+.visual-board-version-browser.has-layout-copy{grid-template-rows:auto auto auto auto minmax(0,1fr)}.visual-board-version-copy{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.visual-board-version-copy[hidden]{display:none}.visual-board-version-copy output{font-size:12px;color:var(--muted,#aaa5a2)}
+
+.visual-board-workflow-chooser { display:grid;grid-template-rows:auto auto minmax(0,1fr);height:100%;min-height:0;gap:4px; }
+.visual-board-workflow-chooser[hidden] {display:none;}
+.visual-board-workflow-chooser > div:first-child {display:flex;flex-wrap:wrap;gap:4px;}
+.visual-board-workflow-view {min-height:0;overflow:hidden;}
