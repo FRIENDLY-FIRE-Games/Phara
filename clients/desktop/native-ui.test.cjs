@@ -49,7 +49,7 @@ test("unsafe bundled API calls preserve only browser-owned exact origin",async()
 test("loaded native manifest validates every asset digest and fails closed on tampering",async t=>{
   const fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os");
   const {assets:routes,stageNativeUI}=await import("../../web/stage-native-ui.mjs");
-  const temp=await fs.mkdtemp(path.join(os.tmpdir(),"phara-native-integrity-")),owned=await fs.realpath(temp),root=await fs.realpath(os.tmpdir());
+  const root=await fs.realpath(os.tmpdir()),temp=await fs.mkdtemp(path.join(root,"phara-native-integrity-")),owned=await fs.realpath(temp);
   t.after(async()=>{if(path.dirname(owned)===root&&path.basename(owned).startsWith("phara-native-integrity-")&&await fs.realpath(temp)===owned)await fs.rm(owned,{recursive:true});});
   const source=path.join(temp,"dist"),dest=path.join(temp,"native-ui");await fs.mkdir(source);
   for(const [,name] of routes){await fs.mkdir(path.dirname(path.join(source,name)),{recursive:true});await fs.writeFile(path.join(source,name),name);}
