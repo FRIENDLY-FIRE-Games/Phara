@@ -3,12 +3,14 @@
 # signalling ports, device access or production secrets. Never auto-dispatch.
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${PHARA_MEDIA_COMPOSE_FIXTURE:-}" == 1 ]] || { echo 'Explicit isolated media fixture required' >&2; exit 2; }
+[[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || { echo "GitHub-hosted runner required" >&2; exit 2; }
 [[ "$(uname -s)" == Linux ]] || { echo 'Linux Docker fixture required' >&2; exit 2; }
 # Refuse inherited remote Docker or context access. The runner must already
 # provide a local isolated Docker daemon; no install, UAC, or daemon changes.
 [[ -z "${DOCKER_HOST:-}" || "$DOCKER_HOST" == unix:///var/run/docker.sock ]] || { echo 'Refusing remote Docker' >&2; exit 2; }
 [[ -z "${DOCKER_CONTEXT:-}" || "$DOCKER_CONTEXT" == default ]] || { echo 'Refusing nondefault Docker context' >&2; exit 2; }
 command -v docker >/dev/null && command -v openssl >/dev/null && command -v node >/dev/null && command -v timeout >/dev/null
+command -v nsenter >/dev/null && command -v setpriv >/dev/null && command -v ip >/dev/null && command -v sudo >/dev/null
 [[ "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" == unix:///var/run/docker.sock ]] || { echo 'Nonlocal Docker context' >&2; exit 2; }
 free_kib=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
 [[ "$free_kib" =~ ^[0-9]+$ && "$free_kib" -ge 4194304 ]] || { echo 'At least 4 GiB available on isolated runner required' >&2; exit 2; }
@@ -102,8 +104,8 @@ export PHARA_VOICE_SFU_KEY="fixture$(openssl rand -hex 12)" PHARA_VOICE_SFU_SECR
 export PHARA_VOICE_SPIKE_CONFIG="$work/voice.yaml"
 sed -e "s/REPLACE_SYNTHETIC_KEY/$PHARA_VOICE_SFU_KEY/g" -e "s/REPLACE_WITH_RANDOM_SYNTHETIC_SECRET_AT_LEAST_32_BYTES/$PHARA_VOICE_SFU_SECRET/g" deploy/livekit-voice-spike.example.yaml > "$work/voice.yaml"
 chmod 644 "$work/voice.yaml" # parent directory mode 700; isolated container can read mounted file
-# Existing pinned overlay enforces loopback media ports, 2 CPU / 512 MiB SFU,
-# and private signalling 7880. Never publish 7880, never expose host firewall.
+# Pinned overlay publishes no SFU ports; the test process enters only the
+# exact verified internal SFU namespace, then drops all privilege.
 "${base[@]}" up -d postgres migrate
 "${base[@]}" wait migrate
 export PHARA_PLATFORM_SCOPE="$("${base[@]}" run --rm --no-deps --entrypoint /usr/local/bin/phara-platform migrate scope | tail -1 | tr -d '\r')"
@@ -111,10 +113,36 @@ export PHARA_PLATFORM_SCOPE="$("${base[@]}" run --rm --no-deps --entrypoint /usr
 "${overlay[@]}" config -q
 "${overlay[@]}" up -d --wait --wait-timeout 90
 sfu="$("${overlay[@]}" ps -q livekit)"
-[[ -n "$sfu" ]]
-bindings="$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$sfu")"
-# Verify exact actual container bindings, not only file contents.
-BINDINGS="$bindings" node --input-type=module -e 'const p=JSON.parse(process.env.BINDINGS),expect={"7881/tcp":"7881","7882/udp":"7882","3478/udp":"3478"};if(JSON.stringify(Object.keys(p).sort())!==JSON.stringify(Object.keys(expect).sort()))process.exit(1);for(const [k,v] of Object.entries(expect))if(p[k]?.length!==1||p[k][0].HostIp!=="127.0.0.1"||p[k][0].HostPort!==v)process.exit(1)'
+gateway="$("${overlay[@]}" ps -q caddy)"
+messenger="$("${overlay[@]}" ps -q messenger)"
+for id in "$sfu" "$gateway" "$messenger"; do [[ "$id" =~ ^[0-9a-f]{64}$ ]]; done
+# Select only topology fields; full Docker inspect contains synthetic secrets.
+container_view='{"id":{{json .Id}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"running":{{json .State.Running}},"pid":{{json .State.Pid}},"privileged":{{json .HostConfig.Privileged}},"networkMode":{{json .HostConfig.NetworkMode}},"portBindings":{{json .HostConfig.PortBindings}},"ports":{{json .NetworkSettings.Ports}},"networks":{{json .NetworkSettings.Networks}}}'
+network_view='{"name":{{json .Name}},"project":{{json (index .Labels "com.docker.compose.project")}},"network":{{json (index .Labels "com.docker.compose.network")}},"internal":{{json .Internal}},"driver":{{json .Driver}},"subnets":{{json .IPAM.Config}},"containers":{{json .Containers}}}'
+topology="$(
+  docker inspect -f "$container_view" "$sfu" "$gateway" "$messenger"
+  docker network inspect -f "$network_view" "$project"_voice-control "$project"_voice-media
+)"
+verified="$(printf '%s\n' "$topology" | node deploy/load/messenger-media-topology.mjs "$project")"
+# These are only internal handoff variables, never echoed to CI.
+read -r sfu_pid PHARA_MEDIA_CADDY_IP sfu_ip_a sfu_ip_b extra <<< "$verified"
+[[ -z "${extra:-}" && "$sfu_pid" =~ ^[1-9][0-9]+$ ]]
+[[ "$(docker inspect -f '{{.State.Pid}}' "$sfu")" == "$sfu_pid" ]]
+PHARA_MEDIA_HOST_NETNS="$(readlink /proc/self/ns/net)"
+PHARA_MEDIA_EXPECTED_NETNS="$(/usr/bin/sudo -n /usr/bin/readlink "/proc/$sfu_pid/ns/net")"
+[[ "$PHARA_MEDIA_HOST_NETNS" =~ ^net:\[[0-9]+\]$ && "$PHARA_MEDIA_EXPECTED_NETNS" =~ ^net:\[[0-9]+\]$ && "$PHARA_MEDIA_HOST_NETNS" != "$PHARA_MEDIA_EXPECTED_NETNS" ]]
+PHARA_MEDIA_NETNS_UID="$(id -u)" PHARA_MEDIA_NETNS_GID="$(id -g)"
+[[ "$PHARA_MEDIA_NETNS_UID" =~ ^[1-9][0-9]*$ && "$PHARA_MEDIA_NETNS_GID" =~ ^[1-9][0-9]*$ ]]
+PHARA_MEDIA_NETNS_IPS="$sfu_ip_a $sfu_ip_b"
+export PHARA_MEDIA_CADDY_IP PHARA_MEDIA_HOST_NETNS PHARA_MEDIA_EXPECTED_NETNS PHARA_MEDIA_NETNS_UID PHARA_MEDIA_NETNS_GID PHARA_MEDIA_NETNS_IPS
+node_bin="$(command -v node)"
+setpriv_bin=/usr/bin/setpriv
+nsenter_bin=/usr/bin/nsenter
+[[ "$node_bin" == /* && -x "$setpriv_bin" && -x "$nsenter_bin" ]]
+# Never elevate an executable resolved from a checkout-controlled PATH.
+for binary in /usr/bin/sudo /usr/bin/readlink "$setpriv_bin" "$nsenter_bin"; do
+  [[ "$(stat -c %u "$binary")" == 0 && "$(stat -c %a "$binary")" =~ ^[0-7]*[0145][0145]$ ]]
+done
 sql(){ "${overlay[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara -d phara -c "$1"; }
 tokens=()
 # Include one additional authenticated but nonmember outsider.
@@ -129,7 +157,6 @@ done
 export PHARA_MEDIA_TOKENS_JSON="$(printf '%s\n' "${tokens[@]}" | node --input-type=module -e 'let s="";for await(const c of process.stdin)s+=c;process.stdout.write(JSON.stringify(s.trim().split("\n")))')"
 export PHARA_MEDIA_PEERS="$peers" PHARA_MEDIA_MODE="$mode" PHARA_MEDIA_SECONDS="$seconds" PHARA_MEDIA_FORCE_RELAY="$relay"
 export PHARA_MEDIA_TEST_URL=http://127.0.0.1:19081
-node deploy/load/messenger-turn-deny.mjs
 # Collect only metrics, no process command lines/env or participant tokens.
 (
   while true; do
@@ -140,7 +167,13 @@ node deploy/load/messenger-turn-deny.mjs
 ) > "$work/stats.log" &
 sampler=$!
 set +e
-timeout --signal=TERM --kill-after=15s 5m node deploy/load/messenger-media-gateway.mjs
+# Enter ONLY this container's network namespace, never its mount/PID or
+# host namespace. The unprivileged process rechecks namespace/interface/routes
+# and zero capabilities before opening its fixed gateway bridge or Chromium.
+timeout --signal=TERM --kill-after=15s 5m /usr/bin/sudo -n \
+  --preserve-env=HOME,GITHUB_ACTIONS,RUNNER_ENVIRONMENT,PHARA_MEDIA_COMPOSE_FIXTURE,PHARA_MEDIA_TEST_URL,PHARA_MEDIA_PEERS,PHARA_MEDIA_MODE,PHARA_MEDIA_SECONDS,PHARA_MEDIA_FORCE_RELAY,PHARA_MEDIA_TOKENS_JSON,PHARA_MEDIA_CADDY_IP,PHARA_MEDIA_HOST_NETNS,PHARA_MEDIA_EXPECTED_NETNS,PHARA_MEDIA_NETNS_UID,PHARA_MEDIA_NETNS_GID,PHARA_MEDIA_NETNS_IPS \
+  "$nsenter_bin" --target "$sfu_pid" --net -- "$setpriv_bin" --reuid "$PHARA_MEDIA_NETNS_UID" --regid "$PHARA_MEDIA_NETNS_GID" \
+  --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs -- "$node_bin" deploy/load/messenger-media-netns.mjs
 test_code=$?
 set -e
 kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true; sampler=
@@ -151,6 +184,34 @@ for token in "${tokens[@]}"; do
   if grep -Fq "$token" "$work/caddy.log"; then echo 'Synthetic cookie was logged' >&2; test_code=1; fi
 done
 "${overlay[@]}" logs --no-color messenger platform livekit > "$work/service.log"
+# Summarize only fixed SFU warning categories; never print any log line,
+# participant ID, IP address, candidate, signalling/SDP or credential.
+python3 -I - "$work/service.log" <<'PYTHON'
+import json, sys
+patterns = {
+    "participant_without_connection": "removing participant without connection",
+    "external_ip_lookup": "failed to get external ip",
+    "peer_connection": "failed to create peer connection",
+    "offer": "failed to process offer",
+    "candidate": "failed to add ice candidate",
+    "join_request": "failed to parse join request",
+    "ice_failure": "ice connection failed",
+    "dtls": "dtls",
+    "turn": "turn",
+    "signal_failure": "failed to send signal",
+}
+counts = {key: 0 for key in patterns}
+with open(sys.argv[1], encoding="utf-8", errors="replace") as stream:
+    for line in stream:
+        if not line.split("|", 1)[0].strip().lower().startswith("livekit"):
+            continue
+        lowered = line.lower()
+        for key, pattern in patterns.items():
+            if pattern in lowered:
+                counts[key] = min(10000, counts[key] + 1)
+print("MESSENGER_MEDIA_SFU_WARNINGS " + json.dumps(counts, separators=(",", ":"), sort_keys=True))
+PYTHON
+
 if grep -Eq 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' "$work/caddy.log" "$work/service.log"; then echo "JWT-like credential was logged" >&2; test_code=1; fi
 for token in "${tokens[@]}" "$PHARA_VOICE_SFU_SECRET" "$PHARA_GATEWAY_KEY"; do if grep -Fq "$token" "$work/caddy.log" "$work/service.log"; then echo "Synthetic secret was logged" >&2; test_code=1; fi; done
 unset PHARA_MEDIA_TOKENS_JSON
