@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -28,7 +30,7 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || !regexp.MustCompile(`^/tmp/phara-board-browser\.[A-Za-z0-9]{8}/socket$`).MatchString(socket) || !regexp.MustCompile(`^phara_visual_board_browser_[0-9a-f]{12}$`).MatchString(database) {
 		t.Fatal("refuse non-fixture database")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()
 	cfg, e := pgxpool.ParseConfig("host=" + socket + " port=55689 user=phara password=fixture dbname=" + database + " sslmode=disable")
 	if e != nil {
@@ -131,6 +133,43 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 		b, _ := json.Marshal(boardStatusWire{BoardID: board.ID, Generation: board.Generation, BoardRevision: 1, ObjectID: ids[object], ObjectRevision: 1, SourceVersion: version, StatusID: status})
 		return string(b)
 	}
+	optionsHandler := service.boardReferenceStatusOptionsHandler(true)
+	opts := func(account, object int, version int64, want int, names ...string) {
+		t.Helper()
+		q := url.Values{"boardId": {string(board.ID)}, "generation": {fmt.Sprint(board.Generation)}, "boardRevision": {"1"}, "objectId": {string(ids[object])}, "objectRevision": {"1"}, "sourceVersion": {fmt.Sprint(version)}}
+		r := newReq(account, "")
+		r.Method = "GET"
+		r.URL.RawQuery = q.Encode()
+		w := httptest.NewRecorder()
+		optionsHandler(w, r)
+		if w.Code != want {
+			t.Fatalf("options status %d want %d %s", w.Code, want, w.Body.String())
+		}
+		if want != 200 {
+			return
+		}
+		var result visualboard.TaskStatusOptions
+		if json.Unmarshal(w.Body.Bytes(), &result) != nil || result.SourceVersion != version || len(result.Options) != len(names) {
+			t.Fatal("wrong legal options", w.Body.String())
+		}
+		for i, name := range names {
+			if result.Options[i].Name != name {
+				t.Fatal("unapproved option", result)
+			}
+		}
+		if strings.Contains(w.Body.String(), "targetId") || strings.Contains(w.Body.String(), "PRIVATE BODY") {
+			t.Fatal("source fields leaked")
+		}
+	}
+	opts(2, 0, 1, 200, "Done")
+	opts(3, 0, 1, 404)
+	opts(4, 0, 1, 404)
+	opts(2, 1, 1, 404)
+	opts(2, 2, 1, 404)
+	opts(2, 0, 2, 409)
+	run(`UPDATE phara_task_spaces SET restrict_transitions=false WHERE space_id=1`)
+	opts(2, 0, 1, 200, "Done", "Blocked")
+	run(`UPDATE phara_task_spaces SET restrict_transitions=true WHERE space_id=1`)
 	handler := service.boardReferenceStatusHandler(true)
 	call := func(r *http.Request, want int) {
 		t.Helper()
@@ -182,13 +221,72 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 		t.Fatalf("concurrent CAS: %d %d", a.Code, b.Code)
 	}
 	call(newReq(2, body(0, 1, 2)), 409) // lost ACK retry cannot write again
+	opts(2, 0, 1, 409)
+	opts(2, 0, 2, 200)
 	run(`DELETE FROM phara_team_members WHERE team_id=1 AND account_id=2`)
 	call(newReq(2, body(0, 2, 2)), 404)
+	opts(2, 0, 2, 404)
 	run(`INSERT INTO phara_team_members(team_id,account_id) VALUES(1,2); UPDATE phara_accounts SET activated_at=NULL WHERE id=2`)
 	call(newReq(2, body(0, 2, 2)), 401)
+	opts(2, 0, 2, 401)
 	var good bool
 	e = pool.QueryRow(ctx, `SELECT (SELECT version=2 AND status_id=2 AND description='PRIVATE BODY' AND title='Original title' FROM phara_tasks WHERE id=1) AND (SELECT version=1 AND status_id=4 FROM phara_tasks WHERE id=2) AND (SELECT count(*)=2 FROM phara_task_versions WHERE task_id=1) AND (SELECT count(*)=1 FROM phara_task_versions WHERE task_id=1 AND version=2 AND author_id=2 AND status_id=2 AND status='Done') AND (SELECT revision=1 FROM phara_visual_boards WHERE space_id=1) AND (SELECT count(*)=0 FROM phara_board_operations)`).Scan(&good)
 	if e != nil || !good {
 		t.Fatal("actual canonical source history / no Board or foreign mutation", e)
 	}
+	// Separate actual browser phase, after the independent CAS/ACL assertions.
+	run(`UPDATE phara_accounts SET activated_at=now() WHERE id=2; INSERT INTO phara_task_transitions(space_id,from_status_id,to_status_id) VALUES(1,2,1); UPDATE phara_board_objects SET x=-220 WHERE id='10000000-0000-4000-8000-000000000811'; UPDATE phara_board_objects SET x=180 WHERE id='10000000-0000-4000-8000-000000000812'; UPDATE phara_board_objects SET x=380 WHERE id='10000000-0000-4000-8000-000000000813'`)
+	fresh := make([]byte, 32)
+	fresh[0] = 42
+	token := base64.RawURLEncoding.EncodeToString(fresh)
+	run(`INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES($1,2,now()+interval '1 hour',true)`, hashToken(token))
+	mux := http.NewServeMux()
+	server := httptest.NewUnstartedServer(mux)
+	server.StartTLS()
+	defer server.Close()
+	app, e := New(pool, server.URL, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	if e != nil {
+		t.Fatal(e)
+	}
+	mux.HandleFunc("GET /api/spaces/{space}/board/snapshot", app.boardSnapshotHandler(true))
+	mux.HandleFunc("GET /api/spaces/{space}/board/reference", app.boardReferenceHandler(true))
+	mux.HandleFunc("GET /api/spaces/{space}/board/reference/status-options", app.boardReferenceStatusOptionsHandler(true))
+	mux.HandleFunc("POST /api/spaces/{space}/board/reference/status", app.boardReferenceStatusHandler(true))
+	mux.HandleFunc("POST /fixture/revoke-editor", func(w http.ResponseWriter, r *http.Request) {
+		if o := r.Header.Values("Origin"); len(o) != 1 || o[0] != server.URL {
+			http.Error(w, "fixture", 403)
+			return
+		}
+		a, ok := app.requireAccount(w, r)
+		if !ok {
+			return
+		}
+		if a.ID != 2 {
+			http.Error(w, "fixture", 403)
+			return
+		}
+		tag, e := pool.Exec(r.Context(), `DELETE FROM phara_team_members WHERE team_id=1 AND account_id=2`)
+		if e != nil || tag.RowsAffected() != 1 {
+			http.Error(w, "fixture", 500)
+			return
+		}
+		w.WriteHeader(204)
+	})
+	cmd := exec.CommandContext(ctx, "node", "deploy/load/visual-board-real-status.mjs")
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "PHARA_BOARD_STATUS_ORIGIN=" + server.URL, "PHARA_BOARD_STATUS_HOSTED=1", "GITHUB_ACTIONS=true", "RUNNER_ENVIRONMENT=github-hosted"}
+	for _, k := range []string{"PHARA_LOAD_BROWSER", "PLAYWRIGHT_BROWSERS_PATH"} {
+		if value := os.Getenv(k); value != "" {
+			cmd.Env = append(cmd.Env, k+"="+value)
+		}
+	}
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if e := cmd.Run(); e != nil {
+		t.Fatal("real status picker fixture", e)
+	}
+	e = pool.QueryRow(ctx, `SELECT (SELECT version=3 AND status_id=1 AND description='PRIVATE BODY' FROM phara_tasks WHERE id=1) AND (SELECT count(*)=3 FROM phara_task_versions WHERE task_id=1) AND (SELECT count(*)=1 FROM phara_task_versions WHERE task_id=1 AND version=3 AND author_id=2 AND status_id=1 AND status='Todo') AND (SELECT version=1 FROM phara_tasks WHERE id=2) AND (SELECT revision=1 FROM phara_visual_boards WHERE space_id=1) AND NOT EXISTS(SELECT 1 FROM phara_team_members WHERE team_id=1 AND account_id=2)`).Scan(&good)
+	if e != nil || !good {
+		t.Fatal("actual browser task audit/revoke proof", e)
+	}
+	t.Log("actual Board status picker HTTPS -> canonical task CAS and audit, revoked write denied PASS")
 }
