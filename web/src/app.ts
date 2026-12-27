@@ -227,7 +227,8 @@ const workspace = setupWorkspaceView(view => {
   if (view === "profile") profileIdentity.open();
   if (view === "appearance") settingsPages.openAppearance();else settingsPages.cancelAppearanceTransfer();
   if (view === "system-console") settingsPages.openConsole();else settingsPages.closeConsole();
-  tasks.setActive(view === "tasks");
+  const warmTaskAuthority=view==="tasks"&&!restoringWorkspace&&spaceView?.loaded?mountedAuthority(spaceView):undefined;
+  tasks.setActive(view === "tasks",warmTaskAuthority);
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
   if(verifiedSession&&!restoringWorkspace&&spaceView?.loaded&&["overview","documents","tasks"].includes(view))void revalidateSession();
@@ -509,7 +510,7 @@ async function loadAccount() {
   settingsPages.showAccount(session.email, verifiedAdmin,session.accountId);
   profileIdentity.show(session.email,session.accountId,session.profile);
   sidebarLayout.showAccount(session.email, session.accountId);
-  tasks.showAccount(session.email, session.accountId);
+  tasks.showAccount(session.email, session.accountId,sessionEpoch);
   workspace.setAdmin(verifiedAdmin);
   if(consoleEntry&&!verifiedAdmin){const url=new URL(location.href);writeServiceRoute(url,"launcher");history.replaceState(null,"",url);nativeShell.setService("launcher");}
   show(account);
@@ -640,7 +641,7 @@ function applySpaceDetail(state:SpaceView,detail:SpaceDetail,preferredTeam="",wa
   const previous=state.detail,priorSettings=state.settings,id=String(detail.id),settings=detail.settings;
   state.detail=detail;state.role=detail.role;state.loaded=detail.role?id:undefined;state.settings=settings;
   workspace.space(detail.name);
-  if(!warm){spaceNavigation.selected(detail.id);spaceNavigation.visited(detail.id);library.show(id,detail.role,state.email,state.accountId);if(tasksEnabled)tasks.setSpace(id);}
+  if(!warm){spaceNavigation.selected(detail.id);spaceNavigation.visited(detail.id);library.show(id,detail.role,state.email,state.accountId);if(tasksEnabled)tasks.setSpace(id,mountedAuthority(state));}
   spaceAccess.textContent=detail.role?`Роль для документов · ${roleLabels[detail.role]}`:"Доступ к документам отсутствует.";spaceAccess.hidden=false;
   if(!settings){clearSpaceSettings();if(warm&&priorSettings&&account.dataset.activeView==="settings")workspace.open("overview");return;}
   if(!warm||!priorSettings){cliAccess.showSpace(id);spaceAudit.show(`/api/spaces/${id}/audit`);}
@@ -698,7 +699,7 @@ async function refreshMountedSpace(state:SpaceView,preferredTeam="",explicitSett
         settingsPages.consoleMetric("spaces",spaces.length);setWarmSpaces(state,spaces);
       }catch(error){if(!valid())return;const status=accessFailure(error);if(status){if(status===401)invalidateBoundSession();else{authorized=false;revokeMountedSpace(state,id);setWarmSpaces(state,[]);}return;}/* A temporary list failure cannot erase an authorized mounted view. */}
       if(!valid())return;
-      const view=account.dataset.activeView;if(view==="documents"||view==="overview")await library.refreshMounted(signal);else if(view==="tasks")await tasks.refreshMounted(signal);
+      const view=account.dataset.activeView;if(view==="documents"||view==="overview")await library.refreshMounted(signal);else if(view==="tasks")await tasks.refreshMounted(signal,authority);
     },
     revoke(status){authorized=false;if(status===401)invalidateBoundSession();else revokeMountedSpace(state,id);},
     failure(error){if(explicitSettings)showError(error,"Не удалось обновить пространство.");},
