@@ -1,5 +1,5 @@
 """Hosted-only installed Android WebView acceptance; isolated synthetic HTTPS peers."""
-import http.server, json, os, re, ssl, subprocess, threading, time, urllib.parse
+import http.server, json, os, re, socket, ssl, subprocess, threading, time, urllib.parse
 import xml.etree.ElementTree as ET
 
 SERIAL = "emulator-5554"
@@ -8,6 +8,7 @@ PORTS = (18443, 18444)
 PASSWORD = "synthetic-rehearsal-only"
 CAPS = ["native-tabs-v1", "native-prepare-leave-v1", "native-session-v1"]
 RECORDS = []
+TRANSPORT = []
 LOCK = threading.Lock()
 
 
@@ -70,9 +71,26 @@ def fixture(port, name, account, cert, key):
                 value=b"<script>window.remoteExecutable=true</script>"
                 self.send_response(200); self.send_header("Content-Type","text/html");self.send_header("Content-Length",str(len(value)));self.end_headers();self.wfile.write(value);return
             return self.reply({"error":"unexpected-remote-asset"}, 404)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); context.load_cert_chain(cert,key)
-    server.socket=context.wrap_socket(server.socket,server_side=True)
+
+    class TLSServer(http.server.ThreadingHTTPServer):
+        # Record transport outcomes only, never headers, credentials, or payloads.
+        # A failed TLS handshake otherwise never reaches the HTTP request recorder.
+        def get_request(self):
+            raw, address = super().get_request()
+            with LOCK: TRANSPORT.append((name, "tcp"))
+            try:
+                raw.settimeout(10)
+                connection = context.wrap_socket(raw, server_side=True)
+                with LOCK: TRANSPORT.append((name, "tls-ok"))
+                return connection, address
+            except (OSError, ssl.SSLError) as exc:
+                reason = getattr(exc, "reason", None)
+                label = reason if isinstance(reason, str) and re.fullmatch(r"[A-Z0-9_]+",reason) else type(exc).__name__
+                with LOCK: TRANSPORT.append((name, "tls-error:"+label))
+                raw.close()
+                raise
+    server = TLSServer(("127.0.0.1", port), Handler)
     threading.Thread(target=server.serve_forever,daemon=True).start(); return server
 
 
@@ -121,12 +139,51 @@ def dismiss_keyboard():
     if "mInputShown=true" in adb("shell","dumpsys","input_method"): adb("shell","input","keyevent","4")
 
 
+def probe_ui_state():
+    # Report only fixed synthetic UI predicates, not arbitrary text or screenshots.
+    visible=nodes()
+    messages=[
+        ("unsupported-webview", "Обновите Android System WebView: изолированные профили не поддерживаются"),
+        ("invalid-origin", "Нужен корректный HTTPS-адрес без пути"),
+        ("legacy-cleanup", "Подождите завершения очистки старой сессии"),
+        ("probe-dialog", "Проверить"),
+        ("confirmed", "Подключиться"),
+        ("probe-rejected", "Не удалось подтвердить HTTPS-сервер Phara. Проверьте адрес и сеть.")
+    ]
+    # EditText accessibility errors may appear in its error attribute.
+    return [label for label,text in messages if any(text_is(text)(node) or text==node.get("error") for node in visible)]
+
+
+def wait_server_probe(name, baseline):
+    try:
+        wait_for(lambda:record(name,"/api/client-info"),"TLS server probe")
+    except RuntimeError as error:
+        with LOCK:
+            outcomes=[item[1] for item in TRANSPORT[baseline:] if item[0]==name]
+        try: state=probe_ui_state()
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError): state=["ui-unavailable"]
+        print("Android probe failure:",name,"transport",outcomes,"ui",state,flush=True)
+        raise error
+
+
 def add_server(name,port,first):
     if first: tap(find(text_is("Добавить сервер"),"initial chooser"))
     else:
         tap(find(text_is("Выбрать сервер"),"server selector")); tap(find(text_is("+ Добавить сервер"),"add second server"))
-    enter(find(lambda n:n.get("class")=="android.widget.EditText","server address"),f"https://127.0.0.1:{port}")
-    dismiss_keyboard();tap(find(text_is("Проверить"),"verify server"));wait_for(lambda:record(name,"/api/client-info"),"TLS server probe")
+    address=f"https://127.0.0.1:{port}"
+    enter(find(lambda n:n.get("class")=="android.widget.EditText","server address"),address)
+    dismiss_keyboard()
+    find(lambda n:n.get("class")=="android.widget.EditText" and n.get("text")==address,"exact server address entered")
+    with LOCK: baseline=len(TRANSPORT)
+    tap(find(text_is("Проверить"),"verify server"))
+    # A provider without isolated profiles refuses the address before any TLS connection.
+    try: states=probe_ui_state()
+    except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError): states=[]
+    if "unsupported-webview" in states:
+        raise RuntimeError("installed Android WebView does not support isolated profiles; acceptance blocked")
+    if "invalid-origin" in states:
+        raise RuntimeError("installed client rejected exact synthetic origin")
+    wait_server_probe(name,baseline)
     tap(find(text_is("Подключиться"),"confirmed server"))
     wait_for(lambda:record(name,"/api/auth/session",authenticated=False),"unauthenticated bundled UI")
 
@@ -147,9 +204,21 @@ def login(name):
 
 def main():
     require_disposable_emulator()
+    provider=adb("shell","dumpsys","webviewupdate")
+    current=re.search(r"Current WebView package \(name, version\): \(([A-Za-z0-9._]+), ([A-Za-z0-9._ -]+)\)",provider)
+    print("Android WebView provider:",current.group(1),current.group(2),flush=True) if current else print("Android WebView provider: format unavailable",flush=True)
     servers=[fixture(PORTS[0],"Alpha",7,os.environ["FIXTURE_CERT"],os.environ["FIXTURE_KEY"]),fixture(PORTS[1],"Beta",8,os.environ["FIXTURE_CERT"],os.environ["FIXTURE_KEY"])]
     try:
-        for port in PORTS: adb("reverse",f"tcp:{port}",f"tcp:{port}")
+        # Verify the exact generated chain/hostname on each listener first. This
+        # makes no HTTP request and does not populate any acceptance record.
+        context=ssl.create_default_context(cafile=os.environ["FIXTURE_CA"])
+        for port in PORTS:
+            with socket.create_connection(("127.0.0.1",port),timeout=5) as raw:
+                with context.wrap_socket(raw,server_hostname="127.0.0.1"): pass
+            adb("reverse",f"tcp:{port}",f"tcp:{port}")
+        mappings={tuple(line.split()[-2:]) for line in adb("reverse","--list").splitlines() if line.strip()}
+        assert mappings=={(f"tcp:{port}",f"tcp:{port}") for port in PORTS},"unexpected fixture reverse mapping"
+        print("PASS exact loopback TLS listener chain and adb reverse routes",flush=True)
         adb("shell","am","start","-W","-n",PACKAGE+"/.MainActivity")
         add_server("Alpha",PORTS[0],True);login("Alpha")
         add_server("Beta",PORTS[1],False);login("Beta")
