@@ -1946,3 +1946,7 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 #admin-users td {overflow-wrap:anywhere;}
 #admin-users td p {margin:0;}
 @media (max-width:560px){.admin-users-filters{grid-template-columns:minmax(0,1fr);}}
+#admin-diagnostics {min-width:0;}
+.diagnostics-group {margin-block:.75rem; min-width:0;}
+.diagnostics-group .console-metrics {min-width:0;}
+.diagnostics-group .console-metrics dd {overflow-wrap:anywhere;}

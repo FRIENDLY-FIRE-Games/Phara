@@ -866,6 +866,7 @@
                       </details>
                       <details class="console-nav-group" open><summary><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 13h4l3-7 4 12 3-5h4"/></svg> Мониторинг</summary>
                         <div class="console-nav-items">
+                          <button type="button" data-console-section="diagnostics" aria-controls="console-diagnostics">Диагностика</button>
                           <button type="button" data-console-section="audit" aria-controls="console-audit">Журнал аудита</button>
                         </div>
                       </details>
@@ -947,6 +948,12 @@
                     <p id="service-token" hidden>Сохраните токен в хранилище секретов. Он показывается один раз. <code></code></p>
                     <ul id="service-account-list"></ul>
                   </details>
+                    </section>
+                    <section class="console-panel" id="console-diagnostics" data-console-panel="diagnostics" aria-labelledby="console-diagnostics-title" hidden>
+                      <h1 id="console-diagnostics-title">Диагностика сервера</h1>
+                      <details class="console-data-details" id="admin-diagnostics">
+                        <summary>Состояние экземпляра API</summary>
+                      </details>
                     </section>
                     <section class="surface console-panel" id="console-audit" data-console-panel="audit" aria-labelledby="console-audit-title" hidden>
                       <h1 id="console-audit-title">Журнал аудита сервера</h1>

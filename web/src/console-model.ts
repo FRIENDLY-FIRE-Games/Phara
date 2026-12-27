@@ -1,4 +1,4 @@
-export const consoleSections=["overview","users","invite","teams","sessions","domains","service-accounts","audit"] as const;
+export const consoleSections=["overview","users","invite","teams","sessions","domains","service-accounts","diagnostics","audit"] as const;
 export type ConsoleSection=typeof consoleSections[number];
 export type ConsoleMetric="spaces"|"teams"|"domains"|"rememberDays";
 export type ConsoleSearchEntry={section:ConsoleSection;title:string;description:string;target?:string};
@@ -16,6 +16,7 @@ const entries:readonly ConsoleSearchEntry[]=[
  {section:"domains",title:"Домены регистрации",description:"Разрешённые домены электронной почты, по одному на строку",target:"#registration-domains textarea[name=domains]"},
  {section:"service-accounts",title:"Служебные записи",description:"Управление служебными записями и токенами"},
  {section:"service-accounts",title:"Название служебной записи",description:"Создать служебную запись для интеграции",target:"#create-service-account input[name=name]"},
+ {section:"diagnostics",title:"Диагностика сервера",description:"Время работы API, память Go, готовность, соединения PostgreSQL и доступность сервисов",target:"#diagnostics-refresh"},
  {section:"audit",title:"Журнал аудита",description:"Просмотр времени, действий и результатов событий сервера"},
 ];
 export function consoleSection(value:unknown):ConsoleSection{return consoleSections.includes(value as ConsoleSection)?value as ConsoleSection:"overview";}

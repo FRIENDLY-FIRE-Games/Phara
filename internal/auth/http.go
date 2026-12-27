@@ -38,6 +38,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth/admin/overview", s.adminOverview)
 	mux.HandleFunc("GET /api/auth/admin/audit", s.adminAudit)
 	mux.HandleFunc("GET /api/auth/admin/users", s.adminUsers)
+	mux.HandleFunc("GET /api/auth/admin/diagnostics", s.adminDiagnostics)
 	mux.HandleFunc("PUT /api/auth/admin/session-settings", s.sameOrigin(s.setSessionSettings))
 	mux.HandleFunc("GET /api/auth/teams", s.listTeams)
 	mux.HandleFunc("POST /api/auth/teams", s.sameOrigin(s.createTeam))

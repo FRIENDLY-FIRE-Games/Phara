@@ -1,3 +1,4 @@
+import {setupAdminDiagnostics} from "./admin-diagnostics.js";
 import {setupAdminUsers} from "./admin-users.js";
 import {setupAdminAudit} from "./admin-audit.js";
 import {setupPersonalCLIConnections} from "./personal-cli-connections.js";
@@ -140,7 +141,7 @@ function show(view: HTMLElement) {
     tasks.setSpace();
     clearDocumentSearch();
     cliAccess.clearAccount();
-    serverAudit.clear();adminUsers.clear();
+    serverAudit.clear();adminUsers.clear();adminDiagnostics.clear();
     spaceAudit.clear();
     teamView = undefined;
     spaceView = undefined;
@@ -280,6 +281,11 @@ const adminUsers=setupAdminUsers(async<T>(route:string)=>{
   if(!verifiedSession||!verifiedAdmin||!actor)throw new APIError(403,"admin",null);
   try{return await api<T>(route);}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
 },()=>document.querySelector<HTMLButtonElement>('[data-console-section="invite"]')?.click());
+const adminDiagnostics=setupAdminDiagnostics(async<T>(route:string)=>{
+  const epoch=sessionEpoch,actor=confirmedAccount;
+  if(!verifiedSession||!verifiedAdmin||!actor)throw new APIError(403,"admin",null);
+  try{return await api<T>(route);}catch(error){if(error instanceof APIError&&[401,403].includes(error.status)&&epoch===sessionEpoch&&actor===confirmedAccount&&verifiedSession&&verifiedAdmin)invalidateVerifiedSession();throw error;}
+});
 const spaceAudit = setupAudit("space-audit", api);
 async function prepareCurrentTab() {
   if (!tasks.canLeave()) {
@@ -467,7 +473,7 @@ async function loadAccount() {
   else if (launcher || restoredLauncher) workspace.open("launcher");
   else if (nativeShell.newTab) workspace.open("spaces-directory");
   else if (restore) workspace.open(restore.view);
-  if (verifiedAdmin) {serverAudit.show();adminUsers.show();}
+  if (verifiedAdmin) {serverAudit.show();adminUsers.show();adminDiagnostics.show();}
   if (verifiedAdmin) {
     void loadDomains();
     void loadSessionSettings();
