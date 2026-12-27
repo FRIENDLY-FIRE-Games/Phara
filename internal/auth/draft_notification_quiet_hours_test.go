@@ -479,6 +479,7 @@ func TestDraftQuietHoursPostgres(t *testing.T) {
 	if got := call(a, "GET", "", 200); got.Own.Version != 3 || got.Source != "personal" {
 		t.Fatal("wrong concurrent CAS result")
 	}
+	t.Log("concurrent own-preference CAS: exactly one committed write and one stale conflict")
 	if got := call(b, "GET", "", 200); got.Own.Version != 0 || got.Source != "default" {
 		t.Fatal("other actor changed")
 	}
