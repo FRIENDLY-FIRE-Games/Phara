@@ -26,7 +26,7 @@ async function openCache(directory,release,key,signal){
   if(scan.sha256!==old.sha256)throw Error("invalid-cache");return {file,position,blocks:scan.blocks};
  }catch(error){await file.close();throw error;}
 }
-async function replaceCache(directory,installer,release,signal){
+async function replaceCache(directory,installer,release,signal,{proof,beforeCommit,assertScope}={}){
  await safeDirectory(directory);const filename=path.join(directory,CACHE_FILE),staging=path.join(directory,STAGE_FILE);
  // No recursive cleanup or path from server metadata. Both names are fixed,
  // existing links/special files are rejected. Only one committed cache survives.
@@ -34,10 +34,13 @@ async function replaceCache(directory,installer,release,signal){
  const meta={platform:release.platform,version:release.version,build:release.build,size:release.size,sha256:release.sha256,signature:release.signature,downloadPath:release.downloadPath};const json=Buffer.from(JSON.stringify(meta));if(json.length>HEADER_MAX)throw Error("invalid-cache");
  const header=Buffer.alloc(4);header.writeUInt32BE(json.length);let output,input,created,parent,owned=false;
  try{
-  parent=await realDirectory(directory);output=await fs.open(staging,"wx",0o600);owned=true;created=await output.stat();const installerInfo=await ordinary(installer);if(!installerInfo||installerInfo.size!==release.size)throw Error("invalid-package");input=await fs.open(installer,"r");const info=await input.stat();if(!info.isFile()||info.nlink!==1||!sameIdentity(identity(info),identity(installerInfo)))throw Error("invalid-package");
+  if(proof)await assertInstallerIdentity(installer,proof);
+  parent=await realDirectory(directory);output=await fs.open(staging,"wx",0o600);owned=true;created=await output.stat();const installerInfo=await ordinary(installer);if(!installerInfo||installerInfo.size!==release.size)throw Error("invalid-package");input=await fs.open(installer,"r");const info=await input.stat();if(!info.isFile()||info.nlink!==1||!sameIdentity(identity(info),identity(installerInfo))||proof&&!sameIdentity(identity(info),proof.file))throw Error("invalid-package");
   await writeAll(output,header,0);await writeAll(output,json,4);let size=0;const sha=createHash("sha256");
   for await(const part of input.createReadStream({autoClose:false,highWaterMark:256*1024})){sessionCheck(signal);if(size+part.length>release.size)throw Error("invalid-package");sha.update(part);await writeAll(output,part,4+json.length+size);size+=part.length;}
-  if(size!==release.size||sha.digest("hex")!==release.sha256)throw Error("invalid-package");sessionCheck(signal);await output.sync();await output.close();output=undefined;await ordinary(filename);const currentStage=await ordinary(staging),currentParent=await realDirectory(directory);if(!currentStage||currentStage.ino!==created.ino||currentStage.dev!==created.dev||currentParent.ino!==parent.ino||currentParent.dev!==parent.dev)throw Error("unsafe-update-path");await fs.rename(staging,filename);owned=false;
+  if(size!==release.size||sha.digest("hex")!==release.sha256)throw Error("invalid-package");sessionCheck(signal);await output.sync();await output.close();output=undefined;
+  if(proof){await assertInstallerIdentity(installer,proof);await beforeCommit?.();await assertInstallerIdentity(installer,proof);sessionCheck(signal);}
+  await ordinary(filename);const currentStage=await ordinary(staging),currentParent=await realDirectory(directory);if(!currentStage||currentStage.ino!==created.ino||currentStage.dev!==created.dev||currentParent.ino!==parent.ino||currentParent.dev!==parent.dev)throw Error("unsafe-update-path");sessionCheck(signal);assertScope?.();await fs.rename(staging,filename);owned=false;
  }finally{await input?.close().catch(()=>{});await output?.close().catch(()=>{});if(owned)await removeOwnedFile(staging,created,parent);}
 }
 function planBlocks(current,old){
@@ -108,6 +111,39 @@ async function verifyInstaller(filename,release,key,signal){
  try{const info=await file.stat();if(!info.isFile()||info.nlink!==1||!sameIdentity(identity(info),identity(before)))throw Error("invalid-package");let size=0;const sha=createHash("sha256");for await(const part of file.createReadStream({autoClose:false,highWaterMark:256*1024})){sessionCheck(signal);size+=part.length;if(size>release.size)throw Error("invalid-package");sha.update(part);}if(size!==release.size||sha.digest("hex")!==release.sha256||!sameIdentity(identity(await file.stat()),identity(before)))throw Error("invalid-package");sessionCheck(signal);const proof={file:identity(before),parent:{dev:parent.dev,ino:parent.ino}};await assertInstallerIdentity(filename,proof);return proof;}finally{await file.close();}
 }
 async function assertInstallerIdentity(filename,proof){const parent=await realDirectory(path.dirname(filename)),file=await ordinary(filename);if(!file||parent.dev!==proof.parent.dev||parent.ino!==proof.parent.ino||!sameIdentity(identity(file),proof.file))throw Error("invalid-package");}
+// Local catalog bytes are untrusted. JSON.parse validates syntax; the token
+// walk rejects duplicate object keys (including escaped aliases).
+function parseSeedCatalog(text,version,key){
+ const catalog=JSON.parse(text),stack=[];let previous;
+ for(const token of text.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]|[^{}\[\]:,\s"]+/g)||[]){
+  if(token==="{")stack.push(new Set());else if(token==="[")stack.push(null);
+  else if(token==="}"||token==="]")stack.pop();
+  else if(token===":"){const keys=stack.at(-1),name=JSON.parse(previous);if(!keys||keys.has(name))throw Error("invalid-catalog");keys.add(name);}
+  previous=token;
+ }
+ if(!catalog||Object.getPrototypeOf(catalog)!==Object.prototype||Object.keys(catalog).sort().join(",")!=="android,windows")throw Error("invalid-catalog");
+ const value=catalog.windows;if(!value||Object.getPrototypeOf(value)!==Object.prototype||Object.keys(value).some(k=>!["platform","version","build","size","sha256","signature","delta"].includes(k)))throw Error("invalid-catalog");
+ return validateRelease({...value,downloadPath:`/api/client-releases/windows/${version}/download`},version,0,key);
+}
+async function readSeedCatalog(filename,version,key,signal){
+ if(path.basename(filename).toLowerCase()!=="latest.json")throw Error("invalid-catalog");
+ sessionCheck(signal);const before=await ordinary(filename);if(!before||before.size<1||before.size>16384)throw Error("invalid-catalog");
+ const file=await fs.open(filename,"r");try{
+  const info=await file.stat();if(!info.isFile()||info.nlink!==1||!sameIdentity(identity(info),identity(before)))throw Error("invalid-catalog");
+  const text=new TextDecoder("utf-8",{fatal:true}).decode(await readAll(file,before.size,0));
+  const after=await ordinary(filename);if(!after||!sameIdentity(identity(after),identity(before))||!sameIdentity(identity(await file.stat()),identity(before)))throw Error("invalid-catalog");
+  sessionCheck(signal);return parseSeedCatalog(text,version,key);
+ }finally{await file.close();}
+}
+async function restoreInstallerCache(directory,installer,release,version,key,{signal,assertSession,assertScope}){
+ if(path.basename(installer).toLowerCase()!=="phara-setup.exe")throw Error("invalid-package");
+ validateRelease(release,version,0,key);assertScope();await assertSession();assertScope();
+ const proof=await verifyInstaller(installer,release,key,signal);
+ // Only verified bytes are copied into the sole atomic staging file; never
+ // execute, rename, delete, or send the explicitly selected source.
+ await replaceCache(directory,installer,release,signal,{proof,assertScope,beforeCommit:async()=>{assertScope();await assertSession();assertScope();}});
+ assertScope();
+}
 function handoffDirectory(tempRoot,userData){return path.join(tempRoot,`phara-update-handoff-${createHash("sha256").update(path.resolve(userData)).digest("hex").slice(0,20)}`);}
 async function cleanInstallerHandoff(tempRoot,userData,strict=false){
  const directory=handoffDirectory(tempRoot,userData),filename=path.join(directory,"Phara-Setup.exe");
@@ -117,4 +153,4 @@ async function cleanInstallerHandoff(tempRoot,userData,strict=false){
  }catch(error){if(strict)throw Error("download-storage-failed",{cause:error});}
 }
 async function prepareInstallerHandoff(tempRoot,userData){await realDirectory(tempRoot);await cleanInstallerHandoff(tempRoot,userData,true);const directory=handoffDirectory(tempRoot,userData);await fs.mkdir(directory,{mode:0o700});await realDirectory(directory);return directory;}
-module.exports={downloadWithDelta,planBlocks,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff};
+module.exports={restoreInstallerCache,parseSeedCatalog,readSeedCatalog,downloadWithDelta,planBlocks,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff};
