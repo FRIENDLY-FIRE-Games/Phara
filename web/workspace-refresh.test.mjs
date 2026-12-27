@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {build} from "esbuild";
 const compiled=await build({entryPoints:["src/workspace-refresh.ts"],bundle:true,format:"esm",platform:"node",write:false});
-const {sameWorkspaceAuthority,workspaceRefreshFence,refreshAuthorizedWorkspace,accessFailure,spaceSelectionView}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+const {sameWorkspaceAuthority,workspaceRefreshFence,refreshAuthorizedWorkspace,accessFailure,spaceSelectionView,sessionRevalidationQueue,changedVerifiedAccount}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
 const scope={accountId:7,origin:"https://fixture.invalid",space:"3",epoch:1,request:2};
 const defer=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject};};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -37,4 +37,20 @@ test("explicit space navigation keeps member views but never grants content to a
   assert.equal(spaceSelectionView(view,undefined,true),undefined);
   assert.equal(spaceSelectionView(view,"admin",true),undefined);
  }
+});
+
+test("focus during an old session check coalesces one trailing check; cancellation drops both",()=>{
+ const queue=sessionRevalidationQueue(),first=queue.begin();
+ assert.equal(queue.begin(),undefined);assert.equal(queue.begin(),undefined);assert.equal(queue.pending(first),true);
+ assert.equal(queue.finish(first),true);
+ const second=queue.begin();assert.notEqual(first,second);assert.equal(queue.finish(first),false);
+ assert.equal(queue.pending(second),false);assert.equal(queue.finish(second),false);
+ const old=queue.begin();queue.begin();queue.cancel();assert.equal(old.signal.aborted,true);assert.equal(queue.finish(old),false);
+ const fresh=queue.begin();assert.equal(queue.finish(fresh),false);
+});
+test("private 401 can re-enter only a newly verified different account, not the former or malformed identity",()=>{
+ assert.equal(changedVerifiedAccount(7,{accountId:8,admin:false}),true);
+ assert.equal(changedVerifiedAccount(7,{accountId:8,admin:true}),true);
+ for(const value of [undefined,null,{}, {accountId:7,admin:true},{accountId:8},{accountId:"8",admin:false},{accountId:0,admin:false},{accountId:8,admin:"false"}])assert.equal(changedVerifiedAccount(7,value),false);
+ assert.equal(changedVerifiedAccount(undefined,{accountId:8,admin:false}),false);
 });

@@ -44,10 +44,47 @@ try{
  await page.route(timelineRoute,r=>r.fulfill({status:403,contentType:"application/json",body:'{"error":"library-access"}'}));
  const forbidden=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/spaces/1/tasks/timeline"&&r.status()===403);
  await page.locator('[data-task-layout="timeline"]').click();await forbidden;await page.locator("#task-timeline").waitFor();assert.ok(await page.locator("#account").isVisible());await page.unroute(timelineRoute);
- await ctx.addCookies([{name:"phara_session",value:reader.token,url:origin,httpOnly:true,sameSite:"Strict"}]);await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
- await page.waitForFunction(email=>document.querySelector("#account-email").textContent===email&&!document.querySelector("#account").hidden,reader.email);
+ // The old authority response can be in flight when another tab changes
+ // the cookie. Capture the real old response before swapping, then deliver
+ // it after a single new focus event; that event must not be discarded.
+ const sessionURL=origin+"/api/auth/session";
+ let holdOld,oldCaptured,firstOld=true;const oldHoldSession=new Promise(r=>holdOld=r),oldSessionCaptured=new Promise(r=>oldCaptured=r);
+ await page.route(sessionURL,async route=>{
+  if(!firstOld){await route.continue().catch(()=>{});return;}
+  firstOld=false;const response=await route.fetch();assert.equal(response.status(),200);assert.equal((await response.json()).email,editor.email);
+  oldCaptured();await oldHoldSession;await route.fulfill({response}).catch(()=>{});
+ });
+ await triggerWarm(page,oldSessionCaptured);
+ await ctx.addCookies([{name:"phara_session",value:reader.token,url:origin,httpOnly:true,sameSite:"Strict"}]);await page.evaluate(()=>window.dispatchEvent(new Event("focus")));holdOld();
+ await page.waitForFunction(email=>document.querySelector("#account-email").textContent===email&&!document.querySelector("#account").hidden,reader.email);await page.unroute(sessionURL);
  assert.notEqual(await page.locator("#task-area").getAttribute("data-layout"),"board");
- await page.route(origin+"/api/auth/session",r=>r.fulfill({status:401,contentType:"application/json",body:'{"error":"auth"}'}));await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await page.locator("#login").waitFor();assert.equal(await page.locator("#account").isVisible(),false);assert.equal(await page.locator("#account-email").textContent(),"");await ctx.close();
+ await page.route(sessionURL,r=>r.fulfill({status:401,contentType:"application/json",body:'{"error":"auth"}'}));
+ const confirmedRevoked=page.waitForResponse(r=>r.url()===sessionURL&&r.status()===401);await triggerWarm(page,confirmedRevoked);
+ await page.locator("#login").waitFor();assert.equal(await page.locator("#account").isVisible(),false);assert.equal(await page.locator("#account-email").textContent(),"");await ctx.close();
+ console.log("PASS queued focus processes changed cookie after held old authority; real session denial clears scope");
+
+ // Independently force an authenticated request with the previous account
+ // binding after the cookie changed. The real server rejects the mismatch.
+ // Hold the new unbound session proof: the previous private DOM must already
+ // be gone, and only the verified different actor may re-enter.
+ const boundCtx=await context(editor),boundPage=await boundCtx.newPage();await open(boundPage);await boundPage.locator('button[data-view="tasks"]').click();await boundPage.locator("#task-refresh").waitFor();
+ let releaseBefore,oldProof,releaseAfter,newProof,sessionAttempts=0,oldAccount;
+ const beforeHeld=new Promise(r=>releaseBefore=r),beforeSeen=new Promise(r=>oldProof=r),afterHeld=new Promise(r=>releaseAfter=r),afterSeen=new Promise(r=>newProof=r);
+ await boundPage.route(sessionURL,async route=>{
+  const attempt=++sessionAttempts;if(attempt>2){await route.continue().catch(()=>{});return;}
+  const response=await route.fetch();assert.equal(response.status(),200);const actor=await response.json();
+  if(attempt===1){assert.equal(actor.email,editor.email);oldAccount=actor.accountId;oldProof();await beforeHeld;}
+  else{assert.equal(actor.email,reader.email);assert.notEqual(actor.accountId,oldAccount);newProof();await afterHeld;}
+  await route.fulfill({response}).catch(()=>{});
+ });
+ await triggerWarm(boundPage,beforeSeen);
+ await boundCtx.addCookies([{name:"phara_session",value:reader.token,url:origin,httpOnly:true,sameSite:"Strict"}]);
+ const boundDenied=boundPage.waitForResponse(r=>new URL(r.url()).pathname==="/api/spaces/1/tasks"&&r.status()===401&&r.request().headers()["x-phara-account"]===String(oldAccount));
+ await boundPage.locator("#task-refresh").click();await boundDenied;await afterSeen;
+ await boundPage.locator("#login").waitFor();assert.equal(await boundPage.locator("#account").isVisible(),false);assert.equal(await boundPage.locator("#account-email").textContent(),"");
+ releaseBefore();releaseAfter();
+ await boundPage.waitForFunction(email=>document.querySelector("#account-email").textContent===email&&!document.querySelector("#account").hidden,reader.email);
+ await boundCtx.close();console.log("PASS real previous-account binding denial scrubs old DOM before new session proof");
  // Real fixture document view: same-account refresh must keep the actual
  // editor node. Explicit space denial must clear it before secondary reads.
  const warmDoc=await context(editor),doc=await warmDoc.newPage();await open(doc,origin+"/?space=1&document=5");
