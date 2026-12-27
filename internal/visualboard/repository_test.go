@@ -22,6 +22,9 @@ import (
 //go:embed sql/schema_draft.sql
 var repositoryDraftSchema string
 
+//go:embed sql/presentation_schema_draft.sql
+var presentationDraftSchema string
+
 func TestStructuralRequestDigest(t *testing.T) {
 	b := testBoard()
 	req := StructuralRequest{Operation: OperationIdentity{Protocol: SchemaVersion, BoardID: b.ID, Generation: b.Generation, BaseSeq: 0, ClientID: testID(2), OpID: testID(3)}, Changes: []StructuralChange{{Action: Created, ID: testID(4), Kind: Frame, Geometry: Geometry{Width: 100, Height: 100}}}}
@@ -105,6 +108,7 @@ func TestRepositoryHostedDraft(t *testing.T) {
         INSERT INTO phara_accounts VALUES(1,true,true),(2,true,true),(3,true,true),(4,true,true),(5,true,false),(6,false,true),(7,true,true);
         INSERT INTO fixture_members VALUES(1,1,'editor',false,0),(1,2,'reader',false,0),(2,3,'editor',false,0),(1,4,'',true,0),(1,5,'editor',false,1),(1,6,'editor',false,0),(1,7,'editor',false,0);`)
 	exec(repositoryDraftSchema)
+	exec(presentationDraftSchema)
 	exec(`INSERT INTO phara_board_policy(space_id,enabled,allow_view,allow_comment,allow_edit) VALUES(1,true,true,true,true); INSERT INTO phara_board_policy(space_id) VALUES(2)`)
 	// Synthetic authorizer derives access from DB under identity/space/member
 	// locks. Production still must wire existing workspace rules, no test bypass.
@@ -282,6 +286,7 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	exec(`UPDATE phara_board_objects SET deleted_at=now() WHERE board_id=$1::uuid AND id=$2::uuid`, string(b.ID), string(fresh.ID))
 	_, err = repo.Apply(ctx, s, request(206, 3, fresh))
 	wantErr(t, err, ErrConflict)
+	t.Run("persistent presentation", func(t *testing.T) { testHostedPresentation(t, ctx, pool, repo, b, s, other) })
 	exec(`UPDATE fixture_members SET role='reader' WHERE space_id=1 AND account_id=1`)
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrForbidden)

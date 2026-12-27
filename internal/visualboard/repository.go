@@ -285,6 +285,13 @@ func (r *Repository) Apply(ctx context.Context, scope Scope, req StructuralReque
 		if err != nil {
 			return err
 		}
+		presentation, err := readPresentation(ctx, tx, b)
+		if err != nil {
+			return err
+		}
+		if err = validateStoredPresentation(b, objects, presentation); err != nil {
+			return err
+		}
 		versions := make(map[ID]int64, len(objects))
 		for id, o := range objects {
 			versions[id] = o.Revision
@@ -298,8 +305,7 @@ func (r *Repository) Apply(ctx context.Context, scope Scope, req StructuralReque
 		}
 		for _, c := range req.Changes {
 			if c.Action == Created {
-				var exists bool
-				err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM phara_board_objects WHERE board_id=$1::uuid AND id=$2::uuid)`, string(b.ID), string(c.ID)).Scan(&exists)
+				exists, err := reservedEntity(ctx, tx, b, c.ID)
 				if err != nil {
 					return err
 				}
@@ -311,11 +317,7 @@ func (r *Repository) Apply(ctx context.Context, scope Scope, req StructuralReque
 			}
 			objects[c.ID] = Object{ID: c.ID, BoardID: b.ID, ParentID: c.ParentID, Kind: c.Kind, Revision: c.Expected + 1, Geometry: c.Geometry}
 		}
-		live := make([]Object, 0, len(objects))
-		for _, o := range objects {
-			live = append(live, o)
-		}
-		if err = ValidateObjects(b, live); err != nil {
+		if err = validateStoredPresentation(b, objects, presentation); err != nil {
 			return err
 		}
 		seq := b.Revision + 1

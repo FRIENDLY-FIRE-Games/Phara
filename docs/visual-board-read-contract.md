@@ -185,3 +185,54 @@ object, account and operation IDs, stale snapshot/task/ACK suppression and
 no replay on a fresh instance. Its server side is deliberately synthetic;
 actual authenticated transport, server source lookup, transaction/receipt and
 cache-encryption/retention acceptance remain separate deployment gates.
+
+
+### Additive draft presentation persistence
+
+`internal/visualboard/sql/presentation_schema_draft.sql` is a separate,
+**unregistered migration candidate** applied only after `schema_draft.sql` in
+the disposable hosted repository fixture. No schema-version registration,
+production migration, HTTP handler or route. Normalized labels share their
+object's optimistic revision; line entities have their own revisions and
+reserved UUID tombstones. Typed endpoint columns use same-board composite
+foreign keys to live eligible structural objects or bounded finite free world
+points, not recursive edges or source bindings. Fixed color and text bounds
+are rechecked by the Go domain; no arbitrary JSON/HTML or URL metadata.
+Database guards lock the same board row and reject cross-table ID collisions,
+invalid live anchors/labels and tombstoning an object that still has live
+presentation dependents. Privileged direct SQL is not an authorization API;
+normal mutations always enter the repository with workspace/policy and board
+locks first. Combined live count/hierarchy/geometry enforced prospectively by
+both structural and presentation repository writes.
+
+`Repository.ApplyPresentation` shares the structural board sequence and typed
+receipt tables, domain-separated canonical SHA-256 request digest, live ACL,
+generation fencing and exact target versions. A label change advances its
+object revision, exposing stale structural writes as conflicts. A connector
+create/update/delete advances its own revision; moving an anchored object
+changes derived geometry, not the connector record. Deleting a structural
+entity removes its label and requires **explicit versioned deletion or
+reanchoring of every attached live line**, plus any descendants, in the same
+or earlier receipts. No silent connector cascade or stale projection.
+Line writes precede object tombstones in the transaction, and receipt target
+rows/board sequence roll back together on any fault. Exact receipt retry is
+checked before current object versions, even after deletion; ACL/generation
+and digest still apply. Tombstones reserve IDs in both entity types, and old
+line payload remains private draft history, excluded from live reads.
+
+`ReadPresentation` is an internal scoped, board-generation/revision-pinned
+repository snapshot, not an HTTP response or source card expansion. The current
+prototype reads the bounded whole presentation to validate prospective writes;
+a later production path must page/byte-cap output and use an indexed/validated
+revision cache before claiming 10k realtime performance. No lease integration,
+collaborative text CRDT, user-facing deletion workflow, permanent compaction,
+source references or production migration is enabled here.
+
+The existing hosted repository fixture now applies the additive SQL in the
+same isolated synthetic PostgreSQL schema and tests real concurrent identical
+presentation requests, receipt replay after deletion, independent reader/deny,
+shared object version and line ID collision, reflow-preserving anchor movement,
+endpoint update, database rejected invalid dependencies, explicit deletion,
+forced rollback after line/object/label writes, tombstone reservation and
+revoked retry. This fixture must pass in hosted CI before the draft is promoted;
+not executed against any local/user/production database in this stage.
