@@ -38,7 +38,7 @@ try{
   // Record only allowlisted route categories and integer HTTP status. CDP is
   // needed for WebSocket handshake statuses (normal response event may omit
   // them). Raw URL, headers or query values are never retained or printed.
-  const wire=[];let cdpReady=false;
+  const wire=[],frames={sent:0,received:0,sentBinary:0,receivedBinary:0};let cdpReady=false;
   page.on("response",response=>{const route=wireRoute(response.url(),origin);if(route)recordWire(wire,{...route,kind:"http",status:httpStatus(response.status())});});
   page.on("requestfailed",request=>{const route=wireRoute(request.url(),origin);if(route)recordWire(wire,{...route,kind:"request-failed",...socketFailure(request.failure()?.errorText,true)});});
   page.on("console",message=>{if(message.type()==="error"){const detail=socketFailure(message.text());if(detail)recordWire(wire,{kind:"browser-socket-error",...detail});}});
@@ -51,6 +51,8 @@ try{
    cdp.on("Network.webSocketHandshakeResponseReceived",event=>{const route=pending.get(event.requestId);if(route)recordWire(wire,{...route,kind:"socket-handshake",status:httpStatus(event.response?.status)});});
    cdp.on("Network.webSocketFrameError",event=>{const route=pending.get(event.requestId);if(route)recordWire(wire,{...route,kind:"socket-frame-error",...socketFailure(event.errorMessage,true)});});
    cdp.on("Network.loadingFailed",event=>{const route=pending.get(event.requestId);if(route)recordWire(wire,{...route,kind:"socket-network-failed",...socketFailure(event.errorText,true)});});
+   cdp.on("Network.webSocketFrameSent",event=>{if(pending.has(event.requestId)){frames.sent=Math.min(10000,frames.sent+1);if(event.response?.opcode===2)frames.sentBinary=Math.min(10000,frames.sentBinary+1);}});
+   cdp.on("Network.webSocketFrameReceived",event=>{if(pending.has(event.requestId)){frames.received=Math.min(10000,frames.received+1);if(event.response?.opcode===2)frames.receivedBinary=Math.min(10000,frames.receivedBinary+1);}});
    cdp.on("Network.webSocketClosed",event=>{const route=pending.get(event.requestId);if(route){recordWire(wire,{...route,kind:"socket-closed"});}});
   }catch{/* CDP is diagnostic only; lack of it is visible in the report. */}
   await page.addInitScript(installFixtureICEGuard,forceRelay);
@@ -69,7 +71,7 @@ try{
   const doc=await page.goto(origin+"/readyz");
   requireOK(doc?.status()===200&&page.url()===origin+"/readyz"&&(await doc.text())==="ready\n","actual gateway readiness document");
   await page.evaluate(script);await page.waitForFunction(()=>!!window.mediaFixture);
-  const identity=await page.evaluate(()=>mediaFixture.init());return{ctx,page,accountId:identity.accountId,wire,cdpReady};
+  const identity=await page.evaluate(()=>mediaFixture.init());return{ctx,page,accountId:identity.accountId,wire,frames,cdpReady};
  }
  stage="authenticate synthetic actors";
  for(const token of tokens)actors.push(await actor(token));
@@ -174,7 +176,7 @@ try{
   // DevTools handshake events can be dispatched after the socket close.
   await sleep(250);
   let browserState;try{browserState=browserDiagnostic(await Promise.race([joinActor.page.evaluate(()=>mediaFixture.diagnostic()),sleep(1500).then(()=>null)]));}catch{/* No raw error. */}
-  console.error("MESSENGER_MEDIA_JOIN_DIAGNOSTIC "+JSON.stringify({browser:browserState,wire:joinActor.wire,cdpReady:joinActor.cdpReady,expectedStatus,actualStatus,presenceCount:Number.isInteger(presenceCount)&&presenceCount>=0&&presenceCount<=count?presenceCount:undefined}));
+  console.error("MESSENGER_MEDIA_JOIN_DIAGNOSTIC "+JSON.stringify({browser:browserState,wire:joinActor.wire,frames:joinActor.frames,cdpReady:joinActor.cdpReady,expectedStatus,actualStatus,presenceCount:Number.isInteger(presenceCount)&&presenceCount>=0&&presenceCount<=count?presenceCount:undefined}));
  }
  process.exitCode=1;
 }finally{

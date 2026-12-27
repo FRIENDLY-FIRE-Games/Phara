@@ -6,9 +6,21 @@ const kinds=new Set(["ConnectionError","SignalRequestError","TypeError","AbortEr
 const codes=new Set(["voice-not-found","voice-session-conflict","voice-capacity","voice-unavailable","messenger-session","messenger-session-changed"]);
 export const httpStatus=value=>Number.isInteger(value)&&value>=100&&value<=599?value:undefined;
 const small=value=>Number.isInteger(value)&&value>=0&&value<=10000?value:undefined;
+const states=new Set(["new","checking","connecting","connected","completed","disconnected","failed","closed","gathering","complete","stable","have-local-offer","have-remote-offer","have-local-pranswer","have-remote-pranswer"]);
+const details=new Set(["pc-connection","signal-first-missing","signal-first-unexpected","signal-timeout","identity-mismatch","signal-connect"]);
+function failureDetail(error){
+ if(details.has(error?.detail))return error.detail;
+ const message=typeof error?.message==="string"?error.message:"";
+ if(/^could not establish pc connection/i.test(message))return "pc-connection";
+ if(message.includes("no message received as first message"))return "signal-first-missing";
+ if(message.includes("Unexpected first message"))return "signal-first-unexpected";
+ if(message.includes("signal connection timed out while waiting for the first message"))return "signal-timeout";
+ if(message.includes("server assigned identity"))return "identity-mismatch";
+ if(message.startsWith("could not establish signal connection"))return "signal-connect";
+}
 export function failure(error){
  const kind=error?.name??error?.kind;
- return {kind:kinds.has(kind)?kind:"other",status:httpStatus(error?.status),code:codes.has(error?.code)?error.code:undefined,reason:small(error?.reason)};
+ return {kind:kinds.has(kind)?kind:"other",status:httpStatus(error?.status),code:codes.has(error?.code)?error.code:undefined,reason:small(error?.reason),detail:failureDetail(error)};
 }
 export function wireRoute(raw,origin){
  try{
@@ -26,12 +38,15 @@ export function wireRoute(raw,origin){
  }catch{/* No raw value returned. */}
  return undefined;
 }
+const transportFields=["pairs","succeeded","requests","responses","selected"];
+const iceFields=["peers","serverRejects","candidateRejects","addressMismatch","configurations","turnURLs","stunURLs","localCandidates","localHost","localRelay","localLoopback","localEnd","remoteCandidates","localDescription","localDescriptionOK","remoteDescription","remoteDescriptionOK","addRemote","addRemoteOK","candidateErrors"];
+function counts(value,fields){return Object.fromEntries(fields.map(key=>[key,small(value?.[key])]));}
 export function browserDiagnostic(value){
  const join=value?.join,ice=value?.ice;
- return {join:{phase:phases.has(join?.phase)?join.phase:"unknown",failure:join?.failure?failure(join.failure):undefined,heartbeat:join?.heartbeat?failure(join.heartbeat):undefined},
-  ice:{peers:small(ice?.peers),serverRejects:small(ice?.serverRejects),candidateRejects:small(ice?.candidateRejects),addressMismatch:small(ice?.addressMismatch)}};
+ return {join:{phase:phases.has(join?.phase)?join.phase:"unknown",failure:join?.failure?failure(join.failure):undefined,heartbeat:join?.heartbeat?failure(join.heartbeat):undefined,
+  signalConnected:typeof join?.signalConnected==="boolean"?join.signalConnected:undefined,transport:join?.transport?counts(join.transport,transportFields):undefined},
+  ice:{...counts(ice,iceFields),states:Array.isArray(ice?.states)?ice.states.slice(0,8).map(row=>Object.fromEntries(["connection","ice","gathering","signaling"].map(key=>[key,states.has(row?.[key])?row[key]:undefined]))):undefined}};
 }
-
 
 // Browser/CDP may include a URL, header value or arbitrary upstream error in
 // its message. Only fixed transport categories and bounded status are returned.

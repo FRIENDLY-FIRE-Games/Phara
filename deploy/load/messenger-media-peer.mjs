@@ -22,10 +22,11 @@ room.on(RoomEvent.TrackSubscribed,(track,pub,participant)=>{
 });
 room.on(RoomEvent.TrackUnsubscribed,cleanRemote);
 room.on(RoomEvent.Disconnected,()=>{disconnected=true;});
+room.on(RoomEvent.SignalConnected,()=>{joinDiagnostic.signalConnected=true;});
 async function init(){session=await api.session();const status=await api.requestJSON("/voice/status");check(status.enabled===true,"voice-disabled");return {accountId:session.accountId};}
 async function beat(muted){if(!grant)return;try{await api.requestJSON("/voice/"+grant.session.id+"/state","PUT",{clientId,muted,deafened:false});}catch(error){heartbeatError=true;joinDiagnostic.heartbeat=failure(error);}}
 async function prepareJoin(channel){
- joinDiagnostic={phase:"join-request"};
+ joinDiagnostic={phase:"join-request",signalConnected:false};
  grant=await api.requestJSON("/channels/"+channel+"/voice/join","POST",{clientId});joinDiagnostic.phase="grant-validation";
  check(grant.session.channelId===channel&&grant.session.accountId===session.accountId&&grant.session.muted===true&&typeof grant.token==="string","invalid-voice-grant");
  joinDiagnostic.phase="signal-origin";
@@ -33,13 +34,28 @@ async function prepareJoin(channel){
  signal.searchParams.set("phara_client_id",clientId);joinDiagnostic.phase="sdk-connect";
  return signal;
 }
+async function sampleTransport(){
+ const summary={pairs:0,succeeded:0,requests:0,responses:0,selected:0};let open=false;
+ for(const pc of rtc){if(pc.connectionState==="closed")continue;try{
+  const report=await pc.getStats();open=true;
+  for(const row of report.values()){
+   if(row.type==="candidate-pair"){summary.pairs++;if(row.state==="succeeded")summary.succeeded++;
+    if(Number.isFinite(row.requestsSent))summary.requests+=row.requestsSent;if(Number.isFinite(row.responsesReceived))summary.responses+=row.responsesReceived;}
+   if(row.type==="transport"&&row.selectedCandidatePairId)summary.selected++;
+  }
+ }catch{/* No raw statistics or errors are retained. */}}
+ if(open)joinDiagnostic.transport=summary;
+}
 async function join(channel){
+ let timer,sampling=false;
  try{
   const signal=await prepareJoin(channel);
+  timer=setInterval(()=>{if(!sampling){sampling=true;void sampleTransport().finally(()=>{sampling=false;});}},750);
   const at=performance.now();await room.connect(signal.toString(),grant.token,{autoSubscribe:true});const joinMs=performance.now()-at;
   joinDiagnostic.phase="initial-heartbeat";disconnected=false;heartbeatTimer=setInterval(()=>void beat(!localTracks.has("microphone")),10000);await beat(true);
   joinDiagnostic.phase="joined";return {joinMs,participantId:grant.session.participantId,accountId:session.accountId};
  }catch(error){joinDiagnostic.failure=failure(error);throw Error("fixture-join-failed");}
+ finally{clearInterval(timer);}
 }
 // Independent diagnostic actor only: collect the first exact SDK-generated
 // signalling URL in memory while preventing any browser WebSocket connection.

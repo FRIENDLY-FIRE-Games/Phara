@@ -8,14 +8,14 @@ function fixture(forceRelay=false){
  installFixtureICEGuard(forceRelay);
  return window.RTCPeerConnection;
 }
-test("exact loopback UDP ICE server and remote candidate accepted",()=>{
+test("exact loopback UDP ICE server and remote candidate accepted",async()=>{
  const Peer=fixture(true),pc=new Peer({iceServers:[{urls:"turn:127.0.0.1:3478?transport=udp",username:"synthetic",credential:"synthetic"}]});
  assert.equal(pc.config.iceTransportPolicy,"relay");
  pc.setConfiguration({iceServers:[]});assert.equal(pc.config.iceTransportPolicy,"relay");
- pc.addIceCandidate({candidate:literal,address:"127.0.0.1"});
- pc.setRemoteDescription({sdp:"v=0\r\na="+literal+"\r\n"});
+ await pc.addIceCandidate({candidate:literal,address:"127.0.0.1"});
+ await pc.setRemoteDescription({sdp:"v=0\r\na="+literal+"\r\n"});
  assert.equal(window.__fixtureRTC.length,1);
- assert.deepEqual(window.__fixtureICEDiagnostics,{peers:1,serverRejects:0,candidateRejects:0,addressMismatch:0});
+ const d=window.__fixtureICEDiagnostics;assert.equal(d.peers,1);assert.equal(d.serverRejects,0);assert.equal(d.remoteCandidates,2);assert.equal(d.addRemoteOK,1);assert.equal(d.remoteDescriptionOK,1);assert.equal(d.turnURLs,1);
 });
 test("reject DNS/private/public ICE destinations and wrong protocol/port",()=>{
  const Peer=fixture();
@@ -30,5 +30,5 @@ test("reject DNS/private/public ICE destinations and wrong protocol/port",()=>{
   assert.throws(()=>pc.setRemoteDescription({sdp:"a="+candidate}),/outside-loopback/);
  }
  assert.throws(()=>pc.addIceCandidate({candidate:literal.replace("127.0.0.1","10.0.0.1"),address:"127.0.0.1"}),/mismatch/);
- assert.deepEqual(window.__fixtureICEDiagnostics,{peers:8,serverRejects:14,candidateRejects:8,addressMismatch:1});
+ const d=window.__fixtureICEDiagnostics;assert.equal(d.peers,8);assert.equal(d.serverRejects,14);assert.equal(d.candidateRejects,8);assert.equal(d.addressMismatch,1);assert.equal(d.remoteCandidates,0);
 });

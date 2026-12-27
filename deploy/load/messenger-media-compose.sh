@@ -151,6 +151,34 @@ for token in "${tokens[@]}"; do
   if grep -Fq "$token" "$work/caddy.log"; then echo 'Synthetic cookie was logged' >&2; test_code=1; fi
 done
 "${overlay[@]}" logs --no-color messenger platform livekit > "$work/service.log"
+# Summarize only fixed SFU warning categories; never print any log line,
+# participant ID, IP address, candidate, signalling/SDP or credential.
+python3 -I - "$work/service.log" <<'PYTHON'
+import json, sys
+patterns = {
+    "participant_without_connection": "removing participant without connection",
+    "external_ip_lookup": "failed to get external ip",
+    "peer_connection": "failed to create peer connection",
+    "offer": "failed to process offer",
+    "candidate": "failed to add ice candidate",
+    "join_request": "failed to parse join request",
+    "ice_failure": "ice connection failed",
+    "dtls": "dtls",
+    "turn": "turn",
+    "signal_failure": "failed to send signal",
+}
+counts = {key: 0 for key in patterns}
+with open(sys.argv[1], encoding="utf-8", errors="replace") as stream:
+    for line in stream:
+        if not line.split("|", 1)[0].strip().lower().startswith("livekit"):
+            continue
+        lowered = line.lower()
+        for key, pattern in patterns.items():
+            if pattern in lowered:
+                counts[key] = min(10000, counts[key] + 1)
+print("MESSENGER_MEDIA_SFU_WARNINGS " + json.dumps(counts, separators=(",", ":"), sort_keys=True))
+PYTHON
+
 if grep -Eq 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' "$work/caddy.log" "$work/service.log"; then echo "JWT-like credential was logged" >&2; test_code=1; fi
 for token in "${tokens[@]}" "$PHARA_VOICE_SFU_SECRET" "$PHARA_GATEWAY_KEY"; do if grep -Fq "$token" "$work/caddy.log" "$work/service.log"; then echo "Synthetic secret was logged" >&2; test_code=1; fi; done
 unset PHARA_MEDIA_TOKENS_JSON

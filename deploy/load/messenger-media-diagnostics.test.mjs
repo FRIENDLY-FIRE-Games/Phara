@@ -11,7 +11,7 @@ test("signalling classification counts only approved categories, not names or va
  assert.deepEqual(wireRoute(origin+"/api/messenger/v1/voice/signal/"+secret,origin),{route:"signal-other",unknown:0,duplicate:0,capabilities:false,accessToken:false,clientNonce:false});
 });
 test("error and browser diagnostics never carry raw or unfamiliar properties",()=>{
- assert.deepEqual(failure({name:"MessengerError",status:503,code:"voice-unavailable",message:secret,stack:secret}),{kind:"MessengerError",status:503,code:"voice-unavailable",reason:undefined});
+ assert.deepEqual(failure({name:"MessengerError",status:503,code:"voice-unavailable",message:secret,stack:secret}),{kind:"MessengerError",status:503,code:"voice-unavailable",reason:undefined,detail:undefined});
  const value=browserDiagnostic({join:{phase:secret,failure:{name:secret,status:secret,code:secret,reason:secret},heartbeat:{name:"ConnectionError",status:404,code:secret,reason:3}},ice:{peers:2,serverRejects:1,candidateRejects:secret,addressMismatch:0},token:secret});
  assert.equal(JSON.stringify(value).includes(secret),false);
  assert.equal(value.join.phase,"unknown");assert.equal(value.ice.candidateRejects,undefined);assert.equal(value.join.heartbeat.status,404);assert.equal(value.join.heartbeat.kind,"ConnectionError");assert.equal(browserDiagnostic(value).join.heartbeat.kind,"ConnectionError");
@@ -33,4 +33,14 @@ test("handshake evidence is boolean/categorical, not header contents",()=>{
  assert.equal(handshakeEvidence({origin:secret},origin).origin,"other");
  assert.equal(handshakeEvidence({},origin).origin,"missing");
  assert.equal(JSON.stringify(value).includes(secret),false);
+});
+
+
+test("negotiation summary preserves only fixed failure/state categories and numeric counters",()=>{
+ const value=browserDiagnostic({join:{phase:"sdk-connect",signalConnected:true,failure:{name:"ConnectionError",reason:2,message:"could not establish PC connection, "+secret},transport:{pairs:2,requests:12,responses:0,selected:0,address:secret}},
+  ice:{peers:1,turnURLs:1,localCandidates:2,localLoopback:0,remoteCandidates:1,states:[{connection:"failed",ice:"checking",gathering:secret,signaling:"stable",candidate:secret}]}});
+ assert.equal(value.join.failure.detail,"pc-connection");assert.equal(value.join.signalConnected,true);assert.equal(value.join.transport.requests,12);
+ assert.equal(value.ice.localLoopback,0);assert.equal(value.ice.states[0].connection,"failed");assert.equal(value.ice.states[0].gathering,undefined);
+ assert.equal(JSON.stringify(value).includes(secret),false);
+ assert.equal(browserDiagnostic(value).join.failure.detail,"pc-connection");
 });
