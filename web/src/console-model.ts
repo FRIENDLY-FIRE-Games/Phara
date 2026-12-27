@@ -1,9 +1,11 @@
-export const consoleSections=["overview","invite","teams","sessions","domains","service-accounts","audit"] as const;
+export const consoleSections=["overview","users","invite","teams","sessions","domains","service-accounts","audit"] as const;
 export type ConsoleSection=typeof consoleSections[number];
 export type ConsoleMetric="spaces"|"teams"|"domains"|"rememberDays";
 export type ConsoleSearchEntry={section:ConsoleSection;title:string;description:string;target?:string};
 const entries:readonly ConsoleSearchEntry[]=[
  {section:"overview",title:"Обзор",description:"Текущая сводка, пространства, команды, доступность сервисов"},
+ {section:"users",title:"Пользователи",description:"Каталог учётных записей сервера, статус активации и роль"},
+ {section:"users",title:"Поиск пользователя",description:"Имя, тег, почта или ID",target:"#admin-users input[name=q]"},
  {section:"invite",title:"Приглашения",description:"Приглашение нового пользователя",target:"#invite input[name=email]"},
  {section:"teams",title:"Команды",description:"Создание команды и управление участниками"},
  {section:"teams",title:"Название команды",description:"Создать команду",target:"#create-team input[name=name]"},

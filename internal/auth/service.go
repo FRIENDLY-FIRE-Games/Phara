@@ -39,6 +39,10 @@ type Service struct {
 	mentionLimiter      peopleRateLimiter
 	overviewMu          sync.Mutex
 	overviewNext        time.Time
+	adminAuditMu        sync.Mutex
+	adminAuditLimiter   peopleRateLimiter
+	adminUsersMu        sync.Mutex
+	adminUsersLimiter   peopleRateLimiter
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.

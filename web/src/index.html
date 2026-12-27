@@ -852,6 +852,7 @@
                       <button class="console-overview-button" type="button" data-console-section="overview" aria-controls="console-overview" aria-current="page"><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg> Обзор</button>
                       <details class="console-nav-group" open><summary><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 19v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 5"/></svg> Пользователи</summary>
                         <div class="console-nav-items">
+                          <button type="button" data-console-section="users" aria-controls="console-users">Все пользователи</button>
                           <button type="button" data-console-section="invite" aria-controls="console-invite">Приглашения</button>
                           <button type="button" data-console-section="teams" aria-controls="console-teams">Команды</button>
                         </div>
@@ -920,6 +921,12 @@
                     <label>Один домен на строку <textarea name="domains" rows="4" spellcheck="false" placeholder="example.org"></textarea></label>
                     <button type="submit" disabled>Сохранить домены</button>
                    </form>
+                    </section>
+                    <section class="surface console-panel" id="console-users" data-console-panel="users" aria-labelledby="console-users-title" hidden>
+                      <h1 id="console-users-title">Пользователи</h1>
+                      <details class="console-data-details" id="admin-users">
+                        <summary>Учётные записи сервера</summary>
+                      </details>
                     </section>
                     <section class="surface console-panel" id="console-invite" data-console-panel="invite" aria-labelledby="console-invite-title" hidden>
                       <h1 id="console-invite-title">Приглашения</h1>
