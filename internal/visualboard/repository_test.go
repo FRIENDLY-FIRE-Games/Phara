@@ -37,6 +37,9 @@ var teamTemplateDraftSchema string
 //go:embed sql/team_template_withdrawal_schema_draft.sql
 var teamTemplateWithdrawalDraftSchema string
 
+//go:embed sql/policy_history_schema_draft.sql
+var policyHistoryDraftSchema string
+
 func TestStructuralRequestDigest(t *testing.T) {
 	b := testBoard()
 	req := StructuralRequest{Operation: OperationIdentity{Protocol: SchemaVersion, BoardID: b.ID, Generation: b.Generation, BaseSeq: 0, ClientID: testID(2), OpID: testID(3)}, Changes: []StructuralChange{{Action: Created, ID: testID(4), Kind: Frame, Geometry: Geometry{Width: 100, Height: 100}}}}
@@ -131,6 +134,7 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	exec(versionDraftSchema)
 	exec(teamTemplateDraftSchema)
 	exec(teamTemplateWithdrawalDraftSchema)
+	exec(policyHistoryDraftSchema)
 	exec(`INSERT INTO phara_board_policy(space_id,enabled,allow_view,allow_comment,allow_edit) VALUES(1,true,true,true,true); INSERT INTO phara_board_policy(space_id) VALUES(2)`)
 	// Synthetic authorizer derives access from DB under identity/space/member
 	// locks. Production still must wire existing workspace rules, no test bypass.
@@ -318,6 +322,7 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	t.Run("team template capture and current team ACL", func(t *testing.T) { testHostedTeamTemplate(t, ctx, pool, repo, s) })
 	t.Run("atomic cross-space team template transfer", func(t *testing.T) { testHostedTeamTransfer(t, ctx, pool, repo, s) })
 	t.Run("team template catalog and withdrawal fence", func(t *testing.T) { testHostedTeamTemplateLifecycle(t, ctx, pool, repo, s) })
+	t.Run("manager policy independent permissions and revocation fence", func(t *testing.T) { testHostedBoardPolicy(t, ctx, pool, repo) })
 	exec(`UPDATE fixture_members SET role='reader' WHERE space_id=1 AND account_id=1`)
 	_, err = repo.Apply(ctx, s, first)
 	wantErr(t, err, ErrForbidden)

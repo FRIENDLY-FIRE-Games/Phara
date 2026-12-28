@@ -600,5 +600,99 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 		t.Fatal("actual transfer destination proof", e)
 	}
 	t.Log("actual workspace cookie / team scope / cross-space atomic transfer and revoke proof PASS")
+	// Independent real workspace-manager policy fixture, after existing
+	// source transfer checks. No policy handler registered on runtime mux.
+	for _, name := range []string{"policy_history_schema_draft.sql", "comment_schema_draft.sql"} {
+		raw, e := os.ReadFile(filepath.Join("internal", "visualboard", "sql", name))
+		if e != nil {
+			t.Fatal(e)
+		}
+		run(string(raw))
+	}
+	run(`INSERT INTO phara_spaces(name,owner_id) VALUES('Policy fixture',1); INSERT INTO phara_space_domains(space_id,domain) VALUES(3,'example.test'); INSERT INTO phara_space_teams(space_id,team_id,role) VALUES(3,1,'editor'),(3,2,'reader')`)
+	ownerRaw := make([]byte, 32)
+	ownerRaw[0] = 71
+	ownerToken := base64.RawURLEncoding.EncodeToString(ownerRaw)
+	editorRaw := make([]byte, 32)
+	editorRaw[0] = 72
+	editorToken := base64.RawURLEncoding.EncodeToString(editorRaw)
+	run(`INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES($1,1,now()+interval '1 hour',true),($2,2,now()+interval '1 hour',true)`, hashToken(ownerToken), hashToken(editorToken))
+	policyCall := func(method string, actor int, token string, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, server.URL+"/fixture/policy", strings.NewReader(body))
+		r.SetPathValue("space", "3")
+		r.Header.Set("Origin", server.URL)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Phara-Account", fmt.Sprint(actor))
+		r.AddCookie(&http.Cookie{Name: app.cookieName("phara_session"), Value: token})
+		w := httptest.NewRecorder()
+		app.boardPolicyHandler(true).ServeHTTP(w, r)
+		return w
+	}
+	if w = policyCall("GET", 1, ownerToken, ""); w.Code != 404 {
+		t.Fatal("management-only owner bypass", w.Code)
+	}
+	run(`INSERT INTO phara_team_members(team_id,account_id) VALUES(1,1)`)
+	w = policyCall("GET", 1, ownerToken, "")
+	var policy visualboard.PolicyState
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &policy) != nil || policy.Revision != 0 || policy.Enabled {
+		t.Fatal("default policy", w.Code, w.Body.String())
+	}
+	if w = policyCall("GET", 2, editorToken, ""); w.Code != 404 {
+		t.Fatal("nonmanager policy metadata", w.Code)
+	}
+	enabledBody := `{"expectedRevision":0,"enabled":true,"allowView":true,"allowComment":true,"allowEdit":false,"confirm":true}`
+	if w = policyCall("PUT", 2, editorToken, enabledBody); w.Code != 404 {
+		t.Fatal("editor policy change", w.Code)
+	}
+	w = policyCall("PUT", 1, ownerToken, enabledBody)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &policy) != nil || policy.Revision != 1 || !policy.AllowComment || policy.AllowEdit {
+		t.Fatal("owner comment-only policy", w.Code, w.Body.String())
+	}
+	if w = policyCall("PUT", 1, ownerToken, enabledBody); w.Code != 409 {
+		t.Fatal("stale policy CAS", w.Code)
+	}
+	editorScope := visualboard.Scope{AccountID: 2, SpaceID: 3}
+	er, e := app.boardRepository(reqForTransfer(2, editorToken), editorScope)
+	if e != nil {
+		t.Fatal(e)
+	}
+	boardPage, e := er.ReadSnapshot(ctx, editorScope, visualboard.SnapshotRequest{Limit: 1})
+	if e != nil || !boardPage.Access.CanComment || boardPage.Access.CanEdit {
+		t.Fatal("actual editor comment-only permission", e, boardPage)
+	}
+	bp := boardPage.Board
+	actualComment := visualboard.CommentRequest{BoardID: bp.ID, Generation: bp.Generation, OpID: id("b20"), ThreadID: id("b21"), Action: "create", Anchor: &visualboard.CommentAnchor{Point: &visualboard.CommentPoint{X: 1, Y: 1}}, Body: "Synthetic permitted comment"}
+	if _, e = er.ApplyComment(ctx, editorScope, actualComment); e != nil {
+		t.Fatal("actual comment under policy", e)
+	}
+	workflow := visualboard.WorkflowTemplateRequest{Operation: visualboard.OperationIdentity{Protocol: 1, BoardID: bp.ID, Generation: bp.Generation, BaseSeq: 0, ClientID: id("b22"), OpID: id("b23")}, FrameID: id("b24"), FirstID: id("b25"), SecondID: id("b26"), ArrowID: id("b27")}
+	if _, e = er.ApplyWorkflowTemplate(ctx, editorScope, workflow); !errors.Is(e, visualboard.ErrForbidden) {
+		t.Fatal("edit policy bypass", e)
+	}
+	w = policyCall("PUT", 1, ownerToken, `{"expectedRevision":1,"enabled":true,"allowView":true,"allowComment":false,"allowEdit":true,"confirm":true}`)
+	if w.Code != 200 {
+		t.Fatal("edit-only policy", w.Code)
+	}
+	if _, e = er.ApplyComment(ctx, editorScope, actualComment); !errors.Is(e, visualboard.ErrForbidden) {
+		t.Fatal("comment receipt bypass after revoke", e)
+	}
+	if _, e = er.ApplyWorkflowTemplate(ctx, editorScope, workflow); e != nil {
+		t.Fatal("authorized workflow", e)
+	}
+	w = policyCall("PUT", 1, ownerToken, `{"expectedRevision":2,"enabled":false,"allowView":false,"allowComment":false,"allowEdit":false,"confirm":true}`)
+	if w.Code != 200 {
+		t.Fatal("disable policy", w.Code)
+	}
+	if _, e = er.ReadSnapshot(ctx, editorScope, visualboard.SnapshotRequest{Limit: 1}); !errors.Is(e, visualboard.ErrForbidden) {
+		t.Fatal("disabled policy view", e)
+	}
+	if _, e = er.ApplyWorkflowTemplate(ctx, editorScope, workflow); !errors.Is(e, visualboard.ErrForbidden) {
+		t.Fatal("disabled policy receipt replay", e)
+	}
+	e = pool.QueryRow(ctx, `SELECT (SELECT count(*)=3 FROM phara_board_policy_history WHERE space_id=3) AND (SELECT count(*)=3 FROM phara_audit_events WHERE space_id=3 AND actor_id=1 AND action='board.policy.set') AND (SELECT count(*)=3 FROM phara_board_objects WHERE board_id=$1::uuid) AND (SELECT revision=1 FROM phara_visual_boards WHERE id=$1::uuid)`, string(bp.ID)).Scan(&good)
+	if e != nil || !good {
+		t.Fatal("actual policy audit and retained Board history", e)
+	}
+	t.Log("actual workspace owner MFA/member policy authority, independent comment/edit and immutable policy/audit history PASS")
 
 }
