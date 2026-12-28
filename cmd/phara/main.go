@@ -105,6 +105,15 @@ func run(ctx context.Context, args []string) error {
 	if profileDetailsEnabled == "1" {
 		accounts.EnableProfileDetails()
 	}
+	visualBoardRead := envOr("PHARA_VISUAL_BOARD_READ_ENABLED", "0")
+	if visualBoardRead != "0" && visualBoardRead != "1" {
+		return errors.New("PHARA_VISUAL_BOARD_READ_ENABLED must be 0 or 1")
+	}
+	if visualBoardRead == "1" {
+		if err := accounts.EnableVisualBoardRead(ctx); err != nil {
+			return err
+		}
+	}
 	accounts.Register(handler)
 	accounts.RegisterClientReleases(handler, os.DirFS(envOr("PHARA_CLIENT_RELEASE_DIR", "client-releases")))
 	accounts.RegisterDocumentImages(handler, documentImages)

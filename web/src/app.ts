@@ -19,6 +19,8 @@ import { setupDocumentSearch } from "./document-search.js";
 import { setupCLIAccess } from "./cli-access.js";
 import { setupAudit } from "./audit.js";
 import { setupWorkspaceView, type View } from "./workspace-view.js";
+import {mountWorkspaceBoardRead} from "./visual-board/workspace-board-read.js";
+import {BoardFailure,type Scope} from "./visual-board/structural-client.js";
 import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
@@ -41,6 +43,7 @@ const bootShell = document.querySelector<HTMLElement>("#boot-shell")!;
 const bootRetry = document.querySelector<HTMLElement>("#boot-retry")!;
 let confirmedAccount: number | undefined;
 let profileDetailsScope: string | undefined;
+let visualBoardReadEnabled=false;
 let verifiedSession = false, verifiedAdmin = false;
 let restoringWorkspace = false;
 let sessionEpoch = 0;
@@ -134,7 +137,7 @@ function show(view: HTMLElement) {
     sessionEpoch++;
     mountedRefresh.cancel();
     cancelSessionChecks();
-    confirmedAccount = undefined; profileDetailsScope = undefined;
+    confirmedAccount = undefined; profileDetailsScope = undefined; visualBoardReadEnabled=false; boardRead.clear();
     verifiedSession = false; verifiedAdmin = false;
     serviceLauncher.clear();
     restoringWorkspace = false;
@@ -223,7 +226,20 @@ window.addEventListener("phara-open-rich-task",event=>{
 });
 const clientUpdates = setupClientUpdates(api, prepareCurrentTab);
 const returnMessenger = document.querySelector<HTMLButtonElement>("#return-messenger")!;
+const boardRead=mountWorkspaceBoardRead(document.querySelector<HTMLElement>("#overview-view")!,async(scope,q,signal)=>boardReadRequest(scope,"snapshot",q,signal),async(scope,q,signal)=>boardReadRequest(scope,"presentation",q,signal));
+async function boardReadRequest(scope:Scope,path:"snapshot"|"presentation",q:object,signal:AbortSignal){
+ if(!verifiedSession||!visualBoardReadEnabled||scope.accountId!==confirmedAccount||scope.server!==location.origin)throw new BoardFailure("denied");
+ const query=new URLSearchParams(Object.entries(q).map(([k,v])=>[k,String(v)]));
+ try{return await api<unknown>(`/api/spaces/${scope.spaceId}/board/${path}?`+query,undefined,"GET",signal);}catch(e){if(e instanceof APIError){if([401,403,404].includes(e.status))throw new BoardFailure("denied");if(e.status===409)throw new BoardFailure("conflict");}throw new BoardFailure("network");}
+}
+function refreshBoardRead(){
+ const state=spaceView,a=state&&mountedAuthority(state);
+ if(!visualBoardReadEnabled||!a||!state?.role||account.dataset.activeView!=="overview"){boardRead.clear();return;}
+ const key=JSON.stringify(a),scope={server:a.origin,accountId:a.accountId,spaceId:Number(a.space)};
+ void boardRead.update({scope,key,valid:()=>visualBoardReadEnabled&&account.dataset.activeView==="overview"&&!!spaceView?.role&&JSON.stringify(mountedAuthority(state))===key});
+}
 const workspace = setupWorkspaceView(view => {
+ refreshBoardRead();
   if(view==="system-console"||consoleRequested()){const url=new URL(location.href);writeServiceRoute(url,view==="system-console"?"system-console":view==="launcher"?"launcher":"workspace");history.replaceState(history.state,"",url);}
   nativeShell.setService(view === "launcher" || view === "system-console" ? view : "workspace");
   returnMessenger.hidden = !hasMessengerReturn(location.search) || !["profile","account-settings","appearance","system-console"].includes(view);
@@ -364,10 +380,12 @@ async function revalidateSession() {
   if (account.hidden || !verifiedSession) return;
   profileDetails.closeMember();
   const controller=sessionChecks.begin();if(!controller)return;
+  boardRead.pause(); // private Board pixels wait for fresh session/workspace proof
   const expected = confirmedAccount, epoch = sessionEpoch, state=spaceView;
   try {
-    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown}>("session",undefined,"GET",controller.signal);
+    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown;visualBoardReadEnabled?:unknown}>("session",undefined,"GET",controller.signal);
     if (controller.signal.aborted||epoch !== sessionEpoch || account.hidden) return;
+    if((session.visualBoardReadEnabled===true)!==visualBoardReadEnabled){boardRead.clear();visualBoardReadEnabled=session.visualBoardReadEnabled===true;}
     if(verifiedProfileDetailsScope(session.profileDetailsScope)!==profileDetailsScope){profileDetails.clear();show(login);window.location.reload();return;}
     if(session.accountId!==expected || typeof session.admin!=="boolean" || serverConsoleAllowed(session)!==verifiedAdmin || (state&&spaceView===state&&session.admin!==state.admin)){
       // Account or administrative authority changed: scrub old private route,
@@ -491,13 +509,14 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 }
 
 async function loadAccount() {
-  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown }>("session");
+  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;visualBoardReadEnabled?:unknown }>("session");
   if (recoveryToken || activationToken) return;
   sessionEpoch++;
   mountedRefresh.cancel();cancelSessionChecks();
   serviceLauncher.clear();
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
+  visualBoardReadEnabled=session.visualBoardReadEnabled===true;
   profileDetails.clear();profileDetailsScope=verifiedProfileDetailsScope(session.profileDetailsScope);
   bindNativeAccount(session.accountId);
   shortcutSettings.show(session.accountId);
@@ -648,6 +667,7 @@ function clearSpaceSettings(){
   cliAccess.clearSpace();spaceAudit.clear();spaceOwner.textContent="";spaceTimeZoneInput.value="";spaceDomainInput.value="";spaceTeamSelect.replaceChildren();spaceRoleSelect.value="";spaceOwnerChange.reset();spaceOwnerTOTP.reset();spaceSettings.hidden=true;settingsPages.setSpace(false);
 }
 function clearMountedSpace(state:SpaceView){
+ boardRead.clear();
   state.loaded=undefined;state.role=undefined;state.detail=undefined;state.settings=undefined;spaceAccess.hidden=true;spaceAccess.textContent="";workspace.space();library.clear();tasks.setSpace();clearDocumentSearch();clearSpaceSettings();
 }
 function applySpaceDetail(state:SpaceView,detail:SpaceDetail,preferredTeam="",warm=false,explicitSettings=false){
@@ -656,6 +676,7 @@ function applySpaceDetail(state:SpaceView,detail:SpaceDetail,preferredTeam="",wa
   workspace.space(detail.name);
   if(!warm){spaceNavigation.selected(detail.id);spaceNavigation.visited(detail.id);library.show(id,detail.role,state.email,state.accountId);if(tasksEnabled)tasks.setSpace(id,mountedAuthority(state));}
   spaceAccess.textContent=detail.role?`Роль для документов · ${roleLabels[detail.role]}`:"Доступ к документам отсутствует.";spaceAccess.hidden=false;
+ refreshBoardRead();
   if(!settings){clearSpaceSettings();if(warm&&priorSettings&&account.dataset.activeView==="settings")workspace.open("overview");return;}
   if(!warm||!priorSettings){cliAccess.showSpace(id);spaceAudit.show(`/api/spaces/${id}/audit`);}
   spaceOwner.textContent=`Владелец · ${settings.ownerEmail}`;

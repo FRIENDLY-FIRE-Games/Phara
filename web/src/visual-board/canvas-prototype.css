@@ -1,4 +1,4 @@
-/* Standalone synthetic Board prototype, not imported by the application. */
+/* Board draft Canvas styles; workspace read-only pilot is separately gated. */
 .visual-board-prototype{display:grid;grid-template-rows:auto minmax(0,1fr);height:100%;min-height:240px;min-width:0;color:var(--ink,#f4f1ed);background:var(--canvas,#17191d);font:14px/1.4 "Segoe UI",system-ui,sans-serif;overflow:hidden}
 .visual-board-toolbar{display:flex;align-items:center;gap:6px;padding:8px 12px;background:var(--surface,#202328);border-bottom:1px solid var(--edge,#3a3e45)}
 .visual-board-status{margin-inline-start:auto;color:var(--muted,#aaa5a2);white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}

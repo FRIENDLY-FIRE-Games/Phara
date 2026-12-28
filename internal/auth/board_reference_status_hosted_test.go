@@ -58,8 +58,8 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	}
 	run(`CREATE SCHEMA visualboard_status_fixture`)
 	files, e := filepath.Glob(filepath.Join("cmd", "phara", "migrations", "*.sql"))
-	if e != nil || len(files) != 66 {
-		t.Fatal("expected exact workspace schema 66", len(files), e)
+	if e != nil || len(files) != 67 {
+		t.Fatal("expected exact workspace schema 67", len(files), e)
 	}
 	for i, file := range files {
 		if !strings.HasPrefix(filepath.Base(file), fmt.Sprintf("%03d_", i+1)) {
@@ -291,6 +291,15 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 		t.Fatal("actual browser task audit/revoke proof", e)
 	}
 	t.Log("actual Board status picker HTTPS -> canonical task CAS and audit, revoked write denied PASS")
+	// Default-OFF production mux does not expose Board routes; explicit
+	// enable refuses until the required additive read schema is present.
+	offMux := http.NewServeMux()
+	app.Register(offMux)
+	off := httptest.NewRecorder()
+	offMux.ServeHTTP(off, httptest.NewRequest("GET", server.URL+"/api/spaces/1/board/snapshot", nil))
+	if off.Code != 404 || app.EnableVisualBoardRead(ctx) == nil || app.visualBoardReadEnabled {
+		t.Fatal("Board runtime not fail-closed")
+	}
 	// Real migrated workspace + actual current browser cookie authorization,
 	// independent from synthetic repository race/rollback fixtures. No endpoint.
 	for _, name := range []string{"presentation_schema_draft.sql", "team_template_schema_draft.sql", "team_template_withdrawal_schema_draft.sql"} {
@@ -300,6 +309,11 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 		}
 		run(string(raw))
 	}
+	if e = app.EnableVisualBoardRead(ctx); e != nil {
+		t.Fatal("approved synthetic read schema", e)
+	}
+	runtimeMux := http.NewServeMux()
+	app.Register(runtimeMux)
 	run(`INSERT INTO phara_team_members(team_id,account_id) VALUES(1,2); INSERT INTO phara_space_teams(space_id,team_id,role) VALUES(2,1,'editor'); INSERT INTO phara_board_policy(space_id,enabled,allow_view,allow_edit) VALUES(2,true,true,true)`)
 	reqForTransfer := func(account int, session string) *http.Request {
 		r := httptest.NewRequest("POST", server.URL+"/fixture/team-transfer", nil)
@@ -327,6 +341,39 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if e != nil || seeded.Seq != 2 {
 		t.Fatal("actual auth source workflow", e, seeded)
 	}
+	runtimeGET := func(path, session string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", server.URL+path, nil)
+		r.Header.Set("X-Phara-Account", "2")
+		r.AddCookie(&http.Cookie{Name: app.cookieName("phara_session"), Value: session})
+		w := httptest.NewRecorder()
+		runtimeMux.ServeHTTP(w, r)
+		return w
+	}
+	sessionFlag := runtimeGET("/api/auth/session", token)
+	if sessionFlag.Code != 200 || !strings.Contains(sessionFlag.Body.String(), `"visualBoardReadEnabled":true`) {
+		t.Fatal("runtime flag missing", sessionFlag.Code)
+	}
+	snapshotRuntime := runtimeGET("/api/spaces/1/board/snapshot", token)
+	if snapshotRuntime.Code != 200 {
+		t.Fatal("registered runtime snapshot", snapshotRuntime.Code)
+	}
+	presentationRuntime := runtimeGET("/api/spaces/1/board/presentation?boardId="+string(board.ID)+"&generation=1&revision=2&kind=labels&limit=1", token)
+	if presentationRuntime.Code != 200 || !strings.Contains(presentationRuntime.Body.String(), `"label":"Simple workflow"`) {
+		t.Fatal("registered runtime presentation", presentationRuntime.Code, presentationRuntime.Body.String())
+	}
+	if w := runtimeGET("/api/spaces/1/board/snapshot", tokens[3]); w.Code == 200 {
+		t.Fatal("wrong actor got runtime snapshot")
+	}
+	if w := runtimeGET("/api/spaces/1/board/versions?boardId="+string(board.ID)+"&generation=1", token); w.Code != 404 {
+		t.Fatal("unexpected runtime route", w.Code)
+	}
+	mutationRequest := httptest.NewRequest("POST", server.URL+"/api/spaces/1/board/ops", strings.NewReader("{}"))
+	rw := httptest.NewRecorder()
+	runtimeMux.ServeHTTP(rw, mutationRequest)
+	if rw.Code != 404 {
+		t.Fatal("runtime mutation exposed", rw.Code)
+	}
+
 	teamCall := func(action boardTeamAction, method, query, body, session string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, server.URL+"/fixture/team-template"+query, strings.NewReader(body))
 		r.SetPathValue("space", "1")
@@ -410,7 +457,7 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	// Run standalone picker against exact fixture source and destination with
 	// same real cookie. Its deterministic request is subsequently replayed
 	// by the HTTP and repository assertions below, not a second insertion.
-	mux.HandleFunc("GET /api/spaces/{space}/board/presentation", app.boardPresentationHandler(true))
+	mux.Handle("GET /api/spaces/{space}/board/presentation", runtimeMux)
 	mux.HandleFunc("GET /api/spaces/{space}/board/team-template/catalog", app.boardTeamTemplateHandler(true, teamCatalog))
 	mux.HandleFunc("GET /api/spaces/{space}/board/team-template/read", app.boardTeamTemplateHandler(true, teamRead))
 	mux.HandleFunc("POST /api/spaces/{space}/board/team-template/transfer", app.boardTeamTemplateHandler(true, teamTransfer))
