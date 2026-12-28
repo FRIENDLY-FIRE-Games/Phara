@@ -279,3 +279,5 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   return {
     snapshot:()=>({camera:structuredClone(state.camera),selected:[...state.selected],pan:state.pan?.pointerId,drag:drag?.pointerId,dragGranted:!!drag?.granted,clientStatus:client?.snapshot().status,live:live?.snapshot(),tools:tools?.snapshot().status,selectedLine,mode,hand,tree:navigation.snapshot(),viewport:{...v},stats:{...stats}}),
     dispose(){if(disposed)return;endDrag();end();disposed=true;templateDraft?.close();unsubscribe?.();unsubscribeTools?.();unsubscribeLive?.();unsubscribeProjection?.();unsubscribeText?.();unsubscribeComments?.();unsubscribeLinked?.();linked?.close();linkedTitle.textContent="";linkedDetail.textContent="";commentPanel?.dispose();liveLabel?.dispose();textEditor?.dispose();textClient?.close();if(live)live.revoke();else if(tools)tools.revoke();else client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
+  };
+}
