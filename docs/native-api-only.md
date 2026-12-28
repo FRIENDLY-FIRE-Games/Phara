@@ -46,7 +46,7 @@ from the security of the deployed environment.
   Desktop CLI: use `phara login --no-browser`, paste the printed approval link
   in the selected server's native Account Settings CLI/API authorization form,
   confirm, then explicitly open the verified local CLI callback on that desktop.
-  For ordinary document, space and channel links, open a new native launcher tab and paste the full selected-server HTTPS link into “Открыть ссылку Phara”. Only exact known routes and bounded IDs are accepted; the current native tab identifier wins, and activation/CLI tokens are excluded. This does not register an OS deep-link protocol. Do not publish a GUI-less cutover until this and email recovery work in real
+  For ordinary document, space and channel links, open a new native launcher tab and paste the full selected-server HTTPS link into вЂњРћС‚РєСЂС‹С‚СЊ СЃСЃС‹Р»РєСѓ PharaвЂќ. Only exact known routes and bounded IDs are accepted; the current native tab identifier wins, and activation/CLI tokens are excluded. This does not register an OS deep-link protocol. Do not publish a GUI-less cutover until this and email recovery work in real
   signed clients. CLI/API token auth and MCP remain available.
 
 ## Android support and migration
@@ -77,8 +77,16 @@ GitHub-hosted Windows runner, checks the installed EXE/ASAR SHA against the buil
 validates all 23 packaged assets, launches the real installed app in a disposable
 profile, and exercises the existing two-peer synthetic HTTPS login, activation
 link, strict Origin/cookie/range/WSS, launcher and actual messenger send/render
-scenario. Only the exact temporary test CA is trusted on that disposable runner;
-no TLS verification is disabled, and the fixture certificate is removed.
+scenario. Only the exact freshly generated, short-lived, self-signed localhost
+leaf certificate is added to the existing CurrentUser Root store of that
+disposable hosted runner using Microsoft's documented
+[X509Store Add/Remove](https://learn.microsoft.com/dotnet/api/system.security.cryptography.x509certificates.x509store.open).
+The read-only inspection and mutation both match the exact thumbprint and
+SHA256 of the public DER; a pre-existing identical certificate is refused,
+post-add presence and post-remove absence are independently verified, and a
+store policy denial or bounded timeout fails the rehearsal. No TLS verification
+is disabled, no other trust store is modified, and only the owned fixture
+certificate is removed. Actual hosted store acceptance remains required.
 Windows NSIS does not have a production Authenticode certificate configured here:
 package integrity and updater RSA manifest signing are separate from Authenticode.
 
@@ -103,6 +111,48 @@ existing client migration, activation/recovery/CLI, and actual Android WebView
 on a supported device. Keep `PHARA_BUNDLED_UI_RELEASE=0` and API-only gates off
 until the appropriate acceptance is complete. A failed or skipped acceptance
 must never be reported as a successful installed-device test.
+## Separate hosted Windows acceptance increment (not a release)
+
+The latest actual installed Windows rehearsal at run **52091755502**,
+job **161072081168** (source `916ac7f`) verified the silent NSIS install and
+exact installed EXE/ASAR, then failed at the disposable current-user
+`certutil` import (exit 1). The earlier run **52083002856** timed out at the
+same certificate-import stage. PR #138 (`df9b1d7`) replaced that fixture-only
+operation with the exact current-user X509Store helper; its ordinary Windows
+CI passed, but the installed acceptance was skipped by the release workflow's
+PR guard. That is not a successful installed-client test.
+
+The dedicated PR branch `test/windows-installed-bundled-rehearsal` reuses the
+existing official GitHub-hosted Windows CI's exact ephemeral bundled installer
+and already installed pinned Playwright dependency. Only that same-repository
+PR on a GitHub-hosted runner runs the additional installed acceptance step.
+It verifies the same installed EXE/ASAR and asset manifest as the release
+rehearsal, then exercises the exact installed runtime against the two isolated
+synthetic TLS peers, normal certificate checks, session/cookie/Origin and
+negative cross-origin assertions. Only the exact disposable public certificate
+may enter current-user trust; the X509Store helper verifies and removes it.
+The same exact generated public certificate is the child-only Node extra CA
+for its Node HTTPS server-probe path; the packaged Electron/Chromium runtime
+launches without the unpackaged harness or a certificate-error override.
+Any policy denial, prompt timeout or missing trust remains a failure. No
+production signing key, upload, publish, actual user device or OS trust change
+outside the disposable runner. This gate still needs a real hosted run.
+
+Android remains independently blocked. PR #140's actual official API35
+provider job **161132802863** (run **52110705944**) proved two distinct
+WebView profile identities with WebView 124.0.6367.219, not TLS. Its signed
+APK rehearsal job **161132803495** (run **52110705962**) stopped before
+unsupported certificate insertion: the active nonempty Conscrypt APEX root
+store takes precedence over the system fallback. The prior API33 actual
+job **161074110561** had WebView 109.0.5414.123 and failed the TLS probe before
+any HTTP transport. Neither result authorizes a rerun with changed trust,
+APEX overlays, debug trust, a different unverified provider download or a
+different production service. An officially verified image/provider with
+both MULTI_PROFILE and a supported fixture trust path, or a separately
+approved non-production public-trusted HTTPS fixture, is required before
+the actual Android installed acceptance can pass. The stable signed rollout
+and API-only server switch remain off.
+
 ## Release and rollback gates
 
 1. Build the ordinary server transition image with web enabled; leave running

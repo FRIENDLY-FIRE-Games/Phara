@@ -87,3 +87,42 @@ jobs:
           node clients/desktop/verify-native-ui-package.cjs $archive
           if ($LASTEXITCODE -ne 0) { throw 'packaged native UI verification failed' }
           Get-FileHash $installer.FullName -Algorithm SHA256
+      - name: Install exact bundled Windows PR rehearsal package
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.ref == 'test/windows-installed-bundled-rehearsal' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          runner.environment == 'github-hosted'
+        timeout-minutes: 8
+        shell: pwsh
+        env:
+          PHARA_BUNDLED_UI: '1'
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:CI -ne 'true' -or $env:PHARA_BUNDLED_UI -ne '1') { throw 'hosted rehearsal only' }
+          $install = Join-Path $env:RUNNER_TEMP "phara-rehearsal-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path -LiteralPath $install) { throw 'unexpected existing rehearsal install directory' }
+          if ($install -match '\s') { throw 'NSIS rehearsal path must be unambiguous' }
+          $installer = (Resolve-Path clients/desktop/dist/Phara-Setup.exe).Path
+          Write-Host 'Starting exact silent NSIS installer.'
+          # Wait for the installer itself, not arbitrary descendants (Start-Process -Wait
+          # waits the whole Windows process tree). Keep a bounded, owned process handle.
+          $process = Start-Process -FilePath $installer -ArgumentList @('/S', "/D=$install") -PassThru
+          if (!$process.WaitForExit(120000)) {
+            $process.Kill()
+            throw 'rehearsal installer did not exit within 120s'
+          }
+          if ($process.ExitCode -ne 0) { throw "rehearsal installer failed (exit $($process.ExitCode))" }
+          Write-Host 'Silent NSIS installer exited successfully; verifying exact installed files.'
+          $exe = Join-Path $install 'Phara.exe'
+          $archive = Join-Path $install 'resources/app.asar'
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'installed app missing' }
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne (Get-FileHash clients/desktop/dist/win-unpacked/Phara.exe -Algorithm SHA256).Hash) { throw 'installed executable differs from exact build' }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne (Get-FileHash clients/desktop/dist/win-unpacked/resources/app.asar -Algorithm SHA256).Hash) { throw 'installed ASAR differs from exact build' }
+          node clients/desktop/verify-native-ui-package.cjs $archive
+          if ($LASTEXITCODE -ne 0) { throw 'installed bundle verification failed' }
+          Write-Host 'Installed bundle identity verified; using the existing pinned smoke-test dependency.'
+          if (!(Test-Path -LiteralPath 'deploy/load/node_modules/playwright-core/package.json' -PathType Leaf)) { throw 'pinned fixture browser dependency missing' }
+          $env:PHARA_SMOKE_PACKAGED_PATH = $exe
+          Write-Host 'Launching exact installed Windows runtime against synthetic TLS peers.'
+          node clients/desktop/api-only-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'installed bundled client acceptance failed' }
