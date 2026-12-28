@@ -46,10 +46,22 @@ TABLES = ('messenger_channels','messenger_channel_members','messenger_messages',
           'messenger_receipt_checkpoints','messenger_receipt_ranges','messenger_message_reactions',
           'messenger_message_hides','messenger_channel_pins','messenger_message_refs',
           'messenger_webhook_inbox')
-COUNTS = 'json_build_object(' + ','.join("'%s',(SELECT count(*) FROM %s)" % (t,t) for t in TABLES) + ')'
-META = "json_build_object('serverScope',(SELECT server_scope::text FROM messenger_platform_config WHERE singleton)," \
-       "'schema',(SELECT max(version) FROM messenger_schema_migrations),'postgresMajor',current_setting('server_version_num')::integer / 10000," \
-       "'capturedAt',clock_timestamp(),'counts'," + COUNTS + ')'
+# Retain the exact old M007 inventory for old authenticated recovery points.
+# M008 includes attachment row/byte counts from the SAME exported snapshot.
+ATTACHMENT_COUNTS = ('messenger_message_attachments','messenger_attachment_bytes')
+IMAGE_COUNTS = ('messenger_attachment_images','messenger_attachment_image_bytes')
+def meta_expression(schema):
+    require(type(schema) is int and schema>=7,'invalid messenger snapshot schema')
+    counts = ["'%s',(SELECT count(*) FROM %s)" % (t,t) for t in TABLES]
+    if schema>=8:
+        counts += ["'messenger_message_attachments',(SELECT count(*) FROM messenger_message_attachments)",
+                   "'messenger_attachment_bytes',(SELECT COALESCE(sum(size),0) FROM messenger_message_attachments)"]
+    if schema>=9:
+        counts += ["'messenger_attachment_images',(SELECT count(*) FROM messenger_message_attachments WHERE presentation='image')",
+                   "'messenger_attachment_image_bytes',(SELECT COALESCE(sum(size),0) FROM messenger_message_attachments WHERE presentation='image')"]
+    return "json_build_object('serverScope',(SELECT server_scope::text FROM messenger_platform_config WHERE singleton)," \
+           "'schema',(SELECT max(version) FROM messenger_schema_migrations),'postgresMajor',current_setting('server_version_num')::integer / 10000," \
+           "'capturedAt',clock_timestamp(),'counts',json_build_object("+','.join(counts)+'))'
 EMPTY = """SELECT NOT EXISTS (
  SELECT 1 FROM pg_namespace n WHERE n.nspname !~ '^pg_' AND n.nspname NOT IN ('public','information_schema')
  UNION ALL SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'
@@ -290,7 +302,14 @@ def metadata(value, scope):
     require(isinstance(value,dict) and value.get('serverScope') == scope and type(value.get('schema')) is int and value['schema']>=7 and
             type(value.get('postgresMajor')) is int and value['postgresMajor']>=17,'messenger scope/schema metadata mismatch')
     counts=value.get('counts')
-    require(isinstance(counts,dict) and set(counts)==set(TABLES) and all(type(n) is int and n>=0 for n in counts.values()),'invalid messenger inventory')
+    expected=set(TABLES)|(set(ATTACHMENT_COUNTS) if value['schema']>=8 else set())|(set(IMAGE_COUNTS) if value['schema']>=9 else set())
+    require(isinstance(counts,dict) and set(counts)==expected and all(type(n) is int and n>=0 for n in counts.values()),'invalid messenger inventory')
+    if value['schema']>=8:
+        require(counts['messenger_message_attachments']<=512 and counts['messenger_message_attachments']<=counts['messenger_attachment_bytes']<=32<<20,'messenger attachment inventory outside recovery bound')
+    if value['schema']>=9:
+        require(counts['messenger_attachment_images']<=counts['messenger_message_attachments'] and
+                counts['messenger_attachment_images']<=counts['messenger_attachment_image_bytes']<=counts['messenger_attachment_bytes'] and
+                (counts['messenger_attachment_images']!=0 or counts['messenger_attachment_image_bytes']==0),'messenger image inventory outside recovery bound')
     stamp=datetime.fromisoformat(value['capturedAt'])
     require(stamp.tzinfo is not None,'messenger snapshot timestamp missing timezone')
     return value
@@ -313,7 +332,12 @@ def marker_record(store, point, scope, key, size=None):
 def dump_snapshot(destination,scope):
     # Same exported PostgreSQL snapshot for metadata and entire custom dump.
     with common.process(common.PSQL,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,encoding='utf-8') as child:
-        child.stdin.write("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSELECT json_build_object('snapshot',pg_export_snapshot(),'meta',"+META+");\n")
+        child.stdin.write("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSELECT max(version) FROM messenger_schema_migrations;\n")
+        child.stdin.flush()
+        schema_text=child.stdout.readline().strip()
+        require(re.fullmatch(r'[0-9]{1,9}',schema_text),'could not read messenger snapshot schema')
+        schema=int(schema_text)
+        child.stdin.write("SELECT json_build_object('snapshot',pg_export_snapshot(),'meta',"+meta_expression(schema)+");\n")
         child.stdin.flush()
         line=child.stdout.readline()
         require(line,'could not export messenger snapshot')
@@ -416,7 +440,7 @@ def restore(store,scope,point,key):
         # Recheck empty target immediately before the single atomic DB restore.
         require(query(EMPTY)=='t','restore target is no longer empty')
         subprocess.run(['pg_restore','--no-password','--dbname=messenger','--single-transaction','--exit-on-error','--no-owner','--no-privileges',str(dump)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        restored=metadata(json.loads(query('SELECT '+META)),scope)
+        restored=metadata(json.loads(query('SELECT '+meta_expression(manifest['schema']))),scope)
         require(restored['schema']==manifest['schema'] and restored['counts']==manifest['counts'],'restored messenger inventory differs from manifest; do not activate')
     print(point)
 

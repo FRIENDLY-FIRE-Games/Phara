@@ -11,6 +11,9 @@ on:
       - 'web/src/settings-pages.ts'
       - 'web/src/voice-preferences-settings.ts'
       - 'web/voice-preferences-settings.test.mjs'
+      - 'web/src/profile-details-draft*'
+      - 'deploy/load/profile-details-draft.mjs'
+      - 'web/profile-details-draft.test.mjs'
       - 'web/src/account-chrome.ts'
       - 'web/src/appearance-*.ts'
       - 'web/src/person.ts'
@@ -65,3 +68,11 @@ jobs:
           PHARA_LOCAL_SYNTHETIC: '1'
           PHARA_SETTINGS_BUNDLE_ONLY: '0'
         run: node deploy/load/personal-settings-overlay.mjs
+
+      - name: Verify compiled profile-details draft through isolated injected API
+        shell: bash
+        timeout-minutes: 3
+        env:
+          PHARA_LOCAL_SYNTHETIC: '1'
+          PHARA_SETTINGS_BUNDLE_ONLY: '0'
+        run: node deploy/load/profile-details-draft.mjs

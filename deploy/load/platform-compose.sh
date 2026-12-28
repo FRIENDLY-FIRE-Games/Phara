@@ -2,7 +2,22 @@
 # Synthetic CI only. No live server credentials, DNS, production volumes or ports.
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${PHARA_PLATFORM_COMPOSE_FIXTURE:-}" == 1 ]]
-project=phara-platform-contract-ci
+# The exact production project/volume names are used only on an isolated
+# disposable hosted runner, after collision checks and without live data.
+[[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]]
+[[ -z "${DOCKER_HOST:-}" || "$DOCKER_HOST" == unix:///var/run/docker.sock ]]
+[[ -z "${DOCKER_CONTEXT:-}" || "$DOCKER_CONTEXT" == default ]]
+[[ "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" == unix:///var/run/docker.sock ]]
+project=phara
+[[ -z "$(docker container ls --all --filter label=com.docker.compose.project=phara --format '{{.ID}}')" && -z "$(docker volume ls -q --filter label=com.docker.compose.project=phara)" && -z "$(docker network ls -q --filter label=com.docker.compose.project=phara)" ]]
+for name in postgres-data app-data caddy-data caddy-config messenger-postgres-data messenger-attachment-space-probe; do if docker volume inspect "phara_$name" >/dev/null 2>&1; then exit 2;fi;done
+for name in default messenger-control messenger-data; do if docker network inspect "phara_$name" >/dev/null 2>&1; then exit 2;fi;done
+revision=$(git rev-parse HEAD)
+[[ "$revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+fixture_image="phara:$revision"
+fixture_image_id=$(docker image inspect --format '{{.Id}}' phara:ci)
+[[ "$fixture_image_id" =~ ^sha256:[0-9a-f]{64}$ && "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$fixture_image_id")" == "$revision" ]]
+if docker image inspect "$fixture_image" >/dev/null 2>&1; then exit 2;fi
 work="$(mktemp -d)"
 chmod 700 "$work"
 base=(docker compose --project-name "$project" -f compose.yaml)
@@ -13,6 +28,7 @@ cleanup(){
     "${overlay[@]}" logs --tail 40 platform messenger >&2 || true
   fi
   "${overlay[@]}" down -v --remove-orphans >/dev/null 2>&1 || "${base[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  if [[ "$(docker image inspect --format '{{.Id}}' "$fixture_image" 2>/dev/null || true)" == "$fixture_image_id" ]]; then docker image rm "$fixture_image" >/dev/null || code=1; fi
   rm -f -- "$work/ed25519.pem"
   rmdir -- "$work" || true
   exit "$code"
@@ -20,7 +36,8 @@ cleanup(){
 trap cleanup EXIT
 unset PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL
 unset PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_UNTIL
-export PHARA_IMAGE=phara:ci PHARA_SITE=http://127.0.0.1 PHARA_BASE_URL=http://127.0.0.1:19081
+docker image tag "$fixture_image_id" "$fixture_image"
+export PHARA_IMAGE="$fixture_image" PHARA_SITE=http://127.0.0.1 PHARA_BASE_URL=http://127.0.0.1:19081
 export PHARA_HTTP_PORT=19081 PHARA_HTTPS_PORT=19443 PHARA_BIND=127.0.0.1 PHARA_TASKS_ENABLED=1
 export POSTGRES_PASSWORD="$(openssl rand -hex 32)" PHARA_AUTH_KEY="$(openssl rand -base64 32)"
 export PHARA_PLATFORM_DB_PASSWORD="$(openssl rand -hex 32)"
@@ -38,6 +55,7 @@ export PHARA_PLATFORM_SCOPE="$("${base[@]}" run --rm --no-deps --entrypoint /usr
 [[ "$PHARA_PLATFORM_SCOPE" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
 "${overlay[@]}" config -q
 "${overlay[@]}" up -d --wait --wait-timeout 90
+timeout --signal=TERM --kill-after=5s 45s bash deploy/load/messenger-attachment-volume-preflight.sh
 origin=http://127.0.0.1:19081
 sql(){ "${overlay[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara -d phara -c "$1"; }
 msql(){ "${overlay[@]}" exec -T -e PGPASSWORD="$PHARA_MESSENGER_DB_PASSWORD" messenger-postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara_messenger -d messenger -c "$1"; }

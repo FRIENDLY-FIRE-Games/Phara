@@ -108,6 +108,9 @@ services:
       PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID: ${PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID:-}
       PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY: ${PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY:-}
       PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_UNTIL: ${PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_UNTIL:-}
+      PHARA_MESSENGER_ATTACHMENTS_ENABLED: ${PHARA_MESSENGER_ATTACHMENTS_ENABLED:-false}
+    volumes:
+      - messenger-attachment-space-probe:/run/phara-messenger-space:ro
     networks: [messenger-control, messenger-data]
     depends_on:
       messenger-migrate:
@@ -133,3 +136,4 @@ networks:
 
 volumes:
   messenger-postgres-data:
+  messenger-attachment-space-probe:

@@ -33,6 +33,9 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth/session", s.session)
 	mux.HandleFunc("GET "+ownCurrentSessionRoute, s.ownCurrentSessionMetadata)
 	s.registerProfiles(mux)
+	if s.profileDetailsEnabled {
+		s.registerProfileDetails(mux)
+	}
 	s.registerPlatformRegistry(mux)
 	s.registerEmojiPicker(mux)
 	mux.HandleFunc("GET /api/auth/admin/session-settings", s.getSessionSettings)
@@ -444,12 +447,20 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			identity = &profile
 		}
+		var profileDetailsScope string
+		if s.profileDetailsEnabled {
+			if err := s.db.QueryRow(r.Context(), `SELECT server_scope::text FROM phara_platform_config WHERE singleton`).Scan(&profileDetailsScope); err != nil {
+				internalError(w, err)
+				return
+			}
+		}
 		respond(w, http.StatusOK, struct {
 			browserSession
-			TasksEnabled bool            `json:"tasksEnabled"`
-			AccountID    int64           `json:"accountId"`
-			Profile      *accountProfile `json:"profile,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity})
+			TasksEnabled        bool            `json:"tasksEnabled"`
+			AccountID           int64           `json:"accountId"`
+			Profile             *accountProfile `json:"profile,omitempty"`
+			ProfileDetailsScope string          `json:"profileDetailsScope,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope})
 	}
 }
 

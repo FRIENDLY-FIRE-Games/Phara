@@ -1,5 +1,6 @@
 import type { Channel, Person, Preferences, Session } from "./model.js";
-export class MessengerError extends Error {constructor(readonly status:number,readonly code:string){super(code);}}
+import {ATTACHMENT_CAPABILITY,IMAGE_CAPABILITY,MAX_ATTACHMENT_BYTES} from "./attachment-model.js";
+export class MessengerError extends Error {constructor(readonly status:number,readonly code:string,readonly retryAfterSeconds?:number){super(code);}}
 const base="/api/messenger/v1";
 const safeId=(value:string)=>{if(!/^[A-Za-z0-9_-]{1,100}$/.test(value))throw new Error("Invalid channel ID");return value;};
 const accountId=(value:number)=>{if(!Number.isSafeInteger(value)||value<1)throw new Error("Invalid account ID");return String(value);};
@@ -10,17 +11,36 @@ export class MessengerAPI {
   private bound?:Session;private bindingGeneration=0;
   constructor(private readonly request:typeof fetch=(...args)=>fetch(...args)){}
   clear(){this.bound=undefined;this.bindingGeneration++;}
-  requestJSON<T>(route:string,method="GET",body?:unknown,signal?:AbortSignal):Promise<T>{return this.json<T>(route,method,body,signal,false);}
-  private async json<T>(route:string,method="GET",body?:unknown,signal?:AbortSignal,session=false):Promise<T>{
+  requestJSON<T>(route:string,method="GET",body?:unknown,signal?:AbortSignal,channelVersion?:number):Promise<T>{return this.json<T>(route,method,body,signal,false,channelVersion); }
+  private async json<T>(route:string,method="GET",body?:unknown,signal?:AbortSignal,session=false,channelVersion?:number):Promise<T>{
     if(!route.startsWith("/")||route.startsWith("//")||route.includes("\\")||route.includes("#"))throw new Error("Invalid messenger route");
     if(!new URL(base+route,"https://api.invalid").pathname.startsWith(base+"/"))throw new Error("Invalid messenger route");
     if(!session&&!this.bound)throw new MessengerError(401,"messenger-session");
+    const multipart=typeof FormData!=="undefined"&&body instanceof FormData;
+    if(multipart&&(method!=="POST"||!/^\/channels\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/messages$/.test(route)||!this.bound?.capabilities.includes(ATTACHMENT_CAPABILITY)))throw new MessengerError(503,"attachments-disabled");
+    if(multipart&&body.has("images")&&!this.bound?.capabilities.includes(IMAGE_CAPABILITY))throw new MessengerError(503,"attachment-images-disabled");
     const headers=new Headers({Accept:"application/json"});
-    if(body!==undefined)headers.set("Content-Type","application/json");
+    if(multipart){if(typeof channelVersion!=="number"||!Number.isSafeInteger(channelVersion)||channelVersion<1)throw Error("invalid-attachment-channel-version");headers.set("X-Phara-Channel-Version",String(channelVersion));}else if(channelVersion!==undefined)throw Error("unexpected-attachment-channel-version");
+    if(body!==undefined&&!multipart)headers.set("Content-Type","application/json");
     if(!session&&this.bound)headers.set("X-Phara-Account",accountId(this.bound.accountId));
-    const r=await this.request(base+route,{method,headers,credentials:"same-origin",cache:"no-store",redirect:"error",signal,body:body===undefined?undefined:JSON.stringify(body)});
-    if(!r.ok){let code="request";try{const error=await r.json();if(typeof error?.error==="string")code=error.error;}catch{/* No JSON response. */}throw new MessengerError(r.status,code);}
+    const r=await this.request(base+route,{method,headers,credentials:"same-origin",cache:"no-store",redirect:"error",signal,body:body===undefined?undefined:multipart?body:JSON.stringify(body)});
+    if(!r.ok){let code="request";try{const error=await r.json();if(typeof error?.error==="string")code=error.error;}catch{/* No JSON response. */}const retry=r.headers.get("Retry-After"),seconds=retry&&/^\d{1,3}$/.test(retry)?Math.min(300,Number(retry)):undefined;throw new MessengerError(r.status,code,seconds);}
     return r.status===204?undefined as T:await r.json() as T;
+  }
+  async downloadAttachment(channelId:string,messageId:string,attachmentId:string,expectedSize:number,signal?:AbortSignal):Promise<Blob>{
+    const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    if(![channelId,messageId,attachmentId].every(v=>uuid.test(v))||!Number.isSafeInteger(expectedSize)||expectedSize<1||expectedSize>MAX_ATTACHMENT_BYTES)throw Error("invalid-attachment");
+    const bound=this.bound,generation=this.bindingGeneration;if(!bound)throw new MessengerError(401,"messenger-session");
+    const route=base+"/channels/"+channelId+"/messages/"+messageId+"/attachments/"+attachmentId;
+    const r=await this.request(route,{method:"GET",headers:{Accept:"application/octet-stream","X-Phara-Account":accountId(bound.accountId)},credentials:"same-origin",cache:"no-store",redirect:"error",signal});
+    if(!r.ok){const retry=r.headers.get("Retry-After"),seconds=retry&&/^\d{1,3}$/.test(retry)?Math.min(300,Number(retry)):undefined;throw new MessengerError(r.status,"attachment-download",seconds);}
+    const length=r.headers.get("Content-Length");
+    if(r.headers.get("Content-Type")?.toLowerCase()!=="application/octet-stream"||length!==null&&length!==String(expectedSize)||!r.body){try{await r.body?.cancel();}catch{}throw Error("invalid-attachment-response");}
+    const reader=r.body.getReader(),bytes=new Uint8Array(expectedSize);let received=0;
+    try{for(;;){const {done,value}=await reader.read();if(done)break;if(!value||received+value.length>expectedSize)throw Error("invalid-attachment-size");bytes.set(value,received);received+=value.length;}}
+    finally{try{await reader.cancel();}catch{}reader.releaseLock();}
+    if(received!==expectedSize)throw Error("invalid-attachment-size");if(signal?.aborted)throw new DOMException("Aborted","AbortError");if(generation!==this.bindingGeneration||this.bound?.accountId!==bound.accountId||this.bound.serverScope!==bound.serverScope)throw new MessengerError(401,"attachment-scope-changed");
+    return new Blob([bytes],{type:"application/octet-stream"});
   }
   async session(signal?:AbortSignal):Promise<Session>{
     const generation=this.bindingGeneration;const s=await this.json<Session>("/session","GET",undefined,signal,true);

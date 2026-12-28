@@ -98,6 +98,13 @@ func run(ctx context.Context, args []string) error {
 	if err := accounts.SetUploadDiskReserve(reserve); err != nil {
 		return err
 	}
+	profileDetailsEnabled := envOr("PHARA_PROFILE_DETAILS_ENABLED", "0")
+	if profileDetailsEnabled != "0" && profileDetailsEnabled != "1" {
+		return errors.New("PHARA_PROFILE_DETAILS_ENABLED must be 0 or 1")
+	}
+	if profileDetailsEnabled == "1" {
+		accounts.EnableProfileDetails()
+	}
 	accounts.Register(handler)
 	accounts.RegisterClientReleases(handler, os.DirFS(envOr("PHARA_CLIENT_RELEASE_DIR", "client-releases")))
 	accounts.RegisterDocumentImages(handler, documentImages)
