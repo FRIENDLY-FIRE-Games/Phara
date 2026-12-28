@@ -20,7 +20,7 @@ func (s *Service) boardLiveHandler(enabled bool, board visualboard.Board, hub *v
 	return s.boardLiveHandlerWithAuthority(enabled, board, hub, nil)
 }
 func (s *Service) boardLiveHandlerWithAuthority(enabled bool, board visualboard.Board, hub *visualboard.Collaboration, authority *visualboard.RuntimeAuthority) http.Handler {
-	return visualboard.NewDraftLiveHTTP(visualboard.LiveHTTPConfig{Enabled: enabled, ReportHead: authority != nil, AllowRootCreate: authority != nil, Origin: s.origin, Board: board, Hub: hub, Now: s.now,
+	return visualboard.NewDraftLiveHTTP(visualboard.LiveHTTPConfig{Enabled: enabled, ReportHead: authority != nil, AllowRootCreate: authority != nil, AllowRootLabel: authority != nil, Origin: s.origin, Board: board, Hub: hub, Now: s.now,
 		Authorize: func(w http.ResponseWriter, r *http.Request) (visualboard.LiveIdentity, bool) {
 			account, ok := s.requireAccount(w, r)
 			if !ok {

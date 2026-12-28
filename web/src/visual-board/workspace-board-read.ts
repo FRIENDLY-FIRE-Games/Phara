@@ -4,7 +4,7 @@ import {LiveBoardClient,type LiveTransport} from "./live-client.js";
 import {CommentClient,type CommentTransport} from "./comment-client.js";
 import {mountWorkspaceBoardPolicy,type PolicyTransport} from "./workspace-board-policy.js";
 import {mountCanvasPrototype} from "./canvas-prototype.js";
-type Admission={scope:Scope;key:string;comments?:boolean;live?:boolean;rootCreate?:boolean;valid:()=>boolean};
+type Admission={scope:Scope;key:string;comments?:boolean;live?:boolean;rootCreate?:boolean;rootLabel?:boolean;valid:()=>boolean};
 type Read=(scope:Scope,q:SnapshotRequest,signal:AbortSignal)=>Promise<unknown>;
 export function mountWorkspaceBoardRead(host:HTMLElement,read:Read,presentation:PresentationTransport,extra?:{policy:PolicyTransport;comments:CommentTransport;live?:LiveTransport}){
  const button=document.createElement("button"),panel=document.createElement("section"),close=document.createElement("button"),surface=document.createElement("div"),status=document.createElement("output"),mode=document.createElement("button"),reconnect=document.createElement("button");
@@ -28,7 +28,7 @@ export function mountWorkspaceBoardRead(host:HTMLElement,read:Read,presentation:
    panel.hidden=false;status.textContent="Загрузка доски…";
    mode.hidden=!next.live||!extra?.live;mode.textContent=liveMode?"Просмотр и комментарии":"Совместный режим";
    if(liveMode&&next.live&&extra?.live){
-    const l=new LiveBoardClient(next.scope,(s,q,signal)=>read(s,q,AbortSignal.any([signal,current.signal,AbortSignal.timeout(5000)])),{request:(s,q,signal)=>extra.live!.request(s,q,AbortSignal.any([signal,current.signal]))},undefined,200,undefined,true,next.rootCreate===true);live=l;board=l.board;
+    const l=new LiveBoardClient(next.scope,(s,q,signal)=>read(s,q,AbortSignal.any([signal,current.signal,AbortSignal.timeout(5000)])),{request:(s,q,signal)=>extra.live!.request(s,q,AbortSignal.any([signal,current.signal]))},undefined,200,undefined,true,next.rootCreate===true,next.rootLabel===true);live=l;board=l.board;
     if(!await l.connect()||!alive()||!await l.verifyCurrent()||!alive())throw Error("live unavailable");
     const p=new PresentationProjection(l.board,(s,q,signal)=>presentation(s,q,AbortSignal.any([signal,current.signal,AbortSignal.timeout(5000)])));projection=p;
     if(!await p.refresh()||!alive()||!l.board.snapshot().scene)throw Error("live projection unavailable");

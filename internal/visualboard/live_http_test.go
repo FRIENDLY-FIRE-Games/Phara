@@ -475,3 +475,35 @@ func TestLiveRootCreateWire(t *testing.T) {
 		wantErr(t, e, ErrInvalid)
 	}
 }
+
+func TestLiveRootLabelWire(t *testing.T) {
+	raw := `{"action":"label","boardId":"10000000-0000-4000-8000-000000000001","generation":1,"clientId":"10000000-0000-4000-8000-000000000002","connection":"10000000-0000-4000-8000-000000000003","participant":1,"fence":4,"labelOperation":{"protocol":1,"boardId":"10000000-0000-4000-8000-000000000001","generation":1,"baseSeq":1,"clientId":"10000000-0000-4000-8000-000000000002","opId":"10000000-0000-4000-8000-000000000004","objectId":"10000000-0000-4000-8000-000000000005","expectedRevision":1,"label":"literal <img>"}}`
+	decode := func(s string) (liveWire, int) {
+		r := httptest.NewRequest("POST", "https://fixture.test/live", strings.NewReader(s))
+		r.Header.Set("Content-Type", "application/json")
+		return decodeLive(httptest.NewRecorder(), r)
+	}
+	w, status := decode(raw)
+	if status != 0 {
+		t.Fatal(status)
+	}
+	q, e := w.LabelOperation.domain()
+	wantErr(t, e, nil)
+	if q.Label != "literal <img>" {
+		t.Fatal(q)
+	}
+	for _, bad := range []string{strings.Replace(raw, `"label":"literal <img>"`, `"label":"literal <img>","color":"mint"`, 1), strings.Replace(raw, `"label":"literal <img>"`, `"label":"a","label":"b"`, 1)} {
+		_, status = decode(bad)
+		if status != 400 {
+			t.Fatal("unexpected label fields accepted", status)
+		}
+	}
+	for _, bad := range []string{strings.Replace(raw, `"label":"literal <img>"`, `"label":null`, 1), strings.Replace(raw, `"label":"literal <img>"`, `"label":"`+strings.Repeat("x", 501)+`"`, 1), strings.Replace(raw, `"label":"literal <img>"`, `"label":"bad\u0000"`, 1)} {
+		w, status = decode(bad)
+		if status != 0 {
+			t.Fatal(status)
+		}
+		_, e = w.LabelOperation.domain()
+		wantErr(t, e, ErrInvalid)
+	}
+}

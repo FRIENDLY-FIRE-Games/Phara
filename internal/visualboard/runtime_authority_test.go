@@ -17,6 +17,18 @@ func testHostedRuntimeAuthority(t *testing.T, ctx context.Context, pool *pgxpool
 	t.Helper()
 	_, e := pool.Exec(ctx, runtimeAuthorityDraftSchema)
 	wantErr(t, e, nil)
+	// Seed one current native root text with a non-default existing color using
+	// the canonical draft writer before runtime epoch activation (synthetic only).
+	seedPage, e := repo.ReadSnapshot(ctx, s, SnapshotRequest{Limit: 1})
+	wantErr(t, e, nil)
+	seedBoard := seedPage.Board
+	textID := testID(1190)
+	seedRoot := StructuralRequest{Operation: OperationIdentity{Protocol: 1, BoardID: seedBoard.ID, Generation: seedBoard.Generation, BaseSeq: seedBoard.Revision, ClientID: testID(1191), OpID: testID(1192)}, Changes: []StructuralChange{{Action: Created, ID: textID, Kind: Text, Geometry: Geometry{X: 20, Y: 20, Width: 100, Height: 50}}, {Action: Created, ID: testID(1195), Kind: Frame, Geometry: Geometry{X: 200, Y: 200, Width: 120, Height: 100}}, {Action: Created, ID: testID(1194), Kind: Text, ParentID: testID(1195), Geometry: Geometry{X: 5, Y: 5, Width: 50, Height: 30}}}}
+	seeded, e := repo.Apply(ctx, s, seedRoot)
+	wantErr(t, e, nil)
+	seedStyle := PresentationRequest{Operation: OperationIdentity{Protocol: 1, BoardID: seedBoard.ID, Generation: seedBoard.Generation, BaseSeq: seeded.Seq, ClientID: testID(1191), OpID: testID(1193)}, Changes: []PresentationChange{{Entity: LabelEntity, Action: Updated, ID: textID, Expected: 1, Label: &LabelStyle{ObjectID: textID, Label: "Existing literal", Color: Mint}}}}
+	_, e = repo.ApplyPresentation(ctx, s, seedStyle)
+	wantErr(t, e, nil)
 	authority, e := ClaimRuntimeAuthority(ctx, pool)
 	wantErr(t, e, nil)
 	if _, e = pool.Exec(ctx, `UPDATE phara_board_runtime_authority SET epoch=0 WHERE singleton`); e == nil {
@@ -249,5 +261,104 @@ func testHostedRuntimeAuthority(t *testing.T, ctx context.Context, pool *pgxpool
 		t.Fatal("root creation not atomic", roots)
 	}
 	t.Log("actual bounded current epoch root creation: CAS contention, exact receipt, tombstone/ancestor/revoke denial PASS")
+	// Literal root text CAS shares geometry lease and canonical receipt sequence.
+	_, e = pool.Exec(ctx, `UPDATE fixture_members SET role='editor' WHERE space_id=$1 AND account_id=$2`, first.scope.SpaceID, first.scope.AccountID)
+	wantErr(t, e, nil)
+	var labelObjects []Object
+	var nestedLabel ID
+	wantErr(t, pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		var e error
+		b, e = readBoard(ctx, tx, s.SpaceID, false)
+		if e != nil {
+			return e
+		}
+		m, e := readObjects(ctx, tx, b)
+		if e != nil {
+			return e
+		}
+		for _, o := range m {
+			labelObjects = append(labelObjects, o)
+			if o.ID == testID(1194) && o.ParentID != "" && o.Kind == Text {
+				nestedLabel = o.ID
+			}
+		}
+		return nil
+	}), nil)
+	a.Board = b
+	c.Board = b
+	label := LiveRootLabelRequest{Operation: OperationIdentity{Protocol: 1, BoardID: b.ID, Generation: b.Generation, BaseSeq: b.Revision, ClientID: a.ClientID, OpID: testID(1270)}, ObjectID: textID, ExpectedRevision: 2, Label: "Literal <img> \nCAS"}
+	_, e = nextBound.ApplyLiveRootLabel(ctx, s, label, auth(a, p, 0))
+	wantErr(t, e, ErrConflict)
+	labelGrant := mustAcquire(t, nextHub, a, p, 3, []ID{textID}, labelObjects)
+	_, e = nextHub.Acquire(c, q, 1, []ID{textID}, labelObjects)
+	wantErr(t, e, ErrConflict)
+	// Force actual storage failure; no partial receipt/revision/content/style change.
+	_, e = pool.Exec(ctx, `CREATE FUNCTION fixture_fail_live_label() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic label write failure'; END $$; CREATE TRIGGER fixture_fail_live_label BEFORE UPDATE ON phara_board_labels FOR EACH ROW EXECUTE FUNCTION fixture_fail_live_label();`)
+	wantErr(t, e, nil)
+	failed, e := nextBound.ApplyLiveRootLabel(ctx, s, label, auth(a, p, labelGrant.Fence))
+	if e == nil || !reflect.DeepEqual(failed, StructuralAck{}) {
+		t.Fatal("failed label write acknowledged")
+	}
+	var literal, color string
+	var labelRev int64
+	wantErr(t, pool.QueryRow(ctx, `SELECT l.label,l.color,o.revision FROM phara_board_labels l JOIN phara_board_objects o ON o.board_id=l.board_id AND o.id=l.object_id WHERE l.board_id=$1::uuid AND l.object_id=$2::uuid`, string(b.ID), string(textID)).Scan(&literal, &color, &labelRev), nil)
+	if literal != "Existing literal" || color != "mint" || labelRev != 2 {
+		t.Fatal("failed CAS altered existing label", literal, color, labelRev)
+	}
+	var failedRevision, failedReceipts int64
+	wantErr(t, pool.QueryRow(ctx, `SELECT revision,(SELECT count(*) FROM phara_board_operations WHERE board_id=$1::uuid AND op_id=$2::uuid) FROM phara_visual_boards WHERE id=$1::uuid`, string(b.ID), string(label.Operation.OpID)).Scan(&failedRevision, &failedReceipts), nil)
+	if failedRevision != b.Revision || failedReceipts != 0 {
+		t.Fatal("failed label left revision/receipt", failedRevision, failedReceipts)
+	}
+	_, e = pool.Exec(ctx, `DROP TRIGGER fixture_fail_live_label ON phara_board_labels`)
+	wantErr(t, e, nil)
+	labelAck, e := nextBound.ApplyLiveRootLabel(ctx, s, label, auth(a, p, labelGrant.Fence))
+	wantErr(t, e, nil)
+	if labelAck.Seq != b.Revision+1 {
+		t.Fatal(labelAck)
+	}
+	wantErr(t, nextHub.Release(a, p, 4, labelGrant.Fence), nil)
+	labelReplay, e := nextBound.ApplyLiveRootLabel(ctx, s, label, auth(a, p, 0))
+	wantErr(t, e, nil)
+	if !reflect.DeepEqual(labelReplay, labelAck) {
+		t.Fatal("label receipt mismatch")
+	}
+	changed := label
+	changed.Label = "different"
+	_, e = nextBound.ApplyLiveRootLabel(ctx, s, changed, auth(a, p, 0))
+	wantErr(t, e, ErrConflict)
+	staleLabel := label
+	staleLabel.Operation.OpID = testID(1271)
+	_, e = nextBound.ApplyLiveRootLabel(ctx, s, staleLabel, auth(a, p, 0))
+	wantErr(t, e, ErrConflict)
+	wantErr(t, pool.QueryRow(ctx, `SELECT l.label,l.color,o.revision FROM phara_board_labels l JOIN phara_board_objects o ON o.board_id=l.board_id AND o.id=l.object_id WHERE l.board_id=$1::uuid AND l.object_id=$2::uuid`, string(b.ID), string(textID)).Scan(&literal, &color, &labelRev), nil)
+	if literal != label.Label || color != "mint" || labelRev != 3 {
+		t.Fatal("literal CAS/color/revision mismatch", literal, color, labelRev)
+	}
+	shapeLabel := label
+	shapeLabel.ObjectID = coexist.Changes[0].ID
+	shapeLabel.ExpectedRevision = 1
+	shapeLabel.Operation.OpID = testID(1272)
+	shapeLabel.Operation.BaseSeq = labelAck.Seq
+	_, e = nextBound.ApplyLiveRootLabel(ctx, s, shapeLabel, auth(a, p, 0))
+	wantErr(t, e, ErrForbidden)
+	if nestedLabel == "" {
+		t.Fatal("missing nested native fixture")
+	}
+	nestedReq := shapeLabel
+	nestedReq.ObjectID = nestedLabel
+	nestedReq.Operation.OpID = testID(1273)
+	for _, o := range labelObjects {
+		if o.ID == nestedLabel {
+			nestedReq.ExpectedRevision = o.Revision
+		}
+	}
+	_, e = nextBound.ApplyLiveRootLabel(ctx, s, nestedReq, auth(a, p, 0))
+	wantErr(t, e, ErrForbidden)
+	_, e = pool.Exec(ctx, `UPDATE fixture_members SET role='reader' WHERE space_id=$1 AND account_id=$2`, s.SpaceID, s.AccountID)
+	wantErr(t, e, nil)
+	_, e = nextBound.ApplyLiveRootLabel(ctx, s, label, auth(a, p, 0))
+	wantErr(t, e, ErrForbidden)
+	t.Log("actual live root literal CAS: current lease, rollback, exact receipt, preserved color, nested/shape/revoked deny PASS")
 
 }

@@ -766,7 +766,7 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	sessionReq.AddCookie(&http.Cookie{Name: app.cookieName("phara_session"), Value: editorToken})
 	sessionResp := httptest.NewRecorder()
 	liveMux.ServeHTTP(sessionResp, sessionReq)
-	if sessionResp.Code != 200 || !strings.Contains(sessionResp.Body.String(), `"visualBoardLiveEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardRootCreateEnabled":true`) {
+	if sessionResp.Code != 200 || !strings.Contains(sessionResp.Body.String(), `"visualBoardLiveEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardRootCreateEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardRootLabelEnabled":true`) {
 		t.Fatal("live capability missing", sessionResp.Code)
 	}
 	mux.Handle("POST /api/spaces/{space}/board/live", liveMux)
@@ -786,13 +786,18 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	var x, y, width, height float64
 	var rev, receipts int
 	e = pool.QueryRow(ctx, `SELECT x,y,width,height,revision,(SELECT count(*) FROM phara_board_operations WHERE board_id=$1::uuid) FROM phara_board_objects WHERE board_id=$1::uuid AND id=$2::uuid`, string(bp.ID), string(workflow.FirstID)).Scan(&x, &y, &width, &height, &rev, &receipts)
-	if e != nil || x != 70 || y != 100 || width != 225 || height != 115 || rev != 3 || receipts != 7 {
+	if e != nil || x != 70 || y != 100 || width != 225 || height != 115 || rev != 3 || receipts != 9 {
 		t.Fatal("actual runtime geometry/receipt proof", x, y, width, height, rev, receipts, e)
 	}
 	var roots, kinds, labels, lines int
-	e = pool.QueryRow(ctx, `SELECT count(*),count(DISTINCT kind),(SELECT count(*) FROM phara_board_labels WHERE board_id=$1::uuid),(SELECT count(*) FROM phara_board_lines WHERE board_id=$1::uuid) FROM phara_board_objects WHERE board_id=$1::uuid AND parent_id IS NULL AND id<>$2::uuid AND revision=1 AND deleted_at IS NULL AND kind IN('frame','sticky','text','shape')`, string(bp.ID), string(workflow.FrameID)).Scan(&roots, &kinds, &labels, &lines)
-	if e != nil || roots != 4 || kinds != 4 || labels != 3 || lines != 1 {
-		t.Fatal("actual runtime fresh root creation / no presentation changes", roots, kinds, labels, lines, e)
+	e = pool.QueryRow(ctx, `SELECT count(*),count(DISTINCT kind),(SELECT count(*) FROM phara_board_labels WHERE board_id=$1::uuid),(SELECT count(*) FROM phara_board_lines WHERE board_id=$1::uuid) FROM phara_board_objects WHERE board_id=$1::uuid AND parent_id IS NULL AND id<>$2::uuid AND ((kind IN('frame','shape') AND revision=1) OR (kind IN('sticky','text') AND revision=2)) AND deleted_at IS NULL`, string(bp.ID), string(workflow.FrameID)).Scan(&roots, &kinds, &labels, &lines)
+	if e != nil || roots != 4 || kinds != 4 || labels != 5 || lines != 1 {
+		t.Fatal("actual runtime fresh roots / literal label counts", roots, kinds, labels, lines, e)
+	}
+	var literalCount int
+	e = pool.QueryRow(ctx, `SELECT count(*) FROM phara_board_labels l JOIN phara_board_objects o ON o.board_id=l.board_id AND o.id=l.object_id WHERE l.board_id=$1::uuid AND o.parent_id IS NULL AND o.revision=2 AND ((o.kind='sticky' AND l.label='Literal <img> & CAS' AND l.color='sand') OR (o.kind='text' AND l.label='Root native text CAS' AND l.color='slate'))`, string(bp.ID)).Scan(&literalCount)
+	if e != nil || literalCount != 2 {
+		t.Fatal("actual runtime literal label CAS proof", literalCount, e)
 	}
 
 }

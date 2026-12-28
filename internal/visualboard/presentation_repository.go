@@ -374,57 +374,66 @@ func (r *Repository) ApplyPresentation(ctx context.Context, scope Scope, req Pre
 				}
 			}
 		}
-		seq := b.Revision + 1
-		if _, e = tx.Exec(ctx, `INSERT INTO phara_board_operations(board_id,seq,generation,actor_id,client_id,op_id,request_sha256) VALUES($1::uuid,$2,$3,$4,$5::uuid,$6::uuid,$7)`, string(b.ID), seq, b.Generation, v.AccountID, string(op.ClientID), string(op.OpID), digest[:]); e != nil {
-			return e
-		}
-		// Update/delete line endpoints first, before deleting any anchored object.
-		for _, c := range req.Changes {
-			if c.Entity == LineEntity {
-				if e = writePresentationLine(ctx, tx, b, c); e != nil {
-					return e
-				}
-			}
-		}
-		for _, c := range req.Changes {
-			switch c.Entity {
-			case LabelEntity:
-				command, e := tx.Exec(ctx, `UPDATE phara_board_objects SET revision=$3 WHERE board_id=$1::uuid AND id=$2::uuid AND revision=$4 AND deleted_at IS NULL`, string(b.ID), string(c.ID), c.Expected+1, c.Expected)
-				if e != nil {
-					return e
-				}
-				if command.RowsAffected() != 1 {
-					return ErrConflict
-				}
-				if _, e = tx.Exec(ctx, `INSERT INTO phara_board_labels(board_id,object_id,label,color) VALUES($1::uuid,$2::uuid,$3,$4) ON CONFLICT(board_id,object_id) DO UPDATE SET label=EXCLUDED.label,color=EXCLUDED.color`, string(b.ID), string(c.ID), c.Label.Label, string(c.Label.Color)); e != nil {
-					return e
-				}
-			case ObjectEntity:
-				if _, e = tx.Exec(ctx, `DELETE FROM phara_board_labels WHERE board_id=$1::uuid AND object_id=$2::uuid`, string(b.ID), string(c.ID)); e != nil {
-					return e
-				}
-				command, e := tx.Exec(ctx, `UPDATE phara_board_objects SET deleted_at=now(),revision=$3 WHERE board_id=$1::uuid AND id=$2::uuid AND revision=$4 AND deleted_at IS NULL`, string(b.ID), string(c.ID), c.Expected+1, c.Expected)
-				if e != nil {
-					return e
-				}
-				if command.RowsAffected() != 1 {
-					return ErrConflict
-				}
-			}
-		}
-		results := make([]TargetResult, 0, len(req.Changes))
-		for i, c := range req.Changes {
-			if _, e = tx.Exec(ctx, `INSERT INTO phara_board_operation_targets(board_id,seq,position,object_id,object_revision,action) VALUES($1::uuid,$2,$3,$4::uuid,$5,$6)`, string(b.ID), seq, i+1, string(c.ID), c.Expected+1, string(c.Action)); e != nil {
-				return e
-			}
-			results = append(results, TargetResult{ID: c.ID, Revision: c.Expected + 1, Action: c.Action})
-		}
-		ack = StructuralAck{OpID: op.OpID, Generation: op.Generation, Seq: seq, Targets: results}
-		return nil
+		ack, e = writePresentationDecision(ctx, tx, b, v, req, digest)
+		return e
 	})
 	if e != nil {
 		return StructuralAck{}, e
 	}
+	return ack, nil
+}
+
+// Shared canonical presentation persistence, called only after the caller has
+// locked the scope/board and validated the complete prospective presentation.
+func writePresentationDecision(ctx context.Context, tx pgx.Tx, b Board, v Viewer, req PresentationRequest, digest RequestHash) (StructuralAck, error) {
+	op := req.Operation
+	var e error
+	seq := b.Revision + 1
+	if _, e = tx.Exec(ctx, `INSERT INTO phara_board_operations(board_id,seq,generation,actor_id,client_id,op_id,request_sha256) VALUES($1::uuid,$2,$3,$4,$5::uuid,$6::uuid,$7)`, string(b.ID), seq, b.Generation, v.AccountID, string(op.ClientID), string(op.OpID), digest[:]); e != nil {
+		return StructuralAck{}, e
+	}
+	// Update/delete line endpoints first, before deleting any anchored object.
+	for _, c := range req.Changes {
+		if c.Entity == LineEntity {
+			if e = writePresentationLine(ctx, tx, b, c); e != nil {
+				return StructuralAck{}, e
+			}
+		}
+	}
+	for _, c := range req.Changes {
+		switch c.Entity {
+		case LabelEntity:
+			command, e := tx.Exec(ctx, `UPDATE phara_board_objects SET revision=$3 WHERE board_id=$1::uuid AND id=$2::uuid AND revision=$4 AND deleted_at IS NULL`, string(b.ID), string(c.ID), c.Expected+1, c.Expected)
+			if e != nil {
+				return StructuralAck{}, e
+			}
+			if command.RowsAffected() != 1 {
+				return StructuralAck{}, ErrConflict
+			}
+			if _, e = tx.Exec(ctx, `INSERT INTO phara_board_labels(board_id,object_id,label,color) VALUES($1::uuid,$2::uuid,$3,$4) ON CONFLICT(board_id,object_id) DO UPDATE SET label=EXCLUDED.label,color=EXCLUDED.color`, string(b.ID), string(c.ID), c.Label.Label, string(c.Label.Color)); e != nil {
+				return StructuralAck{}, e
+			}
+		case ObjectEntity:
+			if _, e = tx.Exec(ctx, `DELETE FROM phara_board_labels WHERE board_id=$1::uuid AND object_id=$2::uuid`, string(b.ID), string(c.ID)); e != nil {
+				return StructuralAck{}, e
+			}
+			command, e := tx.Exec(ctx, `UPDATE phara_board_objects SET deleted_at=now(),revision=$3 WHERE board_id=$1::uuid AND id=$2::uuid AND revision=$4 AND deleted_at IS NULL`, string(b.ID), string(c.ID), c.Expected+1, c.Expected)
+			if e != nil {
+				return StructuralAck{}, e
+			}
+			if command.RowsAffected() != 1 {
+				return StructuralAck{}, ErrConflict
+			}
+		}
+	}
+	results := make([]TargetResult, 0, len(req.Changes))
+	for i, c := range req.Changes {
+		if _, e = tx.Exec(ctx, `INSERT INTO phara_board_operation_targets(board_id,seq,position,object_id,object_revision,action) VALUES($1::uuid,$2,$3,$4::uuid,$5,$6)`, string(b.ID), seq, i+1, string(c.ID), c.Expected+1, string(c.Action)); e != nil {
+			return StructuralAck{}, e
+		}
+		results = append(results, TargetResult{ID: c.ID, Revision: c.Expected + 1, Action: c.Action})
+	}
+	ack := StructuralAck{OpID: op.OpID, Generation: op.Generation, Seq: seq, Targets: results}
 	return ack, nil
 }
 func writePresentationLine(ctx context.Context, tx pgx.Tx, b Board, c PresentationChange) error {

@@ -473,7 +473,8 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 			VisualBoardCommentsEnabled   bool            `json:"visualBoardCommentsEnabled,omitempty"`
 			VisualBoardLiveEnabled       bool            `json:"visualBoardLiveEnabled,omitempty"`
 			VisualBoardRootCreateEnabled bool            `json:"visualBoardRootCreateEnabled,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil})
+			VisualBoardRootLabelEnabled  bool            `json:"visualBoardRootLabelEnabled,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil})
 	}
 }
 
