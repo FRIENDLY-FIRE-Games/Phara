@@ -11,8 +11,8 @@ import {installLiveAccountPanels} from "./live-account-panels.js";
 import {setupDeviceShortcutSettings} from "./device-shortcut-settings.js";
 import {mountLiveAccountOverlay} from "./live-account-overlay.js";
 import type { AccountProfile } from "./person.js";
-import {workspaceRefreshFence,refreshAuthorizedWorkspace,accessFailure,spaceSelectionView,sessionRevalidationQueue,changedVerifiedAccount,type WorkspaceAuthority} from "./workspace-refresh.js";
-import { workspaceSession, type WorkspaceLocation } from "./workspace-session.js";
+import {workspaceRefreshFence,refreshAuthorizedWorkspace,sameWorkspaceAuthority,accessFailure,spaceSelectionView,sessionRevalidationQueue,changedVerifiedAccount,type WorkspaceAuthority} from "./workspace-refresh.js";
+import { workspaceSession, workspaceViewMemory, rememberedSpaceView, type WorkspaceLocation } from "./workspace-session.js";
 import { Library } from "./library.js";
 import { documentLocation, spaceLocation, type DocumentLocation } from "./document-media.js";
 import { setupDocumentSearch } from "./document-search.js";
@@ -101,6 +101,9 @@ type SpaceView = { admin: boolean; email: string; accountId?:number; request: nu
 let spaceView: SpaceView | undefined;
 let navigationSelection = 0;
 const mountedRefresh=workspaceRefreshFence();
+const spaceViewMemory=workspaceViewMemory();
+let displayedSpaceView:{authority:WorkspaceAuthority;view:View}|undefined;
+let pendingSpaceDocumentRestore:WorkspaceAuthority|undefined;
 let tasksEnabled = false;
 const roleLabels = { "": "Без доступа", reader: "Читатель", editor: "Редактор" };
 type Team = { id: number; name: string; canManage: boolean };
@@ -132,6 +135,7 @@ function show(view: HTMLElement) {
   taskNotifications.setSignedIn(view === account);
   if (view !== account) {
     sessionEpoch++;
+    spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
     mountedRefresh.cancel();
     cancelSessionChecks();
     confirmedAccount = undefined; profileDetailsScope = undefined;
@@ -224,6 +228,7 @@ window.addEventListener("phara-open-rich-task",event=>{
 const clientUpdates = setupClientUpdates(api, prepareCurrentTab);
 const returnMessenger = document.querySelector<HTMLButtonElement>("#return-messenger")!;
 const workspace = setupWorkspaceView(view => {
+  trackDisplayedSpaceView(view);
   if(view==="system-console"||consoleRequested()){const url=new URL(location.href);writeServiceRoute(url,view==="system-console"?"system-console":view==="launcher"?"launcher":"workspace");history.replaceState(history.state,"",url);}
   nativeShell.setService(view === "launcher" || view === "system-console" ? view : "workspace");
   returnMessenger.hidden = !hasMessengerReturn(location.search) || !["profile","account-settings","appearance","system-console"].includes(view);
@@ -339,6 +344,7 @@ function clearPrivateRoute() {
   history.replaceState(null, "", url);
 }
 function forgetWorkspace() {
+  spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
   sessionCache.clear(confirmedAccount);
   clearPrivateRoute();
 }
@@ -398,7 +404,38 @@ const sessionCache = workspaceSession(nativeShell.available);
 const skeletonTitles = { launcher: "Приложения", overview: "Обзор", documents: "Документы", tasks: "Задачи", notifications: "Уведомления", search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы", profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид", "system-console": "Настройки" };
 const cachedView = sessionCache.hint();
 if (cachedView) document.querySelector<HTMLElement>("#boot-title")!.textContent = skeletonTitles[cachedView];
+function rememberSpaceLocation(authority:WorkspaceAuthority,view:View) {
+  const state=spaceView,current=state&&mountedAuthority(state);
+  if(!state||!current||!sameWorkspaceAuthority(authority,current)||restoringWorkspace||!rememberedSpaceView(view)||!state.role)return;
+  if(view==="documents"&&pendingSpaceDocumentRestore&&sameWorkspaceAuthority(authority,pendingSpaceDocumentRestore))return;
+  const value:WorkspaceLocation={view,space:Number(authority.space)};
+  if(view==="documents")Object.assign(value,library.location());
+  if(view==="tasks")value.tasks=tasks.location();
+  spaceViewMemory.save(authority,state.role,value);
+}
+function trackDisplayedSpaceView(view:View) {
+  const authority=spaceView&&mountedAuthority(spaceView);
+  // The view callback runs before deactivating the previous task/library view.
+  // Never associate a previous module with a newly loaded space/request.
+  if(displayedSpaceView&&authority&&sameWorkspaceAuthority(displayedSpaceView.authority,authority))rememberSpaceLocation(authority,displayedSpaceView.view);
+  displayedSpaceView=authority&&rememberedSpaceView(view)?{authority,view}:undefined;
+}
+function rememberCurrentSpaceView() {
+  const authority=spaceView&&mountedAuthority(spaceView),view=account.dataset.activeView as View;
+  if(!authority||!rememberedSpaceView(view)||restoringWorkspace)return;
+  if(displayedSpaceView&&!sameWorkspaceAuthority(displayedSpaceView.authority,authority))return;
+  displayedSpaceView={authority,view};rememberSpaceLocation(authority,view);
+}
+function forgetSpaceView(id:string) {
+  if(confirmedAccount)spaceViewMemory.forget({accountId:confirmedAccount,origin:location.origin,epoch:sessionEpoch},Number(id));
+  if(displayedSpaceView?.authority.space===id)displayedSpaceView=undefined;
+  if(pendingSpaceDocumentRestore?.space===id)pendingSpaceDocumentRestore=undefined;
+}
+function pruneSpaceViews(spaces:readonly Space[]) {
+  if(verifiedSession&&confirmedAccount)spaceViewMemory.prune({accountId:confirmedAccount,origin:location.origin,epoch:sessionEpoch},spaces);
+}
 function rememberWorkspace() {
+  rememberCurrentSpaceView();
   if (!confirmedAccount || restoringWorkspace || account.hidden || !spaceView) return;
   const view = account.dataset.activeView as WorkspaceLocation["view"];
   const space = view === "launcher" || view === "system-console" ? undefined : Number(spaceView.loaded ?? spaceView.selected) || undefined;
@@ -426,7 +463,7 @@ function rememberWorkspace() {
 window.addEventListener("focus", () => void revalidateSession());
 window.addEventListener("online", () => { if (!bootShell.hidden) void start(); else void revalidateSession(); });
 window.addEventListener("pagehide", event => {
-  profileDetails.clear();mountedRefresh.cancel();cancelSessionChecks();rememberWorkspace();
+  profileDetails.clear();mountedRefresh.cancel();cancelSessionChecks();rememberWorkspace();spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
   // BFCache retains a live DOM. Never flash the prior user's private view on
   // a back/forward navigation before the cookie is validated again.
   if (event.persisted && verifiedSession) { account.hidden = true; bootShell.hidden = false; }
@@ -574,7 +611,7 @@ async function loadSpaces(state: SpaceView, preferred?: number, link?: DocumentL
   const request=state.request;
   const [spaces, recent] = await Promise.all([api<Space[]>("/api/spaces"), spaceNavigation.preferredSpace()]);
   if (spaceView !== state||state.request!==request) return;
-  state.spaces=spaces;
+  state.spaces=spaces;pruneSpaceViews(spaces);
   settingsPages.consoleMetric("spaces",spaces.length);spaceSelect.replaceChildren(...spaces.map(space => new Option(space.name, String(space.id))));
   const candidate = preferred ?? recent;
   if (chooseSpace) spaceSelect.value = "";
@@ -676,10 +713,12 @@ function applySpaceDetail(state:SpaceView,detail:SpaceDetail,preferredTeam="",wa
 function validSpaceSummary(space:Space){return !!space&&Number.isSafeInteger(space.id)&&space.id>0&&typeof space.name==="string"&&typeof space.emoji==="string"&&["","reader","editor"].includes(space.role)&&typeof space.canManage==="boolean";}
 function validSpaceDetail(detail:SpaceDetail,id:string){const settings=detail?.settings;return validSpaceSummary(detail)&&String(detail.id)===id&&typeof detail.timeZone==="string"&&detail.canManage===Boolean(settings)&&(!settings||typeof settings.ownerEmail==="string"&&Array.isArray(settings.domains)&&settings.domains.every(v=>typeof v==="string")&&Array.isArray(settings.teams)&&settings.teams.every(t=>Number.isSafeInteger(t.id)&&t.id>0&&typeof t.name==="string"&&["","reader","editor"].includes(t.role)));}
 function setWarmSpaces(state:SpaceView,spaces:Space[]){
+  pruneSpaceViews(spaces);
   if(JSON.stringify(state.spaces)===JSON.stringify(spaces))return;
   state.spaces=spaces;const id=spaceSelect.value;spaceSelect.replaceChildren(...spaces.map(space=>new Option(space.name,String(space.id))));spaceSelect.value=id;spaceNavigation.setSpaces(spaces);
 }
 function revokeMountedSpace(state:SpaceView,id:string){
+  forgetSpaceView(id);
   mountedRefresh.cancel();state.request++;navigationSelection++;library.revokeAuthority();clearMountedSpace(state);
   state.selected=undefined;settingsPages.consoleMetric("spaces",undefined);setWarmSpaces(state,(state.spaces??[]).filter(s=>String(s.id)!==id));spaceSelect.value="";spaceNavigation.selected();
   if(["overview","documents","tasks","settings","search"].includes(account.dataset.activeView??""))workspace.open("spaces-directory");
@@ -694,6 +733,7 @@ async function refreshMountedSpace(state:SpaceView,preferredTeam="",explicitSett
       if(!validSpaceDetail(detail,id)){authorized=false;revokeMountedSpace(state,id);return false;}
       if(!detail.role&&!detail.settings){authorized=false;revokeMountedSpace(state,id);return false;}
       if(detail.role!==state.role||Boolean(detail.settings)!==Boolean(state.settings)){
+        forgetSpaceView(id);
         // Clear all data belonging to the former privilege before mounting the
         // newly authorized scope, without waiting for any secondary response.
         mountedRefresh.cancel();state.request++;navigationSelection++;if(state.role==="editor"&&detail.role!=="editor")library.revokeAuthority();clearMountedSpace(state);setWarmSpaces(state,(state.spaces??[]).map(space=>String(space.id)===id?{id:detail.id,name:detail.name,emoji:detail.emoji,role:detail.role,canManage:detail.canManage}:space));applySpaceDetail(state,detail,preferredTeam);
@@ -727,34 +767,63 @@ async function loadSpace(state: SpaceView, preferredTeam = "", link?: DocumentLo
   try{
     const detail=await api<SpaceDetail>(`/api/spaces/${id}`);
     if(spaceView!==state||request!==state.request)return;
-    if(!validSpaceDetail(detail,id))throw new Error("invalid-space-detail");
+    if(!validSpaceDetail(detail,id)){forgetSpaceView(id);throw new Error("invalid-space-detail");}
+    if(!detail.role&&!detail.settings){revokeMountedSpace(state,id);return;}
+    if(!detail.role)forgetSpaceView(id);
     applySpaceDetail(state,detail,preferredTeam);
     if(link&&detail.role)await library.follow(link.documentId,link.mention);
     return Boolean(detail.role);
-  }catch(error){if(spaceView===state&&request===state.request){spaceNavigation.selected();settingsPages.setSpace(false);showError(error,"Не удалось открыть пространство.");}}
+  }catch(error){if(spaceView===state&&request===state.request){const status=accessFailure(error);if(status===403||status===404){revokeMountedSpace(state,id);return;}if(status)forgetSpaceView(id);spaceNavigation.selected();settingsPages.setSpace(false);showError(error,"Не удалось открыть пространство.");}}
 }
 async function switchSpace(spaceID: number, view: View) {
   const state = spaceView;
   const id = String(spaceID);
   const selection = ++navigationSelection;
   if (!state || !Array.from(spaceSelect.options).some(option => option.value === id)) return;
+  rememberCurrentSpaceView();
+  const remembered=(authority:WorkspaceAuthority)=>{
+    // Only the generic space name navigation uses the remembered content view.
+    // Direct links, notifications, explicit settings and sidebar modules never do.
+    const value=view==="overview"?spaceViewMemory.load(authority,state.role):undefined;
+    return value?.view==="tasks"&&!tasksEnabled?undefined:value;
+  };
   if (state.selected === id && (state.loaded === id || state.settings)) {
-    const target=spaceSelectionView(view,state.role,Boolean(state.settings));
-    if(!target||!mountedAuthority(state))return;
+    const authority=mountedAuthority(state);if(!authority)return;
+    const target=spaceSelectionView(remembered(authority)?.view??view,state.role,Boolean(state.settings));
+    if(!target)return;
     spaceNavigation.visited(spaceID, true);
+    // The existing mounted view already owns its document/card/layout state.
     if(account.dataset.activeView!==target)workspace.open(target,true);
     void revalidateSession();return;
   }
   const request = state.request;
   if (!await library.canLeave() || state !== spaceView || oldSelection(selection, request, state)) return;
+  rememberCurrentSpaceView();
   spaceSelect.value = id;
   library.clear();
   await loadSpace(state);
-  if (state !== spaceView || selection !== navigationSelection || state.request !== request + 1 || !mountedAuthority(state)) return;
-  const target=spaceSelectionView(view,state.role,Boolean(state.settings));
-  if(target)workspace.open(target,true);
+  const authority=mountedAuthority(state);
+  if (state !== spaceView || selection !== navigationSelection || state.request !== request + 1 || !authority || authority.space!==id) return;
+  // The actual fresh space detail is applied before even reading the memory.
+  // Task/document IDs remain navigation intent; their own fresh fetches decide
+  // whether the selected object is accessible, never a cached content body.
+  const saved=remembered(authority),target=spaceSelectionView(saved?.view??view,state.role,Boolean(state.settings));
+  if(!target)return;
+  workspace.open(target,true);
+  // The initial selection was fenced above; subsequent same-space clicks
+  // retain this mounted request. A real scope/view change still cancels it.
+  const current=()=>{const now=spaceView===state&&mountedAuthority(state);return account.dataset.activeView===target&&!!now&&sameWorkspaceAuthority(authority,now);};
+  if(!saved||saved.view!==target||!current())return;
+  if(target==="documents"&&(saved.document||saved.folder)){
+    pendingSpaceDocumentRestore=authority;
+    try{
+      if(saved.document)await library.follow(saved.document,undefined,current);
+      else if(saved.folder)await library.restoreFolder(saved.folder,current);
+    }finally{
+      if(pendingSpaceDocumentRestore===authority){pendingSpaceDocumentRestore=undefined;if(current())rememberCurrentSpaceView();}
+    }
+  }else if(target==="tasks"&&saved.tasks)tasks.restoreLocation(saved.tasks);
 }
-
 function oldSelection(selection: number, request: number, state: SpaceView) {
   return selection !== navigationSelection || request !== state.request;
 }
