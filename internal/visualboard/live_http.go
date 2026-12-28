@@ -34,6 +34,7 @@ type LiveHTTPConfig struct {
 	Enabled         bool
 	AllowRootCreate bool
 	AllowRootLabel  bool
+	AllowRootDelete bool
 	ReportHead      bool // current durable scope/revision/access on presence only
 	Origin          string
 	Board           Board
@@ -142,16 +143,36 @@ func (o *liveWireLabelOperation) domain() (LiveRootLabelRequest, error) {
 	return q, q.Validate()
 }
 
+type liveWireDeleteOperation struct {
+	Protocol            *int `json:"protocol"`
+	BoardID             ID   `json:"boardId"`
+	Generation, BaseSeq *int64
+	ClientID            ID     `json:"clientId"`
+	OpID                ID     `json:"opId"`
+	ObjectID            ID     `json:"objectId"`
+	ExpectedRevision    *int64 `json:"expectedRevision"`
+	Confirm             *bool  `json:"confirm"`
+}
+
+func (o *liveWireDeleteOperation) domain() (LiveRootDeleteRequest, error) {
+	if o == nil || o.Protocol == nil || o.Generation == nil || o.BaseSeq == nil || o.ExpectedRevision == nil || o.Confirm == nil {
+		return LiveRootDeleteRequest{}, ErrInvalid
+	}
+	q := LiveRootDeleteRequest{Operation: OperationIdentity{Protocol: *o.Protocol, BoardID: o.BoardID, Generation: *o.Generation, BaseSeq: *o.BaseSeq, ClientID: o.ClientID, OpID: o.OpID}, ObjectID: o.ObjectID, ExpectedRevision: *o.ExpectedRevision, Confirm: *o.Confirm}
+	return q, q.Validate()
+}
+
 type liveWire struct {
-	LabelOperation          *liveWireLabelOperation `json:"labelOperation"`
-	PresenterCamera         *livePresenterCamera    `json:"camera"`
-	Presenter               *livePresenterUpdate    `json:"presenter"`
-	PresenterSession        uint64                  `json:"session"`
-	Action                  string                  `json:"action"`
-	BoardID                 ID                      `json:"boardId"`
-	Generation              int64                   `json:"generation"`
-	ClientID                ID                      `json:"clientId"`
-	Connection              ID                      `json:"connection"`
+	DeleteOperation         *liveWireDeleteOperation `json:"deleteOperation"`
+	LabelOperation          *liveWireLabelOperation  `json:"labelOperation"`
+	PresenterCamera         *livePresenterCamera     `json:"camera"`
+	Presenter               *livePresenterUpdate     `json:"presenter"`
+	PresenterSession        uint64                   `json:"session"`
+	Action                  string                   `json:"action"`
+	BoardID                 ID                       `json:"boardId"`
+	Generation              int64                    `json:"generation"`
+	ClientID                ID                       `json:"clientId"`
+	Connection              ID                       `json:"connection"`
 	Participant, Seq, Fence uint64
 	VotingRound             uint64      `json:"round"`
 	VotingChoice            ID          `json:"choice"`
@@ -181,7 +202,7 @@ type liveResult struct {
 	Presenter   *PresenterView        `json:"presenter,omitempty"`
 }
 
-var liveJSONKeys = map[string]bool{"labelOperation": true, "objectId": true, "label": true, "round": true, "choice": true, "choices": true, "action": true, "durationSeconds": true, "camera": true, "presenter": true, "session": true, "scale": true, "boardId": true, "generation": true, "clientId": true, "connection": true, "participant": true, "seq": true, "fence": true, "cursor": true, "selected": true, "targets": true, "operation": true, "protocol": true, "baseSeq": true, "opId": true, "operations": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
+var liveJSONKeys = map[string]bool{"deleteOperation": true, "confirm": true, "labelOperation": true, "objectId": true, "label": true, "round": true, "choice": true, "choices": true, "action": true, "durationSeconds": true, "camera": true, "presenter": true, "session": true, "scale": true, "boardId": true, "generation": true, "clientId": true, "connection": true, "participant": true, "seq": true, "fence": true, "cursor": true, "selected": true, "targets": true, "operation": true, "protocol": true, "baseSeq": true, "opId": true, "operations": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
 
 func liveJSONValue(d *json.Decoder, depth int) bool {
 	if depth > 9 {
@@ -304,6 +325,8 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		required = append(required, "operation")
 	case "label":
 		required = append(required, "fence", "labelOperation")
+	case "delete-root":
+		required = append(required, "fence", "deleteOperation")
 	default:
 		return out, 400
 	}
@@ -376,6 +399,10 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		}
 	case "timer-stop":
 		if !validSequence(out.Seq) {
+			return out, 400
+		}
+	case "delete-root":
+		if out.Fence > maxTransientSequence || out.DeleteOperation == nil {
 			return out, 400
 		}
 	case "label":
@@ -611,7 +638,22 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	admission := TransformAdmission{Session: sessionIdentity(identity.SessionKey), Connection: peer.connection, ClientID: peer.client, Participant: peer.participant, Fence: wire.Fence}
 	result := liveResult{OK: true}
-	if wire.Action == "label" {
+	if wire.Action == "delete-root" {
+		if !h.cfg.AllowRootDelete {
+			liveError(w, 404)
+			return
+		}
+		q, err := wire.DeleteOperation.domain()
+		if err != nil || q.Operation.BoardID != wire.BoardID || q.Operation.Generation != wire.Generation || q.Operation.ClientID != wire.ClientID {
+			liveError(w, 400)
+			return
+		}
+		ack, err := repo.ApplyLiveRootDelete(r.Context(), scope, q, admission)
+		e = err
+		if err == nil {
+			result.Ack = &ack
+		}
+	} else if wire.Action == "label" {
 		if !h.cfg.AllowRootLabel {
 			liveError(w, 404)
 			return

@@ -6,6 +6,7 @@ import type {BoardTextClient} from "./collaborative-text.js";
 import type {LinkedReferenceGate} from "./linked-reference.js";
 import type {PresentationProjection} from "./presentation-projection.js";
 import type {CommentClient} from "./comment-client.js";
+import {mountLiveRootDelete} from "./live-delete-panel.js";
 import {mountLiveRootLabel} from "./live-label-panel.js";
 import {mountBoardComments} from "./comment-panel.js";
 import {mountBoardTextEditor} from "./collaborative-text-editor.js";
@@ -109,6 +110,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   let cursor:Point|undefined;const publish=()=>live?.setPresence(cursor,state.selected);
   const textEditor=textClient?mountBoardTextEditor(stage,textClient):undefined;
   const liveLabel=live?.supportsRootLabel&&liveProjection?mountLiveRootLabel(top,stage,live,liveProjection,()=>state.selected):undefined;
+  const liveDelete=live?.supportsRootDelete&&liveProjection?mountLiveRootDelete(top,live,liveProjection,()=>state.selected):undefined;
   let placingComment=false;const commentPanel=comments?mountBoardComments(stage,comments,()=>{endDrag();end();placingComment=true;}):undefined;
   const unsubscribeComments=comments?.subscribe(v=>{commentButton.disabled=v.status==="revoked";if(v.status!=="ready"||!v.canComment)placingComment=false;});
   function syncTextLabel(){if(!textClient)return;const value=textClient.snapshot();if(matchingText(scene,client?.snapshot())&&value.status!=="revoked"&&value.status!=="conflict")labels.set(textClient.scope.objectId,textLabel(value.value,scene.get(textClient.scope.objectId)!.kind));else labels.delete(textClient.scope.objectId);}
@@ -158,7 +160,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
     stats={visible:culled.items.length,drawn:culled.items.length,tested:culled.testedObjects,visited:culled.visitedNodes};
     drawMinimap(miniCtx!,mini,map,state.camera,v,p);
     const status=`${Math.round(state.camera.scale*100)}% · Выбрано: ${state.selected.length}`;const display=tools?`${status} · ${tools.snapshot().status}${tools.snapshot().message?" · "+tools.snapshot().message:""}`:live?`${status} · ${client!.snapshot().status} · ${live.snapshot().status} · ${live.snapshot().lease}`:client?`${status} · ${client.snapshot().status}`:status;if(out.textContent!==display)out.textContent=display;
-    liveLabel?.update();surface.classList.toggle("is-panning",Boolean(state.pan||drag));surface.classList.toggle("is-hand",hand||space);updateList();
+    liveLabel?.update();liveDelete?.update();surface.classList.toggle("is-panning",Boolean(state.pan||drag));surface.classList.toggle("is-hand",hand||space);updateList();
   }
   function schedule(){if(!disposed&&!frame)frame=requestAnimationFrame(paint);}
   function inputFrame(event:MouseEvent):{point:Point;viewport:Viewport}|undefined{
@@ -178,7 +180,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   function localNavigation(){if(followSession!==undefined){followSession=undefined;updateControls();}}
   function syncPresenter(){const p=live?.snapshot().presenter;if(p&&followSession===p.session&&p.ownerParticipant!==live?.snapshot().participant&&client?.snapshot().status==="ready"&&!drag&&!state.pan){state={...state,camera:camera({x:p.camera.x,y:p.camera.y},p.camera.scale)};schedule();}}
   function refreshTemplates(){if(!templateDraft)return;const editable=client!.canEdit,plan=templateDraft.snapshot(),spec=builtInLayouts.find(t=>t.id===templateChoice.value);openTemplates.disabled=!editable;templatePreview.disabled=!editable;templateInsert.disabled=!editable||!plan;templateInfo.textContent=plan?`${plan.changes.length} blank native objects at this position. Insert to commit.`:(spec?.description??"")+" Geometry only; no labels or links.";if(!editable){templateDraft.cancel();templatePanel.hidden=true;}}
-  function updateControls(){refreshTemplates();liveLabel?.update();
+  function updateControls(){refreshTemplates();liveLabel?.update();liveDelete?.update();
     if(live){const view=live.snapshot(),vote=view.voting,available=view.status==="connected"&&client?.snapshot().status==="ready",canStart=!!available&&!!client?.canEdit&&!vote?.open;startVoting.hidden=!canStart;startVoting.disabled=view.votingBusy||state.selected.length<2||state.selected.length>16||!state.selected.every(id=>!!scene.get(id));stopVoting.hidden=!available||!vote?.open||vote.ownerParticipant!==view.participant||!client?.canEdit;stopVoting.disabled=view.votingBusy;voteChoice.hidden=locateVote.hidden=castVote.hidden=!available||!vote?.open;voteOutput.hidden=!available||!vote;voteArea.hidden=!available||(!canStart&&!vote);
       if(votingRound!==(vote?.round??0)){votingRound=vote?.round??0;voteChoice.replaceChildren(...(vote?.choices??[]).map((id,i)=>{const opt=element("option");opt.value=id;opt.textContent=(i+1)+". "+(scene.get(id)?label(scene.get(id)!):"Object unavailable");return opt;}));}
       const voted=!!vote?.ownChoice;if(vote?.ownChoice)voteChoice.value=vote.ownChoice;voteChoice.disabled=view.votingBusy||voted;castVote.disabled=view.votingBusy||voted||!scene.get(voteChoice.value);locateVote.disabled=!scene.get(voteChoice.value);const voteText=available&&vote?(vote.open?(voted?"Private vote recorded":"Private voting open · one vote"):(vote.results??[]).map((r,i)=>(i+1)+". "+(scene.get(r.choice)?label(scene.get(r.choice)!):"Object unavailable")+": "+r.count).join(" · ")):"";if(voteOutput.textContent!==voteText)voteOutput.textContent=voteText;}
@@ -278,6 +280,6 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   const observer=new ResizeObserver(schedule);observer.observe(stage);schedule();
   return {
     snapshot:()=>({camera:structuredClone(state.camera),selected:[...state.selected],pan:state.pan?.pointerId,drag:drag?.pointerId,dragGranted:!!drag?.granted,clientStatus:client?.snapshot().status,live:live?.snapshot(),tools:tools?.snapshot().status,selectedLine,mode,hand,tree:navigation.snapshot(),viewport:{...v},stats:{...stats}}),
-    dispose(){if(disposed)return;endDrag();end();disposed=true;templateDraft?.close();unsubscribe?.();unsubscribeTools?.();unsubscribeLive?.();unsubscribeProjection?.();unsubscribeText?.();unsubscribeComments?.();unsubscribeLinked?.();linked?.close();linkedTitle.textContent="";linkedDetail.textContent="";commentPanel?.dispose();liveLabel?.dispose();textEditor?.dispose();textClient?.close();if(live)live.revoke();else if(tools)tools.revoke();else client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
+    dispose(){if(disposed)return;endDrag();end();disposed=true;templateDraft?.close();unsubscribe?.();unsubscribeTools?.();unsubscribeLive?.();unsubscribeProjection?.();unsubscribeText?.();unsubscribeComments?.();unsubscribeLinked?.();linked?.close();linkedTitle.textContent="";linkedDetail.textContent="";commentPanel?.dispose();liveLabel?.dispose();liveDelete?.dispose();textEditor?.dispose();textClient?.close();if(live)live.revoke();else if(tools)tools.revoke();else client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
   };
 }

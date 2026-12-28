@@ -474,7 +474,8 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 			VisualBoardLiveEnabled       bool            `json:"visualBoardLiveEnabled,omitempty"`
 			VisualBoardRootCreateEnabled bool            `json:"visualBoardRootCreateEnabled,omitempty"`
 			VisualBoardRootLabelEnabled  bool            `json:"visualBoardRootLabelEnabled,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil})
+			VisualBoardRootDeleteEnabled bool            `json:"visualBoardRootDeleteEnabled,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil})
 	}
 }
 

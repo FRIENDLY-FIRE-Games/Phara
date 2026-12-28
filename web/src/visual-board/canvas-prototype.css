@@ -41,3 +41,5 @@
 .visual-board-workflow-chooser[hidden] {display:none;}
 .visual-board-workflow-chooser > div:first-child {display:flex;flex-wrap:wrap;gap:4px;}
 .visual-board-workflow-view {min-height:0;overflow:hidden;}
+
+.visual-board-root-delete-confirm{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px}.visual-board-root-delete-confirm[hidden]{display:none}

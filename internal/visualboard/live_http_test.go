@@ -507,3 +507,35 @@ func TestLiveRootLabelWire(t *testing.T) {
 		wantErr(t, e, ErrInvalid)
 	}
 }
+
+func TestLiveRootDeleteWire(t *testing.T) {
+	raw := `{"action":"delete-root","boardId":"10000000-0000-4000-8000-000000000001","generation":1,"clientId":"10000000-0000-4000-8000-000000000002","connection":"10000000-0000-4000-8000-000000000003","participant":1,"fence":4,"deleteOperation":{"protocol":1,"boardId":"10000000-0000-4000-8000-000000000001","generation":1,"baseSeq":1,"clientId":"10000000-0000-4000-8000-000000000002","opId":"10000000-0000-4000-8000-000000000004","objectId":"10000000-0000-4000-8000-000000000005","expectedRevision":1,"confirm":true}}`
+	decode := func(s string) (liveWire, int) {
+		r := httptest.NewRequest("POST", "https://fixture.test/live", strings.NewReader(s))
+		r.Header.Set("Content-Type", "application/json")
+		return decodeLive(httptest.NewRecorder(), r)
+	}
+	w, status := decode(raw)
+	if status != 0 {
+		t.Fatal(status)
+	}
+	q, e := w.DeleteOperation.domain()
+	wantErr(t, e, nil)
+	if !q.Confirm {
+		t.Fatal(q)
+	}
+	for _, bad := range []string{strings.Replace(raw, `"confirm":true`, `"confirm":true,"cascade":true`, 1), strings.Replace(raw, `"confirm":true`, `"confirm":true,"confirm":true`, 1)} {
+		_, status = decode(bad)
+		if status != 400 {
+			t.Fatal("delete cascade/duplicate allowed", status)
+		}
+	}
+	for _, bad := range []string{strings.Replace(raw, `"confirm":true`, `"confirm":false`, 1), strings.Replace(raw, `"confirm":true`, `"confirm":null`, 1)} {
+		w, status = decode(bad)
+		if status != 0 {
+			t.Fatal(status)
+		}
+		_, e = w.DeleteOperation.domain()
+		wantErr(t, e, ErrInvalid)
+	}
+}

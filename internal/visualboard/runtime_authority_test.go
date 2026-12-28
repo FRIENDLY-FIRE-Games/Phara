@@ -29,6 +29,7 @@ func testHostedRuntimeAuthority(t *testing.T, ctx context.Context, pool *pgxpool
 	seedStyle := PresentationRequest{Operation: OperationIdentity{Protocol: 1, BoardID: seedBoard.ID, Generation: seedBoard.Generation, BaseSeq: seeded.Seq, ClientID: testID(1191), OpID: testID(1193)}, Changes: []PresentationChange{{Entity: LabelEntity, Action: Updated, ID: textID, Expected: 1, Label: &LabelStyle{ObjectID: textID, Label: "Existing literal", Color: Mint}}}}
 	_, e = repo.ApplyPresentation(ctx, s, seedStyle)
 	wantErr(t, e, nil)
+	seedBlankRootDeleteFixtures(t, ctx, repo, s)
 	authority, e := ClaimRuntimeAuthority(ctx, pool)
 	wantErr(t, e, nil)
 	if _, e = pool.Exec(ctx, `UPDATE phara_board_runtime_authority SET epoch=0 WHERE singleton`); e == nil {
@@ -360,5 +361,6 @@ func testHostedRuntimeAuthority(t *testing.T, ctx context.Context, pool *pgxpool
 	_, e = nextBound.ApplyLiveRootLabel(ctx, s, label, auth(a, p, 0))
 	wantErr(t, e, ErrForbidden)
 	t.Log("actual live root literal CAS: current lease, rollback, exact receipt, preserved color, nested/shape/revoked deny PASS")
+	testHostedBlankRootDelete(t, ctx, pool, repo, nextBound, nextHub, s, other, a, c, p, q)
 
 }

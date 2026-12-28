@@ -12,6 +12,7 @@ export type LivePresenter=Readonly<{ownerParticipant:number;session:number;camer
 export type LiveTimer=Readonly<{ownerParticipant:number;durationSeconds:number;remainingMs:number}>;
 export type LiveVoting=Readonly<{ownerParticipant:number;round:number;choices:readonly string[];open:boolean;ownChoice?:string;results?:readonly Readonly<{choice:string;count:number}>[]}>;
 export type LiveView=Readonly<{status:LiveStatus;peers:readonly LivePeer[];lease:"none"|"acquiring"|"held";participant?:number;timer?:LiveTimer;timerBusy:boolean;presenter?:LivePresenter;presenterBusy:boolean;voting?:LiveVoting;votingBusy:boolean}>;
+type DeleteOperation=Readonly<{protocol:1;boardId:string;generation:number;baseSeq:number;clientId:string;opId:string;objectId:string;expectedRevision:number;confirm:true}>;
 type LabelOperation=Readonly<{protocol:1;boardId:string;generation:number;baseSeq:number;clientId:string;opId:string;objectId:string;expectedRevision:number;label:string}>;
 type Grant={fence:number;targets:readonly string[];deadline:number;epoch:number};
 const uuid=(v:unknown):v is string=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v)&&v!=="00000000-0000-0000-0000-000000000000";
@@ -47,10 +48,10 @@ export class LiveBoardClient{
  private active?:Grant;private acquiring=false;private leaseEpoch=0;private connectionEpoch=0;private stopped=false;private running=false;
  private seq=0;private presenceSeq=0;private desired:{cursor?:Point;selected:readonly string[]}={selected:[]};private dirty=true;private lastPresence=0;
  private readonly life=new AbortController();private tail:Promise<unknown>=Promise.resolve();private queued=0;private lastSent=-Infinity;private timer?:ReturnType<typeof setInterval>;
- private applying=false;private retrying=false;private creating=false;private labelPending?:LabelOperation;private labelOutcome:"idle"|"pending"|"uncertain"|"conflict"|"saved"="idle";private readonly newLabelID:()=>string;private nextReconcile=0;
+ private applying=false;private retrying=false;private creating=false;private labelPending?:LabelOperation;private labelOutcome:"idle"|"pending"|"uncertain"|"conflict"|"saved"="idle";private readonly newCommandID:()=>string;private deletePending?:DeleteOperation;private deleteOutcome:"idle"|"pending"|"uncertain"|"conflict"|"saved"="idle";private nextReconcile=0;
  private readonly listeners=new Set<(v:LiveView)=>void>();
- constructor(readonly scope:Scope,read:Transport["read"],private readonly transport:LiveTransport,newID:()=>string=()=>crypto.randomUUID(),pageSize=200,private readonly now=()=>performance.now(),private readonly reconcile=false,readonly supportsRootCreate=false,readonly supportsRootLabel=false){
-  const origin=new URL(scope.server);if(origin.protocol!=="https:"||origin.origin!==scope.server)throw Error("invalid live origin");this.newLabelID=newID;this.clientId=newID();if(!uuid(this.clientId))throw Error("invalid live client ID");let first=true;this.board=new StructuralBoardClient(scope,{read,apply:(s,r,a)=>this.applyWire(s,r,a)},()=>{if(first){first=false;return this.clientId;}return newID();},pageSize);this.scope=this.board.scope;
+ constructor(readonly scope:Scope,read:Transport["read"],private readonly transport:LiveTransport,newID:()=>string=()=>crypto.randomUUID(),pageSize=200,private readonly now=()=>performance.now(),private readonly reconcile=false,readonly supportsRootCreate=false,readonly supportsRootLabel=false,readonly supportsRootDelete=false){
+  const origin=new URL(scope.server);if(origin.protocol!=="https:"||origin.origin!==scope.server)throw Error("invalid live origin");this.newCommandID=newID;this.clientId=newID();if(!uuid(this.clientId))throw Error("invalid live client ID");let first=true;this.board=new StructuralBoardClient(scope,{read,apply:(s,r,a)=>this.applyWire(s,r,a)},()=>{if(first){first=false;return this.clientId;}return newID();},pageSize);this.scope=this.board.scope;
   this.board.subscribe(v=>{if(v.status==="revoked"||v.status==="denied")this.revoke();else if(v.board&&(this.generation!==undefined&&(v.board.id!==this.boardId||v.board.generation!==this.generation)))this.revoke();});
  }
  snapshot():LiveView{return Object.freeze({status:this.status,peers:this.peers,lease:this.acquiring?"acquiring":this.active?"held":"none",participant:this.participant,timer:this.currentTimer(),timerBusy:this.timerCommand,presenter:this.currentPresenter(),presenterBusy:this.presenterCommand,voting:this.currentVoting(),votingBusy:this.votingCommand});}
@@ -71,7 +72,7 @@ export class LiveBoardClient{
  async startTimer(seconds:number){if(this.timerCommand||this.status!=="connected"||!this.board.canEdit||this.currentTimer()||!number(seconds,10)||seconds>1800)return false;this.timerCommand=true;this.changed();const started=this.now();try{const raw=await this.send("timer-start",{seq:++this.seq,durationSeconds:seconds});if(!exact(raw,["ok","timer"])||raw.ok!==true)throw network();const timer=parseTimer(raw.timer);if(!timer||timer.ownerParticipant!==this.participant||timer.durationSeconds!==seconds)throw network();this.setTimer(timer,started);return true;}catch{return false;}finally{this.timerCommand=false;this.changed();}}
  async stopTimer(){if(this.timerCommand||this.status!=="connected"||this.currentTimer()?.ownerParticipant!==this.participant||!this.board.canEdit)return false;this.timerCommand=true;this.changed();try{const raw=await this.send("timer-stop",{seq:++this.seq});if(!exact(raw,["ok"])||raw.ok!==true)throw network();this.facilitator=undefined;return true;}catch{return false;}finally{this.timerCommand=false;this.changed();}}
  private changed(){const v=this.snapshot();for(const f of this.listeners){try{f(v);}catch{/* observers cannot grant leases */}}}
- get canStart(){return this.status==="connected"&&this.board.canEdit&&!this.acquiring&&!this.active&&!this.applying&&!this.labelPending;}
+ get canStart(){return this.status==="connected"&&this.board.canEdit&&!this.acquiring&&!this.active&&!this.applying&&!this.labelPending&&!this.deletePending;}
  get canCreate(){return this.supportsRootCreate&&this.canStart&&this.board.snapshot().objects.length<MAX_OBJECTS;}
  async createRoot(kind:"frame"|"sticky"|"text"|"shape",center:Point):Promise<string|undefined>{if(!this.canCreate)return;let change:Change;try{change=this.board.createAt(kind,center);}catch{return;}this.applying=true;this.creating=true;this.changed();try{return await this.board.apply([change])?change.id:undefined;}finally{this.creating=false;this.applying=false;this.changed();}}
  get hasLease(){return this.status==="connected"&&!!this.active&&this.now()<this.active.deadline;}
@@ -104,7 +105,7 @@ export class LiveBoardClient{
   const changedAccess=view.access&& (view.access.canEdit!==raw.canEdit||view.access.canComment!==raw.canComment);
   // An uncertain command must retain its exact identity; a revoked edit must
   // never allow the old receipt or pending local content to survive.
-  if(this.board.canRetry||this.labelPending){if(!raw.canEdit)this.revoke();return;}
+  if(this.board.canRetry||this.labelPending||this.deletePending){if(!raw.canEdit)this.revoke();return;}
   if(this.applying||view.status==="pending"||view.status==="loading")return;
   if(changedAccess||!view.board||raw.revision>view.board.revision||view.status==="conflict"||view.status==="invalid"||view.status==="uncertain"||view.status==="refresh-required"){
    if(!force&&!changedAccess&&this.now()<this.nextReconcile)return;
@@ -129,7 +130,7 @@ export class LiveBoardClient{
   const before=this.board.snapshot(),o=before.objects.find(o=>o.id===id);if(!this.canEditRootLabel(id)||!o||o.revision!==revision||!before.board||!validLabel(label))return false;
   if(!await this.beginTransform([id]))return false;const lease=this.active,current=this.board.snapshot();
   if(!lease||!this.hasLease||current!==before){this.cancelTransform();this.labelOutcome="conflict";this.changed();return false;}
-  const opId=this.newLabelID();if(!uuid(opId)){this.cancelTransform();return false;}
+  const opId=this.newCommandID();if(!uuid(opId)){this.cancelTransform();return false;}
   const op:LabelOperation={protocol:1,boardId:before.board.id,generation:before.board.generation,baseSeq:before.board.revision,clientId:this.clientId,opId,objectId:id,expectedRevision:revision,label};
   this.labelPending=op;this.applying=true;this.labelOutcome="pending";this.changed();try{return await this.sendRootLabel(op,lease.fence);}finally{this.applying=false;if(this.active?.fence===lease.fence){this.active=undefined;await this.releaseGrant(lease);}this.changed();}
  }
@@ -138,6 +139,22 @@ export class LiveBoardClient{
   const raw=await this.send("label",{fence,labelOperation:op});if(!exact(raw,["ok","ack"])||raw.ok!==true||!exact(raw.ack,["opId","generation","seq","targets"])||raw.ack.opId!==op.opId||raw.ack.generation!==op.generation||raw.ack.seq!==op.baseSeq+1||!Array.isArray(raw.ack.targets)||raw.ack.targets.length!==1||!exact(raw.ack.targets[0],["id","revision","action"])||raw.ack.targets[0].id!==op.objectId||raw.ack.targets[0].revision!==op.expectedRevision+1||raw.ack.targets[0].action!=="updated")throw network();
   this.labelPending=undefined;this.labelOutcome="saved";if(this.board.canRefresh)await this.board.load();return !this.stopped;
  }catch(e){if(this.stopped)return false;if(e instanceof BoardFailure&&e.kind==="conflict"){this.labelPending=undefined;this.labelOutcome="conflict";if(this.board.canRefresh)await this.board.load();}else this.labelOutcome="uncertain";return false;}}
+ // Explicit deletion of one blank root. No optimistic tombstone/content loss.
+ get deleteStatus(){return this.deleteOutcome;}
+ clearDeleteStatus(){if(!this.deletePending&&!this.applying){this.deleteOutcome="idle";this.changed();}}
+ get canRetryRootDelete(){return this.supportsRootDelete&&this.status==="connected"&&this.deleteOutcome==="uncertain"&&!!this.deletePending&&!this.applying&&this.board.canEdit;}
+ canDeleteRoot(id:string){const view=this.board.snapshot(),o=view.objects.find(o=>o.id===id);return this.supportsRootDelete&&this.canStart&&!!o&&!o.parentId&&["frame","sticky","text","shape"].includes(o.kind)&&!view.objects.some(child=>child.parentId===id);}
+ async deleteBlankRoot(id:string,revision:number,confirm:boolean):Promise<boolean>{
+  const before=this.board.snapshot(),o=before.objects.find(o=>o.id===id);if(!confirm||!this.canDeleteRoot(id)||!o||o.revision!==revision||!before.board)return false;
+  if(!await this.beginTransform([id]))return false;const lease=this.active,current=this.board.snapshot();if(!lease||!this.hasLease||current!==before){this.cancelTransform();this.deleteOutcome="conflict";this.changed();return false;}
+  const opId=this.newCommandID();if(!uuid(opId)){this.cancelTransform();return false;}
+  const op:DeleteOperation={protocol:1,boardId:before.board.id,generation:before.board.generation,baseSeq:before.board.revision,clientId:this.clientId,opId,objectId:id,expectedRevision:revision,confirm:true};this.deletePending=op;this.applying=true;this.deleteOutcome="pending";this.changed();try{return await this.sendRootDelete(op,lease.fence);}finally{this.applying=false;if(this.active?.fence===lease.fence){this.active=undefined;await this.releaseGrant(lease);}this.changed();}
+ }
+ async retryRootDelete(){if(!this.canRetryRootDelete)return false;const op=this.deletePending!;this.applying=true;this.deleteOutcome="pending";this.changed();try{return await this.sendRootDelete(op,0);}finally{this.applying=false;this.changed();}}
+ private async sendRootDelete(op:DeleteOperation,fence:number){try{
+  const raw=await this.send("delete-root",{fence,deleteOperation:op});if(!exact(raw,["ok","ack"])||raw.ok!==true||!exact(raw.ack,["opId","generation","seq","targets"])||raw.ack.opId!==op.opId||raw.ack.generation!==op.generation||raw.ack.seq!==op.baseSeq+1||!Array.isArray(raw.ack.targets)||raw.ack.targets.length!==1||!exact(raw.ack.targets[0],["id","revision","action"])||raw.ack.targets[0].id!==op.objectId||raw.ack.targets[0].revision!==op.expectedRevision+1||raw.ack.targets[0].action!=="deleted")throw network();
+  this.deletePending=undefined;this.deleteOutcome="saved";if(this.board.canRefresh)await this.board.load();return !this.stopped;
+ }catch(e){if(this.stopped)return false;if(e instanceof BoardFailure&&e.kind==="conflict"){this.deletePending=undefined;this.deleteOutcome="conflict";if(this.board.canRefresh)await this.board.load();}else this.deleteOutcome="uncertain";return false;}}
  async beginTransform(ids:readonly string[]):Promise<boolean>{
   if(!this.canStart)return false;let targets:readonly string[];try{targets=this.board.transformTargets(ids);}catch{return false;}const epoch=++this.leaseEpoch,connectionEpoch=this.connectionEpoch;this.acquiring=true;this.changed();const started=this.now();
   try{const raw=await this.send("acquire",{seq:++this.seq,targets}),g=this.grant(raw,targets,started);if(this.stopped||this.leaseEpoch!==epoch||this.status!=="connected"){if(!this.stopped)void this.releaseGrant(g);return false;}this.active=g;return true;}
@@ -154,5 +171,5 @@ export class LiveBoardClient{
   if(this.creating)throw conflict();const lease=this.active,fence=this.retrying?0:lease?.fence;if(fence===undefined||!this.retrying&&(!this.hasLease||!same(sorted(op.operations.map(c=>c.id)),lease!.targets)))throw conflict();const raw=await this.send("apply",{fence,operation:op},signal);if(!exact(raw,["ok","ack"])||raw.ok!==true)throw network();return raw.ack;
  }
  async disconnect(){if(this.stopped)return;try{if(this.status==="connected")await this.send("leave");}catch{/* lease expires server-side */}finally{this.revoke();}}
- revoke(){if(this.stopped)return;this.stopped=true;this.connectionEpoch++;this.status="revoked";this.life.abort();this.labelPending=undefined;this.labelOutcome="idle";this.active=undefined;this.acquiring=false;this.leaseEpoch++;this.peers=[];this.facilitator=undefined;this.setPresenter(undefined);this.setVoting(undefined);if(this.timer)clearInterval(this.timer);this.timer=undefined;this.board.revoke();this.changed();this.listeners.clear();}
+ revoke(){if(this.stopped)return;this.stopped=true;this.connectionEpoch++;this.status="revoked";this.life.abort();this.labelPending=undefined;this.labelOutcome="idle";this.deletePending=undefined;this.deleteOutcome="idle";this.active=undefined;this.acquiring=false;this.leaseEpoch++;this.peers=[];this.facilitator=undefined;this.setPresenter(undefined);this.setVoting(undefined);if(this.timer)clearInterval(this.timer);this.timer=undefined;this.board.revoke();this.changed();this.listeners.clear();}
 }

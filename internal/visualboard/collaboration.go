@@ -486,6 +486,22 @@ func (c *Collaboration) holdRootCreateParticipant(a CollaborationAdmission, id u
 	}
 	return c.mu.Unlock, nil
 }
+func (c *Collaboration) holdRootDelete(a CollaborationAdmission, id, fence uint64, op OperationIdentity, target TargetVersion, objects []Object) (func(), error) {
+	c.mu.Lock()
+	if e := c.checkTransformLocked(a, id, fence, op, []TargetVersion{target}, objects); e != nil {
+		c.mu.Unlock()
+		return nil, e
+	}
+	if c.voting != nil {
+		for _, choice := range c.voting.choices {
+			if choice == target.ID {
+				c.mu.Unlock()
+				return nil, ErrConflict
+			}
+		}
+	}
+	return c.mu.Unlock, nil
+}
 func (c *Collaboration) holdTransform(a CollaborationAdmission, id, fence uint64, op OperationIdentity, versions []TargetVersion, objects []Object) (func(), error) {
 	c.mu.Lock()
 	if err := c.checkTransformLocked(a, id, fence, op, versions, objects); err != nil {
