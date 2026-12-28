@@ -26,6 +26,7 @@ on:
       - 'deploy/load/visual-board-real-comments.mjs'
       - 'deploy/load/visual-board-real-references.mjs'
       - 'deploy/load/visual-board-real-status.mjs'
+      - 'deploy/load/visual-board-real-policy.mjs'
       - 'deploy/load/package.json'
       - 'deploy/load/package-lock.json'
       - 'deploy/load/self-hosted-go-cache.sh'

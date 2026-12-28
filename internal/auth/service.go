@@ -48,8 +48,9 @@ type Service struct {
 	diagnosticsMu       sync.Mutex
 	diagnosticsLimiter  peopleRateLimiter
 
-	profileDetailsEnabled  bool
-	visualBoardReadEnabled bool
+	profileDetailsEnabled      bool
+	visualBoardReadEnabled     bool
+	visualBoardCommentsEnabled bool
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.

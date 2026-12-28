@@ -601,7 +601,10 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	}
 	t.Log("actual workspace cookie / team scope / cross-space atomic transfer and revoke proof PASS")
 	// Independent real workspace-manager policy fixture, after existing
-	// source transfer checks. No policy handler registered on runtime mux.
+	// source transfer checks. Separate runtime gate is still OFF.
+	if app.EnableVisualBoardComments(ctx) == nil || app.visualBoardCommentsEnabled {
+		t.Fatal("missing comment/policy schema enabled runtime")
+	}
 	for _, name := range []string{"policy_history_schema_draft.sql", "comment_schema_draft.sql"} {
 		raw, e := os.ReadFile(filepath.Join("internal", "visualboard", "sql", name))
 		if e != nil {
@@ -609,6 +612,11 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 		}
 		run(string(raw))
 	}
+	if e = app.EnableVisualBoardComments(ctx); e != nil {
+		t.Fatal(e)
+	}
+	policyMux := http.NewServeMux()
+	app.Register(policyMux)
 	run(`INSERT INTO phara_spaces(name,owner_id) VALUES('Policy fixture',1); INSERT INTO phara_space_domains(space_id,domain) VALUES(3,'example.test'); INSERT INTO phara_space_teams(space_id,team_id,role) VALUES(3,1,'editor'),(3,2,'reader')`)
 	ownerRaw := make([]byte, 32)
 	ownerRaw[0] = 71
@@ -618,14 +626,14 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	editorToken := base64.RawURLEncoding.EncodeToString(editorRaw)
 	run(`INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES($1,1,now()+interval '1 hour',true),($2,2,now()+interval '1 hour',true)`, hashToken(ownerToken), hashToken(editorToken))
 	policyCall := func(method string, actor int, token string, body string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, server.URL+"/fixture/policy", strings.NewReader(body))
+		r := httptest.NewRequest(method, server.URL+"/api/spaces/3/board/policy", strings.NewReader(body))
 		r.SetPathValue("space", "3")
 		r.Header.Set("Origin", server.URL)
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-Phara-Account", fmt.Sprint(actor))
 		r.AddCookie(&http.Cookie{Name: app.cookieName("phara_session"), Value: token})
 		w := httptest.NewRecorder()
-		app.boardPolicyHandler(true).ServeHTTP(w, r)
+		policyMux.ServeHTTP(w, r)
 		return w
 	}
 	if w = policyCall("GET", 1, ownerToken, ""); w.Code != 404 {
@@ -662,8 +670,29 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	}
 	bp := boardPage.Board
 	actualComment := visualboard.CommentRequest{BoardID: bp.ID, Generation: bp.Generation, OpID: id("b20"), ThreadID: id("b21"), Action: "create", Anchor: &visualboard.CommentAnchor{Point: &visualboard.CommentPoint{X: 1, Y: 1}}, Body: "Synthetic permitted comment"}
-	if _, e = er.ApplyComment(ctx, editorScope, actualComment); e != nil {
-		t.Fatal("actual comment under policy", e)
+	commentCall := func(method, path, body string, actor int) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, server.URL+"/api/spaces/3/board/comments"+path, strings.NewReader(body))
+		r.Header.Set("Origin", server.URL)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Phara-Account", fmt.Sprint(actor))
+		r.AddCookie(&http.Cookie{Name: app.cookieName("phara_session"), Value: editorToken})
+		w := httptest.NewRecorder()
+		policyMux.ServeHTTP(w, r)
+		return w
+	}
+	commentBody := bodyFor(map[string]any{"boardId": actualComment.BoardID, "generation": actualComment.Generation, "opId": actualComment.OpID, "threadId": actualComment.ThreadID, "action": actualComment.Action, "expectedRevision": actualComment.ExpectedRevision, "anchor": actualComment.Anchor, "body": actualComment.Body})
+	if x := commentCall("POST", "", commentBody, 1); x.Code != 401 {
+		t.Fatal("wrong comment actor", x.Code)
+	}
+	if x := commentCall("POST", "", commentBody, 2); x.Code != 200 {
+		t.Fatal("actual registered comment", x.Code, x.Body.String())
+	}
+	if x := commentCall("POST", "", commentBody, 2); x.Code != 200 {
+		t.Fatal("actual registered comment retry", x.Code)
+	}
+	commentQuery := fmt.Sprintf("?boardId=%s&generation=%d&limit=1", bp.ID, bp.Generation)
+	if x := commentCall("GET", commentQuery, "", 2); x.Code != 200 {
+		t.Fatal("actual comment page", x.Code)
 	}
 	workflow := visualboard.WorkflowTemplateRequest{Operation: visualboard.OperationIdentity{Protocol: 1, BoardID: bp.ID, Generation: bp.Generation, BaseSeq: 0, ClientID: id("b22"), OpID: id("b23")}, FrameID: id("b24"), FirstID: id("b25"), SecondID: id("b26"), ArrowID: id("b27")}
 	if _, e = er.ApplyWorkflowTemplate(ctx, editorScope, workflow); !errors.Is(e, visualboard.ErrForbidden) {
@@ -673,8 +702,11 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal("edit-only policy", w.Code)
 	}
-	if _, e = er.ApplyComment(ctx, editorScope, actualComment); !errors.Is(e, visualboard.ErrForbidden) {
-		t.Fatal("comment receipt bypass after revoke", e)
+	if x := commentCall("POST", "", commentBody, 2); x.Code != 404 {
+		t.Fatal("registered comment receipt bypass", x.Code)
+	}
+	if x := commentCall("GET", commentQuery, "", 2); x.Code != 200 || !strings.Contains(x.Body.String(), `"canComment":false`) {
+		t.Fatal("registered read-only comments", x.Code)
 	}
 	if _, e = er.ApplyWorkflowTemplate(ctx, editorScope, workflow); e != nil {
 		t.Fatal("authorized workflow", e)
@@ -693,6 +725,20 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if e != nil || !good {
 		t.Fatal("actual policy audit and retained Board history", e)
 	}
-	t.Log("actual workspace owner MFA/member policy authority, independent comment/edit and immutable policy/audit history PASS")
+	if x := commentCall("GET", commentQuery, "", 2); x.Code != 404 {
+		t.Fatal("registered revoked comments", x.Code)
+	}
+	t.Log("actual registered workspace owner MFA/member policy authority, independent comment/edit and immutable policy/audit history PASS")
+	mux.Handle("GET /api/spaces/{space}/board/policy", policyMux)
+	mux.Handle("PUT /api/spaces/{space}/board/policy", policyMux)
+	mux.Handle("GET /api/spaces/{space}/board/comments", policyMux)
+	mux.Handle("POST /api/spaces/{space}/board/comments", policyMux)
+	policyBrowser := exec.CommandContext(ctx, "node", "deploy/load/visual-board-real-policy.mjs")
+	policyBrowser.Env = cmd.Env
+	policyBrowser.Stdout = os.Stdout
+	policyBrowser.Stderr = os.Stderr
+	if e = policyBrowser.Run(); e != nil {
+		t.Fatal("actual policy/comments browser", e)
+	}
 
 }

@@ -14,7 +14,7 @@ import {BoardNavigation,NAV_PAGE,minimapCamera,focusBounds} from "./navigation.j
 // Standalone prototype: only synthetic callers mount this file. No API,
 // credential, network, persistent storage or document HTML. A scoped injected
 // synthetic client is optional; the ordinary prototype remains view-only.
-export type CanvasPrototypeOptions={initialCamera?:Camera;labels?:ReadonlyMap<string,string>;client?:StructuralBoardClient;live?:LiveBoardClient;text?:BoardTextClient;tools?:ToolBoardClient;comments?:CommentClient;presentation?:PresentationScene;linked?:LinkedReferenceGate};
+export type CanvasPrototypeOptions={initialCamera?:Camera;labels?:ReadonlyMap<string,string>;client?:StructuralBoardClient;live?:LiveBoardClient;text?:BoardTextClient;tools?:ToolBoardClient;comments?:CommentClient;readOnlyComments?:CommentClient;presentation?:PresentationScene;linked?:LinkedReferenceGate};
 const MINI_WIDTH=164,MINI_HEIGHT=100,COLS=32,ROWS=20;
 const MAX_PIXELS=8e6;
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
@@ -61,7 +61,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   if(client)scene=client.snapshot().scene??emptyScene;
   const historical=options.presentation;if(historical){if(client||options.text||options.comments||options.linked||historical.scene!==scene)throw Error("historical preview is read-only");}
   const linked=options.linked;if(linked&&(!client||linked.board!==client||tools||live||options.text||options.comments))throw Error("linked cards require matching standalone board");
-  const comments=options.comments;if(comments&&(!client||tools||live||options.text||client.scope.server!==comments.scope.server||client.scope.accountId!==comments.scope.accountId||client.scope.spaceId!==comments.scope.spaceId||client.snapshot().board?.id!==comments.board.id||client.snapshot().board?.generation!==comments.board.generation))throw Error("comments require matching admitted standalone structural board");
+  const comments=options.comments??options.readOnlyComments;if(options.readOnlyComments&&(!historical||client||options.comments||tools||live||options.text||linked))throw Error("read-only comments require presentation-only canvas");if(options.comments&&comments&&(!client||tools||live||options.text||client.scope.server!==comments.scope.server||client.scope.accountId!==comments.scope.accountId||client.scope.spaceId!==comments.scope.spaceId||client.snapshot().board?.id!==comments.board.id||client.snapshot().board?.generation!==comments.board.generation))throw Error("comments require matching admitted standalone structural board");
   const textClient=options.text;function matchingText(candidate:SceneIndex,view?:ClientView){if(!textClient)return false;const scope=textClient.scope,o=candidate.get(scope.objectId),b=view?.board;return candidate.boardId===scope.boardId&&o?.kind===scope.kind&&(!client||client.scope.server===scope.server&&client.scope.accountId===scope.accountId&&client.scope.spaceId===scope.spaceId&&b?.id===scope.boardId&&b.generation===scope.generation);}
   if(textClient&&!matchingText(scene,client?.snapshot()))throw Error("text scope does not match board object");
   const root=element("section","visual-board-prototype");if(tools)root.classList.add("has-tools");root.setAttribute("aria-label","Визуальная доска");

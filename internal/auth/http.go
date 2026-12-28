@@ -55,6 +55,9 @@ func (s *Service) Register(mux *http.ServeMux) {
 	if s.visualBoardReadEnabled {
 		s.registerVisualBoardRead(mux)
 	}
+	if s.visualBoardCommentsEnabled {
+		s.registerVisualBoardComments(mux)
+	}
 	if !s.tasksDisabled {
 		s.registerTasks(mux)
 	}
@@ -459,12 +462,13 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 		}
 		respond(w, http.StatusOK, struct {
 			browserSession
-			TasksEnabled           bool            `json:"tasksEnabled"`
-			AccountID              int64           `json:"accountId"`
-			Profile                *accountProfile `json:"profile,omitempty"`
-			ProfileDetailsScope    string          `json:"profileDetailsScope,omitempty"`
-			VisualBoardReadEnabled bool            `json:"visualBoardReadEnabled,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled})
+			TasksEnabled               bool            `json:"tasksEnabled"`
+			AccountID                  int64           `json:"accountId"`
+			Profile                    *accountProfile `json:"profile,omitempty"`
+			ProfileDetailsScope        string          `json:"profileDetailsScope,omitempty"`
+			VisualBoardReadEnabled     bool            `json:"visualBoardReadEnabled,omitempty"`
+			VisualBoardCommentsEnabled bool            `json:"visualBoardCommentsEnabled,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled})
 	}
 }
 

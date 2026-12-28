@@ -114,6 +114,15 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	visualBoardComments := envOr("PHARA_VISUAL_BOARD_COMMENTS_ENABLED", "0")
+	if visualBoardComments != "0" && visualBoardComments != "1" {
+		return errors.New("PHARA_VISUAL_BOARD_COMMENTS_ENABLED must be 0 or 1")
+	}
+	if visualBoardComments == "1" {
+		if err := accounts.EnableVisualBoardComments(ctx); err != nil {
+			return err
+		}
+	}
 	accounts.Register(handler)
 	accounts.RegisterClientReleases(handler, os.DirFS(envOr("PHARA_CLIENT_RELEASE_DIR", "client-releases")))
 	accounts.RegisterDocumentImages(handler, documentImages)
