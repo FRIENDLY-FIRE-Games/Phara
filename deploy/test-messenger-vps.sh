@@ -23,49 +23,45 @@ if [[ $1 == volume ]]; then
  printf '"%s" %s "%s" "%s" "%s"\n' "$driver" "$options" "$name" "$project" "$path"
  exit 0
 fi
-if [[ $1 == create ]]; then
- [[ ${MOCK_VOLUME_CASE:-missing} != createfail ]] || exit 1
- printf '%064d\n' 7
- exit 0
-fi
 if [[ $1 == container ]]; then
  if [[ $2 == ls ]]; then
   [[ ${MOCK_VOLUME_CASE:-} != anchorabsent ]] || exit 0
   if [[ "$*" == *'label=com.docker.compose.service=messenger-postgres'* ]]; then printf '%064d\n' 11
-  elif [[ ${MOCK_VOLUME_CASE:-} == anchordrift ]] && grep -q '^create ' "$MOCK_LOG"; then printf '%064d\n' 13
+  elif [[ ${MOCK_VOLUME_CASE:-} == anchordrift ]] && grep -q '^exec --user 10001:10001 ' "$MOCK_LOG"; then printf '%064d\n' 13
   else printf '%064d\n' 12;fi
   exit 0
  fi
- [[ $2 == inspect ]]
- if [[ "$*" == *'.State.Running'* ]]; then
-  id=${!#}; project=phara; running=true
-  if [[ "$id" == "$(printf '%064d' 11)" ]]; then service=messenger-postgres; name=phara_messenger-postgres-data; destination=/var/lib/postgresql/data; rw=true
-  else service=messenger; name=phara_messenger-attachment-space-probe; destination=/run/phara-messenger-space; rw=false;fi
-  source=/var/lib/docker/volumes/$name/_data
-  [[ ${MOCK_VOLUME_CASE:-} != anchorforeign ]] || project=foreign
-  [[ ${MOCK_VOLUME_CASE:-} != anchorstopped ]] || running=false
-  [[ ${MOCK_VOLUME_CASE:-} != anchorwrong ]] || source=/unexpected
-  printf '"%s" "%s" "%s" %s [{"Type":"volume","Driver":"local","Name":"%s","Source":"%s","Destination":"%s","RW":%s}]\n' "$id" "$project" "$service" "$running" "$name" "$source" "$destination" "$rw"
-  exit 0
- fi
- rw=false; [[ ${MOCK_VOLUME_CASE:-} != writable ]] || rw=true
- propagation=''; [[ ${MOCK_VOLUME_CASE:-} != sharedprop ]] || propagation=rshared
- source=/var/lib/docker/volumes/phara_messenger-attachment-space-probe/_data; name=phara_messenger-attachment-space-probe; driver=local
- [[ ${MOCK_VOLUME_CASE:-} != wrongmount ]] || source=/unexpected
- [[ ${MOCK_VOLUME_CASE:-} != wrongname ]] || name=unexpected
- [[ ${MOCK_VOLUME_CASE:-} != wrongdriver ]] || driver=foreign
- printf '[{"Type":"volume","Driver":"local","Name":"phara_messenger-postgres-data","Source":"/var/lib/docker/volumes/phara_messenger-postgres-data/_data","Destination":"/var/lib/postgresql/data","RW":false,"Propagation":""},{"Type":"volume","Driver":"%s","Name":"%s","Source":"%s","Destination":"/run/phara-volume-probe","RW":%s,"Propagation":"%s"}]\n' "$driver" "$name" "$source" "$rw" "$propagation"
+ [[ $2 == inspect && "$*" == *'.State.Running'* ]]
+ id=${!#}; project=phara; running=true
+ if [[ "$id" == "$(printf '%064d' 11)" ]]; then service=messenger-postgres; name=phara_messenger-postgres-data; destination=/var/lib/postgresql/data; rw=true; image_id=$(printf 'sha256:%064d' 9); image_ref=postgres:17.12
+ else service=messenger; name=phara_messenger-attachment-space-probe; destination=/run/phara-messenger-space; rw=false; image_id=$(printf 'sha256:%064d' 8); image_ref=$(<.messenger.release);fi
+ source=/var/lib/docker/volumes/$name/_data
+ [[ ${MOCK_VOLUME_CASE:-} != anchorforeign ]] || project=foreign
+ [[ ${MOCK_VOLUME_CASE:-} != anchorstopped ]] || running=false
+ [[ ${MOCK_VOLUME_CASE:-} != anchorwrong ]] || source=/unexpected
+ [[ ${MOCK_VOLUME_CASE:-} != anchorimage ]] || image_id=$(printf 'sha256:%064d' 1)
+ printf '"%s" "%s" "%s" %s "%s" "%s" [{"Type":"volume","Driver":"local","Name":"%s","Source":"%s","Destination":"%s","RW":%s}]\n' "$id" "$project" "$service" "$running" "$image_id" "$image_ref" "$name" "$source" "$destination" "$rw"
  exit 0
 fi
-if [[ $1 == start ]]; then
+if [[ $1 == exec ]]; then
  [[ ${MOCK_VOLUME_CASE:-} != runfail ]] || exit 1
- printf 'verified\n'; [[ ${MOCK_VOLUME_CASE:-} != extra ]] || printf 'unexpected\n'
+ if [[ "$*" == *'--user 999:999'* ]]; then
+  mode=41c0; [[ ${MOCK_VOLUME_CASE:-} != symlink ]] || mode=a1ff
+  printf '2049 %s\n' "$mode"
+ else
+  dev=2049; free=1140850688
+  [[ ${MOCK_VOLUME_CASE:-} != wrongdevice ]] || dev=2050
+  [[ ${MOCK_VOLUME_CASE:-} != lowspace ]] || free=1140850687
+  [[ ${MOCK_VOLUME_CASE:-} != overflow ]] || free=18446744073709551616
+  printf '%s %s\n' "$dev" "$free"
+ fi
+ [[ ${MOCK_VOLUME_CASE:-} != extra ]] || printf 'unexpected\n'
  exit 0
 fi
-if [[ $1 == rm ]]; then [[ ${MOCK_VOLUME_CASE:-} != removefail ]]; exit; fi
 if [[ $1 == image ]]; then
  if [[ $2 == inspect ]]; then
-  if [[ "$*" == *'.Id'* && "$*" == *'org.opencontainers.image.revision'* ]]; then
+  if [[ "$*" == *'postgres:17.12' && "$*" == *'.Architecture'* ]]; then printf 'sha256:%064d amd64\n' 9
+  elif [[ "$*" == *'.Id'* && "$*" == *'org.opencontainers.image.revision'* ]]; then
    tag=${!#}; revision="${tag#*:}"; [[ ${MOCK_VOLUME_CASE:-} != imagedrift ]] || revision=wrong
    printf 'sha256:%064d %s amd64:10001:10001\n' 8 "$revision"
   elif [[ "$*" == *'org.opencontainers.image.revision'* ]]; then
@@ -196,27 +192,23 @@ printf 'PHARA_MESSENGER_ATTACHMENTS_ENABLED=true\n' >> .messenger.env
 : > "$MOCK_LOG"
 if bash deploy/messenger-vps.sh prepare; then exit 1;fi
 ! grep -Eq 'up .*messenger-postgres|run .*messenger-migrate' "$MOCK_LOG"
-# The production probe may not traverse the private Docker data directory.
-# Only two exact, already-existing inspected roots are mounted read-only and
-# an immutable installed image runs with no network or elevated capabilities.
+# No new container or mount is created. Only the exact existing active service
+# image identities allow the two bounded fixed non-root metadata commands.
 source deploy/messenger-vps.sh
 : > "$MOCK_LOG"
 MOCK_VOLUME_CASE=valid messenger_attachment_disk_preflight
-grep -q '^create --pull never --network none --read-only --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --memory 64m --memory-swap 64m' "$MOCK_LOG"
-grep -q 'source=phara_messenger-postgres-data,target=/var/lib/postgresql/data,readonly,volume-nocopy' "$MOCK_LOG"
-grep -q 'source=phara_messenger-attachment-space-probe,target=/run/phara-volume-probe,readonly,volume-nocopy' "$MOCK_LOG"
-grep -q '^rm --force --volumes ' "$MOCK_LOG"
-! grep -Eq '^create .*--privileged|^create .*--env|^create .*type=bind' "$MOCK_LOG"
-for bad in foreign option driver noncanonical injected mismatched imagedrift anchorabsent anchorforeign anchorstopped anchorwrong; do
+grep -q '^exec --user 999:999 .* /usr/bin/stat --format=%d %f -- /var/lib/postgresql/data$' "$MOCK_LOG"
+grep -q '^exec --user 10001:10001 .* /usr/local/bin/phara-messenger attachment-space-probe$' "$MOCK_LOG"
+! grep -Eq '^create |^run |^rm |^exec .*--privileged|^exec .*--env' "$MOCK_LOG"
+for bad in foreign option driver noncanonical injected mismatched imagedrift anchorabsent anchorforeign anchorstopped anchorwrong anchorimage; do
   : > "$MOCK_LOG"
   if MOCK_VOLUME_CASE="$bad" messenger_attachment_disk_preflight; then exit 1;fi
-  ! grep -q '^create ' "$MOCK_LOG"
+  ! grep -q '^exec ' "$MOCK_LOG"
 done
-for bad in writable wrongmount wrongname wrongdriver sharedprop anchordrift runfail extra removefail; do
+for bad in symlink wrongdevice lowspace overflow anchordrift runfail extra; do
   : > "$MOCK_LOG"
   if MOCK_VOLUME_CASE="$bad" messenger_attachment_disk_preflight; then exit 1;fi
-  grep -q '^rm --force --volumes ' "$MOCK_LOG"
-  if [[ "$bad" == writable || "$bad" == wrongmount || "$bad" == wrongname || "$bad" == wrongdriver || "$bad" == sharedprop || "$bad" == anchordrift ]]; then ! grep -q '^start ' "$MOCK_LOG";fi
+  ! grep -Eq '^create |^run |^rm ' "$MOCK_LOG"
 done
 sed -i '/^PHARA_MESSENGER_ATTACHMENTS_ENABLED=/d' .messenger.env
 : > "$MOCK_LOG"
