@@ -11,6 +11,7 @@ test("console search uses only actual static titles/descriptions with case and �
  assert.ok(searchConsole("ЗАПОМНИТЬ дни").some(e=>e.section==="sessions"&&e.target?.includes("rememberDays")));
  assert.ok(searchConsole("разрешенные домены").some(e=>e.section==="domains"));
  assert.ok(searchConsole("токенами").some(e=>e.section==="service-accounts"));
+ assert.ok(searchConsole("активации пользователей 90").some(e=>e.section==="overview"));assert.ok(searchConsole("первые публикации документов").some(e=>e.section==="overview"));
  assert.deepEqual(searchConsole(""),[]);assert.deepEqual(searchConsole("<script>"),[]);assert.deepEqual(searchConsole("пароли пользователей"),[]);
 });
 test("dashboard metric and service status reject invented, missing and malformed data",()=>{
@@ -43,4 +44,14 @@ test("Messenger aggregates accept only exact bounded counters, no identities or 
  assert.deepEqual(parseMessengerOverview(snapshot),snapshot);
  assert.ok(parseMessengerOverview({...snapshot,activeChannels:{state:"limit"},retainedMessages:{state:"unavailable"}}));
  for(const bad of [{...snapshot,secret:"marker"},{...snapshot,activeChannels:{state:"exact",value:50001}},{...snapshot,activeChannels:{state:"limit",value:1}},{...snapshot,retainedMessages:{...snapshot.retainedMessages,days90:5}},{...snapshot,retainedMessages:{...snapshot.retainedMessages,users:[]}}])assert.equal(parseMessengerOverview(bad),undefined);
+});
+
+test("account activation and first-publication trends are optional for old servers, exact bounded data only",()=>{
+ const exact=value=>({state:"exact",value}),history=(days7,days30,days90)=>({state:"exact",days7,days30,days90});
+ const old={asOf:"2027-01-01T00:00:00Z",rowLimit:50000,historyLimit:10000,metrics:{accounts:exact(3),activeAccounts:exact(2),tasks:exact(3),documents:exact(5),attachmentBytes:exact(323)},retainedTaskCreations:history(1,2,3)};
+ assert.deepEqual(parseConsoleAggregate(old),old);const current={...old,activeAccountActivations:history(1,2,2),retainedDocumentFirstPublications:history(1,2,3)};assert.deepEqual(parseConsoleAggregate(current),current);
+ for(const field of ["activeAccountActivations","retainedDocumentFirstPublications"]){for(const malformed of [null,history(2,1,3),history(1,2,6),{...history(1,2,2),userId:1},{state:"unavailable",days7:0},{state:"limit",title:"marker"}])assert.equal(parseConsoleAggregate({...current,[field]:malformed}),undefined);assert.ok(parseConsoleAggregate({...current,[field]:{state:"limit"}}));assert.ok(parseConsoleAggregate({...current,[field]:{state:"unavailable"}}));}
+ assert.equal(parseConsoleAggregate({...current,activeAccountActivations:history(1,2,3)}),undefined);
+ assert.equal(parseConsoleAggregate({...current,metrics:{...current.metrics,documents:{state:"limit"}}}),undefined);
+ assert.equal(parseConsoleAggregate({...current,metrics:{...current.metrics,documents:exact(10001)}}),undefined);
 });

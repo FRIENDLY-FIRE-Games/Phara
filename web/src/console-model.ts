@@ -4,6 +4,8 @@ export type ConsoleMetric="spaces"|"teams"|"domains"|"rememberDays";
 export type ConsoleSearchEntry={section:ConsoleSection;title:string;description:string;target?:string};
 const entries:readonly ConsoleSearchEntry[]=[
  {section:"overview",title:"Обзор",description:"Текущая сводка, пространства, команды, доступность сервисов"},
+ {section:"overview",title:"Активации пользователей",description:"Текущие активированные учётные записи по дате активации за 7, 30 и 90 дней; не онлайн-активность"},
+ {section:"overview",title:"Первые публикации документов",description:"Сохранённые документы по дате первой публикации за 7, 30 и 90 дней"},
  {section:"users",title:"Пользователи",description:"Каталог учётных записей сервера, статус активации и роль"},
  {section:"users",title:"Поиск пользователя",description:"Имя, тег, почта или ID",target:"#admin-users input[name=q]"},
  {section:"invite",title:"Приглашения",description:"Приглашение нового пользователя",target:"#invite input[name=email]"},
@@ -47,8 +49,8 @@ export function consoleServices(value:unknown):Partial<Record<"workspace"|"messe
 export const aggregateKeys=["accounts","activeAccounts","tasks","documents","attachmentBytes"] as const;
 export type AggregateKey=typeof aggregateKeys[number];
 type AggregateMetric={state:"exact";value:number}|{state:"limit"|"unavailable"};
-type AggregateHistory={state:"exact";days7:number;days30:number;days90:number}|{state:"limit"|"unavailable"};
-export type ConsoleAggregate={asOf:string;rowLimit:number;historyLimit:number;metrics:Record<AggregateKey,AggregateMetric>;retainedTaskCreations:AggregateHistory};
+export type AggregateHistory={state:"exact";days7:number;days30:number;days90:number}|{state:"limit"|"unavailable"};
+export type ConsoleAggregate={asOf:string;rowLimit:number;historyLimit:number;metrics:Record<AggregateKey,AggregateMetric>;retainedTaskCreations:AggregateHistory;activeAccountActivations?:AggregateHistory;retainedDocumentFirstPublications?:AggregateHistory};
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==="object"&&!Array.isArray(value);
 const nonNegative=(value:unknown):value is number=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=0;
 export function parseConsoleAggregate(raw:unknown):ConsoleAggregate|undefined {
@@ -59,10 +61,16 @@ export function parseConsoleAggregate(raw:unknown):ConsoleAggregate|undefined {
   else if((m.state==="limit"||m.state==="unavailable")&&!Object.hasOwn(m,"value"))metrics[key]={state:m.state};else return;
  }
  if(metrics.accounts.state!==metrics.activeAccounts.state||metrics.accounts.state==="exact"&&metrics.activeAccounts.state==="exact"&&metrics.activeAccounts.value>metrics.accounts.value)return;
- const h=raw.retainedTaskCreations;let history:AggregateHistory;
- if(h.state==="exact"&&nonNegative(h.days7)&&nonNegative(h.days30)&&nonNegative(h.days90)&&h.days7<=h.days30&&h.days30<=h.days90&&metrics.tasks.state==="exact"&&h.days90<=metrics.tasks.value&&metrics.tasks.value<=raw.historyLimit)history={state:"exact",days7:h.days7,days30:h.days30,days90:h.days90};
- else if((h.state==="limit"||h.state==="unavailable")&&!["days7","days30","days90"].some(key=>Object.hasOwn(h,key)))history={state:h.state};else return;
- return {asOf:raw.asOf,rowLimit:raw.rowLimit,historyLimit:raw.historyLimit,metrics,retainedTaskCreations:history};
+ const historyLimit=raw.historyLimit;
+ const history=(h:unknown,metric:AggregateMetric):AggregateHistory|undefined=>{
+  if(!record(h))return;
+  if(h.state==="exact"&&Object.keys(h).length===4&&nonNegative(h.days7)&&nonNegative(h.days30)&&nonNegative(h.days90)&&h.days7<=h.days30&&h.days30<=h.days90&&metric.state==="exact"&&h.days90<=metric.value&&metric.value<=historyLimit)return {state:"exact",days7:h.days7,days30:h.days30,days90:h.days90};
+  if((h.state==="limit"||h.state==="unavailable")&&Object.keys(h).length===1)return {state:h.state};
+ };
+ const tasks=history(raw.retainedTaskCreations,metrics.tasks);if(!tasks)return;
+ const result:ConsoleAggregate={asOf:raw.asOf,rowLimit:raw.rowLimit,historyLimit:raw.historyLimit,metrics,retainedTaskCreations:tasks};
+ for(const [key,metric] of [["activeAccountActivations","activeAccounts"],["retainedDocumentFirstPublications","documents"]] as const){if(!Object.hasOwn(raw,key))continue;const value=history(raw[key],metrics[metric]);if(!value)return;result[key]=value;}
+ return result;
 }
 
 export type MessengerOverview={asOf:string;rowLimit:number;activeChannels:{state:"exact";value:number}|{state:"limit"|"unavailable"};retainedMessages:{state:"exact";total:number;days7:number;days30:number;days90:number}|{state:"limit"|"unavailable"}};

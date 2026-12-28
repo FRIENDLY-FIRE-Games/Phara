@@ -59,7 +59,7 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
                 <label data-settings-search-description="Импорт и экспорт внешнего вида">Вставьте JSON внешнего вида<textarea id="appearance-import-text" rows="6" maxlength="1024" spellcheck="false" disabled></textarea></label><button id="appearance-preview" type="button" class="button-quiet" disabled>Проверить и показать изменения</button>
                 <div id="appearance-import-plan" hidden><p>Проверьте сравнение и примените каждую настройку отдельно. Общего применения нет. Закрытие просмотра не отменяет уже подтверждённые изменения.</p><ul id="appearance-import-rows"></ul><button id="appearance-import-cancel" type="button" class="button-quiet">Закрыть просмотр</button></div>
                 <p id="appearance-portable-status" role="status" class="muted"></p>
-              </section>
+              </section><section class="surface" aria-label="Сброс оформления"><h2>Сброс оформления</h2><p class="muted">Восстановить тему, анимации, размер текста, акцентный цвет и плотность списков по умолчанию на этом устройстве. Системное сокращение анимации, размеры панелей, профиль и другие настройки не изменятся.</p><button id="appearance-reset-section" type="button" class="button-quiet" data-settings-search-reference data-settings-search-title="Сброс оформления" data-settings-search-description="Восстановить пять основных настроек внешнего вида по умолчанию" disabled>Сбросить оформление</button><p id="appearance-reset-section-status" role="status" class="muted"></p></section>
             </section>
 <section id="shortcuts-view" class="standalone-view personal-view" hidden>
   <div class="view-heading"><div><h1>Горячие клавиши</h1></div></div>
