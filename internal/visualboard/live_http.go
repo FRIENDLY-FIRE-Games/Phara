@@ -31,16 +31,17 @@ type LiveHTTPAuth func(http.ResponseWriter, *http.Request) (LiveIdentity, bool)
 type LiveHTTPRepository func(*http.Request, Scope) (*Repository, error)
 type LiveHTTPPeerCheck func(context.Context, pgx.Tx, Scope, LiveIdentity) (Viewer, error)
 type LiveHTTPConfig struct {
-	Enabled        bool
-	ReportHead     bool // current durable scope/revision/access on presence only
-	Origin         string
-	Board          Board
-	Hub            *Collaboration
-	Now            func() time.Time
-	Authorize      LiveHTTPAuth
-	Repository     LiveHTTPRepository
-	CheckPeer      LiveHTTPPeerCheck
-	SessionExpired func(error) bool
+	Enabled         bool
+	AllowRootCreate bool
+	ReportHead      bool // current durable scope/revision/access on presence only
+	Origin          string
+	Board           Board
+	Hub             *Collaboration
+	Now             func() time.Time
+	Authorize       LiveHTTPAuth
+	Repository      LiveHTTPRepository
+	CheckPeer       LiveHTTPPeerCheck
+	SessionExpired  func(error) bool
 }
 
 type livePeer struct {
@@ -92,14 +93,18 @@ type liveWireOperation struct {
 	Operations          []liveWireChange `json:"operations"`
 }
 
-func (o *liveWireOperation) domain() (StructuralRequest, error) {
+func (o *liveWireOperation) domain(rootCreate bool) (StructuralRequest, error) {
 	if o == nil || o.Protocol == nil || o.Generation == nil || o.BaseSeq == nil {
 		return StructuralRequest{}, ErrInvalid
 	}
 	r := StructuralRequest{Operation: OperationIdentity{Protocol: *o.Protocol, BoardID: o.BoardID, Generation: *o.Generation, BaseSeq: *o.BaseSeq, ClientID: o.ClientID, OpID: o.OpID}}
 	for _, c := range o.Operations {
 		g := c.Geometry
-		if c.Action != "update" || c.Expected == nil || g == nil || g.X == nil || g.Y == nil || g.Width == nil || g.Height == nil || g.Rotation == nil {
+		action := Updated
+		if rootCreate {
+			action = Created
+		}
+		if (!rootCreate && c.Action != "update") || (rootCreate && c.Action != "create") || c.Expected == nil || g == nil || g.X == nil || g.Y == nil || g.Width == nil || g.Height == nil || g.Rotation == nil {
 			return StructuralRequest{}, ErrInvalid
 		}
 		p := ID("")
@@ -109,7 +114,10 @@ func (o *liveWireOperation) domain() (StructuralRequest, error) {
 				return StructuralRequest{}, ErrInvalid
 			}
 		}
-		r.Changes = append(r.Changes, StructuralChange{Action: Updated, ID: c.ID, Expected: *c.Expected, Kind: c.Kind, ParentID: p, Geometry: Geometry{*g.X, *g.Y, *g.Width, *g.Height, *g.Rotation}})
+		r.Changes = append(r.Changes, StructuralChange{Action: action, ID: c.ID, Expected: *c.Expected, Kind: c.Kind, ParentID: p, Geometry: Geometry{*g.X, *g.Y, *g.Width, *g.Height, *g.Rotation}})
+	}
+	if rootCreate {
+		return r, validateRootCreate(r)
 	}
 	return r, r.Validate()
 }
@@ -271,6 +279,8 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		required = append(required, "seq")
 	case "apply":
 		required = append(required, "fence", "operation")
+	case "create":
+		required = append(required, "operation")
 	default:
 		return out, 400
 	}
@@ -345,7 +355,7 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		if !validSequence(out.Seq) {
 			return out, 400
 		}
-	case "apply":
+	case "apply", "create":
 		if out.Fence > maxTransientSequence || out.Operation == nil {
 			return out, 400
 		}
@@ -574,13 +584,23 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	admission := TransformAdmission{Session: sessionIdentity(identity.SessionKey), Connection: peer.connection, ClientID: peer.client, Participant: peer.participant, Fence: wire.Fence}
 	result := liveResult{OK: true}
-	if wire.Action == "apply" {
-		req, err := wire.Operation.domain()
+	if wire.Action == "apply" || wire.Action == "create" {
+		rootCreate := wire.Action == "create"
+		if rootCreate && !h.cfg.AllowRootCreate {
+			liveError(w, 404)
+			return
+		}
+		req, err := wire.Operation.domain(rootCreate)
 		if err != nil || req.Operation.BoardID != wire.BoardID || req.Operation.Generation != wire.Generation || req.Operation.ClientID != wire.ClientID {
 			liveError(w, 400)
 			return
 		}
-		ack, err := repo.ApplyTransform(r.Context(), scope, req, admission)
+		var ack StructuralAck
+		if rootCreate {
+			ack, err = repo.ApplyRootCreate(r.Context(), scope, req, admission)
+		} else {
+			ack, err = repo.ApplyTransform(r.Context(), scope, req, admission)
+		}
 		e = err
 		if err == nil {
 			result.Ack = &ack

@@ -441,3 +441,37 @@ func testHostedLiveHTTP(t *testing.T, ctx context.Context, pool *pgxpool.Pool, r
 	}
 	t.Log("actual draft HTTP two participant admission, bounded duplicate, exact receipt, peer deactivation/expiry PASS")
 }
+
+func TestLiveRootCreateWire(t *testing.T) {
+	raw := `{"action":"create","boardId":"10000000-0000-4000-8000-000000000001","generation":1,"clientId":"10000000-0000-4000-8000-000000000002","connection":"10000000-0000-4000-8000-000000000003","participant":1,"operation":{"protocol":1,"boardId":"10000000-0000-4000-8000-000000000001","generation":1,"baseSeq":0,"clientId":"10000000-0000-4000-8000-000000000002","opId":"10000000-0000-4000-8000-000000000004","operations":[{"action":"create","id":"10000000-0000-4000-8000-000000000005","expectedRevision":0,"kind":"shape","geometry":{"x":0,"y":0,"width":80,"height":60,"rotation":0}}]}}`
+	decode := func(s string) (liveWire, int) {
+		r := httptest.NewRequest("POST", "https://fixture.test/live", strings.NewReader(s))
+		r.Header.Set("Content-Type", "application/json")
+		return decodeLive(httptest.NewRecorder(), r)
+	}
+	w, status := decode(raw)
+	if status != 0 {
+		t.Fatal(status)
+	}
+	req, e := w.Operation.domain(true)
+	wantErr(t, e, nil)
+	if len(req.Changes) != 1 || req.Changes[0].ParentID != "" || req.Changes[0].Action != Created {
+		t.Fatal(req)
+	}
+	_, e = w.Operation.domain(false)
+	wantErr(t, e, ErrInvalid)
+	for _, bad := range []string{strings.Replace(raw, `"participant":1`, `"participant":1,"fence":0`, 1), strings.Replace(raw, `"participant":1`, `"participant":1,"seq":1`, 1)} {
+		_, status = decode(bad)
+		if status != 400 {
+			t.Fatal("root create accepted transform fields", status)
+		}
+	}
+	for _, bad := range []string{strings.Replace(raw, `"kind":"shape"`, `"kind":"shape","parentId":"10000000-0000-4000-8000-000000000006"`, 1), strings.Replace(raw, `"kind":"shape"`, `"kind":"group"`, 1), strings.Replace(raw, `"expectedRevision":0`, `"expectedRevision":1`, 1)} {
+		w, status = decode(bad)
+		if status != 0 {
+			t.Fatal(status)
+		}
+		_, e = w.Operation.domain(true)
+		wantErr(t, e, ErrInvalid)
+	}
+}

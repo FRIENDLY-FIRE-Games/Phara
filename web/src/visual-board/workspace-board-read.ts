@@ -4,7 +4,7 @@ import {LiveBoardClient,type LiveTransport} from "./live-client.js";
 import {CommentClient,type CommentTransport} from "./comment-client.js";
 import {mountWorkspaceBoardPolicy,type PolicyTransport} from "./workspace-board-policy.js";
 import {mountCanvasPrototype} from "./canvas-prototype.js";
-type Admission={scope:Scope;key:string;comments?:boolean;live?:boolean;valid:()=>boolean};
+type Admission={scope:Scope;key:string;comments?:boolean;live?:boolean;rootCreate?:boolean;valid:()=>boolean};
 type Read=(scope:Scope,q:SnapshotRequest,signal:AbortSignal)=>Promise<unknown>;
 export function mountWorkspaceBoardRead(host:HTMLElement,read:Read,presentation:PresentationTransport,extra?:{policy:PolicyTransport;comments:CommentTransport;live?:LiveTransport}){
  const button=document.createElement("button"),panel=document.createElement("section"),close=document.createElement("button"),surface=document.createElement("div"),status=document.createElement("output"),mode=document.createElement("button"),reconnect=document.createElement("button");
@@ -14,7 +14,7 @@ export function mountWorkspaceBoardRead(host:HTMLElement,read:Read,presentation:
  function clear(){admission=undefined;opened=false;liveMode=false;scrub();}
  function detachLive(){surface.remove();if(live?.snapshot().status==="connected"&&live.snapshot().lease!=="none")live.cancelTransform();}
  function pause(){if(live&&opened){++resumeEpoch;disposePolicy?.();disposePolicy=undefined;detachLive();panel.hidden=true;button.hidden=true;}else scrub();}
- async function verifyLive(next:Admission){const current=live,attempt=++resumeEpoch;if(!current)return false;detachLive();const ok=await current.verifyCurrent();if(attempt!==resumeEpoch||current!==live||admission?.key!==next.key||!next.valid())return false;panel.hidden=false;button.hidden=false;mode.hidden=false;reconnect.hidden=ok;if(ok){if(surface.parentElement!==panel)panel.append(surface);status.textContent="Совместный режим: перемещение и размер";}else status.textContent="Нет подтверждённого соединения с доской";return ok;}
+ async function verifyLive(next:Admission){const current=live,attempt=++resumeEpoch;if(!current)return false;detachLive();const ok=await current.verifyCurrent();if(attempt!==resumeEpoch||current!==live||admission?.key!==next.key||!next.valid())return false;panel.hidden=false;button.hidden=false;mode.hidden=false;reconnect.hidden=ok;if(ok){if(surface.parentElement!==panel)panel.append(surface);status.textContent=next.rootCreate?"Совместный режим: создание объектов, перемещение и размер":"Совместный режим: перемещение и размер";}else status.textContent="Нет подтверждённого соединения с доской";return ok;}
  async function update(next?:Admission){
   const same=!!next&&admission?.key===next.key,keep=same&&opened;
   if(keep&&live&&liveMode&&next?.live&&next.valid()&&controller&&!controller.signal.aborted){admission=next;const current=controller;disposePolicy?.();disposePolicy=undefined;if(next.comments&&extra)disposePolicy=mountWorkspaceBoardPolicy(host,next.scope,extra.policy,current.signal,()=>admission?.key===next.key&&next.valid()&&!current.signal.aborted,()=>void update(next));await verifyLive(next);return;}
@@ -28,14 +28,14 @@ export function mountWorkspaceBoardRead(host:HTMLElement,read:Read,presentation:
    panel.hidden=false;status.textContent="Загрузка доски…";
    mode.hidden=!next.live||!extra?.live;mode.textContent=liveMode?"Просмотр и комментарии":"Совместный режим";
    if(liveMode&&next.live&&extra?.live){
-    const l=new LiveBoardClient(next.scope,(s,q,signal)=>read(s,q,AbortSignal.any([signal,current.signal,AbortSignal.timeout(5000)])),{request:(s,q,signal)=>extra.live!.request(s,q,AbortSignal.any([signal,current.signal]))},undefined,200,undefined,true);live=l;board=l.board;
+    const l=new LiveBoardClient(next.scope,(s,q,signal)=>read(s,q,AbortSignal.any([signal,current.signal,AbortSignal.timeout(5000)])),{request:(s,q,signal)=>extra.live!.request(s,q,AbortSignal.any([signal,current.signal]))},undefined,200,undefined,true,next.rootCreate===true);live=l;board=l.board;
     if(!await l.connect()||!alive()||!await l.verifyCurrent()||!alive())throw Error("live unavailable");
     const p=new PresentationProjection(l.board,(s,q,signal)=>presentation(s,q,AbortSignal.any([signal,current.signal,AbortSignal.timeout(5000)])));projection=p;
     if(!await p.refresh()||!alive()||!l.board.snapshot().scene)throw Error("live projection unavailable");
     disposeProjection=l.board.subscribe(v=>{if(alive()&&v.status==="ready")void p.refresh();});
     mounted=mountCanvasPrototype(surface,l.board.snapshot().scene!,{live:l,livePresentation:p});
     l.subscribe(v=>{if(!alive())return;if(v.status==="revoked"){opened=false;scrub();}else if(v.status==="offline"){detachLive();reconnect.hidden=false;status.textContent="Нет подтверждённого соединения с доской";}});
-    status.textContent="Совместный режим: перемещение и размер";button.hidden=false;return;
+    status.textContent=next.rootCreate?"Совместный режим: создание объектов, перемещение и размер":"Совместный режим: перемещение и размер";button.hidden=false;return;
    }
    const c=new StructuralBoardClient(next.scope,{read(s,q,signal){return read(s,q,AbortSignal.any([signal,current.signal]));},apply(){throw new BoardFailure("denied");}});board=c;
    if(!await c.load()||!alive())throw Error("board unavailable");

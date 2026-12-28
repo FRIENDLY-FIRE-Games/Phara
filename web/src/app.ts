@@ -43,7 +43,7 @@ const bootShell = document.querySelector<HTMLElement>("#boot-shell")!;
 const bootRetry = document.querySelector<HTMLElement>("#boot-retry")!;
 let confirmedAccount: number | undefined;
 let profileDetailsScope: string | undefined;
-let visualBoardReadEnabled=false,visualBoardCommentsEnabled=false,visualBoardLiveEnabled=false;
+let visualBoardReadEnabled=false,visualBoardCommentsEnabled=false,visualBoardLiveEnabled=false,visualBoardRootCreateEnabled=false;
 let verifiedSession = false, verifiedAdmin = false;
 let restoringWorkspace = false;
 let sessionEpoch = 0;
@@ -137,7 +137,7 @@ function show(view: HTMLElement) {
     sessionEpoch++;
     mountedRefresh.cancel();
     cancelSessionChecks();
-    confirmedAccount = undefined; profileDetailsScope = undefined; visualBoardReadEnabled=visualBoardCommentsEnabled=visualBoardLiveEnabled=false; boardRead.clear();
+    confirmedAccount = undefined; profileDetailsScope = undefined; visualBoardReadEnabled=visualBoardCommentsEnabled=visualBoardLiveEnabled=visualBoardRootCreateEnabled=false; boardRead.clear();
     verifiedSession = false; verifiedAdmin = false;
     serviceLauncher.clear();
     restoringWorkspace = false;
@@ -236,7 +236,7 @@ function refreshBoardRead(){
  const state=spaceView,a=state&&mountedAuthority(state);
  if(!visualBoardReadEnabled||!a||!state?.role||account.dataset.activeView!=="overview"){boardRead.clear();return;}
  const key=JSON.stringify(a),scope={server:a.origin,accountId:a.accountId,spaceId:Number(a.space)};
- void boardRead.update({scope,key,comments:visualBoardCommentsEnabled,live:visualBoardLiveEnabled,valid:()=>visualBoardReadEnabled&&account.dataset.activeView==="overview"&&!!spaceView?.role&&JSON.stringify(mountedAuthority(state))===key});
+ void boardRead.update({scope,key,comments:visualBoardCommentsEnabled,live:visualBoardLiveEnabled,rootCreate:visualBoardRootCreateEnabled,valid:()=>visualBoardReadEnabled&&account.dataset.activeView==="overview"&&!!spaceView?.role&&JSON.stringify(mountedAuthority(state))===key});
 }
 const workspace = setupWorkspaceView(view => {
  refreshBoardRead();
@@ -383,9 +383,9 @@ async function revalidateSession() {
   boardRead.pause(); // private Board pixels wait for fresh session/workspace proof
   const expected = confirmedAccount, epoch = sessionEpoch, state=spaceView;
   try {
-    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown}>("session",undefined,"GET",controller.signal);
+    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown}>("session",undefined,"GET",controller.signal);
     if (controller.signal.aborted||epoch !== sessionEpoch || account.hidden) return;
-    if((session.visualBoardReadEnabled===true)!==visualBoardReadEnabled||(session.visualBoardCommentsEnabled===true)!==visualBoardCommentsEnabled||(session.visualBoardLiveEnabled===true)!==visualBoardLiveEnabled){boardRead.clear();visualBoardReadEnabled=session.visualBoardReadEnabled===true;visualBoardCommentsEnabled=session.visualBoardCommentsEnabled===true;visualBoardLiveEnabled=session.visualBoardLiveEnabled===true;}
+    if((session.visualBoardReadEnabled===true)!==visualBoardReadEnabled||(session.visualBoardCommentsEnabled===true)!==visualBoardCommentsEnabled||(session.visualBoardLiveEnabled===true)!==visualBoardLiveEnabled||(session.visualBoardRootCreateEnabled===true)!==visualBoardRootCreateEnabled){boardRead.clear();visualBoardReadEnabled=session.visualBoardReadEnabled===true;visualBoardCommentsEnabled=session.visualBoardCommentsEnabled===true;visualBoardLiveEnabled=session.visualBoardLiveEnabled===true;visualBoardRootCreateEnabled=session.visualBoardRootCreateEnabled===true;}
     if(verifiedProfileDetailsScope(session.profileDetailsScope)!==profileDetailsScope){profileDetails.clear();show(login);window.location.reload();return;}
     if(session.accountId!==expected || typeof session.admin!=="boolean" || serverConsoleAllowed(session)!==verifiedAdmin || (state&&spaceView===state&&session.admin!==state.admin)){
       // Account or administrative authority changed: scrub old private route,
@@ -509,14 +509,14 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 }
 
 async function loadAccount() {
-  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown }>("session");
+  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown }>("session");
   if (recoveryToken || activationToken) return;
   sessionEpoch++;
   mountedRefresh.cancel();cancelSessionChecks();
   serviceLauncher.clear();
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
-  visualBoardReadEnabled=session.visualBoardReadEnabled===true;visualBoardCommentsEnabled=session.visualBoardCommentsEnabled===true;visualBoardLiveEnabled=session.visualBoardLiveEnabled===true;
+  visualBoardReadEnabled=session.visualBoardReadEnabled===true;visualBoardCommentsEnabled=session.visualBoardCommentsEnabled===true;visualBoardLiveEnabled=session.visualBoardLiveEnabled===true;visualBoardRootCreateEnabled=session.visualBoardRootCreateEnabled===true;
   profileDetails.clear();profileDetailsScope=verifiedProfileDetailsScope(session.profileDetailsScope);
   bindNativeAccount(session.accountId);
   shortcutSettings.show(session.accountId);

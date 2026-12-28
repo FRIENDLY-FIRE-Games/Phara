@@ -56,6 +56,7 @@ func (r *Repository) boundBoardMatches(b Board) bool {
 type TransformAdmission struct {
 	Session, Connection, ClientID ID
 	Participant, Fence            uint64
+	rootCreate                    bool // trusted, never a wire field
 }
 
 const transformDecisionTimeout = 3 * time.Second
@@ -64,12 +65,43 @@ const transformDecisionTimeout = 3 * time.Second
 // repository. Same-parent structural geometry updates only, no reparent/delete
 // or presentation writes until their complete authority paths are designed.
 func (r *Repository) ApplyTransform(ctx context.Context, scope Scope, req StructuralRequest, a TransformAdmission) (StructuralAck, error) {
-	if r.collaboration == nil || scope.SpaceID != r.collaboration.board.SpaceID || !a.Session.Valid() || !a.Connection.Valid() || !a.ClientID.Valid() || req.Operation.ClientID != a.ClientID || !validSequence(a.Participant) || a.Fence > maxTransientSequence {
+	if r.collaboration == nil || a.rootCreate || scope.SpaceID != r.collaboration.board.SpaceID || !a.Session.Valid() || !a.Connection.Valid() || !a.ClientID.Valid() || req.Operation.ClientID != a.ClientID || !validSequence(a.Participant) || a.Fence > maxTransientSequence {
 		return StructuralAck{}, ErrForbidden
+	}
+	for _, change := range req.Changes {
+		if change.Action != Updated {
+			return StructuralAck{}, ErrForbidden
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, transformDecisionTimeout)
 	defer cancel()
 	return r.apply(ctx, scope, req, &a, nil)
+}
+
+// ApplyRootCreate is a distinct, bounded structural authority. A single fresh
+// root has no existing ancestor/descendant to lease; the current editor and
+// participant are fenced through COMMIT. No parent/reparent/delete/style/data.
+func (r *Repository) ApplyRootCreate(ctx context.Context, scope Scope, req StructuralRequest, a TransformAdmission) (StructuralAck, error) {
+	if r == nil || r.runtime == nil || r.collaboration == nil || scope.SpaceID != r.collaboration.board.SpaceID || !a.Session.Valid() || !a.Connection.Valid() || !a.ClientID.Valid() || req.Operation.ClientID != a.ClientID || !validSequence(a.Participant) || a.Fence != 0 || a.rootCreate {
+		return StructuralAck{}, ErrForbidden
+	}
+	if e := validateRootCreate(req); e != nil {
+		return StructuralAck{}, e
+	}
+	a.rootCreate = true
+	ctx, cancel := context.WithTimeout(ctx, transformDecisionTimeout)
+	defer cancel()
+	return r.apply(ctx, scope, req, &a, nil)
+}
+func validateRootCreate(req StructuralRequest) error {
+	if req.Validate() != nil || len(req.Changes) != 1 {
+		return ErrInvalid
+	}
+	c := req.Changes[0]
+	if c.Action != Created || c.Expected != 0 || c.ParentID != "" || c.Kind != Frame && c.Kind != Sticky && c.Kind != Text && c.Kind != Shape {
+		return ErrInvalid
+	}
+	return nil
 }
 
 // This initial structural contract supports only create/update of geometry and
@@ -303,6 +335,9 @@ func (r *Repository) apply(ctx context.Context, scope Scope, req StructuralReque
 	if err != nil {
 		return StructuralAck{}, err
 	}
+	if admission != nil && admission.rootCreate {
+		digest = RequestHash(sha256.Sum256(append([]byte("live-root-create-v1\x00"), digest[:]...)))
+	}
 	if template != nil {
 		digest, err = nativeTemplateDigest(req, template.presentation)
 		if err != nil {
@@ -386,7 +421,12 @@ func (r *Repository) apply(ctx context.Context, scope Scope, req StructuralReque
 		if err = ValidateOperation(b, op, targets, versions); err != nil {
 			return err
 		}
-		if admission != nil {
+		if admission != nil && admission.rootCreate {
+			release, err = r.collaboration.holdRootCreateParticipant(CollaborationAdmission{Board: b, Viewer: v, Policy: p, Session: admission.Session, Connection: admission.Connection, ClientID: admission.ClientID}, admission.Participant)
+			if err != nil {
+				return err
+			}
+		} else if admission != nil {
 			current := make([]Object, 0, len(objects))
 			for _, o := range objects {
 				current = append(current, o)

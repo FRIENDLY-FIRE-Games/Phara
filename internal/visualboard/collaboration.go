@@ -469,6 +469,23 @@ func (c *Collaboration) holdReceiptParticipant(a CollaborationAdmission, id uint
 	}
 	return c.mu.Unlock, nil
 }
+
+// Creating one fresh root cannot conflict with an existing object subtree.
+// Nevertheless fence the exact live editor and require no outstanding transform
+// from that participant until durable outcome; no generic hierarchy bypass.
+func (c *Collaboration) holdRootCreateParticipant(a CollaborationAdmission, id uint64) (func(), error) {
+	c.mu.Lock()
+	c.tick()
+	m, e := c.member(a, id, Edit)
+	if e != nil || m.lease != nil {
+		c.mu.Unlock()
+		if e != nil {
+			return nil, e
+		}
+		return nil, ErrConflict
+	}
+	return c.mu.Unlock, nil
+}
 func (c *Collaboration) holdTransform(a CollaborationAdmission, id, fence uint64, op OperationIdentity, versions []TargetVersion, objects []Object) (func(), error) {
 	c.mu.Lock()
 	if err := c.checkTransformLocked(a, id, fence, op, versions, objects); err != nil {

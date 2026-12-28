@@ -465,14 +465,15 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 		}
 		respond(w, http.StatusOK, struct {
 			browserSession
-			TasksEnabled               bool            `json:"tasksEnabled"`
-			AccountID                  int64           `json:"accountId"`
-			Profile                    *accountProfile `json:"profile,omitempty"`
-			ProfileDetailsScope        string          `json:"profileDetailsScope,omitempty"`
-			VisualBoardReadEnabled     bool            `json:"visualBoardReadEnabled,omitempty"`
-			VisualBoardCommentsEnabled bool            `json:"visualBoardCommentsEnabled,omitempty"`
-			VisualBoardLiveEnabled     bool            `json:"visualBoardLiveEnabled,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil})
+			TasksEnabled                 bool            `json:"tasksEnabled"`
+			AccountID                    int64           `json:"accountId"`
+			Profile                      *accountProfile `json:"profile,omitempty"`
+			ProfileDetailsScope          string          `json:"profileDetailsScope,omitempty"`
+			VisualBoardReadEnabled       bool            `json:"visualBoardReadEnabled,omitempty"`
+			VisualBoardCommentsEnabled   bool            `json:"visualBoardCommentsEnabled,omitempty"`
+			VisualBoardLiveEnabled       bool            `json:"visualBoardLiveEnabled,omitempty"`
+			VisualBoardRootCreateEnabled bool            `json:"visualBoardRootCreateEnabled,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil})
 	}
 }
 

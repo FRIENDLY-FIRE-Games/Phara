@@ -153,4 +153,101 @@ func testHostedRuntimeAuthority(t *testing.T, ctx context.Context, pool *pgxpool
 		t.Fatal(revision, count, ack)
 	}
 	t.Log("actual global runtime epoch takeover/transaction fence, current role and exact receipt, unbound bypass denied PASS")
+	// Root-only creation uses the same durable decision and exact current epoch,
+	// but no existing object/ancestor is affected. Two peers with one base cannot
+	// both create, even though their fresh root IDs differ.
+	c.Connection = testID(1231)
+	q = mustJoin(t, nextHub, c)
+	makeRoot := func(a CollaborationAdmission, n int, base int64, kind Kind) StructuralRequest {
+		return StructuralRequest{Operation: OperationIdentity{Protocol: 1, BoardID: b.ID, Generation: b.Generation, BaseSeq: base, ClientID: a.ClientID, OpID: testID(n)}, Changes: []StructuralChange{{Action: Created, ID: testID(n + 1), Kind: kind, Geometry: Geometry{X: 120, Y: 140, Width: 90, Height: 70}}}}
+	}
+	create := makeRoot(a, 1240, revision, Sticky)
+	wrongActor := auth(a, p, 0)
+	wrongActor.Connection = c.Connection
+	_, e = nextBound.ApplyRootCreate(ctx, s, create, wrongActor)
+	wantErr(t, e, ErrForbidden)
+	// The existing participant's own transform must be released before root create.
+	// Other users may still hold unrelated object leases; no global edit lock.
+	a.Board.Revision = revision
+	grant = mustAcquire(t, nextHub, a, p, 1, []ID{selected.ID}, objects)
+	_, e = nextBound.ApplyRootCreate(ctx, s, create, auth(a, p, 0))
+	wantErr(t, e, ErrConflict)
+	wantErr(t, nextHub.Release(a, p, 2, grant.Fence), nil)
+
+	_, e = repo.ApplyRootCreate(ctx, s, create, auth(a, p, 0))
+	wantErr(t, e, ErrForbidden)
+	_, e = bound.ApplyRootCreate(ctx, s, create, auth(a, p, 0))
+	wantErr(t, e, ErrForbidden)
+	_, e = nextBound.ApplyTransform(ctx, s, create, auth(a, p, 0))
+	wantErr(t, e, ErrForbidden)
+	nested := create
+	nested.Changes = append([]StructuralChange(nil), create.Changes...)
+	nested.Changes[0].ParentID = selected.ID
+	_, e = nextBound.ApplyRootCreate(ctx, s, nested, auth(a, p, 0))
+	wantErr(t, e, ErrInvalid)
+	group := create
+	group.Changes = append([]StructuralChange(nil), create.Changes...)
+	group.Changes[0].Kind = Group
+	_, e = nextBound.ApplyRootCreate(ctx, s, group, auth(a, p, 0))
+	wantErr(t, e, ErrInvalid)
+	collision := create
+	collision.Changes = append([]StructuralChange(nil), create.Changes...)
+	collision.Changes[0].ID = testID(103)
+	_, e = nextBound.ApplyRootCreate(ctx, s, collision, auth(a, p, 0))
+	wantErr(t, e, ErrConflict)
+	coexist := makeRoot(c, 1250, revision, Shape)
+	type creation struct {
+		scope     Scope
+		req       StructuralRequest
+		admission TransformAdmission
+		ack       StructuralAck
+		e         error
+	}
+	results := make(chan creation, 2)
+	start := make(chan struct{})
+	for _, job := range []creation{{scope: s, req: create, admission: auth(a, p, 0)}, {scope: other, req: coexist, admission: auth(c, q, 0)}} {
+		go func(j creation) {
+			<-start
+			j.ack, j.e = nextBound.ApplyRootCreate(ctx, j.scope, j.req, j.admission)
+			results <- j
+		}(job)
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first.e != nil {
+		first, second = second, first
+	}
+	wantErr(t, first.e, nil)
+	wantErr(t, second.e, ErrConflict)
+	if first.ack.Seq != revision+1 || len(first.ack.Targets) != 1 {
+		t.Fatal(first.ack)
+	}
+	exact, e := nextBound.ApplyRootCreate(ctx, first.scope, first.req, first.admission)
+	wantErr(t, e, nil)
+	if !reflect.DeepEqual(exact, first.ack) {
+		t.Fatal("root receipt changed")
+	}
+	second.req.Operation.BaseSeq = first.ack.Seq
+	second.req.Operation.OpID = testID(1260)
+	nextAck, e := nextBound.ApplyRootCreate(ctx, second.scope, second.req, second.admission)
+	wantErr(t, e, nil)
+	if nextAck.Seq != first.ack.Seq+1 {
+		t.Fatal(nextAck)
+	}
+	exact, e = nextBound.ApplyRootCreate(ctx, first.scope, first.req, first.admission)
+	wantErr(t, e, nil)
+	if !reflect.DeepEqual(exact, first.ack) {
+		t.Fatal("intervening root invalidated exact receipt")
+	}
+	_, e = pool.Exec(ctx, `UPDATE fixture_members SET role='reader' WHERE space_id=$1 AND account_id=$2`, first.scope.SpaceID, first.scope.AccountID)
+	wantErr(t, e, nil)
+	_, e = nextBound.ApplyRootCreate(ctx, first.scope, first.req, first.admission)
+	wantErr(t, e, ErrForbidden)
+	var roots int
+	wantErr(t, pool.QueryRow(ctx, `SELECT count(*) FROM phara_board_objects WHERE board_id=$1::uuid AND id IN($2::uuid,$3::uuid) AND parent_id IS NULL AND revision=1 AND deleted_at IS NULL`, string(b.ID), string(first.req.Changes[0].ID), string(second.req.Changes[0].ID)).Scan(&roots), nil)
+	if roots != 2 {
+		t.Fatal("root creation not atomic", roots)
+	}
+	t.Log("actual bounded current epoch root creation: CAS contention, exact receipt, tombstone/ancestor/revoke denial PASS")
+
 }
