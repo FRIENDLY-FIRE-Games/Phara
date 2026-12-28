@@ -123,6 +123,9 @@ func (r *Repository) ApplyTeamTemplateTransfer(ctx context.Context, source, dest
 	defer cancel()
 	var ack StructuralAck
 	e := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		if e := r.lockStructuralAuthority(ctx, tx); e != nil {
+			return e
+		}
 		first, second := source, destination
 		if first.SpaceID > second.SpaceID {
 			first, second = second, first

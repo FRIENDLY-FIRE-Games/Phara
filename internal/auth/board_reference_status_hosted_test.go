@@ -740,5 +740,43 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if e = policyBrowser.Run(); e != nil {
 		t.Fatal("actual policy/comments browser", e)
 	}
+	// No real structural mutation registration. Claim only this disposable DB.
+	raw, e = os.ReadFile(filepath.Join("internal", "visualboard", "sql", "runtime_authority_schema_draft.sql"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	run(string(raw))
+	w = policyCall("GET", 1, ownerToken, "")
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &policy) != nil || policy.Enabled {
+		t.Fatal("expected browser disabled policy", w.Code)
+	}
+	w = policyCall("PUT", 1, ownerToken, fmt.Sprintf(`{"expectedRevision":%d,"enabled":true,"allowView":true,"allowComment":false,"allowEdit":true,"confirm":true}`, policy.Revision))
+	if w.Code != 200 {
+		t.Fatal("runtime fixture edit policy", w.Code)
+	}
+	authority, e := visualboard.ClaimRuntimeAuthority(ctx, pool)
+	if e != nil {
+		t.Fatal(e)
+	}
+	mux.Handle("POST /api/spaces/{space}/board/live", app.boardRuntimeLiveHandler(true, authority))
+	generic := httptest.NewRecorder()
+	genericReq := httptest.NewRequest("POST", server.URL+"/api/spaces/3/board/ops", nil)
+	policyMux.ServeHTTP(generic, genericReq)
+	if generic.Code != 404 {
+		t.Fatal("generic production mutation registered", generic.Code)
+	}
+	liveBrowser := exec.CommandContext(ctx, "node", "deploy/load/visual-board-real-live-runtime.mjs")
+	liveBrowser.Env = cmd.Env
+	liveBrowser.Stdout = os.Stdout
+	liveBrowser.Stderr = os.Stderr
+	if e = liveBrowser.Run(); e != nil {
+		t.Fatal("actual runtime fenced browser", e)
+	}
+	var x, y, width, height float64
+	var rev, receipts int
+	e = pool.QueryRow(ctx, `SELECT x,y,width,height,revision,(SELECT count(*) FROM phara_board_operations WHERE board_id=$1::uuid) FROM phara_board_objects WHERE board_id=$1::uuid AND id=$2::uuid`, string(bp.ID), string(workflow.FirstID)).Scan(&x, &y, &width, &height, &rev, &receipts)
+	if e != nil || x != 70 || y != 100 || width != 225 || height != 115 || rev != 3 || receipts != 3 {
+		t.Fatal("actual runtime geometry/receipt proof", x, y, width, height, rev, receipts, e)
+	}
 
 }

@@ -18,6 +18,9 @@ func (r *Repository) liveDecision(ctx context.Context, scope Scope, decide func(
 	ctx, cancel := context.WithTimeout(ctx, transformDecisionTimeout)
 	defer cancel()
 	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		if e := r.lockStructuralAuthority(ctx, tx); e != nil {
+			return e
+		}
 		v, p, e := r.lockScope(ctx, tx, scope)
 		if e != nil {
 			return e

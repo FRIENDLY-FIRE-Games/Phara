@@ -318,6 +318,9 @@ func (r *Repository) ApplyPresentation(ctx context.Context, scope Scope, req Pre
 	op := req.Operation
 	var ack StructuralAck
 	e = pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		if e := r.lockStructuralAuthority(ctx, tx); e != nil {
+			return e
+		}
 		v, p, e := r.lockScope(ctx, tx, scope)
 		if e != nil {
 			return e

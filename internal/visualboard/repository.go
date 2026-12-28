@@ -23,6 +23,7 @@ type Repository struct {
 	db            *pgxpool.Pool
 	authorize     WorkspaceAuthorizer
 	collaboration *Collaboration
+	runtime       *RuntimeAuthority
 }
 
 func NewRepository(db *pgxpool.Pool, authorize WorkspaceAuthorizer) (*Repository, error) {
@@ -187,6 +188,9 @@ func (r *Repository) Open(ctx context.Context, scope Scope) (Board, error) {
 	} // authority is bound after initial open
 	var result Board
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		if e := r.lockStructuralAuthority(ctx, tx); e != nil {
+			return e
+		}
 		v, p, err := r.lockScope(ctx, tx, scope)
 		if err != nil {
 			return err
@@ -317,6 +321,9 @@ func (r *Repository) apply(ctx context.Context, scope Scope, req StructuralReque
 		}
 	}()
 	err = pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		if e := r.lockStructuralAuthority(ctx, tx); e != nil {
+			return e
+		}
 		v, p, err := r.lockScope(ctx, tx, scope)
 		if err != nil {
 			return err
@@ -354,7 +361,7 @@ func (r *Repository) apply(ctx context.Context, scope Scope, req StructuralReque
 			ack, err = ReplayStructuralReceipt(b, v, p, op, digest, stored)
 			return err
 		}
-		if b.Revision >= MaxWireInteger || (template != nil && op.BaseSeq != b.Revision) {
+		if b.Revision >= MaxWireInteger || ((template != nil || r.runtime != nil) && op.BaseSeq != b.Revision) {
 			return ErrConflict
 		}
 		objects, err := readObjects(ctx, tx, b)

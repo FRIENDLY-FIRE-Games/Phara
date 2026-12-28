@@ -364,5 +364,6 @@ func TestRepositoryHostedDraft(t *testing.T) {
 	wantErr(t, err, nil)
 	_, err = badRepo.Open(ctx, s)
 	wantErr(t, err, ErrForbidden)
+	t.Run("database runtime authority takeover and structural bypass fence", func(t *testing.T) { testHostedRuntimeAuthority(t, ctx, pool, repo, s, other) })
 	fmt.Println("Visual board repository transaction/replay/ACL rollback PASS")
 }
