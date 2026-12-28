@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -24,8 +25,18 @@ func main() {
 	}
 }
 func run(ctx context.Context, args []string) error {
+	// Fixed local metadata command: no configuration, database, network or
+	// secret environment is needed. It accepts no path or other parameters.
+	if len(args) == 1 && args[0] == "attachment-space-probe" {
+		device, available, ok := messenger.AttachmentSpaceMetadata()
+		if !ok {
+			return errors.New("attachment space metadata unavailable")
+		}
+		_, err := fmt.Fprintf(os.Stdout, "%d %d\n", device, available)
+		return err
+	}
 	if len(args) != 1 || (args[0] != "migrate" && args[0] != "serve") {
-		return errors.New("usage: phara-messenger migrate | serve")
+		return errors.New("usage: phara-messenger migrate | serve | attachment-space-probe")
 	}
 	scope, err := platform.ScopeEnv()
 	if err != nil {

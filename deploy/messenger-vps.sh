@@ -73,30 +73,113 @@ except (OSError,ValueError,UnicodeError):
     sys.exit(1)
 PY
 }
-# Only compare metadata of the exact two local Compose volumes. The probe
-# volume is deliberately empty/read-only and never mounts database files into
-# messenger. Reject options/bind mounts or different backing filesystems.
-messenger_attachment_disk_preflight() {
-  local db probe view
-  view='{{json .Driver}} {{json .Options}} {{json .Name}} {{json (index .Labels "com.docker.compose.project")}} {{json .Mountpoint}}'
-  db=$(docker volume inspect --format "$view" phara_messenger-postgres-data) || return 1
-  probe=$(docker volume inspect --format "$view" phara_messenger-attachment-space-probe) || return 1
-  python3 -I - "$db" "$probe" <<'PYTHON'
-import json,os,stat,sys
+# Verify the existing active service containers and exact local volume mounts.
+# No mounts are created or inherited; the two fixed root metadata commands run
+# inside these already-existing namespaces under the exclusive deploy lock.
+# Both selected container/image identities and volume metadata are rechecked.
+messenger_attachment_volume_anchors() {
+  local service name destination writable id view data i image_id image_ref path
+  local -a ids=()
+  view='{{json .Id}} {{json (index .Config.Labels "com.docker.compose.project")}} {{json (index .Config.Labels "com.docker.compose.service")}} {{json .State.Running}} {{json .Image}} {{json .Config.Image}} {{json .Mounts}}'
+  for i in 0 1; do
+    if [[ "$i" == 0 ]]; then
+      service=messenger-postgres; name=phara_messenger-postgres-data; destination=/var/lib/postgresql/data; writable=true; path=$1; image_id=$3; image_ref=postgres:17.12
+    else
+      service=messenger; name=phara_messenger-attachment-space-probe; destination=/run/phara-messenger-space; writable=false; path=$2; image_id=$4; image_ref=$5
+    fi
+    id=$(docker container ls --no-trunc --filter label=com.docker.compose.project=phara --filter "label=com.docker.compose.service=$service" --format '{{.ID}}') || { printf '%s\n' 'Attachment preflight: anchor-list' >&2; return 1; }
+    [[ "$id" =~ ^[0-9a-f]{64}$ ]] || { printf '%s\n' 'Attachment preflight: anchor-count-or-id' >&2; return 1; }
+    data=$(docker container inspect --format "$view" "$id") || { printf '%s\n' 'Attachment preflight: anchor-inspect' >&2; return 1; }
+    python3 -I - "$data" "$id" "$service" "$name" "$destination" "$writable" "$path" "$image_id" "$image_ref" <<'PYTHON' || return 1
+import json,sys
+reason='anchor-identity'
 try:
-    parser=json.JSONDecoder(); paths=[]
-    for raw,expected in zip(sys.argv[1:],('phara_messenger-postgres-data','phara_messenger-attachment-space-probe')):
+    raw,id,service,name,destination,writable,path,image_id,image_ref=sys.argv[1:]; decoder=json.JSONDecoder(); fields=[]
+    for _ in range(7):
+        value,end=decoder.raw_decode(raw.lstrip()); raw=raw.lstrip()[end:];fields.append(value)
+    actual,project,actual_service,running,actual_image,actual_ref,mounts=fields
+    if raw.strip() or actual!=id or project!='phara' or actual_service!=service or running is not True:raise ValueError()
+    reason='anchor-image-identity'
+    if actual_image!=image_id or actual_ref!=image_ref:raise ValueError()
+    reason='anchor-mount-identity'
+    if not isinstance(mounts,list) or any(not isinstance(row,dict) for row in mounts):raise ValueError()
+    matches=[row for row in mounts if row.get('Name')==name or row.get('Source')==path or row.get('Destination')==destination]
+    if len(matches)!=1:raise ValueError()
+    row=matches[0]
+    if row.get('Type')!='volume' or row.get('Driver')!='local' or row.get('Name')!=name or row.get('Source')!=path or row.get('Destination')!=destination or row.get('RW') is not (writable=='true'):raise ValueError()
+except (ValueError,TypeError):
+    print('Attachment preflight: '+reason,file=sys.stderr);sys.exit(1)
+PYTHON
+    ids+=("$id")
+  done
+  [[ "${ids[0]}" != "${ids[1]}" ]] || return 1
+  printf '%s %s\n' "${ids[@]}"
+}
+# Only root metadata is queried: no container/mount creation, host traversal,
+# propagation setting, file contents, configuration or database queries.
+messenger_attachment_disk_preflight() {
+  local db probe view paths_raw anchors anchors_after image revision identity app_id db_identity db_id db_stat probe_stat
+  local -a paths
+  # Deployment and maintenance entry points already hold FD 9 on .deploy.lock.
+  flock -n 9 || { printf '%s\n' 'Attachment preflight: deploy-lock' >&2; return 1; }
+  view='{{json .Driver}} {{json .Options}} {{json .Name}} {{json (index .Labels "com.docker.compose.project")}} {{json .Mountpoint}}'
+  db=$(docker volume inspect --format "$view" phara_messenger-postgres-data) || { printf '%s\n' 'Attachment preflight: db-volume-inspect' >&2; return 1; }
+  probe=$(docker volume inspect --format "$view" phara_messenger-attachment-space-probe) || { printf '%s\n' 'Attachment preflight: probe-volume-inspect' >&2; return 1; }
+  paths_raw=$(python3 -I - "$db" "$probe" <<'PYTHON'
+import json,posixpath,re,sys
+try:
+    parser=json.JSONDecoder(); paths=[]; reason='volume-metadata'
+    for raw,expected in zip(sys.argv[1:],('phara_messenger-postgres-data','phara_messenger-attachment-space-probe'),strict=True):
         fields=[]
         for _ in range(5):
             value,end=parser.raw_decode(raw.lstrip()); raw=raw.lstrip()[end:];fields.append(value)
         driver,options,name,project,path=fields
-        if raw.strip() or driver!='local' or options not in (None,{}) or name!=expected or project!='phara' or not isinstance(path,str) or not path.startswith('/') or not path.endswith('/volumes/'+expected+'/_data') or os.path.realpath(path)!=path or not stat.S_ISDIR(os.stat(path).st_mode):raise ValueError()
+        if raw.strip() or driver!='local' or options not in (None,{}) or name!=expected or project!='phara' or not isinstance(path,str) or not re.fullmatch(r'/[A-Za-z0-9_./-]+',path) or any(p in ('','.', '..') for p in path.split('/')[1:]) or posixpath.normpath(path)!=path or not path.endswith('/volumes/'+expected+'/_data') or path.endswith('/'):raise ValueError()
         paths.append(path)
-    if os.stat(paths[0]).st_dev!=os.stat(paths[1]).st_dev:raise ValueError()
-    fs=os.statvfs(paths[1]);
-    if fs.f_bavail*fs.f_frsize < (1<<30)+2*(8<<20)*4:raise ValueError()
-except (OSError,ValueError,TypeError):
-    print('Messenger attachments require verified local same-filesystem volumes and free-space reserve.',file=sys.stderr);sys.exit(1)
+    reason='volume-parent'
+    if paths[0].rsplit('/',2)[0]!=paths[1].rsplit('/',2)[0]:raise ValueError()
+    sys.stdout.buffer.write(('\n'.join(paths)+'\n').encode('ascii'))
+except (ValueError,TypeError):
+    print('Attachment preflight: '+reason,file=sys.stderr);sys.exit(1)
+PYTHON
+  ) || return 1
+  mapfile -t paths <<< "$paths_raw"
+  [[ ${#paths[@]} == 2 ]] || return 1
+  # Pin the ACTIVE application release, not the next deployment's shell tag.
+  messenger_private_file .messenger.release || { printf '%s\n' 'Attachment preflight: release-marker' >&2; return 1; }
+  image=$(<.messenger.release)
+  [[ "$image" =~ ^phara:([0-9a-f]{40}|[0-9a-f]{64})$ ]] || return 1
+  revision=${image#phara:}
+  identity=$(docker image inspect --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{.Architecture}}:{{.Config.User}}' "$image") || return 1
+  app_id=${identity%% *}
+  [[ "$app_id" =~ ^sha256:[0-9a-f]{64}$ && "$identity" == "$app_id $revision amd64:10001:10001" ]] || { printf '%s\n' 'Attachment preflight: app-image-identity' >&2; return 1; }
+  db_identity=$(docker image inspect --format '{{.Id}} {{.Architecture}}' postgres:17.12) || return 1
+  db_id=${db_identity%% *}
+  [[ "$db_id" =~ ^sha256:[0-9a-f]{64}$ && "$db_identity" == "$db_id amd64" ]] || { printf '%s\n' 'Attachment preflight: db-image-identity' >&2; return 1; }
+  anchors=$(messenger_attachment_volume_anchors "${paths[@]}" "$db_id" "$app_id" "$image") || return 1
+  # Direct fixed stat commands only. No shell, privileged exec, environment
+  # override, network request, new mount or payload read. A sentinel preserves
+  # the literal final newline so arbitrary output cannot be accepted.
+  db_stat=$(timeout --signal=TERM --kill-after=2s 5s docker exec --user 999:999 "${anchors%% *}" /usr/bin/stat --format='%d %f' -- /var/lib/postgresql/data && printf '.') || { printf '%s\n' 'Attachment preflight: db-root-stat' >&2; return 1; }
+  probe_stat=$(timeout --signal=TERM --kill-after=2s 5s docker exec --user 10001:10001 "${anchors#* }" /usr/local/bin/phara-messenger attachment-space-probe && printf '.') || { printf '%s\n' 'Attachment preflight: probe-root-stat' >&2; return 1; }
+  anchors_after=$(messenger_attachment_volume_anchors "${paths[@]}" "$db_id" "$app_id" "$image") || return 1
+  if [[ "$anchors_after" != "$anchors" || "$(docker volume inspect --format "$view" phara_messenger-postgres-data)" != "$db" || "$(docker volume inspect --format "$view" phara_messenger-attachment-space-probe)" != "$probe" || "$(docker image inspect --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{.Architecture}}:{{.Config.User}}' "$image")" != "$identity" || "$(docker image inspect --format '{{.Id}} {{.Architecture}}' postgres:17.12)" != "$db_identity" ]]; then printf '%s\n' 'Attachment preflight: anchor-or-volume-drift' >&2; return 1; fi
+  python3 -I - "$db_stat" "$probe_stat" <<'PYTHON'
+import re,sys
+reason='stat-output'
+try:
+    db=re.fullmatch(r'([1-9][0-9]{0,19}) ([0-9a-f]{1,8})\n\.',sys.argv[1]); probe=re.fullmatch(r'([1-9][0-9]{0,19}) (0|[1-9][0-9]{0,19})\n\.',sys.argv[2])
+    if not db or not probe:raise ValueError()
+    dev,mode=int(db[1]),int(db[2],16); probe_dev,available=int(probe[1]),int(probe[2])
+    if max(dev,probe_dev,available)>2**64-1:raise ValueError()
+    reason='db-root-directory'
+    if mode&0o170000!=0o040000:raise ValueError()
+    reason='common-device'
+    if dev!=probe_dev:raise ValueError()
+    reason='free-reserve'
+    if available < (1<<30)+2*(8<<20)*4:raise ValueError()
+except (ValueError,TypeError,IndexError):
+    print('Attachment preflight: '+reason,file=sys.stderr);sys.exit(1)
 PYTHON
 }
 messenger_compose_setup() {

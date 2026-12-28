@@ -42,6 +42,7 @@ jobs:
         run: |
           node --test deploy/runner/*.test.cjs
           bash deploy/test-messenger-vps.sh
+          python3 -B deploy/test-messenger-attachment-volume-preflight.py
           python3 -B deploy/test-prune-phara-images.py
           python3 -B deploy/test-messenger-backup.py
           python3 -B deploy/test-workspace-local-backup.py
@@ -55,7 +56,7 @@ jobs:
       - name: Build release (includes TypeScript checks)
         run: |
           source deploy/load/self-hosted-go-cache.sh
-          phara_go_build . --platform linux/amd64 --tag phara:ci
+          phara_go_build . --platform linux/amd64 --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara:ci
 
       - name: Go tests and vet
         run: |
@@ -112,7 +113,7 @@ jobs:
           git archive "$legacy_commit" | tar -x -C "$legacy_dir"
           source deploy/load/self-hosted-go-cache.sh
           phara_go_build "$legacy_dir" --platform linux/amd64 --tag phara:legacy
-          docker build --file deploy/backup.Dockerfile --tag phara-backup:ci .
+          docker build --file deploy/backup.Dockerfile --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara-backup:ci .
           timeout --signal=TERM --kill-after=15s 5m bash deploy/load/messenger-attachment-recovery.sh
           # A disposable HTTP S3-compatible implementation exercises the real AWS CLI path.
           docker run -d --name phara-s3-ci -p 127.0.0.1:19090:9090 \
