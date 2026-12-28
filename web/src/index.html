@@ -888,6 +888,26 @@
                         </dl>
                       </section>
                       <p id="console-history-status" class="muted" role="status"></p>
+                      <section id="console-account-history" hidden aria-labelledby="console-account-history-title">
+                        <h2 id="console-account-history-title">Текущие активированные учётные записи по дате активации</h2>
+                        <p class="muted">Только активированные сейчас учётные записи пользователей, без служебных записей. Это не онлайн-активность и не история входов.</p>
+                        <dl class="console-history-chart">
+                          <div data-console-history="days7"><dt>7 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days30"><dt>30 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days90"><dt>90 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                        </dl>
+                      </section>
+                      <p id="console-account-history-status" class="muted" role="status"></p>
+                      <section id="console-document-history" hidden aria-labelledby="console-document-history-title">
+                        <h2 id="console-document-history-title">Первые публикации сохранённых документов</h2>
+                        <p class="muted">Только существующие опубликованные документы, по дате первой публикации; без черновиков, последующих редакций и удалённых документов.</p>
+                        <dl class="console-history-chart">
+                          <div data-console-history="days7"><dt>7 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days30"><dt>30 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days90"><dt>90 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                        </dl>
+                      </section>
+                      <p id="console-document-history-status" class="muted" role="status"></p>
                       <h2>Мессенджер</h2>
                       <p class="muted">Агрегаты отдельного сервиса. Без текстов сообщений, названий каналов и данных участников. Удалённые сообщения не учитываются.</p>
                       <dl class="console-metrics" aria-label="Агрегаты мессенджера">
