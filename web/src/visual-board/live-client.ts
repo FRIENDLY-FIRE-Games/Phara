@@ -1,8 +1,8 @@
 import {StructuralBoardClient,BoardFailure,type Scope,type Transport,type Operation,type Change} from "./structural-client.js";
 import {MAX_COORDINATE,MIN_SCALE,MAX_SCALE,type Point,type Camera} from "./geometry.js";
 
-// Standalone injected HTTP-shape adapter. No fetch, credentials, runtime route
-// or persistence. One instance per authenticated scope; real transport later.
+// Injected live HTTP adapter. No direct fetch/credentials or persistence; one
+// instance per current authenticated scope. Runtime mode requires durable head.
 export type LiveTransport={request(scope:Scope,body:Readonly<Record<string,unknown>>,signal:AbortSignal):Promise<unknown>};
 export type LivePeer=Readonly<{participant:number;accountId:number;seq:number;cursor?:Point;selected:readonly string[]}>;
 export type LiveStatus="idle"|"joining"|"connected"|"offline"|"revoked";
@@ -21,7 +21,7 @@ const same=(a:readonly string[],b:readonly string[])=>a.length===b.length&&a.eve
 const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 const conflict=()=>new BoardFailure("conflict"),network=()=>new BoardFailure("network");
 function parsePeers(raw:unknown,own:number):readonly LivePeer[]{
- if(!exact(raw,["ok","presence"],["timer","presenter","voting"])||raw.ok!==true||!Array.isArray(raw.presence)||raw.presence.length>30)throw network();const peers:LivePeer[]=[],seen=new Set<number>();
+ if(!exact(raw,["ok","presence"],["timer","presenter","voting","head"])||raw.ok!==true||!Array.isArray(raw.presence)||raw.presence.length>30)throw network();const peers:LivePeer[]=[],seen=new Set<number>();
  for(const p of raw.presence){if(!exact(p,["participant","accountId","seq"],["cursor","selected"])||!number(p.participant,1)||seen.has(p.participant)||!number(p.accountId,1)||!number(p.seq,0)||(p.cursor!==undefined&&!point(p.cursor))||(p.selected!==undefined&&(!Array.isArray(p.selected)||p.selected.length>32||!p.selected.every(uuid)||new Set(p.selected).size!==p.selected.length)))throw network();seen.add(p.participant);if(p.participant!==own)peers.push(Object.freeze({participant:p.participant,accountId:p.accountId,seq:p.seq,cursor:p.cursor?Object.freeze({...p.cursor as Point}):undefined,selected:Object.freeze([...(p.selected as string[]|undefined??[])])}));}return Object.freeze(peers);
 }
 function parseTimer(raw:unknown):LiveTimer|undefined{if(raw===undefined)return; if(!exact(raw,["ownerParticipant","durationSeconds","remainingMs"])||!number(raw.ownerParticipant,1)||!number(raw.durationSeconds,10)||raw.durationSeconds>1800||!number(raw.remainingMs,1)||raw.remainingMs>raw.durationSeconds*1000)throw network();return {ownerParticipant:raw.ownerParticipant,durationSeconds:raw.durationSeconds,remainingMs:raw.remainingMs};}
@@ -45,9 +45,9 @@ export class LiveBoardClient{
  private active?:Grant;private acquiring=false;private leaseEpoch=0;private connectionEpoch=0;private stopped=false;private running=false;
  private seq=0;private presenceSeq=0;private desired:{cursor?:Point;selected:readonly string[]}={selected:[]};private dirty=true;private lastPresence=0;
  private readonly life=new AbortController();private tail:Promise<unknown>=Promise.resolve();private queued=0;private lastSent=-Infinity;private timer?:ReturnType<typeof setInterval>;
- private applying=false;private retrying=false;
+ private applying=false;private retrying=false;private nextReconcile=0;
  private readonly listeners=new Set<(v:LiveView)=>void>();
- constructor(readonly scope:Scope,read:Transport["read"],private readonly transport:LiveTransport,newID:()=>string=()=>crypto.randomUUID(),pageSize=200,private readonly now=()=>performance.now()){
+ constructor(readonly scope:Scope,read:Transport["read"],private readonly transport:LiveTransport,newID:()=>string=()=>crypto.randomUUID(),pageSize=200,private readonly now=()=>performance.now(),private readonly reconcile=false){
   const origin=new URL(scope.server);if(origin.protocol!=="https:"||origin.origin!==scope.server)throw Error("invalid live origin");this.clientId=newID();if(!uuid(this.clientId))throw Error("invalid live client ID");let first=true;this.board=new StructuralBoardClient(scope,{read,apply:(s,r,a)=>this.applyWire(s,r,a)},()=>{if(first){first=false;return this.clientId;}return newID();},pageSize);this.scope=this.board.scope;
   this.board.subscribe(v=>{if(v.status==="revoked"||v.status==="denied")this.revoke();else if(v.board&&(this.generation!==undefined&&(v.board.id!==this.boardId||v.board.generation!==this.generation)))this.revoke();});
  }
@@ -93,9 +93,26 @@ export class LiveBoardClient{
  private grant(raw:unknown,ids:readonly string[],started:number,fence?:number):Grant{
   if(!exact(raw,["ok","grant"])||raw.ok!==true||!exact(raw.grant,["participant","fence","targets","expiresAt"])||raw.grant.participant!==this.participant||!number(raw.grant.fence,1)||(fence!==undefined&&raw.grant.fence!==fence)||!Array.isArray(raw.grant.targets)||!raw.grant.targets.every(uuid)||!same(sorted(raw.grant.targets),sorted(ids))||typeof raw.grant.expiresAt!=="string"||!Number.isFinite(Date.parse(raw.grant.expiresAt))||this.now()>=started+4500)throw network();return {fence:raw.grant.fence,targets:Object.freeze(sorted(ids)),deadline:started+4500,epoch:this.connectionEpoch};
  }
+ private async reconcileHead(raw:unknown,epoch:number,force=false){
+  if(!this.reconcile)return;
+  if(!exact(raw,["boardId","generation","revision","canEdit","canComment"])||raw.boardId!==this.boardId||raw.generation!==this.generation||!number(raw.revision,0)||typeof raw.canEdit!=="boolean"||typeof raw.canComment!=="boolean")throw network();
+  const view=this.board.snapshot();if(this.stopped||epoch!==this.connectionEpoch)return;
+  const changedAccess=view.access&& (view.access.canEdit!==raw.canEdit||view.access.canComment!==raw.canComment);
+  // An uncertain command must retain its exact identity; a revoked edit must
+  // never allow the old receipt or pending local content to survive.
+  if(this.board.canRetry){if(!raw.canEdit)this.revoke();return;}
+  if(this.applying||view.status==="pending"||view.status==="loading")return;
+  if(changedAccess||!view.board||raw.revision>view.board.revision||view.status==="conflict"||view.status==="invalid"||view.status==="uncertain"||view.status==="refresh-required"){
+   if(!force&&!changedAccess&&this.now()<this.nextReconcile)return;
+   if(this.active||this.acquiring)this.cancelTransform();if(this.board.canRefresh){this.nextReconcile=this.now()+2000;await this.board.load();}
+  }
+ }
+ // Fresh same-scope proof before restoring a temporarily detached workspace.
+ // Do not discard an uncertain exact operation on successful auth refresh.
+ async verifyCurrent():Promise<boolean>{if(!this.reconcile||this.stopped)return false;if(this.status!=="connected"&&!await this.connect())return false;const epoch=this.connectionEpoch;try{const raw=await this.send("presence",{seq:++this.presenceSeq,selected:[]});parsePeers(raw,this.participant!);await this.reconcileHead((raw as Record<string,unknown>).head,epoch,true);return !this.stopped&&epoch===this.connectionEpoch&&this.status==="connected"&&!!this.board.snapshot().board;}catch{return false;}}
  private async tick(){if(this.voting&&!this.currentVoting()){this.setVoting(undefined);this.changed();}if(this.presenter&&!this.currentPresenter()){this.setPresenter(undefined);this.changed();}if(this.facilitator&&!this.currentTimer()){this.facilitator=undefined;this.changed();}if(this.stopped||this.status!=="connected"||this.running||this.queued)return;this.running=true;const epoch=this.connectionEpoch;
   try{const lease=this.active;if(lease&&this.now()>=lease.deadline){this.active=undefined;this.changed();}else if(lease&&lease.deadline-this.now()<2200&&!this.applying){const start=this.now(),raw=await this.send("renew",{seq:++this.seq,fence:lease.fence});if(this.active===lease)this.active=this.grant(raw,lease.targets,start,lease.fence);this.changed();return;}
-   if(this.dirty||this.now()-this.lastPresence>=1000){const desired=this.desired;this.dirty=false;const started=this.now(),raw=await this.send("presence",{seq:++this.presenceSeq,...(desired.cursor?{cursor:desired.cursor}:{}),selected:desired.selected,...(this.currentPresenter()?.ownerParticipant===this.participant&&this.localCamera?{presenter:{session:this.currentPresenter()!.session,camera:this.localCamera}}:{})});this.lastPresence=this.now();if(this.status==="connected"&&!this.stopped){const next=parsePeers(raw,this.participant!),visualChanged=next.length!==this.peers.length||next.some((p,i)=>{const old=this.peers[i];return !old||p.participant!==old.participant||p.accountId!==old.accountId||p.cursor?.x!==old.cursor?.x||p.cursor?.y!==old.cursor?.y||!same(p.selected,old.selected);});const timer=parseTimer((raw as Record<string,unknown>).timer);if(timer&&timer.ownerParticipant!==this.participant&&!next.some(p=>p.participant===timer.ownerParticipant))throw network();const had=!!this.facilitator;this.setTimer(timer,started);const presenter=parsePresenter((raw as Record<string,unknown>).presenter);if(presenter&&presenter.ownerParticipant!==this.participant&&!next.some(p=>p.participant===presenter.ownerParticipant))throw network();const hadPresenter=!!this.presenter;this.setPresenter(presenter);const voting=parseVoting((raw as Record<string,unknown>).voting);if(voting&&voting.ownerParticipant!==this.participant&&!next.some(p=>p.participant===voting.ownerParticipant))throw network();const hadVoting=!!this.voting;this.setVoting(voting);this.peers=next;if(visualChanged||had||timer||hadPresenter||presenter||hadVoting||voting)this.changed();}}
+   if(this.dirty||this.now()-this.lastPresence>=1000){const desired=this.desired;this.dirty=false;const started=this.now(),raw=await this.send("presence",{seq:++this.presenceSeq,...(desired.cursor?{cursor:desired.cursor}:{}),selected:desired.selected,...(this.currentPresenter()?.ownerParticipant===this.participant&&this.localCamera?{presenter:{session:this.currentPresenter()!.session,camera:this.localCamera}}:{})});this.lastPresence=this.now();if(this.status==="connected"&&!this.stopped){const next=parsePeers(raw,this.participant!),visualChanged=next.length!==this.peers.length||next.some((p,i)=>{const old=this.peers[i];return !old||p.participant!==old.participant||p.accountId!==old.accountId||p.cursor?.x!==old.cursor?.x||p.cursor?.y!==old.cursor?.y||!same(p.selected,old.selected);});const timer=parseTimer((raw as Record<string,unknown>).timer);if(timer&&timer.ownerParticipant!==this.participant&&!next.some(p=>p.participant===timer.ownerParticipant))throw network();const had=!!this.facilitator;this.setTimer(timer,started);const presenter=parsePresenter((raw as Record<string,unknown>).presenter);if(presenter&&presenter.ownerParticipant!==this.participant&&!next.some(p=>p.participant===presenter.ownerParticipant))throw network();const hadPresenter=!!this.presenter;this.setPresenter(presenter);const voting=parseVoting((raw as Record<string,unknown>).voting);if(voting&&voting.ownerParticipant!==this.participant&&!next.some(p=>p.participant===voting.ownerParticipant))throw network();const hadVoting=!!this.voting;this.setVoting(voting);this.peers=next;await this.reconcileHead((raw as Record<string,unknown>).head,epoch);if(this.stopped)return;if(visualChanged||had||timer||hadPresenter||presenter||hadVoting||voting)this.changed();}}
   }catch(e){if(epoch!==this.connectionEpoch)return;if(e instanceof BoardFailure&&e.kind==="conflict"&&this.active){this.active=undefined;this.changed();}else if(!this.stopped)this.offline();}finally{this.running=false;}
  }
  async beginTransform(ids:readonly string[]):Promise<boolean>{

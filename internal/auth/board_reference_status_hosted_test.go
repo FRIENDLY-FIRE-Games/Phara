@@ -350,7 +350,7 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 		return w
 	}
 	sessionFlag := runtimeGET("/api/auth/session", token)
-	if sessionFlag.Code != 200 || !strings.Contains(sessionFlag.Body.String(), `"visualBoardReadEnabled":true`) {
+	if sessionFlag.Code != 200 || !strings.Contains(sessionFlag.Body.String(), `"visualBoardReadEnabled":true`) || strings.Contains(sessionFlag.Body.String(), `"visualBoardLiveEnabled":true`) {
 		t.Fatal("runtime flag missing", sessionFlag.Code)
 	}
 	snapshotRuntime := runtimeGET("/api/spaces/1/board/snapshot", token)
@@ -740,7 +740,10 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if e = policyBrowser.Run(); e != nil {
 		t.Fatal("actual policy/comments browser", e)
 	}
-	// No real structural mutation registration. Claim only this disposable DB.
+	// Live startup remains OFF/missing-schema here. Enable only this disposable DB.
+	if app.EnableVisualBoardLive(ctx) == nil || app.visualBoardLiveHandler != nil {
+		t.Fatal("live enabled without epoch draft schema")
+	}
 	raw, e = os.ReadFile(filepath.Join("internal", "visualboard", "sql", "runtime_authority_schema_draft.sql"))
 	if e != nil {
 		t.Fatal(e)
@@ -754,14 +757,22 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal("runtime fixture edit policy", w.Code)
 	}
-	authority, e := visualboard.ClaimRuntimeAuthority(ctx, pool)
-	if e != nil {
+	if e = app.EnableVisualBoardLive(ctx); e != nil {
 		t.Fatal(e)
 	}
-	mux.Handle("POST /api/spaces/{space}/board/live", app.boardRuntimeLiveHandler(true, authority))
+	liveMux := http.NewServeMux()
+	app.Register(liveMux)
+	sessionReq := httptest.NewRequest("GET", server.URL+"/api/auth/session", nil)
+	sessionReq.AddCookie(&http.Cookie{Name: app.cookieName("phara_session"), Value: editorToken})
+	sessionResp := httptest.NewRecorder()
+	liveMux.ServeHTTP(sessionResp, sessionReq)
+	if sessionResp.Code != 200 || !strings.Contains(sessionResp.Body.String(), `"visualBoardLiveEnabled":true`) {
+		t.Fatal("live capability missing", sessionResp.Code)
+	}
+	mux.Handle("POST /api/spaces/{space}/board/live", liveMux)
 	generic := httptest.NewRecorder()
 	genericReq := httptest.NewRequest("POST", server.URL+"/api/spaces/3/board/ops", nil)
-	policyMux.ServeHTTP(generic, genericReq)
+	liveMux.ServeHTTP(generic, genericReq)
 	if generic.Code != 404 {
 		t.Fatal("generic production mutation registered", generic.Code)
 	}

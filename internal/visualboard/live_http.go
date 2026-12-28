@@ -32,6 +32,7 @@ type LiveHTTPRepository func(*http.Request, Scope) (*Repository, error)
 type LiveHTTPPeerCheck func(context.Context, pgx.Tx, Scope, LiveIdentity) (Viewer, error)
 type LiveHTTPConfig struct {
 	Enabled        bool
+	ReportHead     bool // current durable scope/revision/access on presence only
 	Origin         string
 	Board          Board
 	Hub            *Collaboration
@@ -131,7 +132,15 @@ type liveWire struct {
 	Selected, Targets       []ID
 	Operation               *liveWireOperation `json:"operation"`
 }
+type liveHead struct {
+	BoardID    ID    `json:"boardId"`
+	Generation int64 `json:"generation"`
+	Revision   int64 `json:"revision"`
+	CanEdit    bool  `json:"canEdit"`
+	CanComment bool  `json:"canComment"`
+}
 type liveResult struct {
+	Head        *liveHead             `json:"head,omitempty"`
 	Connection  ID                    `json:"connection,omitempty"`
 	Participant uint64                `json:"participant,omitempty"`
 	Presence    *[]PresenceView       `json:"presence,omitempty"`
@@ -612,11 +621,15 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if err := h.cfg.Hub.UpdatePresence(a, peer.participant, u, objects); err != nil {
 					return err
 				}
-				p, err := h.cfg.Hub.Snapshot(a, peer.participant, objects)
+				peers, err := h.cfg.Hub.Snapshot(a, peer.participant, objects)
 				if err != nil {
 					return err
 				}
-				result.Presence = &p
+				result.Presence = &peers
+				if h.cfg.ReportHead {
+					perm := Permissions(b, v, p)
+					result.Head = &liveHead{BoardID: b.ID, Generation: b.Generation, Revision: b.Revision, CanEdit: perm&Edit != 0, CanComment: perm&Comment != 0}
+				}
 				result.Presenter, err = h.cfg.Hub.PresenterSnapshot(a, peer.participant)
 				if err != nil {
 					return err

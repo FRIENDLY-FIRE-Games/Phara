@@ -58,6 +58,9 @@ func (s *Service) Register(mux *http.ServeMux) {
 	if s.visualBoardCommentsEnabled {
 		s.registerVisualBoardComments(mux)
 	}
+	if s.visualBoardLiveHandler != nil {
+		mux.Handle("POST /api/spaces/{space}/board/live", s.visualBoardLiveHandler)
+	}
 	if !s.tasksDisabled {
 		s.registerTasks(mux)
 	}
@@ -468,7 +471,8 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 			ProfileDetailsScope        string          `json:"profileDetailsScope,omitempty"`
 			VisualBoardReadEnabled     bool            `json:"visualBoardReadEnabled,omitempty"`
 			VisualBoardCommentsEnabled bool            `json:"visualBoardCommentsEnabled,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled})
+			VisualBoardLiveEnabled     bool            `json:"visualBoardLiveEnabled,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil})
 	}
 }
 

@@ -15,7 +15,7 @@ import (
 // activation operation, not a per-request mechanism. It supersedes earlier
 // processes; an old epoch cannot admit another transaction or replay receipt.
 // A shared row lock lasts through COMMIT so takeover cannot cross an admitted
-// transaction. Token never comes from HTTP. No production activation calls it.
+// transaction. Token never comes from HTTP. Only the separate default-off startup gate may call it; schema is not registered.
 type RuntimeAuthority struct {
 	db          *pgxpool.Pool
 	epoch       int64

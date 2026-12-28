@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"phara/internal/visualboard"
 	"strconv"
 )
 
@@ -62,4 +63,34 @@ func (s *Service) registerVisualBoardComments(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /api/spaces/{space}/board/comments", bound)
 	mux.HandleFunc("POST /api/spaces/{space}/board/comments", bound)
+}
+
+// Separate explicit default-OFF live runtime; requires the entire reviewed
+// structural epoch draft schema. Startup refuses missing/disabled triggers.
+func (s *Service) EnableVisualBoardLive(ctx context.Context) error {
+	if !s.visualBoardReadEnabled || !s.visualBoardCommentsEnabled || s.db == nil {
+		return errors.New("visual board live schema unavailable")
+	}
+	if s.visualBoardLiveHandler != nil {
+		return nil
+	}
+	var ready bool
+	e := s.db.QueryRow(ctx, `SELECT count(*)=8 AND coalesce(bool_and(t.tgenabled='O'),false) FROM (VALUES
+ ('phara_board_runtime_epoch_monotonic',to_regclass('phara_board_runtime_authority')),
+ ('phara_board_runtime_objects',to_regclass('phara_board_objects')),
+ ('phara_board_runtime_labels',to_regclass('phara_board_labels')),
+ ('phara_board_runtime_lines',to_regclass('phara_board_lines')),
+ ('phara_board_runtime_refs',to_regclass('phara_board_references')),
+ ('phara_board_runtime_receipts',to_regclass('phara_board_operations')),
+ ('phara_board_runtime_targets',to_regclass('phara_board_operation_targets')),
+ ('phara_board_runtime_revision',to_regclass('phara_visual_boards'))) r(name,relation) JOIN pg_trigger t ON t.tgname=r.name AND t.tgrelid=r.relation`).Scan(&ready)
+	if e != nil || !ready {
+		return errors.New("visual board live schema unavailable")
+	}
+	authority, e := visualboard.ClaimRuntimeAuthority(ctx, s.db)
+	if e != nil {
+		return errors.New("visual board live authority unavailable")
+	}
+	s.visualBoardLiveHandler = s.boardRuntimeLiveHandler(true, authority)
+	return nil
 }

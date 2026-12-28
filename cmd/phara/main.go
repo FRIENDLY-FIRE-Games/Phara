@@ -123,6 +123,15 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	visualBoardLive := envOr("PHARA_VISUAL_BOARD_LIVE_ENABLED", "0")
+	if visualBoardLive != "0" && visualBoardLive != "1" {
+		return errors.New("PHARA_VISUAL_BOARD_LIVE_ENABLED must be 0 or 1")
+	}
+	if visualBoardLive == "1" {
+		if err := accounts.EnableVisualBoardLive(ctx); err != nil {
+			return err
+		}
+	}
 	accounts.Register(handler)
 	accounts.RegisterClientReleases(handler, os.DirFS(envOr("PHARA_CLIENT_RELEASE_DIR", "client-releases")))
 	accounts.RegisterDocumentImages(handler, documentImages)

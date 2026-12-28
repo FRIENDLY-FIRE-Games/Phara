@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -51,6 +52,7 @@ type Service struct {
 	profileDetailsEnabled      bool
 	visualBoardReadEnabled     bool
 	visualBoardCommentsEnabled bool
+	visualBoardLiveHandler     http.Handler
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.

@@ -20,7 +20,7 @@ func (s *Service) boardLiveHandler(enabled bool, board visualboard.Board, hub *v
 	return s.boardLiveHandlerWithAuthority(enabled, board, hub, nil)
 }
 func (s *Service) boardLiveHandlerWithAuthority(enabled bool, board visualboard.Board, hub *visualboard.Collaboration, authority *visualboard.RuntimeAuthority) http.Handler {
-	return visualboard.NewDraftLiveHTTP(visualboard.LiveHTTPConfig{Enabled: enabled, Origin: s.origin, Board: board, Hub: hub, Now: s.now,
+	return visualboard.NewDraftLiveHTTP(visualboard.LiveHTTPConfig{Enabled: enabled, ReportHead: authority != nil, Origin: s.origin, Board: board, Hub: hub, Now: s.now,
 		Authorize: func(w http.ResponseWriter, r *http.Request) (visualboard.LiveIdentity, bool) {
 			account, ok := s.requireAccount(w, r)
 			if !ok {
@@ -72,8 +72,8 @@ func (s *Service) checkBoardLivePeer(ctx context.Context, tx pgx.Tx, scope visua
 
 // One bounded registry for an explicitly claimed database epoch. Never
 // evict/recreate a room during its epoch: that would split the lease authority.
-// This factory remains unregistered until the full runtime live projection and
-// recovery/activation reviews. All commands go through the one bound writer.
+// Mounted only by the explicit default-off runtime gate (or synthetic fixture).
+// All commands go through the one bound writer.
 func (s *Service) boardRuntimeLiveHandler(enabled bool, authority *visualboard.RuntimeAuthority) http.Handler {
 	type room struct{ handler http.Handler }
 	authorized := enabled && authority != nil && authority.BindRouter()
