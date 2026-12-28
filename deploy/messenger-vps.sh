@@ -289,6 +289,23 @@ messenger_memory_preflight() {
   [[ "$available" =~ ^[0-9]+$ && "$available" -ge 786432 ]] || { echo 'Insufficient memory headroom for bounded messenger recovery scratch.' >&2; return 1; }
 }
 
+# Image loading can temporarily reduce MemAvailable. Keep exactly the same
+# recovery floor and hold callers' deployment lock while waiting, at most
+# 24 five-second sleeps. The actual backup gate still rechecks the kernel.
+messenger_wait_after_images() {
+  local attempt
+  for ((attempt=0; attempt<=24; attempt++)); do
+    if messenger_memory_preflight 2>/dev/null; then
+      if (( attempt > 0 )); then echo 'Recovery memory headroom recovered after image preparation.'; fi
+      return 0
+    fi
+    if (( attempt == 0 )); then echo 'Waiting up to 120 seconds for recovery memory headroom after image preparation.' >&2; fi
+    if (( attempt == 24 )); then return 1; fi
+    sleep 5 || return 1
+  done
+  return 1
+}
+
 messenger_backup_run() {
   local action=$1 file backend service
   [[ "$action" == create || "$action" == status ]] || return 1
