@@ -35,7 +35,7 @@ class MountInspect(unittest.TestCase):
         self.assertEqual(errors.getvalue(), f'Attachment preflight: {expected_code}\n' if expected_code else '')
 
     def test_strict_inspect_shape_identity_and_propagation(self):
-        mounts = [dict(Type='bind', Source=path, Destination=target, RW=False, Propagation='rprivate')
+        mounts = [dict(Type='volume', Driver='local', Name=path.split('/')[-2], Source=path, Destination=target, RW=False, Propagation='')
                   for path, target in zip(paths, targets)]
         self.run_inspect(mounts)
         self.run_inspect(list(reversed(mounts)))
@@ -43,9 +43,10 @@ class MountInspect(unittest.TestCase):
         self.run_inspect(mounts[:1], 'container-mount-count')
         self.run_inspect([mounts[0], None], 'container-mount-shape')
         for field, value, code in (
-            ('Type', 'volume', 'container-mount-type'),
+            ('Type', 'bind', 'container-mount-type'),
+            ('Driver', 'foreign', 'container-mount-type'),
+            ('Name', 'other', 'container-mount-target-source'),
             ('RW', True, 'container-mount-readonly'),
-            ('Propagation', '', 'container-mount-propagation-empty'),
             ('Propagation', 'rshared', 'container-mount-propagation'),
             ('Source', '/outside', 'container-mount-target-source'),
             ('Destination', targets[0], 'container-mount-target-source'),
@@ -56,9 +57,9 @@ class MountInspect(unittest.TestCase):
 
 class Probe(unittest.TestCase):
     def run_probe(self, *, roots=paths, devices=(1, 1), read_only=True,
-                  extra='', space=reserve, fs_read_only=True, link=False):
+                  extra='', space=reserve, fs_read_only=True, link=False, propagation=''):
         rows = [f'{i+10} 1 0:{dev} {root} {target} '
-                f'{"ro" if read_only else "rw"},relatime - ext4 /dev/fixture rw\n'
+                f'{"ro" if read_only else "rw"},relatime {propagation} - ext4 /dev/fixture rw\n'
                 for i, (dev, root, target) in enumerate(zip(devices, roots, targets))]
         if extra:
             rows.append(extra)
@@ -103,6 +104,8 @@ class Probe(unittest.TestCase):
         self.assertFalse(self.run_probe(devices=(1, 2)))
         self.assertFalse(self.run_probe(read_only=False))
         self.assertFalse(self.run_probe(fs_read_only=False))
+        for mode in ('shared:7', 'master:8', 'propagate_from:9', 'unbindable'):
+            self.assertFalse(self.run_probe(propagation=mode))
         self.assertFalse(self.run_probe(extra=f'19 10 0:1 / {targets[0]}/sub ro - ext4 /dev/fixture rw\n'))
         self.assertFalse(self.run_probe(extra=f'19 10 0:1 / {targets[0]} ro - ext4 /dev/fixture rw\n'))
 

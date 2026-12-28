@@ -27,9 +27,13 @@ work=$(mktemp -d /tmp/phara-attachment-preflight.XXXXXXXX)
 nonce=$(openssl rand -hex 6)
 [[ "$work" =~ ^/tmp/phara-attachment-preflight\.[A-Za-z0-9]{8}$ && "$nonce" =~ ^[0-9a-f]{12}$ ]]
 label="phara.attachment-preflight=$nonce"
+anchors=("phara-attachment-anchor-db-$nonce" "phara-attachment-anchor-probe-$nonce")
 cleanup(){
   rc=$?;trap - EXIT ERR
   if [[ "$rc" != 0 ]]; then printf 'Attachment fixture stopped: %s\n' "$phase" >&2; fi
+  for name in "${anchors[@]}"; do
+    if [[ "$(docker container inspect --format '{{index .Config.Labels "phara.attachment-preflight"}}' "$name" 2>/dev/null || true)" == "$nonce" ]]; then docker rm -fv "$name" >/dev/null || rc=1; fi
+  done
   for name in "${volumes[@]}"; do
     if [[ "$(docker volume inspect --format '{{index .Labels "phara.attachment-preflight"}}' "$name" 2>/dev/null || true)" == "$nonce" ]]; then docker volume rm "$name" >/dev/null || rc=1; fi
   done
@@ -54,8 +58,30 @@ docker run --rm --pull never --network none --read-only --user 0:0 --cap-drop AL
   --memory 64m --memory-swap 64m --pids-limit 16 \
   --mount "type=volume,source=${volumes[0]},target=/var/lib/postgresql/data,volume-nocopy" \
   --entrypoint /usr/bin/python3 "$image_id" -I -B -c 'import os; p="/var/lib/postgresql/data"; os.chmod(p,0o700); os.chown(p,999,999)'
+phase=fixture-volume-anchors
+for service in messenger-postgres messenger; do
+  [[ -z "$(docker container ls --all --filter label=com.docker.compose.project=phara --filter "label=com.docker.compose.service=$service" --format '{{.ID}}')" ]]
+done
+for name in "${anchors[@]}"; do if docker container inspect "$name" >/dev/null 2>&1; then exit 2; fi; done
+# These synthetic idle containers model the exact production service references
+# without launching PostgreSQL or reading a single file inside either volume.
+anchor_args=(--detach --pull never --network none --read-only --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --memory 64m --memory-swap 64m --label com.docker.compose.project=phara --label "$label")
+docker run "${anchor_args[@]}" --name "${anchors[0]}" --label com.docker.compose.service=messenger-postgres \
+  --mount "type=volume,source=${volumes[0]},target=/var/lib/postgresql/data,volume-nocopy" \
+  --entrypoint /usr/bin/python3 "$image_id" -I -B -c 'import time; time.sleep(120)' >/dev/null
+docker run "${anchor_args[@]}" --name "${anchors[1]}" --label com.docker.compose.service=messenger \
+  --tmpfs /var/lib/postgresql/data:ro,noexec,nosuid,nodev,size=1m \
+  --mount "type=volume,source=${volumes[1]},target=/run/phara-messenger-space,readonly,volume-nocopy" \
+  --entrypoint /usr/bin/python3 "$image_id" -I -B -c 'import time; time.sleep(120)' >/dev/null
+# Prove the daemon refuses to remove either referenced synthetic volume.
+for name in "${volumes[@]}"; do
+  [[ "$(docker volume inspect --format '{{index .Labels "phara.attachment-preflight"}}' "$name")" == "$nonce" ]]
+  if docker volume rm "$name" >/dev/null 2>&1; then echo 'Attachment fixture unexpected mutation: anchored volume removal succeeded' >&2; exit 1;fi
+done
 phase=fixture-config
 cd "$work"
+exec 9>.deploy.lock
+flock -n 9
 printf 'phara:%s\n' "$revision" > .messenger.release
 printf 'PHARA_MESSENGER_BACKUP_IMAGE=%s\n' "$image" > .env
 source "$repo/deploy/messenger-vps.sh"
@@ -67,6 +93,13 @@ messenger_attachment_disk_preflight
 phase=fixture-cleanup-invariant
 [[ "$(docker volume ls -q | sort)" == "$volumes_before" && "$(docker ps -aq | sort)" == "$containers_before" ]]
 # A missing existing volume fails without creating a replacement or container.
+phase=fixture-missing-volume
+[[ "$(docker container inspect --format '{{index .Config.Labels "phara.attachment-preflight"}}' "${anchors[1]}")" == "$nonce" ]]
+docker rm -fv "${anchors[1]}" >/dev/null
+containers_before=$(docker ps -aq | sort)
+phase=fixture-missing-anchor
+if messenger_attachment_disk_preflight; then echo 'Attachment fixture unexpected success: missing anchor' >&2; exit 1;fi
+[[ "$(docker volume ls -q | sort)" == "$volumes_before" && "$(docker ps -aq | sort)" == "$containers_before" ]]
 phase=fixture-missing-volume
 docker volume rm "${volumes[1]}" >/dev/null
 if messenger_attachment_disk_preflight; then echo 'Attachment fixture unexpected success: missing volume' >&2; exit 1;fi
