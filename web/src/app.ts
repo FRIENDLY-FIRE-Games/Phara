@@ -810,7 +810,9 @@ async function switchSpace(spaceID: number, view: View) {
   const saved=remembered(authority),target=spaceSelectionView(saved?.view??view,state.role,Boolean(state.settings));
   if(!target)return;
   workspace.open(target,true);
-  const current=()=>{const now=spaceView===state&&mountedAuthority(state);return selection===navigationSelection&&account.dataset.activeView===target&&!!now&&sameWorkspaceAuthority(authority,now);};
+  // The initial selection was fenced above; subsequent same-space clicks
+  // retain this mounted request. A real scope/view change still cancels it.
+  const current=()=>{const now=spaceView===state&&mountedAuthority(state);return account.dataset.activeView===target&&!!now&&sameWorkspaceAuthority(authority,now);};
   if(!saved||saved.view!==target||!current())return;
   if(target==="documents"&&(saved.document||saved.folder)){
     pendingSpaceDocumentRestore=authority;

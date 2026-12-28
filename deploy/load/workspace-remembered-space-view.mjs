@@ -36,13 +36,21 @@ try{
  const detailURL=origin+`/api/spaces/${a.id}`;
  const hold=async route=>{enter();await gate;await route.continue();};
  await page.route(detailURL,hold);
+ let enterDoc,releaseDoc;const docEntered=new Promise(r=>enterDoc=r),docGate=new Promise(r=>releaseDoc=r);
+ const holdDoc=async route=>{enterDoc();await docGate;await route.continue();};
+ await page.route(origin+docPath,holdDoc);
+ const bounded=(promise,label)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(Error(label)),15000).unref())]);
  try{
-  await directory();await page.locator(`[data-directory-space="${a.id}"]`).click();await Promise.race([entered,new Promise((_,reject)=>setTimeout(()=>reject(Error("space detail not requested")),15000).unref())]);
+  await directory();await page.locator(`[data-directory-space="${a.id}"]`).click();await bounded(entered,"space detail not requested");
   assert.equal(docReads,0,"no remembered object fetch before fresh space authority");
   assert.equal(await page.locator("#document-editor .tiptap").isVisible(),false);
- }finally{release();}
+  release();await bounded(docEntered,"document not requested after authorization");await waitSpace(a);
+  // Re-clicking the already-authorized current space while its remembered
+  // document is still loading keeps that one restore rather than cancel it.
+  await nav.click();await page.locator(`[data-recent-space="${a.id}"]`).click();assert.equal(docReads,1);
+ }finally{release();releaseDoc();}
  await waitSpace(a);await waitDoc();assert.ok(docReads>=1,"document loaded from the actual authorized object endpoint");
- await page.unroute(detailURL,hold);page.off("request",seen);
+ await page.unroute(detailURL,hold);await page.unroute(origin+docPath,holdDoc);page.off("request",seen);
  // Re-selecting the same space keeps the already mounted editor instead of
  // replacing or reopening it. Background session/data refresh remains allowed.
  const mounted=await page.locator("#document-editor .tiptap").evaluateHandle(node=>node);
