@@ -275,7 +275,7 @@ export function mountCanvasPrototype(host:HTMLElement,scene:SceneIndex,options:C
   refresh.addEventListener("click",()=>{endDrag();if(tools)void tools.refresh();else void client?.load();},listener);retry.addEventListener("click",()=>{if(live)void live.retry();else if(tools)void tools.retry();else void client?.retry();},listener);reconnect.addEventListener("click",()=>{if(live)void live.connect();},listener);
   const observer=new ResizeObserver(schedule);observer.observe(stage);schedule();
   return {
-    snapshot:()=>({camera:structuredClone(state.camera),selected:[...state.selected],pan:state.pan?.pointerId,drag:drag?.pointerId,clientStatus:client?.snapshot().status,live:live?.snapshot(),tools:tools?.snapshot().status,selectedLine,mode,hand,tree:navigation.snapshot(),viewport:{...v},stats:{...stats}}),
+    snapshot:()=>({camera:structuredClone(state.camera),selected:[...state.selected],pan:state.pan?.pointerId,drag:drag?.pointerId,dragGranted:!!drag?.granted,clientStatus:client?.snapshot().status,live:live?.snapshot(),tools:tools?.snapshot().status,selectedLine,mode,hand,tree:navigation.snapshot(),viewport:{...v},stats:{...stats}}),
     dispose(){if(disposed)return;endDrag();end();disposed=true;templateDraft?.close();unsubscribe?.();unsubscribeTools?.();unsubscribeLive?.();unsubscribeProjection?.();unsubscribeText?.();unsubscribeComments?.();unsubscribeLinked?.();linked?.close();linkedTitle.textContent="";linkedDetail.textContent="";commentPanel?.dispose();textEditor?.dispose();textClient?.close();if(live)live.revoke();else if(tools)tools.revoke();else client?.revoke();abort.abort();observer.disconnect();if(frame)cancelAnimationFrame(frame);frame=0;root.remove();}
   };
 }
