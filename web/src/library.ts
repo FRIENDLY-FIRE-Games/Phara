@@ -288,10 +288,10 @@ export class Library {
 
   location() { return { document: this.current?.detail.id, folder: this.folder?.id }; }
 
-  async restoreFolder(id: number) { await this.browse(id); }
+  async restoreFolder(id: number, current = () => true) { await this.browse(id,current); }
 
-  async follow(id: number, mention?: MentionLocation) {
-    await this.selectDocument(id, true, mention);
+  async follow(id: number, mention?: MentionLocation, current = () => true) {
+    await this.selectDocument(id, true, mention,current);
   }
 
   async refreshTaskLinks() {
@@ -405,13 +405,13 @@ export class Library {
     });
   }
 
-  private async browse(folderId: number | null) {
+  private async browse(folderId: number | null, current = () => true) {
     const scope = this.scope;
     const navigation = ++this.navigation;this.pendingNavigation=navigation;
-    try{if (!await this.canLeave() || this.scope !== scope || this.navigation !== navigation) return;
+    try{if (!current() || !await this.canLeave() || !current() || this.scope !== scope || this.navigation !== navigation) return;
     this.closeEditor();
     await this.loadFolder(folderId, navigation);
-    if(this.scope===scope&&navigation===this.navigation)this.tree.select(folderId?{kind:"folder",id:folderId}:undefined);
+    if(current()&&this.scope===scope&&navigation===this.navigation)this.tree.select(folderId?{kind:"folder",id:folderId}:undefined);
     }finally{if(this.pendingNavigation===navigation)this.pendingNavigation=undefined;}
   }
 
@@ -455,19 +455,19 @@ export class Library {
     }finally{if(this.loadingFolder===request)this.loadingFolder=undefined;}
   }
 
-  private async selectDocument(id: number, navigate = false, mention?: MentionLocation) {
+  private async selectDocument(id: number, navigate = false, mention?: MentionLocation, current = () => true) {
     const scope = this.scope;
     const navigation = ++this.navigation;this.pendingNavigation=navigation;
     try {
-      if (!scope || !await this.canLeave() || this.scope !== scope || navigation !== this.navigation) return;
+      if (!current() || !scope || !await this.canLeave() || !current() || this.scope !== scope || navigation !== this.navigation) return;
       const path = `${this.path(scope.id)}/documents/${id}`;
       const detailRequest = this.api<DocumentDetails>(path);
       const mentions = this.requestMentions(path);
       const detail = await detailRequest;
-      if (scope !== this.scope || navigation !== this.navigation || !await this.canLeave()) return;
-      if (scope !== this.scope || navigation !== this.navigation) return;
+      if (!current() || scope !== this.scope || navigation !== this.navigation || !await this.canLeave()) return;
+      if (!current() || scope !== this.scope || navigation !== this.navigation) return;
       if (navigate) await this.loadFolder(detail.folderId, navigation);
-      if (scope !== this.scope || navigation !== this.navigation) return;
+      if (!current() || scope !== this.scope || navigation !== this.navigation) return;
       if (mention && detail.published) {
         this.open({ ...detail, canEdit: false, draft: null }, "", mentions);
         this.highlightMention(detail, mention);
@@ -475,7 +475,7 @@ export class Library {
         this.open(detail, "", mentions);
       }
     } catch (error) {
-      if (scope === this.scope && navigation === this.navigation) {
+      if (current() && scope === this.scope && navigation === this.navigation) {
         libraryStatus.textContent = describe(error, "Не удалось открыть документ.");
       }
     }finally{if(this.pendingNavigation===navigation)this.pendingNavigation=undefined;}
