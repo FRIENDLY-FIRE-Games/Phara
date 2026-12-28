@@ -3,7 +3,8 @@ export function setupConsoleNavigation(surface:HTMLElement,loadRegistry:()=>Prom
  const nav=surface.querySelector<HTMLElement>("#console-nav")!,search=surface.querySelector<HTMLInputElement>("#console-search")!,results=surface.querySelector<HTMLElement>("#console-search-results")!,empty=surface.querySelector<HTMLElement>("#console-search-empty")!;
  const tabs=[...nav.querySelectorAll<HTMLButtonElement>("[data-console-section]")],panels=[...surface.querySelectorAll<HTMLElement>("[data-console-panel]")],groups=[...nav.querySelectorAll<HTMLDetailsElement>(".console-nav-group")];
  const metrics=[...surface.querySelectorAll<HTMLElement>("[data-console-metric]")],services=[...surface.querySelectorAll<HTMLElement>("[data-console-service]")],status=surface.querySelector<HTMLElement>("#console-overview-status")!,refresh=surface.querySelector<HTMLButtonElement>("#console-overview-refresh")!;
- const aggregateRows=[...surface.querySelectorAll<HTMLElement>("[data-console-aggregate]")],aggregateStatus=surface.querySelector<HTMLElement>("#console-aggregate-status")!,historyPanel=surface.querySelector<HTMLElement>("#console-task-history")!,historyRows=[...historyPanel.querySelectorAll<HTMLElement>("[data-console-history]")],historyStatus=surface.querySelector<HTMLElement>("#console-history-status")!;
+ const aggregateRows=[...surface.querySelectorAll<HTMLElement>("[data-console-aggregate]")],aggregateStatus=surface.querySelector<HTMLElement>("#console-aggregate-status")!;
+ const histories=[{key:"retainedTaskCreations",panel:"#console-task-history",status:"#console-history-status",label:"Сохранённые задачи"},{key:"activeAccountActivations",panel:"#console-account-history",status:"#console-account-history-status",label:"Текущие активированные учётные записи"},{key:"retainedDocumentFirstPublications",panel:"#console-document-history",status:"#console-document-history-status",label:"Первые публикации документов"}] as const;
  const messengerRows=[...surface.querySelectorAll<HTMLElement>("[data-messenger-overview]")],messengerStatus=surface.querySelector<HTMLElement>("#console-messenger-overview-status")!;
  const number=new Intl.NumberFormat("ru");
  const labels:Record<ServiceState,string>={available:"Доступен",unavailable:"Недоступен",disabled:"Выключен"};
@@ -45,9 +46,10 @@ export function setupConsoleNavigation(surface:HTMLElement,loadRegistry:()=>Prom
    output.textContent=metric?.state==="exact"?number.format(metric.value):metric?.state==="limit"?"Предел подсчёта":metric?"Нет данных":"";
    output.classList.toggle("console-metric-unavailable",!!metric&&metric.state!=="exact");
   }
-  const history=data?.retainedTaskCreations;historyPanel.hidden=history?.state!=="exact";
-  for(const row of historyRows){const key=row.dataset.consoleHistory as "days7"|"days30"|"days90",value=history?.state==="exact"?history[key]:undefined;row.querySelector("strong")!.textContent=value===undefined?"":number.format(value);row.querySelector<HTMLElement>(".console-history-bar")!.style.setProperty("--bar-fill",value===undefined||history?.state!=="exact"||!history.days90?"0%":100*value/history.days90+"%");}
-  historyStatus.textContent=history?.state==="limit"?"Подсчёт по периодам ограничен "+number.format(data!.historyLimit)+" сохранёнными задачами.":history?.state==="unavailable"?"Нет полных данных о времени создания задач.":"";
+  for(const entry of histories){const history=data?.[entry.key],panel=surface.querySelector<HTMLElement>(entry.panel)!,historyStatus=surface.querySelector<HTMLElement>(entry.status)!;panel.hidden=history?.state!=="exact";
+   for(const row of panel.querySelectorAll<HTMLElement>("[data-console-history]")){const key=row.dataset.consoleHistory as "days7"|"days30"|"days90",value=history?.state==="exact"?history[key]:undefined;row.querySelector("strong")!.textContent=value===undefined?"":number.format(value);row.querySelector<HTMLElement>(".console-history-bar")!.style.setProperty("--bar-fill",value===undefined||history?.state!=="exact"||!history.days90?"0%":100*value/history.days90+"%");}
+   historyStatus.textContent=!data?"":history?.state==="limit"?entry.label+": подсчёт по периодам ограничен "+number.format(data.historyLimit)+" записями.":history?.state==="unavailable"?entry.label+": нет полных данных за период.":!history?entry.label+": данные недоступны на текущей версии сервера.":"";
+  }
   if(!data){aggregateStatus.textContent="";return;}
   const limited=Object.values(data.metrics).some(metric=>metric.state==="limit");
   aggregateStatus.textContent="Снимок на "+new Date(data.asOf).toLocaleString("ru")+(limited?". Для отдельных показателей превышен предел "+number.format(data.rowLimit)+" записей.":".");
