@@ -1,3 +1,4 @@
+import {applyPanelLayout,readPanelLayout,type PanelLayout,type PanelLayoutSnapshot} from "./panel-layout-portable.js";
 import {resetLayoutKey} from "./panel-layout-reset.js";
 const DEFAULT_WIDTH = 240;
 const MIN_WIDTH = 192;
@@ -118,6 +119,8 @@ export function setupSidebarLayout() {
   const verifiedKey=(id:number|undefined)=>Number.isSafeInteger(id)&&id!>0?`phara:sidebar-layout:id:${id}`:undefined;
   return {
     canReset(id:number|undefined){return !!storageKey&&storageKey===verifiedKey(id);},
+    portableSnapshot(id:number|undefined){if(drag)return;try{return readPanelLayout(localStorage,"workspace",storageKey,verifiedKey(id));}catch{}},
+    applyPortable(id:number|undefined,before:PanelLayoutSnapshot,desired:PanelLayout){if(drag)return "stale" as const;try{const error=applyPanelLayout(localStorage,"workspace",storageKey,verifiedKey(id),before,desired);if(error)return error;if(desired.module!=="workspace")return "invalid" as const;layout={...desired.values};render();}catch{return "storage" as const;}},
     reset(id:number|undefined){return resetLayoutKey(storageKey,verifiedKey(id),key=>localStorage.removeItem(key),()=>{finish(false);layout=defaultLayout();render();});},
     showAccount(email: string, accountID?: number) {
       finish(false);

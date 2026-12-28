@@ -1,12 +1,24 @@
+import {exportPanelLayout,parsePanelLayout,portablePanelLayoutMax,type LayoutApplyError,type PanelLayout,type PanelLayoutSnapshot,type PanelModule} from "./panel-layout-portable.js";
 /** Reset one currently authorized, origin/partition-local layout key. */
 export function resetLayoutKey(bound:string|undefined, requested:string|undefined, remove:(key:string)=>void, apply:()=>void):boolean {
   if(!bound||bound!==requested)return false;
   try { remove(bound); } catch { return false; }
   apply();return true;
 }
-export function setupPanelLayoutReset(host:HTMLElement,description:string,available:()=>boolean,reset:()=>boolean){
+export function setupPanelLayoutReset(host:HTMLElement,description:string,available:()=>boolean,reset:()=>boolean,portable:{module:PanelModule;snapshot():PanelLayoutSnapshot|undefined;apply(before:PanelLayoutSnapshot,desired:PanelLayout):LayoutApplyError|undefined}){
   const section=host.querySelector<HTMLElement>("#panel-layout-reset-section")!,button=section.querySelector<HTMLButtonElement>("#panel-layout-reset")!,status=section.querySelector<HTMLElement>("#panel-layout-reset-status")!;
   section.querySelector<HTMLElement>("#panel-layout-reset-description")!.textContent=description;
-  button.onclick=()=>{if(!available()){section.hidden=true;return;}status.textContent=reset()?"Размеры панелей сброшены.":"Не удалось сбросить размеры панелей. Настройки не изменены.";};
-  return {open(){section.hidden=!available();button.disabled=section.hidden;status.textContent="";},clear(){section.hidden=true;button.disabled=true;status.textContent="";}};
+  const exportButton=section.querySelector<HTMLButtonElement>("#panel-layout-export")!,exportResult=section.querySelector<HTMLElement>("#panel-layout-export-result")!,exportText=section.querySelector<HTMLTextAreaElement>("#panel-layout-export-text")!,input=section.querySelector<HTMLTextAreaElement>("#panel-layout-import-text")!,preview=section.querySelector<HTMLButtonElement>("#panel-layout-preview")!,plan=section.querySelector<HTMLElement>("#panel-layout-import-plan")!,comparison=section.querySelector<HTMLElement>("#panel-layout-import-comparison")!,apply=section.querySelector<HTMLButtonElement>("#panel-layout-apply")!,cancel=section.querySelector<HTMLButtonElement>("#panel-layout-cancel")!,transferStatus=section.querySelector<HTMLElement>("#panel-layout-transfer-status")!;
+  let pending:{before:PanelLayoutSnapshot;desired:PanelLayout}|undefined;
+  const summary=(layout:PanelLayout)=>layout.module==="workspace"?`Ширина: ${layout.values.width} px; панель ${layout.values.collapsed?"свёрнута":"развёрнута"}`:`Левая панель: ${layout.values.left} px; правая: ${layout.values.right} px`;
+  function clearPlan(){pending=undefined;comparison.textContent="";apply.disabled=true;plan.hidden=true;}
+  function cancelTransfer(){clearPlan();input.value=exportText.value="";exportResult.hidden=true;transferStatus.textContent="";}
+  function paint(){section.hidden=!available();button.disabled=exportButton.disabled=input.disabled=preview.disabled=section.hidden;if(section.hidden)cancelTransfer();}
+  input.maxLength=portablePanelLayoutMax;input.addEventListener("input",()=>{clearPlan();transferStatus.textContent="";});
+  button.onclick=()=>{cancelTransfer();if(!available()){paint();return;}status.textContent=reset()?"Размеры панелей сброшены.":"Не удалось сбросить размеры панелей. Настройки не изменены.";};
+  exportButton.onclick=()=>{if(!available())return;const snapshot=portable.snapshot(),text=snapshot&&exportPanelLayout(snapshot.layout);if(!text){exportText.value="";exportResult.hidden=true;transferStatus.textContent="Не удалось прочитать сохранённые размеры. Проверьте настройки или сбросьте размеры панелей.";return;}exportText.value=text;exportResult.hidden=false;exportText.focus();exportText.select();transferStatus.textContent="JSON подготовлен для копирования.";};
+  preview.onclick=()=>{clearPlan();if(!available())return;const desired=parsePanelLayout(input.value,portable.module);if(!desired){transferStatus.textContent="Неверный формат JSON для этого модуля.";return;}const before=portable.snapshot();if(!before){transferStatus.textContent="Не удалось прочитать сохранённые размеры. Повторите попытку или сбросьте размеры панелей.";return;}comparison.textContent=summary(before.layout)+" → "+summary(desired);plan.hidden=false;if(exportPanelLayout(before.layout)===exportPanelLayout(desired)){transferStatus.textContent="Размеры совпадают.";return;}pending={before,desired};apply.disabled=false;transferStatus.textContent="Проверьте сравнение и подтвердите применение на этом устройстве.";};
+  apply.onclick=()=>{const item=pending;if(!item||!available()){cancelTransfer();return;}const error=portable.apply(item.before,item.desired);clearPlan();transferStatus.textContent=error==="stale"?"Размеры изменились. Проверьте JSON заново.":error==="storage"?"Не удалось подтвердить сохранение размеров на этом устройстве.":error?"Настройки больше недоступны. Проверьте вход.":"Размеры панелей сохранены на этом устройстве.";if(!error){input.value="";exportText.value="";exportResult.hidden=true;}};
+  cancel.onclick=()=>{clearPlan();transferStatus.textContent="Импорт отменён.";};
+  return {open(){cancelTransfer();paint();status.textContent="";},cancelTransfer,clear(){cancelTransfer();section.hidden=true;button.disabled=exportButton.disabled=input.disabled=preview.disabled=true;status.textContent="";}};
 }
