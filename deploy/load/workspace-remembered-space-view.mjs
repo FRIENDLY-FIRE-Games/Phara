@@ -60,6 +60,15 @@ try{
  await page.setViewportSize({width:390,height:844});
  await select(b);await page.locator("#tasks-view:not([hidden])").waitFor();await page.locator('#task-area[data-layout="board"]').waitFor();await page.locator("#task-board:not([hidden])").waitFor();
  await select(a);await waitDoc();
+ // Actual Personal Settings clear only the inactive navigation hint. Mobile
+ // overlay and current mounted document (including its text) remain intact.
+ const stable=await page.locator("#document-editor .tiptap").evaluateHandle(node=>({node,text:node.textContent}));await page.waitForFunction(({space,document})=>{const url=new URL(location.href);return url.searchParams.get("space")===String(space)&&url.searchParams.get("document")===String(document);},{space:a.id,document:user.first});const savedURL=page.url();const sentinel="fixture-navigation-cache-untouched";await page.evaluate(key=>localStorage.setItem(key,"keep"),sentinel);
+ await page.locator("#personal-settings-button").click();const modal=page.locator("#live-personal-settings");await modal.waitFor();await modal.locator(".personal-settings-back").click();const search=modal.getByRole("combobox",{name:"Поиск настроек"});await search.fill("файлы кэш");await modal.getByRole("option").filter({has:page.locator("strong",{hasText:/^Файлы и кэш$/})}).click();await modal.locator("#cache-view:not([hidden])").waitFor();
+ await modal.locator("#navigation-cache-refresh").click();const cacheCount=modal.locator("#navigation-cache-count");await cacheCount.filter({hasText:/^1$/}).waitFor();await modal.locator("#navigation-cache-clear").click();await modal.locator("#navigation-cache-status").filter({hasText:"Временные маршруты очищены: 1"}).waitFor();assert.equal(await cacheCount.textContent(),"0");assert.equal(await modal.locator("#navigation-cache-clear").isDisabled(),true);assert.ok(await modal.evaluate(el=>el.scrollWidth<=390+2));
+ await modal.locator(".personal-settings-back").click();await search.waitFor();await modal.locator(".personal-settings-back").click();await modal.waitFor({state:"hidden"});await waitDoc();assert.equal(page.url(),savedURL);assert.ok(await stable.evaluate(value=>value.node.isConnected&&value.node===document.querySelector("#document-editor .tiptap")&&value.node.textContent===value.text));await stable.dispose();assert.equal(await page.evaluate(key=>localStorage.getItem(key),sentinel),"keep");await page.evaluate(key=>localStorage.removeItem(key),sentinel);
+ // Re-entering the cleared space must open its overview, not the remembered
+ // board. A genuine subsequent visit builds a new remembered route normally.
+ await page.setViewportSize({width:1280,height:850});await select(b);await page.locator("#overview-view:not([hidden])").waitFor();await page.locator('button[data-view="tasks"]').click();await page.locator('[data-task-layout="board"]').click();await page.locator('#task-area[data-layout="board"]').waitFor();await page.locator("#task-board:not([hidden])").waitFor();await select(a);await waitDoc();await page.setViewportSize({width:390,height:844});
  // Simulated explicitly denied detail over the real compiled UI/real normal API
  // path. The earlier space route cannot grant access or trigger task reads.
  const deniedURL=origin+`/api/spaces/${b.id}`;let denied=0,taskReads=0;
@@ -69,7 +78,7 @@ try{
  await page.locator(`[data-directory-space="${b.id}"]`).waitFor({state:"detached"});
  await page.locator("#spaces-directory:not([hidden])").waitFor();
  assert.equal(denied,1);assert.equal(taskReads,0);assert.equal(await page.locator("#tasks-view").isVisible(),false);
- console.log("PASS warm per-space remembered documents/tasks, fresh detail fence, mounted same-space reuse, mobile and access denial");
+ console.log("PASS warm per-space remembered documents/tasks, fresh detail fence, mounted same-space reuse, scoped cache clearing, mobile and access denial");
 }finally{
  if(prior)await context.request.post(origin+`/api/spaces/${prior}/visit`,{headers:{Origin:origin},data:{}});
  await browser.close();
