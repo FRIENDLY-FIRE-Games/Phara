@@ -30,3 +30,11 @@ test("revoked or changed-role spaces are pruned and a busy task view cannot eras
  m.forget(scope,2);assert.equal(m.load(at(2),"editor"),undefined);
  for(let n=1;n<=8;n++)m.save(at(n),"editor",{view:"overview",space:n});m.load(at(1),"editor");m.save(at(9),"editor",{view:"overview",space:9});assert.equal(m.load(at(2),"editor"),undefined);assert.equal(m.load(at(1),"editor").view,"overview");
 });
+
+test("inactive navigation inventory and explicit clear are exact to verified tab actor/origin/epoch and preserve active route",()=>{
+ const m=workspaceViewMemory();assert.equal(m.inactiveCount(scope,1),0);assert.equal(m.clearInactive(scope,1),0);
+ m.save(scope,"editor",doc);m.save(at(2),"editor",{view:"tasks",space:2,tasks:{layout:"board",card:5}});m.save(at(3),"reader",{view:"overview",space:3});
+ assert.equal(m.inactiveCount(scope,1),2);assert.equal(m.inactiveCount(scope),3);for(const changed of [{accountId:8},{origin:"https://fixture.invalid"},{epoch:4},{accountId:0}]){assert.equal(m.inactiveCount({...scope,...changed},1),undefined);assert.equal(m.clearInactive({...scope,...changed},1),undefined);}
+ assert.equal(m.clearInactive(scope,-1),undefined);assert.equal(m.inactiveCount(scope,1),2);assert.equal(m.clearInactive(scope,1),2);assert.equal(m.inactiveCount(scope,1),0);assert.equal(m.load(scope,"editor").document,9);assert.equal(m.load(at(2),"editor"),undefined);assert.equal(m.load(at(3),"reader"),undefined);
+ m.save(scope,"editor",doc);assert.equal(m.inactiveCount(scope,1),0,"periodic active-route save does not restore cleared inactive entries");m.save(at(2),"editor",{view:"overview",space:2});assert.equal(m.inactiveCount(scope,1),1);assert.equal(m.clearInactive(scope),2);assert.equal(m.load(scope,"editor"),undefined);m.clear();assert.equal(m.inactiveCount({...scope,accountId:8}),0);
+});
