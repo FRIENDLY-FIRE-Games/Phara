@@ -17,6 +17,47 @@ function route(value: unknown): WorkspaceLocation | undefined {
   }
   return result;
 }
+// Warm per-space UI intent only. Never persist these additional routes, and
+// never treat one as evidence of membership or an object/content grant.
+export type SpaceViewAuthority = {accountId:number;origin:string;epoch:number;space:string};
+export const rememberedSpaceView = (view:unknown): view is "overview"|"documents"|"tasks" => view==="overview"||view==="documents"||view==="tasks";
+export function workspaceViewMemory() {
+  type Actor = Omit<SpaceViewAuthority,"space">;
+  type Member = "reader"|"editor";
+  let actor:Actor|undefined;
+  const entries = new Map<number,{role:Member;location:WorkspaceLocation}>();
+  const member=(role:unknown):role is Member=>role==="reader"||role==="editor";
+  const same=(scope:Actor)=>!!actor&&scope.accountId===actor.accountId&&scope.origin===actor.origin&&scope.epoch===actor.epoch;
+  const valid=(scope:Actor)=>!!id(scope.accountId)&&typeof scope.origin==="string"&&!!scope.origin&&Number.isSafeInteger(scope.epoch)&&scope.epoch>=0;
+  const spaceId=(scope:SpaceViewAuthority)=>String(Number(scope.space))===scope.space?id(Number(scope.space)):undefined;
+  function clear(){entries.clear();actor=undefined;}
+  return {
+    clear,
+    save(scope:SpaceViewAuthority,role:unknown,value:WorkspaceLocation){
+      const space=spaceId(scope),safe=route(value);
+      if(!valid(scope)||!space||!member(role)||!safe||safe.space!==space||!rememberedSpaceView(safe.view))return;
+      if(!same(scope)){clear();actor={accountId:scope.accountId,origin:scope.origin,epoch:scope.epoch};}
+      // A loading task view must not erase the last confirmed presentation of
+      // that same view, but a newly selected module can be remembered immediately.
+      const previous=entries.get(space);
+      if(safe.view==="tasks"&&!safe.tasks&&previous?.role===role&&previous.location.view==="tasks")return;
+      entries.delete(space);entries.set(space,{role,location:safe});
+      while(entries.size>8)entries.delete(entries.keys().next().value!);
+    },
+    // Call only AFTER current detail authority is verified for the target.
+    load(scope:SpaceViewAuthority,role:unknown):WorkspaceLocation|undefined{
+      const space=spaceId(scope);if(!same(scope)||!space)return;
+      const value=entries.get(space);if(!value)return;
+      if(!member(role)||value.role!==role){entries.delete(space);return;}
+      entries.delete(space);entries.set(space,value);return route(value.location);
+    },
+    forget(scope:Actor,space:number){if(same(scope))entries.delete(space);},
+    prune(scope:Actor,catalog:readonly {id:number;role:unknown}[]){
+      if(!same(scope))return;
+      for(const [space,entry] of entries)if(!catalog.some(item=>item.id===space&&item.role===entry.role))entries.delete(space);
+    },
+  };
+}
 function read(storage: Storage, key: string): unknown { try { const raw=storage.getItem(key); return raw && raw.length < 65536 ? JSON.parse(raw) : undefined; } catch { return undefined; } }
 function write(storage: Storage, key: string, value: unknown) { try { const serialized=JSON.stringify(value); if(storage.getItem(key)!==serialized) storage.setItem(key,serialized); } catch { /* Private browsing/quota. */ } }
 function remove(storage: Storage,key: string) { try { storage.removeItem(key); } catch { /* Storage is optional. */ } }
