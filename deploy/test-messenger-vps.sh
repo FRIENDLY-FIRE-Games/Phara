@@ -304,7 +304,7 @@ if MOCK_BACKUP_FAIL=1 bash blocked-backup/deploy/vps.sh "$root/blocked-backup" "
 cp .env "$work/pre-wait.env";touch post-image-low/phara-backup-image.tar.gz
 if MOCK_POST_IMAGE_MEMORY=permanent bash post-image-low/deploy/vps.sh "$root/post-image-low" "$sha2"; then exit 1; fi
 grep -q '^image load .*phara-image.tar.gz' "$MOCK_LOG";grep -q '^image load .*phara-backup-image.tar.gz' "$MOCK_LOG"
-[[ $(wc -l < "$MOCK_MEMORY_WAIT_LOG") -eq 24 ]]
+[[ $(wc -l < "$MOCK_MEMORY_WAIT_LOG") -eq 48 ]]
 ! grep -Eq ' up | stop | run ' "$MOCK_LOG"
 cmp -s .env "$work/pre-wait.env"
 [[ $(<.messenger.release) == "phara:$sha1" && $(<.cleanup-observed) == "$sha1" ]]
