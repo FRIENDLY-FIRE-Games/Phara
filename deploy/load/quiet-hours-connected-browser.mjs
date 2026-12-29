@@ -16,9 +16,10 @@ if(operation==="build"){
  const bootstrap=`
 import {installLiveAccountPanels,paintAccountPanelDetails} from "../src/live-account-panels.ts";
 import {mountLiveAccountOverlay} from "../src/live-account-overlay.ts";
-import {mountDraftQuietStepUp,makeDraftQuietConnectedFixtureTransport} from "./quiet-hours-step-up.ts";
+import {mountDraftQuietStepUp,makeDraftQuietConnectedFixtureTransport,makeQuietOwnerCandidateTransport} from "./quiet-hours-step-up.ts";
 if(location.protocol!=="http:"||location.hostname!=="127.0.0.1"||document.querySelector('meta[name="phara-quiet-connected-fixture"]')?.content!=="synthetic")throw Error("isolated connected test only");
 if(navigator.mediaDevices)for(const method of ["getUserMedia","getDisplayMedia"])Object.defineProperty(navigator.mediaDevices,method,{value:()=>{throw Error("media capture forbidden")}});
+if(makeQuietOwnerCandidateTransport(false,()=>{throw Error("OFF read identity")})!==undefined)throw Error("disabled adapter exists");
 const panels=installLiveAccountPanels(),gear=document.getElementById("gear"),refreshButton=document.getElementById("refresh-policy");let account,policy,allowed=false,offset=0,confirmed=0,refreshNeeded=0,serial=0,refreshing=Promise.resolve();
 const request=(path,headers={})=>fetch(path,{credentials:"same-origin",mode:"same-origin",redirect:"error",cache:"no-store",headers});
 async function syncClock(){const r=await request("/fixture-clock");if(!r.ok)throw Error("fixture clock unavailable");const x=await r.json();offset=Date.parse(x.now)-Date.now();}

@@ -5,13 +5,10 @@ package auth
 // modify a policy or be registered in a production HTTP mux. Structural
 // matching is expressly NOT authorization, even when every check succeeds.
 import (
-	"crypto/sha256"
-	"encoding/json"
 	"testing"
 	"time"
 )
 
-const draftMandatoryQuietPurpose = "phara.settings.quiet-hours.mandatory.v1"
 const draftCriticalStepUpTTL = 2 * time.Minute
 
 type draftCriticalAuthority struct {
@@ -21,26 +18,6 @@ type draftCriticalAuthority struct {
 	Actor                         int64
 	Session                       [32]byte
 	ActiveHuman, GlobalAdmin, MFA bool
-}
-
-type draftMandatoryQuietIntent struct {
-	ExpectedVersion   int64              `json:"expectedVersion"`
-	ExpectedMandatory bool               `json:"expectedMandatory"`
-	Mandatory         bool               `json:"mandatory"`
-	Schedule          draftQuietSchedule `json:"schedule"`
-}
-
-func draftMandatoryQuietDigest(intent draftMandatoryQuietIntent) ([32]byte, bool) {
-	// Ordinary nonmandatory defaults have their own distinct endpoint. The
-	// critical action may change or relax an existing mandatory policy only.
-	if intent.ExpectedVersion <= 0 || (!intent.ExpectedMandatory && !intent.Mandatory) || !intent.Schedule.valid() {
-		return [32]byte{}, false
-	}
-	raw, err := json.Marshal(intent)
-	if err != nil {
-		return [32]byte{}, false
-	}
-	return sha256.Sum256(append([]byte(draftMandatoryQuietPurpose+"\x00"), raw...)), true
 }
 
 type draftCriticalEnvelope struct {

@@ -7,12 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
-	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -24,56 +22,6 @@ import (
 
 const draftQuietHoursRoute = "/api/auth/personal/notification-quiet-hours"
 
-var draftQuietZone = regexp.MustCompile(`^(UTC|[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z][A-Za-z0-9_+-]*)+)$`)
-var draftQuietConflict = errors.New("quiet-hours-conflict")
-var draftQuietLocked = errors.New("quiet-hours-mandatory")
-var draftQuietInvalid = errors.New("quiet-hours-invalid")
-
-type draftQuietSchedule struct {
-	Enabled bool   `json:"enabled"`
-	Zone    string `json:"zone"`
-	Start   int    `json:"startMinute"`
-	End     int    `json:"endMinute"`
-}
-
-func draftQuietDisabled() draftQuietSchedule { return draftQuietSchedule{Zone: "UTC"} }
-func (q draftQuietSchedule) valid() bool {
-	if !q.Enabled {
-		return q == draftQuietDisabled()
-	}
-	if q.Start < 0 || q.Start >= 1440 || q.End < 0 || q.End >= 1440 || q.Start == q.End || len(q.Zone) > 64 || !draftQuietZone.MatchString(q.Zone) {
-		return false
-	}
-	_, err := time.LoadLocation(q.Zone)
-	return err == nil
-}
-
-// Wall-clock rule: a spring-forward nonexistent minute never occurs; both
-// occurrences of an autumn repeated minute receive the same decision.
-func (q draftQuietSchedule) quietAt(now time.Time) (bool, error) {
-	if !q.valid() {
-		return false, draftQuietInvalid
-	}
-	if !q.Enabled {
-		return false, nil
-	}
-	zone, err := time.LoadLocation(q.Zone)
-	if err != nil {
-		return false, err
-	}
-	local := now.In(zone)
-	minute := local.Hour()*60 + local.Minute()
-	if q.Start < q.End {
-		return minute >= q.Start && minute < q.End, nil
-	}
-	return minute >= q.Start || minute < q.End, nil
-}
-
-type draftQuietPolicy struct {
-	Version   int64              `json:"version"`
-	Mandatory bool               `json:"mandatory"`
-	Schedule  draftQuietSchedule `json:"schedule"`
-}
 type draftQuietOwn struct {
 	Version  int64               `json:"version"`
 	Schedule *draftQuietSchedule `json:"schedule"`
@@ -105,37 +53,6 @@ func draftQuietEffective(account int64, policy draftQuietPolicy, own draftQuietO
 	return out, nil
 }
 
-// Reject duplicate and unknown keys, missing fields, any trailing JSON, and
-// noncanonical values before using a request. No account/server/target in body.
-func draftQuietObject(raw []byte, keys ...string) (map[string]json.RawMessage, error) {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	first, e := d.Token()
-	if e != nil || first != json.Delim('{') {
-		return nil, draftQuietInvalid
-	}
-	allowed := map[string]bool{}
-	for _, k := range keys {
-		allowed[k] = true
-	}
-	out := map[string]json.RawMessage{}
-	for d.More() {
-		t, e := d.Token()
-		k, ok := t.(string)
-		if e != nil || !ok || !allowed[k] || out[k] != nil {
-			return nil, draftQuietInvalid
-		}
-		var v json.RawMessage
-		if d.Decode(&v) != nil {
-			return nil, draftQuietInvalid
-		}
-		out[k] = v
-	}
-	end, e := d.Token()
-	if e != nil || end != json.Delim('}') || len(out) != len(keys) || d.Decode(new(any)) != io.EOF {
-		return nil, draftQuietInvalid
-	}
-	return out, nil
-}
 func draftQuietNumber(raw json.RawMessage, dst *int64) bool {
 	return len(raw) > 0 && raw[0] != 'n' && json.Unmarshal(raw, dst) == nil
 }
@@ -370,7 +287,6 @@ func TestDraftQuietHoursStrictRequestUnregistered(t *testing.T) {
 // The actual schema admits just one server admin; each request still needs
 // an independently verified current MFA session. Mandatory policy writes are
 // deliberately not implemented: there is no real fresh step-up contract yet.
-const draftQuietAdminRoute = "/api/auth/admin/notification-quiet-hours-default"
 const draftQuietAuditAction = "settings.notification-quiet-hours-default"
 
 var draftQuietStepUp = errors.New("quiet-hours-step-up-required")

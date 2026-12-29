@@ -73,10 +73,23 @@ export function makeDraftQuietFixtureTransport(account:number):DraftQuietTranspo
  return (operation,body,signal)=>fetch(`/api/auth/admin/draft/quiet-hours-mandatory/${operation}`,{method:"POST",credentials:"same-origin",mode:"same-origin",redirect:"error",cache:"no-store",headers:{"Content-Type":"application/json","X-Phara-Account":String(account)},body:JSON.stringify(body),signal});
 }
 
+// Review-only adapter contract. The gate is an explicit capability from a
+// future signed/reviewed server release, not user preference, URL input or DOM
+// authorization. OFF does not create a transport or initiate a request. The
+// server rechecks every request; current identity is resolved again per call.
+export function makeQuietOwnerCandidateTransport(enabled:boolean,currentAccount:()=>number|undefined):DraftQuietTransport|undefined{
+ if(enabled!==true)return undefined;
+ return (operation,body,signal)=>{
+  const account=currentAccount();
+  if(!Number.isSafeInteger(account)||!account||account<=0||signal.aborted)throw Error("current account unavailable");
+  if(operation!=="prepare"&&operation!=="apply")throw Error("unsupported operation");
+  return fetch(`/api/auth/admin/draft/quiet-hours-mandatory/${operation}`,{method:"POST",credentials:"same-origin",mode:"same-origin",redirect:"error",cache:"no-store",headers:{"Content-Type":"application/json","X-Phara-Account":String(account)},body:JSON.stringify(body),signal});
+ };
+}
 // Actual connected GitHub-hosted fixture only. The marker is a static test
 // asset, not authority; all actual authorization remains in the owner handler.
 // This helper cannot be reached by any ordinary app build or public origin.
 export function makeDraftQuietConnectedFixtureTransport(account:number):DraftQuietTransport{
  if(location.protocol!=="http:"||location.hostname!=="127.0.0.1"||!/^\d+$/.test(location.port)||Number(location.port)<1024||document.querySelector('meta[name="phara-quiet-connected-fixture"]')?.getAttribute("content")!=="synthetic"||!Number.isSafeInteger(account)||account<=0)throw Error("isolated connected fixture only");
- return (operation,body,signal)=>fetch(`/api/auth/admin/draft/quiet-hours-mandatory/${operation}`,{method:"POST",credentials:"same-origin",mode:"same-origin",redirect:"error",cache:"no-store",headers:{"Content-Type":"application/json","X-Phara-Account":String(account)},body:JSON.stringify(body),signal});
+ return makeQuietOwnerCandidateTransport(true,()=>account)!;
 }

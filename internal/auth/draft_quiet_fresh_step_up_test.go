@@ -1,15 +1,12 @@
 package auth
 
-// TEST ONLY. Fresh password and TOTP are verified from the current owner DB
-// using the real login admission, credential primitives, durable account-wide
-// attempts and replay watermark. No login/recovery endpoint is used as reauth;
-// no reusable proof, production registration, new session or login challenge.
+// TEST ONLY. Exercises the normal-compiled, unregistered candidate owner gate
+// and actual shared password/TOTP admission, credentials, replay and attempts.
 import (
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,223 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-const draftQuietStepPrepare = "/api/auth/admin/draft/quiet-hours-mandatory/prepare"
-const draftQuietStepApply = "/api/auth/admin/draft/quiet-hours-mandatory/apply"
-const draftQuietStepAudit = "settings.notification-quiet-hours-mandatory"
-
-type draftQuietPrepared struct {
-	Handle    string                    `json:"handle"`
-	ExpiresAt time.Time                 `json:"expiresAt"`
-	Intent    draftMandatoryQuietIntent `json:"intent"`
-}
-
-func draftQuietIntentParse(raw []byte) (draftMandatoryQuietIntent, error) {
-	var intent draftMandatoryQuietIntent
-	obj, e := draftQuietObject(raw, "expectedVersion", "expectedMandatory", "mandatory", "schedule")
-	if e != nil {
-		return intent, e
-	}
-	for _, v := range obj {
-		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
-			return intent, draftQuietInvalid
-		}
-	}
-	fields, e := draftQuietObject(obj["schedule"], "enabled", "zone", "startMinute", "endMinute")
-	if e != nil {
-		return intent, e
-	}
-	for _, v := range fields {
-		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
-			return intent, draftQuietInvalid
-		}
-	}
-	if json.Unmarshal(raw, &intent) != nil {
-		return intent, draftQuietInvalid
-	}
-	if _, ok := draftMandatoryQuietDigest(intent); !ok {
-		return intent, draftQuietInvalid
-	}
-	return intent, nil
-}
-
-func (s *Service) draftQuietStepUpHandler(apply bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		bound := ownCurrentSessionActor(r.Header.Values("X-Phara-Account"))
-		if bound == 0 || r.URL.RawQuery != "" || r.URL.ForceQuery {
-			invalidCredentials(w)
-			return
-		}
-		actor, ok := s.requireAdminAccount(w, r)
-		if !ok {
-			return
-		}
-		if actor.ID != bound {
-			invalidCredentials(w)
-			return
-		}
-		var raw json.RawMessage
-		if !readJSON(w, r, &raw, 4096) {
-			return
-		}
-		var intent draftMandatoryQuietIntent
-		var handle, password, code string
-		var e error
-		if apply {
-			obj, err := draftQuietObject(raw, "handle", "intent", "password", "code")
-			if err != nil || json.Unmarshal(obj["handle"], &handle) != nil || json.Unmarshal(obj["password"], &password) != nil || json.Unmarshal(obj["code"], &code) != nil || !validToken(handle) || len(password) == 0 || len(password) > maxPasswordBytes || len(code) != 6 {
-				respond(w, 400, map[string]string{"error": "request"})
-				return
-			}
-			intent, e = draftQuietIntentParse(obj["intent"])
-		} else {
-			intent, e = draftQuietIntentParse(raw)
-		}
-		if e != nil {
-			respond(w, 400, map[string]string{"error": "request"})
-			return
-		}
-		digest, _ := draftMandatoryQuietDigest(intent)
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		status := 409
-		var prepared draftQuietPrepared
-		sessionHash := hashToken(s.cookieToken(r, "phara_session"))
-		readPolicy := func(ctx context.Context, tx freshOwnerQueryer, exclusive bool) (draftQuietPolicy, error) {
-			var current draftQuietPolicy
-			q := `SELECT version,mandatory,enabled,zone,start_minute,end_minute FROM phara_draft_notification_quiet_policy WHERE singleton FOR SHARE`
-			if exclusive {
-				q = `SELECT version,mandatory,enabled,zone,start_minute,end_minute FROM phara_draft_notification_quiet_policy WHERE singleton FOR UPDATE`
-			}
-			err := tx.QueryRow(ctx, q).Scan(&current.Version, &current.Mandatory, &current.Schedule.Enabled, &current.Schedule.Zone, &current.Schedule.Start, &current.Schedule.End)
-			return current, err
-		}
-		matches := func(current draftQuietPolicy) bool {
-			return current.Version == intent.ExpectedVersion && current.Mandatory == intent.ExpectedMandatory && current.Schedule.valid()
-		}
-		if !apply {
-			e = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-				identity, e := s.lockFreshOwnerIdentity(ctx, tx, actor.ID, sessionHash, false)
-				if e != nil {
-					return e
-				}
-				authority := identity.authority
-				current, e := readPolicy(ctx, tx, false)
-				if e != nil {
-					return e
-				}
-				if !matches(current) {
-					return nil
-				}
-				now := s.now().UTC()
-				if !authority.expires.After(now) {
-					return pgx.ErrNoRows
-				}
-				var count int
-				if e = tx.QueryRow(ctx, `SELECT count(*) FROM phara_draft_quiet_step_up_actions WHERE actor_id=$1 AND issued_at>$2`, authority.id, now.Add(-10*time.Minute)).Scan(&count); e != nil {
-					return e
-				}
-				if count >= 10 {
-					status = 429
-					return nil
-				}
-				if _, e = tx.Exec(ctx, `UPDATE phara_draft_quiet_step_up_actions SET state='invalidated' WHERE actor_id=$1 AND state='prepared'`, authority.id); e != nil {
-					return e
-				}
-				token, hash := newToken()
-				deadline := now.Add(freshOwnerActionTTL)
-				_, e = tx.Exec(ctx, `INSERT INTO phara_draft_quiet_step_up_actions(challenge_hash,server_scope,actor_id,session_hash,session_epoch,authority_revision,purpose,intent_hash,issued_at,expires_at,state) VALUES($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,'prepared')`, hash, authority.scope, authority.id, authority.sessionDigest[:], authority.epoch, authority.revision, draftMandatoryQuietPurpose, digest[:], now, deadline)
-				if e != nil {
-					return e
-				}
-				prepared = draftQuietPrepared{token, deadline, intent}
-				status = 200
-				return nil
-			})
-		} else {
-			var result freshOwnerResult
-			result, e = s.runFreshOwnerAction(ctx, actor.ID, sessionHash, freshOwnerMandatoryQuiet, password, code, func(ctx context.Context, tx freshOwnerQueryer, authority freshOwnerAuthority) (*freshOwnerBoundAction, error) {
-				// Binder only locks/validates exact current policy and prepared
-				// envelope. All writes are in the server-owned apply callback,
-				// invoked exclusively after real fresh credentials are accepted.
-				current, e := readPolicy(ctx, tx, true)
-				if e != nil {
-					return nil, e
-				}
-				if !matches(current) {
-					return nil, nil
-				}
-				var actionScope, purpose, state string
-				var owner, epoch, revision int64
-				var session, actionDigest []byte
-				var issued, deadline time.Time
-				e = tx.QueryRow(ctx, `SELECT server_scope::text,actor_id,session_hash,session_epoch,authority_revision,purpose,intent_hash,issued_at,expires_at,state FROM phara_draft_quiet_step_up_actions WHERE challenge_hash=$1 FOR UPDATE`, hashToken(handle)).Scan(&actionScope, &owner, &session, &epoch, &revision, &purpose, &actionDigest, &issued, &deadline, &state)
-				if errors.Is(e, pgx.ErrNoRows) {
-					return nil, nil
-				}
-				if e != nil {
-					return nil, e
-				}
-				if actionScope != authority.scope || owner != authority.id || !bytes.Equal(session, authority.sessionDigest[:]) || epoch != authority.epoch || revision != authority.revision || purpose != draftMandatoryQuietPurpose || !bytes.Equal(actionDigest, digest[:]) || state != "prepared" {
-					return nil, nil
-				}
-				return &freshOwnerBoundAction{issued: issued, deadline: deadline, apply: func(ctx context.Context, tx pgx.Tx, _ time.Time) error {
-					marked, e := tx.Exec(ctx, `UPDATE phara_draft_quiet_step_up_actions SET state='consumed' WHERE challenge_hash=$1 AND state='prepared'`, hashToken(handle))
-					if e != nil {
-						return e
-					}
-					if marked.RowsAffected() != 1 {
-						return draftQuietConflict
-					}
-					changed, e := tx.Exec(ctx, `UPDATE phara_draft_notification_quiet_policy SET version=version+1,mandatory=$1,enabled=$2,zone=$3,start_minute=$4,end_minute=$5 WHERE singleton AND version=$6 AND mandatory=$7`, intent.Mandatory, intent.Schedule.Enabled, intent.Schedule.Zone, intent.Schedule.Start, intent.Schedule.End, intent.ExpectedVersion, intent.ExpectedMandatory)
-					if e != nil {
-						return e
-					}
-					if changed.RowsAffected() != 1 {
-						return draftQuietConflict
-					}
-					return nil
-				}}, nil
-			})
-			switch result {
-			case freshOwnerDenied:
-				status = 401
-			case freshOwnerRateLimited:
-				status = 429
-			case freshOwnerCommitted:
-				status = 204
-			}
-		}
-		if errors.Is(e, pgx.ErrNoRows) {
-			invalidCredentials(w)
-			return
-		}
-		if errors.Is(e, errFreshOwnerAdmin) {
-			forbiddenAdmin(w)
-			return
-		}
-		if e != nil {
-			internalError(w, e)
-			return
-		}
-		switch status {
-		case 200:
-			respond(w, 200, prepared)
-		case 204:
-			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(204)
-		case 401:
-			invalidCredentials(w)
-		case 429:
-			limited(w)
-		default:
-			respond(w, 409, map[string]string{"error": "quiet-step-up-obsolete"})
-		}
-	}
-}
 
 func testDraftQuietFreshStepUp(t *testing.T, ctx context.Context, db *pgxpool.Pool) {
 	t.Helper()
@@ -284,8 +66,13 @@ func testDraftQuietFreshStepUp(t *testing.T, ctx context.Context, db *pgxpool.Po
 			t.Fatal("step-up fixture reachable in normal auth mux")
 		}
 	}
-	mux.HandleFunc("POST "+draftQuietStepPrepare, s.sameOrigin(s.draftQuietStepUpHandler(false)))
-	mux.HandleFunc("POST "+draftQuietStepApply, s.sameOrigin(s.draftQuietStepUpHandler(true)))
+	candidate, e := s.quietOwnerCandidate(ctx, quietOwnerGate{enabled: true, exactSchema: schemaBefore})
+	if e != nil || candidate == nil {
+		t.Fatal("fixture candidate gate unavailable", e)
+	}
+	mux.Handle("POST "+draftQuietStepPrepare, candidate)
+	mux.Handle("POST "+draftQuietStepApply, candidate)
+	mux.Handle("GET "+draftQuietAdminRoute, candidate)
 	mux.HandleFunc("PUT "+draftQuietAdminRoute, s.sameOrigin(s.draftQuietAdmin))
 	const password = "fixture-only long password!"
 	hash, e := newPassword(password)
@@ -386,6 +173,16 @@ func testDraftQuietFreshStepUp(t *testing.T, ctx context.Context, db *pgxpool.Po
 		if want == 204 && (r.Body.Len() != 0 || len(r.Result().Cookies()) != 0) {
 			t.Fatal("reusable proof or session issued")
 		}
+	}
+	if denied := call("GET", draftQuietAdminRoute, nil, owner, origin, "", 403); bytes.Contains(denied.Body.Bytes(), []byte("schedule")) || bytes.Contains(denied.Body.Bytes(), []byte("version")) {
+		t.Fatal("denied policy leaked")
+	}
+	call("GET", draftQuietAdminRoute, nil, a, "http://forged.example.test", "", 403)
+	call("GET", draftQuietAdminRoute, nil, actor{owner.id, a.cookie}, origin, "", 401)
+	read := call("GET", draftQuietAdminRoute, nil, a, "", "", 200)
+	var current draftQuietPolicy
+	if json.Unmarshal(read.Body.Bytes(), &current) != nil || current != initialPolicy {
+		t.Fatal("authorized current policy read mismatch")
 	}
 	call("POST", draftQuietStepPrepare, intent, owner, origin, "", 403)
 	call("POST", draftQuietStepPrepare, intent, a, "http://forged.example.test", "", 403)
@@ -544,4 +341,18 @@ func testDraftQuietFreshStepUp(t *testing.T, ctx context.Context, db *pgxpool.Po
 		t.Fatal("draft registered a migration", schemaBefore, schemaAfter, e)
 	}
 	t.Log("fresh step-up: real password/TOTP and login shared replay/attempts, active admin session and exact intent, concurrent one commit, atomic rollback, metadata-only audit, no session/schema activation")
+}
+
+func TestDraftQuietOwnerGateDefaultOff(t *testing.T) {
+	// Nil DB and even cancelled context: OFF must return before any provider
+	// work or route construction. Explicit ON without owner DB is unavailable.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s := &Service{}
+	if m, e := s.quietOwnerCandidate(ctx, quietOwnerGate{}); e != nil || m != nil {
+		t.Fatal("OFF did not remain inert")
+	}
+	if m, e := s.quietOwnerCandidate(ctx, quietOwnerGate{enabled: true, exactSchema: 67}); e != errQuietOwnerUnavailable || m != nil {
+		t.Fatal("ON without owner DB was not denied")
+	}
 }

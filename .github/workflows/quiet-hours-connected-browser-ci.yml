@@ -7,6 +7,7 @@ on:
       - '.github/workflows/quiet-hours-connected-browser-ci.yml'
       - 'internal/auth/draft_quiet_browser_host_test.go'
       - 'internal/auth/fresh_owner_action.go'
+      - 'internal/auth/quiet_owner_candidate.go'
       - 'internal/auth/http.go'
       - 'internal/auth/draft_quiet_fresh_step_up_test.go'
       - 'docs/drafts-notification-quiet-hours.sql'
@@ -101,5 +102,6 @@ jobs:
           exit_code="$(docker wait "$owner")"
           docker logs "$owner" | tee "$RUNNER_TEMP/phara-quiet-connected-result.log"
           [[ "$exit_code" == 0 ]]
+          grep -Fq 'quiet owner gate: OFF without DB, old schema without tables and wrong ledger rejected; candidate routes absent from ordinary Service.Register' "$RUNNER_TEMP/phara-quiet-connected-result.log"
           grep -Fq 'connected browser host: actual same-origin login/session and owner step-up, two committed policy changes, metadata-only audit, revoked role and unchanged schema version' "$RUNNER_TEMP/phara-quiet-connected-result.log"
           grep -Fq -- '--- PASS: TestDraftQuietBrowserHost (' "$RUNNER_TEMP/phara-quiet-connected-result.log"

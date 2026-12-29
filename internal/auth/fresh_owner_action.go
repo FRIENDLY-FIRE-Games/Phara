@@ -2,8 +2,8 @@ package auth
 
 // Internal owner-side critical-action transaction boundary. This file is
 // deliberately not registered by Service.Register and has no ordinary runtime
-// caller. The only caller in this candidate is an isolated test-only typed
-// action. No reusable verifier token, OTP step or HTTP route is exported.
+// caller. The unregistered typed owner candidate is reached only from the
+// isolated fixtures. No reusable verifier token, OTP step or URL is exported.
 import (
 	"context"
 	"errors"

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -48,6 +49,17 @@ func TestDraftQuietBrowserHost(t *testing.T) {
 	var schemaVersion int
 	if e = db.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM phara_accounts),(SELECT max(version) FROM phara_schema_migrations)`).Scan(&empty, &schemaVersion); e != nil || !empty {
 		t.Fatal("browser fixture requires fresh empty migrated DB", e)
+	}
+	const fixtureSchema = 67 // pinned exact candidate base, never inferred from DB
+	if schemaVersion != fixtureSchema {
+		t.Fatal("unexpected fixture migration base")
+	}
+	probe := &Service{db: db}
+	if off, e := (&Service{}).quietOwnerCandidate(ctx, quietOwnerGate{}); e != nil || off != nil {
+		t.Fatal("disabled gate touched DB or installed routes", e)
+	}
+	if candidate, e := probe.quietOwnerCandidate(ctx, quietOwnerGate{enabled: true, exactSchema: fixtureSchema}); !errors.Is(e, errQuietOwnerUnavailable) || candidate != nil {
+		t.Fatal("old schema without quiet tables accepted", e)
 	}
 	for _, file := range []string{"drafts-notification-quiet-hours.sql", "drafts-notification-quiet-hours-step-up.sql"} {
 		raw, e := os.ReadFile(filepath.Join("../../docs", file))
@@ -87,6 +99,28 @@ func TestDraftQuietBrowserHost(t *testing.T) {
 		t.Fatal(e)
 	}
 	s.now = now
+	if candidate, e := s.quietOwnerCandidate(ctx, quietOwnerGate{enabled: true, exactSchema: fixtureSchema + 1}); !errors.Is(e, errQuietOwnerUnavailable) || candidate != nil {
+		t.Fatal("unregistered future schema accepted", e)
+	}
+	candidate, e := s.quietOwnerCandidate(ctx, quietOwnerGate{enabled: true, exactSchema: fixtureSchema})
+	if e != nil || candidate == nil {
+		t.Fatal("synthetic owner gate unavailable", e)
+	}
+	normal := http.NewServeMux()
+	s.Register(normal)
+	for _, x := range []struct{ method, path string }{{"POST", draftQuietStepPrepare}, {"POST", draftQuietStepApply}, {"GET", draftQuietAdminRoute}} {
+		r := httptest.NewRequest(x.method, x.path, nil)
+		if _, pattern := normal.Handler(r); pattern != "" {
+			t.Fatal("candidate leaked into ordinary server")
+		}
+		got, baseline := httptest.NewRecorder(), httptest.NewRecorder()
+		normal.ServeHTTP(got, r)
+		http.NewServeMux().ServeHTTP(baseline, r)
+		if got.Code != 404 || got.Code != baseline.Code || got.Body.String() != baseline.Body.String() || got.Header().Get("Content-Type") != baseline.Header().Get("Content-Type") {
+			t.Fatal("ordinary missing-route behavior changed")
+		}
+	}
+	t.Log("quiet owner gate: OFF without DB, old schema without tables and wrong ledger rejected; candidate routes absent from ordinary Service.Register")
 	// Test-only deterministic credentials, never actual account material. The
 	// browser runner computes synthetic TOTP locally, never receives a secret.
 	const email = "quiet-connected-admin@example.test"
@@ -201,10 +235,10 @@ func TestDraftQuietBrowserHost(t *testing.T) {
 	mux.HandleFunc("POST /api/auth/login", s.sameOrigin(s.login))
 	mux.HandleFunc("POST /api/auth/totp", s.sameOrigin(s.finishLogin))
 	mux.HandleFunc("GET /api/auth/session", s.session)
-	mux.HandleFunc("GET "+draftQuietAdminRoute, s.draftQuietAdmin)
+	mux.Handle("GET "+draftQuietAdminRoute, candidate)
 	mux.HandleFunc("GET /fixture-clock", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]time.Time{"now": now()}) })
 	wrap := func(apply bool) http.HandlerFunc {
-		actual := s.sameOrigin(s.draftQuietStepUpHandler(apply))
+		actual := candidate.ServeHTTP
 		return func(w http.ResponseWriter, r *http.Request) {
 			if apply {
 				applyCalls.Add(1)
