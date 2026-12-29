@@ -6,6 +6,7 @@ on:
     branches:
       - 'dev-check/kanban-rank/**'
       - 'dev-check/cross-rank/**'
+      - 'dev-check/rank-recovery/**'
 
 permissions:
   contents: read
@@ -129,3 +130,46 @@ jobs:
         env:
           PHARA_RANK_SCHEMA_COMPATIBILITY_FIXTURE: '1'
         run: bash deploy/load/rank-schema-compatibility-ci.sh
+  focused-rank-recovery:
+    if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/heads/dev-check/rank-recovery/') &&
+      github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17.12@sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934
+        env:
+          POSTGRES_DB: phara_focused_only
+          POSTGRES_USER: phara
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U phara -d phara_focused_only"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - name: Require ephemeral GitHub-hosted runner
+        if: runner.environment != 'github-hosted'
+        run: exit 1
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Exact checkout and synthetic PostgreSQL image
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          docker image inspect postgres:17.12@sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934 --format '{{json .RepoDigests}}'
+      - name: Actual synthetic additive rank pg_dump and pg_restore recovery
+        shell: bash
+        env:
+          PHARA_RANK_BACKUP_REHEARSAL: '1'
+        run: bash deploy/load/rank-schema-recovery-ci.sh
