@@ -1,0 +1,25 @@
+REVIEW_ONLY_NOT_A_HAPROXY_CONFIG
+# Future exact private IPv4 addresses require collision review.
+global
+    maxconn 64
+defaults
+    mode tcp
+    timeout connect 3s
+    timeout client 60s
+    timeout server 60s
+frontend shared_tls
+    bind @@MUX_EDGE_IP@@:443
+    tcp-request inspect-delay 3s
+    acl hello req.ssl_hello_type 1
+    acl https_sni req.ssl_sni -i phara.friendlyfire.games
+    acl turn_sni req.ssl_sni -i turn.phara.friendlyfire.games
+    tcp-request content reject if hello !https_sni !turn_sni
+    tcp-request content accept if hello https_sni
+    tcp-request content accept if hello turn_sni
+    tcp-request content reject if WAIT_END
+    use_backend https_gateway if https_sni
+    use_backend turn_tls if turn_sni
+backend https_gateway
+    server gateway @@CADDY_TLS_IP@@:443 send-proxy-v2
+backend turn_tls
+    server turn @@LIVEKIT_MEDIA_IP@@:5349 send-proxy-v2

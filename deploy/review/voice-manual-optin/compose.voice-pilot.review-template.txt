@@ -1,0 +1,111 @@
+REVIEW_ONLY_NOT_A_COMPOSE_FILE
+# A future explicitly approved maintenance-only override, NOT a runnable
+# Compose file or normal deploy artifact. Remove sentinel/substitute only in a
+# separately reviewed immutable generated receipt; never use for disabled deploy.
+services:
+  messenger:
+    environment:
+      PHARA_VOICE_ENABLED: "false"
+      PHARA_VOICE_SFU_ORIGIN: http://livekit:7880
+    networks:
+      messenger-control: {}
+      messenger-data: {}
+      voice-control:
+        ipv4_address: "@@MESSENGER_CONTROL_IP@@"
+  caddy:
+    # Preserve canonical Caddyfile mount, existing Caddy image, data/config
+    # volumes and existing HTTP80 binding. TLS443 is private only in cutover.
+    ports: !override
+      - "@@ORIGINAL_HTTP_BIND@@:@@ORIGINAL_HTTP_PORT@@:80/tcp"
+    networks:
+      default:
+        gw_priority: 100
+      messenger-control: {}
+      voice-tls-caddy:
+        ipv4_address: "@@CADDY_TLS_IP@@"
+    volumes:
+      - "@@APPROVED_ACME_WEBROOT_HOST@@:/run/phara-voice/acme-http01:ro"
+  voice-mux:
+    profiles: ["voice-pilot-manual"]
+    image: haproxy:3.2.31-alpine@sha256:8599e41b8a250dbec0e12c70f3a824cd3e447354aacc0083c27cfbec8cd0bcf5
+    user: "10001:10001"
+    command: ["haproxy", "-W", "-db", "-f", "/run/phara-voice/haproxy.cfg"]
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 64m
+    cpus: 0.25
+    ports:
+      - "@@ORIGINAL_HTTPS_BIND@@:443:443/tcp"
+    volumes:
+      - "@@APPROVED_HAPROXY_CONFIG_HOST@@:/run/phara-voice/haproxy.cfg:ro"
+    networks:
+      voice-edge:
+        ipv4_address: "@@MUX_EDGE_IP@@"
+        gw_priority: 200
+      voice-tls-caddy:
+        ipv4_address: "@@MUX_CADDY_IP@@"
+      voice-media:
+        ipv4_address: "@@MUX_MEDIA_IP@@"
+  livekit:
+    profiles: ["voice-pilot-manual"]
+    image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+    user: "10001:10001"
+    command: ["--config", "/run/phara-voice/livekit.yaml"]
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 512m
+    cpus: 2.0
+    # Future exact owner-authorized reserved LAN bind; never public 7880,
+    # 5349, relay range or UDP443. Media bridge is intentionally egress-capable.
+    ports:
+      - "@@APPROVED_LAN_IPV4@@:7881:7881/tcp"
+      - "@@APPROVED_LAN_IPV4@@:7882:7882/udp"
+      - "@@APPROVED_LAN_IPV4@@:3478:3478/udp"
+    volumes:
+      - "@@APPROVED_LIVEKIT_CONFIG_HOST@@:/run/phara-voice/livekit.yaml:ro"
+      - "@@APPROVED_LIVEKIT_KEY_FILE_HOST@@:/run/phara-voice/keys.yaml:ro"
+      - "@@APPROVED_TURN_CERT_HOST@@:/run/phara-voice/turn/tls.crt:ro"
+      - "@@APPROVED_TURN_KEY_HOST@@:/run/phara-voice/turn/tls.key:ro"
+    networks:
+      voice-control:
+        ipv4_address: "@@LIVEKIT_CONTROL_IP@@"
+      voice-media:
+        ipv4_address: "@@LIVEKIT_MEDIA_IP@@"
+        gw_priority: 200
+networks:
+  voice-control:
+    internal: true
+    driver: bridge
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "@@CONTROL_CIDR@@"
+          gateway: "@@CONTROL_GATEWAY@@"
+  voice-tls-caddy:
+    internal: true
+    driver: bridge
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "@@CADDY_TLS_CIDR@@"
+          gateway: "@@CADDY_TLS_GATEWAY@@"
+  voice-edge:
+    internal: false
+    driver: bridge
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "@@EDGE_CIDR@@"
+          gateway: "@@EDGE_GATEWAY@@"
+  voice-media:
+    internal: false
+    driver: bridge
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "@@MEDIA_CIDR@@"
+          gateway: "@@MEDIA_GATEWAY@@"

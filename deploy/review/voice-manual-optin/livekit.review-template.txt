@@ -1,0 +1,36 @@
+REVIEW_ONLY_NOT_A_LIVEKIT_CONFIG
+# Candidate only; no inline API secret, no wildcard bind or synthetic addresses.
+port: 7880
+bind_addresses: ["@@LIVEKIT_CONTROL_IP@@"]
+key_file: /run/phara-voice/keys.yaml
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+  node_ip: "@@VERIFIED_CURRENT_WAN_IPV4@@"
+  ips:
+    includes: ["@@LIVEKIT_MEDIA_IP@@/32"]
+room:
+  auto_create: false
+  max_participants: 2
+  empty_timeout: 60
+  departure_timeout: 15
+turn:
+  enabled: true
+  udp_port: 3478
+  tls_port: 5349
+  domain: turn.phara.friendlyfire.games
+  external_tls: false
+  cert_file: /run/phara-voice/turn/tls.crt
+  key_file: /run/phara-voice/turn/tls.key
+  bind_addresses: ["@@LIVEKIT_MEDIA_IP@@"]
+  proxy_protocol: true
+  proxy_protocol_trusted_cidrs: ["@@MUX_MEDIA_IP@@/32"]
+  allow_restricted_peer_cidrs: []
+  relay_range_start: 40000
+  relay_range_end: 40063
+  ttl_seconds: 300
+  per_user_relay_allocation_limit: 24
+  per_allocation_permission_limit: 32
+logging:
+  level: warn
