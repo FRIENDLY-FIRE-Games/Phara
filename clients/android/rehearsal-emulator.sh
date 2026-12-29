@@ -60,7 +60,7 @@ if ! (test -r /dev/kvm && test -w /dev/kvm); then
 fi
 export JAVA_HOME="${JAVA_HOME_17_X64:?Missing hosted Java 17}"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-image='system-images;android-33;google_apis;x86_64'
+image='system-images;android-35;google_apis;x86_64'
 sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
 "$sdkmanager" 'platform-tools' 'emulator' "$image"
@@ -82,11 +82,27 @@ boot(){
 }
 check_emulator(){
   test "$(adb -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r')" = 1
-  test "$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" = 33
+  test "$(adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" = 35
   [[ $(adb -s "$serial" shell getprop ro.build.type | tr -d '\r') =~ ^(userdebug|eng)$ ]]
   test "$(adb devices | awk 'NR>1 && NF {print $1}')" = "$serial"
 }
+# Android 14+ may use the immutable Conscrypt APEX rather than the system
+# certificate directory. The platform selects system only if the APEX CA
+# directory is absent/empty. Never override this selection or mount over it.
+require_system_ca_path(){
+  local state
+  state=$(adb -s "$serial" shell 'base=/apex/com.android.conscrypt; d="$base/cacerts"; if [ ! -d "$base" ] || [ ! -r "$base" ] || [ ! -x "$base" ]; then echo unknown; elif [ ! -e "$d" ]; then echo absent; elif [ ! -d "$d" ] || [ ! -r "$d" ] || [ ! -x "$d" ]; then echo unknown; else entries=$(ls -A "$d" 2>/dev/null) || { echo unknown; exit 0; }; if [ -n "$entries" ]; then echo nonempty; else echo empty; fi; fi' | tr -d '\r')
+  case "$state" in
+    absent|empty) echo "System CA fallback eligible (Conscrypt APEX directory $state); app TLS still required." ;;
+    nonempty) echo 'BLOCKED: active nonempty Conscrypt APEX root store. Existing /system CA insertion cannot prove app-visible trust; will not alter APEX or override root-store selection.' >&2; return 1 ;;
+    *) echo 'BLOCKED: cannot establish authoritative system CA fallback.' >&2; return 1 ;;
+  esac
+}
 boot;check_emulator
+provider=$(adb -s "$serial" shell dumpsys webviewupdate | sed -nE 's/.*Current WebView package \(name, version\): \(com\.google\.android\.webview, ([0-9]+(\.[0-9]+){3})\).*/\1/p' | tr -d '\r')
+[[ "$provider" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo 'BLOCKED: unexpected official WebView provider.' >&2; exit 1; }
+echo "Official API35 WebView provider: com.google.android.webview $provider"
+require_system_ca_path
 # The test CA enters only this ephemeral userdebug emulator. The installed APK,
 # actual production certificate checks, WebView security configuration and user
 # devices remain untouched. No TLS bypass is introduced in the app.
@@ -102,19 +118,21 @@ check_emulator
 test "$(adb -s "$serial" shell id -u | tr -d '\r')" = 0
 adb -s "$serial" disable-verity
 adb -s "$serial" reboot;boot;check_emulator
+require_system_ca_path
 adb -s "$serial" root;adb -s "$serial" wait-for-device;check_emulator
 adb -s "$serial" remount
 adb -s "$serial" shell "test ! -e /system/etc/security/cacerts/$hash.0"
 adb -s "$serial" push "$work/ca.pem" "/system/etc/security/cacerts/$hash.0"
 adb -s "$serial" shell chown 0:0 "/system/etc/security/cacerts/$hash.0"
 adb -s "$serial" shell chmod 0644 "/system/etc/security/cacerts/$hash.0"
-# The API33 policy labels the system CA store system_security_cacerts_file.
+# Verify the platform system CA file label rather than disabling SELinux.
 # adb push on a writable overlay may not apply that label by itself.
 if ! adb -s "$serial" shell ls -Z "/system/etc/security/cacerts/$hash.0" | grep -Eq 'u:object_r:system_security_cacerts_file:s0[[:space:]]'; then
   echo 'Synthetic CA needed its platform SELinux file context restored.'
 fi
 adb -s "$serial" shell restorecon "/system/etc/security/cacerts/$hash.0"
 adb -s "$serial" reboot;boot;check_emulator
+require_system_ca_path
 adb -s "$serial" shell "test -f /system/etc/security/cacerts/$hash.0"
 test "$(adb -s "$serial" shell stat -c '%u:%g:%a' "/system/etc/security/cacerts/$hash.0" | tr -d '\r')" = '0:0:644'
 adb -s "$serial" shell ls -Z "/system/etc/security/cacerts/$hash.0" | grep -Eq 'u:object_r:system_security_cacerts_file:s0[[:space:]]'

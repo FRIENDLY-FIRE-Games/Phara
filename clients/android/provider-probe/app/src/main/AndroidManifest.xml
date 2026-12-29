@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- No internet, device permissions, public activities or production component. -->
+    <application android:label="Phara isolated provider probe" android:allowBackup="false" android:usesCleartextTraffic="false" />
+    <instrumentation android:name=".ProviderProbe" android:targetPackage="games.friendlyfire.phara.rehearsalprobe" android:label="Synthetic provider probe" />
+</manifest>

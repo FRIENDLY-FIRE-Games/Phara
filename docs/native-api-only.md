@@ -46,7 +46,7 @@ from the security of the deployed environment.
   Desktop CLI: use `phara login --no-browser`, paste the printed approval link
   in the selected server's native Account Settings CLI/API authorization form,
   confirm, then explicitly open the verified local CLI callback on that desktop.
-  For ordinary document, space and channel links, open a new native launcher tab and paste the full selected-server HTTPS link into “Открыть ссылку Phara”. Only exact known routes and bounded IDs are accepted; the current native tab identifier wins, and activation/CLI tokens are excluded. This does not register an OS deep-link protocol. Do not publish a GUI-less cutover until this and email recovery work in real
+  For ordinary document, space and channel links, open a new native launcher tab and paste the full selected-server HTTPS link into вЂњРћС‚РєСЂС‹С‚СЊ СЃСЃС‹Р»РєСѓ PharaвЂќ. Only exact known routes and bounded IDs are accepted; the current native tab identifier wins, and activation/CLI tokens are excluded. This does not register an OS deep-link protocol. Do not publish a GUI-less cutover until this and email recovery work in real
   signed clients. CLI/API token auth and MCP remain available.
 
 ## Android support and migration
@@ -77,22 +77,32 @@ GitHub-hosted Windows runner, checks the installed EXE/ASAR SHA against the buil
 validates all 23 packaged assets, launches the real installed app in a disposable
 profile, and exercises the existing two-peer synthetic HTTPS login, activation
 link, strict Origin/cookie/range/WSS, launcher and actual messenger send/render
-scenario. Only the exact temporary test CA is trusted on that disposable runner;
-no TLS verification is disabled, and the fixture certificate is removed.
+scenario. Only the exact freshly generated, short-lived, self-signed localhost
+leaf certificate is added to the existing CurrentUser Root store of that
+disposable hosted runner using Microsoft's documented
+[X509Store Add/Remove](https://learn.microsoft.com/dotnet/api/system.security.cryptography.x509certificates.x509store.open).
+The read-only inspection and mutation both match the exact thumbprint and
+SHA256 of the public DER; a pre-existing identical certificate is refused,
+post-add presence and post-remove absence are independently verified, and a
+store policy denial or bounded timeout fails the rehearsal. No TLS verification
+is disabled, no other trust store is modified, and only the owned fixture
+certificate is removed. Actual hosted store acceptance remains required.
 Windows NSIS does not have a production Authenticode certificate configured here:
 package integrity and updater RSA manifest signing are separate from Authenticode.
 
 Android acceptance downloads the exact rehearsal-signed immutable APK by artifact
 ID/digest/hash, verifies its certificate, package/version, minSdk 28 and packaged
-asset digests, then installs it on a disposable standard hosted API33 Google APIs
+asset digests, then installs it on a disposable standard hosted API35 Google APIs
 x86-64 emulator with hardware acceleration. It verifies the installed APK hash,
 opens real native chooser/login screens, tests two isolated local HTTPS servers,
 exact Origin, cookie isolation, absence of remote UI requests and retained
 session after relaunch. The CA is trusted only inside that disposable userdebug
 emulator, never in the app or any real phone. KVM, emulator image availability,
 actual WebView features and all runtime assertions must pass; inability to run
-is a blocker, not evidence of compatibility. API33 runtime is not proof of API28
-runtime or a physical device. No personal computer is used as a runner.
+is a blocker, not evidence of compatibility. API35 runtime is not proof of API28
+runtime or a physical device. No personal computer is used as a runner. Official WebView 109 on the former API33 image lacks MULTI_PROFILE; the separate API35 provider probe verifies actual distinct profile identities, not TLS. The exact signed APK still uses unchanged normal TLS. On Android 14+ the active nonempty Conscrypt APEX root directory takes precedence over `/system/etc/security/cacerts` ([Android platform documentation](https://source.android.com/docs/core/ota/modular-system/conscrypt), [Android 15 source](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/security/net/config/SystemCertificateSource.java)). The hosted rehearsal proves the system fallback is eligible before root/remount and again after reboot. If APEX is nonempty or unknown, it stops with an explicit compatibility blocker, before any unsupported trust change. No APEX overlay, trust-manager hook, debug trust override, or disabling TLS/SELinux is permitted. If the supported existing fallback is available, the fixture verifies the exact CA bytes, file permissions/context and actual guest TCP routes, then requires actual app HTTPS probe/login and two-server session isolation. Neither fallback eligibility nor provider capability counts as TLS success.
+
+A separate PR-only hosted Android rehearsal builds the exact tracked release source in bundled mode, signs with a newly generated disposable PKCS#12, verifies package identity, minSdk, all packaged asset hashes and exact installed bytes, and then invokes this same strict fixture. It never uses production signing credentials or publication, and does not change repository opt-in variables. A nonempty APEX gate is a real unresolved acceptance blocker rather than a passing or skipped check.
 
 This rehearsal deliberately cannot update production-installed clients: the
 Android signing certificate and embedded release RSA key differ from the stable

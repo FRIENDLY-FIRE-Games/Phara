@@ -523,7 +523,7 @@ jobs:
           test "$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$verification")" = "$CERT_SHA"
           "$tools/aapt" dump badging "$APK" | grep -F "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
           "$tools/aapt" dump badging "$APK" | grep -Fx "sdkVersion:'28'"
-      - name: Start disposable API33 emulator and exercise real installed client
+      - name: Start disposable API35 emulator and exercise real installed client
         shell: bash
         env:
           PHARA_REHEARSAL_ACCEPTANCE: 'true'

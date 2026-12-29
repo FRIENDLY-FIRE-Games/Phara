@@ -46,8 +46,12 @@ test("installed acceptance is hosted-only and verifies exact artifact, profile a
  assert.match(trust,/certificate\.ca,false/);assert.match(trust,/DNS:localhost, IP Address:127\.0\.0\.1/);
  assert.match(trust,/if\(attempted\|\|present\(\)\)throw/);
  assert.match(trust,/raw\.equals\(certificate\.raw\)/);
- assert.match(trust,/invoke\(certutil,\['-f','-user','-Silent','-addstore','Root',certPath\]/);
- assert.match(trust,/if\(present\(\)\)invoke\(certutil,\['-f','-user','-Silent','-delstore','Root',thumb\]/);
+ assert.match(trust,/\$store\.Add\(\$certificate\)/);
+ assert.match(trust,/\$store\.Remove\(\$matches\[0\]\)/);
+ assert.match(trust,/ReadWrite, OpenExistingOnly/);assert.match(trust,/GetCertContentType\(\$der\)/);
+ assert.match(trust,/PHARA_FIXTURE_CERT_DER/);assert.match(trust,/GITHUB_ACTIONS/);
+ assert.match(trust,/if\(result==='preexisting'\)\{attempted=false/);
+ assert.doesNotMatch(trust,/certutil\.exe|RunAs|\bForce\b/);
  assert.match(trust,/if\(present\(\)\)throw Error\('fixture certificate remains after cleanup'\)/);
  assert.doesNotMatch(trust,/LocalMachine|CERT_SYSTEM_STORE_LOCAL_MACHINE|ignore-certificate-errors|NODE_TLS_REJECT_UNAUTHORIZED/);
  assert.match(emulator,/test -r \/dev\/kvm && test -w \/dev\/kvm/);assert.match(emulator,/ro\.kernel\.qemu/);assert.match(emulator,/test "\$\(adb devices/);assert.match(emulator,/installed\.apk/);
@@ -74,4 +78,15 @@ test("native acceptance fixture edits trigger release catalog policy and mocked 
  const trigger=workflow.slice(workflow.indexOf("  pull_request:"),workflow.indexOf("concurrency:"));
  for(const fixture of ["clients/desktop/api-only-smoke.cjs","clients/desktop/fixture-windows-trust.cjs","clients/desktop/fixture-windows-trust.test.cjs","clients/android/rehearsal-device-smoke.py","clients/android/rehearsal-emulator.sh"]) assert.ok(trigger.includes("'"+fixture+"'"),fixture);
  assert.match(job("test-catalog","prepare"),/node --test[^\n]*clients\/desktop\/fixture-windows-trust\.test\.cjs/);
+});
+
+test("PR-only bundled Android acceptance preserves exact ordinary TLS and fails closed before unsupported APEX trust",()=>{
+ const pr=read(".github/workflows/android-bundled-rehearsal-ci.yml"),script=read("clients/android/rehearsal-pr.sh"),emulator=read("clients/android/rehearsal-emulator.sh"),device=read("clients/android/rehearsal-device-smoke.py");
+ assert.match(pr,/pull_request:\s*\n\s*branches: \[main\]/); assert.match(pr,/runs-on: ubuntu-24\.04/); assert.match(pr,/contents: read/); assert.match(pr,/persist-credentials: false/); assert.doesNotMatch(pr,/environment:|secrets\.|pull_request_target|workflow_dispatch|contents: write/);
+ assert.match(script,/test "\$\{GITHUB_EVENT_NAME:-\}" = pull_request/);assert.match(script,/PHARA_ANDROID_UNSIGNED=1/);assert.match(script,/testReleaseUnitTest assembleRelease/);assert.match(script,/openssl rand -hex 24/);assert.match(script,/keytool -genkeypair/);assert.match(script,/rm -- "\$work\/key\.p12"/);assert.match(script,/packaged UI asset hash mismatch/);assert.match(script,/bash clients\/android\/rehearsal-emulator\.sh "\$apk"/);assert.doesNotMatch(script,/secrets\.|git push|gh release|network_security_config|debug-overrides|PHARA_BUNDLED_UI_RELEASE/);
+ assert.match(emulator,/system-images;android-35;google_apis;x86_64/);assert.match(emulator,/base=\/apex\/com\.android\.conscrypt; d="\$base\/cacerts"/);assert.match(emulator,/nonempty\) echo 'BLOCKED:[^\n]+return 1/);assert.match(emulator,/\*\) echo 'BLOCKED:[^\n]+return 1/);
+ assert.ok(emulator.indexOf("\nrequire_system_ca_path\n# The test CA enters")<emulator.indexOf('adb -s "$serial" root;'));
+ assert.match(emulator,/reboot;boot;check_emulator\nrequire_system_ca_path\nadb -s "\$serial" root/);assert.match(emulator,/reboot;boot;check_emulator\nrequire_system_ca_path\nadb -s "\$serial" shell "test -f/);
+ assert.doesNotMatch(emulator,/setenforce|system\.certs\.enabled|mount --bind|nsenter|ignore-certificate-errors|NODE_TLS_REJECT_UNAUTHORIZED/);
+ assert.match(device,/getprop", "ro\.build\.version\.sdk"\) != "35"/);assert.match(device,/verify_guest_reverse\(name,port\)/);assert.match(device,/wait_probe_dispatch\(name,baseline\)/);
 });
