@@ -15,8 +15,9 @@ import (
 // is not the chat replay socket, never carries media or triggers a device.
 // Construction of the mux creates one bounded hub for this server process.
 type voiceSocialServer struct {
-	server Server
-	hub    *VoiceSocialHub
+	server     Server
+	hub        *VoiceSocialHub
+	quietGuard draftQuietRingGuard
 }
 
 func (s Server) registerVoiceSocial(mux *http.ServeMux) {
@@ -109,7 +110,7 @@ func (x voiceSocialServer) ring(w http.ResponseWriter, r *http.Request) {
 		voiceSocialError(w, err, "30")
 		return
 	}
-	if emit {
+	if emit && x.quietGuard.permits(r.Context(), x.server, source, target) {
 		x.hub.ring(source, target, input.RequestID, expires, x.server.now())
 	}
 	// Suppressed, duplicate and accepted requests have the identical response.
@@ -272,6 +273,9 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 			if envelope.event.Type == "voice.ring" {
 				p, e := s.Store.VoiceSocialPreferences(ctx, member.account)
 				if e != nil || !p.permits(source.account) {
+					continue
+				}
+				if !x.quietGuard.permits(ctx, s, source, member) {
 					continue
 				}
 			}

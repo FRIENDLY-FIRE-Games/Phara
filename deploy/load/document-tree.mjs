@@ -79,8 +79,14 @@ try{
  await open(a.page,created).waitFor();assert.equal(await item(a.page,f).getAttribute("aria-expanded"),"false");
  await mobile.page.goto(origin+"/?space=1&document="+created.id);
  await open(mobile.page,created).waitFor();
- assert.ok(await row(mobile.page,created).locator(".tree-more").isVisible());
- assert.equal(await row(mobile.page,created).locator(".tree-more").evaluate(el=>getComputedStyle(el).opacity),"1");
+ const mobileMore=row(mobile.page,created).locator(".tree-more");await mobileMore.waitFor({state:"visible"});
+ assert.ok(await mobile.page.evaluate(()=>matchMedia("(hover:none),(pointer:coarse)").matches),"touch tree CSS must be active");
+ // The tree replaces branch children on async load/reveal/refresh. A locator
+ // evaluate can capture a now-detached button between visibility and computed
+ // style reads (Chromium then returns the empty opacity string). Sample the
+ // actual connected visible current row and its CSS together in one DOM task.
+ const sample=await mobile.page.waitForFunction(id=>{const el=document.querySelector(`#library-documents li[data-tree-kind="document"][data-tree-id="${id}"] > .document-tree-row > .tree-more`);if(!el?.isConnected)return false;const style=getComputedStyle(el),bounds=el.getBoundingClientRect();return bounds.width>0&&bounds.height>0&&style.visibility==="visible"&&style.opacity==="1"&&style.pointerEvents==="auto"?{opacity:style.opacity,pointerEvents:style.pointerEvents}:false;},created.id);
+ assert.deepEqual(await sample.jsonValue(),{opacity:"1",pointerEvents:"auto"});await sample.dispose();
  assert.ok(await mobile.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
  console.log("PASS sidebar create, nested draft, actual drag, accessible move, keyboard collapse, reload and touch");
 }finally{await browser.close();}
