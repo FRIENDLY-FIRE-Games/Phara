@@ -826,3 +826,18 @@ No optimistic style/deletion, and exact unknown receipt retry uses the original
 operation. No undo/revival is offered: the present durable audit/tombstone model
 does not support an inverse restore of a deleted line. A reviewed undo protocol
 and free-point/routing/movement tools remain part of the unfinished full V1.
+
+A separate opt-in `connector-reanchor` operation moves exactly one end to a
+native current object and side, retaining line identity/style and the other
+anchor. It binds the old anchors, old line revision, both old endpoint
+revisions and the new endpoint revision to a distinct digest. The repository
+independently derives the union of old/new lease targets, collapses covered
+descendants, validates the unchanged old line and current graph, and writes
+one audited updated line receipt. The canvas exposes move-start/end mode with
+an anchored dashed preview, pointer and accessible tree/side selection, and
+cancel/Escape. It never publishes an optimistic durable endpoint change.
+Same-object side moves are allowed; duplicate opposite anchors and free points
+or reference objects are rejected. The existing immutable line tombstone guard
+forbids resurrection, and the original receipt stores only hash/result rather
+than an inverse patch: same-ID undo cannot be implemented without the reviewed
+future history/schema contract. No numbered migration or live flag changes.

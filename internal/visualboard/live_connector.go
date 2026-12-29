@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"sort"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -105,16 +106,16 @@ func connectorChange(old PresentationSnapshot, q LiveConnectorMutationRequest) (
 func (r *Repository) ApplyLiveConnector(ctx context.Context, scope Scope, q LiveConnectorRequest, a TransformAdmission) (StructuralAck, error) {
     digest, e := liveConnectorDigest(q)
     if e != nil { return StructuralAck{}, e }
-    return r.applyLiveConnector(ctx, scope, q, nil, digest, a)
+    return r.applyLiveConnector(ctx, scope, q, nil, nil, digest, a)
 }
 
 func (r *Repository) ApplyLiveConnectorMutation(ctx context.Context, scope Scope, q LiveConnectorMutationRequest, a TransformAdmission) (StructuralAck, error) {
     digest, e := liveConnectorMutationDigest(q)
     if e != nil { return StructuralAck{}, e }
-    return r.applyLiveConnector(ctx, scope, q.Connector, &q, digest, a)
+    return r.applyLiveConnector(ctx, scope, q.Connector, &q, nil, digest, a)
 }
 
-func (r *Repository) applyLiveConnector(ctx context.Context, scope Scope, q LiveConnectorRequest, mutation *LiveConnectorMutationRequest, digest RequestHash, a TransformAdmission) (StructuralAck, error) {
+func (r *Repository) applyLiveConnector(ctx context.Context, scope Scope, q LiveConnectorRequest, mutation *LiveConnectorMutationRequest, reanchor *LiveConnectorReanchorRequest, digest RequestHash, a TransformAdmission) (StructuralAck, error) {
 	if r == nil || r.runtime == nil || r.collaboration == nil || scope.SpaceID != r.collaboration.board.SpaceID || !a.Session.Valid() || !a.Connection.Valid() || !a.ClientID.Valid() || q.Operation.ClientID != a.ClientID || !validSequence(a.Participant) || a.Fence > maxTransientSequence || a.rootCreate {
 		return StructuralAck{}, ErrForbidden
 	}
@@ -150,16 +151,20 @@ func (r *Repository) applyLiveConnector(ctx context.Context, scope Scope, q Live
 		if e != nil { return e }
 		if e = validateStoredPresentation(b, objects, old); e != nil { return e }
 		versions, e := connectorLeaseVersions(objects, q)
+        if reanchor != nil { versions, e = reanchorLeaseVersions(objects,*reanchor) }
 		if e != nil { return e }
         var change PresentationChange
-        if mutation == nil {
+        if mutation == nil && reanchor == nil {
             exists, e := reservedEntity(ctx, tx, b, q.LineID)
             if e != nil { return e }
             if exists { return ErrConflict }
             line := Line{ID: q.LineID, From: Endpoint{Anchor: &q.From}, To: Endpoint{Anchor: &q.To}, Color: q.Color, Arrow: q.Arrow}
             change = PresentationChange{Entity: LineEntity, Action: Created, ID: q.LineID, Expected: 0, Line: &line}
-        } else {
+        } else if mutation != nil {
             change, e = connectorChange(old, *mutation)
+            if e != nil { return e }
+        } else {
+            change, e = reanchorChange(old,*reanchor)
             if e != nil { return e }
         }
         req := PresentationRequest{Operation: op, Changes: []PresentationChange{change}}
@@ -173,4 +178,61 @@ func (r *Repository) applyLiveConnector(ctx context.Context, scope Scope, q Live
 	})
 	if e != nil { return StructuralAck{}, e }
 	return ack, nil
+}
+
+// Move exactly one existing endpoint; the old endpoints and style are part of
+// the command identity, not freely replaceable attributes. The new anchor is a
+// native current object, possibly a different side of the same original object.
+type LiveConnectorReanchorRequest struct {
+    Connector LiveConnectorRequest
+    Expected int64
+    End string
+    New Anchor
+    NewExpected int64
+}
+
+func (q LiveConnectorReanchorRequest) Validate() error {
+    if q.Connector.Validate()!=nil || q.Expected<1 || q.Expected>=MaxWireInteger || q.NewExpected<1 || q.NewExpected>=MaxWireInteger || !validEndpointShape(Endpoint{Anchor:&q.New}) || q.New.ObjectID==q.Connector.LineID {return ErrInvalid}
+    switch q.End {
+    case "from": if q.New==q.Connector.From || q.New.ObjectID==q.Connector.To.ObjectID {return ErrInvalid}
+    case "to": if q.New==q.Connector.To || q.New.ObjectID==q.Connector.From.ObjectID {return ErrInvalid}
+    default: return ErrInvalid
+    }
+    return nil
+}
+
+func liveConnectorReanchorDigest(q LiveConnectorReanchorRequest) (RequestHash,error) {
+    if e:=q.Validate();e!=nil{return RequestHash{},e}
+    raw,e:=json.Marshal(q);if e!=nil{return RequestHash{},ErrInvalid}
+    return RequestHash(sha256.Sum256(append([]byte("live-connector-reanchor-v1\x00"),raw...))),nil
+}
+
+func reanchorLeaseVersions(objects map[ID]Object,q LiveConnectorReanchorRequest)([]TargetVersion,error){
+    all:=[]TargetVersion{{ID:q.Connector.From.ObjectID,Expected:q.Connector.FromExpected},{ID:q.Connector.To.ObjectID,Expected:q.Connector.ToExpected},{ID:q.New.ObjectID,Expected:q.NewExpected}}
+    chosen:=map[ID]TargetVersion{}
+    for _,v:=range all {o,ok:=objects[v.ID];if !ok||o.Revision!=v.Expected{return nil,ErrConflict};if !presentationKind(o.Kind){return nil,ErrForbidden};chosen[v.ID]=v}
+    out:=make([]TargetVersion,0,len(chosen))
+    for _,v:=range chosen {
+        covered:=false
+        for parent,depth:=objects[v.ID].ParentID,0;parent!=""&&depth<=MaxDepth;depth++ {if _,ok:=chosen[parent];ok {covered=true;break};parent=objects[parent].ParentID}
+        if !covered {out=append(out,v)}
+    }
+    sort.Slice(out,func(i,j int)bool{return out[i].ID<out[j].ID})
+    return out,nil
+}
+
+func reanchorChange(old PresentationSnapshot,q LiveConnectorReanchorRequest)(PresentationChange,error){
+    for _,stored:=range old.Lines {
+        if stored.ID!=q.Connector.LineID {continue}
+        if stored.Revision!=q.Expected||stored.From.Anchor==nil||stored.To.Anchor==nil||stored.From.Point!=nil||stored.To.Point!=nil||*stored.From.Anchor!=q.Connector.From||*stored.To.Anchor!=q.Connector.To||stored.Color!=q.Connector.Color||stored.Arrow!=q.Connector.Arrow{return PresentationChange{},ErrConflict}
+        line:=stored.Line
+        if q.End=="from" {line.From=Endpoint{Anchor:&q.New}} else {line.To=Endpoint{Anchor:&q.New}}
+        return PresentationChange{Entity:LineEntity,Action:Updated,ID:line.ID,Expected:stored.Revision,Line:&line},nil
+    }
+    return PresentationChange{},ErrConflict
+}
+
+func (r *Repository) ApplyLiveConnectorReanchor(ctx context.Context,scope Scope,q LiveConnectorReanchorRequest,a TransformAdmission)(StructuralAck,error){
+    digest,e:=liveConnectorReanchorDigest(q);if e!=nil{return StructuralAck{},e}
+    return r.applyLiveConnector(ctx,scope,q.Connector,nil,&q,digest,a)
 }

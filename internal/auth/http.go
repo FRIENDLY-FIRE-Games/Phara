@@ -477,7 +477,8 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 			VisualBoardRootDeleteEnabled bool            `json:"visualBoardRootDeleteEnabled,omitempty"`
 			VisualBoardConnectorCreateEnabled bool        `json:"visualBoardConnectorCreateEnabled,omitempty"`
 			VisualBoardConnectorMutationEnabled bool `json:"visualBoardConnectorMutationEnabled,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil})
+			VisualBoardConnectorReanchorEnabled bool `json:"visualBoardConnectorReanchorEnabled,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil})
 	}
 }
 

@@ -62,3 +62,19 @@ func TestLiveConnectorMutationCAS(t *testing.T) {
     erase.Confirm=false;if _,e=liveConnectorMutationDigest(erase);!errors.Is(e,ErrInvalid){t.Fatalf("unconfirmed delete admitted: %v",e)}
     if _,e=connectorChange(PresentationSnapshot{},q);!errors.Is(e,ErrConflict){t.Fatalf("missing/tombstoned connector admitted: %v",e)}
 }
+
+func TestLiveConnectorReanchorCAS(t *testing.T) {
+    frame:=ID("10000000-0000-4000-8000-000000000001"); child:=ID("10000000-0000-4000-8000-000000000002"); root:=ID("10000000-0000-4000-8000-000000000003"); line:=ID("10000000-0000-4000-8000-000000000004")
+    q:=LiveConnectorReanchorRequest{Connector:LiveConnectorRequest{Operation:OperationIdentity{Protocol:SchemaVersion,BoardID:frame,ClientID:child,OpID:line,Generation:1,BaseSeq:3},LineID:line,From:Anchor{ObjectID:child,Side:Top},To:Anchor{ObjectID:root,Side:Bottom},FromExpected:2,ToExpected:3,Color:Rose,Arrow:true},Expected:1,End:"from",New:Anchor{ObjectID:frame,Side:Left},NewExpected:1}
+    objects:=map[ID]Object{frame:{ID:frame,Kind:Frame,Revision:1},child:{ID:child,Kind:Sticky,ParentID:frame,Revision:2},root:{ID:root,Kind:Text,Revision:3}}
+    digest,e:=liveConnectorReanchorDigest(q);if e!=nil{t.Fatal(e)}
+    lease,e:=reanchorLeaseVersions(objects,q);if e!=nil||len(lease)!=2||lease[0].ID!=frame||lease[1].ID!=root{t.Fatalf("union collapse: %v %v",lease,e)}
+    stale:=q;stale.NewExpected++;if _,e=reanchorLeaseVersions(objects,stale);!errors.Is(e,ErrConflict){t.Fatalf("stale destination: %v",e)}
+    same:=q;same.New=Anchor{ObjectID:child,Side:Left};same.NewExpected=2;lease,e=reanchorLeaseVersions(objects,same);if e!=nil||len(lease)!=2||lease[0].ID!=child{t.Fatalf("same-object side dedup: %v %v",lease,e)}
+    invalid:=q;invalid.New.ObjectID=root;if _,e=liveConnectorReanchorDigest(invalid);!errors.Is(e,ErrInvalid){t.Fatalf("self endpoint: %v",e)}
+    changed,e:=liveConnectorReanchorDigest(same);if e!=nil||changed==digest{t.Fatal("new anchor digest missing",e)}
+    old:=PresentationSnapshot{Lines:[]VersionedLine{{Line:Line{ID:line,From:Endpoint{Anchor:&q.Connector.From},To:Endpoint{Anchor:&q.Connector.To},Color:Rose,Arrow:true},Revision:1}}}
+    c,e:=reanchorChange(old,q);if e!=nil||c.Line==nil||c.Line.ID!=line||*c.Line.From.Anchor!=q.New||*c.Line.To.Anchor!=q.Connector.To||c.Line.Color!=Rose||!c.Line.Arrow{t.Fatalf("exact mutation: %v %v",c,e)}
+    attack:=q;attack.Connector.Color=Mint;if _,e=reanchorChange(old,attack);!errors.Is(e,ErrConflict){t.Fatalf("arbitrary style replacement: %v",e)}
+    attack=q;attack.Connector.From.Side=Bottom;if _,e=reanchorChange(old,attack);!errors.Is(e,ErrConflict){t.Fatalf("old anchor substitution: %v",e)}
+}

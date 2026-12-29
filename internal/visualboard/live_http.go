@@ -37,6 +37,7 @@ type LiveHTTPConfig struct {
 	AllowRootDelete bool
 	AllowConnectorCreate bool
 	AllowConnectorMutation bool
+	AllowConnectorReanchor bool
 	ReportHead      bool // current durable scope/revision/access on presence only
 	Origin          string
 	Board           Board
@@ -181,6 +182,10 @@ type liveWireConnectorOperation struct {
 	Arrow *bool `json:"arrow"`
 	ExpectedRevision *int64 `json:"expectedRevision"`
 	Confirm *bool `json:"confirm"`
+	End string `json:"end"`
+	NewObjectID ID `json:"newObjectId"`
+	NewSide Side `json:"newSide"`
+	NewExpectedRevision *int64 `json:"newExpectedRevision"`
 }
 
 func (o *liveWireConnectorOperation) domain() (LiveConnectorRequest, error) {
@@ -231,7 +236,7 @@ type liveResult struct {
 	Presenter   *PresenterView        `json:"presenter,omitempty"`
 }
 
-var liveJSONKeys = map[string]bool{"connectorOperation":true,"lineId":true,"fromObjectId":true,"fromSide":true,"fromExpectedRevision":true,"toObjectId":true,"toSide":true,"toExpectedRevision":true,"color":true,"arrow":true,"deleteOperation": true, "confirm": true, "labelOperation": true, "objectId": true, "label": true, "round": true, "choice": true, "choices": true, "action": true, "durationSeconds": true, "camera": true, "presenter": true, "session": true, "scale": true, "boardId": true, "generation": true, "clientId": true, "connection": true, "participant": true, "seq": true, "fence": true, "cursor": true, "selected": true, "targets": true, "operation": true, "protocol": true, "baseSeq": true, "opId": true, "operations": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
+var liveJSONKeys = map[string]bool{"connectorOperation":true,"end":true,"newObjectId":true,"newSide":true,"newExpectedRevision":true,"lineId":true,"fromObjectId":true,"fromSide":true,"fromExpectedRevision":true,"toObjectId":true,"toSide":true,"toExpectedRevision":true,"color":true,"arrow":true,"deleteOperation": true, "confirm": true, "labelOperation": true, "objectId": true, "label": true, "round": true, "choice": true, "choices": true, "action": true, "durationSeconds": true, "camera": true, "presenter": true, "session": true, "scale": true, "boardId": true, "generation": true, "clientId": true, "connection": true, "participant": true, "seq": true, "fence": true, "cursor": true, "selected": true, "targets": true, "operation": true, "protocol": true, "baseSeq": true, "opId": true, "operations": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
 
 func liveJSONValue(d *json.Decoder, depth int) bool {
 	if depth > 9 {
@@ -354,7 +359,7 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		required = append(required, "operation")
 	case "label":
 		required = append(required, "fence", "labelOperation")
-	case "connector-create", "connector-update", "connector-delete":
+	case "connector-create", "connector-update", "connector-delete", "connector-reanchor":
 		required = append(required, "fence", "connectorOperation")
 	case "delete-root":
 		required = append(required, "fence", "deleteOperation")
@@ -440,13 +445,14 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		if out.Fence > maxTransientSequence || out.LabelOperation == nil {
 			return out, 400
 		}
-	case "connector-create", "connector-update", "connector-delete":
+	case "connector-create", "connector-update", "connector-delete", "connector-reanchor":
 		if out.Fence > maxTransientSequence || out.ConnectorOperation == nil { return out, 400 }
         var nested map[string]json.RawMessage
         if json.Unmarshal(keys["connectorOperation"], &nested) != nil { return out,400 }
         required := []string{"protocol","boardId","generation","baseSeq","clientId","opId","lineId","fromObjectId","fromSide","fromExpectedRevision","toObjectId","toSide","toExpectedRevision","color","arrow"}
         if out.Action != "connector-create" { required = append(required,"expectedRevision") }
         if out.Action == "connector-delete" { required = append(required,"confirm") }
+        if out.Action == "connector-reanchor" { required=append(required,"end","newObjectId","newSide","newExpectedRevision") }
         if len(nested) != len(required) { return out,400 }
         for _, name := range required { if value, ok := nested[name]; !ok || bytes.Equal(value, []byte("null")) { return out,400 } }
 	case "apply", "create":
@@ -708,8 +714,8 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			result.Ack = &ack
 		}
-	} else if wire.Action == "connector-create" || wire.Action == "connector-update" || wire.Action == "connector-delete" {
-		if wire.Action == "connector-create" && !h.cfg.AllowConnectorCreate || wire.Action != "connector-create" && !h.cfg.AllowConnectorMutation {
+	} else if wire.Action == "connector-create" || wire.Action == "connector-update" || wire.Action == "connector-delete" || wire.Action == "connector-reanchor" {
+		if wire.Action == "connector-create" && !h.cfg.AllowConnectorCreate || (wire.Action == "connector-update" || wire.Action == "connector-delete") && !h.cfg.AllowConnectorMutation || wire.Action == "connector-reanchor" && !h.cfg.AllowConnectorReanchor {
 			liveError(w, 404)
 			return
 		}
@@ -722,6 +728,9 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
         if wire.Action == "connector-create" {
             if wire.ConnectorOperation.ExpectedRevision != nil || wire.ConnectorOperation.Confirm != nil { liveError(w,400); return }
             ack, err = repo.ApplyLiveConnector(r.Context(), scope, q, admission)
+        } else if wire.Action == "connector-reanchor" {
+            if wire.ConnectorOperation.ExpectedRevision == nil || wire.ConnectorOperation.NewExpectedRevision == nil { liveError(w,400);return }
+            ack,err=repo.ApplyLiveConnectorReanchor(r.Context(),scope,LiveConnectorReanchorRequest{Connector:q,Expected:*wire.ConnectorOperation.ExpectedRevision,End:wire.ConnectorOperation.End,New:Anchor{ObjectID:wire.ConnectorOperation.NewObjectID,Side:wire.ConnectorOperation.NewSide},NewExpected:*wire.ConnectorOperation.NewExpectedRevision},admission)
         } else {
             if wire.ConnectorOperation.ExpectedRevision == nil || wire.Action == "connector-delete" && (wire.ConnectorOperation.Confirm == nil || !*wire.ConnectorOperation.Confirm) || wire.Action == "connector-update" && wire.ConnectorOperation.Confirm != nil { liveError(w,400); return }
             action := Updated

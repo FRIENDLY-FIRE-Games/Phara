@@ -769,7 +769,7 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	sessionReq.AddCookie(&http.Cookie{Name: app.cookieName("phara_session"), Value: editorToken})
 	sessionResp := httptest.NewRecorder()
 	liveMux.ServeHTTP(sessionResp, sessionReq)
-	if sessionResp.Code != 200 || !strings.Contains(sessionResp.Body.String(), `"visualBoardLiveEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardRootCreateEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardRootLabelEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardRootDeleteEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardConnectorCreateEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardConnectorMutationEnabled":true`) {
+	if sessionResp.Code != 200 || !strings.Contains(sessionResp.Body.String(), `"visualBoardLiveEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardRootCreateEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardRootLabelEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardRootDeleteEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardConnectorCreateEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardConnectorMutationEnabled":true`) || !strings.Contains(sessionResp.Body.String(), `"visualBoardConnectorReanchorEnabled":true`) {
 		t.Fatal("live capability missing", sessionResp.Code)
 	}
 	mux.Handle("POST /api/spaces/{space}/board/live", liveMux)
@@ -789,7 +789,7 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 	var x, y, width, height float64
 	var rev, receipts int
 	e = pool.QueryRow(ctx, `SELECT x,y,width,height,revision,(SELECT count(*) FROM phara_board_operations WHERE board_id=$1::uuid) FROM phara_board_objects WHERE board_id=$1::uuid AND id=$2::uuid`, string(bp.ID), string(workflow.FirstID)).Scan(&x, &y, &width, &height, &rev, &receipts)
-	if e != nil || x != 70 || y != 100 || width != 225 || height != 115 || rev != 3 || receipts != 14 {
+	if e != nil || x != 70 || y != 100 || width != 225 || height != 115 || rev != 3 || receipts != 16 {
 		t.Fatal("actual runtime geometry/receipt proof", x, y, width, height, rev, receipts, e)
 	}
 	var roots, kinds, labels, lines int
@@ -803,7 +803,7 @@ func TestBoardLinkedTaskStatusHostedDraft(t *testing.T) {
 		t.Fatal("actual runtime literal label CAS proof", literalCount, e)
 	}
 	var connectorCount int
-    e = pool.QueryRow(ctx, `SELECT count(*) FROM phara_board_lines l WHERE l.board_id=$1::uuid AND ((l.revision=3 AND l.deleted_at IS NOT NULL AND l.from_object=$2::uuid AND l.from_side='top' AND l.to_object=$3::uuid AND l.to_side='bottom' AND l.color='mint' AND NOT l.arrow AND (SELECT count(*) FROM phara_board_operation_targets t WHERE t.board_id=l.board_id AND t.object_id=l.id AND ((t.object_revision=1 AND t.action='created') OR (t.object_revision=2 AND t.action='updated') OR (t.object_revision=3 AND t.action='deleted')))=3) OR (l.revision=1 AND l.deleted_at IS NULL AND l.from_side='left' AND l.to_side='right' AND l.color='rose' AND NOT l.arrow AND EXISTS(SELECT 1 FROM phara_board_objects f WHERE f.board_id=l.board_id AND f.id=l.from_object AND f.kind='sticky' AND f.parent_id IS NULL) AND EXISTS(SELECT 1 FROM phara_board_objects t WHERE t.board_id=l.board_id AND t.id=l.to_object AND t.kind='text' AND t.parent_id IS NULL) AND EXISTS(SELECT 1 FROM phara_board_operation_targets t WHERE t.board_id=l.board_id AND t.object_id=l.id AND t.object_revision=1 AND t.action='created')))`, string(bp.ID), string(workflow.FrameID), string(workflow.FirstID)).Scan(&connectorCount)
+    e = pool.QueryRow(ctx, `SELECT count(*) FROM phara_board_lines l WHERE l.board_id=$1::uuid AND ((l.revision=3 AND l.deleted_at IS NOT NULL AND l.from_object=$2::uuid AND l.from_side='top' AND l.to_object=$3::uuid AND l.to_side='bottom' AND l.color='mint' AND NOT l.arrow AND (SELECT count(*) FROM phara_board_operation_targets t WHERE t.board_id=l.board_id AND t.object_id=l.id AND ((t.object_revision=1 AND t.action='created') OR (t.object_revision=2 AND t.action='updated') OR (t.object_revision=3 AND t.action='deleted')))=3) OR (l.revision=3 AND l.deleted_at IS NULL AND l.from_object=$2::uuid AND l.from_side='top' AND l.to_side='bottom' AND l.color='rose' AND NOT l.arrow AND EXISTS(SELECT 1 FROM phara_board_objects t WHERE t.board_id=l.board_id AND t.id=l.to_object AND t.kind='text' AND t.parent_id IS NULL) AND (SELECT count(*) FROM phara_board_operation_targets t WHERE t.board_id=l.board_id AND t.object_id=l.id AND ((t.object_revision=1 AND t.action='created') OR (t.object_revision IN (2,3) AND t.action='updated')))=3))`, string(bp.ID), string(workflow.FrameID), string(workflow.FirstID)).Scan(&connectorCount)
 	if e != nil || connectorCount != 2 { t.Fatal("actual live connector line/receipt proof", connectorCount, e) }
 	var deletedRootCount int
 	e = pool.QueryRow(ctx, `SELECT count(*) FROM phara_board_objects WHERE board_id=$1::uuid AND kind='shape' AND parent_id IS NULL AND revision=2 AND deleted_at IS NOT NULL AND width=80 AND height=60`, string(bp.ID)).Scan(&deletedRootCount)
