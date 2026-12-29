@@ -91,6 +91,9 @@ jobs:
           phara_npm_ci web
           npm --prefix web run build
           PHARA_LOCAL_SYNTHETIC=1 node deploy/load/task-tab-menu-overlay.mjs
+          PHARA_LOCAL_SYNTHETIC=1 node deploy/load/universal-drag-task-tabs.mjs
+          PHARA_LOCAL_SYNTHETIC=1 node deploy/load/universal-drag-document-tree.mjs
+          PHARA_LOCAL_SYNTHETIC=1 node deploy/load/universal-drag-task-board.mjs
 
       - name: Encrypted recovery, migration and browser workspace smoke
         shell: bash

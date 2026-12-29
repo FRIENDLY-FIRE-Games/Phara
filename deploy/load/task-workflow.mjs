@@ -54,7 +54,9 @@ try {
   const tabOrder = page => page.locator("#task-tab-strip [data-task-layout]").evaluateAll(buttons => buttons.map(button => button.dataset.taskLayout));
   await a.locator('[data-task-layout="table"]').click();
   assert.deepEqual((await tabOrder(a)).slice(0, 2), ["table", "board"]);
-  await a.locator('[data-tab-id="board"]').dragTo(a.locator('[data-tab-id="table"]'));
+  const tabSource=await a.locator('[data-tab-id="board"] [data-task-layout]').boundingBox(),tabTarget=await a.locator('[data-tab-id="table"]').boundingBox();
+  await a.mouse.move(tabSource.x+tabSource.width/2,tabSource.y+tabSource.height/2);await a.mouse.down();await a.mouse.move(tabTarget.x+tabTarget.width/4,tabTarget.y+tabTarget.height/2,{steps:10});
+  await a.locator('[data-drag-indicator="slot"]').waitFor();await a.mouse.up();
   assert.deepEqual((await tabOrder(a)).slice(0, 2), ["board", "table"]);
   await a.locator('[data-task-layout="table"]').focus();
   await a.keyboard.press("Alt+ArrowLeft");
@@ -127,7 +129,8 @@ try {
   await boardCard.waitFor();
   assert.ok(await a.locator("#task-board .task-board-card").count() > 1);
   assert.equal(await a.locator("#task-board .task-board-move form").count(), 0);
-  assert.equal(await boardCard.getAttribute("draggable"), "true");
+  assert.equal(await boardCard.getAttribute("data-movable"), "");
+  assert.equal(await boardCard.locator(":scope > button:first-child").getAttribute("data-drag-handle"), "");
   await boardCard.locator(".task-board-move > summary").press("Enter");
   const boardStatus = boardCard.locator(".task-board-move select");
   await boardStatus.waitFor();
@@ -135,9 +138,29 @@ try {
   const targetStatus = await boardStatus.inputValue();
   await boardCard.locator(".task-board-move button[type=submit]").click();
   await a.locator(`#task-board [data-status-id="${targetStatus}"] .task-board-card`).filter({hasText:number}).waitFor();
+  await a.locator('#task-board[aria-busy="false"]').waitFor();
+  const boardId=Number(await boardCard.getAttribute("data-task-id")),boardURL=origin+"/api/spaces/1/tasks/"+boardId;
+  const beforeDrag=await (await a.request.get(boardURL)).json();
+  const dragStatus=workflow.statuses.find(status=>status.id!==beforeDrag.statusId&&(!workflow.restricted||workflow.transitions.some(rule=>rule.from===beforeDrag.statusId&&rule.to===status.id)));
+  assert.ok(dragStatus,"fixture must expose an actual allowed status transition");
+  const targetColumn=a.locator(`#task-board [data-status-id="${dragStatus.id}"]`);
+  await boardCard.scrollIntoViewIfNeeded();await targetColumn.scrollIntoViewIfNeeded();
+  const dragSource=await boardCard.locator(":scope > button:first-child").boundingBox(),dragTarget=await targetColumn.boundingBox();
+  await a.mouse.move(dragSource.x+Math.min(16,dragSource.width/2),dragSource.y+dragSource.height/2);await a.mouse.down();await a.mouse.move(dragTarget.x+dragTarget.width/2,dragTarget.y+Math.min(90,dragTarget.height/2),{steps:10});
+  await a.locator('[data-drag-indicator="container"]').waitFor();
+  assert.equal((await (await a.request.get(boardURL)).json()).version,beforeDrag.version,"server version remains unchanged before pointerup");
+  assert.equal(await a.locator(`#task-board [data-status-id="${beforeDrag.statusId}"] [data-task-id="${boardId}"]`).count(),1);
+  const responsePromise=a.waitForResponse(response=>response.url()===boardURL&&response.request().method()==="PUT");
+  await a.mouse.up();const dragResponse=await responsePromise;assert.ok(dragResponse.ok(),await dragResponse.text());
+  assert.deepEqual(dragResponse.request().postDataJSON(),{version:beforeDrag.version,statusId:dragStatus.id});
+  const afterDrag=await dragResponse.json();assert.equal(afterDrag.statusId,dragStatus.id);assert.equal(afterDrag.version,beforeDrag.version+1);
+  await targetColumn.locator(`[data-task-id="${boardId}"]`).waitFor();
+  const stale=await a.request.put(boardURL,{headers:{Origin:origin},data:{version:beforeDrag.version,statusId:beforeDrag.statusId}});
+  assert.equal(stale.status(),409);assert.equal((await stale.json()).error,"task-version-conflict");
+  assert.equal((await (await a.request.get(boardURL)).json()).statusId,dragStatus.id);
   await boardCard.locator(":scope > button").click();
   await a.locator("#task-title").filter({hasText:title}).waitFor();
-  console.log("PASS lazy board status control, keyboard move and draggable card");
+  console.log("PASS lazy board status control, keyboard move, actual pointer status/CAS and stale rejection");
 
   await a.locator("#task-document-search input").fill(docTitle);
   await a.locator("#task-document-search button[type=submit]").click();
@@ -165,6 +188,7 @@ try {
   console.log("PASS assigned user receives and opens a real notification");
 
   const r = await session(reader);
+  const denied=await r.request.put(boardURL,{headers:{Origin:origin},data:{version:afterDrag.version,statusId:beforeDrag.statusId}});assert.equal(denied.status(),403);
   await searchCard(r, number);
   await r.locator("#task-document-list").filter({hasText:docTitle}).waitFor();
   await r.locator("#task-comment-list").filter({hasText:note}).waitFor();
