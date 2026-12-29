@@ -1,0 +1,50 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {build} from "esbuild";
+import {fileURLToPath} from "node:url";
+const compiled=await build({stdin:{contents:`export * from './collaborative-text.js';export * as Y from 'yjs';`,resolveDir:fileURLToPath(new URL("./src/visual-board/",import.meta.url)),loader:"ts"},bundle:true,format:"esm",platform:"node",write:false});
+const {DraftTextAuthority,BoardTextClient,TextFailure,Y}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+const id=n=>`10000000-0000-4000-8000-${n.toString(16).padStart(12,"0")}`;let next=1000;const newID=()=>id(next++);
+const scope=(accountId,override={})=>({server:"https://board-text.test:8443",accountId,spaceId:9,boardId:id(1),generation:1,objectId:id(2),kind:"sticky",...override});
+const signal=new AbortController().signal;
+function fixture(initial=""){const access=new Map(),authority=new DraftTextAuthority(scope(1),initial,s=>access.get(s.accountId)??{view:true,edit:true},newID);return {authority,access,client:(n,transport=authority,override={})=>new BoardTextClient(scope(n,override),transport,newID)};}
+
+test("genuine Y.Text concurrent inserts converge; own undo/redo never undo peer insert",async()=>{
+ const f=fixture("start "),a=f.client(1),b=f.client(2);try{assert.ok(await a.connect()&&await b.connect());assert.equal(a.edit(6,0,"Alpha"),true);assert.equal(b.edit(6,0,"Beta"),true);assert.deepEqual(await Promise.all([a.sync(),b.sync()]),[true,true]);await Promise.all([a.sync(),b.sync()]);assert.equal(a.snapshot().value,b.snapshot().value);assert.match(a.snapshot().value,/Alpha/);assert.match(a.snapshot().value,/Beta/);
+ assert.equal(a.undoOwn(),true);assert.equal(await a.sync(),true);await b.sync();assert.equal(a.snapshot().value,"start Beta");assert.equal(b.snapshot().value,"start Beta");assert.equal(a.redoOwn(),true);await a.sync();await b.sync();assert.equal(a.snapshot().value,b.snapshot().value);assert.match(a.snapshot().value,/Alpha/);assert.match(a.snapshot().value,/Beta/);
+ assert.equal(b.undoOwn(),true);await b.sync();await a.sync();assert.equal(a.snapshot().value,"start Alpha");assert.equal(b.snapshot().value,"start Alpha");assert.equal(a.edit(0,0,"😀"),true);assert.equal(a.edit(1,0,"bad"),false);assert.equal(a.edit(0,1,""),false);await a.sync();await b.sync();assert.equal(a.snapshot().value,b.snapshot().value);
+ }finally{a.close();b.close();f.authority.destroy();}
+});
+test("30 simultaneous synthetic replicas converge and undo affects one admitted actor",async()=>{
+ const f=fixture(),clients=Array.from({length:30},(_,i)=>f.client(i+1));try{assert.ok((await Promise.all(clients.map(c=>c.connect()))).every(Boolean));for(const [i,c] of clients.entries())assert.equal(c.edit(0,0,`[${String(i).padStart(2,"0")}]`),true);assert.ok((await Promise.all(clients.map(c=>c.sync()))).every(Boolean));await Promise.all(clients.map(c=>c.sync()));const text=clients[0].snapshot().value;assert.equal(text.length,120);assert.ok(clients.every(c=>c.snapshot().value===text));assert.ok(clients[7].undoOwn());await clients[7].sync();await Promise.all(clients.map(c=>c.sync()));assert.equal(clients[0].snapshot().value,text.replace("[07]",""));assert.ok(clients.every(c=>c.snapshot().value===clients[0].snapshot().value));
+ }finally{clients.forEach(c=>c.close());f.authority.destroy();}
+});
+test("strict raw update sandbox rejects other roots, embeds, format, cap and forged client ID without mutating authority",async()=>{
+ const f=fixture("base"),clientDoc=new Y.Doc();const state=await f.authority.open(scope(1),newID(),clientDoc.clientID,signal);try{Y.applyUpdate(clientDoc,state.update);const vector=Y.encodeStateVector(clientDoc);clientDoc.getMap("private").set("token","literal private");await assert.rejects(f.authority.submit(scope(1),state.connection,1,Y.encodeStateAsUpdate(clientDoc,vector),signal),{kind:"conflict"});
+ const clean=new Y.Doc();clean.clientID=clientDoc.clientID;Y.applyUpdate(clean,state.update);const before=Y.encodeStateVector(clean);clean.getText("label").insertEmbed(0,{html:"<script>"});await assert.rejects(f.authority.submit(scope(1),state.connection,1,Y.encodeStateAsUpdate(clean,before),signal),{kind:"conflict"});clean.destroy();
+ const fmt=new Y.Doc();fmt.clientID=clientDoc.clientID;Y.applyUpdate(fmt,state.update);const fv=Y.encodeStateVector(fmt);fmt.getText("label").format(0,1,{bold:true});await assert.rejects(f.authority.submit(scope(1),state.connection,1,Y.encodeStateAsUpdate(fmt,fv),signal),{kind:"conflict"});fmt.destroy();
+ const other=new Y.Doc();Y.applyUpdate(other,state.update);const ov=Y.encodeStateVector(other);other.getText("label").insert(0,"forged");await assert.rejects(f.authority.submit(scope(1),state.connection,1,Y.encodeStateAsUpdate(other,ov),signal),{kind:"conflict"});other.destroy();
+ const large=new Y.Doc();large.clientID=clientDoc.clientID;Y.applyUpdate(large,state.update);const lv=Y.encodeStateVector(large);large.getText("label").insert(0,"x".repeat(500));await assert.rejects(f.authority.submit(scope(1),state.connection,1,Y.encodeStateAsUpdate(large,lv),signal),{kind:"conflict"});large.destroy();
+ const after=await f.authority.read(scope(1),state.connection,signal);assert.equal(after.revision,0);assert.equal(after.ack,0);const verify=new Y.Doc();verify.getText("label");Y.applyUpdate(verify,after.update);assert.equal(verify.getText("label").toString(),"base");assert.equal(verify.share.size,1);verify.destroy();
+ for(const wrong of [scope(1,{server:"https://another.test"}),scope(1,{boardId:id(99)}),scope(1,{generation:2}),scope(1,{objectId:id(99)}),scope(1,{kind:"frame"}),scope(2)])await assert.rejects(f.authority.read(wrong,state.connection,signal),{kind:"denied"});
+ }finally{clientDoc.destroy();f.authority.destroy();}
+});
+test("lost accepted update / unaccepted pending reconnect and scope revoke",async()=>{
+ const f=fixture(),sent=[];let lose=true,failBefore=false;const transport={open:(...a)=>f.authority.open(...a),read:(...a)=>f.authority.read(...a),close:(...a)=>f.authority.close(...a),async submit(...args){sent.push(args[2]);if(failBefore){failBefore=false;throw new TextFailure("network");}const state=await f.authority.submit(...args);if(lose){lose=false;throw new TextFailure("network");}return state;}};const a=f.client(1,transport),b=f.client(2);try{await a.connect();await b.connect();a.edit(0,0,"literal <b>");assert.equal(await a.sync(),false);assert.equal(a.snapshot().status,"offline");assert.equal(a.snapshot().pending,1);assert.equal(a.edit(0,0,"offline"),false);await b.sync();assert.equal(b.snapshot().value,"literal <b>");assert.equal(await a.connect(),true);assert.equal(a.snapshot().pending,0);assert.equal(a.snapshot().revision,1);assert.deepEqual(sent,[1]);
+ a.edit(a.snapshot().value.length,0," second");failBefore=true;assert.equal(await a.sync(),false);assert.equal(await a.connect(),true);assert.equal(a.snapshot().pending,1);assert.equal(await a.sync(),true);assert.deepEqual(sent,[1,2,2]);await b.sync();assert.equal(a.snapshot().value,b.snapshot().value);assert.equal(a.snapshot().revision,2);
+ f.access.set(1,{view:false,edit:false});f.authority.revokeAccount(1);assert.equal(await a.sync(),false);assert.equal(a.snapshot().status,"revoked");assert.equal(a.snapshot().value,"");assert.equal(a.undoOwn(),false);assert.equal(a.snapshot().pending,0);
+ const outsider=f.client(2,f.authority,{objectId:id(999)});try{assert.equal(await outsider.connect(),false);assert.equal(outsider.snapshot().value,"");}finally{outsider.close();}
+ }finally{a.close();b.close();f.authority.destroy();}
+});
+
+
+test("concurrent aggregate cap, read-only downgrade and deleted content are not distributed",async()=>{
+ const f=fixture("x".repeat(490)),a=f.client(1),b=f.client(2);try{await a.connect();await b.connect();a.edit(490,0,"12345678");b.edit(490,0,"abcdefgh");assert.equal(await a.sync(),true);assert.equal(await b.sync(),false);assert.equal(b.snapshot().status,"conflict");assert.equal(b.snapshot().value,"");assert.equal(b.snapshot().pending,0);assert.equal(a.snapshot().value.length,498);assert.equal(a.snapshot().revision,1);f.access.set(1,{view:true,edit:false});assert.equal(await a.sync(),true);assert.equal(a.snapshot().writable,false);assert.equal(a.undoOwn(),false);f.access.set(1,{view:true,edit:true});await a.sync();assert.equal(a.snapshot().canUndo,false);
+ }finally{a.close();b.close();f.authority.destroy();}
+ const g=fixture(),writer=g.client(1),reader=g.client(2);try{await writer.connect();writer.edit(0,0,"retired-literal-content");await writer.sync();writer.edit(0,"retired-literal-content".length,"");await writer.sync();await reader.connect();assert.equal(reader.snapshot().value,"");const raw=await g.authority.open(scope(3),newID(),123456789,signal);assert.equal(new TextDecoder().decode(raw.update).includes("retired-literal-content"),false);
+ }finally{writer.close();reader.close();g.authority.destroy();}
+});
+test("late response after revoke cannot repopulate same IDs in a different origin",async()=>{
+ const f=fixture("old private"),gAuthority=new DraftTextAuthority(scope(1,{server:"https://other-board.test"}),"new text",()=>({view:true,edit:true}),newID);let entered,release;const waiting=new Promise(r=>entered=r),held=new Promise(r=>release=r);const transport={open:(...a)=>f.authority.open(...a),submit:(...a)=>f.authority.submit(...a),async read(...a){const raw=await f.authority.read(...a);entered();await held;return raw;},close:(...a)=>f.authority.close(...a)};const old=f.client(1,transport),fresh=new BoardTextClient(scope(1,{server:"https://other-board.test"}),gAuthority,newID);try{await old.connect();const pending=old.sync();await waiting;old.revoke();await fresh.connect();release();assert.equal(await pending,false);assert.equal(old.snapshot().status,"revoked");assert.equal(old.snapshot().value,"");assert.equal(fresh.snapshot().value,"new text");assert.equal(old.undoOwn(),false);
+ }finally{old.close();fresh.close();f.authority.destroy();gAuthority.destroy();}
+});
