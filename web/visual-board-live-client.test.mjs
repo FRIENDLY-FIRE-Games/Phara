@@ -56,3 +56,15 @@ test("presence clears selected tombstone without weakening authority",async()=>{
  assert.equal(await a.retryRootDelete(),true);assert.equal(f.commits(),2);assert.equal(a.board.snapshot().scene.get(root),undefined);f.revoke(7);assert.equal(await a.verifyCurrent(),false);
  }finally{a.revoke();b.revoke();}
 });
+
+test("explicit connector capability, dual version and ancestor lease, exact uncertain retry",async()=>{
+ const f=syntheticLiveFixture(true,false,false,false,true),a=f.client(7),b=f.client(8);const off=syntheticLiveFixture(true).client(9);try{await a.connect();await b.connect();await off.connect();
+ const from={objectId:liveIDs.frame,side:"top",expectedRevision:1},to={objectId:liveIDs.child,side:"bottom",expectedRevision:1};
+ assert.equal(off.canCreateConnector,false);assert.equal(await off.createConnector(from,to,"sky",true),false);
+ assert.equal(await a.createConnector(from,{...to,expectedRevision:2},"sky",true),false);
+ assert.equal(await b.beginTransform([liveIDs.child]),true);assert.equal(await a.createConnector(from,to,"sky",true),false);b.cancelTransform();await until(()=>!b.hasLease);
+ f.loseNextAck();assert.equal(await a.createConnector(from,to,"sky",true),false);assert.equal(a.canRetryConnector,true);assert.equal(a.canCreateConnector,false);
+ const writes=f.calls.filter(c=>c.accountId===7&&c.command.action==="connector-create");assert.equal(writes.length,1);const op=writes[0].command.connectorOperation;assert.deepEqual(f.connector(op.lineId),op);assert.equal(f.commits(),1);
+ assert.equal(await a.retryConnector(),true);assert.equal(f.commits(),1);const retry=f.calls.filter(c=>c.accountId===7&&c.command.action==="connector-create");assert.deepEqual(retry[0].command.connectorOperation,retry[1].command.connectorOperation);assert.equal(retry[1].command.fence,0);assert.equal(await b.verifyCurrent(),true);assert.equal(b.board.snapshot().board.revision,2);f.downgrade(7);await a.verifyCurrent();assert.equal(a.canCreateConnector,false);
+ }finally{a.revoke();b.revoke();off.revoke();}
+});
