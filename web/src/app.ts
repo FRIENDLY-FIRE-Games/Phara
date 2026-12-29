@@ -44,7 +44,7 @@ const bootShell = document.querySelector<HTMLElement>("#boot-shell")!;
 const bootRetry = document.querySelector<HTMLElement>("#boot-retry")!;
 let confirmedAccount: number | undefined;
 let profileDetailsScope: string | undefined;
-let visualBoardReadEnabled=false,visualBoardCommentsEnabled=false,visualBoardLiveEnabled=false,visualBoardRootCreateEnabled=false,visualBoardRootLabelEnabled=false,visualBoardRootDeleteEnabled=false,visualBoardConnectorCreateEnabled=false;
+let visualBoardReadEnabled=false,visualBoardCommentsEnabled=false,visualBoardLiveEnabled=false,visualBoardRootCreateEnabled=false,visualBoardRootLabelEnabled=false,visualBoardRootDeleteEnabled=false,visualBoardConnectorCreateEnabled=false,visualBoardConnectorMutationEnabled=false;
 let verifiedSession = false, verifiedAdmin = false;
 let restoringWorkspace = false;
 let sessionEpoch = 0;
@@ -142,7 +142,7 @@ function show(view: HTMLElement) {
     spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
     mountedRefresh.cancel();
     cancelSessionChecks();
-    confirmedAccount = undefined; profileDetailsScope = undefined; visualBoardReadEnabled=visualBoardCommentsEnabled=visualBoardLiveEnabled=visualBoardRootCreateEnabled=visualBoardRootLabelEnabled=visualBoardRootDeleteEnabled=visualBoardConnectorCreateEnabled=false; boardRead.clear();
+    confirmedAccount = undefined; profileDetailsScope = undefined; visualBoardReadEnabled=visualBoardCommentsEnabled=visualBoardLiveEnabled=visualBoardRootCreateEnabled=visualBoardRootLabelEnabled=visualBoardRootDeleteEnabled=visualBoardConnectorCreateEnabled=visualBoardConnectorMutationEnabled=false; boardRead.clear();
     verifiedSession = false; verifiedAdmin = false;
     serviceLauncher.clear();
     restoringWorkspace = false;
@@ -241,7 +241,7 @@ function refreshBoardRead(){
  const state=spaceView,a=state&&mountedAuthority(state);
  if(!visualBoardReadEnabled||!a||!state?.role||account.dataset.activeView!=="overview"){boardRead.clear();return;}
  const key=JSON.stringify(a),scope={server:a.origin,accountId:a.accountId,spaceId:Number(a.space)};
- void boardRead.update({scope,key,comments:visualBoardCommentsEnabled,live:visualBoardLiveEnabled,rootCreate:visualBoardRootCreateEnabled,rootLabel:visualBoardRootLabelEnabled,rootDelete:visualBoardRootDeleteEnabled,connectorCreate:visualBoardConnectorCreateEnabled,valid:()=>visualBoardReadEnabled&&account.dataset.activeView==="overview"&&!!spaceView?.role&&JSON.stringify(mountedAuthority(state))===key});
+ void boardRead.update({scope,key,comments:visualBoardCommentsEnabled,live:visualBoardLiveEnabled,rootCreate:visualBoardRootCreateEnabled,rootLabel:visualBoardRootLabelEnabled,rootDelete:visualBoardRootDeleteEnabled,connectorCreate:visualBoardConnectorCreateEnabled,connectorMutation:visualBoardConnectorMutationEnabled,valid:()=>visualBoardReadEnabled&&account.dataset.activeView==="overview"&&!!spaceView?.role&&JSON.stringify(mountedAuthority(state))===key});
 }
 const workspace = setupWorkspaceView(view => {
   trackDisplayedSpaceView(view);
@@ -397,9 +397,9 @@ async function revalidateSession() {
   boardRead.pause(); // private Board pixels wait for fresh session/workspace proof
   const expected = confirmedAccount, epoch = sessionEpoch, state=spaceView;
   try {
-    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown}>("session",undefined,"GET",controller.signal);
+    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown}>("session",undefined,"GET",controller.signal);
     if (controller.signal.aborted||epoch !== sessionEpoch || account.hidden) return;
-    if((session.visualBoardReadEnabled===true)!==visualBoardReadEnabled||(session.visualBoardCommentsEnabled===true)!==visualBoardCommentsEnabled||(session.visualBoardLiveEnabled===true)!==visualBoardLiveEnabled||(session.visualBoardRootCreateEnabled===true)!==visualBoardRootCreateEnabled||(session.visualBoardRootLabelEnabled===true)!==visualBoardRootLabelEnabled||(session.visualBoardRootDeleteEnabled===true)!==visualBoardRootDeleteEnabled||(session.visualBoardConnectorCreateEnabled===true)!==visualBoardConnectorCreateEnabled){boardRead.clear();visualBoardReadEnabled=session.visualBoardReadEnabled===true;visualBoardCommentsEnabled=session.visualBoardCommentsEnabled===true;visualBoardLiveEnabled=session.visualBoardLiveEnabled===true;visualBoardRootCreateEnabled=session.visualBoardRootCreateEnabled===true;visualBoardRootLabelEnabled=session.visualBoardRootLabelEnabled===true;visualBoardRootDeleteEnabled=session.visualBoardRootDeleteEnabled===true;visualBoardConnectorCreateEnabled=session.visualBoardConnectorCreateEnabled===true;}
+    if((session.visualBoardReadEnabled===true)!==visualBoardReadEnabled||(session.visualBoardCommentsEnabled===true)!==visualBoardCommentsEnabled||(session.visualBoardLiveEnabled===true)!==visualBoardLiveEnabled||(session.visualBoardRootCreateEnabled===true)!==visualBoardRootCreateEnabled||(session.visualBoardRootLabelEnabled===true)!==visualBoardRootLabelEnabled||(session.visualBoardRootDeleteEnabled===true)!==visualBoardRootDeleteEnabled||(session.visualBoardConnectorCreateEnabled===true)!==visualBoardConnectorCreateEnabled||(session.visualBoardConnectorMutationEnabled===true)!==visualBoardConnectorMutationEnabled){boardRead.clear();visualBoardReadEnabled=session.visualBoardReadEnabled===true;visualBoardCommentsEnabled=session.visualBoardCommentsEnabled===true;visualBoardLiveEnabled=session.visualBoardLiveEnabled===true;visualBoardRootCreateEnabled=session.visualBoardRootCreateEnabled===true;visualBoardRootLabelEnabled=session.visualBoardRootLabelEnabled===true;visualBoardRootDeleteEnabled=session.visualBoardRootDeleteEnabled===true;visualBoardConnectorCreateEnabled=session.visualBoardConnectorCreateEnabled===true;visualBoardConnectorMutationEnabled=session.visualBoardConnectorMutationEnabled===true;}
     if(verifiedProfileDetailsScope(session.profileDetailsScope)!==profileDetailsScope){profileDetails.clear();show(login);window.location.reload();return;}
     if(session.accountId!==expected || typeof session.admin!=="boolean" || serverConsoleAllowed(session)!==verifiedAdmin || (state&&spaceView===state&&session.admin!==state.admin)){
       // Account or administrative authority changed: scrub old private route,
@@ -554,14 +554,14 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 }
 
 async function loadAccount() {
-  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown }>("session");
+  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown }>("session");
   if (recoveryToken || activationToken) return;
   sessionEpoch++;
   mountedRefresh.cancel();cancelSessionChecks();
   serviceLauncher.clear();
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
-  visualBoardReadEnabled=session.visualBoardReadEnabled===true;visualBoardCommentsEnabled=session.visualBoardCommentsEnabled===true;visualBoardLiveEnabled=session.visualBoardLiveEnabled===true;visualBoardRootCreateEnabled=session.visualBoardRootCreateEnabled===true;visualBoardRootLabelEnabled=session.visualBoardRootLabelEnabled===true;visualBoardRootDeleteEnabled=session.visualBoardRootDeleteEnabled===true;visualBoardConnectorCreateEnabled=session.visualBoardConnectorCreateEnabled===true;
+  visualBoardReadEnabled=session.visualBoardReadEnabled===true;visualBoardCommentsEnabled=session.visualBoardCommentsEnabled===true;visualBoardLiveEnabled=session.visualBoardLiveEnabled===true;visualBoardRootCreateEnabled=session.visualBoardRootCreateEnabled===true;visualBoardRootLabelEnabled=session.visualBoardRootLabelEnabled===true;visualBoardRootDeleteEnabled=session.visualBoardRootDeleteEnabled===true;visualBoardConnectorCreateEnabled=session.visualBoardConnectorCreateEnabled===true;visualBoardConnectorMutationEnabled=session.visualBoardConnectorMutationEnabled===true;
   profileDetails.clear();profileDetailsScope=verifiedProfileDetailsScope(session.profileDetailsScope);
   bindNativeAccount(session.accountId);
   shortcutSettings.show(session.accountId);

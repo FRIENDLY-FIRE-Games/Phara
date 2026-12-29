@@ -811,3 +811,18 @@ version is added. Real hosted Go and HTTPS/PostgreSQL browser evidence is still
 required before integration. This is a slice of the full Board V1 plan, not a
 scope reduction: free-point connectors, editing/deleting/routing connectors and
 other unimplemented tools remain pending.
+
+The review-only lifecycle adds separate `connector-update` and
+`connector-delete` capability commands. Both require the current line revision,
+exact immutable stored anchors, both current endpoint revisions and the existing
+server-derived overlap lease. Update changes only palette color and arrow;
+delete requires explicit confirmation and leaves the existing audited permanent
+tombstone. The operation-specific digest keeps creation receipt compatibility.
+The current native projection retains line revisions only for the exact admitted
+geometry view, clearing them synchronously with projection expiry or revoke.
+The canvas supports selecting a line by segment or the bounded accessible
+connector picker, explicit style apply, and a two-step deletion with cancellation.
+No optimistic style/deletion, and exact unknown receipt retry uses the original
+operation. No undo/revival is offered: the present durable audit/tombstone model
+does not support an inverse restore of a deleted line. A reviewed undo protocol
+and free-point/routing/movement tools remain part of the unfinished full V1.

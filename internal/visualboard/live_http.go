@@ -36,6 +36,7 @@ type LiveHTTPConfig struct {
 	AllowRootLabel  bool
 	AllowRootDelete bool
 	AllowConnectorCreate bool
+	AllowConnectorMutation bool
 	ReportHead      bool // current durable scope/revision/access on presence only
 	Origin          string
 	Board           Board
@@ -178,6 +179,8 @@ type liveWireConnectorOperation struct {
 	ToExpectedRevision *int64 `json:"toExpectedRevision"`
 	Color Color `json:"color"`
 	Arrow *bool `json:"arrow"`
+	ExpectedRevision *int64 `json:"expectedRevision"`
+	Confirm *bool `json:"confirm"`
 }
 
 func (o *liveWireConnectorOperation) domain() (LiveConnectorRequest, error) {
@@ -351,7 +354,7 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		required = append(required, "operation")
 	case "label":
 		required = append(required, "fence", "labelOperation")
-	case "connector-create":
+	case "connector-create", "connector-update", "connector-delete":
 		required = append(required, "fence", "connectorOperation")
 	case "delete-root":
 		required = append(required, "fence", "deleteOperation")
@@ -437,8 +440,15 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		if out.Fence > maxTransientSequence || out.LabelOperation == nil {
 			return out, 400
 		}
-	case "connector-create":
+	case "connector-create", "connector-update", "connector-delete":
 		if out.Fence > maxTransientSequence || out.ConnectorOperation == nil { return out, 400 }
+        var nested map[string]json.RawMessage
+        if json.Unmarshal(keys["connectorOperation"], &nested) != nil { return out,400 }
+        required := []string{"protocol","boardId","generation","baseSeq","clientId","opId","lineId","fromObjectId","fromSide","fromExpectedRevision","toObjectId","toSide","toExpectedRevision","color","arrow"}
+        if out.Action != "connector-create" { required = append(required,"expectedRevision") }
+        if out.Action == "connector-delete" { required = append(required,"confirm") }
+        if len(nested) != len(required) { return out,400 }
+        for _, name := range required { if value, ok := nested[name]; !ok || bytes.Equal(value, []byte("null")) { return out,400 } }
 	case "apply", "create":
 		if out.Fence > maxTransientSequence || out.Operation == nil {
 			return out, 400
@@ -698,8 +708,8 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			result.Ack = &ack
 		}
-	} else if wire.Action == "connector-create" {
-		if !h.cfg.AllowConnectorCreate {
+	} else if wire.Action == "connector-create" || wire.Action == "connector-update" || wire.Action == "connector-delete" {
+		if wire.Action == "connector-create" && !h.cfg.AllowConnectorCreate || wire.Action != "connector-create" && !h.cfg.AllowConnectorMutation {
 			liveError(w, 404)
 			return
 		}
@@ -708,7 +718,16 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			liveError(w, 400)
 			return
 		}
-		ack, err := repo.ApplyLiveConnector(r.Context(), scope, q, admission)
+		        var ack StructuralAck
+        if wire.Action == "connector-create" {
+            if wire.ConnectorOperation.ExpectedRevision != nil || wire.ConnectorOperation.Confirm != nil { liveError(w,400); return }
+            ack, err = repo.ApplyLiveConnector(r.Context(), scope, q, admission)
+        } else {
+            if wire.ConnectorOperation.ExpectedRevision == nil || wire.Action == "connector-delete" && (wire.ConnectorOperation.Confirm == nil || !*wire.ConnectorOperation.Confirm) || wire.Action == "connector-update" && wire.ConnectorOperation.Confirm != nil { liveError(w,400); return }
+            action := Updated
+            if wire.Action == "connector-delete" { action = Deleted }
+            ack, err = repo.ApplyLiveConnectorMutation(r.Context(), scope, LiveConnectorMutationRequest{Connector:q, Action:action, Expected:*wire.ConnectorOperation.ExpectedRevision, Confirm:action==Deleted}, admission)
+        }
 		e = err
 		if err == nil { result.Ack = &ack }
 	} else if wire.Action == "apply" || wire.Action == "create" {

@@ -63,12 +63,62 @@ func connectorLeaseVersions(objects map[ID]Object, q LiveConnectorRequest) ([]Ta
 	return []TargetVersion{f, t}, nil
 }
 
+// A lifecycle command may change only the style or tombstone an existing
+// anchored connector. Both endpoint revisions and its own revision are CAS.
+type LiveConnectorMutationRequest struct {
+    Connector LiveConnectorRequest
+    Action ResultAction
+    Expected int64
+    Confirm bool
+}
+
+func (q LiveConnectorMutationRequest) Validate() error {
+    if q.Connector.Validate() != nil || q.Expected < 1 || q.Expected >= MaxWireInteger || !(q.Action == Updated && !q.Confirm || q.Action == Deleted && q.Confirm) { return ErrInvalid }
+    return nil
+}
+
+func liveConnectorMutationDigest(q LiveConnectorMutationRequest) (RequestHash, error) {
+    if e := q.Validate(); e != nil { return RequestHash{}, e }
+    raw, e := json.Marshal(q)
+    if e != nil { return RequestHash{}, ErrInvalid }
+    return RequestHash(sha256.Sum256(append([]byte("live-connector-mutation-v1\x00"), raw...))), nil
+}
+
+func connectorChange(old PresentationSnapshot, q LiveConnectorMutationRequest) (PresentationChange, error) {
+    for _, stored := range old.Lines {
+        if stored.ID != q.Connector.LineID { continue }
+        if stored.Revision != q.Expected || stored.From.Anchor == nil || stored.To.Anchor == nil || stored.From.Point != nil || stored.To.Point != nil || *stored.From.Anchor != q.Connector.From || *stored.To.Anchor != q.Connector.To { return PresentationChange{}, ErrConflict }
+        change := PresentationChange{Entity: LineEntity, Action: q.Action, ID: stored.ID, Expected: stored.Revision}
+        if q.Action == Deleted {
+            if stored.Color != q.Connector.Color || stored.Arrow != q.Connector.Arrow { return PresentationChange{}, ErrConflict }
+        } else {
+            if stored.Color == q.Connector.Color && stored.Arrow == q.Connector.Arrow { return PresentationChange{}, ErrConflict }
+            line := stored.Line
+            line.Color, line.Arrow = q.Connector.Color, q.Connector.Arrow
+            change.Line = &line
+        }
+        return change,nil
+    }
+    return PresentationChange{}, ErrConflict
+}
+
 func (r *Repository) ApplyLiveConnector(ctx context.Context, scope Scope, q LiveConnectorRequest, a TransformAdmission) (StructuralAck, error) {
+    digest, e := liveConnectorDigest(q)
+    if e != nil { return StructuralAck{}, e }
+    return r.applyLiveConnector(ctx, scope, q, nil, digest, a)
+}
+
+func (r *Repository) ApplyLiveConnectorMutation(ctx context.Context, scope Scope, q LiveConnectorMutationRequest, a TransformAdmission) (StructuralAck, error) {
+    digest, e := liveConnectorMutationDigest(q)
+    if e != nil { return StructuralAck{}, e }
+    return r.applyLiveConnector(ctx, scope, q.Connector, &q, digest, a)
+}
+
+func (r *Repository) applyLiveConnector(ctx context.Context, scope Scope, q LiveConnectorRequest, mutation *LiveConnectorMutationRequest, digest RequestHash, a TransformAdmission) (StructuralAck, error) {
 	if r == nil || r.runtime == nil || r.collaboration == nil || scope.SpaceID != r.collaboration.board.SpaceID || !a.Session.Valid() || !a.Connection.Valid() || !a.ClientID.Valid() || q.Operation.ClientID != a.ClientID || !validSequence(a.Participant) || a.Fence > maxTransientSequence || a.rootCreate {
 		return StructuralAck{}, ErrForbidden
 	}
-	digest, e := liveConnectorDigest(q)
-	if e != nil { return StructuralAck{}, e }
+    var e error
 	op := q.Operation
 	ctx, cancel := context.WithTimeout(ctx, transformDecisionTimeout)
 	defer cancel()
@@ -101,11 +151,18 @@ func (r *Repository) ApplyLiveConnector(ctx context.Context, scope Scope, q Live
 		if e = validateStoredPresentation(b, objects, old); e != nil { return e }
 		versions, e := connectorLeaseVersions(objects, q)
 		if e != nil { return e }
-		exists, e := reservedEntity(ctx, tx, b, q.LineID)
-		if e != nil { return e }
-		if exists { return ErrConflict }
-		line := Line{ID: q.LineID, From: Endpoint{Anchor: &q.From}, To: Endpoint{Anchor: &q.To}, Color: q.Color, Arrow: q.Arrow}
-		req := PresentationRequest{Operation: op, Changes: []PresentationChange{{Entity: LineEntity, Action: Created, ID: q.LineID, Expected: 0, Line: &line}}}
+        var change PresentationChange
+        if mutation == nil {
+            exists, e := reservedEntity(ctx, tx, b, q.LineID)
+            if e != nil { return e }
+            if exists { return ErrConflict }
+            line := Line{ID: q.LineID, From: Endpoint{Anchor: &q.From}, To: Endpoint{Anchor: &q.To}, Color: q.Color, Arrow: q.Arrow}
+            change = PresentationChange{Entity: LineEntity, Action: Created, ID: q.LineID, Expected: 0, Line: &line}
+        } else {
+            change, e = connectorChange(old, *mutation)
+            if e != nil { return e }
+        }
+        req := PresentationRequest{Operation: op, Changes: []PresentationChange{change}}
 		graph := make([]Object, 0, len(objects))
 		for _, o := range objects { graph = append(graph, o) }
 		if _, e = planPresentation(b, objects, old, req); e != nil { return e }
