@@ -1,0 +1,42 @@
+name: Board recovery ACL review
+on:
+  pull_request:
+    branches: [integration/board-recovery-readiness-2026-12-29]
+    paths:
+      - '.github/workflows/board-acl-review-ci.yml'
+      - 'internal/visualboard/sql/recovery_acl_review.sql'
+      - 'internal/visualboard/sql/recovery-acl-review-test.py'
+      - 'deploy/load/workspace-board-pilot-recovery.sh'
+permissions:
+  contents: read
+concurrency:
+  group: phara-board-recovery-acl-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  board-recovery-acl:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Require disposable hosted fixture and verify source policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_BASE_REF" == integration/board-recovery-readiness-2026-12-29 ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B internal/visualboard/sql/recovery-acl-review-test.py
+          bash -n deploy/load/workspace-board-pilot-recovery.sh
+      - name: Build exact isolated app and backup images
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]]
+          docker pull postgres:17.12
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara:ci .
+          docker build --file deploy/backup.Dockerfile --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara-backup:ci .
+      - name: Actual encrypted Board restore, exact ACL reapply and denied-role tests
+        shell: bash
+        run: timeout --signal=TERM --kill-after=15s 5m bash deploy/load/workspace-board-pilot-recovery.sh
