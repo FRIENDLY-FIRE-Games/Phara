@@ -51,10 +51,10 @@ button.messenger-quiet:hover{background:var(--raised);}
 .messenger-channel-placeholder{flex:1;}
 .messenger-back.header-icon-button{display:none;flex:none;}
 .messenger-feedback:not(:empty){position:fixed;inset:auto 1rem 1rem auto;max-width:min(28rem,calc(100vw - 2rem));background:var(--raised);color:var(--ink);padding:.65rem .85rem;border-radius:.5rem;z-index:7;box-shadow:0 .2rem .8rem #0005;}
-.messenger-body dialog{max-width:min(36rem,calc(100vw - 1.5rem));width:100%;max-height:calc(100dvh - 1.5rem);padding:1rem;overflow:auto;color:var(--ink);background:var(--surface);border:1px solid var(--edge);border-radius:.65rem;}
-.messenger-body dialog::backdrop{background:rgb(0 0 0 / .55);}
-.messenger-body dialog form,.messenger-body dialog>section {display:grid;gap:.8rem;}
-.messenger-body dialog label{display:grid;gap:.25rem;}
+.messenger-body dialog:not(.personal-settings-overlay){max-width:min(36rem,calc(100vw - 1.5rem));width:100%;max-height:calc(100dvh - 1.5rem);padding:1rem;overflow:auto;color:var(--ink);background:var(--surface);border:1px solid var(--edge);border-radius:.65rem;}
+.messenger-body dialog:not(.personal-settings-overlay)::backdrop{background:rgb(0 0 0 / .55);}
+.messenger-body dialog:not(.personal-settings-overlay) form,.messenger-body dialog:not(.personal-settings-overlay)>section {display:grid;gap:.8rem;}
+.messenger-body dialog:not(.personal-settings-overlay) label{display:grid;gap:.25rem;}
 .messenger-dialog-heading,.messenger-dialog-actions{display:flex;justify-content:space-between;align-items:center;gap:.5rem;}
 .messenger-dialog-actions{justify-content:flex-end;}
 #messenger-channel-new-fields{display:grid;gap:.55rem;}
