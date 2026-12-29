@@ -3,6 +3,9 @@
 from contextlib import contextmanager, redirect_stdout
 from datetime import datetime, timezone
 import importlib.util
+import hashlib
+import re
+import subprocess
 import io
 import os
 from pathlib import Path
@@ -75,9 +78,26 @@ class TestWorkspace(unittest.TestCase):
         with w.shared.LocalStore(restore=True,root=self.store) as store,patch.object(w,'DATA',self.target),patch.object(w.shared,'query',query),patch.object(w.common,'process',age),patch.object(w.subprocess,'run') as command,redirect_stdout(io.StringIO()):
             w.restore(store,point,KEY)
             self.assertEqual((self.target/'attachments'/ID).read_bytes(),b'xyz')
+            self.assertEqual(len(command.call_args_list),3)
+            self.assertEqual(command.call_args_list[1].args[0][0],'pg_restore')
+            self.assertIn('--single-transaction',command.call_args_list[1].args[0])
+            self.assertEqual(command.call_args.args[0][0],'psql')
             self.assertIn('--single-transaction',command.call_args.args[0])
+            self.assertNotIn(b'REVOKE EXECUTE',command.call_args.kwargs['input'])
             with self.assertRaises(E):w.restore(store,point,KEY)
 
+    def test_acl_failure_never_prints_restore_success(self):
+        point=self.publish(); output=io.StringIO()
+        def query(sql):
+            if sql==w.shared.EMPTY:return 't'
+            if sql=='SHOW server_version_num':return '170012'
+            raise AssertionError(sql)
+        failed=subprocess.CalledProcessError(1,['psql'])
+        with w.shared.LocalStore(restore=True,root=self.store) as store,patch.object(w,'DATA',self.target),patch.object(w.shared,'query',query),patch.object(w.common,'process',age),patch.object(w.subprocess,'run',side_effect=[None,None,failed]) as command,redirect_stdout(output),self.assertRaises(subprocess.CalledProcessError):
+            w.restore(store,point,KEY)
+        self.assertEqual(len(command.call_args_list),3)
+        self.assertEqual(output.getvalue(),'')
+        self.assertEqual((self.target/'attachments'/ID).read_bytes(),b'xyz') # isolated failed target only
     def test_bad_key_ciphertext_never_restored(self):
         point=self.publish()
         with w.shared.LocalStore(root=self.store) as store,self.assertRaises(E):w.marker(store,point,b'Z'*32)
@@ -99,4 +119,36 @@ class TestWorkspace(unittest.TestCase):
         encrypt.assert_not_called();self.assertEqual(list(self.store.iterdir()),[])
 
 
+
+class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
+    def test_exact_m066_body_identity_and_static_revoke(self):
+        migration=(Path(__file__).parent.parent/'cmd/phara/migrations/066_account_deactivation_revoke.sql').read_text(encoding='utf-8')
+        body=re.search(r'LANGUAGE plpgsql AS \$\$(.*?)\$\$;',migration,re.S).group(1).encode('utf-8')
+        self.assertEqual(hashlib.sha256(body).hexdigest(),w.M066_BODY_SHA256)
+        self.assertIn(w.M066_BODY_SHA256,w.RESTORE_ACL_M066)
+        self.assertEqual(re.findall(r'^REVOKE[^\n]+',w.RESTORE_ACL_M066,re.M),['REVOKE EXECUTE ON FUNCTION public.phara_account_deactivation_revoke() FROM PUBLIC;'])
+        self.assertNotRegex(w.RESTORE_ACL_CONTEXT+w.RESTORE_ACL_LEGACY+w.RESTORE_ACL_M066,r'(?im)^\s*(GRANT\b|ALTER DEFAULT PRIVILEGES|ALTER ROLE|CREATE ROLE|DROP\b)')
+    def test_reviewed_schema_selection_and_bounded_psql_transaction(self):
+        with patch.object(w.subprocess,'run') as command:
+            for schema in (49,65,66,67):
+                w.restore_known_acl(schema)
+                args=command.call_args.args[0];sql=command.call_args.kwargs['input'].decode()
+                self.assertIn('--single-transaction',args);self.assertIn('--dbname=phara',args)
+                self.assertIn('--set=workspace_schema='+str(schema),args)
+                self.assertIn('SET LOCAL search_path=pg_catalog',sql)
+                self.assertEqual('REVOKE EXECUTE' in sql,schema>=66)
+                self.assertTrue(command.call_args.kwargs['check'])
+                self.assertEqual(command.call_args.kwargs['stderr'],subprocess.DEVNULL)
+            command.reset_mock()
+            for schema in (48,68,False,'67',None):
+                with self.assertRaises(E):w.restore_known_acl(schema)
+            command.assert_not_called()
+    def test_unreviewed_restore_rejected_before_target_access(self):
+        with patch.object(w,'marker',return_value={'schema':68}),patch.object(w.shared,'query') as query,patch.object(w.common,'process') as process,self.assertRaises(E):
+            w.restore(None,'not-read',KEY)
+        query.assert_not_called();process.assert_not_called()
+    def test_failed_acl_reapply_never_returns_success(self):
+        with patch.object(w.subprocess,'run',side_effect=subprocess.CalledProcessError(1,['psql'])) as command,self.assertRaises(subprocess.CalledProcessError):
+            w.restore_known_acl(67)
+        command.assert_called_once()
 if __name__=='__main__':unittest.main()
