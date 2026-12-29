@@ -11,6 +11,9 @@ import (
     "encoding/json"
     "errors"
     "io"
+    "net"
+    "net/netip"
+    "strconv"
     "os"
     "os/exec"
     "runtime"
@@ -33,8 +36,17 @@ func TestVoiceCanaryRealPGAndSFUMediaReview(t *testing.T) {
     if os.Getenv("PHARA_CANARY_REAL_FIXTURE")!="1" {t.Skip("explicit disposable hosted fixture required")}
     if runtime.GOOS!="linux" || os.Getenv("GITHUB_ACTIONS")!="true" || os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted" || os.Getuid()==0 {t.Fatal("isolated hosted fixture required")}
     ns,e:=os.Readlink("/proc/self/ns/net"); if e!=nil || ns!=os.Getenv("PHARA_CANARY_EXPECTED_NS") || ns==os.Getenv("PHARA_CANARY_HOST_NS"){t.Fatal("network namespace mismatch")}
-    status,e:=os.ReadFile("/proc/self/status");if e!=nil || !strings.Contains(string(status),"CapEff:\t0000000000000000") || !strings.Contains(string(status),"NoNewPrivs:\t1"){t.Fatal("fixture privilege mismatch")}
-    cfg,e:=pgxpool.ParseConfig(os.Getenv("PHARA_TEST_MESSENGER_DATABASE_URL"));if e!=nil || cfg.ConnConfig.Host!="127.0.0.1" || cfg.ConnConfig.Port!=5432 || cfg.ConnConfig.Database!="phara_messenger_fixture" {t.Fatal("disposable PG identity mismatch")}
+    status,e:=os.ReadFile("/proc/self/status");if e!=nil || !strings.Contains(string(status),"NoNewPrivs:\t1"){t.Fatal("fixture privilege mismatch")}
+    for _,cap:=range []string{"CapInh","CapPrm","CapEff","CapBnd","CapAmb"}{if !strings.Contains(string(status),cap+":\t0000000000000000"){t.Fatal("fixture capability mismatch")}}
+    uid,e:=strconv.Atoi(os.Getenv("PHARA_CANARY_UID"));gid,e2:=strconv.Atoi(os.Getenv("PHARA_CANARY_GID"));if e!=nil||e2!=nil||uid<=0||gid<=0||os.Getuid()!=uid||os.Getgid()!=gid{t.Fatal("fixture uid/gid mismatch")}
+    // Exact two SFU bridge IPs were verified against real Docker membership;
+    // independently recheck interfaces before any PG/SFU connection in Go.
+    expected:=strings.Fields(os.Getenv("PHARA_CANARY_BRIDGE_IPS"));if len(expected)!=2||expected[0]==expected[1]{t.Fatal("fixture bridge receipt absent")}
+    interfaces,e:=net.Interfaces();if e!=nil||len(interfaces)!=3{t.Fatal("fixture interfaces mismatch")};seen:=map[string]bool{}
+    for _,iface:=range interfaces{addrs,e:=iface.Addrs();if e!=nil{t.Fatal("fixture interface read failed")};for _,a:=range addrs{prefix,e:=netip.ParsePrefix(a.String());if e!=nil{t.Fatal("fixture address parse failed")};ip:=prefix.Addr();if iface.Name=="lo"{if !ip.IsLoopback(){t.Fatal("loopback mismatch")};continue};if ip.Is4(){if !ip.IsPrivate()||(ip.String()!=expected[0]&&ip.String()!=expected[1])||seen[ip.String()]{t.Fatal("unexpected bridge address")};seen[ip.String()]=true}else if !ip.IsLinkLocalUnicast(){t.Fatal("unexpected bridge IPv6")}}}
+    if len(seen)!=2{t.Fatal("missing bridge address")}
+    pgIP,e:=netip.ParseAddr(os.Getenv("PHARA_CANARY_PG_IP"));if e!=nil||!pgIP.Is4()||!pgIP.IsPrivate()||seen[pgIP.String()]{t.Fatal("PG control receipt mismatch")}
+    cfg,e:=pgxpool.ParseConfig(os.Getenv("PHARA_TEST_MESSENGER_DATABASE_URL"));if e!=nil || cfg.ConnConfig.Host!=pgIP.String() || cfg.ConnConfig.Port!=5432 || cfg.ConnConfig.Database!="phara_messenger_fixture" {t.Fatal("disposable PG identity mismatch")}
     ctx,cancel:=context.WithTimeout(t.Context(),90*time.Second);defer cancel()
     admin,e:=pgxpool.NewWithConfig(ctx,cfg);if e!=nil {t.Fatal("fixture PG pool failed")};defer admin.Close()
     schema:="canary_"+strings.ReplaceAll(platform.RandomID(),"-","");quoted:=pgx.Identifier{schema}.Sanitize()

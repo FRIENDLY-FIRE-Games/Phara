@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import http from "node:http";
 import {createRequire} from "node:module";
+import {spawnSync} from "node:child_process";
+import {verifyNamespace} from "./messenger-media-netns.mjs";
 import {createInterface} from "node:readline";
 import {fileURLToPath} from "node:url";
 import {chromium} from "playwright-core";
@@ -14,8 +16,10 @@ const lines=createInterface({input:process.stdin,crlfDelay:Infinity})[Symbol.asy
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 try{
  check(process.env.PHARA_CANARY_REAL_FIXTURE==="1"&&process.env.GITHUB_ACTIONS==="true"&&process.env.RUNNER_ENVIRONMENT==="github-hosted"&&process.getuid()>0);
- const ns=fs.readlinkSync("/proc/self/ns/net"),status=fs.readFileSync("/proc/self/status","utf8"),interfaces=os.networkInterfaces();
- check(ns===process.env.PHARA_CANARY_EXPECTED_NS&&ns!==process.env.PHARA_CANARY_HOST_NS&&Object.keys(interfaces).length===1&&interfaces.lo.some(x=>x.address==="127.0.0.1"&&x.internal)&&["CapInh","CapPrm","CapEff","CapBnd","CapAmb"].every(k=>new RegExp(`^${k}:\\s+0+$`,"m").test(status))&&/^NoNewPrivs:\s+1$/m.test(status));
+ const ipBin=process.env.PHARA_CANARY_IP_BIN;
+ check(/^\/usr\/(s?bin)\/ip$/.test(ipBin||""));
+ const routes=version=>{const x=spawnSync(ipBin,["-j",version,"route","show","default"],{encoding:"utf8",timeout:2000,maxBuffer:16384});check(x.status===0);return JSON.parse(x.stdout);};
+ verifyNamespace({uid:process.getuid(),gid:process.getgid(),expectedUid:Number(process.env.PHARA_CANARY_UID),expectedGid:Number(process.env.PHARA_CANARY_GID),namespace:fs.readlinkSync("/proc/self/ns/net"),hostNamespace:process.env.PHARA_CANARY_HOST_NS,expectedNamespace:process.env.PHARA_CANARY_EXPECTED_NS,status:fs.readFileSync("/proc/self/status","utf8"),interfaces:os.networkInterfaces(),expectedAddresses:(process.env.PHARA_CANARY_BRIDGE_IPS||"").split(" "),routes4:routes("-4"),routes6:routes("-6")});
  const input=await lines.next(),tokens=JSON.parse(input.value);check(tokens.length===2&&new Set(tokens).size===2&&tokens.every(x=>typeof x==="string"&&/^[\w-]+\.[\w-]+\.[\w-]+$/.test(x)&&x.length<4096));
  const requireWeb=createRequire(new URL("../../web/package.json",import.meta.url)),{build}=requireWeb("esbuild");
  const bundle=await build({stdin:{contents:'import * as LK from "livekit-client"; window.LK=LK;',resolveDir:fileURLToPath(new URL("../../web/",import.meta.url))},nodePaths:[fileURLToPath(new URL("../../web/node_modules/",import.meta.url))],bundle:true,format:"iife",write:false,platform:"browser"});
