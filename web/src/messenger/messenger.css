@@ -34,7 +34,6 @@ button.messenger-quiet{border:0;background:transparent;color:inherit;min-width:1
 button.messenger-quiet:hover{background:var(--raised);}
 .messenger-row-actions{opacity:.65;}
 .messenger-row:hover .messenger-row-actions,.messenger-category-heading:hover .messenger-row-actions,.messenger-row-actions:focus-visible{opacity:1;}
-[data-drop="before"]{box-shadow:inset 0 2px var(--accent);}[data-drop="after"]{box-shadow:inset 0 -2px var(--accent);}[data-drop="inside"]{outline:2px solid var(--accent);outline-offset:-2px;}
 .messenger-content{min-width:0;min-height:0;overflow:auto;display:flex;flex-direction:column;background:var(--canvas);}
 .messenger-content > section:not([hidden]){flex:1;min-width:0;display:flex;flex-direction:column;}
 .messenger-empty{min-height:12rem;display:grid;place-content:center;text-align:center;gap:.65rem;padding:1.5rem;color:var(--muted);}
@@ -290,3 +289,6 @@ button.messenger-attachment:disabled{opacity:.55;}
 .messenger-image-status{display:grid;place-items:center;min-height:4rem;color:var(--muted);font-size:.8rem;}
 .messenger-image-tile>small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:.72rem;}
 @media(max-width:640px){.messenger-attachment-dialog{padding:.75rem;}.messenger-attachment-preview-tile>img{height:min(20vh,7rem);}.messenger-image-tile>img{max-height:24vh;}.messenger-attachment-dialog>label{min-height:2.1rem;}}
+
+[data-messenger-drag-category] > .messenger-row { visibility:hidden !important; }
+:is(.messenger-row-select,.messenger-category-toggle)[data-drag-handle] { user-select:none; -webkit-touch-callout:none; }
