@@ -47,7 +47,7 @@ chmod 644 "$work/workspace-reviewed.py"
 # Actual Go migrators built from exact candidate source; build only, never
 # serve. Each DB starts on a distinct internal network with no exposed ports.
 mkdir -m 755 "$work/bin"
-docker run --rm --pull never -v "$repo:/src:ro" -v "$work/bin:/out" -w /src -e CGO_ENABLED=0 "$go_image" sh -ec 'go build -trimpath -o /out/phara ./cmd/phara && go build -trimpath -o /out/phara-messenger ./cmd/phara-messenger'
+docker run --rm --pull never -v "$repo:/src:ro" -v "$work/bin:/out" -w /src -e CGO_ENABLED=0 "$go_image" sh -ec 'go build -buildvcs=false -trimpath -o /out/phara ./cmd/phara && go build -buildvcs=false -trimpath -o /out/phara-messenger ./cmd/phara-messenger'
 test -x "$work/bin/phara";test -x "$work/bin/phara-messenger"
 export PGPASSWORD="$(openssl rand -hex 32)" PHARA_PLATFORM_DB_PASSWORD="$(openssl rand -hex 32)" PHARA_AUTH_KEY="$(openssl rand -base64 32)"
 export PHARA_WORKSPACE_LOCAL_BACKUP_AUTH_KEY="$(openssl rand -hex 32)" PHARA_MESSENGER_BACKUP_AUTH_KEY="$(openssl rand -hex 32)"
