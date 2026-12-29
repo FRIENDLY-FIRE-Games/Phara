@@ -33,7 +33,7 @@ for i in $(seq 1 60);do if [[ "$(ready || true)" == postgres ]];then break;fi;sl
 printf "CREATE ROLE phara LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD 'fixture';\nCREATE DATABASE %s OWNER phara;\n" "$database" | docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -h /var/run/postgresql -p 55689 -U postgres -d postgres >/dev/null
 docker run --rm -e CGO_ENABLED=0 -e GOTOOLCHAIN=local -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org \
  --mount "type=bind,src=$repo,dst=/src,readonly" --mount "type=bind,src=$work,dst=/out" -w /src \
- golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e go build -mod=readonly -o /out/phara ./cmd/phara
+ golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e go build -buildvcs=false -mod=readonly -o /out/phara ./cmd/phara
 [[ -x "$work/phara" && ! -L "$work/phara" && -f "$repo/web/dist/app.js" ]]
 # Host process has only a private Unix PG socket and loopback HTTP; startup
 # harness constructs an allowlisted environment with no inherited secrets.
