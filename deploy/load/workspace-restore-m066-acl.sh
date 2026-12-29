@@ -85,7 +85,17 @@ acl_fingerprint(){
     UNION ALL SELECT 'relation|'||c.relname||'|'||pg_get_userbyid(c.relowner)||'|'||coalesce(c.relacl::text,'<default>') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'
     UNION ALL SELECT 'column|'||c.relname||'.'||a.attname||'|'||a.attacl::text FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
     UNION ALL SELECT 'function|public.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')|'||pg_get_userbyid(p.proowner)||'|'||coalesce(p.proacl::text,'<default>') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'
+      AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.refclassid='pg_extension'::regclass AND d.deptype='e')
+    UNION ALL SELECT 'extension-function|'||e.extname||'|public.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')|'||coalesce((
+      SELECT string_agg(z,';' ORDER BY z) FROM (SELECT (CASE WHEN a.grantee=0 THEN 'PUBLIC' WHEN a.grantee=p.proowner THEN 'OWNER' ELSE pg_get_userbyid(a.grantee) END)||'/'||
+        (CASE WHEN a.grantor=p.proowner THEN 'OWNER' ELSE pg_get_userbyid(a.grantor) END)||'/'||a.privilege_type||'/'||a.is_grantable::text AS z
+        FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a) normalized),'<empty>')
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_depend d ON d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.refclassid='pg_extension'::regclass AND d.deptype='e'
+      JOIN pg_extension e ON e.oid=d.refobjid WHERE n.nspname='public'
     ) a ORDER BY v"
+}
+extension_owners(){
+  query "$1" "SELECT e.extname,count(*),string_agg(DISTINCT pg_get_userbyid(p.proowner),',' ORDER BY pg_get_userbyid(p.proowner)) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_depend d ON d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.refclassid='pg_extension'::regclass AND d.deptype='e' JOIN pg_extension e ON e.oid=d.refobjid WHERE n.nspname='public' GROUP BY e.extname ORDER BY e.extname"
 }
 attachment_id=$(printf 'A%.0s' {1..43})
 python3 - "$work/attachment.png" <<'PY'
@@ -173,7 +183,12 @@ verify_data(){
 verify_fixed(){
   local target_db="$1" target_data="$2" case_dir="$3" schema="$4"
   verify_data "$target_db" "$target_data" "$case_dir" "$schema"
-  acl_fingerprint "$target_db" | cmp -s - "$case_dir/acl.expected"
+  acl_fingerprint "$target_db" > "$case_dir/acl.actual"
+  if ! cmp -s "$case_dir/acl.actual" "$case_dir/acl.expected"; then
+    echo "Synthetic ACL mismatch (only catalog roles/object names):" >&2
+    diff -u "$case_dir/acl.expected" "$case_dir/acl.actual" | head -40 >&2 || true
+    return 1
+  fi
   [[ "$(public_exec "$target_db")" == 0 && "$(function_count "$target_db")" == "$([[ "$schema" == 65 ]] && echo 0 || echo 1)" ]]
 }
 # Execute exact product SQL in actual PostgreSQL inside a transaction with
@@ -245,6 +260,7 @@ for schema in 65 66 67; do
   schema_fingerprint "$source_db" > "$case_dir/schema.expected"
   data_fingerprint "$source_db" > "$case_dir/data.expected"
   acl_fingerprint "$source_db" > "$case_dir/acl.expected"
+  printf "Synthetic source trusted extension owner identities: " ; extension_owners "$source_db"
   [[ "$(wc -l < "$case_dir/data.expected")" -gt 20 && "$(wc -l < "$case_dir/acl.expected")" -gt 20 ]]
   phase="schema-$schema-capture"
   new_capture_dir "$case_dir/ciphertext"
@@ -259,6 +275,7 @@ for schema in 65 66 67; do
     phase="schema-$schema-$mode-restore"
     [[ "$(restore_point "$target_net" "$target_data" "$case_dir/ciphertext" "$new_helper" "$normal_point")" == "$normal_point" ]]
     phase="schema-$schema-$mode-verify"
+    printf "Synthetic target trusted extension owner identities: " ; extension_owners "$target_db"
     verify_fixed "$target_db" "$target_data" "$case_dir" "$schema"
     phase="schema-$schema-$mode-denied"
     if [[ "$schema" == 65 ]]; then
@@ -269,7 +286,7 @@ for schema in 65 66 67; do
       assert_denied_role "$target_db" "$actor"
       verify_fixed "$target_db" "$target_data" "$case_dir" "$schema"
     fi
-    printf 'PASS real encrypted schema%s restore (%s role): exact schema/data/sequence/attachment/ACL, M066 PUBLIC EXECUTE=0.\n' "$schema" "$mode"
+    printf 'PASS real encrypted schema%s restore (%s role): exact schema/data/sequence/attachment/application ACL and extension effective ACL, M066 PUBLIC EXECUTE=0.\n' "$schema" "$mode"
     remove_pair "$target_db" "$target_net"
   done
   if [[ "$schema" == 67 ]]; then

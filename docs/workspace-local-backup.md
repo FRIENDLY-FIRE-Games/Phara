@@ -73,8 +73,8 @@ an authorized rehearsal.
 The dedicated hosted regression builds the existing application/backup images,
 replays historical schema 65/66 migration SQL and actual schema67 app migration,
 creates authenticated encrypted fixture points, and restores them using both
-isolated bootstrap and non-superuser owner roles. It compares all public schema,
-table/sequence and ACL metadata plus attachment bytes, checks actual restricted
+isolated bootstrap and non-superuser owner roles. It compares public schema,
+table/sequence and strict application ACL metadata plus attachment bytes; for trusted extension-member functions only, compare effective ACL with the actual bootstrap owner normalized (the intentional generic owner mapping remains unchanged). It checks actual restricted
 role trigger attachment denial, reproduces the previous helper's M066 drift
 using the same archive, and refuses malformed catalog/archive and preexisting
 foreign target default grant. No real data or credentials are used.
