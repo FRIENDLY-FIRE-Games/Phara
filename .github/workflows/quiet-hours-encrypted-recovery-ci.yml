@@ -1,0 +1,50 @@
+name: Phara quiet encrypted recovery compatibility fixture
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/quiet-hours-encrypted-recovery-ci.yml'
+      - 'deploy/load/quiet-hours-encrypted-recovery.sh'
+      - 'deploy/backup.Dockerfile'
+      - 'deploy/backup.py'
+      - 'deploy/messenger-backup.py'
+      - 'deploy/provision-platform.sh'
+      - 'docs/drafts-notification-quiet-hours.sql'
+      - 'docs/drafts-notification-quiet-hours-reservation.sql'
+      - 'docs/drafts-notification-quiet-hours-step-up.sql'
+      - 'internal/auth/draft_quiet_multi_receiver_host_test.go'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-quiet-encrypted-recovery-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  quiet-encrypted-recovery:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require GitHub-hosted synthetic runner
+        run: test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # exact reviewed private #188 helper object
+      - name: Build exact backup image and pin fixture runtimes
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          git cat-file -e 536b3e290a8373f006a02984259482b55844619e3b24d63115e354a7d4342b67^{commit}
+          docker pull postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+          docker pull golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+          docker build --file deploy/backup.Dockerfile --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara-backup:quiet-recovery-ci .
+      - name: Actual synthetic encrypted owner/Messenger recovery, ACL and pre-admission fence
+        timeout-minutes: 6
+        shell: bash
+        run: bash deploy/load/quiet-hours-encrypted-recovery.sh
