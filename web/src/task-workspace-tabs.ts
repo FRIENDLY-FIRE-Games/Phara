@@ -172,11 +172,10 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void, onLayout:
         const owner=groups.find(g=>g.tabs.includes(item?.dataset.tabId??""))??groups.find(g=>g.id===targetStrip.dataset.taskDockGroup);
         if(owner&&r&&item){
           const index=owner.tabs.indexOf(item.dataset.tabId!)+(next?0:1);
-          const sourceRect=document.querySelector<HTMLElement>(".task-workspace-tab[data-drag-placeholder]")?.getBoundingClientRect();
-          // Overlay reserves no layout space: outline the moving tab's actual
-          // proposed width at the insertion boundary rather than shifting siblings.
-          const width=sourceRect?.width??r.width,edge=next?r.left:r.right;
-          return make(owner,"center",index,{left:edge-2,top:r.top,width,height:r.height},"slot");
+          // Reorder only: mark the boundary between tabs without covering either
+          // neighbour. Full-area highlighting is reserved for pane/container docking.
+          const edge=next?r.left:r.right;
+          return make(owner,"center",index,{left:edge-2,top:r.top+2,width:4,height:Math.max(1,r.height-4)},"line");
         }
       }
       const area=hit?.closest<HTMLElement>("#task-dock-canvas .task-dock-group");

@@ -48,7 +48,11 @@ try{
  assert.deepEqual(await boxes(),initial,"source and other tabs retain their original bounding boxes");
  assert.deepEqual(await order(),original);
  assert.equal(await page.locator("[data-drag-placeholder]").getAttribute("data-tab-id"),"table");
- await page.locator('[data-drag-indicator="slot"]').waitFor();
+ const line=page.locator('[data-drag-indicator="line"]');await line.waitFor();
+ const assertLine=async (edge)=>{const bounds=await line.boundingBox(); assert.ok(bounds && bounds.width<=4.1 && bounds.height>bounds.width*3,"only a thin vertical insertion line");assert.ok(Math.abs(bounds.x+bounds.width/2-edge)<1.5,"line is centered at the insertion boundary");assert.equal(await page.locator('[data-drag-indicator="container"]').count(),0,"ordinary reorder has no full-area highlight");};
+ await assertLine(target.x+target.width);
+ const farther=await tab("timeline").boundingBox();await page.mouse.move(farther.x+farther.width-3,farther.y+farther.height/2,{steps:5});await assertLine(farther.x+farther.width);assert.deepEqual(await boxes(),initial);
+ await page.mouse.move(target.x+target.width-3,target.y+r.height/2,{steps:5});await assertLine(target.x+target.width);
  const preview=await page.locator("[data-drag-preview]").boundingBox();assert.ok(Math.abs(preview.x-(target.x+target.width-18))<2,"preview follows pointer with original grip offset");
  await page.keyboard.press("Escape");await page.mouse.up();await page.locator("[data-drag-preview]").waitFor({state:"detached"});
  assert.deepEqual(await order(),original);
@@ -58,7 +62,7 @@ try{
  await page.locator("[data-drag-preview]").waitFor({state:"detached"});assert.deepEqual(await order(),["board","links","table","timeline"]);
  await setup();assert.deepEqual(await order(),["board","links","table","timeline"],"scoped persistence survives reload");
  const preceding=await order();r=await start("board");await page.mouse.move(r.x+17,r.y+r.height/2);assert.equal(await page.locator("[data-drag-preview]").count(),0,"small movement remains a click");await page.mouse.up();
- r=await start("board");const deniedTarget=await tab("timeline").boundingBox();await page.mouse.move(deniedTarget.x+deniedTarget.width-4,deniedTarget.y+15,{steps:10});await page.locator('[data-drag-indicator="slot"]').waitFor();await page.evaluate(()=>window.denyMove=true);await page.mouse.up();await page.locator("[data-drag-preview]").waitFor({state:"detached"});assert.deepEqual(await order(),preceding,"permission revoked before release prevents commit");await page.evaluate(()=>window.denyMove=false);
+ r=await start("board");const deniedTarget=await tab("timeline").boundingBox();await page.mouse.move(deniedTarget.x+deniedTarget.width-4,deniedTarget.y+15,{steps:10});await page.locator('[data-drag-indicator="line"]').waitFor();await page.evaluate(()=>window.denyMove=true);await page.mouse.up();await page.locator("[data-drag-preview]").waitFor({state:"detached"});assert.deepEqual(await order(),preceding,"permission revoked before release prevents commit");await page.evaluate(()=>window.denyMove=false);
  await tab("table").locator("button[data-task-layout]").click();assert.equal(await tab("table").locator("button[data-task-layout]").getAttribute("aria-pressed"),"true");
  r=await start("links");const pane=await page.locator("#task-dock-canvas .task-dock-group").boundingBox();
  await page.mouse.move(pane.x+pane.width-15,pane.y+100,{steps:12});
@@ -72,7 +76,7 @@ try{
  const tap=async(type,touchPoints)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints});
  const touchPoint={x:Math.round((await tab("board").boundingBox()).x+15),y:Math.round((await tab("board").boundingBox()).y+15)};
  await tap("touchStart",[touchPoint]);await tap("touchMove",[{x:touchPoint.x+22,y:touchPoint.y+2}]);await page.waitForTimeout(600);assert.equal(await page.locator("[data-drag-preview]").count(),0,"swipe does not start drag");await tap("touchEnd",[]);
- await tap("touchStart",[touchPoint]);await page.locator("[data-drag-preview]").waitFor();const destination=await tab("table").boundingBox();await tap("touchMove",[{x:Math.round(destination.x+destination.width-3),y:Math.round(destination.y+15)}]);await page.locator('[data-drag-indicator="slot"]').waitFor();await tap("touchEnd",[]);await page.locator("[data-drag-preview]").waitFor({state:"detached"});assert.ok((await order()).indexOf("board")>(await order()).indexOf("table"));
+ await tap("touchStart",[touchPoint]);await page.locator("[data-drag-preview]").waitFor();const destination=await tab("table").boundingBox();await tap("touchMove",[{x:Math.round(destination.x+destination.width-3),y:Math.round(destination.y+15)}]);await page.locator('[data-drag-indicator="line"]').waitFor();await tap("touchEnd",[]);await page.locator("[data-drag-preview]").waitFor({state:"detached"});assert.ok((await order()).indexOf("board")>(await order()).indexOf("table"));
  await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:false});await cdp.detach();
  await page.evaluate(()=>window.setupGeneric());
  const genericSource=await page.locator("#generic-source").boundingBox(),folder=await page.locator("#generic-folder").boundingBox();
@@ -88,5 +92,5 @@ try{
  await page.evaluate(()=>window.destroyGeneric());
  assert.deepEqual(errors,[]);
  console.log("PASS generic controller: one owner, delayed expansion, controlled auto-scroll, asynchronous rejected commit and cleanup");
- console.log("PASS actual task tabs: pointer threshold, stable layout & preview, slot & dock overlays, Escape, invalid return, reorder, persist, select, dock/undock, touch swipe and hold");
+ console.log("PASS actual task tabs: pointer threshold, stable layout & preview, insertion line & dock area, Escape, invalid return, reorder, persist, select, dock/undock, touch swipe and hold");
 }finally{await browser.close();}
