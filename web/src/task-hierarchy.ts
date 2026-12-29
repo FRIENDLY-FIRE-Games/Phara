@@ -1,4 +1,4 @@
-import type { Request } from "./library.js";
+import type { Request } from "./library-request.js";
 
 export type TaskKind = "task" | "epic" | "subtask";
 export type TaskReference = { id: number; number: string; title: string; archived?: boolean };

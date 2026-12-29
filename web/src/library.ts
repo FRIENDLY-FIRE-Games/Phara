@@ -18,7 +18,8 @@ import { DocumentRecovery } from "./document-recovery.js";
 import { PublicationReview, type PublicationChoices } from "./publication-review.js";
 import { CollaborativeEditor, deviceRecoveryCopies, keepManualCopy } from "./collaborative-editor.js";
 
-export type Request = <T>(path: string, body?: Record<string, unknown>, method?: string, signal?:AbortSignal) => Promise<T>;
+import type {Request} from "./library-request.js";
+export type {Request} from "./library-request.js";
 type Content = { title: string; body: JSONContent };
 export type DocumentDetails = {
   id: number;
