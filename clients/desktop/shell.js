@@ -1,7 +1,7 @@
 "use strict";
 const api=window.pharaDesktop;
 const $=id=>document.getElementById(id);
-let state={servers:[],activeServerId:null}, panel=null, confirmToken=null, renameId=null, working=false, gesture=null, suppressClickUntil=0, cancelledPointerId=null, headerKey=null, dockKey=null;
+let state={servers:[],activeServerId:null}, panel=null, confirmToken=null, renameId=null, working=false, gesture=null, settling=null, suppressClickUntil=0, cancelledPointerId=null, headerKey=null, dockKey=null;
 const errors={
   "invalid-address":"Укажите HTTPS-адрес сервера без пути, логина, параметров или фрагмента.",
   "server-unreachable":"Сервер недоступен. Проверьте адрес, сеть и HTTPS-сертификат.",
@@ -171,15 +171,18 @@ function traceGesture(g,event,details={}){
   if(g.trace.length>12)g.trace.shift();
   document.body.dataset.dockTrace=JSON.stringify(g.trace);
 }
-function releaseGesture(g){
+function clearPlaceholder(g){if(g.sourceRow?.dataset.dragPlaceholder===g.token)delete g.sourceRow.dataset.dragPlaceholder;}
+function releaseGesture(g,keepPlaceholder=false){
   clearTimeout(g.recoveryTimer);
   try{if(document.body.hasPointerCapture(g.pointerId))document.body.releasePointerCapture(g.pointerId);if(g.pressOwner?.hasPointerCapture(g.pointerId))g.pressOwner.releasePointerCapture(g.pointerId);}catch{}
+  if(!keepPlaceholder)clearPlaceholder(g);
   document.body.classList.remove("dock-dragging","dock-resizing");delete document.body.dataset.resizeAxis;delete document.body.dataset.dockCapture;delete document.body.dataset.dockToken;delete document.body.dataset.dockNativeReady;delete document.body.dataset.dockHeld;showPreview(null);
 }
 function cancelGesture(reason="cancelled"){
   const g=gesture;if(!g)return;
   gesture=null;cancelledPointerId=g.pointerId;suppressClickUntil=performance.now()+150;traceGesture(g,"cancel",{reason});document.body.dataset.dockCancelReason=reason;
-  releaseGesture(g);if(g.activated)void g.ready.catch(()=>{}).then(()=>api.setDrag(false,g.token)).catch(()=>{});else render();
+  const animate=g.kind==="tab"&&g.activated&&reason==="escape";
+  releaseGesture(g,animate);if(g.activated)void g.ready.catch(()=>{}).then(()=>api.setDrag(false,g.token,undefined,undefined,animate)).catch(()=>{}).finally(()=>{if(animate)setTimeout(()=>clearPlaceholder(g),matchMedia("(prefers-reduced-motion: reduce)").matches?0:190);});else render();
 }
 function awaitCaptureRecovery(g,reason){
   if(gesture!==g)return;
@@ -215,13 +218,15 @@ function recoverCapture(g,event){
   return true;
 }
 function beginGesture(event){
+  if(!event.isTrusted)return;
   if(event.button===0&&!gesture){cancelledPointerId=null;suppressClickUntil=0;}
   const grip=event.target.closest("[data-dock-tab]"),handle=event.target.closest("[data-split-id]"),server=active();if(!grip&&!handle)return;
-  if(event.button!==0||gesture||working||state.busy||panel||!server){document.body.dataset.dockStartIgnored=JSON.stringify({button:event.button,gesture:Boolean(gesture),working,busy:state.busy,panel,server:Boolean(server)});return;}
+  if(event.button!==0||gesture||settling||working||state.busy||panel||!server){document.body.dataset.dockStartIgnored=JSON.stringify({button:event.button,gesture:Boolean(gesture),working,busy:state.busy,panel,server:Boolean(server)});return;}
   delete document.body.dataset.dockStartIgnored;
   const split=handle?server.geometry.splitters.find(item=>item.id===handle.dataset.splitId):null;if(handle&&!split)return;
   event.preventDefault();
   const g={kind:grip?"tab":"split",token:crypto.randomUUID(),width:innerWidth,height:innerHeight,serverId:server.id,tabId:grip?.dataset.dockTab,splitId:split?.id,pointerId:event.pointerId,x:event.clientX,y:event.clientY,moved:false,activated:false,target:null,ratio:split?.ratio,trace:[],pressOwner:grip||handle,targets:grip?captureTargets(server):null};
+  if(grip){g.sourceRow=grip.closest(".tab");const r=g.sourceRow?.getBoundingClientRect();if(!r)return;g.source={x:Math.max(0,Math.min(innerWidth-r.width,r.x)),y:Math.max(0,Math.min(innerHeight-r.height,r.y)),width:r.width,height:r.height};g.gripX=Math.max(0,Math.min(r.width,event.clientX-r.x));g.gripY=Math.max(0,Math.min(r.height,event.clientY-r.y));}
   gesture=g;delete document.body.dataset.dockCancelReason;document.body.dataset.dockToken=g.token;
   // Pending press is not a drag. Capture locally so a real release cannot
   // become a second synthesized click. No native IPC, views, or chrome change.
@@ -231,6 +236,7 @@ function beginGesture(event){
 }
 function activateGesture(g){
   if(g.activated)return;g.activated=true;g.moved=true;
+  if(g.sourceRow)g.sourceRow.dataset.dragPlaceholder=g.token;
   document.body.classList.add(g.kind==="tab"?"dock-dragging":"dock-resizing");if(g.kind==="split")document.body.dataset.resizeAxis=active()?.geometry?.splitters.find(item=>item.id===g.splitId)?.axis||"x";
   const region=getComputedStyle($("title-drag-space")).getPropertyValue("-webkit-app-region");
   try{document.body.setPointerCapture(g.pointerId);}catch{}
@@ -241,7 +247,16 @@ function activateGesture(g){
 }
 function updateGestureTarget(g,event){
   if(!g.activated){if(Math.hypot(event.clientX-g.x,event.clientY-g.y)<=5)return true;activateGesture(g);}
-  if(g.kind==="tab"){g.target=tabTarget(event.clientX,event.clientY);showPreview(g.target?.kind==="insert"?g.target:null);scheduleTabPreview(g);return true;}
+  if(g.kind==="tab"){
+    g.target=tabTarget(event.clientX,event.clientY);
+    if(g.target?.placement==="center"){
+      const group=g.targets.geometry.groups.find(x=>x.id===g.target.group),at=group?.tabs.indexOf(g.tabId)??-1;
+      if(at>=0&&(g.target.index>at?g.target.index-1:g.target.index)===at)g.target=null;
+    }
+    const current=g.sourceRow?.getBoundingClientRect();if(current)g.source={x:Math.max(0,Math.min(innerWidth-current.width,current.x)),y:Math.max(0,Math.min(innerHeight-current.height,current.y)),width:current.width,height:current.height};
+    g.visual={source:g.source,x:event.clientX,y:event.clientY,gripX:g.gripX,gripY:g.gripY,kind:g.target?.kind||"none",indicator:g.target?.kind==="insert"?g.target.rect:null};
+    showPreview(g.target?.kind==="insert"&&!g.target.blocked?g.target:null);scheduleTabPreview(g);return true;
+  }
   const geometry=active()?.geometry,split=geometry?.splitters.find(item=>item.id===g.splitId);if(!split){cancelGesture("split-removed");return false;}
   const horizontal=split.axis==="x",r=split.container,gap=geometry.gap,extent=(horizontal?r.width:r.height)-gap;
   g.ratio=Math.max(split.minRatio,Math.min(split.maxRatio,((horizontal?event.clientX-r.x:event.clientY-r.y)-gap/2)/extent));
@@ -250,9 +265,11 @@ function updateGestureTarget(g,event){
 }
 function scheduleTabPreview(g){
   if(g.previewTask||gesture!==g)return;
-  const target=g.target&&!g.target.blocked?g.target:null,key=target?JSON.stringify([target.group,target.placement,target.index]):"";
+  const target=g.target&&!g.target.blocked?g.target:null,visual=g.visual?{...g.visual,kind:target?.kind||"none",indicator:target?.kind==="insert"?target.rect:null}:null;
+  if(!visual)return;
+  const key=JSON.stringify([target?.group,target?.placement,target?.index,visual]);
   if(g.previewKey===key)return;g.previewKey=key;
-  g.previewTask=g.ready.then(()=>{if(gesture===g)return api.previewTab(g.token,target?.group??null,target?.placement,target?.index);})
+  g.previewTask=g.ready.then(()=>{if(gesture===g)return api.previewTab(g.token,target?.group??null,target?.placement,target?.index,visual);})
     .catch(()=>{if(gesture===g)cancelGesture("preview-failed");})
     .finally(()=>{g.previewTask=null;if(gesture===g)scheduleTabPreview(g);});
 }
@@ -266,12 +283,12 @@ function schedulePreview(g){
     .finally(()=>{g.previewTask=null;if(gesture===g&&g.ratio!==ratio)schedulePreview(g);});
 }
 function moveGesture(event){
-  const g=gesture;if(!g||event.pointerId!==g.pointerId)return;event.preventDefault();
+  const g=gesture;if(!g||!event.isTrusted||event.pointerId!==g.pointerId)return;event.preventDefault();
   if(!recoverCapture(g,event))return;
   updateGestureTarget(g,event);
 }
 async function finishGesture(event){
-  const g=gesture;if(!g||event.pointerId!==g.pointerId)return;event.preventDefault();
+  const g=gesture;if(!g||!event.isTrusted||event.pointerId!==g.pointerId)return;event.preventDefault();
   // Only release at the real final pointer coordinates can commit a drop.
   // Never reuse a stale preview after temporary loss of capture.
   if(!g.activated){
@@ -288,7 +305,9 @@ async function finishGesture(event){
     if(Math.hypot(event.clientX-g.x,event.clientY-g.y)>5){cancelGesture("startup-released");return;}
   }else if(!updateGestureTarget(g,event))return;
   traceGesture(g,"finish",{x:event.clientX,y:event.clientY});
-  gesture=null;releaseGesture(g);suppressClickUntil=performance.now()+150;setWorking(true);
+  if(g.kind==="tab")settling=g;
+  let returning=g.kind==="tab"&&(!g.target||g.target.blocked);
+  gesture=null;releaseGesture(g,g.kind==="tab");suppressClickUntil=performance.now()+150;setWorking(true);
   try{
     await g.ready;
     // Do not let a queued preview overtake the committed release coordinate.
@@ -296,7 +315,11 @@ async function finishGesture(event){
     if((await api.getState()).dragToken!==g.token)return;
     if(g.kind==="tab"&&g.moved&&g.target&&!g.target.blocked)await api.moveTab(g.serverId,g.tabId,g.target.group,g.target.placement,g.target.index,g.token);
     else if(g.kind==="split"&&g.moved)await api.resizeSplit(g.serverId,g.splitId,g.ratio,g.token);
-  }catch(error){showMessage(human(error));}finally{await api.setDrag(false,g.token).catch(()=>{});setWorking(false);}
+  }catch(error){returning=g.kind==="tab";showMessage(human(error));}finally{
+    await api.setDrag(false,g.token,undefined,undefined,returning).catch(()=>{});
+    if(returning&&!matchMedia("(prefers-reduced-motion: reduce)").matches)await new Promise(resolve=>setTimeout(resolve,190));
+    if(settling===g)settling=null;clearPlaceholder(g);setWorking(false);render();
+  }
 
 }
 api.onDragInput((token,input)=>{
@@ -371,8 +394,9 @@ api.onState(value=>{
   state=value;
   if(gesture&&(value.prepareFocus||value.busy||value.activeServerId!==gesture.serverId||(gesture.confirmed&&value.dragToken!==gesture.token)))cancelGesture("native-ended");
   if(gesture&&value.dragToken===gesture.token)gesture.confirmed=true;
+  if(settling)return;
   if(!gesture)render();
-  else if(gesture.activated&&value.dragToken===gesture.token){if(gesture.kind==="split")renderDock(active());else render();}
+  else if(gesture.activated&&value.dragToken===gesture.token){if(gesture.kind==="split")renderDock(active());else updateTabBadges(active());}
 });
 $("app-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="app"?null:"app")));
 $("server-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="servers"&&active()?null:"servers")));

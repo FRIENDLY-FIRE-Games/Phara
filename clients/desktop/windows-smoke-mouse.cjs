@@ -24,7 +24,7 @@ async function createFixtureMouse(app,profile,executable){
   try{await expect("READY",null,12000);}catch(error){await close();throw error;}
   console.log("Using actual Win32 mouse input in the owned hosted fixture window (no CDP drag/OS hover mismatch)");
   return {async move(x,y,{steps=1}={}){assert.ok(Number.isFinite(x)&&Number.isFinite(y)&&Number.isInteger(steps)&&steps>=1&&steps<=50);const from=last||{x,y},points=Array.from({length:steps},(_,i)=>({x:from.x+(x-from.x)*(i+1)/steps,y:from.y+(y-from.y)*(i+1)/steps}));
-    const coords=await app.evaluate(({BrowserWindow,screen},points)=>{const w=BrowserWindow.getAllWindows()[0],b=w.getContentBounds();if(w.webContents.getZoomFactor()!==1)throw Error("unexpected fixture zoom");return points.map(p=>{if(p.x<0||p.y<0||p.x>=b.width||p.y>=b.height)throw Error("fixture coordinate out of bounds");return screen.dipToScreenPoint({x:Math.round(b.x+p.x),y:Math.round(b.y+p.y)});});},points);
+    const coords=await app.evaluate(({BrowserWindow,screen},points)=>{const w=BrowserWindow.getAllWindows().find(win=>win.webContents.getURL()==="phara-shell://app/shell.html"),b=w.getContentBounds();if(w.webContents.getZoomFactor()!==1)throw Error("unexpected fixture zoom");return points.map(p=>{if(p.x<0||p.y<0||p.x>=b.width||p.y>=b.height)throw Error("fixture coordinate out of bounds");return screen.dipToScreenPoint({x:Math.round(b.x+p.x),y:Math.round(b.y+p.y)});});},points);
     for(const point of coords)await expect("OK",`move ${point.x} ${point.y}`);last={x,y};},down:()=>expect("OK","down"),up:()=>expect("OK","up"),close};
 }
 module.exports={hostedWindows,verifyFixtureLineage,createFixtureMouse};
