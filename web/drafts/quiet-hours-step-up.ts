@@ -72,3 +72,11 @@ export function makeDraftQuietFixtureTransport(account:number):DraftQuietTranspo
  if(location.origin!=="https://quiet-step-up-fixture.invalid"||!Number.isSafeInteger(account)||account<=0)throw Error("isolated fixture only");
  return (operation,body,signal)=>fetch(`/api/auth/admin/draft/quiet-hours-mandatory/${operation}`,{method:"POST",credentials:"same-origin",mode:"same-origin",redirect:"error",cache:"no-store",headers:{"Content-Type":"application/json","X-Phara-Account":String(account)},body:JSON.stringify(body),signal});
 }
+
+// Actual connected GitHub-hosted fixture only. The marker is a static test
+// asset, not authority; all actual authorization remains in the owner handler.
+// This helper cannot be reached by any ordinary app build or public origin.
+export function makeDraftQuietConnectedFixtureTransport(account:number):DraftQuietTransport{
+ if(location.protocol!=="http:"||location.hostname!=="127.0.0.1"||!/^\d+$/.test(location.port)||Number(location.port)<1024||document.querySelector('meta[name="phara-quiet-connected-fixture"]')?.getAttribute("content")!=="synthetic"||!Number.isSafeInteger(account)||account<=0)throw Error("isolated connected fixture only");
+ return (operation,body,signal)=>fetch(`/api/auth/admin/draft/quiet-hours-mandatory/${operation}`,{method:"POST",credentials:"same-origin",mode:"same-origin",redirect:"error",cache:"no-store",headers:{"Content-Type":"application/json","X-Phara-Account":String(account)},body:JSON.stringify(body),signal});
+}
