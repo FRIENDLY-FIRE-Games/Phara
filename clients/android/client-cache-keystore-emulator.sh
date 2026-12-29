@@ -13,6 +13,9 @@ test "$(uname -m)" = x86_64
 grep -qx 'ID=ubuntu' /etc/os-release
 apk=${1:?Missing synthetic app APK}
 test_apk=${2:?Missing synthetic instrumentation APK}
+cold_apk=${3:?Missing isolated cold packaged APK}
+cold_id=games.friendlyfire.phara.coldpackagedfixture
+cold_runner=games.friendlyfire.phara.ColdPackagedFixtureRunner
 app_id=games.friendlyfire.phara.cachefixture
 test_id=$app_id.test
 runner=games.friendlyfire.phara.AndroidCacheFixtureRunner
@@ -33,6 +36,11 @@ phase=manifest-xml
 echo "Android cache API $api: signed APK manifest identity and instrumentation"
 # Official SDK XML manifest, not optional aapt badging lines or attribute order.
 python3 -B "$script_dir/client_cache_manifest.py" "$apkanalyzer" "$apk" "$test_apk"
+phase=cold-package-signature
+test -f "$cold_apk"; test ! -L "$cold_apk"
+"$apksigner" verify --verbose "$cold_apk"
+python3 -B "$script_dir/cold-packaged/check-apk.py" "$apkanalyzer" "$cold_apk" fixture
+cold_sha=$(sha256sum "$cold_apk" | cut -d' ' -f1)
 phase=kvm-guard
 echo "Android cache API $api: isolated KVM guard"
 # Exact KVM character device only; never chmod or open access for others.
@@ -122,7 +130,7 @@ boot; check_emulator
 phase=fixture-install
 echo "Android cache API $api: exact synthetic package install"
 packages=$(adb -s "$serial" shell pm list packages | tr -d '\r')
-for package in "$app_id" "$test_id"; do
+for package in "$app_id" "$test_id" "$cold_id"; do
   if grep -Fxq "package:$package" <<< "$packages"; then echo 'Fixture package already exists' >&2; exit 1; fi
 done
 check_emulator
@@ -163,6 +171,30 @@ if [[ ${PHARA_CACHE_LIVE_RECEIPT_ACCEPTANCE:-} == true ]]; then
   PHARA_TEST_PRIVATE_LIVE_ANDROID=1 bash "$script_dir/../../deploy/load/client-cache-proof-fixture.sh"
   check_emulator
 fi
+phase=cold-packaged-install
+check_emulator
+timeout 90 adb -s "$serial" install "$cold_apk"
+installed_path=$(adb -s "$serial" shell pm path "$cold_id" | tr -d '\r')
+[[ "$installed_path" =~ ^package:/data/app/[^[:space:]]+/base\.apk$ ]]
+adb -s "$serial" pull "${installed_path#package:}" "$work/cold-installed.apk" >/dev/null
+test "$(sha256sum "$work/cold-installed.apk" | cut -d' ' -f1)" = "$cold_sha"
+"$apksigner" verify --verbose "$work/cold-installed.apk"
+echo "PASS signed exact installed fixture APK SHA256"
+for cold_phase in write read; do
+  phase=cold-packaged-$cold_phase
+  check_emulator
+  timeout 120 adb -s "$serial" shell am instrument -w -e isolated 1 -e api "$api" -e phase "$cold_phase" "$cold_id/$cold_runner" | tr -d '\r' | tee "$work/cold-$cold_phase.log"
+  grep -Fxq "INSTRUMENTATION_RESULT: cold-packaged-android=PASS-$cold_phase" "$work/cold-$cold_phase.log"
+  grep -Fxq "INSTRUMENTATION_RESULT: cold-packaged-api=$api" "$work/cold-$cold_phase.log"
+  grep -Fxq 'INSTRUMENTATION_CODE: -1' "$work/cold-$cold_phase.log"
+  adb -s "$serial" shell am force-stop "$cold_id"
+  adb -s "$serial" shell "if pidof '$cold_id' >/dev/null; then exit 1; else exit 0; fi"
+done
+cold_write=$(sed -n 's/^INSTRUMENTATION_RESULT: cold-packaged-pid=//p' "$work/cold-write.log")
+cold_read=$(sed -n 's/^INSTRUMENTATION_RESULT: cold-packaged-pid=//p' "$work/cold-read.log")
+[[ "$cold_write" =~ ^[1-9][0-9]*$ && "$cold_read" =~ ^[1-9][0-9]*$ && "$cold_write" != "$cold_read" ]]
+adb -s "$serial" uninstall "$cold_id"
+echo "PASS installed Android cold fixture API $api: exact signed APK, distinct processes, actual Keystore and local WebView denial; synthetic witness only"
 adb -s "$serial" uninstall "$test_id"
 adb -s "$serial" uninstall "$app_id"
 echo "PASS actual Android Keystore UI metadata vault schema 2 API $api: separate processes, atomic replacement, tamper rejection and purge."
