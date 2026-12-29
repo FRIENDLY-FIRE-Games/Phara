@@ -113,20 +113,13 @@ func (s *Service) draftQuietStepUpHandler(apply bool) http.HandlerFunc {
 			if e := tx.QueryRow(ctx, `SELECT server_scope::text FROM phara_platform_config WHERE singleton FOR SHARE`).Scan(&scope); e != nil {
 				return e
 			}
-			var id, epoch, last int64
-			var email string
-			var stored, encrypted []byte
-			var admin, locked bool
-			var expires time.Time
 			sessionHash := hashToken(s.cookieToken(r, "phara_session"))
-			now := s.now().UTC()
-			e := tx.QueryRow(ctx, `SELECT a.id,a.email,a.password_hash,a.totp_secret,a.last_totp_step,a.is_first_admin AND w.mfa_verified,w.platform_session_epoch,w.expires_at,COALESCE(a.failed_attempts>=5 AND a.attempts_reset_at>$3,false) FROM phara_accounts a JOIN phara_web_sessions w ON w.account_id=a.id WHERE a.id=$1 AND w.token_hash=$2 AND w.expires_at>$3 AND a.activated_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id) FOR UPDATE OF a FOR SHARE OF w`, actor.ID, sessionHash, now).Scan(&id, &email, &stored, &encrypted, &last, &admin, &epoch, &expires, &locked)
+			identity, e := s.draftLockFreshIdentity(ctx, tx, actor.ID, sessionHash, apply)
 			if e != nil {
 				return e
 			}
-			if !admin {
-				return draftQuietAdminDenied
-			}
+			id, epoch, expires := identity.id, identity.epoch, identity.expires
+			now := s.now().UTC()
 			// Same lock order as owner permit and policy writers. At apply, this
 			// exclusive singleton lock serializes with already-in-flight consumes.
 			var current draftQuietPolicy
@@ -182,58 +175,32 @@ func (s *Service) draftQuietStepUpHandler(apply bool) http.HandlerFunc {
 			if actionScope != scope || owner != id || !bytes.Equal(actionSession, sessionHash) || actionEpoch != epoch || purpose != draftMandatoryQuietPurpose || !bytes.Equal(actionDigest, digest[:]) || state != "prepared" || now.Before(issued) || !now.Before(deadline) || deadline.Sub(issued) > draftCriticalStepUpTTL {
 				return nil
 			}
-			deny := func(count bool) error {
-				status = 401
-				if count {
-					if e := recordFailedAttempt(ctx, tx, id, now); e != nil {
-						return e
-					}
+			outcome, e := s.draftFreshVerifyAndApply(ctx, tx, identity, purpose, password, code, issued, deadline, func(_ time.Time) error {
+				marked, e := tx.Exec(ctx, `UPDATE phara_draft_quiet_step_up_actions SET state='consumed' WHERE challenge_hash=$1 AND state='prepared'`, hashToken(handle))
+				if e != nil {
+					return e
 				}
-				return recordAudit(ctx, tx, now, auditEvent{actor: id, action: draftQuietStepAudit, origin: "web", denied: true})
-			}
-			if locked {
-				_ = matchesPassword(s.dummyPassword, password)
-				return deny(false)
-			}
-			if !matchesPassword(stored, password) {
-				return deny(true)
-			}
-			now = s.now().UTC()
-			if now.Before(issued) || !now.Before(deadline) || !expires.After(now) {
+				if marked.RowsAffected() != 1 {
+					return draftQuietConflict
+				}
+				change, e := tx.Exec(ctx, `UPDATE phara_draft_notification_quiet_policy SET version=version+1,mandatory=$1,enabled=$2,zone=$3,start_minute=$4,end_minute=$5 WHERE singleton AND version=$6 AND mandatory=$7`, intent.Mandatory, intent.Schedule.Enabled, intent.Schedule.Zone, intent.Schedule.Start, intent.Schedule.End, intent.ExpectedVersion, intent.ExpectedMandatory)
+				if e != nil {
+					return e
+				}
+				if change.RowsAffected() != 1 {
+					return draftQuietConflict
+				}
 				return nil
-			}
-			secret, e := s.secrets.Open(nil, nil, encrypted, []byte(email))
+			})
 			if e != nil {
 				return e
 			}
-			step, valid := matchTOTP(secret, code, now, last)
-			if !valid {
-				return deny(true)
+			switch outcome {
+			case draftFreshDenied:
+				status = 401
+			case draftFreshAppliedInTransaction:
+				status = 204
 			}
-			// No accepted proof escapes. Replay watermark, action consumption,
-			// mandatory policy CAS and metadata-only audit commit together. On
-			// transaction failure nothing is authorized/applied or exposed.
-			if _, e = tx.Exec(ctx, `UPDATE phara_accounts SET last_totp_step=$2,failed_attempts=0,attempts_reset_at=NULL WHERE id=$1`, id, step); e != nil {
-				return e
-			}
-			marked, e := tx.Exec(ctx, `UPDATE phara_draft_quiet_step_up_actions SET state='consumed' WHERE challenge_hash=$1 AND state='prepared'`, hashToken(handle))
-			if e != nil {
-				return e
-			}
-			if marked.RowsAffected() != 1 {
-				return draftQuietConflict
-			}
-			change, e := tx.Exec(ctx, `UPDATE phara_draft_notification_quiet_policy SET version=version+1,mandatory=$1,enabled=$2,zone=$3,start_minute=$4,end_minute=$5 WHERE singleton AND version=$6 AND mandatory=$7`, intent.Mandatory, intent.Schedule.Enabled, intent.Schedule.Zone, intent.Schedule.Start, intent.Schedule.End, intent.ExpectedVersion, intent.ExpectedMandatory)
-			if e != nil {
-				return e
-			}
-			if change.RowsAffected() != 1 {
-				return draftQuietConflict
-			}
-			if e = recordAudit(ctx, tx, now, auditEvent{actor: id, action: draftQuietStepAudit, origin: "web"}); e != nil {
-				return e
-			}
-			status = 204
 			return nil
 		})
 		if errors.Is(e, pgx.ErrNoRows) {

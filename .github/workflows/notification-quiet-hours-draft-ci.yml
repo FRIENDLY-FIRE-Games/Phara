@@ -11,6 +11,7 @@ on:
       - 'internal/auth/draft_quiet_hours_projection_test.go'
       - 'internal/auth/draft_quiet_owner_linearization_test.go'
       - 'internal/auth/draft_quiet_fresh_step_up_test.go'
+      - 'internal/auth/draft_fresh_verifier_boundary_test.go'
       - 'docs/drafts-notification-quiet-hours-step-up.sql'
       - 'docs/drafts-notification-quiet-hours-reservation.sql'
       - 'internal/auth/draft_quiet_dispatch*_test.go'
