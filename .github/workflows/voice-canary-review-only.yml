@@ -1,0 +1,25 @@
+name: Focused voice canary review only
+on:
+  push:
+    branches: [integration/voice-canary-acl-review-2026-12-29]
+permissions:
+  contents: read
+jobs:
+  isolated-canary:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/integration/voice-canary-acl-review-2026-12-29'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Pinned synthetic voice canary grant and private HTTP revocation
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test -z "${DOCKER_HOST:-}" || test "$DOCKER_HOST" = unix:///var/run/docker.sock
+          docker context inspect default --format '{{.Endpoints.docker.Host}}' | grep -Fx unix:///var/run/docker.sock
+          docker run --rm --cap-drop=ALL --security-opt no-new-privileges \
+            -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+            golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e \
+            sh -ec 'go test -race -count=1 -v -run "^TestVoiceCanaryReview" ./internal/messenger && go test -count=1 -v -run "^TestVoice(ScopedJoinAndSignal|CapacityHeartbeatLeaveAndRevocationFailure|PrivateRoomServiceSyntheticHTTP)" ./internal/messenger'
