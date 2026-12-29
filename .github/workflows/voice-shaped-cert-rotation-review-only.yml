@@ -1,0 +1,21 @@
+name: Focused shaped voice template and cert rotation review
+on:
+  push:
+    branches: [integration/voice-shaped-cert-rotation-review-2026-12-29]
+permissions:
+  contents: read
+jobs:
+  isolated-shape-rotation:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/integration/voice-shaped-cert-rotation-review-2026-12-29'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Exact template and isolated topology unit tests
+        run: node --test deploy/load/messenger-voice-shaped-render.test.mjs deploy/load/messenger-voice-shaped-topology.test.mjs
+      - name: Pinned parser, isolated real SNI and synthetic certificate rotation
+        env:
+          PHARA_SHAPE_FIXTURE: '1'
+        run: bash deploy/load/messenger-voice-shaped-fixture.sh
