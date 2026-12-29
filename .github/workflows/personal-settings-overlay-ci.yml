@@ -22,6 +22,9 @@ on:
       - 'web/src/messenger/messenger.css'
       - 'deploy/load/live-settings-cross-service.mjs'
       - 'web/personal-settings-*'
+      - 'web/drafts/quiet-hours-step-up.ts'
+      - 'web/drafts/tsconfig.quiet-hours-step-up.json'
+      - 'deploy/load/quiet-hours-step-up-ui.mjs'
       - 'web/package.json'
       - 'web/package-lock.json'
       - 'deploy/load/personal-settings-overlay.mjs'
@@ -62,6 +65,15 @@ jobs:
           npm --prefix deploy/load ci --no-audit --no-fund
           # Install the Chromium revision selected by the locked playwright-core package.
           npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+
+      - name: Verify draft critical-action DOM and shared overlay (synthetic transport only)
+        shell: bash
+        timeout-minutes: 3
+        env:
+          PHARA_LOCAL_SYNTHETIC: '1'
+        run: |
+          node web/node_modules/typescript/bin/tsc --project web/drafts/tsconfig.quiet-hours-step-up.json
+          node deploy/load/quiet-hours-step-up-ui.mjs
 
       - name: Verify real compiled overlay with isolated synthetic state
         shell: bash
