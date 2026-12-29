@@ -139,6 +139,35 @@ def dismiss_keyboard():
     if "mInputShown=true" in adb("shell","dumpsys","input_method"): adb("shell","input","keyevent","4")
 
 
+def verify_guest_reverse(name, port):
+    # adb reverse --list proves configuration, not a TCP connection from the
+    # guest. Send a fixed NON-TLS marker over the exact synthetic route; it
+    # must reach the listener but never produce an HTTP acceptance record.
+    if (name, port) not in tuple(zip(("Alpha", "Beta"), PORTS)):
+        raise RuntimeError("unexpected synthetic reverse route")
+    with LOCK: baseline, requests = len(TRANSPORT), len(RECORDS)
+    try:
+        adb("shell", f"printf PHARA_TCP_CHECK | toybox nc -w 2 127.0.0.1 {port}", timeout=8)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        # The listener intentionally rejects this non-TLS marker. Actual TCP
+        # arrival is the proof; do not rely on nc's exit status or output.
+        pass
+    def arrived():
+        with LOCK:
+            return any(item == (name, "tcp") for item in TRANSPORT[baseline:])
+    wait_for(arrived, f"guest TCP reverse {name}", timeout=5)
+    with LOCK:
+        if len(RECORDS) != requests: raise RuntimeError("unexpected HTTP request during guest TCP preflight")
+    print("PASS actual guest TCP reverse:", name, flush=True)
+
+
+def verify_button(node):
+    # Stock AlertDialog positive button, not any matching label or IME action.
+    return (node.get("package") == PACKAGE and node.get("resource-id") == "android:id/button1"
+            and node.get("class") == "android.widget.Button" and node.get("enabled") == "true"
+            and node.get("clickable") == "true" and text_is("Проверить")(node))
+
+
 def probe_ui_state():
     # Report only fixed synthetic UI predicates, not arbitrary text or screenshots.
     visible=nodes()
@@ -151,7 +180,30 @@ def probe_ui_state():
         ("probe-rejected", "Не удалось подтвердить HTTPS-сервер Phara. Проверьте адрес и сеть.")
     ]
     # EditText accessibility errors may appear in its error attribute.
-    return [label for label,text in messages if any(text_is(text)(node) or text==node.get("error") for node in visible)]
+    states = [label for label,text in messages if any(text_is(text)(node) or text==node.get("error") for node in visible)]
+    if any(verify_button(node) for node in visible): states.append("exact-positive-enabled")
+    if any(node.get("package")==PACKAGE and node.get("class")=="android.widget.EditText" and node.get("focused")=="true" for node in visible): states.append("address-focused")
+    return states
+
+
+def wait_probe_dispatch(name, baseline):
+    # Native promptServer dismisses the dialog synchronously BEFORE calling
+    # probeNew. A retained positive button cannot prove a network/TLS failure.
+    # UIAutomator does not always expose EditText.setError's transient popup.
+    deadline=time.monotonic()+8
+    state=["ui-unavailable"]
+    while time.monotonic()<deadline:
+        try: state=probe_ui_state()
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+            time.sleep(.25); continue
+        for label in ("unsupported-webview", "invalid-origin", "legacy-cleanup", "probe-rejected"):
+            if label in state: raise RuntimeError("Android probe dispatch rejected: "+label)
+        with LOCK: reached=any(item==(name,"tcp") for item in TRANSPORT[baseline:])
+        if reached or "confirmed" in state: return
+        time.sleep(.25)
+    print("Android probe dispatch retained:",name,"ui",state,flush=True)
+    if "probe-dialog" in state: raise RuntimeError("Android verify dialog did not dismiss; native action or pre-network guard (check WebView isolation support)")
+    raise RuntimeError("Android probe dispatch unproven: neither guest TCP nor explicit confirmation observed")
 
 
 def wait_server_probe(name, baseline):
@@ -175,14 +227,8 @@ def add_server(name,port,first):
     dismiss_keyboard()
     find(lambda n:n.get("class")=="android.widget.EditText" and n.get("text")==address,"exact server address entered")
     with LOCK: baseline=len(TRANSPORT)
-    tap(find(text_is("Проверить"),"verify server"))
-    # A provider without isolated profiles refuses the address before any TLS connection.
-    try: states=probe_ui_state()
-    except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError): states=[]
-    if "unsupported-webview" in states:
-        raise RuntimeError("installed Android WebView does not support isolated profiles; acceptance blocked")
-    if "invalid-origin" in states:
-        raise RuntimeError("installed client rejected exact synthetic origin")
+    tap(find(verify_button,"exact enabled native verify button"))
+    wait_probe_dispatch(name,baseline)
     wait_server_probe(name,baseline)
     tap(find(text_is("Подключиться"),"confirmed server"))
     wait_for(lambda:record(name,"/api/auth/session",authenticated=False),"unauthenticated bundled UI")
@@ -218,7 +264,8 @@ def main():
             adb("reverse",f"tcp:{port}",f"tcp:{port}")
         mappings={tuple(line.split()[-2:]) for line in adb("reverse","--list").splitlines() if line.strip()}
         assert mappings=={(f"tcp:{port}",f"tcp:{port}") for port in PORTS},"unexpected fixture reverse mapping"
-        print("PASS exact loopback TLS listener chain and adb reverse routes",flush=True)
+        print("PASS exact loopback TLS listener chain and adb reverse mappings",flush=True)
+        for name,port in zip(("Alpha","Beta"),PORTS): verify_guest_reverse(name,port)
         adb("shell","am","start","-W","-n",PACKAGE+"/.MainActivity")
         add_server("Alpha",PORTS[0],True);login("Alpha")
         add_server("Beta",PORTS[1],False);login("Beta")

@@ -75,3 +75,14 @@ test("native acceptance fixture edits trigger release catalog policy and mocked 
  for(const fixture of ["clients/desktop/api-only-smoke.cjs","clients/desktop/fixture-windows-trust.cjs","clients/desktop/fixture-windows-trust.test.cjs","clients/android/rehearsal-device-smoke.py","clients/android/rehearsal-emulator.sh"]) assert.ok(trigger.includes("'"+fixture+"'"),fixture);
  assert.match(job("test-catalog","prepare"),/node --test[^\n]*clients\/desktop\/fixture-windows-trust\.test\.cjs/);
 });
+
+test("API33 diagnostic uses hosted PR, exact APK identity and fail-closed dispatch only",()=>{
+ const diag=read(".github/workflows/android-api33-diagnostic-ci.yml"),driver=read("clients/android/rehearsal-api33-pr.sh"),device=read("clients/android/rehearsal-device-smoke.py");
+ assert.match(diag,/pull_request:/);assert.match(diag,/contents: read/);assert.match(diag,/persist-credentials: false/);assert.match(diag,/runs-on: ubuntu-24\.04/);
+ assert.doesNotMatch(diag,/workflow_dispatch:|pull_request_target:|secrets\.|upload-artifact|environment:/);
+ assert.match(driver,/RUNNER_ENVIRONMENT:-.*github-hosted/);assert.match(driver,/GITHUB_EVENT_NAME:-.*pull_request/);
+ assert.match(driver,/test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/);assert.match(driver,/Signer #1 certificate SHA-256 digest/);
+ assert.match(driver,/APK_SHA=\$\(sha256sum "\$apk"/);assert.match(driver,/rehearsal-probe-diagnostics-test\.py/);
+ assert.match(device,/getprop", "ro\.build\.version\.sdk"\) != "33"/);assert.match(device,/if reached or "confirmed" in state: return/);
+ assert.match(device,/dispatch unproven/);assert.doesNotMatch(device,/if reached or "probe-dialog" not in state/);
+});

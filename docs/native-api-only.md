@@ -165,3 +165,26 @@ must never be reported as a successful installed-device test.
   WebView/device integration, real servers and production migration have not yet
   been verified. The release packaging is opt-in only; no server or repository variable is changed. This is a safe staged engineering change, not a
   claim of complete migration or of public repository readiness.
+
+### Independent API33 diagnostic (not a migration gate)
+
+The 27 Dec hosted API33 attempt (run 52091755502, job 161074110561) verified the
+synthetic CA file, its permissions/SELinux label and listener chain, but the
+Alpha add-server dialog remained open, with zero guest TCP observations. The
+observed official provider was WebView 109.0.5414.123. This is not a proven
+TLS failure: `MainActivity.promptServer` can reject arbitrary server origins
+before dispatch when the current WebView cannot isolate profiles. The API35
+provider capability pass in PR #140 is separate; its API35 signed rehearsal
+stopped before CA installation because the active Conscrypt APEX trust store
+was nonempty. Neither observation establishes real signed native login.
+
+The dedicated API33 PR-only diagnostic uses the exact release-built, disposable
+signed APK, existing hosted emulator CA fixture and no production credentials.
+It checks a real guest TCP reverse connection before the native UI action,
+locates the exact positive dialog button, and requires either observed TCP or
+explicit confirmation before declaring dispatch. Empty/unavailable accessibility
+state is not dispatch evidence. The test reports bounded pre-network guard,
+transport or TLS failures separately. A failure remains a failure; even a green
+API33 run does not resolve API35, Windows #158, or the real signed-device gate.
+No device trust settings, application TLS rules, production modes or release
+publication are changed. This candidate may be evaluated independently of #140.
