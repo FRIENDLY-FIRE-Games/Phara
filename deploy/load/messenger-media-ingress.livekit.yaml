@@ -1,0 +1,25 @@
+# TEST ONLY. No public signalling or TURN UDP.
+port: 7880
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+  node_ip: 10.77.91.3
+room:
+  auto_create: false
+  max_participants: 2
+turn:
+  enabled: true
+  tls_port: 5349
+  domain: turn.fixture.invalid
+  cert_file: /fixture/turn.crt
+  key_file: /fixture/turn.key
+  bind_addresses: [10.77.91.3]
+  relay_range_start: 40000
+  relay_range_end: 40063
+  proxy_protocol: true
+  proxy_protocol_trusted_cidrs: [10.77.91.2/32]
+keys:
+  fixture: REPLACE_SECRET
+logging:
+  level: warn
