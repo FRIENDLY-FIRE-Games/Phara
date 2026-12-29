@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -24,8 +25,18 @@ func main() {
 	}
 }
 func run(ctx context.Context, args []string) error {
+	// Fixed local metadata command: no configuration, database, network or
+	// secret environment is needed. It accepts no path or other parameters.
+	if len(args) == 1 && args[0] == "attachment-space-probe" {
+		device, available, ok := messenger.AttachmentSpaceMetadata()
+		if !ok {
+			return errors.New("attachment space metadata unavailable")
+		}
+		_, err := fmt.Fprintf(os.Stdout, "%d %d\n", device, available)
+		return err
+	}
 	if len(args) != 1 || (args[0] != "migrate" && args[0] != "serve") {
-		return errors.New("usage: phara-messenger migrate | serve")
+		return errors.New("usage: phara-messenger migrate | serve | attachment-space-probe")
 	}
 	scope, err := platform.ScopeEnv()
 	if err != nil {
@@ -104,6 +115,11 @@ func run(ctx context.Context, args []string) error {
 	hub := messenger.NewMessageHub()
 	go hub.Run(ctx, db)
 	server := messenger.Server{Store: store, Identity: identity, Hub: hub, ReceiptKey: messenger.ReceiptKey(secret), PublicOrigin: publicOrigin, Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: ticketKeys, KeyNotAfter: ticketLimits}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: webhookKeys, KeyNotAfter: webhookLimits}}
+	// Uploads are opt-in only after verified independent DB/probe volume disk
+	// topology and a fresh schema-9 recovery point. Reads remain available.
+	if os.Getenv("PHARA_MESSENGER_ATTACHMENTS_ENABLED") == "true" && messenger.AttachmentDiskSpace() {
+		server.Attachments = messenger.AttachmentDiskSpace
+	}
 	// Voice is opt-in and must never prevent text service startup. The media
 	// endpoint is private; all browser signalling passes the messenger gateway.
 	if os.Getenv("PHARA_VOICE_ENABLED") == "true" {

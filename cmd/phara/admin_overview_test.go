@@ -58,7 +58,7 @@ func TestAdminOverviewAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(ctx, `INSERT INTO phara_accounts(email,activated_at,totp_secret,is_first_admin) VALUES
- ('overview-admin@example.test',now(),'',true),('private-space-owner@example.test',now(),'',false),('pending@example.test',NULL,'',false),('service@example.test',now(),'',false);
+ ('overview-admin@example.test',now()-interval '2 days','',true),('private-space-owner@example.test',now()-interval '20 days','',false),('pending@example.test',NULL,'',false),('service@example.test',now()-interval '1 day','',false);
  INSERT INTO phara_service_accounts(account_id,name) VALUES(4,'Private service');
  INSERT INTO phara_spaces(name,owner_id) VALUES('Private workspace',2);
  INSERT INTO phara_task_spaces(space_id,code) VALUES(1,'OV');
@@ -67,7 +67,10 @@ func TestAdminOverviewAPI(t *testing.T) {
  (1,1,1,'Private task one',2,false),(1,2,1,'Private task two',2,true),(1,3,1,'Private task three',2,false);
  INSERT INTO phara_task_versions(task_id,version,title,author_id,created_at,status_id,status) VALUES
  (1,1,'Private version one',2,now()-interval '2 days',1,'To Do'),(2,1,'Private version two',2,now()-interval '20 days',1,'To Do'),(3,1,'Private version three',2,now()-interval '60 days',1,'To Do');
- INSERT INTO phara_documents(space_id) VALUES(1),(1);
+ INSERT INTO phara_documents(space_id,version) VALUES(1,2),(1,1),(1,1),(1,1),(1,0);
+ INSERT INTO phara_document_versions(document_id,version,title,body,author_id,published_at) VALUES
+ (1,1,'Private document first','{}',2,now()-interval '2 days'),(1,2,'Private document latest','{}',2,now()-interval '1 day'),
+ (2,1,'Private document two','{}',2,now()-interval '20 days'),(3,1,'Private document three','{}',2,now()-interval '60 days'),(4,1,'Private older document','{}',2,now()-interval '100 days');
  INSERT INTO phara_document_images(id,document_id,uploader_id,content_type,size) VALUES(repeat('B',43),1,2,'image/png',123);
  INSERT INTO phara_task_attachment_files(id,name,size,preview) VALUES(repeat('A',43),'private.dat',200,false),(repeat('C',43),'orphan.dat',999,false);
  INSERT INTO phara_task_attachments(task_id,file_id) VALUES(1,repeat('A',43)),(2,repeat('A',43));`); err != nil {
@@ -134,11 +137,11 @@ func TestAdminOverviewAPI(t *testing.T) {
 		Value *int64
 	}
 	type snapshot struct {
-		AsOf                  time.Time
-		RowLimit              int
-		HistoryLimit          int
-		Metrics               map[string]metric
-		RetainedTaskCreations struct {
+		AsOf                                                                               time.Time
+		RowLimit                                                                           int
+		HistoryLimit                                                                       int
+		Metrics                                                                            map[string]metric
+		RetainedTaskCreations, ActiveAccountActivations, RetainedDocumentFirstPublications struct {
 			State                 string
 			Days7, Days30, Days90 *int64
 		}
@@ -160,7 +163,7 @@ func TestAdminOverviewAPI(t *testing.T) {
 		return value
 	}
 	value := decode(send(mux, adminToken, route, []string{"1"}, 200))
-	for key, want := range map[string]int64{"accounts": 3, "activeAccounts": 2, "tasks": 3, "documents": 2, "attachmentBytes": 323} {
+	for key, want := range map[string]int64{"accounts": 3, "activeAccounts": 2, "tasks": 3, "documents": 5, "attachmentBytes": 323} {
 		m := value.Metrics[key]
 		if m.State != "exact" || m.Value == nil || *m.Value != want {
 			t.Fatalf("%s aggregate: %+v", key, m)
@@ -169,6 +172,25 @@ func TestAdminOverviewAPI(t *testing.T) {
 	h := value.RetainedTaskCreations
 	if h.State != "exact" || h.Days7 == nil || *h.Days7 != 1 || *h.Days30 != 2 || *h.Days90 != 3 {
 		t.Fatal(h)
+	}
+	if h = value.ActiveAccountActivations; h.State != "exact" || h.Days7 == nil || *h.Days7 != 1 || *h.Days30 != 2 || *h.Days90 != 2 {
+		t.Fatal(h)
+	}
+	if h = value.RetainedDocumentFirstPublications; h.State != "exact" || h.Days7 == nil || *h.Days7 != 1 || *h.Days30 != 2 || *h.Days90 != 3 {
+		t.Fatal(h)
+	}
+	// Future activation metadata and missing version 1 cannot be fabricated
+	// into counts. Current totals and independent task history still work.
+	if _, err = db.Exec(ctx, `UPDATE phara_accounts SET activated_at=now()+interval '1 day' WHERE id=2;
+ DELETE FROM phara_document_versions WHERE document_id=2 AND version=1;`); err != nil {
+		t.Fatal(err)
+	}
+	value = decode(send(server(), adminToken, route, []string{"1"}, 200))
+	if value.ActiveAccountActivations.State != "unavailable" || value.ActiveAccountActivations.Days7 != nil || value.RetainedDocumentFirstPublications.State != "unavailable" || value.RetainedDocumentFirstPublications.Days7 != nil || value.RetainedTaskCreations.State != "exact" {
+		t.Fatal(value)
+	}
+	if _, err = db.Exec(ctx, `UPDATE phara_accounts SET activated_at=now()-interval '20 days' WHERE id=2;`); err != nil {
+		t.Fatal(err)
 	}
 	// A fixture exceeding the bound cannot return a truncated count as an exact
 	// one. The new synthetic service also tests a cold, uncached snapshot.
@@ -181,6 +203,12 @@ func TestAdminOverviewAPI(t *testing.T) {
 		t.Fatal(m)
 	}
 	if h = value.RetainedTaskCreations; h.State != "unavailable" || h.Days7 != nil {
+		t.Fatal(h)
+	}
+	if h = value.RetainedDocumentFirstPublications; h.State != "limit" || h.Days7 != nil {
+		t.Fatal(h)
+	}
+	if h = value.ActiveAccountActivations; h.State != "exact" || h.Days90 == nil || *h.Days90 != 2 {
 		t.Fatal(h)
 	}
 	// Revoking the actual server admin bit (not a space ACL) takes effect even

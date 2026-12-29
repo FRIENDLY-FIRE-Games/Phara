@@ -71,6 +71,7 @@ type Server struct {
 	PublicOrigin string
 	Hub          *MessageHub
 	ReceiptKey   []byte
+	Attachments  AttachmentSpace
 	Voice        *VoiceController
 	VoiceMedia   *LiveKitVoice
 	Now          func() time.Time
@@ -175,6 +176,9 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	capabilities := []string{"platform-session-v1", "webhook-v1", "channels-v1", "durable-chat-v1", "receipts-v1", "message-actions-v1"}
+	if s.Attachments != nil {
+		capabilities = append(capabilities, "message-attachments-v1", "message-images-v1")
+	}
 	if s.Voice != nil && s.VoiceMedia != nil {
 		capabilities = append(capabilities, "voice-v1", "voice-social-v1")
 	}
