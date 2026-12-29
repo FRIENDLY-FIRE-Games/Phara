@@ -91,7 +91,16 @@ finally:stop(p)
 assert epoch()=="0"
 p=start(flags[:1])
 try:
-    capabilities(cap_read);must("GET","/api/spaces/1/board/snapshot?limit=32",200);must("POST","/api/spaces/1/board/live",404,{})
+    capabilities(cap_read)
+    # Management-only ownership is not Board membership; positively prove the
+    # actual ordinary route denies it, then grant this synthetic account the
+    # exact matching domain/team editor role and verify current access.
+    raw=must("GET","/api/spaces/1/board/snapshot?limit=32",404);assert json.loads(raw)=={"error":"board"}
+    assert sql("SELECT count(*) FROM phara_space_member_access WHERE space_id=1 AND account_id=1;")=="0"
+    sql("INSERT INTO phara_teams(name) VALUES('Synthetic Board editors'); INSERT INTO phara_team_members(team_id,account_id) VALUES(1,1); INSERT INTO phara_space_domains(space_id,domain) VALUES(1,'example.test'); INSERT INTO phara_space_teams(space_id,team_id,role) VALUES(1,1,'editor');")
+    assert sql("SELECT role FROM phara_space_member_access WHERE space_id=1 AND account_id=1;")=="editor"
+    must("GET","/api/spaces/1/board/snapshot?limit=32",200);must("POST","/api/spaces/1/board/live",404,{})
+    print("PASS ordinary read route denies management-only owner and admits exact current matching team/domain membership")
 finally:stop(p)
 assert epoch()=="0"
 p=start(flags[:2])
