@@ -93,13 +93,36 @@ class Registry{
     for(const tab of server.tabs){tab.title="Вход";tab.emoji="";}
   }
   cleaned(profileId){this.state.retiredProfiles=this.state.retiredProfiles.filter(s=>s.profileId!==profileId);}
+  async writeSnapshot(snapshot,valid=()=>true){
+    const tmp=`${this.file}.${randomUUID()}.tmp`;
+    try{await fs.writeFile(tmp,snapshot,{flag:"wx",mode:0o600});if(!valid())throw Error("stale-dock");await fs.rename(tmp,this.file);}
+    finally{await fs.rm(tmp,{force:true});}
+  }
   save(){
-    // Capture only the whitelisted schema; no URL fragments, auth or page content.
-    const snapshot=JSON.stringify(sanitizeState(this.state));
+    // Snapshot when this serial operation reaches the head, not while a staged
+    // dock ACK is in flight. Otherwise a later context save can overwrite the
+    // just-acknowledged layout with a stale pre-ACK snapshot.
+    const next=this.writes.catch(()=>{}).then(()=>this.writeSnapshot(JSON.stringify(sanitizeState(this.state))));
+    this.writes=next;return next;
+  }
+  commitDockMove(server,tab,layout,valid){
     const next=this.writes.catch(()=>{}).then(async()=>{
-      const tmp=`${this.file}.${randomUUID()}.tmp`;
-      try{await fs.writeFile(tmp,snapshot,{flag:"wx",mode:0o600});await fs.rename(tmp,this.file);}
-      finally{await fs.rm(tmp,{force:true});}
+      const current=()=>valid()&&this.get(server.id)===server&&this.tab(server,tab.id)===tab&&this.state.activeServerId===server.id;
+      if(!current())throw Error("stale-dock");
+      const staged=structuredClone(this.state),target=staged.servers.find(s=>s.id===server.id),used=Date.now();
+      target.layout=structuredClone(layout);target.activeTabId=tab.id;target.lastUsed=used;
+      Dock.setActive(target.layout,tab.id);
+      await this.writeSnapshot(JSON.stringify(sanitizeState(staged)),current);
+      // A context/session invalidation can arrive after the atomic rename but
+      // before its awaited acknowledgement. Reconcile from authoritative live
+      // state in the same serial queue; never publish the stale candidate.
+      if(!current()){
+        await this.writeSnapshot(JSON.stringify(sanitizeState(this.state)));
+        throw Error("stale-dock");
+      }
+      // Publish only acknowledged order/selection; live context/title/account
+      // fields may have changed during the write and are never replaced.
+      server.layout=target.layout;server.activeTabId=tab.id;server.lastUsed=used;
     });
     this.writes=next;return next;
   }
