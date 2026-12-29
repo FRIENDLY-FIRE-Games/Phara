@@ -9,6 +9,8 @@ on:
       - 'docs/drafts-notification-quiet-hours.sql'
       - 'internal/auth/draft_notification_quiet_hours_test.go'
       - 'internal/auth/draft_quiet_hours_projection_test.go'
+      - 'internal/auth/draft_quiet_owner_linearization_test.go'
+      - 'docs/drafts-notification-quiet-hours-reservation.sql'
       - 'internal/auth/draft_quiet_dispatch*_test.go'
       - 'internal/messenger/quiet_hours_dispatch_*.go'
       - 'internal/messenger/voice_social_http.go'
@@ -82,3 +84,4 @@ jobs:
           grep -Fq 'recipient projection: actual service auth, signed scoped current session, fresh locked policy versions, minimal decision, wrong scope/recipient/revoked denied' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           grep -Fq 'restricted platform-like identity role denies account row lock; no grants widened' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           grep -Fq 'actual quiet dispatch HTTP/WS: clear + duplicate, reservation denial, dispatch policy race, timeout/malformed/foreign response, post-projection session revoke, identical sender response and unread unchanged' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          grep -Fq 'owner one-use permit: one concurrent consume, strict expiry, version/own/policy lock races, revoke denied, reader denied reservation, post-commit delivery gap remains' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
