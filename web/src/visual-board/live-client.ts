@@ -1,5 +1,5 @@
 import {StructuralBoardClient,BoardFailure,type Scope,type Transport,type Operation,type Change} from "./structural-client.js";
-import {validLabel} from "./presentation.js";
+import {validLabel,palette,type Side,type Color} from "./presentation.js";
 import {MAX_COORDINATE,MAX_OBJECTS,MIN_SCALE,MAX_SCALE,type Point,type Camera} from "./geometry.js";
 
 // Injected live HTTP adapter. No direct fetch/credentials or persistence; one
@@ -14,6 +14,8 @@ export type LiveVoting=Readonly<{ownerParticipant:number;round:number;choices:re
 export type LiveView=Readonly<{status:LiveStatus;peers:readonly LivePeer[];lease:"none"|"acquiring"|"held";participant?:number;timer?:LiveTimer;timerBusy:boolean;presenter?:LivePresenter;presenterBusy:boolean;voting?:LiveVoting;votingBusy:boolean}>;
 type DeleteOperation=Readonly<{protocol:1;boardId:string;generation:number;baseSeq:number;clientId:string;opId:string;objectId:string;expectedRevision:number;confirm:true}>;
 type LabelOperation=Readonly<{protocol:1;boardId:string;generation:number;baseSeq:number;clientId:string;opId:string;objectId:string;expectedRevision:number;label:string}>;
+export type ConnectorAnchor=Readonly<{objectId:string;side:Side;expectedRevision:number}>;
+type ConnectorOperation=Readonly<{protocol:1;boardId:string;generation:number;baseSeq:number;clientId:string;opId:string;lineId:string;fromObjectId:string;fromSide:Side;fromExpectedRevision:number;toObjectId:string;toSide:Side;toExpectedRevision:number;color:Color;arrow:boolean}>;
 type Grant={fence:number;targets:readonly string[];deadline:number;epoch:number};
 const uuid=(v:unknown):v is string=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v)&&v!=="00000000-0000-0000-0000-000000000000";
 const number=(v:unknown,min:number):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=min;
@@ -48,9 +50,9 @@ export class LiveBoardClient{
  private active?:Grant;private acquiring=false;private leaseEpoch=0;private connectionEpoch=0;private stopped=false;private running=false;
  private seq=0;private presenceSeq=0;private desired:{cursor?:Point;selected:readonly string[]}={selected:[]};private dirty=true;private lastPresence=0;
  private readonly life=new AbortController();private tail:Promise<unknown>=Promise.resolve();private queued=0;private lastSent=-Infinity;private timer?:ReturnType<typeof setInterval>;
- private applying=false;private retrying=false;private creating=false;private labelPending?:LabelOperation;private labelOutcome:"idle"|"pending"|"uncertain"|"conflict"|"saved"="idle";private readonly newCommandID:()=>string;private deletePending?:DeleteOperation;private deleteOutcome:"idle"|"pending"|"uncertain"|"conflict"|"saved"="idle";private nextReconcile=0;
+ private applying=false;private retrying=false;private creating=false;private labelPending?:LabelOperation;private labelOutcome:"idle"|"pending"|"uncertain"|"conflict"|"saved"="idle";private readonly newCommandID:()=>string;private deletePending?:DeleteOperation;private deleteOutcome:"idle"|"pending"|"uncertain"|"conflict"|"saved"="idle";private connectorPending?:ConnectorOperation;private connectorOutcome:"idle"|"pending"|"uncertain"|"conflict"|"saved"="idle";private nextReconcile=0;
  private readonly listeners=new Set<(v:LiveView)=>void>();
- constructor(readonly scope:Scope,read:Transport["read"],private readonly transport:LiveTransport,newID:()=>string=()=>crypto.randomUUID(),pageSize=200,private readonly now=()=>performance.now(),private readonly reconcile=false,readonly supportsRootCreate=false,readonly supportsRootLabel=false,readonly supportsRootDelete=false){
+ constructor(readonly scope:Scope,read:Transport["read"],private readonly transport:LiveTransport,newID:()=>string=()=>crypto.randomUUID(),pageSize=200,private readonly now=()=>performance.now(),private readonly reconcile=false,readonly supportsRootCreate=false,readonly supportsRootLabel=false,readonly supportsRootDelete=false,readonly supportsConnectorCreate=false){
   const origin=new URL(scope.server);if(origin.protocol!=="https:"||origin.origin!==scope.server)throw Error("invalid live origin");this.newCommandID=newID;this.clientId=newID();if(!uuid(this.clientId))throw Error("invalid live client ID");let first=true;this.board=new StructuralBoardClient(scope,{read,apply:(s,r,a)=>this.applyWire(s,r,a)},()=>{if(first){first=false;return this.clientId;}return newID();},pageSize);this.scope=this.board.scope;
   this.board.subscribe(v=>{if(v.status==="revoked"||v.status==="denied")this.revoke();else if(v.board&&(this.generation!==undefined&&(v.board.id!==this.boardId||v.board.generation!==this.generation)))this.revoke();});
  }
@@ -72,7 +74,7 @@ export class LiveBoardClient{
  async startTimer(seconds:number){if(this.timerCommand||this.status!=="connected"||!this.board.canEdit||this.currentTimer()||!number(seconds,10)||seconds>1800)return false;this.timerCommand=true;this.changed();const started=this.now();try{const raw=await this.send("timer-start",{seq:++this.seq,durationSeconds:seconds});if(!exact(raw,["ok","timer"])||raw.ok!==true)throw network();const timer=parseTimer(raw.timer);if(!timer||timer.ownerParticipant!==this.participant||timer.durationSeconds!==seconds)throw network();this.setTimer(timer,started);return true;}catch{return false;}finally{this.timerCommand=false;this.changed();}}
  async stopTimer(){if(this.timerCommand||this.status!=="connected"||this.currentTimer()?.ownerParticipant!==this.participant||!this.board.canEdit)return false;this.timerCommand=true;this.changed();try{const raw=await this.send("timer-stop",{seq:++this.seq});if(!exact(raw,["ok"])||raw.ok!==true)throw network();this.facilitator=undefined;return true;}catch{return false;}finally{this.timerCommand=false;this.changed();}}
  private changed(){const v=this.snapshot();for(const f of this.listeners){try{f(v);}catch{/* observers cannot grant leases */}}}
- get canStart(){return this.status==="connected"&&this.board.canEdit&&!this.acquiring&&!this.active&&!this.applying&&!this.labelPending&&!this.deletePending;}
+ get canStart(){return this.status==="connected"&&this.board.canEdit&&!this.acquiring&&!this.active&&!this.applying&&!this.labelPending&&!this.deletePending&&!this.connectorPending;}
  get canCreate(){return this.supportsRootCreate&&this.canStart&&this.board.snapshot().objects.length<MAX_OBJECTS;}
  async createRoot(kind:"frame"|"sticky"|"text"|"shape",center:Point):Promise<string|undefined>{if(!this.canCreate)return;let change:Change;try{change=this.board.createAt(kind,center);}catch{return;}this.applying=true;this.creating=true;this.changed();try{return await this.board.apply([change])?change.id:undefined;}finally{this.creating=false;this.applying=false;this.changed();}}
  get hasLease(){return this.status==="connected"&&!!this.active&&this.now()<this.active.deadline;}
@@ -105,7 +107,7 @@ export class LiveBoardClient{
   const changedAccess=view.access&& (view.access.canEdit!==raw.canEdit||view.access.canComment!==raw.canComment);
   // An uncertain command must retain its exact identity; a revoked edit must
   // never allow the old receipt or pending local content to survive.
-  if(this.board.canRetry||this.labelPending||this.deletePending){if(!raw.canEdit)this.revoke();return;}
+  if(this.board.canRetry||this.labelPending||this.deletePending||this.connectorPending){if(!raw.canEdit)this.revoke();return;}
   if(this.applying||view.status==="pending"||view.status==="loading")return;
   if(changedAccess||!view.board||raw.revision>view.board.revision||view.status==="conflict"||view.status==="invalid"||view.status==="uncertain"||view.status==="refresh-required"){
    if(!force&&!changedAccess&&this.now()<this.nextReconcile)return;
@@ -163,6 +165,26 @@ export class LiveBoardClient{
   const raw=await this.send("delete-root",{fence,deleteOperation:op});if(!exact(raw,["ok","ack"])||raw.ok!==true||!exact(raw.ack,["opId","generation","seq","targets"])||raw.ack.opId!==op.opId||raw.ack.generation!==op.generation||raw.ack.seq!==op.baseSeq+1||!Array.isArray(raw.ack.targets)||raw.ack.targets.length!==1||!exact(raw.ack.targets[0],["id","revision","action"])||raw.ack.targets[0].id!==op.objectId||raw.ack.targets[0].revision!==op.expectedRevision+1||raw.ack.targets[0].action!=="deleted")throw network();
   this.deletePending=undefined;this.deleteOutcome="saved";if(this.board.canRefresh)await this.board.load();return !this.stopped;
  }catch(e){if(this.stopped)return false;if(e instanceof BoardFailure&&e.kind==="conflict"){this.deletePending=undefined;this.deleteOutcome="conflict";if(this.board.canRefresh)await this.board.load();}else this.deleteOutcome="uncertain";return false;}}
+ // One native anchored connector, exact endpoint CAS and collapsed existing
+ // transform lease. No optimistic line or arbitrary presentation mutation.
+ get connectorStatus(){return this.connectorOutcome;}
+ get canCreateConnector(){return this.supportsConnectorCreate&&this.canStart&&this.board.snapshot().objects.length<MAX_OBJECTS;}
+ get canRetryConnector(){return this.supportsConnectorCreate&&this.status==="connected"&&this.connectorOutcome==="uncertain"&&!!this.connectorPending&&!this.applying&&this.board.canEdit;}
+ clearConnectorStatus(){if(!this.connectorPending&&!this.applying){this.connectorOutcome="idle";this.changed();}}
+ async createConnector(from:ConnectorAnchor,to:ConnectorAnchor,color:Color,arrow:boolean):Promise<boolean>{
+  const before=this.board.snapshot(),valid=(a:ConnectorAnchor)=>{const o=before.objects.find(o=>o.id===a.objectId);return uuid(a.objectId)&&["top","right","bottom","left"].includes(a.side)&&number(a.expectedRevision,1)&&!!o&&o.revision===a.expectedRevision&&["frame","sticky","text","shape"].includes(o.kind);};
+  if(!this.canCreateConnector||!before.board||!valid(from)||!valid(to)||from.objectId===to.objectId||!Object.hasOwn(palette,color)||typeof arrow!=="boolean")return false;
+  if(!await this.beginTransform([from.objectId,to.objectId])){this.connectorOutcome="conflict";this.changed();return false;}
+  const lease=this.active,current=this.board.snapshot();if(!lease||!this.hasLease||current!==before){this.cancelTransform();this.connectorOutcome="conflict";this.changed();return false;}
+  const lineId=this.newCommandID(),opId=this.newCommandID();if(!uuid(lineId)||!uuid(opId)||lineId===opId||lineId===from.objectId||lineId===to.objectId){this.cancelTransform();return false;}
+  const op:ConnectorOperation={protocol:1,boardId:before.board.id,generation:before.board.generation,baseSeq:before.board.revision,clientId:this.clientId,opId,lineId,fromObjectId:from.objectId,fromSide:from.side,fromExpectedRevision:from.expectedRevision,toObjectId:to.objectId,toSide:to.side,toExpectedRevision:to.expectedRevision,color,arrow};
+  this.connectorPending=op;this.applying=true;this.connectorOutcome="pending";this.changed();try{return await this.sendConnector(op,lease.fence);}finally{this.applying=false;if(this.active?.fence===lease.fence){this.active=undefined;await this.releaseGrant(lease);}this.changed();}
+ }
+ async retryConnector(){if(!this.canRetryConnector)return false;const op=this.connectorPending!;this.applying=true;this.connectorOutcome="pending";this.changed();try{return await this.sendConnector(op,0);}finally{this.applying=false;this.changed();}}
+ private async sendConnector(op:ConnectorOperation,fence:number){try{
+  const raw=await this.send("connector-create",{fence,connectorOperation:op});if(!exact(raw,["ok","ack"])||raw.ok!==true||!exact(raw.ack,["opId","generation","seq","targets"])||raw.ack.opId!==op.opId||raw.ack.generation!==op.generation||raw.ack.seq!==op.baseSeq+1||!Array.isArray(raw.ack.targets)||raw.ack.targets.length!==1||!exact(raw.ack.targets[0],["id","revision","action"])||raw.ack.targets[0].id!==op.lineId||raw.ack.targets[0].revision!==1||raw.ack.targets[0].action!=="created")throw network();
+  this.connectorPending=undefined;this.connectorOutcome="saved";if(this.board.canRefresh)await this.board.load();return !this.stopped;
+ }catch(e){if(this.stopped)return false;if(e instanceof BoardFailure&&e.kind==="conflict"){this.connectorPending=undefined;this.connectorOutcome="conflict";if(this.board.canRefresh)await this.board.load();}else this.connectorOutcome="uncertain";return false;}}
  async beginTransform(ids:readonly string[]):Promise<boolean>{
   if(!this.canStart)return false;let targets:readonly string[];try{targets=this.board.transformTargets(ids);}catch{return false;}const epoch=++this.leaseEpoch,connectionEpoch=this.connectionEpoch;this.acquiring=true;this.changed();const started=this.now();
   try{const raw=await this.send("acquire",{seq:++this.seq,targets}),g=this.grant(raw,targets,started);if(this.stopped||this.leaseEpoch!==epoch||this.status!=="connected"){if(!this.stopped)void this.releaseGrant(g);return false;}this.active=g;return true;}
@@ -179,5 +201,5 @@ export class LiveBoardClient{
   if(this.creating)throw conflict();const lease=this.active,fence=this.retrying?0:lease?.fence;if(fence===undefined||!this.retrying&&(!this.hasLease||!same(sorted(op.operations.map(c=>c.id)),lease!.targets)))throw conflict();const raw=await this.send("apply",{fence,operation:op},signal);if(!exact(raw,["ok","ack"])||raw.ok!==true)throw network();return raw.ack;
  }
  async disconnect(){if(this.stopped)return;try{if(this.status==="connected")await this.send("leave");}catch{/* lease expires server-side */}finally{this.revoke();}}
- revoke(){if(this.stopped)return;this.stopped=true;this.connectionEpoch++;this.status="revoked";this.life.abort();this.labelPending=undefined;this.labelOutcome="idle";this.deletePending=undefined;this.deleteOutcome="idle";this.active=undefined;this.acquiring=false;this.leaseEpoch++;this.peers=[];this.facilitator=undefined;this.setPresenter(undefined);this.setVoting(undefined);if(this.timer)clearInterval(this.timer);this.timer=undefined;this.board.revoke();this.changed();this.listeners.clear();}
+ revoke(){if(this.stopped)return;this.stopped=true;this.connectionEpoch++;this.status="revoked";this.life.abort();this.labelPending=undefined;this.labelOutcome="idle";this.deletePending=undefined;this.deleteOutcome="idle";this.connectorPending=undefined;this.connectorOutcome="idle";this.active=undefined;this.acquiring=false;this.leaseEpoch++;this.peers=[];this.facilitator=undefined;this.setPresenter(undefined);this.setVoting(undefined);if(this.timer)clearInterval(this.timer);this.timer=undefined;this.board.revoke();this.changed();this.listeners.clear();}
 }

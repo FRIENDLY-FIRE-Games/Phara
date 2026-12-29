@@ -35,6 +35,7 @@ type LiveHTTPConfig struct {
 	AllowRootCreate bool
 	AllowRootLabel  bool
 	AllowRootDelete bool
+	AllowConnectorCreate bool
 	ReportHead      bool // current durable scope/revision/access on presence only
 	Origin          string
 	Board           Board
@@ -162,7 +163,32 @@ func (o *liveWireDeleteOperation) domain() (LiveRootDeleteRequest, error) {
 	return q, q.Validate()
 }
 
+type liveWireConnectorOperation struct {
+	Protocol *int `json:"protocol"`
+	BoardID ID `json:"boardId"`
+	Generation, BaseSeq *int64
+	ClientID ID `json:"clientId"`
+	OpID ID `json:"opId"`
+	LineID ID `json:"lineId"`
+	FromObjectID ID `json:"fromObjectId"`
+	FromSide Side `json:"fromSide"`
+	FromExpectedRevision *int64 `json:"fromExpectedRevision"`
+	ToObjectID ID `json:"toObjectId"`
+	ToSide Side `json:"toSide"`
+	ToExpectedRevision *int64 `json:"toExpectedRevision"`
+	Color Color `json:"color"`
+	Arrow *bool `json:"arrow"`
+}
+
+func (o *liveWireConnectorOperation) domain() (LiveConnectorRequest, error) {
+	if o == nil || o.Protocol == nil || o.Generation == nil || o.BaseSeq == nil || o.FromExpectedRevision == nil || o.ToExpectedRevision == nil || o.Arrow == nil {
+		return LiveConnectorRequest{}, ErrInvalid
+	}
+	q := LiveConnectorRequest{Operation: OperationIdentity{Protocol: *o.Protocol, BoardID: o.BoardID, Generation: *o.Generation, BaseSeq: *o.BaseSeq, ClientID: o.ClientID, OpID: o.OpID}, LineID: o.LineID, From: Anchor{ObjectID: o.FromObjectID, Side: o.FromSide}, To: Anchor{ObjectID: o.ToObjectID, Side: o.ToSide}, FromExpected: *o.FromExpectedRevision, ToExpected: *o.ToExpectedRevision, Color: o.Color, Arrow: *o.Arrow}
+	return q, q.Validate()
+}
 type liveWire struct {
+	ConnectorOperation *liveWireConnectorOperation `json:"connectorOperation"`
 	DeleteOperation         *liveWireDeleteOperation `json:"deleteOperation"`
 	LabelOperation          *liveWireLabelOperation  `json:"labelOperation"`
 	PresenterCamera         *livePresenterCamera     `json:"camera"`
@@ -202,7 +228,7 @@ type liveResult struct {
 	Presenter   *PresenterView        `json:"presenter,omitempty"`
 }
 
-var liveJSONKeys = map[string]bool{"deleteOperation": true, "confirm": true, "labelOperation": true, "objectId": true, "label": true, "round": true, "choice": true, "choices": true, "action": true, "durationSeconds": true, "camera": true, "presenter": true, "session": true, "scale": true, "boardId": true, "generation": true, "clientId": true, "connection": true, "participant": true, "seq": true, "fence": true, "cursor": true, "selected": true, "targets": true, "operation": true, "protocol": true, "baseSeq": true, "opId": true, "operations": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
+var liveJSONKeys = map[string]bool{"connectorOperation":true,"lineId":true,"fromObjectId":true,"fromSide":true,"fromExpectedRevision":true,"toObjectId":true,"toSide":true,"toExpectedRevision":true,"color":true,"arrow":true,"deleteOperation": true, "confirm": true, "labelOperation": true, "objectId": true, "label": true, "round": true, "choice": true, "choices": true, "action": true, "durationSeconds": true, "camera": true, "presenter": true, "session": true, "scale": true, "boardId": true, "generation": true, "clientId": true, "connection": true, "participant": true, "seq": true, "fence": true, "cursor": true, "selected": true, "targets": true, "operation": true, "protocol": true, "baseSeq": true, "opId": true, "operations": true, "id": true, "expectedRevision": true, "kind": true, "parentId": true, "geometry": true, "x": true, "y": true, "width": true, "height": true, "rotation": true}
 
 func liveJSONValue(d *json.Decoder, depth int) bool {
 	if depth > 9 {
@@ -325,6 +351,8 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		required = append(required, "operation")
 	case "label":
 		required = append(required, "fence", "labelOperation")
+	case "connector-create":
+		required = append(required, "fence", "connectorOperation")
 	case "delete-root":
 		required = append(required, "fence", "deleteOperation")
 	default:
@@ -409,6 +437,8 @@ func decodeLive(w http.ResponseWriter, r *http.Request) (liveWire, int) {
 		if out.Fence > maxTransientSequence || out.LabelOperation == nil {
 			return out, 400
 		}
+	case "connector-create":
+		if out.Fence > maxTransientSequence || out.ConnectorOperation == nil { return out, 400 }
 	case "apply", "create":
 		if out.Fence > maxTransientSequence || out.Operation == nil {
 			return out, 400
@@ -668,6 +698,19 @@ func (h *liveHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			result.Ack = &ack
 		}
+	} else if wire.Action == "connector-create" {
+		if !h.cfg.AllowConnectorCreate {
+			liveError(w, 404)
+			return
+		}
+		q, err := wire.ConnectorOperation.domain()
+		if err != nil || q.Operation.BoardID != wire.BoardID || q.Operation.Generation != wire.Generation || q.Operation.ClientID != wire.ClientID {
+			liveError(w, 400)
+			return
+		}
+		ack, err := repo.ApplyLiveConnector(r.Context(), scope, q, admission)
+		e = err
+		if err == nil { result.Ack = &ack }
 	} else if wire.Action == "apply" || wire.Action == "create" {
 		rootCreate := wire.Action == "create"
 		if rootCreate && !h.cfg.AllowRootCreate {

@@ -786,3 +786,28 @@ Policy change locks actual workspace row exclusive before current actor/member/t
 Existing disposable hosted PG fixture covers manager-only/service/nonmanager denial, audit failure rollback of initial rows/board, default policy, actual comment-only access with structural write denied, edit-only with comment receipt replay denied, actual permitted structural write, source workspace lock blocking concurrent mutation while disabling policy and no mutation after commit, preserved history/geometry. Existing real migrated workspace current-cookie fixture adds separate synthetic space, owner lacking member role denied, then current MFA owner+actual team membership, ordinary editor denied policy metadata/change, actual HTTP CAS/comment-only then edit-only and disabled transitions, canonical audit/history and persisted geometry proof. Local compile/unit/vet only, actual PG hosted pending. No UI/production policy route, schema registration, backup or network changes.
 
 Next integration: dedicated owner policy panel only after these actual contracts proven (explicit role/current session, state revision and confirmation), narrow comment runtime enable separate from read and write authority. Structural/presentation/template runtime requires one authoritative per-board live coordinator across all mutation paths, generation/transform lease fencing, durable text validator and lifecycle/quota/recovery approval. Do not mount ordinary unfenced generic structural routes now.
+
+### Review-only live anchored connector creation
+
+The existing opt-in live authority now admits a single typed `connector-create`
+command, not a generic presentation writer. Two distinct existing native
+frame/sticky/text/shape anchors and both exact endpoint revisions are required;
+reference projections, free points and arbitrary styles are rejected. The
+server derives the existing ancestor-collapsed lease targets independently,
+checks both endpoint revisions under the board lock, binds the whole operation
+to the durable receipt and emits exactly one created line target. The current
+ACL, live participant, same-origin and generation/base-sequence gates remain.
+
+The actual workspace canvas exposes the connector only with the explicit live
+capability, using pointer anchors or the accessible object tree and side
+selectors; arrow and five existing colors are supported. It displays no
+optimistic durable line, retries an uncertain exact receipt, and refreshes the
+projection. Peers see the line reflow with endpoint geometry. The browser/PG
+fixture exercises two editors, a reader denial, overlapping and stale leases,
+lost acknowledgement, altered digest and exact durable line receipts.
+
+No numbered migration, production feature flag, route activation or schema
+version is added. Real hosted Go and HTTPS/PostgreSQL browser evidence is still
+required before integration. This is a slice of the full Board V1 plan, not a
+scope reduction: free-point connectors, editing/deleting/routing connectors and
+other unimplemented tools remain pending.

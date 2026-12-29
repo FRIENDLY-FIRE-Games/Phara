@@ -1,0 +1,119 @@
+package visualboard
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// A live connector creation is one fresh native line with two distinct
+// existing native anchors. The endpoints are read-only CAS targets, not
+// mutated objects. No free points, arbitrary presentation writes or source
+// reference anchors are accepted by this command.
+type LiveConnectorRequest struct {
+	Operation OperationIdentity
+	LineID ID
+	From, To Anchor
+	FromExpected, ToExpected int64
+	Color Color
+	Arrow bool
+}
+
+func (q LiveConnectorRequest) Validate() error {
+	op := q.Operation
+	if op.Protocol != SchemaVersion || !op.BoardID.Valid() || !op.ClientID.Valid() || !op.OpID.Valid() || op.Generation < 1 || op.Generation > MaxWireInteger || op.BaseSeq < 0 || op.BaseSeq > MaxWireInteger || !q.LineID.Valid() || q.LineID == q.From.ObjectID || q.LineID == q.To.ObjectID || q.From.ObjectID == q.To.ObjectID || q.FromExpected < 1 || q.FromExpected >= MaxWireInteger || q.ToExpected < 1 || q.ToExpected >= MaxWireInteger || !q.Color.valid() || !validEndpointShape(Endpoint{Anchor: &q.From}) || !validEndpointShape(Endpoint{Anchor: &q.To}) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+func liveConnectorDigest(q LiveConnectorRequest) (RequestHash, error) {
+	if e := q.Validate(); e != nil { return RequestHash{}, e }
+	raw, e := json.Marshal(q)
+	if e != nil { return RequestHash{}, ErrInvalid }
+	return RequestHash(sha256.Sum256(append([]byte("live-connector-create-v1\x00"), raw...))), nil
+}
+
+// Check both endpoint versions in the locked current graph. The existing
+// transform lease collapses an ancestor/descendant selection to the ancestor;
+// its overlap guard protects that ancestor's descendants as well. This does
+// not discard the descendant's CAS check or admit an arbitrary lease target.
+func connectorLeaseVersions(objects map[ID]Object, q LiveConnectorRequest) ([]TargetVersion, error) {
+	from, ok := objects[q.From.ObjectID]
+	if !ok || from.Revision != q.FromExpected { return nil, ErrConflict }
+	to, ok := objects[q.To.ObjectID]
+	if !ok || to.Revision != q.ToExpected { return nil, ErrConflict }
+	if !presentationKind(from.Kind) || !presentationKind(to.Kind) { return nil, ErrForbidden }
+	ancestor := func(parent, child ID) bool {
+		for depth := 0; child != "" && depth <= MaxDepth; depth++ {
+			o, ok := objects[child]
+			if !ok { return false }
+			if o.ParentID == parent { return true }
+			child = o.ParentID
+		}
+		return false
+	}
+	f := TargetVersion{ID: from.ID, Expected: from.Revision}
+	t := TargetVersion{ID: to.ID, Expected: to.Revision}
+	if ancestor(from.ID, to.ID) { return []TargetVersion{f}, nil }
+	if ancestor(to.ID, from.ID) { return []TargetVersion{t}, nil }
+	return []TargetVersion{f, t}, nil
+}
+
+func (r *Repository) ApplyLiveConnector(ctx context.Context, scope Scope, q LiveConnectorRequest, a TransformAdmission) (StructuralAck, error) {
+	if r == nil || r.runtime == nil || r.collaboration == nil || scope.SpaceID != r.collaboration.board.SpaceID || !a.Session.Valid() || !a.Connection.Valid() || !a.ClientID.Valid() || q.Operation.ClientID != a.ClientID || !validSequence(a.Participant) || a.Fence > maxTransientSequence || a.rootCreate {
+		return StructuralAck{}, ErrForbidden
+	}
+	digest, e := liveConnectorDigest(q)
+	if e != nil { return StructuralAck{}, e }
+	op := q.Operation
+	ctx, cancel := context.WithTimeout(ctx, transformDecisionTimeout)
+	defer cancel()
+	var ack StructuralAck
+	var release func()
+	defer func(){ if release != nil { release() } }()
+	e = pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		if e := r.lockStructuralAuthority(ctx, tx); e != nil { return e }
+		v, p, e := r.lockScope(ctx, tx, scope)
+		if e != nil { return e }
+		b, e := readBoard(ctx, tx, scope.SpaceID, true)
+		if errors.Is(e, pgx.ErrNoRows) { return ErrForbidden }
+		if e != nil { return e }
+		if b.ID != op.BoardID || !r.boundBoardMatches(b) || !v.Human || Permissions(b, v, p)&Edit == 0 { return ErrForbidden }
+		if b.Generation != op.Generation || b.Generation > MaxWireInteger || b.Revision > MaxWireInteger || op.BaseSeq > b.Revision { return ErrConflict }
+		admission := CollaborationAdmission{Board: b, Viewer: v, Policy: p, Session: a.Session, Connection: a.Connection, ClientID: a.ClientID}
+		stored, found, e := readReceipt(ctx, tx, OperationKey{AccountID: v.AccountID, BoardID: b.ID, Generation: b.Generation, OpID: op.OpID})
+		if e != nil { return e }
+		if found {
+			release, e = r.collaboration.holdReceiptParticipant(admission, a.Participant)
+			if e != nil { return e }
+			ack, e = ReplayStructuralReceipt(b, v, p, op, digest, stored)
+			return e
+		}
+		if b.Revision >= MaxWireInteger || op.BaseSeq != b.Revision { return ErrConflict }
+		objects, e := readObjects(ctx, tx, b)
+		if e != nil { return e }
+		old, e := readPresentation(ctx, tx, b)
+		if e != nil { return e }
+		if e = validateStoredPresentation(b, objects, old); e != nil { return e }
+		versions, e := connectorLeaseVersions(objects, q)
+		if e != nil { return e }
+		exists, e := reservedEntity(ctx, tx, b, q.LineID)
+		if e != nil { return e }
+		if exists { return ErrConflict }
+		line := Line{ID: q.LineID, From: Endpoint{Anchor: &q.From}, To: Endpoint{Anchor: &q.To}, Color: q.Color, Arrow: q.Arrow}
+		req := PresentationRequest{Operation: op, Changes: []PresentationChange{{Entity: LineEntity, Action: Created, ID: q.LineID, Expected: 0, Line: &line}}}
+		graph := make([]Object, 0, len(objects))
+		for _, o := range objects { graph = append(graph, o) }
+		if _, e = planPresentation(b, objects, old, req); e != nil { return e }
+		release, e = r.collaboration.holdTransform(admission, a.Participant, a.Fence, op, versions, graph)
+		if e != nil { return e }
+		ack, e = writePresentationDecision(ctx, tx, b, v, req, digest)
+		return e
+	})
+	if e != nil { return StructuralAck{}, e }
+	return ack, nil
+}
