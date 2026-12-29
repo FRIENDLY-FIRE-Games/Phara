@@ -201,27 +201,10 @@ func (s Server) voiceSignal(w http.ResponseWriter, r *http.Request) {
 		voiceHTTPError(w, errVoiceUnavailable)
 		return
 	}
-	if len(r.URL.RawQuery) > 16384 {
-		voiceHTTPError(w, errVoiceDenied)
+	q, e := voiceSignalQuery(r.URL.RawQuery)
+	if e != nil {
+		voiceHTTPError(w, e)
 		return
-	}
-	q, e := url.ParseQuery(r.URL.RawQuery)
-	if e != nil || len(q["access_token"]) != 1 || len(q["phara_client_id"]) != 1 || !validVoiceClientID(q.Get("phara_client_id")) {
-		voiceHTTPError(w, errVoiceDenied)
-		return
-	}
-	allowed := map[string]bool{"access_token": true, "phara_client_id": true, "protocol": true, "auto_subscribe": true, "adaptive_stream": true, "sdk": true, "version": true, "reconnect": true, "sid": true, "os": true, "os_version": true, "device_model": true, "browser": true, "browser_version": true, "network": true, "reconnect_reason": true, "client_protocol": true, "disable_ice_lite": true, "subscriber_allow_pause": true, "last_pong_timestamp": true, "join_request": true}
-	for k, values := range q {
-		limit := 256
-		if k == "access_token" {
-			limit = 4096
-		} else if k == "join_request" {
-			limit = 12000
-		}
-		if !allowed[k] || len(values) != 1 || len(values[0]) > limit {
-			voiceHTTPError(w, errVoiceDenied)
-			return
-		}
 	}
 	upgrade := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 	targetPath := strings.TrimPrefix(r.URL.Path, voiceBase+"/voice/signal")
@@ -251,6 +234,40 @@ func (s Server) voiceSignal(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	proxy.ServeHTTP(w, r.WithContext(ctx))
 }
+
+// The pinned Android SDK 2.32.0 advertises these exact two capabilities
+// unconditionally. Only this SDK/version and exact ordered pair are admitted;
+// all existing auth/nonce/path/revocation checks remain unchanged.
+const pinnedAndroidVoiceCapabilities = "CAP_PACKET_TRAILER,CAP_COMPRESSION_DEFLATE_RAW"
+
+func voiceSignalQuery(raw string) (url.Values, error) {
+	if len(raw) > 16384 {
+		return nil, errVoiceDenied
+	}
+	q, e := url.ParseQuery(raw)
+	if e != nil || len(q["access_token"]) != 1 || len(q["phara_client_id"]) != 1 || !validVoiceClientID(q.Get("phara_client_id")) {
+		return nil, errVoiceDenied
+	}
+	allowed := map[string]bool{"access_token": true, "phara_client_id": true, "protocol": true, "auto_subscribe": true, "adaptive_stream": true, "sdk": true, "version": true, "reconnect": true, "sid": true, "os": true, "os_version": true, "device_model": true, "browser": true, "browser_version": true, "network": true, "reconnect_reason": true, "client_protocol": true, "disable_ice_lite": true, "subscriber_allow_pause": true, "last_pong_timestamp": true, "join_request": true, "capabilities": true}
+	for k, values := range q {
+		limit := 256
+		if k == "access_token" {
+			limit = 4096
+		} else if k == "join_request" {
+			limit = 12000
+		}
+		if !allowed[k] || len(values) != 1 || len(values[0]) > limit {
+			return nil, errVoiceDenied
+		}
+	}
+	_, exists := q["capabilities"]
+	androidPinned := q.Get("sdk") == "android" && q.Get("version") == "2.32.0"
+	if exists != androidPinned || (androidPinned && q.Get("capabilities") != pinnedAndroidVoiceCapabilities) {
+		return nil, errVoiceDenied
+	}
+	return q, nil
+}
+
 func newVoiceProxy(target *url.URL, targetPath string) *httputil.ReverseProxy {
 	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext, ResponseHeaderTimeout: 8 * time.Second, MaxIdleConnsPerHost: 4, DisableKeepAlives: true}
 	return &httputil.ReverseProxy{Transport: transport, ErrorLog: log.New(io.Discard, "", 0), Rewrite: func(pr *httputil.ProxyRequest) {

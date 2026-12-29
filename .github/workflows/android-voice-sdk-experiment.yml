@@ -1,0 +1,89 @@
+name: Phara Android voice SDK experiment (hosted, isolated)
+on:
+  pull_request:
+    branches: [main]
+    paths: ['clients/android/voice-experimental/**', '.github/workflows/android-voice-sdk-experiment.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-voice-sdk:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Verify source provenance and archive guards (synthetic)
+        run: python3 clients/android/voice-experimental/audioswitch-source/test-source-build.py
+      - name: Prepare exact hosted Gradle and Android toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          for version in 7.6.1 8.13; do
+            if [[ "$version" == 7.6.1 ]]; then sha=6147605a23b4eff6c334927a86ff3508cb5d6722cd624c97ded4c2e8640f1f87; else sha=20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78; fi
+            curl --fail --silent --show-error --location --retry 3 "https://services.gradle.org/distributions/gradle-$version-bin.zip" -o "$RUNNER_TEMP/gradle-$version.zip"
+            echo "$sha  $RUNNER_TEMP/gradle-$version.zip" | sha256sum --check
+            unzip -q "$RUNNER_TEMP/gradle-$version.zip" -d "$RUNNER_TEMP"
+          done
+          test -x "$JAVA_HOME_11_X64/bin/java" && test -x "$JAVA_HOME_17_X64/bin/java"
+          # Hosted SDK only; no automatic license acceptance or local machine changes.
+          JAVA_HOME="$JAVA_HOME_17_X64" "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-31' 'build-tools;30.0.3' 'platforms;android-36' 'build-tools;36.0.0' </dev/null
+      - name: Review or reproduce exact Audioswitch source-only AAR
+        id: audio
+        shell: bash
+        run: bash clients/android/voice-experimental/audioswitch-source/run-source-build.sh
+      - name: Resolve SDK inventory or strictly compile the SDK
+        if: steps.audio.outputs.ready == 'true' && steps.audio.outputs.artifact_reviewed == 'true'
+        id: experiment
+        shell: bash
+        env:
+          AUDIO_ARTIFACT_REVIEWED: ${{ steps.audio.outputs.artifact_reviewed }}
+        run: |
+          set -euo pipefail
+          root=clients/android/voice-experimental
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export GRADLE_USER_HOME="$RUNNER_TEMP/voice-sdk-gradle-home"
+          gradle="$RUNNER_TEMP/gradle-8.13/bin/gradle"
+          args=(--no-daemon -p "$root" -PpharaVoiceExperiment=true "-PverifiedAudioswitchRepo=$PHARA_AUDIO_REPO")
+          verified="$root/gradle/verification-metadata.xml"
+          locked="$root/gradle.lockfile"
+          if [[ ! -e "$verified" && ! -e "$locked" ]]; then
+            "$gradle" "${args[@]}" -PpharaVoiceDependencyReviewOnly=true --write-verification-metadata sha256,sha512 --write-locks pharaDependencyInventory
+            test -s "$verified" && test -s "$locked"
+            python3 "$root/audioswitch-source/source-build.py" verify-metadata "$verified"
+            review="$RUNNER_TEMP/voice-review/sdk"
+            mkdir -p -- "$review/gradle"
+            cp -- "$verified" "$review/gradle/verification-metadata.xml"
+            cp -- "$locked" "$review/gradle.lockfile"
+            test ! -e "$root/gradle/verification-keyring.keys" && test ! -e "$root/gradle/verification-keyring.gpg"
+            echo 'review=true' >> "$GITHUB_OUTPUT"
+            echo '::notice::SDK dependency inventory only; independent review required. No SDK compilation performed.'
+          elif [[ -s "$verified" && -s "$locked" && "$AUDIO_ARTIFACT_REVIEWED" == true ]]; then
+            test ! -e "$root/gradle/verification-keyring.keys" && test ! -e "$root/gradle/verification-keyring.gpg"
+            python3 "$root/audioswitch-source/source-build.py" verify-metadata "$verified"
+            "$gradle" "${args[@]}" --dependency-verification strict pharaDependencyInventory
+            "$gradle" "${args[@]}" --offline --dependency-verification strict testDebugUnitTest assembleDebug
+            test -s "$root/build/outputs/aar/voice-experimental-debug.aar" || test -s "$root/build/outputs/aar/PharaVoiceExperimental-debug.aar"
+            git diff --exit-code -- "$verified" "$locked"
+            echo '::notice::Strict SDK AAR compilation and synthetic JVM tests passed; not an installed app/media test.'
+          else
+            echo '::error::Partial or unreviewed source/SDK dependency state; no SDK compilation attempted'; exit 1
+          fi
+      - name: Upload candidate dependency checksum metadata only
+        if: steps.audio.outputs.review == 'true' || steps.experiment.outputs.review == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-voice-dependency-review-candidate
+          path: ${{ runner.temp }}/voice-review/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Block merge until independent review and actual SDK compile
+        if: steps.audio.outputs.review == 'true' || steps.experiment.outputs.review == 'true'
+        run: |
+          echo '::error::Dependency inventory and source reproducibility are not SDK compilation or approval. Review candidate metadata and rerun strict CI.'
+          exit 1
