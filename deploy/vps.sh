@@ -93,6 +93,11 @@ if [[ -e "$stage/phara-backup-image.tar.gz" || -L "$stage/phara-backup-image.tar
   printf '\nPHARA_MESSENGER_BACKUP_IMAGE=%s\n' "$backup_image" >> "$stage/backup.next.env"
   mv -f -- "$stage/backup.next.env" "$stage/next.env"
 fi
+# Image import/reuse has completed, but the existing services are still
+# running. Do not start or stop services until recovery headroom returns.
+if [[ "$MESSENGER_MODE" == enabled ]]; then
+  messenger_wait_after_images || messenger_fail 'Insufficient recovery memory after image preparation; services unchanged.'
+fi
 if [[ ! -f deploy/Caddyfile ]]; then
   install -D -m 0644 "$stage/deploy/Caddyfile" deploy/Caddyfile
 fi

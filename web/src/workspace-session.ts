@@ -51,6 +51,16 @@ export function workspaceViewMemory() {
       if(!member(role)||value.role!==role){entries.delete(space);return;}
       entries.delete(space);entries.set(space,value);return route(value.location);
     },
+    // Only the currently verified tab's inactive routes can be inspected or
+    // discarded. No content, persistent storage, active editor or route is touched.
+    inactiveCount(scope:Actor,current?:number):number|undefined{
+      if(!valid(scope)||current!==undefined&&!id(current)||actor&&!same(scope))return;
+      return entries.size-(current!==undefined&&entries.has(current)?1:0);
+    },
+    clearInactive(scope:Actor,current?:number):number|undefined{
+      if(!valid(scope)||current!==undefined&&!id(current)||actor&&!same(scope))return;
+      let removed=0;for(const space of entries.keys())if(space!==current){entries.delete(space);removed++;}return removed;
+    },
     forget(scope:Actor,space:number){if(same(scope))entries.delete(space);},
     prune(scope:Actor,catalog:readonly {id:number;role:unknown}[]){
       if(!same(scope))return;
