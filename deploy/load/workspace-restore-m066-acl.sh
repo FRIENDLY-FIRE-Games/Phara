@@ -149,19 +149,13 @@ restore_point(){
 }
 seed_source(){
   local source_db="$1" schema="$2" source_net="$3" source_data="$4" file filename num count=0
-  if [[ "$schema" == 67 ]]; then
-    export DATABASE_URL="postgres://phara:$PGPASSWORD@postgres:5432/phara?sslmode=disable"
-    docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate >/dev/null
-    unset DATABASE_URL
-  else
-    # Existing immutable numbered SQL in the same order as migrate(), stopped
-    # exactly at the historical schema boundary. Not a new migration.
-    { for file in "$repo"/cmd/phara/migrations/*.sql; do
+  # Existing immutable numbered SQL in the same order as migrate(), stopped
+  # exactly at the historical schema boundary. Not a new migration.
+  { for file in "$repo"/cmd/phara/migrations/*.sql; do
         filename=${file##*/}; num=${filename%%_*}; [[ "$num" =~ ^[0-9]{3}$ ]]
         if ((10#$num>schema)); then break; fi
         ((count+=1)); [[ $((10#$num)) == "$count" ]]; cat "$file"; printf '\n'
-      done; [[ "$count" == "$schema" ]]; } | docker exec -i "$source_db" psql -X -q -1 -v ON_ERROR_STOP=1 -U phara -d phara >/dev/null
-  fi
+    done; [[ "$count" == "$schema" ]]; } | docker exec -i "$source_db" psql -X -q -1 -v ON_ERROR_STOP=1 -U phara -d phara >/dev/null
   [[ "$(query "$source_db" 'SELECT max(version) FROM phara_schema_migrations')" == "$schema" ]]
   mkdir -m 700 "$source_data" "$source_data/attachments"; touch "$source_data/.phara-volume"
   cp "$work/attachment.png" "$source_data/attachments/$attachment_id"; sudo -n chown -R 10001:10001 "$source_data"

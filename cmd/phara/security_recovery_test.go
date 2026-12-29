@@ -214,11 +214,14 @@ func verifyAccountRecoverySecurity(t *testing.T, ctx context.Context, db *pgxpoo
 func verifyDeactivationMigrationCleanup(t *testing.T, ctx context.Context, db *pgxpool.Pool) {
 	t.Helper()
 	var schema, database string
-	if err := db.QueryRow(ctx, `SELECT current_schema(),current_database()`).Scan(&schema, &database); err != nil || !strings.HasPrefix(schema, "task_cards_") || database != "phara_tasks_fixture" {
+	if err := db.QueryRow(ctx, `SELECT current_schema(),current_database()`).Scan(&schema, &database); err != nil || !isTaskMigrationFixture(database, schema) {
 		t.Fatal("expected isolated task fixture schema", err)
 	}
-	if _, err := db.Exec(ctx, `DROP TRIGGER phara_account_deactivation_revoke ON phara_accounts;
- DROP FUNCTION phara_account_deactivation_revoke(); DROP TABLE phara_account_profile_details; DELETE FROM phara_schema_migrations WHERE version IN (66,67)`); err != nil {
+	if _, err := db.Exec(ctx, `DROP TRIGGER phara_rank_rail_revision ON phara_navigation_preferences; DROP FUNCTION phara_rank_rail_revision(); DROP FUNCTION phara_rank_rail_visible(text[]); ALTER TABLE phara_navigation_preferences DROP COLUMN tab_order,DROP COLUMN tabs_version;
+ DROP TRIGGER phara_rank_tree_folder ON phara_folders; DROP TRIGGER phara_rank_tree_document ON phara_documents; DROP FUNCTION phara_rank_tree_sync(); DROP TABLE phara_tree_rank;
+ DROP TRIGGER phara_rank_kanban_task ON phara_tasks; DROP TRIGGER phara_rank_kanban_status ON phara_task_statuses; DROP FUNCTION phara_rank_kanban_sync(); DROP FUNCTION phara_rank_kanban_status(); DROP TABLE phara_kanban_rank; DROP TABLE phara_kanban_rank_bucket;
+ DROP TRIGGER phara_account_deactivation_revoke ON phara_accounts;
+ DROP FUNCTION phara_account_deactivation_revoke(); DROP TABLE phara_account_profile_details; DELETE FROM phara_schema_migrations WHERE version IN (66,67,68)`); err != nil {
 		t.Fatal(err)
 	}
 	if version, err := readSchemaVersion(ctx, db); err != nil || version != 65 {

@@ -7,6 +7,10 @@ on:
       - 'deploy/workspace-local-backup.py'
       - 'deploy/test-workspace-local-backup.py'
       - 'deploy/load/workspace-restore-m066-acl.sh'
+      - 'deploy/load/workspace-ranked-restore-acl.sh'
+      - 'deploy/load/workspace-ranked-restore-acl-68-review.sql'
+      - 'deploy/load/rank-m068-normal-browser-ci.sh'
+      - 'deploy/load/rank-m068-local-browser.mjs'
       - 'deploy/backup.py'
       - 'deploy/messenger-backup.py'
       - 'cmd/phara/migrations/**'
@@ -44,3 +48,33 @@ jobs:
       - name: Real encrypted schema65/66/67 recovery and malformed ACL refusal
         shell: bash
         run: timeout --signal=TERM --kill-after=15s 8m bash deploy/load/workspace-restore-m066-acl.sh
+      - name: Build exact pre-M068 released app for rank recovery and binary refusal
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]]
+          old=0c4beed6ac64ada3c401b6fffd9ee7fa6b1ef0c3157ce68764e9786bdab26a9c
+          git merge-base --is-ancestor "$old" HEAD
+          exact=$(mktemp -d "${RUNNER_TEMP:?}/rank-old-image.XXXXXX")
+          git archive "$old" | tar -x -C "$exact"
+          sed 's/^RUN npm test \&\& npm run build$/RUN npm run build/' "$exact/Dockerfile" > "$exact/Dockerfile.rank-review"
+          grep -Fx 'RUN npm run build' "$exact/Dockerfile.rank-review"
+          docker build --platform linux/amd64 --file "$exact/Dockerfile.rank-review" --label "org.opencontainers.image.revision=$old" --tag phara-rank-old:ci "$exact"
+      - name: Actual numbered M068 encrypted rank recovery and old binary refusal
+        shell: bash
+        run: timeout --signal=TERM --kill-after=15s 8m bash deploy/load/workspace-ranked-restore-acl.sh
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          check-latest: false
+      - name: Locked normal M068 browser fixture toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]]
+          npm ci --prefix deploy/load --ignore-scripts --no-audit --no-fund
+          docker pull postgres:17.12@sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934
+          docker pull --platform linux/amd64 mcr.microsoft.com/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c
+      - name: Actual ordinary M068 OFF and ON browser on exact candidate image
+        shell: bash
+        run: timeout --signal=TERM --kill-after=15s 3m bash deploy/load/rank-m068-normal-browser-ci.sh

@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,25 +39,10 @@ func TestAdminDiagnosticsAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer base.Close()
-	schema := fmt.Sprintf("admin_diagnostics_%d", time.Now().UnixNano())
-	if _, err := base.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if _, err := base.Exec(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-	}()
-	config := cfg.Copy()
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	config.MaxConns = 4
-	db, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	fixtureConfig := cfg.Copy()
+	fixtureConfig.MaxConns = 4
+	db, cleanupDB := newMigrationFixtureDB(t, ctx, base, fixtureConfig, "admin_diagnostics")
+	defer cleanupDB()
 	if err = migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}

@@ -41,26 +41,11 @@ func TestTaskCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adminDB.Close()
-	schema := fmt.Sprintf("task_cards_%d", time.Now().UnixNano())
-	if _, err := adminDB.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if _, err := adminDB.Exec(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-	}()
 	fixtureConfig := config.Copy()
-	fixtureConfig.ConnConfig.RuntimeParams["search_path"] = schema
 	fixtureConfig.ConnConfig.RuntimeParams["timezone"] = "Asia/Yekaterinburg"
 	fixtureConfig.MaxConns = 8
-	db, err := pgxpool.NewWithConfig(ctx, fixtureConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db, cleanupDB := newMigrationFixtureDB(t, ctx, adminDB, fixtureConfig, "task_cards")
+	defer cleanupDB()
 	if err := migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
