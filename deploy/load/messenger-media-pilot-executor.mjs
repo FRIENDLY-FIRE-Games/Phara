@@ -36,8 +36,12 @@ function fixedConfig(source,expectedBefore) {
   assert.ok([originalPath,pilotPath].includes(source));assert.ok(expectedBefore.includes(digest(configPath)));
   const temp=fixture+"/config.next";
   const fd=fs.openSync(temp,"wx",0o444);
-  try{fs.writeFileSync(fd,fs.readFileSync(source));}finally{fs.closeSync(fd);}
+  // The runner umask is deliberately 077; open's mode alone becomes 0400.
+  // Caddy has no DAC override capability and its uid is not the runner uid.
+  // Explicit read-only synthetic mount mode is needed, never broader write access.
+  try{fs.writeFileSync(fd,fs.readFileSync(source));fs.fchmodSync(fd,0o444);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
   fs.renameSync(temp,configPath);
+  assert.equal(fs.statSync(configPath).mode&0o777,0o444);
 }
 const images={
  mux:"haproxy:3.2.31-alpine@sha256:8599e41b8a250dbec0e12c70f3a824cd3e447354aacc0083c27cfbec8cd0bcf5",
@@ -48,7 +52,13 @@ const images={
 function docker(command,{quiet=true}={}) {
   const result=spawnSync("docker",["--context","default",...command],{cwd:root,encoding:"utf8",timeout:120000,maxBuffer:2*1024*1024,
      env:{PATH:process.env.PATH,HOME:process.env.HOME,PHARA_INGRESS_FIXTURE:fixture}});
-  if(result.status!==0)throw Error("isolated-fixture-command-failed");
+  if(result.status!==0){
+    const stderr=(result.stderr||"").toLowerCase();
+    const categories=["address already in use","port is already allocated","invalid endpoint settings","network not found","permission denied","no such container","failed to create","failed to start","conflict","not running"];
+    const category=categories.find(value=>stderr.includes(value))||"unclassified";
+    console.log("PILOT_FIXTURE_DOCKER_FAILURE "+category);
+    throw Error("isolated-fixture-command-failed");
+  }
   if(!quiet&&result.stdout)process.stdout.write(result.stdout);
   return result.stdout.trim();
 }
@@ -135,6 +145,7 @@ assert.equal(firstProof.configSHA,originalSHA);
 function makeAdapter(forceFailure=false){
  return {
   observeStage(method){console.log("PILOT_FIXTURE_STAGE "+method);},
+  observeFailure(error){console.log("PILOT_FIXTURE_FAILURE "+(error?.code==="ERR_ASSERTION"?"identity-assertion":error?.message==="intentional-fixture-gate-failure"?"intentional-gate":error?.message==="isolated-fixture-command-failed"?"isolated-command":"other"));},
   async validate(){assert.ok(markerNames.every(name=>!hasMarker(name)));verifyCompose(true);verifyCompose(false);assert.deepEqual(runningServices(),["gateway"]);},
   async captureBaseline(){const b=gatewayProof(true);assert.deepEqual(b,firstProof);return b;},
   async verifyBaseline(b){assert.deepEqual(runningServices(),["gateway"]);assert.deepEqual(gatewayProof(true),b);sentinelCheck();baselineProbe();},

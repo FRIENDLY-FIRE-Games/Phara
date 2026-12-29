@@ -19,7 +19,8 @@ export async function executeFixturePilot(adapter) {
     await call("startMux");
     await call("verifySharedTLS");
     await call("markEnabled");
-  } catch {
+  } catch (error) {
+    adapter.observeFailure?.(error);
     activationError="pilot-activation-failed";
   }
   try {
@@ -30,7 +31,8 @@ export async function executeFixturePilot(adapter) {
     await call("restoreOriginalCaddy",baseline);
     await call("verifyBaseline",baseline);
     await call("clearMarkers");
-  } catch {
+  } catch (error) {
+    adapter.observeFailure?.(error);
     rollbackError="pilot-rollback-incomplete";
   }
   // Errors are fixed categories; never reflect a command, token, or cert.
