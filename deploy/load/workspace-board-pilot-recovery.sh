@@ -163,14 +163,102 @@ verify_fences "$restore_db"
 [[ "$(query "$restore_db" "SELECT max(version) FROM phara_schema_migrations")" == 67 ]]
 [[ "$(sudo -n sha256sum "$work/restore-data/attachments/$attachment_id" | cut -d' ' -f1)" == "$attachment_sha" ]]
 [[ "$(sudo -n sha256sum "$work/source-data/attachments/$attachment_id" | cut -d' ' -f1)" == "$attachment_sha" ]]
-# ACL caveat: current generic pg_dump/restore omits DB privileges. Test the
-# explicit recovery posture for the private reference table, and report
-# trigger-function EXECUTE grant drift for follow-up before production rollout.
-[[ "$(query "$restore_db" "SELECT NOT EXISTS(SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE c.oid='phara_board_references'::regclass AND a.grantee=0)")" == t ]]
-for db in "$source_db" "$restore_db"; do
-  public_functions=$(query "$db" "SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.proname LIKE 'phara_board_%' AND a.grantee=0 AND a.privilege_type='EXECUTE'")
-  printf 'Board restore ACL diagnostic: PUBLIC trigger-function EXECUTE count=%s\n' "$public_functions"
+# Review-only ACL reapply in the exact disposable restored target. Generic
+# backup/restore helpers intentionally remain unchanged. Preserve source evidence.
+public_exec_count(){
+  query "$1" "SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE left(p.proname,length('phara_board_'))='phara_board_' AND a.grantee=0 AND a.privilege_type='EXECUTE'"
+}
+private_reference(){
+  [[ "$(query "$1" "SELECT NOT EXISTS(SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE c.oid='public.phara_board_references'::regclass AND a.grantee<>c.relowner) AND NOT EXISTS(SELECT 1 FROM pg_attribute c JOIN pg_class t ON t.oid=c.attrelid CROSS JOIN LATERAL aclexplode(c.attacl) a WHERE c.attrelid='public.phara_board_references'::regclass AND c.attnum>0 AND NOT c.attisdropped AND a.grantee<>t.relowner)")" == t ]]
+}
+# Exact observed drift, not a broad remediation of arbitrary restored objects.
+[[ "$(public_exec_count "$source_db")" == 0 && "$(public_exec_count "$restore_db")" == 6 ]]
+private_reference "$source_db"; private_reference "$restore_db"
+echo 'Board restore ACL before review: source PUBLIC EXECUTE=0, restored=6; private reference retained.'
+# Only this isolated cluster receives the synthetic NOLOGIN/no-membership role.
+[[ "$(docker container inspect -f '{{len .HostConfig.PortBindings}}:{{index .Config.Labels "phara.board-recovery"}}' "$restore_db")" == "0:$nonce" ]]
+[[ "$(docker network inspect -f '{{.Internal}}:{{index .Labels "phara.board-recovery"}}' "$restore_net")" == "true:$nonce" ]]
+docker exec "$restore_db" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d phara -c 'CREATE ROLE phara_board_acl_probe NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
+probe_exec_count(){
+  query "$restore_db" "SELECT count(*) FROM pg_proc p WHERE left(p.proname,length('phara_board_'))='phara_board_' AND has_function_privilege('phara_board_acl_probe',p.oid,'EXECUTE')"
+}
+[[ "$(probe_exec_count)" == 6 ]]
+review_sql="$repo/internal/visualboard/sql/recovery_acl_review.sql"
+apply_board_acl_review(){
+  # The marker is deliberately fixture-only. SQL also verifies owner role,
+  # schema version, synthetic accounts, exact signatures and probe role.
+  { printf '%s\n' "SET LOCAL phara.board_acl_review_fixture='disposable-board-recovery-only';"; cat "$review_sql"; }
+  # Caller exclusively pipes into a one-transaction disposable target below.
+}
+reject_acl_review(){
+  local expected="$1" setup="$2" actor="${3:-phara}" output
+  # Setup changes are transactional and can affect only this synthetic restored
+  # database. Require the exact review rejection, not an arbitrary SQL failure.
+  if output=$({ printf '%s\n' "$setup"; apply_board_acl_review; } | docker exec -i "$restore_db" psql -X -q -1 -v ON_ERROR_STOP=1 -U "$actor" -d phara 2>&1); then
+    echo 'Unexpectedly accepted altered Board ACL fixture' >&2; exit 1
+  fi
+  grep -Fq "Board ACL review: $expected" <<< "$output" || { echo 'Unexpected Board ACL fixture rejection phase' >&2; exit 1; }
+  [[ "$(public_exec_count "$restore_db")" == 6 && "$(probe_exec_count)" == 6 ]]
+  private_reference "$restore_db"
+  printf 'PASS Board ACL review rejects %s (transaction rolled back)\n' "$expected"
+}
+reject_acl_review 'function set mismatch' 'ALTER FUNCTION public.phara_board_claim_sequence() RENAME TO synthetic_acl_missing_function;'
+reject_acl_review 'function set mismatch' 'CREATE FUNCTION public.phara_board_claim_sequence(integer) RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;'
+reject_acl_review 'function set mismatch' 'CREATE SCHEMA synthetic_acl_shadow; CREATE FUNCTION synthetic_acl_shadow.phara_board_claim_sequence() RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;'
+reject_acl_review 'function metadata mismatch' 'ALTER FUNCTION public.phara_board_claim_sequence() SECURITY DEFINER;'
+reject_acl_review 'function metadata mismatch' 'ALTER FUNCTION public.phara_board_claim_sequence() OWNER TO phara_board_acl_probe; SET LOCAL SESSION AUTHORIZATION phara;' postgres
+reject_acl_review 'unexpected function ACL' 'GRANT EXECUTE ON FUNCTION public.phara_board_claim_sequence() TO phara_board_acl_probe;'
+reject_acl_review 'reference table not private' 'GRANT SELECT ON TABLE public.phara_board_references TO phara_board_acl_probe;'
+reject_acl_review 'reference table not private' 'GRANT SELECT(slot) ON TABLE public.phara_board_references TO phara_board_acl_probe;'
+reject_acl_review 'reference table not private' 'GRANT SELECT(slot) ON TABLE public.phara_board_references TO PUBLIC;'
+reject_acl_review 'fixture/role mismatch' '' postgres
+# Reapply and verify idempotence; the source database is never mutated.
+for attempt in first repeat; do
+  apply_board_acl_review | docker exec -i "$restore_db" psql -X -q -1 -v ON_ERROR_STOP=1 -U phara -d phara >/dev/null
+  [[ "$(public_exec_count "$source_db")" == 0 && "$(public_exec_count "$restore_db")" == 0 && "$(probe_exec_count)" == 0 ]]
+  private_reference "$source_db"; private_reference "$restore_db"
+  verify_fences "$restore_db"
+  fingerprint "$restore_db" | cmp -s - "$work/expected"
+  printf 'PASS Board ACL review %s: source PUBLIC EXECUTE=0, restored=0, denied role=0, reference private and fingerprints/fences unchanged.\n' "$attempt"
 done
+# Actual PostgreSQL authorization tests under the separate restricted role.
+# Direct execution of a RETURNS trigger function is invalid for every role;
+# test PostgreSQL's EXECUTE privilege at trigger creation on an owned temp table.
+docker exec -i "$restore_db" psql -X -q -1 -v ON_ERROR_STOP=1 -U postgres -d phara >/dev/null <<'SQL'
+SET LOCAL ROLE phara_board_acl_probe;
+SET LOCAL search_path=pg_catalog;
+CREATE TEMP TABLE acl_probe_target(id integer);
+DO $probe$
+DECLARE fn text;
+BEGIN
+    IF NOT has_schema_privilege(current_user,'public','USAGE') OR current_user<>'phara_board_acl_probe' THEN
+        RAISE EXCEPTION 'ACL probe role/schema unexpectedly inaccessible';
+    END IF;
+    IF has_any_column_privilege(current_user,'public.phara_board_references','SELECT,INSERT,UPDATE,REFERENCES') THEN
+        RAISE EXCEPTION 'ACL probe acquired private reference column privilege';
+    END IF;
+    BEGIN
+        PERFORM 1 FROM public.phara_board_references;
+        RAISE EXCEPTION 'ACL probe could read private references';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        PERFORM slot FROM public.phara_board_references;
+        RAISE EXCEPTION 'ACL probe could read private reference column';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    FOREACH fn IN ARRAY ARRAY['phara_board_claim_sequence','phara_board_require_receipt_targets','phara_board_presentation_guard',
+        'phara_board_policy_history_immutable','phara_board_runtime_epoch_monotonic','phara_board_require_runtime_authority'] LOOP
+        IF has_function_privilege(current_user,format('public.%I()',fn),'EXECUTE') THEN RAISE EXCEPTION 'ACL probe acquired function privilege'; END IF;
+        BEGIN
+            EXECUTE format('CREATE TRIGGER acl_probe_trigger BEFORE INSERT ON pg_temp.acl_probe_target FOR EACH ROW EXECUTE FUNCTION public.%I()',fn);
+            RAISE EXCEPTION 'ACL probe could attach trigger function';
+        EXCEPTION WHEN insufficient_privilege THEN NULL;
+        END;
+    END LOOP;
+END $probe$;
+SQL
+echo 'PASS actual restricted NOLOGIN role denied private-reference SELECT/column SELECT and all six CREATE TRIGGER attempts (insufficient_privilege).'
 # No flags enabled on the recovered app, even with dormant draft tables and
 # synthetic active policy. Confirm readiness and default-OFF registered mux.
 export DATABASE_URL="postgres://phara:$PGPASSWORD@restore-postgres:5432/phara?sslmode=disable"
@@ -194,4 +282,4 @@ except urllib.error.HTTPError as e:
     assert e.code==404, e.code
 else: raise RuntimeError("Board route registered while OFF")
 '
-echo 'PASS actual Board draft policy, labels, tombstone, receipts, comments, epoch, reference and workspace attachment recovered; app default-OFF. No numbered migration, old-binary rollback or production grant compatibility claimed.'
+echo 'PASS actual Board draft policy, labels, tombstone, receipts, comments, epoch, reference and workspace attachment recovered; app default-OFF. Exact review-only six-function ACL reapply verified. No numbered migration, old-binary rollback or production grant compatibility claimed.'
