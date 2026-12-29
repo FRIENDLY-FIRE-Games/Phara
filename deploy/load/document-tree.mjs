@@ -65,7 +65,12 @@ try{
  await a.page.waitForFunction(()=>!document.querySelector("#library-documents .tree-note"));
  await row(a.page,created).scrollIntoViewIfNeeded();
  await row(a.page,d2).scrollIntoViewIfNeeded();
- await row(a.page,created).locator(".tree-node-name").dragTo(row(a.page,d2));
+ const dragSource=await open(a.page,created).boundingBox(),dragTarget=await row(a.page,d2).boundingBox(),originalParent=(await request(a,path(created))).at(-1).parentId;
+ await a.page.mouse.move(dragSource.x+Math.min(16,dragSource.width/2),dragSource.y+dragSource.height/2);
+ await a.page.mouse.down();await a.page.mouse.move(dragTarget.x+dragTarget.width/2,dragTarget.y+dragTarget.height/2,{steps:10});
+ await a.page.locator('[data-drag-preview]').waitFor();await a.page.locator('[data-drag-indicator="container"]').waitFor();
+ assert.equal((await request(a,path(created))).at(-1).parentId,originalParent,"server hierarchy unchanged before release");
+ await a.page.mouse.up();
  await a.page.waitForFunction(({target,id})=>Boolean(document.querySelector(`li[data-tree-kind="document"][data-tree-id="${target}"] li[data-tree-kind="document"][data-tree-id="${id}"]`)),{target:d2.id,id:created.id});
  assert.equal((await request(a,path(created))).at(-1).parentId,d2.id);
  await row(a.page,created).hover();await row(a.page,created).locator(".tree-more").click();
