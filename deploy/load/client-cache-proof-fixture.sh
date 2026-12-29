@@ -104,3 +104,17 @@ if [[ ${PHARA_TEST_MESSAGE_LIVE_IDENTITY:-} == 1 || ${PHARA_TEST_PRIVATE_LIVE_AN
     grep -Fq 'private-live-message-boundary: PASS (synthetic protector); actual same-server PG/TLS receipt before/after, identity epoch revoke, expiry denial and actual message hide without session rotation' <<<"$message_output"
   fi
 fi
+
+# A new narrow hosted-only recovery proof. Android's native provider harness
+# must not run this extra fixture, and no existing backup routine is invoked.
+if [[ ${PHARA_TEST_CACHE_RECOVERY_PG:-} == 1 ]]; then
+  owned_container || { echo 'Owned cluster missing before recovery proof' >&2; exit 1; }
+  export PYTHONDONTWRITEBYTECODE=1
+  python3 deploy/load/test-client-cache-recovery-anchor-fixture.py
+  python3 deploy/load/test-client-cache-recovery-pg-fixture.py
+  if ! recovery_output=$(python3 deploy/load/client-cache-recovery-pg-fixture.py "$owned" "$name" 2>&1); then printf '%s\n' "$recovery_output" >&2; exit 1; fi
+  printf '%s\n' "$recovery_output"
+  grep -Fq 'cache-recovery-pg-session: actual migrated identity + messenger + old cookie/ticket admitted' <<<"$recovery_output"
+  grep -Fq 'cache-recovery-pg-session: restored old cookie/ticket observed; old session revoked by actual introspection + Messenger outbox; fresh session accepted' <<<"$recovery_output"
+  grep -Fq 'cache-recovery-pg-anchor: PASS actual two PG dumps/restores; stale/mixed echoes and old record denied; actual session revocation; fresh synthetic witness gates AES-GCM before/after' <<<"$recovery_output"
+fi

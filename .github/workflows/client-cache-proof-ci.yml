@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/client-cache-proof-ci.yml'
       - 'deploy/load/client-cache-proof-fixture.sh'
+      - 'deploy/load/*client-cache-recovery*fixture.py'
+      - 'internal/messenger/cache_recovery_pg_fixture_test.go'
       - 'deploy/load/client-cache-live-private-provider.ps1'
       - 'deploy/load/client-cache-live-private-pipe.ps1'
       - 'clients/desktop/client-cache-*.cjs'
@@ -40,6 +42,7 @@ jobs:
         shell: bash
         env:
           PHARA_TEST_MESSAGE_LIVE_IDENTITY: '1'
+          PHARA_TEST_CACHE_RECOVERY_PG: '1'
         run: bash deploy/load/client-cache-proof-fixture.sh
   windows-schema2-dpapi:
     runs-on: windows-2025
