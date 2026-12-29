@@ -114,8 +114,111 @@ def status(store,key):
     print(point)
 
 
+# pg_dump/pg_restore deliberately omit arbitrary ownership and ACLs. M066's
+# exact PUBLIC EXECUTE revocation is a security invariant, not an arbitrary
+# source grant. Reapply only this known function for reviewed schema 66/67.
+# The explicit restore project connects as phara (its Compose bootstrap role
+# may be superuser; a non-superuser database owner is also valid). Never grant
+# privileges, change ownership/default ACLs, trust a search_path, or infer
+# unknown future schema policy from this invariant.
+MAX_REVIEWED_RESTORE_SCHEMA=67
+M066_BODY_SHA256='a8746f1caa9dd6212fe24aace2c1669b41aebdd650f1795c181c501028b5fcdd'
+RESTORE_ACL_CONTEXT=r"""
+SET LOCAL search_path=pg_catalog;
+SELECT set_config('phara.restore_acl_expected_schema', :'workspace_schema', true);
+DO $acl$
+DECLARE
+    expected integer := current_setting('phara.restore_acl_expected_schema')::integer;
+    owner_oid oid;
+BEGIN
+    SELECT oid INTO owner_oid FROM pg_roles WHERE rolname='phara';
+    IF current_database()<>'phara' OR current_user<>'phara' OR session_user<>'phara'
+       OR owner_oid IS NULL OR NOT EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND datdba=owner_oid)
+       OR expected NOT BETWEEN 49 AND 67
+       OR (SELECT max(version) FROM public.phara_schema_migrations) IS DISTINCT FROM expected THEN
+        RAISE EXCEPTION 'workspace restore ACL context mismatch';
+    END IF;
+END $acl$;
+"""
+RESTORE_ACL_LEGACY=r"""
+DO $acl$
+BEGIN
+    IF current_setting('phara.restore_acl_expected_schema')::integer NOT BETWEEN 49 AND 65
+       OR EXISTS(SELECT 1 FROM pg_proc WHERE proname='phara_account_deactivation_revoke')
+       OR EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='phara_account_deactivation_revoke') THEN
+        RAISE EXCEPTION 'unexpected M066 object in legacy workspace restore';
+    END IF;
+END $acl$;
+"""
+RESTORE_ACL_M066=r"""
+DO $acl$
+DECLARE
+    fn pg_proc%ROWTYPE;
+    owner_oid oid;
+    account_oid oid;
+    activated_attnum smallint;
+BEGIN
+    IF current_setting('phara.restore_acl_expected_schema')::integer NOT IN (66,67)
+       OR (SELECT count(*) FROM pg_proc WHERE proname='phara_account_deactivation_revoke')<>1 THEN
+        RAISE EXCEPTION 'workspace restore M066 function set mismatch';
+    END IF;
+    SELECT oid INTO STRICT owner_oid FROM pg_roles WHERE rolname='phara';
+    SELECT p.* INTO fn FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='public' AND p.proname='phara_account_deactivation_revoke' AND p.pronargs=0;
+    IF NOT FOUND OR fn.proowner<>owner_oid OR fn.prokind<>'f' OR fn.prorettype<>'pg_catalog.trigger'::regtype
+       OR fn.proretset OR fn.prosecdef OR fn.proleakproof OR fn.proisstrict OR fn.provolatile<>'v' OR fn.proparallel<>'u'
+       OR fn.proconfig IS NOT NULL OR fn.provariadic<>0 OR fn.proallargtypes IS NOT NULL OR fn.proargmodes IS NOT NULL
+       OR fn.prolang<>(SELECT oid FROM pg_language WHERE lanname='plpgsql')
+       OR encode(sha256(convert_to(fn.prosrc,'UTF8')),'hex')<>':M066_BODY_SHA256:' THEN
+        RAISE EXCEPTION 'workspace restore M066 function metadata mismatch';
+    END IF;
+    SELECT c.oid INTO account_oid FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relname='phara_accounts' AND c.relkind='r' AND c.relowner=owner_oid;
+    SELECT attnum INTO activated_attnum FROM pg_attribute WHERE attrelid=account_oid AND attname='activated_at' AND NOT attisdropped;
+    IF account_oid IS NULL OR activated_attnum IS NULL
+       OR (SELECT count(*) FROM pg_trigger WHERE tgname='phara_account_deactivation_revoke' OR tgfoid=fn.oid)<>1
+       OR NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='phara_account_deactivation_revoke' AND tgfoid=fn.oid
+          AND tgrelid=account_oid AND tgtype=17 AND tgattr::text=activated_attnum::text AND tgqual IS NOT NULL
+          AND tgenabled='O' AND NOT tgisinternal AND tgnargs=0 AND tgconstraint=0 AND NOT tgdeferrable AND NOT tginitdeferred) THEN
+        RAISE EXCEPTION 'workspace restore M066 trigger metadata mismatch';
+    END IF;
+    IF EXISTS(SELECT 1 FROM aclexplode(coalesce(fn.proacl,acldefault('f',fn.proowner))) a
+            WHERE a.grantor<>owner_oid OR a.grantee NOT IN (0,owner_oid) OR a.privilege_type<>'EXECUTE' OR (a.grantee=0 AND a.is_grantable))
+       OR NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(fn.proacl,acldefault('f',fn.proowner))) a
+            WHERE a.grantee=owner_oid AND a.privilege_type='EXECUTE') THEN
+        RAISE EXCEPTION 'workspace restore M066 unexpected function ACL';
+    END IF;
+END $acl$;
+REVOKE EXECUTE ON FUNCTION public.phara_account_deactivation_revoke() FROM PUBLIC;
+DO $acl$
+BEGIN
+    IF (SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+         WHERE p.oid='public.phara_account_deactivation_revoke()'::regprocedure AND a.grantee=p.proowner
+           AND a.grantor=p.proowner AND a.privilege_type='EXECUTE')<>1
+       OR EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+         WHERE p.oid='public.phara_account_deactivation_revoke()'::regprocedure AND (a.grantee<>p.proowner OR a.grantor<>p.proowner OR a.privilege_type<>'EXECUTE')) THEN
+        RAISE EXCEPTION 'workspace restore M066 ACL postcondition mismatch';
+    END IF;
+END $acl$;
+""".replace(':M066_BODY_SHA256:',M066_BODY_SHA256)
+
+
+def require_reviewed_restore_schema(schema):
+    require(type(schema) is int and 49<=schema<=MAX_REVIEWED_RESTORE_SCHEMA,
+            'workspace restore schema ACL policy is not reviewed')
+
+
+def restore_known_acl(schema):
+    require_reviewed_restore_schema(schema)
+    sql=RESTORE_ACL_CONTEXT+(RESTORE_ACL_LEGACY if schema<66 else RESTORE_ACL_M066)
+    # Separate single transaction against the still-isolated target; failure
+    # aborts success/admission and never logs arbitrary catalog text.
+    subprocess.run(common.PSQL+['--dbname=phara','--single-transaction','--set=workspace_schema='+str(schema),'--file=-'],
+                   input=sql.encode('utf-8'),check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
 def restore(store,point,key):
     record=marker(store,point,key)
+    require_reviewed_restore_schema(record['schema'])
     require(shared.query(shared.EMPTY)=='t','restore target database is not empty')
     require(int(shared.query('SHOW server_version_num'))//10000>=record['postgresMajor'],'restore target PostgreSQL is older')
     target=DATA/'attachments'
@@ -142,6 +245,7 @@ def restore(store,point,key):
         common.sync_directory(target);common.sync_directory(DATA)
         subprocess.run(['pg_restore','--no-password','--dbname=phara','--single-transaction','--exit-on-error','--no-owner','--no-privileges',str(stage/common.DATABASE)],
                        check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        restore_known_acl(record['schema'])
         inventory=('phara_attachment_inventory' if shared.query("SELECT to_regclass('phara_attachment_inventory') IS NOT NULL")=='t' else 'phara_document_images')
         expected="\n".join(f"{n[12:]} {files[n]['size']}" for n in sorted(files) if n.startswith('attachments/'))
         require(shared.query(f"SELECT id || ' ' || size FROM {inventory} ORDER BY id")==expected and
