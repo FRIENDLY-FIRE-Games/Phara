@@ -133,6 +133,18 @@ func testDraftQuietDispatchFixture(t *testing.T, ctx context.Context, db *pgxpoo
 				return
 			}
 		}
+		if m == 6 && n == 2 {
+			rec := httptest.NewRecorder()
+			f.draftQuietProjection(rec, r)
+			var decision map[string]any
+			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &decision) != nil {
+				respond(w, 503, map[string]string{"error": "fixture"})
+				return
+			}
+			decision["scope"] = platform.RandomID()
+			respond(w, 200, decision)
+			return
+		}
 		if m == 5 && n == 2 {
 			rec := httptest.NewRecorder()
 			f.draftQuietProjection(rec, r)
@@ -309,6 +321,10 @@ func testDraftQuietDispatchFixture(t *testing.T, ctx context.Context, db *pgxpoo
 	same(ring(platform.RandomID()), accepted)
 	none(150 * time.Millisecond)
 	advance()
+	mode.Store(6)
+	same(ring(platform.RandomID()), accepted)
+	none(150 * time.Millisecond)
+	advance()
 	mode.Store(5)
 	same(ring(platform.RandomID()), accepted)
 	select {
@@ -326,8 +342,8 @@ func testDraftQuietDispatchFixture(t *testing.T, ctx context.Context, db *pgxpoo
 		t.Fatal("unread changed through quiet gate")
 	}
 	var requests, messages, receipts int64
-	if e = mdb.QueryRow(ctx, `SELECT (SELECT count(*) FROM messenger_voice_ring_requests),(SELECT count(*) FROM messenger_messages),(SELECT count(*) FROM messenger_receipt_checkpoints)`).Scan(&requests, &messages, &receipts); e != nil || requests != 6 || messages != 0 || receipts != 0 {
+	if e = mdb.QueryRow(ctx, `SELECT (SELECT count(*) FROM messenger_voice_ring_requests),(SELECT count(*) FROM messenger_messages),(SELECT count(*) FROM messenger_receipt_checkpoints)`).Scan(&requests, &messages, &receipts); e != nil || requests != 7 || messages != 0 || receipts != 0 {
 		t.Fatal("durable ring/request or message/receipt semantics changed", requests, messages, receipts, e)
 	}
-	t.Log("actual quiet dispatch HTTP/WS: clear + duplicate, reservation denial, dispatch policy race, timeout/malformed, post-projection session revoke, identical sender response and unread unchanged")
+	t.Log("actual quiet dispatch HTTP/WS: clear + duplicate, reservation denial, dispatch policy race, timeout/malformed/foreign response, post-projection session revoke, identical sender response and unread unchanged")
 }

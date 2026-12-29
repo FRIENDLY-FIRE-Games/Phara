@@ -81,4 +81,4 @@ jobs:
           grep -Fq 'admin default CAS: two genuine MFA sessions, one commit and one conflict, nonadmin and mandatory denied, metadata-only audit atomic' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           grep -Fq 'recipient projection: actual service auth, signed scoped current session, fresh locked policy versions, minimal decision, wrong scope/recipient/revoked denied' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           grep -Fq 'restricted platform-like identity role denies account row lock; no grants widened' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
-          grep -Fq 'actual quiet dispatch HTTP/WS: clear + duplicate, reservation denial, dispatch policy race, timeout/malformed, post-projection session revoke, identical sender response and unread unchanged' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          grep -Fq 'actual quiet dispatch HTTP/WS: clear + duplicate, reservation denial, dispatch policy race, timeout/malformed/foreign response, post-projection session revoke, identical sender response and unread unchanged' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
