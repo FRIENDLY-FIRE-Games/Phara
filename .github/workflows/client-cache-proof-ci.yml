@@ -6,6 +6,7 @@ on:
       - '.github/workflows/client-cache-proof-ci.yml'
       - 'deploy/load/client-cache-proof-fixture.sh'
       - 'deploy/load/*client-cache-recovery*fixture.py'
+      - 'deploy/load/*client-cache-recovery*fixture.cjs'
       - 'internal/messenger/cache_recovery_pg_fixture_test.go'
       - 'deploy/load/client-cache-live-private-provider.ps1'
       - 'deploy/load/client-cache-live-private-pipe.ps1'
@@ -38,6 +39,9 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
+      - name: Separate-process independent witness protocol and rollback negative control
+        shell: bash
+        run: node --test deploy/load/test-client-cache-recovery-independent-witness-fixture.cjs
       - name: Real isolated PostgreSQL and HTTPS host adapter proof
         shell: bash
         env:

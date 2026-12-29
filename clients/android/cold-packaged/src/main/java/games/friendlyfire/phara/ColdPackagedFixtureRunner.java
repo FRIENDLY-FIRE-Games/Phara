@@ -97,7 +97,8 @@ public final class ColdPackagedFixtureRunner extends Instrumentation {
         CompletableFuture<String> result=new CompletableFuture<>();
         runOnMainSync(()->activity.view.evaluateJavascript("JSON.stringify([ColdFixture.restore(),ColdFixture.restoreWithArgs('forged-account-and-receipt'),document.body.innerText.trim(),location.href])",result::complete));
         String value=result.get(15,TimeUnit.SECONDS);
-        org.json.JSONArray values=new org.json.JSONArray((String)new org.json.JSONTokener(value).nextValue());\n        check(values.length()==4&&"DENIED".equals(values.getString(0))&&"DENIED".equals(values.getString(1))&&"Neutral fixture".equals(values.getString(2))&&"file:///android_asset/cold-fixture.html".equals(values.getString(3)));
+        org.json.JSONArray values=new org.json.JSONArray((String)new org.json.JSONTokener(value).nextValue());
+        check(values.length()==4&&"DENIED".equals(values.getString(0))&&"DENIED".equals(values.getString(1))&&"Neutral fixture".equals(values.getString(2))&&"file:///android_asset/cold-fixture.html".equals(values.getString(3)));
         check(activity.guestCalls.get()==before+2 && h.reads==reads && h.unwraps==unwraps && h.checks==checks);
     }
     @Override public void onStart(){
@@ -120,7 +121,8 @@ public final class ColdPackagedFixtureRunner extends Instrumentation {
             }
             out.putString("cold-packaged-android","PASS-"+phase);out.putString("cold-packaged-pid",Integer.toString(android.os.Process.myPid()));
             out.putString("cold-packaged-api",api);
-            ColdPackagedFixtureActivity owned=activity;runOnMainSync(owned::finish);activity=null;\n            finish(Activity.RESULT_OK,out);
+            ColdPackagedFixtureActivity owned=activity;runOnMainSync(owned::finish);activity=null;
+            finish(Activity.RESULT_OK,out);
         }catch(Exception e){out.putString("cold-packaged-android","FAILED");out.putString("cold-packaged-stage",step);finish(Activity.RESULT_CANCELED,out);}
         finally{if(activity!=null){ColdPackagedFixtureActivity owned=activity;runOnMainSync(owned::finish);}}
     }
