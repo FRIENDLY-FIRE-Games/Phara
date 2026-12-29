@@ -555,8 +555,6 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
   background: var(--canvas);
 }
 .task-board-column h3 { font-size: .9rem; overflow-wrap: anywhere; }
-.task-board-column[data-drop="allowed"] { outline: 1px solid var(--accent); outline-offset:-1px; background: var(--accent-soft); }
-.task-board-column[data-drop="forbidden"] { outline: 1px dashed var(--muted); outline-offset: -3px; }
 .task-board-column ul { display: grid; gap: .5rem; list-style: none; padding: 0; margin: .55rem 0 0; }
 .task-board-card {
   padding: .5rem;
@@ -564,7 +562,7 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
   border-radius: .55rem;
   background: var(--surface);
 }
-.task-board-card[draggable="true"] { cursor: grab; }
+.task-board-card[data-movable] { cursor: grab; }
 .task-board-card > button { display: grid; gap: .15rem; width: 100%; padding: .3rem; text-align: start; }
 .task-board-card > button span { overflow-wrap: anywhere; }
 .task-board-card form { display: flex; flex-wrap: wrap; gap: .25rem; margin-block-start: .45rem; }
@@ -2016,8 +2014,10 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 [data-drag-indicator="line"] { background: var(--accent); border: 0; border-radius: 0; }
 html[data-universal-dragging] * { user-select: none !important; cursor: grabbing !important; }
 [data-universal-drag-live] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-:is(.task-workspace-tab,.document-tree-row) [data-drag-handle] { user-select: none; -webkit-touch-callout: none; }
+:is(.task-workspace-tab,.document-tree-row,.task-board-card) [data-drag-handle] { user-select: none; -webkit-touch-callout: none; }
 [data-drag-preview].task-workspace-tab button { display: inline-flex; align-items: center; gap: .4rem; border: 0; padding: .36rem .55rem; background: transparent; color: var(--ink); white-space: nowrap; }
 
 [data-tree-drag-subtree] > .document-tree-children { visibility: hidden !important; }
 [data-drag-preview].document-tree-row :is(.tree-add,.tree-more) { opacity:0; }
+
+[data-drag-preview].task-board-card { list-style:none; }

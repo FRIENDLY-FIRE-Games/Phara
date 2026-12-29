@@ -1,3 +1,4 @@
+export type DragOutcome = "moved" | "rejected" | "invalid" | "cancelled" | "reset";
 export type DragPoint = { x: number; y: number };
 export type DragSource<T> = { element: HTMLElement; value: T; label: string };
 export type DragTarget<T> = {
@@ -10,7 +11,7 @@ export type DragAdapter<S, T> = {
   commit(source: S, target: T): boolean | Promise<boolean>;
   scrollContainers?(point: DragPoint, element: Element | null): HTMLElement[];
   onStart?(source:S): void;
-  onSettled?(source:S): void;
+  onSettled?(source:S,outcome:DragOutcome): void;
   announce?(message: "grabbed" | "target" | "cancelled" | "moved" | "failed", label: string): void;
 };
 export const MOUSE_THRESHOLD = 6, TOUCH_THRESHOLD = 10, TOUCH_HOLD_MS = 500;
@@ -20,7 +21,7 @@ export function passedDragThreshold(start: DragPoint, point: DragPoint, threshol
 }
 type Gesture<S,T> = {
   source: DragSource<S>; start: DragPoint; point: DragPoint; id: number; touch: boolean;
-  phase: "pressed" | "dragging" | "committing" | "returning";
+  phase: "pressed" | "dragging" | "committing" | "returning"; outcome?:DragOutcome;
   hold?: number; rect?: DOMRect; preview?: HTMLElement; target?: DragTarget<T>;
   indicator?: HTMLElement; expand?: number; raf?: number; oldFocus?: HTMLElement;
 };
@@ -100,7 +101,7 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
     window.clearTimeout(g.hold);window.clearTimeout(g.expand);cancelAnimationFrame(g.raf??0);
     if(!g.touch&&g.source.element.hasPointerCapture(g.id))g.source.element.releasePointerCapture(g.id);
     delete g.source.element.dataset.dragPlaceholder;g.preview?.remove();g.indicator?.remove();
-    if(gesture===g){gesture=undefined;if(activeOwner===owner){activeOwner=undefined;delete document.documentElement.dataset.universalDragging;}if(g.phase!=="pressed")adapter.onSettled?.(g.source.value);}
+    if(gesture===g){gesture=undefined;if(activeOwner===owner){activeOwner=undefined;delete document.documentElement.dataset.universalDragging;}if(g.phase!=="pressed")adapter.onSettled?.(g.source.value,g.outcome??"reset");}
   }
   async function finish(g: Gesture<S,T>, commit: boolean) {
     if(gesture!==g||g.phase==="committing"||g.phase==="returning")return;
@@ -111,10 +112,10 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
     const hit=commit?g.target:undefined;
     if(hit){
       g.phase="committing";
-      try{const committed=await adapter.commit(g.source.value,hit.value);if(gesture!==g)return;if(committed){announce("moved",g);cleanup(g);return;}}
+      try{const committed=await adapter.commit(g.source.value,hit.value);if(gesture!==g)return;if(committed){g.outcome="moved";announce("moved",g);cleanup(g);return;}}
       catch{/* Adapter reports its domain-specific error. */}
-      if(gesture!==g)return;announce("failed",g);
-    }else announce("cancelled",g);
+      if(gesture!==g)return;g.outcome="rejected";announce("failed",g);
+    }else {g.outcome=commit?"invalid":"cancelled";announce("cancelled",g);}
     g.phase="returning";
     const preview=g.preview,rect=g.source.element.isConnected?g.source.element.getBoundingClientRect():g.rect;
     if(preview&&rect&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
@@ -144,5 +145,5 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&gesture){e.preventDefault();e.stopImmediatePropagation();void finish(gesture,false);}}, {capture:true,signal});
   window.addEventListener("blur",()=>{if(gesture)void finish(gesture,false);}, {signal});
   document.addEventListener("visibilitychange",()=>{if(document.hidden&&gesture)void finish(gesture,false);}, {signal});
-  return {cancel(){if(gesture)void finish(gesture,false);},reset(){if(gesture){if(gesture.phase!=="pressed"){suppressSource=gesture.source.element;suppressClickUntil=performance.now()+700;}cleanup(gesture);}},destroy(){controller.abort();if(gesture)cleanup(gesture);}};
+  return {cancel(){if(gesture)void finish(gesture,false);},reset(){if(gesture){gesture.outcome="reset";if(gesture.phase!=="pressed"){suppressSource=gesture.source.element;suppressClickUntil=performance.now()+700;}cleanup(gesture);}},destroy(){controller.abort();if(gesture)cleanup(gesture);}};
 }
