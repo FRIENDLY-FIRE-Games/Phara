@@ -1,0 +1,118 @@
+name: Phara focused voice security acceptance
+
+# Explicit opt-in only. No PR, main, release, or dispatch trigger.
+on:
+  push:
+    branches:
+      - 'dev-check/voice-security/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-focused-voice-security-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  caddy-redaction:
+    if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/heads/dev-check/voice-security/') &&
+      github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Exact hosted source and actual Caddy parser/error log absence
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          docker pull caddy:2.11.9-alpine
+          python3 -IB deploy/load/messenger-media-log-diagnostic-test.py
+          bash deploy/load/focused-voice-caddy-redaction.sh
+
+  voice:
+    if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/heads/dev-check/voice-security/') &&
+      github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fixture: direct-audio
+            peers: 2
+            mode: audio
+            seconds: 10
+            relay: 0
+          - fixture: relay-audio
+            peers: 2
+            mode: audio
+            seconds: 10
+            relay: 1
+          - fixture: eight-peer-av
+            peers: 8
+            mode: av
+            seconds: 15
+            relay: 0
+    name: voice (${{ matrix.fixture }})
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          check-latest: false
+      - name: Exact hosted source and locked synthetic test inputs
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(uname -s)" = Linux
+          test -z "${DOCKER_HOST:-}" || test "$DOCKER_HOST" = unix:///var/run/docker.sock
+          docker context inspect default --format '{{.Endpoints.docker.Host}}' | grep -Fx unix:///var/run/docker.sock
+          node -e 'const p=require("./web/package-lock.json");if(p.packages["node_modules/livekit-client"].version!=="2.26.3")process.exit(1);const q=require("./deploy/load/package-lock.json");if(q.packages["node_modules/playwright-core"].version!=="1.65.2")process.exit(1)'
+          python3 -IB deploy/load/messenger-media-log-diagnostic-test.py
+          node --test deploy/load/messenger-media-moderation.test.mjs deploy/load/messenger-media-metrics.test.mjs deploy/load/messenger-media-ice-policy.test.mjs deploy/load/messenger-media-diagnostics.test.mjs deploy/load/messenger-media-raw-probe.test.mjs deploy/load/messenger-media-browser-preflight.test.mjs deploy/load/messenger-media-topology.test.mjs
+      - name: Build exact candidate image
+        shell: bash
+        run: |
+          set -euo pipefail
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_build . --platform linux/amd64 --tag phara:ci
+      - name: Install only locked synthetic browser dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          source deploy/load/self-hosted-go-cache.sh
+          phara_npm_ci deploy/load
+          phara_npm_ci web
+          npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+      - name: Real isolated gateway, SFU and generated media (unchanged checks)
+        shell: bash
+        env:
+          PHARA_MEDIA_COMPOSE_FIXTURE: '1'
+          PHARA_MEDIA_PEERS: '${{ matrix.peers }}'
+          PHARA_MEDIA_MODE: '${{ matrix.mode }}'
+          PHARA_MEDIA_SECONDS: '${{ matrix.seconds }}'
+          PHARA_MEDIA_FORCE_RELAY: '${{ matrix.relay }}'
+        run: |
+          set -euo pipefail
+          unset PHARA_LOAD_BROWSER
+          bash deploy/load/messenger-media-compose.sh
