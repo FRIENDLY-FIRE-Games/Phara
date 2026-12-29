@@ -72,7 +72,7 @@ func runMessageLiveProvider(t *testing.T, idDB, identityAdmin *pgxpool.Pool, sto
 	}
 	timeout := 20 * time.Second
 	if native || android {
-		timeout = 150 * time.Second
+		timeout = 210 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
@@ -96,7 +96,7 @@ func runMessageLiveProvider(t *testing.T, idDB, identityAdmin *pgxpool.Pool, sto
 	var boundExpiry int64
 	var calls atomic.Int32
 	var inFlight atomic.Bool
-	var revokedEpoch int64
+	var revokedEpoch, hiddenEpoch int64
 	client := platform.InternalClient(3 * time.Second)
 	// The exact single process fixture owns the only proof, bounded by the
 	// original signed capability expiration; each fresh ticket must cover it.
@@ -134,10 +134,10 @@ func runMessageLiveProvider(t *testing.T, idDB, identityAdmin *pgxpool.Pool, sto
 		defer inFlight.Store(false)
 		n := calls.Add(1)
 		want := "inspect"
-		if n == 1 || n == 7 {
+		if n == 1 || n == 7 || n == 10 {
 			want = "enroll"
 		}
-		if n > 9 || in.Operation != want {
+		if n > 13 || in.Operation != want {
 			fail()
 			return
 		}
@@ -218,8 +218,8 @@ func runMessageLiveProvider(t *testing.T, idDB, identityAdmin *pgxpool.Pool, sto
 			}
 		}
 		defer clear(payload)
-		if n == 6 || n == 9 {
-			if e == nil || payload != nil || f.receipt != nil || n == 6 && cap.SessionEpoch <= revokedEpoch {
+		if n == 6 || n == 9 || n == 13 {
+			if e == nil || payload != nil || f.receipt != nil || n == 6 && cap.SessionEpoch <= revokedEpoch || n == 13 && cap.SessionEpoch != hiddenEpoch {
 				fail()
 				return
 			}
@@ -241,6 +241,23 @@ func runMessageLiveProvider(t *testing.T, idDB, identityAdmin *pgxpool.Pool, sto
 			}
 			revokedEpoch = p.SessionEpoch
 			f.lineage = platform.RandomID()
+		}
+		if n == 12 {
+			// Independently revoke just this message while preserving the live session,
+			// membership and lineage. The second post-unwrap inspect must deny.
+			if e = store.HideMessage(r.Context(), cap, target.ChannelID, target.MessageID); e != nil {
+				fail()
+				return
+			}
+			if _, e = store.MessageByID(r.Context(), reader, target.ChannelID, target.MessageID); e != errChannelNotFound {
+				fail()
+				return
+			}
+			if _, e = store.MessageByID(r.Context(), owner.Subject, target.ChannelID, target.MessageID); e != nil {
+				fail()
+				return
+			}
+			hiddenEpoch = p.SessionEpoch
 		}
 		// Derived nonsecret UUID aliases, never raw session IDs. Bind current exact
 		// channel/member ID/join instant into the fixture-specific lineage alias.
@@ -334,11 +351,11 @@ func runMessageLiveProvider(t *testing.T, idDB, identityAdmin *pgxpool.Pool, sto
 			phases++
 		}
 	}
-	if e != nil || calls.Load() != 9 || !slices.Contains(strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), marker) || native && pipe != 5 || android && phases != 5 {
+	if e != nil || calls.Load() != 13 || !slices.Contains(strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), marker) || native && pipe != 7 || android && phases != 7 {
 		for _, phase := range diagnostics {
 			t.Log(phase)
 		}
 		t.Fatalf("message live provider refused (redacted), calls=%d, pipe=%d, phases=%d", calls.Load(), pipe, phases)
 	}
-	t.Log(marker + "; actual same-server PG/TLS receipt before/after, identity epoch revoke and expiry denial")
+	t.Log(marker + "; actual same-server PG/TLS receipt before/after, identity epoch revoke, expiry denial and actual message hide without session rotation")
 }

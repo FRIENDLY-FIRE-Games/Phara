@@ -42,6 +42,11 @@ func TestPrivateMessageCanonicalFixture(t *testing.T) {
 			t.Fatal("nonplain body accepted")
 		}
 	}
+	withAttachment := m
+	withAttachment.Attachments = []MessageAttachment{{ID: "eeeeeeee-1111-2222-3333-ffffffffffff", Filename: "fixture.txt", Size: 1, ContentType: "text/plain"}}
+	if _, e = canonicalMessageFixture(withAttachment); e == nil {
+		t.Fatal("partial plaintext projection of attachment message accepted")
+	}
 	for _, bad := range []string{"different", "<Plain fixture 🔒> ", "\uFFFD", ":emoji:abcdefghijklmnopqrstuv:"} {
 		copy := m
 		copy.PlainText = bad

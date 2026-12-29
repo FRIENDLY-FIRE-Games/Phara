@@ -96,10 +96,11 @@ if [[ ${PHARA_TEST_MESSAGE_LIVE_IDENTITY:-} == 1 || ${PHARA_TEST_PRIVATE_LIVE_AN
   if ! message_output=$(go test ./internal/messenger -run '^TestPrivateMessageReceiptLiveIdentityFixture$' -count=1 -timeout 4m -v 2>&1); then printf '%s\n' "$message_output" >&2; exit 1; fi
   printf '%s\n' "$message_output"
   grep -Fq 'private-message-live-identity: actual cookie ticket + live identity introspection + independent PG stores + pre-webhook and propagated revocation + member interval PASS' <<<"$message_output"
+  grep -Fq 'private-message-live-attachment: actual stored attachment + current reader ACL + incomplete projection denied' <<<"$message_output"
   grep -Eq '^--- PASS: TestPrivateMessageReceiptLiveIdentityFixture ' <<<"$message_output"
   if [[ ${PHARA_TEST_PRIVATE_LIVE_ANDROID:-} == 1 ]]; then
-    grep -Fq 'private-live-message-boundary: PASS (actual hosted Android Keystore, distinct processes); actual same-server PG/TLS receipt before/after, identity epoch revoke and expiry denial' <<<"$message_output"
+    grep -Fq 'private-live-message-boundary: PASS (actual hosted Android Keystore, distinct processes); actual same-server PG/TLS receipt before/after, identity epoch revoke, expiry denial and actual message hide without session rotation' <<<"$message_output"
   else
-    grep -Fq 'private-live-message-boundary: PASS (synthetic protector); actual same-server PG/TLS receipt before/after, identity epoch revoke and expiry denial' <<<"$message_output"
+    grep -Fq 'private-live-message-boundary: PASS (synthetic protector); actual same-server PG/TLS receipt before/after, identity epoch revoke, expiry denial and actual message hide without session rotation' <<<"$message_output"
   fi
 fi

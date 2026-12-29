@@ -38,9 +38,9 @@ type messageFixtureSnapshot struct {
 }
 
 // Only one inert, unformatted paragraph. Never flatten rich/linked content,
-// references, thread replies or special rendered custom emoji tokens.
+// references, attachments, thread replies or special rendered custom emoji tokens.
 func canonicalMessageFixture(m Message) ([]byte, error) {
-	if !platform.ValidID(m.ID) || !platform.ValidID(m.ChannelID) || m.Version < 1 || m.Version > maxSafeSequence || m.Seq < 1 || m.Seq > maxSafeSequence || m.SchemaVersion != 1 || m.ThreadRootID != "" || len(m.Body) > MaxMessageJSON || !utf8.Valid(m.Body) {
+	if !platform.ValidID(m.ID) || !platform.ValidID(m.ChannelID) || m.Version < 1 || m.Version > maxSafeSequence || m.Seq < 1 || m.Seq > maxSafeSequence || m.SchemaVersion != 1 || m.ThreadRootID != "" || len(m.Attachments) != 0 || len(m.Body) > MaxMessageJSON || !utf8.Valid(m.Body) {
 		return nil, errMessageSnapshot
 	}
 	var root map[string]json.RawMessage

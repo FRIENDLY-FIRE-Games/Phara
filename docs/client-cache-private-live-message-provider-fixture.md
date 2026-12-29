@@ -86,3 +86,22 @@ the fresh re-enrollment case.
 Durable recovery incarnation remains blocked as described in
 [the recovery fence contract](client-cache-recovery-incarnation-contract.md).
 No production cache activation or assumption of offline authorization.
+
+## Current-main successor: actual message hide and attachment admission
+
+After aligning the exact PR139 candidate with main (identity schema v67,
+Messenger attachments), the hosted proof exercises 13 exact requests across
+seven distinct native processes. The previous five modes remain unchanged.
+After the expiry purge, a fresh authorized write and second revoke mode
+commit an actual reader-only HideMessage transaction after the first receipt
+and before the second observation. The ordinary reader MessageByID returns
+not found, the owner can still read, the live session epoch remains unchanged,
+and the old receipt is cleared. The real provider must purge after unwrap
+without release. A separate actual authorized attachment send is checked
+through the current reader MessageByID path and denied by narrow receipt
+admission: do not flatten even its plain text into a supposedly complete
+snapshot. The exact marker is required by Linux/Windows/Android harnesses.
+The fixture uses no production data, schema changes, deployment or cache
+activation. Current-main hosted Go/PG and native-provider CI are required;
+local Node-focused native tests (21/21), pure web cache tests (26/26) and script syntax checks pass.
+The recovery anchor and actual packaged-client cold-start gates remain.

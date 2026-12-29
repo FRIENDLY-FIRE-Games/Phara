@@ -76,7 +76,8 @@ try {
     $messageExit=$LASTEXITCODE
     $messageOutput | Write-Output
     if ($messageExit -ne 0) { throw 'Actual message receipt/provider proof failed' }
-    if (-not ($messageOutput | Where-Object { [string]$_ -clike '*private-live-message-boundary: PASS (actual hosted DPAPI, distinct processes); actual same-server PG/TLS receipt before/after, identity epoch revoke and expiry denial*' })) { throw 'Actual live message provider marker missing' }
+    if (-not ($messageOutput | Where-Object { [string]$_ -clike '*private-live-message-boundary: PASS (actual hosted DPAPI, distinct processes); actual same-server PG/TLS receipt before/after, identity epoch revoke, expiry denial and actual message hide without session rotation*' })) { throw 'Actual live message provider marker missing' }
+    if (-not ($messageOutput | Where-Object { [string]$_ -clike '*private-message-live-attachment: actual stored attachment + current reader ACL + incomplete projection denied*' })) { throw 'Actual attachment denial marker missing' }
     if (-not ($messageOutput | Where-Object { [string]$_ -clike '--- PASS: TestPrivateMessageReceiptLiveIdentityFixture *' })) { throw 'Actual live identity message suite missing' }
 } finally {
     # Stop only the exact disposable data directory. No service control, no

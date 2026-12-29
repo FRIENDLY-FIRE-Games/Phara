@@ -31,7 +31,7 @@ func TestPrivateMessageReceiptLiveIdentityFixture(t *testing.T) {
 	}
 	budget := 40 * time.Second
 	if os.Getenv("PHARA_TEST_MESSAGE_LIVE_PROVIDER") == "1" {
-		budget = 200 * time.Second
+		budget = 225 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	defer cancel()
@@ -74,7 +74,7 @@ func TestPrivateMessageReceiptLiveIdentityFixture(t *testing.T) {
 		t.Fatal("expected same isolated cluster")
 	}
 	var empty bool
-	must(ia.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM phara_accounts) AND (SELECT max(version)=66 FROM phara_schema_migrations)`).Scan(&empty))
+	must(ia.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM phara_accounts) AND (SELECT max(version)=67 FROM phara_schema_migrations)`).Scan(&empty))
 	if !empty {
 		t.Fatal("fresh migrated identity fixture required")
 	}
@@ -318,6 +318,27 @@ func TestPrivateMessageReceiptLiveIdentityFixture(t *testing.T) {
 		t.Fatal("raw session identity exposed")
 	}
 	if os.Getenv("PHARA_TEST_MESSAGE_LIVE_PROVIDER") == "1" {
+		// Exercise actual attachment send and the reader's current authorized message.
+		// An incomplete text-only snapshot is never a receipt for an attachment message.
+		ownerTicket, ownerCap = legitimate(ownerToken, owner)
+		var channelVersion int64
+		must(store.DB.QueryRow(ctx, "SELECT version FROM messenger_channels WHERE id=$1::uuid", channel.ID).Scan(&channelVersion))
+		admitted, e := store.attachmentAdmission(ctx, ownerCap, channel.ID, channelVersion)
+		must(e)
+		attached, e := store.sendMessageWithAttachments(ctx, ownerCap, ownerTicket, channel.ID, MessageInput{ClientMessageID: platform.RandomID(), SchemaVersion: 1, Body: json.RawMessage(fixtureBody)}, nil, identity, []attachmentUpload{{Filename: "fixture.txt", ContentType: "text/plain", Data: []byte("fixture")}}, func() bool { return true }, &admitted)
+		must(e)
+		actual, e := store.MessageByID(ctx, reader, channel.ID, attached.Message.ID)
+		must(e)
+		if len(actual.Attachments) != 1 || actual.PlainText != fixturePlain {
+			t.Fatal("actual attachment fixture unavailable")
+		}
+		other, _ = legitimate(otherToken, reader)
+		_, e = f.enroll(req(other, reader), messageFixtureTarget{"message", channel.ID, attached.Message.ID, attached.Message.Version})
+		reject(e)
+		if f.receipt != nil {
+			t.Fatal("attachment message retained incomplete receipt")
+		}
+		t.Log("private-message-live-attachment: actual stored attachment + current reader ACL + incomplete projection denied")
 		runMessageLiveProvider(t, idDB, ia, store, platform.Signer{KeyID: "cache-fixture", Key: private}, verifier, gateway, service, reader, otherToken, ownerCap, ownerTicket, identity)
 	}
 	t.Log("private-message-live-identity: actual cookie ticket + live identity introspection + independent PG stores + pre-webhook and propagated revocation + member interval PASS")
