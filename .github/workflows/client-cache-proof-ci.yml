@@ -77,6 +77,8 @@ jobs:
           if ($proofExit -ne 0) { throw 'Actual hosted DPAPI proof failed' }
           if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-task-dpapi=PASS-write (synthetic authority)' })) { throw 'Private task DPAPI write proof missing' }
           if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-task-dpapi=PASS-read (synthetic authority; tamper and purge)' })) { throw 'Private task DPAPI read proof missing' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-cold-host-dpapi=PASS-write (actual native provider, synthetic witness)' })) { throw 'Cold host DPAPI write proof missing' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-cold-host-dpapi=PASS-read (actual native provider, synthetic witness; gate before unwrap and postcheck purge)' })) { throw 'Cold host DPAPI read proof missing' }
       - name: Verify actual live PostgreSQL private receipt and hosted DPAPI in same job
         shell: pwsh
         timeout-minutes: 9
