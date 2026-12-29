@@ -33,4 +33,8 @@ function visual(input,width,height,accepted,kind){
  }
  return {source,clone,indicator};
 }
-module.exports={candidate,visual,sameOrder};
+function requireOverlay(existing,create,cancel){
+ try{const value=existing||create();if(!value)throw Error("native-drag-overlay-unavailable");return value;}
+ catch(error){cancel();throw error;}
+}
+module.exports={candidate,visual,sameOrder,requireOverlay};
