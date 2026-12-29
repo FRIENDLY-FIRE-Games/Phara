@@ -118,7 +118,12 @@ func testDraftQuietDispatchFixture(t *testing.T, ctx context.Context, db *pgxpoo
 		n := calls.Add(1)
 		m := mode.Load()
 		if m == 3 && n == 2 {
-			<-r.Context().Done()
+			// Client timeout must win, even if an intentionally stalled server
+			// never consumes its request body and cannot observe peer closure.
+			select {
+			case <-r.Context().Done():
+			case <-time.After(750 * time.Millisecond):
+			}
 			return
 		}
 		if m == 4 && n == 2 {
@@ -148,6 +153,10 @@ func testDraftQuietDispatchFixture(t *testing.T, ctx context.Context, db *pgxpoo
 		if m == 5 && n == 2 {
 			rec := httptest.NewRecorder()
 			f.draftQuietProjection(rec, r)
+			var projected draftQuietProjection
+			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &projected) != nil || !projected.Clear {
+				t.Error("post-projection session race needs a genuinely clear decision")
+			}
 			entered <- struct{}{}
 			select {
 			case <-release:
@@ -315,7 +324,7 @@ func testDraftQuietDispatchFixture(t *testing.T, ctx context.Context, db *pgxpoo
 	policy(false)
 	mode.Store(3)
 	same(ring(platform.RandomID()), accepted)
-	none(550 * time.Millisecond)
+	none(900 * time.Millisecond)
 	advance()
 	mode.Store(4)
 	same(ring(platform.RandomID()), accepted)

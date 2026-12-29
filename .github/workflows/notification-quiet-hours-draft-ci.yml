@@ -72,7 +72,7 @@ jobs:
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
             -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TEST_QUIET_HOURS_DRAFT_URL -e PHARA_TEST_QUIET_DISPATCH_URL \
-            "$go_image" sh -ec 'go run ./cmd/phara migrate && go test -tags phara_quiet_hours_fixture ./internal/auth -run "^TestDraftQuietHours(WallClockAndPolicy|StrictRequestUnregistered|Postgres)$" -count=1 -v' \
+            "$go_image" sh -ec 'go run ./cmd/phara migrate && go test -tags phara_quiet_hours_fixture ./internal/auth -run "^TestDraftQuietHours(WallClockAndPolicy|StrictRequestUnregistered|Postgres)$" -count=1 -timeout 45s -v' \
             | tee "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           for test in TestDraftQuietHoursWallClockAndPolicy TestDraftQuietHoursStrictRequestUnregistered TestDraftQuietHoursPostgres; do
             grep -Fq -- "--- PASS: $test (" "$RUNNER_TEMP/phara-quiet-hours-draft.log"
