@@ -222,7 +222,8 @@ jobs:
         shell: bash
         env:
           PHARA_RANK_NORMAL_APP_REHEARSAL: '1'
-        run: bash deploy/load/rank-normal-startup-ci.sh  focused-rank-client:
+        run: bash deploy/load/rank-normal-startup-ci.sh
+  focused-rank-client:
     if: >-
       github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
       github.event_name == 'push' &&
