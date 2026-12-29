@@ -8,7 +8,7 @@ go_image=golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d
 additive_db=phara_rank_startup_additive_fixture
 control=$(mktemp -d "${RUNNER_TEMP:?}/phara-rank-host.XXXXXX")
 server_pid=''
-cleanup(){ if [[ -n "$server_pid" ]]; thentouch "$control/done"; wait "$server_pid" || true; fi; rm -rf -- "$control"; }
+cleanup(){ if [[ -n "$server_pid" ]]; then touch "$control/done"; wait "$server_pid" || true; fi; rm -rf -- "$control"; }
 trap cleanup EXIT
 base=(docker run --rm -i --network host -e PGPASSWORD=fixture "$pg_image")
 "${base[@]}" createdb -h 127.0.0.1 -U phara "$additive_db"
