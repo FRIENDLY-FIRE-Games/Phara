@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Disposable hosted fixture ONLY. Real workspace backup/restore for known schema
 # 65/66/67, exact old-helper control and malformed target/archive refusal.
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$#" == 0 && "$(uname -s)" == Linux ]]
 [[ -z "${DOCKER_HOST:-}" || "$DOCKER_HOST" == unix:///var/run/docker.sock ]]
@@ -35,6 +35,8 @@ cleanup(){
   exit "$rc"
 }
 trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+phase=initialization
+trap 'rc=$?; printf "Workspace ACL fixture refused: phase=%s line=%s\n" "$phase" "$LINENO" >&2; exit "$rc"' ERR
 start_db(){
   local key="$1" alias="$2" mode="$3"
   local name="phara-workspace-acl-$key-$nonce-db" net="phara-workspace-acl-$key-$nonce"
@@ -233,24 +235,32 @@ SQL
 }
 new_helper="$repo/deploy/workspace-local-backup.py"
 for schema in 65 66 67; do
+  phase="schema-$schema-source"; echo "Starting $phase"
   case_dir="$work/schema-$schema"; mkdir -m 700 "$case_dir"
   start_db "$schema-source" postgres owner; source_db="$db"; source_net="$net_name"
+  phase="schema-$schema-seed"
   seed_source "$source_db" "$schema" "$source_net" "$case_dir/source-data"
   [[ "$(public_exec "$source_db")" == 0 && "$(function_count "$source_db")" == "$([[ "$schema" == 65 ]] && echo 0 || echo 1)" ]]
+  phase="schema-$schema-fingerprints"
   schema_fingerprint "$source_db" > "$case_dir/schema.expected"
   data_fingerprint "$source_db" > "$case_dir/data.expected"
   acl_fingerprint "$source_db" > "$case_dir/acl.expected"
   [[ "$(wc -l < "$case_dir/data.expected")" -gt 20 && "$(wc -l < "$case_dir/acl.expected")" -gt 20 ]]
+  phase="schema-$schema-capture"
   new_capture_dir "$case_dir/ciphertext"
   capture_point "$source_net" "$case_dir/source-data" "$case_dir/ciphertext"; normal_point="$point"
   # Verify actual documented Compose bootstrap-user target and non-superuser
   # owner target in schema67; older 65/66 each get a real isolated restore.
   modes=(bootstrap); if [[ "$schema" == 66 ]]; then modes=(owner); elif [[ "$schema" == 67 ]]; then modes=(bootstrap owner); fi
   for mode in "${modes[@]}"; do
+    phase="schema-$schema-$mode-restore-start"; echo "Starting $phase"
     start_db "$schema-$mode" restore-postgres "$mode"; target_db="$db"; target_net="$net_name"
     target_data="$case_dir/restore-$mode"; new_restore_dir "$target_data"
+    phase="schema-$schema-$mode-restore"
     [[ "$(restore_point "$target_net" "$target_data" "$case_dir/ciphertext" "$new_helper" "$normal_point")" == "$normal_point" ]]
+    phase="schema-$schema-$mode-verify"
     verify_fixed "$target_db" "$target_data" "$case_dir" "$schema"
+    phase="schema-$schema-$mode-denied"
     if [[ "$schema" == 65 ]]; then
       negative_catalog "$target_net" 65
       verify_fixed "$target_db" "$target_data" "$case_dir" "$schema"
@@ -264,6 +274,7 @@ for schema in 65 66 67; do
   done
   if [[ "$schema" == 67 ]]; then
     # Old helper must reproduce the real bug against the very same archive.
+    phase=old-control; echo "Starting $phase"
     start_db 67-old-control restore-postgres bootstrap; target_db="$db"; target_net="$net_name"
     target_data="$case_dir/restore-old"; new_restore_dir "$target_data"
     [[ "$(restore_point "$target_net" "$target_data" "$case_dir/ciphertext" "$work/legacy-helper.py" "$normal_point")" == "$normal_point" ]]
@@ -274,12 +285,13 @@ for schema in 65 66 67; do
     grep -Fv "$key" "$case_dir/acl.expected" > "$case_dir/acl.expected.other"
     cmp -s "$case_dir/acl.old.other" "$case_dir/acl.expected.other"
     echo 'PASS exact unmodified main helper control reproduces M066 PUBLIC EXECUTE=1, all other ACLs unchanged.'
-    negative_catalog "$target_net" 67
+    phase=malformed-catalog; negative_catalog "$target_net" 67
     [[ "$(public_exec "$target_db")" == 1 ]]; acl_fingerprint "$target_db" | cmp -s - "$case_dir/acl.old"
     verify_data "$target_db" "$target_data" "$case_dir" 67
     remove_pair "$target_db" "$target_net"
     # Actual new helper must refuse a malformed authenticated archive, not
     # merely the direct guard test. This isolated restored target is never used.
+    phase=malformed-archive; echo "Starting $phase"
     exec_sql "$source_db" 'ALTER FUNCTION public.phara_account_deactivation_revoke() SECURITY DEFINER'
     new_capture_dir "$case_dir/ciphertext-malformed"; capture_point "$source_net" "$case_dir/source-data" "$case_dir/ciphertext-malformed"
     start_db 67-malformed restore-postgres bootstrap; target_db="$db"; target_net="$net_name"
@@ -292,6 +304,7 @@ for schema in 65 66 67; do
     # Existing archive has no arbitrary ACL data. A foreign default grant on
     # an otherwise-empty synthetic target must be detected and refused, never
     # silently revoked or admitted. This setup cannot reach any real DB.
+    phase=foreign-target; echo "Starting $phase"
     start_db 67-foreign-target restore-postgres bootstrap; target_db="$db"; target_net="$net_name"
     exec_sql "$target_db" 'CREATE ROLE synthetic_acl_foreign NOLOGIN; ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO synthetic_acl_foreign'
     target_data="$case_dir/restore-foreign"; new_restore_dir "$target_data"
