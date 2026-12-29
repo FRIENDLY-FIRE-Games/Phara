@@ -77,6 +77,7 @@ jobs:
         run: |
           node --test deploy/load/universal-rank-model.test.mjs
           PHARA_RANK_PG_FIXTURE=1 node deploy/load/universal-rank-pg-fixture.mjs
+          PHARA_RANK_PG_FIXTURE=1 node deploy/load/workspace-rail-order-pg-fixture.mjs
       - name: Isolated platform and messenger Compose contracts
         shell: bash
         env:
