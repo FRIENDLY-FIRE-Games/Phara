@@ -14,9 +14,57 @@ cat > "$work/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "$MOCK_LOG"
+if [[ $1 == volume ]]; then
+ [[ $2 == inspect && ${MOCK_VOLUME_CASE:-missing} != missing ]] || exit 1
+ name=${!#}; path="/var/lib/docker/volumes/$name/_data"; driver=local; options=null; project=phara
+ case ${MOCK_VOLUME_CASE:-valid} in
+  foreign) project=other;; option) options='{"device":"/foreign"}';; driver) driver=foreign;; noncanonical) path="/var/lib/docker/../docker/volumes/$name/_data";; injected) path="/var/lib/docker,readonly/volumes/$name/_data";; mismatched) [[ $name == *probe ]] && path="/other/volumes/$name/_data";;
+ esac
+ printf '"%s" %s "%s" "%s" "%s"\n' "$driver" "$options" "$name" "$project" "$path"
+ exit 0
+fi
+if [[ $1 == container ]]; then
+ if [[ $2 == ls ]]; then
+  [[ ${MOCK_VOLUME_CASE:-} != anchorabsent ]] || exit 0
+  if [[ "$*" == *'label=com.docker.compose.service=messenger-postgres'* ]]; then printf '%064d\n' 11
+  elif [[ ${MOCK_VOLUME_CASE:-} == anchordrift ]] && grep -q '^exec --user 10001:10001 ' "$MOCK_LOG"; then printf '%064d\n' 13
+  else printf '%064d\n' 12;fi
+  exit 0
+ fi
+ [[ $2 == inspect && "$*" == *'.State.Running'* ]]
+ id=${!#}; project=phara; running=true
+ if [[ "$id" == "$(printf '%064d' 11)" ]]; then service=messenger-postgres; name=phara_messenger-postgres-data; destination=/var/lib/postgresql/data; rw=true; image_id=$(printf 'sha256:%064d' 9); image_ref=postgres:17.12
+ else service=messenger; name=phara_messenger-attachment-space-probe; destination=/run/phara-messenger-space; rw=false; image_id=$(printf 'sha256:%064d' 8); image_ref=$(<.messenger.release);fi
+ source=/var/lib/docker/volumes/$name/_data
+ [[ ${MOCK_VOLUME_CASE:-} != anchorforeign ]] || project=foreign
+ [[ ${MOCK_VOLUME_CASE:-} != anchorstopped ]] || running=false
+ [[ ${MOCK_VOLUME_CASE:-} != anchorwrong ]] || source=/unexpected
+ [[ ${MOCK_VOLUME_CASE:-} != anchorimage ]] || image_id=$(printf 'sha256:%064d' 1)
+ printf '"%s" "%s" "%s" %s "%s" "%s" [{"Type":"volume","Driver":"local","Name":"%s","Source":"%s","Destination":"%s","RW":%s}]\n' "$id" "$project" "$service" "$running" "$image_id" "$image_ref" "$name" "$source" "$destination" "$rw"
+ exit 0
+fi
+if [[ $1 == exec ]]; then
+ [[ ${MOCK_VOLUME_CASE:-} != runfail ]] || exit 1
+ if [[ "$*" == *'--user 999:999'* ]]; then
+  mode=41c0; [[ ${MOCK_VOLUME_CASE:-} != symlink ]] || mode=a1ff
+  printf '2049 %s\n' "$mode"
+ else
+  dev=2049; free=1140850688
+  [[ ${MOCK_VOLUME_CASE:-} != wrongdevice ]] || dev=2050
+  [[ ${MOCK_VOLUME_CASE:-} != lowspace ]] || free=1140850687
+  [[ ${MOCK_VOLUME_CASE:-} != overflow ]] || free=18446744073709551616
+  printf '%s %s\n' "$dev" "$free"
+ fi
+ [[ ${MOCK_VOLUME_CASE:-} != extra ]] || printf 'unexpected\n'
+ exit 0
+fi
 if [[ $1 == image ]]; then
  if [[ $2 == inspect ]]; then
-  if [[ "$*" == *'org.opencontainers.image.revision'* ]]; then
+  if [[ "$*" == *'postgres:17.12' && "$*" == *'.Architecture'* ]]; then printf 'sha256:%064d amd64\n' 9
+  elif [[ "$*" == *'.Id'* && "$*" == *'org.opencontainers.image.revision'* ]]; then
+   tag=${!#}; revision="${tag#*:}"; [[ ${MOCK_VOLUME_CASE:-} != imagedrift ]] || revision=wrong
+   printf 'sha256:%064d %s amd64:10001:10001\n' 8 "$revision"
+  elif [[ "$*" == *'org.opencontainers.image.revision'* ]]; then
    tag=${!#}; if [[ ${MOCK_BACKUP_IMAGE_DRIFT:-0} == 1 ]]; then echo wrong;else echo "${tag#*:}";fi
   elif [[ "$*" == *'.Architecture'* ]]; then echo 'amd64:10001:10001'; else echo 'sha256:fixture';fi
  fi
@@ -53,16 +101,33 @@ exit 0
 MOCK
 # The capacity policy is tested synthetically on both Linux and MSYS; the
 # production helper still reads the real kernel MemAvailable and fails closed.
-export MOCK_REAL_AWK=$(command -v awk)
+export MOCK_REAL_AWK=$(command -v awk) MOCK_MEMORY_WAIT_LOG="$work/memory-waits"
+: > "$MOCK_MEMORY_WAIT_LOG"
 cat > "$work/bin/awk" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# == 2 && $1 == '/^MemAvailable:/{print $2}' && $2 == /proc/meminfo ]]; then
   if [[ ${MOCK_MISSING_MEMORY:-0} == 1 ]]; then exit 0; fi
-  if [[ ${MOCK_LOW_MEMORY:-0} == 1 ]]; then echo 524288; else echo 1048576; fi
+  if [[ ${MOCK_LOW_MEMORY:-0} == 1 ]]; then echo 524288; exit 0; fi
+  if grep -Eq '^image load|^verified-image-stage$' "$MOCK_LOG"; then
+    case ${MOCK_POST_IMAGE_MEMORY:-} in
+      permanent) echo 786431; exit 0;;
+      transient|drop-at-gate)
+        if [[ $(wc -l < "$MOCK_MEMORY_WAIT_LOG") -lt 2 ]] || { [[ $MOCK_POST_IMAGE_MEMORY == drop-at-gate ]] && grep -q 'run .*migrate scope' "$MOCK_LOG"; }; then echo 786431; else echo 786432; fi
+        exit 0;;
+    esac
+  fi
+  echo 1048576
 else exec "$MOCK_REAL_AWK" "$@";fi
 MOCK
-chmod +x "$work/bin/docker" "$work/bin/curl" "$work/bin/flock" "$work/bin/awk"
+cat > "$work/bin/sleep" <<'MOCK'
+#!/usr/bin/env bash
+# Count the exact bounded wait without sleeping or changing host memory.
+set -euo pipefail
+[[ $# == 1 && $1 == 5 ]]
+printf '%s\n' "$1" >> "$MOCK_MEMORY_WAIT_LOG"
+MOCK
+chmod +x "$work/bin/docker" "$work/bin/curl" "$work/bin/flock" "$work/bin/awk" "$work/bin/sleep"
 # MSYS lacks Linux permission emulation and python3 name on some Windows hosts;
 # only fixtures use this optional metadata shim, never the deployed scripts.
 if [[ ${MSYSTEM:-} == MINGW* || $(uname -s) == MINGW* || $(uname -s) == MSYS* ]]; then
@@ -76,7 +141,7 @@ printf '%s:600\n' "$(id -u)"
 MOCK
  cat > "$work/bin/python3" <<'MOCK'
 #!/usr/bin/env bash
-exec python "$@"
+MSYS2_ARG_CONV_EXCL='/var/lib/docker/volumes/;/var/lib/postgresql/data;/run/phara-messenger-space' exec python "$@"
 MOCK
  chmod +x "$work/bin/stat" "$work/bin/python3"
 else
@@ -101,8 +166,15 @@ stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml com
  # The actual independent cleanup helper has its own synthetic Docker tests.
  # This recorder verifies invocation happens only after the deployment commit.
  cat > "$root/$name/deploy/prune-phara-images.py" <<'MOCK'
-import os,sys
+import hashlib,os,sys
 from pathlib import Path
+if sys.argv[1]=='ensure-local':
+    assert len(sys.argv)==5
+    stage,commit,digest=sys.argv[2:]
+    assert hashlib.sha256((Path(stage)/'phara-deploy-identities.json').read_bytes()).hexdigest()==digest
+    assert len(commit)==64
+    with open(os.environ['MOCK_LOG'],'a') as log: log.write('verified-image-stage\n')
+    sys.exit(0)
 commit=sys.argv[1]
 assert f'PHARA_IMAGE=phara:{commit}' in Path('.env').read_text().splitlines()
 assert Path('compose.yaml').is_file() and Path('.messenger.release').read_text().strip()==f'phara:{commit}'
@@ -135,6 +207,34 @@ with open('.messenger.env','w') as f:
     for k,v in values.items(): f.write(f'{k}={v}\n')
 PY
 chmod 600 .messenger.env
+# An inherited flag cannot activate uploads; explicit opt-in requires verified
+# *local* probe/DB volume topology before any service changes.
+: > "$MOCK_LOG"
+PHARA_MESSENGER_ATTACHMENTS_ENABLED=true bash deploy/messenger-vps.sh prepare
+! grep -q '^volume inspect' "$MOCK_LOG"
+printf 'PHARA_MESSENGER_ATTACHMENTS_ENABLED=true\n' >> .messenger.env
+: > "$MOCK_LOG"
+if bash deploy/messenger-vps.sh prepare; then exit 1;fi
+! grep -Eq 'up .*messenger-postgres|run .*messenger-migrate' "$MOCK_LOG"
+# No new container or mount is created. Only the exact existing active service
+# image identities allow the two bounded fixed non-root metadata commands.
+source deploy/messenger-vps.sh
+: > "$MOCK_LOG"
+MOCK_VOLUME_CASE=valid messenger_attachment_disk_preflight
+grep -q '^exec --user 999:999 .* /usr/bin/stat --format=%d %f -- /var/lib/postgresql/data$' "$MOCK_LOG"
+grep -q '^exec --user 10001:10001 .* /usr/local/bin/phara-messenger attachment-space-probe$' "$MOCK_LOG"
+! grep -Eq '^create |^run |^rm |^exec .*--privileged|^exec .*--env' "$MOCK_LOG"
+for bad in foreign option driver noncanonical injected mismatched imagedrift anchorabsent anchorforeign anchorstopped anchorwrong anchorimage; do
+  : > "$MOCK_LOG"
+  if MOCK_VOLUME_CASE="$bad" messenger_attachment_disk_preflight; then exit 1;fi
+  ! grep -q '^exec ' "$MOCK_LOG"
+done
+for bad in symlink wrongdevice lowspace overflow anchordrift runfail extra; do
+  : > "$MOCK_LOG"
+  if MOCK_VOLUME_CASE="$bad" messenger_attachment_disk_preflight; then exit 1;fi
+  ! grep -Eq '^create |^run |^rm ' "$MOCK_LOG"
+done
+sed -i '/^PHARA_MESSENGER_ATTACHMENTS_ENABLED=/d' .messenger.env
 : > "$MOCK_LOG"
 bash deploy/messenger-vps.sh prepare
 [[ ! -e .messenger.enabled && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile" ]]
@@ -198,8 +298,45 @@ if bash blocked-receipt/deploy/vps.sh "$root/blocked-receipt" "$sha2" "$(sha256s
 if MOCK_BACKUP_FAIL=1 bash blocked-backup/deploy/vps.sh "$root/blocked-backup" "$sha2"; then exit 1; fi
 ! grep -Eq 'stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
 [[ $(<.messenger.release) == "phara:$sha1" && $(<.cleanup-observed) == "$sha1" ]]
-: > "$MOCK_LOG";stage enabled
-bash enabled/deploy/vps.sh "$root/enabled" "$sha2"
+# The pre-load floor passes, but import temporarily reduces memory. Permanent
+# low memory exhausts the fixed wait with no service changes or recovery call.
+: > "$MOCK_LOG";: > "$MOCK_MEMORY_WAIT_LOG";stage post-image-low
+cp .env "$work/pre-wait.env";touch post-image-low/phara-backup-image.tar.gz
+if MOCK_POST_IMAGE_MEMORY=permanent bash post-image-low/deploy/vps.sh "$root/post-image-low" "$sha2"; then exit 1; fi
+grep -q '^image load .*phara-image.tar.gz' "$MOCK_LOG";grep -q '^image load .*phara-backup-image.tar.gz' "$MOCK_LOG"
+[[ $(wc -l < "$MOCK_MEMORY_WAIT_LOG") -eq 48 ]]
+! grep -Eq ' up | stop | run ' "$MOCK_LOG"
+cmp -s .env "$work/pre-wait.env"
+[[ $(<.messenger.release) == "phara:$sha1" && $(<.cleanup-observed) == "$sha1" ]]
+# A second drop during the scope check cannot bypass the actual backup gate.
+: > "$MOCK_LOG";: > "$MOCK_MEMORY_WAIT_LOG";stage post-image-drop
+if MOCK_POST_IMAGE_MEMORY=drop-at-gate bash post-image-drop/deploy/vps.sh "$root/post-image-drop" "$sha2"; then exit 1; fi
+[[ $(wc -l < "$MOCK_MEMORY_WAIT_LOG") -eq 2 ]]
+grep -q 'run .*migrate scope' "$MOCK_LOG"
+! grep -Eq 'run .*messenger.*backup status|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+cmp -s .env "$work/pre-wait.env"
+[[ $(<.messenger.release) == "phara:$sha1" && $(<.cleanup-observed) == "$sha1" ]]
+# The exact verified-image route is delegated to the separate receipt verifier
+# fixture (its real verifier has independent tests); then recovery passes at
+# the unchanged threshold and status is still required before stopping.
+: > "$MOCK_LOG";: > "$MOCK_MEMORY_WAIT_LOG";stage enabled
+printf '{"fixture":"verified-image-route"}\n' > enabled/phara-deploy-identities.json
+cp "$repo/deploy/verify-deploy-images.py" enabled/deploy/verify-deploy-images.py
+touch enabled/phara-backup-image.tar.gz
+receipt=$(sha256sum enabled/phara-deploy-identities.json | cut -d' ' -f1)
+MOCK_POST_IMAGE_MEMORY=transient bash enabled/deploy/vps.sh "$root/enabled" "$sha2" "$receipt"
+[[ $(wc -l < "$MOCK_MEMORY_WAIT_LOG") -eq 2 ]]
+grep -q '^verified-image-stage$' "$MOCK_LOG"
+! grep -q '^image load' "$MOCK_LOG"
+python3 -I - <<'PY'
+import os
+from pathlib import Path
+lines=Path(os.environ['MOCK_LOG']).read_text().splitlines()
+verified=lines.index('verified-image-stage')
+status=next(i for i,s in enumerate(lines) if 'run ' in s and 'messenger-backup status' in s)
+stop=next(i for i,s in enumerate(lines) if 'stop app platform messenger' in s)
+assert verified < status < stop
+PY
 grep -q 'up .*postgres messenger-postgres' "$MOCK_LOG";grep -q 'stop app platform messenger' "$MOCK_LOG";grep -q 'run .*messenger-migrate' "$MOCK_LOG";grep -q 'up .*app platform messenger' "$MOCK_LOG";grep -q 'no-recreate caddy' "$MOCK_LOG"
 [[ $(<.messenger.release) == "phara:$sha2" && $(<.messenger.enabled) == text-v1 ]]
 [[ $(<.cleanup-observed) == "$sha2" ]]

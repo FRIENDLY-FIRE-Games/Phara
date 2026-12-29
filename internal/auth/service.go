@@ -47,10 +47,15 @@ type Service struct {
 	diagnosticsReady    func(context.Context) error
 	diagnosticsMu       sync.Mutex
 	diagnosticsLimiter  peopleRateLimiter
+
+	profileDetailsEnabled bool
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.
 func (s *Service) DisableTasks() { s.tasksDisabled = true }
+
+// EnableProfileDetails enables the reviewed, separately gated profile route. Call before Register.
+func (s *Service) EnableProfileDetails() { s.profileDetailsEnabled = true }
 
 func New(db *pgxpool.Pool, baseURL, encodedKey string) (*Service, error) {
 	parsed, err := url.Parse(baseURL)

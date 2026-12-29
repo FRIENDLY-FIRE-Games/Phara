@@ -57,3 +57,13 @@ export function applyAppearanceField(storage:StorageWriter,origin:string,account
  const key=fieldKeys[field](origin,accountId);if(!key)return "unverified";
  try{if(storage.getItem(key)!==expected)return "stale";const next=encode(field,value);if(next===null)storage.removeItem(key);else storage.setItem(key,next);}catch{return "storage";}
 }
+
+// An explicit section reset removes only its five current-account keys, even
+// corrupted values. Independent writes are not a transaction; report each
+// verified removal and leave failed fields untouched by the UI controller.
+export function resetStoredAppearance(storage:Pick<Storage,"getItem"|"removeItem">,origin:string,accountId?:number){
+ if(!localAccountScope(origin,accountId))return;
+ const result:Record<AppearanceField,boolean>={} as Record<AppearanceField,boolean>;
+ for(const field of appearanceFields){const key=fieldKeys[field](origin,accountId)!;try{storage.removeItem(key);result[field]=storage.getItem(key)===null;}catch{result[field]=false;}}
+ return result;
+}

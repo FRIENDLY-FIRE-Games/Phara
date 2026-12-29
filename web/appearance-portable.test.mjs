@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {build} from "esbuild";
 const result=await build({entryPoints:["src/appearance-portable.ts"],bundle:true,format:"esm",platform:"node",write:false});
-const {appearanceFields,exportPortableAppearance,parsePortableAppearance,readStoredAppearance,applyAppearanceField}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
+const {appearanceFields,exportPortableAppearance,parsePortableAppearance,readStoredAppearance,applyAppearanceField,resetStoredAppearance}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
 const origin="https://fixture.invalid",actor=7;
 const defaults={theme:"dark",reducedMotion:false,contentTextSize:"normal",accentColor:"orange",listDensity:"comfortable"};
 const desired={theme:"system",reducedMotion:true,contentTextSize:"extra-large",accentColor:"teal",listDensity:"compact"};
@@ -28,4 +28,14 @@ test("each explicit row writes exactly one key; stale and storage failure never 
  const writes=store.writes.length;assert.equal(applyAppearanceField(store,origin,0,"theme","dark","light"),"unverified");assert.equal(applyAppearanceField(store,origin,actor,"unknown","dark",null),"invalid");assert.equal(applyAppearanceField(store,origin,actor,"accentColor","url(secret)","teal"),"invalid");assert.equal(store.writes.length,writes);
  const refusing={...store,setItem(){throw Error("quota");},removeItem(){throw Error("denied");}};assert.equal(applyAppearanceField(refusing,origin,actor,"theme","dark","light"),"storage");assert.equal(applyAppearanceField(refusing,origin,actor,"listDensity","comfortable","compact"),"storage");assert.equal(applyAppearanceField(refusing,origin,actor,"accentColor","violet","teal"),"storage");assert.equal(store.writes.length,writes);assert.equal(readStoredAppearance(store,origin,actor).values.theme,"light");
  const current=readStoredAppearance(store,origin,actor);for(const field of appearanceFields){assert.equal(applyAppearanceField(store,origin,actor,field,defaults[field],current.raw[field]),undefined);assert.deepEqual(store.writes.at(-1),[key(field),null]);}assert.deepEqual(readStoredAppearance(store,origin,actor).values,defaults);
+});
+
+test("explicit section reset clears exactly five scoped keys including corrupt values, never other accounts or local preferences",()=>{
+ const store=storage();for(const field of appearanceFields)store.values.set(key(field),"corrupt");const keep=[key("theme",8),key("theme",actor,origin+":8443"),"phara:device-shortcuts:v1:7","phara:appearance:legacy@example.invalid","unrelated"];for(const k of keep)store.values.set(k,"unchanged");
+ for(const id of [undefined,0,-1,1.5,"7"])assert.equal(resetStoredAppearance(store,origin,id),undefined);assert.equal(resetStoredAppearance(store,origin+"/",actor),undefined);assert.equal(store.writes.length,0);
+ assert.deepEqual(resetStoredAppearance(store,origin,actor),Object.fromEntries(appearanceFields.map(field=>[field,true])));assert.deepEqual(store.writes,appearanceFields.map(field=>[key(field),null]));assert.deepEqual(readStoredAppearance(store,origin,actor).values,defaults);for(const k of keep)assert.equal(store.values.get(k),"unchanged");
+});
+test("section reset reports partial storage failures and readback contention without claiming atomicity",()=>{
+ const store=storage();for(const field of appearanceFields)store.values.set(key(field),"corrupt");const remove=store.removeItem.bind(store),get=store.getItem.bind(store);const failing={removeItem(k){if(k===key("theme"))throw Error("denied");return remove(k);},getItem(k){return k===key("accentColor")?"concurrent write":get(k);}};
+ assert.deepEqual(resetStoredAppearance(failing,origin,actor),{theme:false,reducedMotion:true,contentTextSize:true,accentColor:false,listDensity:true});assert.equal(store.values.get(key("theme")),"corrupt");assert.equal(store.writes.length,4);assert.deepEqual(resetStoredAppearance(store,origin,actor),Object.fromEntries(appearanceFields.map(field=>[field,true])));
 });

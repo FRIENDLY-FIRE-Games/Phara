@@ -1,14 +1,16 @@
+import type { Channel } from "./model.js";
 import type { JSONContent } from "@tiptap/core";
 import {validReceiptToken,validSummary,type ReceiptSummary} from "./receipt-model.js";
+import {validAttachments,type MessageAttachment} from "./attachment-model.js";
 export type MessageReferenceInput={kind:"reply"|"quote"|"forward";channelId:string;messageId:string;version:number;quote?:{start:number;end:number}};
-export type Message = { id:string;channelId:string;messageSeq:number;authorId:number;clientMessageId?:string;createdAt:string;version:number;schemaVersion:1;body:JSONContent;plainText:string;receiptToken?:string;receiptSummary?:ReceiptSummary;threadRootId?:string };
+export type Message = { id:string;channelId:string;messageSeq:number;authorId:number;clientMessageId?:string;createdAt:string;version:number;schemaVersion:1;body:JSONContent;plainText:string;receiptToken?:string;receiptSummary?:ReceiptSummary;threadRootId?:string;attachments?:MessageAttachment[] };
 export type MessageInput = {clientMessageId:string;schemaVersion:1;body:JSONContent;reference?:MessageReferenceInput;threadRootId?:string};
 export type MessageResult = {message:Message;eventSeq:number;duplicate:boolean};
 export type HistoryPage = {messages:Message[];before?:number;serverCursor:number;more:boolean};
 export type EventItem = {eventSeq:number;type:"message.created";message:Message}|{eventSeq:number;type:"receipt.advanced"|"reaction.changed"|"pin.changed"|"message.hidden"|"message.deleted";messageIds:string[]};
 export type EventPage = {events:EventItem[];cursor:number;more:boolean};
 export type EventBatch = EventPage & {type:"events";channelId:string};
-export type Pending = {clientMessageId:string;channelId:string;authorId:number;createdAt:string;body:JSONContent;plainText:string;status:"pending"|"queued"|"failed";error?:string;attempts:number;retryable:boolean;reference?:MessageReferenceInput;threadRootId?:string};
+export type Pending = {clientMessageId:string;channelId:string;authorId:number;createdAt:string;body:JSONContent;plainText:string;status:"pending"|"queued"|"failed";error?:string;attempts:number;retryable:boolean;reference?:MessageReferenceInput;threadRootId?:string;files?:readonly File[];attachmentAuthority?:Channel};
 export type TimelineItem=Message|Pending;
 export const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const messageID=(item:TimelineItem)=>"id" in item?item.id:"pending:"+item.clientMessageId;
@@ -63,7 +65,7 @@ export function prepareMessage(body:JSONContent,scope:string):{body:JSONContent;
 }
 export function validMessage(value:unknown,channel:string):value is Message{
   if(!value||typeof value!=="object")return false;const m=value as Message;
-  return typeof m.id==="string"&&UUID.test(m.id)&&m.channelId===channel&&sequence(m.messageSeq,1)&&sequence(m.authorId,1)&&sequence(m.version,1)&&m.schemaVersion===1&&typeof m.createdAt==="string"&&Number.isFinite(Date.parse(m.createdAt))&&typeof m.plainText==="string"&&m.body?.type==="doc"&&(m.threadRootId===undefined||typeof m.threadRootId==="string"&&UUID.test(m.threadRootId))&&(m.receiptToken===undefined||validReceiptToken(m.receiptToken))&&(m.receiptSummary===undefined||validSummary(m.receiptSummary))&&(m.clientMessageId===undefined||typeof m.clientMessageId==="string"&&UUID.test(m.clientMessageId));
+  return typeof m.id==="string"&&UUID.test(m.id)&&m.channelId===channel&&sequence(m.messageSeq,1)&&sequence(m.authorId,1)&&sequence(m.version,1)&&m.schemaVersion===1&&typeof m.createdAt==="string"&&Number.isFinite(Date.parse(m.createdAt))&&typeof m.plainText==="string"&&m.body?.type==="doc"&&validAttachments(m.attachments)&&(m.threadRootId===undefined||typeof m.threadRootId==="string"&&UUID.test(m.threadRootId))&&(m.receiptToken===undefined||validReceiptToken(m.receiptToken))&&(m.receiptSummary===undefined||validSummary(m.receiptSummary))&&(m.clientMessageId===undefined||typeof m.clientMessageId==="string"&&UUID.test(m.clientMessageId));
 }
 export function mergeMessages(previous:readonly Message[],incoming:readonly Message[]):Message[]{
   const map=new Map(previous.map(m=>[m.id,m]));for(const m of incoming){const old=map.get(m.id);if(!old||m.version>=old.version)map.set(m.id,m);}return [...map.values()].sort((a,b)=>a.messageSeq-b.messageSeq);

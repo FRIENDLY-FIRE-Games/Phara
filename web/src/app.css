@@ -1997,3 +1997,18 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
     :root[data-list-density="compact"] .messenger-category { padding-block: .08rem .14rem; }
   }
 }
+
+/* Scoped extended work profile */
+.draft-profile-details form { display:grid; gap:1rem; }
+.draft-profile-fields { display:grid; gap:.75rem; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.draft-profile-fields label:has(textarea) {grid-column:1/-1;}
+.draft-profile-details label {display:grid; gap:.35rem; min-width:0;}
+.draft-profile-details input:not([type=checkbox]),.draft-profile-details select,.draft-profile-details textarea {width:100%; min-width:0;}
+.draft-profile-details fieldset {border:0; padding:0; margin:0; min-width:0;}
+.draft-profile-contact {display:grid; gap:.35rem; margin:.65rem 0;}
+.draft-profile-details label.draft-profile-share {display:flex; align-items:center; gap:.5rem;}
+.draft-profile-share input {width:1.15rem; height:1.15rem; min-block-size:0; flex:none; margin:0;}
+.draft-profile-confirm {background:var(--surface); padding:.75rem; border-inline-start:3px solid var(--accent); overflow-wrap:anywhere;}
+.draft-profile-confirm button {margin-inline-end:.4rem;}
+.draft-member-profile dd {white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 .75rem;}
+@media (max-width:560px){.draft-profile-fields{grid-template-columns:minmax(0,1fr);}}

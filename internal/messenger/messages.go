@@ -31,19 +31,20 @@ type MessageInput struct {
 	ThreadRootID    string                 `json:"threadRootId,omitempty"`
 }
 type Message struct {
-	ID              string          `json:"id"`
-	ChannelID       string          `json:"channelId"`
-	Seq             int64           `json:"messageSeq"`
-	AuthorID        int64           `json:"authorId"`
-	ClientMessageID string          `json:"clientMessageId,omitempty"`
-	CreatedAt       time.Time       `json:"createdAt"`
-	Version         int64           `json:"version"`
-	SchemaVersion   int             `json:"schemaVersion"`
-	Body            json.RawMessage `json:"body"`
-	ThreadRootID    string          `json:"threadRootId,omitempty"`
-	PlainText       string          `json:"plainText"`
-	ReceiptToken    string          `json:"receiptToken,omitempty"`
-	ReceiptSummary  *ReceiptSummary `json:"receiptSummary,omitempty"`
+	ID              string              `json:"id"`
+	ChannelID       string              `json:"channelId"`
+	Seq             int64               `json:"messageSeq"`
+	AuthorID        int64               `json:"authorId"`
+	ClientMessageID string              `json:"clientMessageId,omitempty"`
+	CreatedAt       time.Time           `json:"createdAt"`
+	Version         int64               `json:"version"`
+	SchemaVersion   int                 `json:"schemaVersion"`
+	Body            json.RawMessage     `json:"body"`
+	ThreadRootID    string              `json:"threadRootId,omitempty"`
+	PlainText       string              `json:"plainText"`
+	Attachments     []MessageAttachment `json:"attachments,omitempty"`
+	ReceiptToken    string              `json:"receiptToken,omitempty"`
+	ReceiptSummary  *ReceiptSummary     `json:"receiptSummary,omitempty"`
 }
 type MessageResult struct {
 	Message   Message `json:"message"`
@@ -71,9 +72,10 @@ type EventPage struct {
 }
 
 type messageAccess struct {
-	MembershipID int64
-	Visibility   string
-	JoinedAt     time.Time
+	MembershipID   int64
+	ChannelVersion int64
+	Visibility     string
+	JoinedAt       time.Time
 }
 
 func messageChannelAccess(ctx context.Context, tx pgx.Tx, account int64, channel string, write bool) (messageAccess, error) {
@@ -98,9 +100,9 @@ func messageChannelAccess(ctx context.Context, tx pgx.Tx, account int64, channel
 			return access, err
 		}
 	}
-	err := tx.QueryRow(ctx, `SELECT m.id,c.visibility,m.joined_at FROM messenger_channels c JOIN messenger_channel_members m ON m.channel_id=c.id
+	err := tx.QueryRow(ctx, `SELECT m.id,c.version,c.visibility,m.joined_at FROM messenger_channels c JOIN messenger_channel_members m ON m.channel_id=c.id
  WHERE c.id=$1::uuid AND m.account_id=$2 AND m.left_at IS NULL AND c.archived_at IS NULL`, channel, account).
-		Scan(&access.MembershipID, &access.Visibility, &access.JoinedAt)
+		Scan(&access.MembershipID, &access.ChannelVersion, &access.Visibility, &access.JoinedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return access, errChannelNotFound
 	}
@@ -110,12 +112,13 @@ func (a messageAccess) allows(created time.Time) bool {
 	return a.Visibility != "private" || !created.Before(a.JoinedAt)
 }
 
-const messageColumns = `m.id::text,m.channel_id::text,m.message_seq,m.author_id,m.client_message_id::text,m.created_at,m.version,m.schema_version,m.body_json,m.plain_text,COALESCE(m.thread_root_id::text,'')`
+const messageColumnsBase = `m.id::text,m.channel_id::text,m.message_seq,m.author_id,m.client_message_id::text,m.created_at,m.version,m.schema_version,m.body_json,m.plain_text,COALESCE(m.thread_root_id::text,'')`
+const messageColumns = messageColumnsBase + `,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id::text,'filename',a.filename,'size',a.size,'contentType',a.content_type,'presentation',a.presentation) ORDER BY a.position) FROM messenger_message_attachments a WHERE a.channel_id=m.channel_id AND a.message_id=m.id),'[]'::jsonb)`
 
 type messageScanner interface{ Scan(...any) error }
 
 func (m *Message) scanFields() []any {
-	return []any{&m.ID, &m.ChannelID, &m.Seq, &m.AuthorID, &m.ClientMessageID, &m.CreatedAt, &m.Version, &m.SchemaVersion, &m.Body, &m.PlainText, &m.ThreadRootID}
+	return []any{&m.ID, &m.ChannelID, &m.Seq, &m.AuthorID, &m.ClientMessageID, &m.CreatedAt, &m.Version, &m.SchemaVersion, &m.Body, &m.PlainText, &m.ThreadRootID, &m.Attachments}
 }
 func (m *Message) forViewer(viewer int64) {
 	m.CreatedAt = m.CreatedAt.UTC()
@@ -225,6 +228,9 @@ func resolveMessageBody(ctx context.Context, identity ChannelIdentity, ticket st
 	return body, nil
 }
 func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket, channel string, input MessageInput, identity ChannelIdentity, recheck Introspector) (MessageResult, error) {
+	return s.sendMessageWithAttachments(ctx, cap, ticket, channel, input, identity, recheck, nil, nil, nil)
+}
+func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capability, ticket, channel string, input MessageInput, identity ChannelIdentity, recheck Introspector, files []attachmentUpload, space AttachmentSpace, admitted *messageAccess) (MessageResult, error) {
 	var result MessageResult
 	if cap.ExpiresAt <= time.Now().Unix() {
 		return result, errIdentityDenied
@@ -235,15 +241,50 @@ func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket,
 	if !input.Reference.valid() || (input.ThreadRootID != "" && !platform.ValidID(input.ThreadRootID)) {
 		return result, ErrMessageReference
 	}
+	_, err := validateAttachmentUploads(files)
+	if err != nil {
+		return result, err
+	}
+	if len(files) > 0 {
+		if space == nil {
+			return result, ErrAttachmentDisabled
+		}
+		if admitted == nil {
+			return result, ErrAttachmentInput
+		}
+	}
 	body, err := NormalizeMessageBody(input.Body, s.Scope)
-	if err != nil && input.Reference != nil && input.Reference.Kind == "forward" && emptyForwardBody(input.Body) {
+	if err != nil && (len(files) > 0 || input.Reference != nil && input.Reference.Kind == "forward") && emptyForwardBody(input.Body) {
 		body = MessageBody{JSON: json.RawMessage(`{"type":"doc","content":[{"type":"paragraph"}]}`)}
 		err = nil
 	}
 	if err != nil {
 		return result, err
 	}
-	hash := messageRequestHash(body, input)
+	hash := attachmentRequestHash(messageRequestHash(body, input), files)
+	// Hash original wire bytes and presentation, not a lossy output. This
+	// keeps exact retry semantics and existing raw M008 fingerprints.
+	files, total, err := canonicalizeAttachmentImages(ctx, files)
+	if err != nil {
+		return result, err
+	}
+	// Image processing may take longer than raw upload validation; recheck
+	// online revocation after transforming pixels as well as inside the tx.
+	for _, file := range files {
+		if file.Presentation == imagePresentation {
+			if recheck == nil {
+				return result, errors.New("identity facade unavailable")
+			}
+			allowed, err := recheck.Check(ctx, ticket)
+			if err != nil {
+				return result, err
+			}
+			if !allowed || cap.ExpiresAt <= time.Now().Unix() {
+				return result, errIdentityDenied
+			}
+			break
+		}
+	}
 	ids := mentionIDs(body)
 	var found bool
 	if recheck == nil {
@@ -259,6 +300,9 @@ func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket,
 			}
 			if err = s.checkActionSession(ctx, tx, cap); err != nil {
 				return err
+			}
+			if len(files) > 0 && !sameAttachmentAdmission(*admitted, access) {
+				return ErrAttachmentAudienceChanged
 			}
 			result, found, err = existingMessage(ctx, tx, cap.Subject, channel, input.ClientMessageID, access, hash)
 			if err != nil || found {
@@ -308,6 +352,9 @@ func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket,
 		if revoked {
 			return errIdentityDenied
 		}
+		if len(files) > 0 && !sameAttachmentAdmission(*admitted, access) {
+			return ErrAttachmentAudienceChanged
+		}
 		result, found, err = existingMessage(ctx, tx, cap.Subject, channel, input.ClientMessageID, access, hash)
 		if err != nil || found {
 			return err
@@ -318,6 +365,11 @@ func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket,
 		if err = validateMessageActionInput(ctx, tx, cap.Subject, channel, access, input); err != nil {
 			return err
 		}
+		if len(files) > 0 {
+			if err = reserveAttachmentQuota(ctx, tx, cap.Subject, channel, len(files), total, space); err != nil {
+				return err
+			}
+		}
 		if _, err = tx.Exec(ctx, `INSERT INTO messenger_channel_streams(channel_id) VALUES($1::uuid) ON CONFLICT DO NOTHING`, channel); err != nil {
 			return err
 		}
@@ -326,7 +378,7 @@ func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket,
 			return err
 		}
 		row := tx.QueryRow(ctx, `INSERT INTO messenger_messages AS m(channel_id,message_seq,author_id,client_message_id,schema_version,body_json,plain_text,request_hash,thread_root_id)
-    VALUES($1::uuid,$2,$3,$4::uuid,$5,$6,$7,$8,NULLIF($9,'')::uuid) ON CONFLICT(author_id,client_message_id) DO NOTHING RETURNING `+messageColumns,
+    VALUES($1::uuid,$2,$3,$4::uuid,$5,$6,$7,$8,NULLIF($9,'')::uuid) ON CONFLICT(author_id,client_message_id) DO NOTHING RETURNING `+messageColumnsBase+`,'[]'::jsonb`,
 			channel, seq, cap.Subject, input.ClientMessageID, input.SchemaVersion, body.JSON, body.PlainText, hash[:], input.ThreadRootID)
 		result.Message, err = scanMessage(row, cap.Subject)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -336,6 +388,12 @@ func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket,
 			return err
 		}
 		result.EventSeq = event
+		if len(files) > 0 {
+			result.Message.Attachments, err = insertAttachments(ctx, tx, channel, result.Message.ID, files)
+			if err != nil {
+				return err
+			}
+		}
 		if err = insertMessageReference(ctx, tx, result.Message.ID, input.Reference); err != nil {
 			return err
 		}
