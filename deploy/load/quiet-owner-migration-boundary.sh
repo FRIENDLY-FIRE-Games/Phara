@@ -60,7 +60,7 @@ INSERT INTO phara_accounts(email,activated_at,totp_secret,is_first_admin,passwor
 INSERT INTO phara_accounts(email,activated_at,totp_secret) VALUES('quiet-migration-human@example.test',now(),''),('quiet-migration-service@service.phara.invalid',now(),'');
 INSERT INTO phara_service_accounts(account_id,name) SELECT id,'synthetic-quiet-service' FROM phara_accounts WHERE email='quiet-migration-service@service.phara.invalid';
 INSERT INTO phara_spaces(name,owner_id) SELECT 'synthetic quiet migration',id FROM phara_accounts WHERE is_first_admin;
-INSERT INTO phara_service_space_grants(space_id,account_id,role) SELECT s.id,a.id,'reader' FROM phara_spaces s CROSS JOIN phara_service_accounts a;
+INSERT INTO phara_service_space_grants(space_id,account_id,role) SELECT s.id,a.account_id,'reader' FROM phara_spaces s CROSS JOIN phara_service_accounts a;
 INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) SELECT decode(repeat('10',32),'hex'),id,now()+interval '1 hour',true FROM phara_accounts WHERE is_first_admin;
 INSERT INTO phara_web_sessions(token_hash,account_id,expires_at) SELECT decode(repeat('11',32),'hex'),id,now()+interval '1 hour' FROM phara_accounts WHERE email='quiet-migration-human@example.test';
 INSERT INTO phara_cli_connections(account_id,token_hash,expires_at) SELECT id,decode(repeat('12',32),'hex'),now()+interval '1 hour' FROM phara_accounts WHERE email='quiet-migration-human@example.test';
@@ -69,6 +69,7 @@ INSERT INTO phara_account_profile_details(account_id,version,title,team,bio,time
 INSERT INTO phara_audit_events(occurred_at,actor_id,action,origin,outcome) SELECT now(),id,'synthetic.migration','web','success' FROM phara_accounts WHERE is_first_admin;
 SQL
 provision "$source"
+echo 'PASS exact prior schema67 migrated and representative synthetic identity/ACL seed created.'
 base_fp(){ query "$1" "SELECT encode(sha256(convert_to(jsonb_build_object('accounts',(SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM phara_accounts x),'profiles',(SELECT jsonb_agg(to_jsonb(x) ORDER BY account_id) FROM phara_account_profiles x),'details',(SELECT jsonb_agg(to_jsonb(x) ORDER BY account_id) FROM phara_account_profile_details x),'spaces',(SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM phara_spaces x),'services',(SELECT jsonb_agg(to_jsonb(x) ORDER BY account_id) FROM phara_service_accounts x),'grants',(SELECT jsonb_agg(to_jsonb(x) ORDER BY space_id,account_id) FROM phara_service_space_grants x),'sessions',(SELECT jsonb_agg(to_jsonb(x) ORDER BY encode(token_hash,'hex')) FROM phara_web_sessions x),'cli',(SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM phara_cli_connections x),'audit',(SELECT jsonb_agg(to_jsonb(x) ORDER BY id) FROM phara_audit_events x),'scope',(SELECT to_jsonb(x) FROM phara_platform_config x WHERE singleton),'revisions',(SELECT jsonb_agg(to_jsonb(x) ORDER BY aggregate_id) FROM phara_platform_aggregate_versions x),'sequences',(SELECT jsonb_agg(to_jsonb(x) ORDER BY sequencename) FROM pg_sequences x WHERE schemaname='public'))::text,'UTF8')),'hex')"; }
 quiet_fp(){ query "$1" "SELECT encode(sha256(convert_to(jsonb_build_object('policy',(SELECT to_jsonb(x) FROM phara_draft_notification_quiet_policy x WHERE singleton),'own',(SELECT jsonb_agg(to_jsonb(x) ORDER BY account_id) FROM phara_draft_notification_quiet_preferences x),'permits',(SELECT jsonb_agg(to_jsonb(x) ORDER BY dispatch_id) FROM phara_draft_quiet_dispatch_reservations x),'actions',(SELECT jsonb_agg(to_jsonb(x) ORDER BY encode(challenge_hash,'hex')) FROM phara_draft_quiet_step_up_actions x))::text,'UTF8')),'hex')"; }
 base=$(base_fp "$source");[[ "$base" =~ ^[0-9a-f]{64}$ ]]
@@ -80,6 +81,7 @@ body=$(m066_hash "$source"); trigger=$(trigger_fp "$source")
 dump(){ docker exec "$1" pg_dump -U phara -d phara -Fc > "$2"; test -s "$2"; }
 restore(){ docker exec -i "$1" pg_restore -U phara -d phara --single-transaction --exit-on-error --no-owner --no-privileges < "$2"; }
 dump "$source" "$scratch/pre.dump"
+echo 'PASS pre-draft logical recovery record created on disposable source.'
 # All unregistered draft DDL in one isolated transaction and arbitrary ledger
 # sentinel. This is NOT a numbered migration and never touches an app DB.
 {
@@ -109,6 +111,7 @@ INSERT INTO phara_draft_quiet_step_up_actions(challenge_hash,server_scope,actor_
 SELECT decode(repeat(v.hash,32),'hex'),p.server_scope,w.account_id,w.token_hash,w.platform_session_epoch,COALESCE(av.version,0),'phara.settings.quiet-hours.mandatory.v1',decode(repeat('55',32),'hex'),now(),now()+interval '2 minutes',v.state FROM phara_platform_config p CROSS JOIN phara_web_sessions w CROSS JOIN (VALUES('61','prepared'),('62','consumed'),('63','invalidated')) v(hash,state) LEFT JOIN phara_platform_aggregate_versions av ON av.aggregate_id='account:'||w.account_id::text WHERE p.singleton AND w.mfa_verified;
 SQL
 quiet=$(quiet_fp "$source");[[ "$quiet" =~ ^[0-9a-f]{64}$ ]];dump "$source" "$scratch/post.dump"
+echo 'PASS post-draft logical recovery record created with synthetic durable and pending rows.'
 # Synthetic signed receipt binds exact source revision, DDL and dump hashes,
 # and actual prior binary hash. No release key, no production approval claim.
 {
