@@ -14,8 +14,11 @@ export type BoardRankItem={id:number;version:number};
 export type BoardRankPage={statusId:number;revision:number;items:BoardRankItem[]};
 export type BoardRankView={accountId:number;space:string;complete:boolean;unfiltered:boolean;pages:BoardRankPage[]};
 export type BoardRankCommand={statusId:number;expectedRevision:number;expected:BoardRankItem[];source:BoardRankItem;anchor:BoardRankItem;side:"before"|"after"};
+type BoardCrossRankBucket={statusId:number;expectedRevision:number;expected:BoardRankItem[]};
+export type BoardCrossRankCommand={from:BoardCrossRankBucket;to:BoardCrossRankBucket;workflowVersion:number;source:BoardRankItem;anchor:BoardRankItem;side:"before"|"after"};
+export type BoardCrossRankResult={source:BoardRankPage;target:BoardRankPage;card:Card;workflowVersion:number};
 // Dormant host-supplied transport, no production mounting/route activation.
-export type BoardRankTransport={move(view:BoardRankView,command:BoardRankCommand):Promise<BoardRankPage>;ack(view:BoardRankView,page:BoardRankPage):void;refresh(view:BoardRankView):Promise<void>};
+export type BoardRankTransport={move(view:BoardRankView,command:BoardRankCommand):Promise<BoardRankPage>;ack(view:BoardRankView,page:BoardRankPage):void;refresh(view:BoardRankView):Promise<void>;crossMove?(view:BoardRankView,command:BoardCrossRankCommand):Promise<BoardCrossRankResult>;ackCross?(view:BoardRankView,result:BoardCrossRankResult):void};
 const safeId=(n:unknown):n is number=>Number.isSafeInteger(n)&&Number(n)>0;
 const rankIdentity=(p:BoardRankPage)=>JSON.stringify([p.statusId,p.revision,p.items.map(i=>[i.id,i.version])]);
 function rankItemsMatch(page:BoardRankPage,group:Card[]){return safeId(page.statusId)&&safeId(page.revision)&&Array.isArray(page.items)&&page.items.length===group.length&&page.items.every(i=>i&&safeId(i.id)&&safeId(i.version)&&group.some(c=>c.id===i.id&&c.version===i.version))&&new Set(page.items.map(i=>i.id)).size===page.items.length;}
@@ -29,8 +32,8 @@ export function setupTaskBoard(
 ) {
   const board = document.querySelector<HTMLElement>("#task-board")!;
   const feedback = document.querySelector<HTMLElement>("#task-board-message")!;
-  type BoardDrag={card:Card;committing:boolean;forbidden:boolean;reorder?:boolean;rank?:BoardRankPage;scope?:string};
-  type Target={status:number}|{rank:BoardRankCommand};
+  type BoardDrag={card:Card;committing:boolean;forbidden:boolean;reorder?:boolean;rank?:BoardRankPage;rankPages?:BoardRankPage[];workflowVersion?:number;scope?:string};
+  type Target={status:number}|{rank:BoardRankCommand}|{crossRank:BoardCrossRankCommand};
   let dragging:BoardDrag|undefined,busy=false,pending=false,rules:BoardWorkflow|undefined,writable=false;
   let cards=new Map<number,Card>(),rankView:BoardRankView|undefined,rankKeyboardBusy=false;board.setAttribute("aria-busy","false");
   function showMessage(text: string) {
@@ -76,11 +79,14 @@ export function setupTaskBoard(
         submit.disabled = busy;
         submit.textContent = "Переместить";
         submit.setAttribute("aria-label", `Переместить ${card.number}`);
-        form.append(select, submit);
+        const placement=document.createElement("select");placement.dataset.kanbanRankPlacement="";placement.setAttribute("aria-label","Положение в новом статусе");placement.hidden=true;let placementSource:BoardDrag|undefined;
+        select.addEventListener("change",()=>{placement.hidden=true;placement.replaceChildren();placementSource=undefined;const status=Number(select.value),p=rankFor(status),from=rankFor(card.statusId);if(!p||!from||!ranked?.crossMove||!ranked.ackCross||!rules||!allowed(card,status))return;const value={card:{...card},committing:false,forbidden:false,rank:structuredClone(from),rankPages:rankView?structuredClone(rankView.pages):undefined,workflowVersion:rules.version,scope:rankScope()};placement.append(new Option("В колонку (в конец)",""));for(const item of p.items){const anchor=cards.get(item.id);if(!anchor)continue;for(const side of ["before","after"] as const)if(crossRankCommand(value,anchor,side))placement.append(new Option((side==="before"?"Перед: ":"После: ")+anchor.number+" "+anchor.title,anchor.id+":"+side));}if(placement.options.length>1){placement.hidden=false;placementSource=value;}});
+        if(ranked?.crossMove&&ranked.ackCross)form.append(select,placement,submit);else form.append(select,submit);
         form.addEventListener("submit", event => {
           event.preventDefault();
           const status = Number(select.value);
-          if (!busy && targets.some(target => target.id === status)) void moveCard(card, status);
+          if(busy||rankKeyboardBusy||!targets.some(target=>target.id===status))return;
+          if(!placement.hidden&&placement.value){const [id,edge]=placement.value.split(":"),anchor=cards.get(Number(id)),value=placementSource,command=value&&anchor&&crossRankCommand(value,anchor,edge==="before"?"before":"after");if(!command||!value||command.to.statusId!==status){showMessage("Порядок карточек изменился. Обновите доску.");return;}rankKeyboardBusy=true;void commitCrossRank(value,command).finally(()=>{rankKeyboardBusy=false;const refresh=pending;pending=false;if(refresh)flushRender();if(value.scope===rankScope())focusCard(card.id);});}else void moveCard(card,status);
         });
         move.append(form);
       });
@@ -125,6 +131,21 @@ export function setupTaskBoard(
     try{const p=await ranked.move(view,command);if(rankScope()!==value.scope||!rankView)return false;if(!rankItemsMatch(p,Array.from(cards.values()).filter(i=>i.statusId===c.statusId))||p.statusId!==c.statusId||p.revision!==c.expectedRevision+1||JSON.stringify(p.items)!==JSON.stringify(ids))throw Error("task-version-conflict");ranked.ack(view,p);pending=true;return true;}
     catch{if(rankScope()===value.scope){showMessage("Card order changed. Refreshing board.");try{await ranked.refresh(view);}catch{rankView=undefined;}pending=true;}return false;}
   }
+  function crossRankCommand(value:BoardDrag,anchor:Card,side:"before"|"after"):BoardCrossRankCommand|undefined{
+    const from=rankFor(value.card.statusId),to=rankFor(anchor.statusId),current=cards.get(value.card.id),capturedTarget=value.rankPages?.find(p=>p.statusId===anchor.statusId);
+    if(!ranked?.crossMove||!ranked.ackCross||!rankView||!rules||!from||!to||!value.rank||!capturedTarget||value.scope!==rankScope()||value.workflowVersion!==rules.version||rankIdentity(from)!==rankIdentity(value.rank)||rankIdentity(to)!==rankIdentity(capturedTarget)||!current||!allowed(value.card,anchor.statusId)||anchor.archived||anchor.id===current.id||anchor.statusId===current.statusId)return;
+    if(!from.items.some(i=>i.id===current.id&&i.version===current.version)||!to.items.some(i=>i.id===anchor.id&&i.version===anchor.version))return;
+    const bucket=(p:BoardRankPage):BoardCrossRankBucket=>({statusId:p.statusId,expectedRevision:p.revision,expected:p.items.map(i=>({...i}))});
+    return {from:bucket(from),to:bucket(to),workflowVersion:rules.version,source:{id:current.id,version:current.version},anchor:{id:anchor.id,version:anchor.version},side};
+  }
+  async function commitCrossRank(value:BoardDrag,c:BoardCrossRankCommand){const anchor=cards.get(c.anchor.id),command=anchor&&crossRankCommand(value,anchor,c.side),view=rankView;if(!command||JSON.stringify(command)!==JSON.stringify(c)||!view||!ranked?.crossMove||!ranked.ackCross||busy||!canStart())return false;
+    const from=command.from.expected.filter(i=>i.id!==command.source.id),to=command.to.expected.map(i=>({...i}));to.splice(to.findIndex(i=>i.id===command.anchor.id)+(command.side==="after"?1:0),0,{id:command.source.id,version:command.source.version+1});value.committing=true;value.reorder=true;
+    try{const response=await ranked.crossMove(view,command);if(rankScope()!==value.scope||!rankView)return false;const updated=response?.card;
+      if(!updated||updated.id!==command.source.id||updated.statusId!==command.to.statusId||updated.version!==command.source.version+1||updated.archived||response.workflowVersion!==command.workflowVersion||response.source?.statusId!==command.from.statusId||response.target?.statusId!==command.to.statusId||response.source.revision!==command.from.expectedRevision+1||response.target.revision!==command.to.expectedRevision+1||JSON.stringify(response.source.items)!==JSON.stringify(from)||JSON.stringify(response.target.items)!==JSON.stringify(to))throw Error("task-version-conflict");
+      const next=Array.from(cards.values()).map(card=>card.id===updated.id?updated:card);if(!rankItemsMatch(response.source,next.filter(i=>i.statusId===command.from.statusId))||!rankItemsMatch(response.target,next.filter(i=>i.statusId===command.to.statusId)))throw Error("task-version-conflict");ranked.ackCross(view,response);pending=true;return true;
+    }catch{if(rankScope()===value.scope){showMessage("Card order or status changed. Refreshing board.");try{await ranked.refresh(view);}catch{rankView=undefined;}pending=true;}return false;}
+  }
+  function rankTargetRow(column:HTMLElement,hit:Element|null,p:{x:number;y:number}){let row=hit?.closest<HTMLElement>(".task-board-card[data-task-id]");const list=column.querySelector(":scope > ul");if(!row&&hit&&list?.contains(hit)){row=Array.from(list.querySelectorAll<HTMLElement>(":scope > .task-board-card[data-task-id]" )).map(element=>({element,distance:Math.min(Math.abs(p.y-element.getBoundingClientRect().top),Math.abs(p.y-element.getBoundingClientRect().bottom))})).filter(x=>x.distance<=12).sort((a,b)=>a.distance-b.distance)[0]?.element;}return row;}
   function allowed(card:Card,status:number){
     const current=cards.get(card.id);
     return Boolean(rules&&writable&&current&&!current.archived&&current.version===card.version&&current.statusId===card.statusId&&status!==card.statusId&&rules.statuses.some(item=>item.id===status)&&(!rules.restricted||rules.transitions.some(item=>item.from===card.statusId&&item.to===status)));
@@ -141,15 +162,20 @@ export function setupTaskBoard(
       if(busy||board.hidden||!canStart()||!rules||!writable||rankKeyboardBusy)return;
       const row=element.closest<HTMLElement>(".task-board-card[data-movable]");if(!row||!board.contains(row))return;
       const card=cards.get(Number(row.dataset.taskId));if(!card||card.archived||(!rules.statuses.some(status=>allowed(card,status.id))&&(rankFor(card.statusId)?.items.length??0)<2))return;
-      return {element:row,value:{card:{...card},committing:false,forbidden:false,rank:rankFor(card.statusId)?structuredClone(rankFor(card.statusId)):undefined,scope:rankScope()},label:card.number+" "+card.title};
+      return {element:row,value:{card:{...card},committing:false,forbidden:false,rank:rankFor(card.statusId)?structuredClone(rankFor(card.statusId)):undefined,rankPages:rankView?structuredClone(rankView.pages):undefined,workflowVersion:rules.version,scope:rankScope()},label:card.number+" "+card.title};
     },
     target(value,p,hit):DragTarget<Target>|undefined{
       value.forbidden=false;value.reorder=false;
       if(busy||board.hidden||!canStart())return;
       const column=hit?.closest<HTMLElement>(".task-board-column");if(!column||!board.contains(column))return;
       const status=Number(column.dataset.statusId);
-      if(status===value.card.statusId){let row=hit?.closest<HTMLElement>(".task-board-card[data-task-id]");const list=column.querySelector(":scope > ul");if(!row&&hit&&list?.contains(hit)){row=Array.from(list.querySelectorAll<HTMLElement>(":scope > .task-board-card[data-task-id]" )).map(element=>({element,distance:Math.min(Math.abs(p.y-element.getBoundingClientRect().top),Math.abs(p.y-element.getBoundingClientRect().bottom))})).filter(x=>x.distance<=12).sort((a,b)=>a.distance-b.distance)[0]?.element;}const anchor=row&&cards.get(Number(row.dataset.taskId));if(!row||!anchor)return;const r=row.getBoundingClientRect(),side=p.y<r.top+r.height/2?"before":"after",command=rankCommand(value,anchor,side);if(!command)return;value.reorder=true;const b=board.getBoundingClientRect(),left=Math.max(0,r.left,b.left),right=Math.min(innerWidth,r.right,b.right),y=side==="before"?r.top:r.bottom;if(right<=left||y<Math.max(0,b.top)||y>Math.min(innerHeight,b.bottom))return;return {value:{rank:command},key:"rank:"+anchor.id+":"+side,rect:{left,top:y-1,width:right-left,height:2},kind:"line"};}
+      if(status===value.card.statusId){const row=rankTargetRow(column,hit,p),anchor=row&&cards.get(Number(row.dataset.taskId));if(!row||!anchor)return;const r=row.getBoundingClientRect(),side=p.y<r.top+r.height/2?"before":"after",command=rankCommand(value,anchor,side);if(!command)return;value.reorder=true;const b=board.getBoundingClientRect(),left=Math.max(0,r.left,b.left),right=Math.min(innerWidth,r.right,b.right),y=side==="before"?r.top:r.bottom;if(right<=left||y<Math.max(0,b.top)||y>Math.min(innerHeight,b.bottom))return;return {value:{rank:command},key:"rank:"+anchor.id+":"+side,rect:{left,top:y-1,width:right-left,height:2},kind:"line"};}
       if(!allowed(value.card,status)){value.forbidden=status!==value.card.statusId;return;}
+      // A precise cross-status insertion exists only on card edge/gap, with
+      // complete validated boards and a current allowed workflow. Card center
+      // and empty column remain the existing ordinary status container.
+      const row=rankTargetRow(column,hit,p),anchor=row&&cards.get(Number(row.dataset.taskId));
+      if(row&&anchor){const r=row.getBoundingClientRect(),side=p.y-r.top<r.height*.25?"before":r.bottom-p.y<r.height*.25?"after":undefined,command=side&&crossRankCommand(value,anchor,side);if(command){const b=board.getBoundingClientRect(),left=Math.max(0,r.left,b.left),right=Math.min(innerWidth,r.right,b.right),y=side==="before"?r.top:r.bottom;if(right>left&&y>=Math.max(0,b.top)&&y<=Math.min(innerHeight,b.bottom)){value.reorder=true;return {value:{crossRank:command},key:"cross-rank:"+anchor.id+":"+side,rect:{left,top:y-1,width:right-left,height:2},kind:"line"};}}}
       // Task order is server-assigned by task number; this is a status container
       // rather than a claimed insertion position.
       const r=column.getBoundingClientRect(),b=board.getBoundingClientRect();
@@ -166,7 +192,7 @@ export function setupTaskBoard(
       if(cards.has(value.card.id))focusCard(value.card.id);
     },
     commit:async(value,target)=>{
-      if("rank" in target)return commitRank(value,target.rank);const status=target.status;
+      if("rank" in target)return commitRank(value,target.rank);if("crossRank" in target)return commitCrossRank(value,target.crossRank);const status=target.status;
       if(busy||!canStart()||!allowed(value.card,status))return false;
       value.committing=true;return moveCard(value.card,status);
     },

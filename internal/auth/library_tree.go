@@ -217,11 +217,11 @@ func (s *Service) libraryTreePath(w http.ResponseWriter, r *http.Request, accoun
 	}
 	respond(w, http.StatusOK, result)
 }
+type libraryTreeMoveCommand struct{ Node, Parent, ExpectedParent libraryTreeRef }
+
 func (s *Service) moveLibraryTreeNode(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
-	var input struct{ Node, Parent, ExpectedParent libraryTreeRef }
-	if !readRequest(w, r, &input) {
-		return
-	}
+	var input libraryTreeMoveCommand
+	if !readRequest(w, r, &input) { return }
 	if !input.Node.valid(false) || !input.Parent.valid(true) || !input.ExpectedParent.valid(true) {
 		invalidLibraryInput(w, "tree-node")
 		return
@@ -229,54 +229,40 @@ func (s *Service) moveLibraryTreeNode(w http.ResponseWriter, r *http.Request, ac
 	var result libraryTreeNode
 	ctx := r.Context()
 	err := s.withLibraryRole(ctx, accountID, spaceID, true, func(tx pgx.Tx, _ string) error {
-		if e := lockLibraryTree(ctx, tx, spaceID); e != nil {
-			return e
-		}
-		current, e := loadVisibleTreeNode(ctx, tx, spaceID, accountID, true, input.Node)
-		if e != nil {
-			return e
-		}
-		if (libraryTreeRef{current.ParentKind, current.ParentID}) != input.ExpectedParent {
-			return errTreeConflict
-		}
-		if input.Parent == input.ExpectedParent {
-			result = current
-			return nil
-		}
-		if input.Parent.Kind != "root" {
-			if _, e = loadVisibleTreeNode(ctx, tx, spaceID, accountID, true, input.Parent); e != nil {
-				return e
-			}
-		}
-		// Walk actual mixed parent edges, including any invisible ancestor. UNION
-		// deduplicates corrupt legacy rows; the space lock forbids concurrent cycles.
-		var cycle bool
-		e = tx.QueryRow(ctx, `WITH RECURSIVE nodes AS (SELECT 'folder'::text kind,id,CASE WHEN parent_id IS NOT NULL THEN 'folder' WHEN parent_document_id IS NOT NULL THEN 'document' ELSE 'root' END parent_kind,COALESCE(parent_id,parent_document_id,0) parent_id FROM phara_folders WHERE space_id=$1 UNION ALL SELECT 'document',id,CASE WHEN folder_id IS NOT NULL THEN 'folder' WHEN parent_document_id IS NOT NULL THEN 'document' ELSE 'root' END,COALESCE(folder_id,parent_document_id,0) FROM phara_documents WHERE space_id=$1), ancestors AS (SELECT * FROM nodes WHERE kind=$2 AND id=$3 UNION SELECT n.* FROM ancestors a JOIN nodes n ON n.kind=a.parent_kind AND n.id=a.parent_id) SELECT EXISTS(SELECT 1 FROM ancestors WHERE kind=$4 AND id=$5)`, spaceID, input.Parent.Kind, input.Parent.ID, input.Node.Kind, input.Node.ID).Scan(&cycle)
-		if e != nil {
-			return e
-		}
-		if cycle {
-			return errTreeCycle
-		}
-		parentFolder, parentDoc := input.Parent.columns()
-		query := `UPDATE phara_documents SET folder_id=$3,parent_document_id=$4 WHERE space_id=$1 AND id=$2`
-		if input.Node.Kind == "folder" {
-			query = `UPDATE phara_folders SET parent_id=$3,parent_document_id=$4 WHERE space_id=$1 AND id=$2`
-		}
-		if _, e = tx.Exec(ctx, query, spaceID, input.Node.ID, parentFolder, parentDoc); e != nil {
-			return e
-		}
-		result, e = loadVisibleTreeNode(ctx, tx, spaceID, accountID, true, input.Node)
-		if e != nil {
-			return e
-		}
-		return recordAudit(ctx, tx, s.now(), auditEvent{actor: accountID, space: spaceID, kind: input.Node.Kind, object: input.Node.ID, action: input.Node.Kind + ".move", origin: "web"})
+		if e := lockLibraryTree(ctx, tx, spaceID); e != nil { return e }
+		var e error
+		result, e = s.moveLibraryTreeNodeLocked(ctx, tx, accountID, spaceID, input)
+		return e
 	})
-	if err != nil {
-		libraryError(w, err)
-		return
-	}
+	if err != nil { libraryError(w, err); return }
 	respond(w, http.StatusOK, result)
+}
+
+// The caller holds the existing library editor policy and structural locks.
+// Both ordinary reparenting and dormant ranked reparenting use this exact
+// authority, including actual mixed ancestry and the one existing audit event.
+func (s *Service) moveLibraryTreeNodeLocked(ctx context.Context, tx pgx.Tx, accountID, spaceID int64, input libraryTreeMoveCommand) (libraryTreeNode, error) {
+	var result libraryTreeNode
+	current, e := loadVisibleTreeNode(ctx, tx, spaceID, accountID, true, input.Node)
+	if e != nil { return result, e }
+	if (libraryTreeRef{current.ParentKind, current.ParentID}) != input.ExpectedParent { return result, errTreeConflict }
+	if input.Parent == input.ExpectedParent { return current, nil }
+	if input.Parent.Kind != "root" {
+		if _, e = loadVisibleTreeNode(ctx, tx, spaceID, accountID, true, input.Parent); e != nil { return result, e }
+	}
+	// Walk actual mixed parent edges, including any invisible ancestor. UNION
+	// deduplicates corrupt legacy rows; the space lock forbids concurrent cycles.
+	var cycle bool
+	e = tx.QueryRow(ctx, `WITH RECURSIVE nodes AS (SELECT 'folder'::text kind,id,CASE WHEN parent_id IS NOT NULL THEN 'folder' WHEN parent_document_id IS NOT NULL THEN 'document' ELSE 'root' END parent_kind,COALESCE(parent_id,parent_document_id,0) parent_id FROM phara_folders WHERE space_id=$1 UNION ALL SELECT 'document',id,CASE WHEN folder_id IS NOT NULL THEN 'folder' WHEN parent_document_id IS NOT NULL THEN 'document' ELSE 'root' END,COALESCE(folder_id,parent_document_id,0) FROM phara_documents WHERE space_id=$1), ancestors AS (SELECT * FROM nodes WHERE kind=$2 AND id=$3 UNION SELECT n.* FROM ancestors a JOIN nodes n ON n.kind=a.parent_kind AND n.id=a.parent_id) SELECT EXISTS(SELECT 1 FROM ancestors WHERE kind=$4 AND id=$5)`, spaceID, input.Parent.Kind, input.Parent.ID, input.Node.Kind, input.Node.ID).Scan(&cycle)
+	if e != nil { return result, e }
+	if cycle { return result, errTreeCycle }
+	parentFolder, parentDoc := input.Parent.columns()
+	query := `UPDATE phara_documents SET folder_id=$3,parent_document_id=$4 WHERE space_id=$1 AND id=$2`
+	if input.Node.Kind == "folder" { query = `UPDATE phara_folders SET parent_id=$3,parent_document_id=$4 WHERE space_id=$1 AND id=$2` }
+	if _, e = tx.Exec(ctx, query, spaceID, input.Node.ID, parentFolder, parentDoc); e != nil { return result, e }
+	result, e = loadVisibleTreeNode(ctx, tx, spaceID, accountID, true, input.Node)
+	if e != nil { return result, e }
+	return result, recordAudit(ctx, tx, s.now(), auditEvent{actor: accountID, space: spaceID, kind: input.Node.Kind, object: input.Node.ID, action: input.Node.Kind + ".move", origin: "web"})
 }
 func (s *Service) renameLibraryFolder(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {
 	id, err := positiveID(r.PathValue("folder"))

@@ -28,7 +28,7 @@ and ordinary release gates remain mandatory. A later source change invalidates
 prior focused evidence for affected behavior; run only the specific check again
 until integration. Never set or simulate required check statuses.
 
-Future fixed Board, quiet-state, Windows or Android jobs require separate
+`dev-check/cross-rank/**` runs only the changed real tree + Kanban cross-container fixtures and combined schema compatibility gate on the same isolated pinned setup. No PR is needed. Future fixed Board, quiet-state, Windows or Android jobs require separate
 review of their existing test harness, pinned inputs and isolation before adding
 an allowlisted namespace/job. Do not copy all full workflows into this file or
 accept shell/command strings as user input. Do not open a PR on the dev-check
