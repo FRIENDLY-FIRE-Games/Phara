@@ -40,3 +40,50 @@ schemas or arbitrary recovery ACLs. Production integration will separately need
 review of full migration schema, backup/restore ACL policy, new approved fresh
 recovery point, real auth/permissions, old-binary compatibility or reviewed
 no-write rollback. Schema version 67 and Board feature flags OFF are preserved.
+
+## Prior-binary migration boundary (review-only isolated rehearsal)
+
+The exact prior main source `6aa440e46bff9f54580e9696dd1fdc205a8e7ebe4839491f5c07a30110d0ac82`
+has `schemaVersion = 67`, and `checkSchema` checks equality both before serving
+and in readiness. An additive schema 68 therefore cannot be considered backward
+compatible with this binary. The exact source is rebuilt only in hosted CI;
+this is not a statement about deployed image identity. No numbered M068 or
+schema version change is registered in live source: the isolated test creates
+a normal old schema67 workspace with synthetic documents/attachment and no Board,
+then after an authenticated encrypted recovery point and write barrier applies
+only the five reviewed pilot drafts plus a synthetic ledger 68 in one controlled
+transaction. It expects the exact prior binary to reject 68 before serving.
+
+The fixture checks the actual recovery status helper rejects no point, a stale
+otherwise-authentic point (simulated future time in the test subprocess only),
+and schema mismatch. Its synthetic approval gate requires exact point, prior
+revision, ciphertext hash, same schema/data/ACL/attachment and a quiesced,
+read-only source. These are rehearsal markers, not owner approval. After failure
+it restores the approved pre-migration archive into a fresh isolated database
+and attachment volume, never decrementing the version or dropping tables on
+the changed source. It compares normalized schema-only dump, all public table
+row/sequence fingerprints, public schema ACLs and attachment bytes.
+
+The prior schema already has a privilege omission: M066 `phara_account_deactivation_revoke()`
+explicitly revokes PUBLIC EXECUTE; generic `--no-privileges` omits it. The fixture
+requires every other public ACL to match before reapplying only this exact
+function revocation, with verified signature/owner/metadata and fixture guard,
+then requires all ACLs match. This does not change the production helper or
+prove arbitrary future schema ACLs are safe. Prior binary readiness is tested
+with PostgreSQL default read-only, real write attempt rejected (25006), no
+external traffic and then stopped; its required temporary attachment-directory
+write/delete readiness probe is allowed only on the owned synthetic volume and
+all durable bytes and database fingerprints must remain identical. No writes
+are re-opened. This is a rollback boundary demonstration, not production rollout.
+
+Production still requires a reviewed actual M068 (all intended Board schemas,
+including any named-version/team-template scope if enabled, exact ACL policy,
+current auth and real device/load acceptance), removal or resolution of both
+M066 and Board ACL restore omissions in the reviewed recovery procedure,
+explicitly owner-approved fresh quiesced capture and no-write rollback exercise
+for the actual production binaries and topology. If writes occur after migration,
+restoring a pre-migration archive loses those writes; do not claim rollback
+without accepted loss/reconciliation or a separately reviewed dual-version
+compatibility/forward-fix strategy. Never edit the ledger in place to force the
+old binary to run. Board flags remain OFF and no deploy/migration/backup is
+performed on production by this candidate.

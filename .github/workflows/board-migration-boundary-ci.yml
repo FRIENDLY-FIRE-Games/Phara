@@ -1,0 +1,47 @@
+name: Board migration rollback boundary
+on:
+  pull_request:
+    branches: [integration/board-grant-review-2026-12-29]
+    paths:
+      - '.github/workflows/board-migration-boundary-ci.yml'
+      - 'internal/visualboard/sql/migration-boundary-test.py'
+      - 'deploy/load/workspace-board-migration-boundary.sh'
+permissions:
+  contents: read
+concurrency:
+  group: phara-board-migration-boundary-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  board-migration-boundary:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require disposable hosted fixture and verify source policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_BASE_REF" == integration/board-grant-review-2026-12-29 ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B internal/visualboard/sql/migration-boundary-test.py
+          bash -n deploy/load/workspace-board-migration-boundary.sh
+      - name: Build exact prior schema67 app and current backup helper images
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]]
+          prior=6aa440e46bff9f54580e9696dd1fdc205a8e7ebe4839491f5c07a30110d0ac82
+          test "$(git rev-parse "$prior^{commit}")" = "$prior"
+          prior_dir=$(mktemp -d "$RUNNER_TEMP/phara-prior-boundary.XXXXXXXX")
+          git archive "$prior" | tar -x -C "$prior_dir"
+          grep -Fx 'const schemaVersion = 67' "$prior_dir/cmd/phara/migrate.go"
+          docker pull postgres:17.12
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$prior" --tag phara-prior:ci "$prior_dir"
+          docker build --file deploy/backup.Dockerfile --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara-backup:ci .
+      - name: Actual synthetic migration refusal and fresh encrypted rollback before writes
+        shell: bash
+        run: timeout --signal=TERM --kill-after=15s 5m bash deploy/load/workspace-board-migration-boundary.sh
