@@ -15,7 +15,7 @@ The task workspace view tabs now use `setupUniversalDrag` rather than native HTM
 ## Verification
 
 Run the isolated, synthetic fixture after installing locked dependencies in `web` and `deploy/load`:
-`PHARA_LOCAL_SYNTHETIC=1 node deploy/load/universal-drag-task-tabs.mjs` (optional `PHARA_LOAD_BROWSER` executable). It compiles the actual task workspace source and blocks external requests. It exercises mouse threshold, unchanged source/sibling layout, original grip offset, preview, insertion slot and pane highlight, Esc/invalid cancellation, scoped persisted reorder, selection, dock/undock, pre-hold swipe and post-hold touch movement. CI also runs the existing full task docking fixture against its isolated workspace release.
+`PHARA_LOCAL_SYNTHETIC=1 node deploy/load/universal-drag-task-tabs.mjs` (optional `PHARA_LOAD_BROWSER` executable). It compiles the actual task workspace source and blocks external requests. It exercises mouse threshold, unchanged source/sibling layout, original grip offset, preview, thin insertion line between sibling tabs and separate pane/container highlight, Esc/invalid cancellation, scoped persisted reorder, selection, dock/undock, pre-hold swipe and post-hold touch movement. CI also runs the existing full task docking fixture against its isolated workspace release.
 
 The generic hooks are additionally tested with an isolated second adapter: one global gesture owner, compatible delayed expansion, controlled auto-scroll, asynchronous rejected commit and cleanup. Delayed expansion is not used by the first tabs adapter. Domain permission/server-denial, actual Android and remaining service integrations require their own gates; this slice must not be presented as complete cross-service delivery.
 

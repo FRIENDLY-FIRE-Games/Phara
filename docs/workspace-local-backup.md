@@ -34,3 +34,47 @@ The operator should preferably stream the private identity over an approved secu
 Synthetic tests: `python3 -B deploy/test-workspace-local-backup.py` (Linux directory-fd tests with fake age and PostgreSQL operations). These cannot replace a real VPS PG/age/Compose rehearsal.
 
 The project-scoped recovery scratch uses Docker's local volume driver with a bounded "noswap" tmpfs and no copy-up. The kernel mount flags and memory/swap limits are verified at runtime; backup and status commands are serialized by the exclusive deployment lock. The scratch volume is unmounted after the last container exits, leaving no plaintext on disk. A synthetic Compose/Docker test checks the actual mount and a fresh mount after writing a marker.
+
+### Reviewed restore privilege invariant (schema 49–67)
+
+The archive and restore intentionally continue to use `--no-owner` and
+`--no-privileges`; arbitrary source ACLs/owners are not preserved, and no new
+archive fields, keys, capture or status behavior are introduced. A known
+security-sensitive exception is M066 `public.phara_account_deactivation_revoke()`,
+whose migration explicitly revokes PUBLIC EXECUTE. PostgreSQL's normal function
+creation default otherwise gives PUBLIC EXECUTE after restoring schema 66/67,
+even from an authentic archive. The reviewed workspace restore now checks the
+exact authenticated schema and isolated `phara` connection/database/function
+owner, zero-argument trigger return/signature, known function body hash and
+metadata (including SECURITY INVOKER), attachment to the expected account
+trigger, and absence of unexpected target explicit ACLs. Only then does a
+separate single PostgreSQL transaction revoke PUBLIC EXECUTE on that **one
+schema-qualified function** and verify its owner-only ACL. No grants, role or
+default privilege changes, broader function selection, or source owner mapping
+are attempted. The documented isolated Compose bootstrap role is `phara`; a
+non-superuser `phara` database owner also works. This is a target-role invariant,
+not proof of the original source owner or arbitrary omitted source grants.
+
+For authenticated legacy schemas 49–65, the expected M066 function/trigger must
+be absent and no ACL is changed. Future schemas above 67 are refused before
+opening the ciphertext/decrypting or modifying the target until their restore ACL policy is
+reviewed; an older helper cannot imply security compatibility with new schema
+objects. Any mismatch or failure stops restore before the success point is
+printed. The generic archive restore transaction may already have populated
+its isolated DB/attachments; do not activate that failed target or expose its
+volumes/network. The current tool does not automatically clean or repair
+unexpected grants. Preserve the authenticated point, review and retry in a
+fresh isolated project only. This does not change the default S3 or messenger
+backup/recovery policy, production migration/admission, or authorize any new
+production backup or restore. Existing installed recovery modules and approved
+points must be preserved; use a separately reviewed exact helper candidate for
+an authorized rehearsal.
+
+The dedicated hosted regression builds the existing application/backup images,
+replays historical schema 65/66 migration SQL and actual schema67 app migration,
+creates authenticated encrypted fixture points, and restores them using both
+isolated bootstrap and non-superuser owner roles. It compares public schema,
+table/sequence and strict application ACL metadata plus attachment bytes; for trusted extension-member functions only, compare effective ACL with the actual bootstrap owner normalized (the intentional generic owner mapping remains unchanged). It checks actual restricted
+role trigger attachment denial, reproduces the previous helper's M066 drift
+using the same archive, and refuses malformed catalog/archive and preexisting
+foreign target default grant. No real data or credentials are used.
