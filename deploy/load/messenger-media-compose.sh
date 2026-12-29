@@ -228,10 +228,11 @@ test_code=$?
 set -e
 kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true; sampler=
 # Verify no credential/query leaks in actual Caddy log without printing it.
+secret_match=0
 "${overlay[@]}" logs --no-color caddy > "$work/caddy.log"
 if grep -Eq 'access_token=|phara_client_id=|join_request=|sid=' "$work/caddy.log"; then echo 'Sensitive signalling query was logged' >&2; test_code=1; fi
 for token in "${tokens[@]}"; do
-  if grep -Fq "$token" "$work/caddy.log"; then echo 'Synthetic cookie was logged' >&2; test_code=1; fi
+  if grep -Fq -- "$token" "$work/caddy.log"; then echo 'Synthetic cookie was logged' >&2; test_code=1; secret_match=1; fi
 done
 "${overlay[@]}" logs --no-color messenger platform livekit > "$work/service.log"
 # Summarize only fixed SFU warning categories; never print any log line,
@@ -267,7 +268,11 @@ print("MESSENGER_MEDIA_SFU_WARNINGS " + json.dumps(counts, separators=(",", ":")
 PYTHON
 
 if grep -Eq 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' "$work/caddy.log" "$work/service.log"; then echo "JWT-like credential was logged" >&2; test_code=1; fi
-for token in "${tokens[@]}" "$PHARA_VOICE_SFU_SECRET" "$PHARA_GATEWAY_KEY"; do if grep -Fq "$token" "$work/caddy.log" "$work/service.log"; then echo "Synthetic secret was logged" >&2; test_code=1; fi; done
+for token in "${tokens[@]}" "$PHARA_VOICE_SFU_SECRET" "$PHARA_GATEWAY_KEY"; do if grep -Fq -- "$token" "$work/caddy.log" "$work/service.log"; then echo "Synthetic secret was logged" >&2; test_code=1; secret_match=1; fi; done
+if [[ "$secret_match" == 1 ]]; then
+  # Preserve exact fail-closed scanner above; report only fixed match locations.
+  python3 -I deploy/load/messenger-media-log-diagnostic.py "$work/caddy.log" "$work/service.log"
+fi
 unset PHARA_MEDIA_TOKENS_JSON
 echo 'SFU resource observations (UTC CPU% memory usage/limit network I/O; no credentials)'
 cat "$work/stats.log"

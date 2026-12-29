@@ -91,3 +91,20 @@ export function pageErrorEvidence(error){
  const category=message==="fixture-raw-upgrade-probe-only"?"raw-probe-constructor":message==="failed to publish track, insufficient permissions"?"publish-permission-denied":message.startsWith("publishing rejected as engine not connected within timeout")?"publish-timeout":message.startsWith("The play() request was interrupted")?"play-interrupted":message.startsWith("Cannot read properties of undefined")?"undefined-property":message.startsWith("Cannot read properties of null")?"null-property":"other";
  return{...value,category};
 }
+
+// Measurement failures intentionally suppress raw SDK errors. Retain only
+// bounded aggregate counts/booleans for the exact existing requirements so
+// a failing RTP/ICE run can be distinguished without weakening assertions.
+export function mediaMeasurementEvidence(last,deltas,text){
+ const positive=v=>Number.isFinite(v)&&v>0;
+ const peers=Array.isArray(last)?last.slice(0,8):[];
+ return {textErrors:small(text?.errors),peers:peers.map((x,i)=>{
+  const pairs=Array.isArray(x?.pairs)?x.pairs:[];
+  const d=Array.isArray(deltas)?deltas[i]:undefined;
+  return {heartbeatError:Boolean(x?.heartbeatError),disconnected:Boolean(x?.disconnected),captureAttempts:small(x?.captureAttempts),
+   pairCount:Math.min(pairs.length,1024),allRemoteExpected:pairs.length>0&&pairs.every(p=>p?.remoteLoopback===true),
+   audioPacketsPositive:positive(d?.audioPackets),audioOutPositive:positive(d?.audioOutBytes),
+   decodedAudioStreams:small(d?.decodedAudioStreams),decodedSamplesPositive:positive(d?.decodedAudioSamples),decodedSecondsPositive:positive(d?.decodedAudioSeconds),decodedEnergyPositive:positive(d?.decodedAudioEnergy),
+   videoFramesPositive:positive(d?.videoFrames),videoInPositive:positive(d?.videoInBytes),videoOutPositive:positive(d?.videoOutBytes)};
+ })};
+}

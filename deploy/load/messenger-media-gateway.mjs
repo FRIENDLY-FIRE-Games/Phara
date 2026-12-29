@@ -7,7 +7,7 @@ import {fileURLToPath} from "node:url";
 import {chromium} from "playwright-core";
 import {summarize,samplesDelta,onsetEvidence,natSelectedTransportMatches} from "./messenger-media-metrics.mjs";
 import {installFixtureICEGuard} from "./messenger-media-ice-policy.mjs";
-import {browserDiagnostic,wireRoute,httpStatus,socketFailure,handshakeEvidence,pageErrorEvidence,failure} from "./messenger-media-diagnostics.mjs";
+import {browserDiagnostic,wireRoute,httpStatus,socketFailure,handshakeEvidence,pageErrorEvidence,failure,mediaMeasurementEvidence} from "./messenger-media-diagnostics.mjs";
 import {quietMicPair} from "./messenger-media-moderation.mjs";
 import {rawUpgrade} from "./messenger-media-raw-probe.mjs";
 import {browserSocketPreflight} from "./messenger-media-browser-preflight.mjs";
@@ -26,7 +26,7 @@ const script=bundle.outputFiles[0].text;
 const requireOK=(condition,label)=>{if(!condition)throw Error(label);};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitFor(fn,label,ms=20000){const end=Date.now()+ms;while(Date.now()<end){if(await fn())return;await sleep(150);}throw Error(label);}
-let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount,onsetStep,onsetDiagnostic,playbackDiagnostic,decodeDiagnostic,cleanupDiagnostic,cleanupStep,finalPresenceDiagnostic,moderationStep,natTransportDiagnostic;const moderationEvidence={};const pageErrors=[];
+let stage="browser launch",browser,actors=[],errors=0,report={},joinActor,expectedStatus,actualStatus,presenceCount,onsetStep,onsetDiagnostic,playbackDiagnostic,decodeDiagnostic,cleanupDiagnostic,cleanupStep,finalPresenceDiagnostic,moderationStep,natTransportDiagnostic,measurementStep,measurementDiagnostic;const moderationEvidence={};const pageErrors=[];
 function assertStatus(actual,expected){expectedStatus=expected;actualStatus=httpStatus(actual);requireOK(actual===expected,"fixture HTTP status");}
 function recordWire(list,event){if(list.length<32)list.push(event);}
 
@@ -146,21 +146,26 @@ try{
  },"all SDK audio playback consumers playing",25000);
  console.log("MESSENGER_MEDIA_AUDIO_CONSUMERS "+JSON.stringify(playbackDiagnostic));
  stage="measure actual RTP and selected ICE transport";
- await sleep(2000);const first=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.stats())));const at=performance.now();const [activeText]=await Promise.all([textProbe("media"),sleep(seconds*1000)]);requireOK(activeText.errors===0,"text probe during media failed");
- const last=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.stats()))),elapsed=performance.now()-at,deltas=last.map((x,i)=>samplesDelta(first[i],x,elapsed));
+ measurementStep="initial-stats";
+ await sleep(2000);const first=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.stats())));
+ measurementStep="text-probe";const at=performance.now();const [activeText]=await Promise.all([textProbe("media"),sleep(seconds*1000)]);
+ measurementDiagnostic=mediaMeasurementEvidence([],[],activeText);
+ requireOK(activeText.errors===0,"text probe during media failed");
+ measurementStep="final-stats";const last=await Promise.all(participants.map(a=>a.page.evaluate(()=>mediaFixture.stats()))),elapsed=performance.now()-at,deltas=last.map((x,i)=>samplesDelta(first[i],x,elapsed));
+ measurementDiagnostic=mediaMeasurementEvidence(last,deltas,activeText);
  if(natMode)natTransportDiagnostic=last.map(x=>({pairCount:Math.min(x.pairs.length,1024),pairs:x.pairs.slice(0,8).map(p=>({local:p.local,remote:p.remote,protocol:p.protocol,remoteProtocol:p.remoteProtocol,relayProtocol:p.relayProtocol,relayURLMatch:p.relayURLMatch,relayURLPresent:p.relayURLPresent,remoteAddressMatch:p.remoteLoopback,remotePortMatch:p.remotePortMatch,explicitSelected:p.explicitSelected}))}));
- requireOK(last.every(x=>!x.heartbeatError&&!x.disconnected&&x.captureAttempts===0&&x.pairs.length>0&&x.pairs.every(p=>p.remoteLoopback===true)),"actual connection/state/no device access/literal SFU remote address");
- requireOK(deltas.every(x=>x.audioPackets>0&&x.audioOutBytes>0),"actual flowing audio RTP both directions");
+ measurementStep="state-transport";requireOK(last.every(x=>!x.heartbeatError&&!x.disconnected&&x.captureAttempts===0&&x.pairs.length>0&&x.pairs.every(p=>p.remoteLoopback===true)),"actual connection/state/no device access/literal SFU remote address");
+ measurementStep="audio-rtp";requireOK(deltas.every(x=>x.audioPackets>0&&x.audioOutBytes>0),"actual flowing audio RTP both directions");
  decodeDiagnostic=deltas.map(x=>({streams:x.decodedAudioStreams,samples:x.decodedAudioSamples,seconds:x.decodedAudioSeconds,energy:x.decodedAudioEnergy,packets:x.audioPackets}));
- requireOK(deltas.every(x=>x.decodedAudioStreams>=count-1&&x.decodedAudioSamples>0&&x.decodedAudioSeconds>0&&x.decodedAudioEnergy>0),"actual nonzero audio decode for each subscribed stream");
+ measurementStep="audio-decode";requireOK(deltas.every(x=>x.decodedAudioStreams>=count-1&&x.decodedAudioSamples>0&&x.decodedAudioSeconds>0&&x.decodedAudioEnergy>0),"actual nonzero audio decode for each subscribed stream");
  console.log("MESSENGER_MEDIA_AUDIO_DECODE "+JSON.stringify(decodeDiagnostic));
- if(mode==="av")requireOK(deltas.every(x=>x.videoFrames>0&&x.videoInBytes>0&&x.videoOutBytes>0),"actual flowing video decoded");
- if(forceRelay&&!natMode)requireOK(last.every(x=>x.pairs.every(p=>p.local==="relay")),"forced relay selected candidate required");
- if(natMode){requireOK(last.every(x=>x.pairs.every(p=>natSelectedTransportMatches(p,natMode))),"exact NAT selected media transport required");console.log("MESSENGER_MEDIA_NAT_TRANSPORT "+JSON.stringify(natTransportDiagnostic));}
+ measurementStep="video-decode";if(mode==="av")requireOK(deltas.every(x=>x.videoFrames>0&&x.videoInBytes>0&&x.videoOutBytes>0),"actual flowing video decoded");
+ measurementStep="relay-transport";if(forceRelay&&!natMode)requireOK(last.every(x=>x.pairs.every(p=>p.local==="relay")),"forced relay selected candidate required");
+ measurementStep="nat-transport";if(natMode){requireOK(last.every(x=>x.pairs.every(p=>natSelectedTransportMatches(p,natMode))),"exact NAT selected media transport required");console.log("MESSENGER_MEDIA_NAT_TRANSPORT "+JSON.stringify(natTransportDiagnostic));}
  const sum=k=>deltas.reduce((n,x)=>n+x[k],0),kbps=k=>sum(k)*8/elapsed;
  const selected={};for(const x of last)for(const p of x.pairs){const key=p.local+"/"+p.remote+"/"+p.protocol;selected[key]=(selected[key]||0)+1;}
  report={peers:count,mode,forcedRelay:forceRelay,natMode:natMode||undefined,measurementSeconds:elapsed/1000,textProbeBaseline:baselineText,textProbeDuringMedia:activeText,joinMs:summarize(joins.map(x=>x.joinMs)),audioInKbps:kbps("audioInBytes"),audioOutKbps:kbps("audioOutBytes"),videoInKbps:kbps("videoInBytes"),videoOutKbps:kbps("videoOutBytes"),audioReceivedPackets:sum("audioPackets"),decodedAudioStreams:sum("decodedAudioStreams"),decodedAudioSamples:sum("decodedAudioSamples"),decodedAudioSeconds:sum("decodedAudioSeconds"),decodedAudioEnergy:sum("decodedAudioEnergy"),videoDecodedFrames:sum("videoFrames"),videoDroppedFrames:sum("droppedFrames"),receivedPackets:sum("receivedPackets"),lostPackets:sum("lostPackets"),counterResets:sum("counterResets"),newStreams:sum("newStreams"),packetLossPercent:(sum("lostPackets")/(sum("receivedPackets")+sum("lostPackets")))*100,jitterMs:summarize(deltas.flatMap(x=>x.jitterMs)),selectedPairRttMs:summarize(deltas.flatMap(x=>x.rttMs)),selectedPairs:selected};
- stage="synthetic onset latency (not real microphone-to-speaker)";
+ measurementStep=undefined;stage="synthetic onset latency (not real microphone-to-speaker)";
  onsetStep="arm-receiver";await peer.page.evaluate(id=>mediaFixture.armProbe(id),ownerID);
  onsetStep="pulse-publisher";const publisher=await owner.page.evaluate(()=>mediaFixture.pulse());
  onsetStep="collect-receiver";const receiver=await peer.page.evaluate(()=>mediaFixture.endProbe());
@@ -206,6 +211,7 @@ try{
  // Fail with a fixed stage label only; exception stack or browser Call Log
  // can include ephemeral JWT/signal URLs, so never print raw error.
  console.error("FAIL isolated synthetic media stage: "+stage);
+ if(measurementStep)console.error("MESSENGER_MEDIA_MEASUREMENT_FAILURE "+JSON.stringify({step:measurementStep,evidence:measurementDiagnostic,failure:failure(error)}));
  if(stage==="actual SDK remote audio playback consumers")console.error("MESSENGER_MEDIA_AUDIO_CONSUMERS "+JSON.stringify(playbackDiagnostic));
  if(stage==="measure actual RTP and selected ICE transport"&&decodeDiagnostic)console.error("MESSENGER_MEDIA_AUDIO_DECODE "+JSON.stringify(decodeDiagnostic));
  if(moderationStep)console.error("MESSENGER_MEDIA_MODERATION_FAILURE "+JSON.stringify({step:moderationStep,evidence:moderationEvidence,failure:failure(error)}));
