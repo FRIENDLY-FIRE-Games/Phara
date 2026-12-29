@@ -1347,7 +1347,7 @@ code {
 
 /* Workspace link catalog is an independent task tab, not a saved task filter. */
 .icon-links { background: currentColor; mask-size: contain; mask-position: center; mask-repeat: no-repeat; mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M10 13.5l4-4M7.5 16.5l-1 1a4 4 0 0 1-5.7-5.7l5-5a4 4 0 0 1 5.7 0M16.5 7.5l1-1a4 4 0 0 1 5.7 5.7l-5 5a4 4 0 0 1-5.7 0'/%3E%3C/svg%3E"); }
-#task-area[data-layout="links"]:not([data-task-docked]) #task-list-panel > :not(#task-layout-field):not(#task-dock-canvas):not(.task-dock-preview) { display:none; }
+#task-area[data-layout="links"]:not([data-task-docked]) #task-list-panel > :not(#task-layout-field):not(#task-dock-canvas) { display:none; }
 #tasks-view:has(#task-area[data-layout="links"]:not([data-task-docked])) :is(#task-create-open, #task-refresh) { display:none; }
 #task-links { min-inline-size:0; }
 #task-links .section-heading { align-items:flex-start; flex-wrap:wrap; gap:.75rem; }
@@ -1773,8 +1773,6 @@ html[data-task-dock-resizing="x"] * { cursor:col-resize!important; }
 html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 .task-dock-tab-strip { display:flex; gap:.2rem; min-width:0; overflow-x:auto; flex:none; border-bottom:1px solid var(--edge); }
 .task-dock-tab-strip .task-workspace-tab { flex:none; }
-.task-dock-preview { position:fixed; z-index:100; pointer-events:none; background:var(--accent-soft); border:2px solid var(--accent); border-radius:4px; }
-.task-dock-preview.blocked { opacity:.35; }
 .task-tab-dock-directions { display:inline-flex; gap:.12rem; }
 .task-tab-dock-directions button { min-width:1.75rem; padding:.2rem; }
 @container (max-width:560px) {
@@ -2012,3 +2010,13 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 .draft-profile-confirm button {margin-inline-end:.4rem;}
 .draft-member-profile dd {white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 .75rem;}
 @media (max-width:560px){.draft-profile-fields{grid-template-columns:minmax(0,1fr);}}
+/* Universal move overlays are independent of source layout and never receive input. */
+[data-drag-placeholder] { visibility: hidden !important; }
+[data-drag-preview] { position: fixed !important; z-index: 10001; margin: 0 !important; box-sizing: border-box; pointer-events: none !important; background: var(--surface); opacity: .94; box-shadow: 0 .4rem 1rem #0005; border-radius: .25rem; }
+[data-drag-preview] * { pointer-events: none !important; }
+[data-drag-indicator] { position: fixed; z-index: 10000; pointer-events: none; box-sizing: border-box; border: 2px solid var(--accent); background: var(--accent-soft); border-radius: .2rem; }
+[data-drag-indicator="line"] { background: var(--accent); border: 0; border-radius: 0; }
+html[data-universal-dragging] * { user-select: none !important; cursor: grabbing !important; }
+[data-universal-drag-live] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.task-workspace-tab [data-drag-handle] { user-select: none; -webkit-touch-callout: none; }
+[data-drag-preview].task-workspace-tab button { display: inline-flex; align-items: center; gap: .4rem; border: 0; padding: .36rem .55rem; background: transparent; color: var(--ink); white-space: nowrap; }
