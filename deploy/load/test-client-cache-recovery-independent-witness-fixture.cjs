@@ -7,7 +7,8 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const {spawn}=require('node:child_process');
 const {DatabaseSync}=require('node:sqlite');
-const {canonical,verify,fresh,challenge}=require('./client-cache-recovery-independent-witness-fixture.cjs');
+const {canonical,verify,verifyCurrent,fresh,challenge}=require('./client-cache-recovery-independent-witness-fixture.cjs');
+const privacy=require('./client-cache-recovery-privacy-history-fixture.cjs');
 const service=path.join(__dirname,'client-cache-recovery-independent-witness-fixture.cjs');
 function call(root, request) {
   return new Promise((resolve,reject)=>{
@@ -23,7 +24,7 @@ function call(root, request) {
   });
 }
 function temp(t,prefix){const p=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),prefix)));t.after(()=>fs.rmSync(p,{recursive:true,force:true}));return p;}
-function head(){return {scope:fresh(),incarnation:fresh(),epoch:1,revision:1,phase:'active',workspace:fresh(),messenger:fresh(),attempt:fresh()};}
+function head(){return {scope:fresh(),incarnation:fresh(),epoch:1,revision:1,phase:'active',workspace:fresh(),messenger:fresh(),attempt:fresh(),privacySeq:0,privacyDigest:require('./client-cache-recovery-privacy-history-fixture.cjs').GENESIS};}
 function next(h){return {...h,epoch:h.epoch+1,revision:h.revision+1,phase:'pending',workspace:fresh(),messenger:fresh(),attempt:fresh()};}
 function activate(h){return {...h,revision:h.revision+1,phase:'active'};}
 async function witness(t,initial=head()) {
@@ -32,7 +33,9 @@ async function witness(t,initial=head()) {
   const pin=crypto.createPublicKey(pub.publicKey);
   const read=(scope,nonce)=>call(root,{op:'read',scope,nonce});
   const cas=(expected,n,token=admin)=>call(root,{op:'cas',expected,next:n,admin:token});
-  return {root,initial,pin,read,cas};
+  const appendPrivacy=(expected,event,token=admin)=>call(root,{op:'append-privacy',expected,event,admin:token});
+  const readPrivacy=(scope,nonce,backup)=>call(root,{op:'read-privacy',scope,nonce,backup});
+  return {root,initial,pin,read,cas,appendPrivacy,readPrivacy};
 }
 function writeEcho(pathname,service,h){
   const db=new DatabaseSync(pathname);
@@ -146,4 +149,95 @@ test('negative control: rolling back the witness itself defeats this same-host f
   fs.writeFileSync(witnessDb,prior);
   // Same pinned key signs a fresh challenge over stale restored storage: external retention is indispensable.
   assert.deepEqual(await h.restore(),vector);
+});
+
+function privacyDb(pathname,records,backup){
+  const db=new DatabaseSync(pathname);
+  try{
+    db.exec('CREATE TABLE private_visibility (actor TEXT, object TEXT, lineage TEXT, allowed INTEGER NOT NULL); CREATE TABLE privacy_checkpoint (id INTEGER PRIMARY KEY CHECK(id=1),seq INTEGER NOT NULL,hash TEXT NOT NULL);');
+    db.prepare('INSERT INTO privacy_checkpoint VALUES (1,?,?)').run(backup.seq,backup.hash);
+    for(const row of records)db.prepare('INSERT INTO private_visibility VALUES (?,?,?,1)').run(...row);
+  }finally{db.close();}
+}
+function applyDb(pathname,events,backup,h){
+  const db=new DatabaseSync(pathname);
+  try{return privacy.applyDeny(db,events,backup,h);}finally{db.close();}
+}
+function checkDb(pathname){
+  const db=new DatabaseSync(pathname,{readOnly:true});
+  try{return {checkpoint:{...db.prepare('SELECT seq,hash FROM privacy_checkpoint').get()},allowed:db.prepare('SELECT actor,object,lineage FROM private_visibility WHERE allowed=1').all().map(row=>[row.actor,row.object,row.lineage])};}finally{db.close();}
+}
+function event(head,kind,[actor,object,lineage]){
+  return {seq:head.privacySeq+1,scope:head.scope,incarnation:head.incarnation,kind,actor,object,lineage,previous:head.privacyDigest};
+}
+async function range(w,head,backup){
+  const nonce=challenge(),reply=await w.readPrivacy(head.scope,nonce,backup),signed=verifyCurrent(reply.signed,nonce,w.pin);
+  assert.equal(canonical(signed),canonical(head));privacy.reconcile(backup,signed,reply.events);
+  return reply.events;
+}
+
+async function activationAfterReplay(w,head,dbs){
+  assert.equal(head.phase,'pending');const nonce=challenge();assert.equal(canonical(verifyCurrent(await w.read(head.scope,nonce),nonce,w.pin)),canonical(head));
+  for(const db of dbs)assert.deepEqual(checkDb(db).checkpoint,{seq:head.privacySeq,hash:head.privacyDigest});
+  const active=activate(head);await w.cas(head,active);return active;
+}
+test('independent privacy event retention restores deny history across both actual local SQLite backups, rejects gaps and activation races',async t=>{
+  const w=await witness(t),root=temp(t,'phara-local-replay-');
+  const dbs=['workspace.sqlite','messenger.sqlite'].map(n=>path.join(root,n));
+  const owner=[fresh(),fresh(),fresh()],hidden=[fresh(),fresh(),fresh()],deleted=[fresh(),fresh(),fresh()],attachment=[fresh(),fresh(),fresh()],rejoin=[fresh(),fresh(),fresh()],acl=[fresh(),fresh(),fresh()],session=[fresh(),fresh(),fresh()],account=[fresh(),fresh(),fresh()],server=[fresh(),fresh(),fresh()],expired=[fresh(),fresh(),fresh()];
+  const revokedSameActor=[session[0],fresh(),fresh()],unrelatedMembership=[rejoin[0],fresh(),fresh()];
+  const hiddenOtherActor=[fresh(),hidden[1],fresh()],deletedOtherActor=[fresh(),deleted[1],fresh()],attachmentOtherActor=[fresh(),attachment[1],fresh()];
+  const records=[owner,hidden,deleted,attachment,rejoin,acl,session,account,server,expired,revokedSameActor,unrelatedMembership,hiddenOtherActor,deletedOtherActor,attachmentOtherActor];
+  const genesis={seq:0,hash:privacy.GENESIS};
+  for(const db of dbs)privacyDb(db,records,genesis);
+  let live=w.initial;
+  const first=event(live,'acl-revoke',acl);live=(await w.appendPrivacy(live,first)).head;
+  const events1=await range(w,live,genesis);const backup={seq:live.privacySeq,hash:live.privacyDigest};
+  for(const db of dbs){assert.deepEqual(applyDb(db,events1,genesis,live),backup);}
+  const snapshots=dbs.map(db=>fs.readFileSync(db));
+  // These privacy events occur *after* the backup and must never disappear on DB recovery.
+  for(const [kind,row] of [['object-hide',hidden],['object-delete',deleted],['attachment-delete',attachment],['membership-rejoin',rejoin],['session-revoke',session],['account-change',account],['server-change',server],['expiry',expired]]){
+    const e=event(live,kind,row);
+    const previous=live;live=(await w.appendPrivacy(live,e)).head;
+    await assert.rejects(w.appendPrivacy(previous,e)); // exact CAS rejects duplicate event replay
+  }
+  const pending=next(live);await w.cas(live,pending);live=pending;
+  const proof=await range(w,live,backup);
+  assert.equal(proof.length,8);
+  await assert.rejects(w.readPrivacy(live.scope,challenge(),{seq:backup.seq,hash:'0'.repeat(64)}));
+  await assert.rejects(w.appendPrivacy(live,{...event(live,'expiry',owner),incarnation:fresh()}));
+  await assert.rejects(w.appendPrivacy(live,{...event(live,'expiry',owner),kind:'grant'}));
+  await assert.rejects(w.appendPrivacy(live,event(live,'expiry',owner),challenge()));
+  for(const bad of [proof.slice(1),proof.slice(0,-1),[proof[1],proof[0],...proof.slice(2)],[proof[0],proof[0],...proof.slice(2)],[{...proof[0],object:fresh()},...proof.slice(1)]]){
+    assert.throws(()=>privacy.reconcile(backup,live,bad));
+    for(const db of dbs){assert.throws(()=>applyDb(db,bad,backup,live));assert.deepEqual(checkDb(db).checkpoint,backup);}
+  }
+  // Simulate restored on-disk files even though independent witness history stays current.
+  dbs.forEach((db,i)=>fs.writeFileSync(db,snapshots[i]));
+  assert(dbs.every(db=>checkDb(db).allowed.some(r=>r[1]===deleted[1])));
+  applyDb(dbs[0],proof,backup,live);
+  await assert.rejects(activationAfterReplay(w,live,dbs));
+  applyDb(dbs[1],proof,backup,live);
+  for(const db of dbs){const result=checkDb(db);assert.deepEqual(result.checkpoint,{seq:live.privacySeq,hash:live.privacyDigest});assert.deepEqual(result.allowed,[owner,unrelatedMembership,hiddenOtherActor]);}
+  const staleActivation=activate(live);
+  // A new security event while pending invalidates even a completely replayed but stale checkpoint.
+  const newer=event(live,'object-hide',unrelatedMembership),previousCheckpoint={seq:live.privacySeq,hash:live.privacyDigest};
+  live=(await w.appendPrivacy(live,newer)).head;
+  await assert.rejects(w.cas(pending,staleActivation));
+  const delta=await range(w,live,previousCheckpoint);
+  for(const db of dbs){applyDb(db,delta,previousCheckpoint,live);assert.deepEqual(checkDb(db).allowed,[owner,hiddenOtherActor]);}
+  const active=await activationAfterReplay(w,live,dbs);
+  const nonce=challenge();assert.deepEqual(verify(await w.read(active.scope,nonce),nonce,w.pin,active),active);
+  for(const db of dbs)assert.deepEqual(checkDb(db).checkpoint,{seq:active.privacySeq,hash:active.privacyDigest});
+});
+
+test('missing retained privacy event prevents signed range recovery even if current head is internally consistent',async t=>{
+  const w=await witness(t),row=[fresh(),fresh(),fresh()];
+  let live=(await w.appendPrivacy(w.initial,event(w.initial,'object-hide',row))).head;
+  live=(await w.appendPrivacy(live,event(live,'expiry',row))).head;
+  // Explicit fixture-only corruption of separately retained event store. No automatic repair.
+  const db=new DatabaseSync(path.join(w.root,'witness.sqlite'));
+  try{db.exec('DELETE FROM privacy_events WHERE seq=1');}finally{db.close();}
+  await assert.rejects(w.readPrivacy(live.scope,challenge(),{seq:0,hash:privacy.GENESIS}));
+  await assert.rejects(w.read(live.scope,challenge()));
 });
