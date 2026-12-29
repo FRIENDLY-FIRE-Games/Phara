@@ -176,7 +176,7 @@ function setDrag(value,token,splitId,tabId,animateReturn=false){
     tabOverlay?.hide();
     dragging=true;dragToken=token;const active=activeServer();dragScope={server:active,epoch:epoch(active),account:activeEntry()?.context?.accountId,signedIn:activeEntry()?.context?.signedIn};
     if(splitId){const server=activeServer();if(!geometryFor(server).splitters.some(item=>item.id===splitId)){stopDrag();throw new Error("unknown-split");}liveResize={server,splitId,layout:structuredClone(server.layout)};}
-    else {const server=activeServer();if(!Dock.groupForTab(server.layout,tabId)){stopDrag();throw new Error("unknown-tab");}liveTab={server,tabId,layoutKey:JSON.stringify(server.layout),size:window.getContentSize(),claimed:false};if(!tabOverlay&&process.platform==="win32")tabOverlay=createNativeTabOverlay({BrowserWindow,session,parent:window,root:__dirname,onFailure:()=>{if(liveTab)cancelDrag();}});}
+    else {const server=activeServer();if(!Dock.groupForTab(server.layout,tabId)){stopDrag();throw new Error("unknown-tab");}liveTab={server,tabId,layoutKey:JSON.stringify(server.layout),size:window.getContentSize(),claimed:false};tabOverlay=TabDrag.requireOverlay(tabOverlay,()=>process.platform==="win32"?createNativeTabOverlay({BrowserWindow,session,parent:window,root:__dirname,onFailure:()=>{if(liveTab)cancelDrag();}}):null,()=>stopDrag());}
     dragTimer=setTimeout(()=>{if(dragToken===token){stopDrag();layout();notify();}},60000);
   }
   layout();notify();
@@ -587,7 +587,7 @@ async function createWindow(){
   window.on("focus",()=>{badgePoller.sync(badgeScopes());void badgePoller.poll();});window.once("closed",()=>{clearInterval(badgeTimer);clearTimeout(badgeWake);badgeWake=null;badgePoller.sync([]);});
   powerMonitor.on("suspend",cancelDrag);window.once("closed",()=>powerMonitor.removeListener("suspend",cancelDrag));
   window.on("minimize",()=>{cancelDrag();tabOverlay?.hide();});
-  window.on("blur",()=>{if(liveTab)cancelDrag();});window.on("move",()=>{if(liveTab)cancelDrag();});
+  window.on("blur",()=>{if(liveTab)cancelDrag();else tabOverlay?.hide();});window.on("move",()=>{if(liveTab)cancelDrag();else tabOverlay?.hide();});
   window.on("resize",()=>{if(liveTab)cancelDrag();if(!busy&&!dragging&&!panelOpen)hydrateVisible(activeServer());layout();notify();});window.on("close",event=>void closeWindow(event));
   await window.loadURL(SHELL_URL);
   window.once("closed",()=>{tabOverlay?.destroy();tabOverlay=null;});

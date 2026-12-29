@@ -4,7 +4,7 @@ const fs=require("node:fs/promises");
 const os=require("node:os"),path=require("node:path");
 const {randomUUID}=require("node:crypto");
 const Dock=require("./dock-layout.cjs"),Drag=require("./native-tab-drag.cjs");
-const {Registry}=require("./registry.cjs"),{allowed,OVERLAY_URL}=require("./native-tab-overlay.cjs");
+const {Registry}=require("./registry.cjs"),{allowed,OVERLAY_URL,createNativeTabOverlay}=require("./native-tab-overlay.cjs");
 const [a,b]=[randomUUID(),randomUUID()];
 test("candidate never changes committed Dock layout, same-slot and blocked docking deny",()=>{
  const original=Dock.defaultLayout([a,b],a),before=structuredClone(original);
@@ -62,4 +62,16 @@ test("overlay only fixed local assets and passive display preload, no IPC invoke
  assert.match(host,/setIgnoreMouseEvents\(true\)/);assert.match(host,/focusable:false/);assert.match(host,/contextIsolation:true,sandbox:true,nodeIntegration:false/);
  const files=JSON.parse(await fs.readFile(path.join(__dirname,"package.json"),"utf8")).build.files;
  for(const f of ["native-tab-drag.cjs","native-tab-overlay.cjs","drag-overlay.html","drag-overlay.css","drag-overlay.js","drag-overlay-preload.cjs"])assert.ok(files.includes(f));
+});
+
+test("compositor construction failure destroys partial passive window and releases drag admission",()=>{
+ let destroyed=0,hidden=0,attempts=0;
+ const fakeSession={setPermissionRequestHandler(){},setPermissionCheckHandler(){},setDevicePermissionHandler(){},webRequest:{onBeforeRequest(){}},protocol:{handle(){}}};
+ class PartialWindow{constructor(){attempts++;}setIgnoreMouseEvents(){throw Error("synthetic compositor construction fail");}hide(){hidden++;}isDestroyed(){return false;}destroy(){destroyed++;}}
+ let dragging=true,token="active",cancelled=0;
+ const cancel=()=>{dragging=false;token=null;cancelled++;};
+ assert.throws(()=>Drag.requireOverlay(null,()=>createNativeTabOverlay({BrowserWindow:PartialWindow,session:{fromPartition:()=>fakeSession},parent:{},root:__dirname,onFailure(){}}),cancel),/synthetic compositor construction fail/);
+ assert.equal(attempts,1);assert.equal(destroyed,1);assert.equal(hidden,1);assert.equal(cancelled,1);assert.equal(dragging,false);assert.equal(token,null);
+ const existing={};assert.equal(Drag.requireOverlay(existing,()=>{throw Error("must not create twice");},cancel),existing);assert.equal(cancelled,1);
+ assert.throws(()=>Drag.requireOverlay(null,()=>null,cancel),/native-drag-overlay-unavailable/);assert.equal(cancelled,2);
 });

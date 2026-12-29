@@ -37,7 +37,7 @@ function createNativeTabOverlay({BrowserWindow,session,parent,root,onFailure}){
   overlay.once("closed",()=>{overlay=null;ready=false;last=null;});
   void overlay.loadURL(OVERLAY_URL).then(()=>{ready=true;display();}).catch(()=>{ready=false;failed=true;hide();onFailure();});
  };
- start();
+ try{start();}catch(error){failed=true;try{hide();if(overlay&&!overlay.isDestroyed())overlay.destroy();}catch{}throw error;}
  return {show(data){if(failed||!overlay||overlay.isDestroyed())throw Error("native-drag-overlay-unavailable");clearTimeout(timer);last={...data,phase:"drag"};display();},
   finish(animate){if(!animate||!last||!ready){hide();return;}last={...last,indicator:null,phase:"return"};display();timer=setTimeout(hide,190);},
   hide,destroy(){hide();if(overlay&&!overlay.isDestroyed())overlay.destroy();}};
