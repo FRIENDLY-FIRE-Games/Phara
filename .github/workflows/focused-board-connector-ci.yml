@@ -1,0 +1,65 @@
+name: Phara focused Board connector acceptance
+
+# Deliberate opt-in only: no PR, main, release, or dispatch trigger.
+on:
+  push:
+    branches:
+      - 'dev-check/board-connector/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-focused-board-connector-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  focused-board-connector:
+    if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/heads/dev-check/board-connector/') &&
+      github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require ephemeral GitHub-hosted runner
+        if: runner.environment != 'github-hosted'
+        run: exit 1
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          check-latest: false
+      - name: Verify the exact scoped checkout and install locked dependencies
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          npm ci --prefix web --ignore-scripts --no-audit --no-fund
+          npm ci --prefix deploy/load --ignore-scripts --no-audit --no-fund
+          node deploy/load/node_modules/playwright-core/cli.js install --with-deps chromium
+          docker pull postgres:17.12@sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934
+          docker pull golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+      - name: Focused native connector domain and exact browser client contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -e CGO_ENABLED=0 -e GOTOOLCHAIN=local -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org \
+            --mount "type=bind,src=$PWD,dst=/src,readonly" -w /src \
+            golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e \
+            go test -mod=readonly ./internal/visualboard -run '^TestLiveConnectorExactEndpointCAS$' -count=1 -v
+          node --test --test-name-pattern 'explicit connector' web/visual-board-live-client.test.mjs
+      - name: Real isolated Board HTTPS browser and PostgreSQL acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Empty override selects exactly the locked Playwright Chromium.
+          unset PHARA_LOAD_BROWSER
+          bash internal/visualboard/sql/run-hosted-browser.sh
