@@ -19,6 +19,8 @@ mode="${PHARA_MEDIA_MODE:-audio}"
 seconds="${PHARA_MEDIA_SECONDS:-10}"
 relay="${PHARA_MEDIA_FORCE_RELAY:-0}"
 nat_mode="${PHARA_MEDIA_NAT_MODE:-}"
+nat_sni="${PHARA_MEDIA_NAT_SNI:-0}"
+[[ "$nat_sni" == 0 || ( "$nat_sni" == 1 && "$nat_mode" == tls ) ]] || { echo "Invalid routed SNI mode" >&2; exit 2; }
 if [[ -n "$nat_mode" ]]; then
   [[ "$nat_mode" =~ ^(direct|udp|tls)$ && "$peers" == 2 && "$mode" == audio && "$seconds" == 10 ]] || { echo "Invalid isolated NAT test matrix" >&2; exit 2; }
   [[ ( "$nat_mode" == direct && "$relay" == 0 ) || ( "$nat_mode" != direct && "$relay" == 1 ) ]] || exit 2
@@ -75,6 +77,7 @@ overlay=(docker compose --env-file "$work/empty.env" --project-name "$project" -
 if [[ -n "$nat_mode" ]]; then
   overlay+=(-f deploy/load/messenger-media-nat.overlay.yaml)
   source deploy/load/messenger-media-nat-setup.sh
+  if [[ "$nat_sni" == 1 ]]; then overlay+=(-f deploy/load/messenger-media-nat-sni.overlay.yaml); fi
 fi
 
 cleanup(){
@@ -93,7 +96,7 @@ cleanup(){
   rm -f -- "$work/empty.env" "$work/ed25519.pem" "$work/voice.yaml" "$work/caddy.log" "$work/stats.log" "$work/fixture-caps.yaml" "$work/service.log"
   if [[ -n "$nat_mode" ]]; then
     # Remove only explicitly created CA files and the isolated NSS profile.
-    rm -f -- "$work/ca.key" "$work/ca.crt" "$work/ca.srl" "$work/turn.csr" "$work/turn.key" "$work/turn.crt" "$work/turn.ext"
+    rm -f -- "$work/ca.key" "$work/ca.crt" "$work/ca.srl" "$work/turn.csr" "$work/turn.key" "$work/turn.crt" "$work/turn.ext" "$work/app.csr" "$work/app.key" "$work/app.crt" "$work/app.ext" "$work/Caddyfile"
     if [[ -d "$work/browser-home" ]]; then
       if [[ "$work" =~ ^/tmp/phara-media-ci\.[A-Za-z0-9]{8}$ && ! -L "$work" && ! -L "$work/browser-home" ]]; then rm -rf -- "$work/browser-home" || code=1; else code=1; fi
     fi
@@ -131,7 +134,16 @@ if [[ -n "$nat_mode" ]]; then
   openssl x509 -req -in "$work/turn.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -CAcreateserial -days 1 -extfile "$work/turn.ext" -out "$work/turn.crt" >/dev/null 2>&1
   openssl verify -CAfile "$work/ca.crt" -verify_hostname turn.fixture.invalid "$work/turn.crt" >/dev/null
   chmod 644 "$work/turn.crt" "$work/turn.key"
-  rm -f -- "$work/ca.key" "$work/turn.csr" "$work/ca.srl"
+  if [[ "$nat_sni" == 1 ]]; then
+    openssl req -new -newkey rsa:2048 -nodes -subj /CN=app.fixture.invalid -keyout "$work/app.key" -out "$work/app.csr" >/dev/null 2>&1
+    printf '%s\n' 'subjectAltName=DNS:app.fixture.invalid' 'basicConstraints=critical,CA:FALSE' 'extendedKeyUsage=serverAuth' > "$work/app.ext"
+    openssl x509 -req -in "$work/app.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -days 1 -extfile "$work/app.ext" -out "$work/app.crt" >/dev/null 2>&1
+    openssl verify -CAfile "$work/ca.crt" -verify_hostname app.fixture.invalid "$work/app.crt" >/dev/null
+    node deploy/load/messenger-media-nat-sni-config.mjs > "$work/Caddyfile"
+    chmod 644 "$work/app.crt" "$work/app.key" "$work/Caddyfile"
+    export PHARA_MEDIA_NAT_APP_CERT="$work/app.crt" PHARA_MEDIA_NAT_APP_KEY="$work/app.key" PHARA_MEDIA_NAT_CADDY_CONFIG="$work/Caddyfile" PHARA_MEDIA_NAT_SNI=1
+  fi
+  rm -f -- "$work/ca.key" "$work/turn.csr" "$work/ca.srl" "$work/app.csr"
   export PHARA_MEDIA_NAT_CERT="$work/turn.crt" PHARA_MEDIA_NAT_KEY="$work/turn.key" PHARA_MEDIA_NAT_CA="$work/ca.crt"
   export PHARA_MEDIA_NAT_MODE="$nat_mode" PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
   export PHARA_MEDIA_NAT_HOME="$work/browser-home"
@@ -141,6 +153,11 @@ if [[ -n "$nat_mode" ]]; then
   umask 022
 fi
 sed -e "s/REPLACE_SYNTHETIC_KEY/$PHARA_VOICE_SFU_KEY/g" -e "s/REPLACE_WITH_RANDOM_SYNTHETIC_SECRET_AT_LEAST_32_BYTES/$PHARA_VOICE_SFU_SECRET/g" "$voice_template" > "$work/voice.yaml"
+if [[ "$nat_sni" == 1 ]]; then
+  grep -Fxq '  bind_addresses: [10.77.88.2]' "$work/voice.yaml"
+  sed -i '/^  bind_addresses: \[10\.77\.88\.2\]$/a\  proxy_protocol: true\n  proxy_protocol_trusted_cidrs: [10.77.88.5/32]' "$work/voice.yaml"
+  grep -Fxq '  proxy_protocol_trusted_cidrs: [10.77.88.5/32]' "$work/voice.yaml"
+fi
 chmod 644 "$work/voice.yaml" # parent directory mode 700; isolated container can read mounted file
 # Pinned overlay publishes no SFU ports; the test process enters only the
 # exact verified internal SFU namespace, then drops all privilege.
@@ -160,10 +177,16 @@ network_view='{"name":{{json .Name}},"project":{{json (index .Labels "com.docker
 if [[ -n "$nat_mode" ]]; then
   router="$("${overlay[@]}" ps -q nat-router)"; client="$("${overlay[@]}" ps -q nat-client)"
   [[ "$router" =~ ^[0-9a-f]{64}$ && "$client" =~ ^[0-9a-f]{64}$ ]]
-  topology="$(docker inspect -f "$container_view" "$sfu" "$gateway" "$messenger" "$router" "$client"; docker network inspect -f "$network_view" "$project"_voice-control "$project"_voice-media)"
-  verified="$(printf '%s\n' "$topology" | node deploy/load/messenger-media-nat-topology.mjs "$project")"
-  read -r sfu_pid router_pid client_pid sfu_ip_a extra <<< "$verified"
-  [[ -z "${extra:-}" ]]; nat_setup
+  targets=("$sfu" "$gateway" "$messenger" "$router" "$client")
+  if [[ "$nat_sni" == 1 ]]; then
+    mux="$("${overlay[@]}" ps -q nat-sni)"; [[ "$mux" =~ ^[0-9a-f]{64}$ ]]
+    targets+=("$mux")
+    "${overlay[@]}" exec -T nat-sni haproxy -c -f /etc/haproxy/haproxy.cfg >/dev/null
+  fi
+  topology="$(docker inspect -f "$container_view" "${targets[@]}"; docker network inspect -f "$network_view" "$project"_voice-control "$project"_voice-media)"
+  verified="$(printf '%s\n' "$topology" | node deploy/load/messenger-media-nat-topology.mjs "$project" "$nat_sni")"
+  read -r sfu_pid router_pid client_pid sfu_ip_a mux_pid extra <<< "$verified"
+  [[ -z "${extra:-}" && ( "$nat_sni" == 0 && -z "${mux_pid:-}" || "$nat_sni" == 1 && "$mux_pid" =~ ^[1-9][0-9]+$ ) ]]; nat_setup
   target_pid="$client_pid"; PHARA_MEDIA_CADDY_IP=198.18.0.1; sfu_ip_b=198.18.0.2
 else
 topology="$(
@@ -221,7 +244,7 @@ set +e
 # host namespace. The unprivileged process rechecks namespace/interface/routes
 # and zero capabilities before opening its fixed gateway bridge or Chromium.
 timeout --signal=TERM --kill-after=15s 5m /usr/bin/sudo -n \
-  --preserve-env=HOME,GITHUB_ACTIONS,RUNNER_ENVIRONMENT,PHARA_MEDIA_COMPOSE_FIXTURE,PHARA_MEDIA_TEST_URL,PHARA_MEDIA_PEERS,PHARA_MEDIA_MODE,PHARA_MEDIA_SECONDS,PHARA_MEDIA_FORCE_RELAY,PHARA_MEDIA_TOKENS_JSON,PHARA_MEDIA_CADDY_IP,PHARA_MEDIA_HOST_NETNS,PHARA_MEDIA_EXPECTED_NETNS,PHARA_MEDIA_NETNS_UID,PHARA_MEDIA_NETNS_GID,PHARA_MEDIA_NETNS_IPS,PHARA_MEDIA_NAT_MODE,PHARA_MEDIA_NAT_CA,PHARA_MEDIA_NAT_HOME,PLAYWRIGHT_BROWSERS_PATH \
+  --preserve-env=HOME,GITHUB_ACTIONS,RUNNER_ENVIRONMENT,PHARA_MEDIA_COMPOSE_FIXTURE,PHARA_MEDIA_TEST_URL,PHARA_MEDIA_PEERS,PHARA_MEDIA_MODE,PHARA_MEDIA_SECONDS,PHARA_MEDIA_FORCE_RELAY,PHARA_MEDIA_TOKENS_JSON,PHARA_MEDIA_CADDY_IP,PHARA_MEDIA_HOST_NETNS,PHARA_MEDIA_EXPECTED_NETNS,PHARA_MEDIA_NETNS_UID,PHARA_MEDIA_NETNS_GID,PHARA_MEDIA_NETNS_IPS,PHARA_MEDIA_NAT_MODE,PHARA_MEDIA_NAT_CA,PHARA_MEDIA_NAT_HOME,PHARA_MEDIA_NAT_SNI,PLAYWRIGHT_BROWSERS_PATH \
   "$nsenter_bin" --target "$target_pid" --net -- "$setpriv_bin" --reuid "$PHARA_MEDIA_NETNS_UID" --regid "$PHARA_MEDIA_NETNS_GID" \
   --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs -- "$node_bin" deploy/load/messenger-media-netns.mjs
 test_code=$?
