@@ -1,0 +1,49 @@
+name: Phara focused private cache PostgreSQL privacy replay acceptance
+
+# Deliberate opt-in only: fixed development ref, no PR, main, release or dispatch.
+on:
+  push:
+    branches:
+      - 'dev-check/cache-privacy-pg-next/ad4ac695'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-focused-cache-pg-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  focused-cache-privacy-pg:
+    if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/dev-check/cache-privacy-pg-next/ad4ac695' &&
+      github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require ephemeral GitHub-hosted runner
+        if: runner.environment != 'github-hosted'
+        run: exit 1
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          check-latest: false
+      - name: Verify exact source and run fixed disposable PostgreSQL replay fixture
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          PHARA_TEST_CACHE_RECOVERY_PRIVACY_PG: '1'
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD^)" = ad4ac695a85c7f4fe8761fdaf5a1ca45f367fc4c99cba86b9e56ec5b188aa759
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/focused-cache-privacy-pg-next-ci.yml'
+          test "$(node --version)" = v24.22.3
+          bash deploy/load/client-cache-privacy-pg-next-ci.sh
