@@ -21,6 +21,7 @@ fi
 exec 9>.deploy.lock
 flock -n 9
 source "$stage/deploy/messenger-vps.sh"
+voice_pilot_require_inactive || exit 1
 messenger_mode
 messenger_validate_stage "$stage"
 

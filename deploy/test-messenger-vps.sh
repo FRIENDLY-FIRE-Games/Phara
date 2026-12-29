@@ -162,7 +162,7 @@ printf 'keep unchanged\n' > "$root/client-releases/latest.json"
 printf '%s\n' "$root/deploy/Caddyfile" > "$MOCK_MOUNT"
 sha1=$(printf 'a%.0s' {1..64});sha2=$(printf 'b%.0s' {1..64});sha3=$(printf 'c%.0s' {1..64})
 printf 'PHARA_BASE_URL=https://phara-fixture.invalid\nPHARA_IMAGE=phara:%s\n' "$sha1" > "$root/.env"
-stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/prune-phara-images.py deploy/messenger-vps.sh deploy/provision-platform.sh deploy/provision-messenger.sh .env.messenger.example deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer;do mkdir -p "$(dirname -- "$root/$name/$f")"; cp "$repo/$f" "$root/$name/$f";done;
+stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/prune-phara-images.py deploy/messenger-vps.sh deploy/voice-pilot-guard.sh deploy/provision-platform.sh deploy/provision-messenger.sh .env.messenger.example deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer;do mkdir -p "$(dirname -- "$root/$name/$f")"; cp "$repo/$f" "$root/$name/$f";done;
  # The actual independent cleanup helper has its own synthetic Docker tests.
  # This recorder verifies invocation happens only after the deployment commit.
  cat > "$root/$name/deploy/prune-phara-images.py" <<'MOCK'
@@ -340,6 +340,22 @@ PY
 grep -q 'up .*postgres messenger-postgres' "$MOCK_LOG";grep -q 'stop app platform messenger' "$MOCK_LOG";grep -q 'run .*messenger-migrate' "$MOCK_LOG";grep -q 'up .*app platform messenger' "$MOCK_LOG";grep -q 'no-recreate caddy' "$MOCK_LOG"
 [[ $(<.messenger.release) == "phara:$sha2" && $(<.messenger.enabled) == text-v1 ]]
 [[ $(<.cleanup-observed) == "$sha2" ]]
+: > "$MOCK_LOG";stage pilot-blocked
+for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback; do
+  touch "$marker"
+  if bash pilot-blocked/deploy/vps.sh "$root/pilot-blocked" "$sha3"; then exit 1;fi
+  if bash deploy/messenger-vps.sh disable; then exit 1;fi
+  if bash deploy/messenger-vps.sh prepare; then exit 1;fi
+  [[ ! -s "$MOCK_LOG" && -e .messenger.enabled && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile.messenger" ]]
+  rm -- "$marker"
+done
+# Windows Git Bash can emulate symlinks by copying their target and cannot make
+# a dangling link without OS permissions. Linux CI always executes this gate.
+if [[ $(uname -s) == Linux ]]; then
+  ln -s missing .voice-pilot.enabled
+  if bash pilot-blocked/deploy/vps.sh "$root/pilot-blocked" "$sha3"; then exit 1;fi
+  [[ ! -s "$MOCK_LOG" ]]; rm -- .voice-pilot.enabled
+fi
 : > "$MOCK_LOG";stage changed;echo '# changed' >> changed/deploy/Caddyfile.messenger
 if bash changed/deploy/vps.sh "$root/changed" "$sha3"; then exit 1; fi
 ! grep -Eq 'stop |image load' "$MOCK_LOG"
