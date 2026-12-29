@@ -235,7 +235,7 @@ const boardRead=mountWorkspaceBoardRead(document.querySelector<HTMLElement>("#ov
 async function boardReadRequest(scope:Scope,path:"snapshot"|"presentation"|"policy"|"comments"|"live",q:object|undefined,signal:AbortSignal,body?:Record<string,unknown>,method="GET"){
  if(!verifiedSession||!visualBoardReadEnabled||scope.accountId!==confirmedAccount||scope.server!==location.origin||((path==="policy"||path==="comments")&&!visualBoardCommentsEnabled)||(path==="live"&&!visualBoardLiveEnabled))throw new BoardFailure("denied");
  const query=new URLSearchParams(Object.entries(q??{}).map(([k,v])=>[k,String(v)]));
- try{return await api<unknown>(`/api/spaces/${scope.spaceId}/board/${path}`+(q?"?"+query:""),body,method,signal);}catch(e){if(e instanceof APIError){if([401,403,404].includes(e.status))throw new BoardFailure("denied");if(e.status===409)throw new BoardFailure("conflict");}throw new BoardFailure("network");}
+ try{return await api<unknown>(`/api/spaces/${scope.spaceId}/board/${path}`+(q?"?"+query:""),body,method,signal);}catch(e){if(e instanceof APIError){if([401,403,404].includes(e.status))throw new BoardFailure("denied");if(e.status===409)throw new BoardFailure("conflict");if(e.status===400&&path==="live"&&body?.action==="presence")throw new BoardFailure("invalid-presence");}throw new BoardFailure("network");}
 }
 function refreshBoardRead(){
  const state=spaceView,a=state&&mountedAuthority(state);
