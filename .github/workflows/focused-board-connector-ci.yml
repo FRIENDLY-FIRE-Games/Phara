@@ -47,16 +47,15 @@ jobs:
           node deploy/load/node_modules/playwright-core/cli.js install --with-deps chromium
           docker pull postgres:17.12@sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934
           docker pull golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
-      - name: Focused native connector domain and exact browser client contract
+      - name: Focused new connector reanchor domain CAS
         shell: bash
         run: |
           set -euo pipefail
           docker run --rm -e CGO_ENABLED=0 -e GOTOOLCHAIN=local -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org \
             --mount "type=bind,src=$PWD,dst=/src,readonly" -w /src \
             golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e \
-            go test -mod=readonly ./internal/visualboard -run '^TestLiveConnectorExactEndpointCAS$' -count=1 -v
-          node --test --test-name-pattern 'explicit connector' web/visual-board-live-client.test.mjs
-      - name: Real isolated Board HTTPS browser and PostgreSQL acceptance
+            go test -mod=readonly ./internal/visualboard -run '^TestLiveConnectorReanchorCAS$' -count=1 -v
+      - name: Real isolated Board connector runtime HTTPS and PostgreSQL acceptance
         shell: bash
         run: |
           set -euo pipefail
