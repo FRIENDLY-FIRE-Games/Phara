@@ -54,7 +54,7 @@ jobs:
           docker run --rm -e CGO_ENABLED=0 -e GOTOOLCHAIN=local -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org \
             --mount "type=bind,src=$PWD,dst=/src,readonly" -w /src \
             golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e \
-            go test -mod=readonly ./internal/visualboard -run '^TestLiveConnectorExactEndpointCAS$' -count=1 -v
+            go test -mod=readonly ./internal/visualboard -run '^(TestLiveConnectorExactEndpointCAS|TestLiveConnectorMutationCAS)$' -count=1 -v
           node --test --test-name-pattern 'explicit connector' web/visual-board-live-client.test.mjs
       - name: Real isolated Board HTTPS browser and PostgreSQL acceptance
         shell: bash
