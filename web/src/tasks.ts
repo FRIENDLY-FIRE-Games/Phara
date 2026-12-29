@@ -18,7 +18,8 @@ import {
 import {
   setupTaskDependencies, type DependencyDirection, type TaskDependencies, type TaskDependencyChange,
 } from "./task-dependencies.js";
-import { setupTaskBoard, type BoardWorkflow } from "./task-board.js";
+import {type RankClient} from "./rank-client.js";
+import { setupTaskBoard, type BoardWorkflow, type BoardRankView, type BoardRankPage, type BoardCrossRankResult, type BoardRankTransport } from "./task-board.js";
 import { setupBoardCardFields, setupBoardFieldSettings, type BoardData, type BoardChange } from "./task-board-fields.js";
 import { setupTaskTimeline, type TimelineAction } from "./task-timeline.js";
 import { taskAssignee, assigneeOptionLabel, taskStatusBadge, taskTypeIcon } from "./task-presentation.js";
@@ -280,6 +281,23 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   const date = new Intl.DateTimeFormat("ru", { dateStyle: "short", timeStyle: "short" });
   let state: SpaceTasks | undefined;
   let taskRevision=0, warmReturnPending=false;
+  let rankClient:RankClient|undefined,rankView:BoardRankView|undefined,rankKey="",rankRead=0;
+  // Use only the complete standard active board. The actual component applies
+  // an additional exact card/version/status validation before offering lines.
+  const rankSignature=(scope:SpaceTasks|undefined)=>{
+    const p=scope?.page;if(!rankClient?.enabled("kanbanSibling")||!active||!scope||!p?.workflow||!p.role||scope.card||scope.views?.selectedId!==0||scope.query||scope.completion||scope.mine||scope.unassigned||scope.archived||scope.searchArchive||scope.fieldFilters.length||scope.paged||p.next!==null||p.fieldFilterProblems?.length||!p.tasks.length||p.tasks.length>50||!accountKey)return "";
+    return JSON.stringify([accountKey,accountGeneration,scope.id,taskRevision,p.workflow.version,p.tasks.map(c=>[c.id,c.version,c.statusId])]);
+  };
+  function readRanks(show:boolean){const scope=state,key=show?rankSignature(scope):"";if(!key){rankKey="";rankView=undefined;rankRead++;return;}if(rankKey===key)return;rankKey=key;rankView=undefined;const ticket=++rankRead,client=rankClient!,accountId=Number(accountKey),space=scope!.id;
+    void Promise.all(scope!.page!.workflow!.statuses.map(s=>client.boardRead(accountId,space,s.id))).then(pages=>{if(ticket===rankRead&&scope===state&&rankSignature(scope)===key&&rankKey===key){rankView={accountId,space,complete:true,unfiltered:true,pages};render();}}).catch(()=>{/* leave legacy ordering on unavailable or unauthorized snapshot */});
+  }
+  function rankScope(view:BoardRankView){const scope=state;if(!scope||rankView!==view||rankKey!==rankSignature(scope)||scope.page?.role!=="editor"||scope.busy||!rankClient?.enabled("kanbanSibling"))throw Error("task-version-conflict");return scope;}
+  async function rankWrite<T>(view:BoardRankView,write:(client:RankClient)=>Promise<T>){const scope=rankScope(view),client=rankClient!;let result:T|undefined,failure:unknown;await run(async()=>{try{result=await write(client);}catch(e){failure=e;}},"Card order not saved",board.feedback);if(failure)throw failure;if(result===undefined||state!==scope||rankView!==view||client!==rankClient)throw Error("task-version-conflict");return result;}
+  function rankAck(view:BoardRankView,pages:BoardRankPage[],cross?:BoardCrossRankResult){const scope=state;if(!scope||rankView!==view||!scope.page)throw Error("task-version-conflict");if(cross)updateList(scope,cross.card);rankView={...view,pages:view.pages.map(p=>pages.find(x=>x.statusId===p.statusId)??p)};rankKey=rankSignature(scope);rankRead++;}
+  function bindRank(client?:RankClient){rankClient=client;rankView=undefined;rankKey="";rankRead++;const transport:BoardRankTransport={move:(view,c)=>rankWrite(view,api=>api.boardMove(view.accountId,view.space,c)),ack:(view,p)=>rankAck(view,[p]),refresh:async view=>{const scope=state;rankView=undefined;rankKey="";rankRead++;if(scope&&String(view.accountId)===accountKey&&view.space===scope.id&&!scope.busy)await run(async()=>loadPage(scope),"Card order not saved",board.feedback);}};
+    if(client?.enabled("kanbanCross")){transport.crossMove=(view,c)=>rankWrite(view,api=>api.boardCross(view.accountId,view.space,c));transport.ackCross=(view,result)=>rankAck(view,[result.source,result.target],result);}
+    board.setRankTransport(client?transport:undefined);
+  }
   let editing = false;
   const bulk = setupTaskBulk(api, id => showCard(id), () => void refreshTasks());
   const copy = setupTaskCopy(api, openRelatedTask, id => {
@@ -426,7 +444,8 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     list.replaceChildren(...(table.hidden ? [] : cards.map(item => renderTableRow(item, hiddenColumns, card?.id, bulkEditor))));
     renderBulkTools(page,showTable,blocked,cards);
     boardFields.configure(state?.route ?? "", page ? taskDefinitions(page) : [], page?.board);
-    board.render(showBoard && !blocked ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor");
+    readRanks(showBoard&&!blocked);
+    board.render(showBoard && !blocked ? page?.workflow ?? undefined : undefined, cards, card?.id, page?.role === "editor",rankView);
     links.setSpace(active && !settingsOpen && tabsVisible && visibleViews.includes("links") && page?.role ? state?.id : undefined);
     if (showBoard && !create.hidden && !blocked) {
       // The server always creates cards in the configured starting status.
@@ -1805,6 +1824,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     if (value.card && (value.layout !== "links" || tabs.hasOtherPane("links"))) showCard(value.card);
   }
   return {
+    setRankClient:bindRank,
     location(): TaskLocation | undefined { return state?.page?.role && !state.busy && !pendingLocation ? { layout: area.dataset.layout, card: state.card?.id, viewId: state.views?.selectedId??0, viewVersion: state.views?.views.find(view=>view.id===state?.views?.selectedId)?.version??0, timeline: tabs.shown().includes("timeline") ? timeline.location() : undefined } : undefined; },
     restoreLocation: applyLocation,
     canLeave: () => links.canLeave() && boardFields.canLeave() && !inlineCreating && !state?.busy && !editing && !createDialog.open && discussion.canLeave() && workflow.canLeave(),

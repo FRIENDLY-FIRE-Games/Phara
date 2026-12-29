@@ -1,5 +1,6 @@
 import { closeEmojiPicker, openEmojiPicker, renderEmoji } from "./emoji-picker.js";
 import { defaultSidebarTabs, type SidebarTab, type View } from "./workspace-view.js";
+import {setupWorkspaceRailOrder,type RailTransport} from "./workspace-rail-order.js";
 import {spaceSelectionView} from "./workspace-refresh.js";
 
 export type SpaceRole = "" | "reader" | "editor";
@@ -42,6 +43,8 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
   let visitQueue = Promise.resolve();
   let saveRevision = 0;
   let savedTabs = [...defaultSidebarTabs];
+  let rail:ReturnType<typeof setupWorkspaceRailOrder>|undefined;
+  let railTasks=false;
 
   function closeMenu(focus = false) {
     menu.hidden = true;
@@ -211,6 +214,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
   function saveTabs() {
     if (!active) return;
     const tabs = inputs.filter(input => input.checked).map(input => input.value as SidebarTab);
+    rail?.invalidate();
     applySidebarTabs(tabs);
     configStatus.textContent = "Сохраняем…";
     const run = generation;
@@ -229,7 +233,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
           configStatus.textContent = "Не удалось сохранить настройки. Повторите.";
         }
       }
-    });
+    }).finally(()=>{if(active&&run===generation&&revision===saveRevision)void rail?.reload(railTasks);});
   }
   for (const input of inputs) input.addEventListener("change", saveTabs);
   toggle.addEventListener("click", () => {
@@ -260,6 +264,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
 
   function clear() {
     active = false;
+    rail?.destroy();rail=undefined;
     generation++;
     spaces = [];
     recentIds = [];
@@ -293,6 +298,7 @@ export function setupSpaceNavigation(api: API, openSpace: (id: number, view: Vie
         if (active && run === generation) for (const input of inputs) input.disabled = false;
       });
     },
+    async startRank(transport:RailTransport,accountId:number,tasks:boolean){const run=generation;await ready;await saveQueue.catch(()=>{});if(!active||run!==generation)return;railTasks=tasks;rail=setupWorkspaceRailOrder(document.querySelector<HTMLElement>(".app-nav")!,transport,()=>{},()=>inputs.filter(i=>i.checked).map(i=>i.value as SidebarTab));await rail.start(tasks,String(accountId));},
     async preferredSpace() {
       await ready;
       return recentIds[0];

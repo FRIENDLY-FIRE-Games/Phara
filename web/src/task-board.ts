@@ -210,6 +210,7 @@ export function setupTaskBoard(
   });
   board.addEventListener("keydown",e=>{if(!e.altKey||!['ArrowUp','ArrowDown'].includes(e.key)||busy||rankKeyboardBusy||dragging||!canStart())return;const row=(e.target as Element)?.closest<HTMLElement>(".task-board-card[data-task-id]"),card=row&&cards.get(Number(row.dataset.taskId));if(!card)return;const p=rankFor(card.statusId);if(!p)return;const side=e.key==="ArrowUp"?"before":"after",at=p.items.findIndex(i=>i.id===card.id),anchor=cards.get(p.items[at+(side==="before"?-1:1)]?.id);if(!anchor)return;const value={card,committing:false,forbidden:false,rank:p,scope:rankScope()},cmd=rankCommand(value,anchor,side);if(!cmd)return;e.preventDefault();rankKeyboardBusy=true;void commitRank(value,cmd).finally(()=>{rankKeyboardBusy=false;const refresh=pending;pending=false;if(refresh)flushRender();if(value.scope===rankScope())focusCard(card.id);});});
   return {
+    setRankTransport(value?:BoardRankTransport){resetDrag();ranked=value;rankView=undefined;},
     feedback,
     showMessage,
     focusCard,
@@ -223,7 +224,7 @@ export function setupTaskBoard(
     dragging:()=>Boolean(dragging),
     resetDrag,
     render(nextRules: BoardWorkflow | undefined, nextCards: Card[], selected: number | undefined, nextWritable: boolean,nextRank?:BoardRankView) {
-      rules=nextRules;cards=new Map(nextCards.map(card=>[card.id,card]));writable=nextWritable;rankView=nextCards.length===cards.size?verifiedRankView(nextRank):undefined;
+      rules=nextRules;cards=new Map(nextCards.map(card=>[card.id,card]));writable=nextWritable;rankView=nextCards.length===cards.size?verifiedRankView(nextRank):undefined;board.toggleAttribute("data-rank-ready",Boolean(rankView));
       if(dragging){
         const current=cards.get(dragging.card.id);
         if(!rules||!writable||dragging.scope!==rankScope()||(!dragging.committing&&(!current||current.archived||current.version!==dragging.card.version||current.statusId!==dragging.card.statusId)))resetDrag();
