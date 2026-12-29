@@ -24,8 +24,12 @@ http://127.0.0.1 {
 }
 https://app.fixture.invalid {
     tls /etc/caddy/app.crt /etc/caddy/app.key
-    respond /__fixture_proxy_ip "{http.request.remote.host}" 200
-    import fixture_routes
+    handle /__fixture_proxy_ip {
+        respond "{http.request.remote.host}" 200
+    }
+    handle {
+        import fixture_routes
+    }
 }
 `;
 }
