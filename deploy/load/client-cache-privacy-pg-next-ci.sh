@@ -45,4 +45,4 @@ done
 [[ $ready == true ]]
 owned_container
 node --test deploy/load/test-client-cache-recovery-privacy-pg-next-fixture.cjs
-node deploy/load/client-cache-recovery-privacy-pg-next-fixture.cjs "$owned" "$name"\n
+node deploy/load/client-cache-recovery-privacy-pg-next-fixture.cjs "$owned" "$name"

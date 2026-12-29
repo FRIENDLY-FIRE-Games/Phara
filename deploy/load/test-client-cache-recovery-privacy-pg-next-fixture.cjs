@@ -24,3 +24,9 @@ test('fixed SQL effect plan binds exact checkpoint, actor hide and global delete
 test('non-hosted and invalid scope reject before any Docker inspection',()=>{
  assert.throws(()=>new PG('invalid','invalid'));
 });
+
+test('shell runner passes exactly the owned id and cluster name with no escaped suffix',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const runner=fs.readFileSync(path.join(__dirname,'client-cache-privacy-pg-next-ci.sh'),'utf8');
+ assert.equal(runner.trimEnd().split(/\r?\n/).at(-1),'node deploy/load/client-cache-recovery-privacy-pg-next-fixture.cjs "$owned" "$name"');
+});
