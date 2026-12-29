@@ -9,6 +9,7 @@ on:
       - 'dev-check/rank-recovery/**'
       - 'dev-check/rank-startup/**'
       - 'dev-check/rank-client/**'
+      - 'dev-check/rank-restore-acl/**'
 
 permissions:
   contents: read
@@ -273,3 +274,36 @@ jobs:
         env:
           PHARA_RANK_CLIENT_HOST: '1'
         run: bash deploy/load/rank-normal-client-ci.sh
+  focused-rank-restore-acl:
+    if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/heads/dev-check/rank-restore-acl/') &&
+      github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # exact released #208 archive, not arbitrary revision
+      - name: Require ephemeral hosted runner and build exact old application and current backup image
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          old=0c4beed6ac64ada3c401b6fffd9ee7fa6b1ef0c3157ce68764e9786bdab26a9c
+          git merge-base --is-ancestor "$old" HEAD
+          docker pull postgres:17.12@sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934
+          docker tag postgres:17.12@sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934 postgres:17.12
+          exact=$(mktemp -d "${RUNNER_TEMP:?}/rank-old-image.XXXXXX")
+          git archive "$old" | tar -x -C "$exact"
+          # Same released binary and assets build; skip the already-green old JS tests.
+          sed 's/^RUN npm test \&\& npm run build$/RUN npm run build/' "$exact/Dockerfile" > "$exact/Dockerfile.rank-review"
+          grep -Fx 'RUN npm run build' "$exact/Dockerfile.rank-review"
+          docker build --platform linux/amd64 --file "$exact/Dockerfile.rank-review" --label "org.opencontainers.image.revision=$old" --tag phara:ci "$exact"
+          docker build --file deploy/backup.Dockerfile --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara-backup:ci .
+      - name: Provisional schema68 encrypted rank recovery and exact released binary refusal
+        shell: bash
+        run: timeout --signal=TERM --kill-after=15s 8m bash deploy/load/workspace-ranked-restore-acl.sh
