@@ -46,7 +46,7 @@ jobs:
         run: bash deploy/load/client-cache-proof-fixture.sh
   windows-schema2-dpapi:
     runs-on: windows-2025
-    timeout-minutes: 22
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -79,6 +79,18 @@ jobs:
           if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-task-dpapi=PASS-read (synthetic authority; tamper and purge)' })) { throw 'Private task DPAPI read proof missing' }
           if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-cold-host-dpapi=PASS-write (actual native provider, synthetic witness)' })) { throw 'Cold host DPAPI write proof missing' }
           if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-cold-host-dpapi=PASS-read (actual native provider, synthetic witness; gate before unwrap and postcheck purge)' })) { throw 'Cold host DPAPI read proof missing' }
+      - name: Verify exact cold fixture NSIS install with actual DPAPI and synthetic witness
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $proofOutput = @(node clients/desktop/client-cache-cold-packaged-run.cjs 2>&1)
+          $proofExit = $LASTEXITCODE
+          $proofOutput | Write-Output
+          if ($proofExit -ne 0) { throw 'Installed cold cache fixture failed' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'cold-packaged-fixture=PASS-integrity (ephemeral signed installer, EXE, ASAR and exact runtime tree; not Authenticode)' })) { throw 'Exact installed fixture integrity marker missing' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'cold-packaged-fixture=PASS-write (actual installed binary, DPAPI, actual file-origin guest denied, synthetic authority)' })) { throw 'Installed fixture write marker missing' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'cold-packaged-fixture=PASS-read (actual installed binary, DPAPI, actual file-origin guest denied, synthetic authority)' })) { throw 'Installed fixture read marker missing' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'cold-packaged-fixture=PASS (distinct installed processes; actual DPAPI and file-origin guest denial; synthetic witness only)' })) { throw 'Installed fixture restart marker missing' }
       - name: Verify actual live PostgreSQL private receipt and hosted DPAPI in same job
         shell: pwsh
         timeout-minutes: 9

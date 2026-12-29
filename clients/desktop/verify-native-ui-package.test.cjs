@@ -15,7 +15,7 @@ test("electron-builder exact file rules admit all bundled resources and no arbit
   const filter=matcher.createFilter(),check=(name,directory=false)=>filter(path.join(__dirname,...name.split("/")),{isDirectory:()=>directory});
   for(const entry of expected)assert.equal(check(entry),true,entry);
   for(const entry of ["build","build/native-ui","build/native-ui/messenger"])assert.equal(check(entry,true),true,entry);
-  for(const entry of ["build/release-key.spki","build/native-ui/unexpected.txt","build/native-ui/messenger/unexpected.js","build/private.p12"])assert.equal(check(entry),false,entry);
+  for(const entry of ["build/release-key.spki","build/native-ui/unexpected.txt","build/native-ui/messenger/unexpected.js","build/private.p12","client-cache-cold-host-fixture.cjs","client-cache-cold-packaged-main.cjs","client-cache-cold-packaged-preload.cjs","client-cache-cold-packaged.html","client-cache-cold-packaged-contract.cjs","client-cache-cold-packaged-run.cjs"])assert.equal(check(entry),false,entry);
 });
 
 test("real synthetic ASAR verifies nested Windows paths, exact asset hashes and legacy mode",async t=>{
@@ -36,4 +36,7 @@ test("real synthetic ASAR verifies nested Windows paths, exact asset hashes and 
   const legacyApp=path.join(base,"legacy"),legacyBuild=path.join(legacyApp,"build"),legacy=path.join(base,"legacy.asar");
   await fs.mkdir(legacyBuild,{recursive:true});await fs.writeFile(path.join(legacyBuild,"native-ui-mode.json"),JSON.stringify({bundled:false}));
   await asar.createPackage(legacyApp,legacy);await verifyNativeUIArchive(legacy,false);
+  await fs.writeFile(path.join(legacyApp,"client-cache-cold-packaged-main.cjs"),"test-only fixture");
+  const forbidden=path.join(base,"forbidden.asar");await asar.createPackage(legacyApp,forbidden);
+  await assert.rejects(verifyNativeUIArchive(forbidden,false),/test-only cold cache fixture forbidden/);
 });

@@ -25,7 +25,9 @@ async function verifyNativeUIArchive(archive,expectedBundled){
       expected.add("build/native-ui/"+file);
     }
   }
-  const actual=asar.listPackage(archive).map(normalized).filter(entry=>entry==="build"||entry.startsWith("build/"));
+  const members=asar.listPackage(archive).map(normalized);
+  if(members.some(entry=>/(?:^|\/)client-cache-cold-(?:host|packaged)[^/]*$/.test(entry)))throw Error("test-only cold cache fixture forbidden in ordinary package");
+  const actual=members.filter(entry=>entry==="build"||entry.startsWith("build/"));
   if(actual.length!==expected.size||actual.some(entry=>!expected.has(entry)))throw Error("unexpected or missing packaged build resource");
 }
 module.exports={verifyNativeUIArchive};
