@@ -1,0 +1,84 @@
+name: Phara notification quiet-hours draft fixture
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/notification-quiet-hours-draft-ci.yml'
+      - 'docs/drafts-notification-quiet-hours.md'
+      - 'docs/drafts-notification-quiet-hours.sql'
+      - 'internal/auth/draft_notification_quiet_hours_test.go'
+      - 'internal/auth/draft_quiet_hours_projection_test.go'
+      - 'internal/auth/draft_quiet_dispatch*_test.go'
+      - 'internal/messenger/quiet_hours_dispatch_*.go'
+      - 'internal/messenger/voice_social_http.go'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-notification-quiet-hours-draft-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  quiet-hours-draft:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require GitHub-hosted synthetic runner
+        run: test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+
+      - name: Test-only quiet-hours SQL and actual HTTP contract
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          fixture_db=phara_quiet_hours_fixture
+          # Dedicated disposable cluster; never select an existing database or use a production URL.
+          container=""
+          cleanup() {
+            if [[ "$container" =~ ^[0-9a-f]{64}$ ]]; then
+              docker rm -f "$container" >/dev/null
+            fi
+          }
+          trap cleanup EXIT
+          container="$(docker run -d --rm \
+            --label phara.synthetic=quiet-hours-draft \
+            --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=512m \
+            -e POSTGRES_DB="$fixture_db" -e POSTGRES_USER=phara -e POSTGRES_PASSWORD=fixture \
+            -p 127.0.0.1::5432 postgres:17.12)"
+          [[ "$container" =~ ^[0-9a-f]{64}$ ]]
+          for attempt in {1..30}; do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -U phara -d "$fixture_db" >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec "$container" pg_isready -h 127.0.0.1 -U phara -d "$fixture_db"
+          binding="$(docker inspect --format '{{with index .NetworkSettings.Ports "5432/tcp"}}{{(index . 0).HostIp}}:{{(index . 0).HostPort}}{{end}}' "$container")"
+          [[ "$binding" =~ ^127\.0\.0\.1:([1-9][0-9]{3,4})$ ]]
+          port="${BASH_REMATCH[1]}"
+          (( port >= 1024 && port <= 65535 ))
+          export DATABASE_URL="postgres://phara:fixture@127.0.0.1:$port/$fixture_db?sslmode=disable"
+          export PHARA_TEST_QUIET_HOURS_DRAFT_URL="$DATABASE_URL"
+          docker exec "$container" createdb -U phara phara_quiet_dispatch_fixture
+          export PHARA_TEST_QUIET_DISPATCH_URL="postgres://phara:fixture@127.0.0.1:$port/phara_quiet_dispatch_fixture?sslmode=disable"
+          export PHARA_AUTH_KEY="$(printf '%032d' 0 | base64 -w0)" # synthetic fixture only
+          go_image='golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e'
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+            -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TEST_QUIET_HOURS_DRAFT_URL -e PHARA_TEST_QUIET_DISPATCH_URL \
+            "$go_image" sh -ec 'go run ./cmd/phara migrate && go test -tags phara_quiet_hours_fixture ./internal/auth -run "^TestDraftQuietHours(WallClockAndPolicy|StrictRequestUnregistered|Postgres)$" -count=1 -timeout 45s -v' \
+            | tee "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          for test in TestDraftQuietHoursWallClockAndPolicy TestDraftQuietHoursStrictRequestUnregistered TestDraftQuietHoursPostgres; do
+            grep -Fq -- "--- PASS: $test (" "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          done
+          grep -Fq 'concurrent own-preference CAS: exactly one committed write and one stale conflict' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          grep -Fq 'admin default CAS: two genuine MFA sessions, one commit and one conflict, nonadmin and mandatory denied, metadata-only audit atomic' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          grep -Fq 'recipient projection: actual service auth, signed scoped current session, fresh locked policy versions, minimal decision, wrong scope/recipient/revoked denied' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          grep -Fq 'restricted platform-like identity role denies account row lock; no grants widened' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          grep -Fq 'actual quiet dispatch HTTP/WS: clear + duplicate, reservation denial, dispatch policy race, timeout/malformed/foreign response, post-projection session revoke, identical sender response and unread unchanged' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
