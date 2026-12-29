@@ -81,6 +81,18 @@ func (o draftQuietOwner) permit(w http.ResponseWriter, r *http.Request) {
 		if epoch != cap.SessionEpoch || !expires.After(o.service.now()) || expires.Unix() < cap.ExpiresAt || admin != cap.Has("platform:admin") {
 			return pgx.ErrNoRows
 		}
+		// Existing M065 account aggregate revision is monotonic even when
+		// capture is disabled. The account lock fences role changes; a
+		// conservative profile revision can obsolete a transient permit too.
+		// A revoke/regrant ABA must not resurrect the earlier reservation.
+		var revision int64
+		e = tx.QueryRow(ctx, `SELECT version FROM phara_platform_aggregate_versions WHERE aggregate_id='account:'||$1::bigint::text FOR SHARE`, recipient).Scan(&revision)
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return e
+		}
+		if revision < 0 {
+			return draftQuietInvalid
+		}
 		current, e := draftQuietRead(ctx, tx, recipient)
 		if e != nil {
 			return e
@@ -105,7 +117,7 @@ func (o draftQuietOwner) permit(w http.ResponseWriter, r *http.Request) {
 			}
 			// No reserve retry/reissue: same opaque dispatch ID can only ever
 			// produce one row while retained. Reservation alone grants nothing.
-			result, e := tx.Exec(ctx, `INSERT INTO phara_draft_quiet_dispatch_reservations(dispatch_id,server_scope,recipient_id,session_id,session_epoch,own_version,policy_version,created_at,expires_at,state,terminal_at) VALUES($1::uuid,$2::uuid,$3,$4::uuid,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`, id, scope, recipient, cap.SessionID, epoch, current.Own.Version, current.Policy.Version, now, now.Add(draftQuietPermitTTL), state, terminal)
+			result, e := tx.Exec(ctx, `INSERT INTO phara_draft_quiet_dispatch_reservations(dispatch_id,server_scope,recipient_id,session_id,session_epoch,authority_revision,own_version,policy_version,created_at,expires_at,state,terminal_at) VALUES($1::uuid,$2::uuid,$3,$4::uuid,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`, id, scope, recipient, cap.SessionID, epoch, revision, current.Own.Version, current.Policy.Version, now, now.Add(draftQuietPermitTTL), state, terminal)
 			if e != nil {
 				return e
 			}
@@ -113,9 +125,9 @@ func (o draftQuietOwner) permit(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		var owner, session, state string
-		var target, oldEpoch, ownVersion, policyVersion int64
+		var target, oldEpoch, oldRevision, ownVersion, policyVersion int64
 		var created, deadline time.Time
-		e = tx.QueryRow(ctx, `SELECT server_scope::text,recipient_id,session_id::text,session_epoch,own_version,policy_version,created_at,expires_at,state FROM phara_draft_quiet_dispatch_reservations WHERE dispatch_id=$1::uuid FOR UPDATE`, id).Scan(&owner, &target, &session, &oldEpoch, &ownVersion, &policyVersion, &created, &deadline, &state)
+		e = tx.QueryRow(ctx, `SELECT server_scope::text,recipient_id,session_id::text,session_epoch,authority_revision,own_version,policy_version,created_at,expires_at,state FROM phara_draft_quiet_dispatch_reservations WHERE dispatch_id=$1::uuid FOR UPDATE`, id).Scan(&owner, &target, &session, &oldEpoch, &oldRevision, &ownVersion, &policyVersion, &created, &deadline, &state)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
@@ -137,7 +149,7 @@ func (o draftQuietOwner) permit(w http.ResponseWriter, r *http.Request) {
 			return e
 		}
 		terminal := "denied"
-		if !now.Before(created) && now.Before(deadline) && !quiet && current.Own.Version == ownVersion && current.Policy.Version == policyVersion {
+		if !now.Before(created) && now.Before(deadline) && !quiet && revision == oldRevision && current.Own.Version == ownVersion && current.Policy.Version == policyVersion {
 			terminal = "consumed"
 		}
 		result, e := tx.Exec(ctx, `UPDATE phara_draft_quiet_dispatch_reservations SET state=$2,terminal_at=$3 WHERE dispatch_id=$1::uuid AND state='reserved'`, id, terminal, now)
@@ -453,6 +465,59 @@ func testDraftQuietOwnerLinearization(t *testing.T, ctx context.Context, db *pgx
 		t.Fatal(e)
 	}
 	call(b, revokeID, "consume", 401)
+	// Real current global-admin MFA session; role revocation changes M065
+	// authority revision even if the same cookie/session remains current.
+	// Regranting the role makes the signed capability look equivalent again,
+	// but must not resurrect the earlier reservation.
+	var admin actor
+	if e = db.QueryRow(ctx, `SELECT id FROM phara_accounts WHERE is_first_admin`).Scan(&admin.id); e != nil {
+		t.Fatal(e)
+	}
+	cookie, digest := newToken()
+	admin.cookie = cookie
+	if _, e = db.Exec(ctx, `INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES($1,$2,$3,true)`, digest, admin.id, now().Add(time.Hour)); e != nil {
+		t.Fatal(e)
+	}
+	adminSession, e := reader.session(ctx, false, digest)
+	if e != nil {
+		t.Fatal(e)
+	}
+	admin.ticket, e = facade.config.Signer.Issue(adminSession.Capability, now(), scope, adminSession.Expires)
+	if e != nil {
+		t.Fatal(e)
+	}
+	admin.cap, e = facade.verify.Verify(admin.ticket, now())
+	if e != nil || !admin.cap.Has("platform:admin") {
+		t.Fatal("actual admin cap unavailable", e)
+	}
+	aba := platform.RandomID()
+	call(admin, aba, "reserve", 202)
+	var original, currentRevision int64
+	if e = db.QueryRow(ctx, `SELECT authority_revision FROM phara_draft_quiet_dispatch_reservations WHERE dispatch_id=$1::uuid`, aba).Scan(&original); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec(ctx, `UPDATE phara_accounts SET is_first_admin=false WHERE id=$1`, admin.id); e != nil {
+		t.Fatal(e)
+	}
+	call(admin, aba, "consume", 401)
+	if _, e = db.Exec(ctx, `UPDATE phara_accounts SET is_first_admin=true WHERE id=$1`, admin.id); e != nil {
+		t.Fatal(e)
+	}
+	if e = db.QueryRow(ctx, `SELECT version FROM phara_platform_aggregate_versions WHERE aggregate_id='account:'||$1::bigint::text`, admin.id).Scan(&currentRevision); e != nil || currentRevision <= original {
+		t.Fatal("M065 authority revision did not advance", e)
+	}
+	call(admin, aba, "consume", 409)
+	var terminal string
+	if e = db.QueryRow(ctx, `SELECT state FROM phara_draft_quiet_dispatch_reservations WHERE dispatch_id=$1::uuid`, aba).Scan(&terminal); e != nil || terminal != "denied" {
+		t.Fatal("obsolete role ABA reservation not burned", e)
+	}
+	fresh := platform.RandomID()
+	call(admin, fresh, "reserve", 202)
+	call(admin, fresh, "consume", 204)
+	if _, e = db.Exec(ctx, `DELETE FROM phara_web_sessions WHERE token_hash=$1`, digest); e != nil {
+		t.Fatal(e)
+	}
+	t.Log("owner permit authority revision: actual admin role revoke/regrant ABA rejected and obsolete reservation burned; fresh permit works")
 	// Restricted platform-like reader cannot read reservations, even in this
 	// isolated DB. Owner-only protocol does not authorize role expansion.
 	role, e := db.Begin(ctx)

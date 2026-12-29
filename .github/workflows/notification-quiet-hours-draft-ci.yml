@@ -89,4 +89,5 @@ jobs:
           grep -Fq 'restricted platform-like identity role denies account row lock; no grants widened' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           grep -Fq 'actual quiet dispatch HTTP/WS: clear + duplicate, reservation denial, dispatch policy race, timeout/malformed/foreign response, post-projection session revoke, identical sender response and unread unchanged' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           grep -Fq 'owner one-use permit: one concurrent consume, strict expiry, version/own/policy lock races, revoke denied, reader denied reservation, post-commit delivery gap remains' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          grep -Fq 'owner permit authority revision: actual admin role revoke/regrant ABA rejected and obsolete reservation burned; fresh permit works' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           grep -Fq 'fresh step-up: real password/TOTP and login shared replay/attempts, active admin session and exact intent, concurrent one commit, atomic rollback, metadata-only audit, no session/schema activation' "$RUNNER_TEMP/phara-quiet-hours-draft.log"

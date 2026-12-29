@@ -8,6 +8,7 @@ CREATE TABLE phara_draft_quiet_dispatch_reservations (
     recipient_id bigint NOT NULL REFERENCES phara_accounts(id) ON DELETE CASCADE,
     session_id uuid NOT NULL,
     session_epoch bigint NOT NULL CHECK (session_epoch > 0),
+    authority_revision bigint NOT NULL CHECK (authority_revision >= 0),
     own_version bigint NOT NULL CHECK (own_version >= 0),
     policy_version bigint NOT NULL CHECK (policy_version > 0),
     created_at timestamptz NOT NULL,
