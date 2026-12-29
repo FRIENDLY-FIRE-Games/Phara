@@ -1,0 +1,5 @@
+# TEST ONLY: Caddy exclusively owns the synthetic front IP's TCP443.
+services:
+  gateway:
+    networks: !override
+      front: { ipv4_address: 10.77.89.2 }
