@@ -52,6 +52,15 @@ func (s *Service) Register(mux *http.ServeMux) {
 	s.registerSpaces(mux)
 	s.registerNavigation(mux)
 	s.registerLibrary(mux)
+	if s.visualBoardReadEnabled {
+		s.registerVisualBoardRead(mux)
+	}
+	if s.visualBoardCommentsEnabled {
+		s.registerVisualBoardComments(mux)
+	}
+	if s.visualBoardLiveHandler != nil {
+		mux.Handle("POST /api/spaces/{space}/board/live", s.visualBoardLiveHandler)
+	}
 	if !s.tasksDisabled {
 		s.registerTasks(mux)
 	}
@@ -456,11 +465,15 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 		}
 		respond(w, http.StatusOK, struct {
 			browserSession
-			TasksEnabled        bool            `json:"tasksEnabled"`
-			AccountID           int64           `json:"accountId"`
-			Profile             *accountProfile `json:"profile,omitempty"`
-			ProfileDetailsScope string          `json:"profileDetailsScope,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope})
+			TasksEnabled                 bool            `json:"tasksEnabled"`
+			AccountID                    int64           `json:"accountId"`
+			Profile                      *accountProfile `json:"profile,omitempty"`
+			ProfileDetailsScope          string          `json:"profileDetailsScope,omitempty"`
+			VisualBoardReadEnabled       bool            `json:"visualBoardReadEnabled,omitempty"`
+			VisualBoardCommentsEnabled   bool            `json:"visualBoardCommentsEnabled,omitempty"`
+			VisualBoardLiveEnabled       bool            `json:"visualBoardLiveEnabled,omitempty"`
+			VisualBoardRootCreateEnabled bool            `json:"visualBoardRootCreateEnabled,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil})
 	}
 }
 

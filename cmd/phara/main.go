@@ -105,6 +105,33 @@ func run(ctx context.Context, args []string) error {
 	if profileDetailsEnabled == "1" {
 		accounts.EnableProfileDetails()
 	}
+	visualBoardRead := envOr("PHARA_VISUAL_BOARD_READ_ENABLED", "0")
+	if visualBoardRead != "0" && visualBoardRead != "1" {
+		return errors.New("PHARA_VISUAL_BOARD_READ_ENABLED must be 0 or 1")
+	}
+	if visualBoardRead == "1" {
+		if err := accounts.EnableVisualBoardRead(ctx); err != nil {
+			return err
+		}
+	}
+	visualBoardComments := envOr("PHARA_VISUAL_BOARD_COMMENTS_ENABLED", "0")
+	if visualBoardComments != "0" && visualBoardComments != "1" {
+		return errors.New("PHARA_VISUAL_BOARD_COMMENTS_ENABLED must be 0 or 1")
+	}
+	if visualBoardComments == "1" {
+		if err := accounts.EnableVisualBoardComments(ctx); err != nil {
+			return err
+		}
+	}
+	visualBoardLive := envOr("PHARA_VISUAL_BOARD_LIVE_ENABLED", "0")
+	if visualBoardLive != "0" && visualBoardLive != "1" {
+		return errors.New("PHARA_VISUAL_BOARD_LIVE_ENABLED must be 0 or 1")
+	}
+	if visualBoardLive == "1" {
+		if err := accounts.EnableVisualBoardLive(ctx); err != nil {
+			return err
+		}
+	}
 	accounts.Register(handler)
 	accounts.RegisterClientReleases(handler, os.DirFS(envOr("PHARA_CLIENT_RELEASE_DIR", "client-releases")))
 	accounts.RegisterDocumentImages(handler, documentImages)

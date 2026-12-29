@@ -2,6 +2,11 @@ const {test}=require("node:test");
 const assert=require("node:assert/strict");
 const fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os");
 const asar=require("@electron/asar");
+const {finished}=require("node:stream/promises");
+// @electron/asar 3.4.1 returns the WritableStream from out.end(),
+// not a promise that its pending writes and close have completed. Read only
+// after the fixture archive has actually finished writing.
+async function createFixtureArchive(source,destination){const stream=await asar.createPackage(source,destination);await finished(stream,{cleanup:true});}
 const {verifyNativeUIArchive}=require("./verify-native-ui-package.cjs");
 
 test("electron-builder exact file rules admit all bundled resources and no arbitrary build file",async()=>{
@@ -26,14 +31,14 @@ test("real synthetic ASAR verifies nested Windows paths, exact asset hashes and 
   await fs.mkdir(source);
   for(const [,file] of routes){await fs.mkdir(path.dirname(path.join(source,file)),{recursive:true});await fs.writeFile(path.join(source,file),"fixture "+file);}
   await stageNativeUI(source,bundle);await fs.writeFile(path.join(build,"native-ui-mode.json"),JSON.stringify({bundled:true}));
-  const good=path.join(base,"good.asar");await asar.createPackage(app,good);
+  const good=path.join(base,"good.asar");await createFixtureArchive(app,good);
   assert.equal(asar.extractFile(good,path.join("build","native-ui","manifest.json")).length>0,true);
   await verifyNativeUIArchive(good,true);await assert.rejects(verifyNativeUIArchive(good,false),/mode mismatch/);
   await fs.writeFile(path.join(bundle,"messenger","app.js"),"tampered");
-  const bad=path.join(base,"bad.asar");await asar.createPackage(app,bad);await assert.rejects(verifyNativeUIArchive(bad,true),/packaged UI asset mismatch/);
+  const bad=path.join(base,"bad.asar");await createFixtureArchive(app,bad);await assert.rejects(verifyNativeUIArchive(bad,true),/packaged UI asset mismatch/);
   await stageNativeUI(source,bundle);await fs.writeFile(path.join(bundle,"not-allowed.txt"),"synthetic extra");
-  const extra=path.join(base,"extra.asar");await asar.createPackage(app,extra);await assert.rejects(verifyNativeUIArchive(extra,true),/unexpected or missing/);
+  const extra=path.join(base,"extra.asar");await createFixtureArchive(app,extra);await assert.rejects(verifyNativeUIArchive(extra,true),/unexpected or missing/);
   const legacyApp=path.join(base,"legacy"),legacyBuild=path.join(legacyApp,"build"),legacy=path.join(base,"legacy.asar");
   await fs.mkdir(legacyBuild,{recursive:true});await fs.writeFile(path.join(legacyBuild,"native-ui-mode.json"),JSON.stringify({bundled:false}));
-  await asar.createPackage(legacyApp,legacy);await verifyNativeUIArchive(legacy,false);
+  await createFixtureArchive(legacyApp,legacy);await verifyNativeUIArchive(legacy,false);
 });

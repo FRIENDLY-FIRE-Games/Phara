@@ -2012,3 +2012,5 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 .draft-profile-confirm button {margin-inline-end:.4rem;}
 .draft-member-profile dd {white-space:pre-wrap; overflow-wrap:anywhere; margin:0 0 .75rem;}
 @media (max-width:560px){.draft-profile-fields{grid-template-columns:minmax(0,1fr);}}
+
+.workspace-board-read-panel{min-width:0;margin-block:12px;display:grid;gap:6px}.workspace-board-read-panel[hidden]{display:none}.workspace-board-read-surface{height:min(65vh,680px);min-height:320px;min-width:0;overflow:hidden}
