@@ -68,6 +68,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'bundled workspace and messenger smoke failed' }
           node clients/desktop/desktop-native-ui-smoke.cjs
           if ($LASTEXITCODE -ne 0) { throw 'bundled transport smoke failed' }
+      - name: Verify isolated Windows UI cache safeStorage across processes (hosted only)
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 2
+        run: node clients/desktop/client-cache-safe-storage-smoke.cjs
       - name: Assemble test-only Windows installer (ephemeral key)
         shell: pwsh
         run: |
