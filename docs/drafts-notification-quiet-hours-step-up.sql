@@ -7,6 +7,7 @@ CREATE TABLE phara_draft_quiet_step_up_actions (
     actor_id bigint NOT NULL REFERENCES phara_accounts(id) ON DELETE CASCADE,
     session_hash bytea NOT NULL CHECK (octet_length(session_hash)=32),
     session_epoch bigint NOT NULL CHECK (session_epoch>0),
+    authority_revision bigint NOT NULL CHECK (authority_revision>=0),
     purpose text NOT NULL CHECK (purpose='phara.settings.quiet-hours.mandatory.v1'),
     intent_hash bytea NOT NULL CHECK (octet_length(intent_hash)=32),
     issued_at timestamptz NOT NULL,

@@ -6,7 +6,8 @@ on:
     paths:
       - '.github/workflows/quiet-hours-connected-browser-ci.yml'
       - 'internal/auth/draft_quiet_browser_host_test.go'
-      - 'internal/auth/draft_fresh_verifier_boundary_test.go'
+      - 'internal/auth/fresh_owner_action.go'
+      - 'internal/auth/http.go'
       - 'internal/auth/draft_quiet_fresh_step_up_test.go'
       - 'docs/drafts-notification-quiet-hours.sql'
       - 'docs/drafts-notification-quiet-hours-step-up.sql'

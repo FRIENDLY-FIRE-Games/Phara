@@ -100,114 +100,119 @@ func (s *Service) draftQuietStepUpHandler(apply bool) http.HandlerFunc {
 		digest, _ := draftMandatoryQuietDigest(intent)
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		if apply {
-			if !s.takePasswordSlot(w) {
-				return
-			}
-			defer func() { <-s.passwordSlots }()
-		}
 		status := 409
 		var prepared draftQuietPrepared
-		e = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-			var scope string
-			if e := tx.QueryRow(ctx, `SELECT server_scope::text FROM phara_platform_config WHERE singleton FOR SHARE`).Scan(&scope); e != nil {
-				return e
-			}
-			sessionHash := hashToken(s.cookieToken(r, "phara_session"))
-			identity, e := s.draftLockFreshIdentity(ctx, tx, actor.ID, sessionHash, apply)
-			if e != nil {
-				return e
-			}
-			id, epoch, expires := identity.id, identity.epoch, identity.expires
-			now := s.now().UTC()
-			// Same lock order as owner permit and policy writers. At apply, this
-			// exclusive singleton lock serializes with already-in-flight consumes.
+		sessionHash := hashToken(s.cookieToken(r, "phara_session"))
+		readPolicy := func(ctx context.Context, tx freshOwnerQueryer, exclusive bool) (draftQuietPolicy, error) {
 			var current draftQuietPolicy
 			q := `SELECT version,mandatory,enabled,zone,start_minute,end_minute FROM phara_draft_notification_quiet_policy WHERE singleton FOR SHARE`
-			if apply {
+			if exclusive {
 				q = `SELECT version,mandatory,enabled,zone,start_minute,end_minute FROM phara_draft_notification_quiet_policy WHERE singleton FOR UPDATE`
 			}
-			e = tx.QueryRow(ctx, q).Scan(&current.Version, &current.Mandatory, &current.Schedule.Enabled, &current.Schedule.Zone, &current.Schedule.Start, &current.Schedule.End)
-			if e != nil {
-				return e
-			}
-			if current.Version != intent.ExpectedVersion || current.Mandatory != intent.ExpectedMandatory || !current.Schedule.valid() {
-				return nil
-			}
-			now = s.now().UTC()
-			if !expires.After(now) {
-				return pgx.ErrNoRows
-			}
-			if !apply {
+			err := tx.QueryRow(ctx, q).Scan(&current.Version, &current.Mandatory, &current.Schedule.Enabled, &current.Schedule.Zone, &current.Schedule.Start, &current.Schedule.End)
+			return current, err
+		}
+		matches := func(current draftQuietPolicy) bool {
+			return current.Version == intent.ExpectedVersion && current.Mandatory == intent.ExpectedMandatory && current.Schedule.valid()
+		}
+		if !apply {
+			e = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+				identity, e := s.lockFreshOwnerIdentity(ctx, tx, actor.ID, sessionHash, false)
+				if e != nil {
+					return e
+				}
+				authority := identity.authority
+				current, e := readPolicy(ctx, tx, false)
+				if e != nil {
+					return e
+				}
+				if !matches(current) {
+					return nil
+				}
+				now := s.now().UTC()
+				if !authority.expires.After(now) {
+					return pgx.ErrNoRows
+				}
 				var count int
-				if e = tx.QueryRow(ctx, `SELECT count(*) FROM phara_draft_quiet_step_up_actions WHERE actor_id=$1 AND issued_at>$2`, id, now.Add(-10*time.Minute)).Scan(&count); e != nil {
+				if e = tx.QueryRow(ctx, `SELECT count(*) FROM phara_draft_quiet_step_up_actions WHERE actor_id=$1 AND issued_at>$2`, authority.id, now.Add(-10*time.Minute)).Scan(&count); e != nil {
 					return e
 				}
 				if count >= 10 {
 					status = 429
 					return nil
 				}
-				if _, e = tx.Exec(ctx, `UPDATE phara_draft_quiet_step_up_actions SET state='invalidated' WHERE actor_id=$1 AND state='prepared'`, id); e != nil {
+				if _, e = tx.Exec(ctx, `UPDATE phara_draft_quiet_step_up_actions SET state='invalidated' WHERE actor_id=$1 AND state='prepared'`, authority.id); e != nil {
 					return e
 				}
 				token, hash := newToken()
-				deadline := now.Add(draftCriticalStepUpTTL)
-				_, e = tx.Exec(ctx, `INSERT INTO phara_draft_quiet_step_up_actions(challenge_hash,server_scope,actor_id,session_hash,session_epoch,purpose,intent_hash,issued_at,expires_at,state) VALUES($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,'prepared')`, hash, scope, id, sessionHash, epoch, draftMandatoryQuietPurpose, digest[:], now, deadline)
+				deadline := now.Add(freshOwnerActionTTL)
+				_, e = tx.Exec(ctx, `INSERT INTO phara_draft_quiet_step_up_actions(challenge_hash,server_scope,actor_id,session_hash,session_epoch,authority_revision,purpose,intent_hash,issued_at,expires_at,state) VALUES($1,$2::uuid,$3,$4,$5,$6,$7,$8,$9,$10,'prepared')`, hash, authority.scope, authority.id, authority.sessionDigest[:], authority.epoch, authority.revision, draftMandatoryQuietPurpose, digest[:], now, deadline)
 				if e != nil {
 					return e
 				}
 				prepared = draftQuietPrepared{token, deadline, intent}
 				status = 200
 				return nil
-			}
-			var actionScope, purpose, state string
-			var owner, actionEpoch int64
-			var actionSession, actionDigest []byte
-			var issued, deadline time.Time
-			e = tx.QueryRow(ctx, `SELECT server_scope::text,actor_id,session_hash,session_epoch,purpose,intent_hash,issued_at,expires_at,state FROM phara_draft_quiet_step_up_actions WHERE challenge_hash=$1 FOR UPDATE`, hashToken(handle)).Scan(&actionScope, &owner, &actionSession, &actionEpoch, &purpose, &actionDigest, &issued, &deadline, &state)
-			if errors.Is(e, pgx.ErrNoRows) {
-				return nil
-			}
-			if e != nil {
-				return e
-			}
-			now = s.now().UTC()
-			if actionScope != scope || owner != id || !bytes.Equal(actionSession, sessionHash) || actionEpoch != epoch || purpose != draftMandatoryQuietPurpose || !bytes.Equal(actionDigest, digest[:]) || state != "prepared" || now.Before(issued) || !now.Before(deadline) || deadline.Sub(issued) > draftCriticalStepUpTTL {
-				return nil
-			}
-			outcome, e := s.draftFreshVerifyAndApply(ctx, tx, identity, purpose, password, code, issued, deadline, func(_ time.Time) error {
-				marked, e := tx.Exec(ctx, `UPDATE phara_draft_quiet_step_up_actions SET state='consumed' WHERE challenge_hash=$1 AND state='prepared'`, hashToken(handle))
-				if e != nil {
-					return e
-				}
-				if marked.RowsAffected() != 1 {
-					return draftQuietConflict
-				}
-				change, e := tx.Exec(ctx, `UPDATE phara_draft_notification_quiet_policy SET version=version+1,mandatory=$1,enabled=$2,zone=$3,start_minute=$4,end_minute=$5 WHERE singleton AND version=$6 AND mandatory=$7`, intent.Mandatory, intent.Schedule.Enabled, intent.Schedule.Zone, intent.Schedule.Start, intent.Schedule.End, intent.ExpectedVersion, intent.ExpectedMandatory)
-				if e != nil {
-					return e
-				}
-				if change.RowsAffected() != 1 {
-					return draftQuietConflict
-				}
-				return nil
 			})
-			if e != nil {
-				return e
-			}
-			switch outcome {
-			case draftFreshDenied:
+		} else {
+			var result freshOwnerResult
+			result, e = s.runFreshOwnerAction(ctx, actor.ID, sessionHash, freshOwnerMandatoryQuiet, password, code, func(ctx context.Context, tx freshOwnerQueryer, authority freshOwnerAuthority) (*freshOwnerBoundAction, error) {
+				// Binder only locks/validates exact current policy and prepared
+				// envelope. All writes are in the server-owned apply callback,
+				// invoked exclusively after real fresh credentials are accepted.
+				current, e := readPolicy(ctx, tx, true)
+				if e != nil {
+					return nil, e
+				}
+				if !matches(current) {
+					return nil, nil
+				}
+				var actionScope, purpose, state string
+				var owner, epoch, revision int64
+				var session, actionDigest []byte
+				var issued, deadline time.Time
+				e = tx.QueryRow(ctx, `SELECT server_scope::text,actor_id,session_hash,session_epoch,authority_revision,purpose,intent_hash,issued_at,expires_at,state FROM phara_draft_quiet_step_up_actions WHERE challenge_hash=$1 FOR UPDATE`, hashToken(handle)).Scan(&actionScope, &owner, &session, &epoch, &revision, &purpose, &actionDigest, &issued, &deadline, &state)
+				if errors.Is(e, pgx.ErrNoRows) {
+					return nil, nil
+				}
+				if e != nil {
+					return nil, e
+				}
+				if actionScope != authority.scope || owner != authority.id || !bytes.Equal(session, authority.sessionDigest[:]) || epoch != authority.epoch || revision != authority.revision || purpose != draftMandatoryQuietPurpose || !bytes.Equal(actionDigest, digest[:]) || state != "prepared" {
+					return nil, nil
+				}
+				return &freshOwnerBoundAction{issued: issued, deadline: deadline, apply: func(ctx context.Context, tx pgx.Tx, _ time.Time) error {
+					marked, e := tx.Exec(ctx, `UPDATE phara_draft_quiet_step_up_actions SET state='consumed' WHERE challenge_hash=$1 AND state='prepared'`, hashToken(handle))
+					if e != nil {
+						return e
+					}
+					if marked.RowsAffected() != 1 {
+						return draftQuietConflict
+					}
+					changed, e := tx.Exec(ctx, `UPDATE phara_draft_notification_quiet_policy SET version=version+1,mandatory=$1,enabled=$2,zone=$3,start_minute=$4,end_minute=$5 WHERE singleton AND version=$6 AND mandatory=$7`, intent.Mandatory, intent.Schedule.Enabled, intent.Schedule.Zone, intent.Schedule.Start, intent.Schedule.End, intent.ExpectedVersion, intent.ExpectedMandatory)
+					if e != nil {
+						return e
+					}
+					if changed.RowsAffected() != 1 {
+						return draftQuietConflict
+					}
+					return nil
+				}}, nil
+			})
+			switch result {
+			case freshOwnerDenied:
 				status = 401
-			case draftFreshAppliedInTransaction:
+			case freshOwnerRateLimited:
+				status = 429
+			case freshOwnerCommitted:
 				status = 204
 			}
-			return nil
-		})
+		}
 		if errors.Is(e, pgx.ErrNoRows) {
 			invalidCredentials(w)
 			return
 		}
-		if errors.Is(e, draftQuietAdminDenied) {
+		if errors.Is(e, errFreshOwnerAdmin) {
 			forbiddenAdmin(w)
 			return
 		}
@@ -387,6 +392,16 @@ func testDraftQuietFreshStepUp(t *testing.T, ctx context.Context, db *pgxpool.Po
 	call("POST", draftQuietStepPrepare, intent, actor{owner.id, a.cookie}, origin, "", 401)
 	call("PUT", draftQuietAdminRoute, map[string]any{"version": intent.ExpectedVersion, "mandatory": true, "schedule": intent.Schedule}, a, origin, "", 409)
 	prepared := prepare(a, intent)
+	cancelled, cancelAction := context.WithCancel(ctx)
+	cancelAction()
+	ranBinder := false
+	result, err := s.runFreshOwnerAction(cancelled, adminID, hashToken(a.cookie), freshOwnerMandatoryQuiet, password, totpCode(secret, now().Unix()/30), func(context.Context, freshOwnerQueryer, freshOwnerAuthority) (*freshOwnerBoundAction, error) {
+		ranBinder = true
+		return nil, nil
+	})
+	if err == nil || result != freshOwnerObsolete || ranBinder || len(s.passwordSlots) != 0 {
+		t.Fatal("cancelled fresh action escaped owner transaction/admission")
+	}
 	// Same process-local password admission as the real login handler. No
 	// separate step-up CPU lane can bypass occupied password work slots.
 	s.passwordSlots <- struct{}{}
@@ -507,6 +522,16 @@ func testDraftQuietFreshStepUp(t *testing.T, ctx context.Context, db *pgxpool.Po
 		t.Fatal(e)
 	}
 	apply(a, roleStale, next, password, totpCode(secret, now().Unix()/30), 403)
+	// A real revoke then regrant must not resurrect the prepared proof even
+	// when the same ordinary MFA session is still present. M065 account
+	// aggregate revision advances on both role transitions with capture off.
+	if _, e = db.Exec(ctx, `UPDATE phara_accounts SET is_first_admin=true WHERE id=$1`, adminID); e != nil {
+		t.Fatal(e)
+	}
+	apply(a, roleStale, next, password, totpCode(secret, now().Unix()/30), 409)
+	if _, e = db.Exec(ctx, `UPDATE phara_accounts SET is_first_admin=false WHERE id=$1`, adminID); e != nil {
+		t.Fatal(e)
+	}
 	if policy() != relaxed {
 		t.Fatal("revoked admin altered policy")
 	}

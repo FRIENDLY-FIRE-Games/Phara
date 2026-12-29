@@ -114,14 +114,20 @@ func limited(w http.ResponseWriter) {
 	respond(w, http.StatusTooManyRequests, map[string]string{"error": "rate"})
 }
 
-func (s *Service) takePasswordSlot(w http.ResponseWriter) bool {
+func (s *Service) acquirePasswordSlot() bool {
 	select {
 	case s.passwordSlots <- struct{}{}:
 		return true
 	default:
-		limited(w)
 		return false
 	}
+}
+func (s *Service) takePasswordSlot(w http.ResponseWriter) bool {
+	if s.acquirePasswordSlot() {
+		return true
+	}
+	limited(w)
+	return false
 }
 
 func (s *Service) activationDetails(w http.ResponseWriter, r *http.Request) {
