@@ -72,6 +72,11 @@ jobs:
             golang:1.27-bookworm \
             sh -ec 'go test ./... && go vet ./...'
 
+      - name: Universal rank design prototype (test-only isolated PostgreSQL)
+        shell: bash
+        run: |
+          node --test deploy/load/universal-rank-model.test.mjs
+          PHARA_RANK_PG_FIXTURE=1 node deploy/load/universal-rank-pg-fixture.mjs
       - name: Isolated platform and messenger Compose contracts
         shell: bash
         env:
