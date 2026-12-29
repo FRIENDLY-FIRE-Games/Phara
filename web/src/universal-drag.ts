@@ -9,6 +9,8 @@ export type DragAdapter<S, T> = {
   target(source: S, point: DragPoint, element: Element | null): DragTarget<T> | undefined;
   commit(source: S, target: T): boolean | Promise<boolean>;
   scrollContainers?(point: DragPoint, element: Element | null): HTMLElement[];
+  onStart?(source:S): void;
+  onSettled?(source:S): void;
   announce?(message: "grabbed" | "target" | "cancelled" | "moved" | "failed", label: string): void;
 };
 export const MOUSE_THRESHOLD = 6, TOUCH_THRESHOLD = 10, TOUCH_HOLD_MS = 500;
@@ -57,13 +59,13 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
     document.documentElement.dataset.universalDragging="";
     g.indicator=document.createElement("div");g.indicator.dataset.dragIndicator="";g.indicator.hidden=true;
     g.indicator.setAttribute("aria-hidden","true");document.body.append(g.indicator);
-    announce("grabbed",g);refresh(g);
+    adapter.onStart?.(g.source.value);announce("grabbed",g);refresh(g);
     const tick=()=>{if(gesture!==g||g.phase!=="dragging")return;
       if(!g.source.element.isConnected){void finish(g,false);return;}
       const hit=document.elementFromPoint(g.point.x,g.point.y);
       let moved=false;
       for(const scroller of adapter.scrollContainers?.(g.point,hit)??[]) {
-        const r=scroller.getBoundingClientRect(),edge=32;
+        const r=scroller===document.scrollingElement?{left:0,top:0,right:innerWidth,bottom:innerHeight}:scroller.getBoundingClientRect(),edge=32;
         const speed=(v:number,start:number,end:number)=>v<start||v>end?0:v-start<edge?-Math.ceil(14*(1-(v-start)/edge)):end-v<edge?Math.ceil(14*(1-(end-v)/edge)):0;
         const oldX=scroller.scrollLeft, oldY=scroller.scrollTop;
         scroller.scrollBy(speed(g.point.x,r.left,r.right),speed(g.point.y,r.top,r.bottom));
@@ -98,7 +100,7 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
     window.clearTimeout(g.hold);window.clearTimeout(g.expand);cancelAnimationFrame(g.raf??0);
     if(!g.touch&&g.source.element.hasPointerCapture(g.id))g.source.element.releasePointerCapture(g.id);
     delete g.source.element.dataset.dragPlaceholder;g.preview?.remove();g.indicator?.remove();
-    if(gesture===g){gesture=undefined;if(activeOwner===owner){activeOwner=undefined;delete document.documentElement.dataset.universalDragging;}}
+    if(gesture===g){gesture=undefined;if(activeOwner===owner){activeOwner=undefined;delete document.documentElement.dataset.universalDragging;}if(g.phase!=="pressed")adapter.onSettled?.(g.source.value);}
   }
   async function finish(g: Gesture<S,T>, commit: boolean) {
     if(gesture!==g||g.phase==="committing"||g.phase==="returning")return;
@@ -142,5 +144,5 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&gesture){e.preventDefault();e.stopImmediatePropagation();void finish(gesture,false);}}, {capture:true,signal});
   window.addEventListener("blur",()=>{if(gesture)void finish(gesture,false);}, {signal});
   document.addEventListener("visibilitychange",()=>{if(document.hidden&&gesture)void finish(gesture,false);}, {signal});
-  return {cancel(){if(gesture)void finish(gesture,false);},destroy(){controller.abort();if(gesture)cleanup(gesture);}};
+  return {cancel(){if(gesture)void finish(gesture,false);},reset(){if(gesture){if(gesture.phase!=="pressed"){suppressSource=gesture.source.element;suppressClickUntil=performance.now()+700;}cleanup(gesture);}},destroy(){controller.abort();if(gesture)cleanup(gesture);}};
 }
