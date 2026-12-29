@@ -16,7 +16,7 @@ Structural writes take a per-space transactional advisory lock, check space memb
 
 ## Interaction
 
-Root create actions follow the sidebar tree. Hover/focus (or touch) exposes nested create and actions. Drag moves a node with its descendants, while the Move dialog supplies a keyboard/touch alternative navigating the same hierarchy. Arrow keys move focus and expand/collapse; expansion is retained per authenticated account and space on the device. Direct document links reveal their ancestor path even when outside the initial branch page. Private drafts are visually muted.
+Root create actions follow the sidebar tree. Hover/focus (or touch) exposes nested create and actions. With the shared drag controller, a drag visually carries a node while keeping its original slot stable; a valid root/folder/document container is highlighted and closed compatible containers open after a short hover. The parent change takes effect only after the existing server move acknowledges, or returns to the source on cancellation or denial. The Move dialog supplies a keyboard/touch alternative navigating the same hierarchy. Siblings remain sorted by the server (kind, title, ID); arbitrary sibling reorder is not represented by this API. Arrow keys move focus and expand/collapse; expansion is retained per authenticated account and space on the device. Direct document links reveal their ancestor path even when outside the initial branch page. Private drafts are visually muted.
 
 The rich editor can call Library.createChildPage(editor): it creates a collaborative child from selected text and inserts a stable internal link only if the underlying editor selection/document is still valid. No private draft is exposed, and normal child creation still offers manual mode.
 

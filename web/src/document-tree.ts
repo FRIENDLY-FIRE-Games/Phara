@@ -1,7 +1,8 @@
 import {accessFailure} from "./workspace-refresh.js";
 import {attachEmojiInput,emojiText,emojiTextFallback} from "./emoji-picker.js";
-import type {Request} from "./library.js";
-import {documentHref} from "./document-media.js";
+import type {Request} from "./library-request.js";
+import {documentHref} from "./document-link.js";
+import {setupUniversalDrag, type DragTarget} from "./universal-drag.js";
 export type TreeKind="root"|"folder"|"document";
 export type TreeRef={kind:TreeKind;id:number};
 export type TreeNode=TreeRef & {kind:"folder"|"document";title:string;published:boolean;parentKind:TreeKind;parentId:number;hasChildren:boolean};
@@ -26,7 +27,9 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
  const moveHere=button("Переместить сюда","Переместить в выбранное место",()=>void submitMove(),"button-primary"),moveUp=button("↑ Выше","На уровень выше",()=>void moveBack()),moveCancel=button("Отмена","Отменить перемещение",()=>moveDialog.close(),"button-quiet"),moveActions=el("div","action-row");moveActions.append(moveCancel,moveHere);moveDialog.append(moveHeading,moveCrumb,moveUp,moveList,moveFeedback,moveActions);document.body.append(moveDialog);
  const renameDialog=el("dialog","form-dialog document-tree-dialog"),renameHeading=el("h2","","Переименовать папку"),renameForm=el("form"),renameInput=el("input"),renameLabel=el("label","","Название"),renameError=el("p","feedback"),renameActions=el("div","action-row");renameInput.required=true;renameInput.maxLength=100;renameLabel.append(renameInput);attachEmojiInput(renameInput,api);renameError.setAttribute("role","status");const renameSave=el("button","button-primary","Сохранить");renameSave.type="submit";renameActions.append(button("Отмена","Отмена",()=>renameDialog.close(),"button-quiet"),renameSave);renameForm.append(renameLabel,renameError,renameActions);renameDialog.append(renameHeading,renameForm);document.body.append(renameDialog);
  let scope:Scope|undefined,generation=0,expanded=new Set<string>(),selected:TreeRef|undefined,focused:TreeRef|undefined,branches=new Map<string,Branch>(),nodes=new Map<string,TreeNode>(),menuAnchor:HTMLElement|undefined,menuNode:TreeNode|undefined;
- let dragging:TreeNode|undefined;let moveSource:TreeNode|undefined,moveTrail:TreeRef[]=[root],moveTicket=0,moveNext:string|null=null,moveBusy=false,renameNode:TreeNode|undefined;
+ type TreeDrag={node:TreeNode;ticket:number;row:HTMLElement};
+ const hoverMounts=new Map<string,{value:TreeDrag;children:HTMLElement;level:number}>();
+ let dragging:TreeDrag|undefined;let moveSource:TreeNode|undefined,moveTrail:TreeRef[]=[root],moveTicket=0,moveNext:string|null=null,moveBusy=false,renameNode:TreeNode|undefined;
  const url=()=>`/api/spaces/${scope!.space}/library/tree`;
  const query=(ref:TreeRef,after?:string|null)=>`?${new URLSearchParams({kind:ref.kind,...(ref.id?{id:String(ref.id)}:{}),...(after?{after}:{})})}`;
  const storageKey=()=>scope?.accountId?`phara:document-tree:v1:${scope.accountId}:${scope.space}`:undefined;
@@ -34,8 +37,8 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
  function restore(){expanded.clear();const k=storageKey();if(k)try{const data:unknown=JSON.parse(localStorage.getItem(k)??"[]");if(Array.isArray(data))for(const item of data.slice(0,1000)){if(typeof item==="string"&&refFromKey(item))expanded.add(item);}}catch{}}
  function info(text:string){feedback.hidden=!text;feedback.textContent=text;}
  function closeMenu(){menu.hidden=true;menu.replaceChildren();if(menuAnchor)menuAnchor.setAttribute("aria-expanded","false");menuAnchor=undefined;menuNode=undefined;}
- function closeDialogs(){closeMenu();if(moveDialog.open)moveDialog.close();if(renameDialog.open)renameDialog.close();moveSource=undefined;renameNode=undefined;moveTicket++;dragging=undefined;}
- function toggleBody(){const hidden=!body.hidden;body.hidden=hidden;toggle.setAttribute("aria-expanded",String(!hidden));toggle.textContent=hidden?"Показать дерево":"Свернуть дерево";}
+ function closeDialogs(){drag.reset();closeMenu();if(moveDialog.open)moveDialog.close();if(renameDialog.open)renameDialog.close();moveSource=undefined;renameNode=undefined;moveTicket++;dragging=undefined;}
+ function toggleBody(){const hidden=!body.hidden;if(hidden)drag.cancel();body.hidden=hidden;toggle.setAttribute("aria-expanded",String(!hidden));toggle.textContent=hidden?"Показать дерево":"Свернуть дерево";}
  toggle.addEventListener("click",toggleBody);
  document.addEventListener("pointerdown",e=>{if(menuAnchor&&e.target instanceof Node&&!menu.contains(e.target)&&!menuAnchor.contains(e.target))closeMenu();});
  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){e.preventDefault();const previous=menuAnchor;closeMenu();previous?.focus();}});
@@ -56,7 +59,7 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
   try{const response=await api<Page>(url()+query(ref,append?branch.next:null),undefined,"GET",signal);if(signal?.aborted||ticket!==generation||branches.get(key(ref))!==branch)return;
    const old=append?branch.nodes:branch.nodes.filter(node=>!original.has(key(node)));const map=new Map(old.map(node=>[key(node),node]));for(const node of response.nodes??[]){nodes.set(key(node),node);map.set(key(node),node);}branch.nodes=[...map.values()];branch.next=response.next;branch.paged=append;if(ref.kind!=="root"){const owner=nodes.get(key(ref));if(owner)owner.hasChildren=Boolean(branch.nodes.length||branch.next);}
   }catch(error){if(!signal?.aborted&&ticket===generation){if(signal&&accessFailure(error))throw error;info(msg(error));}}
-  finally{if(ticket===generation&&branches.get(key(ref))===branch){branch.loading=false;if(!signal?.aborted)render();}}
+  finally{if(ticket===generation&&branches.get(key(ref))===branch){branch.loading=false;const mount=hoverMounts.get(key(ref));if(mount&&mount.value===dragging&&mount.children.isConnected)renderBranch(mount.children,ref,mount.level);if(!signal?.aborted)render();}}
   if(signal?.aborted||ticket!==generation)return;
   for(const node of branch.nodes)if(expanded.has(key(node))&&node.hasChildren&&!branches.has(key(node)))void load(node);
  }
@@ -67,17 +70,85 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
   const li=el("li","document-tree-item");li.dataset.treeKind=node.kind;li.dataset.treeId=String(node.id);li.setAttribute("role","treeitem");li.setAttribute("aria-level",String(level));li.setAttribute("aria-selected",String(same(selected,node)));if(node.hasChildren)li.setAttribute("aria-expanded",String(expandedState(node)));
   const row=el("div","document-tree-row");row.style.setProperty("--tree-depth",String(Math.min(level-1,12)));if(!node.published&&node.kind==="document")row.classList.add("tree-draft");if(same(selected,node))row.classList.add("tree-current");
   const disclosure=button(node.hasChildren?(expandedState(node)?"▾":"▸"):"",`${expandedState(node)?"Свернуть":"Развернуть"} ${label(node)}`,()=>{if(expandedState(node))collapse(node);else void expand(node);},"tree-disclosure");disclosure.disabled=!node.hasChildren;disclosure.tabIndex=-1;row.append(disclosure);
-  const open=button("",emojiTextFallback(node.title),()=>{focused=node;callbacks.open(node);if(node.kind==="folder")void expand(node);},"tree-node-name");emojiText(open,node.title);open.dataset.treeOpen=key(node);open.dataset[node.kind==="document"?"documentId":"folderId"]=String(node.id);if(same(selected,node))open.setAttribute("aria-current","page");open.tabIndex=same(focused??selected,node)?0:-1;open.addEventListener("focus",()=>{focused=node;for(const btn of list.querySelectorAll<HTMLButtonElement>("[data-tree-open]"))btn.tabIndex=btn===open?0:-1;});row.append(open);
+  const open=button("",emojiTextFallback(node.title),()=>{focused=node;callbacks.open(node);if(node.kind==="folder")void expand(node);},"tree-node-name");emojiText(open,node.title);open.dataset.treeOpen=key(node);if(scope?.writable)open.dataset.dragHandle="";open.dataset[node.kind==="document"?"documentId":"folderId"]=String(node.id);if(same(selected,node))open.setAttribute("aria-current","page");open.tabIndex=same(focused??selected,node)?0:-1;open.addEventListener("focus",()=>{focused=node;for(const btn of list.querySelectorAll<HTMLButtonElement>("[data-tree-open]"))btn.tabIndex=btn===open?0:-1;});row.append(open);if(scope?.writable)row.addEventListener("dragstart",event=>event.preventDefault());
   if(scope?.writable){row.append(button("+",`Создать вложенный документ: ${node.title}`,()=>callbacks.create("document",node),"tree-add"));}
   if(scope?.writable||node.kind==="document"){const more=button("⋯",`Действия: ${node.title}`,()=>menuFor(node,more),"tree-more");more.setAttribute("aria-expanded","false");row.append(more);}
-  if(scope?.writable){open.draggable=true;open.addEventListener("dragstart",event=>{closeMenu();dragging=node;event.dataTransfer?.setData("application/x-phara-tree-node",key(node));if(event.dataTransfer)event.dataTransfer.effectAllowed="move";row.classList.add("tree-dragging");});open.addEventListener("dragend",()=>{dragging=undefined;rootDrop.classList.remove("tree-drop");for(const target of list.querySelectorAll(".tree-drop,.tree-dragging"))target.classList.remove("tree-drop","tree-dragging");render();});row.addEventListener("dragover",event=>{if(!dragging||same(dragging,node))return;event.preventDefault();row.classList.add("tree-drop");if(event.dataTransfer)event.dataTransfer.dropEffect="move";});row.addEventListener("dragleave",event=>{if(!(event.relatedTarget instanceof Node)||!row.contains(event.relatedTarget))row.classList.remove("tree-drop");});row.addEventListener("drop",event=>{event.preventDefault();row.classList.remove("tree-drop");const source=dragging;dragging=undefined;if(source&&!same(source,node))void move(source,node);});}
   li.append(row);if(expandedState(node)&&node.hasChildren){const children=el("ul","document-tree-children");children.setAttribute("role","group");renderBranch(children,node,level+1);li.append(children);}return li;
  }
  function renderBranch(target:HTMLElement,ref:TreeRef,level:number){const branch=branches.get(key(ref));if(!branch)return;target.replaceChildren(...branch.nodes.map(node=>rowNode(node,level)));if(branch.loading)target.append(el("li","tree-note","Загрузка…"));if(branch.next){const row=el("li");row.append(button("Показать ещё","Показать ещё документы",()=>void load(ref,true),"tree-load-more"));target.append(row);}}
  function render(){if(!scope||dragging)return;const active=document.activeElement instanceof HTMLElement?document.activeElement.dataset.treeOpen:undefined;renderBranch(list,root,1);const branch=branches.get(key(root));empty.hidden=Boolean(!branch||branch.loading||branch.nodes.length);if(!list.querySelector('[data-tree-open][tabindex="0"]'))list.querySelector<HTMLButtonElement>("[data-tree-open]")?.setAttribute("tabindex","0");if(active){const next=Array.from(list.querySelectorAll<HTMLButtonElement>("[data-tree-open]")).find(button=>button.dataset.treeOpen===active);next?.focus({preventScroll:true});}}
  function focus(ref:TreeRef){focused=ref;const control=Array.from(list.querySelectorAll<HTMLButtonElement>("[data-tree-open]")).find(btn=>btn.dataset.treeOpen===key(ref));control?.focus({preventScroll:true});}
  list.addEventListener("keydown",event=>{const source=event.target instanceof HTMLElement?event.target.closest<HTMLButtonElement>("[data-tree-open]"):undefined;if(!source)return;const node=nodes.get(source.dataset.treeOpen??"");if(!node)return;const all=Array.from(list.querySelectorAll<HTMLButtonElement>("[data-tree-open]")),index=all.indexOf(source);switch(event.key){case "ArrowDown":all[index+1]?.focus();break;case "ArrowUp":all[index-1]?.focus();break;case "Home":all[0]?.focus();break;case "End":all.at(-1)?.focus();break;case "ArrowRight":if(node.hasChildren&&!expandedState(node))void expand(node);else if(branches.get(key(node))?.nodes[0])focus(branches.get(key(node))!.nodes[0]);break;case "ArrowLeft":if(expandedState(node))collapse(node);else if(node.parentKind!=="root")focus(parent(node));break;default:return;}event.preventDefault();});
- const rootDrop=document.querySelector<HTMLElement>("#library-tree-root-drop")!;rootDrop.addEventListener("dragover",e=>{if(dragging){e.preventDefault();rootDrop.classList.add("tree-drop");}});rootDrop.addEventListener("dragleave",()=>rootDrop.classList.remove("tree-drop"));rootDrop.addEventListener("drop",e=>{e.preventDefault();rootDrop.classList.remove("tree-drop");const source=dragging;dragging=undefined;if(source)void move(source,root);});
+ const rootDrop=document.querySelector<HTMLElement>("#library-tree-root-drop")!;
+ // The server exposes parent changes, not arbitrary sibling positions. Only
+ // genuine folder/document/root containers are valid targets.
+ function validTarget(value:TreeDrag,destination:TreeRef){
+  if(value.ticket!==generation||!scope?.writable||body.hidden||same(value.node,destination)||same(parent(value.node),destination))return false;
+  const seen=new Set<string>();let current:TreeRef=destination;
+  while(current.kind!=="root"){
+   if(same(current,value.node)||seen.has(key(current)))return false;seen.add(key(current));
+   const known=nodes.get(key(current));if(!known)return false;current=parent(known);
+  }
+  return true;
+ }
+ function rowRef(row:Element):TreeNode|undefined{
+  const owner=row.closest<HTMLElement>("li[data-tree-kind][data-tree-id]");
+  return owner?nodes.get(owner.dataset.treeKind+":"+owner.dataset.treeId):undefined;
+ }
+ // During transfer the regular render is fenced. Expand only this unrelated
+ // destination subtree, leaving the dragged row and all other row nodes intact.
+ async function hoverExpand(value:TreeDrag,node:TreeNode,row:HTMLElement){
+  if(dragging!==value||!validTarget(value,node)||expandedState(node)||!node.hasChildren)return;
+  const item=row.parentElement;if(!item)return;
+  expanded.add(key(node));save();item.setAttribute("aria-expanded","true");
+  const disclosure=row.querySelector<HTMLButtonElement>(".tree-disclosure");
+  if(disclosure){disclosure.textContent="▾";disclosure.title="Свернуть "+label(node);disclosure.setAttribute("aria-label",disclosure.title);}
+  const children=el("ul","document-tree-children");children.setAttribute("role","group");item.append(children);
+  const level=Number(item.getAttribute("aria-level")??1)+1;
+  hoverMounts.set(key(node),{value,children,level});
+  if(!branches.has(key(node))){
+   children.append(el("li","tree-note","Загрузка…"));await load(node);
+  }
+  if(dragging===value&&value.ticket===generation&&children.isConnected)renderBranch(children,node,level);
+ }
+ const live=el("div");live.dataset.universalDragLive="";live.setAttribute("role","status");live.setAttribute("aria-live","polite");body.append(live);
+ const drag=setupUniversalDrag<TreeDrag,TreeRef>({
+  source(element){
+   if(!scope?.writable||body.hidden||moveDialog.open||renameDialog.open)return;
+   const row=element.closest<HTMLElement>(".document-tree-row");if(!row||!list.contains(row))return;
+   const node=rowRef(row);if(!node)return;
+   return {element:row,value:{node:{...node},ticket:generation,row},label:node.title};
+  },
+  target(value,_p,hit){
+   if(!hit)return;
+   const make=(ref:TreeRef,element:HTMLElement,expand?:()=>void):DragTarget<TreeRef>|undefined=>{
+    if(!validTarget(value,ref))return;
+    return {value:{kind:ref.kind,id:ref.id},key:key(ref),rect:element.getBoundingClientRect(),kind:"container",expand};
+   };
+   if(!rootDrop.hidden&&rootDrop.contains(hit))return make(root,rootDrop);
+   const row=hit.closest<HTMLElement>(".document-tree-row");if(!row||!list.contains(row))return;
+   const node=rowRef(row);if(!node)return;
+   return make(node,row,node.hasChildren&&!expandedState(node)?()=>void hoverExpand(value,node,row):undefined);
+  },
+  onStart(value){closeMenu();dragging=value;value.row.parentElement?.setAttribute("data-tree-drag-subtree","");},
+  onSettled(value){
+   value.row.parentElement?.removeAttribute("data-tree-drag-subtree");
+   if(dragging!==value)return;dragging=undefined;hoverMounts.clear();if(value.ticket!==generation)return;
+   render();focus(value.node);
+  },
+  async commit(value,destination){if(!validTarget(value,destination))return false;return move(value.node,destination);},
+  scrollContainers(_p,hit){
+   if(!hit||!body.contains(hit))return [];
+   const scrollers:HTMLElement[]=[];
+   for(let candidate:HTMLElement|null=hit instanceof HTMLElement?hit:hit.parentElement;candidate&&candidate!==document.body;candidate=candidate.parentElement){
+    const style=getComputedStyle(candidate);
+    if((/auto|scroll/.test(style.overflowY)&&candidate.scrollHeight>candidate.clientHeight)||(/auto|scroll/.test(style.overflowX)&&candidate.scrollWidth>candidate.clientWidth))scrollers.push(candidate);
+   }
+   const page=document.scrollingElement;if(page instanceof HTMLElement&&page.scrollHeight>page.clientHeight&&!scrollers.includes(page)&&getComputedStyle(page).overflowY!=="hidden")scrollers.push(page);
+   return scrollers;
+  },
+  announce(phase,title){const descriptions={grabbed:"Перенос:",target:"Доступный раздел для:",cancelled:"Перенос отменён:",moved:"Раздел перемещён:",failed:"Не удалось переместить:"};live.textContent=descriptions[phase]+" "+title;}
+ });
  async function reveal(ref:TreeRef){
   if(!scope)return;const ticket=generation;let known=nodes.get(key(ref)),path:TreeNode[]=[];
   if(known){let current:TreeNode|undefined=known;const seen=new Set<string>();while(current&&!seen.has(key(current))){path.unshift(current);seen.add(key(current));if(current.parentKind==="root")break;current=nodes.get(key(parent(current)));}if(path[0]?.parentKind!=="root")path=[];}
@@ -108,5 +179,5 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
   const path:TreeRef[]=[];let node=selected&&nodes.get(key(selected));while(node&&node.parentKind!=="root"&&path.length<12){const ref=parent(node);if(path.some(p=>same(p,ref)))break;path.unshift(ref);node=nodes.get(key(ref));}
   for(const ref of path){if(signal.aborted||ticket!==generation)return;if(expanded.has(key(ref))&&branches.has(key(ref)))await load(ref,false,true,signal);}
  }
- return {setScope(value?:Scope){generation++;closeDialogs();scope=value;branches.clear();nodes.clear();selected=focused=undefined;list.replaceChildren();info("");if(scope){restore();rootDrop.hidden=!scope.writable;void load(root);}},select(value?:TreeRef){selected=value;if(value)void reveal(value);else render();},refresh,refreshMounted,async created(value:TreeRef,parentRef:TreeRef){const ticket=generation;if(parentRef.kind!=="root"){expanded.add(key(parentRef));const node=nodes.get(key(parentRef));if(node)node.hasChildren=true;}save();await load(parentRef,false,true);if(ticket===generation)await reveal(value);},updateTitle(id:number,title:string,published:boolean){const node=nodes.get(key({kind:"document",id}));if(node&&(node.title!==title||node.published!==published)){node.title=title;node.published=published;render();}},reveal,};
+ return {setScope(value?:Scope){generation++;closeDialogs();scope=value;branches.clear();nodes.clear();selected=focused=undefined;list.replaceChildren();info("");rootDrop.hidden=!scope?.writable;if(scope){restore();void load(root);}},select(value?:TreeRef){selected=value;if(value)void reveal(value);else render();},refresh,refreshMounted,async created(value:TreeRef,parentRef:TreeRef){const ticket=generation;if(parentRef.kind!=="root"){expanded.add(key(parentRef));const node=nodes.get(key(parentRef));if(node)node.hasChildren=true;}save();await load(parentRef,false,true);if(ticket===generation)await reveal(value);},updateTitle(id:number,title:string,published:boolean){const node=nodes.get(key({kind:"document",id}));if(node&&(node.title!==title||node.published!==published)){node.title=title;node.published=published;render();}},reveal,};
 }
