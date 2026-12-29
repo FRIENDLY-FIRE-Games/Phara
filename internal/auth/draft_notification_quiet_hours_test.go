@@ -627,6 +627,7 @@ func TestDraftQuietHoursPostgres(t *testing.T) {
 	if !reflect.DeepEqual(beforeA.Own, afterA.Own) || !reflect.DeepEqual(beforeB.Own, afterB.Own) {
 		t.Fatal("admin default changed personal choices")
 	}
+	testDraftQuietProjection(t, ctx, db, now, a.id, b.id, a.cookie, b.cookie)
 }
 
 func testDraftQuietAdminDefault(t *testing.T, ctx context.Context, db *pgxpool.Pool, s *Service, now time.Time, memberID int64, memberCookie string) {

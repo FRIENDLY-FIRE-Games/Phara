@@ -8,6 +8,7 @@ on:
       - 'docs/drafts-notification-quiet-hours.md'
       - 'docs/drafts-notification-quiet-hours.sql'
       - 'internal/auth/draft_notification_quiet_hours_test.go'
+      - 'internal/auth/draft_quiet_hours_projection_test.go'
 
 permissions:
   contents: read
@@ -73,3 +74,4 @@ jobs:
           done
           grep -Fq 'concurrent own-preference CAS: exactly one committed write and one stale conflict' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           grep -Fq 'admin default CAS: two genuine MFA sessions, one commit and one conflict, nonadmin and mandatory denied, metadata-only audit atomic' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          grep -Fq 'recipient projection: actual service auth, signed scoped current session, fresh locked policy versions, minimal decision, wrong scope/recipient/revoked denied' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
