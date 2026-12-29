@@ -169,7 +169,7 @@ public_exec_count(){
   query "$1" "SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE left(p.proname,length('phara_board_'))='phara_board_' AND a.grantee=0 AND a.privilege_type='EXECUTE'"
 }
 private_reference(){
-  [[ "$(query "$1" "SELECT NOT EXISTS(SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE c.oid='public.phara_board_references'::regclass AND a.grantee<>c.relowner)")" == t ]]
+  [[ "$(query "$1" "SELECT NOT EXISTS(SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE c.oid='public.phara_board_references'::regclass AND a.grantee<>c.relowner) AND NOT EXISTS(SELECT 1 FROM pg_attribute c JOIN pg_class t ON t.oid=c.attrelid CROSS JOIN LATERAL aclexplode(c.attacl) a WHERE c.attrelid='public.phara_board_references'::regclass AND c.attnum>0 AND NOT c.attisdropped AND a.grantee<>t.relowner)")" == t ]]
 }
 # Exact observed drift, not a broad remediation of arbitrary restored objects.
 [[ "$(public_exec_count "$source_db")" == 0 && "$(public_exec_count "$restore_db")" == 6 ]]
@@ -209,6 +209,8 @@ reject_acl_review 'function metadata mismatch' 'ALTER FUNCTION public.phara_boar
 reject_acl_review 'function metadata mismatch' 'ALTER FUNCTION public.phara_board_claim_sequence() OWNER TO phara_board_acl_probe; SET LOCAL SESSION AUTHORIZATION phara;' postgres
 reject_acl_review 'unexpected function ACL' 'GRANT EXECUTE ON FUNCTION public.phara_board_claim_sequence() TO phara_board_acl_probe;'
 reject_acl_review 'reference table not private' 'GRANT SELECT ON TABLE public.phara_board_references TO phara_board_acl_probe;'
+reject_acl_review 'reference table not private' 'GRANT SELECT(slot) ON TABLE public.phara_board_references TO phara_board_acl_probe;'
+reject_acl_review 'reference table not private' 'GRANT SELECT(slot) ON TABLE public.phara_board_references TO PUBLIC;'
 reject_acl_review 'fixture/role mismatch' '' postgres
 # Reapply and verify idempotence; the source database is never mutated.
 for attempt in first repeat; do
@@ -232,9 +234,17 @@ BEGIN
     IF NOT has_schema_privilege(current_user,'public','USAGE') OR current_user<>'phara_board_acl_probe' THEN
         RAISE EXCEPTION 'ACL probe role/schema unexpectedly inaccessible';
     END IF;
+    IF has_any_column_privilege(current_user,'public.phara_board_references','SELECT,INSERT,UPDATE,REFERENCES') THEN
+        RAISE EXCEPTION 'ACL probe acquired private reference column privilege';
+    END IF;
     BEGIN
         PERFORM 1 FROM public.phara_board_references;
         RAISE EXCEPTION 'ACL probe could read private references';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+        PERFORM slot FROM public.phara_board_references;
+        RAISE EXCEPTION 'ACL probe could read private reference column';
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
     FOREACH fn IN ARRAY ARRAY['phara_board_claim_sequence','phara_board_require_receipt_targets','phara_board_presentation_guard',
@@ -248,7 +258,7 @@ BEGIN
     END LOOP;
 END $probe$;
 SQL
-echo 'PASS actual restricted NOLOGIN role denied private-reference SELECT and all six CREATE TRIGGER attempts (insufficient_privilege).'
+echo 'PASS actual restricted NOLOGIN role denied private-reference SELECT/column SELECT and all six CREATE TRIGGER attempts (insufficient_privilege).'
 # No flags enabled on the recovered app, even with dormant draft tables and
 # synthetic active policy. Confirm readiness and default-OFF registered mux.
 export DATABASE_URL="postgres://phara:$PGPASSWORD@restore-postgres:5432/phara?sslmode=disable"

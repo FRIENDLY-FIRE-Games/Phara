@@ -28,10 +28,10 @@ PUBLIC EXECUTE revocations are re-applied, in one transaction.
 
 The hosted fixture compares SOURCE=0 and RESTORE=6 before review, rejects
 transactional missing/overloaded/misplaced/wrong owner or altered functions,
-foreign function or reference grants, and wrong executor role, then requires
+foreign function or reference table/column grants, and wrong executor role, then requires
 SOURCE=0 and RESTORE=0 after each of two idempotent review runs. It verifies all
 17 original data fingerprints and runtime fences remain intact and checks
-actual `insufficient_privilege` for private reference SELECT and each attempted
+actual `insufficient_privilege` for private reference SELECT/column SELECT and each attempted
 CREATE TRIGGER with a restricted role owning a temporary table. Trigger-return
 functions cannot be directly executed, so trigger creation is the meaningful
 privilege test. No grant/default privilege changes or production helper updates.

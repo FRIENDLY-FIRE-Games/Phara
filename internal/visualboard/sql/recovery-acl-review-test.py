@@ -31,6 +31,7 @@ class RecoveryACLPolicy(unittest.TestCase):
         self.assertIn('p.proowner<>owner_oid',pre)
         self.assertIn('p.pronargs<>0',pre)
         self.assertIn('p.prosecdef',pre)
+        self.assertIn('pg_attribute c CROSS JOIN LATERAL aclexplode(c.attacl)',pre)
     def test_hosted_recovery_only_and_exact_negative_tests(self):
         self.assertIn('RUNNER_ENVIRONMENT:-}',RUNNER)
         self.assertIn('0:$nonce',RUNNER)
@@ -41,6 +42,8 @@ class RecoveryACLPolicy(unittest.TestCase):
         self.assertIn('public_exec_count "$restore_db")" == 6',RUNNER)
         self.assertIn('public_exec_count "$restore_db")" == 0',RUNNER)
         self.assertIn('EXCEPTION WHEN insufficient_privilege',RUNNER)
+        self.assertIn('GRANT SELECT(slot)',RUNNER)
+        self.assertIn('has_any_column_privilege',RUNNER)
         self.assertIn('fingerprint "$restore_db" | cmp -s -',RUNNER)
         self.assertIn('PHARA_VISUAL_BOARD_READ_ENABLED=0',RUNNER)
         self.assertIn('PHARA_VISUAL_BOARD_COMMENTS_ENABLED=0',RUNNER)

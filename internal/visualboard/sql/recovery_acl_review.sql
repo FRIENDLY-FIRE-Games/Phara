@@ -54,7 +54,9 @@ BEGIN
     SELECT c.oid INTO ref_oid FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname='public' AND c.relname='phara_board_references' AND c.relkind='r' AND c.relowner=owner_oid;
     IF ref_oid IS NULL OR EXISTS(SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
-       WHERE c.oid=ref_oid AND (a.grantee<>owner_oid OR a.grantor<>owner_oid)) THEN
+       WHERE c.oid=ref_oid AND (a.grantee<>owner_oid OR a.grantor<>owner_oid))
+       OR EXISTS(SELECT 1 FROM pg_attribute c CROSS JOIN LATERAL aclexplode(c.attacl) a
+           WHERE c.attrelid=ref_oid AND c.attnum>0 AND NOT c.attisdropped AND (a.grantee<>owner_oid OR a.grantor<>owner_oid)) THEN
         RAISE EXCEPTION 'Board ACL review: reference table not private';
     END IF;
 END $review$;
