@@ -41,7 +41,10 @@ try{
   const original=await page.locator("#task-table").evaluate(el=>({width:el.getBoundingClientRect().width,rows:el.querySelectorAll("tbody tr").length}));
   assert.ok(original.rows>0);
   // Drag links to the right of the list. Both panes must be usable and visible.
-  await page.locator(tab("links")).dragTo(page.locator(canvas+" .task-dock-group"),{targetPosition:{x:(await page.locator(canvas+" .task-dock-group").boundingBox()).width-12,y:100}});
+  const dragSource=await page.locator(tab("links")+' button[data-task-layout]').boundingBox(),dragTarget=await page.locator(canvas+" .task-dock-group").boundingBox();
+  await page.mouse.move(dragSource.x+dragSource.width/2,dragSource.y+dragSource.height/2);
+  await page.mouse.down();await page.mouse.move(dragTarget.x+dragTarget.width-12,dragTarget.y+100,{steps:10});
+  await page.locator('[data-drag-indicator="container"]').waitFor();await page.mouse.up();
   await page.locator("#task-table").waitFor();await page.locator("#task-links").waitFor();await page.locator(canvas+'[data-split="true"]').waitFor();
   assert.equal(await page.locator(canvas+" .task-dock-group").count(),2);
   let split=page.locator(canvas+' [role="separator"]');assert.equal(await split.count(),1);

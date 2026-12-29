@@ -72,6 +72,12 @@ jobs:
             golang:1.27-bookworm \
             sh -ec 'go test ./... && go vet ./...'
 
+      - name: Universal rank design prototype (test-only isolated PostgreSQL)
+        shell: bash
+        run: |
+          node --test deploy/load/universal-rank-model.test.mjs
+          PHARA_RANK_PG_FIXTURE=1 node deploy/load/universal-rank-pg-fixture.mjs
+          PHARA_RANK_PG_FIXTURE=1 node deploy/load/workspace-rail-order-pg-fixture.mjs
       - name: Isolated platform and messenger Compose contracts
         shell: bash
         env:
@@ -91,6 +97,10 @@ jobs:
           phara_npm_ci web
           npm --prefix web run build
           PHARA_LOCAL_SYNTHETIC=1 node deploy/load/task-tab-menu-overlay.mjs
+          PHARA_LOCAL_SYNTHETIC=1 node deploy/load/universal-drag-task-tabs.mjs
+          PHARA_LOCAL_SYNTHETIC=1 node deploy/load/universal-drag-document-tree.mjs
+          PHARA_LOCAL_SYNTHETIC=1 node deploy/load/universal-drag-task-board.mjs
+          PHARA_LOCAL_SYNTHETIC=1 node deploy/load/universal-drag-messenger-navigation.mjs
 
       - name: Encrypted recovery, migration and browser workspace smoke
         shell: bash

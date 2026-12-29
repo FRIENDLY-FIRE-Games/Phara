@@ -35,13 +35,8 @@ import {
 } from "./task-views.js";
 import { setupTaskFieldFilters, type TaskFieldFilterProblem } from "./task-field-filters.js";
 
-export type Card = {
-  id: number; number: string; title: string; statusId: number; status: string;
-  completed: boolean; version: number; assigneeId: number | null; assigneeEmail: string | null; assigneePerson?:PersonRef|null; archived: boolean;
-  kind: TaskKind; parentId: number | null;
-  assignedToMe: boolean; createdByMe: boolean; watching: boolean; watchingManually: boolean;
-  dueDate: string | null; overdue: boolean;
-};
+import type {Card} from "./task-card.js";
+export type {Card} from "./task-card.js";
 type LinkedDocument = { documentId: number; title: string };
 type Detail = Card & TaskDependencies & {
   notificationsMuted: boolean;
@@ -249,7 +244,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   tabs.register({id: "links", label: "Ссылки", icon: "icon-links", defaultVisible: true});
   const resultCount = document.querySelector<HTMLElement>("#task-result-count")!;
   const boardTip = document.querySelector<HTMLElement>("#task-board-tip")!;
-  const board = setupTaskBoard(showCard, moveTask, boardFields.render);
+  const board = setupTaskBoard(showCard, moveTask, boardFields.render,()=>Boolean(active&&state?.page?.role==="editor"&&!state.busy&&!state.archived&&!inlineCreating&&boardFields.canLeave()&&!editing&&!createDialog.open&&discussion.canLeave()),()=>render());
   tabs.register({ id: "timeline", label: "Таймлайн", icon: "icon-timeline", defaultVisible: true });
   const timeline = setupTaskTimeline(api, showCard, changeTimeline);
   let timelineRevision = 0;
@@ -1173,9 +1168,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   inlinePanel.addEventListener("keydown",event=>{if(event.key==="Escape"&&!state?.busy){event.stopPropagation();finishInline();render();createOpen.focus();}});
   async function moveTask(card: Card, statusId: number, fromCard = false) {
     const origin = state;
-    if (inlineCreating || !boardFields.canLeave()) return;
-    if (origin?.page?.role !== "editor" || origin.busy || origin.archived || card.archived || statusId === card.statusId) return;
-    const selected = origin.card;
+    if (inlineCreating || !boardFields.canLeave()) return false;
+    if (origin?.page?.role !== "editor" || origin.busy || origin.archived || card.archived || statusId === card.statusId) return false;
+    let committed=false;const selected = origin.card;
     const edits = selected ? taskEdits(selected) : {};
     const feedback = fromCard ? editMessage : board.feedback;
     const report = (text: string) => {
@@ -1200,7 +1195,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         return;
       }
       if (state !== scope) return;
-      if (selected?.id === saved.id) {
+      committed=true;if (selected?.id === saved.id) {
         scope.card = { ...selected, ...saved };
         delete edits.statusId;
       }
@@ -1219,8 +1214,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if (fromCard) {
         quickStatus.value = String(origin.card?.statusId ?? card.statusId);
         (quickStatus.isConnected ? quickStatus : title).focus({ preventScroll: true });
-      } else board.focusCard(card.id);
+      } else if(!board.dragging())board.focusCard(card.id);
     }
+    return committed&&state===origin&&active;
   }
 
   function taskEdits(card: Detail): TaskEdits {
@@ -1818,7 +1814,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       const entered = next && !active;
       if(next!==active)taskRevision++;active = next;
       if (!next) {
-        warmReturnPending=false;boardFields.close();if(inlineCreating)finishInline();
+        warmReturnPending=false;board.resetDrag();boardFields.close();if(inlineCreating)finishInline();
         links.setSpace();
         bulk.render();
         copy.render();
@@ -1838,7 +1834,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
   };
   function setSpace(id?:string,authority?:WorkspaceAuthority){
       if(state?.id===id&&(!state?.authority&&!authority||state?.authority&&authority&&sameWorkspaceAuthority(state.authority,authority)))return;taskRevision++;warmReturnPending=false;
-      boardFields.close();if(inlineCreating)finishInline();
+      board.resetDrag();boardFields.close();if(inlineCreating)finishInline();
       extraLayout = undefined;
       createMentions.clear(); editMentions.clear();
       pendingLocation = undefined;
