@@ -102,6 +102,30 @@ jobs:
           PHARA_LOCAL_SYNTHETIC=1 node deploy/load/universal-drag-task-board.mjs
           PHARA_LOCAL_SYNTHETIC=1 node deploy/load/universal-drag-messenger-navigation.mjs
 
+      - name: Dormant workspace rail browser and authenticated PostgreSQL CAS
+        shell: bash
+        run: |
+          set -euo pipefail
+          source deploy/load/self-hosted-go-cache.sh
+          docker run --rm --network host -e PGPASSWORD=fixture postgres:17.12 createdb -h 127.0.0.1 -U phara phara_rail_http_fixture
+          cleanup() { docker rm -f phara-rail-http-ci >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          phara_go_run --rm --name phara-rail-http-ci --network host \
+            -v "$GITHUB_WORKSPACE:/src" -w /src \
+            -e PHARA_RAIL_HTTP_FIXTURE=1 -e PGHOST=127.0.0.1 -e PGUSER=phara -e PGPASSWORD=fixture \
+            -e PGDATABASE=phara_rail_http_fixture -e PGSSLMODE=disable \
+            golang:1.27-bookworm go test ./internal/auth -run '^TestWorkspaceRailOrderFixture$' -count=1 -v &
+          fixture=$!
+          for i in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:18095/fixture/ready >/dev/null 2>&1; then break; fi
+            kill -0 "$fixture" || { wait "$fixture"; exit 1; }
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18095/fixture/ready >/dev/null
+          browser="$(command -v google-chrome || command -v chromium || true)"
+          PHARA_LOAD_BROWSER="$browser" PHARA_RAIL_HTTP_FIXTURE=1 node deploy/load/workspace-rail-order-browser.mjs
+          wait "$fixture"
+
       - name: Encrypted recovery, migration and browser workspace smoke
         shell: bash
         run: |

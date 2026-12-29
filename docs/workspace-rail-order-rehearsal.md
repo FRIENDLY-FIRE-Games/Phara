@@ -55,3 +55,29 @@ principal provided by the server, not real HTTP authorization.
    account acceptance. Rollback disables capability and returns fixed rendering
    while additive data remains untouched. Existing document/task rank remains
    a separate design and release gate.
+
+## Dormant handler and UI candidate
+
+The next candidate contains the actual `internal/auth/navigation_order.go`
+read/write handlers and `web/src/workspace-rail-order.ts` DOM adapter. Neither
+is registered or mounted in production. The old application on migration 054
+therefore continues unchanged. The handlers require the existing authenticated
+session, explicit `X-Phara-Account` binding and same-origin wrapper for PUT;
+never accept identity or feature availability in JSON. Transaction rollback
+protects failed requests, and the update must return the expected version
+increment from the migration trigger before commit. Unknown/missing auth,
+foreign origin, disabled task, mismatched account, unknown input, stale CAS
+and independent account reads are tested. The UI binds each request to the
+captured account; invalidation fences old callbacks and removes drag handles
+on unavailable capability, with legacy visibility applied by its host.
+
+The hosted browser fixture mounts real handlers on a dedicated loopback Go
+test server, with synthetic sessions and a fresh isolated PostgreSQL database.
+Only the test server has fixture login/ready/done routes. It verifies actual
+shared core behavior, hidden slots, stable preview and original geometry,
+invalid/Escape return, delayed authoritative ACK, stale legacy-writer conflict,
+account switch during pending write, alt-arrow and CDP touch gestures. Local
+browser synthetic transport validates the same DOM gesture without claiming
+Go/PG persistence. Physical Android acceptance is still required. No runtime
+config flag enables this candidate; production integration and migration are
+an explicit later release.
