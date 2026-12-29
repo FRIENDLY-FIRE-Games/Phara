@@ -1,0 +1,105 @@
+name: Phara quiet multi-receiver barrier fixture
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/quiet-hours-multi-receiver-ci.yml'
+      - 'internal/auth/draft_quiet_multi_receiver_host_test.go'
+      - 'internal/auth/draft_quiet_owner_linearization_test.go'
+      - 'docs/drafts-notification-quiet-hours-reservation.sql'
+      - 'docs/drafts-notification-quiet-hours.sql'
+      - 'web/drafts/quiet-receiver-fence.ts'
+      - 'web/drafts/tsconfig.quiet-receiver-fence.json'
+      - 'deploy/load/quiet-hours-multi-receiver.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-quiet-multi-fence-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  quiet-multi-receiver:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require GitHub-hosted synthetic runner
+        run: test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Install pinned browser and web fixture dependencies
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          npm --prefix web ci --no-audit --no-fund
+          npm --prefix deploy/load ci --no-audit --no-fund
+          npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+          node web/node_modules/typescript/bin/tsc --project web/drafts/tsconfig.quiet-receiver-fence.json
+      - name: Actual synthetic owner HTTP and independent Messenger PG queue with browser WS
+        timeout-minutes: 5
+        shell: bash
+        env:
+          PHARA_LOCAL_SYNTHETIC: '1'
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          scratch="$(mktemp -d "$RUNNER_TEMP/phara-quiet-multi-XXXXXXXX")"
+          [[ "$scratch" == "$RUNNER_TEMP"/phara-quiet-multi-* ]]
+          node deploy/load/quiet-hours-multi-receiver.mjs build "$scratch"
+          fixture_db=phara_quiet_multi_owner_fixture
+          messenger_db=phara_quiet_multi_messenger_fixture
+          postgres=''
+          host=''
+          cleanup() {
+            if [[ "$host" =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$host" >/dev/null 2>&1 || true; fi
+            if [[ "$postgres" =~ ^[0-9a-f]{64}$ ]]; then docker rm -f "$postgres" >/dev/null 2>&1 || true; fi
+          }
+          trap cleanup EXIT
+          postgres="$(docker run -d --rm --label phara.synthetic=quiet-multi-receiver \
+            --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=512m \
+            -e POSTGRES_DB="$fixture_db" -e POSTGRES_USER=phara -e POSTGRES_PASSWORD=fixture \
+            -p 127.0.0.1::5432 postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57)"
+          [[ "$postgres" =~ ^[0-9a-f]{64}$ ]]
+          for attempt in {1..30}; do
+            if docker exec "$postgres" pg_isready -h 127.0.0.1 -U phara -d "$fixture_db" >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec "$postgres" pg_isready -h 127.0.0.1 -U phara -d "$fixture_db"
+          docker exec "$postgres" createdb -U phara "$messenger_db"
+          binding="$(docker inspect --format '{{with index .NetworkSettings.Ports "5432/tcp"}}{{(index . 0).HostIp}}:{{(index . 0).HostPort}}{{end}}' "$postgres")"
+          [[ "$binding" =~ ^127\.0\.0\.1:([1-9][0-9]{3,4})$ ]]
+          port="${BASH_REMATCH[1]}"
+          (( port >= 1024 && port <= 65535 ))
+          export DATABASE_URL="postgres://phara:fixture@127.0.0.1:$port/$fixture_db?sslmode=disable"
+          export PHARA_TEST_QUIET_MULTI_OWNER_URL="$DATABASE_URL"
+          export PHARA_TEST_QUIET_MULTI_MESSENGER_URL="postgres://phara:fixture@127.0.0.1:$port/$messenger_db?sslmode=disable"
+          export PHARA_AUTH_KEY="$(printf '%032d' 0 | base64 -w0)" # synthetic only
+          go_image='golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e'
+          host="$(docker run -d --network host --label phara.synthetic=quiet-multi-receiver \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$scratch:/fixture" -w /src \
+            -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TEST_QUIET_MULTI_OWNER_URL -e PHARA_TEST_QUIET_MULTI_MESSENGER_URL \
+            -e PHARA_TEST_QUIET_MULTI_HOST=1 -e PHARA_TEST_QUIET_MULTI_ARTIFACTS=/fixture \
+            -e RUNNER_ENVIRONMENT=github-hosted -e PHARA_LOCAL_SYNTHETIC=1 \
+            "$go_image" sh -ec 'go run ./cmd/phara migrate && go test -tags phara_quiet_hours_fixture ./internal/auth -run "^TestDraftQuietMultiReceiver(Browser|AckBinding)$" -count=1 -timeout 4m -v')"
+          [[ "$host" =~ ^[0-9a-f]{64}$ ]]
+          for attempt in {1..150}; do
+            if [[ -s "$scratch/ready.json" ]]; then break; fi
+            if [[ "$(docker inspect --format '{{.State.Running}}' "$host")" != true ]]; then docker logs "$host"; exit 1; fi
+            sleep 1
+          done
+          [[ -s "$scratch/ready.json" ]]
+          # Ephemeral runner-only control key; never print/upload ready file.
+          if ! node deploy/load/quiet-hours-multi-receiver.mjs run "$scratch"; then docker logs "$host"; exit 1; fi
+          exit_code="$(docker wait "$host")"
+          docker logs "$host" | tee "$RUNNER_TEMP/phara-quiet-multi-result.log"
+          [[ "$exit_code" == 0 ]]
+          grep -Fq 'actual owner permits and multi-browser WS: all snapshotted receiver ACKs required, unrelated recipient unaffected, committed-unconfirmed timeout, durable pending restart unknown and explicit reconciliation, no schema activation' "$RUNNER_TEMP/phara-quiet-multi-result.log"
+          grep -Fq -- '--- PASS: TestDraftQuietMultiReceiverBrowser (' "$RUNNER_TEMP/phara-quiet-multi-result.log"
+          grep -Fq -- '--- PASS: TestDraftQuietMultiReceiverAckBinding (' "$RUNNER_TEMP/phara-quiet-multi-result.log"
