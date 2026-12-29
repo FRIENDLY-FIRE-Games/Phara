@@ -9,7 +9,7 @@ const tokenA="A".repeat(43),tokenB="B".repeat(43),caps=["native-tabs-v1","native
 async function waitFor(fn,timeout=10000){const deadline=Date.now()+timeout;while(Date.now()<deadline){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,80));}throw new Error("smoke timeout");}
 async function run(){
  const temp=await fs.mkdtemp(path.join(os.tmpdir(),"phara-electron-smoke-"));let app,fixtureMouse;const servers=[];const traffic=[];const counts={Alpha:{workspace:3,messenger:123},Beta:{workspace:5,messenger:9}};
- const hardDeadline=setTimeout(async()=>{console.error("Electron smoke exceeded 95s hard timeout");try{await fixtureMouse?.close();}catch{};try{app?.process().kill();}catch{};process.exit(1);},95000);
+ const hardDeadline=setTimeout(async()=>{console.error("Electron smoke exceeded 115s hard timeout");try{await fixtureMouse?.close();}catch{};try{app?.process().kill();}catch{};process.exit(1);},115000);
  try{
   const openssl=process.env.PHARA_SMOKE_OPENSSL||(process.platform==="win32"?"C:/Program Files/Git/usr/bin/openssl.exe":"openssl");
   const cert=path.join(temp,"cert.pem"),key=path.join(temp,"key.pem");
@@ -138,7 +138,7 @@ async function run(){
   // A hosted Windows runner may have a much smaller display than a developer's PC.
   // Keep the actual native content within its display when testing pointer capture.
   const fullSize=await app.evaluate(({BrowserWindow,screen})=>{
-    const win=BrowserWindow.getAllWindows()[0],work=screen.getDisplayMatching(win.getBounds()).workAreaSize;
+    const win=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/shell.html"),work=screen.getDisplayMatching(win.getBounds()).workAreaSize;
     const size=[Math.min(984,work.width-40),Math.min(640,work.height-80)];win.setContentSize(...size);win.center();return size;
   });
   console.log("Native viewport",fullSize,await shell.evaluate(()=>[innerWidth,innerHeight]));
@@ -146,6 +146,41 @@ async function run(){
   fixtureMouse=await createFixtureMouse(app,profile,electronPath);const mouse=fixtureMouse||shell.mouse;
   const waitGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return !state.busy&&!state.dragging&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
   const waitLiveGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return state.dragging&&!state.busy&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
+  async function overlayProof(kind,screenPixels=false){
+    const info=await waitFor(()=>app.evaluate(async({BrowserWindow})=>{
+      const parent=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/shell.html");
+      const display=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/drag-overlay.html");
+      if(!display?.isVisible())return null;
+      const visual=await display.webContents.executeJavaScript(`(()=>{const ghost=document.getElementById("ghost"),target=document.getElementById("target");return {visible:!ghost.hidden,rect:ghost.getBoundingClientRect().toJSON(),target:target.hidden?null:{kind:target.dataset.kind,rect:target.getBoundingClientRect().toJSON()},bridge:Object.keys(window.pharaDragDisplay||{}),shell:typeof window.pharaDesktop};})()`);
+      if(!visual.visible)return null;
+      return {bounds:display.getBounds(),parentBounds:parent.getContentBounds(),parent:display.getParentWindow()===parent,focusable:display.isFocusable(),focused:display.isFocused(),...visual};
+    }));
+    assert.deepEqual(info.bounds,info.parentBounds);assert.equal(info.parent,true);assert.equal(info.focusable,false);assert.equal(info.focused,false);assert.deepEqual(info.bridge,["onPreview"]);assert.equal(info.shell,"undefined");
+    if(kind){
+      if(info.target?.kind!==kind)return await waitFor(async()=>{const result=await app.evaluate(async({BrowserWindow})=>{const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/drag-overlay.html");if(!w?.isVisible())return null;return w.webContents.executeJavaScript("(()=>{const t=document.getElementById('target');return t.hidden?null:{kind:t.dataset.kind,rect:t.getBoundingClientRect().toJSON()};})()");});return result?.kind===kind?result:null;}).then(async()=>overlayProof(kind,screenPixels));
+      if(kind==="insert"){assert.ok(info.target.rect.width<=6&&info.target.rect.height>=18&&info.target.rect.height<=64,"ordinary reorder is only a thin vertical line between siblings, not a tab rectangle");}
+      else {assert.ok(info.target.rect.width>50&&info.target.rect.height>50,"only an actual dock/container conflict may display its occupied region");}
+    }
+    assert.equal(await shell.locator(".tab[data-drag-placeholder]").count(),1,"source slot remains in DOM as an empty placeholder");
+    if(screenPixels&&process.env.GITHUB_ACTIONS==="true"&&process.env.RUNNER_ENVIRONMENT==="github-hosted"&&process.platform==="win32"){
+      const painted=await app.evaluate(async({BrowserWindow,desktopCapturer,screen})=>{
+        const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/drag-overlay.html"),bounds=w.getBounds();
+        const r=await w.webContents.executeJavaScript("document.getElementById('ghost').getBoundingClientRect().toJSON()");
+        const d=screen.getDisplayMatching(bounds),sources=await desktopCapturer.getSources({types:["screen"],thumbnailSize:{width:Math.round(d.size.width*d.scaleFactor),height:Math.round(d.size.height*d.scaleFactor)},fetchWindowIcons:false});
+        const s=sources.find(x=>x.display_id===String(d.id))||sources[0];if(!s||s.thumbnail.isEmpty())return false;
+        const size=s.thumbnail.getSize(),pixels=s.thumbnail.toBitmap();
+        // Inspect only a few pixels of the synthetic fixture's ghost border,
+        // never upload or retain a screen image.
+        const x=(bounds.x+r.x-d.bounds.x)*size.width/d.bounds.width,y=(bounds.y+r.y+r.height/2-d.bounds.y)*size.height/d.bounds.height;
+        for(let dy=-6;dy<=6;dy++)for(let dx=-5;dx<=5;dx++){const px=Math.round(x+dx),py=Math.round(y+dy);if(px<0||py<0||px>=size.width||py>=size.height)continue;const i=(py*size.width+px)*4;const b=pixels[i],g=pixels[i+1],red=pixels[i+2];if(red>190&&g>85&&g<190&&b<125&&red>g+40)return true;}
+        return false;
+      });
+      assert.ok(painted,"actual hosted Windows compositor must paint the orange ghost border over guest pixels");
+      console.log("PASS actual Windows compositor shows passive ghost above native guest");
+    }
+    return info;
+  }
+  async function overlayHidden(){await waitFor(()=>app.evaluate(({BrowserWindow})=>!BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/drag-overlay.html")?.isVisible()));await waitFor(()=>shell.locator(".tab[data-drag-placeholder]").count().then(n=>n===0));}
   const topOrder=geometry=>geometry.groups.find(group=>group.primary).tabs;
   const orderIs=(geometry,order)=>JSON.stringify(topOrder(geometry))===JSON.stringify(order);
   // Wait for the real control to be stable and hit-testable after native resize /
@@ -275,7 +310,7 @@ async function run(){
   try{
     await waitGesture();
     const x=ambiguousGrip.x+ambiguousGrip.width/2+20,y=ambiguousGrip.y+ambiguousGrip.height/2+45;
-    await mouse.move(x,y,{steps:5});await waitLiveGeometry(g=>g.groups.length===2);
+    await mouse.move(x,y,{steps:5});await waitLiveGeometry(g=>g.groups.length===1);await overlayProof("pane");
     await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",button:"none",buttons:0,x:x+2,y});
     await waitFor(()=>shell.evaluate(()=>document.body.dataset.dockCapture==="recovering"));
     assert.equal(await shell.locator("#drop-preview").isVisible(),false);
@@ -295,31 +330,31 @@ async function run(){
   try{
     await waitGesture();
     await mouse.move(cancelGrip.x+cancelGrip.width/2+20,cancelGrip.y+cancelGrip.height/2+45,{steps:5});
-    await waitLiveGeometry(g=>g.groups.length===2);
+    await waitLiveGeometry(g=>g.groups.length===1);await overlayProof("pane");
     await shell.keyboard.press("Escape");
     assert.equal(await shell.evaluate(()=>document.body.dataset.dockCancelReason),"escape");
   }catch(error){console.error("Escape gesture failure",{box:cancelGrip,state:(await readState()).dragging,renderer:JSON.stringify(await pointerDiagnostics())});throw error;}finally{await mouse.up();await cancelOrigin.dispose();}
   await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
   assert.equal(await shell.locator("#drop-preview").isVisible(),false);
   assert.equal(await shell.locator("#title-drag-space").evaluate(element=>getComputedStyle(element).getPropertyValue("-webkit-app-region")),"drag");
-  assert.deepEqual(await durableLayout(),beforeEscape);
+  await overlayHidden();assert.deepEqual(await durableLayout(),beforeEscape);
   console.log("PASS Escape cancels a real held tab gesture without moving or persisting its layout");
   const firstBox=await shell.locator(`#tab-strip [data-tab-id="${firstTab.id}"]`).boundingBox();
-  await drag(topGrip(secondTab.id),firstBox.x+2,firstBox.y+firstBox.height/2,async()=>{const live=await waitLiveGeometry(g=>orderIs(g,[secondTab.id,firstTab.id]));await assertBounds(live);assert.ok(await shell.locator("#drop-preview.insert").isVisible());});
+  await drag(topGrip(secondTab.id),firstBox.x+2,firstBox.y+firstBox.height/2,async()=>{const live=await waitLiveGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));await assertBounds(live);await overlayProof("insert");assert.ok(await shell.locator("#drop-preview.insert").isVisible());});
   await waitGeometry(g=>orderIs(g,[secondTab.id,firstTab.id]));
   // The keyboard/menu reorder path is equally real and must preserve both live pages.
   await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator("#layout-later").click();await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
   async function assertBounds(geometry,pairs=[[firstTab,first],[secondTab,second]]){
-    const viewData=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].contentView.children.filter(v=>v.webContents).map(v=>({id:v.webContents.id,bounds:v.getBounds(),visible:v.getVisible()})));
+    const viewData=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/shell.html").contentView.children.filter(v=>v.webContents).map(v=>({id:v.webContents.id,bounds:v.getBounds(),visible:v.getVisible()})));
     for(const [tab,guest] of pairs){const pane=geometry.panes.find(item=>item.activeTabId===tab.id);const view=viewData.find(item=>item.id===guest.id);assert.ok(view,"existing guest view retained");if(pane){assert.deepEqual(view.bounds,pane.content);assert.equal(view.visible,true);}else assert.equal(view.visible,false);}
   }
   async function dockEdge(edge,tabId=secondTab.id,pairs,releaseToGuest=false){
     const before=await waitGeometry(g=>g.groups.length===1),r=before.panes[0].rect;
     const x=edge==="left"?r.x+12:edge==="right"?r.x+r.width-12:r.x+r.width/2;
     const y=edge==="top"?r.y+12:edge==="bottom"?r.y+r.height-12:r.y+r.height/2;
-    await drag(topGrip(tabId),x,y,async()=>{const live=await waitLiveGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));assert.equal(live.splitters[0].axis,edge==="left"||edge==="right"?"x":"y");await assertBounds(live,pairs);assert.equal(await shell.locator("#drop-preview").isVisible(),false);},edge==="top",releaseToGuest?{tabId,guestId:second.id}:undefined);
+    await drag(topGrip(tabId),x,y,async()=>{const live=await waitLiveGeometry(g=>g.groups.length===1&&g.panes.length===1);assert.deepEqual(live,before);await assertBounds(live,pairs);await overlayProof("pane",edge==="left"&&!releaseToGuest);assert.equal(await shell.locator("#drop-preview").isVisible(),false);},edge==="top",releaseToGuest?{tabId,guestId:second.id}:undefined);
     let after;try{after=await waitGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));}catch(error){const observed=await readState();console.error("Dock commit failure",{edge,dragging:observed.dragging,groups:observed.servers.find(s=>s.id===alphaState.id).geometry.groups.length,error:observed.error,renderer:JSON.stringify(await pointerDiagnostics())});throw error;}
-    const pane=after.panes.find(p=>p.activeTabId===tabId),other=after.panes.find(p=>p!==pane);
+    await overlayHidden();const pane=after.panes.find(p=>p.activeTabId===tabId),other=after.panes.find(p=>p!==pane);
     assert.equal(await shell.locator("#title-drag-space").evaluate(element=>getComputedStyle(element).getPropertyValue("-webkit-app-region")),"drag","native window drag must be restored after tab drop");
     assert.equal(after.splitters[0].ratio,.5);assert.equal(after.splitters[0].axis,edge==="left"||edge==="right"?"x":"y");
     if(edge==="left")assert.ok(pane.rect.x<other.rect.x);if(edge==="right")assert.ok(pane.rect.x>other.rect.x);
@@ -362,10 +397,10 @@ async function run(){
   await shell.locator(`[data-split-id="${split.id}"]`).focus();await shell.keyboard.press("ArrowLeft");
   const keyboardResized=await waitGeometry(g=>g.splitters[0]?.ratio<resized.splitters[0].ratio);await assertBounds(keyboardResized);
   // The layout is not destroyed at a narrow window; it displays just the focused area until there is room again.
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(430,540));
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/shell.html").setContentSize(430,540));
   const compact=await waitGeometry(g=>g.collapsed&&g.groups.length===2&&g.panes.length===1);await assertBounds(compact);
   const narrowChrome=await shell.evaluate(()=>{const r=navigator.windowControlsOverlay?.getTitlebarAreaRect();return {bar:document.querySelector("#toolbar").getBoundingClientRect().right,right:r?r.x+r.width:innerWidth};});assert.ok(narrowChrome.bar<=narrowChrome.right+1,"narrow titlebar must avoid caption controls");
-  await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setContentSize(...size),fullSize);
+  await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/shell.html").setContentSize(...size),fullSize);
   const expanded=await waitGeometry(g=>!g.collapsed&&g.panes.length===2);await assertBounds(expanded);
   // A tab can be returned with its visible handle, or with a drag to the top strip.
   await shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-undock`).click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
@@ -378,7 +413,7 @@ async function run(){
     docked=await dockEdge(edge);await assertBounds(docked);
     const targetPane=docked.panes.find(p=>p.primary),rect=targetPane.content;
     // Drop in the centre of the primary pane to merge the groups (not close either document).
-    await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-select[data-dock-tab]`),rect.x+rect.width/2,rect.y+rect.height/2,async()=>{await waitLiveGeometry(g=>g.groups.length===1);assert.equal(await shell.locator("#drop-preview").isVisible(),false);});
+    await drag(shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-select[data-dock-tab]`),rect.x+rect.width/2,rect.y+rect.height/2,async()=>{const stable=await waitLiveGeometry(g=>g.groups.length===2);await assertBounds(stable);await overlayProof("pane");assert.equal(await shell.locator("#drop-preview").isVisible(),false); });
     await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
   }
   // Keep the ordinary left-edge release test above. This extra gesture

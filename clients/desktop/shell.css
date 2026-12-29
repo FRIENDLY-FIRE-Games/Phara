@@ -27,6 +27,7 @@ body:is(.dock-dragging,.dock-resizing) #title-drag-space { -webkit-app-region:no
 #tab-strip { display:flex;align-items:center;gap:3px;flex:0 1 auto;min-width:28px;max-width:100%;overflow-x:auto;scrollbar-width:thin; }
 .tab { display:flex;align-items:center;flex:0 0 auto;max-width:170px;border:1px solid transparent;border-radius:.42rem;min-width:78px;background:transparent;color:var(--muted); }
 .tab:hover { background:var(--raised);color:var(--ink); }
+.tab[data-drag-placeholder] { opacity:0; }
 .tab.selected { background:var(--accent-soft);color:var(--accent-hover);border-color:transparent; }
 .tab-select:active { cursor:grabbing; }
 .tab-select { border:0;background:transparent;color:inherit;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-inline:8px;flex:1;text-align:left;cursor:grab;touch-action:none;min-height:29px;font-size:.79rem; }

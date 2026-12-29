@@ -56,7 +56,10 @@ try {
   assert.deepEqual((await tabOrder(a)).slice(0, 2), ["table", "board"]);
   const tabSource=await a.locator('[data-tab-id="board"] [data-task-layout]').boundingBox(),tabTarget=await a.locator('[data-tab-id="table"]').boundingBox();
   await a.mouse.move(tabSource.x+tabSource.width/2,tabSource.y+tabSource.height/2);await a.mouse.down();await a.mouse.move(tabTarget.x+tabTarget.width/4,tabTarget.y+tabTarget.height/2,{steps:10});
-  await a.locator('[data-drag-indicator="slot"]').waitFor();await a.mouse.up();
+  const tabLine=a.locator('[data-drag-indicator="line"]');await tabLine.waitFor();const tabLineBounds=await tabLine.boundingBox();
+  assert.ok(tabLineBounds && tabLineBounds.width<=4.1 && tabLineBounds.height>tabLineBounds.width*3,"ordinary tab reorder shows a thin line");
+  assert.ok(Math.abs(tabLineBounds.x+tabLineBounds.width/2-tabTarget.x)<1.5,"line is centered at the left insertion edge");
+  assert.equal(await a.locator('[data-drag-indicator="container"]').count(),0);await a.mouse.up();
   assert.deepEqual((await tabOrder(a)).slice(0, 2), ["board", "table"]);
   await a.locator('[data-task-layout="table"]').focus();
   await a.keyboard.press("Alt+ArrowLeft");
