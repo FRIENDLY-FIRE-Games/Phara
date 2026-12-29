@@ -46,8 +46,12 @@ test("installed acceptance is hosted-only and verifies exact artifact, profile a
  assert.match(trust,/certificate\.ca,false/);assert.match(trust,/DNS:localhost, IP Address:127\.0\.0\.1/);
  assert.match(trust,/if\(attempted\|\|present\(\)\)throw/);
  assert.match(trust,/raw\.equals\(certificate\.raw\)/);
- assert.match(trust,/invoke\(certutil,\['-f','-user','-Silent','-addstore','Root',certPath\]/);
- assert.match(trust,/if\(present\(\)\)invoke\(certutil,\['-f','-user','-Silent','-delstore','Root',thumb\]/);
+ assert.match(trust,/\$store\.Add\(\$certificate\)/);
+ assert.match(trust,/\$store\.Remove\(\$matches\[0\]\)/);
+ assert.match(trust,/ReadWrite, OpenExistingOnly/);assert.match(trust,/GetCertContentType\(\$der\)/);
+ assert.match(trust,/PHARA_FIXTURE_CERT_DER/);assert.match(trust,/GITHUB_ACTIONS/);
+ assert.match(trust,/if\(result==='preexisting'\)\{attempted=false/);
+ assert.doesNotMatch(trust,/certutil\.exe|RunAs|\bForce\b/);
  assert.match(trust,/if\(present\(\)\)throw Error\('fixture certificate remains after cleanup'\)/);
  assert.doesNotMatch(trust,/LocalMachine|CERT_SYSTEM_STORE_LOCAL_MACHINE|ignore-certificate-errors|NODE_TLS_REJECT_UNAUTHORIZED/);
  assert.match(emulator,/test -r \/dev\/kvm && test -w \/dev\/kvm/);assert.match(emulator,/ro\.kernel\.qemu/);assert.match(emulator,/test "\$\(adb devices/);assert.match(emulator,/installed\.apk/);
@@ -74,4 +78,23 @@ test("native acceptance fixture edits trigger release catalog policy and mocked 
  const trigger=workflow.slice(workflow.indexOf("  pull_request:"),workflow.indexOf("concurrency:"));
  for(const fixture of ["clients/desktop/api-only-smoke.cjs","clients/desktop/fixture-windows-trust.cjs","clients/desktop/fixture-windows-trust.test.cjs","clients/android/rehearsal-device-smoke.py","clients/android/rehearsal-emulator.sh"]) assert.ok(trigger.includes("'"+fixture+"'"),fixture);
  assert.match(job("test-catalog","prepare"),/node --test[^\n]*clients\/desktop\/fixture-windows-trust\.test\.cjs/);
+});
+
+test("PR-only exact Windows installed acceptance reuses ephemeral package and normal TLS without publication",()=>{
+ const ci=read(".github/workflows/native-windows-ci.yml"),step=ci.slice(ci.indexOf("      - name: Install exact bundled Windows PR rehearsal package"));
+ assert.match(step,/github.event_name == 'pull_request'/);assert.match(step,/head.ref == 'test\/windows-installed-bundled-rehearsal'/);assert.match(step,/head.repo.full_name == github.repository/);assert.match(step,/runner.environment == 'github-hosted'/);
+ const build=ci.slice(ci.indexOf("      - name: Assemble test-only Windows installer"),ci.indexOf("      - name: Install exact bundled Windows PR rehearsal package"));
+ assert.match(build,/generateKeyPairSync\('rsa',\{modulusLength:2048\}\)\.publicKey\.export/);assert.match(build,/PHARA_BUNDLED_UI = '1'/);
+ assert.match(step,/RUNNER_ENVIRONMENT -ne 'github-hosted'/);assert.match(step,/PHARA_BUNDLED_UI: '1'/);
+ const win=job("windows","android-build"),begin="          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted'";
+ const releaseCore=win.slice(win.indexOf(begin),win.indexOf("      - id: upload"));
+ assert.ok(releaseCore.includes("Starting exact silent NSIS installer"));
+ const normalize=source=>source.replace(/          Write-Host 'Installed bundle identity verified;[^\n]*\n(?:          npm --prefix deploy\/load ci[^\n]*\n          if \(\$LASTEXITCODE[^\n]*\n|          if \(!\(Test-Path[^\n]*\n)/,"");
+ assert.equal(normalize(step.slice(step.indexOf(begin))),normalize(releaseCore));
+ assert.doesNotMatch(step,/secrets\.|environment:|upload-artifact|publish|--ignore-certificate-errors|NODE_TLS_REJECT_UNAUTHORIZED|LocalMachine/);
+ const smoke=read("clients/desktop/api-only-smoke.cjs");
+ assert.match(smoke,/args:packagedPath\?\[`--user-data-dir=\$\{profile\}`\]:\[harness\]/);
+ assert.match(smoke,/NODE_EXTRA_CA_CERTS:cert/);
+ assert.doesNotMatch(smoke,/--ignore-certificate-errors|NODE_TLS_REJECT_UNAUTHORIZED/);
+
 });
