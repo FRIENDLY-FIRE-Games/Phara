@@ -31,6 +31,7 @@ import {setupChatPreferences} from "./chat-preferences-settings.js";
 import { setupClientUpdates } from "./client-updates.js";
 import { setupSettingsPages } from "./settings-pages.js";
 import {setupPanelLayoutReset} from "./panel-layout-reset.js";
+import {setupNavigationCacheSettings} from "./navigation-cache-settings.js";
 import {setupCurrentSessionSettings} from "./current-session-settings.js";
 import { setupSidebarLayout } from "./sidebar-layout.js";
 import { setupNativeShell } from "./native-shell.js";
@@ -150,7 +151,7 @@ function show(view: HTMLElement) {
     settingsPages.clear();
     shortcutSettings.clear();voicePreferences.clear();inboxPreference.clear();personalCLI.clear();chatPreferences.clear();
     profileIdentity.clear();profileDetails.clear();
-    sidebarLayout.clear();panelLayoutReset.clear();
+    sidebarLayout.clear();panelLayoutReset.clear();navigationCacheSettings.clear();
     workspace.identity("");workspace.space();
     workspace.setAdmin(false);
     spaceNavigation.clear();
@@ -310,7 +311,14 @@ const chatPreferences=setupChatPreferences(accountPanels.chat,()=>verifiedSessio
 });
 const callDevices=setupCallDeviceSettings(accountPanels.devices,()=>undefined);
 const currentSessionSettings=setupCurrentSessionSettings(accountPanels.security,()=>verifiedSession&&!account.hidden?confirmedAccount:undefined,()=>void revalidateSession());
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="appearance")panelLayoutReset.cancelTransfer();if(panel==="profile")profileDetails.clear();if(panel==="security")currentSessionSettings.clear();if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{profileDetails.clear();if(account.dataset.activeView==="profile"&&verifiedSession)void profileDetails.open();currentSessionSettings.clear();voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();},onSelect:panel=>{if(panel!=="profile")profileDetails.clear();if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security"){personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance"){settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();}if(panel==="profile"){profileIdentity.open();void profileDetails.open();}else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else {personalCLI.open();currentSessionSettings.open();}}});
+function navigationCacheTarget(){
+ if(!verifiedSession||account.hidden||!confirmedAccount||restoringWorkspace||pendingSpaceDocumentRestore||spaceView?.selected&&!spaceView.loaded&&!spaceView.settings)return;
+ const authority=spaceView&&mountedAuthority(spaceView),view=account.dataset.activeView as View;
+ if(rememberedSpaceView(view)&&!authority)return;
+ return {scope:{accountId:confirmedAccount,origin:location.origin,epoch:sessionEpoch},current:authority?Number(authority.space):undefined};
+}
+const navigationCacheSettings=setupNavigationCacheSettings(accountPanels.cache,{count:()=>{const target=navigationCacheTarget();return target&&spaceViewMemory.inactiveCount(target.scope,target.current);},clearInactive:()=>{const target=navigationCacheTarget();return target&&spaceViewMemory.clearInactive(target.scope,target.current);}});
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="cache")navigationCacheSettings.clear();if(panel==="appearance")panelLayoutReset.cancelTransfer();if(panel==="profile")profileDetails.clear();if(panel==="security")currentSessionSettings.clear();if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{profileDetails.clear();if(account.dataset.activeView==="profile"&&verifiedSession)void profileDetails.open();currentSessionSettings.clear();voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();navigationCacheSettings.clear();},onSelect:panel=>{if(panel!=="cache")navigationCacheSettings.clear();if(panel!=="profile")profileDetails.clear();if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security"){personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance"){settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();}if(panel==="profile"){profileIdentity.open();void profileDetails.open();}else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else if(panel==="cache")navigationCacheSettings.open();else {personalCLI.open();currentSessionSettings.open();}}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const panelLayoutActor=()=>verifiedSession&&!account.hidden&&account.dataset.activeView!=="launcher"&&account.dataset.activeView!=="system-console"?confirmedAccount:undefined;
@@ -481,7 +489,7 @@ function rememberWorkspace() {
 window.addEventListener("focus", () => void revalidateSession());
 window.addEventListener("online", () => { if (!bootShell.hidden) void start(); else void revalidateSession(); });
 window.addEventListener("pagehide", event => {
-  profileDetails.clear();mountedRefresh.cancel();cancelSessionChecks();rememberWorkspace();spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
+  profileDetails.clear();navigationCacheSettings.clear();mountedRefresh.cancel();cancelSessionChecks();rememberWorkspace();spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
   // BFCache retains a live DOM. Never flash the prior user's private view on
   // a back/forward navigation before the cookie is validated again.
   if (event.persisted && verifiedSession) { account.hidden = true; bootShell.hidden = false; }

@@ -101,16 +101,33 @@ exit 0
 MOCK
 # The capacity policy is tested synthetically on both Linux and MSYS; the
 # production helper still reads the real kernel MemAvailable and fails closed.
-export MOCK_REAL_AWK=$(command -v awk)
+export MOCK_REAL_AWK=$(command -v awk) MOCK_MEMORY_WAIT_LOG="$work/memory-waits"
+: > "$MOCK_MEMORY_WAIT_LOG"
 cat > "$work/bin/awk" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $# == 2 && $1 == '/^MemAvailable:/{print $2}' && $2 == /proc/meminfo ]]; then
   if [[ ${MOCK_MISSING_MEMORY:-0} == 1 ]]; then exit 0; fi
-  if [[ ${MOCK_LOW_MEMORY:-0} == 1 ]]; then echo 524288; else echo 1048576; fi
+  if [[ ${MOCK_LOW_MEMORY:-0} == 1 ]]; then echo 524288; exit 0; fi
+  if grep -Eq '^image load|^verified-image-stage$' "$MOCK_LOG"; then
+    case ${MOCK_POST_IMAGE_MEMORY:-} in
+      permanent) echo 786431; exit 0;;
+      transient|drop-at-gate)
+        if [[ $(wc -l < "$MOCK_MEMORY_WAIT_LOG") -lt 2 ]] || { [[ $MOCK_POST_IMAGE_MEMORY == drop-at-gate ]] && grep -q 'run .*migrate scope' "$MOCK_LOG"; }; then echo 786431; else echo 786432; fi
+        exit 0;;
+    esac
+  fi
+  echo 1048576
 else exec "$MOCK_REAL_AWK" "$@";fi
 MOCK
-chmod +x "$work/bin/docker" "$work/bin/curl" "$work/bin/flock" "$work/bin/awk"
+cat > "$work/bin/sleep" <<'MOCK'
+#!/usr/bin/env bash
+# Count the exact bounded wait without sleeping or changing host memory.
+set -euo pipefail
+[[ $# == 1 && $1 == 5 ]]
+printf '%s\n' "$1" >> "$MOCK_MEMORY_WAIT_LOG"
+MOCK
+chmod +x "$work/bin/docker" "$work/bin/curl" "$work/bin/flock" "$work/bin/awk" "$work/bin/sleep"
 # MSYS lacks Linux permission emulation and python3 name on some Windows hosts;
 # only fixtures use this optional metadata shim, never the deployed scripts.
 if [[ ${MSYSTEM:-} == MINGW* || $(uname -s) == MINGW* || $(uname -s) == MSYS* ]]; then
@@ -149,8 +166,15 @@ stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml com
  # The actual independent cleanup helper has its own synthetic Docker tests.
  # This recorder verifies invocation happens only after the deployment commit.
  cat > "$root/$name/deploy/prune-phara-images.py" <<'MOCK'
-import os,sys
+import hashlib,os,sys
 from pathlib import Path
+if sys.argv[1]=='ensure-local':
+    assert len(sys.argv)==5
+    stage,commit,digest=sys.argv[2:]
+    assert hashlib.sha256((Path(stage)/'phara-deploy-identities.json').read_bytes()).hexdigest()==digest
+    assert len(commit)==64
+    with open(os.environ['MOCK_LOG'],'a') as log: log.write('verified-image-stage\n')
+    sys.exit(0)
 commit=sys.argv[1]
 assert f'PHARA_IMAGE=phara:{commit}' in Path('.env').read_text().splitlines()
 assert Path('compose.yaml').is_file() and Path('.messenger.release').read_text().strip()==f'phara:{commit}'
@@ -274,8 +298,45 @@ if bash blocked-receipt/deploy/vps.sh "$root/blocked-receipt" "$sha2" "$(sha256s
 if MOCK_BACKUP_FAIL=1 bash blocked-backup/deploy/vps.sh "$root/blocked-backup" "$sha2"; then exit 1; fi
 ! grep -Eq 'stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
 [[ $(<.messenger.release) == "phara:$sha1" && $(<.cleanup-observed) == "$sha1" ]]
-: > "$MOCK_LOG";stage enabled
-bash enabled/deploy/vps.sh "$root/enabled" "$sha2"
+# The pre-load floor passes, but import temporarily reduces memory. Permanent
+# low memory exhausts the fixed wait with no service changes or recovery call.
+: > "$MOCK_LOG";: > "$MOCK_MEMORY_WAIT_LOG";stage post-image-low
+cp .env "$work/pre-wait.env";touch post-image-low/phara-backup-image.tar.gz
+if MOCK_POST_IMAGE_MEMORY=permanent bash post-image-low/deploy/vps.sh "$root/post-image-low" "$sha2"; then exit 1; fi
+grep -q '^image load .*phara-image.tar.gz' "$MOCK_LOG";grep -q '^image load .*phara-backup-image.tar.gz' "$MOCK_LOG"
+[[ $(wc -l < "$MOCK_MEMORY_WAIT_LOG") -eq 48 ]]
+! grep -Eq ' up | stop | run ' "$MOCK_LOG"
+cmp -s .env "$work/pre-wait.env"
+[[ $(<.messenger.release) == "phara:$sha1" && $(<.cleanup-observed) == "$sha1" ]]
+# A second drop during the scope check cannot bypass the actual backup gate.
+: > "$MOCK_LOG";: > "$MOCK_MEMORY_WAIT_LOG";stage post-image-drop
+if MOCK_POST_IMAGE_MEMORY=drop-at-gate bash post-image-drop/deploy/vps.sh "$root/post-image-drop" "$sha2"; then exit 1; fi
+[[ $(wc -l < "$MOCK_MEMORY_WAIT_LOG") -eq 2 ]]
+grep -q 'run .*migrate scope' "$MOCK_LOG"
+! grep -Eq 'run .*messenger.*backup status|stop app platform messenger|run .*messenger-migrate' "$MOCK_LOG"
+cmp -s .env "$work/pre-wait.env"
+[[ $(<.messenger.release) == "phara:$sha1" && $(<.cleanup-observed) == "$sha1" ]]
+# The exact verified-image route is delegated to the separate receipt verifier
+# fixture (its real verifier has independent tests); then recovery passes at
+# the unchanged threshold and status is still required before stopping.
+: > "$MOCK_LOG";: > "$MOCK_MEMORY_WAIT_LOG";stage enabled
+printf '{"fixture":"verified-image-route"}\n' > enabled/phara-deploy-identities.json
+cp "$repo/deploy/verify-deploy-images.py" enabled/deploy/verify-deploy-images.py
+touch enabled/phara-backup-image.tar.gz
+receipt=$(sha256sum enabled/phara-deploy-identities.json | cut -d' ' -f1)
+MOCK_POST_IMAGE_MEMORY=transient bash enabled/deploy/vps.sh "$root/enabled" "$sha2" "$receipt"
+[[ $(wc -l < "$MOCK_MEMORY_WAIT_LOG") -eq 2 ]]
+grep -q '^verified-image-stage$' "$MOCK_LOG"
+! grep -q '^image load' "$MOCK_LOG"
+python3 -I - <<'PY'
+import os
+from pathlib import Path
+lines=Path(os.environ['MOCK_LOG']).read_text().splitlines()
+verified=lines.index('verified-image-stage')
+status=next(i for i,s in enumerate(lines) if 'run ' in s and 'messenger-backup status' in s)
+stop=next(i for i,s in enumerate(lines) if 'stop app platform messenger' in s)
+assert verified < status < stop
+PY
 grep -q 'up .*postgres messenger-postgres' "$MOCK_LOG";grep -q 'stop app platform messenger' "$MOCK_LOG";grep -q 'run .*messenger-migrate' "$MOCK_LOG";grep -q 'up .*app platform messenger' "$MOCK_LOG";grep -q 'no-recreate caddy' "$MOCK_LOG"
 [[ $(<.messenger.release) == "phara:$sha2" && $(<.messenger.enabled) == text-v1 ]]
 [[ $(<.cleanup-observed) == "$sha2" ]]
