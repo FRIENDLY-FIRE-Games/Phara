@@ -3,6 +3,14 @@
         format filter {
             wrap json
             fields {
+                # Explicitly redact session/authorization headers in global
+                # runtime/error logs as well as normal access logging. Do not
+                # rely on the access-log credential defaults alone.
+                request>headers>Cookie delete
+                request>headers>Authorization delete
+                request>headers>Proxy-Authorization delete
+                resp_headers>Set-Cookie delete
+                response>headers>Set-Cookie delete
                 request>headers>X-Phara-Capability delete
                 request>headers>X-Phara-Gateway-Key delete
                 request>headers>X-Forwarded-Uri delete
