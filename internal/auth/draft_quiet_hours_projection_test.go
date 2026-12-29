@@ -158,6 +158,7 @@ func testDraftQuietProjection(t *testing.T, ctx context.Context, db *pgxpool.Poo
 		return b
 	}
 	send := func(raw []byte, auth, path string, want int) draftQuietProjection {
+		t.Helper()
 		req := httptest.NewRequest("POST", path, bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
 		if auth != "" {
@@ -205,7 +206,7 @@ func testDraftQuietProjection(t *testing.T, ctx context.Context, db *pgxpool.Poo
 	send(body(issue(recipientCookie, platform.RandomID()), recipient), service, draftQuietProjectionRoute, 401)
 	send(body(rt, recipient), service, draftQuietProjectionRoute+"?account=2", 400)
 	send([]byte(`{"recipientTicket":"x","recipient":1,"recipient":2,"nonce":"x"}`), service, draftQuietProjectionRoute, 400)
-	if _, e = db.Exec(ctx, `UPDATE phara_web_sessions SET platform_session_epoch=platform_session_epoch+1 WHERE token_hash=$1`, hashToken(recipientCookie)); e != nil {
+	if _, e = db.Exec(ctx, `UPDATE phara_web_sessions SET expires_at=expires_at+interval '1 minute' WHERE token_hash=$1`, hashToken(recipientCookie)); e != nil {
 		t.Fatal(e)
 	}
 	send(body(rt, recipient), service, draftQuietProjectionRoute, 401)
