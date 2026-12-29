@@ -1,0 +1,47 @@
+name: Phara focused Board ordinary startup acceptance
+
+on:
+  push:
+    branches:
+      - 'dev-check/board-startup/**'
+permissions:
+  contents: read
+concurrency:
+  group: phara-focused-board-startup-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  focused-board-startup:
+    if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/heads/dev-check/board-startup/') &&
+      github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require ephemeral GitHub-hosted runner
+        if: runner.environment != 'github-hosted'
+        run: exit 1
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          check-latest: false
+      - name: Verify exact candidate and build ordinary web assets from lockfile
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          npm ci --prefix web --ignore-scripts --no-audit --no-fund
+          npm run build --prefix web
+          docker pull postgres:17.12@sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934
+          docker pull golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+      - name: Actual ordinary executable schema67 OFF and synthetic explicit startup admission
+        shell: bash
+        run: bash internal/visualboard/sql/run-board-startup-gate.sh
