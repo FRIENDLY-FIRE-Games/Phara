@@ -1,0 +1,12 @@
+{
+    admin off
+    auto_https disable_redirects
+    servers :443 {
+        protocols h1 h2
+    }
+}
+https://app.fixture.invalid {
+    tls /fixture/app.crt /fixture/app.key
+    respond /probe "{http.request.remote.host}" 200
+    respond 404
+}

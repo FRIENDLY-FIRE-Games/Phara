@@ -1,0 +1,16 @@
+# TEST ONLY: actual Caddy named volumes retained across front relocation.
+services:
+  gateway:
+    user: "0:0"
+    environment:
+      XDG_DATA_HOME: /data
+      XDG_CONFIG_HOME: /config
+    volumes:
+      - gateway-data:/data
+      - gateway-config:/config
+  probe:
+    volumes:
+      - ${PHARA_INGRESS_FIXTURE:?fixture required}/baseline-probe.mjs:/fixture/baseline-probe.mjs:ro
+volumes:
+  gateway-data: {}
+  gateway-config: {}

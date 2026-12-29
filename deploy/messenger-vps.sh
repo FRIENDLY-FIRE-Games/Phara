@@ -3,6 +3,12 @@
 # Neither an unset marker nor a new application release enables this service.
 
 messenger_fail() { printf '%s\n' "$1" >&2; exit 1; }
+# Staged and installed as one explicit deployment artifact; missing or linked
+# guard must fail closed instead of silently enabling an older update path.
+voice_pilot_guard_path="$(dirname -- "${BASH_SOURCE[0]}")/voice-pilot-guard.sh"
+[[ -f "$voice_pilot_guard_path" && ! -L "$voice_pilot_guard_path" ]] || messenger_fail 'Missing reviewed voice pilot deployment interlock.'
+source "$voice_pilot_guard_path"
+unset voice_pilot_guard_path
 messenger_private_file() {
   [[ -f "$1" && ! -L "$1" && $(stat -c '%u:%a' -- "$1") == "$(id -u):600" ]]
 }
@@ -25,7 +31,7 @@ messenger_mode() {
   else MESSENGER_MODE=disabled
   fi
 }
-messenger_files=(compose.messenger.yaml deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
+messenger_files=(compose.messenger.yaml deploy/voice-pilot-guard.sh deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
 # Values are deliberately restricted to literal formats; never source this file,
 # accept custom Compose keys, interpolate shell variables, or print a secret.
 messenger_env_scope() {
@@ -377,7 +383,7 @@ messenger_cli() {
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
   [[ -f .env && -f compose.yaml ]] || messenger_fail 'Deploy the base workspace first.'
   exec 9>.deploy.lock
-  if [[ "$action" == backup-* ]]; then flock -w 120 9; else flock -n 9; fi
+  if [[ "$action" == backup-* ]]; then flock -w 120 9; else flock -n 9; voice_pilot_require_inactive || exit 1; fi
   messenger_private_file .messenger.release || messenger_fail 'Deploy the reviewed messenger-capable main first.'
   image=$(sed -nE 's/^PHARA_IMAGE=(phara:([0-9a-f]{40}|[0-9a-f]{64}))$/\1/p' .env)
   [[ "$image" =~ ^phara:([0-9a-f]{40}|[0-9a-f]{64})$ && "$image" == "$(<.messenger.release)" ]] || messenger_fail 'The active image and messenger deployment files differ.'
