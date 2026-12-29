@@ -9,6 +9,9 @@ on:
       - 'docs/drafts-notification-quiet-hours.sql'
       - 'internal/auth/draft_notification_quiet_hours_test.go'
       - 'internal/auth/draft_quiet_hours_projection_test.go'
+      - 'internal/auth/draft_quiet_dispatch*_test.go'
+      - 'internal/messenger/quiet_hours_dispatch_*.go'
+      - 'internal/messenger/voice_social_http.go'
 
 permissions:
   contents: read
@@ -62,12 +65,14 @@ jobs:
           (( port >= 1024 && port <= 65535 ))
           export DATABASE_URL="postgres://phara:fixture@127.0.0.1:$port/$fixture_db?sslmode=disable"
           export PHARA_TEST_QUIET_HOURS_DRAFT_URL="$DATABASE_URL"
+          docker exec "$container" createdb -U phara phara_quiet_dispatch_fixture
+          export PHARA_TEST_QUIET_DISPATCH_URL="postgres://phara:fixture@127.0.0.1:$port/phara_quiet_dispatch_fixture?sslmode=disable"
           export PHARA_AUTH_KEY="$(printf '%032d' 0 | base64 -w0)" # synthetic fixture only
           go_image='golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e'
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
-            -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TEST_QUIET_HOURS_DRAFT_URL \
-            "$go_image" sh -ec 'go run ./cmd/phara migrate && go test ./internal/auth -run "^TestDraftQuietHours(WallClockAndPolicy|StrictRequestUnregistered|Postgres)$" -count=1 -v' \
+            -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TEST_QUIET_HOURS_DRAFT_URL -e PHARA_TEST_QUIET_DISPATCH_URL \
+            "$go_image" sh -ec 'go run ./cmd/phara migrate && go test -tags phara_quiet_hours_fixture ./internal/auth -run "^TestDraftQuietHours(WallClockAndPolicy|StrictRequestUnregistered|Postgres)$" -count=1 -v' \
             | tee "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           for test in TestDraftQuietHoursWallClockAndPolicy TestDraftQuietHoursStrictRequestUnregistered TestDraftQuietHoursPostgres; do
             grep -Fq -- "--- PASS: $test (" "$RUNNER_TEMP/phara-quiet-hours-draft.log"
@@ -75,3 +80,5 @@ jobs:
           grep -Fq 'concurrent own-preference CAS: exactly one committed write and one stale conflict' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           grep -Fq 'admin default CAS: two genuine MFA sessions, one commit and one conflict, nonadmin and mandatory denied, metadata-only audit atomic' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           grep -Fq 'recipient projection: actual service auth, signed scoped current session, fresh locked policy versions, minimal decision, wrong scope/recipient/revoked denied' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          grep -Fq 'restricted platform-like identity role denies account row lock; no grants widened' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          grep -Fq 'actual quiet dispatch HTTP/WS: clear + duplicate, reservation denial, dispatch policy race, timeout/malformed, post-projection session revoke, identical sender response and unread unchanged' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
