@@ -1,0 +1,68 @@
+name: Phara focused quiet ordinary startup integration
+
+# Explicit opt-in only: no PR, main, release, or dispatch trigger.
+on:
+  push:
+    branches:
+      - 'dev-check/quiet-startup/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-focused-quiet-startup-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  quiet-startup-integration:
+    if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/heads/dev-check/quiet-startup/') &&
+      github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Actual ordinary startup, protected owner route and synthetic WS
+        timeout-minutes: 6
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          PHARA_LOCAL_SYNTHETIC: '1'
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(uname -s)" = Linux
+          test -z "${DOCKER_HOST:-}" || test "$DOCKER_HOST" = unix:///var/run/docker.sock
+          docker context inspect default --format '{{.Endpoints.docker.Host}}' | grep -Fx unix:///var/run/docker.sock
+          fixture_db=phara_quiet_startup_fixture
+          container=''
+          cleanup(){ if [[ "$container" =~ ^[0-9a-f]{64}$ ]];then docker rm -f "$container" >/dev/null;fi; }
+          trap cleanup EXIT
+          container="$(docker run -d --rm --label phara.synthetic=quiet-ordinary-startup \
+            --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=512m \
+            -e POSTGRES_DB="$fixture_db" -e POSTGRES_USER=phara -e POSTGRES_PASSWORD=fixture \
+            -p 127.0.0.1::5432 postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57)"
+          [[ "$container" =~ ^[0-9a-f]{64}$ ]]
+          for attempt in {1..30}; do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -U phara -d "$fixture_db" >/dev/null;then break;fi
+            sleep 1
+          done
+          docker exec "$container" pg_isready -h 127.0.0.1 -U phara -d "$fixture_db"
+          binding="$(docker inspect --format '{{with index .NetworkSettings.Ports "5432/tcp"}}{{(index . 0).HostIp}}:{{(index . 0).HostPort}}{{end}}' "$container")"
+          [[ "$binding" =~ ^127\.0\.0\.1:([1-9][0-9]{3,4})$ ]]
+          port="${BASH_REMATCH[1]}"
+          (( port >= 1024 && port <= 65535 ))
+          export PHARA_TEST_QUIET_STARTUP_URL="postgres://phara:fixture@127.0.0.1:$port/$fixture_db?sslmode=disable"
+          go_image='golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e'
+          docker run --rm --network host -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+            -e RUNNER_ENVIRONMENT=github-hosted -e PHARA_LOCAL_SYNTHETIC=1 -e PHARA_TEST_QUIET_STARTUP_URL \
+            "$go_image" sh -ec 'go test ./cmd/phara -run "^TestQuietReviewStartupOrdinaryBuildIsInert$" -count=1 -v && go test -tags phara_quiet_hours_fixture ./cmd/phara -run "^TestDraftQuietOrdinaryStartupIntegration$" -count=1 -timeout 90s -v' | tee "$RUNNER_TEMP/phara-quiet-startup-result.log"
+          grep -Fq -- '--- PASS: TestQuietReviewStartupOrdinaryBuildIsInert (' "$RUNNER_TEMP/phara-quiet-startup-result.log"
+          grep -Fq -- '--- PASS: TestDraftQuietOrdinaryStartupIntegration (' "$RUNNER_TEMP/phara-quiet-startup-result.log"
+          grep -Fq 'actual ordinary startup fixture: OFF endpoints denied, old schema opt-in refuses startup, current admin MFA and role ABA denied, generation-write failure rolls back exact policy/proof, genuine fresh action commits generation, old/current-quiet/revoked recipient WS activity denied, schema67 unchanged' "$RUNNER_TEMP/phara-quiet-startup-result.log"

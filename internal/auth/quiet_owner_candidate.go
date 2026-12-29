@@ -161,7 +161,17 @@ func draftQuietIntentParse(raw []byte) (draftMandatoryQuietIntent, error) {
 	return intent, nil
 }
 
+// The optional trusted fence is a same-owner-transaction write selected only
+// by internal reviewed code, not browser input. It must not perform network
+// I/O or emit an event; a failure rolls back policy, proof, OTP and audit.
+// No normal production registration or fence caller exists in this draft.
+type quietOwnerCommitFence func(context.Context, pgx.Tx, int64) error
+
 func (s *Service) draftQuietStepUpHandler(apply bool) http.HandlerFunc {
+	return s.draftQuietStepUpHandlerWithFence(apply, nil)
+}
+
+func (s *Service) draftQuietStepUpHandlerWithFence(apply bool, fence quietOwnerCommitFence) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), freshOwnerWorkTimeout)
 		defer cancel()
@@ -297,6 +307,9 @@ func (s *Service) draftQuietStepUpHandler(apply bool) http.HandlerFunc {
 					if changed.RowsAffected() != 1 {
 						return draftQuietConflict
 					}
+					if fence != nil {
+						return fence(ctx, tx, intent.ExpectedVersion+1)
+					}
 					return nil
 				}}, nil
 			})
@@ -346,6 +359,7 @@ func (s *Service) draftQuietStepUpHandler(apply bool) http.HandlerFunc {
 type quietOwnerGate struct {
 	enabled     bool
 	exactSchema int
+	commitFence quietOwnerCommitFence
 }
 
 var errQuietOwnerUnavailable = errors.New("quiet owner migration/owner unavailable")
@@ -394,7 +408,7 @@ func (s *Service) quietOwnerCandidate(ctx context.Context, gate quietOwnerGate) 
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+draftQuietStepPrepare, s.sameOrigin(s.draftQuietStepUpHandler(false)))
-	mux.HandleFunc("POST "+draftQuietStepApply, s.sameOrigin(s.draftQuietStepUpHandler(true)))
+	mux.HandleFunc("POST "+draftQuietStepApply, s.sameOrigin(s.draftQuietStepUpHandlerWithFence(true, gate.commitFence)))
 	mux.HandleFunc("GET "+draftQuietAdminRoute, s.quietOwnerReadPolicy)
 	return mux, nil
 }

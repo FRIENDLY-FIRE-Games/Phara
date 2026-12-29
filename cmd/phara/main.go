@@ -106,6 +106,12 @@ func run(ctx context.Context, args []string) error {
 		accounts.EnableProfileDetails()
 	}
 	accounts.Register(handler)
+	// Review-only hook: in ordinary builds this is an inert no-op, with no
+	// configuration/route. Explicit synthetic tagged startup can exercise
+	// the same normal server assembly, and must fail before listening.
+	if err := registerQuietReviewStartup(ctx, accounts, handler); err != nil {
+		return fmt.Errorf("start Phara quiet review: %w", err)
+	}
 	accounts.RegisterClientReleases(handler, os.DirFS(envOr("PHARA_CLIENT_RELEASE_DIR", "client-releases")))
 	accounts.RegisterDocumentImages(handler, documentImages)
 	attachmentLimit, err := strconv.ParseInt(envOr("PHARA_TASK_ATTACHMENT_MAX_BYTES", "26214400"), 10, 64)
