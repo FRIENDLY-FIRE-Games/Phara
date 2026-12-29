@@ -6,18 +6,11 @@ import { documentMentionExtensions } from "./document-person-mentions.js";
 import { richEditorExtensions, type RichEditorActions } from "./rich-editor.js";
 import { editorMediaExtensions, internalLinkPattern } from "./editor-media.js";
 
-export type DocumentLink = { spaceId: number; documentId: number };
-export type MentionLocation = { position: number; version: number; syncRevision?: number };
+import type {DocumentLink, MentionLocation} from "./document-link.js";
+export {documentHref, type DocumentLink, type MentionLocation} from "./document-link.js";
 export type DocumentLocation = DocumentLink & { mention?: MentionLocation };
 
 export const internalDocumentHref = internalLinkPattern;
-
-export function documentHref(link: DocumentLink, mention?: MentionLocation) {
-  const base = `/?space=${link.spaceId}&document=${link.documentId}`;
-  if (!mention) return base;
-  const href = `${base}&mention=${mention.position}&version=${mention.version}`;
-  return mention.syncRevision ? `${href}&revision=${mention.syncRevision}` : href;
-}
 
 export function spaceLocation(): number | undefined {
   const id = parseInteger(new URLSearchParams(location.search).get("space"));

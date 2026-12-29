@@ -1,3 +1,4 @@
+import { setupUniversalDrag, type DragTarget } from "./universal-drag.js";
 import { setupTaskDock, normalizeTaskDock, moveTaskTab, taskGroups, type TaskDockLayout, type TaskGroup, type Placement } from "./task-dock.js";
 export type TaskWorkspaceTab = { id: string; label: string; icon: string; defaultVisible?: boolean };
 type Preferences = { order: string[]; closed: string[]; dock?:TaskDockLayout };
@@ -26,20 +27,20 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void, onLayout:
   let preferences = stored();
   let context: Context = { activeId: "table", visible: false, disabled: false };
   let signature = "";
-  let dragId: string | undefined;
+
   let visible: string[] = [];
   let available: string[] = [];
   let active = "table";
   let layout:TaskDockLayout|undefined,layoutVisible="",shown:string[]=["table"],collapsed=false;
-  const dock=setupTaskDock((tab,group,placement,index)=>dockMove(tab,group,placement,index),()=>{preferences.dock=layout;save();},onLayout);
+  const dock=setupTaskDock(()=>{preferences.dock=layout;save();},onLayout);
   function dockMove(id:string,group:string,placement:Placement,index:number){
-    if(!layout||context.disabled||!canChange())return;
+    if(!layout||context.disabled||!canChange())return false;
     const source=taskGroups(layout.root).find(g=>g.tabs.includes(id));const sameGroup=placement==="center"&&source?.id===group;
-    const updated=moveTaskTab(layout,id,group,placement,index);if(!updated||(placement!=="center"&&!dock.fits(updated)))return;
+    const updated=moveTaskTab(layout,id,group,placement,index);if(!updated||(placement!=="center"&&!dock.fits(updated)))return false;
     layout=updated;preferences.dock=layout;
     preferences.order=taskGroups(layout.root).flatMap(g=>g.tabs).concat(preferences.order.filter(tab=>!visible.includes(tab)));
     if(sameGroup&&source){const current=taskGroups(layout.root).find(g=>g.id===source.id);if(current)current.activeTabId=source.activeTabId;}
-    save();signature="";dock.invalidate();closeMenu();if(sameGroup)onLayout();else onSelect(id);
+    save();signature="";dock.invalidate();closeMenu();if(sameGroup)onLayout();else onSelect(id);return true;
   }
 
   const button = (label: string, text?: string) => {
@@ -108,10 +109,10 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void, onLayout:
       item.className = "task-workspace-tab";
       item.dataset.tabId = tabId;
       item.toggleAttribute("data-active", group.activeTabId === tabId && !context.suppressActive);
-      item.draggable = !context.disabled;
+      item.draggable = false;
       item.dataset.dockTab=tabId;
       const select = button(tab.label);
-      select.dataset.taskLayout = tabId;
+      select.dataset.taskLayout = tabId;select.dataset.dragHandle="";
       select.setAttribute("aria-pressed", String(group.activeTabId === tabId && !context.suppressActive));
       select.disabled = context.disabled;
       const icon = document.createElement("span");
@@ -139,27 +140,60 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void, onLayout:
       item.append(select);
       if(!primary){const back=button("Вернуть вкладку "+tab.label+" в основную область","↖");back.className="task-tab-undock";back.disabled=context.disabled;back.addEventListener("click",()=>{const target=taskGroups(layout!.root).find(g=>g.id===layout!.primaryGroupId)!;dockMove(tabId,target.id,"center",target.tabs.length);});item.append(back);}
       item.append(close);
-      item.addEventListener("dragstart", event => {
-        if (!event.dataTransfer || context.disabled) return;
-        dragId = tabId;dock.startDrag(tabId);
-        event.dataTransfer.setData("text/plain", tabId);
-        event.dataTransfer.effectAllowed = "move";
-      });
-      item.addEventListener("dragend", () => { dragId = undefined;dock.stopDrag(); });
-      item.addEventListener("dragover", event => { if (dragId && dragId !== tabId) event.preventDefault(); });
-      item.addEventListener("drop", event => {
-        if (!dragId) return;
-        event.preventDefault();
-        event.stopPropagation();
-        move(dragId, tabId);
-        dragId = undefined;dock.stopDrag();
-      });
       return item;
     });
     target.replaceChildren(...elements);
-    target.ondragover=event=>{if(dragId){event.preventDefault();event.stopPropagation();}};
-    target.ondrop=event=>{if(dragId){event.preventDefault();event.stopPropagation();dockMove(dragId,group.id,"center",group.tabs.length);dragId=undefined;dock.stopDrag();}};
   }
+  // Only ready, permitted task tabs participate. Keep the existing layout command
+  // and its scope-specific persistence; never move DOM directly from drag code.
+  type Destination={group:string;placement:Placement;index:number};
+  const live=document.createElement("div");live.dataset.universalDragLive="";live.setAttribute("role","status");live.setAttribute("aria-live","polite");root.append(live);
+  const drag=setupUniversalDrag<string,Destination>({
+    source(element){
+      const item=element.closest<HTMLElement>(".task-workspace-tab"),id=item?.dataset.tabId;
+      if(!item||!id||!layout||!context.ready||context.disabled||!context.visible||!canChange()||!visible.includes(id))return;
+      return {element:item,value:id,label:registry.get(id)?.label??id};
+    },
+    target(id,p,hit){
+      if(!layout||context.disabled||!context.visible||!canChange()||!visible.includes(id))return;
+      const groups=taskGroups(layout.root),source=groups.find(g=>g.tabs.includes(id));
+      if(!source)return;
+      const make=(group:TaskGroup,placement:Placement,index:number,rect:DragTarget<Destination>["rect"],kind:DragTarget<Destination>["kind"])=>{
+        const proposed=moveTaskTab(layout!,id,group.id,placement,index);
+        if(!proposed||(placement!=="center"&&!dock.fits(proposed)))return;
+        if(placement==="center"&&group===source){const before=group.tabs.indexOf(id);if(index===before||index===before+1)return;}
+        return {value:{group:group.id,placement,index},key:group.id+":"+placement+":"+index,rect,kind};
+      };
+      const targetStrip=hit?.closest<HTMLElement>("[data-task-dock-group]");
+      if(targetStrip){
+        const items=Array.from(targetStrip.querySelectorAll<HTMLElement>(":scope > .task-workspace-tab"));
+        const next=items.find(item=>{const r=item.getBoundingClientRect();return p.x<r.left+r.width/2;});
+        const item=next??items[items.length-1],r=item?.getBoundingClientRect();
+        const owner=groups.find(g=>g.tabs.includes(item?.dataset.tabId??""))??groups.find(g=>g.id===targetStrip.dataset.taskDockGroup);
+        if(owner&&r&&item){
+          const index=owner.tabs.indexOf(item.dataset.tabId!)+(next?0:1);
+          const sourceRect=document.querySelector<HTMLElement>(".task-workspace-tab[data-drag-placeholder]")?.getBoundingClientRect();
+          // Overlay reserves no layout space: outline the moving tab's actual
+          // proposed width at the insertion boundary rather than shifting siblings.
+          const width=sourceRect?.width??r.width,edge=next?r.left:r.right;
+          return make(owner,"center",index,{left:edge-2,top:r.top,width,height:r.height},"slot");
+        }
+      }
+      const area=hit?.closest<HTMLElement>("#task-dock-canvas .task-dock-group");
+      if(!area||collapsed||context.contentVisible===false)return;
+      const group=groups.find(g=>g.id===area.dataset.dockGroup);if(!group)return;
+      const r=area.getBoundingClientRect(),x=p.x-r.left,y=p.y-r.top;
+      const distances:[Placement,number][]=[["left",x/Math.min(90,r.width*.25)],["right",(r.width-x)/Math.min(90,r.width*.25)],["top",y/Math.min(90,r.height*.25)],["bottom",(r.height-y)/Math.min(90,r.height*.25)]];
+      distances.sort((a,b)=>a[1]-b[1]);const placement=distances[0][1]<=1?distances[0][0]:"center";
+      return make(group,placement,group.tabs.length,{
+        left:r.left+(placement==="right"?r.width/2:0),top:r.top+(placement==="bottom"?r.height/2:0),
+        width:placement==="left"||placement==="right"?r.width/2:r.width,height:placement==="top"||placement==="bottom"?r.height/2:r.height
+      },"container");
+    },
+    commit(id,target){const result=dockMove(id,target.group,target.placement,target.index);if(result)focusTab(id);return result;},
+    scrollContainers(_p,hit){const container=hit?.closest<HTMLElement>("#task-tab-row,.task-dock-tab-strip");return container?[container]:[];},
+    announce(phase,label){const descriptions={grabbed:"Перенос",target:"Доступное место для",cancelled:"Перенос отменён:",moved:"Вкладка перемещена:",failed:"Не удалось переместить:"};live.textContent=descriptions[phase]+" "+label;}
+  });
   function focusTab(id: string) {
     Array.from(document.querySelectorAll<HTMLButtonElement>("#task-layout-field [data-task-layout], #task-dock-canvas [data-task-layout]")).find(item => item.dataset.taskLayout === id)?.focus();
   }
@@ -254,23 +288,22 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void, onLayout:
     reveal(id: string) { if (registry.has(id) && preferences.closed.includes(id)) show(id); },
     render(next: Context) {
       if (key !== next.scopeKey) {
-        key = next.scopeKey;
+        drag.cancel();key = next.scopeKey;
         preferences = stored(key);layout=undefined;layoutVisible="";dock.invalidate();signature="";
         closeMenu();
       }
-      context = next;
+      if(next.disabled||!next.visible)drag.cancel();context = next;
       return update();
     },
     shown(){return shown;},
     hasOtherPane(id:string){return !collapsed&&Boolean(layout&&taskGroups(layout.root).some(group=>!group.tabs.includes(id)));},
     setBusy(busy: boolean) {
       context.disabled = busy;
-      if (busy) closeMenu();
+      if (busy) {drag.cancel();closeMenu();}
       more.disabled = busy;
       for (const control of document.querySelectorAll<HTMLButtonElement>("#task-tab-strip button,#task-dock-canvas .task-dock-tab-strip button")) {
         control.disabled = busy || (control.classList.contains("task-tab-close") && visible.length === 1);
       }
-      for (const item of document.querySelectorAll<HTMLElement>("#task-tab-strip .task-workspace-tab,#task-dock-canvas .task-workspace-tab")) item.draggable = !busy;
     },
   };
 }

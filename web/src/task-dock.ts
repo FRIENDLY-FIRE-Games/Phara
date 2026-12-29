@@ -64,12 +64,12 @@ export function taskDockMin(node:TaskNode):{width:number;height:number}{
   return node.axis==="x"?{width:a.width+b.width+GAP,height:Math.max(a.height,b.height)}:{width:Math.max(a.width,b.width),height:a.height+b.height+GAP};
 }
 const nodeElement=(tag:string,cls:string)=>{const el=document.createElement(tag);el.className=cls;return el;};
-export function setupTaskDock(onDrop:(tab:string,target:string,placement:Placement,index:number)=>void,onResize:()=>void,onFitChange:()=>void){
+export function setupTaskDock(onResize:()=>void,onFitChange:()=>void){
   const panel=document.querySelector<HTMLElement>("#task-list-panel")!;
   const views=new Map<string,HTMLElement>();
   const canvas=nodeElement("div","task-dock-canvas");canvas.id="task-dock-canvas";
   const park=nodeElement("div","task-dock-park");park.hidden=true;
-  const preview=nodeElement("div","task-dock-preview");preview.hidden=true;
+
   function collect(name:string,selectors:string[]){
     const wrapper=nodeElement("section","task-dock-view");wrapper.dataset.taskViewPane=name;
     for(const selector of selectors){const item=panel.querySelector<HTMLElement>(selector);if(item)wrapper.append(item);}
@@ -78,8 +78,8 @@ export function setupTaskDock(onDrop:(tab:string,target:string,placement:Placeme
   collect("table",["#task-empty","#task-table"]);
   collect("board",["#task-board-message","#task-board"]);
   collect("links",["#task-links"]);collect("timeline",["#task-timeline"]);
-  panel.insertBefore(canvas,panel.querySelector("#task-more"));panel.append(park,preview);
-  let layout:TaskDockLayout|undefined,signature="",collapsed=false,dockEnabled=false,dragId:string|undefined,raf=0;
+  panel.insertBefore(canvas,panel.querySelector("#task-more"));panel.append(park);
+  let layout:TaskDockLayout|undefined,signature="",collapsed=false,dockEnabled=false,raf=0;
   let active="table",fitSize="";
   const structure=(node:TaskNode):unknown=>node.kind==="group"?node:{id:node.id,axis:node.axis,first:structure(node.first),second:structure(node.second)};
   const measure=()=>{const top=canvas.getBoundingClientRect().top;canvas.style.setProperty("--task-dock-top",Math.max(0,top)+"px");return {width:canvas.clientWidth,height:Math.max(240,window.innerHeight-top-28)};};
@@ -122,23 +122,6 @@ export function setupTaskDock(onDrop:(tab:string,target:string,placement:Placeme
     grip.addEventListener("keydown",event=>{if(event.key==="Escape"&&pointer!==undefined){end(false);return;}const previous=node.axis==="x"?"ArrowLeft":"ArrowUp",next=node.axis==="x"?"ArrowRight":"ArrowDown";if(event.key!==previous&&event.key!==next)return;event.preventDefault();resize(node,element,node.ratio+(event.key===previous?-.05:.05));clampChildren(node,element);onResize();});
     return grip;
   }
-  function target(event:DragEvent){
-    const group=(event.target instanceof Element?event.target.closest<HTMLElement>(".task-dock-group"):null);
-    if(!group||!layout||!dragId)return;
-    const current=taskGroups(layout.root).find(g=>g.id===group.dataset.dockGroup);if(!current)return;
-    const rect=group.getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
-    const distances:[Placement,number][]=[["left",x/Math.min(90,rect.width*.25)],["right",(rect.width-x)/Math.min(90,rect.width*.25)],["top",y/Math.min(90,rect.height*.25)],["bottom",(rect.height-y)/Math.min(90,rect.height*.25)]];
-    distances.sort((a,b)=>a[1]-b[1]);const placement=distances[0][1]<=1?distances[0][0]:"center";
-    const proposed=moveTaskTab(layout,dragId,current.id,placement,current.tabs.length);
-    return {group:current.id,placement,index:current.tabs.length,rect,blocked:!proposed||(placement!=="center"&&!fits(proposed))};
-  }
-  canvas.addEventListener("dragover",event=>{if(!dragId||collapsed||!dockEnabled)return;const hit=target(event);if(!hit)return;event.preventDefault();if(event.dataTransfer)event.dataTransfer.dropEffect=hit.blocked?"none":"move";
-    const {rect,placement}=hit;preview.hidden=false;preview.classList.toggle("blocked",hit.blocked);
-    const x=placement==="right"?rect.left+rect.width/2:rect.left,y=placement==="bottom"?rect.top+rect.height/2:rect.top;
-    Object.assign(preview.style,{left:x+"px",top:y+"px",width:(placement==="left"||placement==="right"?rect.width/2:rect.width)+"px",height:(placement==="top"||placement==="bottom"?rect.height/2:rect.height)+"px"});
-  });
-  canvas.addEventListener("drop",event=>{const hit=target(event),tab=dragId;preview.hidden=true;if(!hit||!tab||hit.blocked)return;event.preventDefault();onDrop(tab,hit.group,hit.placement,hit.index);});
-  canvas.addEventListener("dragleave",event=>{if(!(event.relatedTarget instanceof Node)||!canvas.contains(event.relatedTarget))preview.hidden=true;});
   function render(value:TaskDockLayout,selected:string,enabled:boolean,makeStrip:(group:TaskGroup)=>HTMLElement,disabled=false,hide=false){
     layout=value;active=selected;dockEnabled=enabled;canvas.hidden=hide;
     const groups=taskGroups(value.root);collapsed=groups.length>1&&!fits(value);
@@ -170,5 +153,5 @@ export function setupTaskDock(onDrop:(tab:string,target:string,placement:Placeme
     });
   };
   new ResizeObserver(observe).observe(panel);window.addEventListener("resize",observe);
-  return {render,fits,startDrag(tab:string){dragId=tab;},stopDrag(){dragId=undefined;preview.hidden=true;},invalidate(){signature="";},get collapsed(){return collapsed;}};
+  return {render,fits,invalidate(){signature="";},get collapsed(){return collapsed;}};
 }
