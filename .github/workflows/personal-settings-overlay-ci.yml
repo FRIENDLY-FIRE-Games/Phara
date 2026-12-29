@@ -19,6 +19,8 @@ on:
       - 'web/src/person.ts'
       - 'web/tsconfig.json'
       - 'web/src/app.css'
+      - 'web/src/messenger/messenger.css'
+      - 'deploy/load/live-settings-cross-service.mjs'
       - 'web/personal-settings-*'
       - 'web/package.json'
       - 'web/package-lock.json'
@@ -76,3 +78,10 @@ jobs:
           PHARA_LOCAL_SYNTHETIC: '1'
           PHARA_SETTINGS_BUNDLE_ONLY: '0'
         run: node deploy/load/profile-details-draft.mjs
+
+      - name: Verify the shared live settings renderer in workspace and messenger
+        shell: bash
+        timeout-minutes: 3
+        env:
+          PHARA_LOCAL_SYNTHETIC: '1'
+        run: node deploy/load/live-settings-cross-service.mjs

@@ -137,3 +137,7 @@
 | Accessibility/theme | dark/light/system incl density/font/accent, reduced motion, contrast and focus; desktop keyboard, search result focus and no hidden keyboard trap, mobile touch/Back, real shortcut conflict/reset, screen-reader labels. Verify both workspace/messenger/settings/console design same shared tokens. |
 
 Отложено вне этого ТЗ: отдельный редизайн управляемых пространств, новый VPS backup module, arbitrary host administration, новая платная инфраструктура, внешняя аналитика. Не начинать внедрение, пока очередь приоритетных исправлений не завершена. План не разрешает доступ к рабочим данным, секретам или production, изменение VPS или CI policy.
+
+## Регрессия: единый полноэкранный экран личных настроек
+
+Из мессенджера тот же общий `mountLiveAccountOverlay` должен открываться на весь viewport, как в рабочем пространстве и задачах. На desktop видны навигация разделов и содержимое, на мобильном — либо раздел, либо список с нормальным возвратом. Общие правила размеров компактных диалогов мессенджера не должны форматировать `.personal-settings-overlay` и её формы. Закрытие, возврат фокуса, черновик сообщения, текущий канал и вкладки сохраняются; обычные диалоги мессенджера остаются компактными. Приёмка: реальные shared renderer/CSS на 1280×850 и 390×844, оба способа открытия, отсутствие ошибок, отдельный компактный диалог.
