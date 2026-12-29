@@ -1,12 +1,12 @@
 name: Focused canary real PG and SFU media review
 on:
   push:
-    branches: [integration/voice-canary-internal-bridge-review-2026-12-29]
+    branches: [integration/voice-canary-permission-receipt-review-2026-12-29]
 permissions:
   contents: read
 jobs:
   isolated-canary-media:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/integration/voice-canary-internal-bridge-review-2026-12-29'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/integration/voice-canary-permission-receipt-review-2026-12-29'
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:

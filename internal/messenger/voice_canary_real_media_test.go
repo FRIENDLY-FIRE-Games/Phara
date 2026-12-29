@@ -85,9 +85,18 @@ func TestVoiceCanaryRealPGAndSFUMediaReview(t *testing.T) {
     if e=json.Unmarshal([]byte(strings.TrimPrefix(scan.Text(),"MEDIA_OK ")),&media);e!=nil||media.Packets[0]<50||media.Packets[1]<50||media.Samples[0]<10000||media.Samples[1]<10000||media.Selected[0]<1||media.Selected[1]<1||!media.CameraDenied||!media.ScreenDenied||!media.ZeroCapture{t.Fatal("actual audio or grant evidence incomplete")}
     active,e:=live.ActiveParticipants(ctx,v.room(room.ID));if e!=nil||len(active)!=2||!active[ja.Session.ParticipantID]||!active[jb.Session.ParticipantID]{t.Fatal("real SFU active participant set mismatch")}
     // Verify actual SFU publication permission, not only local SDK denial.
-    var list struct{Participants []struct{Permission struct{CanPublish bool `json:"canPublish"`; CanSubscribe bool `json:"canSubscribe"`; CanPublishData bool `json:"canPublishData"`; CanPublishSources []json.RawMessage `json:"canPublishSources"`} `json:"permission"`} `json:"participants"`}
+    var list struct{Participants []struct{Identity string `json:"identity"`; Permission json.RawMessage `json:"permission"`} `json:"participants"`}
     if e=live.call(ctx,"ListParticipants",v.room(room.ID),false,map[string]string{"room":v.room(room.ID)},&list);e!=nil||len(list.Participants)!=2{t.Fatal("SFU permission receipt missing")}
-    for _,p:=range list.Participants{g:=p.Permission;if !g.CanPublish||!g.CanSubscribe||g.CanPublishData||len(g.CanPublishSources)!=1||voiceSourceNumber(g.CanPublishSources[0])!=2{t.Fatal("real SFU audio-only permission mismatch")}}
+    permissionSeen:=map[string]bool{}
+    for _,p:=range list.Participants{
+        if !active[p.Identity]||permissionSeen[p.Identity]{t.Fatal("SFU permission receipt participant set mismatch")};permissionSeen[p.Identity]=true
+        g,receiptErr:=normalizeCanaryPermissionReceipt(p.Permission)
+        // Fixed booleans, source enum counts and alias counts only. There are
+        // no account/participant IDs, raw permission object, token or key.
+        t.Logf("SFU permission receipt: publish=%t subscribe=%t data=%t source enum counts unknown/camera/mic/screen/screen_audio=%v snake fields=%d camel fields=%d",g.publish,g.subscribe,g.data,g.sources,g.snakeFields,g.camelFields)
+        if receiptErr!=nil{t.Fatal("real SFU permission receipt invalid",receiptErr)}
+        if !g.audioOnly(){t.Fatal("real SFU audio-only permission mismatch")}
+    }
     // Only the WAN evidence expires here: heartbeat and permit still valid.
     now=base.Add(26*time.Second);for _,s:=range v.sessions{if !s.expires.After(now){t.Fatal("heartbeat expired before WAN test")}}
     transport.failOnce=true;v.Reconcile(ctx)
