@@ -1,0 +1,46 @@
+name: Workspace restore ACL invariant
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/workspace-restore-acl-ci.yml'
+      - 'deploy/workspace-local-backup.py'
+      - 'deploy/test-workspace-local-backup.py'
+      - 'deploy/load/workspace-restore-m066-acl.sh'
+      - 'deploy/backup.py'
+      - 'deploy/messenger-backup.py'
+      - 'cmd/phara/migrations/**'
+permissions:
+  contents: read
+concurrency:
+  group: phara-workspace-restore-acl-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  workspace-restore-acl:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require disposable hosted fixture and run workspace policy tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B deploy/test-workspace-local-backup.py
+          bash -n deploy/load/workspace-restore-m066-acl.sh
+      - name: Build exact app and backup images
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]]
+          docker pull postgres:17.12
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara:ci .
+          docker build --file deploy/backup.Dockerfile --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara-backup:ci .
+      - name: Real encrypted schema65/66/67 recovery and malformed ACL refusal
+        shell: bash
+        run: timeout --signal=TERM --kill-after=15s 8m bash deploy/load/workspace-restore-m066-acl.sh

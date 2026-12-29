@@ -3,7 +3,7 @@ export type DragPoint = { x: number; y: number };
 export type DragSource<T> = { element: HTMLElement; value: T; label: string };
 export type DragTarget<T> = {
   value: T; key: string; rect: { left: number; top: number; width: number; height: number };
-  kind: "line" | "slot" | "container"; expand?: () => void;
+  kind: "line" | "container"; expand?: () => void;
 };
 export type DragAdapter<S, T> = {
   source(element: Element): DragSource<S> | undefined;
