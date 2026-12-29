@@ -24,6 +24,7 @@ import { renderEmoji, openEmojiPicker, type EmojiAPI } from "../emoji-picker.js"
 import { MessengerAPI, MessengerError, type ChannelInput } from "./api.js";
 import {refreshMessengerNavigation,sameNavigationContent,type AuthorizedNavigation} from "./navigation-refresh.js";
 import {UUID} from "./message-model.js";
+import {setupMessengerNavigationDrag} from "./navigation-drag.js";
 import { setupMessengerChat } from "./chat.js";
 import {setupPanelLayoutReset} from "../panel-layout-reset.js";
 import {setupNavigationCacheSettings} from "../navigation-cache-settings.js";
@@ -70,6 +71,14 @@ const navigationCacheSettings=setupNavigationCacheSettings(accountPanels.cache);
 const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>!!session&&!!accountEmail&&!shell.hidden,onLeaveSection:panel=>{if(panel==="cache")navigationCacheSettings.clear();if(panel==="appearance")panelLayoutReset.cancelTransfer();if(panel==="profile")profileDetails.clear();if(panel==="security")currentSessionSettings.clear();if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{profileDetails.clear();currentSessionSettings.clear();voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();appearancePortable.cancelTransfer();panelLayoutReset.cancelTransfer();navigationCacheSettings.clear();},onSelect:panel=>{if(panel!=="cache")navigationCacheSettings.clear();if(panel!=="profile")profileDetails.clear();if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security"){personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance"){appearancePortable.cancelTransfer();panelLayoutReset.cancelTransfer();}if(panel==="profile"){profileIdentity.open();void profileDetails.open();}else if(panel==="appearance"){appearanceSettings.open();motionSettings.open();contentTextSettings.open();accentSettings.open();densitySettings.open();appearancePortable.open();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else if(panel==="cache")navigationCacheSettings.open();else {personalCLI.open();currentSessionSettings.open();}}});
 let voice:ReturnType<typeof setupVoiceShell>|undefined,voiceLoad:Promise<typeof import("./voice-shell.js")>|undefined,voiceSelection=0;
 let unreadTimer=0,unreadAbort:AbortController|undefined,reportedUnread:number|undefined;let epoch=0,refreshAbort:AbortController|undefined,lookupAbort:AbortController|undefined,refreshing=false,pending=false,feedbackTimer=0;
+const navigationDrag=setupMessengerNavigationDrag({sidebar,categories:categoriesHost,direct:directHost,
+  snapshot:()=>session&&!shell.hidden?{epoch,prefs,channels,ready:preferencesFresh&&!refreshing&&!pending&&!endingAccount}:undefined,
+  save:next=>savePrefs(next,true),render:renderSidebar,
+  expand:(cat,section)=>{
+    const toggle=section.querySelector<HTMLButtonElement>(".messenger-category-toggle");if(toggle){toggle.setAttribute("aria-expanded","true");const chevron=toggle.querySelector("span");if(chevron)chevron.textContent="▾";}
+    for(const id of cat.channelIds){const c=channel(id);if(c)section.append(renderChannel(c,cat.id));}
+  }
+});
 function note(message:string){feedback.textContent=message;window.clearTimeout(feedbackTimer);feedbackTimer=window.setTimeout(()=>feedback.textContent="",6000);}
 function errorMessage(e:unknown){if(e instanceof MessengerError){if(e.status===401)return "Сеанс завершён. Войдите снова.";if(e.status===403||e.status===404)return "Доступ к каналу или действию отсутствует.";if(e.status===409)return "Данные изменились на другом устройстве. Список обновлён.";if(e.status===429)return "Слишком много запросов. Повторите позже.";if(e.status===400)return "Проверьте название, параметры и эмодзи.";}return "Не удалось выполнить действие. Повторите позже.";}
 function authFailure(e:unknown){return e instanceof MessengerError&&e.status===401;}
@@ -77,6 +86,7 @@ function readChannelURL(){return new URLSearchParams(location.search).get("chann
 function readMessageURL(){const id=new URLSearchParams(location.search).get("message");return id&&UUID.test(id)?id:undefined;}
 function writeChannelURL(id?:string){const url=new URL(location.href);url.searchParams.delete("message");if(id)url.searchParams.set("channel",id);else url.searchParams.delete("channel");if(url.href!==location.href)history.replaceState(null,"",url);}
 function resetView(message:string,login=false){
+  navigationDrag.reset();
   closeAddMenu();liveSettings.clear();currentSessionSettings.clear();clientUpdates.setAccount();chatPreferences.clear();profileIdentity.clear();profileDetailsScope=undefined;profileDetails.clear();appearanceSettings.clear();motionSettings.clear();contentTextSettings.clear();accentSettings.clear();densitySettings.clear();appearancePortable.clear();shortcutSettings.clear();voicePreferences.clear();inboxPreference.clear();personalCLI.clear();paintAccountPanelDetails("",false);lastText=undefined;disabledVoiceID="";accountEmail="";paintAccountHeader("");$("personal-settings-button").hidden=true;accountMenu.close();$("header-profile").hidden=true;document.documentElement.removeAttribute("data-theme");closeChannelPanel();panelChannel=undefined;knownMembers=undefined;setMobileChannel(false);
   epoch++;voiceSelection++;voice?.clear();$("messenger-voice-host").replaceChildren();$("messenger-voice-host").hidden=true;$("messenger-channel-body").dataset.voice="false";$("messenger-channel-body").dataset.voiceChat="true";$("messenger-voice-chat-toggle").hidden=true;$("messenger-voice-chat-resize").hidden=true;nativeShell.setSignedIn(false);window.clearTimeout(unreadTimer);unreadTimer=0;reportedUnread=undefined;unreadAbort?.abort();unreadAbort=undefined;chat.clear();refreshAbort?.abort();lookupAbort?.abort();api.clear();session=undefined;preferencesFresh=false;paneResize.setScope();panelLayoutReset.clear();navigationCacheSettings.clear();channels=[];prefs=emptyPreferences();selected=undefined;editingChannel=undefined;editingCategory=undefined;closeEmoji?.();closeEmoji=undefined;pending=false;
   for(const dialog of [channelDialog,categoryDialog,orderDialog,lookupDialog])if(dialog.open)dialog.close();
@@ -135,13 +145,13 @@ function renderChannel(c:Channel,group:string){
   const control=button("",()=>choose(c.id,true,true));control.className="messenger-row-select";control.dataset.focusKey=`channel:${c.id}`;if(selected===c.id)control.setAttribute("aria-current","page");
   const label=document.createElement("span");label.className="messenger-row-label";label.textContent=channelName(c);control.title=channelName(c);control.append(icon(c),label);if(Number.isSafeInteger(c.unread)&&c.unread!>0){const badge=document.createElement("span");badge.className="messenger-unread-badge";badge.textContent=c.unread!>99?"99+":String(c.unread);badge.setAttribute("aria-hidden","true");control.setAttribute("aria-label",`${channelName(c)}, непрочитанных: ${c.unread}`);control.append(badge);}
   const action=()=>openChannelActions(c.id,group);const more=quiet("…",action,`Действия: ${channelName(c)}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`channel-actions:${c.id}`;
-  bindDrag(control,"channel",c.id);row.append(control,more);row.addEventListener("contextmenu",e=>{e.preventDefault();if(!drag?.active)action();});return row;
+  control.dataset.dragHandle="";row.addEventListener("dragstart",e=>e.preventDefault());row.append(control,more);row.addEventListener("contextmenu",e=>{e.preventDefault();if(!navigationDrag.active())action();});return row;
 }
 function renderCategory(cat:Category){
   const wrap=document.createElement("section");wrap.className="messenger-category";wrap.dataset.categoryId=cat.id;
   const head=document.createElement("div");head.className="messenger-category-heading";head.dataset.categoryHead=cat.id;
   const toggle=button("",()=>void savePrefs({...prefs,categories:prefs.categories.map(c=>c.id===cat.id?{...c,collapsed:!c.collapsed}:c)}));toggle.className="messenger-category-toggle";toggle.dataset.focusKey=`category:${cat.id}`;toggle.setAttribute("aria-expanded",String(!cat.collapsed));const chevron=document.createElement("span");chevron.textContent=cat.collapsed?"▸":"▾";chevron.setAttribute("aria-hidden","true");const name=document.createElement("strong");name.textContent=cat.name;toggle.append(chevron,name);
-  const action=()=>openCategoryActions(cat.id);const more=quiet("…",action,`Действия категории ${cat.name}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`category-actions:${cat.id}`;bindDrag(toggle,"category",cat.id);head.append(toggle,more);wrap.append(head);
+  const action=()=>openCategoryActions(cat.id);const more=quiet("…",action,`Действия категории ${cat.name}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`category-actions:${cat.id}`;toggle.dataset.dragHandle="";head.addEventListener("dragstart",e=>e.preventDefault());head.append(toggle,more);wrap.append(head);
   if(!cat.collapsed)for(const id of cat.channelIds){const c=channel(id);if(c)wrap.append(renderChannel(c,cat.id));}return wrap;
 }
 type ChannelPanel="info"|"members";
@@ -151,21 +161,25 @@ function closeChannelPanel(restoreFocus=false){profileDetails.closeMember();cons
 function renderChannelPanel(c?:Channel){const count=$("messenger-member-count"),membersButton=$("messenger-channel-members");count.hidden=!c||knownMembers===undefined;count.textContent=knownMembers===undefined?"":String(knownMembers.length);membersButton.setAttribute("aria-label",knownMembers===undefined?"Участники":`Участники (${knownMembers.length})`);if(!c||!panelMode)return;const info=panelMode==="info";$("messenger-channel-panel").hidden=false;$("messenger-info-content").hidden=!info;$("messenger-participants-content").hidden=info;$("messenger-channel-panel-title").textContent=info?"Информация о канале":"Участники";$("messenger-channel-type").textContent=channelType(c);const description=$("messenger-channel-description");description.textContent=c.description||(c.kind==="voice"&&!session?.capabilities.includes("voice-v1")?"Голос недоступен. Чат работает.":"");description.hidden=!description.textContent;$("messenger-channel-edit").hidden=!c.canManage||c.kind==="direct";$("messenger-info-pins").hidden=!session?.capabilities.includes("message-actions-v1");$("messenger-participants-manage").hidden=!c.canManage||c.kind==="direct";$("messenger-participants-status").textContent=knownMembers===undefined?"Участники пока недоступны.":knownMembers.length?"":"Нет участников.";profileDetails.closeMember();$("messenger-participants-list").replaceChildren(...(knownMembers??[]).map(person=>lookupRow(avatar(person,personName(person)),personName(person),person.handle?"@"+person.handle:"",profileDetails.available()?button("Профиль",()=>{if(panelMode==="members"&&channel(selected)?.id===c.id&&knownMembers?.some(p=>p.accountId===person.accountId))void profileDetails.openMember(person.accountId,personName(person));},"Рабочий профиль: "+personName(person)):undefined)));}
 function rememberMembers(id:string,people:readonly Person[]|undefined){if(id!==selected||!channel(id))return;knownMembers=people;renderChannelPanel(channel(id));}
 function openChannelPanel(mode:ChannelPanel){const c=channel(selected);if(!c)return;if(panelMode===mode){closeChannelPanel(true);return;}chat.closeThread();voice?.closeChat();if(disabledVoiceID&&$("messenger-channel-body").dataset.voiceChat==="true")$("messenger-voice-chat-toggle").click();panelMode=mode;$("messenger-channel-info").setAttribute("aria-expanded",String(mode==="info"));$("messenger-channel-members").setAttribute("aria-expanded",String(mode==="members"));renderChannelPanel(c);$("messenger-channel-panel-close").focus();if(mode==="members")chat.refreshPeople();}
-function render(message?:string){
+function renderSidebar(){
   if(!session)return;
   const focusKey=sidebar.contains(document.activeElement)?(document.activeElement as HTMLElement)?.dataset.focusKey:undefined;
   categoriesHost.replaceChildren(...prefs.categories.flatMap(cat=>isUngrouped(cat)?cat.channelIds.flatMap(id=>{const c=channel(id);return c?[renderChannel(c,cat.id)]:[];}):[renderCategory(cat)]));directHost.replaceChildren(...prefs.directOrder.flatMap(id=>{const c=channel(id);return c?[renderChannel(c,"direct")]:[];}));
   if(!prefs.directOrder.length){const empty=document.createElement("p");empty.className="messenger-dm-empty";empty.textContent="Нет личных диалогов";directHost.append(empty);}
+  const origin=focusKey&&Array.from(sidebar.querySelectorAll<HTMLElement>("[data-focus-key]")).find(el=>el.dataset.focusKey===focusKey);if(origin)origin.focus({preventScroll:true});
+}
+function render(message?:string){
+  if(!session)return;if(navigationDrag.beforeRender())renderSidebar();
   const c=channel(selected);$("messenger-no-channel").hidden=Boolean(c);$("messenger-channel-detail").hidden=!c;
   if(panelChannel&&c?!sameChannelAuthority(panelChannel,c):panelChannel!==c){closeChannelPanel();knownMembers=undefined;}panelChannel=c;
   const mark=$("messenger-channel-icon"),title=$("messenger-channel-name");mark.hidden=!c;$("messenger-channel-members").hidden=!c;$("messenger-channel-info").hidden=!c;mark.replaceChildren(...(c?[icon(c)]:[]));title.textContent=c?channelName(c):"Каналы";title.title=c?channelName(c):"";if(c)mark.title=channelType(c);else mark.removeAttribute("title");renderChannelPanel(c);
   const accessible=new Set(channels.filter(item=>item.member).map(item=>item.id));chat.prune(accessible);voice?.prune(accessible);chat.setChannel(c);const configured=configureVoice(c);
   if(message&&c){if(c.kind!=="voice")void chat.openMessageLink(c.id,message);else{const current=epoch;void configured.then(()=>{if(epoch!==current||selected!==c.id||!channel(c.id))return;const toggle=$<HTMLButtonElement>("messenger-voice-chat-toggle");if(!toggle.hidden&&$("messenger-channel-body").dataset.voiceChat!=="true")toggle.click();void chat.openMessageLink(c.id,message);});}}
-  const origin=focusKey&&Array.from(sidebar.querySelectorAll<HTMLElement>("[data-focus-key]")).find(el=>el.dataset.focusKey===focusKey);if(origin)origin.focus({preventScroll:true});
+
 }
-async function savePrefs(next:Preferences){
-  if(!session||pending||next===prefs)return false;if(!preferencesFresh&&!refreshing){note("\u0421\u043d\u0430\u0447\u0430\u043b\u0430 \u043e\u0431\u043d\u043e\u0432\u0438\u0442\u0435 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u043d\u0430\u0432\u0438\u0433\u0430\u0446\u0438\u0438.");return false;}if(refreshing){note("Список обновляется. Повторите действие.");return false;}const before=prefs,current=epoch;pending=true;shell.setAttribute("aria-busy","true");prefs=reconcile(next,channels);render();
-  try{const saved=await api.savePreferences(prefs);if(current!==epoch)return false;prefs=reconcile(saved,channels);render();return true;}
+async function savePrefs(next:Preferences,confirmedOnly=false){
+  if(!session||pending||next===prefs)return false;if(!preferencesFresh&&!refreshing){note("\u0421\u043d\u0430\u0447\u0430\u043b\u0430 \u043e\u0431\u043d\u043e\u0432\u0438\u0442\u0435 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u043d\u0430\u0432\u0438\u0433\u0430\u0446\u0438\u0438.");return false;}if(refreshing){note("Список обновляется. Повторите действие.");return false;}const before=prefs,current=epoch,proposed=reconcile(next,channels);pending=true;shell.setAttribute("aria-busy","true");if(!confirmedOnly){prefs=proposed;render();}
+  try{const saved=await api.savePreferences(proposed);if(current!==epoch)return false;prefs=reconcile(saved,channels);render();return true;}
   catch(e){if(current!==epoch)return false;if(authFailure(e)){resetView(errorMessage(e),true);return false;}prefs=before;render();note(errorMessage(e));if(e instanceof MessengerError&&e.status===409){pending=false;await refresh();}return false;}
   finally{if(current===epoch){pending=false;if(!refreshing)shell.removeAttribute("aria-busy");}}
 }
@@ -228,41 +242,6 @@ function openChannelActions(id:string,group:string){const c=channel(id);if(!c||p
     }));
   }showDialog(orderDialog);
 }
-type Drag={pointer:number;kind:"category"|"channel";id:string;handle:HTMLButtonElement;x:number;y:number;active:boolean;drop?:{target:string;before?:string;node:HTMLElement;position:string}};
-let drag:Drag|undefined;
-function clearDrop(){if(drag?.drop)delete drag.drop.node.dataset.drop;if(drag)drag.drop=undefined;}
-function startDrag(e:PointerEvent,handle:HTMLButtonElement,kind:Drag["kind"],id:string){
-  if(e.button!==0||e.pointerType==="touch"||pending||refreshing||drag)return;
-  drag={pointer:e.pointerId,kind,id,handle,x:e.clientX,y:e.clientY,active:false};handle.setPointerCapture(e.pointerId);
-}
-function updateDrop(x:number,y:number){if(!drag)return;clearDrop();
-  const hover=document.elementFromPoint(x,y) as HTMLElement|null;if(!hover||!sidebar.contains(hover))return;
-  const row=hover.closest<HTMLElement>("[data-channel-id]"),head=hover.closest<HTMLElement>("[data-category-head]");
-  const d=drag;
-  if(d.kind==="category"){
-    const target=head??hover.closest<HTMLElement>("[data-category-id]")?.querySelector<HTMLElement>("[data-category-head]");if(!target)return;
-    const id=target.dataset.categoryHead!,ids=prefs.categories.filter(c=>!isUngrouped(c)).map(c=>c.id);if(id===d.id)return;const after=y>target.getBoundingClientRect().top+target.offsetHeight/2;
-    d.drop={target:id,before:after?ids[ids.indexOf(id)+1]:id,node:target,position:after?"after":"before"};
-  }else if(row){
-    const id=row.dataset.channelId!,group=row.dataset.group!,source=channel(d.id);if(!source||id===d.id||(source.kind==="direct")!==(group==="direct"))return;
-    const ids=group==="direct"?prefs.directOrder:prefs.categories.find(c=>c.id===group)?.channelIds??[];const after=y>row.getBoundingClientRect().top+row.offsetHeight/2;d.drop={target:group,before:after?ids[ids.indexOf(id)+1]:id,node:row,position:after?"after":"before"};
-  }else if(head&&channel(d.id)?.kind!=="direct")d.drop={target:head.dataset.categoryHead!,node:head,position:"inside"};
-  if(d.drop)d.drop.node.dataset.drop=d.drop.position;
-}
-function finishDrag(cancelled=false){if(!drag)return;const d=drag,drop=d.drop;clearDrop();drag=undefined;if(d.pointer>=0&&d.handle.hasPointerCapture(d.pointer))d.handle.releasePointerCapture(d.pointer);if(!d.active)return;
-  if(!cancelled){const suppress=(event:Event)=>{event.preventDefault();event.stopImmediatePropagation();};d.handle.addEventListener("click",suppress,{capture:true,once:true});window.setTimeout(()=>d.handle.removeEventListener("click",suppress,true),d.pointer===-1?350:0);if(drop)void savePrefs(d.kind==="category"?moveCategory(prefs,d.id,drop.before):moveChannel(prefs,d.id,drop.target,drop.before));}
-}
-sidebar.addEventListener("pointermove",e=>{if(!drag||drag.pointer!==e.pointerId)return;if(!drag.active&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;drag.active=true;e.preventDefault();updateDrop(e.clientX,e.clientY);});
-function endPointer(e:PointerEvent,cancelled=false){if(drag?.pointer!==e.pointerId)return;if(drag.active)e.preventDefault();finishDrag(cancelled);}
-sidebar.addEventListener("pointerup",e=>endPointer(e));sidebar.addEventListener("pointercancel",e=>endPointer(e,true));sidebar.addEventListener("lostpointercapture",e=>endPointer(e,true));
-// Touch scroll remains native until a deliberate long hold; then subsequent
-// cancelable touch moves reorder the same row without a second grip.
-let touchHold:{identifier:number;x:number;y:number;timer:number}|undefined;
-function clearTouch(){if(touchHold)window.clearTimeout(touchHold.timer);touchHold=undefined;}
-function bindDrag(control:HTMLButtonElement,kind:Drag["kind"],id:string){control.addEventListener("pointerdown",e=>startDrag(e,control,kind,id));control.addEventListener("touchstart",e=>{if(e.touches.length!==1||pending||refreshing||drag)return;clearTouch();const t=e.changedTouches[0];if(!t)return;touchHold={identifier:t.identifier,x:t.clientX,y:t.clientY,timer:window.setTimeout(()=>{if(touchHold&&touchHold.identifier===t.identifier&&!pending&&!refreshing&&!drag){drag={pointer:-1,kind,id,handle:control,x:t.clientX,y:t.clientY,active:true};}},320)};},{passive:true});}
-sidebar.addEventListener("touchmove",e=>{if(!touchHold)return;const t=Array.from(e.touches).find(value=>value.identifier===touchHold!.identifier);if(!t){clearTouch();return;}if(drag?.pointer===-1){if(e.cancelable)e.preventDefault();updateDrop(t.clientX,t.clientY);}else if(Math.hypot(t.clientX-touchHold.x,t.clientY-touchHold.y)>8)clearTouch();},{passive:false});
-sidebar.addEventListener("touchend",e=>{if(!touchHold||!Array.from(e.changedTouches).some(t=>t.identifier===touchHold!.identifier))return;if(drag?.pointer===-1){if(e.cancelable)e.preventDefault();finishDrag();}clearTouch();},{passive:false});
-sidebar.addEventListener("touchcancel",()=>{if(drag?.pointer===-1)finishDrag(true);clearTouch();});
 type LookupMode="directory"|"direct"|"members";
 let lookupMode:LookupMode="directory",memberChannel:string|undefined,memberRows:Person[]=[],lookupTimer=0;
 const lookupQuery=$<HTMLInputElement>("messenger-lookup-query"),lookupStatus=$("messenger-lookup-status"),lookupResults=$("messenger-lookup-results");
@@ -323,7 +302,7 @@ window.setInterval(()=>{if(session&&!document.hidden&&!pending)void refresh();},
 window.addEventListener("online",()=>void refresh());
 window.addEventListener("beforeunload",event=>{if(chat.hasUnsent()||voice?.hasActive()){ event.preventDefault();event.returnValue="";}});
 // No message or channel data is cached across a changed identity or BFCache navigation.
-window.addEventListener("pagehide",e=>{profileDetails.clear();voiceSelection++;voice?.clear();if(e.persisted){shell.hidden=true;$("messenger-unavailable").hidden=false;}});
+window.addEventListener("pagehide",e=>{navigationDrag.reset();profileDetails.clear();voiceSelection++;voice?.clear();if(e.persisted){shell.hidden=true;$("messenger-unavailable").hidden=false;}});
 window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
 window.addEventListener("popstate",()=>{if(session){const message=readMessageURL();choose(readChannelURL(),false,false,message);}});
 void refresh();

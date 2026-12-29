@@ -141,7 +141,7 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
   document.addEventListener("touchend",e=>{const g=gesture,t=g?.touch?Array.from(e.changedTouches).find(t=>t.identifier===g.id):undefined;if(g&&t){if(g.phase==="dragging"){g.point=point(t);refresh(g);if(e.cancelable)e.preventDefault();}void finish(g,true);}}, {capture:true,passive:false,signal});
   document.addEventListener("touchcancel",()=>{if(gesture?.touch)void finish(gesture,false);}, {capture:true,signal});
   document.addEventListener("click",e=>{if(e.detail!==0&&suppressSource&&performance.now()<suppressClickUntil){e.preventDefault();e.stopImmediatePropagation();suppressSource=undefined;}}, {capture:true,signal});
-  document.addEventListener("contextmenu",e=>{if(gesture?.touch&&gesture.phase==="dragging")e.preventDefault();}, {capture:true,signal});
+  document.addEventListener("contextmenu",e=>{if(gesture?.touch&&(gesture.phase==="pressed"||gesture.phase==="dragging")){e.preventDefault();e.stopImmediatePropagation();}}, {capture:true,signal});
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&gesture){e.preventDefault();e.stopImmediatePropagation();void finish(gesture,false);}}, {capture:true,signal});
   window.addEventListener("blur",()=>{if(gesture)void finish(gesture,false);}, {signal});
   document.addEventListener("visibilitychange",()=>{if(document.hidden&&gesture)void finish(gesture,false);}, {signal});
