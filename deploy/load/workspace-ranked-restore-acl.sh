@@ -225,7 +225,7 @@ SQL
 phase=old-binary-refusal
 export DATABASE_URL="postgres://phara:$PGPASSWORD@postgres:5432/phara?sslmode=disable"
 for cmd in serve migrate; do
-  set +e; timeout 12s docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci "$cmd" > "$work/refuse-$cmd.log" 2>&1; rc=$?; set -e
+  if timeout 12s docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci "$cmd" > "$work/refuse-$cmd.log" 2>&1; then rc=0; else rc=$?; fi
   [[ "$rc" != 0 && "$rc" != 124 ]] && grep -F 'schema version is 68, expected 67' "$work/refuse-$cmd.log"
 done
 unset DATABASE_URL
