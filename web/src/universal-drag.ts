@@ -12,6 +12,7 @@ export type DragAdapter<S, T> = {
   announce?(message: "grabbed" | "target" | "cancelled" | "moved" | "failed", label: string): void;
 };
 export const MOUSE_THRESHOLD = 6, TOUCH_THRESHOLD = 10, TOUCH_HOLD_MS = 500;
+let activeOwner: symbol | undefined;
 export function passedDragThreshold(start: DragPoint, point: DragPoint, threshold: number) {
   return Math.hypot(point.x - start.x, point.y - start.y) >= threshold;
 }
@@ -26,6 +27,7 @@ type Gesture<S,T> = {
  * Touch uses non-passive touchmove only after long press, leaving ordinary swipe native.
  * No DOM reorder or mutation of domain state happens before release. */
 export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
+  const owner=Symbol("drag-adapter");
   let gesture: Gesture<S,T> | undefined, suppressClickUntil = 0;
   let suppressSource: HTMLElement | undefined;
   const controller = new AbortController(), signal = controller.signal;
@@ -33,11 +35,11 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
   const point = (e: { clientX: number; clientY: number }): DragPoint => ({x:e.clientX,y:e.clientY});
   const announce = (phase: Parameters<NonNullable<DragAdapter<S,T>["announce"]>>[0], g: Gesture<S,T>) => adapter.announce?.(phase,g.source.label);
   function arm(element: EventTarget | null, position: DragPoint, id: number, touch: boolean) {
-    if (gesture || !(element instanceof Element) || element.closest(interactive)) return;
+    if (gesture || activeOwner || !(element instanceof Element) || element.closest(interactive)) return;
     const source=adapter.source(element);
     if (!source || !source.element.isConnected) return;
     const g: Gesture<S,T> = {source,start:position,point:position,id,touch,phase:"pressed"};
-    gesture=g;
+    gesture=g;activeOwner=owner;
     if(touch)g.hold=window.setTimeout(()=>begin(g),TOUCH_HOLD_MS);
   }
   function begin(g: Gesture<S,T>) {
@@ -96,8 +98,7 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
     window.clearTimeout(g.hold);window.clearTimeout(g.expand);cancelAnimationFrame(g.raf??0);
     if(!g.touch&&g.source.element.hasPointerCapture(g.id))g.source.element.releasePointerCapture(g.id);
     delete g.source.element.dataset.dragPlaceholder;g.preview?.remove();g.indicator?.remove();
-    delete document.documentElement.dataset.universalDragging;
-    if(gesture===g)gesture=undefined;
+    if(gesture===g){gesture=undefined;if(activeOwner===owner){activeOwner=undefined;delete document.documentElement.dataset.universalDragging;}}
   }
   async function finish(g: Gesture<S,T>, commit: boolean) {
     if(gesture!==g||g.phase==="committing"||g.phase==="returning")return;
@@ -108,16 +109,16 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
     const hit=commit?g.target:undefined;
     if(hit){
       g.phase="committing";
-      try{if(await adapter.commit(g.source.value,hit.value)){announce("moved",g);cleanup(g);return;}}
+      try{const committed=await adapter.commit(g.source.value,hit.value);if(gesture!==g)return;if(committed){announce("moved",g);cleanup(g);return;}}
       catch{/* Adapter reports its domain-specific error. */}
-      announce("failed",g);
+      if(gesture!==g)return;announce("failed",g);
     }else announce("cancelled",g);
     g.phase="returning";
     const preview=g.preview,rect=g.source.element.isConnected?g.source.element.getBoundingClientRect():g.rect;
     if(preview&&rect&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
       try{await preview.animate([{left:preview.style.left,top:preview.style.top},{left:rect.left+"px",top:rect.top+"px"}],{duration:180,easing:"ease-out",fill:"forwards"}).finished;}catch{/* animation cancelled */}
     }
-    cleanup(g);if(g.oldFocus?.isConnected)g.oldFocus.focus({preventScroll:true});
+    if(gesture!==g)return;cleanup(g);if(g.oldFocus?.isConnected)g.oldFocus.focus({preventScroll:true});
   }
   function move(g: Gesture<S,T>, position: DragPoint) {
     g.point=position;
@@ -130,6 +131,7 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
   document.addEventListener("pointerdown",e=>{if(e.pointerType!=="touch"&&e.button===0&&e.isPrimary){suppressSource=undefined;arm(e.target,point(e),e.pointerId,false);}}, {capture:true,signal});
   document.addEventListener("pointermove",e=>{const g=gesture;if(g&&!g.touch&&g.id===e.pointerId){move(g,point(e));if(g.phase==="dragging")e.preventDefault();}}, {capture:true,signal});
   document.addEventListener("pointerup",e=>{const g=gesture;if(g&&!g.touch&&g.id===e.pointerId){if(g.phase==="dragging"){g.point=point(e);refresh(g);e.preventDefault();}void finish(g,true);}}, {capture:true,signal});
+  document.addEventListener("lostpointercapture",e=>{const g=gesture;if(g&&!g.touch&&g.id===e.pointerId&&g.phase==="dragging")void finish(g,false);}, {capture:true,signal});
   document.addEventListener("pointercancel",e=>{const g=gesture;if(g&&!g.touch&&g.id===e.pointerId)void finish(g,false);}, {capture:true,signal});
   document.addEventListener("touchstart",e=>{if(e.touches.length!==1){if(gesture)void finish(gesture,false);return;}suppressSource=undefined;const t=e.changedTouches[0];arm(e.target,point(t),t.identifier,true);}, {capture:true,passive:true,signal});
   document.addEventListener("touchmove",e=>{const g=gesture,t=g?.touch?Array.from(e.changedTouches).find(t=>t.identifier===g.id):undefined;if(g&&t){move(g,point(t));if(g.phase==="dragging"&&e.cancelable)e.preventDefault();}}, {capture:true,passive:false,signal});

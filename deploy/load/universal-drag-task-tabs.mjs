@@ -8,8 +8,18 @@ const root=new URL("../../",import.meta.url),require=createRequire(import.meta.u
 const {build}=process.env.PHARA_DND_ESBUILD?require(process.env.PHARA_DND_ESBUILD):webRequire("esbuild");
 const {chromium}=process.env.PHARA_DND_PLAYWRIGHT?require(process.env.PHARA_DND_PLAYWRIGHT):require("playwright-core");
 const entry=fileURLToPath(new URL("web/src/task-workspace-tabs.ts",root));
+const core=fileURLToPath(new URL("web/src/universal-drag.ts",root));
 const {outputFiles}=await build({stdin:{contents:`
 import {setupTaskWorkspaceTabs} from ${JSON.stringify(entry.replaceAll("\\","/"))};
+import {setupUniversalDrag} from ${JSON.stringify(core.replaceAll("\\","/"))};
+window.setupGeneric=()=>{
+ const area=document.createElement("section");area.style.cssText="position:fixed;left:20px;bottom:30px;width:300px;height:160px;overflow:auto;z-index:20;background:white";
+ area.innerHTML='<div id="generic-source" style="height:40px;width:150px">Source</div><div id="generic-folder" style="height:48px;width:100%">Closed folder</div><div style="height:420px">List</div>';document.body.append(area);
+ const source=element=>element.closest("#generic-source")?{element:area.querySelector("#generic-source"),value:"source",label:"Source"}:undefined;
+ window.generic={commits:0,expanded:0,other:0,fail:false};
+ const first=setupUniversalDrag({source,target(_id,p,element){const folder=element?.closest("#generic-folder");if(!folder)return;return {value:"folder",key:"folder",rect:folder.getBoundingClientRect(),kind:"container",expand(){window.generic.expanded++;folder.textContent="Opened";}};},scrollContainers(_p,element){return area.contains(element)?[area]:[]},async commit(){window.generic.commits++;await new Promise(r=>setTimeout(r,80));return !window.generic.fail;}});
+ const second=setupUniversalDrag({source,target(){window.generic.other++;return undefined;},commit(){throw Error("second adapter must not acquire same gesture");}});window.destroyGeneric=()=>{first.destroy();second.destroy();area.remove();};
+};
 let active="table", controller;
 const render=()=>controller.render({scopeKey:"synthetic",activeId:active,visible:true,disabled:false,ready:true});
 controller=setupTaskWorkspaceTabs(id=>{active=id;render()},render,()=>!window.denyMove);
@@ -63,6 +73,20 @@ try{
  const touchPoint={x:Math.round((await tab("board").boundingBox()).x+15),y:Math.round((await tab("board").boundingBox()).y+15)};
  await tap("touchStart",[touchPoint]);await tap("touchMove",[{x:touchPoint.x+22,y:touchPoint.y+2}]);await page.waitForTimeout(600);assert.equal(await page.locator("[data-drag-preview]").count(),0,"swipe does not start drag");await tap("touchEnd",[]);
  await tap("touchStart",[touchPoint]);await page.locator("[data-drag-preview]").waitFor();const destination=await tab("table").boundingBox();await tap("touchMove",[{x:Math.round(destination.x+destination.width-3),y:Math.round(destination.y+15)}]);await page.locator('[data-drag-indicator="slot"]').waitFor();await tap("touchEnd",[]);await page.locator("[data-drag-preview]").waitFor({state:"detached"});assert.ok((await order()).indexOf("board")>(await order()).indexOf("table"));
+ await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:false});await cdp.detach();
+ await page.evaluate(()=>window.setupGeneric());
+ const genericSource=await page.locator("#generic-source").boundingBox(),folder=await page.locator("#generic-folder").boundingBox();
+ await page.mouse.move(genericSource.x+15,genericSource.y+15);await page.mouse.down();await page.mouse.move(folder.x+30,folder.y+20,{steps:8});
+ await page.locator('[data-drag-indicator="container"]').waitFor();await page.waitForFunction(()=>window.generic.expanded===1);
+ assert.equal(await page.evaluate(()=>window.generic.other),0,"only one adapter owns the active gesture");
+ await page.evaluate(()=>window.generic.fail=true);await page.mouse.up();await page.locator("[data-drag-preview]").waitFor({state:"detached"});
+ assert.equal(await page.evaluate(()=>window.generic.commits),1,"asynchronous rejected domain commit called only once");
+ assert.equal(await page.locator("#generic-source").isVisible(),true);
+ await page.mouse.move(genericSource.x+15,genericSource.y+15);await page.mouse.down();await page.mouse.move(genericSource.x+30,genericSource.y+145,{steps:8});
+ await page.waitForFunction(()=>document.querySelector("#generic-source").parentElement.scrollTop>30);
+ await page.keyboard.press("Escape");await page.mouse.up();await page.locator("[data-drag-preview]").waitFor({state:"detached"});
+ await page.evaluate(()=>window.destroyGeneric());
  assert.deepEqual(errors,[]);
+ console.log("PASS generic controller: one owner, delayed expansion, controlled auto-scroll, asynchronous rejected commit and cleanup");
  console.log("PASS actual task tabs: pointer threshold, stable layout & preview, slot & dock overlays, Escape, invalid return, reorder, persist, select, dock/undock, touch swipe and hold");
 }finally{await browser.close();}
