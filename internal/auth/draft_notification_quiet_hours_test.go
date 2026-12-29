@@ -630,6 +630,7 @@ func TestDraftQuietHoursPostgres(t *testing.T) {
 	testDraftQuietProjection(t, ctx, db, now, a.id, b.id, a.cookie, b.cookie)
 	testDraftQuietDispatchFixture(t, ctx, db)
 	testDraftQuietOwnerLinearization(t, ctx, db)
+	testDraftQuietFreshStepUp(t, ctx, db)
 }
 
 func testDraftQuietAdminDefault(t *testing.T, ctx context.Context, db *pgxpool.Pool, s *Service, now time.Time, memberID int64, memberCookie string) {

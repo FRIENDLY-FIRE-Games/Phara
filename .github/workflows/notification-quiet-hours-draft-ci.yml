@@ -10,6 +10,8 @@ on:
       - 'internal/auth/draft_notification_quiet_hours_test.go'
       - 'internal/auth/draft_quiet_hours_projection_test.go'
       - 'internal/auth/draft_quiet_owner_linearization_test.go'
+      - 'internal/auth/draft_quiet_fresh_step_up_test.go'
+      - 'docs/drafts-notification-quiet-hours-step-up.sql'
       - 'docs/drafts-notification-quiet-hours-reservation.sql'
       - 'internal/auth/draft_quiet_dispatch*_test.go'
       - 'internal/messenger/quiet_hours_dispatch_*.go'
@@ -74,7 +76,7 @@ jobs:
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
             -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TEST_QUIET_HOURS_DRAFT_URL -e PHARA_TEST_QUIET_DISPATCH_URL \
-            "$go_image" sh -ec 'go run ./cmd/phara migrate && go test -tags phara_quiet_hours_fixture ./internal/auth -run "^TestDraftQuietHours(WallClockAndPolicy|StrictRequestUnregistered|Postgres)$" -count=1 -timeout 45s -v' \
+            "$go_image" sh -ec 'go run ./cmd/phara migrate && go test -tags phara_quiet_hours_fixture ./internal/auth -run "^TestDraftQuietHours(WallClockAndPolicy|StrictRequestUnregistered|Postgres)$|^TestDraftCriticalStepUpReadiness" -count=1 -timeout 45s -v' \
             | tee "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           for test in TestDraftQuietHoursWallClockAndPolicy TestDraftQuietHoursStrictRequestUnregistered TestDraftQuietHoursPostgres; do
             grep -Fq -- "--- PASS: $test (" "$RUNNER_TEMP/phara-quiet-hours-draft.log"
@@ -85,3 +87,4 @@ jobs:
           grep -Fq 'restricted platform-like identity role denies account row lock; no grants widened' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           grep -Fq 'actual quiet dispatch HTTP/WS: clear + duplicate, reservation denial, dispatch policy race, timeout/malformed/foreign response, post-projection session revoke, identical sender response and unread unchanged' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
           grep -Fq 'owner one-use permit: one concurrent consume, strict expiry, version/own/policy lock races, revoke denied, reader denied reservation, post-commit delivery gap remains' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
+          grep -Fq 'fresh step-up: real password/TOTP and login shared replay/attempts, active admin session and exact intent, concurrent one commit, atomic rollback, metadata-only audit, no session/schema activation' "$RUNNER_TEMP/phara-quiet-hours-draft.log"
