@@ -1,0 +1,71 @@
+# Standalone SNI pilot, no production compose integration.
+services:
+  mux:
+    image: haproxy:3.2.31-alpine@sha256:8599e41b8a250dbec0e12c70f3a824cd3e447354aacc0083c27cfbec8cd0bcf5
+    user: "10001:10001"
+    command: ["haproxy", "-W", "-db", "-f", "/fixture/haproxy.cfg"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 64m
+    cpus: 0.25
+    volumes:
+      - ${PHARA_INGRESS_FIXTURE:?fixture required}/haproxy.cfg:/fixture/haproxy.cfg:ro
+    networks:
+      front: { ipv4_address: 10.77.89.2 }
+      gateway: { ipv4_address: 10.77.90.2 }
+      turn: { ipv4_address: 10.77.91.2 }
+  gateway:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    command: ["caddy", "run", "--adapter", "caddyfile", "--config", "/fixture/Caddyfile"]
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.25
+    volumes:
+      - ${PHARA_INGRESS_FIXTURE:?fixture required}/Caddyfile:/fixture/Caddyfile:ro
+      - ${PHARA_INGRESS_FIXTURE:?fixture required}/app.crt:/fixture/app.crt:ro
+      - ${PHARA_INGRESS_FIXTURE:?fixture required}/app.key:/fixture/app.key:ro
+    environment: { XDG_DATA_HOME: /tmp/caddy, XDG_CONFIG_HOME: /tmp/caddy }
+    networks:
+      gateway: { ipv4_address: 10.77.90.3 }
+  turn:
+    image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+    command: ["--config", "/fixture/livekit.yaml"]
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 2
+    volumes:
+      - ${PHARA_INGRESS_FIXTURE:?fixture required}/livekit.yaml:/fixture/livekit.yaml:ro
+      - ${PHARA_INGRESS_FIXTURE:?fixture required}/turn.crt:/fixture/turn.crt:ro
+      - ${PHARA_INGRESS_FIXTURE:?fixture required}/turn.key:/fixture/turn.key:ro
+    networks:
+      turn: { ipv4_address: 10.77.91.3 }
+  probe:
+    image: node:24.13.0-alpine@sha256:cd6fb7efa6490f039f3471a189214d5f548c11df1ff9e5b181aa49e22c14383e
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 64m
+    cpus: 0.25
+    volumes:
+      - ${PHARA_INGRESS_FIXTURE:?fixture required}/ca.crt:/fixture/ca.crt:ro
+      - ${PHARA_INGRESS_FIXTURE:?fixture required}/probe.mjs:/fixture/probe.mjs:ro
+      - ${PHARA_INGRESS_FIXTURE:?fixture required}/messenger-media-metrics.mjs:/fixture/messenger-media-metrics.mjs:ro
+    command: ["node", "/fixture/probe.mjs"]
+    networks:
+      front: { ipv4_address: 10.77.89.3 }
+networks:
+  front:
+    internal: true
+    ipam: { config: [{ subnet: 10.77.89.0/29 }] }
+  gateway:
+    internal: true
+    ipam: { config: [{ subnet: 10.77.90.0/29 }] }
+  turn:
+    internal: true
+    ipam: { config: [{ subnet: 10.77.91.0/29 }] }

@@ -1,0 +1,21 @@
+# TEST ONLY: adds an exact private shared TLS router to existing routed fixture.
+services:
+  nat-sni:
+    image: haproxy:3.2.31-alpine@sha256:8599e41b8a250dbec0e12c70f3a824cd3e447354aacc0083c27cfbec8cd0bcf5
+    user: "10001:10001"
+    command: ["haproxy", "-W", "-db", "-f", "/etc/haproxy/haproxy.cfg"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 64m
+    cpus: 0.25
+    volumes:
+      - ./deploy/load/messenger-media-nat-sni.haproxy.cfg:/etc/haproxy/haproxy.cfg:ro
+    networks:
+      voice-media:
+        ipv4_address: 10.77.88.5
+  caddy:
+    volumes:
+      - ${PHARA_MEDIA_NAT_CADDY_CONFIG:?Set isolated Caddy config}:/etc/caddy/Caddyfile:ro
+      - ${PHARA_MEDIA_NAT_APP_CERT:?Set fixture app cert}:/etc/caddy/app.crt:ro
+      - ${PHARA_MEDIA_NAT_APP_KEY:?Set fixture app key}:/etc/caddy/app.key:ro

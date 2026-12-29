@@ -31,7 +31,10 @@ jobs:
             relay: 1
           - fixture: tls
             relay: 1
-    name: NAT voice (${{ matrix.fixture }})
+          - fixture: tls
+            relay: 1
+            sni: 1
+    name: NAT voice (${{ matrix.fixture }}${{ matrix.sni == 1 && '-sni' || '' }})
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -81,6 +84,7 @@ jobs:
           PHARA_MEDIA_SECONDS: '10'
           PHARA_MEDIA_NAT_MODE: '${{ matrix.fixture }}'
           PHARA_MEDIA_FORCE_RELAY: '${{ matrix.relay }}'
+          PHARA_MEDIA_NAT_SNI: '${{ matrix.sni || 0 }}'
         run: |
           set -euo pipefail
           # The harness creates all fixture secrets in memory and a temporary

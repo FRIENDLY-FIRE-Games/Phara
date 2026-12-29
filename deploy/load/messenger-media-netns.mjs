@@ -62,6 +62,7 @@ async function main(){
  requireOK(process.platform==="linux"&&process.env.GITHUB_ACTIONS==="true"&&process.env.RUNNER_ENVIRONMENT==="github-hosted"&&process.env.PHARA_MEDIA_COMPOSE_FIXTURE==="1");
  const expectedAddresses=(process.env.PHARA_MEDIA_NETNS_IPS||"").split(" "),target=process.env.PHARA_MEDIA_CADDY_IP,natMode=process.env.PHARA_MEDIA_NAT_MODE||"",nat=natMode!=="";
  requireOK(!nat||["direct","udp","tls"].includes(natMode));
+ const sni=process.env.PHARA_MEDIA_NAT_SNI||"0";requireOK(sni==="0"||sni==="1"&&natMode==="tls");
  verifyNamespace({uid:process.getuid(),gid:process.getgid(),expectedUid:Number(process.env.PHARA_MEDIA_NETNS_UID),expectedGid:Number(process.env.PHARA_MEDIA_NETNS_GID),
   namespace:fs.readlinkSync("/proc/self/ns/net"),hostNamespace:process.env.PHARA_MEDIA_HOST_NETNS,expectedNamespace:process.env.PHARA_MEDIA_EXPECTED_NETNS,
   status:fs.readFileSync("/proc/self/status","utf8"),interfaces:os.networkInterfaces(),expectedAddresses,routes4:defaultRoutes("-4"),routes6:defaultRoutes("-6"),nat,natRoutes4:nat?defaultRoutes("-4",true):[],natRoutes6:nat?defaultRoutes("-6",true):[]});
@@ -78,7 +79,7 @@ async function main(){
  });
  try{
   await bridge.start();await readiness();console.log(nat?"PASS isolated NAT client namespace: exact interface, no default route, zero capabilities, real gateway via DNAT":"PASS isolated SFU namespace: exact interfaces, no default route, no capabilities, real gateway readiness");
-  await run("./messenger-turn-deny.mjs");if(nat)await run("./messenger-media-nat-tls-deny.mjs");await run("./messenger-media-gateway.mjs");
+  await run("./messenger-turn-deny.mjs");if(nat)await run("./messenger-media-nat-tls-deny.mjs");if(sni==="1")await run("./messenger-media-nat-sni-probe.mjs");await run("./messenger-media-gateway.mjs");
  }finally{if(child)child.kill("SIGTERM");await bridge.close();}
 }
 if(process.argv[1]===fileURLToPath(import.meta.url))main().catch(()=>{console.error("Isolated voice namespace or synthetic media test failed");process.exitCode=1;});
