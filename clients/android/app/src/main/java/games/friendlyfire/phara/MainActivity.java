@@ -55,8 +55,10 @@ public final class MainActivity extends Activity {
     private static final int BACKGROUND=Color.rgb(17,19,23),BAR=Color.rgb(23,25,29),EDGE=Color.rgb(58,62,69),TEXT=Color.rgb(244,241,237),ACCENT=Color.rgb(255,145,77);
     private final ExecutorService discovery=Executors.newSingleThreadExecutor();
     private final ExecutorService badgeExecutor=Executors.newSingleThreadExecutor();
-    private String badgeScope="",badgeScopeCookie=""; private long badgeGeneration,badgeAccount,workspaceUnread,messengerUnread,badgeAt;
+    private String badgeScope="",badgeScopeCookie=""; private long badgeGeneration,badgeAccount;
+    private final UnreadBadges.Cache badgeCache=new UnreadBadges.Cache();
     private long lastBadgeWake; private boolean badgeWakePending; private int badgeServices; private boolean badgePending,badgePaused;
+    private final Runnable badgeExpiry=this::expireBadges;
     private final Runnable badgeTick=new Runnable(){public void run(){refreshBadges();handler.removeCallbacks(this);if(!disposed&&!badgePaused)handler.postDelayed(this,15000);}};
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final HashMap<String,LiveTab> live=new HashMap<>();
@@ -70,9 +72,12 @@ public final class MainActivity extends Activity {
     private long selectionGeneration;
     private volatile boolean disposed;
     private FrameLayout content;
-    private LinearLayout toolbar,tabs;
+    private LinearLayout toolbar,tabs,tabBar;
     private HorizontalScrollView tabScroll;
     private Button appMenu,serverMenu,plus;
+    private NativeRegistry.Server renderedTabServer;
+    private String widthScope="",widthCookie="",tabRevealKey="";private int preferredTabWidth=TopTabWidth.DEFAULT;
+    private final HashMap<String,TabRow> tabRows=new HashMap<>();
     private LiveTab visible;
     private LiveTab pickerTab;
     private ValueCallback<Uri[]> chooseFiles;
@@ -140,8 +145,9 @@ public final class MainActivity extends Activity {
         toolbar.addView(serverMenu,new LinearLayout.LayoutParams(0,dp(44),1));
         root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(44)));
         tabs=new LinearLayout(this);tabs.setGravity(Gravity.CENTER_VERTICAL);tabs.setPadding(dp(4),0,dp(4),0);
-        tabScroll=new HorizontalScrollView(this);tabScroll.setHorizontalScrollBarEnabled(false);tabScroll.setBackgroundColor(BAR);tabScroll.addView(tabs,new FrameLayout.LayoutParams(-2,-2));
-        root.addView(tabScroll,new LinearLayout.LayoutParams(-1,dp(42)));
+        tabScroll=new HorizontalScrollView(this);tabScroll.setHorizontalScrollBarEnabled(false);tabScroll.setHorizontalFadingEdgeEnabled(true);tabScroll.setFadingEdgeLength(dp(10));tabScroll.setBackgroundColor(BAR);tabScroll.addView(tabs,new FrameLayout.LayoutParams(-2,-2));
+        tabBar=new LinearLayout(this);tabBar.setGravity(Gravity.CENTER_VERTICAL);tabBar.setBackgroundColor(BAR);tabBar.addView(tabScroll,new LinearLayout.LayoutParams(0,dp(44)));tabBar.addView(plus,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        root.addView(tabBar,new LinearLayout.LayoutParams(-1,dp(44)));tabBar.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->{if(r-l!=oldR-oldL)layoutTopTabs();});
         View divider=new View(this);divider.setBackgroundColor(EDGE);root.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
         content=new FrameLayout(this);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         appMenu.setOnClickListener(v->showApplicationMenu());serverMenu.setOnClickListener(v->showServerMenu());plus.setOnClickListener(v->newTab());
@@ -162,39 +168,72 @@ public final class MainActivity extends Activity {
     }
     private void chooser(){registry.active=null;screen("Выберите или добавьте сервер Phara","Добавить сервер",this::promptServer);save();}
     private String badgeCookie(LiveTab item){try{return item.alive?NativeProtocol.sessionCookie(item.cookies.getCookie(item.server.origin)):null;}catch(Exception ignored){return null;}}
-    private void clearBadges(){badgeGeneration++;badgeScope="";badgeScopeCookie="";badgeAccount=0;badgeServices=0;workspaceUnread=messengerUnread=badgeAt=0;}
+    private void clearBadges(){badgeGeneration++;badgeScope="";badgeScopeCookie="";badgeAccount=0;badgeServices=0;badgeCache.clear();handler.removeCallbacks(badgeExpiry);}
     private boolean syncBadgeScope(){
         NativeRegistry.Server server=registry==null?null:registry.server(registry.active);LiveTab active=visible;
         long account=active==null?0:active.badgeAccountId;int services=0;String cookie=active==null?null:badgeCookie(active);
         if(!badgePaused&&!disposed&&server!=null&&validated.contains(server.id)&&active!=null&&active.server==server&&active.alive&&active.signedIn&&!active.failed&&account>0&&cookie!=null){
             for(LiveTab item:live.values())if(item.server==server&&item.alive&&item.signedIn&&!item.failed&&item.badgeAccountId==account&&!item.tab.launcher&&!item.tab.console)services|=item.tab.messenger?UnreadBadges.MESSENGER:UnreadBadges.WORKSPACE;
         }
-        String scope=services==0?"":server.id+":"+server.profile+":"+active.tab.id+":"+active.generation+":"+account+":"+services;
-        if(scope.equals(badgeScope)&&(scope.isEmpty()||badgeScopeCookie.equals(cookie)))return false;clearBadges();badgeScope=scope;badgeScopeCookie=scope.isEmpty()?"":cookie;badgeAccount=account;badgeServices=services;
+        String scope=services==0?"":server.id+":"+server.origin+":"+server.profile+":"+account;
+        boolean same=scope.equals(badgeScope)&&(scope.isEmpty()||badgeScopeCookie.equals(cookie));
+        if(same&&services==badgeServices)return false;
+        if(!same)clearBadges();else badgeGeneration++;
+        badgeScope=scope;badgeScopeCookie=scope.isEmpty()?"":cookie;badgeAccount=account;badgeServices=services;badgeCache.services(services);scheduleBadgeExpiry();
         if(services!=0){handler.removeCallbacks(badgeTick);handler.post(badgeTick);}
         return true;
     }
+    private void expireBadges(){if(!disposed&&!badgePaused){if(badgeCache.expire(android.os.SystemClock.elapsedRealtime()))renderToolbar();scheduleBadgeExpiry();}}
+    private void scheduleBadgeExpiry(){handler.removeCallbacks(badgeExpiry);long delay=badgeCache.nextExpiry(android.os.SystemClock.elapsedRealtime());if(delay!=Long.MAX_VALUE&&!disposed&&!badgePaused)handler.postDelayed(badgeExpiry,delay);}
     private void wakeBadges(){if(badgeWakePending||badgePaused||disposed)return;badgeWakePending=true;handler.postDelayed(()->{badgeWakePending=false;lastBadgeWake=android.os.SystemClock.elapsedRealtime();refreshBadges();},Math.max(0,2000-(android.os.SystemClock.elapsedRealtime()-lastBadgeWake)));}
     private void refreshBadges(){
         boolean scopeChanged=syncBadgeScope();
-        boolean expired=badgeAt>0&&android.os.SystemClock.elapsedRealtime()-badgeAt>35000;
-        if(expired){workspaceUnread=messengerUnread=badgeAt=0;}
+        boolean expired=badgeCache.expire(android.os.SystemClock.elapsedRealtime());
         if(scopeChanged||expired)renderToolbar();
         if(badgePending||badgeScope.isEmpty()||visible==null)return;
         LiveTab source=visible;String origin=source.server.origin,cookie=badgeCookie(source);if(cookie==null)return;
         long generation=badgeGeneration,account=badgeAccount;int services=badgeServices;badgePending=true;
         badgeExecutor.execute(()->{
-            long workspace=(services&UnreadBadges.WORKSPACE)!=0?UnreadBadges.fetch(origin,cookie,account,UnreadBadges.WORKSPACE):0;
-            long messenger=(services&UnreadBadges.MESSENGER)!=0?UnreadBadges.fetch(origin,cookie,account,UnreadBadges.MESSENGER):0;
+            long workspace=(services&UnreadBadges.WORKSPACE)!=0?UnreadBadges.fetch(origin,cookie,account,UnreadBadges.WORKSPACE):UnreadBadges.TEMPORARY;
+            long messenger=workspace!=UnreadBadges.DENIED&&(services&UnreadBadges.MESSENGER)!=0?UnreadBadges.fetch(origin,cookie,account,UnreadBadges.MESSENGER):UnreadBadges.TEMPORARY;
             handler.post(()->{badgePending=false;if(disposed||badgePaused)return;syncBadgeScope();
-                if(generation!=badgeGeneration||!cookie.equals(badgeCookie(source))){clearBadges();renderToolbar();return;}
-                boolean changed=workspaceUnread!=workspace||messengerUnread!=messenger;workspaceUnread=workspace;messengerUnread=messenger;badgeAt=android.os.SystemClock.elapsedRealtime();if(changed)renderToolbar();
+                if(generation!=badgeGeneration||visible==null||!cookie.equals(badgeCookie(visible))){renderToolbar();wakeBadges();return;}
+                long now=android.os.SystemClock.elapsedRealtime();
+                if(workspace==UnreadBadges.DENIED||messenger==UnreadBadges.DENIED){badgeCache.clear();badgeCache.services(badgeServices);scheduleBadgeExpiry();renderToolbar();return;}
+                boolean changed=badgeCache.expire(now);changed|=badgeCache.apply(UnreadBadges.WORKSPACE,workspace,now);changed|=badgeCache.apply(UnreadBadges.MESSENGER,messenger,now);scheduleBadgeExpiry();if(changed)renderToolbar();
             });
         });
     }
     private long tabUnread(LiveTab item){
-        if(item==null||badgeScope.isEmpty()||!item.alive||!item.signedIn||item.badgeAccountId!=badgeAccount||item.tab.launcher||item.tab.console||android.os.SystemClock.elapsedRealtime()-badgeAt>35000)return 0;
-        return item.tab.messenger?messengerUnread:workspaceUnread;
+        if(item==null||visible==null||item.server!=visible.server||badgeScope.isEmpty()||!item.alive||!item.signedIn||item.failed||item.badgeAccountId!=badgeAccount||item.tab.launcher||item.tab.console)return 0;
+        return badgeCache.count(item.tab.messenger?UnreadBadges.MESSENGER:UnreadBadges.WORKSPACE,android.os.SystemClock.elapsedRealtime());
+    }
+    /** Reuse the native row and fixed-size blank badge slot on active/count changes. */
+    private final class TabRow {
+        final NativeRegistry.Tab tab;final LinearLayout row;final Button label,close;final TextView badge;
+        Bitmap icon;String title="",description="",badgeText="",closeDescription="";boolean selected;
+        TabRow(NativeRegistry.Server server,NativeRegistry.Tab tab){
+            this.tab=tab;row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setBackgroundColor(BAR);
+            label=button("","");label.setTextSize(13);label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setHorizontalFadingEdgeEnabled(true);label.setFadingEdgeLength(dp(9));
+            label.setOnClickListener(v->activate(server,tab));row.addView(label,new LinearLayout.LayoutParams(0,dp(44),1));
+            badge=new TextView(MainActivity.this);badge.setTextSize(10);badge.setTextColor(Color.WHITE);badge.setGravity(Gravity.CENTER);badge.setPadding(dp(4),0,dp(4),0);badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            android.graphics.drawable.GradientDrawable pill=new android.graphics.drawable.GradientDrawable();pill.setCornerRadius(dp(9));pill.setColor(Color.rgb(177,37,66));badge.setBackground(pill);badge.setVisibility(View.INVISIBLE);
+            row.addView(badge,new LinearLayout.LayoutParams(Math.max(dp(29),(int)Math.ceil(badge.getPaint().measureText("99+"))+dp(8)),dp(18)));
+            close=button("×","");close.setTextSize(17);close.setOnClickListener(v->closeTab(server,tab));row.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        }
+        void update(NativeRegistry.Server server){
+            boolean active=tab.id.equals(server.activeTab),allowed=!preparing&&!probing&&!installGuard;
+            if(selected!=active){selected=active;row.setSelected(active);row.setBackgroundColor(active?Color.rgb(48,34,29):BAR);label.setTextColor(active?Color.rgb(255,176,128):TEXT);}
+            if(label.isEnabled()!=allowed)label.setEnabled(allowed);if(close.isEnabled()!=allowed)close.setEnabled(allowed);
+            LiveTab item=live.get(tab.id);Bitmap nextIcon=item!=null&&item.signedIn?item.emojiBitmap:null;
+            String nextTitle=nextIcon!=null||tab.emoji.isEmpty()?tab.title:tab.emoji+" "+tab.title;
+            if(!title.equals(nextTitle)){title=nextTitle;label.setText(title);}
+            if(icon!=nextIcon){icon=nextIcon;BitmapDrawable drawable=null;if(icon!=null){drawable=new BitmapDrawable(getResources(),icon);drawable.setBounds(0,0,dp(17),dp(17));}label.setCompoundDrawablesRelative(drawable,null,null,null);label.setCompoundDrawablePadding(icon==null?0:dp(5));}
+            long unread=tabUnread(item);String nextBadge=UnreadBadges.caption(unread),nextDescription="Открыть "+tab.title+(unread>0?" · "+unread+" непрочитанных":""),nextClose="Закрыть "+tab.title;
+            if(!badgeText.equals(nextBadge)){badgeText=nextBadge;badge.setText(badgeText);badge.setVisibility(unread>0?View.VISIBLE:View.INVISIBLE);}
+            if(!description.equals(nextDescription)){description=nextDescription;label.setContentDescription(description);}
+            if(!closeDescription.equals(nextClose)){closeDescription=nextClose;close.setContentDescription(closeDescription);}
+        }
     }
     private void renderToolbar(){
         syncBadgeScope();
@@ -202,22 +241,30 @@ public final class MainActivity extends Activity {
         serverMenu.setText(server==null?"Сервер ▾":server.label+" ▾");
         plus.setEnabled(!preparing&&!probing&&!installGuard&&server!=null&&supported(server)&&server.tabs.size()<NativeRegistry.MAX_TABS);
         appMenu.setEnabled(!preparing&&!probing&&!installGuard);serverMenu.setEnabled(!preparing&&!installGuard);
-        tabs.removeAllViews();tabScroll.setVisibility(server==null?View.GONE:View.VISIBLE);
+        if(renderedTabServer!=server){tabs.removeAllViews();tabRows.clear();renderedTabServer=server;}
+        tabBar.setVisibility(server==null?View.GONE:View.VISIBLE);
         if(server==null)return;
-        for(NativeRegistry.Tab tab:server.tabs) {
-            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
-            boolean active=tab.id.equals(server.activeTab);row.setBackgroundColor(active?Color.rgb(48,34,29):BAR);
-            LiveTab item=live.get(tab.id);Bitmap icon=item!=null&&item.signedIn?item.emojiBitmap:null;
-            String title=icon!=null||tab.emoji.isEmpty()?tab.title:tab.emoji+" "+tab.title;
-            long unread=tabUnread(item);
-            Button label=button(title,"Открыть "+tab.title+(unread>0?" · "+unread+" непрочитанных":""));label.setTextSize(13);if(active)label.setTextColor(Color.rgb(255,176,128));label.setMaxWidth(dp(190));label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setEnabled(!preparing&&!probing&&!installGuard);
-            if(icon!=null){BitmapDrawable drawable=new BitmapDrawable(getResources(),icon);drawable.setBounds(0,0,dp(17),dp(17));label.setCompoundDrawablesRelative(drawable,null,null,null);label.setCompoundDrawablePadding(dp(5));}
-            label.setOnClickListener(v->activate(server,tab));row.addView(label,new LinearLayout.LayoutParams(-2,dp(40)));
-            if(unread>0){TextView badge=new TextView(this);badge.setText(UnreadBadges.caption(unread));badge.setTextSize(10);badge.setTextColor(Color.WHITE);badge.setGravity(Gravity.CENTER);badge.setMinWidth(dp(18));badge.setPadding(dp(4),0,dp(4),0);badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);android.graphics.drawable.GradientDrawable pill=new android.graphics.drawable.GradientDrawable();pill.setCornerRadius(dp(9));pill.setColor(Color.rgb(177,37,66));badge.setBackground(pill);row.addView(badge,new LinearLayout.LayoutParams(-2,dp(18)));}
-            Button close=button("×","Закрыть "+tab.title);close.setEnabled(!preparing&&!probing&&!installGuard);close.setTextSize(17);close.setOnClickListener(v->closeTab(server,tab));row.addView(close,new LinearLayout.LayoutParams(dp(35),dp(40)));
-            tabs.addView(row,new LinearLayout.LayoutParams(-2,dp(40)));
+        HashSet<String> ids=new HashSet<>();int index=0;
+        for(NativeRegistry.Tab tab:server.tabs){
+            ids.add(tab.id);TabRow item=tabRows.get(tab.id);
+            if(item==null||item.tab!=tab){if(item!=null)tabs.removeView(item.row);item=new TabRow(server,tab);tabRows.put(tab.id,item);}
+            item.update(server);
+            if(tabs.getChildAt(index)!=item.row){if(item.row.getParent()==tabs)tabs.removeView(item.row);tabs.addView(item.row,index,new LinearLayout.LayoutParams(dp(TopTabWidth.DEFAULT),dp(44)));}index++;
         }
-        tabs.addView(plus,new LinearLayout.LayoutParams(dp(42),dp(40)));
+        for(String id:new ArrayList<>(tabRows.keySet()))if(!ids.contains(id)){tabs.removeView(tabRows.remove(id).row);}
+        layoutTopTabs();
+    }
+    private String verifiedWidthScope(LiveTab item){return item!=null&&item.alive&&!item.failed&&item.signedIn&&item.badgeAccountId>0&&item.server.id.equals(registry.active)&&validated.contains(item.server.id)?item.server.id+":"+item.server.origin+":"+item.server.profile+":"+item.badgeAccountId:"";}
+    private void syncPreferredTabWidth(){String scope=verifiedWidthScope(visible),cookie=scope.isEmpty()?null:badgeCookie(visible);if(cookie==null)scope="";if(!scope.equals(widthScope)||(!scope.isEmpty()&&!cookie.equals(widthCookie))){widthScope=scope;widthCookie=scope.isEmpty()?"":cookie;preferredTabWidth=TopTabWidth.DEFAULT;}}
+    private void layoutTopTabs(){
+        if(tabBar==null||registry==null)return;syncPreferredTabWidth();NativeRegistry.Server server=registry.server(registry.active);if(server==null||tabBar.getWidth()<=0)return;
+        int minimum=dp(110);for(TabRow item:tabRows.values())minimum=Math.max(minimum,item.badge.getLayoutParams().width+dp(81));
+        TopTabWidth.Layout layout=TopTabWidth.layout(server.tabs.size(),dp(preferredTabWidth),minimum,Math.max(0,tabBar.getWidth()-dp(44)),tabs.getPaddingLeft()+tabs.getPaddingRight());
+        if(tabScroll.getLayoutParams().width!=layout.strip){tabScroll.getLayoutParams().width=layout.strip;tabScroll.requestLayout();}
+        for(TabRow item:tabRows.values())if(item.row.getLayoutParams().width!=layout.width){item.row.getLayoutParams().width=layout.width;item.row.requestLayout();}
+        String key=server.id+":"+server.activeTab+":"+layout.width+":"+layout.strip+":"+server.tabs.size();if(key.equals(tabRevealKey))return;tabRevealKey=key;
+        Runnable reveal=()->{if(!key.equals(tabRevealKey)||renderedTabServer!=server)return;TabRow active=tabRows.get(server.activeTab);if(active==null)return;int left=tabScroll.getScrollX(),right=left+tabScroll.getWidth();if(active.row.getLeft()<left)tabScroll.scrollTo(active.row.getLeft(),0);else if(active.row.getRight()>right)tabScroll.scrollTo(active.row.getRight()-tabScroll.getWidth(),0);};
+        if(tabs.isLayoutRequested()||tabScroll.isLayoutRequested()){android.view.ViewTreeObserver observer=tabScroll.getViewTreeObserver();observer.addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener(){public void onGlobalLayout(){if(observer.isAlive())observer.removeOnGlobalLayoutListener(this);reveal.run();}});}else tabScroll.post(reveal);
     }
     private void showApplicationMenu(){
         String[] actions={"Обновить активную вкладку","Проверить обновления приложения","О приложении"};
@@ -401,6 +448,12 @@ public final class MainActivity extends Activity {
                 String png=item.signedIn&&item.tab.spaceId>0?context.optString("emojiPNG"):"";
                 if(!png.equals(item.emojiPNG)){item.clearEmoji();byte[] valid=NativeProtocol.emojiPNG(png);if(valid!=null){Bitmap decoded=BitmapFactory.decodeByteArray(valid,0,valid.length);if(decoded!=null&&decoded.getWidth()==32&&decoded.getHeight()==32){item.emojiPNG=png;item.emojiBitmap=decoded;}}}
                 if(item.tab.spaceId>0)item.tab.directory=false;save();if(item.server.id.equals(registry.active))renderToolbar();
+            }else if("tabWidthCapability".equals(action)){
+                if(request.length()==1)reply.postMessage(newMessage("tabWidthCapability").put("supported",true).toString());
+            }else if("tabWidth".equals(action)){
+                int width=TopTabWidth.parse(request.opt("width"));long account=UnreadBadges.integer(request.opt("accountId"));
+                if(request.length()!=3||width==0||item!=visible||account!=item.badgeAccountId||verifiedWidthScope(item).isEmpty())return;
+                syncPreferredTabWidth();if(widthScope.isEmpty())return;if(preferredTabWidth!=width){preferredTabWidth=width;layoutTopTabs();}
             }else if("refreshUnread".equals(action)){
                 if(item.alive&&item.signedIn&&item.badgeAccountId>0&&visible!=null&&item.server==visible.server&&item.badgeAccountId==visible.badgeAccountId&&!item.tab.launcher&&!item.tab.console)wakeBadges();
             }else if("prepareLeaveResult".equals(action)){

@@ -77,6 +77,7 @@
       "shell.html",
       "shell.css",
       "shell.js",
+      "tab-width.js",
       "package.json"
     ],
     "extraResources": [

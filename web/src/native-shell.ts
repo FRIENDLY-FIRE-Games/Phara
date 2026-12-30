@@ -1,3 +1,4 @@
+import {validNativeTabWidth} from "./native-tab-width-model.js";
 import { emojiImageURL,isCustomEmoji } from "./emoji-picker.js";
 import { nativeSessionHeaders } from "./native-session.js";
 import { launcherRequested, consoleRequested, type ServiceSurface } from "./service-launcher.js";
@@ -10,6 +11,7 @@ type ShellSpace = { id: number; name: string; emoji?: string };
 type DesktopShell = {
   reportContext(context: TabContext): void | Promise<void>;
   refreshUnread?(): void;
+  setPreferredTabWidth?(accountId:number,width:number):void;
   onPrepareLeave(handler: () => Promise<boolean>): void;
   prepareSessionEnd(): Promise<boolean>;
   sessionEnded(): void | Promise<void>;
@@ -25,6 +27,7 @@ export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:b
   const desktop = native.pharaShell;
   const android = !desktop ? native.pharaShellAndroid : undefined;
   const available = Boolean(desktop || android);
+  let tabWidthAvailable=typeof desktop?.setPreferredTabWidth==="function";const tabWidthListeners=new Set<()=>void>();
   let signedIn = false; let accountId: number | undefined; let service: NativeTabService = launcherRequested() ? "launcher" : consoleRequested() ? "system-console" : "workspace";
   let space: ShellSpace | undefined;
   let last = "";
@@ -103,7 +106,8 @@ export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:b
     android.onmessage = event => {
       try {
         if (typeof event.data !== "string" || event.data.length > 2048) return;
-        const message = JSON.parse(event.data) as {action?:unknown;id?:unknown;allowed?:unknown};
+        const message = JSON.parse(event.data) as {action?:unknown;id?:unknown;allowed?:unknown;supported?:unknown};
+        if(message.action==="tabWidthCapability"&&message.supported===true&&!tabWidthAvailable){tabWidthAvailable=true;for(const listener of tabWidthListeners)listener();return;}
         if (message.action === "prepareLeave" && typeof message.id === "string" && requestPattern.test(message.id)) {
           const id = message.id;
           void prepareLeave().then(allowed => post({action:"prepareLeaveResult",id,allowed}));
@@ -117,9 +121,13 @@ export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:b
         else if (message.action === "checkUpdates") callbacks.checkUpdates();
       } catch { /* Invalid native messages do not alter application state. */ }
     };
+    post({action:"tabWidthCapability"});
   }
   return {
     available,
+    get tabWidthAvailable(){return tabWidthAvailable;},
+    onTabWidthCapability(listener:()=>void){tabWidthListeners.add(listener);},
+    reportTabWidth(actor:number,width:number){if(!tabWidthAvailable||!signedIn||actor!==accountId||!validNativeTabWidth(width))return;try{if(desktop)desktop.setPreferredTabWidth?.(actor,width);else post({action:"tabWidth",accountId:actor,width});}catch{}},
     refreshUnread() { if (!signedIn || !accountId) return; try { if (desktop) desktop.refreshUnread?.(); else post({action:"refreshUnread"}); } catch { /* Older shells use their own refresh cadence. */ } },
     get newTab() { return available && new URLSearchParams(location.search).get("nativeTab") === "new"; },
     setSignedIn(value: boolean, id?: number) { signedIn = value; accountId = value && Number.isSafeInteger(id) && id! > 0 ? id : undefined; space = undefined; refreshIcon(); report(); },

@@ -57,7 +57,7 @@ async function run(){
   const guests=()=>app.evaluate(({webContents})=>webContents.getAllWebContents().filter(c=>c.getURL().startsWith("https://127.0.0.1:")).map(c=>({id:c.id,url:c.getURL()})));
   async function guestEval(id,script){return app.evaluate(async({webContents},{id,script})=>webContents.fromId(id).executeJavaScript(script),{id,script});}
   async function guestFor(origin,count){return waitFor(async()=>{const list=(await guests()).filter(c=>c.url.startsWith(origin));return list.length===count?list:null;});}
-  console.log("Adding Alpha");await add(a);console.log("Alpha opened");const first=(await guestFor(a,1))[0];assert.equal(await guestEval(first.id,"window.__bridge"),true);assert.equal(await guestEval(first.id,"localStorage.getItem('canary')"),"Alpha");assert.equal(await guestEval(first.id,"typeof window.pharaDesktop"),"undefined");
+  console.log("Adding Alpha");await add(a);console.log("Alpha opened");const first=(await guestFor(a,1))[0];assert.equal(await guestEval(first.id,"window.__bridge"),true);assert.equal(await guestEval(first.id,"localStorage.getItem('canary')"),"Alpha");assert.equal(await guestEval(first.id,"typeof window.pharaDesktop"),"undefined");assert.equal(await shell.locator("#server-panel").isVisible(),false,"startup chooser closes on explicit successful add ACK");assert.equal(await app.evaluate(({BrowserWindow},id)=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/shell.html").contentView.children.find(v=>v.webContents?.id===id).getVisible(),first.id),true,"first actual guest visible after add ACK");
   await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs[0].unread===3);
   assert.equal(await shell.locator(".native-tab-unread:visible").textContent(),"3");
   const png=await guestEval(first.id,"(()=>{const canvas=document.createElement('canvas');canvas.width=canvas.height=32;const ctx=canvas.getContext('2d');ctx.fillStyle='#ff914d';ctx.fillRect(0,0,32,32);return canvas.toDataURL('image/png').split(',')[1]})()");
@@ -76,13 +76,23 @@ async function run(){
   await guestEval(second.id,"location.assign('/messenger/')");
   await waitFor(async()=>{const tabs=(await readState()).servers.find(s=>s.origin===a).tabs;return tabs[0].unread===3&&tabs[1].unread===123;});
   assert.ok((await shell.locator(".native-tab-unread:visible").allTextContents()).includes("99+"));
+  // Two already-authorized tabs, distinct service counts. Keep actual row/slot
+  // identity through selection and busy notifications; no transient zero badge.
+  const badgeTabs=(await readState()).servers.find(s=>s.origin===a),badgeIDs=badgeTabs.tabs.map(tab=>tab.id);
+  await shell.waitForFunction(()=>[...document.querySelectorAll("#tab-strip .native-tab-unread")].map(el=>el.hidden?"":el.textContent).join(",")==="3,99+");
+  await shell.evaluate(()=>{const rows=[...document.querySelectorAll("#tab-strip .tab")],expected=["3","99+"],widths=rows.map(row=>row.querySelector(".native-tab-unread-slot").getBoundingClientRect().width);let invalid=false;const check=()=>{invalid||=rows.some((row,i)=>!row.isConnected||row.querySelector(".native-tab-unread").hidden||row.querySelector(".native-tab-unread").textContent!==expected[i]||row.querySelector(".native-tab-unread-slot").getBoundingClientRect().width!==widths[i]);};const observer=new MutationObserver(check);observer.observe(document.querySelector("#tab-strip"),{subtree:true,childList:true,attributes:true,characterData:true});window.__badgeStability=()=>{check();observer.disconnect();return invalid;};});
+  for(const id of badgeIDs){await shell.locator(`#tab-strip [data-tab-id="${id}"] .tab-select`).click();await waitActive(badgeTabs.id,id);await shell.waitForFunction(id=>document.querySelector(`#tab-strip [data-tab-id="${id}"] .tab-select`)?.getAttribute("aria-selected")==="true",id);}
+  assert.equal(await shell.evaluate(()=>window.__badgeStability()),false,"same-account switching did not detach or blink badge rows");
+
   counts.Alpha.messenger=122;await guestEval(second.id,"window.pharaShell.refreshUnread()");
   await waitFor(async()=>{const tabs=(await readState()).servers.find(s=>s.origin===a).tabs;return tabs[0].unread===3&&tabs[1].unread===122;});
   await guestEval(second.id,"location.assign('/')");
   await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs.every(t=>t.unread===3));
+  const slotsBefore=await shell.locator("#tab-strip .native-tab-unread-slot").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width));
   counts.Alpha.workspace=0;await guestEval(second.id,"window.pharaShell.refreshUnread()");
   await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs.every(t=>t.unread===0));
-  assert.equal(await shell.locator(".native-tab-unread:visible").count(),0);
+  await shell.waitForFunction(()=>[...document.querySelectorAll("#tab-strip .native-tab-unread")].every(node=>node.hidden));
+  assert.equal(await shell.locator(".native-tab-unread:visible").count(),0);assert.deepEqual(await shell.locator("#tab-strip .native-tab-unread-slot").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width)),slotsBefore);
   console.log("PASS native scoped workspace/messenger badges, read wake, fixed service routes and shared workspace total");
   console.log("Adding Beta");await add(b);console.log("Beta opened");const beta=(await guestFor(b,1))[0];assert.equal(await guestEval(beta.id,"localStorage.getItem('canary')"),"Beta");
   assert.equal(await shell.locator("#tab-strip .tab").count(),1,"foreign tabs are not mixed into current server");
@@ -111,7 +121,7 @@ async function run(){
     const result=await shell.evaluate(()=>{
       const toolbar=document.querySelector("#toolbar"),plus=document.querySelector("#add-tab"),last=toolbar.querySelector("#tab-strip > .tab:last-of-type"),overlay=navigator.windowControlsOverlay;
       const bar=toolbar.getBoundingClientRect(),native=overlay?.getTitlebarAreaRect(),add=plus.getBoundingClientRect(),tab=last?.getBoundingClientRect();
-      return {duplicateTitle:!!document.querySelector("#app-title"),standaloneLayout:!!toolbar.querySelector("#layout-menu"),serverName:toolbar.querySelector("#server-name").textContent,serverOrigin:!!toolbar.querySelector("#server-origin"),title:document.title,plusLast:plus===document.querySelector("#tab-strip").lastElementChild,
+      return {duplicateTitle:!!document.querySelector("#app-title"),standaloneLayout:!!toolbar.querySelector("#layout-menu"),serverName:toolbar.querySelector("#server-name").textContent,serverOrigin:!!toolbar.querySelector("#server-origin"),title:document.title,plusLast:plus===document.querySelector("#top-tabs").lastElementChild&&plus.parentElement!==document.querySelector("#tab-strip"),
         overlayVisible:overlay?.visible,overlayWidth:native?.width||0,overlayRight:native?native.x+native.width:0,barRight:bar.right,
         plusGap:tab?add.left-tab.right:0,sameLine:!tab||Math.abs(add.top-tab.top)<4,
         controlsClear:[...toolbar.querySelectorAll("button")].every(button=>{const r=button.getBoundingClientRect();return r.width===0||r.right<=bar.right+1||button.closest("#tab-strip")!==null;}),
@@ -122,6 +132,11 @@ async function run(){
     return result;
   }
   assert.equal((await titlebarCheck()).accent,"#ff914d");
+  await guestEval(second.id,"window.pharaShell.setPreferredTabWidth(7,180)");await waitFor(async()=> (await readState()).preferredTopTabWidth===180);
+  await shell.waitForFunction(()=>[...document.querySelectorAll("#tab-strip>.tab")].every(node=>Math.abs(node.getBoundingClientRect().width-180)<1));
+  await guestEval(second.id,"window.pharaShell.setPreferredTabWidth(8,230)");await guestEval(first.id,"window.pharaShell.setPreferredTabWidth(7,230)");await guestEval(second.id,"window.pharaShell.setPreferredTabWidth(7,241)");assert.equal((await readState()).preferredTopTabWidth,180,"wrong account, background and out-of-bounds preferences denied");
+  await guestEval(second.id,"window.pharaShell.setPreferredTabWidth(7,120)");await waitFor(async()=> (await readState()).preferredTopTabWidth===120);await shell.waitForFunction(()=>[...document.querySelectorAll("#tab-strip>.tab")].every(node=>Math.abs(node.getBoundingClientRect().width-120)<1));await titlebarCheck();
+
   const screenshotDir=process.env.PHARA_SMOKE_SCREENSHOT_DIR;
   if(screenshotDir)await shell.screenshot({path:path.join(screenshotDir,"compact-native-header-dark.png")});
   await guestEval(second.id,"document.documentElement.dataset.theme='light'");await waitFor(()=>shell.evaluate(()=>document.documentElement.dataset.theme==="light"));assert.equal((await titlebarCheck()).accent,"#b94a0a");

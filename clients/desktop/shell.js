@@ -2,6 +2,8 @@
 const api=window.pharaDesktop;
 const $=id=>document.getElementById(id);
 let state={servers:[],activeServerId:null}, panel=null, confirmToken=null, renameId=null, working=false, gesture=null, settling=null, suppressClickUntil=0, cancelledPointerId=null, headerKey=null, dockKey=null;
+let topGeometryKey="",topRenderRAF=0;
+const topWidths=globalThis.PharaTabWidth;
 const errors={
   "invalid-address":"Укажите HTTPS-адрес сервера без пути, логина, параметров или фрагмента.",
   "server-unreachable":"Сервер недоступен. Проверьте адрес, сеть и HTTPS-сертификат.",
@@ -47,28 +49,48 @@ function renderTab(server,group,tab){
   const row=document.createElement("div"),selected=tab.id===group.activeTabId,caption=tabCaption(tab);
   row.className=`tab${selected?" selected":""}`;row.dataset.tabId=tab.id;
   const select=button(caption,"tab-select",async()=>{await choosePanel(null);await api.selectTab(server.id,tab.id);},caption);
+  if(group.primary){const title=document.createElement("span");title.className="top-tab-title";title.textContent=caption;select.replaceChildren(title);}
   addTabIcon(select,tab);select.setAttribute("role","tab");select.setAttribute("aria-selected",String(selected));select.title=caption;select.dataset.dockTab=tab.id;select.disabled=state.busy;
   const close=button("×","tab-close",async()=>{await choosePanel(null);await api.closeTab(server.id,tab.id);},`Закрыть ${caption}`);close.disabled=state.busy;
   const badge=document.createElement("span");badge.className="native-tab-unread";badge.setAttribute("aria-hidden","true");badge.hidden=true;
-  row.append(select,badge);
+  row.append(select);
+  if(group.primary){const slot=document.createElement("span");slot.className="native-tab-unread-slot";slot.append(badge);row.append(slot);}else row.append(badge);
   if(!group.primary){const back=button("↖","tab-undock",()=>moveBack(server,tab),`Вернуть ${caption} в верхние вкладки`);back.title="Вернуть в верхние вкладки";back.disabled=state.busy;row.append(back);}
   row.append(close);return row;
 }
 async function moveBack(server,tab){const primary=server.geometry.groups.find(group=>group.primary);await choosePanel(null);await api.moveTab(server.id,tab.id,primary.id,"center",primary.tabs.length);}
 function updateTabBadges(server){
   for(const row of document.querySelectorAll(".tab[data-tab-id]")){
-    const tab=tabById(server,row.dataset.tabId),badge=row.querySelector(".native-tab-unread"),control=row.querySelector(".tab-select");if(!tab||!badge||!control)continue;
-    const count=Number.isSafeInteger(tab.unread)&&tab.unread>0?tab.unread:0;
-    badge.hidden=!count;badge.textContent=count>99?"99+":String(count);const caption=tabCaption(tab);control.setAttribute("aria-label",count?`${caption} · ${count} непрочитанных`:caption);control.title=count?`${caption} · ${count} непрочитанных`:caption;
+    const group=server?.geometry?.groups.find(item=>item.id===row.parentElement?.dataset.groupId);
+    const tab=tabById(server,row.dataset.tabId),badge=row.querySelector(".native-tab-unread"),control=row.querySelector(".tab-select");if(!tab||!badge||!control||!group)continue;
+    const selected=tab.id===group.activeTabId;row.classList.toggle("selected",selected);if(control.getAttribute("aria-selected")!==String(selected))control.setAttribute("aria-selected",String(selected));
+    for(const button of row.querySelectorAll("button"))if(button.disabled!==Boolean(state.busy))button.disabled=Boolean(state.busy);
+    const count=Number.isSafeInteger(tab.unread)&&tab.unread>0?tab.unread:0,text=count>99?"99+":String(count);
+    if(badge.hidden!==!count)badge.hidden=!count;if(badge.textContent!==text)badge.textContent=text;
+    const caption=tabCaption(tab),label=count?`${caption} · ${count} непрочитанных`:caption;
+    if(control.getAttribute("aria-label")!==label)control.setAttribute("aria-label",label);if(control.title!==label)control.title=label;
   }
 }
+function updateTopFade(){const strip=$("tab-strip"),left=strip.scrollLeft,right=strip.scrollWidth-strip.clientWidth-left;strip.toggleAttribute("data-fade-start",left>1);strip.toggleAttribute("data-fade-end",right>1);}
+function layoutTopTabs(){
+  if(gesture||settling)return;
+  const server=active(),group=server?.geometry?.groups.find(item=>item.primary),count=group?.tabs.length??0,wrap=$("top-tabs"),strip=$("tab-strip"),plus=$("add-tab");
+  const desired=topWidths.desired(count,state.preferredTopTabWidth);wrap.style.setProperty("--top-tabs-desired",`${desired}px`);
+  const available=Math.max(0,wrap.clientWidth-plus.getBoundingClientRect().width-3),layout=topWidths.layout(count,state.preferredTopTabWidth,available);
+  strip.style.setProperty("--top-tab-width",`${layout.width}px`);strip.style.setProperty("--top-tabs-viewport",`${layout.strip}px`);
+  for(const title of strip.querySelectorAll(".top-tab-title"))title.toggleAttribute("data-clipped",title.scrollWidth>title.clientWidth+1);
+  const key=JSON.stringify([server?.id,group?.activeTabId,count,layout.width,layout.strip]);
+  if(key!==topGeometryKey){topGeometryKey=key;const row=group?.activeTabId&&[...strip.querySelectorAll(":scope > .tab")].find(el=>el.dataset.tabId===group.activeTabId);if(row){const r=row.getBoundingClientRect(),box=strip.getBoundingClientRect();if(r.left<box.left)strip.scrollLeft-=box.left-r.left;else if(r.right>box.right)strip.scrollLeft+=r.right-box.right;}}
+  updateTopFade();
+}
+function scheduleTopLayout(){if(topRenderRAF)return;topRenderRAF=requestAnimationFrame(()=>{topRenderRAF=0;layoutTopTabs();});}
 function renderDock(server){
   const canvas=$("dock-canvas"),geometry=server?.geometry;canvas.hidden=Boolean(panel)||!geometry;
   // Unrelated notifications (theme, updates, duplicate resize) must not detach
   // a live pointer/focused control before pointerdown or during keyboard input.
-  const key=JSON.stringify([server?.id,geometry?.collapsed,geometry?.panes.map(({rect,content,...pane})=>pane),geometry?.splitters.map(({id,axis})=>({id,axis})),server?.tabs.map(({unread,...tab})=>tab),state.busy]);
+  const key=JSON.stringify([server?.id,geometry?.collapsed,geometry?.panes.map(({rect,content,focused,activeTabId,...pane})=>({...pane,...(!pane.loaded?{activeTabId}:{} )})),geometry?.splitters.map(({id,axis})=>({id,axis})),server?.tabs.map(({unread,...tab})=>tab)]);
   if(key===dockKey&&geometry){
-    for(const pane of geometry.panes){const node=canvas.querySelector(`[data-pane-id="${pane.id}"]`);if(node)rectStyle(node,pane.rect);}
+    for(const pane of geometry.panes){const node=canvas.querySelector(`[data-pane-id="${pane.id}"]`);if(node){rectStyle(node,pane.rect);node.classList.toggle("focused",pane.focused);}}
     for(const split of geometry.splitters){const node=canvas.querySelector(`[data-split-id="${split.id}"]`);if(node){rectStyle(node,split.rect);node.setAttribute("aria-valuenow",String(Math.round(split.ratio*100)));}}
     return;
   }
@@ -352,14 +374,14 @@ function render(){
   $("reload").disabled=!server||state.busy;
   $("check-updates").disabled=!server?.ready||state.busy;
   $("restore-cache").disabled=!server?.ready||state.busy;
-  const tabs=$("tab-strip"),plus=$("add-tab"),primary=server?.geometry?.groups.find(group=>group.primary);
-  const key=JSON.stringify([server?.id,primary?.id,primary?.activeTabId,primary?.tabs.map(id=>{const {unread,...tab}=tabById(server,id)||{};return tab;}),state.busy]);
+  const tabs=$("tab-strip"),primary=server?.geometry?.groups.find(group=>group.primary);
+  const key=JSON.stringify([server?.id,primary?.id,primary?.tabs.map(id=>{const {unread,...tab}=tabById(server,id)||{};return tab;})]);
   if(key!==headerKey){
     headerKey=key;const scroll=tabs.scrollLeft;tabs.replaceChildren();tabs.dataset.groupId=primary?.id||"";
     if(primary)for(const id of primary.tabs){const tab=tabById(server,id);if(tab)tabs.append(renderTab(server,primary,tab));}
-    tabs.append(plus);tabs.scrollLeft=scroll;
+    tabs.scrollLeft=scroll;
   }
-  renderDock(server);updateTabBadges(server);renderLayoutPanel(server);
+  renderDock(server);updateTabBadges(server);renderLayoutPanel(server);layoutTopTabs();scheduleTopLayout();
   const list=$("server-list"); list.replaceChildren();
   for(const item of state.servers){
     const row=document.createElement("div");row.className="server-row";
@@ -412,7 +434,7 @@ $("about").addEventListener("click",()=>void run(()=>api.about()));
 $("show-add").addEventListener("click",()=>{$("add-form").hidden=false;$("confirm-form").hidden=true;$("address").focus();});
 $("address").addEventListener("input",()=>{confirmToken=null;$("confirm-form").hidden=true;});
 $("add-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{const result=await api.probe($("address").value);confirmToken=result.token;$("confirmed-name").textContent=result.name;$("confirmed-origin").textContent=result.origin;$("label").value=result.name;$("confirm-form").hidden=false;$("label").focus();});});
-$("confirm-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{if(!confirmToken)throw new Error("probe-expired");await choosePanel(null);await api.addServer(confirmToken,$("label").value);confirmToken=null;$("add-form").hidden=true;$("confirm-form").hidden=true;$("address").value="";});});
+$("confirm-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{if(!confirmToken)throw new Error("probe-expired");await api.addServer(confirmToken,$("label").value);await choosePanel(null);confirmToken=null;$("add-form").hidden=true;$("confirm-form").hidden=true;$("address").value="";});});
 $("rename-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{await api.renameServer(renameId,$("rename-label").value);$("rename-form").hidden=true;renameId=null;});});
 window.addEventListener("keydown",event=>{if(event.key==="Escape"&&gesture){cancelGesture("escape");event.preventDefault();}else if(event.key==="Escape"&&panel&&active())void run(()=>choosePanel(null));});
 // Electron's native overlay provides the actual usable title bar rectangle. The CSS
@@ -421,5 +443,8 @@ function captionGeometry(){
   const rect=navigator.windowControlsOverlay?.getTitlebarAreaRect();
   if(rect?.width>0){$("toolbar").style.width=`${rect.width}px`;$("toolbar").style.marginLeft=`${rect.x}px`;}
 }
+$("tab-strip").addEventListener("scroll",updateTopFade,{passive:true});
+$("tab-strip").addEventListener("wheel",event=>{const strip=$("tab-strip");if(gesture||event.deltaX||!event.deltaY||strip.scrollWidth<=strip.clientWidth)return;const before=strip.scrollLeft,unit=event.deltaMode===1?16:event.deltaMode===2?strip.clientWidth:1;strip.scrollLeft+=event.deltaY*unit;if(strip.scrollLeft!==before)event.preventDefault();},{passive:false});
+new ResizeObserver(scheduleTopLayout).observe($("top-tabs"));
 navigator.windowControlsOverlay?.addEventListener("geometrychange",captionGeometry);window.addEventListener("resize",()=>{if(gesture&&(gesture.width!==innerWidth||gesture.height!==innerHeight))cancelGesture("viewport-resize");captionGeometry();});captionGeometry();
 api.getState().then(value=>{state=value;render();}).catch(error=>showMessage(human(error)));

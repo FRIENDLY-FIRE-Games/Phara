@@ -1,3 +1,4 @@
+const TabWidth=require("./tab-width.js");
 const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol,shell,desktopCapturer,powerMonitor}=require("electron");
 const fs=require("node:fs/promises");
 const path=require("node:path");
@@ -38,31 +39,34 @@ function geometryFor(server){
 }
 const badgePoller=new UnreadBadges(fetchUnread,()=>notify());
 let badgeWake=null,lastBadgeWake=0;
+let widthPreference=null,widthRequest=0;
+function clearTabWidth(server){if(widthPreference?.server===server)widthPreference=null;if(activeServer()===server)widthRequest++;}
+function preferredTopTabWidth(){const entry=activeEntry(),server=activeServer();return entry&&server&&validated.has(server.id)&&!closing&&!entry.error&&entry.context?.signedIn&&widthPreference?.server===server&&widthPreference.account===entry.context.accountId&&widthPreference.epoch===epoch(server)?widthPreference.width:TabWidth.DEFAULT;}
 function wakeBadges(){if(badgeWake)return;badgeWake=setTimeout(()=>{badgeWake=null;lastBadgeWake=Date.now();badgePoller.sync(badgeScopes());void badgePoller.poll();},Math.max(0,2000-(Date.now()-lastBadgeWake)));badgeWake.unref();}
-function badgeScopeId(server,entry){return server.id+":"+server.profileId+":"+entry.tab.id+":"+entry.documentGeneration;}
+function badgeScopeId(server){return JSON.stringify([server.id,server.origin,server.profileId]);}
 function badgeScopes(){
   const server=activeServer(),entry=activeEntry(),current=entry?.context;
   if(!server||!entry||entry.error||!validated.has(server.id)||closing||!current?.signedIn||!Number.isSafeInteger(current.accountId)||current.accountId<1)return [];
-  const scopes=new Map(),scopeId=badgeScopeId(server,entry);
+  const scopes=new Map(),scopeId=badgeScopeId(server);
   for(const entry of entries.values())if(entry.server===server&&!entry.error&&entry.context?.accountId===current.accountId){
     const service=serviceOf(entry.context),key=badgeKey(scopeId,epoch(server),current.accountId,service);
     if(key)scopes.set(key,{key,session:profile(server),origin:server.origin,accountId:current.accountId,service});
   }
   return [...scopes.values()];
 }
-function badgeFor(server,context){
-  const active=activeEntry();
-  return active&&server===activeServer()&&context?.accountId===active.context?.accountId?badgePoller.count(badgeKey(badgeScopeId(server,active),epoch(server),context?.accountId,serviceOf(context))):0;
+function badgeFor(server,entry){
+  const active=activeEntry(),context=entry?.context;
+  return active&&!active.error&&active.context?.signedIn&&entry?.server===server&&!entry.error&&server===activeServer()&&validated.has(server.id)&&!closing&&context?.accountId===active.context.accountId?badgePoller.count(badgeKey(badgeScopeId(server),epoch(server),context?.accountId,serviceOf(context))):0;
 }
 function state(){
   const current=activeServer();
-  return {activeServerId:registry.state.activeServerId,busy,prepareFocus,dragging,dragToken,theme:activeEntry()?.theme||"dark",error:errorCode,update:updater?.progress||null,
+  return {activeServerId:registry.state.activeServerId,preferredTopTabWidth:preferredTopTabWidth(),busy,prepareFocus,dragging,dragToken,theme:activeEntry()?.theme||"dark",error:errorCode,update:updater?.progress||null,
     servers:registry.state.servers.map(server=>{
       const geometry=server===current?geometryFor(server):null;
       if(geometry)for(const pane of geometry.panes){const entry=entries.get(pane.activeTabId);pane.loaded=Boolean(entry&&!entry.error);pane.error=entry?.error||"";}
       return {id:server.id,origin:server.origin,label:server.label,activeTabId:server.activeTabId,geometry,
         ready:Boolean(entries.get(server.activeTabId)&&!entries.get(server.activeTabId).error),visibleReady:Boolean(geometry?.panes.some(pane=>pane.loaded)),
-        tabs:server.tabs.map(tab=>{const context=entries.get(tab.id)?.context;return {id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji,unread:badgeFor(server,context),...(context?.signedIn&&context.spaceId===tab.spaceId&&context.emojiPNG?{emojiPNG:context.emojiPNG}:{})};})};
+        tabs:server.tabs.map(tab=>{const entry=entries.get(tab.id),context=entry?.context;return {id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji,unread:badgeFor(server,entry),...(context?.signedIn&&context.spaceId===tab.spaceId&&context.emojiPNG?{emojiPNG:context.emojiPNG}:{})};})};
     })};
 }
 function notify(){
@@ -114,7 +118,7 @@ function profile(server){
     ses.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>callback({cancel:!(bundledUI?NativeUI.allowRequest(details.url,server.origin,details.resourceType,bundledUI):requestAllowed(details.url,server.origin,details.resourceType))}));
     if(bundledUI)ses.protocol.handle("https",NativeUI.nativeHandler(ses,server.origin,bundledUI));
     profiles.set(key,ses);
-    ses.cookies.on("changed",(_event,cookie)=>{if(cookie.name==="__Host-phara_session"&&server.id===activeServer()?.id){badgePoller.invalidate();notify();}});
+    ses.cookies.on("changed",(_event,cookie)=>{if(cookie.name==="__Host-phara_session"){clearTabWidth(server);if(server.id===activeServer()?.id){badgePoller.invalidate();notify();}}});
   }
   return ses;
 }
@@ -297,7 +301,7 @@ async function prepareEntries(list){
 }
 function invalidateServer(server,source){
   if(dragScope?.server===server)cancelDrag();if(activeServer()===server)tabOverlay?.hide();
-  epochs.set(server.id,epoch(server)+1);
+  epochs.set(server.id,epoch(server)+1);clearTabWidth(server);
   if(updater?.server===server)updater.controller.abort(new Error("session-expired"));
   registry.clearServerDisplay(server);
   for(const item of entries.values())if(item.server===server){revokeNativeVoice(item);item.context={signedIn:false};if(item!==source)sendTo(item,"phara:session-invalidated");}
@@ -433,7 +437,8 @@ ipcMain.on("phara:tab-context",(event,input)=>{
   const imageChanged=entry.context?.emojiPNG!==context.emojiPNG;
   const identityChanged=entry.context?.accountId!==context.accountId||entry.context?.signedIn!==context.signedIn;
   if(entry.context?.signedIn&&context.signedIn&&entry.context.accountId&&context.accountId&&entry.context.accountId!==context.accountId)invalidateServer(entry.server,entry);
-  if(identityChanged&&entry===activeEntry())cancelDrag();
+  if(entry.context?.signedIn&&!context.signedIn&&entry.server===activeServer())badgePoller.invalidate(false);
+  if(identityChanged&&entry===activeEntry()){cancelDrag();if(!context.signedIn||entry.context?.accountId!==context.accountId)clearTabWidth(entry.server);}
   entry.context=context;if(!context.signedIn){revokeNativeVoice(entry);}
   // While signed out preserve the last safe workspace route for re-login; the displayed tab is still a login tab.
   const title=context.signedIn?(context.title||"Новое пространство"):"Вход",emoji=context.signedIn?context.emoji:"";
@@ -442,6 +447,14 @@ ipcMain.on("phara:tab-context",(event,input)=>{
   if(entry.tab.title!==title||entry.tab.emoji!==emoji||entry.tab.spaceId!==spaceId||entry.tab.service!==service){Object.assign(entry.tab,{title,emoji,spaceId,service});persistContext();notify();}
   else if(imageChanged||identityChanged)notify();
   // Login is revalidated by the web UI on focus. Broadcast only explicit logout; startup context can be transient.
+});
+// Only the existing exact assigned HTTPS top frame of the currently verified
+// account may report this bounded visual preference. No storage or generic IPC.
+ipcMain.on("phara:tab-width",async(event,accountId,width)=>{
+  const entry=maybeGuest(event);if(!entry||entry!==activeEntry()||!Number.isSafeInteger(accountId)||accountId<=0||!TabWidth.valid(width)||!entry.context?.signedIn||entry.context.accountId!==accountId)return;
+  const server=entry.server,generation=entry.documentGeneration,startEpoch=epoch(server),request=++widthRequest;
+  const allowed=()=>request===widthRequest&&maybeGuest(event)===entry&&entry===activeEntry()&&!entry.error&&!closing&&validated.has(server.id)&&registry.get(server.id)===server&&entry.documentGeneration===generation&&epoch(server)===startEpoch&&entry.context?.signedIn&&entry.context.accountId===accountId;
+  try{if(!allowed()||!await getSessionCookie(profile(server),server.origin)||!allowed())return;if(widthPreference?.server===server&&widthPreference.account===accountId&&widthPreference.epoch===startEpoch&&widthPreference.width===width)return;widthPreference={server,account:accountId,epoch:startEpoch,width};notify();}catch{/* default/last authorized width remains */}
 });
 ipcMain.on("phara:refresh-unread",event=>{const entry=maybeGuest(event);if(entry&&entry.server===activeServer()&&entry.context?.accountId===activeEntry()?.context?.accountId&&serviceOf(entry.context))wakeBadges();});
 ipcMain.on("phara:prepare-leave-ready",event=>{const entry=maybeGuest(event);if(entry)entry.ready=true;});
@@ -571,7 +584,7 @@ async function createWindow(){
   let cleanupFailed=false;
   for(const record of [...registry.state.retiredProfiles])try{await clearRetired(record);}catch{cleanupFailed=true;}
   const shellSession=session.fromPartition("phara-shell-ui");configurePermissions(shellSession);
-  const files=new Map([["/shell.html","text/html; charset=utf-8"],["/shell.css","text/css; charset=utf-8"],["/shell.js","text/javascript; charset=utf-8"]]);
+  const files=new Map([["/shell.html","text/html; charset=utf-8"],["/shell.css","text/css; charset=utf-8"],["/shell.js","text/javascript; charset=utf-8"],["/tab-width.js","text/javascript; charset=utf-8"]]);
   shellSession.protocol.handle("phara-shell",async request=>{
     const url=new URL(request.url),type=files.get(url.pathname);
     if(request.method!=="GET"||url.host!=="app"||url.username||url.password||url.search||url.hash||!type)return new Response("Not found",{status:404});
