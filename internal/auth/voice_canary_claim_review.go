@@ -83,10 +83,10 @@ func (s *Service) claimVoiceCanaryReview(parent context.Context,id,nonce string,
 		}
 		raw,e:=json.Marshal(payload);if e!=nil{return e}
 		signature:=ed25519.Sign(signer,append([]byte(voiceAuthorityReviewDomain),raw...))
-		if _,ok:=verifyVoiceAuthorityReview(signer.Public().(ed25519.PublicKey),voiceSignedReview{raw,signature},id,nonce,now);!ok{return errVoiceClaimReview}
+		if _,ok:=verifyVoiceAuthorityReview(signer.Public().(ed25519.PublicKey),voiceSignedReview{Payload:raw,Signature:signature},id,nonce,now);!ok{return errVoiceClaimReview}
 		lease:=time.Unix(payload.LeaseUntilUnix,0).UTC();if !s.now().UTC().Before(lease){return errVoiceClaimReview}
 		marked,e:=tx.Exec(ctx,`UPDATE phara_draft_voice_canary_owner_actions SET state='claimed',claim_nonce_sha256=$2,claimed_at=$3,claim_lease_until=$4,observer_sha256=$5 WHERE permit_id=$1::uuid AND state='approved' AND intent_hash=$6 AND claim_nonce_sha256 IS NULL`,id,nonce,now,lease,payload.ObserverSHA256,p.digest);if e!=nil{return e};if marked.RowsAffected()!=1{return errVoiceClaimReview}
-		signed=voiceSignedReview{raw,signature};return nil
+		signed=voiceSignedReview{Payload:raw,Signature:signature};return nil
 	})
 	if e!=nil{return voiceSignedReview{},e};if terminalRejected{return voiceSignedReview{},errVoiceClaimReview};return signed,nil
 }

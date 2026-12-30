@@ -12,7 +12,7 @@ import (
 // Synthetic independent key identity only, no runtime provider or provisioned
 // signer. Test fixture keys may never become a production trust root.
 func voiceClaimTestKeys()(ed25519.PrivateKey,ed25519.PrivateKey){return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{41},ed25519.SeedSize)),ed25519.NewKeyFromSeed(bytes.Repeat([]byte{42},ed25519.SeedSize))}
-func voiceClaimTestSigned(t *testing.T,domain string,key ed25519.PrivateKey,v any)voiceSignedReview{t.Helper();raw,e:=json.Marshal(v);if e!=nil{t.Fatal(e)};return voiceSignedReview{raw,ed25519.Sign(key,append([]byte(domain),raw...))}}
+func voiceClaimTestSigned(t *testing.T,domain string,key ed25519.PrivateKey,v any)voiceSignedReview{t.Helper();raw,e:=json.Marshal(v);if e!=nil{t.Fatal(e)};return voiceSignedReview{Payload:raw,Signature:ed25519.Sign(key,append([]byte(domain),raw...))}}
 func voiceClaimTestObservation(id,scope,manifest,nonce string,now time.Time)voiceObserverReviewReceipt{
 	// Public-shaped synthetic literal only; no lookup or traffic.
 	wan:="8.8.8.8"
@@ -35,7 +35,7 @@ func TestVoiceCanaryClaimReviewSignedBinding(t *testing.T){
 	}{t.Run(tc.name,func(t *testing.T){if _,ok:=verifyVoiceAuthorityReview(tc.pub,claim,tc.id,tc.nonce,tc.now);ok{t.Fatal("wrong authority accepted")}})}
 	// Even a valid signature over duplicate/unknown fields is rejected.
 	for _,suffix:=range []string{`,"purpose":"phara.messenger.voice-canary-approve.v1"}`,`,"screenShare":true}`} {
-		raw:=append(append([]byte(nil),claim.Payload[:len(claim.Payload)-1]...),[]byte(suffix)...);bad:=voiceSignedReview{raw,ed25519.Sign(authority,append([]byte(voiceAuthorityReviewDomain),raw...))};if _,ok:=verifyVoiceAuthorityReview(authPub,bad,p.id,nonce,now);ok{t.Fatal("noncanonical signed authority accepted")}
+		raw:=append(append([]byte(nil),claim.Payload[:len(claim.Payload)-1]...),[]byte(suffix)...);bad:=voiceSignedReview{Payload:raw,Signature:ed25519.Sign(authority,append([]byte(voiceAuthorityReviewDomain),raw...))};if _,ok:=verifyVoiceAuthorityReview(authPub,bad,p.id,nonce,now);ok{t.Fatal("noncanonical signed authority accepted")}
 	}
 	altered:=claim;altered.Payload=append([]byte(nil),claim.Payload...);altered.Payload[10]^=1;if _,ok:=verifyVoiceAuthorityReview(authPub,altered,p.id,nonce,now);ok{t.Fatal("modified authority accepted")}
 }
