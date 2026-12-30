@@ -11,7 +11,7 @@ jobs:
     if: >-
       (github.event_name == 'pull_request') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -45,6 +45,7 @@ jobs:
           npm --prefix web run build
           node web/stage-native-ui.mjs android
       - name: Test verifier and assemble test-only signed APK
+        id: test-apk
         shell: bash
         run: |
           set -euo pipefail
@@ -72,3 +73,15 @@ jobs:
           phase=apk-badging
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='1' versionName='1.0.1'"
           cmp <(unzip -p "$apk" assets/native-ui/manifest.json) clients/android/app/build/generated/pharaNativeAssets/native-ui/manifest.json
+          phase=apk-rehearsal-digest
+          test -f "$apk"
+          test ! -L "$apk"
+          printf 'apk_sha=%s\n' "$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Exercise exact test-signed bundled APK in disposable hosted API33 emulator
+        if: github.event_name == 'pull_request' && runner.environment == 'github-hosted'
+        timeout-minutes: 35
+        shell: bash
+        env:
+          PHARA_REHEARSAL_ACCEPTANCE: 'true'
+          APK_SHA: ${{ steps.test-apk.outputs.apk_sha }}
+        run: bash clients/android/rehearsal-emulator.sh clients/android/app/build/outputs/apk/release/app-release.apk
