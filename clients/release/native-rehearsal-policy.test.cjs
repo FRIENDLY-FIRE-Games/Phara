@@ -89,3 +89,12 @@ test("owner tag handoff is an early read-only summary, never a creation or rehea
  assert.match(publish,/gh api --method GET "repos\/\$GITHUB_REPOSITORY\/git\/ref\/tags\/\$tag"/);
  assert.match(publish,/--verify-tag/);
 });
+
+
+test("separate immutable mirror is retryable without signing, publication or write authority",()=>{
+ const publish=job("publish","mirror"),mirror=job("mirror","cleanup-artifacts"),cleanup=job("cleanup-artifacts","prune-releases"),prune=workflow.slice(workflow.indexOf("\n  prune-releases:\n"));
+ assert.match(publish,/PHARA_RELEASE_SIGNING_KEY/);assert.doesNotMatch(publish,/VPS_SSH_KEY|Publish authenticated update mirror over existing VPS SSH/);
+ assert.match(mirror,/needs: \[prepare, android-sign, publish\]/);assert.match(mirror,/needs\.publish\.result == 'success'/);assert.match(mirror,/environment: production-release-publish/);assert.match(mirror,/contents: read/);assert.match(mirror,/timeout-minutes: 60/);
+ assert.doesNotMatch(mirror,/contents: write|PHARA_RELEASE_SIGNING_KEY|gh release create|git push|git tag/);assert.match(mirror,/mirror-assets\.cjs release/);assert.match(mirror,/StrictHostKeyChecking=yes/);
+ assert.match(cleanup,/needs\.mirror\.result == 'success'/);assert.match(prune,/needs\.mirror\.result == 'success'/);
+});

@@ -79,6 +79,15 @@ test("missing prior release, unsigned/forged metadata, invalid tag, stale main o
 test("partial publish or mirror failure, wrong workflow source/build/attempt, or ambiguous job never skip",()=>{
  for(const mutate of [f=>f.io.runs=()=>[],f=>f.run.head_sha=sha,f=>f.run.head_repository.id=1,f=>delete f.run.head_repository.id,f=>f.run.repository.id=1,f=>f.run.run_attempt=2,f=>f.run.event="pull_request",f=>f.run.conclusion="failure",f=>f.jobs[0].steps[1].conclusion="failure",f=>f.jobs[0].conclusion="skipped",f=>f.io.jobs=()=>[],f=>f.io.jobs=()=>[...f.jobs,...f.jobs]]){const f=fixture();mutate(f);assert.equal(decision(f.inputs,f.io),true,mutate.toString());}
 });
+test("split mirror retry preserves exact original publication and requires exact successful mirror receipt",()=>{
+ const f=fixture();f.run.run_attempt=2;const publication=[{name:"publish",conclusion:"success",steps:[{name:"Sign release manifest and publish GitHub Release",conclusion:"success"}]}],mirror=[{name:"mirror",conclusion:"success",steps:[{name:"Download and authenticate published release assets",conclusion:"success"},{name:"Publish authenticated update mirror over existing VPS SSH",conclusion:"success"}]}];
+ f.io.jobs=(id,attempt)=>{assert.equal(id,1);return attempt===1?publication:mirror;};assert.equal(decision(f.inputs,f.io),false);
+ mirror[0].steps[0].conclusion="failure";assert.equal(decision(f.inputs,f.io),true);mirror[0].steps[0].conclusion="success";
+ publication[0].conclusion="failure";assert.equal(decision(f.inputs,f.io),true);publication[0].conclusion="success";
+ mirror.push(structuredClone(mirror[0]));assert.equal(decision(f.inputs,f.io),true);mirror.pop();
+ f.io.jobs=(id,attempt)=>attempt===1?publication:[];assert.equal(decision(f.inputs,f.io),true);
+ f.run.run_attempt=1;f.io.jobs=()=>[...publication,...mirror];assert.equal(decision(f.inputs,f.io),false);
+});
 test("optional signed Windows delta shares publisher shape and 16KiB bound; invalid delta or unknown assets cannot skip",()=>{
  function deltaFixture(){
   const f=fixture(),catalogAsset=f.latest.assets.find(a=>a.name==="latest.json"),sumsAsset=f.latest.assets.find(a=>a.name==="SHA256SUMS");

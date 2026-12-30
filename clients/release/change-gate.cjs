@@ -64,8 +64,19 @@ function catalogMatches(source, catalogBytes, sumsBytes, spki){
   sums.push(`${hash(catalogBytes)}  latest.json`);
   return sumsBytes.toString("utf8")===sums.join("\n")+"\n";
 }
-function matchingRun(r,source,repo){return r?.head_sha===source.sha&&r.head_branch==="main"&&r.head_repository?.full_name===repo&&r.head_repository?.id===REPO_ID&&r.repository?.id===REPO_ID&&r.repository?.full_name===repo&&r.path===".github/workflows/native-release-workflow.yml"&&["workflow_run","workflow_dispatch"].includes(r.event)&&r.status==="completed"&&r.conclusion==="success"&&Number.isSafeInteger(r.id)&&Number.isSafeInteger(r.run_number)&&Number.isInteger(r.run_attempt)&&r.run_attempt>0&&r.run_attempt<100&&r.run_number*100+r.run_attempt===source.build;}
-function mirrorSucceeded(jobs){const publish=jobs.filter(j=>j.name==="publish");return publish.length===1&&publish[0].conclusion==="success"&&["Sign release manifest and publish GitHub Release","Publish authenticated update mirror over existing VPS SSH"].every(name=>publish[0].steps?.some(s=>s.name===name&&s.conclusion==="success"));}
+function matchingRun(r,source,repo){return r?.head_sha===source.sha&&r.head_branch==="main"&&r.head_repository?.full_name===repo&&r.head_repository?.id===REPO_ID&&r.repository?.id===REPO_ID&&r.repository?.full_name===repo&&r.path===".github/workflows/native-release-workflow.yml"&&["workflow_run","workflow_dispatch"].includes(r.event)&&r.status==="completed"&&r.conclusion==="success"&&Number.isSafeInteger(r.id)&&Number.isSafeInteger(r.run_number)&&Number.isInteger(r.run_attempt)&&r.run_attempt>0&&r.run_attempt<100&&Math.floor(source.build/100)===r.run_number&&source.build%100>0&&source.build%100<=r.run_attempt;}
+function exactStep(job,name){const steps=(job?.steps??[]).filter(s=>s.name===name);return steps.length===1&&steps[0].conclusion==="success";}
+function mirrorSucceeded(publishJobs,mirrorJobs=publishJobs,retry=false){
+  const publish=publishJobs.filter(j=>j.name==="publish"),mirrorStep="Publish authenticated update mirror over existing VPS SSH";
+  if(publish.length!==1||publish[0].conclusion!=="success"||!exactStep(publish[0],"Sign release manifest and publish GitHub Release"))return false;
+  // Historical same-job release proof stays exact, and cannot be mixed with a
+  // later retry. New runs independently prove the original publication and
+  // the successful separate, verified immutable-asset mirror job.
+  const embedded=(publish[0].steps??[]).filter(s=>s.name===mirrorStep);
+  const mirrors=mirrorJobs.filter(j=>j.name==="mirror");
+  if(embedded.length)return !retry&&embedded.length===1&&embedded[0].conclusion==="success"&&mirrors.length===0;
+  return mirrors.length===1&&mirrors[0].conclusion==="success"&&exactStep(mirrors[0],"Download and authenticate published release assets")&&exactStep(mirrors[0],mirrorStep);
+}
 // Deliberately small allowlist: path alone cannot establish compatibility of
 // API/WS/auth/schema changes. Unknown paths, locks, UI, native inputs, workflows,
 // migration and release-related files always require a release unless a
@@ -113,12 +124,14 @@ function decision(inputs, io){
     const asset=name=>source.assets.find(a=>a.name===name).id;
     if(!catalogMatches(source,io.download(asset("latest.json")),io.download(asset("SHA256SUMS")),inputs.key))return true;
     const runs=io.runs(source.sha).filter(r=>matchingRun(r,source,inputs.repo));
-    if(runs.length!==1||!mirrorSucceeded(io.jobs(runs[0].id,runs[0].run_attempt)))return true;
+    if(runs.length!==1)return true;
+    const run=runs[0],buildAttempt=source.build%100,publication=io.jobs(run.id,buildAttempt),retry=run.run_attempt!==buildAttempt;
+    if(!mirrorSucceeded(publication,retry?io.jobs(run.id,run.run_attempt):publication,retry))return true;
     const current=io.latest();
     return !(sameRelease(current,latest)&&tagMatches(io.tag(source.tag),source)&&io.publicRepo()&&io.main()===inputs.sha);
   }catch{return true;} // Unavailable/ambiguous evidence means BUILD, never skip.
 }
-module.exports={modeOf,notes,provenance,tagMatches,catalogMatches,matchingRun,mirrorSucceeded,changesServerOnly,decision};
+module.exports={modeOf,notes,provenance,sameRelease,tagMatches,catalogMatches,matchingRun,mirrorSucceeded,changesServerOnly,decision};
 if(require.main===module){
   const env=process.env,inputs={event:env.GITHUB_EVENT_NAME,repo:env.GITHUB_REPOSITORY,repoId:env.GITHUB_REPOSITORY_ID,sha:env.RELEASE_SHA,key:env.PHARA_RELEASE_PUBLIC_KEY,mode:env.PHARA_BUNDLED_UI_RELEASE,cert:env.PHARA_ANDROID_CERT_SHA256};
   if(process.argv[2]==="notes")process.stdout.write(notes(inputs.sha,inputs.mode,inputs.key,inputs.cert));

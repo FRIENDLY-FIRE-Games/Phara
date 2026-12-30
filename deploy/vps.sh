@@ -21,9 +21,37 @@ fi
 exec 9>.deploy.lock
 flock -n 9
 source "$stage/deploy/messenger-vps.sh"
-voice_pilot_require_inactive || exit 1
+managed_regular_voice=false
+if [[ -f .voice-regular.enabled && ! -L .voice-regular.enabled && -d .voice-regular-managed && ! -L .voice-regular-managed && -f .voice-regular-managed/config.json && ! -L .voice-regular-managed/config.json && -f .voice-regular-managed/regular-direct.env && ! -L .voice-regular-managed/regular-direct.env ]]; then
+  for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback .voice-regular.transition .voice-regular.rollback; do
+    [[ ! -e "$marker" && ! -L "$marker" ]] || messenger_fail 'Voice maintenance is incomplete; recover before updating.'
+  done
+  [[ -f "$stage/deploy/voice-regular-managed-executor.py" && ! -L "$stage/deploy/voice-regular-managed-executor.py" && -f "$stage/deploy/voice-regular-managed-contract.py" && ! -L "$stage/deploy/voice-regular-managed-contract.py" && -f "$stage/compose.voice-regular-direct.yaml" && ! -L "$stage/compose.voice-regular-direct.yaml" ]] || messenger_fail 'Managed voice release assets are missing.'
+  managed_regular_voice=true
+else
+  voice_pilot_require_inactive || exit 1
+fi
 messenger_mode
 messenger_validate_stage "$stage"
+if [[ "$managed_regular_voice" == true && "$MESSENGER_MODE" != enabled ]]; then
+  messenger_fail 'Managed voice requires the existing enabled Messenger topology.'
+fi
+managed_voice_op() {
+  local operation=$1 origin
+  origin=$(messenger_public_origin) || return 1
+  python3 -B -I "$stage/deploy/voice-regular-managed-executor.py" "$operation" "$stage" "$commit" "$origin"
+}
+managed_voice_exit() {
+  local rc=$?
+  trap - EXIT INT TERM
+  if [[ "$rc" != 0 ]]; then
+    managed_voice_op recover || echo 'Managed voice recovery requires operator attention; marker retained.' >&2
+  fi
+  exit "$rc"
+}
+if [[ "$managed_regular_voice" == true ]]; then
+  managed_voice_op check
+fi
 
 compose=(docker compose --project-name phara --project-directory "$PWD" --env-file .env)
 release=("${compose[@]}" --file "$stage/compose.yaml")
@@ -78,6 +106,9 @@ if [[ -n "$receipt_sha" || -e "$stage/phara-deploy-identities.json" || -L "$stag
   fi
   verified_images=true
 fi
+if [[ "$managed_regular_voice" == true && "$verified_images" != true ]]; then
+  messenger_fail 'Managed voice requires the verified staged image identity receipt.'
+fi
 if [[ "$verified_images" != true ]]; then docker image load --input "$stage/phara-image.tar.gz"; fi
 docker image inspect --format '{{.Id}}' "$PHARA_IMAGE"
 # Load the separately verified backup tool image while the deployment lock is held.
@@ -122,6 +153,11 @@ if [[ "$MESSENGER_MODE" == enabled ]]; then
   messenger_scope_check "${release[@]}"
   require_workspace_m069_pre_stop
   messenger_backup_run status || messenger_fail 'Verify a fresh encrypted messenger backup before updating the service.'
+  if [[ "$managed_regular_voice" == true ]]; then
+    trap managed_voice_exit EXIT
+    trap 'exit 1' INT TERM
+    managed_voice_op drain
+  fi
   "${release[@]}" stop app platform messenger
   "${release[@]}" run --rm --no-deps -T migrate
   messenger_migrate "${release[@]}"
@@ -147,6 +183,10 @@ fi
 messenger_install_files "$stage" "$commit"
 mv -f -- "$stage/compose.yaml" compose.yaml
 mv -f -- "$stage/next.env" .env
+if [[ "$managed_regular_voice" == true ]]; then
+  managed_voice_op finish
+  trap - EXIT INT TERM
+fi
 
 # No rollback image retention. Only after the new configuration is committed
 # and public HTTPS is verified again, clean old Phara tags under this same lock.

@@ -44,7 +44,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs clients/release/native-rehearsal-policy.test.cjs clients/desktop/fixture-windows-trust.test.cjs && bash clients/release/publish.test.sh
+      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs clients/release/native-rehearsal-policy.test.cjs clients/release/mirror-assets.test.cjs clients/desktop/fixture-windows-trust.test.cjs && bash clients/release/publish.test.sh
   prepare:
     if: >-
       github.repository == 'FRIENDLY-FIRE-Games/Phara' && (
@@ -606,6 +606,33 @@ jobs:
           gh release create "$tag" release/Phara-Setup.exe release/Phara.apk release/latest.json release/SHA256SUMS \
             --verify-tag --title "Phara $PHARA_VERSION" \
             --notes "$notes" --latest
+
+  mirror:
+    if: ${{ needs.publish.result == 'success' && needs.prepare.outputs.release_required == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.rehearsal == true) }}
+    needs: [prepare, android-sign, publish]
+    environment: production-release-publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+      PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+      PHARA_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Download and authenticate published release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
+          PHARA_BUNDLED_UI_RELEASE: ${{ needs.prepare.outputs.bundled_ui }}
+          PHARA_ANDROID_CERT_SHA256: ${{ needs.android-sign.outputs.cert_sha }}
+        run: node clients/release/mirror-assets.cjs release
       - name: Publish authenticated update mirror over existing VPS SSH
         env:
           VPS_HOST: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
@@ -650,8 +677,8 @@ jobs:
           test "$actual_sums" = "$expected_sums"
 
   cleanup-artifacts:
-    needs: [prepare, windows, android-build, android-sign, android-install-acceptance, publish]
-    if: ${{ always() && (needs.publish.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.rehearsal == true && needs.prepare.result == 'success' && needs.windows.result == 'success' && needs.android-build.result == 'success' && needs.android-sign.result == 'success' && (needs.prepare.outputs.acceptance != 'true' || needs.android-install-acceptance.result == 'success'))) }}
+    needs: [prepare, windows, android-build, android-sign, android-install-acceptance, publish, mirror]
+    if: ${{ always() && (needs.mirror.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.rehearsal == true && needs.prepare.result == 'success' && needs.windows.result == 'success' && needs.android-build.result == 'success' && needs.android-sign.result == 'success' && (needs.prepare.outputs.acceptance != 'true' || needs.android-install-acceptance.result == 'success'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -684,8 +711,8 @@ jobs:
           done
 
   prune-releases:
-    needs: [prepare, publish]
-    if: ${{ needs.publish.result == 'success' }}
+    needs: [prepare, publish, mirror]
+    if: ${{ needs.mirror.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
