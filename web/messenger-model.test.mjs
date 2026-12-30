@@ -38,7 +38,7 @@ test("untouched protocol buckets remain flat, renamed categories preserve conten
  assert.equal(group.id,"legacy-default-text");assert.deepEqual(group.channelIds,["a"]);assert.equal(group.collapsed,true);assert.equal(isUngrouped(group),false);
  assert.equal(ungroupedDestination(r,"text"),"default-text");assert.ok(r.categories.filter(isUngrouped).every(c=>["default-text","default-voice"].includes(c.id)));
 });
-const {participantProfileTarget,renderParticipantRow,participantMatches,participantGroups}=await compiled("src/messenger/participant-row.ts");
+const {participantProfileTarget,renderParticipantRow,participantMatches,participantGroups,directPeerProfileTarget}=await compiled("src/messenger/participant-row.ts");
 test("participant profile rows require current verified capability, membership and exact channel authority",()=>{
  const rendered=channel("channel-a","text"),member={accountId:8,displayName:"Colleague",handle:"colleague"};
  const current={...rendered},latest={...member,displayName:"Updated colleague"};
@@ -104,4 +104,13 @@ test("only confirmed visible pin counts in exact current actor and channel autho
  for(const actual of [undefined,{...c,id:"channel-b"},{...c,version:2},{...c,member:false},{...c,canManage:false}])assert.equal(currentVisiblePinCount(receipt,actual,s),undefined);
  for(const session of [undefined,{...s,accountId:8},{...s,serverScope:"server-b"},{...s,capabilities:[]}])assert.equal(currentVisiblePinCount(receipt,c,session),undefined);
  assert.equal(currentVisiblePinCount(undefined,c,s),undefined);
+});
+
+test("direct peer shortcut requires actual current peer, actor membership and profile capability",()=>{
+ const self={accountId:7,displayName:"Owner"},peer={accountId:8,displayName:"Actual peer"},other={accountId:9,displayName:"Other"},dm={...channel("dm","direct"),canManage:false,peer};
+ assert.equal(directPeerProfileTarget(dm,dm,[self,peer],7,true),peer);
+ for(const c of [undefined,{...dm,id:"other"},{...dm,version:2},{...dm,member:false},{...dm,peer:other},{...dm,kind:"text",visibility:"public"}])assert.equal(directPeerProfileTarget(dm,c,[self,peer,other],7,true),undefined);
+ for(const people of [undefined,[],[self],[peer],[self,other]])assert.equal(directPeerProfileTarget(dm,dm,people,7,true),undefined);
+ for(const actor of [undefined,0,8,9])assert.equal(directPeerProfileTarget(dm,dm,[self,peer],actor,true),undefined);
+ assert.equal(directPeerProfileTarget(dm,dm,[self,peer],7,false),undefined);
 });

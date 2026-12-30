@@ -6,6 +6,12 @@ export function participantProfileTarget(rendered:Channel,current:Channel|undefi
   return members?.find(person=>person.accountId===accountId);
 }
 
+/** A direct shortcut is only the actual other member in the current verified DM. */
+export function directPeerProfileTarget(rendered:Channel|undefined,current:Channel|undefined,members:readonly Person[]|undefined,actor:number|undefined,available:boolean):Person|undefined {
+  const peer=current?.peer?.accountId;if(!available||!rendered||!current||current.kind!=="direct"||!sameChannelAuthority(rendered,current)||!Number.isSafeInteger(actor)||!actor||actor<=0||!Number.isSafeInteger(peer)||!peer||peer<=0||peer===actor||!members?.some(person=>person.accountId===actor))return;
+  return members.find(person=>person.accountId===peer);
+}
+
 /** Native button semantics for mouse, touch and keyboard; plain row on old servers. */
 export function renderParticipantRow(person:Person,image:HTMLElement,activate?:()=>void):HTMLElement {
   const name=personName(person),handle=person.handle?"@"+person.handle:"";
