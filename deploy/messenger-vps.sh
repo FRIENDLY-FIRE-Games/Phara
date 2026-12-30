@@ -31,7 +31,7 @@ messenger_mode() {
   else MESSENGER_MODE=disabled
   fi
 }
-messenger_files=(compose.messenger.yaml deploy/voice-pilot-guard.sh deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
+messenger_files=(compose.messenger.yaml deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
 # Values are deliberately restricted to literal formats; never source this file,
 # accept custom Compose keys, interpolate shell variables, or print a secret.
 messenger_env_scope() {
