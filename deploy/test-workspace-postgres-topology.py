@@ -35,4 +35,3 @@ class Topology(unittest.TestCase):
       with self.assertRaises(m.Refused):m.parse(m.canonical(dict(self.r,**extra)))
 
 if __name__=='__main__':unittest.main()
-
