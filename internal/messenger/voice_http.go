@@ -308,6 +308,11 @@ func (s Server) voiceModerate(w http.ResponseWriter, r *http.Request) {
 // Read-only proof for the packaged native media permission/capture surface.
 // A token or reported renderer context alone never grants native device access.
 func (s Server) voiceValidate(w http.ResponseWriter, r *http.Request) {
+ // First owner-supervised pilot is ordinary web-browser microphone only.
+ // Older packaged native proof does not bind source kind; deny it entirely
+ // rather than let a live mic-only session grant camera/display permission.
+ if s.Voice!=nil&&s.Voice.canary!=nil&&s.Voice.canary.direct!=nil{voiceHTTPError(w,errVoiceDenied);return}
+
 	cap, ok := s.channelRequest(w, r)
 	if !ok {
 		return

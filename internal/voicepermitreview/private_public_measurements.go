@@ -50,7 +50,10 @@ type privateDNSResponse struct{Status *int `json:"Status"`;TC bool `json:"TC"`;Q
 func privateDNSName(s string)string{return strings.TrimSuffix(strings.ToLower(s),".")}
 
 func privateDNSResult(raw []byte,name string,typ int)(string,bool){
- chain:=privateExpectedDNSChain(name);if len(chain)==0||(typ!=1&&typ!=28)||len(raw)==0||len(raw)>8192||!privateDNSUniqueJSON(raw){return "",false}
+ return privateDNSResultForChain(raw,name,typ,privateExpectedDNSChain(name))
+}
+func privateDNSResultForChain(raw []byte,name string,typ int,chain []string)(string,bool){
+ if len(chain)==0||chain[0]!=name||(typ!=1&&typ!=28)||len(raw)==0||len(raw)>8192||!privateDNSUniqueJSON(raw){return "",false}
  var r privateDNSResponse;if json.Unmarshal(raw,&r)!=nil||r.Status==nil||*r.Status!=0||r.TC||len(r.Question)!=1||privateDNSName(r.Question[0].Name)!=name||r.Question[0].Type!=typ{return "",false}
  links:=map[string]string{};ip:=""
  for _,a:=range r.Answer{n:=privateDNSName(a.Name);switch a.Type{
@@ -69,10 +72,13 @@ func NewPrivatePublicMeasurer()*PrivatePublicMeasurer{
 }
 func(m *PrivatePublicMeasurer)Close(){if m!=nil&&m.client!=nil{m.client.CloseIdleConnections()}}
 func(m *PrivatePublicMeasurer)get(ctx context.Context,origin,name string,typ int)([]byte,error){
+ return m.getForChain(ctx,origin,name,typ,privateExpectedDNSChain(name))
+}
+func(m *PrivatePublicMeasurer)getForChain(ctx context.Context,origin,name string,typ int,chain []string)([]byte,error){
  if m==nil||m.client==nil||ctx.Err()!=nil{return nil,ErrReviewTransport}
  endpoint:=origin
  switch origin{case privateIpifyURL,privateCloudflareTraceURL:if name!=""||typ!=0{return nil,ErrReviewTransport}
- case privateGoogleDNSURL,privateCloudflareDNSURL:if len(privateExpectedDNSChain(name))==0||(typ!=1&&typ!=28){return nil,ErrReviewTransport};record:="A";if typ==28{record="AAAA"};q:=url.Values{"name":{name},"type":{record}};endpoint=origin+"?"+q.Encode()
+ case privateGoogleDNSURL,privateCloudflareDNSURL:if len(chain)==0||chain[0]!=name||(typ!=1&&typ!=28){return nil,ErrReviewTransport};record:="A";if typ==28{record="AAAA"};q:=url.Values{"name":{name},"type":{record}};endpoint=origin+"?"+q.Encode()
  default:return nil,ErrReviewTransport}
  req,e:=http.NewRequestWithContext(ctx,"GET",endpoint,nil);if e!=nil{return nil,ErrReviewTransport};if typ!=0{req.Header.Set("Accept","application/dns-json")};res,e:=m.client.Do(req);if e!=nil{return nil,ErrReviewTransport};defer res.Body.Close();if res.StatusCode!=200||res.TLS==nil||len(res.TLS.VerifiedChains)==0{return nil,ErrReviewTransport}
  raw,e:=io.ReadAll(io.LimitReader(res.Body,8193));if e!=nil||len(raw)==0||len(raw)>8192||ctx.Err()!=nil{return nil,ErrReviewTransport};return raw,nil

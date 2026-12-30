@@ -63,6 +63,7 @@ type VoiceJoinResult struct {
 	Session        VoiceSessionView `json:"session"`
 	Token          string           `json:"token"`
 	TokenExpiresAt time.Time        `json:"tokenExpiresAt"`
+	MediaPolicy string `json:"mediaPolicy,omitempty"`
 }
 type voiceGrant struct {
 	RoomJoin             bool     `json:"roomJoin"`
@@ -199,7 +200,8 @@ func (v *VoiceController) issue(s *voiceSession) (VoiceJoinResult, error) {
 		return VoiceJoinResult{}, errVoiceUnavailable
 	}
 	s.tokenID = id
-	return VoiceJoinResult{Session: s.view, Token: token, TokenExpiresAt: expiry}, nil
+	policy:="";if v.canary!=nil&&v.canary.direct!=nil{policy="supervised-direct-audio-only"}
+	return VoiceJoinResult{Session: s.view, Token: token, TokenExpiresAt: expiry,MediaPolicy:policy}, nil
 }
 func (v *VoiceController) sign(c voiceJWT) (string, error) {
 	body, err := json.Marshal(c)

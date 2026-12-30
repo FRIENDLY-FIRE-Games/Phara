@@ -37,6 +37,7 @@ type voiceCanaryGate struct {
     closed atomic.Bool
     requireStatus bool // immutable after construction
     statusDeadline atomic.Pointer[time.Time]
+    direct *voiceDirectGateState // distinct immutable owner-supervised policy; nil for strict mode
 }
 
 func newVoiceCanaryReviewController(permit voiceCanaryPermit, key string, secret []byte, authorize VoiceAuthorization, transport VoiceRoomTransport) (*VoiceController, *voiceCanaryGate, error) {
@@ -55,7 +56,7 @@ func newVoiceCanaryReviewController(permit voiceCanaryPermit, key string, secret
 // collector has been implemented and independently reviewed.
 func (v *VoiceController) observeCanaryReview(o voiceCanaryObservation) bool {
     g := v.canary
-    if g == nil || g.requireStatus { return false }
+    if g == nil || g.requireStatus || g.direct!=nil { return false }
     return v.observeCanaryAndStatusReview(o,nil)
 }
 
@@ -63,7 +64,7 @@ func (v *VoiceController) observeCanaryReview(o voiceCanaryObservation) bool {
 // watchdog path. Publish both immutable snapshots while holding one mutex.
 func (v *VoiceController) observeCanaryAndStatusReview(o voiceCanaryObservation,status *time.Time) bool {
     g:=v.canary
-    if g==nil || g.requireStatus!=(status!=nil) {return false}
+    if g==nil || g.direct!=nil || g.requireStatus!=(status!=nil) {return false}
     now := v.now()
     g.mu.Lock()
     old := g.observation.Load()
@@ -101,6 +102,7 @@ func canaryPublicIPv4(a netip.Addr) bool {
 func (g *voiceCanaryGate) deadline(cap platform.Capability, channel string, now time.Time) (time.Time, bool) {
     p := g.permit
     if g.closed.Load() || now.Before(p.start) || !now.Before(p.end) || cap.ServerScope != p.scope || channel != p.channel || (cap.Subject != p.accounts[0] && cap.Subject != p.accounts[1]) { return time.Time{}, false }
+    if g.direct!=nil { return g.directDeadline(now) }
     o := g.observation.Load()
     if o == nil { return time.Time{}, false }
     expires, ok := g.observationDeadline(o, now)

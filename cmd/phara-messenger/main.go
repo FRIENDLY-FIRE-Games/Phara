@@ -36,8 +36,8 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(args)==1&&args[0]=="voice-off-stage-probe"{return runVoiceOffStageProbe(ctx)}
-	if len(args) != 1 || (args[0] != "migrate" && args[0] != "serve") {
-		return errors.New("usage: phara-messenger migrate | serve | attachment-space-probe | voice-off-stage-probe")
+	if len(args) != 1 || (args[0] != "migrate" && args[0] != "serve" && args[0] != "voice-direct-membership") {
+		return errors.New("usage: phara-messenger migrate | serve | attachment-space-probe | voice-off-stage-probe | voice-direct-membership")
 	}
 	scope, err := platform.ScopeEnv()
 	if err != nil {
@@ -49,6 +49,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer db.Close()
 	store := messenger.Store{DB: db, Scope: scope}
+	if args[0]=="voice-direct-membership"{if err=store.Ready(ctx);err!=nil{return err};return voiceDirectMembership(ctx,store)}
 	if args[0] == "migrate" {
 		return store.Migrate(ctx)
 	}
@@ -124,7 +125,7 @@ func run(ctx context.Context, args []string) error {
 	// Installed provider is fail-closed until the real signed owner
 	// authority, trusted observation and exact deployment/recovery composition
 	// are separately reviewed. A request can never fall back to legacy 2/8.
-	if state:=configureVoiceStartup(ctx,&server,os.Getenv,installedVoicePrivateProvider(scope,os.Getenv));state!="off"&&state!="canary-ready"&&state!="synthetic-fixture-ready"{log.Print("voice disabled: "+state)}
+	if state:=configureVoiceStartupWithDirect(ctx,&server,os.Getenv,installedVoicePrivateProvider(scope,os.Getenv),installedVoiceDirectProvider(scope,os.Getenv));state!="off"&&state!="canary-ready"&&state!="supervised-direct-ready"&&state!="synthetic-fixture-ready"{log.Print("voice disabled: "+state)}
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()

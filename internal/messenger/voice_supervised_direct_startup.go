@@ -1,0 +1,26 @@
+package messenger
+
+// Separate explicitly selected owner-supervised direct startup. No provider
+// is installed here; it cannot fall back to strict/legacy or user input.
+import (
+ "context"
+ "crypto/ed25519"
+ "sync"
+ "time"
+ "phara/internal/platform"
+ "phara/internal/voicepermitreview"
+)
+type VoiceDirectStartupInputs struct {VoiceCanaryStartupInputs;Maintenance voicepermitreview.DirectMaintenance}
+type VoiceDirectStartupProvider func(context.Context,VoiceCanaryStartupRequest)(VoiceDirectStartupInputs,error)
+func(s *Server) StartVoiceSupervisedDirect(ctx context.Context,provider VoiceDirectStartupProvider)error{
+ if s==nil||s.Voice!=nil||s.VoiceMedia!=nil||provider==nil||ctx.Err()!=nil||!platform.ValidID(s.Store.Scope)||s.Store.DB==nil||s.Identity==nil{return errVoiceUnavailable};public,runtime,e:=ed25519.GenerateKey(nil);if e!=nil{return errVoiceUnavailable};defer clear(runtime);raw,e:=voicepermitreview.NewPollNonce();if e!=nil{return errVoiceUnavailable};nonce:=voicepermitreview.Digest([]byte(raw));startup,cancel:=context.WithTimeout(ctx,6*time.Second);defer cancel()
+ var proofMu sync.Mutex;proofUsed:=false;prove:=func(permit,manifest string)(voicepermitreview.Signed,bool){proofMu.Lock();defer proofMu.Unlock();if proofUsed||startup.Err()!=nil||!platform.ValidID(permit)||!voicepermitreview.ReviewHash(manifest){return voicepermitreview.Signed{},false};proofUsed=true;return voicepermitreview.Sign(voicepermitreview.PrivateRegistrationDomain,runtime,voicepermitreview.PrivateRegistrationRequest{Permit:permit,Scope:s.Store.Scope,ManifestSHA256:manifest,InstanceNonceSHA256:nonce,RuntimePublicKey:public,IssuedUnix:s.now().Unix()})}
+ inputs,e:=provider(startup,VoiceCanaryStartupRequest{Scope:s.Store.Scope,InstanceNonceSHA256:nonce,RuntimePublicKey:append(ed25519.PublicKey(nil),public...),ProvePrivateRegistration:prove});if e!=nil||startup.Err()!=nil||inputs.Collect==nil||inputs.Claim==nil||inputs.Status==nil||inputs.BindPrivate==nil||inputs.SFUOrigin!="http://livekit:7880"||!voicepermitreview.DirectMaintenanceMatches(inputs.Maintenance,inputs.Intent)||inputs.Intent.Scope!=s.Store.Scope||inputs.Intent.ManifestSHA256!=inputs.ManifestSHA256||!platform.ValidID(inputs.PermitID)||!voicepermitreview.DistinctKeys(public,inputs.Authority,inputs.Observer){return errVoiceUnavailable}
+ // Exact current private room/two members before registration and again
+ // every status sample. Normal AuthorizeVoice rechecks current ACL/ticket.
+ if digest,e:=s.Store.VoiceCanaryMembershipDigest(startup,inputs.Intent.Channel,inputs.Intent.Accounts);e!=nil||digest!=inputs.Intent.MembershipSHA256{return errVoiceUnavailable};for _,account:=range inputs.Intent.Accounts{channel,e:=s.Store.Channel(startup,account,inputs.Intent.Channel);if e!=nil||!channel.Member||channel.Kind!="voice"{return errVoiceUnavailable}}
+ media,e:=NewLiveKitVoice(inputs.SFUOrigin,inputs.SFUKey,inputs.SFUSecret);if e!=nil{return errVoiceUnavailable};if e=inputs.BindPrivate(startup);e!=nil||startup.Err()!=nil{return errVoiceUnavailable};collect:=inputs.Collect;inputs.Collect=func(ctx context.Context)(voicepermitreview.Signed,error){if digest,e:=s.Store.VoiceCanaryMembershipDigest(ctx,inputs.Intent.Channel,inputs.Intent.Accounts);e!=nil||digest!=inputs.Intent.MembershipSHA256{return voicepermitreview.Signed{},errVoiceUnavailable};return collect(ctx)}
+ sampleCtx,stop:=context.WithTimeout(startup,2*time.Second);receipt,e:=inputs.Collect(sampleCtx);stale:=sampleCtx.Err()!=nil;stop();if e!=nil||stale{return errVoiceUnavailable};var observation voicepermitreview.DirectObservation;if !voicepermitreview.VerifyCanonical(voicepermitreview.DirectObservationDomain,inputs.Observer,receipt,&observation){return errVoiceUnavailable};if _,ok:=voicepermitreview.DirectObservationDeadline(observation,inputs.Maintenance,inputs.PermitID,nonce,inputs.Intent,s.now());!ok{return errVoiceUnavailable}
+ poll,e:=voicepermitreview.NewPollNonce();if e!=nil{return errVoiceUnavailable};request:=voicepermitreview.ClaimRequest{Permit:inputs.PermitID,InstanceNonceSHA256:nonce,PollNonce:poll,IssuedUnix:s.now().Unix(),Observation:receipt};signed,ok:=voicepermitreview.Sign(voicepermitreview.DirectClaimRequestDomain,runtime,request);if !ok{return errVoiceUnavailable};claimCtx,stopClaim:=context.WithTimeout(startup,2*time.Second);claimResponse,e:=inputs.Claim(claimCtx,signed);unknown:=claimCtx.Err()!=nil;stopClaim();if e!=nil||unknown{return errVoiceUnavailable};claimSigned,claim,ok:=voicepermitreview.VerifyDirectClaimResponse(claimResponse,signed,request,inputs.Maintenance,inputs.Authority,s.now());if !ok||claim.Intent!=inputs.Intent{return errVoiceUnavailable}
+ controller,watchdog,e:=newVoiceDirectWatchdogReview(s.Store.Scope,inputs.ManifestSHA256,inputs.PermitID,nonce,inputs.Maintenance,claimSigned,runtime,inputs.Authority,inputs.Observer,inputs.Status,s.now,inputs.SFUKey,inputs.SFUSecret,s.AuthorizeVoice,media);if e!=nil{return errVoiceUnavailable};controller.SetModerationStore(s.Store);if !watchdog.step(startup,receipt)||startup.Err()!=nil||ctx.Err()!=nil{controller.closeCanaryReview();return errVoiceUnavailable};s.Voice=controller;s.VoiceMedia=media;go controller.Run(ctx);go watchdog.run(ctx,inputs.Collect);return nil
+}
