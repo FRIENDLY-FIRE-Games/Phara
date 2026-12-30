@@ -81,7 +81,7 @@ def assert_server_expiry(client, seconds):
     cookie = session_cookie(client, seconds)
     digest = hashlib.sha256(cookie.value.encode()).hexdigest()
     expiry = subprocess.check_output(["docker", "run", "--rm", "--network", "host", "-e", "PGPASSWORD=fixture",
-        "postgres:17.12", "psql", "-h", "127.0.0.1", "-U", "phara", "-d", "phara_auth_fixture", "-Atqc",
+        "postgres:17.12", "psql", "-h", "127.0.0.1", "-p", "55432", "-U", "phara", "-d", "phara", "-Atqc",
         f"SELECT extract(epoch from expires_at)::bigint FROM phara_web_sessions WHERE token_hash=decode('{digest}','hex')"],
         text=True).strip()
     assert abs(int(expiry) - cookie.expires) <= 3, "cookie and server expiry must agree"
@@ -157,12 +157,17 @@ def reset_privileged(client, address, secret, last_step):
 
 
 def run():
-    if os.environ.get("GITHUB_ACTIONS") != "true":
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT")!="github-hosted":
         raise RuntimeError("account acceptance requires the disposable GitHub CI runner")
-    subprocess.run(["docker", "run", "--rm", "--network", "host", "-e", "PGPASSWORD=fixture",
-                    "postgres:17.12", "createdb", "-h", "127.0.0.1", "-U", "phara", "phara_auth_fixture"], check=True)
+    nonce=os.environ.get("PHARA_FIXED_WORKSPACE_FIXTURE_NONCE","")
+    oid=os.environ.get("PHARA_FIXED_WORKSPACE_DB_OID","")
+    if not re.fullmatch(r"[a-f0-9]{64}",nonce) or not re.fullmatch(r"[1-9][0-9]{0,9}",oid):
+        raise RuntimeError("account acceptance requires the dedicated fixed synthetic target")
+    marker=f"phara-fixed-fixture:{nonce}:accounts"
+    exact=subprocess.check_output(["docker","run","--rm","--network","host","-e","PGPASSWORD=fixture","postgres:17.12","psql","-XAtq","-v","ON_ERROR_STOP=1","-h","127.0.0.1","-p","55432","-U","phara","-d","phara","-c",f"SELECT current_database()='phara' AND current_user='phara' AND session_user=current_user AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND oid={oid} AND datdba=current_user::regrole AND shobj_description(oid,'pg_database')='{marker}') AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls) AND to_regclass('public.phara_schema_migrations') IS NULL"],text=True).strip()
+    if exact!="t":raise RuntimeError("fixed account fixture marker or owner mismatch")
     env = {**os.environ,
-        "DATABASE_URL": "postgres://phara:fixture@127.0.0.1:5432/phara_auth_fixture?sslmode=disable",
+        "DATABASE_URL": "postgres://phara:fixture@127.0.0.1:55432/phara?sslmode=disable",
         "PHARA_AUTH_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
         "PHARA_BASE_URL": ORIGIN, "PHARA_ADDR": "127.0.0.1:8082",
         "PHARA_SMTP_ADDRESS": "127.0.0.1:2525", "PHARA_SMTP_MODE": "loopback",
@@ -174,8 +179,8 @@ def run():
     def phara(*args, detached=False):
         docker_args = ["-d", "--name", NAME] if detached else ["--rm"]
         # Only the existing guarded fresh disposable account fixture migration
-        # receives the exact M069 interlock pin; normal serve/admin calls do not.
-        approval = ["-e", "PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3"] if args == ("migrate",) and not detached else []
+        # receives exact grouped interlock pins; normal serve/admin calls do not.
+        approval = ["-e", "PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3", "-e", "PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675", "-e", "PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01"] if args == ("migrate",) and not detached else []
         subprocess.run(["docker", "run", *docker_args, "--network", "host", *flags, *approval, "phara:ci", *args],
                        env=env, check=True)
 

@@ -45,7 +45,7 @@ func TestProfileDetailsMigrationAndProductionMux(t *testing.T) {
 	// Reconstruct the genuine version-66 schema from the historical ordered files.
 	// Seed existing accounts before invoking the actual embedded 067 migration.
 	files, err := filepath.Glob("migrations/*.sql")
-	if err != nil || len(files) != schemaVersion {
+	if err != nil || len(files) != 71 {
 		t.Fatal("unexpected migration inventory", len(files), err)
 	}
 	for i, file := range files[:66] {

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -208,22 +210,41 @@ func verifyAccountRecoverySecurity(t *testing.T, ctx context.Context, db *pgxpoo
 	}
 }
 
-// Exercise the actual forward migration against a synthetic schema representing
-// version 65, including old disabled credential rows and unaffected identities.
-// This helper is called only at the end of the unique TestTaskCards schema.
-func verifyDeactivationMigrationCleanup(t *testing.T, ctx context.Context, db *pgxpool.Pool) {
-	t.Helper()
-	var schema, database string
-	if err := db.QueryRow(ctx, `SELECT current_schema(),current_database()`).Scan(&schema, &database); err != nil || !isTaskMigrationFixture(database, schema) {
-		t.Fatal("expected isolated task fixture schema", err)
+// Exercise actual forward migration from genuine fresh schema65. Do not rewind
+// or destructively approximate a newer production schema even in tests.
+func TestDeactivationMigrationCleanup(t *testing.T) {
+	dsn := os.Getenv("PHARA_TEST_TASKS_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires a local PostgreSQL database named phara_tasks_fixture")
 	}
-	if _, err := db.Exec(ctx, `DROP TABLE phara_draft_voice_runtime_bindings; DROP TABLE phara_draft_voice_supervised_device_diagnostics; DROP TABLE phara_draft_voice_canary_owner_actions;
- DROP TRIGGER phara_rank_rail_revision ON phara_navigation_preferences; DROP FUNCTION phara_rank_rail_revision(); DROP FUNCTION phara_rank_rail_visible(text[]); ALTER TABLE phara_navigation_preferences DROP COLUMN tab_order,DROP COLUMN tabs_version;
- DROP TRIGGER phara_rank_tree_folder ON phara_folders; DROP TRIGGER phara_rank_tree_document ON phara_documents; DROP FUNCTION phara_rank_tree_sync(); DROP TABLE phara_tree_rank;
- DROP TRIGGER phara_rank_kanban_task ON phara_tasks; DROP TRIGGER phara_rank_kanban_status ON phara_task_statuses; DROP FUNCTION phara_rank_kanban_sync(); DROP FUNCTION phara_rank_kanban_status(); DROP TABLE phara_kanban_rank; DROP TABLE phara_kanban_rank_bucket;
- DROP TRIGGER phara_account_deactivation_revoke ON phara_accounts;
- DROP FUNCTION phara_account_deactivation_revoke(); DROP TABLE phara_account_profile_details; DELETE FROM phara_schema_migrations WHERE version IN (66,67,68,69)`); err != nil {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
 		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	admin, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	db, cleanup := newMigrationFixtureDB(t, ctx, admin, cfg, "deactivation_m065")
+	defer cleanup()
+	files, err := filepath.Glob("migrations/*.sql")
+	if err != nil || len(files) != 71 {
+		t.Fatal("exact registered migration inventory", len(files), err)
+	}
+	for i, file := range files[:65] {
+		if !strings.HasPrefix(filepath.Base(file), fmt.Sprintf("%03d_", i+1)) {
+			t.Fatal("historical migration order", file)
+		}
+		raw, e := os.ReadFile(file)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = db.Exec(ctx, string(raw)); e != nil {
+			t.Fatal("historical migration", file, e)
+		}
 	}
 	if version, err := readSchemaVersion(ctx, db); err != nil || version != 65 {
 		t.Fatal("fixture version", version, err)

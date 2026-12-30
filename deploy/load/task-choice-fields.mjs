@@ -1,3 +1,5 @@
+import { assertFixedWorkspaceRecovery } from "./fixed-workspace-sql.mjs";
+assertFixedWorkspaceRecovery();
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -24,7 +26,7 @@ const flagName = "CI Approved flag";
 const textName = "CI Field note";
 function sql(statement) {
   const result = spawnSync("docker",["run","--rm","-i","--network","host","-e","PGPASSWORD=fixture",
-    "postgres:17.12","psql","-XAtq","-h","127.0.0.1","-U","phara","-d","phara_load_fixture","--set=ON_ERROR_STOP=1"],
+    "postgres:17.12","psql","-XAtq","-h", "127.0.0.1", "-p", "55432", "-U", "phara", "-d", "phara","--set=ON_ERROR_STOP=1"],
     {input:statement,encoding:"utf8",timeout:15000});
   assert.equal(result.status,0,"fixture DB operation failed");
   return result.stdout.trim();

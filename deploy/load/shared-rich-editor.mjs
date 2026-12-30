@@ -1,3 +1,5 @@
+import { assertFixedWorkspaceRecovery } from "./fixed-workspace-sql.mjs";
+assertFixedWorkspaceRecovery();
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
@@ -9,7 +11,7 @@ const fixture=JSON.parse(await readFile(process.env.PHARA_LOAD_FIXTURE,"utf8"));
 const [author,peer]=fixture.users.filter(user=>user.role==="editor"&&user.space===1).slice(0,2);const reader=fixture.users.find(user=>user.role==="reader"&&user.space===1);assert.ok(author&&peer&&reader);
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});const content="#document-editor .tiptap";
 const headers={origin,"X-Phara-Document-People":"1","X-Phara-Rich-Editor":"1"};
-function sql(statement){const result=spawnSync("docker",["run","--rm","-i","--network","host","-e","PGPASSWORD=fixture","postgres:17.12","psql","-XAtq","-h","127.0.0.1","-U","phara","-d","phara_load_fixture","--set=ON_ERROR_STOP=1"],{input:statement,encoding:"utf8",timeout:15000});assert.equal(result.status,0,"fixture DB operation failed");return result.stdout.trim();}
+function sql(statement){const result=spawnSync("docker",["run","--rm","-i","--network","host","-e","PGPASSWORD=fixture","postgres:17.12","psql","-XAtq","-h", "127.0.0.1", "-p", "55432", "-U", "phara", "-d", "phara","--set=ON_ERROR_STOP=1"],{input:statement,encoding:"utf8",timeout:15000});assert.equal(result.status,0,"fixture DB operation failed");return result.stdout.trim();}
 function cli(token,args,input){const result=spawnSync("docker",["exec","-i","-e","PHARA_TOKEN","-e","PHARA_URL="+origin,"phara-workspace-ci","/usr/local/bin/phara",...args],{input,env:{...process.env,PHARA_TOKEN:token},encoding:"utf8",timeout:20000});assert.equal(result.status,0,"real CLI failed: "+result.stderr);return JSON.parse(result.stdout);}
 
 async function session(user){const context=await browser.newContext();await context.addCookies([{url:origin,name:"phara_session",value:user.token,httpOnly:true,sameSite:"Strict"}]);const page=await context.newPage();page.setDefaultTimeout(20000);return{context,page};}

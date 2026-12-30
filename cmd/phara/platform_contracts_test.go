@@ -32,7 +32,7 @@ func (f overviewIdentityCheck) Check(ctx context.Context, ticket string) (bool, 
 }
 
 func TestPlatformContracts(t *testing.T) {
-	identityDSN, messengerDSN := os.Getenv("PHARA_TEST_PLATFORM_DATABASE_URL"), os.Getenv("PHARA_TEST_MESSENGER_DATABASE_URL")
+	identityDSN, messengerDSN := os.Getenv("PHARA_TEST_TASKS_DATABASE_URL"), os.Getenv("PHARA_TEST_MESSENGER_DATABASE_URL")
 	if identityDSN == "" || messengerDSN == "" {
 		t.Skip("requires explicit disposable local platform and messenger databases")
 	}
@@ -51,7 +51,7 @@ func TestPlatformContracts(t *testing.T) {
 		config.MaxConns = 4
 		return config
 	}
-	identityConfig := parse(identityDSN, "phara_platform_fixture")
+	identityConfig := parse(identityDSN, "phara_tasks_fixture")
 	messengerConfig := parse(messengerDSN, "phara_messenger_fixture")
 	connect := func(config *pgxpool.Config) *pgxpool.Pool {
 		t.Helper()
@@ -65,7 +65,21 @@ func TestPlatformContracts(t *testing.T) {
 		t.Cleanup(pool.Close)
 		return pool
 	}
-	identityAdmin, messengerAdmin := connect(identityConfig), connect(messengerConfig)
+	clusterAdmin, messengerAdmin := connect(identityConfig), connect(messengerConfig)
+	identityAdmin, cleanupIdentity := newMigrationFixtureDB(t, ctx, clusterAdmin, identityConfig, "platform_contracts")
+	identityConfig = identityAdmin.Config()
+	var platformRole string
+	var platformCreated bool
+	defer func() {
+		cleanupIdentity()
+		if platformCreated {
+			final, stop := context.WithTimeout(context.Background(), 8*time.Second)
+			defer stop()
+			if _, err := clusterAdmin.Exec(final, "DROP ROLE "+platformRole); err != nil {
+				t.Error("cleanup exact synthetic platform role", err)
+			}
+		}
+	}()
 	exec := func(db *pgxpool.Pool, sql string, args ...any) {
 		t.Helper()
 		if _, err := db.Exec(ctx, sql, args...); err != nil {
@@ -81,8 +95,10 @@ func TestPlatformContracts(t *testing.T) {
 	}
 	// Roles are unique to this test, created only in the explicitly named fixtures.
 	suffix := strings.ReplaceAll(platform.RandomID(), "-", "")[:12]
-	platformRole, messengerRole := "platform_test_"+suffix, "messenger_test_"+suffix
-	exec(identityAdmin, "CREATE ROLE "+platformRole+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD 'fixture-password-not-for-production'")
+	platformRole = "platform_test_" + suffix
+	messengerRole := "messenger_test_" + suffix
+	exec(clusterAdmin, "CREATE ROLE "+platformRole+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD 'fixture-password-not-for-production'")
+	platformCreated = true
 	exec(messengerAdmin, "CREATE ROLE "+messengerRole+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD 'fixture-password-not-for-production'")
 	// Apply the same column grants as optional Compose provisioning.
 	script, err := os.ReadFile("../../deploy/provision-platform.sh")
@@ -95,10 +111,9 @@ func TestPlatformContracts(t *testing.T) {
 		t.Fatal("missing platform role grants")
 	}
 	grants = grants[start:end]
-	grants = strings.ReplaceAll(grants, "DATABASE phara TO", "DATABASE phara_platform_fixture TO")
 	grants = strings.ReplaceAll(grants, "TO phara_platform;", "TO "+platformRole+";")
 	grants = strings.ReplaceAll(grants, "'phara_platform'", "'"+platformRole+"'")
-	exec(identityAdmin, "REVOKE CONNECT ON DATABASE phara_platform_fixture FROM PUBLIC")
+	exec(identityAdmin, "REVOKE CONNECT ON DATABASE phara FROM PUBLIC")
 	exec(identityAdmin, grants)
 	exec(messengerAdmin, "REVOKE CONNECT ON DATABASE phara_messenger_fixture FROM PUBLIC; GRANT CONNECT ON DATABASE phara_messenger_fixture TO "+messengerRole+"; GRANT USAGE,CREATE ON SCHEMA public TO "+messengerRole)
 	roleConfig := func(admin *pgxpool.Config, role string) *pgxpool.Config {
@@ -109,6 +124,7 @@ func TestPlatformContracts(t *testing.T) {
 	}
 	identityRoleConfig, messengerRoleConfig := roleConfig(identityConfig, platformRole), roleConfig(messengerConfig, messengerRole)
 	identityDB, messengerDB := connect(identityRoleConfig), connect(messengerRoleConfig)
+	defer identityDB.Close()
 	for _, sql := range []string{"SELECT password_hash FROM phara_accounts", "SELECT * FROM phara_tasks", "UPDATE phara_accounts SET is_first_admin=true", "CREATE TABLE forbidden_test(id int)"} {
 		if _, err = identityDB.Exec(ctx, sql); err == nil {
 			t.Fatalf("identity role has forbidden access: %s", sql)

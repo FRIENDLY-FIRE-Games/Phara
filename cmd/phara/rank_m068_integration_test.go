@@ -52,7 +52,7 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		}
 	}
 	files, e := filepath.Glob("migrations/*.sql")
-	if e != nil || len(files) != schemaVersion {
+	if e != nil || len(files) != 71 {
 		t.Fatal("numbered migration inventory", len(files), e)
 	}
 	for _, file := range files[:67] {
@@ -87,6 +87,7 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		t.Fatal("expected exact local fixture URL")
 	}
 	targetURL.Path = "/" + db.Config().ConnConfig.Database
+	targetURL.User = url.UserPassword(db.Config().ConnConfig.User, db.Config().ConnConfig.Password)
 	targetURL.RawPath = ""
 	q := targetURL.Query()
 	q.Set("search_path", "public")
@@ -138,7 +139,10 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		t.Fatal("unapproved M069 altered ledger", historical, e)
 	}
 	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", voiceM069CatalogPin)
-	if schemaVersion==71 { t.Setenv("PHARA_WORKSPACE_M070_APPROVAL", "86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675"); t.Setenv("PHARA_WORKSPACE_M071_APPROVAL", "41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01") }
+	if schemaVersion == 71 {
+		t.Setenv("PHARA_WORKSPACE_M070_APPROVAL", "86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675")
+		t.Setenv("PHARA_WORKSPACE_M071_APPROVAL", "41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01")
+	}
 	if e = run(ctx, []string{"migrate"}); e != nil {
 		t.Fatal("approved ordinary 68 -> 69", e)
 	}

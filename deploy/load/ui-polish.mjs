@@ -1,3 +1,5 @@
+import { assertFixedWorkspaceRecovery } from "./fixed-workspace-sql.mjs";
+assertFixedWorkspaceRecovery();
 // Visual smoke on the existing disposable hosted-CI workspace fixture.
 import assert from "node:assert/strict";
 import {readFile,mkdir} from "node:fs/promises";
@@ -15,7 +17,7 @@ const writer=fixture.users.find(u=>u.role==="editor"&&u.space===1);
 assert.ok(writer&&fixture.documents>0&&fixture.tasks>0);
 const token=randomBytes(32).toString("base64url"),digest=createHash("sha256").update(token).digest("hex");
 function sql(statement){
- const result=spawnSync("docker",["run","--rm","-i","--network","host","-e","PGPASSWORD=fixture","postgres:17.12","psql","-XAtq","-h","127.0.0.1","-U","phara","-d","phara_load_fixture","--set=ON_ERROR_STOP=1"],{input:statement,encoding:"utf8",timeout:15000});
+ const result=spawnSync("docker",["run","--rm","-i","--network","host","-e","PGPASSWORD=fixture","postgres:17.12","psql","-XAtq","-h", "127.0.0.1", "-p", "55432", "-U", "phara", "-d", "phara","--set=ON_ERROR_STOP=1"],{input:statement,encoding:"utf8",timeout:15000});
  assert.equal(result.status,0,"isolated fixture DB operation failed");return result.stdout.trim();
 }
 let browser,seeded=false;
