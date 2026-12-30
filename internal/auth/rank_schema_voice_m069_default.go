@@ -27,17 +27,18 @@ func rankGuardForCurrentSchema(ctx context.Context, tx pgx.Tx) (string, error) {
 	if err := tx.QueryRow(ctx, `SELECT max(version) FROM public.phara_schema_migrations`).Scan(&version); err != nil {
 		return "", errors.New("rank review ledger unavailable")
 	}
-	if version != 69 {
+	if version != 71 {
 		return "", errors.New("rank review exact ledger unavailable")
 	}
 	var hash string
 	if err := tx.QueryRow(ctx, rankVoiceM069CatalogQuery).Scan(&hash); err != nil || hash != rankVoiceM069CatalogPin {
 		return "", errors.New("rank review voice catalog mismatch")
 	}
+	if strings.Count(rankVoiceM069OwnerACLQuery,"generate_series(1,69)")!=1{return "",errors.New("rank review voice ACL source drift")}
 	var acl bool
-	if e:=tx.QueryRow(ctx,rankVoiceM069OwnerACLQuery).Scan(&acl);e!=nil||!acl{return "",errors.New("rank review owner ACL mismatch")}
+	if e:=tx.QueryRow(ctx,strings.Replace(rankVoiceM069OwnerACLQuery,"generate_series(1,69)","generate_series(1,71)",1)).Scan(&acl);e!=nil||!acl{return "",errors.New("rank review owner ACL mismatch")}
 	out := rankSchemaGuard
-	for _, p := range [][2]string{{"(SELECT count(*) FROM public.phara_schema_migrations)<>68", "(SELECT count(*) FROM public.phara_schema_migrations)<>69"}, {"(SELECT max(version) FROM public.phara_schema_migrations)<>68", "(SELECT max(version) FROM public.phara_schema_migrations)<>69"}, {"generate_series(1,68)", "generate_series(1,69)"}} {
+	for _, p := range [][2]string{{"(SELECT count(*) FROM public.phara_schema_migrations)<>68", "(SELECT count(*) FROM public.phara_schema_migrations)<>71"}, {"(SELECT max(version) FROM public.phara_schema_migrations)<>68", "(SELECT max(version) FROM public.phara_schema_migrations)<>71"}, {"generate_series(1,68)", "generate_series(1,71)"}} {
 		if strings.Count(out, p[0]) != 1 {
 			return "", errors.New("rank review guard source drift")
 		}

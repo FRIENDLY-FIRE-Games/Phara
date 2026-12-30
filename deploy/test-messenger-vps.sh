@@ -7,6 +7,10 @@ python3 -B "$repo/deploy/test-workspace-postgres-topology.py"
 python3 -B "$repo/deploy/test-voice-regular-managed-contract.py"
 python3 -B "$repo/deploy/test-voice-regular-managed-executor.py"
 python3 -B "$repo/deploy/test-voice-regular-ddns-runtime.py"
+python3 -B "$repo/deploy/test-release-schema-gate.py"
+python3 -B "$repo/deploy/test-release-schema-transition-review.py"
+python3 -B "$repo/deploy/test-schema-maintenance-source.py"
+python3 -B "$repo/deploy/test-schema-maintenance-runner.py"
 tmpbase=$(cd -- "${TMPDIR:-/tmp}" && pwd -P)
 work=$(mktemp -d "$tmpbase/phara-messenger-vps-test.XXXXXXXX")
 cleanup(){ [[ "$work" == "$tmpbase"/phara-messenger-vps-test.* && -d "$work" && ! -L "$work" ]] && rm -rf -- "$work"; }
@@ -89,8 +93,8 @@ case $1 in
  ps) [[ "$*" == *caddy* ]] && echo fixture-caddy || echo fixture-app;;
  run) if [[ "$*" == *'migrate scope' ]]; then echo "$MOCK_SCOPE"; elif [[ ( "$*" == *'messenger-backup status' || "$*" == *'messenger-local-backup status' ) && ${MOCK_BACKUP_FAIL:-0} == 1 ]]; then exit 1;fi;;
  up) if [[ "$*" == *'--force-recreate caddy'* ]]; then if [[ $mode == messenger ]]; then echo "$MOCK_ROOT/deploy/Caddyfile.messenger" > "$MOCK_MOUNT";else echo "$MOCK_ROOT/deploy/Caddyfile" > "$MOCK_MOUNT";fi;fi;;
- exec) [[ "$*" == *'exec -T -e PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000 postgres psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara -d phara -c '* && "$*" == *'public.phara_schema_migrations'* && "$*" == *'generate_series(1,69)'* && "$*" == *"current_user='phara' AND session_user='phara'"* ]] || exit 1
-   case ${MOCK_M069_LEDGER:-exact} in exact) echo t;; old|partial|future) echo f;; missing|unreadable) exit 1;; extra) printf 't\nunexpected\n';; *) exit 1;; esac;;
+ exec) [[ "$*" == *'exec -T -e PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000 postgres psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara -d phara -c '* && "$*" == *'public.phara_schema_migrations'* && "$*" == *'generate_series(1,71)'* && "$*" == *"current_user='phara' AND session_user='phara'"* ]] || exit 1
+   case ${MOCK_M071_LEDGER:-exact} in exact) echo t;; old|partial|future) echo f;; missing|unreadable) exit 1;; extra) printf 't\nunexpected\n';; *) exit 1;; esac;;
  stop) :;;
  *) echo "Unexpected synthetic Docker operation: $1" >&2;exit 1;;
 esac
@@ -169,7 +173,7 @@ printf 'keep unchanged\n' > "$root/client-releases/latest.json"
 printf '%s\n' "$root/deploy/Caddyfile" > "$MOCK_MOUNT"
 sha1=$(printf 'a%.0s' {1..64});sha2=$(printf 'b%.0s' {1..64});sha3=$(printf 'c%.0s' {1..64})
 printf 'PHARA_BASE_URL=https://phara-fixture.invalid\nPHARA_IMAGE=phara:%s\n' "$sha1" > "$root/.env"
-stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/workspace-postgres-topology.py deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/prune-phara-images.py deploy/messenger-vps.sh deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh .env.messenger.example deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer;do mkdir -p "$(dirname -- "$root/$name/$f")"; cp "$repo/$f" "$root/$name/$f";done;
+stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/workspace-postgres-topology.py deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/prune-phara-images.py deploy/messenger-vps.sh deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/release-schema-gate.py deploy/schema-backup-receipt.py deploy/schema-maintenance-registry.py deploy/schema-maintenance-source.py deploy/schema-maintenance-runner.py deploy/release-schema-transition-review.py deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh .env.messenger.example deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer;do mkdir -p "$(dirname -- "$root/$name/$f")"; cp "$repo/$f" "$root/$name/$f";done;
  # The actual independent cleanup helper has its own synthetic Docker tests.
  # This recorder verifies invocation happens only after the deployment commit.
  cat > "$root/$name/deploy/prune-phara-images.py" <<'MOCK'
@@ -202,9 +206,9 @@ if MOCK_BACKUP_IMAGE_DRIFT=1 bash bad-backup-image/deploy/vps.sh "$root/bad-back
 # future, missing, unreadable, or ambiguous workspace ledger. No pin forwarded.
 for ledger in old partial future missing unreadable extra; do
   : > "$MOCK_LOG"; stage "workspace-$ledger"
-  if MOCK_M069_LEDGER="$ledger" bash "workspace-$ledger/deploy/vps.sh" "$root/workspace-$ledger" "$sha2"; then exit 1;fi
-  grep -q 'exec .*generate_series(1,69)' "$MOCK_LOG"
-  ! grep -Eq 'stop app|up .*app|run .*migrate|PHARA_WORKSPACE_M069_APPROVAL' "$MOCK_LOG"
+  if MOCK_M071_LEDGER="$ledger" bash "workspace-$ledger/deploy/vps.sh" "$root/workspace-$ledger" "$sha2"; then exit 1;fi
+  grep -q 'exec .*generate_series(1,71)' "$MOCK_LOG"
+  ! grep -Eq 'stop app|up .*app|run .*migrate|PHARA_WORKSPACE_M07[01]_APPROVAL' "$MOCK_LOG"
   grep -Fxq "PHARA_IMAGE=phara:$sha1" .env
   [[ ! -e .cleanup-observed ]]
 done
@@ -295,10 +299,10 @@ bash deploy/messenger-vps.sh enable
 # existing scope verification and before backup status or the ordinary migrator.
 for ledger in old partial future missing unreadable extra; do
   : > "$MOCK_LOG"; stage "enabled-workspace-$ledger"
-  if MOCK_M069_LEDGER="$ledger" bash "enabled-workspace-$ledger/deploy/vps.sh" "$root/enabled-workspace-$ledger" "$sha2"; then exit 1;fi
+  if MOCK_M071_LEDGER="$ledger" bash "enabled-workspace-$ledger/deploy/vps.sh" "$root/enabled-workspace-$ledger" "$sha2"; then exit 1;fi
   grep -q 'run .*migrate scope' "$MOCK_LOG"
-  grep -q 'exec .*generate_series(1,69)' "$MOCK_LOG"
-  ! grep -Eq 'stop app|up .*app|run .* -T migrate$|run .*messenger-migrate|PHARA_WORKSPACE_M069_APPROVAL' "$MOCK_LOG"
+  grep -q 'exec .*generate_series(1,71)' "$MOCK_LOG"
+  ! grep -Eq 'stop app|up .*app|run .* -T migrate$|run .*messenger-migrate|PHARA_WORKSPACE_M07[01]_APPROVAL' "$MOCK_LOG"
   [[ $(<.messenger.release) == "phara:$sha1" ]]
 done
 # Low/missing memory must abort enabled updates before any Docker image load;
@@ -363,16 +367,16 @@ lines=Path(os.environ['MOCK_LOG']).read_text().splitlines()
 verified=lines.index('verified-image-stage')
 status=next(i for i,s in enumerate(lines) if 'run ' in s and 'messenger-backup status' in s)
 stop=next(i for i,s in enumerate(lines) if 'stop app platform messenger' in s)
-ledger=next(i for i,s in enumerate(lines) if 'exec -T -e PGOPTIONS=' in s and 'generate_series(1,69)' in s)
+ledger=next(i for i,s in enumerate(lines) if 'exec -T -e PGOPTIONS=' in s and 'generate_series(1,71)' in s)
 ordinary=next(i for i,s in enumerate(lines) if s.endswith('run --rm --no-deps -T migrate'))
 assert verified < ledger < status < stop < ordinary
-assert all('PHARA_WORKSPACE_M069_APPROVAL' not in s for s in lines)
+assert all('PHARA_WORKSPACE_M070_APPROVAL' not in s and 'PHARA_WORKSPACE_M071_APPROVAL' not in s for s in lines)
 PY
 grep -q 'up .*postgres messenger-postgres' "$MOCK_LOG";grep -q 'stop app platform messenger' "$MOCK_LOG";grep -q 'run .*messenger-migrate' "$MOCK_LOG";grep -q 'up .*app platform messenger' "$MOCK_LOG";grep -q 'no-recreate caddy' "$MOCK_LOG"
 [[ $(<.messenger.release) == "phara:$sha2" && $(<.messenger.enabled) == text-v1 ]]
 [[ $(<.cleanup-observed) == "$sha2" ]]
 : > "$MOCK_LOG";stage pilot-blocked
-for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback .voice-regular.enabled .voice-regular.transition .voice-regular.rollback; do
+for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback .voice-regular.enabled .voice-regular.transition .voice-regular.rollback .schema-maintenance.transition .schema-maintenance.recovery; do
   touch "$marker"
   if bash pilot-blocked/deploy/vps.sh "$root/pilot-blocked" "$sha3"; then exit 1;fi
   if bash deploy/messenger-vps.sh disable; then exit 1;fi

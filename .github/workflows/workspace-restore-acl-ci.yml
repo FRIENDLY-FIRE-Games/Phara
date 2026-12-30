@@ -72,6 +72,18 @@ jobs:
           sed 's/^RUN npm test \&\& npm run build$/RUN npm run build/' "$exact/Dockerfile" > "$exact/Dockerfile.rank-review"
           grep -Fx 'RUN npm run build' "$exact/Dockerfile.rank-review"
           docker build --platform linux/amd64 --file "$exact/Dockerfile.rank-review" --label "org.opencontainers.image.revision=$historic" --tag phara-rank68:ci "$exact"
+      - name: Build exact released M069 app for historical voice recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]]
+          historic69=dbd19ce15bbb694aa260161bf9fa1e0283f743bad862259eb1943cc72b313ed2
+          git merge-base --is-ancestor "$historic69" HEAD
+          exact=$(mktemp -d "${RUNNER_TEMP:?}/voice69-old-image.XXXXXX")
+          git archive "$historic69" | tar -x -C "$exact"
+          sed 's/^RUN npm test \&\& npm run build$/RUN npm run build/' "$exact/Dockerfile" > "$exact/Dockerfile.rank-review"
+          grep -Fx 'RUN npm run build' "$exact/Dockerfile.rank-review"
+          docker build --platform linux/amd64 --file "$exact/Dockerfile.rank-review" --label "org.opencontainers.image.revision=$historic69" --tag phara-voice69:ci "$exact"
       - name: Actual numbered M068 encrypted rank recovery and old binary refusal
         shell: bash
         run: timeout --signal=TERM --kill-after=15s 8m bash deploy/load/workspace-ranked-restore-acl.sh

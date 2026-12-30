@@ -56,8 +56,9 @@ class TestWorkspace(unittest.TestCase):
             p=patch.object(obj,name,return_value=value);p.start();self.addCleanup(p.stop)
 
     def publish(self):
-        with w.shared.LocalStore(write=True,root=self.store) as store,patch.object(w.common,'dump_snapshot',dump),patch.object(w.common,'process',age),redirect_stdout(io.StringIO()):
+        with w.shared.LocalStore(write=True,root=self.store) as store,patch.object(w.shared,'query',return_value='64') as query,patch.object(w.common,'dump_snapshot',dump),patch.object(w.common,'process',age),redirect_stdout(io.StringIO()):
             w.create(store,KEY)
+            query.assert_called_once_with('SELECT max(version) FROM phara_schema_migrations')
             point=next(iter(store.points()))
             self.assertEqual(w.marker(store,point,KEY)['schema'],64)
             with self.assertRaises(E):w.create(store,KEY)
@@ -114,7 +115,7 @@ class TestWorkspace(unittest.TestCase):
         with patch.dict(os.environ,{**ENV,'PHARA_WORKSPACE_BACKUP_PROJECT':'phara-workspace-restore-abcdef','PGHOST':'restore-postgres'},clear=True):
             w.configure('restore')
             self.assertNotIn('PGOPTIONS',os.environ)
-        with w.shared.LocalStore(write=True,root=self.store) as store,patch.object(w.common,'dump_snapshot',dump),patch.object(w,'LIMIT',10),patch.object(w.common,'write_archive') as encrypt,self.assertRaises(E):
+        with w.shared.LocalStore(write=True,root=self.store) as store,patch.object(w.shared,'query',return_value='64'),patch.object(w.common,'dump_snapshot',dump),patch.object(w,'LIMIT',10),patch.object(w.common,'write_archive') as encrypt,self.assertRaises(E):
             w.create(store,KEY)
         encrypt.assert_not_called();self.assertEqual(list(self.store.iterdir()),[])
 
@@ -181,6 +182,57 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
             w.verify_voice_m069_capture(68)
             with self.assertRaises(E):w.verify_voice_m069_capture(70)
         query.assert_not_called()
+    def test_grouped_capture_schema_guard_precedes_dump_and_rechecks_snapshot(self):
+        query_sql='SELECT max(version) FROM phara_schema_migrations'
+        for schema in ('48','70','72',''):
+            with self.subTest(schema=schema),patch.object(w.shared,'query',return_value=schema) as query,patch.object(w.common,'dump_snapshot') as legacy,patch.object(w.common,'process') as target,self.assertRaises(E):
+                w.m071_dump_snapshot(Path('unused'))
+            query.assert_called_once_with(query_sql)
+            legacy.assert_not_called();target.assert_not_called()
+        for schema in (65,70,71):
+            with self.subTest(snapshot=schema),patch.object(w.shared,'query',return_value='64'),patch.object(w.common,'dump_snapshot',return_value=({'schema':schema},[])) as legacy,self.assertRaises(E):
+                w.m071_dump_snapshot(Path('unused'))
+            legacy.assert_called_once_with(Path('unused'))
+        with patch.object(w.shared,'query',return_value='64'),patch.object(w.common,'dump_snapshot',return_value=({'schema':64},[])) as legacy:
+            self.assertEqual(w.m071_dump_snapshot(Path('unused')),({'schema':64},[]))
+        legacy.assert_called_once_with(Path('unused'))
+
+    def test_grouped_exact_capture_catalog_and_acl(self):
+        pins=w.m071_pins()
+        self.assertEqual(pins,{'schema':71,'voice':w.VOICE_M069_CATALOG_PIN,
+            'presence':'86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675',
+            'board':'41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01'})
+        expected=['t',pins['voice'],pins['presence'],pins['board'],'t','t','t','t']
+        with patch.object(w,'m071_query',side_effect=expected) as query:
+            w.verify_voice_m069_capture(71)
+        self.assertEqual(query.call_count,8)
+        self.assertIn("current_database()='phara'",query.call_args_list[0].args[0])
+        self.assertEqual([call.args[0] for call in query.call_args_list[1:]],
+            [w.VOICE_M069_CATALOG_QUERY,w.M071_PRESENCE_CATALOG,w.M071_BOARD_CATALOG,w.M071_RANK_ACL,w.M071_VOICE_ACL,w.M071_PRESENCE_ACL,w.M071_BOARD_ACL])
+        for index in range(len(expected)):
+            bad=expected.copy();bad[index]='wrong'
+            with self.subTest(index=index),patch.object(w,'m071_query',side_effect=bad) as query,self.assertRaises(E):
+                w.verify_voice_m069_capture(71)
+            self.assertEqual(query.call_count,index+1)
+
+    def test_grouped_exact_restore_checks_before_and_after_transaction(self):
+        with patch.object(w,'verify_m071_catalog') as verify,patch.object(w.subprocess,'run') as command:
+            w.restore_known_acl(71)
+        self.assertEqual(verify.call_args_list[0].kwargs,{'acl':False})
+        self.assertEqual(verify.call_args_list[1].kwargs,{})
+        self.assertEqual(verify.call_count,2);command.assert_called_once()
+        args=command.call_args.args[0];sql=command.call_args.kwargs['input'].decode()
+        self.assertIn('--single-transaction',args);self.assertIn('--dbname=phara',args);self.assertIn('--set=workspace_schema=71',args)
+        self.assertTrue(command.call_args.kwargs['check'])
+        self.assertIn('REVOKE ALL ON TABLE public.phara_board_references FROM PUBLIC',sql)
+        self.assertIn(w.M071_RETIRE,sql)
+        with patch.object(w,'verify_m071_catalog',side_effect=E('catalog mismatch')),patch.object(w.subprocess,'run') as command,self.assertRaises(E):
+            w.restore_known_acl(71)
+        command.assert_not_called()
+        with patch.object(w,'verify_m071_catalog',side_effect=[None,E('ACL mismatch')]),patch.object(w.subprocess,'run') as command,self.assertRaises(E):
+            w.restore_known_acl(71)
+        command.assert_called_once()
+
     def test_failed_acl_reapply_never_returns_success(self):
         with patch.object(w.subprocess,'run',side_effect=subprocess.CalledProcessError(1,['psql'])) as command,self.assertRaises(subprocess.CalledProcessError):
             w.restore_known_acl(67)

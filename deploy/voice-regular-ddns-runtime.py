@@ -8,9 +8,7 @@ configuration observation and performs the one constrained root file update.
 import hashlib,importlib.util,ipaddress,os,pathlib,re,stat,sys,time
 
 ROOT=pathlib.Path('/opt/phara')
-# Exact currently installed managed schema contract; no future registration.
-SCHEMA={'workspace':69,'messenger':9}
-SOURCE_NAMES=('compose.yaml','compose.messenger.yaml','compose.voice-regular-direct.yaml','deploy/voice-regular-managed-executor.py','deploy/voice-regular-managed-contract.py','deploy/voice-regular-ddns-runtime.py')
+SOURCE_NAMES=('compose.yaml','compose.messenger.yaml','compose.voice-regular-direct.yaml','deploy/voice-regular-managed-executor.py','deploy/voice-regular-managed-contract.py','deploy/voice-regular-ddns-runtime.py','deploy/release-schema-gate.py')
 def source_pins(m):return {name:m.sha(ROOT/name) for name in SOURCE_NAMES}
 def load_executor():
     p=ROOT/'deploy/voice-regular-managed-executor.py';s=p.lstat()
@@ -48,20 +46,20 @@ def read_marker(m,p):
     m.need(m.markers()==['transition'],'ddns-transition')
     r=m.strict(m.smallfile(m.marker('transition'),0o600))
     m.need(set(r)=={'kind','old','plan','schema','sources','sfu','messenger','phase'} and r['kind']=='ddns' and r['plan']==p and r['phase'] in ('draining','drained','restarting','recovery-required'),'ddns-marker-shape')
-    m.old_contract(m.canonical(r['old']));m.need(r['schema']==SCHEMA and source_pins(m)==r['sources'],'ddns-schema-source-pin')
+    m.old_contract(m.canonical(r['old']));m.need(r['schema']==m.same_schema(r['old']) and source_pins(m)==r['sources'],'ddns-schema-source-pin')
     return r
 def set_phase(m,r,phase):
     n=dict(r);n['phase']=phase;m.replace_tx(r,n);return n
 def prepare(m,p):
     m.need(m.markers()==['enabled'],'ddns-enabled')
-    raw=m.smallfile(m.marker('enabled'),0o600);m.old_contract(raw);old=m.strict(raw)
+    raw=m.smallfile(m.marker('enabled'),0o600);m.old_contract(raw);old=m.strict(raw);pin=m.same_schema(old)
     local_config(m,p,True);_,v=m.config('https://'+p['siteHost'])
     release,image=old['release'],old['image'];m.stored_release(release);m.image_check(release,image);m.ledger()
     m.need(m.anchors()==old['anchors'],'ddns-anchor-drift')
     messenger=m.current_messenger(release,image,True);m.expected_messenger_mounts(messenger,old,True)
     sfu=m.sfu_check(v);m.private_config(messenger,sfu,v);m.local_health(messenger,v['PHARA_REGULAR_VOICE_CONTROL_IP']);m.site_health(v)
     m.compose(release,True,'config','--quiet')
-    r={'kind':'ddns','old':old,'plan':p,'schema':dict(SCHEMA),'sources':source_pins(m),'sfu':sfu,'messenger':messenger,'phase':'draining'}
+    r={'kind':'ddns','old':old,'plan':p,'schema':pin,'sources':source_pins(m),'sfu':sfu,'messenger':messenger,'phase':'draining'}
     m.create(m.marker('transition'),m.canonical(r));m.sync_dir()
     m.need(m.smallfile(m.marker('enabled'),0o600)==raw,'ddns-enabled-drift');m.marker('enabled').unlink();m.sync_dir()
     m.halt(messenger,'messenger');m.exact_sfu(sfu);m.halt(sfu,'livekit')
@@ -80,8 +78,7 @@ def resume(m,p):
     m.recreate(release,True);i=m.current_messenger(release,image,True);m.expected_messenger_mounts(i,old,True)
     m.private_config(i,sfu,v);m.local_health(i,v['PHARA_REGULAR_VOICE_CONTROL_IP']);time.sleep(7);m.local_health(i,v['PHARA_REGULAR_VOICE_CONTROL_IP'])
     m.need(m.anchors()==old['anchors'] and m.sfu_check(v)==sfu,'ddns-continuation-drift');m.site_health(v)
-    # Preserve the exact ordinary M069/9 enabled record shape; schema is
-    # a DDNS transition-only pin, never a new enabled-marker field.
+    # Preserve the exact current ordinary enabled record shape and schema.
     record=dict(old);m.old_contract(m.canonical(record))
     m.need(m.smallfile(m.marker('transition'),0o600)==m.canonical(r) and not m.exists(m.name('enabled')),'ddns-commit-drift')
     m.create(m.marker('enabled'),m.canonical(record));m.sync_dir();m.marker('transition').unlink();m.sync_dir()

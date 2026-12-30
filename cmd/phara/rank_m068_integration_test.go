@@ -52,7 +52,7 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		}
 	}
 	files, e := filepath.Glob("migrations/*.sql")
-	if e != nil || len(files) != 69 {
+	if e != nil || len(files) != 71 {
 		t.Fatal("numbered migration inventory", len(files), e)
 	}
 	for _, file := range files[:67] {
@@ -87,6 +87,7 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		t.Fatal("expected exact local fixture URL")
 	}
 	targetURL.Path = "/" + db.Config().ConnConfig.Database
+	targetURL.User = url.UserPassword(db.Config().ConnConfig.User, db.Config().ConnConfig.Password)
 	targetURL.RawPath = ""
 	q := targetURL.Query()
 	q.Set("search_path", "public")
@@ -138,6 +139,10 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		t.Fatal("unapproved M069 altered ledger", historical, e)
 	}
 	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", voiceM069CatalogPin)
+	if schemaVersion == 71 {
+		t.Setenv("PHARA_WORKSPACE_M070_APPROVAL", "86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675")
+		t.Setenv("PHARA_WORKSPACE_M071_APPROVAL", "41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01")
+	}
 	if e = run(ctx, []string{"migrate"}); e != nil {
 		t.Fatal("approved ordinary 68 -> 69", e)
 	}
@@ -165,7 +170,7 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		t.Fatal("actual M069 with preserved M068 public ACL/catalog not accepted", e, "synthetic exact guard diagnostic", diagnostic)
 	}
 	var rankCount, cardCount, version int
-	if e = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM phara_tree_rank),(SELECT count(*) FROM phara_kanban_rank),(SELECT count(*) FROM phara_schema_migrations)`).Scan(&rankCount, &cardCount, &version); e != nil || rankCount != 3 || cardCount != 3 || version != 69 {
+	if e = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM phara_tree_rank),(SELECT count(*) FROM phara_kanban_rank),(SELECT count(*) FROM phara_schema_migrations)`).Scan(&rankCount, &cardCount, &version); e != nil || rankCount != 3 || cardCount != 3 || version != schemaVersion {
 		t.Fatal("rank backfill or ledger", rankCount, cardCount, version, e)
 	}
 	listener, e := net.Listen("tcp", "127.0.0.1:0")
@@ -322,8 +327,14 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	}
 	exec(`ALTER FUNCTION public.phara_rank_tree_sync() SECURITY DEFINER`)
 	t.Setenv("PHARA_RANKED_ORDER_ENABLED", "1")
-	if e = run(ctx, []string{"serve"}); e == nil || !strings.Contains(e.Error(), "start ranked order") {
-		t.Fatal("malformed catalog admitted", e)
+	// Registered M071 now checks the same historical rank ACL before ranked
+	// feature admission (even when rank is OFF). Preserve the independent
+	// M068 guard and require the precise earlier failure, not any error.
+	if e = auth.CheckRankedSchema(ctx, db); e == nil {
+		t.Fatal("malformed catalog admitted by M068 guard")
+	}
+	if e = run(ctx, []string{"serve"}); e == nil || e.Error() != "start Phara: historical M066/M068 ACL mismatch" {
+		t.Fatal("malformed catalog did not fail at exact registered schema guard", e)
 	}
 	if c, e := net.DialTimeout("tcp", address, 200*time.Millisecond); e == nil {
 		c.Close()
@@ -332,6 +343,9 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	exec(`ALTER FUNCTION public.phara_rank_tree_sync() SECURITY INVOKER`)
 	if e = auth.CheckRankedSchema(ctx, db); e != nil {
 		t.Fatal("restore exact rank catalog", e)
+	}
+	if e = checkSchema(ctx, db); e != nil {
+		t.Fatal("restore exact registered catalog", e)
 	}
 	t.Log("PASS actual M068 migrate, ordinary OFF/ON startup, authenticated rail/tree/Kanban cross CAS, role/origin denial, readiness/catalog drift, invalid flag and Tasks-disabled scope")
 }

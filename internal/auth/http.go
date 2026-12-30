@@ -33,6 +33,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth/session", s.session)
 	mux.HandleFunc("GET "+ownCurrentSessionRoute, s.ownCurrentSessionMetadata)
 	s.registerProfiles(mux)
+	s.registerOrdinaryPresence(mux)
 	if s.profileDetailsEnabled {
 		s.registerProfileDetails(mux)
 	}
@@ -52,6 +53,15 @@ func (s *Service) Register(mux *http.ServeMux) {
 	s.registerSpaces(mux)
 	s.registerNavigation(mux)
 	s.registerLibrary(mux)
+	if s.visualBoardReadEnabled {
+		s.registerVisualBoardRead(mux)
+	}
+	if s.visualBoardCommentsEnabled {
+		s.registerVisualBoardComments(mux)
+	}
+	if s.visualBoardLiveHandler != nil {
+		mux.Handle("POST /api/spaces/{space}/board/live", s.visualBoardLiveHandler)
+	}
 	if !s.tasksDisabled {
 		s.registerTasks(mux)
 	}
@@ -465,12 +475,28 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 		}
 		respond(w, http.StatusOK, struct {
 			browserSession
-			TasksEnabled        bool            `json:"tasksEnabled"`
-			AccountID           int64           `json:"accountId"`
-			Profile             *accountProfile `json:"profile,omitempty"`
-			ServerScope         string          `json:"serverScope"`
-			ProfileDetailsScope string          `json:"profileDetailsScope,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, serverScope, profileDetailsScope})
+			TasksEnabled                 bool            `json:"tasksEnabled"`
+			AccountID                    int64           `json:"accountId"`
+			Profile                      *accountProfile `json:"profile,omitempty"`
+				ServerScope                 string          `json:"serverScope"`
+		ProfileDetailsScope          string          `json:"profileDetailsScope,omitempty"`
+			VisualBoardReadEnabled       bool            `json:"visualBoardReadEnabled,omitempty"`
+			VisualBoardCommentsEnabled   bool            `json:"visualBoardCommentsEnabled,omitempty"`
+			VisualBoardLiveEnabled       bool            `json:"visualBoardLiveEnabled,omitempty"`
+			VisualBoardRootCreateEnabled bool            `json:"visualBoardRootCreateEnabled,omitempty"`
+			VisualBoardRootLabelEnabled  bool            `json:"visualBoardRootLabelEnabled,omitempty"`
+			VisualBoardRootDeleteEnabled bool            `json:"visualBoardRootDeleteEnabled,omitempty"`
+			VisualBoardConnectorCreateEnabled bool        `json:"visualBoardConnectorCreateEnabled,omitempty"`
+			VisualBoardConnectorMutationEnabled bool `json:"visualBoardConnectorMutationEnabled,omitempty"`
+			VisualBoardConnectorReanchorEnabled bool `json:"visualBoardConnectorReanchorEnabled,omitempty"`
+			VisualBoardChildCreateEnabled bool `json:"visualBoardChildCreateEnabled,omitempty"`
+			VisualBoardLeafReparentEnabled bool `json:"visualBoardLeafReparentEnabled,omitempty"`
+			VisualBoardLeafGroupEnabled bool `json:"visualBoardLeafGroupEnabled,omitempty"`
+			VisualBoardLeafUngroupEnabled bool `json:"visualBoardLeafUngroupEnabled,omitempty"`
+			VisualBoardLeafInverseEnabled bool `json:"visualBoardLeafInverseEnabled,omitempty"`
+			VisualBoardHistoryEnabled bool `json:"visualBoardHistoryEnabled,omitempty"`
+			PresenceReview *presenceReviewCapability `json:"presenceReview,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity, serverScope, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, false, false, false, false, false, s.visualBoardReadEnabled, s.currentOrdinaryPresenceCapability(r, account.ID)})
 	}
 }
 

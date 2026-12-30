@@ -162,10 +162,10 @@ sed -e "s/REPLACE_SYNTHETIC_KEY/$PHARA_VOICE_SFU_KEY/g" -e "s/REPLACE_WITH_RANDO
 chmod 644 "$work/voice.yaml" # parent directory mode 700; isolated container can read mounted file
 # Pinned overlay publishes no SFU ports; the test process enters only the
 # exact verified internal SFU namespace, then drops all privilege.
-# Explicit disposable-only exact M069 approval; no live Compose change.
+# Explicit disposable-only exact grouped approval; no live Compose change.
 "${base[@]}" up -d --wait --wait-timeout 90 postgres
 workspace_owner_fixture_bootstrap
-"${base[@]}" run --rm --no-deps -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 migrate
+"${base[@]}" run --rm --no-deps -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 migrate
 workspace_owner_fixture_provision_platform
 "${base[@]}" up -d postgres migrate
 # The exact already-completed idempotent migrate can exit before Compose

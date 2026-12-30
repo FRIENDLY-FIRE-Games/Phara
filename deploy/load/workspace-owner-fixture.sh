@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Source only from the two existing synthetic, guarded Compose fixtures.
+# Source only from existing synthetic, guarded Compose fixtures.
 workspace_owner_fixture_guard(){
   [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && $(uname -s) == Linux ]]
-  [[ ${PHARA_PLATFORM_COMPOSE_FIXTURE:-} == 1 || ${PHARA_MEDIA_COMPOSE_FIXTURE:-} == 1 ]]
-  [[ $project == phara || $project =~ ^phara-media-ci-[a-f0-9]{12}$ ]]
+  if [[ ${PHARA_DEPENDENCY_COMPOSE_FIXTURE:-} == 1 ]]; then
+    [[ $project == phara-dependency-ci && $work == "${RUNNER_TEMP:?}/$project" ]]
+  else
+    [[ ${PHARA_PLATFORM_COMPOSE_FIXTURE:-} == 1 || ${PHARA_MEDIA_COMPOSE_FIXTURE:-} == 1 ]]
+    [[ $project == phara || $project =~ ^phara-media-ci-[a-f0-9]{12}$ ]]
+  fi
   [[ -d $work && ! -L $work && ! -e $work/workspace-owner.fixture.yaml.tmp ]]
   [[ -z ${DOCKER_HOST:-} || ${DOCKER_HOST:-} == unix:///var/run/docker.sock ]]
   [[ -z ${DOCKER_CONTEXT:-} || ${DOCKER_CONTEXT:-} == default ]]

@@ -31,7 +31,7 @@ messenger_mode() {
   else MESSENGER_MODE=disabled
   fi
 }
-messenger_files=(compose.messenger.yaml deploy/workspace-postgres-topology.py deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
+messenger_files=(compose.messenger.yaml deploy/workspace-postgres-topology.py deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/release-schema-gate.py deploy/schema-backup-receipt.py deploy/schema-maintenance-registry.py deploy/schema-maintenance-source.py deploy/schema-maintenance-runner.py deploy/release-schema-transition-review.py deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
 # Values are deliberately restricted to literal formats; never source this file,
 # accept custom Compose keys, interpolate shell variables, or print a secret.
 messenger_env_scope() {
@@ -352,7 +352,7 @@ messenger_wait_after_images() {
 
 messenger_backup_run() {
   local action=$1 file backend service
-  [[ "$action" == create || "$action" == status ]] || return 1
+  [[ "$action" == create || "$action" == status || "$action" == status-receipt ]] || return 1
   messenger_private_file .messenger-backup.env || { echo 'Set an owned 0600 .messenger-backup.env for approved independent storage.' >&2; return 1; }
   messenger_private_file .messenger-backup.auth.env || { echo 'Set an independent owned 0600 messenger backup authentication key file.' >&2; return 1; }
   python3 -I - .messenger-backup.auth.env <<'PY' || return 1
@@ -411,7 +411,13 @@ PY
       service=messenger-local-backup;;
     *) return 1;;
   esac
+  if [[ "$action" == status-receipt ]]; then
+    local adapter=${2:-} stack=${3:-}
+    [[ "$backend" == local && "$adapter" =~ ^/opt/phara/[.]release[.][a-zA-Z0-9]+/deploy/schema-backup-receipt[.]py$ && -f "$adapter" && ! -L "$adapter" && "$stack" =~ ^[0-9a-f]{64}$ ]] || return 1
+    "${messenger_active[@]}" --file deploy/messenger-backup.compose.yaml run --rm --no-deps -T --entrypoint python3 -v "$adapter:/opt/phara/schema-backup-receipt.py:ro" "$service" -I /opt/phara/schema-backup-receipt.py messenger status "$stack"
+  else
   "${messenger_active[@]}" --file deploy/messenger-backup.compose.yaml run --rm --no-deps -T "$service" "$action"
+  fi
 }
 messenger_cli() {
   set -euo pipefail

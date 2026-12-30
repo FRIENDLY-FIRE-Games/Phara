@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -16,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import backup
 
 SOURCE = "phara_load_source"
-TARGET = "phara_load_fixture"
+TARGET = "phara"
 IMAGE_ID = "A" * 43
 TASK_FILE = "B" * 43
 COMMENT_FILE = "C" * 43
@@ -27,6 +28,15 @@ TASK_BYTES = b"Phara recovery attachment\n"
 def sql(statement):
     return backup.query(statement)
 
+
+def fixed_target_guard():
+    nonce=os.environ.get("PHARA_FIXED_WORKSPACE_FIXTURE_NONCE","")
+    oid=os.environ.get("PHARA_FIXED_WORKSPACE_DB_OID","")
+    if (os.environ.get("PGHOST"),os.environ.get("PGPORT"),os.environ.get("PGDATABASE"),os.environ.get("PGUSER"))!=("127.0.0.1","55432",TARGET,"phara") or not re.fullmatch(r"[a-f0-9]{64}",nonce) or not re.fullmatch(r"[1-9][0-9]{0,9}",oid):
+        raise RuntimeError("rehearsal requires the dedicated fixed synthetic target")
+    marker=f"phara-fixed-fixture:{nonce}:recovery"
+    if sql(f"SELECT current_database()='phara' AND current_user='phara' AND session_user=current_user AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND oid={oid} AND datdba=current_user::regrole AND shobj_description(oid,'pg_database')='{marker}') AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls)")!="t":
+        raise RuntimeError("rehearsal fixed target marker or owner mismatch")
 
 def verify_legacy_rows():
     # Fingerprint legacy columns and data that must survive restore and upgrade.
@@ -46,7 +56,7 @@ def verify_legacy_rows():
 
 
 def rehearse(work):
-    if (os.environ.get("PGHOST"), os.environ.get("PGDATABASE")) != ("127.0.0.1", SOURCE):
+    if (os.environ.get("PGHOST"), os.environ.get("PGPORT"), os.environ.get("PGDATABASE")) != ("127.0.0.1", "5432", SOURCE):
         raise RuntimeError("rehearsal requires the CI-only loopback source database")
     assert sql("SELECT max(version) FROM phara_schema_migrations") == "49"
     source, target = work / "source-data", work / "restore-data"
@@ -123,6 +133,8 @@ def rehearse(work):
     point = points[0]
     (work / "restore-start.txt").write_text(str(time.monotonic()))
     os.environ["PGDATABASE"] = TARGET
+    os.environ["PGPORT"] = "55432"
+    fixed_target_guard()
     backup.restore(store, target, point, str(identity))
     assert sql("SELECT max(version) FROM phara_schema_migrations") == "49"
     assert verify_legacy_rows() == expected
@@ -140,7 +152,7 @@ def rehearse(work):
 
 
 def verify_source(work):
-    if (os.environ.get("PGHOST"), os.environ.get("PGDATABASE")) != ("127.0.0.1", SOURCE):
+    if (os.environ.get("PGHOST"), os.environ.get("PGPORT"), os.environ.get("PGDATABASE")) != ("127.0.0.1", "5432", SOURCE):
         raise RuntimeError("verification requires the CI-only source database")
     assert sql("SELECT max(version) FROM phara_schema_migrations") == "49"
     assert verify_legacy_rows() == json.loads((work / "legacy.json").read_text())
@@ -148,13 +160,12 @@ def verify_source(work):
 
 
 def verify_migrated(work):
-    if (os.environ.get("PGHOST"), os.environ.get("PGDATABASE")) != ("127.0.0.1", TARGET):
-        raise RuntimeError("verification requires the CI-only upgraded restore database")
-    assert sql("SELECT max(version) FROM phara_schema_migrations") == "69"
+    fixed_target_guard()
+    assert sql("SELECT max(version) FROM phara_schema_migrations") == "71"
     assert sql("SELECT count(*) FROM phara_account_profile_details") == "0"
     assert verify_legacy_rows() == json.loads((work / "legacy.json").read_text())
     assert sql("SELECT count(*) FROM phara_account_profiles") == sql("SELECT count(*) FROM phara_accounts WHERE activated_at IS NOT NULL AND id NOT IN (SELECT account_id FROM phara_service_accounts)")
-    print("PASS 049-to-068 migration preserves legacy documents, cards, history, fields, views, comments and inventory")
+    print("PASS 049-to-071 migration preserves legacy documents, cards, history, fields, views, comments and inventory")
 
 
 def verify_http(work, origin="http://127.0.0.1:8081"):

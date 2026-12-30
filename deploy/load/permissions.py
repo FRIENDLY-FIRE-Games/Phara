@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess
@@ -11,17 +12,31 @@ import urllib.error
 import urllib.request
 
 ORIGIN = "http://127.0.0.1:8081"
-DB = "phara_load_fixture"
+DB = "phara"
 CONTAINER = "phara-workspace-ci"
 
 
-def sql(statement):
+def raw_sql(statement):
     result = subprocess.run(
         ["docker", "run", "--rm", "-i", "--network", "host", "-e", "PGPASSWORD=fixture",
-         "postgres:17.12", "psql", "-XAtq", "-h", "127.0.0.1", "-U", "phara", "-d", DB,
+         "postgres:17.12", "psql", "-XAtq", "-h", "127.0.0.1", "-p", "55432", "-U", "phara", "-d", DB,
          "--set=ON_ERROR_STOP=1"], input=statement, text=True, capture_output=True, check=True)
     return result.stdout.strip()
 
+
+_fixed_verified=False
+def sql(statement):
+    global _fixed_verified
+    if not _fixed_verified:
+        nonce=os.environ.get("PHARA_FIXED_WORKSPACE_FIXTURE_NONCE","")
+        oid=os.environ.get("PHARA_FIXED_WORKSPACE_DB_OID","")
+        if os.environ.get("GITHUB_ACTIONS")!="true" or os.environ.get("RUNNER_ENVIRONMENT")!="github-hosted" or not re.fullmatch(r"[a-f0-9]{64}",nonce) or not re.fullmatch(r"[1-9][0-9]{0,9}",oid):
+            raise RuntimeError("dedicated fixed Workspace recovery fixture required")
+        marker=f"phara-fixed-fixture:{nonce}:recovery"
+        if raw_sql(f"SELECT current_database()='phara' AND current_user='phara' AND session_user=current_user AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND oid={oid} AND datdba=current_user::regrole AND shobj_description(oid,'pg_database')='{marker}') AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls)")!="t":
+            raise RuntimeError("fixed Workspace recovery marker or owner mismatch")
+        _fixed_verified=True
+    return raw_sql(statement)
 
 def hash_token(token):
     return hashlib.sha256(token.encode()).hexdigest()

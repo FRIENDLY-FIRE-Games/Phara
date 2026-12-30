@@ -1,11 +1,12 @@
 import {setupAccountMenu,paintAccountHeader} from "./account-chrome.js";
 import {deviceShortcutMatches,setupShortcutHint} from "./device-shortcuts.js";
 export type SidebarTab = "overview" | "documents" | "tasks";
-export type View = SidebarTab | "launcher" | "notifications" | "search" | "settings" | "spaces-directory" | "profile" | "account-settings" | "appearance" | "system-console";
+export type View = SidebarTab | "board" | "launcher" | "notifications" | "search" | "settings" | "spaces-directory" | "profile" | "account-settings" | "appearance" | "system-console";
 export const defaultSidebarTabs: SidebarTab[] = ["overview", "documents", "tasks"];
 
 const viewNames: Record<View, string> = {
   launcher: "Приложения",
+  board: "Доска",
   overview: "Обзор", documents: "Документы", tasks: "Задачи",
   notifications: "Уведомления",
   search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы",
@@ -25,6 +26,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
   const views: Record<View, HTMLElement> = {
     launcher: document.querySelector("#service-launcher")!,
     overview: document.querySelector("#overview-view")!,
+    board: document.querySelector("#board-view")!,
     documents: document.querySelector("#spaces")!,
     tasks: document.querySelector("#tasks-view")!,
     notifications: document.querySelector("#task-notifications-view")!,
@@ -41,6 +43,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
   const profileMenu = setupAccountMenu();
   setupShortcutHint(account.querySelector<HTMLElement>(".search-shortcut")!,"shortcuts.workspace.search","Поиск");
   let tasksEnabled = false;
+  let boardAvailable = false;
   let admin = false;
   let sidebarTabs = new Set<SidebarTab>(defaultSidebarTabs);
   function applySidebarTabs() {
@@ -51,6 +54,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
   }
   const open = (view: View, focus = false) => {
     if (!tasksEnabled && view === "tasks") return;
+    if (!boardAvailable && view === "board") return;
     if (view === "system-console" && !admin) return;
     profileMenu.close();
     for (const [name, panel] of Object.entries(views)) if(!panel.closest("#live-personal-settings[open]"))panel.hidden = name !== view;
@@ -91,6 +95,11 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
     setSidebarTabs(tabs: SidebarTab[]) {
       sidebarTabs = new Set(tabs);
       applySidebarTabs();
+    },
+    setBoardAvailable(available: boolean) {
+      boardAvailable = available === true;
+      for(const button of buttons) if(button.dataset.view==="board") button.hidden=!boardAvailable;
+      if(!boardAvailable&&account.dataset.activeView==="board")open("overview");
     },
     setTasksEnabled(enabled: boolean) {
       tasksEnabled = enabled;
