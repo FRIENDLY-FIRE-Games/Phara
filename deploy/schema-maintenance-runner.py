@@ -14,6 +14,10 @@ PRIVATE=ROOT/'.schema-maintenance'
 MARKER=ROOT/'.schema-maintenance.transition'
 HEX=re.compile('[a-f0-9]{64}')
 IMAGE=re.compile('sha256:[a-f0-9]{64}')
+WORKSPACE_SERVICE='postgres'
+WORKSPACE_CONTAINER=None
+WORKSPACE_TOPOLOGY=None
+WORKSPACE_RECORD=None
 class Refused(ValueError):pass
 def need(ok,name):
     if not ok:raise Refused(name)
@@ -85,7 +89,7 @@ def shell(stage,release,operation,*args,env=None):
         'install':'source "$1/deploy/messenger-vps.sh"; messenger_install_files "$1" "$2"',
     }
     need(operation in commands,'fixed-shell-op')
-    e={'PHARA_IMAGE':'phara:'+release}
+    e={'PHARA_IMAGE':'phara:'+release,'WORKSPACE_SERVICE':WORKSPACE_SERVICE}
     if env:e.update(env)
     return run(['/bin/bash','-euo','pipefail','-c',commands[operation],'schema-maintenance',str(stage),*args],e)
 def image_pin(tag,expected):
@@ -94,11 +98,47 @@ def cid(service):
     raw=docker('container','ls','--all','--no-trunc','--filter','label=com.docker.compose.project=phara','--filter','label=com.docker.compose.service='+service,'--format','{{.ID}}').decode().splitlines()
     need(len(raw)==1 and HEX.fullmatch(raw[0]),'container-id');i=raw[0]
     need(view('container',i,'(index .Config.Labels "com.docker.compose.project")')=='phara' and view('container',i,'(index .Config.Labels "com.docker.compose.service")')==service,'container-label');return i
+def select_workspace(stage,render=False):
+    # The normal-release selector is separately reviewed and installed alongside
+    # this runner. Use only its fixed Docker commands through our protected
+    # local socket, unchanged lock and bounded output; never inherit a caller's
+    # Docker context. Initial execute renders the canonical stage exactly once.
+    global WORKSPACE_SERVICE,WORKSPACE_CONTAINER,WORKSPACE_TOPOLOGY,WORKSPACE_RECORD
+    topology=stage_module(stage,'workspace-postgres-topology.py')
+    def fixed_invoke(*args):
+        raw=docker(*args,timeout=15);need(len(raw)<=65536,'workspace-topology-output');return raw.decode('ascii')
+    topology.invoke=fixed_invoke
+    record=topology.record(ROOT)
+    service=topology.prepare(ROOT,stage if render else None)
+    need(service in ('postgres','workspace-postgres') and topology.record(ROOT)==record and
+         (service=='postgres')==(record is None),'workspace-topology-selection')
+    i=cid(service)
+    if record is not None:need(i==record['newContainer'],'workspace-topology-container')
+    WORKSPACE_SERVICE,WORKSPACE_CONTAINER,WORKSPACE_TOPOLOGY,WORKSPACE_RECORD=service,i,topology,record
+
+def recheck_workspace():
+    need(WORKSPACE_TOPOLOGY is not None and WORKSPACE_CONTAINER is not None,'workspace-topology-unselected')
+    need(WORKSPACE_TOPOLOGY.record(ROOT)==WORKSPACE_RECORD and
+         WORKSPACE_TOPOLOGY.verify(WORKSPACE_RECORD)==WORKSPACE_SERVICE and
+         cid(WORKSPACE_SERVICE)==WORKSPACE_CONTAINER,'workspace-topology-drift')
+
+def bind_workspace(m):
+    # Preserve the logical anchor key postgres; only the real label changes.
+    # A legacy executor can still be used only with the legacy topology.
+    if WORKSPACE_SERVICE=='workspace-postgres':
+        need(hasattr(m,'actual_service') and hasattr(m,'WORKSPACE_SERVICE'),'workspace-topology-executor')
+        m.WORKSPACE_SERVICE=WORKSPACE_SERVICE
+        need(m.actual_service('postgres')==WORKSPACE_SERVICE,'workspace-topology-executor')
+    elif hasattr(m,'WORKSPACE_SERVICE'):
+        m.WORKSPACE_SERVICE=WORKSPACE_SERVICE
+
 def db_query(kind,raw,check_role=None):
-    service,db,role=('postgres','phara','phara') if kind=='workspace' else ('messenger-postgres','messenger','phara_messenger_bootstrap')
+    need(kind in ('workspace','messenger'),'catalog-kind')
+    service,db,role=(WORKSPACE_SERVICE,'phara','phara') if kind=='workspace' else ('messenger-postgres','messenger','phara_messenger_bootstrap')
     if check_role is not None:
         need(check_role in (('phara',) if kind=='workspace' else ('phara_messenger','phara_messenger_bootstrap')),'catalog-role');role=check_role
     i=cid(service)
+    if kind=='workspace':need(WORKSPACE_CONTAINER is not None and i==WORKSPACE_CONTAINER,'workspace-topology-container')
     out=docker('exec','-i','-e','PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=10000',i,'psql','-X','-w','-q','-At','-v','ON_ERROR_STOP=1','-U',role,'-d',db,'-f','-',data=raw,timeout=20)
     need(len(out)<=1024,'catalog-output-size');return out.decode('ascii').strip()
 def verify_ledger(pair):
@@ -166,6 +206,7 @@ def execute(stage,target,identity_sha,approval_sha):
     need(not os.path.lexists(MARKER) and not os.path.lexists(ROOT/'.schema-maintenance.recovery'),'existing-maintenance')
     need(not any(os.path.lexists(ROOT/n) for n in ('.voice-pilot.enabled','.voice-pilot.transition','.voice-pilot.rollback','.voice-regular.transition','.voice-regular.rollback','.messenger.transition')),'other-maintenance')
     m=stage_module(stage,'voice-regular-managed-executor.py');m.ROOT=ROOT;m.OWNER=os.geteuid();m.STAGE=stage;m.OVERLAY=stage/'compose.voice-regular-direct.yaml'
+    select_workspace(stage,render=True);bind_workspace(m)
     old=plan['oldRelease'];old_image=plan['oldImage'];target_image=plan['targetImage']
     m.stored_release(old);image_pin('phara:'+old,old_image);verify_workspace_role()
     need(sha(read(stage/'phara-deploy-identities.json',limit=262144))==identity_sha,'image-receipt-digest')
@@ -173,7 +214,7 @@ def execute(stage,target,identity_sha,approval_sha):
     image_pin('phara:'+target,target_image);shell(stage,old,'memory-after')
     backup_target='phara-backup:'+target;need(view('image',backup_target,'(index .Config.Labels "org.opencontainers.image.revision")')==target,'target-backup-revision')
     shell(stage,target,'check')
-    deps=('postgres','caddy','messenger-postgres')
+    deps=(WORKSPACE_SERVICE,'caddy','messenger-postgres')
     need(sorted(compose(ROOT,old,'config','--hash',*deps).splitlines())==sorted(compose(stage,target,'config','--hash',*deps).splitlines()),'dependency-config-drift')
     verify_ledger(plan['oldSchema']);verify_checks(stage,source,entry['oldChecks'])
     anchors=m.anchors();m.verify_anchors(anchors,old,old_image)
@@ -203,14 +244,14 @@ def execute(stage,target,identity_sha,approval_sha):
     if sfu is not None:m.exact_sfu(sfu);m.halt(sfu,'livekit')
     for s in ('app','platform'):m.halt(anchors[s]['id'],s)
     writer_barrier();verify_workspace_role();verify_ledger(plan['oldSchema']);verify_checks(stage,source,entry['oldChecks'])
-    need(int(time.time())<plan['expiresAt'],'approval-expired-before-sql');writer_barrier()
+    need(int(time.time())<plan['expiresAt'],'approval-expired-before-sql');recheck_workspace();writer_barrier()
     r=change(r,'writers-stopped')
     n=dict(r);n.update(phase='migration-started',sqlStarted=True);replace_marker(r,n);r=n
     for kind in ('workspace','messenger'):
         if plan['oldSchema'][kind]!=plan['targetSchema'][kind]:
             service='migrate' if kind=='workspace' else 'messenger-migrate'
             flags=source.approvals(kind,approvals);need(bool(flags),'source-approval-missing')
-            writer_barrier();compose(stage,target,'run','--rm','--no-deps','-T','--pull','never',*flags,service)
+            recheck_workspace();writer_barrier();compose(stage,target,'run','--rm','--no-deps','-T','--pull','never',*flags,service)
     verify_workspace_role();verify_ledger(plan['targetSchema']);verify_checks(stage,source,entry['targetChecks'])
     n=dict(r);n.update(phase='target-schema-verified',targetVerified=True);replace_marker(r,n);r=n
     commit_target_text(stage,target,r,m,source,entry,next_env)
@@ -256,6 +297,7 @@ def commit_target_text(stage,target,r,m,source,entry,next_env):
     plan=r['plan'];target_image=plan['targetImage'];anchors=r['anchors'];voice=r['voice']
     need(r['sqlStarted'] is True and r['targetVerified'] is True and not r['targetTextCommitted'] and r['phase']=='target-schema-verified','target-not-verified')
     need(m.source_hashes(stage)==r['targetSources'],'target-stage-source-drift')
+    recheck_workspace()
     verify_workspace_role();verify_ledger(plan['targetSchema']);verify_checks(stage,source,entry['targetChecks'])
     for service in ('postgres','messenger-postgres','caddy'):
         i=m.ids(service);m.check_id(i,service);m.live(i);a=anchors[service]
@@ -285,6 +327,7 @@ def recover_target(stage,target,identity_sha,approval_sha):
     need(plan['migrationManifestSHA256']==sha(canonical(manifest)) and sha(read(stage/'phara-deploy-identities.json',limit=262144))==identity_sha,'target-source-receipt')
     image_pin('phara:'+target,plan['targetImage'])
     m=stage_module(stage,'voice-regular-managed-executor.py');m.ROOT=ROOT;m.OWNER=os.geteuid();m.STAGE=stage;m.OVERLAY=stage/'compose.voice-regular-direct.yaml'
+    select_workspace(stage);bind_workspace(m);need(WORKSPACE_CONTAINER==r['anchors']['postgres']['id'],'workspace-topology-anchor')
     need(m.source_hashes(stage)==r['targetSources'],'target-stage-source-drift')
     actual=m.source_hashes(ROOT);need(actual in (r['oldSources'],r['targetSources']) or all(actual[k] in (r['oldSources'][k],r['targetSources'][k]) for k in actual),'installed-source-ambiguous')
     verify_workspace_role();verify_ledger(plan['targetSchema']);verify_checks(stage,source,entry['targetChecks'])
@@ -298,6 +341,7 @@ def finalize(stage,target,identity_sha,post_sha):
     approve_raw=read(PRIVATE/'postpoint-approval.json',0o400,4096);approval=strict(approve_raw)
     need(sha(approve_raw)==post_sha and set(approval)=={'originalApprovalSHA256','targetRelease','backupPairSHA256','recoveryProofSHA256','expiresAt'} and approval['originalApprovalSHA256']==r['approvalSHA256'] and approval['targetRelease']==target and type(approval['expiresAt']) is int and 0<approval['expiresAt']-int(time.time())<=3600,'explicit-postpoint-approval')
     m=stage_module(stage,'voice-regular-managed-executor.py');m.ROOT=ROOT;m.OWNER=os.geteuid();m.STAGE=stage;m.OVERLAY=stage/'compose.voice-regular-direct.yaml'
+    select_workspace(stage);bind_workspace(m);need(WORKSPACE_CONTAINER==r['anchors']['postgres']['id'],'workspace-topology-anchor')
     target_image=plan['targetImage'];m.stored_release(target);image_pin('phara:'+target,target_image)
     verify_workspace_role();verify_ledger(plan['targetSchema']);verify_checks(stage,source,entry['targetChecks'])
     anchors=m.verify_anchors(r['anchors'],target,target_image);baseline=m.current_messenger(target,target_image,False);shell(stage,target,'health')

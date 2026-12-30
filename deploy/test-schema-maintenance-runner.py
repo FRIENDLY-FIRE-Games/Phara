@@ -1,5 +1,5 @@
 import importlib.util,json,pathlib,shutil,sys,tempfile,unittest
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 spec=importlib.util.spec_from_file_location('schema_runner',pathlib.Path(__file__).with_name('schema-maintenance-runner.py'))
 m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
 
@@ -14,6 +14,43 @@ class Runner(unittest.TestCase):
             with patch.object(m,'ROOT',root),patch.object(m,'PRIVATE',private),patch.object(m,'MARKER',root/'.schema-maintenance.transition'),patch.object(m,'docker',side_effect=AssertionError('unexpected Docker')),patch.object(m,'run',side_effect=AssertionError('unexpected command')):
                 with self.assertRaises(ValueError):m.execute(stage,target,'b'*64,m.sha(raw))
             self.assertFalse((root/'.schema-maintenance.transition').exists())
+    def test_workspace_topology_selects_exact_container_and_keeps_logical_anchor(self):
+        stage=pathlib.Path('/opt/phara/.release.fixture');current='a'*64
+        topology=Mock();record={'newContainer':current};topology.record.return_value=record
+        topology.prepare.return_value='workspace-postgres';topology.verify.return_value='workspace-postgres'
+        executor=Mock();executor.WORKSPACE_SERVICE='postgres'
+        executor.actual_service.side_effect=lambda service: executor.WORKSPACE_SERVICE if service=='postgres' else service
+        with patch.object(m,'WORKSPACE_SERVICE','postgres'),patch.object(m,'WORKSPACE_CONTAINER',None),patch.object(m,'WORKSPACE_TOPOLOGY',None),patch.object(m,'WORKSPACE_RECORD',None),patch.object(m,'stage_module',return_value=topology),patch.object(m,'cid',return_value=current) as cid,patch.object(m,'docker',return_value=b't\n') as docker:
+            m.select_workspace(stage,render=True);m.bind_workspace(executor);m.recheck_workspace()
+            self.assertEqual(m.WORKSPACE_SERVICE,'workspace-postgres');self.assertEqual(m.WORKSPACE_CONTAINER,current)
+            self.assertEqual(executor.actual_service('postgres'),'workspace-postgres')
+            topology.prepare.assert_called_once_with(m.ROOT,stage)
+            self.assertEqual(topology.invoke('container','ls'),'t\n')
+            docker.assert_called_once_with('container','ls',timeout=15);docker.reset_mock()
+            self.assertEqual(m.db_query('workspace',b'SELECT 1;'),'t')
+            args=docker.call_args.args;self.assertIn(current,args);self.assertIn('phara',args);self.assertIn('PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=10000',args)
+            self.assertTrue(all(call.args==('workspace-postgres',) for call in cid.call_args_list))
+            docker.reset_mock();cid.return_value='b'*64
+            with self.assertRaisesRegex(ValueError,'workspace-topology-container'):m.db_query('workspace',b'SELECT 1;')
+            docker.assert_not_called()
+            with self.assertRaisesRegex(ValueError,'workspace-topology-drift'):m.recheck_workspace()
+            cid.return_value=current;topology.record.return_value={'newContainer':'c'*64}
+            with self.assertRaisesRegex(ValueError,'workspace-topology-drift'):m.recheck_workspace()
+
+    def test_workspace_topology_legacy_and_marker_refusal(self):
+        stage=pathlib.Path('/opt/phara/.release.fixture');current='a'*64
+        topology=Mock();topology.record.return_value=None;topology.prepare.return_value='postgres';topology.verify.return_value='postgres'
+        with patch.object(m,'WORKSPACE_SERVICE','postgres'),patch.object(m,'WORKSPACE_CONTAINER',None),patch.object(m,'WORKSPACE_TOPOLOGY',None),patch.object(m,'WORKSPACE_RECORD',None),patch.object(m,'stage_module',return_value=topology),patch.object(m,'cid',return_value=current) as cid,patch.object(m,'docker',return_value=b't'):
+            m.select_workspace(stage);m.recheck_workspace();self.assertEqual(m.db_query('workspace',b'SELECT 1;'),'t')
+            topology.prepare.assert_called_once_with(m.ROOT,None)
+            self.assertTrue(all(call.args==('postgres',) for call in cid.call_args_list))
+            topology.prepare.return_value='workspace-postgres'
+            with self.assertRaisesRegex(ValueError,'workspace-topology-selection'):m.select_workspace(stage)
+            topology.record.return_value={'newContainer':'b'*64}
+            with self.assertRaisesRegex(ValueError,'workspace-topology-container'):m.select_workspace(stage)
+            topology.prepare.side_effect=ValueError('transition marker')
+            with self.assertRaisesRegex(ValueError,'transition marker'):m.select_workspace(stage)
+
     def test_exact_readonly_ledger_verifier_and_writer_barrier(self):
         calls=[]
         def q(kind,raw,*args):calls.append((kind,raw.decode()));return 't'
