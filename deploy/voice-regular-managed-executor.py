@@ -252,13 +252,21 @@ def stored_release(release):
     tags=[l for l in raw.splitlines() if re.match(r'^\s*(?:export\s+)?PHARA_IMAGE\s*[:=]',l)]
     need(tags==['PHARA_IMAGE=phara:'+release] and smallfile(ROOT/'.messenger.release')==('phara:'+release+'\n').encode('ascii'),'committed-release')
 def source_hashes(base):return {n:sha(base/n) for n in ('compose.yaml','compose.messenger.yaml')}
+def schema_gate():
+    # Fixed adjacent authenticated release source, not a local env or marker
+    # version. The current #220 legacy pin remains 69/9.
+    path=STAGE/'deploy/release-schema-gate.py';exact_file(path)
+    spec=importlib.util.spec_from_file_location('release_schema_gate',path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    return module
+def same_schema(old):
+    gate=schema_gate();pin=gate.enabled_pin(old)
+    need(gate.same_schema(pin,gate.ordinary_pin()),'numbered-schema-maintenance-required')
+    return pin
 def ledger():
-    for service,db,role,table,count in (
-      ('postgres','phara','phara','phara_schema_migrations',69),
-      ('messenger-postgres','messenger','phara_messenger_bootstrap','messenger_schema_migrations',9)):
+    gate=schema_gate()
+    for kind,(service,db,role,_) in gate.SERVICES.items():
         i=ids(service);check_id(i,service);healthy(i)
-        sql=f"SELECT current_database()='{db}' AND current_user='{role}' AND session_user='{role}' AND (SELECT array_agg(version ORDER BY version)=ARRAY(SELECT generate_series(1,{count})) FROM public.{table})"
-        p=docker('exec','-e','PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000',i,'psql','-X','-w','-q','-At','-v','ON_ERROR_STOP=1','-U',role,'-d',db,'-c',sql)
+        p=docker('exec','-e','PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000',i,'psql','-X','-w','-q','-At','-v','ON_ERROR_STOP=1','-U',role,'-d',db,'-c',gate.sql(kind))
         need(p.stdout in (b't',b't\n'),'schema-drift')
 def verify_anchors(old,release,image):
     now=anchors()
@@ -320,12 +328,12 @@ def expected_messenger_mounts(i,old,enabled):
 def tx_for(release,origin,kind='transition'):
     need(kind in ('transition','rollback') and markers()==[kind],'transition-marker')
     r=strict(smallfile(marker(kind),0o600))
-    need(set(r)=={'version','phase','old','targetRelease','targetImage','oldSources','newSources','configSHA','currentMessenger','sfu','textCommitted'} and r['version']==1 and r['targetRelease']==release and r['phase'] in ('draining','deploying-text','new-text-ready','reapplying','retrying','recovery-required') and type(r['textCommitted']) is bool,'transition-shape')
+    need(set(r)=={'version','phase','old','targetRelease','targetImage','oldSources','newSources','configSHA','currentMessenger','sfu','textCommitted','schema'} and r['version']==1 and r['targetRelease']==release and r['phase'] in ('draining','deploying-text','new-text-ready','reapplying','retrying','recovery-required') and type(r['textCommitted']) is bool,'transition-shape')
     need(r['phase'] not in ('draining','deploying-text') or not r['textCommitted'],'transition-commit-state')
     need(r['phase'] not in ('new-text-ready','reapplying') or r['textCommitted'],'transition-commit-state')
     for key in ('oldSources','newSources'):
         need(type(r[key]) is dict and set(r[key])=={'compose.yaml','compose.messenger.yaml'} and all(type(x) is str and re.fullmatch('[a-f0-9]{64}',x) for x in r[key].values()),'transition-source-pins')
-    old_contract(canonical(r['old']));need(re.fullmatch('sha256:[a-f0-9]{64}',r['targetImage']) and all(re.fullmatch('[a-f0-9]{64}',r[k]) for k in ('currentMessenger','sfu','configSHA')),'transition-identity')
+    old_contract(canonical(r['old']));need(r['schema']==same_schema(r['old']),'transition-schema-pin');need(re.fullmatch('sha256:[a-f0-9]{64}',r['targetImage']) and all(re.fullmatch('[a-f0-9]{64}',r[k]) for k in ('currentMessenger','sfu','configSHA')),'transition-identity')
     c,v=config(origin);need(sha(CONFIG)==r['configSHA'],'config-changed');return r,v
 def change(r,phase_name,committed=None):
     n=dict(r);n['phase']=phase_name
@@ -334,7 +342,7 @@ def change(r,phase_name,committed=None):
 def check_current(release,origin):
     phase('preflight');need(markers()==['enabled'],'enabled-marker')
     raw=smallfile(marker('enabled'),0o600);old_contract(raw);old=strict(raw)
-    c,v=config(origin);need(old['release']!=release,'same-release')
+    c,v=config(origin);need(old['release']!=release,'same-release');same_schema(old)
     stored_release(old['release']);old_image=old['image'];image_check(old['release'],old_image)
     need(anchors()==old['anchors'],'current-anchor-drift')
     m=current_messenger(old['release'],old_image,True);expected_messenger_mounts(m,old,True)
@@ -345,7 +353,7 @@ def drain(release,origin):
     raw,old,v,m,sfu=check_current(release,origin)
     target=image_id(release);image_check(release,target)
     local_health(m,v['PHARA_REGULAR_VOICE_CONTROL_IP']);site_health(v);public_dns();ledger()
-    r={'version':1,'phase':'draining','old':old,'targetRelease':release,'targetImage':target,'oldSources':source_hashes(ROOT),'newSources':source_hashes(STAGE),'configSHA':sha(CONFIG),'currentMessenger':m,'sfu':sfu,'textCommitted':False}
+    r={'version':1,'phase':'draining','old':old,'targetRelease':release,'targetImage':target,'oldSources':source_hashes(ROOT),'newSources':source_hashes(STAGE),'configSHA':sha(CONFIG),'currentMessenger':m,'sfu':sfu,'textCommitted':False,'schema':same_schema(old)}
     phase('draining');create(marker('transition'),canonical(r));sync_dir()
     need(smallfile(marker('enabled'),0o600)==raw,'enabled-drift')
     marker('enabled').unlink();sync_dir()
@@ -367,7 +375,7 @@ def finish(release,origin):
     i=current_messenger(release,image,True);expected_messenger_mounts(i,r['old'],True)
     private_config(i,r['sfu'],v);local_health(i,v['PHARA_REGULAR_VOICE_CONTROL_IP']);time.sleep(7);local_health(i,v['PHARA_REGULAR_VOICE_CONTROL_IP'])
     need(verify_anchors(r['old']['anchors'],release,image)==new_anchors and sfu_check(v)==r['sfu'],'continuation-anchor-drift');site_health(v)
-    record={'release':release,'image':image,'anchors':new_anchors,'messenger':baseline,'messengerMounts':r['old']['messengerMounts']}
+    record={'release':release,'image':image,'anchors':new_anchors,'messenger':baseline,'messengerMounts':r['old']['messengerMounts'],'schema':r['schema']}
     old_contract(canonical(record))
     phase('voice-commit');need(smallfile(marker('transition'),0o600)==canonical(r) and not exists(name('enabled')),'commit-marker-drift')
     create(marker('enabled'),canonical(record));sync_dir();marker('transition').unlink();sync_dir()
@@ -412,7 +420,7 @@ def retry(release,origin):
         phase('retry-messenger');recreate(chosen,True);i=current_messenger(chosen,image,True);expected_messenger_mounts(i,old,True)
         private_config(i,r['sfu'],v);local_health(i,v['PHARA_REGULAR_VOICE_CONTROL_IP']);time.sleep(7);local_health(i,v['PHARA_REGULAR_VOICE_CONTROL_IP'])
         need(verify_anchors(old['anchors'],chosen,image)==a and sfu_check(v)==r['sfu'],'retry-anchor-drift');site_health(v)
-        record={'release':chosen,'image':image,'anchors':a,'messenger':baseline,'messengerMounts':old['messengerMounts']}
+        record={'release':chosen,'image':image,'anchors':a,'messenger':baseline,'messengerMounts':old['messengerMounts'],'schema':r['schema']}
         old_contract(canonical(record));need(smallfile(marker('transition'),0o600)==canonical(r) and not exists(name('enabled')),'retry-marker-drift')
         create(marker('enabled'),canonical(record));sync_dir();marker('transition').unlink();sync_dir()
     except (Refusal,OSError,ValueError,KeyError,TypeError,tarfile.TarError) as e:

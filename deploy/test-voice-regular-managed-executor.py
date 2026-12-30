@@ -14,11 +14,11 @@ class ManagedExecutor(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.root=Path(self.tmp.name).resolve()
-        m.ROOT=self.root;m.OWNER=os.geteuid();m.STAGE=self.root/'.release.fixture';m.STAGE.mkdir(mode=0o700)
+        m.ROOT=self.root;m.OWNER=os.geteuid();m.STAGE=self.root/'.release.fixture';m.STAGE.mkdir(mode=0o700);(m.STAGE/'deploy').mkdir();(m.STAGE/'deploy/release-schema-gate.py').write_bytes(Path(__file__).with_name('release-schema-gate.py').read_bytes())
         m.CONFIG=self.root/'config.json';m.CONFIG.write_bytes(b'{}')
         for d in (self.root,m.STAGE):
             for name in ('compose.yaml','compose.messenger.yaml'):(d/name).write_bytes((str(d)+name).encode())
-        self.old={'release':'a'*64,'image':'sha256:'+'b'*64,'messenger':'9'*64,'messengerMounts':[],
+        self.old={'release':'a'*64,'image':'sha256:'+'b'*64,'messenger':'9'*64,'messengerMounts':[],'schema':{'workspace':71,'messenger':9},
                   'anchors':{s:{'id':str(i)*64,'image':'sha256:'+'a'*64,'mounts':[],'networks':['phara_default'],'ports':{}} for i,s in enumerate(m.OTHER,1)}}
         self.release='c'*64;self.image='sha256:'+'d'*64;self.sfu='7'*64;self.current='8'*64;self.baseline='6'*64
         self.v={'PHARA_REGULAR_VOICE_CONTROL_IP':'172.29.244.2'}

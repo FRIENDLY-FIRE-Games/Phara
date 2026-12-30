@@ -1,0 +1,39 @@
+import importlib.util,pathlib,sys,tempfile,unittest
+from datetime import datetime,timezone
+def load(name,file):
+    spec=importlib.util.spec_from_file_location(name,pathlib.Path(__file__).with_name(file));m=importlib.util.module_from_spec(spec);sys.modules[name]=m;spec.loader.exec_module(m);return m
+m=load('maintenance_source','schema-maintenance-source.py')
+receipt=load('schema_receipt','schema-backup-receipt.py')
+registry=load('schema_registry','schema-maintenance-registry.py')
+class Source(unittest.TestCase):
+    def test_unregistered_pair_refuses_before_files(self):
+        with self.assertRaises(m.Refused):m.registry_entry(pathlib.Path('/not-read'),registry.REGISTERED_TRANSITIONS,{'workspace':69,'messenger':9},{'workspace':70,'messenger':9})
+    def test_source_pins_and_fixed_approvals(self):
+        with tempfile.TemporaryDirectory() as td:
+            stage=pathlib.Path(td).resolve();guard=stage/'deploy/schema-guards';guard.mkdir(parents=True)
+            def file(name,raw):
+                (guard/name).write_bytes(raw);return ('deploy/schema-guards/'+name,m.sha(raw))
+            sql,sqlsha=file('step.sql',b'SELECT 1;')
+            cq,csha=file('catalog.query',b'SELECT 1;');aq,asha=file('acl.query',b'SELECT true;');bp,bsha=file('backup.json',b'{}')
+            old={'workspace':69,'messenger':9};target={'workspace':70,'messenger':9}
+            checks=[{'kind':k,'type':t,'role':'phara' if k=='workspace' else 'phara_messenger','queryPath':p,'querySHA256':h,'expected':e} for k in m.KINDS for t,p,h,e in [('catalog',cq,csha,'b'*64),('acl',aq,asha,'t')]]
+            stack={k:'d'*64 for k in m.KINDS}
+            entry={'oldSchema':old,'targetSchema':target,'steps':[{'kind':'workspace','version':70,'sqlPath':sql,'sqlSHA256':sqlsha,'catalogSHA256':'b'*64,'aclSHA256':asha,'backupCompatibilityPath':bp,'backupCompatibilitySHA256':bsha,'approvalSHA256':'e'*64}],'oldChecks':checks,'targetChecks':checks,'backupStacks':{'old':stack,'target':stack}}
+            _,manifest,pins=m.registry_entry(stage,[entry],old,target)
+            self.assertEqual(len(manifest),1);self.assertEqual(m.approvals('workspace',pins),('-e','PHARA_WORKSPACE_M070_APPROVAL='+'e'*64));self.assertEqual(m.approvals('messenger',pins),())
+            (guard/'step.sql').write_bytes(b'SELECT 2;')
+            with self.assertRaises(m.Refused):m.registry_entry(stage,[entry],old,target)
+    def test_authenticated_marker_receipt_pair(self):
+        captured=int(datetime(2026,12,30,tzinfo=timezone.utc).timestamp());window={'start':captured-10,'end':captured+10};now=captured+120
+        old={'workspace':69,'messenger':9};stacks={k:'d'*64 for k in m.KINDS};status={};restored={}
+        for i,k in enumerate(m.KINDS):
+            r={'point':'20261230T000000Z-'+'a'*12,'schema':old[k],'postgresMajor':17,'sha256':'b'*64,'authTag':'c'*64}
+            scope='11111111-1111-4111-8111-111111111111' if k=='messenger' else None
+            if scope:r['serverScope']=scope
+            s=receipt.receipt(k,r,stacks[k],scope)
+            self.assertNotIn('authTag',s);self.assertNotIn('serverScope',s)
+            status[k]=s;restored[k]=dict(s,isolatedRestoreVerified=True,restoreProjectSHA256=str(i+1)*64,verifiedAt=captured+60)
+        self.assertEqual(len(m.verify_pair(status,restored,old,stacks,now,window)),2)
+        restored['workspace']['ciphertextSHA256']='e'*64
+        with self.assertRaises(m.Refused):m.verify_pair(status,restored,old,stacks,now,window)
+if __name__=='__main__':unittest.main()
