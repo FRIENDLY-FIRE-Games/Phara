@@ -2,6 +2,8 @@
 const api=window.pharaDesktop;
 const $=id=>document.getElementById(id);
 let state={servers:[],activeServerId:null}, panel=null, confirmToken=null, renameId=null, working=false, gesture=null, settling=null, suppressClickUntil=0, cancelledPointerId=null, headerKey=null, dockKey=null;
+let topGeometryKey="",topRenderRAF=0;
+const topWidths=globalThis.PharaTabWidth;
 const errors={
   "invalid-address":"Укажите HTTPS-адрес сервера без пути, логина, параметров или фрагмента.",
   "server-unreachable":"Сервер недоступен. Проверьте адрес, сеть и HTTPS-сертификат.",
@@ -47,6 +49,7 @@ function renderTab(server,group,tab){
   const row=document.createElement("div"),selected=tab.id===group.activeTabId,caption=tabCaption(tab);
   row.className=`tab${selected?" selected":""}`;row.dataset.tabId=tab.id;
   const select=button(caption,"tab-select",async()=>{await choosePanel(null);await api.selectTab(server.id,tab.id);},caption);
+  if(group.primary){const title=document.createElement("span");title.className="top-tab-title";title.textContent=caption;select.replaceChildren(title);}
   addTabIcon(select,tab);select.setAttribute("role","tab");select.setAttribute("aria-selected",String(selected));select.title=caption;select.dataset.dockTab=tab.id;select.disabled=state.busy;
   const close=button("×","tab-close",async()=>{await choosePanel(null);await api.closeTab(server.id,tab.id);},`Закрыть ${caption}`);close.disabled=state.busy;
   const badge=document.createElement("span");badge.className="native-tab-unread";badge.setAttribute("aria-hidden","true");badge.hidden=true;
@@ -68,6 +71,19 @@ function updateTabBadges(server){
     if(control.getAttribute("aria-label")!==label)control.setAttribute("aria-label",label);if(control.title!==label)control.title=label;
   }
 }
+function updateTopFade(){const strip=$("tab-strip"),left=strip.scrollLeft,right=strip.scrollWidth-strip.clientWidth-left;strip.toggleAttribute("data-fade-start",left>1);strip.toggleAttribute("data-fade-end",right>1);}
+function layoutTopTabs(){
+  if(gesture||settling)return;
+  const server=active(),group=server?.geometry?.groups.find(item=>item.primary),count=group?.tabs.length??0,wrap=$("top-tabs"),strip=$("tab-strip"),plus=$("add-tab");
+  const desired=topWidths.desired(count,state.preferredTopTabWidth);wrap.style.setProperty("--top-tabs-desired",`${desired}px`);
+  const available=Math.max(0,wrap.clientWidth-plus.getBoundingClientRect().width-3),layout=topWidths.layout(count,state.preferredTopTabWidth,available);
+  strip.style.setProperty("--top-tab-width",`${layout.width}px`);strip.style.setProperty("--top-tabs-viewport",`${layout.strip}px`);
+  for(const title of strip.querySelectorAll(".top-tab-title"))title.toggleAttribute("data-clipped",title.scrollWidth>title.clientWidth+1);
+  const key=JSON.stringify([server?.id,group?.activeTabId,count,layout.width,layout.strip]);
+  if(key!==topGeometryKey){topGeometryKey=key;const row=group?.activeTabId&&[...strip.querySelectorAll(":scope > .tab")].find(el=>el.dataset.tabId===group.activeTabId);if(row){const r=row.getBoundingClientRect(),box=strip.getBoundingClientRect();if(r.left<box.left)strip.scrollLeft-=box.left-r.left;else if(r.right>box.right)strip.scrollLeft+=r.right-box.right;}}
+  updateTopFade();
+}
+function scheduleTopLayout(){if(topRenderRAF)return;topRenderRAF=requestAnimationFrame(()=>{topRenderRAF=0;layoutTopTabs();});}
 function renderDock(server){
   const canvas=$("dock-canvas"),geometry=server?.geometry;canvas.hidden=Boolean(panel)||!geometry;
   // Unrelated notifications (theme, updates, duplicate resize) must not detach
@@ -358,14 +374,14 @@ function render(){
   $("reload").disabled=!server||state.busy;
   $("check-updates").disabled=!server?.ready||state.busy;
   $("restore-cache").disabled=!server?.ready||state.busy;
-  const tabs=$("tab-strip"),plus=$("add-tab"),primary=server?.geometry?.groups.find(group=>group.primary);
+  const tabs=$("tab-strip"),primary=server?.geometry?.groups.find(group=>group.primary);
   const key=JSON.stringify([server?.id,primary?.id,primary?.tabs.map(id=>{const {unread,...tab}=tabById(server,id)||{};return tab;})]);
   if(key!==headerKey){
     headerKey=key;const scroll=tabs.scrollLeft;tabs.replaceChildren();tabs.dataset.groupId=primary?.id||"";
     if(primary)for(const id of primary.tabs){const tab=tabById(server,id);if(tab)tabs.append(renderTab(server,primary,tab));}
-    tabs.append(plus);tabs.scrollLeft=scroll;
+    tabs.scrollLeft=scroll;
   }
-  renderDock(server);updateTabBadges(server);renderLayoutPanel(server);
+  renderDock(server);updateTabBadges(server);renderLayoutPanel(server);layoutTopTabs();scheduleTopLayout();
   const list=$("server-list"); list.replaceChildren();
   for(const item of state.servers){
     const row=document.createElement("div");row.className="server-row";
@@ -427,5 +443,8 @@ function captionGeometry(){
   const rect=navigator.windowControlsOverlay?.getTitlebarAreaRect();
   if(rect?.width>0){$("toolbar").style.width=`${rect.width}px`;$("toolbar").style.marginLeft=`${rect.x}px`;}
 }
+$("tab-strip").addEventListener("scroll",updateTopFade,{passive:true});
+$("tab-strip").addEventListener("wheel",event=>{const strip=$("tab-strip");if(gesture||event.deltaX||!event.deltaY||strip.scrollWidth<=strip.clientWidth)return;const before=strip.scrollLeft,unit=event.deltaMode===1?16:event.deltaMode===2?strip.clientWidth:1;strip.scrollLeft+=event.deltaY*unit;if(strip.scrollLeft!==before)event.preventDefault();},{passive:false});
+new ResizeObserver(scheduleTopLayout).observe($("top-tabs"));
 navigator.windowControlsOverlay?.addEventListener("geometrychange",captionGeometry);window.addEventListener("resize",()=>{if(gesture&&(gesture.width!==innerWidth||gesture.height!==innerHeight))cancelGesture("viewport-resize");captionGeometry();});captionGeometry();
 api.getState().then(value=>{state=value;render();}).catch(error=>showMessage(human(error)));

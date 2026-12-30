@@ -2,13 +2,13 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Phara</title><link rel="stylesheet" href="shell.css"><script src="shell.js" defer></script>
+  <title>Phara</title><link rel="stylesheet" href="shell.css"><script src="tab-width.js" defer></script><script src="shell.js" defer></script>
 </head>
 <body>
   <header id="toolbar">
     <button id="app-menu" type="button" class="icon" aria-label="Меню приложения" aria-expanded="false" aria-controls="app-panel">⋮</button>
     <button id="server-menu" type="button" aria-expanded="false" aria-label="Выбрать сервер" aria-controls="server-panel"><span id="server-name">Сервер</span><span aria-hidden="true">⌄</span></button>
-    <div id="tab-strip" aria-label="Вкладки текущего сервера" role="tablist"><button id="add-tab" class="icon" type="button" aria-label="Новая вкладка" disabled>+</button></div>
+    <div id="top-tabs"><div id="tab-strip" aria-label="Вкладки текущего сервера" role="tablist"></div><button id="add-tab" class="icon" type="button" aria-label="Новая вкладка" disabled>+</button></div>
     <span id="action-status" role="status" hidden></span>
     <div id="native-progress" hidden><span id="native-progress-label"></span><progress aria-label="Скачивание обновления"></progress></div>
     <div id="title-drag-space" aria-hidden="true"></div>

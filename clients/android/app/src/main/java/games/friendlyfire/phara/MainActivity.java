@@ -72,10 +72,11 @@ public final class MainActivity extends Activity {
     private long selectionGeneration;
     private volatile boolean disposed;
     private FrameLayout content;
-    private LinearLayout toolbar,tabs;
+    private LinearLayout toolbar,tabs,tabBar;
     private HorizontalScrollView tabScroll;
     private Button appMenu,serverMenu,plus;
     private NativeRegistry.Server renderedTabServer;
+    private String widthScope="",widthCookie="",tabRevealKey="";private int preferredTabWidth=TopTabWidth.DEFAULT;
     private final HashMap<String,TabRow> tabRows=new HashMap<>();
     private LiveTab visible;
     private LiveTab pickerTab;
@@ -144,8 +145,9 @@ public final class MainActivity extends Activity {
         toolbar.addView(serverMenu,new LinearLayout.LayoutParams(0,dp(44),1));
         root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(44)));
         tabs=new LinearLayout(this);tabs.setGravity(Gravity.CENTER_VERTICAL);tabs.setPadding(dp(4),0,dp(4),0);
-        tabScroll=new HorizontalScrollView(this);tabScroll.setHorizontalScrollBarEnabled(false);tabScroll.setBackgroundColor(BAR);tabScroll.addView(tabs,new FrameLayout.LayoutParams(-2,-2));
-        root.addView(tabScroll,new LinearLayout.LayoutParams(-1,dp(42)));
+        tabScroll=new HorizontalScrollView(this);tabScroll.setHorizontalScrollBarEnabled(false);tabScroll.setHorizontalFadingEdgeEnabled(true);tabScroll.setFadingEdgeLength(dp(10));tabScroll.setBackgroundColor(BAR);tabScroll.addView(tabs,new FrameLayout.LayoutParams(-2,-2));
+        tabBar=new LinearLayout(this);tabBar.setGravity(Gravity.CENTER_VERTICAL);tabBar.setBackgroundColor(BAR);tabBar.addView(tabScroll,new LinearLayout.LayoutParams(0,dp(44)));tabBar.addView(plus,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        root.addView(tabBar,new LinearLayout.LayoutParams(-1,dp(44)));tabBar.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->{if(r-l!=oldR-oldL)layoutTopTabs();});
         View divider=new View(this);divider.setBackgroundColor(EDGE);root.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
         content=new FrameLayout(this);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         appMenu.setOnClickListener(v->showApplicationMenu());serverMenu.setOnClickListener(v->showServerMenu());plus.setOnClickListener(v->newTab());
@@ -212,12 +214,12 @@ public final class MainActivity extends Activity {
         Bitmap icon;String title="",description="",badgeText="",closeDescription="";boolean selected;
         TabRow(NativeRegistry.Server server,NativeRegistry.Tab tab){
             this.tab=tab;row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setBackgroundColor(BAR);
-            label=button("","");label.setTextSize(13);label.setMaxWidth(dp(190));label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            label.setOnClickListener(v->activate(server,tab));row.addView(label,new LinearLayout.LayoutParams(-2,dp(40)));
+            label=button("","");label.setTextSize(13);label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setHorizontalFadingEdgeEnabled(true);label.setFadingEdgeLength(dp(9));
+            label.setOnClickListener(v->activate(server,tab));row.addView(label,new LinearLayout.LayoutParams(0,dp(44),1));
             badge=new TextView(MainActivity.this);badge.setTextSize(10);badge.setTextColor(Color.WHITE);badge.setGravity(Gravity.CENTER);badge.setPadding(dp(4),0,dp(4),0);badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             android.graphics.drawable.GradientDrawable pill=new android.graphics.drawable.GradientDrawable();pill.setCornerRadius(dp(9));pill.setColor(Color.rgb(177,37,66));badge.setBackground(pill);badge.setVisibility(View.INVISIBLE);
             row.addView(badge,new LinearLayout.LayoutParams(Math.max(dp(29),(int)Math.ceil(badge.getPaint().measureText("99+"))+dp(8)),dp(18)));
-            close=button("×","");close.setTextSize(17);close.setOnClickListener(v->closeTab(server,tab));row.addView(close,new LinearLayout.LayoutParams(dp(35),dp(40)));
+            close=button("×","");close.setTextSize(17);close.setOnClickListener(v->closeTab(server,tab));row.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));
         }
         void update(NativeRegistry.Server server){
             boolean active=tab.id.equals(server.activeTab),allowed=!preparing&&!probing&&!installGuard;
@@ -240,17 +242,29 @@ public final class MainActivity extends Activity {
         plus.setEnabled(!preparing&&!probing&&!installGuard&&server!=null&&supported(server)&&server.tabs.size()<NativeRegistry.MAX_TABS);
         appMenu.setEnabled(!preparing&&!probing&&!installGuard);serverMenu.setEnabled(!preparing&&!installGuard);
         if(renderedTabServer!=server){tabs.removeAllViews();tabRows.clear();renderedTabServer=server;}
-        tabScroll.setVisibility(server==null?View.GONE:View.VISIBLE);
+        tabBar.setVisibility(server==null?View.GONE:View.VISIBLE);
         if(server==null)return;
         HashSet<String> ids=new HashSet<>();int index=0;
         for(NativeRegistry.Tab tab:server.tabs){
             ids.add(tab.id);TabRow item=tabRows.get(tab.id);
             if(item==null||item.tab!=tab){if(item!=null)tabs.removeView(item.row);item=new TabRow(server,tab);tabRows.put(tab.id,item);}
             item.update(server);
-            if(tabs.getChildAt(index)!=item.row){if(item.row.getParent()==tabs)tabs.removeView(item.row);tabs.addView(item.row,index,new LinearLayout.LayoutParams(-2,dp(40)));}index++;
+            if(tabs.getChildAt(index)!=item.row){if(item.row.getParent()==tabs)tabs.removeView(item.row);tabs.addView(item.row,index,new LinearLayout.LayoutParams(dp(TopTabWidth.DEFAULT),dp(44)));}index++;
         }
         for(String id:new ArrayList<>(tabRows.keySet()))if(!ids.contains(id)){tabs.removeView(tabRows.remove(id).row);}
-        if(tabs.getChildAt(index)!=plus){if(plus.getParent()==tabs)tabs.removeView(plus);tabs.addView(plus,new LinearLayout.LayoutParams(dp(42),dp(40)));}
+        layoutTopTabs();
+    }
+    private String verifiedWidthScope(LiveTab item){return item!=null&&item.alive&&!item.failed&&item.signedIn&&item.badgeAccountId>0&&item.server.id.equals(registry.active)&&validated.contains(item.server.id)?item.server.id+":"+item.server.origin+":"+item.server.profile+":"+item.badgeAccountId:"";}
+    private void syncPreferredTabWidth(){String scope=verifiedWidthScope(visible),cookie=scope.isEmpty()?null:badgeCookie(visible);if(cookie==null)scope="";if(!scope.equals(widthScope)||(!scope.isEmpty()&&!cookie.equals(widthCookie))){widthScope=scope;widthCookie=scope.isEmpty()?"":cookie;preferredTabWidth=TopTabWidth.DEFAULT;}}
+    private void layoutTopTabs(){
+        if(tabBar==null||registry==null)return;syncPreferredTabWidth();NativeRegistry.Server server=registry.server(registry.active);if(server==null||tabBar.getWidth()<=0)return;
+        int minimum=dp(110);for(TabRow item:tabRows.values())minimum=Math.max(minimum,item.badge.getLayoutParams().width+dp(81));
+        TopTabWidth.Layout layout=TopTabWidth.layout(server.tabs.size(),dp(preferredTabWidth),minimum,Math.max(0,tabBar.getWidth()-dp(44)),tabs.getPaddingLeft()+tabs.getPaddingRight());
+        if(tabScroll.getLayoutParams().width!=layout.strip){tabScroll.getLayoutParams().width=layout.strip;tabScroll.requestLayout();}
+        for(TabRow item:tabRows.values())if(item.row.getLayoutParams().width!=layout.width){item.row.getLayoutParams().width=layout.width;item.row.requestLayout();}
+        String key=server.id+":"+server.activeTab+":"+layout.width+":"+layout.strip+":"+server.tabs.size();if(key.equals(tabRevealKey))return;tabRevealKey=key;
+        Runnable reveal=()->{if(!key.equals(tabRevealKey)||renderedTabServer!=server)return;TabRow active=tabRows.get(server.activeTab);if(active==null)return;int left=tabScroll.getScrollX(),right=left+tabScroll.getWidth();if(active.row.getLeft()<left)tabScroll.scrollTo(active.row.getLeft(),0);else if(active.row.getRight()>right)tabScroll.scrollTo(active.row.getRight()-tabScroll.getWidth(),0);};
+        if(tabs.isLayoutRequested()||tabScroll.isLayoutRequested()){android.view.ViewTreeObserver observer=tabScroll.getViewTreeObserver();observer.addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener(){public void onGlobalLayout(){if(observer.isAlive())observer.removeOnGlobalLayoutListener(this);reveal.run();}});}else tabScroll.post(reveal);
     }
     private void showApplicationMenu(){
         String[] actions={"Обновить активную вкладку","Проверить обновления приложения","О приложении"};
@@ -434,6 +448,12 @@ public final class MainActivity extends Activity {
                 String png=item.signedIn&&item.tab.spaceId>0?context.optString("emojiPNG"):"";
                 if(!png.equals(item.emojiPNG)){item.clearEmoji();byte[] valid=NativeProtocol.emojiPNG(png);if(valid!=null){Bitmap decoded=BitmapFactory.decodeByteArray(valid,0,valid.length);if(decoded!=null&&decoded.getWidth()==32&&decoded.getHeight()==32){item.emojiPNG=png;item.emojiBitmap=decoded;}}}
                 if(item.tab.spaceId>0)item.tab.directory=false;save();if(item.server.id.equals(registry.active))renderToolbar();
+            }else if("tabWidthCapability".equals(action)){
+                if(request.length()==1)reply.postMessage(newMessage("tabWidthCapability").put("supported",true).toString());
+            }else if("tabWidth".equals(action)){
+                int width=TopTabWidth.parse(request.opt("width"));long account=UnreadBadges.integer(request.opt("accountId"));
+                if(request.length()!=3||width==0||item!=visible||account!=item.badgeAccountId||verifiedWidthScope(item).isEmpty())return;
+                syncPreferredTabWidth();if(widthScope.isEmpty())return;if(preferredTabWidth!=width){preferredTabWidth=width;layoutTopTabs();}
             }else if("refreshUnread".equals(action)){
                 if(item.alive&&item.signedIn&&item.badgeAccountId>0&&visible!=null&&item.server==visible.server&&item.badgeAccountId==visible.badgeAccountId&&!item.tab.launcher&&!item.tab.console)wakeBadges();
             }else if("prepareLeaveResult".equals(action)){

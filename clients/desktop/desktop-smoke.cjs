@@ -121,7 +121,7 @@ async function run(){
     const result=await shell.evaluate(()=>{
       const toolbar=document.querySelector("#toolbar"),plus=document.querySelector("#add-tab"),last=toolbar.querySelector("#tab-strip > .tab:last-of-type"),overlay=navigator.windowControlsOverlay;
       const bar=toolbar.getBoundingClientRect(),native=overlay?.getTitlebarAreaRect(),add=plus.getBoundingClientRect(),tab=last?.getBoundingClientRect();
-      return {duplicateTitle:!!document.querySelector("#app-title"),standaloneLayout:!!toolbar.querySelector("#layout-menu"),serverName:toolbar.querySelector("#server-name").textContent,serverOrigin:!!toolbar.querySelector("#server-origin"),title:document.title,plusLast:plus===document.querySelector("#tab-strip").lastElementChild,
+      return {duplicateTitle:!!document.querySelector("#app-title"),standaloneLayout:!!toolbar.querySelector("#layout-menu"),serverName:toolbar.querySelector("#server-name").textContent,serverOrigin:!!toolbar.querySelector("#server-origin"),title:document.title,plusLast:plus===document.querySelector("#top-tabs").lastElementChild&&plus.parentElement!==document.querySelector("#tab-strip"),
         overlayVisible:overlay?.visible,overlayWidth:native?.width||0,overlayRight:native?native.x+native.width:0,barRight:bar.right,
         plusGap:tab?add.left-tab.right:0,sameLine:!tab||Math.abs(add.top-tab.top)<4,
         controlsClear:[...toolbar.querySelectorAll("button")].every(button=>{const r=button.getBoundingClientRect();return r.width===0||r.right<=bar.right+1||button.closest("#tab-strip")!==null;}),
@@ -132,6 +132,11 @@ async function run(){
     return result;
   }
   assert.equal((await titlebarCheck()).accent,"#ff914d");
+  await guestEval(second.id,"window.pharaShell.setPreferredTabWidth(7,180)");await waitFor(async()=> (await readState()).preferredTopTabWidth===180);
+  await shell.waitForFunction(()=>[...document.querySelectorAll("#tab-strip>.tab")].every(node=>Math.abs(node.getBoundingClientRect().width-180)<1));
+  await guestEval(second.id,"window.pharaShell.setPreferredTabWidth(8,230)");await guestEval(first.id,"window.pharaShell.setPreferredTabWidth(7,230)");await guestEval(second.id,"window.pharaShell.setPreferredTabWidth(7,241)");assert.equal((await readState()).preferredTopTabWidth,180,"wrong account, background and out-of-bounds preferences denied");
+  await guestEval(second.id,"window.pharaShell.setPreferredTabWidth(7,120)");await waitFor(async()=> (await readState()).preferredTopTabWidth===120);await shell.waitForFunction(()=>[...document.querySelectorAll("#tab-strip>.tab")].every(node=>Math.abs(node.getBoundingClientRect().width-120)<1));await titlebarCheck();
+
   const screenshotDir=process.env.PHARA_SMOKE_SCREENSHOT_DIR;
   if(screenshotDir)await shell.screenshot({path:path.join(screenshotDir,"compact-native-header-dark.png")});
   await guestEval(second.id,"document.documentElement.dataset.theme='light'");await waitFor(()=>shell.evaluate(()=>document.documentElement.dataset.theme==="light"));assert.equal((await titlebarCheck()).accent,"#b94a0a");
