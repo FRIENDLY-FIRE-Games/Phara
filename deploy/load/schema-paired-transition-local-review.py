@@ -326,6 +326,8 @@ def main():
     review=validate(root,old,a.target_revision,a.manifest)
     f=Fixture(root,old,cache,review)
     try:result=f.run()
+    except Exception:
+        print("synthetic paired fixture phase: "+f.phase,file=sys.stderr);raise
     finally:f.cleanup()
     print(canonical(result).decode())
 if __name__=='__main__':
