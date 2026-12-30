@@ -11,7 +11,7 @@ import (
 	"phara/internal/platform"
 )
 
-const DirectOwnerReleaseSchema = 70 // proposed; exact grouped review must repin
+const DirectOwnerReleaseSchema = 71 // exact measured grouped M070/M071 owner ledger
 const DirectMessengerReleaseSchema = 9
 const DirectReadinessTTL = 2 * time.Second
 

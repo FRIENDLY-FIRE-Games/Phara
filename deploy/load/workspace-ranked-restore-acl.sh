@@ -14,7 +14,8 @@ historic_revision=b7366952fffeba62e477ceaecedae95987d4f7d29a2d254fd24dfdc43efb54
 [[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' phara-rank68:ci)" == "$historic_revision" ]]
 [[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' phara-rank-old:ci)" == "$old_revision" ]]
 [[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' phara-backup:ci)" == "$revision" ]]
-[[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' phara:ci)" == "$revision" ]]
+historic_voice69=dbd19ce15bbb694aa260161bf9fa1e0283f743bad862259eb1943cc72b313ed2
+[[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' phara-voice69:ci)" == "$historic_voice69" ]]
 docker image inspect postgres:17.12 >/dev/null
 work=$(mktemp -d /tmp/phara-workspace-acl.XXXXXXXX)
 helper_dir=$(mktemp -d "${RUNNER_TEMP:?}/rank-helper.XXXXXX")
@@ -307,11 +308,11 @@ phase=voice69-pre-transition
 exec_sql "$source_db" 'ALTER FUNCTION public.phara_rank_tree_sync() SECURITY INVOKER'
 verify_fixed "$source_db" "$case_dir/source-data" "$case_dir" 68
 export DATABASE_URL="postgres://phara:$PGPASSWORD@postgres:5432/phara?sslmode=disable"
-if docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate > "$work/unapproved-69.log" 2>&1; then echo 'Unapproved M069 admitted' >&2; exit 1; fi
+if docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara-voice69:ci migrate > "$work/unapproved-69.log" 2>&1; then echo 'Unapproved M069 admitted' >&2; exit 1; fi
 grep -F 'M069 migration requires separately reviewed maintenance approval' "$work/unapproved-69.log" >/dev/null
 [[ $(query "$source_db" "SELECT max(version)=68 AND to_regclass('public.phara_draft_voice_canary_owner_actions') IS NULL FROM phara_schema_migrations") == t ]]
-docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 phara:ci migrate >/dev/null
-docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate >/dev/null
+docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 phara-voice69:ci migrate >/dev/null
+docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara-voice69:ci migrate >/dev/null
 [[ $(query "$source_db" 'SELECT max(version) FROM phara_schema_migrations') == 69 ]]
 for cmd in serve migrate; do
   if timeout 12s docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara-rank68:ci "$cmd" > "$work/refuse-69-$cmd.log" 2>&1; then rc=0; else rc=$?; fi
@@ -356,9 +357,9 @@ exec_sql "$target_db" "UPDATE phara_navigation_preferences SET visible_tabs=ARRA
 data_fingerprint "$source_db" | cmp -s - "$voice_dir/data.expected"
 phase=voice69-restored-ordinary-startup
 export DATABASE_URL="postgres://phara:$PGPASSWORD@restore-postgres:5432/phara?sslmode=disable"
-docker run --rm --pull never --network "$target_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate >/dev/null
+docker run --rm --pull never --network "$target_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara-voice69:ci migrate >/dev/null
 old_server="phara-ranked-review-voice69-$nonce"
-docker run -d --rm --pull never --name "$old_server" --label "$label" --network "$target_net" -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_BASE_URL=http://127.0.0.1:8080 -e PHARA_ADDR=127.0.0.1:8080 -e PHARA_RANKED_ORDER_ENABLED=1 --mount "type=bind,source=$target_data,target=/var/lib/phara" phara:ci serve >/dev/null
+docker run -d --rm --pull never --name "$old_server" --label "$label" --network "$target_net" -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_BASE_URL=http://127.0.0.1:8080 -e PHARA_ADDR=127.0.0.1:8080 -e PHARA_RANKED_ORDER_ENABLED=1 --mount "type=bind,source=$target_data,target=/var/lib/phara" phara-voice69:ci serve >/dev/null
 for i in $(seq 1 40); do if docker exec "$old_server" /usr/local/bin/phara check http://127.0.0.1:8080/readyz >/dev/null 2>&1; then break; fi; sleep 1; done
 docker exec "$old_server" /usr/local/bin/phara check http://127.0.0.1:8080/readyz >/dev/null
 docker rm -f "$old_server" >/dev/null; old_server=""; unset DATABASE_URL
