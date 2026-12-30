@@ -136,6 +136,17 @@ jobs:
           if [[ "$required" == false ]]; then
             echo 'Native release skipped: previous signed release and successful mirror verified; no client-impacting changes.'
           fi
+      - name: Report exact owner-created release tag required
+        if: steps.gate.outputs.required == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.rehearsal == true)
+        env:
+          RELEASE_SHA: ${{ steps.version.outputs.sha }}
+          PHARA_VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]]
+          [[ "$PHARA_VERSION" =~ ^1[.]0[.][1-9][0-9]{0,9}$ ]]
+          printf '### Owner release tag required\n\nFor the successfully deployed main commit `%s`, the repository owner must create the exact lightweight tag `v%s` before publication. CI will not create, move or delete the tag. If main changes, the existing publish job fails closed.\n' "$RELEASE_SHA" "$PHARA_VERSION" >> "$GITHUB_STEP_SUMMARY"
   windows:
     needs: prepare
     if: ${{ needs.prepare.outputs.release_required == 'true' }}

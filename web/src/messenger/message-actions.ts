@@ -11,6 +11,7 @@ export type MessageContext={messageId:string;reference?:SourceReference;threadCo
 export type ActionMessage=Message & {threadRootId?:string};
 type Pin={id:string;channelId:string;plainText:string;pinnedAt:string;attachments?:MessageAttachment[]};
 type Mutation="pin"|"hide"|"delete";
+export type PinPanelEntry={host:HTMLElement;current:()=>boolean;beforeJump:()=>boolean;focusFallback:()=>void};
 export type PinDialogEntry={anchor:HTMLElement;current:()=>boolean;beforeJump:()=>boolean;unavailable:()=>void};
 export type MessageActionOptions={
   request:<T>(route:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<T>;
@@ -81,6 +82,7 @@ export function setupMessageActions(options:MessageActionOptions){
  let scope="",generation=0,fetchGeneration=0,connected=false,rev:number|undefined,visible:string[]=[],contexts=new Map<string,MessageContext|null>();
  let fetchAbort:AbortController|undefined,pinAbort:AbortController|undefined,mutationAbort=new AbortController(),timer=0,pins:Pin[]=[],pinsLoaded=false,pinsBusy=false;
  let menuCleanup:(()=>void)|undefined,activeSlot:RowSlot|undefined;let menu:HTMLElement|undefined,menuAnchor:HTMLElement|undefined,dialog:HTMLDialogElement|undefined,dialogAnchor:HTMLElement|undefined;
+ let pinPanel:PinPanelEntry|undefined;
  const rows=new Set<RowSlot>();const mutating=new Set<string>();
  const channel=()=>options.channel()&&options.channel()!.member?options.channel():undefined;
  const key=()=>{const c=channel(),s=options.session();return c&&s&&id(c.id)&&id(s.serverScope)&&sequence(s.accountId,1)?s.serverScope+":"+s.accountId+":"+c.id:"";};
@@ -88,7 +90,7 @@ export function setupMessageActions(options:MessageActionOptions){
  function closeMenu(restore=false){const anchor=menuAnchor;menuCleanup?.();menuCleanup=undefined;menu?.remove();menu=undefined;menuAnchor=undefined;activeSlot=undefined;anchor?.setAttribute("aria-expanded","false");if(restore&&anchor?.isConnected)anchor.focus();}
  function closeDialog(restore=false){const anchor=dialogAnchor,d=dialog;dialog=undefined;dialogAnchor=undefined;if(d){if(d.open)d.close();d.remove();}if(restore&&anchor?.isConnected)anchor.focus();}
  function clearFetch(){fetchGeneration++;window.clearTimeout(timer);timer=0;fetchAbort?.abort();fetchAbort=undefined;pinAbort?.abort();pinAbort=undefined;pinsBusy=false;contexts.clear();pins=[];pinsLoaded=false;paintRows();paintPins();}
- function clear(){generation++;scope="";connected=false;visible=[];rev=undefined;closeMenu();closeDialog();clearFetch();mutationAbort.abort();mutationAbort=new AbortController();mutating.clear();rows.clear();options.onContextInvalidated?.();}
+ function clear(){closePinPanel();generation++;scope="";connected=false;visible=[];rev=undefined;closeMenu();closeDialog();clearFetch();mutationAbort.abort();mutationAbort=new AbortController();mutating.clear();rows.clear();options.onContextInvalidated?.();}
  function ensure(){const next=key();if(next!==scope){clear();scope=next;}return !!scope;}
  function failure(e:unknown){if(e instanceof MessengerError&&e.status===401&&options.onError(e))return;options.note(e instanceof MessengerError&&[403,404].includes(e.status)?"Сообщение или действие недоступно.":e instanceof MessengerError&&e.status===409?"Сообщение изменилось. Обновите список.":"Не удалось выполнить действие. Попробуйте ещё раз.");}
  function paintReference(slot:RowSlot){
@@ -108,8 +110,30 @@ export function setupMessageActions(options:MessageActionOptions){
   if(!slot.thread.hidden&&c){const count=c.threadCount;slot.thread.append(btn(`Обсуждение (${count})`,()=>options.onThread(slot.message.id),"messenger-thread-count"));}
  }
  function paintRows(){for(const slot of rows)paintReference(slot);}
+ function closePinPanel(entry=pinPanel){if(!entry||pinPanel!==entry)return;pinPanel=undefined;entry.host.replaceChildren();}
+ function paintPinPanel(){
+   const entry=pinPanel;if(!entry)return;if(!entry.current()||!entry.host.isConnected){closePinPanel(entry);return;}
+   const focus=entry.host.contains(document.activeElement)?(document.activeElement as HTMLElement)?.dataset.pinFocus:undefined;
+   const g=generation,host=entry.host;host.replaceChildren();
+   const canUse=(p:Pin,button:HTMLElement)=>pinPanel===entry&&entry.current()&&host.contains(button)&&live(g)&&connected&&pinsLoaded&&!pinsBusy&&pins.includes(p);
+   const status=(text:string)=>{const label=el("p","messenger-action-description",text);label.setAttribute("role","status");host.append(label);};
+   if(!connected)status("Закреплённые сообщения пока недоступны.");
+   else if(pinsBusy)status("Загрузка закреплённых сообщений…");
+   else if(!pinsLoaded){status("Не удалось загрузить закреплённые сообщения.");const retry=btn("Повторить",()=>{if(pinPanel===entry&&entry.current()&&host.contains(retry))void refreshPins();});retry.dataset.pinFocus="retry";host.append(retry);}
+   else if(!pins.length)status("Нет закреплённых сообщений.");
+   else for(const p of pins){const row=el("div","messenger-pin-dialog-row"),label=[p.plainText,attachmentSummary(p.attachments)].filter(Boolean).join(" · ")||"Сообщение";
+     const link=btn(label,()=>{if(canUse(p,link)&&entry.beforeJump())options.onJump(p.channelId,p.id);},"messenger-pin-dialog-link");link.dataset.pinFocus="jump:"+p.id;link.title=label;row.append(link);
+     const c=channel();if(c?.canManage||c?.kind==="direct"){const remove=btn("Снять",()=>{if(canUse(p,remove))void mutation("pin",{id:p.id,channelId:p.channelId,version:1},true);});remove.dataset.pinFocus="remove:"+p.id;row.append(remove);}host.append(row);
+   }
+   if(focus){const target=Array.from(host.querySelectorAll<HTMLElement>("[data-pin-focus]")).find(button=>button.dataset.pinFocus===focus);if(target)target.focus({preventScroll:true});else entry.focusFallback();}
+ }
+ function mountPinPanel(entry:PinPanelEntry){
+   closePinPanel();if(!entry.current()||!entry.host.isConnected)return ()=>{};
+   const available=ensure();pinPanel=entry;
+   if(available&&connected)void refreshPins();else paintPinPanel();return ()=>closePinPanel(entry);
+ }
  function paintPins(){
-   pinsElement.replaceChildren();pinsElement.hidden=pins.length===0;
+   paintPinPanel();pinsElement.replaceChildren();pinsElement.hidden=pins.length===0;
    if(!pins.length)return;
    const latest=pins[0];const link=btn("",()=>options.onJump(latest.channelId,latest.id),"messenger-pin-preview");
    link.append(el("strong","","Закреплено"),el("span","",[latest.plainText,attachmentSummary(latest.attachments)].filter(Boolean).join(" · ")||"Сообщение"));
@@ -171,10 +195,10 @@ export function setupMessageActions(options:MessageActionOptions){
  }
  async function refreshPins(force=true){
   const c=channel();if(!ensure()||!connected||!c||pinsBusy&&!force)return;
-  pinAbort?.abort();const g=generation,ctrl=new AbortController();pinAbort=ctrl;pinsBusy=true;
+  pinAbort?.abort();const g=generation,ctrl=new AbortController();pinAbort=ctrl;pinsBusy=true;paintPinPanel();
   try{const response=await options.request<{pins:unknown[]}>(`/channels/${c.id}/pins`,"GET",undefined,ctrl.signal);if(!live(g)||pinAbort!==ctrl||ctrl.signal.aborted||!connected)return;const next=decodePinList(response?.pins,c.id);if(!next)throw Error("invalid-pins");pins=next;pinsLoaded=true;paintPins();}
   catch(e){if(live(g)&&pinAbort===ctrl&&!ctrl.signal.aborted){pins=[];pinsLoaded=false;paintPins();if(e instanceof MessengerError&&e.status===401)options.onError(e);}}
-  finally{if(pinAbort===ctrl){pinAbort=undefined;pinsBusy=false;}}
+  finally{if(pinAbort===ctrl){pinAbort=undefined;pinsBusy=false;paintPinPanel();}}
  }
  function openDialog(title:string,anchor?:HTMLElement){
   closeMenu();closeDialog();const d=el("dialog","messenger-action-dialog"),header=el("header","messenger-action-dialog-heading"),heading=el("h2","",title);
@@ -294,5 +318,5 @@ export function setupMessageActions(options:MessageActionOptions){
 
  const onResize=()=>closeMenu();
  window.addEventListener("resize",onResize);
- return {pinsElement,attachRow,pruneRows,syncVisible,contextChanged,refreshContext,refreshPins,showPins,invalidate,clear,clearSelection(){closeMenu();window.getSelection()?.removeAllRanges();},destroy(){clear();document.removeEventListener("pointerdown",outside,true);document.removeEventListener("keydown",outsideKey);window.removeEventListener("resize",onResize);pinsElement.remove();}};
+ return {pinsElement,mountPinPanel,attachRow,pruneRows,syncVisible,contextChanged,refreshContext,refreshPins,showPins,invalidate,clear,clearSelection(){closeMenu();window.getSelection()?.removeAllRanges();},destroy(){clear();document.removeEventListener("pointerdown",outside,true);document.removeEventListener("keydown",outsideKey);window.removeEventListener("resize",onResize);pinsElement.remove();}};
 }
