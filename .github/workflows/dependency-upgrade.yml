@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/dependency-upgrade.yml'
       - 'deploy/load/dependency-upgrade.py'
+      - 'deploy/load/workspace-owner-fixture.sh'
       - 'compose.yaml'
       - 'deploy/Caddyfile'
       - 'Dockerfile'
@@ -28,12 +29,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          work="$RUNNER_TEMP/phara-dependency-ci"
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          project=phara-dependency-ci
+          export PHARA_DEPENDENCY_COMPOSE_FIXTURE=1
+          work="$RUNNER_TEMP/$project"
+          test ! -e "$work"
           mkdir -m 700 -p "$work/deploy"
+          export POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          [[ "$POSTGRES_PASSWORD" =~ ^[a-f0-9]{64}$ ]]
           cp compose.yaml "$work/compose.yaml"
           cp deploy/Caddyfile "$work/deploy/Caddyfile"
           cat > "$work/fixture.env" <<EOF
-          POSTGRES_PASSWORD=fixture
+          POSTGRES_PASSWORD=$POSTGRES_PASSWORD
           PHARA_AUTH_KEY=$(openssl rand -base64 32)
           PHARA_IMAGE=phara:dependency-ci
           PHARA_BASE_URL=https://localhost:18443
@@ -55,7 +63,18 @@ jobs:
             caddy:
               image: caddy:2.11.8-alpine@sha256:f6228111e5fafa1a5238258d0858e103f10599b8d1659a146e7726681a002bb9
           EOF
-          compose=(docker compose --project-name phara-dependency-ci --project-directory "$work" --env-file "$work/fixture.env" -f "$work/compose.yaml")
+          source deploy/load/workspace-owner-fixture.sh
+          workspace_owner_fixture_config
+          cat > "$work/grouped-migrations.fixture.yaml" <<'EOF'
+          services:
+            migrate:
+              environment:
+                PHARA_WORKSPACE_M069_APPROVAL: 205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3
+                PHARA_WORKSPACE_M070_APPROVAL: 86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675
+                PHARA_WORKSPACE_M071_APPROVAL: 41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01
+          EOF
+          compose=(docker compose --project-name "$project" --project-directory "$work" --env-file "$work/fixture.env" -f "$work/compose.yaml" -f "$work/workspace-owner.fixture.yaml" -f "$work/grouped-migrations.fixture.yaml")
+          base=("${compose[@]}" -f "$work/old.yaml")
           cleanup() {
             if [ "$?" -ne 0 ]; then "${compose[@]}" logs --tail 100 || true; fi
             "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
@@ -63,7 +82,10 @@ jobs:
           trap cleanup EXIT
           source deploy/load/self-hosted-go-cache.sh
           phara_go_build . --platform linux/amd64 --tag phara:dependency-ci
-          "${compose[@]}" -f "$work/old.yaml" up -d --wait
+          "${base[@]}" up -d --wait postgres
+          workspace_owner_fixture_bootstrap
+          "${base[@]}" up -d --wait
+          [[ $("${base[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara -d phara -c 'SELECT max(version) FROM phara_schema_migrations') == 71 ]]
           "${compose[@]}" -f "$work/old.yaml" exec -T postgres psql -U phara -d phara -Atc 'SHOW server_version' | grep -q '^17.11'
           "${compose[@]}" -f "$work/old.yaml" exec -T caddy caddy version | grep -q '^v2.11.8'
           for i in $(seq 1 30); do
@@ -80,7 +102,7 @@ jobs:
           }
           wait_ready
           phara_go_run --rm --network phara-dependency-ci_default \
-            -e DATABASE_URL=postgres://phara:fixture@postgres:5432/phara?sslmode=disable \
+            -e "DATABASE_URL=postgres://phara:$POSTGRES_PASSWORD@postgres:5432/phara?sslmode=disable" \
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$work:/fixture" -w /src \
             golang:1.27-bookworm go run ./cmd/phara-load-fixture -tasks -out /fixture/fixture.json
           sudo chown "$(id -u):$(id -g)" "$work/fixture.json"
