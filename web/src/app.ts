@@ -1,3 +1,6 @@
+import {parsePresenceReviewCapabilities} from "./presence-composition-review.js";
+import {createPresenceChromeReview} from "./presence-chrome-review.js";
+import {createPresenceAdminReview} from "./presence-admin-review.js";
 import {setupNativeTabWidthSettings} from "./native-tab-width-settings.js";
 import {setupAdminDiagnostics} from "./admin-diagnostics.js";
 import {setupAdminUsers} from "./admin-users.js";
@@ -21,6 +24,10 @@ import { setupCLIAccess } from "./cli-access.js";
 import {setupPersonalCLIApproval} from "./personal-cli-approval.js";
 import { setupAudit } from "./audit.js";
 import { setupWorkspaceView, type View } from "./workspace-view.js";
+import {mountWorkspaceBoardRead} from "./visual-board/workspace-board-read.js";
+import {currentBoardModuleScope,boardRequestInView} from "./workspace-board-gate.js";
+import {BoardFailure,type Scope} from "./visual-board/structural-client.js";
+import {isLiveAdmissionBusy} from "./visual-board/live-client.js";
 import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
@@ -47,6 +54,7 @@ const bootRetry = document.querySelector<HTMLElement>("#boot-retry")!;
 let confirmedAccount: number | undefined;
 let profileDetailsScope: string | undefined;
 let notificationServerScope: string | undefined;
+let visualBoardReadEnabled=false,visualBoardCommentsEnabled=false,visualBoardLiveEnabled=false,visualBoardRootCreateEnabled=false,visualBoardRootLabelEnabled=false,visualBoardRootDeleteEnabled=false,visualBoardConnectorCreateEnabled=false,visualBoardConnectorMutationEnabled=false,visualBoardConnectorReanchorEnabled=false,visualBoardChildCreateEnabled=false,visualBoardLeafReparentEnabled=false,visualBoardLeafGroupEnabled=false,visualBoardLeafUngroupEnabled=false,visualBoardLeafInverseEnabled=false,visualBoardHistoryEnabled=false;
 let verifiedSession = false, verifiedAdmin = false;
 let restoringWorkspace = false;
 let sessionEpoch = 0;
@@ -60,6 +68,7 @@ const registration = document.querySelector<HTMLFormElement>("#registration")!;
 const totp = document.querySelector<HTMLFormElement>("#totp")!;
 const activation = document.querySelector<HTMLFormElement>("#activation")!;
 const account = document.querySelector<HTMLElement>("#account")!;
+const presenceChrome=createPresenceChromeReview(account),presenceAdmin=createPresenceAdminReview();let currentPresenceReview:unknown;
 const accountPanels=installLiveAccountPanels();
 const logout = document.querySelector<HTMLButtonElement>("#logout")!;
 const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account")!;
@@ -142,12 +151,13 @@ function show(view: HTMLElement) {
   clientUpdates.setAccount(view === account ? confirmedAccount : undefined);
   taskNotifications.setSignedIn(view === account);
   if (view !== account) {
+presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;
     sessionEpoch++;ranks.clear();
     spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
     mountedRefresh.cancel();
     cancelSessionChecks();
-    confirmedAccount = undefined; profileDetailsScope = undefined;notificationServerScope=undefined;
-    verifiedSession = false; verifiedAdmin = false;
+    confirmedAccount = undefined; profileDetailsScope = undefined;notificationServerScope=undefined; visualBoardReadEnabled=visualBoardCommentsEnabled=visualBoardLiveEnabled=visualBoardRootCreateEnabled=visualBoardRootLabelEnabled=visualBoardRootDeleteEnabled=visualBoardConnectorCreateEnabled=visualBoardConnectorMutationEnabled=visualBoardConnectorReanchorEnabled=visualBoardChildCreateEnabled=visualBoardLeafReparentEnabled=visualBoardLeafGroupEnabled=visualBoardLeafUngroupEnabled=visualBoardLeafInverseEnabled=visualBoardHistoryEnabled=false; boardRead.clear();
+    verifiedSession = false; workspace.setBoardAvailable(false); verifiedAdmin = false;
     serviceLauncher.clear();
     restoringWorkspace = false;
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
@@ -236,8 +246,24 @@ window.addEventListener("phara-open-rich-task",event=>{
 });
 const clientUpdates = setupClientUpdates(api, prepareCurrentTab);
 const returnMessenger = document.querySelector<HTMLButtonElement>("#return-messenger")!;
+const boardRead=mountWorkspaceBoardRead(document.querySelector<HTMLElement>("#board-view-content")!,async(scope,q,signal)=>boardReadRequest(scope,"snapshot",q,signal),async(scope,q,signal)=>boardReadRequest(scope,"presentation",q,signal),{policy:(s,body,signal)=>boardReadRequest(s,"policy",undefined,signal,body,body?"PUT":"GET"),comments:{read:(s,q,signal)=>boardReadRequest(s,"comments",q,signal),apply:(s,q,signal)=>boardReadRequest(s,"comments",undefined,signal,q,"POST")},live:{request:(s,q,signal)=>boardReadRequest(s,"live",undefined,signal,q,"POST")},history:(s,q,signal)=>boardReadRequest(s,"history",q,signal)});
+async function boardReadRequest(scope:Scope,path:"snapshot"|"presentation"|"policy"|"comments"|"live"|"history",q:object|undefined,signal:AbortSignal,body?:Record<string,unknown>,method="GET"){
+ const current=currentBoardModuleScope(visualBoardReadEnabled,spaceView&&mountedAuthority(spaceView),spaceView?.role);
+ if(!boardRequestInView(scope,current,account.dataset.activeView)||((path==="policy"||path==="comments")&&!visualBoardCommentsEnabled)||(path==="live"&&!visualBoardLiveEnabled)||(path==="history"&&!visualBoardHistoryEnabled))throw new BoardFailure("denied");
+ const query=new URLSearchParams(Object.entries(q??{}).map(([k,v])=>[k,String(v)]));
+ try{return await api<unknown>(`/api/spaces/${scope.spaceId}/board/${path}`+(q?"?"+query:""),body,method,signal);}catch(e){if(e instanceof APIError){if([401,403,404].includes(e.status))throw new BoardFailure("denied");if(e.status===409)throw new BoardFailure("conflict");if(e.status===400&&path==="live"&&body?.action==="presence")throw new BoardFailure("invalid-presence");if(path==="live"&&isLiveAdmissionBusy(body?.action,e.status,e.payload))throw new BoardFailure("admission-busy");}throw new BoardFailure("network");}
+}
+function refreshBoardRead(){
+ const state=spaceView,a=state&&mountedAuthority(state);
+ const scope=currentBoardModuleScope(visualBoardReadEnabled,a,state?.role);
+ workspace.setBoardAvailable(!!scope);
+ if(!scope||!a||!state||account.dataset.activeView!=="board"){boardRead.clear();return;}
+ const key=JSON.stringify(a);
+ void boardRead.update({scope,key,comments:visualBoardCommentsEnabled,live:visualBoardLiveEnabled,rootCreate:visualBoardRootCreateEnabled,rootLabel:visualBoardRootLabelEnabled,rootDelete:visualBoardRootDeleteEnabled,connectorCreate:visualBoardConnectorCreateEnabled,connectorMutation:visualBoardConnectorMutationEnabled,connectorReanchor:visualBoardConnectorReanchorEnabled,childCreate:visualBoardChildCreateEnabled,leafReparent:visualBoardLeafReparentEnabled,leafGroup:visualBoardLeafGroupEnabled,leafUngroup:visualBoardLeafUngroupEnabled,leafInverse:visualBoardLeafInverseEnabled,history:visualBoardHistoryEnabled,valid:()=>visualBoardReadEnabled&&account.dataset.activeView==="board"&&!!spaceView?.role&&JSON.stringify(mountedAuthority(state))===key});
+}
 const workspace = setupWorkspaceView(view => {
   trackDisplayedSpaceView(view);
+  refreshBoardRead();
   if(view==="system-console"||consoleRequested()){const url=new URL(location.href);writeServiceRoute(url,view==="system-console"?"system-console":view==="launcher"?"launcher":"workspace");history.replaceState(history.state,"",url);}
   nativeShell.setService(view === "launcher" || view === "system-console" ? view : "workspace");
   returnMessenger.hidden = !hasMessengerReturn(location.search) || !["profile","account-settings","appearance","system-console"].includes(view);
@@ -246,6 +272,7 @@ const workspace = setupWorkspaceView(view => {
   if (view === "profile") {profileIdentity.open();void profileDetails.open();} else profileDetails.clear();
   if (view === "appearance") settingsPages.openAppearance();else settingsPages.cancelAppearanceTransfer();
   if (view === "system-console") settingsPages.openConsole();else settingsPages.closeConsole();
+presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,view==="system-console");
   const warmTaskAuthority=view==="tasks"&&!restoringWorkspace&&spaceView?.loaded?mountedAuthority(spaceView):undefined;
   tasks.setActive(view === "tasks",warmTaskAuthority);
   taskNotifications.setActive(view === "notifications");
@@ -388,11 +415,13 @@ async function revalidateSession() {
   if (account.hidden || !verifiedSession) return;
   profileDetails.closeMember();
   const controller=sessionChecks.begin();if(!controller)return;
+  boardRead.pause(); // private Board pixels wait for fresh session/workspace proof
   const expected = confirmedAccount, epoch = sessionEpoch, state=spaceView;
   try {
-    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown;serverScope?:unknown}>("session",undefined,"GET",controller.signal);
+    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown;serverScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown;visualBoardConnectorReanchorEnabled?:unknown;visualBoardChildCreateEnabled?:unknown;visualBoardLeafReparentEnabled?:unknown;visualBoardLeafGroupEnabled?:unknown;visualBoardLeafUngroupEnabled?:unknown;visualBoardLeafInverseEnabled?:unknown;presenceReview?:unknown;visualBoardHistoryEnabled?:unknown}>("session",undefined,"GET",controller.signal);
     if (controller.signal.aborted||epoch !== sessionEpoch || account.hidden) return;
     if(verifiedProfileDetailsScope(session.profileDetailsScope)!==profileDetailsScope||verifiedProfileDetailsScope(session.serverScope)!==notificationServerScope){profileDetails.clear();show(login);window.location.reload();return;}
+    if((session.visualBoardReadEnabled===true)!==visualBoardReadEnabled||(session.visualBoardCommentsEnabled===true)!==visualBoardCommentsEnabled||(session.visualBoardLiveEnabled===true)!==visualBoardLiveEnabled||(session.visualBoardRootCreateEnabled===true)!==visualBoardRootCreateEnabled||(session.visualBoardRootLabelEnabled===true)!==visualBoardRootLabelEnabled||(session.visualBoardRootDeleteEnabled===true)!==visualBoardRootDeleteEnabled||(session.visualBoardConnectorCreateEnabled===true)!==visualBoardConnectorCreateEnabled||(session.visualBoardConnectorMutationEnabled===true)!==visualBoardConnectorMutationEnabled||(session.visualBoardConnectorReanchorEnabled===true)!==visualBoardConnectorReanchorEnabled||(session.visualBoardChildCreateEnabled===true)!==visualBoardChildCreateEnabled||(session.visualBoardLeafReparentEnabled===true)!==visualBoardLeafReparentEnabled||(session.visualBoardLeafGroupEnabled===true)!==visualBoardLeafGroupEnabled||(session.visualBoardLeafUngroupEnabled===true)!==visualBoardLeafUngroupEnabled||(session.visualBoardLeafInverseEnabled===true)!==visualBoardLeafInverseEnabled||(session.visualBoardHistoryEnabled===true)!==visualBoardHistoryEnabled){boardRead.clear();visualBoardReadEnabled=session.visualBoardReadEnabled===true;visualBoardCommentsEnabled=session.visualBoardCommentsEnabled===true;visualBoardLiveEnabled=session.visualBoardLiveEnabled===true;visualBoardRootCreateEnabled=session.visualBoardRootCreateEnabled===true;visualBoardRootLabelEnabled=session.visualBoardRootLabelEnabled===true;visualBoardRootDeleteEnabled=session.visualBoardRootDeleteEnabled===true;visualBoardConnectorCreateEnabled=session.visualBoardConnectorCreateEnabled===true;visualBoardConnectorMutationEnabled=session.visualBoardConnectorMutationEnabled===true;visualBoardConnectorReanchorEnabled=session.visualBoardConnectorReanchorEnabled===true;visualBoardChildCreateEnabled=session.visualBoardChildCreateEnabled===true;visualBoardLeafReparentEnabled=session.visualBoardLeafReparentEnabled===true;visualBoardLeafGroupEnabled=session.visualBoardLeafGroupEnabled===true;visualBoardLeafUngroupEnabled=session.visualBoardLeafUngroupEnabled===true;visualBoardLeafInverseEnabled=session.visualBoardLeafInverseEnabled===true;visualBoardHistoryEnabled=session.visualBoardHistoryEnabled===true;}
     if(session.accountId!==expected || typeof session.admin!=="boolean" || serverConsoleAllowed(session)!==verifiedAdmin || (state&&spaceView===state&&session.admin!==state.admin)){
       // Account or administrative authority changed: scrub old private route,
       // including console, and re-enter only through a newly verified boot.
@@ -404,10 +433,13 @@ async function revalidateSession() {
       show(login);window.location.reload();return;
     }
     nativeTabWidth.show(expected);
+    if(!visualBoardReadEnabled)workspace.setBoardAvailable(false);
+currentPresenceReview=notificationServerScope&&parsePresenceReviewCapabilities(session.presenceReview,notificationServerScope)?session.presenceReview:undefined;presenceChrome.sync(currentPresenceReview,{accountId:confirmedAccount,epoch:sessionEpoch,serverScope:notificationServerScope});presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,account.dataset.activeView==="system-console");
     if(state&&spaceView===state&&!sessionChecks.pending(controller))void refreshMountedSpace(state);
   } catch (error) {
     if (error instanceof APIError && [401,403].includes(error.status) && epoch === sessionEpoch && !account.hidden) invalidateConfirmedSession();
-    // Transport failures are not proof of revocation; retry on reconnect/focus.
+    if(epoch===sessionEpoch){presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;}
+// Transport failures are not proof of revocation; retry on reconnect/focus.
   } finally { if(sessionChecks.finish(controller)&&epoch===sessionEpoch&&verifiedSession&&!account.hidden)void revalidateSession(); }
 }
 const nativeShell = setupNativeShell({
@@ -421,7 +453,7 @@ const nativeShell = setupNativeShell({
 const nativeTabWidth=setupNativeTabWidthSettings(accountPanels.appearance,nativeShell);
 workspaceLinkForm.hidden = !nativeShell.available;
 const sessionCache = workspaceSession(nativeShell.available);
-const skeletonTitles = { launcher: "Приложения", overview: "Обзор", documents: "Документы", tasks: "Задачи", notifications: "Уведомления", search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы", profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид", "system-console": "Настройки" };
+const skeletonTitles = { board:"Доска", launcher: "Приложения", overview: "Обзор", documents: "Документы", tasks: "Задачи", notifications: "Уведомления", search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы", profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид", "system-console": "Настройки" };
 const cachedView = sessionCache.hint();
 if (cachedView) document.querySelector<HTMLElement>("#boot-title")!.textContent = skeletonTitles[cachedView];
 function rememberSpaceLocation(authority:WorkspaceAuthority,view:View) {
@@ -483,6 +515,7 @@ function rememberWorkspace() {
 window.addEventListener("focus", () => void revalidateSession());
 window.addEventListener("online", () => { if (!bootShell.hidden) void start(); else void revalidateSession(); });
 window.addEventListener("pagehide", event => {
+presenceChrome.clear(true);presenceAdmin.clear(true);currentPresenceReview=undefined;
   profileDetails.clear();navigationCacheSettings.clear();mountedRefresh.cancel();cancelSessionChecks();rememberWorkspace();spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
   // BFCache retains a live DOM. Never flash the prior user's private view on
   // a back/forward navigation before the cookie is validated again.
@@ -548,13 +581,15 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 }
 
 async function loadAccount() {
-  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;serverScope?:unknown }>("session");
+  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;serverScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown;visualBoardConnectorReanchorEnabled?:unknown;visualBoardChildCreateEnabled?:unknown;visualBoardLeafReparentEnabled?:unknown;visualBoardLeafGroupEnabled?:unknown;visualBoardLeafUngroupEnabled?:unknown;visualBoardLeafInverseEnabled?:unknown;presenceReview?:unknown;visualBoardHistoryEnabled?:unknown }>("session");
   if (recoveryToken || activationToken) return;
-  sessionEpoch++;ranks.clear();
+presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;
+sessionEpoch++;ranks.clear();
   mountedRefresh.cancel();cancelSessionChecks();
   serviceLauncher.clear();
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
+  visualBoardReadEnabled=session.visualBoardReadEnabled===true;visualBoardCommentsEnabled=session.visualBoardCommentsEnabled===true;visualBoardLiveEnabled=session.visualBoardLiveEnabled===true;visualBoardRootCreateEnabled=session.visualBoardRootCreateEnabled===true;visualBoardRootLabelEnabled=session.visualBoardRootLabelEnabled===true;visualBoardRootDeleteEnabled=session.visualBoardRootDeleteEnabled===true;visualBoardConnectorCreateEnabled=session.visualBoardConnectorCreateEnabled===true;visualBoardConnectorMutationEnabled=session.visualBoardConnectorMutationEnabled===true;visualBoardConnectorReanchorEnabled=session.visualBoardConnectorReanchorEnabled===true;visualBoardChildCreateEnabled=session.visualBoardChildCreateEnabled===true;visualBoardLeafReparentEnabled=session.visualBoardLeafReparentEnabled===true;visualBoardLeafGroupEnabled=session.visualBoardLeafGroupEnabled===true;visualBoardLeafUngroupEnabled=session.visualBoardLeafUngroupEnabled===true;visualBoardLeafInverseEnabled=session.visualBoardLeafInverseEnabled===true;visualBoardHistoryEnabled=session.visualBoardHistoryEnabled===true;
   profileDetails.clear();profileDetailsScope=verifiedProfileDetailsScope(session.profileDetailsScope);notificationServerScope=verifiedProfileDetailsScope(session.serverScope);
   bindNativeAccount(session.accountId);
   library.clear();library.setRankTransport();
@@ -591,7 +626,8 @@ async function loadAccount() {
   workspace.setAdmin(verifiedAdmin);
   if(consoleEntry&&!verifiedAdmin){const url=new URL(location.href);writeServiceRoute(url,"launcher");history.replaceState(null,"",url);nativeShell.setService("launcher");}
   show(account);
-  cliAccess.showAccount(session.admin);
+currentPresenceReview=notificationServerScope&&parsePresenceReviewCapabilities(session.presenceReview,notificationServerScope)?session.presenceReview:undefined;presenceChrome.sync(currentPresenceReview,{accountId:confirmedAccount,epoch:sessionEpoch,serverScope:notificationServerScope});presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,account.dataset.activeView==="system-console");
+cliAccess.showAccount(session.admin);
   const explicitCLI=cliApproval.sync();
   if (documentLocation()) workspace.open("documents");
   else if (explicitAccount) workspace.open(explicitAccount);
@@ -722,7 +758,8 @@ function clearSpaceSettings(){
   cliAccess.clearSpace();spaceAudit.clear();spaceOwner.textContent="";spaceTimeZoneInput.value="";spaceDomainInput.value="";spaceTeamSelect.replaceChildren();spaceRoleSelect.value="";spaceOwnerChange.reset();spaceOwnerTOTP.reset();spaceSettings.hidden=true;settingsPages.setSpace(false);
 }
 function clearMountedSpace(state:SpaceView){
-  state.loaded=undefined;state.role=undefined;state.detail=undefined;state.settings=undefined;spaceAccess.hidden=true;spaceAccess.textContent="";workspace.space();library.clear();tasks.setSpace();clearDocumentSearch();clearSpaceSettings();
+ boardRead.clear();
+  state.loaded=undefined;state.role=undefined;state.detail=undefined;state.settings=undefined;spaceAccess.hidden=true;spaceAccess.textContent="";workspace.space();library.clear();tasks.setSpace();clearDocumentSearch();clearSpaceSettings();workspace.setBoardAvailable(false);
 }
 function applySpaceDetail(state:SpaceView,detail:SpaceDetail,preferredTeam="",warm=false,explicitSettings=false){
   const previous=state.detail,priorSettings=state.settings,id=String(detail.id),settings=detail.settings;
@@ -730,6 +767,7 @@ function applySpaceDetail(state:SpaceView,detail:SpaceDetail,preferredTeam="",wa
   workspace.space(detail.name);
   if(!warm){spaceNavigation.selected(detail.id);spaceNavigation.visited(detail.id);library.show(id,detail.role,state.email,state.accountId);if(tasksEnabled)tasks.setSpace(id,mountedAuthority(state));}
   spaceAccess.textContent=detail.role?`Роль для документов · ${roleLabels[detail.role]}`:"Доступ к документам отсутствует.";spaceAccess.hidden=false;
+ refreshBoardRead();
   if(!settings){clearSpaceSettings();if(warm&&priorSettings&&account.dataset.activeView==="settings")workspace.open("overview");return;}
   if(!warm||!priorSettings){cliAccess.showSpace(id);spaceAudit.show(`/api/spaces/${id}/audit`);}
   spaceOwner.textContent=`Владелец · ${settings.ownerEmail}`;
@@ -758,7 +796,7 @@ function revokeMountedSpace(state:SpaceView,id:string){
   forgetSpaceView(id);
   mountedRefresh.cancel();state.request++;navigationSelection++;library.revokeAuthority();clearMountedSpace(state);
   state.selected=undefined;settingsPages.consoleMetric("spaces",undefined);setWarmSpaces(state,(state.spaces??[]).filter(s=>String(s.id)!==id));spaceSelect.value="";spaceNavigation.selected();
-  if(["overview","documents","tasks","settings","search"].includes(account.dataset.activeView??""))workspace.open("spaces-directory");
+  if(["overview","documents","tasks","board","settings","search"].includes(account.dataset.activeView??""))workspace.open("spaces-directory");
   message.textContent="Доступ к пространству изменился. Выберите доступное пространство.";rememberWorkspace();
 }
 async function refreshMountedSpace(state:SpaceView,preferredTeam="",explicitSettings=false){
@@ -774,7 +812,7 @@ async function refreshMountedSpace(state:SpaceView,preferredTeam="",explicitSett
         // Clear all data belonging to the former privilege before mounting the
         // newly authorized scope, without waiting for any secondary response.
         mountedRefresh.cancel();state.request++;navigationSelection++;if(state.role==="editor"&&detail.role!=="editor")library.revokeAuthority();clearMountedSpace(state);setWarmSpaces(state,(state.spaces??[]).map(space=>String(space.id)===id?{id:detail.id,name:detail.name,emoji:detail.emoji,role:detail.role,canManage:detail.canManage}:space));applySpaceDetail(state,detail,preferredTeam);
-        if(!detail.role&&["overview","documents","tasks","search"].includes(account.dataset.activeView??""))workspace.open("settings");
+        if(!detail.role&&["overview","documents","tasks","board","search"].includes(account.dataset.activeView??""))workspace.open("settings");
         authorized=Boolean(detail.role);return false;
       }
       applySpaceDetail(state,detail,preferredTeam,true,explicitSettings);return true;

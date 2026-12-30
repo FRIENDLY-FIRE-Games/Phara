@@ -568,6 +568,7 @@ func migrate(ctx context.Context, db *pgxpool.Pool) error {
 		if err := migrateVoiceOwnerReview(ctx, tx, version); err != nil {
 			return err
 		}
+		if err := migrateRegisteredSchema(ctx, tx, version); err != nil { return err }
 		return checkSchema(ctx, tx)
 	})
 }
@@ -592,5 +593,5 @@ func checkSchema(ctx context.Context, db schemaReader) error {
 	if version != schemaVersion {
 		return fmt.Errorf("schema version is %d, expected %d", version, schemaVersion)
 	}
-	return checkVoiceOwnerReviewSchema(ctx, db)
+	return checkRegisteredSchema(ctx, db)
 }

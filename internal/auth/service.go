@@ -7,9 +7,11 @@ import (
 	"crypto/rand"
 	"errors"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -48,7 +50,13 @@ type Service struct {
 	diagnosticsMu       sync.Mutex
 	diagnosticsLimiter  peopleRateLimiter
 
-	profileDetailsEnabled bool
+	profileDetailsEnabled      bool
+	visualBoardReadEnabled     bool
+	visualBoardCommentsEnabled bool
+	visualBoardLiveHandler     http.Handler
+	presenceReview        *presenceReviewCapability
+	presenceIncarnation     string
+	presenceDirectPeerUntil atomic.Int64
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.

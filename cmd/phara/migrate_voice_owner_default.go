@@ -10,7 +10,7 @@ import (
  "github.com/jackc/pgx/v5"
 )
 
-const schemaVersion = 69
+const schemaVersion = 71
 
 // Exact independently proved migration bytes, no ordinary voice activation.
 //go:embed migrations/069_voice_owner_review.sql
@@ -29,9 +29,9 @@ const voiceM069CatalogPin="205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a72
 // This matching pin is an accidental-run guard, not owner authorization.
 func requireVoiceM069MigrationApproval(ctx context.Context,db schemaReader)error{
  var exists bool;if e:=db.QueryRow(ctx,"SELECT to_regclass('public.phara_schema_migrations') IS NOT NULL").Scan(&exists);e!=nil{return fmt.Errorf("M069 migration inventory unavailable")}
- if exists{v,e:=readSchemaVersion(ctx,db);if e!=nil{return e};if v==69{return checkVoiceOwnerReviewSchema(ctx,db)};if v>69{return fmt.Errorf("M069 migration refuses unknown newer schema")}}
+ if exists{v,e:=readSchemaVersion(ctx,db);if e!=nil{return e};if v==schemaVersion{return checkRegisteredSchema(ctx,db)};if v>69{return fmt.Errorf("M070/M071 migration refuses partial or newer schema")};if v==69{if e=checkVoiceOwnerReviewSchema(ctx,db);e!=nil{return e};return requireGroupedApproval()}}
  if os.Getenv("PHARA_WORKSPACE_M069_APPROVAL")!=voiceM069CatalogPin{return fmt.Errorf("M069 migration requires separately reviewed maintenance approval")}
- return nil
+ return requireGroupedApproval()
 }
 
 func migrateVoiceOwnerReview(ctx context.Context,tx pgx.Tx,version int)error{

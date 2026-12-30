@@ -138,6 +138,7 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		t.Fatal("unapproved M069 altered ledger", historical, e)
 	}
 	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", voiceM069CatalogPin)
+	if schemaVersion==71 { t.Setenv("PHARA_WORKSPACE_M070_APPROVAL", "86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675"); t.Setenv("PHARA_WORKSPACE_M071_APPROVAL", "41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01") }
 	if e = run(ctx, []string{"migrate"}); e != nil {
 		t.Fatal("approved ordinary 68 -> 69", e)
 	}
@@ -165,7 +166,7 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		t.Fatal("actual M069 with preserved M068 public ACL/catalog not accepted", e, "synthetic exact guard diagnostic", diagnostic)
 	}
 	var rankCount, cardCount, version int
-	if e = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM phara_tree_rank),(SELECT count(*) FROM phara_kanban_rank),(SELECT count(*) FROM phara_schema_migrations)`).Scan(&rankCount, &cardCount, &version); e != nil || rankCount != 3 || cardCount != 3 || version != 69 {
+	if e = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM phara_tree_rank),(SELECT count(*) FROM phara_kanban_rank),(SELECT count(*) FROM phara_schema_migrations)`).Scan(&rankCount, &cardCount, &version); e != nil || rankCount != 3 || cardCount != 3 || version != schemaVersion {
 		t.Fatal("rank backfill or ledger", rankCount, cardCount, version, e)
 	}
 	listener, e := net.Listen("tcp", "127.0.0.1:0")
