@@ -75,3 +75,17 @@ test("native acceptance fixture edits trigger release catalog policy and mocked 
  for(const fixture of ["clients/desktop/api-only-smoke.cjs","clients/desktop/fixture-windows-trust.cjs","clients/desktop/fixture-windows-trust.test.cjs","clients/android/rehearsal-device-smoke.py","clients/android/rehearsal-emulator.sh"]) assert.ok(trigger.includes("'"+fixture+"'"),fixture);
  assert.match(job("test-catalog","prepare"),/node --test[^\n]*clients\/desktop\/fixture-windows-trust\.test\.cjs/);
 });
+
+
+test("owner tag handoff is an early read-only summary, never a creation or rehearsal action",()=>{
+ const prepare=job("prepare","windows"),publish=job("publish","cleanup-artifacts");
+ const handoff=prepare.slice(prepare.indexOf("      - name: Report exact owner-created release tag required"));
+ assert.match(handoff,/if: steps\.gate\.outputs\.required == 'true' && !\(github\.event_name == 'workflow_dispatch' && inputs\.rehearsal == true\)/);
+ assert.match(handoff,/RELEASE_SHA: \$\{\{ steps\.version\.outputs\.sha \}\}/);
+ assert.match(handoff,/PHARA_VERSION: \$\{\{ steps\.version\.outputs\.version \}\}/);
+ assert.match(handoff,/>> "\$GITHUB_STEP_SUMMARY"/);
+ assert.doesNotMatch(handoff,/gh api|git tag|git push|gh release|secrets\.|contents: write/);
+ assert.match(publish,/Only the owner can create release tags; CI must never create or move them/);
+ assert.match(publish,/gh api --method GET "repos\/\$GITHUB_REPOSITORY\/git\/ref\/tags\/\$tag"/);
+ assert.match(publish,/--verify-tag/);
+});
