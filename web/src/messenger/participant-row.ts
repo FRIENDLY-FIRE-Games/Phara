@@ -17,3 +17,11 @@ export function renderParticipantRow(person:Person,image:HTMLElement,activate?:(
   if(handle){const tag=document.createElement("small");tag.textContent=handle;identity.append(tag);}
   row.append(image,identity);return row;
 }
+
+/** Search only already authorized identities; never query the people directory. */
+const memberOrder=new Intl.Collator("ru",{sensitivity:"base",numeric:true});
+export function participantMatches(people:readonly Person[],query:string,creatorId?:number):Person[] {
+  const unique=new Map<number,Person>();for(const person of people)if(Number.isSafeInteger(person.accountId)&&person.accountId>0&&!unique.has(person.accountId))unique.set(person.accountId,person);
+  const term=query.trim().toLocaleLowerCase("ru"),tagOnly=term.startsWith("@"),needle=tagOnly?term.slice(1):term;
+  return [...unique.values()].filter(person=>!term||(!!needle&&(person.handle?.toLocaleLowerCase("ru").includes(needle)||!tagOnly&&person.displayName?.toLocaleLowerCase("ru").includes(needle)))).sort((a,b)=>Number(b.accountId===creatorId)-Number(a.accountId===creatorId)||memberOrder.compare(personName(a),personName(b))||a.accountId-b.accountId);
+}
