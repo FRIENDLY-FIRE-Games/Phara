@@ -919,7 +919,7 @@ SELECT current_setting('search_path')='pg_catalog' AND current_user=session_user
 COMMIT;
 """
 M071_BOARD_RESTORE=r"""
--- REVIEW ONLY. Exact six Board trigger function ACL corrections after
+-- REVIEW ONLY. Exact six Board trigger function ACL corrections and one historical private table declaration after
 -- pg_dump --no-privileges in labelled disposable M071 recovery only.
 -- Caller first validates exact Board catalog pin and prior Presence/Voice/rank/
 -- M066 recovery checks, then runs this single transaction and the owner ACL
@@ -960,7 +960,9 @@ BEGIN
     END IF;
     SELECT c.oid INTO ref_oid FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
        WHERE n.nspname='public' AND c.relname='phara_board_references' AND c.relkind='r' AND c.relowner=owner_oid;
-    IF ref_oid IS NULL OR EXISTS(SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
+    IF ref_oid IS NULL OR EXISTS(SELECT 1 FROM pg_class c WHERE c.oid=ref_oid
+       AND coalesce(c.relacl,acldefault('r',c.relowner)) IS DISTINCT FROM acldefault('r',c.relowner))
+       OR EXISTS(SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
        WHERE c.oid=ref_oid AND (a.grantee<>owner_oid OR a.grantor<>owner_oid))
        OR EXISTS(SELECT 1 FROM pg_attribute c CROSS JOIN LATERAL aclexplode(c.attacl) a
            WHERE c.attrelid=ref_oid AND c.attnum>0 AND NOT c.attisdropped AND (a.grantee<>owner_oid OR a.grantor<>owner_oid)) THEN
@@ -968,6 +970,9 @@ BEGIN
     END IF;
 END $board_m071_restore$;
 
+-- M071 originally materialized this exact owner-only table ACL. Reapply
+-- the same historical revoke after verifying the restored equivalent default.
+REVOKE ALL ON TABLE public.phara_board_references FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION public.phara_board_claim_sequence() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION public.phara_board_require_receipt_targets() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION public.phara_board_presentation_guard() FROM PUBLIC;
@@ -977,6 +982,12 @@ REVOKE EXECUTE ON FUNCTION public.phara_board_require_runtime_authority() FROM P
 
 DO $board_m071_verify$
 BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+       WHERE n.nspname='public' AND c.relname='phara_board_references' AND c.relkind='r'
+         AND c.relowner=current_user::regrole AND c.relacl IS NOT NULL
+         AND c.relacl=acldefault('r',c.relowner)) THEN
+   RAISE EXCEPTION 'Board M071 private reference raw ACL postcondition mismatch';
+ END IF;
  IF EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
            WHERE left(p.proname,length('phara_board_'))='phara_board_' AND a.grantee=0) THEN
    RAISE EXCEPTION 'Board M071 PUBLIC trigger execution remains';

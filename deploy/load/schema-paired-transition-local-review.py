@@ -37,6 +37,27 @@ def failure_code(exc):
     for cls,code in ((AttributeError,'python-attribute-error'),(KeyError,'python-key-error'),(TypeError,'python-type-error'),(UnicodeError,'python-unicode-error'),(ValueError,'python-value-error'),(IndexError,'python-index-error'),(RuntimeError,'python-runtime-error')):
         if isinstance(exc,cls):return code
     return 'exact-fixture-error'
+def acl_mismatch_summary(before,after):
+    # Diagnostic only: original raw ACL hash equality remains mandatory.
+    # Emit bounded schema identifiers and default/explicit classification, never
+    # ACL values, owners, privilege strings, arguments, or row contents.
+    def key(line):
+        parts=line.split('|',3)
+        if len(parts)<3:return 'other:opaque'
+        kind,name=parts[:2]
+        if kind=='extension-function' and len(parts)==4:name=parts[2]
+        if kind in ('function','extension-function'):name=name.split('(',1)[0].removeprefix('public.')
+        if kind not in ('schema','relation','column','function','extension-function') or not re.fullmatch(r'(?:public|(?:phara|messenger)_[a-z0-9_]{1,85}(?:\.[a-z][a-z0-9_]{0,80})?)',name):return 'other:opaque'
+        return kind+':'+name
+    old=set(before.splitlines());new=set(after.splitlines())
+    removed=old-new;added=new-old
+    keys=sorted({key(x) for x in removed|added})
+    def state(rows,k):
+        found=[x for x in rows if key(x)==k]
+        if not found:return 'absent'
+        if len(found)!=1 or k=='other:opaque':return 'opaque'
+        return 'default' if found[0].endswith('|<default>') else 'explicit'
+    return 'ACL differing identifiers '+str(len(keys))+'; '+','.join(k+'='+state(removed,k)+'/'+state(added,k) for k in keys[:12])
 def command_failure(p,prefix):
     # Never emit command, environment, SQL, output, or error text. Match
     # only fixed SQLSTATE / known exit categories on synthetic process output.
@@ -201,6 +222,7 @@ class Fixture:
  UNION ALL SELECT 'function|public.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')|'||pg_get_userbyid(p.proowner)||'|'||coalesce(p.proacl::text,'<default>') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.refclassid='pg_extension'::regclass AND d.deptype='e')
  UNION ALL SELECT 'extension-function|'||e.extname||'|public.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')|'||coalesce((SELECT string_agg(z,';' ORDER BY z) FROM (SELECT (CASE WHEN a.grantee=0 THEN 'PUBLIC' WHEN a.grantee=p.proowner THEN 'OWNER' ELSE pg_get_userbyid(a.grantee) END)||'/'||(CASE WHEN a.grantor=p.proowner THEN 'OWNER' ELSE pg_get_userbyid(a.grantor) END)||'/'||a.privilege_type||'/'||a.is_grantable::text AS z FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a) normalized),'<empty>') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_depend d ON d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.refclassid='pg_extension'::regclass AND d.deptype='e' JOIN pg_extension e ON e.oid=d.refobjid WHERE n.nspname='public'
  ) x ORDER BY v;""")
+        self.last_acl_rows=acl
         self.phase=phase;return sha('\n'.join(ddl).encode()),sha('\n'.join(data).encode()),sha(acl.encode())
     def checks(self,pair,entries,measured=None):
         out={};phase=self.phase
@@ -257,9 +279,9 @@ class Fixture:
             data=self.vol(suffix+'-data');self.init_vol(data,'touch /setup/.phara-volume; chmod 700 /setup; chown 10001:10001 /setup');r['data']=data
         return r
     def pair_round(self,pair,resources,root,helpers,suffix,exclude):
-        phase=self.phase;before={};full={}
+        phase=self.phase;before={};full={};acl_before={}
         for k in KINDS:
-            self.phase=phase+'-reference-durable-'+k;before[k]=self.fingerprints(pair[k],exclude[k]);self.phase=phase+'-reference-full-'+k;full[k]=self.fingerprints(pair[k])
+            self.phase=phase+'-reference-durable-'+k;before[k]=self.fingerprints(pair[k],exclude[k]);acl_before[k]=self.last_acl_rows;self.phase=phase+'-reference-full-'+k;full[k]=self.fingerprints(pair[k])
         status={};restored={};targets={};target_res={}
         for k in KINDS:
             self.phase=phase+'-capture-'+k;point=self.backup(pair[k],resources[k],root,helpers,'create')
@@ -273,7 +295,9 @@ class Fixture:
             self.phase=phase+'-restore-'+k;restored[k]=self.backup(targets[k],target_res[k],root,helpers,'restore',status[k]['point'])
             need(all(restored[k].get(n)==v for n,v in status[k].items()) and restored[k]['isolatedRestoreVerified'] is True,'restore-receipt-mismatch')
             self.phase=phase+'-restored-fingerprint-'+k;actual=self.fingerprints(targets[k],exclude[k])
-            for i,component in enumerate(('schema','durable-rows','acl')):need(actual[i]==before[k][i],'restored-'+component+'-mismatch')
+            for i,component in enumerate(('schema','durable-rows','acl')):
+                if component=='acl' and actual[i]!=before[k][i]:print(acl_mismatch_summary(acl_before[k],self.last_acl_rows),flush=True)
+                need(actual[i]==before[k][i],'restored-'+component+'-mismatch')
             self.phase=phase+'-source-immutable-'+k;actual=self.fingerprints(pair[k])
             for i,component in enumerate(('schema','all-rows','acl')):need(actual[i]==full[k][i],'capture-source-'+component+'-mutated')
         self.phase=phase;return targets,target_res,status,restored

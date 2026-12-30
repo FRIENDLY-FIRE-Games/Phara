@@ -90,6 +90,12 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("state='invalidated'",sql);self.assertIn("state='revoked'",sql)
         self.assertIn('DELETE FROM public.phara_web_sessions',sql)
         self.assertIn('REVOKE EXECUTE ON FUNCTION public.phara_board_require_runtime_authority()',sql)
+        revoke='REVOKE ALL ON TABLE public.phara_board_references FROM PUBLIC;'
+        self.assertEqual(sql.count(revoke),1)
+        self.assertLess(sql.index("coalesce(c.relacl,acldefault('r',c.relowner)) IS DISTINCT FROM acldefault('r',c.relowner)"),sql.index(revoke))
+        self.assertLess(sql.index("private reference table ACL mismatch"),sql.index(revoke))
+        self.assertLess(sql.index(revoke),sql.index("c.relacl IS NOT NULL"))
+        self.assertIn("AND c.relacl=acldefault('r',c.relowner)",sql)
         self.assertNotIn('UPDATE public.phara_board_runtime_authority',sql)
         self.assertEqual(ns['verify_m071_catalog'].call_count,2)
 

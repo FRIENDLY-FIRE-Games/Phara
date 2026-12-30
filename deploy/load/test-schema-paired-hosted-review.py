@@ -45,6 +45,19 @@ class RedactedDiagnostics(unittest.TestCase):
         self.assertEqual(module.failure_code(KeyError('opaque credential')),'python-key-error')
         self.assertEqual(module.failure_code(module.Refused('catalog-or-acl-check')),'catalog-or-acl-check')
         self.assertEqual(module.failure_code(module.Refused('raw value with space')),'python-value-error')
+    def test_acl_diagnostics_do_not_emit_raw_acl_or_change_equality(self):
+        path=pathlib.Path(__file__).with_name('schema-paired-transition-local-review.py')
+        spec=importlib.util.spec_from_file_location('paired_acl_diagnostic',path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        source='relation|phara_board_references|private-owner|{opaque-acl-secret}'
+        restored='relation|phara_board_references|other-owner|<default>'
+        value=module.acl_mismatch_summary(source,restored)
+        self.assertIn('relation:phara_board_references=explicit/default',value)
+        self.assertNotIn('private-owner',value);self.assertNotIn('opaque-acl-secret',value);self.assertNotIn('other-owner',value)
+        self.assertEqual(module.acl_mismatch_summary(source,source),'ACL differing identifiers 0; ')
+        lines='\n'.join('relation|phara_test_'+str(i)+'|owner|secret' for i in range(20))
+        value=module.acl_mismatch_summary(lines,'');self.assertIn('identifiers 20;',value);self.assertEqual(value.count('relation:'),12)
+        self.assertNotIn('secret',value)
+        self.assertNotEqual(module.sha(source.encode()),module.sha(restored.encode()))
 class PairAdapterContracts(unittest.TestCase):
     def test_service_stack_matches_real_receipt_and_no_attribute_shadow(self):
         path=pathlib.Path(__file__).with_name('schema-paired-transition-local-review.py')
