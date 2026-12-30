@@ -22,6 +22,7 @@ import {type RankClient} from "./rank-client.js";
 import { setupTaskBoard, type BoardWorkflow, type BoardRankView, type BoardRankPage, type BoardCrossRankResult, type BoardRankTransport } from "./task-board.js";
 import { setupBoardCardFields, setupBoardFieldSettings, type BoardData, type BoardChange } from "./task-board-fields.js";
 import { setupTaskTimeline, type TimelineAction } from "./task-timeline.js";
+import { acceptsTimelineMoveReceipt } from "./task-timeline-receipt.js";
 import { taskAssignee, assigneeOptionLabel, taskStatusBadge, taskTypeIcon } from "./task-presentation.js";
 import { setupTaskBulk } from "./task-bulk.js";
 import { setupTaskDiscussion } from "./task-comments.js";
@@ -1288,9 +1289,16 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     await run(async scope => {
       try {
         const route = `${scope.route}/${action.task.id}`;
-        if (action.kind === "range") await api<Card>(`${route}/timeline`, { version: action.task.version, start: action.start, end: action.end, clear: action.start === null && action.end === null }, "PUT");
-        else await api<Card>(`${route}/dependencies`, { version: action.task.version, taskId: action.target, direction: action.direction, linked: action.linked }, "PUT");
-        acknowledged=true;
+        if (action.kind === "range") {
+          const saved=await api<Card>(`${route}/timeline`, { version: action.task.version, start: action.start, end: action.end, clear: action.start === null && action.end === null }, "PUT");
+          // Only the shared whole-range move necessarily changes the date range.
+          // The card receipt contains dueDate, not timelineStart. A mismatch
+          // is uncertain acknowledgement, not evidence that the write rolled back.
+          acknowledged=!action.sharedWholeMove||acceptsTimelineMoveReceipt(action.task.id,action.task.version,action.end,saved);
+        } else {
+          await api<Card>(`${route}/dependencies`, { version: action.task.version, taskId: action.target, direction: action.direction, linked: action.linked }, "PUT");
+          acknowledged=true;
+        }
       } catch (error) {
         if (state !== scope) return;
         const code = error instanceof Error ? error.message : "";
@@ -1306,10 +1314,10 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         await loadPage(scope);
         if (state === scope && selected && scope.page?.role) await reloadCardWithEdits(scope, selected.id, changes);
       } catch {
-        if (state === scope) timeline.showMessage("Изменение сохранено. Обновите список задач, если карточка ещё не изменилась.");
+        if (state === scope) timeline.showMessage(!acknowledged?"Подтверждение переноса не получено. Обновите список задач перед повторным действием.":"Изменение сохранено. Обновите список задач, если карточка ещё не изменилась.");
         return;
       }
-      if (state === scope) timeline.showMessage(action.kind === "range" ? "Сроки сохранены." : action.linked ? "Связь создана." : "Связь удалена.");
+      if (state === scope) timeline.showMessage(!acknowledged?"Подтверждение переноса не получено. Проверьте обновлённое состояние таймлайна.":action.kind === "range" ? "Сроки сохранены." : action.linked ? "Связь создана." : "Связь удалена.");
     }, "Не удалось изменить таймлайн. Проверьте данные и повторите.", timeline.feedback);
     return acknowledged&&state===origin;
   }

@@ -10,7 +10,7 @@ export type TimelineTask = {
 };
 type Edge = { from: number; to: number; fromNumber: string; toNumber: string; fromTitle: string; toTitle: string };
 type TimelineResponse = { tasks: TimelineTask[]; edges: Edge[]; next: number | null; today: string; writable: boolean };
-export type TimelineAction = { kind: "range"; task: TimelineTask; start: string | null; end: string | null }
+export type TimelineAction = { kind: "range"; task: TimelineTask; start: string | null; end: string | null; sharedWholeMove?: true }
   | { kind: "dependency"; task: TimelineTask; target: number; direction: "blocks" | "blockedBy"; linked: boolean };
 type TimelineScope = { route: string; search: string; revision: string; selected?: number };
 type Range = { start: number; end: number };
@@ -134,12 +134,12 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
     commit(value,range) {
       if(!scope||scope.route!==value.scope.route||scope.search!==value.scope.search||currentTask(value.task.id)?.version!==value.task.version||!canEdit(value.task))return false;
       value.committing=true;
-      return perform({kind:"range",task:value.task,start:timelineISO(range.start),end:timelineISO(range.end)},false);
+      return perform({kind:"range",task:value.task,start:timelineISO(range.start),end:timelineISO(range.end),sharedWholeMove:true},false);
     },
     onStart(){scheduledActive=true;},
     onSettled(value,outcome){scheduledActive=false; if(outcome!=="reset"&&value.committing&&scope?.route===value.scope.route&&scope.search===value.scope.search){void fetchPage(false,true).then(()=>focusCard(value.task.id));}},
     scrollContainers(point) {const r=viewport.getBoundingClientRect();return point.x>=r.left&&point.x<=r.right&&point.y>=r.top&&point.y<=r.bottom?[viewport]:[];},
-    announce(phase,label) {moveLive.textContent=({grabbed:"Перенос срока:",target:"Новый срок:",cancelled:"Перенос отменён:",moved:"Срок сохранён:",failed:"Не удалось сохранить срок:"})[phase]+" "+label;}
+    announce(phase,label) {moveLive.textContent=({grabbed:"Перенос срока:",target:"Новый срок:",cancelled:"Перенос отменён:",moved:"Срок сохранён:",failed:"Подтверждение переноса срока не получено:"})[phase]+" "+label;}
   });
   function showMessage(text: string) { feedback.hidden = !text; feedback.textContent = text; }
   function jump(day: number) { origin = clamp(day, MIN, MAX - config().days + 1); viewport.scrollLeft = 0; draw(); }

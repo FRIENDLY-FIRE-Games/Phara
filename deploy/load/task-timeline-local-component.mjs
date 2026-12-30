@@ -19,7 +19,7 @@ async function open(touch=false,writable=true) {
     const fixture={tasks:[task(1,"2027-01-03","2027-01-05"),task(2,"2027-01-04","2027-01-06")],edges:[],next:null,today:"2027-01-03",writable};
     window.attempts=[];window.opens=[];window.accept=true;window.hold=false;
     window.timeline=TimelineFixture.setupTaskTimeline(async()=>structuredClone(fixture),id=>window.opens.push(id),async action=>{
-      window.attempts.push({kind:action.kind,version:action.task.version,start:action.start,end:action.end});
+      window.attempts.push({kind:action.kind,version:action.task.version,start:action.start,end:action.end,wholeMove:action.sharedWholeMove});
       if(window.hold)await new Promise(resolve=>window.release=resolve);
       if(!window.accept)return false;
       const target=fixture.tasks.find(t=>t.id===action.task.id);target.start=action.start;target.end=action.end;target.version++;return true;
@@ -45,7 +45,7 @@ try {
   await mouseBegin(p);await p.mouse.move(second.x+second.width/2,second.y+second.height/2,{steps:8});await target(p).waitFor({state:"hidden"});await p.mouse.up();await settled(p);assert.equal(await p.evaluate(()=>attempts.length),0);
   await p.evaluate(()=>{window.accept=false;});await mouseBegin(p);await p.mouse.up();await settled(p);assert.equal(await bar(p,1).getAttribute("data-start"),"2027-01-03");assert.equal(await p.evaluate(()=>attempts.length),1);
   await p.evaluate(()=>{window.accept=true;window.hold=true;});await mouseBegin(p);await p.mouse.up();await p.waitForFunction(()=>attempts.length===2&&!!window.release);assert.equal(await bar(p,1).getAttribute("data-start"),"2027-01-03");assert.equal(await preview(p).count(),1);await p.evaluate(()=>window.release());await settled(p);await p.waitForFunction(()=>document.querySelector('.timeline-bar[data-task-id="1"]')?.dataset.start==="2027-01-04");
-  assert.equal(await bar(p,1).getAttribute("data-start"),"2027-01-04");assert.equal(await bar(p,1).getAttribute("data-end"),"2027-01-06");assert.deepEqual(await p.evaluate(()=>attempts.at(-1)),{kind:"range",version:1,start:"2027-01-04",end:"2027-01-06"});
+  assert.equal(await bar(p,1).getAttribute("data-start"),"2027-01-04");assert.equal(await bar(p,1).getAttribute("data-end"),"2027-01-06");assert.deepEqual(await p.evaluate(()=>attempts.at(-1)),{kind:"range",version:1,start:"2027-01-04",end:"2027-01-06",wholeMove:true});
   await bar(p,1).locator(".timeline-bar-label").click();assert.equal(await p.evaluate(()=>opens.length),1);await context.close();
   const readonly=await open(false,false);const ro=await center(readonly.page);await readonly.page.mouse.move(ro.x,ro.y);await readonly.page.mouse.down();await readonly.page.mouse.move(ro.x+32,ro.y);await readonly.page.mouse.up();assert.equal(await preview(readonly.page).count(),0);assert.equal(await readonly.page.evaluate(()=>attempts.length),0);await readonly.context.close();
   const touch=await open(true,true),tp=touch.page,cdp=await touch.context.newCDPSession(tp),start=await center(tp);
