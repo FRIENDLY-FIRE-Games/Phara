@@ -22,6 +22,7 @@ import {type RankClient} from "./rank-client.js";
 import { setupTaskBoard, type BoardWorkflow, type BoardRankView, type BoardRankPage, type BoardCrossRankResult, type BoardRankTransport } from "./task-board.js";
 import { setupBoardCardFields, setupBoardFieldSettings, type BoardData, type BoardChange } from "./task-board-fields.js";
 import { setupTaskTimeline, type TimelineAction } from "./task-timeline.js";
+import { acceptsTimelineMoveReceipt } from "./task-timeline-receipt.js";
 import { taskAssignee, assigneeOptionLabel, taskStatusBadge, taskTypeIcon } from "./task-presentation.js";
 import { setupTaskBulk } from "./task-bulk.js";
 import { setupTaskDiscussion } from "./task-comments.js";
@@ -367,6 +368,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     links.setSpace(active&&!settingsOpen&&tabsVisible&&visibleViews.includes("links")&&page?.role?scope.id:undefined);
     const card=scope.card;if(copyAuthorized&&card&&page?.role==="editor")copy.render(`${scope.route}/${card.id}/copy`,{...card,values:cardFieldValues(card)});else copy.render();
   }
+  function configureBoardSettings(page:Page|undefined,busy:boolean){
+    boardSettings.configure(Boolean(page?.canManage),page?taskDefinitions(page):[],page?.board,busy);
+  }
   function render(commentId?: number) {
     const page = state?.page;
     const card = state?.card;
@@ -378,7 +382,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     workflow.setRoute(state && page?.canManage && page.code ? state.route + "/transitions" : undefined);
     fieldSettings(state && page?.canManage ? "/api/spaces/" + state.id + "/task-fields" : undefined,
       page ? taskDefinitions(page) : []);
-    boardSettings.configure(Boolean(page?.canManage), page ? taskDefinitions(page) : [], page?.board, Boolean(state?.busy));
+    configureBoardSettings(page,Boolean(state?.busy));
     if (!page?.canManage) settingsOpen = false;
     if (!settings.hidden && !page?.code) settingsOpen = true;
     taskAdmin.hidden = !settingsOpen;
@@ -827,6 +831,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const scope = state;
     if (!scope || scope.busy || (!allowBoardDraft && (inlineCreating || !boardFields.canLeave()))) return;
     taskRevision++;scope.busy = true;
+    configureBoardSettings(scope.page,true);
     bulk.setBusy(true);
     adminTab.disabled = true;
     tabs.setBusy(true);
@@ -882,6 +887,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     } finally {
       if (state === scope) {
         scope.busy = false;
+        // loadPage may have rendered dynamically generated board-field controls
+        // while busy. They are not members of the static `controls` array.
+        configureBoardSettings(scope.page,false);
         bulk.setBusy(false);
         adminTab.disabled = false;
         tabs.setBusy(inlineCreating||!boardFields.canLeave());
@@ -1281,14 +1289,23 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
 
   async function changeTimeline(action: TimelineAction) {
     const origin = state;
-    if (!origin || origin.busy || origin.page?.role !== "editor" || action.task.archived) return;
+    if (!origin || origin.busy || origin.page?.role !== "editor" || action.task.archived) return false;
     const selected = origin.card;
     const changes = selected && editing ? taskEdits(selected) : {};
+    let acknowledged=false;
     await run(async scope => {
       try {
         const route = `${scope.route}/${action.task.id}`;
-        if (action.kind === "range") await api<Card>(`${route}/timeline`, { version: action.task.version, start: action.start, end: action.end, clear: action.start === null && action.end === null }, "PUT");
-        else await api<Card>(`${route}/dependencies`, { version: action.task.version, taskId: action.target, direction: action.direction, linked: action.linked }, "PUT");
+        if (action.kind === "range") {
+          const saved=await api<Card>(`${route}/timeline`, { version: action.task.version, start: action.start, end: action.end, clear: action.start === null && action.end === null }, "PUT");
+          // Only the shared whole-range move necessarily changes the date range.
+          // The card receipt contains dueDate, not timelineStart. A mismatch
+          // is uncertain acknowledgement, not evidence that the write rolled back.
+          acknowledged=!action.sharedWholeMove||acceptsTimelineMoveReceipt(action.task.id,action.task.version,action.end,saved);
+        } else {
+          await api<Card>(`${route}/dependencies`, { version: action.task.version, taskId: action.target, direction: action.direction, linked: action.linked }, "PUT");
+          acknowledged=true;
+        }
       } catch (error) {
         if (state !== scope) return;
         const code = error instanceof Error ? error.message : "";
@@ -1304,11 +1321,12 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
         await loadPage(scope);
         if (state === scope && selected && scope.page?.role) await reloadCardWithEdits(scope, selected.id, changes);
       } catch {
-        if (state === scope) timeline.showMessage("Изменение сохранено. Обновите список задач, если карточка ещё не изменилась.");
+        if (state === scope) timeline.showMessage(!acknowledged?"Подтверждение переноса не получено. Обновите список задач перед повторным действием.":"Изменение сохранено. Обновите список задач, если карточка ещё не изменилась.");
         return;
       }
-      if (state === scope) timeline.showMessage(action.kind === "range" ? "Сроки сохранены." : action.linked ? "Связь создана." : "Связь удалена.");
+      if (state === scope) timeline.showMessage(!acknowledged?"Подтверждение переноса не получено. Проверьте обновлённое состояние таймлайна.":action.kind === "range" ? "Сроки сохранены." : action.linked ? "Связь создана." : "Связь удалена.");
     }, "Не удалось изменить таймлайн. Проверьте данные и повторите.", timeline.feedback);
+    return acknowledged&&state===origin;
   }
 
   function changeDependency(taskId: number, direction: DependencyDirection, linked: boolean) {

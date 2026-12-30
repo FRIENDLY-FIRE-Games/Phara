@@ -1,4 +1,5 @@
 import type { Request } from "./library.js";
+import { setupUniversalDrag } from "./universal-drag.js";
 
 type Transition = { from: number; to: number };
 type Policy = {
@@ -32,6 +33,51 @@ export function setupTaskWorkflow(api: Request, onSaved: () => void) {
   const archivePreview = document.querySelector<HTMLElement>("#task-archive-preview")!;
   const archiveFeedback = document.querySelector<HTMLElement>("#task-archive-message")!;
   let state: Scope | undefined;
+  type StatusDraftSource={scope:Scope;policy:Policy;row:HTMLLIElement;rows:HTMLLIElement[]};
+  type StatusDraftTarget={anchor:HTMLLIElement;side:"before"|"after"};
+  const live=document.createElement("span");live.dataset.universalDragLive="";live.setAttribute("role","status");live.setAttribute("aria-live","polite");statusList.append(live);
+  const draftRows=()=>Array.from(order.querySelectorAll<HTMLLIElement>(":scope > li.status-order-row"));
+  function validDraft(source:StatusDraftSource){
+    const rows=draftRows();return state===source.scope&&state.policy===source.policy&&!state.busy&&panel.open&&!panel.hidden&&!form.hidden&&source.row.parentElement===order&&rows.length===source.rows.length&&rows.every((row,index)=>row===source.rows[index]);
+  }
+  function placement(source:StatusDraftSource,anchor:HTMLLIElement,side:StatusDraftTarget["side"]){
+    if(!validDraft(source)||anchor.parentElement!==order||anchor===source.row)return false;
+    const from=source.rows.indexOf(source.row),to=source.rows.indexOf(anchor)+(side==="after"?1:0);
+    return to!==from&&to!==from+1;
+  }
+  const statusDrag=setupUniversalDrag<StatusDraftSource,StatusDraftTarget>({
+    source(element){
+      const row=element.closest<HTMLLIElement>("li.status-order-row"),scope=state;
+      if(!row||row.parentElement!==order||!scope?.policy||scope.busy||!panel.open||panel.hidden||form.hidden||draftRows().length<2)return;
+      const input=row.querySelector<HTMLInputElement>("input");if(!input)return;
+      return {element:row,label:input.value,value:{scope,policy:scope.policy,row,rows:draftRows()}};
+    },
+    target(source,point,hit){
+      if(!validDraft(source)||!hit||!order.contains(hit))return;
+      const list=order.getBoundingClientRect();if(point.x<list.left||point.x>list.right||point.y<list.top||point.y>list.bottom)return;
+      // Gaps in the ordered list also resolve to the adjacent real row boundary.
+      const anchor=hit.closest<HTMLLIElement>("li.status-order-row")??source.rows.find(row=>{const r=row.getBoundingClientRect();return point.y<=r.bottom;})??source.rows.at(-1);
+      if(!anchor)return;
+      const r=anchor.getBoundingClientRect(),side=point.y<r.top+r.height/2?"before":"after";
+      if(!placement(source,anchor,side))return;
+      const left=Math.max(0,r.left,list.left),right=Math.min(innerWidth,r.right,list.right),edge=side==="before"?r.top:r.bottom;
+      if(right<=left||edge<0||edge>innerHeight)return;
+      return {value:{anchor,side},key:anchor.dataset.id+":"+side,kind:"line",rect:{left,top:edge-1,width:right-left,height:2}};
+    },
+    commit(source,target){
+      if(!placement(source,target.anchor,target.side))return false;
+      // This is an editable draft, not a workflow mutation. Only the existing
+      // explicit whole-policy Save sends its version and all fields to server.
+      if(target.side==="before")target.anchor.before(source.row);else target.anchor.after(source.row);
+      source.scope.dirty=true;updateOrderButtons();return true;
+    },
+    scrollContainers(_point,hit){
+      if(!hit||!panel.contains(hit))return [];
+      const result:HTMLElement[]=[];for(let el=order.parentElement;el;el=el.parentElement){if(el.scrollHeight>el.clientHeight&&/auto|scroll/.test(getComputedStyle(el).overflowY))result.push(el);}
+      if(document.scrollingElement instanceof HTMLElement&&!result.includes(document.scrollingElement))result.push(document.scrollingElement);return result;
+    },
+    announce(phase,label){live.textContent=({grabbed:"Перенос статуса:",target:"Место в черновике:",cancelled:"Перенос отменён:",moved:"Порядок изменён в черновике. Сохраните настройки:",failed:"Не удалось изменить черновик:"})[phase]+" "+label;}
+  });
 
   function renderArchive(policy: Policy, selected = archiveSource.value, target = replacement.value) {
     archivePanel.hidden = policy.statuses.length < 2;
@@ -52,6 +98,7 @@ export function setupTaskWorkflow(api: Request, onSaved: () => void) {
   function updateOrderButtons() {
     const rows = [...order.children];
     for (const [index, row] of rows.entries()) {
+      const number=row.querySelector<HTMLElement>(".status-order-number");if(number)number.textContent=String(index+1);
       const buttons = row.querySelectorAll<HTMLButtonElement>("button");
       buttons[0].disabled = index === 0;
       buttons[1].disabled = index === rows.length - 1;
@@ -59,9 +106,11 @@ export function setupTaskWorkflow(api: Request, onSaved: () => void) {
   }
 
   function renderStatusList(policy: Policy) {
+    statusDrag.reset();
     order.replaceChildren(...policy.statuses.map(status => {
       const row = document.createElement("li");
-      row.dataset.id = String(status.id);
+      row.dataset.id = String(status.id);row.className="status-order-row";
+      const number=document.createElement("span");number.className="status-order-number";number.setAttribute("aria-hidden","true");
       const input = document.createElement("input");
       input.value = status.name;
       input.required = true;
@@ -77,6 +126,8 @@ export function setupTaskWorkflow(api: Request, onSaved: () => void) {
         button.title = label;
         button.textContent = direction === "up" ? "↑" : "↓";
         button.addEventListener("click", () => {
+          if(!state||state.busy||row.parentElement!==order)return;
+          statusDrag.reset();
           if (direction === "up") row.previousElementSibling?.before(row);
           else row.nextElementSibling?.after(row);
           if (state) state.dirty = true;
@@ -86,7 +137,8 @@ export function setupTaskWorkflow(api: Request, onSaved: () => void) {
         });
         controls.append(button);
       }
-      row.append(input, controls);
+      row.append(number,input, controls);
+      row.addEventListener("dragstart",event=>event.preventDefault());
       return row;
     }));
     updateOrderButtons();
@@ -143,6 +195,7 @@ export function setupTaskWorkflow(api: Request, onSaved: () => void) {
   }
 
   function setBusy(scope: Scope, busy: boolean) {
+    if(busy)statusDrag.reset();
     scope.busy = busy;
     archiveForm.inert = busy;
     statusList.inert = busy;
@@ -155,7 +208,8 @@ export function setupTaskWorkflow(api: Request, onSaved: () => void) {
 
   panel.addEventListener("toggle", async () => {
     const scope = state;
-    if (!panel.open || !scope || scope.busy) return;
+    if(!panel.open){statusDrag.reset();return;}
+    if (!scope || scope.busy) return;
     setBusy(scope, true);
     feedback.textContent = "Загружаем настройки статусов…";
     try {
@@ -305,6 +359,7 @@ export function setupTaskWorkflow(api: Request, onSaved: () => void) {
     canLeave: () => !state || (!state.busy && !state.dirty),
     setRoute(route?: string) {
       if (route === state?.route) return;
+      statusDrag.reset();
       state = route ? { route, busy: false, dirty: false } : undefined;
       panel.hidden = !route;
       panel.open = false;

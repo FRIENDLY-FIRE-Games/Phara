@@ -6,7 +6,7 @@ export type DragTarget<T> = {
   kind: "line" | "container"; expand?: () => void;
 };
 export type DragAdapter<S, T> = {
-  source(element: Element): DragSource<S> | undefined;
+  source(element: Element, point: DragPoint): DragSource<S> | undefined;
   target(source: S, point: DragPoint, element: Element | null): DragTarget<T> | undefined;
   commit(source: S, target: T): boolean | Promise<boolean>;
   scrollContainers?(point: DragPoint, element: Element | null): HTMLElement[];
@@ -39,7 +39,7 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
   const announce = (phase: Parameters<NonNullable<DragAdapter<S,T>["announce"]>>[0], g: Gesture<S,T>) => adapter.announce?.(phase,g.source.label);
   function arm(element: EventTarget | null, position: DragPoint, id: number, touch: boolean) {
     if (gesture || activeOwner || !(element instanceof Element) || element.closest(interactive)) return;
-    const source=adapter.source(element);
+    const source=adapter.source(element,position);
     if (!source || !source.element.isConnected) return;
     const g: Gesture<S,T> = {source,start:position,point:position,id,touch,phase:"pressed"};
     gesture=g;activeOwner=owner;

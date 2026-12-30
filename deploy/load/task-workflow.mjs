@@ -279,11 +279,40 @@ try {
   const taskPage=await (await owner.request.get(origin+"/api/spaces/1/tasks")).json();
   const estimate=taskPage.numberFields.find(field=>field.name==="Legacy estimate");assert.ok(estimate);
   await owner.locator("#task-admin-tab").click();
+  // Reorder only the unsaved workflow draft; the actual policy changes solely
+  // on the existing explicit versioned whole-policy Save.
+  const policyURL=origin+"/api/spaces/1/tasks/transitions";
+  const originalPolicy=await (await owner.request.get(policyURL)).json();
+  assert.ok(originalPolicy.statuses.length>=2);
+  await owner.locator("#task-workflow > summary").click();
+  const statusRows=owner.locator("#task-status-order > li"),statusIDs=()=>statusRows.evaluateAll(rows=>rows.map(row=>Number(row.dataset.id)));
+  await statusRows.first().waitFor();await owner.locator("#task-workflow-form button[type=submit]").waitFor();
+  const originalIDs=originalPolicy.statuses.map(status=>status.id);assert.deepEqual(await statusIDs(),originalIDs);
+  const firstStatus=owner.locator(`#task-status-order > li[data-id="${originalIDs[0]}"]`),secondStatus=owner.locator(`#task-status-order > li[data-id="${originalIDs[1]}"]`);
+  await firstStatus.scrollIntoViewIfNeeded();const firstBox=await firstStatus.boundingBox(),secondBox=await secondStatus.boundingBox(),labelBox=await firstStatus.locator(".status-order-number").boundingBox();assert.ok(firstBox&&secondBox&&labelBox);
+  let policyWrites=0;owner.on("request",r=>{if(r.url()===policyURL&&r.method()==="PUT")policyWrites++;});
+  async function draftDrag(){await owner.mouse.move(labelBox.x+labelBox.width/2,labelBox.y+labelBox.height/2);await owner.mouse.down();await owner.mouse.move(secondBox.x+secondBox.width/2,secondBox.y+secondBox.height-2,{steps:10});await owner.locator("[data-drag-preview].status-order-row").waitFor();await owner.locator('[data-drag-indicator="line"]:not([hidden])').waitFor();}
+  await draftDrag();const line=await owner.locator('[data-drag-indicator="line"]').boundingBox();assert.ok(line&&line.height<=2.1&&line.width>20);assert.equal(await owner.locator('[data-drag-indicator="container"]').count(),0);
+  assert.deepEqual(await firstStatus.evaluate(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};}),firstBox);assert.deepEqual(await secondStatus.boundingBox(),secondBox);assert.deepEqual(await statusIDs(),originalIDs);
+  await owner.keyboard.press("Escape");await owner.mouse.up();await owner.locator("[data-drag-preview].status-order-row").waitFor({state:"detached"});assert.deepEqual(await statusIDs(),originalIDs);assert.equal(policyWrites,0);
+  await draftDrag();await owner.mouse.up();await owner.locator("[data-drag-preview].status-order-row").waitFor({state:"detached"});const reordered=[originalIDs[1],originalIDs[0],...originalIDs.slice(2)];assert.deepEqual(await statusIDs(),reordered);assert.equal(policyWrites,0);
+  const notSaved=await (await owner.request.get(policyURL)).json();assert.equal(notSaved.version,originalPolicy.version);assert.deepEqual(notSaved.statuses,originalPolicy.statuses);
+  const [policySaved]=await Promise.all([owner.waitForResponse(r=>r.url()===policyURL&&r.request().method()==="PUT"),owner.locator("#task-workflow-form button[type=submit]").click()]);assert.ok(policySaved.ok());assert.deepEqual((await policySaved.json()).statuses.map(status=>status.id),reordered);
+  await owner.waitForFunction(()=>!document.querySelector("#task-admin-tab").disabled);assert.deepEqual((await (await owner.request.get(policyURL)).json()).statuses.map(status=>status.id),reordered);assert.equal(policyWrites,1);
+  // Restore fixture order through its existing accessible up button and Save.
+  await firstStatus.locator("button").first().focus();await owner.keyboard.press("Enter");assert.deepEqual(await statusIDs(),originalIDs);assert.equal(policyWrites,1);
+  const [policyRestored]=await Promise.all([owner.waitForResponse(r=>r.url()===policyURL&&r.request().method()==="PUT"),owner.locator("#task-workflow-form button[type=submit]").click()]);assert.ok(policyRestored.ok());assert.deepEqual((await policyRestored.json()).statuses.map(status=>status.id),originalIDs);
+  await owner.waitForFunction(()=>!document.querySelector("#task-admin-tab").disabled);assert.equal(policyWrites,2);assert.equal(await r.locator("#task-workflow").isVisible(),false);
+  await owner.locator("#task-workflow > summary").click();
+  console.log("PASS workflow status draft drag, thin insertion line, cancellation, explicit versioned Save and keyboard fallback");
   await owner.locator("#task-board-field-settings summary").click();
   await owner.locator('#task-board-field-settings input[value="field:'+estimate.id+'"]').check();
   await owner.locator('#task-board-field-settings input[value="status"]').check();
   const [layoutSaved]=await Promise.all([owner.waitForResponse(response=>response.url()===layoutRoute&&response.request().method()==="PUT"),owner.locator("#task-board-field-settings button[type=submit]").click()]);
   assert.ok(layoutSaved.ok());const newLayout=await layoutSaved.json();assert.ok(newLayout.fields.includes("field:"+estimate.id));
+  await owner.waitForFunction(()=>!document.querySelector("#task-admin-tab").disabled);
+  assert.ok(await owner.locator('#task-board-field-settings input[value="field:'+estimate.id+'"]').isEnabled(),"confirmed settings save must re-enable dynamic fields after the busy render");
+  assert.ok(await owner.locator("#task-board-field-settings button[type=submit]").isEnabled());
   await a.locator("#task-card-back").click();
   await a.locator("#task-refresh").click();
   await a.locator('[data-task-layout="board"]').click();
