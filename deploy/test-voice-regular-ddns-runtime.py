@@ -15,10 +15,10 @@ class Marker:
  def unlink(self):del self.markers[self.name]
 class Runtime(unittest.TestCase):
  def setUp(self):
-  self.old={'release':'a'*64,'image':'sha256:'+'b'*64,'messenger':'9'*64,'messengerMounts':[], 'anchors':{s:{'id':str(i)*64,'image':'sha256:'+'a'*64,'mounts':[],'networks':['phara_default'],'ports':{}} for i,s in enumerate(sorted(c.ANCHORS),1)}}
+  self.old={'release':'a'*64,'image':'sha256:'+'b'*64,'messenger':'9'*64,'messengerMounts':[],'schema':{'workspace':71,'messenger':9}, 'anchors':{s:{'id':str(i)*64,'image':'sha256:'+'a'*64,'mounts':[],'networks':['phara_default'],'ports':{}} for i,s in enumerate(sorted(c.ANCHORS),1)}}
   c.parse_enabled_marker(canonical(self.old));self.markers={'enabled':canonical(self.old)};self.m=MagicMock();m=self.m
   self.plan={'siteHost':'fixture.invalid','beforeIPv4':'8.8.8.8','afterIPv4':'1.1.1.1','beforeYAMLSHA':'a'*64,'afterYAMLSHA':'b'*64,'beforeConfigSHA':'c'*64,'afterConfigSHA':'d'*64}
-  m.need.side_effect=need;m.canonical.side_effect=canonical;m.strict.side_effect=json.loads;m.old_contract.side_effect=c.parse_enabled_marker
+  m.same_schema.side_effect=lambda old:old['schema'];m.need.side_effect=need;m.canonical.side_effect=canonical;m.strict.side_effect=json.loads;m.old_contract.side_effect=c.parse_enabled_marker
   m.markers.side_effect=lambda:list(self.markers);m.marker.side_effect=lambda n:Marker(self.markers,n);m.name.side_effect=lambda n:n;m.exists.side_effect=lambda n:n in self.markers
   m.smallfile.side_effect=lambda p,mode:self.markers[p.name];m.create.side_effect=lambda p,raw:self.markers.__setitem__(p.name,raw)
   m.replace_tx.side_effect=lambda a,b:self.markers.__setitem__('transition',canonical(b));m.move_marker.side_effect=lambda a,b,raw:self.markers.__setitem__(b,self.markers.pop(a))
@@ -36,7 +36,7 @@ class Runtime(unittest.TestCase):
   with self.assertRaises(ValueError):r.prepare(self.m,self.plan)
   self.assertEqual(self.markers,{'enabled':canonical(self.old)});self.m.halt.assert_not_called();self.m.create.assert_not_called()
  def test_same_release_preserves_legacy_enabled_shape(self):
-  r.prepare(self.m,self.plan);self.assertEqual(list(self.markers),['transition']);tx=json.loads(self.markers['transition']);self.assertEqual(tx['schema'],{'workspace':69,'messenger':9});self.assertTrue(tx['sources'])
+  r.prepare(self.m,self.plan);self.assertEqual(list(self.markers),['transition']);tx=json.loads(self.markers['transition']);self.assertEqual(tx['schema'],{'workspace':71,'messenger':9});self.assertTrue(tx['sources'])
   self.assertEqual([x.args for x in self.m.halt.call_args_list],[('8'*64,'messenger'),('6'*64,'livekit')]);r.resume(self.m,self.plan)
   self.assertEqual(self.markers,{'enabled':canonical(self.old)});c.parse_enabled_marker(self.markers['enabled']);self.m.recreate.assert_called_once_with(self.old['release'],True)
  def test_source_drift_refuses_resume(self):

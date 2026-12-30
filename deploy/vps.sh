@@ -23,7 +23,7 @@ flock -n 9
 source "$stage/deploy/messenger-vps.sh"
 managed_regular_voice=false
 if [[ -f .voice-regular.enabled && ! -L .voice-regular.enabled && -d .voice-regular-managed && ! -L .voice-regular-managed && -f .voice-regular-managed/config.json && ! -L .voice-regular-managed/config.json && -f .voice-regular-managed/regular-direct.env && ! -L .voice-regular-managed/regular-direct.env ]]; then
-  for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback .voice-regular.transition .voice-regular.rollback; do
+  for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback .voice-regular.transition .voice-regular.rollback .schema-maintenance.transition .schema-maintenance.recovery; do
     [[ ! -e "$marker" && ! -L "$marker" ]] || messenger_fail 'Voice maintenance is incomplete; recover before updating.'
   done
   [[ -f "$stage/deploy/voice-regular-managed-executor.py" && ! -L "$stage/deploy/voice-regular-managed-executor.py" && -f "$stage/deploy/voice-regular-managed-contract.py" && ! -L "$stage/deploy/voice-regular-managed-contract.py" && -f "$stage/compose.voice-regular-direct.yaml" && ! -L "$stage/compose.voice-regular-direct.yaml" ]] || messenger_fail 'Managed voice release assets are missing.'
@@ -134,24 +134,28 @@ if [[ ! -f deploy/Caddyfile ]]; then
   install -D -m 0644 "$stage/deploy/Caddyfile" deploy/Caddyfile
 fi
 
-# M069 is an explicit, operator-approved maintenance transition. The verified
+# Numbered schema changes are explicit, operator-approved maintenance. The verified
 # normal release may reuse an already migrated database, never initiate it after
 # stopping healthy writers. Missing, partial, future or unreadable ledgers deny.
-workspace_m069_ready_for_ordinary_release() {
-  local exact
+workspace_schema_ready_for_ordinary_release() {
+  local exact query
+  [[ -f "$stage/deploy/release-schema-gate.py" && ! -L "$stage/deploy/release-schema-gate.py" ]] || return 1
+  query=$(python3 -B -I "$stage/deploy/release-schema-gate.py" workspace-sql) || return 1
   exact=$("${release[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000' postgres \
-    psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara -d phara -c \
-    "SELECT current_database()='phara' AND current_user='phara' AND session_user='phara' AND (SELECT array_agg(version ORDER BY version)=ARRAY(SELECT generate_series(1,69)) FROM public.phara_schema_migrations)" </dev/null 2>/dev/null) || return 1
+    psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara -d phara -c "$query" </dev/null 2>/dev/null) || return 1
   [[ "$exact" == t ]]
 }
-require_workspace_m069_pre_stop() {
-  workspace_m069_ready_for_ordinary_release || messenger_fail 'Ordinary deployment requires exact workspace M069; complete separately approved maintenance before stopping writers.'
+require_workspace_schema_pre_stop() {
+  local label
+  label=$(python3 -B -I "$stage/deploy/release-schema-gate.py" workspace-label) || messenger_fail 'Missing reviewed workspace schema pin.'
+  [[ "$label" =~ ^M[0-9]{3,4}$ ]] || messenger_fail 'Invalid reviewed workspace schema pin.'
+  workspace_schema_ready_for_ordinary_release || messenger_fail "Ordinary deployment requires exact workspace $label; complete separately approved maintenance before stopping writers."
 }
 
 if [[ "$MESSENGER_MODE" == enabled ]]; then
   "${release[@]}" up -d --wait --wait-timeout 120 --no-recreate postgres messenger-postgres
   messenger_scope_check "${release[@]}"
-  require_workspace_m069_pre_stop
+  require_workspace_schema_pre_stop
   messenger_backup_run status || messenger_fail 'Verify a fresh encrypted messenger backup before updating the service.'
   if [[ "$managed_regular_voice" == true ]]; then
     trap managed_voice_exit EXIT
@@ -166,7 +170,7 @@ if [[ "$MESSENGER_MODE" == enabled ]]; then
   messenger_public_health enabled
 else
   "${release[@]}" up -d --wait --wait-timeout 120 --no-recreate postgres
-  require_workspace_m069_pre_stop
+  require_workspace_schema_pre_stop
   previous_app=$("${release[@]}" ps --all --quiet app)
   if [[ -n "$previous_app" ]]; then
     docker inspect --format 'Previous application image: {{.Config.Image}}' "$previous_app"

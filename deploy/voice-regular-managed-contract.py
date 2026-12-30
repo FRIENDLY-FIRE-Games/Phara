@@ -88,6 +88,7 @@ class Enabled:
     messenger: str
     messenger_mounts: tuple
     anchors: tuple
+    schema: tuple
 
 
 def parse_enabled_marker(raw):
@@ -98,7 +99,11 @@ def parse_enabled_marker(raw):
     executor under the same deployment lock.
     """
     r = _decode(raw)
-    require(set(r) == {"release", "image", "messenger", "messengerMounts", "anchors"})
+    base = {"release", "image", "messenger", "messengerMounts", "anchors"}
+    require(set(r) in (base, base | {"schema"}))
+    pin = r.get("schema", {"workspace": 69, "messenger": 9})
+    require(type(pin) is dict and set(pin) == {"workspace", "messenger"} and
+            all(type(n) is int and 1 <= n <= 1024 for n in pin.values()))
     require(_id(r["release"], RELEASE) and _id(r["image"], IMAGE) and _id(r["messenger"], ID))
     anchors = r["anchors"]
     require(type(anchors) is dict and set(anchors) == ANCHORS)
@@ -126,7 +131,7 @@ def parse_enabled_marker(raw):
         bindings = tuple((target, tuple(sorted((entry["HostIp"], entry["HostPort"]) for entry in values))) for target, values in sorted(ports.items()))
         result.append(Anchor(service, a["id"], a["image"], _mounts(a["mounts"]), tuple(networks), bindings))
     require(len({a.container for a in result} | {r["messenger"]}) == len(result) + 1)
-    return Enabled(r["release"], r["image"], r["messenger"], _mounts(r["messengerMounts"]), tuple(result))
+    return Enabled(r["release"], r["image"], r["messenger"], _mounts(r["messengerMounts"]), tuple(result), tuple(sorted(pin.items())))
 
 
 class Phase(str, Enum):
