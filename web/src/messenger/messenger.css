@@ -112,7 +112,7 @@ button.messenger-quiet:hover{background:var(--raised);}
 .messenger-chat-empty{pointer-events:none;text-align:center;padding:1rem;color:var(--muted);}
 .messenger-chat-note:not(:empty){font-size:.8rem;color:var(--muted);padding:.25rem .8rem;}
 .messenger-new-messages{align-self:center;border:0;background:var(--accent-soft);color:var(--accent-hover);font-size:.82rem;padding:.34rem .72rem;border-radius:1rem;margin:.3rem;}
-.messenger-compose-host{flex:none;padding:.35rem clamp(.55rem,2.2vw,1.8rem) .6rem;}
+.messenger-compose-host{flex:none;padding:.25rem clamp(.55rem,2.2vw,1.8rem) .4rem;}
 .messenger-composer{border:1px solid var(--edge);border-radius:.4rem;background:var(--surface);min-width:0;}
 .messenger-compose-footer{display:flex;align-items:center;justify-content:space-between;gap:.25rem .4rem;flex-wrap:wrap;padding:.18rem .45rem;border-top:1px solid var(--edge);}
 .messenger-compose-toolbar{min-width:0;flex:1;}.messenger-compose-send-actions{display:flex;align-items:center;gap:.3rem;margin-inline-start:auto;flex:0 0 auto;max-width:100%;}.messenger-compose-emoji{padding:0;}

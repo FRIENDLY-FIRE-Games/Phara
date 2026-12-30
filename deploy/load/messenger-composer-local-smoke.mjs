@@ -1,6 +1,6 @@
 // Actual compiled Messenger with only synthetic API/WS, no host ports or user data.
 import assert from "node:assert/strict";
-import {readFile,mkdir} from "node:fs/promises";
+import {readFile,mkdir,writeFile} from "node:fs/promises";
 import {resolve,extname,join} from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {chromium} from "playwright-core";
@@ -47,8 +47,8 @@ try {
  await page.waitForFunction(()=>document.querySelector(".messenger-message-editor")?.getAttribute("contenteditable")==="true");await clip.waitFor();
  async function geometry(label,maxHeight){
   assert.equal(await composer.locator('input[type="checkbox"],.messenger-compose-actions,[data-format="mentionPerson"]').count(),0);assert.equal(await composer.locator(".messenger-compose-send-actions .messenger-compose-count").count(),1);assert.equal(await clip.evaluate(el=>el.nextElementSibling?.classList.contains("messenger-compose-emoji")),true);
-  const size=await composer.boundingBox(),a=await clip.boundingBox(),b=await emoji.boundingBox(),c=await send.boundingBox();assert.ok(size&&a&&b&&c&&size.height<=maxHeight,`${label} composer height ${size?.height}`);assert.ok(a.x+a.width<=b.x&&b.x+b.width<=c.x&&Math.abs(a.y+a.height/2-b.y-b.height/2)<3);assert.ok(a.x>=size.x&&c.x+c.width<=size.x+size.width+1);assert.ok(await composer.evaluate(el=>el.scrollWidth<=el.clientWidth+2));assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
-  const footer=await composer.locator(".messenger-compose-footer").boundingBox();assert.ok(footer&&footer.y+footer.height<=size.y+size.height+1);const screenshot=await composer.screenshot();if(process.env.PHARA_COMPOSER_SCREENSHOT_DIR){await mkdir(process.env.PHARA_COMPOSER_SCREENSHOT_DIR,{recursive:true});await composer.screenshot({path:join(process.env.PHARA_COMPOSER_SCREENSHOT_DIR,label+".png")});}console.log(`${label}: composer ${size.width}x${size.height}, footer ${footer.height}, sha256 ${createHash("sha256").update(screenshot).digest("hex")}`);
+  const size=await composer.boundingBox(),a=await clip.boundingBox(),b=await emoji.boundingBox(),c=await send.boundingBox(),footer=await composer.locator(".messenger-compose-footer").boundingBox();const screenshot=await composer.screenshot();if(process.env.PHARA_COMPOSER_SCREENSHOT_DIR){await mkdir(process.env.PHARA_COMPOSER_SCREENSHOT_DIR,{recursive:true});await writeFile(join(process.env.PHARA_COMPOSER_SCREENSHOT_DIR,label+".png"),screenshot);}console.log(`${label}: composer ${size?.width}x${size?.height}, footer ${footer?.height}, sha256 ${createHash("sha256").update(screenshot).digest("hex")}`);
+  assert.ok(size&&a&&b&&c&&size.height<=maxHeight,`${label} composer height ${size?.height}`);assert.ok(a.x+a.width<=b.x&&b.x+b.width<=c.x&&Math.abs(a.y+a.height/2-b.y-b.height/2)<3);assert.ok(a.x>=size.x&&c.x+c.width<=size.x+size.width+1);assert.ok(await composer.evaluate(el=>el.scrollWidth<=el.clientWidth+2));assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));assert.ok(footer&&footer.y+footer.height<=size.y+size.height+1);
  }
  await geometry("desktop",105);
  const settingModal=page.locator("#live-personal-settings");async function settings(){await page.locator("#personal-settings-button").click();await settingModal.waitFor();const chat=settingModal.locator('[data-section="chat"]');if(!await chat.isVisible())await settingModal.locator(".personal-settings-back").click();await chat.click();await settingModal.locator("#chat-enter-send").waitFor();return settingModal.locator("#chat-enter-send");}
