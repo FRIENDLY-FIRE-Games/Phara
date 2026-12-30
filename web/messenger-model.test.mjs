@@ -38,3 +38,20 @@ test("untouched protocol buckets remain flat, renamed categories preserve conten
  assert.equal(group.id,"legacy-default-text");assert.deepEqual(group.channelIds,["a"]);assert.equal(group.collapsed,true);assert.equal(isUngrouped(group),false);
  assert.equal(ungroupedDestination(r,"text"),"default-text");assert.ok(r.categories.filter(isUngrouped).every(c=>["default-text","default-voice"].includes(c.id)));
 });
+const {participantProfileTarget,renderParticipantRow}=await compiled("src/messenger/participant-row.ts");
+test("participant profile rows require current verified capability, membership and exact channel authority",()=>{
+ const rendered=channel("channel-a","text"),member={accountId:8,displayName:"Colleague",handle:"colleague"};
+ const current={...rendered},latest={...member,displayName:"Updated colleague"};
+ assert.equal(participantProfileTarget(rendered,current,"members",[latest],8,true),latest);
+ for(const c of [undefined,{...current,id:"channel-b"},{...current,version:2},{...current,member:false},{...current,canManage:false}])assert.equal(participantProfileTarget(rendered,c,"members",[member],8,true),undefined);
+ for(const [mode,people,id,available] of [["info",[member],8,true],["members",undefined,8,true],["members",[],8,true],["members",[member],8,false],["members",[member],0,true],["members",[member],"8",true]])assert.equal(participantProfileTarget(rendered,current,mode,people,id,available),undefined);
+});
+test("participant row uses native button only when action exists, complete text and no detached activation",()=>{
+ class Element {constructor(tag){this.tagName=tag.toUpperCase();this.dataset={};this.children=[];this.attrs={};this.listeners={};this.isConnected=false;}append(...nodes){this.children.push(...nodes);}setAttribute(key,value){this.attrs[key]=value;}addEventListener(key,fn){this.listeners[key]=fn;}}
+ class Button extends Element {constructor(){super("button");}}
+ const oldDocument=globalThis.document,oldButton=globalThis.HTMLButtonElement;
+ try{globalThis.document={createElement:tag=>tag==="button"?new Button():new Element(tag)};globalThis.HTMLButtonElement=Button;const image=new Element("span"),person={accountId:8,displayName:"Administrator "+"A".repeat(80),handle:"long_tag"};let opened=0;
+ const row=renderParticipantRow(person,image,()=>opened++);assert.equal(row.tagName,"BUTTON");assert.equal(row.type,"button");assert.equal(row.children.length,2);assert.equal(row.children[0],image);assert.equal(row.children[1].children[0].textContent,person.displayName);assert.equal(row.children[1].children[1].textContent,"@long_tag");assert.ok(row.attrs["aria-label"].includes(person.displayName));assert.ok(row.attrs["aria-label"].includes("@long_tag"));assert.equal(row.dataset.memberId,"8");row.listeners.click();assert.equal(opened,0);row.isConnected=true;row.listeners.click();assert.equal(opened,1);
+ const plain=renderParticipantRow({...person,handle:""},image);assert.equal(plain.tagName,"DIV");assert.equal(plain.children[1].children.length,1);assert.equal(plain.listeners.click,undefined);assert.equal(plain.attrs["aria-label"],undefined);
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;if(oldButton===undefined)delete globalThis.HTMLButtonElement;else globalThis.HTMLButtonElement=oldButton;}
+});
