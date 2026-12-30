@@ -284,12 +284,16 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
 }
 .header-profile { position: relative; }
 .profile-toggle { border-radius: 50%; }
-.profile-menu {
-  position: absolute; z-index: 20; inset: calc(100% + .5rem) 0 auto auto;
-  inline-size: min(17rem, calc(100vw - 1.5rem)); padding: .4rem;
-  border: 1px solid var(--edge); border-radius: .5rem; background: var(--surface);
+.profile-menu#profile-menu {
+  position: fixed; inset: auto; margin: 0;
+  inline-size: min(17rem, calc(100vw - 1rem)); max-inline-size: calc(100vw - 1rem); max-block-size: calc(100dvh - 1rem); padding: .4rem; overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--edge); border-radius: .5rem; background: var(--surface); color: var(--ink);
   box-shadow: 0 10px 24px #0006;
 }
+/* Native modal hit testing does not prevent document-level wheel scrolling. */
+html:has(#profile-menu[open]) { overflow: hidden; }
+html:has(#profile-menu[open][data-keep-gutter]) { scrollbar-gutter: stable; }
+.profile-menu#profile-menu::backdrop { background: transparent; touch-action: none; }
 .profile-menu-identity { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:.65rem; padding:.6rem .65rem .75rem; border-block-end:1px solid var(--edge); margin-block-end:.3rem; }
 .profile-menu-identity .avatar { inline-size:2.6rem; block-size:2.6rem; }
 .profile-menu-name { display:grid; gap:.2rem; min-inline-size:0; overflow-wrap:anywhere; }
