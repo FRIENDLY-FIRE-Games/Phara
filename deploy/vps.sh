@@ -33,6 +33,8 @@ else
 fi
 messenger_mode
 messenger_validate_stage "$stage"
+WORKSPACE_SERVICE=$(python3 -B -I "$stage/deploy/workspace-postgres-topology.py" "$PWD" "$stage") || messenger_fail 'Workspace cluster selector refused.'
+[[ "$WORKSPACE_SERVICE" == postgres || "$WORKSPACE_SERVICE" == workspace-postgres ]] || messenger_fail 'Invalid workspace cluster selector.'
 if [[ "$managed_regular_voice" == true && "$MESSENGER_MODE" != enabled ]]; then
   messenger_fail 'Managed voice requires the existing enabled Messenger topology.'
 fi
@@ -56,7 +58,7 @@ fi
 compose=(docker compose --project-name phara --project-directory "$PWD" --env-file .env)
 release=("${compose[@]}" --file "$stage/compose.yaml")
 export PHARA_IMAGE="phara:$commit"
-dependencies=(postgres caddy)
+dependencies=("$WORKSPACE_SERVICE" caddy)
 if [[ "$MESSENGER_MODE" == enabled ]]; then
   messenger_compose_setup
   messenger_check_files "$stage"
@@ -141,7 +143,7 @@ workspace_schema_ready_for_ordinary_release() {
   local exact query
   [[ -f "$stage/deploy/release-schema-gate.py" && ! -L "$stage/deploy/release-schema-gate.py" ]] || return 1
   query=$(python3 -B -I "$stage/deploy/release-schema-gate.py" workspace-sql) || return 1
-  exact=$("${release[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000' postgres \
+  exact=$("${release[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000' "$WORKSPACE_SERVICE" \
     psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara -d phara -c "$query" </dev/null 2>/dev/null) || return 1
   [[ "$exact" == t ]]
 }
@@ -153,7 +155,7 @@ require_workspace_schema_pre_stop() {
 }
 
 if [[ "$MESSENGER_MODE" == enabled ]]; then
-  "${release[@]}" up -d --wait --wait-timeout 120 --no-recreate postgres messenger-postgres
+  "${release[@]}" up -d --wait --wait-timeout 120 --no-recreate "$WORKSPACE_SERVICE" messenger-postgres
   messenger_scope_check "${release[@]}"
   require_workspace_schema_pre_stop
   messenger_backup_run status || messenger_fail 'Verify a fresh encrypted messenger backup before updating the service.'
@@ -169,7 +171,7 @@ if [[ "$MESSENGER_MODE" == enabled ]]; then
   "${release[@]}" up -d --wait --wait-timeout 60 --no-deps --no-recreate caddy
   messenger_public_health enabled
 else
-  "${release[@]}" up -d --wait --wait-timeout 120 --no-recreate postgres
+  "${release[@]}" up -d --wait --wait-timeout 120 --no-recreate "$WORKSPACE_SERVICE"
   require_workspace_schema_pre_stop
   previous_app=$("${release[@]}" ps --all --quiet app)
   if [[ -n "$previous_app" ]]; then

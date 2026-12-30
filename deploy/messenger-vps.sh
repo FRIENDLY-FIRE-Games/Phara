@@ -31,7 +31,7 @@ messenger_mode() {
   else MESSENGER_MODE=disabled
   fi
 }
-messenger_files=(compose.messenger.yaml deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/release-schema-gate.py deploy/schema-backup-receipt.py deploy/schema-maintenance-registry.py deploy/schema-maintenance-source.py deploy/schema-maintenance-runner.py deploy/release-schema-transition-review.py deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
+messenger_files=(compose.messenger.yaml deploy/workspace-postgres-topology.py deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/release-schema-gate.py deploy/schema-backup-receipt.py deploy/schema-maintenance-registry.py deploy/schema-maintenance-source.py deploy/schema-maintenance-runner.py deploy/release-schema-transition-review.py deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
 # Values are deliberately restricted to literal formats; never source this file,
 # accept custom Compose keys, interpolate shell variables, or print a secret.
 messenger_env_scope() {
@@ -312,7 +312,7 @@ messenger_prepare() {
   "${messenger_active[@]}" config --quiet
   messenger_mount_check deploy/Caddyfile "${messenger_base[@]}"
   messenger_scope_check "${messenger_active[@]}"
-  "${messenger_active[@]}" up -d --wait --wait-timeout 120 --no-recreate postgres messenger-postgres
+  "${messenger_active[@]}" up -d --wait --wait-timeout 120 --no-recreate "${WORKSPACE_SERVICE:-postgres}" messenger-postgres
   messenger_migrate "${messenger_active[@]}"
   # Validate the optional Caddy config without listening on any host port, and
   # suppress expanded configuration/error text which could contain the key.
@@ -428,6 +428,8 @@ messenger_cli() {
   [[ -f .env && -f compose.yaml ]] || messenger_fail 'Deploy the base workspace first.'
   exec 9>.deploy.lock
   if [[ "$action" == backup-* ]]; then flock -w 120 9; else flock -n 9; voice_pilot_require_inactive || exit 1; fi
+  WORKSPACE_SERVICE=$(python3 -B -I deploy/workspace-postgres-topology.py "$PWD") || messenger_fail 'Workspace cluster selector refused.'
+  [[ "$WORKSPACE_SERVICE" == postgres || "$WORKSPACE_SERVICE" == workspace-postgres ]] || messenger_fail 'Invalid workspace cluster selector.'
   messenger_private_file .messenger.release || messenger_fail 'Deploy the reviewed messenger-capable main first.'
   image=$(sed -nE 's/^PHARA_IMAGE=(phara:([0-9a-f]{40}|[0-9a-f]{64}))$/\1/p' .env)
   [[ "$image" =~ ^phara:([0-9a-f]{40}|[0-9a-f]{64})$ && "$image" == "$(<.messenger.release)" ]] || messenger_fail 'The active image and messenger deployment files differ.'

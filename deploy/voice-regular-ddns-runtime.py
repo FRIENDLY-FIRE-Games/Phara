@@ -104,7 +104,7 @@ if __name__=='__main__':
     try:
         if os.geteuid()==0 or pathlib.Path.cwd()!=ROOT or len(sys.argv)!=2 or sys.argv[1] not in ('prepare','resume','rollback'):
             raise ValueError('explicit nonroot phase required')
-        m=load_executor();m.lock()
+        m=load_executor();m.lock();m.select_workspace()
         raw=sys.stdin.buffer.read(8193);m.need(0<len(raw)<=8192,'ddns-plan-size');p=plan(raw,m)
         {'prepare':prepare,'resume':resume,'rollback':rollback}[sys.argv[1]](m,p)
     except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError) as e:

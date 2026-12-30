@@ -28,6 +28,7 @@ OVERLAY=None
 SITE=None
 PUBLIC_IPV4=None
 OWNER=None
+WORKSPACE_SERVICE='postgres'
 OVERLAY_SHA='e283e9284121b6b22aea119b05f82986e93be85512f8430e905ed27cc5cb6bc1'
 PHASE='preflight'
 INDEX='sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c'
@@ -88,11 +89,20 @@ def create(p,data):
 def move_marker(old,new,record):
     need(smallfile(marker(old),0o600)==record and not exists(name(new)),'marker-identity')
     os.rename(marker(old),marker(new))
+def actual_service(service): return WORKSPACE_SERVICE if service=='postgres' else service
+def select_workspace():
+    global WORKSPACE_SERVICE
+    path=STAGE/'deploy/workspace-postgres-topology.py'
+    exact_file(path)
+    spec=importlib.util.spec_from_file_location('workspace_topology',path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    WORKSPACE_SERVICE=module.verify(module.record(ROOT))
 def ids(service):
+    service=actual_service(service)
     raw=docker('container','ls','--all','--no-trunc','--filter','label=com.docker.compose.project=phara','--filter','label=com.docker.compose.service='+service,'--format','{{.ID}}').stdout.decode('ascii').splitlines()
     need(len(raw)<=1 and all(re.fullmatch('[a-f0-9]{64}',x) for x in raw),'container-id')
     return raw[0] if raw else None
 def check_id(i,s):
+    s=actual_service(s)
     need(i is not None and view('container',i,'.Id')==i and view('container',i,'(index .Config.Labels "com.docker.compose.project")')=='phara' and view('container',i,'(index .Config.Labels "com.docker.compose.service")')==s,'container-label')
 def live(i):
     need(view('container',i,'.State.Running') is True,'container-not-running')
@@ -433,7 +443,7 @@ def main():
     need(OWNER>0 and len(sys.argv)==5 and sys.argv[1] in ('check','drain','finish','recover','retry') and re.fullmatch('[a-f0-9]{64}',sys.argv[3]),'explicit-arguments')
     action,path,release,origin=sys.argv[1:];STAGE=Path(path);OVERLAY=STAGE/'compose.voice-regular-direct.yaml'
     need(ROOT.resolve(strict=True)==ROOT and Path.cwd()==ROOT and STAGE.parent==ROOT and re.fullmatch(r'\.release\.[A-Za-z0-9]+',STAGE.name),'project-stage')
-    directory(ROOT);directory(STAGE,0o700);lock()
+    directory(ROOT);directory(STAGE,0o700);lock();select_workspace()
     need(not any(exists('.voice-pilot.'+s) for s in ('enabled','transition','rollback')) and exists('.messenger.enabled') and not exists('.messenger.transition'),'other-mode')
     if action=='check':check_current(release,origin)
     elif action=='drain':drain(release,origin)
