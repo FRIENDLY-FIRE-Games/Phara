@@ -1,12 +1,11 @@
 name: Isolated paired schema measurement (review)
 on:
-  # Source changes alone do not start a run. Commit the reviewed exact
-  # manifest only after the parent approves one combined synthetic gate.
-  pull_request:
-    branches: [main]
+  # Dedicated measurement-only branch; never a main deployment or PR gate.
+  # Push the reviewed manifest once after explicit fixture approval.
+  push:
+    branches: ['review/schema-paired-hosted-2026-12-30']
     paths:
       - 'deploy/load/schema-paired-transition.review.json'
-  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -14,11 +13,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   measure:
-    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/review/schema-paired-hosted-2026-12-30'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      TARGET_SHA: ${{ github.sha }}
       PG_REF: postgres@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
       PG_ID: sha256:4b444e65387d720c34e85ca9a6ae6b1c232d0d02d23f874dbaf8779a34c35359
       GO_REF: golang@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
@@ -26,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Verify exact source and fixture manifest
