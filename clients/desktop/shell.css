@@ -98,3 +98,7 @@ body.dock-resizing[data-resize-axis="y"] { cursor:row-resize;user-select:none; }
 
 .native-tab-unread { flex:none; min-width:17px; padding:2px 4px; background:#b12542; color:#fff; border-radius:9px; font-size:10px; line-height:1.15; font-weight:700; text-align:center; }
 .native-tab-unread[hidden] { display:none; }
+
+/* Top-level unread slot never changes width when a count appears or clears. */
+.native-tab-unread-slot { flex:0 0 29px; width:29px; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+.native-tab-unread-slot>.native-tab-unread { max-width:100%; padding-inline:3px; white-space:nowrap; }

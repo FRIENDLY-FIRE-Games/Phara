@@ -39,20 +39,20 @@ function geometryFor(server){
 const badgePoller=new UnreadBadges(fetchUnread,()=>notify());
 let badgeWake=null,lastBadgeWake=0;
 function wakeBadges(){if(badgeWake)return;badgeWake=setTimeout(()=>{badgeWake=null;lastBadgeWake=Date.now();badgePoller.sync(badgeScopes());void badgePoller.poll();},Math.max(0,2000-(Date.now()-lastBadgeWake)));badgeWake.unref();}
-function badgeScopeId(server,entry){return server.id+":"+server.profileId+":"+entry.tab.id+":"+entry.documentGeneration;}
+function badgeScopeId(server){return JSON.stringify([server.id,server.origin,server.profileId]);}
 function badgeScopes(){
   const server=activeServer(),entry=activeEntry(),current=entry?.context;
   if(!server||!entry||entry.error||!validated.has(server.id)||closing||!current?.signedIn||!Number.isSafeInteger(current.accountId)||current.accountId<1)return [];
-  const scopes=new Map(),scopeId=badgeScopeId(server,entry);
+  const scopes=new Map(),scopeId=badgeScopeId(server);
   for(const entry of entries.values())if(entry.server===server&&!entry.error&&entry.context?.accountId===current.accountId){
     const service=serviceOf(entry.context),key=badgeKey(scopeId,epoch(server),current.accountId,service);
     if(key)scopes.set(key,{key,session:profile(server),origin:server.origin,accountId:current.accountId,service});
   }
   return [...scopes.values()];
 }
-function badgeFor(server,context){
-  const active=activeEntry();
-  return active&&server===activeServer()&&context?.accountId===active.context?.accountId?badgePoller.count(badgeKey(badgeScopeId(server,active),epoch(server),context?.accountId,serviceOf(context))):0;
+function badgeFor(server,entry){
+  const active=activeEntry(),context=entry?.context;
+  return active&&!active.error&&active.context?.signedIn&&entry?.server===server&&!entry.error&&server===activeServer()&&validated.has(server.id)&&!closing&&context?.accountId===active.context.accountId?badgePoller.count(badgeKey(badgeScopeId(server),epoch(server),context?.accountId,serviceOf(context))):0;
 }
 function state(){
   const current=activeServer();
@@ -62,7 +62,7 @@ function state(){
       if(geometry)for(const pane of geometry.panes){const entry=entries.get(pane.activeTabId);pane.loaded=Boolean(entry&&!entry.error);pane.error=entry?.error||"";}
       return {id:server.id,origin:server.origin,label:server.label,activeTabId:server.activeTabId,geometry,
         ready:Boolean(entries.get(server.activeTabId)&&!entries.get(server.activeTabId).error),visibleReady:Boolean(geometry?.panes.some(pane=>pane.loaded)),
-        tabs:server.tabs.map(tab=>{const context=entries.get(tab.id)?.context;return {id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji,unread:badgeFor(server,context),...(context?.signedIn&&context.spaceId===tab.spaceId&&context.emojiPNG?{emojiPNG:context.emojiPNG}:{})};})};
+        tabs:server.tabs.map(tab=>{const entry=entries.get(tab.id),context=entry?.context;return {id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji,unread:badgeFor(server,entry),...(context?.signedIn&&context.spaceId===tab.spaceId&&context.emojiPNG?{emojiPNG:context.emojiPNG}:{})};})};
     })};
 }
 function notify(){
@@ -433,6 +433,7 @@ ipcMain.on("phara:tab-context",(event,input)=>{
   const imageChanged=entry.context?.emojiPNG!==context.emojiPNG;
   const identityChanged=entry.context?.accountId!==context.accountId||entry.context?.signedIn!==context.signedIn;
   if(entry.context?.signedIn&&context.signedIn&&entry.context.accountId&&context.accountId&&entry.context.accountId!==context.accountId)invalidateServer(entry.server,entry);
+  if(entry.context?.signedIn&&!context.signedIn&&entry.server===activeServer())badgePoller.invalidate(false);
   if(identityChanged&&entry===activeEntry())cancelDrag();
   entry.context=context;if(!context.signedIn){revokeNativeVoice(entry);}
   // While signed out preserve the last safe workspace route for re-login; the displayed tab is still a login tab.

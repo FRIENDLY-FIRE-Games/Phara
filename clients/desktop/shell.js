@@ -50,25 +50,31 @@ function renderTab(server,group,tab){
   addTabIcon(select,tab);select.setAttribute("role","tab");select.setAttribute("aria-selected",String(selected));select.title=caption;select.dataset.dockTab=tab.id;select.disabled=state.busy;
   const close=button("×","tab-close",async()=>{await choosePanel(null);await api.closeTab(server.id,tab.id);},`Закрыть ${caption}`);close.disabled=state.busy;
   const badge=document.createElement("span");badge.className="native-tab-unread";badge.setAttribute("aria-hidden","true");badge.hidden=true;
-  row.append(select,badge);
+  row.append(select);
+  if(group.primary){const slot=document.createElement("span");slot.className="native-tab-unread-slot";slot.append(badge);row.append(slot);}else row.append(badge);
   if(!group.primary){const back=button("↖","tab-undock",()=>moveBack(server,tab),`Вернуть ${caption} в верхние вкладки`);back.title="Вернуть в верхние вкладки";back.disabled=state.busy;row.append(back);}
   row.append(close);return row;
 }
 async function moveBack(server,tab){const primary=server.geometry.groups.find(group=>group.primary);await choosePanel(null);await api.moveTab(server.id,tab.id,primary.id,"center",primary.tabs.length);}
 function updateTabBadges(server){
   for(const row of document.querySelectorAll(".tab[data-tab-id]")){
-    const tab=tabById(server,row.dataset.tabId),badge=row.querySelector(".native-tab-unread"),control=row.querySelector(".tab-select");if(!tab||!badge||!control)continue;
-    const count=Number.isSafeInteger(tab.unread)&&tab.unread>0?tab.unread:0;
-    badge.hidden=!count;badge.textContent=count>99?"99+":String(count);const caption=tabCaption(tab);control.setAttribute("aria-label",count?`${caption} · ${count} непрочитанных`:caption);control.title=count?`${caption} · ${count} непрочитанных`:caption;
+    const group=server?.geometry?.groups.find(item=>item.id===row.parentElement?.dataset.groupId);
+    const tab=tabById(server,row.dataset.tabId),badge=row.querySelector(".native-tab-unread"),control=row.querySelector(".tab-select");if(!tab||!badge||!control||!group)continue;
+    const selected=tab.id===group.activeTabId;row.classList.toggle("selected",selected);if(control.getAttribute("aria-selected")!==String(selected))control.setAttribute("aria-selected",String(selected));
+    for(const button of row.querySelectorAll("button"))if(button.disabled!==Boolean(state.busy))button.disabled=Boolean(state.busy);
+    const count=Number.isSafeInteger(tab.unread)&&tab.unread>0?tab.unread:0,text=count>99?"99+":String(count);
+    if(badge.hidden!==!count)badge.hidden=!count;if(badge.textContent!==text)badge.textContent=text;
+    const caption=tabCaption(tab),label=count?`${caption} · ${count} непрочитанных`:caption;
+    if(control.getAttribute("aria-label")!==label)control.setAttribute("aria-label",label);if(control.title!==label)control.title=label;
   }
 }
 function renderDock(server){
   const canvas=$("dock-canvas"),geometry=server?.geometry;canvas.hidden=Boolean(panel)||!geometry;
   // Unrelated notifications (theme, updates, duplicate resize) must not detach
   // a live pointer/focused control before pointerdown or during keyboard input.
-  const key=JSON.stringify([server?.id,geometry?.collapsed,geometry?.panes.map(({rect,content,...pane})=>pane),geometry?.splitters.map(({id,axis})=>({id,axis})),server?.tabs.map(({unread,...tab})=>tab),state.busy]);
+  const key=JSON.stringify([server?.id,geometry?.collapsed,geometry?.panes.map(({rect,content,focused,activeTabId,...pane})=>({...pane,...(!pane.loaded?{activeTabId}:{} )})),geometry?.splitters.map(({id,axis})=>({id,axis})),server?.tabs.map(({unread,...tab})=>tab)]);
   if(key===dockKey&&geometry){
-    for(const pane of geometry.panes){const node=canvas.querySelector(`[data-pane-id="${pane.id}"]`);if(node)rectStyle(node,pane.rect);}
+    for(const pane of geometry.panes){const node=canvas.querySelector(`[data-pane-id="${pane.id}"]`);if(node){rectStyle(node,pane.rect);node.classList.toggle("focused",pane.focused);}}
     for(const split of geometry.splitters){const node=canvas.querySelector(`[data-split-id="${split.id}"]`);if(node){rectStyle(node,split.rect);node.setAttribute("aria-valuenow",String(Math.round(split.ratio*100)));}}
     return;
   }
@@ -353,7 +359,7 @@ function render(){
   $("check-updates").disabled=!server?.ready||state.busy;
   $("restore-cache").disabled=!server?.ready||state.busy;
   const tabs=$("tab-strip"),plus=$("add-tab"),primary=server?.geometry?.groups.find(group=>group.primary);
-  const key=JSON.stringify([server?.id,primary?.id,primary?.activeTabId,primary?.tabs.map(id=>{const {unread,...tab}=tabById(server,id)||{};return tab;}),state.busy]);
+  const key=JSON.stringify([server?.id,primary?.id,primary?.tabs.map(id=>{const {unread,...tab}=tabById(server,id)||{};return tab;})]);
   if(key!==headerKey){
     headerKey=key;const scroll=tabs.scrollLeft;tabs.replaceChildren();tabs.dataset.groupId=primary?.id||"";
     if(primary)for(const id of primary.tabs){const tab=tabById(server,id);if(tab)tabs.append(renderTab(server,primary,tab));}

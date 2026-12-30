@@ -76,13 +76,23 @@ async function run(){
   await guestEval(second.id,"location.assign('/messenger/')");
   await waitFor(async()=>{const tabs=(await readState()).servers.find(s=>s.origin===a).tabs;return tabs[0].unread===3&&tabs[1].unread===123;});
   assert.ok((await shell.locator(".native-tab-unread:visible").allTextContents()).includes("99+"));
+  // Two already-authorized tabs, distinct service counts. Keep actual row/slot
+  // identity through selection and busy notifications; no transient zero badge.
+  const badgeTabs=(await readState()).servers.find(s=>s.origin===a),badgeIDs=badgeTabs.tabs.map(tab=>tab.id);
+  await shell.waitForFunction(()=>[...document.querySelectorAll("#tab-strip .native-tab-unread")].map(el=>el.hidden?"":el.textContent).join(",")==="3,99+");
+  await shell.evaluate(()=>{const rows=[...document.querySelectorAll("#tab-strip .tab")],expected=["3","99+"],widths=rows.map(row=>row.querySelector(".native-tab-unread-slot").getBoundingClientRect().width);let invalid=false;const check=()=>{invalid||=rows.some((row,i)=>!row.isConnected||row.querySelector(".native-tab-unread").hidden||row.querySelector(".native-tab-unread").textContent!==expected[i]||row.querySelector(".native-tab-unread-slot").getBoundingClientRect().width!==widths[i]);};const observer=new MutationObserver(check);observer.observe(document.querySelector("#tab-strip"),{subtree:true,childList:true,attributes:true,characterData:true});window.__badgeStability=()=>{check();observer.disconnect();return invalid;};});
+  for(const id of badgeIDs){await shell.locator(`#tab-strip [data-tab-id="${id}"] .tab-select`).click();await waitActive(badgeTabs.id,id);await shell.waitForFunction(id=>document.querySelector(`#tab-strip [data-tab-id="${id}"] .tab-select`)?.getAttribute("aria-selected")==="true",id);}
+  assert.equal(await shell.evaluate(()=>window.__badgeStability()),false,"same-account switching did not detach or blink badge rows");
+
   counts.Alpha.messenger=122;await guestEval(second.id,"window.pharaShell.refreshUnread()");
   await waitFor(async()=>{const tabs=(await readState()).servers.find(s=>s.origin===a).tabs;return tabs[0].unread===3&&tabs[1].unread===122;});
   await guestEval(second.id,"location.assign('/')");
   await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs.every(t=>t.unread===3));
+  const slotsBefore=await shell.locator("#tab-strip .native-tab-unread-slot").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width));
   counts.Alpha.workspace=0;await guestEval(second.id,"window.pharaShell.refreshUnread()");
   await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs.every(t=>t.unread===0));
-  assert.equal(await shell.locator(".native-tab-unread:visible").count(),0);
+  await shell.waitForFunction(()=>[...document.querySelectorAll("#tab-strip .native-tab-unread")].every(node=>node.hidden));
+  assert.equal(await shell.locator(".native-tab-unread:visible").count(),0);assert.deepEqual(await shell.locator("#tab-strip .native-tab-unread-slot").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width)),slotsBefore);
   console.log("PASS native scoped workspace/messenger badges, read wake, fixed service routes and shared workspace total");
   console.log("Adding Beta");await add(b);console.log("Beta opened");const beta=(await guestFor(b,1))[0];assert.equal(await guestEval(beta.id,"localStorage.getItem('canary')"),"Beta");
   assert.equal(await shell.locator("#tab-strip .tab").count(),1,"foreign tabs are not mixed into current server");
