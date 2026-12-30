@@ -52,7 +52,7 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		}
 	}
 	files, e := filepath.Glob("migrations/*.sql")
-	if e != nil || len(files) != 69 {
+	if e != nil || len(files) != schemaVersion {
 		t.Fatal("numbered migration inventory", len(files), e)
 	}
 	for _, file := range files[:67] {
