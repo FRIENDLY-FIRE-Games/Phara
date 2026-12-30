@@ -118,11 +118,11 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	t.Setenv("PHARA_WEB_DIR", web)
 	// Preserve the genuine historical numbered M068 boundary and prove the
 	// ordinary new binary cannot implicitly admit or advance this schema.
-	b, e := os.ReadFile(files[67])
+	migrationBytes, e := os.ReadFile(files[67])
 	if e != nil {
 		t.Fatal(e)
 	}
-	exec(string(b))
+	exec(string(migrationBytes))
 	var historical int
 	if e = db.QueryRow(ctx, `SELECT max(version) FROM phara_schema_migrations`).Scan(&historical); e != nil || historical != 68 {
 		t.Fatal("exact historical M068", historical, e)
