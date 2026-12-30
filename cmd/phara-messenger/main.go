@@ -125,7 +125,7 @@ func run(ctx context.Context, args []string) error {
 	// Installed provider is fail-closed until the real signed owner
 	// authority, trusted observation and exact deployment/recovery composition
 	// are separately reviewed. A request can never fall back to legacy 2/8.
-	if state:=configureVoiceStartupWithDirect(ctx,&server,os.Getenv,installedVoicePrivateProvider(scope,os.Getenv),installedVoiceDirectProvider(scope,os.Getenv));state!="off"&&state!="canary-ready"&&state!="supervised-direct-ready"&&state!="synthetic-fixture-ready"{log.Print("voice disabled: "+state)}
+	if state:=configureVoiceStartupWithRegular(ctx,&server,os.Getenv,installedVoicePrivateProvider(scope,os.Getenv),installedVoiceDirectProvider(scope,os.Getenv),installedRegularDirectProvider(os.Getenv));state!="off"&&state!="canary-ready"&&state!="supervised-direct-ready"&&state!="regular-direct-ready"&&state!="synthetic-fixture-ready"{log.Print("voice disabled: "+state)}
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()

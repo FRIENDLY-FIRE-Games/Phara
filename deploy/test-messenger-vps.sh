@@ -367,7 +367,7 @@ grep -q 'up .*postgres messenger-postgres' "$MOCK_LOG";grep -q 'stop app platfor
 [[ $(<.messenger.release) == "phara:$sha2" && $(<.messenger.enabled) == text-v1 ]]
 [[ $(<.cleanup-observed) == "$sha2" ]]
 : > "$MOCK_LOG";stage pilot-blocked
-for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback; do
+for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback .voice-regular.enabled .voice-regular.transition .voice-regular.rollback; do
   touch "$marker"
   if bash pilot-blocked/deploy/vps.sh "$root/pilot-blocked" "$sha3"; then exit 1;fi
   if bash deploy/messenger-vps.sh disable; then exit 1;fi
