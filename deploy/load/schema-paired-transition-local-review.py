@@ -29,9 +29,29 @@ def strict(b):
         for k,v in xs:need(k not in r,'duplicate-json');r[k]=v
         return r
     r=json.loads(b,object_pairs_hook=pairs);need(type(r) is dict and b==canonical(r),'canonical-manifest');return r
+def failure_code(exc):
+    if isinstance(exc,Refused) and re.fullmatch('[a-z0-9-]{1,100}',str(exc)):return str(exc)
+    if isinstance(exc,subprocess.TimeoutExpired):return 'command-timeout'
+    if isinstance(exc,TimeoutError):return 'operation-timeout'
+    if isinstance(exc,OSError):return 'system-operation-failed'
+    return 'exact-fixture-error'
+def command_failure(p,prefix):
+    # Never emit command, environment, SQL, output, or error text. Match
+    # only fixed SQLSTATE / known exit categories on synthetic process output.
+    raw=p.stderr[-16384:]+p.stdout[-4096:]
+    codes=set(re.findall(rb'(?:SQLSTATE[ :]+|ERROR:\s+)([0-9A-Z]{5})(?:[):\s]|$)',raw))
+    safe={b'23502':'not-null',b'23503':'foreign-key',b'23505':'unique',b'23514':'check',b'42804':'datatype',b'42703':'column',b'42P01':'relation',b'42501':'privilege',b'28P01':'authentication',b'57014':'cancelled',b'42601':'syntax',b'22023':'invalid-parameter'}
+    known={safe[x] for x in codes if x in safe}
+    if len(known)==1:return prefix+'-'+known.pop()
+    if p.returncode==90:return prefix+'-network-boundary'
+    if p.returncode==124:return prefix+'-timeout'
+    if p.returncode in (126,127):return prefix+'-binary-exec'
+    for marker,code in ((b'm069 catalog pin mismatch','catalog-pin'),(b'm069 owner acl or ledger mismatch','owner-acl'),(b'm069 migration requires separately reviewed maintenance approval','approval'),(b'm069 migration inventory unavailable','inventory'),(b'context deadline exceeded','deadline')):
+        if marker in raw.lower():return prefix+'-'+code
+    return prefix+'-failed'
 def invoke(a,*,data=None,timeout=240,check=True):
     p=subprocess.run(a,input=data,stdin=subprocess.DEVNULL if data is None else None,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
-    if check:need(p.returncode==0,'synthetic-command-failed')
+    if check and p.returncode!=0:raise Refused(command_failure(p,'synthetic-command'))
     return p
 def git(root,*a):return invoke(['git','-C',str(root),*a]).stdout.decode().strip()
 def source(root,entry):
@@ -136,8 +156,10 @@ class Fixture:
         args=['exec','-i']
         if read_only:args+=['-e','PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=10000']
         chosen=role or db['role'];need(chosen in (('phara',) if db['kind']=='workspace' else ('phara_messenger','phara_messenger_bootstrap')),'fixed-query-role')
-        args += [db['id'],'psql','-XAtq','-v','ON_ERROR_STOP=1','-U',chosen,'-d',db['db']]+([] if read_only else ['-1'])+['-f','-']
-        return self.d(*args,data=sql if type(sql) is bytes else sql.encode()).stdout.decode().strip()
+        args += [db['id'],'psql','-XAtq','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-U',chosen,'-d',db['db']]+([] if read_only else ['-1'])+['-f','-']
+        p=self.d(*args,data=sql if type(sql) is bytes else sql.encode(),check=False)
+        if p.returncode!=0:raise Refused(command_failure(p,'synthetic-sql'))
+        return p.stdout.decode().strip()
     def ledger(self,db):
         table='phara_schema_migrations' if db['kind']=='workspace' else 'messenger_schema_migrations'
         return [int(x) for x in self.query(db,f'SELECT version FROM public.{table} ORDER BY version;').splitlines()]
@@ -148,12 +170,16 @@ class Fixture:
     def binary(self,db,vol,action,flags=(),assert_refusal=False):
         binary='phara' if db['kind']=='workspace' else 'phara-messenger'
         args=self.common(db['net'],memory='512m')+['--read-only',*self.volmount(vol,'/bin-fixture',True),'-e',f"DATABASE_URL=postgres://{db['role']}:{self.password}@{db['alias']}:5432/{db['db']}?sslmode=disable",'-e','PHARA_AUTH_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=','-e','PHARA_PLATFORM_SCOPE='+self.scope,*flags,'--entrypoint','sh',GO,'-ec',"awk '$2==\"00000000\"{bad=1} END{exit bad}' /proc/net/route || exit 90; exec timeout 45s \"/bin-fixture/$1\" \"$2\"",'fixture',binary,action]
-        p=self.d(*args,timeout=60,check=not assert_refusal)
+        p=self.d(*args,timeout=60,check=False)
+        if not assert_refusal and p.returncode!=0:raise Refused(command_failure(p,'synthetic-binary'))
         if assert_refusal:
             text=p.stdout+p.stderr
             need(p.returncode not in (0,90,124) and (b'schema' in text.lower() or b'migration' in text.lower()),'old-or-unapproved-binary-not-refused')
     def seed(self,pair,entries,root):
-        for e in entries:self.query(pair[e['kind']],source(root,e),False)
+        phase=self.phase
+        for i,e in enumerate(entries):
+            self.phase=f'{phase}-seed-{e["kind"]}-{i+1}';self.query(pair[e['kind']],source(root,e),False)
+        self.phase=phase
     def fingerprints(self,db,exclude=()):
         # Only synthetic database row hashes; never raw row contents.
         rels=self.query(db,"SELECT c.relkind::text||'|'||c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p','m','S') ORDER BY c.relname;").splitlines();data=[]
@@ -174,15 +200,16 @@ class Fixture:
  ) x ORDER BY v;""")
         return sha('\n'.join(ddl).encode()),sha('\n'.join(data).encode()),sha(acl.encode())
     def checks(self,pair,entries,measured=None):
-        out={}
-        for e in entries:
+        out={};phase=self.phase
+        for i,e in enumerate(entries):
+            self.phase=f'{phase}-check-{e["kind"]}-{e["type"]}-{i+1}'
             value=self.query(pair[e['kind']],source(self.root,e),role=e['role'])
             key=e['kind']+':'+e['path']
             if e['expected'] is None:
                 need(HEX.fullmatch(value) and (measured is None or measured.get(key)==value),'catalog-measure')
             else:need(value==e['expected'],'catalog-or-acl-check')
             out[key]=value
-        return out
+        self.phase=phase;return out
     def helpers(self,root,entries):
         args=[];hashes={}
         for name,e in entries.items():
@@ -275,12 +302,15 @@ class Fixture:
         self.phase='compile-old69'
         old_bin=self.vol('old-bin');self.build(self.old,old_bin)
         old={k:self.pg(k,'old-'+k,'postgres' if k=='workspace' else 'messenger-postgres') for k in KINDS}
-        self.phase='old-baseline'
+        self.phase='old-baseline-workspace-migrate'
         self.binary(old['workspace'],old_bin,'migrate',('-e','PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3'))
+        self.phase='old-baseline-workspace-scope'
         self.scope=self.query(old['workspace'],'SELECT server_scope::text FROM phara_platform_config WHERE singleton;')
         need(re.fullmatch('[a-f0-9-]{36}',self.scope),'synthetic-scope')
-        self.binary(old['messenger'],old_bin,'migrate')
-        for k in KINDS:need(self.ledger(old[k])==list(range(1,self.r['oldSchema'][k]+1)),'old-ledger')
+        self.phase='old-baseline-messenger-migrate';self.binary(old['messenger'],old_bin,'migrate')
+        for k in KINDS:
+            self.phase='old-baseline-ledger-'+k;need(self.ledger(old[k])==list(range(1,self.r['oldSchema'][k]+1)),'old-ledger')
+        self.phase='old-baseline'
         self.seed(old,self.r['oldSeed'],self.root)
         old_catalog=self.checks(old,self.r['oldChecks'])
         self.phase='old-paired-capture-and-restore'
@@ -363,4 +393,4 @@ def main():
 if __name__=='__main__':
     try:main()
     except Exception as e:
-        sys.exit('Paired synthetic schema fixture refused/incomplete: '+(str(e) if isinstance(e,Refused) and re.fullmatch('[a-z0-9-]+',str(e)) else 'exact-fixture-error'))
+        sys.exit('Paired synthetic schema fixture refused/incomplete: '+failure_code(e))

@@ -59,4 +59,4 @@ if __name__=='__main__':
     def interrupted(signum,frame):raise KeyboardInterrupt
     signal.signal(signal.SIGTERM,interrupted)
     try:main()
-    except Exception:sys.exit('Hosted paired schema fixture refused/incomplete; no production action')
+    except Exception as e:sys.exit('Hosted paired schema fixture refused/incomplete: '+local.failure_code(e)+'; no production action')

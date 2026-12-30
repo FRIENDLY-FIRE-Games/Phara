@@ -32,4 +32,15 @@ class HostedBuildOwner(unittest.TestCase):
             p.lstat.return_value.st_uid=0
             with self.assertRaises(hosted.local.Refused):fixture.build_user('synthetic-volume')
             fixture.init_vol.assert_called_once()
+class RedactedDiagnostics(unittest.TestCase):
+    def test_fixed_codes_never_return_raw_output(self):
+        path=pathlib.Path(__file__).with_name('schema-paired-transition-local-review.py')
+        spec=importlib.util.spec_from_file_location('paired_redaction',path);module=importlib.util.module_from_spec(spec);sys.modules[spec.name]=module;spec.loader.exec_module(module)
+        p=SimpleNamespace(returncode=3,stderr=b'ERROR:  42601: opaque synthetic secret fixture',stdout=b'raw row')
+        self.assertEqual(module.command_failure(p,'synthetic-sql'),'synthetic-sql-syntax')
+        p.stderr=b'ERROR:  arbitrary password and data';self.assertEqual(module.command_failure(p,'synthetic-sql'),'synthetic-sql-failed')
+        p.stderr=b'M069 catalog pin mismatch; opaque credential';self.assertEqual(module.command_failure(p,'synthetic-binary'),'synthetic-binary-catalog-pin')
+        self.assertEqual(module.failure_code(ValueError('opaque credential')),'exact-fixture-error')
+        self.assertEqual(module.failure_code(module.Refused('catalog-or-acl-check')),'catalog-or-acl-check')
+        self.assertEqual(module.failure_code(module.Refused('raw value with space')),'exact-fixture-error')
 if __name__=='__main__':unittest.main()

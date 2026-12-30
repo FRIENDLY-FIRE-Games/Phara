@@ -8,7 +8,7 @@ INSERT INTO phara_document_versions(document_id,version,title,body,author_id) VA
 INSERT INTO phara_task_spaces(space_id,code,last_number,restrict_transitions) VALUES(1,'FIX',2,false);
 INSERT INTO phara_task_statuses(space_id,name,position,is_start,is_completed) VALUES(1,'Todo',1,true,false),(1,'Doing',2,false,false);
 INSERT INTO phara_tasks(space_id,number,status_id,title,version,author_id) VALUES(1,1,1,'One',1,1),(1,2,1,'Two',1,1);
-INSERT INTO phara_task_versions(task_id,version,title,status_id,author_id,created_at) SELECT t.id,t.version,t.title,t.status_id,s.name,t.author_id,now() FROM phara_tasks t JOIN phara_task_statuses s ON s.space_id=t.space_id AND s.id=t.status_id;
+INSERT INTO phara_task_versions(task_id,version,title,status_id,status,author_id,created_at) SELECT t.id,t.version,t.title,t.status_id,s.name,t.author_id,now() FROM phara_tasks t JOIN phara_task_statuses s ON s.space_id=t.space_id AND s.id=t.status_id;
 -- Exact synthetic history, no real credentials or peer addresses.
 INSERT INTO phara_accounts(email,activated_at) VALUES('voice-review@example.test',now());
 UPDATE phara_platform_config SET capture_enabled=true;
