@@ -31,7 +31,7 @@ messenger_mode() {
   else MESSENGER_MODE=disabled
   fi
 }
-messenger_files=(compose.messenger.yaml deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
+messenger_files=(compose.messenger.yaml deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
 # Values are deliberately restricted to literal formats; never source this file,
 # accept custom Compose keys, interpolate shell variables, or print a secret.
 messenger_env_scope() {
@@ -238,12 +238,50 @@ messenger_install_files() {
   printf 'phara:%s\n' "$commit" > "$temporary"
   mv -f -- "$temporary" .messenger.release
 }
+messenger_owner_separation_transition() {
+  # One reviewed source-only transition; no generic override, credential or
+  # cluster-role change. The normal active Compose/provision remain unchanged
+  # until the usual successful release commit. Only the exact verifier file
+  # may be installed early under the existing deployment lock.
+  local stage=$1 added=0
+  local old_compose=d83ab37ce08972b5a61564fa35b9f99efd024c592df87992d67383aca59492c4
+  local old_provision=42abc9b44825c4b941e51c065dfded1a2faac4a7abb740c62f56b0a9f1cb2c94
+  local new_compose=261126fcd4d20c1001aa89aae3eb35a787902cf15f6e9083250f0319aca81586
+  local new_provision=ab167c5b0c22e1d349c60d200b80fab4b554a46ea9249fbface3d76d21a590b5
+  local verifier=e156bb03578897a4d7d108c47cc955474c49c2081f5d0066f708a2c3cfc13646
+  local file=deploy/verify-platform.sh
+  [[ $(sha256sum -- compose.messenger.yaml | cut -d' ' -f1) == "$old_compose" && $(sha256sum -- deploy/provision-platform.sh | cut -d' ' -f1) == "$old_provision" &&
+     $(sha256sum -- "$stage/compose.messenger.yaml" | cut -d' ' -f1) == "$new_compose" && $(sha256sum -- "$stage/deploy/provision-platform.sh" | cut -d' ' -f1) == "$new_provision" &&
+     -f "$stage/$file" && ! -L "$stage/$file" && $(sha256sum -- "$stage/$file" | cut -d' ' -f1) == "$verifier" &&
+     -f compose.yaml && ! -L compose.yaml && -f "$stage/compose.yaml" && ! -L "$stage/compose.yaml" ]] || return 1
+  cmp -s -- compose.yaml "$stage/compose.yaml" || return 1
+  flock -n 9 || return 1
+  if [[ -e "$file" || -L "$file" ]]; then
+    [[ -f "$file" && ! -L "$file" && $(sha256sum -- "$file" | cut -d' ' -f1) == "$verifier" ]] || return 1
+  else
+    install -m 0644 -- "$stage/$file" "$file" || return 1
+    added=1
+  fi
+  [[ -f "$file" && ! -L "$file" && $(sha256sum -- "$file" | cut -d' ' -f1) == "$verifier" ]] || return 1
+  local -a verify=("${messenger_compose[@]}" --file "$stage/compose.yaml" --file "$stage/compose.messenger.yaml")
+  # Before any service stop/drain: use only the already configured, existing
+  # platform runtime login and exact scope. Never invoke admin provisioning.
+  if ! "${verify[@]}" config --quiet || ! "${verify[@]}" run --rm --no-deps --pull never -T platform-init; then
+    if [[ "$added" == 1 && -f "$file" && ! -L "$file" && $(sha256sum -- "$file" | cut -d' ' -f1) == "$verifier" ]]; then rm -f -- "$file"; fi
+    echo 'Existing platform runtime role was not verified; active provisioning and Compose unchanged.' >&2
+    return 1
+  fi
+}
 messenger_check_files() {
   local stage=$1 file
   for file in compose.messenger.yaml deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/provision-messenger.sh; do
     [[ -f "$file" && ! -L "$file" && -f "$stage/$file" && ! -L "$stage/$file" ]] || messenger_fail 'Missing active or staged messenger deployment configuration.'
-    if [[ "$file" != compose.messenger.yaml ]] && ! cmp -s -- "$file" "$stage/$file"; then messenger_fail 'Apply messenger proxy/provisioning changes in a separate maintenance window.'; fi
+    if [[ "$file" != compose.messenger.yaml && "$file" != deploy/provision-platform.sh ]] && ! cmp -s -- "$file" "$stage/$file"; then messenger_fail 'Apply messenger proxy/provisioning changes in a separate maintenance window.'; fi
   done
+  file=deploy/verify-platform.sh
+  [[ -f "$stage/$file" && ! -L "$stage/$file" ]] || messenger_fail 'Missing staged platform runtime verifier.'
+  if cmp -s -- deploy/provision-platform.sh "$stage/deploy/provision-platform.sh" && [[ -f "$file" && ! -L "$file" ]] && cmp -s -- "$file" "$stage/$file"; then return; fi
+  messenger_owner_separation_transition "$stage" || messenger_fail 'Apply unreviewed messenger provisioning changes in a separate maintenance window.'
 }
 messenger_public_origin() {
   local origin

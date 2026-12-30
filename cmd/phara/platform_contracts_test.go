@@ -90,7 +90,7 @@ func TestPlatformContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 	grants := string(script)
-	start, end := strings.Index(grants, "GRANT CONNECT ON DATABASE"), strings.LastIndex(grants, "\nSQL")
+	start, end := strings.Index(grants, "GRANT CONNECT ON DATABASE"), strings.LastIndex(grants, "\nCOMMIT;\nSQL")
 	if start < 0 || end <= start {
 		t.Fatal("missing platform role grants")
 	}

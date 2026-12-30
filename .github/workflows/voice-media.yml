@@ -11,6 +11,8 @@ on:
       - 'deploy/load/messenger-turn-deny.mjs'
       - 'deploy/Caddyfile.messenger'
       - 'deploy/provision-platform.sh'
+      - 'deploy/verify-platform.sh'
+      - 'deploy/load/workspace-owner-fixture.sh'
       - 'deploy/provision-messenger.sh'
       - 'deploy/load/self-hosted-go-cache.sh'
       - 'internal/messenger/**'
