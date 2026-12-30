@@ -34,6 +34,8 @@ def failure_code(exc):
     if isinstance(exc,subprocess.TimeoutExpired):return 'command-timeout'
     if isinstance(exc,TimeoutError):return 'operation-timeout'
     if isinstance(exc,OSError):return 'system-operation-failed'
+    for cls,code in ((AttributeError,'python-attribute-error'),(KeyError,'python-key-error'),(TypeError,'python-type-error'),(UnicodeError,'python-unicode-error'),(ValueError,'python-value-error'),(IndexError,'python-index-error'),(RuntimeError,'python-runtime-error')):
+        if isinstance(exc,cls):return code
     return 'exact-fixture-error'
 def command_failure(p,prefix):
     # Never emit command, environment, SQL, output, or error text. Match
@@ -46,7 +48,7 @@ def command_failure(p,prefix):
     if p.returncode==90:return prefix+'-network-boundary'
     if p.returncode==124:return prefix+'-timeout'
     if p.returncode in (126,127):return prefix+'-binary-exec'
-    for marker,code in ((b'm069 catalog pin mismatch','catalog-pin'),(b'm069 owner acl or ledger mismatch','owner-acl'),(b'm069 migration requires separately reviewed maintenance approval','approval'),(b'm069 migration inventory unavailable','inventory'),(b'context deadline exceeded','deadline')):
+    for marker,code in ((b'm069 catalog pin mismatch','catalog-pin'),(b'm069 owner acl or ledger mismatch','owner-acl'),(b'm069 migration requires separately reviewed maintenance approval','approval'),(b'm069 migration inventory unavailable','inventory'),(b'context deadline exceeded','deadline'),(b'schema recovery receipt refused','receipt-refused'),(b'workspace recovery refused','workspace-recovery-refused'),(b'workspace recovery operation failed','workspace-recovery-failed'),(b'messenger backup:','messenger-recovery-refused')):
         if marker in raw.lower():return prefix+'-'+code
     return prefix+'-failed'
 def invoke(a,*,data=None,timeout=240,check=True):
@@ -182,23 +184,24 @@ class Fixture:
         self.phase=phase
     def fingerprints(self,db,exclude=()):
         # Only synthetic database row hashes; never raw row contents.
+        phase=self.phase;self.phase=phase+'-relations'
         rels=self.query(db,"SELECT c.relkind::text||'|'||c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p','m','S') ORDER BY c.relname;").splitlines();data=[]
-        for item in rels:
-            kind,name=item.split('|');need(re.fullmatch('[a-z][a-z0-9_]*',name),'relation-name')
+        for i,item in enumerate(rels):
+            self.phase=f'{phase}-rowhash-{i+1}';kind,name=item.split('|');need(re.fullmatch('[a-z][a-z0-9_]*',name),'relation-name')
             if name in exclude:continue
             if kind=='S':q=f"SELECT '{name}',last_value,is_called FROM public.\"{name}\";"
             else:q=f"SELECT '{name}',count(*),encode(sha256(convert_to(coalesce(string_agg(to_jsonb(t)::text,chr(10) ORDER BY to_jsonb(t)::text),''),'UTF8')),'hex') FROM public.\"{name}\" t;"
             data.append(self.query(db,q))
-        ddl=self.d('exec',db['id'],'pg_dump','--schema-only','--no-owner','--no-privileges','-U',db['role'],'-d',db['db']).stdout.decode().splitlines()
+        self.phase=phase+'-ddl';ddl=self.d('exec',db['id'],'pg_dump','--schema-only','--no-owner','--no-privileges','-U',db['role'],'-d',db['db']).stdout.decode().splitlines()
         ddl=[x for x in ddl if not re.fullmatch(r'\\(?:un)?restrict [A-Za-z0-9]+',x)]
-        acl=self.query(db,"""SELECT v FROM (
+        self.phase=phase+'-acl';acl=self.query(db,"""SELECT v FROM (
  SELECT 'schema|public|'||pg_get_userbyid(nspowner)||'|'||coalesce(nspacl::text,'<default>') v FROM pg_namespace WHERE nspname='public'
  UNION ALL SELECT 'relation|'||c.relname||'|'||pg_get_userbyid(c.relowner)||'|'||coalesce(c.relacl::text,'<default>') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'
  UNION ALL SELECT 'column|'||c.relname||'.'||a.attname||'|'||a.attacl::text FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
  UNION ALL SELECT 'function|public.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')|'||pg_get_userbyid(p.proowner)||'|'||coalesce(p.proacl::text,'<default>') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND NOT EXISTS(SELECT 1 FROM pg_depend d WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.refclassid='pg_extension'::regclass AND d.deptype='e')
  UNION ALL SELECT 'extension-function|'||e.extname||'|public.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')|'||coalesce((SELECT string_agg(z,';' ORDER BY z) FROM (SELECT (CASE WHEN a.grantee=0 THEN 'PUBLIC' WHEN a.grantee=p.proowner THEN 'OWNER' ELSE pg_get_userbyid(a.grantee) END)||'/'||(CASE WHEN a.grantor=p.proowner THEN 'OWNER' ELSE pg_get_userbyid(a.grantor) END)||'/'||a.privilege_type||'/'||a.is_grantable::text AS z FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a) normalized),'<empty>') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_depend d ON d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.refclassid='pg_extension'::regclass AND d.deptype='e' JOIN pg_extension e ON e.oid=d.refobjid WHERE n.nspname='public'
  ) x ORDER BY v;""")
-        return sha('\n'.join(ddl).encode()),sha('\n'.join(data).encode()),sha(acl.encode())
+        self.phase=phase;return sha('\n'.join(ddl).encode()),sha('\n'.join(data).encode()),sha(acl.encode())
     def checks(self,pair,entries,measured=None):
         out={};phase=self.phase
         for i,e in enumerate(entries):
@@ -210,16 +213,20 @@ class Fixture:
             else:need(value==e['expected'],'catalog-or-acl-check')
             out[key]=value
         self.phase=phase;return out
-    def helpers(self,root,entries):
-        args=[];hashes={}
+    def helper_mounts(self,root,entries,kind):
+        need(kind in KINDS,'helper-service');args=[];hashes={}
         for name,e in entries.items():
             raw=source(root,e);hashes[name]=sha(raw);args+=list(self.bind(root/e['path'],'/opt/phara/'+name))
         args+=list(self.bind(self.root/'deploy/schema-backup-receipt.py','/opt/phara/schema-backup-receipt.py'))
         if root==self.root and self.catalog_pins is not None:
             args+=list(self.bind(root,'/src'))+list(self.bind(self.catalog_pins,'/run/phara-schema-catalog-pins.json'))
-        return args,sha(canonical(hashes))
+        # Receipt adapter authenticates only the actual dependency stack of
+        # its service: Messenger does not import the Workspace wrapper. All
+        # three separately pinned sources still verified/mounted as before.
+        names=('backup.py','messenger-backup.py','workspace-local-backup.py') if kind=='workspace' else ('backup.py','messenger-backup.py')
+        return args,sha(canonical({n:hashes[n] for n in names}))
     def backup(self,db,resources,root,helpers,operation,point=None):
-        mounts,stack=self.helpers(root,helpers);kind=db['kind'];rest=operation=='restore'
+        phase=self.phase;self.phase=phase+'-helper-stack';kind=db['kind'];rest=operation=='restore';mounts,stack=self.helper_mounts(root,helpers,kind)
         project_nonce=self.nonce+sha(db['id'].encode())[:8]
         a=self.common(db['net'])+['-i','--read-only',*self.volmount(resources['scratch'],'/run/phara-messenger-scratch'),*mounts,'-e','PGHOST'+('=restore-postgres' if rest and kind=='workspace' else '=postgres' if kind=='workspace' else '=messenger-postgres'),'-e','PGPORT=5432','-e','PGDATABASE='+db['db'],'-e','PGUSER='+db['role'],'-e','PGPASSWORD='+self.password,'-e','PGSSLMODE=disable','-e','HOME=/run/phara-messenger-scratch','-e','TMPDIR=/run/phara-messenger-scratch']
         if kind=='workspace':
@@ -231,38 +238,45 @@ class Fixture:
         if not rest:a+=list(self.volmount(resources['recipients'],'/run/phara-backup',True))
         cmd=['/opt/phara/'+('workspace-local-backup.py' if kind=='workspace' else 'messenger-backup.py'),operation] if operation=='create' else ['/opt/phara/schema-backup-receipt.py',kind,operation,stack]+([point] if rest else [])
         a+=['--entrypoint','sh',BACKUP,'-ec',"awk '$2==\"00000000\"{bad=1} END{exit bad}' /proc/net/route || exit 90; exec python3 -I \"$@\"",'fixture',*cmd]
-        key=self.d(*self.common(), '--read-only',*self.volmount(resources['keys'],'/keys',True),'--entrypoint','cat',BACKUP,'/keys/identity').stdout if rest else None
-        raw=self.d(*a,data=key,timeout=360).stdout
-        if operation=='create':p=raw.decode().strip();need(POINT.fullmatch(p),'capture-point');return p
-        r=json.loads(raw);need(r['point']==point if rest else POINT.fullmatch(r['point']),'receipt-point');return r
+        self.phase=phase+'-credential-transfer';key=self.d(*self.common(), '--read-only',*self.volmount(resources['keys'],'/keys',True),'--entrypoint','cat',BACKUP,'/keys/identity').stdout if rest else None
+        self.phase=phase+'-helper-run';raw=self.d(*a,data=key,timeout=360).stdout
+        self.phase=phase+'-receipt-parse'
+        if operation=='create':
+            p=raw.decode().strip();need(POINT.fullmatch(p),'capture-point');self.phase=phase;return p
+        r=json.loads(raw);need(r['point']==point if rest else POINT.fullmatch(r['point']),'receipt-point');self.phase=phase;return r
     def resources(self,suffix,kind,keys,recipients):
-        scratch=self.vol(suffix+'-scratch',True);cipher=self.vol(suffix+'-cipher')
-        self.init_vol(cipher,'chmod 700 /setup; chown 10001:10001 /setup')
+        phase=self.phase;self.phase=phase+'-scratch';scratch=self.vol(suffix+'-scratch',True);self.phase=phase+'-cipher';cipher=self.vol(suffix+'-cipher')
+        self.phase=phase+'-cipher-init';self.init_vol(cipher,'chmod 700 /setup; chown 10001:10001 /setup')
         r={'scratch':scratch,'cipher':cipher,'keys':keys,'recipients':recipients}
         if kind=='workspace':
-            data=self.vol(suffix+'-data');self.init_vol(data,'touch /setup/.phara-volume; mkdir -m700 /setup/attachments; chmod 700 /setup; chown -R 10001:10001 /setup');r['data']=data
-        return r
+            self.phase=phase+'-data';data=self.vol(suffix+'-data');self.phase=phase+'-data-init';self.init_vol(data,'touch /setup/.phara-volume; mkdir -m700 /setup/attachments; chmod 700 /setup; chown -R 10001:10001 /setup');r['data']=data
+        self.phase=phase;return r
     def restore_resources(self,source,suffix,kind):
         r=dict(source)
         if kind=='workspace':
             data=self.vol(suffix+'-data');self.init_vol(data,'touch /setup/.phara-volume; chmod 700 /setup; chown 10001:10001 /setup');r['data']=data
         return r
     def pair_round(self,pair,resources,root,helpers,suffix,exclude):
-        before={k:self.fingerprints(pair[k],exclude[k]) for k in KINDS};full={k:self.fingerprints(pair[k]) for k in KINDS}
+        phase=self.phase;before={};full={}
+        for k in KINDS:
+            self.phase=phase+'-reference-durable-'+k;before[k]=self.fingerprints(pair[k],exclude[k]);self.phase=phase+'-reference-full-'+k;full[k]=self.fingerprints(pair[k])
         status={};restored={};targets={};target_res={}
         for k in KINDS:
-            point=self.backup(pair[k],resources[k],root,helpers,'create')
-            status[k]=self.backup(pair[k],resources[k],root,helpers,'status');need(status[k]['point']==point,'status-point')
+            self.phase=phase+'-capture-'+k;point=self.backup(pair[k],resources[k],root,helpers,'create')
+            self.phase=phase+'-status-'+k;status[k]=self.backup(pair[k],resources[k],root,helpers,'status');need(status[k]['point']==point,'status-point')
+        self.phase=phase+'-paired-time'
         times=[int(datetime.strptime(status[k]['point'].split('-')[0],'%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc).timestamp()) for k in KINDS]
         need(max(times)-min(times)<=1800,'paired-capture-window')
         for k in KINDS:
-            targets[k]=self.pg(k,suffix+'-'+k, 'restore-postgres' if k=='workspace' else 'messenger-postgres')
-            target_res[k]=self.restore_resources(resources[k],suffix+'-'+k,k)
-            restored[k]=self.backup(targets[k],target_res[k],root,helpers,'restore',status[k]['point'])
+            self.phase=phase+'-restore-db-'+k;targets[k]=self.pg(k,suffix+'-'+k, 'restore-postgres' if k=='workspace' else 'messenger-postgres')
+            self.phase=phase+'-restore-resources-'+k;target_res[k]=self.restore_resources(resources[k],suffix+'-'+k,k)
+            self.phase=phase+'-restore-'+k;restored[k]=self.backup(targets[k],target_res[k],root,helpers,'restore',status[k]['point'])
             need(all(restored[k].get(n)==v for n,v in status[k].items()) and restored[k]['isolatedRestoreVerified'] is True,'restore-receipt-mismatch')
-            need(self.fingerprints(targets[k],exclude[k])==before[k],'restored-durable-data-or-schema')
-            need(self.fingerprints(pair[k])==full[k],'capture-source-mutated')
-        return targets,target_res,status,restored
+            self.phase=phase+'-restored-fingerprint-'+k;actual=self.fingerprints(targets[k],exclude[k])
+            for i,component in enumerate(('schema','durable-rows','acl')):need(actual[i]==before[k][i],'restored-'+component+'-mismatch')
+            self.phase=phase+'-source-immutable-'+k;actual=self.fingerprints(pair[k])
+            for i,component in enumerate(('schema','all-rows','acl')):need(actual[i]==full[k][i],'capture-source-'+component+'-mutated')
+        self.phase=phase;return targets,target_res,status,restored
     def cleanup(self):
         failed=False
         for i in reversed(self.helpers+self.containers):
@@ -314,7 +328,10 @@ class Fixture:
         self.seed(old,self.r['oldSeed'],self.root)
         old_catalog=self.checks(old,self.r['oldChecks'])
         self.phase='old-paired-capture-and-restore'
-        old_res={k:self.resources('pre-'+k,k,keys,recipients) for k in KINDS}
+        old_res={}
+        for k in KINDS:
+            self.phase='old-paired-resources-'+k;old_res[k]=self.resources('pre-'+k,k,keys,recipients)
+        self.phase='old-paired-capture-and-restore'
         migrated,migrated_res,old_status,old_restored=self.pair_round(old,old_res,self.old,self.r['oldHelpers'],'old-restore',OLD_EXCLUDE)
         self.checks(migrated,self.r['oldChecks'],old_catalog)
         # Preserve the old controlled restore's intended terminal fence; no
@@ -363,7 +380,10 @@ class Fixture:
             self.catalog_pins=p;self.catalog_pins_sha=sha(raw)
 
         self.phase='target-paired-capture-and-restore'
-        post_res={k:self.resources('post-'+k,k,keys,recipients) for k in KINDS}
+        post_res={}
+        for k in KINDS:
+            self.phase='target-paired-resources-'+k;post_res[k]=self.resources('post-'+k,k,keys,recipients)
+        self.phase='target-paired-capture-and-restore'
         # Preserve exact restored synthetic workspace attachments into target
         # capture; do not capture a fresh empty substitute volume.
         post_res['workspace']['data']=migrated_res['workspace']['data']

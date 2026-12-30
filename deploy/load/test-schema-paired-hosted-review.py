@@ -40,7 +40,32 @@ class RedactedDiagnostics(unittest.TestCase):
         self.assertEqual(module.command_failure(p,'synthetic-sql'),'synthetic-sql-syntax')
         p.stderr=b'ERROR:  arbitrary password and data';self.assertEqual(module.command_failure(p,'synthetic-sql'),'synthetic-sql-failed')
         p.stderr=b'M069 catalog pin mismatch; opaque credential';self.assertEqual(module.command_failure(p,'synthetic-binary'),'synthetic-binary-catalog-pin')
-        self.assertEqual(module.failure_code(ValueError('opaque credential')),'exact-fixture-error')
+        self.assertEqual(module.failure_code(ValueError('opaque credential')),'python-value-error')
+        self.assertEqual(module.failure_code(TypeError('opaque credential')),'python-type-error')
+        self.assertEqual(module.failure_code(KeyError('opaque credential')),'python-key-error')
         self.assertEqual(module.failure_code(module.Refused('catalog-or-acl-check')),'catalog-or-acl-check')
-        self.assertEqual(module.failure_code(module.Refused('raw value with space')),'exact-fixture-error')
+        self.assertEqual(module.failure_code(module.Refused('raw value with space')),'python-value-error')
+class PairAdapterContracts(unittest.TestCase):
+    def test_service_stack_matches_real_receipt_and_no_attribute_shadow(self):
+        path=pathlib.Path(__file__).with_name('schema-paired-transition-local-review.py')
+        spec=importlib.util.spec_from_file_location('paired_adapter_contract',path);module=importlib.util.module_from_spec(spec);sys.modules[spec.name]=module;spec.loader.exec_module(module)
+        receipt_path=path.parents[1]/'schema-backup-receipt.py'
+        spec=importlib.util.spec_from_file_location('paired_actual_receipt',receipt_path);receipt=importlib.util.module_from_spec(spec);sys.modules[spec.name]=receipt;spec.loader.exec_module(receipt)
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td).resolve();entries={}
+            for name in ('backup.py','messenger-backup.py','workspace-local-backup.py'):
+                (root/name).write_bytes(name.encode());entries[name]={'path':name,'sha256':module.sha(name.encode())}
+            fixture=module.Fixture(root,root,root,{})
+            self.assertTrue(callable(fixture.helper_mounts));self.assertEqual(fixture.helpers,[])
+            self.assertFalse(set(vars(fixture)) & {name for name in dir(type(fixture)) if callable(getattr(type(fixture),name))})
+            with patch.object(module,'source',side_effect=lambda r,e:(r/e['path']).read_bytes()):
+                for kind in module.KINDS:
+                    mounts,stack=fixture.helper_mounts(root,entries,kind)
+                    self.assertEqual(stack,receipt.stack_digest(kind,root))
+                    for n in entries:self.assertTrue(any('target=/opt/phara/'+n+',readonly' in item for item in mounts))
+                point='20261230T000000Z-0123456789ab';fixture.d=MagicMock(return_value=SimpleNamespace(stdout=point.encode()+b'\n'))
+                fixture.phase='old-capture-workspace';resources={'scratch':'scratch','data':'data','cipher':'cipher','recipients':'recipients'}
+                db={'kind':'workspace','id':'synthetic','net':'internal','db':'phara','role':'phara'}
+                self.assertEqual(fixture.backup(db,resources,root,entries,'create'),point)
+                self.assertEqual(fixture.phase,'old-capture-workspace')
 if __name__=='__main__':unittest.main()
