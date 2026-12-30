@@ -84,6 +84,8 @@ case $1 in
  ps) [[ "$*" == *caddy* ]] && echo fixture-caddy || echo fixture-app;;
  run) if [[ "$*" == *'migrate scope' ]]; then echo "$MOCK_SCOPE"; elif [[ ( "$*" == *'messenger-backup status' || "$*" == *'messenger-local-backup status' ) && ${MOCK_BACKUP_FAIL:-0} == 1 ]]; then exit 1;fi;;
  up) if [[ "$*" == *'--force-recreate caddy'* ]]; then if [[ $mode == messenger ]]; then echo "$MOCK_ROOT/deploy/Caddyfile.messenger" > "$MOCK_MOUNT";else echo "$MOCK_ROOT/deploy/Caddyfile" > "$MOCK_MOUNT";fi;fi;;
+ exec) [[ "$*" == *'exec -T -e PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000 postgres psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara -d phara -c '* && "$*" == *'public.phara_schema_migrations'* && "$*" == *'generate_series(1,69)'* && "$*" == *"current_user='phara' AND session_user='phara'"* ]] || exit 1
+   case ${MOCK_M069_LEDGER:-exact} in exact) echo t;; old|partial|future) echo f;; missing|unreadable) exit 1;; extra) printf 't\nunexpected\n';; *) exit 1;; esac;;
  stop) :;;
  *) echo "Unexpected synthetic Docker operation: $1" >&2;exit 1;;
 esac
@@ -191,6 +193,17 @@ if MOCK_BACKUP_IMAGE_DRIFT=1 bash bad-backup-image/deploy/vps.sh "$root/bad-back
 ! grep -q '^PHARA_MESSENGER_BACKUP_IMAGE=' .env
 [[ ! -e .cleanup-observed ]]
 : > "$MOCK_LOG"
+# Existing healthy non-Messenger deployment cannot stop writers on old, partial,
+# future, missing, unreadable, or ambiguous workspace ledger. No pin forwarded.
+for ledger in old partial future missing unreadable extra; do
+  : > "$MOCK_LOG"; stage "workspace-$ledger"
+  if MOCK_M069_LEDGER="$ledger" bash "workspace-$ledger/deploy/vps.sh" "$root/workspace-$ledger" "$sha2"; then exit 1;fi
+  grep -q 'exec .*generate_series(1,69)' "$MOCK_LOG"
+  ! grep -Eq 'stop app|up .*app|run .*migrate|PHARA_WORKSPACE_M069_APPROVAL' "$MOCK_LOG"
+  grep -Fxq "PHARA_IMAGE=phara:$sha1" .env
+  [[ ! -e .cleanup-observed ]]
+done
+: > "$MOCK_LOG"
 stage disabled;touch disabled/phara-backup-image.tar.gz
 bash disabled/deploy/vps.sh "$root/disabled" "$sha1"
 grep -Fxq "PHARA_MESSENGER_BACKUP_IMAGE=phara-backup:$sha1" .env
@@ -273,6 +286,16 @@ if MOCK_HTTP_FAIL=1 bash deploy/messenger-vps.sh enable; then exit 1; fi
 [[ ! -e .messenger.enabled && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile" ]]
 bash deploy/messenger-vps.sh enable
 [[ $(<.messenger.enabled) == text-v1 && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile.messenger" ]]
+# The exact same pre-stop refusal protects all three enabled writers, after
+# existing scope verification and before backup status or the ordinary migrator.
+for ledger in old partial future missing unreadable extra; do
+  : > "$MOCK_LOG"; stage "enabled-workspace-$ledger"
+  if MOCK_M069_LEDGER="$ledger" bash "enabled-workspace-$ledger/deploy/vps.sh" "$root/enabled-workspace-$ledger" "$sha2"; then exit 1;fi
+  grep -q 'run .*migrate scope' "$MOCK_LOG"
+  grep -q 'exec .*generate_series(1,69)' "$MOCK_LOG"
+  ! grep -Eq 'stop app|up .*app|run .* -T migrate$|run .*messenger-migrate|PHARA_WORKSPACE_M069_APPROVAL' "$MOCK_LOG"
+  [[ $(<.messenger.release) == "phara:$sha1" ]]
+done
 # Low/missing memory must abort enabled updates before any Docker image load;
 # the independent actual backup status gate below remains mandatory.
 : > "$MOCK_LOG";stage blocked-memory
@@ -335,7 +358,10 @@ lines=Path(os.environ['MOCK_LOG']).read_text().splitlines()
 verified=lines.index('verified-image-stage')
 status=next(i for i,s in enumerate(lines) if 'run ' in s and 'messenger-backup status' in s)
 stop=next(i for i,s in enumerate(lines) if 'stop app platform messenger' in s)
-assert verified < status < stop
+ledger=next(i for i,s in enumerate(lines) if 'exec -T -e PGOPTIONS=' in s and 'generate_series(1,69)' in s)
+ordinary=next(i for i,s in enumerate(lines) if s.endswith('run --rm --no-deps -T migrate'))
+assert verified < ledger < status < stop < ordinary
+assert all('PHARA_WORKSPACE_M069_APPROVAL' not in s for s in lines)
 PY
 grep -q 'up .*postgres messenger-postgres' "$MOCK_LOG";grep -q 'stop app platform messenger' "$MOCK_LOG";grep -q 'run .*messenger-migrate' "$MOCK_LOG";grep -q 'up .*app platform messenger' "$MOCK_LOG";grep -q 'no-recreate caddy' "$MOCK_LOG"
 [[ $(<.messenger.release) == "phara:$sha2" && $(<.messenger.enabled) == text-v1 ]]

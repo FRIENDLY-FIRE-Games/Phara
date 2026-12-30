@@ -173,7 +173,10 @@ def run():
 
     def phara(*args, detached=False):
         docker_args = ["-d", "--name", NAME] if detached else ["--rm"]
-        subprocess.run(["docker", "run", *docker_args, "--network", "host", *flags, "phara:ci", *args],
+        # Only the existing guarded fresh disposable account fixture migration
+        # receives the exact M069 interlock pin; normal serve/admin calls do not.
+        approval = ["-e", "PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3"] if args == ("migrate",) and not detached else []
+        subprocess.run(["docker", "run", *docker_args, "--network", "host", *flags, *approval, "phara:ci", *args],
                        env=env, check=True)
 
     with socketserver.ThreadingTCPServer(("127.0.0.1", 2525), MailSink) as smtp:

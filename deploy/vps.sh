@@ -103,9 +103,24 @@ if [[ ! -f deploy/Caddyfile ]]; then
   install -D -m 0644 "$stage/deploy/Caddyfile" deploy/Caddyfile
 fi
 
+# M069 is an explicit, operator-approved maintenance transition. The verified
+# normal release may reuse an already migrated database, never initiate it after
+# stopping healthy writers. Missing, partial, future or unreadable ledgers deny.
+workspace_m069_ready_for_ordinary_release() {
+  local exact
+  exact=$("${release[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000' postgres \
+    psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara -d phara -c \
+    "SELECT current_database()='phara' AND current_user='phara' AND session_user='phara' AND (SELECT array_agg(version ORDER BY version)=ARRAY(SELECT generate_series(1,69)) FROM public.phara_schema_migrations)" </dev/null 2>/dev/null) || return 1
+  [[ "$exact" == t ]]
+}
+require_workspace_m069_pre_stop() {
+  workspace_m069_ready_for_ordinary_release || messenger_fail 'Ordinary deployment requires exact workspace M069; complete separately approved maintenance before stopping writers.'
+}
+
 if [[ "$MESSENGER_MODE" == enabled ]]; then
   "${release[@]}" up -d --wait --wait-timeout 120 --no-recreate postgres messenger-postgres
   messenger_scope_check "${release[@]}"
+  require_workspace_m069_pre_stop
   messenger_backup_run status || messenger_fail 'Verify a fresh encrypted messenger backup before updating the service.'
   "${release[@]}" stop app platform messenger
   "${release[@]}" run --rm --no-deps -T migrate
@@ -115,6 +130,7 @@ if [[ "$MESSENGER_MODE" == enabled ]]; then
   messenger_public_health enabled
 else
   "${release[@]}" up -d --wait --wait-timeout 120 --no-recreate postgres
+  require_workspace_m069_pre_stop
   previous_app=$("${release[@]}" ps --all --quiet app)
   if [[ -n "$previous_app" ]]; then
     docker inspect --format 'Previous application image: {{.Config.Image}}' "$previous_app"

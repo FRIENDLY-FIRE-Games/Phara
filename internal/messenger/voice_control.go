@@ -63,6 +63,7 @@ type VoiceJoinResult struct {
 	Session        VoiceSessionView `json:"session"`
 	Token          string           `json:"token"`
 	TokenExpiresAt time.Time        `json:"tokenExpiresAt"`
+	MediaPolicy string `json:"mediaPolicy,omitempty"`
 }
 type voiceGrant struct {
 	RoomJoin             bool     `json:"roomJoin"`
@@ -99,6 +100,7 @@ type VoiceController struct {
 	authorize                 VoiceAuthorization
 	transport                 VoiceRoomTransport
 	moderation                VoiceModerationStore
+	canary                    *voiceCanaryGate
 	now                       func() time.Time
 	maxRooms, maxParticipants int
 	sessions                  map[string]*voiceSession
@@ -139,9 +141,11 @@ func (v *VoiceController) check(ctx context.Context, cap platform.Capability, ti
 	if cap.ServerScope != v.scope || cap.Subject <= 0 || !platform.ValidID(cap.SessionID) || cap.SessionEpoch < 1 || cap.ExpiresAt <= v.now().Unix() || !platform.ValidID(channel) || ticket == "" {
 		return errVoiceDenied
 	}
+	if !v.canaryAllowed(cap, channel) { return errVoiceDenied }
 	if err := v.authorize(ctx, cap, ticket, channel); err != nil {
 		return err
 	}
+	if !v.canaryAllowed(cap, channel) { return errVoiceDenied }
 	return nil
 }
 
@@ -177,20 +181,27 @@ func (v *VoiceController) issue(s *voiceSession) (VoiceJoinResult, error) {
 	if capExpiry := time.Unix(s.cap.ExpiresAt, 0); capExpiry.Before(expiry) {
 		expiry = capExpiry
 	}
-	if !expiry.After(now) {
+	if v.canary != nil {
+		deadline, ok := v.canary.deadline(s.cap, s.view.ChannelID, now)
+		if !ok { return VoiceJoinResult{}, errVoiceDenied }
+		if deadline.Before(expiry) { expiry = deadline }
+	}
+	if !expiry.After(now) || expiry.Unix() <= now.Unix() {
 		return VoiceJoinResult{}, errVoiceDenied
 	}
 	id, err := voiceRandom()
 	if err != nil {
 		return VoiceJoinResult{}, errVoiceUnavailable
 	}
-	claims := voiceJWT{Iss: v.key, Sub: s.view.ParticipantID, JTI: id, NotBefore: now.Add(-time.Second).Unix(), Exp: expiry.Unix(), Video: voiceGrant{RoomJoin: true, Room: s.room, CanPublish: true, CanPublishSources: voicePublishSources(s.view.AdminMuted), CanSubscribe: true}}
+	canPublish, sources := v.publication(s.view.AdminMuted)
+	claims := voiceJWT{Iss: v.key, Sub: s.view.ParticipantID, JTI: id, NotBefore: now.Add(-time.Second).Unix(), Exp: expiry.Unix(), Video: voiceGrant{RoomJoin: true, Room: s.room, CanPublish: canPublish, CanPublishSources: sources, CanSubscribe: true}}
 	token, err := v.sign(claims)
 	if err != nil {
 		return VoiceJoinResult{}, errVoiceUnavailable
 	}
 	s.tokenID = id
-	return VoiceJoinResult{Session: s.view, Token: token, TokenExpiresAt: expiry}, nil
+	policy:="";if v.canary!=nil&&v.canary.direct!=nil{policy="supervised-direct-audio-only"}
+	return VoiceJoinResult{Session: s.view, Token: token, TokenExpiresAt: expiry,MediaPolicy:policy}, nil
 }
 func (v *VoiceController) sign(c voiceJWT) (string, error) {
 	body, err := json.Marshal(c)
@@ -229,7 +240,7 @@ func (v *VoiceController) parse(token string) (voiceJWT, error) {
 		return c, errVoiceDenied
 	}
 	now := v.now().Unix()
-	if c.Iss != v.key || c.Sub == "" || c.JTI == "" || c.NotBefore > now || c.Exp <= now || c.Exp-c.NotBefore > int64(voiceTokenTTL/time.Second)+2 || !c.Video.RoomJoin || !c.Video.CanPublish || !c.Video.CanSubscribe || c.Video.CanPublishData || c.Video.CanUpdateOwnMetadata || (!sameVoiceSources(c.Video.CanPublishSources, voicePublishSources(false)) && !sameVoiceSources(c.Video.CanPublishSources, voicePublishSources(true))) {
+	if c.Iss != v.key || c.Sub == "" || c.JTI == "" || c.NotBefore > now || c.Exp <= now || c.Exp-c.NotBefore > int64(voiceTokenTTL/time.Second)+2 || !c.Video.RoomJoin || !c.Video.CanSubscribe || c.Video.CanPublishData || c.Video.CanUpdateOwnMetadata || (!v.matchesPublication(c.Video, false) && !v.matchesPublication(c.Video, true)) {
 		return c, errVoiceDenied
 	}
 	return c, nil
@@ -256,6 +267,9 @@ func (v *VoiceController) Join(ctx context.Context, cap platform.Capability, tic
 	}
 	for _, s := range v.sessions {
 		rooms[s.room]++
+		if v.canary != nil && s.cap.Subject == cap.Subject && !sameVoicePrincipal(s.cap, cap) {
+			v.mu.Unlock(); return VoiceJoinResult{}, errVoiceConflict
+		}
 		if s.cap.ServerScope == cap.ServerScope && s.cap.Subject == cap.Subject && s.cap.SessionID == cap.SessionID {
 			if !sameVoicePrincipal(s.cap, cap) || s.clientID != clientID {
 				v.mu.Unlock()
@@ -347,7 +361,7 @@ func (v *VoiceController) CurrentVoiceParticipant(ctx context.Context, cap platf
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	current, err := v.sessionFor(cap, id, clientID)
-	if err != nil || current != s {
+	if err != nil || current != s || !v.canaryAllowed(cap, channel) {
 		return VoiceSessionView{}, errVoiceDenied
 	}
 	view := current.view
@@ -373,6 +387,7 @@ func (v *VoiceController) Heartbeat(ctx context.Context, cap platform.Capability
 	if err != nil {
 		return VoiceSessionView{}, err
 	}
+	if !v.canaryAllowed(cap, channel) { return VoiceSessionView{}, errVoiceDenied }
 	s.cap = cap
 	s.ticket = ticket
 	s.expires = v.now().Add(voiceHeartbeatTTL)
@@ -445,6 +460,11 @@ func (v *VoiceController) Moderate(ctx context.Context, cap platform.Capability,
 	v.mu.Unlock()
 	failed := false
 	for _, c := range changes {
+		// The ordinary SFU permission updater includes camera/screenshare. For
+		// canary mode revoke instead, then a fresh grant uses durable mute state.
+		if v.canary != nil {
+			if err := v.revoke(ctx, c.id); err != nil { failed = true }; continue
+		}
 		if err := v.transport.SetMicrophoneAllowed(ctx, c.room, c.participant, !muted); err != nil {
 			failed = true
 			_ = v.revoke(ctx, c.id)
@@ -533,12 +553,12 @@ func (v *VoiceController) AuthorizeSignal(ctx context.Context, cap platform.Capa
 		return nil, nil, err
 	}
 	adminMuted, moderationErr := v.muted(ctx, channel, cap.Subject)
-	if moderationErr != nil || !sameVoiceSources(claims.Video.CanPublishSources, voicePublishSources(adminMuted)) {
+	if moderationErr != nil || !v.matchesPublication(claims.Video, adminMuted) {
 		return nil, nil, errVoiceDenied
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.sessions[id] != s || s.tokenID != claims.JTI || !s.expires.After(v.now()) || s.view.AdminMuted != adminMuted {
+	if v.sessions[id] != s || s.tokenID != claims.JTI || !s.expires.After(v.now()) || s.view.AdminMuted != adminMuted || !v.canaryAllowed(cap, channel) {
 		return nil, nil, errVoiceDenied
 	}
 	s.cap = cap

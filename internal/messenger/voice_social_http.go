@@ -14,6 +14,9 @@ import (
 // A dedicated same-origin signaling socket for active voice participants. It
 // is not the chat replay socket, never carries media or triggers a device.
 // Construction of the mux creates one bounded hub for this server process.
+// Explicit accepted canary calls have no optional ring/reaction/socket dispatch.
+// Own preference routes remain available; the future authoritative DND policy
+// is separate and ordinary behavior is unchanged.
 type voiceSocialServer struct {
 	server Server
 	hub    *VoiceSocialHub
@@ -61,7 +64,7 @@ func (x voiceSocialServer) preferences(w http.ResponseWriter, r *http.Request) {
 	response(w, http.StatusOK, p)
 }
 func (x voiceSocialServer) current(w http.ResponseWriter, r *http.Request, cap platform.Capability, clientID string) (socialParticipant, bool) {
-	if x.server.Voice == nil {
+	if x.server.Voice == nil || x.server.voiceCanaryOnly() {
 		voiceSocialError(w, errVoiceUnavailable, "1")
 		return socialParticipant{}, false
 	}
@@ -174,7 +177,7 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.Voice == nil {
+	if s.Voice == nil || s.voiceCanaryOnly() {
 		voiceSocialError(w, errVoiceUnavailable, "1")
 		return
 	}

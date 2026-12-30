@@ -35,8 +35,9 @@ func run(ctx context.Context, args []string) error {
 		return checkHTTP(ctx, args[1])
 	}
 	adminCommand := len(args) == 3 && args[0] == "admin" && (args[1] == "init" || args[1] == "recover-totp")
-	if !adminCommand && (len(args) != 1 || (args[0] != "serve" && args[0] != "migrate")) {
-		return errors.New("usage: phara serve | phara migrate | phara check <readiness-url> | phara admin init <email> | phara admin recover-totp <email>")
+	directCommand:=len(args)==1&&args[0]=="voice-direct-authority"||len(args)==2&&args[0]=="voice-direct-plan"
+	if !adminCommand && !directCommand && (len(args) != 1 || (args[0] != "serve" && args[0] != "migrate")) {
+		return errors.New("usage: phara serve | phara migrate | phara check <readiness-url> | phara admin init <email> | phara admin recover-totp <email> | phara voice-direct-plan <permit> | phara voice-direct-authority")
 	}
 
 	databaseURL := os.Getenv("DATABASE_URL")
@@ -52,12 +53,14 @@ func run(ctx context.Context, args []string) error {
 	if args[0] == "migrate" {
 		migrationCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		if err:=requireVoiceM069MigrationApproval(migrationCtx,db);err!=nil{return err}
 		return migrate(migrationCtx, db)
 	}
 	accounts, err := auth.New(db, envOr("PHARA_BASE_URL", "http://localhost:8080"), os.Getenv("PHARA_AUTH_KEY"))
 	if err != nil {
 		return err
 	}
+	if directCommand{return directOwnerCommand(ctx,accounts,args)}
 	if adminCommand {
 		return sendAdminLink(ctx, accounts, smtpConfig(), args[1], args[2])
 	}
@@ -120,6 +123,7 @@ func run(ctx context.Context, args []string) error {
 		accounts.EnableProfileDetails()
 	}
 	accounts.Register(handler)
+	closeDirect,e:=configureDirectOwner(ctx,accounts,handler);if e!=nil{return e};defer closeDirect()
 	if rankEnabled == "1" {
 		if err := accounts.RegisterRankedOrder(ctx, handler); err != nil { return err }
 	}

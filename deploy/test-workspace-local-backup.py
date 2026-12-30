@@ -130,22 +130,22 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
         self.assertNotRegex(w.RESTORE_ACL_CONTEXT+w.RESTORE_ACL_LEGACY+w.RESTORE_ACL_M066,r'(?im)^\s*(GRANT\b|ALTER DEFAULT PRIVILEGES|ALTER ROLE|CREATE ROLE|DROP\b)')
     def test_reviewed_schema_selection_and_bounded_psql_transaction(self):
         with patch.object(w.subprocess,'run') as command:
-            for schema in (49,65,66,67,68):
+            for schema in (49,65,66,67,68,69):
                 w.restore_known_acl(schema)
                 args=command.call_args.args[0];sql=command.call_args.kwargs['input'].decode()
                 self.assertIn('--single-transaction',args);self.assertIn('--dbname=phara',args)
                 self.assertIn('--set=workspace_schema='+str(schema),args)
                 self.assertIn('SET LOCAL search_path=pg_catalog',sql)
                 self.assertEqual('REVOKE EXECUTE' in sql,schema>=66)
-                self.assertEqual('rank schema68 function metadata mismatch' in sql,schema==68)
+                self.assertEqual('rank schema68 function metadata mismatch' in sql,schema in (68,69))
                 self.assertTrue(command.call_args.kwargs['check'])
                 self.assertEqual(command.call_args.kwargs['stderr'],subprocess.DEVNULL)
             command.reset_mock()
-            for schema in (48,69,False,'67',None):
+            for schema in (48,70,False,'67',None):
                 with self.assertRaises(E):w.restore_known_acl(schema)
             command.assert_not_called()
     def test_unreviewed_restore_rejected_before_target_access(self):
-        with patch.object(w,'marker',return_value={'schema':69}),patch.object(w.shared,'query') as query,patch.object(w.common,'process') as process,self.assertRaises(E):
+        with patch.object(w,'marker',return_value={'schema':70}),patch.object(w.shared,'query') as query,patch.object(w.common,'process') as process,self.assertRaises(E):
             w.restore(None,'not-read',KEY)
         query.assert_not_called();process.assert_not_called()
     def test_rank68_exact_policy_and_unknown_schema_refusal(self):
@@ -159,6 +159,28 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
           'REVOKE EXECUTE ON FUNCTION public.phara_rank_kanban_status() FROM PUBLIC;',
           'REVOKE EXECUTE ON FUNCTION public.phara_rank_kanban_sync() FROM PUBLIC;'])
         self.assertNotRegex(w.RESTORE_ACL_RANK68,r'(?im)^\s*(GRANT\b|ALTER DEFAULT PRIVILEGES|ALTER ROLE|CREATE ROLE|DROP\b)')
+    def test_exact_voice69_extension_and_readonly_capture(self):
+        review=(Path(__file__).parent/'workspace-voice-m069-review-backup.py').read_text(encoding='utf-8')
+        proven=re.search(r'VOICE_M069_RESTORE=r"""(.*?)"""',review,re.S).group(1)
+        self.assertEqual(w.VOICE_M069_RESTORE,proven)
+        self.assertIn('205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3',w.VOICE_M069_RESTORE)
+        self.assertIn("state='revoked' WHERE state IN ('prepared','approved','claimed')",w.VOICE_M069_RESTORE)
+        self.assertIn('DELETE FROM public.phara_web_sessions',w.VOICE_M069_RESTORE)
+        self.assertNotRegex(w.VOICE_M069_RESTORE,r'(?im)^\s*(GRANT\b|ALTER DEFAULT PRIVILEGES|ALTER ROLE|CREATE ROLE|DROP\b)')
+        with patch.object(w.shared,'query',side_effect=[w.VOICE_M069_CATALOG_PIN,'t']) as query:
+            w.verify_voice_m069_capture(69)
+            self.assertEqual(query.call_count,2)
+            self.assertEqual(query.call_args_list[0].args[0],w.VOICE_M069_CATALOG_QUERY)
+            self.assertEqual(query.call_args_list[1].args[0],w.VOICE_M069_OWNER_ACL_QUERY)
+        with patch.object(w.shared,'query',return_value='wrong') as query,self.assertRaises(E):
+            w.verify_voice_m069_capture(69)
+        query.assert_called_once()
+        with patch.object(w.shared,'query',side_effect=[w.VOICE_M069_CATALOG_PIN,'f']),self.assertRaises(E):
+            w.verify_voice_m069_capture(69)
+        with patch.object(w.shared,'query') as query:
+            w.verify_voice_m069_capture(68)
+            with self.assertRaises(E):w.verify_voice_m069_capture(70)
+        query.assert_not_called()
     def test_failed_acl_reapply_never_returns_success(self):
         with patch.object(w.subprocess,'run',side_effect=subprocess.CalledProcessError(1,['psql'])) as command,self.assertRaises(subprocess.CalledProcessError):
             w.restore_known_acl(67)

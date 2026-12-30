@@ -79,10 +79,9 @@ func (s Server) registerVoice(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+voiceBase+"/voice/signal/rtc/v1/validate", s.voiceSignal)
 }
 func (s Server) voiceStatus(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.channelRequest(w, r); !ok {
-		return
-	}
-	response(w, http.StatusOK, map[string]bool{"enabled": s.Voice != nil && s.VoiceMedia != nil})
+	cap, ok := s.channelRequest(w, r)
+	if !ok { return }
+	response(w, http.StatusOK, map[string]bool{"enabled": s.voiceAvailableFor(r.Context(),cap,r.Header.Get("X-Phara-Capability"))})
 }
 func (s Server) voiceJoin(w http.ResponseWriter, r *http.Request) {
 	cap, ok := s.channelRequest(w, r)
@@ -309,6 +308,11 @@ func (s Server) voiceModerate(w http.ResponseWriter, r *http.Request) {
 // Read-only proof for the packaged native media permission/capture surface.
 // A token or reported renderer context alone never grants native device access.
 func (s Server) voiceValidate(w http.ResponseWriter, r *http.Request) {
+ // First owner-supervised pilot is ordinary web-browser microphone only.
+ // Older packaged native proof does not bind source kind; deny it entirely
+ // rather than let a live mic-only session grant camera/display permission.
+ if s.Voice!=nil&&s.Voice.canary!=nil&&s.Voice.canary.direct!=nil{voiceHTTPError(w,errVoiceDenied);return}
+
 	cap, ok := s.channelRequest(w, r)
 	if !ok {
 		return
@@ -329,4 +333,14 @@ func (s Server) voiceValidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response(w, http.StatusOK, view)
+}
+
+// Both session capability advertisement and explicit status use the same
+// exact current canary/member authority; outsiders and expired/unknown
+// authority receive no voice capability. Legacy synthetic controllers retain
+// their prior behavior, with no ordinary startup fallback.
+func(s Server) voiceAvailableFor(ctx context.Context,cap platform.Capability,ticket string)bool{
+ if s.Voice==nil||s.VoiceMedia==nil{return false}
+ if !s.voiceCanaryOnly(){return true}
+ return s.Voice.check(ctx,cap,ticket,s.Voice.canary.permit.channel)==nil
 }

@@ -1,0 +1,45 @@
+//go:build !phara_voice_m069_review
+
+package main
+
+import (
+ "context"
+ _ "embed"
+ "fmt"
+ "os"
+ "github.com/jackc/pgx/v5"
+)
+
+const schemaVersion = 69
+
+// Exact independently proved migration bytes, no ordinary voice activation.
+//go:embed migrations/069_voice_owner_review.sql
+var migration069VoiceOwner string
+
+//go:embed migrations/voice_m069_catalog_review.query
+var voiceM069CatalogQuery string
+
+//go:embed migrations/voice_m069_owner_acl.query
+var voiceM069OwnerACLQuery string
+
+const voiceM069CatalogPin="205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3"
+
+// Command-line deployment interlock. An ordinary existing68/fresh migration
+// command refuses until the exact separately approved maintenance invocation.
+// This matching pin is an accidental-run guard, not owner authorization.
+func requireVoiceM069MigrationApproval(ctx context.Context,db schemaReader)error{
+ var exists bool;if e:=db.QueryRow(ctx,"SELECT to_regclass('public.phara_schema_migrations') IS NOT NULL").Scan(&exists);e!=nil{return fmt.Errorf("M069 migration inventory unavailable")}
+ if exists{v,e:=readSchemaVersion(ctx,db);if e!=nil{return e};if v==69{return checkVoiceOwnerReviewSchema(ctx,db)};if v>69{return fmt.Errorf("M069 migration refuses unknown newer schema")}}
+ if os.Getenv("PHARA_WORKSPACE_M069_APPROVAL")!=voiceM069CatalogPin{return fmt.Errorf("M069 migration requires separately reviewed maintenance approval")}
+ return nil
+}
+
+func migrateVoiceOwnerReview(ctx context.Context,tx pgx.Tx,version int)error{
+ if version>=69{return nil};var exact bool;if e:=tx.QueryRow(ctx,"SELECT current_schema()='public' AND current_user=session_user AND (SELECT array_agg(version ORDER BY version)=ARRAY(SELECT generate_series(1,68)) FROM public.phara_schema_migrations)").Scan(&exact);e!=nil||!exact{return fmt.Errorf("M069 migration requires exact contiguous public M068")}
+ if _,e:=tx.Exec(ctx,migration069VoiceOwner);e!=nil{return fmt.Errorf("migration 069: %w",e)};return nil
+}
+
+func checkVoiceOwnerReviewSchema(ctx context.Context,db schemaReader)error{
+ var hash string;if e:=db.QueryRow(ctx,voiceM069CatalogQuery).Scan(&hash);e!=nil||hash!=voiceM069CatalogPin{return fmt.Errorf("M069 catalog pin mismatch")}
+ var acl bool;if e:=db.QueryRow(ctx,voiceM069OwnerACLQuery).Scan(&acl);e!=nil||!acl{return fmt.Errorf("M069 owner ACL or ledger mismatch")};return nil
+}

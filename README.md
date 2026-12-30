@@ -13,7 +13,11 @@
 Скопируйте `.env.example` в `.env`. Задайте `POSTGRES_PASSWORD` и ключ `PHARA_AUTH_KEY` из 32 случайных байт в base64. На Linux ключ можно создать командой `openssl rand -base64 32`. Соберите образ и запустите сервисы.
 
 ```sh
-docker build -t phara:dev .
+# Только для согласованной первой установки на заведомо пустой базе; существующую базу не изменять этим сценарием.
+docker build -t phara:dev . &&
+docker compose up -d --wait postgres &&
+test "$(docker compose exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000' postgres psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara -d phara -c "SELECT current_database()='phara' AND current_user='phara' AND session_user='phara' AND to_regclass('public.phara_schema_migrations') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public')")" = t &&
+docker compose run --rm --no-deps -T -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 migrate &&
 docker compose up -d --wait
 ```
 
