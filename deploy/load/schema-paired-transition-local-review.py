@@ -44,7 +44,8 @@ def validate(root,old,target_revision,manifest_path):
     need(type(manifest_path) is str and re.fullmatch(r'deploy/load/schema-paired-transition[._a-zA-Z0-9-]*\.json',manifest_path),'manifest-path')
     p=root/manifest_path;need(p.resolve(strict=True)==p and p.is_file() and git(root,'hash-object','--no-filters',manifest_path)==git(root,'rev-parse','HEAD:'+manifest_path),'committed-manifest')
     r=strict(p.read_bytes())
-    need(set(r)=={'oldRevision','oldSchema','targetSchema','steps','oldChecks','targetChecks','oldSeed','targetSeed','restoreChecks','targetVolatile','oldHelpers','targetHelpers','registered'} and r['oldRevision']==git(old,'rev-parse','HEAD') and HEX.fullmatch(r['oldRevision']) and r['oldSchema']=={'workspace':69,'messenger':9} and type(r['registered']) is bool,'manifest-shape')
+    base_keys={'oldRevision','oldSchema','targetSchema','steps','oldChecks','targetChecks','oldSeed','targetSeed','restoreChecks','targetVolatile','oldHelpers','targetHelpers','registered'}
+    need(set(r) in (base_keys,base_keys|{'pinQueries'}) and r['oldRevision']==git(old,'rev-parse','HEAD') and HEX.fullmatch(r['oldRevision']) and r['oldSchema']=={'workspace':69,'messenger':9} and type(r['registered']) is bool,'manifest-shape')
     t=r['targetSchema'];need(type(t) is dict and set(t)==set(KINDS) and all(type(t[k]) is int and r['oldSchema'][k]<=t[k]<=1024 for k in KINDS) and t!=r['oldSchema'],'target-pin')
     expected=[(k,v) for k in KINDS for v in range(r['oldSchema'][k]+1,t[k]+1)]
     need([(x['kind'],x['version']) for x in r['steps']]==expected,'contiguous-steps')
@@ -58,6 +59,10 @@ def validate(root,old,target_revision,manifest_path):
             source(root,e);seen.add((e['kind'],e['type']))
         if field!='restoreChecks':need({(k,c) for k in KINDS for c in ('catalog','acl')}<=seen,'both-domain-guards')
         else:need(all((k,'invariant') in seen for k in KINDS),'restore-invariants')
+    if 'pinQueries' in r:
+        pins=r['pinQueries'];need(t['workspace']==71 and not r['registered'] and type(pins) is dict and set(pins)=={'voice','presence','board'} and len(set(pins.values()))==3,'fixture-pin-queries')
+        paths={e['path']:e for e in r['targetChecks'] if e['kind']=='workspace' and e['type']=='catalog'}
+        need(all(type(v) is str and v in paths for v in pins.values()) and paths[pins['voice']]['expected']=='205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3','fixture-voice-pin')
     for field in ('oldSeed','targetSeed'):
         need(type(r[field]) is list and {e['kind'] for e in r[field]}==set(KINDS),'seed-pair')
         for e in r[field]:need(set(e)=={'kind','path','sha256'},'seed-entry');source(root,e)
@@ -74,7 +79,7 @@ class Fixture:
         self.nonce=secrets.token_hex(6);self.prefix='phara-paired-schema-'+self.nonce;self.label='phara.local.paired.schema='+self.nonce
         self.containers=[];self.helpers=[];self.networks=[];self.volumes=[];self.phase='initial'
         self.scope='11111111-1111-4111-8111-111111111111'
-        self.hmac={k:secrets.token_hex(32) for k in KINDS}
+        self.hmac={k:secrets.token_hex(32) for k in KINDS};self.catalog_pins=None;self.catalog_pins_sha=None
         self.password='fixture-'+self.nonce+'-only-synthetic'
     def d(self,*a,data=None,timeout=240,check=True):
         return invoke(['docker',*a],data=data,timeout=timeout,check=check)
@@ -182,6 +187,8 @@ class Fixture:
         for name,e in entries.items():
             raw=source(root,e);hashes[name]=sha(raw);args+=list(self.bind(root/e['path'],'/opt/phara/'+name))
         args+=list(self.bind(self.root/'deploy/schema-backup-receipt.py','/opt/phara/schema-backup-receipt.py'))
+        if root==self.root and self.catalog_pins is not None:
+            args+=list(self.bind(root,'/src'))+list(self.bind(self.catalog_pins,'/run/phara-schema-catalog-pins.json'))
         return args,sha(canonical(hashes))
     def backup(self,db,resources,root,helpers,operation,point=None):
         mounts,stack=self.helpers(root,helpers);kind=db['kind'];rest=operation=='restore'
@@ -192,6 +199,7 @@ class Fixture:
         else:
             a+=['-e','PHARA_PLATFORM_SCOPE='+self.scope,'-e','PHARA_MESSENGER_BACKUP_AUTH_KEY='+self.hmac[kind],'-e','PHARA_MESSENGER_BACKUP_BACKEND=local',*self.volmount(resources['cipher'],'/run/phara-messenger-backups',rest)]
             if rest:a+=['-e','PHARA_MESSENGER_RESTORE_PROJECT=phara-messenger-restore-'+project_nonce]
+        if root==self.root and self.catalog_pins is not None:a+=['-e','PHARA_SCHEMA_M071_SYNTHETIC_REVIEW=1']
         if not rest:a+=list(self.volmount(resources['recipients'],'/run/phara-backup',True))
         cmd=['/opt/phara/'+('workspace-local-backup.py' if kind=='workspace' else 'messenger-backup.py'),operation] if operation=='create' else ['/opt/phara/schema-backup-receipt.py',kind,operation,stack]+([point] if rest else [])
         a+=['--entrypoint','sh',BACKUP,'-ec',"awk '$2==\"00000000\"{bad=1} END{exit bad}' /proc/net/route || exit 90; exec python3 -I \"$@\"",'fixture',*cmd]
@@ -249,6 +257,9 @@ class Fixture:
                 except Exception:failed=True
             need(not failed,'exact-cleanup-incomplete')
             print('exact synthetic resources removed')
+        if self.catalog_pins is not None:
+            need(self.catalog_pins.is_file() and not self.catalog_pins.is_symlink() and sha(self.catalog_pins.read_bytes())==self.catalog_pins_sha,'fixture-pin-cleanup')
+            self.catalog_pins.unlink()
 
     def remove_db(self,db):
         i=db['id'];need(self.inspect('container',i)['Config']['Labels']['phara.local.paired.schema']==self.nonce,'remove-db-label');self.d('container','rm','-f','-v',i)
@@ -302,6 +313,24 @@ class Fixture:
             if self.r['oldSchema'][k]!=self.r['targetSchema'][k]:self.binary(migrated[k],old_bin,'serve',assert_refusal=True)
         self.seed(migrated,self.r['targetSeed'],self.root)
         target_catalog=self.checks(migrated,self.r['targetChecks'])
+        if self.r['targetSchema']['messenger']==self.r['oldSchema']['messenger']:
+            common=[k for k in old_catalog if k.startswith('messenger:') and k in target_catalog]
+            need(bool(common) and all(old_catalog[k]==target_catalog[k] for k in common),'unchanged-messenger-catalog-drift')
+        if 'pinQueries' in self.r:
+            # Independent fixture measurement from exact source queries.
+            # A separate read-only file is consumed by review-only target
+            # backup helper; never a source/runtime production pin.
+            pin_record={'schema':self.r['targetSchema']['workspace']}
+            for key,path in self.r['pinQueries'].items():pin_record[key]=target_catalog['workspace:'+path]
+            need(pin_record['voice']=='205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3' and all(HEX.fullmatch(pin_record[k]) for k in ('voice','presence','board')),'measured-catalog-pin')
+            raw=canonical(pin_record);p=self.cache.parent/('.phara-schema-catalog-pins-'+self.nonce+'.json')
+            fd=os.open(p,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o444)
+            try:
+                with os.fdopen(fd,'wb',closefd=False) as out:out.write(raw);out.flush();os.fsync(fd)
+                os.fchmod(fd,0o444)
+            finally:os.close(fd)
+            self.catalog_pins=p;self.catalog_pins_sha=sha(raw)
+
         self.phase='target-paired-capture-and-restore'
         post_res={k:self.resources('post-'+k,k,keys,recipients) for k in KINDS}
         # Preserve exact restored synthetic workspace attachments into target

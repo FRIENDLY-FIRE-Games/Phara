@@ -1,0 +1,18 @@
+-- Full read-only Messenger9 catalog measurement. No row contents, roles or
+-- identities are emitted, only canonical deterministic digest.
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+WITH rel AS (
+ SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S','f')
+), entries AS (
+ SELECT 'relation|'||relname||'|'||relkind::text||'|'||relpersistence::text||'|'||relrowsecurity||'|'||relforcerowsecurity||'|'||relispartition AS line FROM rel
+ UNION ALL SELECT 'column|'||r.relname||'|'||a.attnum||'|'||a.attname||'|'||format_type(a.atttypid,a.atttypmod)||'|'||a.attnotnull||'|'||a.attidentity::text||'|'||a.attgenerated::text||'|'||coalesce(pg_get_expr(d.adbin,d.adrelid),'') FROM rel r JOIN pg_attribute a ON a.attrelid=r.oid LEFT JOIN pg_attrdef d ON d.adrelid=r.oid AND d.adnum=a.attnum WHERE a.attnum>0 AND NOT a.attisdropped
+ UNION ALL SELECT 'constraint|'||r.relname||'|'||k.conname||'|'||k.convalidated||'|'||k.condeferrable||'|'||k.condeferred||'|'||pg_get_constraintdef(k.oid,false) FROM rel r JOIN pg_constraint k ON k.conrelid=r.oid
+ UNION ALL SELECT 'index|'||r.relname||'|'||i.relname||'|'||p.indisunique||'|'||p.indisprimary||'|'||p.indisvalid||'|'||pg_get_indexdef(i.oid) FROM rel r JOIN pg_index p ON p.indrelid=r.oid JOIN pg_class i ON i.oid=p.indexrelid
+ UNION ALL SELECT 'trigger|'||r.relname||'|'||t.tgname||'|'||t.tgenabled||'|'||pg_get_triggerdef(t.oid,false) FROM rel r JOIN pg_trigger t ON t.tgrelid=r.oid WHERE NOT t.tgisinternal
+ UNION ALL SELECT 'sequence|'||r.relname||'|'||s.seqtypid::regtype||'|'||s.seqstart||'|'||s.seqincrement||'|'||s.seqmax||'|'||s.seqmin||'|'||s.seqcache||'|'||s.seqcycle FROM rel r JOIN pg_sequence s ON s.seqrelid=r.oid
+ UNION ALL SELECT 'function|'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')|'||pg_get_functiondef(p.oid) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.prokind='f'
+)
+SELECT encode(sha256(convert_to(string_agg(line,chr(10) ORDER BY line COLLATE "C"),'UTF8')),'hex') FROM entries;
+COMMIT;
