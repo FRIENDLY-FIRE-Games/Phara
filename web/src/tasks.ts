@@ -368,6 +368,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     links.setSpace(active&&!settingsOpen&&tabsVisible&&visibleViews.includes("links")&&page?.role?scope.id:undefined);
     const card=scope.card;if(copyAuthorized&&card&&page?.role==="editor")copy.render(`${scope.route}/${card.id}/copy`,{...card,values:cardFieldValues(card)});else copy.render();
   }
+  function configureBoardSettings(page:Page|undefined,busy:boolean){
+    boardSettings.configure(Boolean(page?.canManage),page?taskDefinitions(page):[],page?.board,busy);
+  }
   function render(commentId?: number) {
     const page = state?.page;
     const card = state?.card;
@@ -379,7 +382,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     workflow.setRoute(state && page?.canManage && page.code ? state.route + "/transitions" : undefined);
     fieldSettings(state && page?.canManage ? "/api/spaces/" + state.id + "/task-fields" : undefined,
       page ? taskDefinitions(page) : []);
-    boardSettings.configure(Boolean(page?.canManage), page ? taskDefinitions(page) : [], page?.board, Boolean(state?.busy));
+    configureBoardSettings(page,Boolean(state?.busy));
     if (!page?.canManage) settingsOpen = false;
     if (!settings.hidden && !page?.code) settingsOpen = true;
     taskAdmin.hidden = !settingsOpen;
@@ -828,6 +831,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const scope = state;
     if (!scope || scope.busy || (!allowBoardDraft && (inlineCreating || !boardFields.canLeave()))) return;
     taskRevision++;scope.busy = true;
+    configureBoardSettings(scope.page,true);
     bulk.setBusy(true);
     adminTab.disabled = true;
     tabs.setBusy(true);
@@ -883,6 +887,9 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     } finally {
       if (state === scope) {
         scope.busy = false;
+        // loadPage may have rendered dynamically generated board-field controls
+        // while busy. They are not members of the static `controls` array.
+        configureBoardSettings(scope.page,false);
         bulk.setBusy(false);
         adminTab.disabled = false;
         tabs.setBusy(inlineCreating||!boardFields.canLeave());

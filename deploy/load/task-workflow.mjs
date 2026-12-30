@@ -310,6 +310,9 @@ try {
   await owner.locator('#task-board-field-settings input[value="status"]').check();
   const [layoutSaved]=await Promise.all([owner.waitForResponse(response=>response.url()===layoutRoute&&response.request().method()==="PUT"),owner.locator("#task-board-field-settings button[type=submit]").click()]);
   assert.ok(layoutSaved.ok());const newLayout=await layoutSaved.json();assert.ok(newLayout.fields.includes("field:"+estimate.id));
+  await owner.waitForFunction(()=>!document.querySelector("#task-admin-tab").disabled);
+  assert.ok(await owner.locator('#task-board-field-settings input[value="field:'+estimate.id+'"]').isEnabled(),"confirmed settings save must re-enable dynamic fields after the busy render");
+  assert.ok(await owner.locator("#task-board-field-settings button[type=submit]").isEnabled());
   await a.locator("#task-card-back").click();
   await a.locator("#task-refresh").click();
   await a.locator('[data-task-layout="board"]').click();
