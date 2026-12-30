@@ -55,3 +55,11 @@ test("participant row uses native button only when action exists, complete text 
  const plain=renderParticipantRow({...person,handle:""},image);assert.equal(plain.tagName,"DIV");assert.equal(plain.children[1].children.length,1);assert.equal(plain.listeners.click,undefined);assert.equal(plain.attrs["aria-label"],undefined);
  }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;if(oldButton===undefined)delete globalThis.HTMLButtonElement;else globalThis.HTMLButtonElement=oldButton;}
 });
+
+const {nextChannelPanel}=await compiled("src/messenger/channel-info-navigation.ts");
+test("one channel panel: two direct entries, nested members back to Info, root back and close dismiss",()=>{
+ const open=(mode,toggle=true)=>({kind:"open",mode,toggle});
+ assert.equal(nextChannelPanel(undefined,open("info")),"info");assert.equal(nextChannelPanel(undefined,open("members")),"members");assert.equal(nextChannelPanel("info",open("members",false)),"members");assert.equal(nextChannelPanel("members",{kind:"back"}),"info");assert.equal(nextChannelPanel("info",{kind:"back"}),undefined);
+ for(const mode of ["info","members"]){assert.equal(nextChannelPanel(mode,{kind:"close"}),undefined);assert.equal(nextChannelPanel(mode,open(mode)),undefined);assert.equal(nextChannelPanel(mode,open(mode,false)),mode);}
+ assert.equal(nextChannelPanel("members",open("info")),"info");assert.equal(nextChannelPanel(undefined,{kind:"back"}),undefined);
+});
