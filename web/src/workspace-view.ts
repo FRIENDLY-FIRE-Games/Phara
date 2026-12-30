@@ -1,4 +1,4 @@
-import {setupAccountMenu} from "./account-chrome.js";
+import {setupAccountMenu,paintAccountHeader} from "./account-chrome.js";
 import {deviceShortcutMatches,setupShortcutHint} from "./device-shortcuts.js";
 export type SidebarTab = "overview" | "documents" | "tasks";
 export type View = SidebarTab | "launcher" | "notifications" | "search" | "settings" | "spaces-directory" | "profile" | "account-settings" | "appearance" | "system-console";
@@ -13,7 +13,7 @@ const viewNames: Record<View, string> = {
   "system-console": "Системная консоль",
 };
 
-export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersonalSettings?: (panel:"profile"|"appearance",from:HTMLElement)=>boolean) {
+export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersonalSettings?: (panel:"profile"|"appearance"|"security",from:HTMLElement)=>boolean) {
   const account = document.querySelector<HTMLElement>("#account")!;
   const auth = document.querySelector<HTMLElement>("#auth-layout")!;
   const authFeedback = document.querySelector<HTMLElement>(".auth-card")!;
@@ -71,7 +71,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
   account.addEventListener("click", event => {
     if (!(event.target instanceof Element)) return;
     const button = event.target.closest<HTMLButtonElement>("button[data-view], button[data-open-view]");
-    if(button){const view=(button.dataset.view??button.dataset.openView) as View;if((view==="profile"||view==="appearance")&&onPersonalSettings){profileMenu.close();onPersonalSettings(view,document.querySelector<HTMLElement>("#profile-toggle")!);return;}open(view,true);}
+    if(button){const view=(button.dataset.view??button.dataset.openView) as View;if((view==="profile"||view==="appearance"||view==="account-settings")&&onPersonalSettings){profileMenu.close();onPersonalSettings(view==="account-settings"?"security":view,button.closest("#profile-menu")?document.querySelector<HTMLElement>("#profile-toggle")!:button);return;}open(view,true);}
   });
   document.addEventListener("keydown", event => {
     // Rich editor owns formatting shortcuts while focused; global search still
@@ -107,8 +107,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
       }
     },
     identity(email: string) {
-      document.querySelector<HTMLElement>("#account-email")!.textContent = email;
-      document.querySelector<HTMLElement>("#account-avatar")!.textContent = email.slice(0, 1).toUpperCase();
+      paintAccountHeader(email);
     },
     space(name?: string) {
       document.querySelector<HTMLElement>("#workspace-name")!.textContent = name ?? "Обзор";

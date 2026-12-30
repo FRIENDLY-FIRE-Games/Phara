@@ -188,12 +188,11 @@
                 </button>
                 <div id="profile-menu" class="profile-menu" role="group" aria-label="Действия аккаунта" hidden>
                   <div class="profile-menu-identity">
-                    <strong id="account-display-name"></strong>
-                    <span id="account-handle"></span><span id="account-email" hidden></span>
+                    <span class="avatar" id="account-menu-avatar" aria-hidden="true"></span>
+                    <div class="profile-menu-name"><strong id="account-display-name"></strong>
+                    <span id="account-handle"></span><span id="account-email" hidden></span></div>
                   </div>
                   <button type="button" class="button-quiet" data-open-view="profile">Профиль</button>
-                  <button type="button" class="button-quiet" data-open-view="account-settings">Настройки аккаунта</button>
-                  <button type="button" class="button-quiet" data-open-view="appearance">Внешний вид</button>
                   <div class="profile-menu-divider" aria-hidden="true"></div>
                   <button id="switch-account" type="button" class="button-quiet">Сменить аккаунт</button>
                   <button id="logout" type="button" class="button-quiet">Выйти из аккаунта</button>
@@ -734,20 +733,6 @@
               <div class="personal-settings-stack">
                 <section class="surface" id="account-settings">
                   <h2>Подключения к аккаунту</h2>
-                  <form id="cli-native-link" hidden>
-                    <label>Ссылка из команды phara login --no-browser на этом компьютере
-                      <input name="link" type="password" maxlength="2048" autocomplete="off" required>
-                    </label>
-                    <button type="submit">Проверить ссылку CLI</button>
-                  </form>
-                  <section id="cli-approval" aria-labelledby="cli-approval-title" hidden>
-                    <h2 id="cli-approval-title">Подключение CLI</h2>
-                    <p>Разрешить этому подключению работать с документами от вашего имени?</p>
-                    <button id="cli-approve" type="button">Подтвердить подключение CLI</button>
-                    <button id="cli-native-callback" type="button" hidden>Открыть локальное подтверждение CLI</button>
-                    <button id="cli-decline" type="button">Отмена</button>
-                    <p id="cli-approval-status" role="status"></p>
-                  </section>
                   <div data-account-panel-slot="security"></div>
                 </section>
                 <div data-account-panel-slot="updates"></div>

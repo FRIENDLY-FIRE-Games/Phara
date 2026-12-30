@@ -87,15 +87,20 @@ try {
   await page.goto(origin);
   await login(page);
   await page.goto(origin);
-  await page.locator("#profile-toggle").click();
-  await page.locator('#profile-menu [data-open-view="account-settings"]').click();
-  await page.locator("#cli-connections > summary").click();
+  await page.locator("#account:not([hidden])").waitFor();
+  const accountURL=page.url(),accountView=await page.locator("#account").getAttribute("data-active-view");
+  await page.locator("#personal-settings-button").click();
+  const cliSettings=page.locator("#live-personal-settings");
+  if(!await cliSettings.locator('[data-section="security"]').isVisible())await cliSettings.locator(".personal-settings-back").click();
+  await cliSettings.locator('[data-section="security"]').click();await cliSettings.locator("#security-view:not([hidden])").waitFor();
+  if(!await cliSettings.locator("#cli-connections").evaluate(el=>el.open))await cliSettings.locator("#cli-connections > summary").click();
   const revoke = page.locator("#cli-connection-list button");
   await revoke.waitFor();
   assert.equal(await revoke.count(), 1);
   await revoke.click();
   await page.locator("#cli-connection-list").getByRole("button", {name:"Отмена",exact:true}).click();
   assert.equal(JSON.parse(cli(0, "doc", "get", "2", "--json")).id, 2);
+  await cliSettings.locator(".personal-settings-back").click();if(await cliSettings.isVisible())await cliSettings.locator(".personal-settings-back").click();await cliSettings.waitFor({state:"hidden"});
   await page.locator("#personal-settings-button").click();
   const security=page.locator("#live-personal-settings");
   await security.locator('[data-section="security"]').click();
@@ -104,7 +109,10 @@ try {
   await page.locator("#cli-connections-status").filter({ hasText: "Активных подключений нет." }).waitFor();
   cli(3, "doc", "get", "2", "--json");
   await security.locator(".personal-settings-back").click();await security.waitFor({state:"hidden"});
-  await page.locator("#account-settings-view:not([hidden])").waitFor();
+  await page.locator("#account:not([hidden])").waitFor();
+  assert.equal(page.url(),accountURL,"Security must not navigate away from the original authenticated view");
+  assert.equal(await page.locator("#account").getAttribute("data-active-view"),accountView);
+  assert.equal(await page.locator("#account-settings-view").isVisible(),false);
   console.log("PASS browser revocation disables the stored credential without signing out the web user");
   await context.close();
 } finally {

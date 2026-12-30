@@ -31,9 +31,12 @@ try {
   });
   const page = await context.newPage();
   async function accountSettings() {
-    await page.locator("#profile-toggle").click();
-    await page.locator('#profile-menu [data-open-view="account-settings"]').click();
+    await page.locator("#personal-settings-button").click();
+    const modal=page.locator("#live-personal-settings");
+    if(!await modal.locator('[data-section="updates"]').isVisible())await modal.locator(".personal-settings-back").click();
+    await modal.locator('[data-section="updates"]').click();await modal.locator("#updates-view:not([hidden])").waitFor();
   }
+  async function closeSettings(){const modal=page.locator("#live-personal-settings");await modal.locator(".personal-settings-back").click();if(await modal.isVisible())await modal.locator(".personal-settings-back").click();await modal.waitFor({state:"hidden"});}
   await page.goto(origin);
   await page.locator('#login:not([hidden])').waitFor();
   assert.equal(await page.locator('#client-update-notice').isVisible(),false);
@@ -84,7 +87,7 @@ try {
   await page.locator('#account:not([hidden])').waitFor();
   await accountSettings();
   await page.locator('#client-install-update:not([hidden])').waitFor();
-  assert.equal(await notice.isVisible(),false,"later must persist across reload while settings remain usable");
+  assert.equal(await notice.isVisible(),false,"later must persist across reload while settings remain usable");await closeSettings();
   for (const view of ["overview","documents","tasks","account-settings","settings"]) {
     if (view === "account-settings") await accountSettings();
     else if (view === "settings") {
@@ -99,6 +102,7 @@ try {
       }).slice(0,12).map(element=>({name:element.tagName, id:element.id, classes:element.className?.toString(), right:element.getBoundingClientRect().right}))
     }));
     assert.ok(bounds.scroll <= bounds.width+2, `viewport overflow in ${view}: ${JSON.stringify(bounds)}`);
+    if(view==="account-settings")await closeSettings();
   }
   await context.clearCookies();
   await page.reload();

@@ -12,7 +12,9 @@ test("account return routes are same-origin, allowlisted and native tab scope pr
  assert.equal(hasMessengerReturn("?accountView=profile&returnService=messenger&returnChannel=https://evil.invalid"),false);
  assert.equal(accountView("?accountView=profile&accountView=appearance"),undefined);
  assert.equal(sharedLauncherRoute("?nativeInstance=https://evil.invalid",true),"/?service=launcher");
- writeAccountRoute(url,"appearance");assert.equal(accountView(url.search),"appearance");writeAccountRoute(url,"overview");assert.equal(hasMessengerReturn(url.search),false);
+ writeAccountRoute(url,"appearance");assert.equal(accountView(url.search),"appearance");
+ const cli=new URL(sharedAccountRoute("account-settings","?nativeInstance="+id,true,id),"https://fixture.invalid");assert.equal(accountView(cli.search),"account-settings");assert.equal(messengerReturnRoute(cli.search,true),"/messenger/?channel="+id+"&nativeInstance="+id);
+ writeAccountRoute(url,"overview");assert.equal(hasMessengerReturn(url.search),false);
 });
 test("shared session-ending flow never logs out when a pending view refuses",async()=>{
  const log=[];const hooks={canLeave:async()=>false,prepareSessionEnd:async()=>true,logout:async()=>log.push("logout"),sessionEnded:()=>log.push("ended"),onDenied:()=>log.push("denied")};
