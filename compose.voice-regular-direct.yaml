@@ -1,0 +1,72 @@
+# Explicit ordinary DIRECT AUDIO only. Never loaded by normal automatic deploy.
+# Before applying, install exact root-owned private config and set the existing
+# deploy-lock-protected .voice-regular.transition marker. No TURN / Caddy or
+# public signalling/API. This overlay preserves original Messenger networks.
+services:
+  messenger:
+    environment:
+      PHARA_VOICE_ENABLED: "false"
+      PHARA_VOICE_CANARY_REQUESTED: "false"
+      PHARA_VOICE_SUPERVISED_DIRECT_REQUESTED: "false"
+      PHARA_VOICE_REGULAR_DIRECT_REQUESTED: "true"
+    networks:
+      messenger-control: {}
+      messenger-data: {}
+      voice-regular-control: {}
+    volumes:
+      - type: bind
+        source: /etc/phara/voice-regular-direct/runtime
+        target: /run/phara-voice-regular-direct/runtime
+        read_only: true
+        bind: {create_host_path: false}
+  livekit:
+    profiles: [voice-regular-direct]
+    image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+    pull_policy: never
+    user: "10001:10001"
+    command: ["--config", "/run/phara-voice/livekit.yaml"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 2.0
+    pids_limit: 256
+    ports:
+      - target: 7881
+        published: "7881"
+        host_ip: ${PHARA_REGULAR_VOICE_HOST_LAN_IPV4:?exact approved reserved LAN IPv4}
+        protocol: tcp
+      - target: 7882
+        published: "7882"
+        host_ip: ${PHARA_REGULAR_VOICE_HOST_LAN_IPV4:?exact approved reserved LAN IPv4}
+        protocol: udp
+    networks:
+      voice-regular-control:
+        ipv4_address: ${PHARA_REGULAR_VOICE_CONTROL_IP:?exact private SFU control IPv4}
+      voice-regular-media:
+        ipv4_address: ${PHARA_REGULAR_VOICE_MEDIA_IP:?exact private media IPv4}
+    volumes:
+      - type: bind
+        source: /etc/phara/voice-regular-direct/livekit.yaml
+        target: /run/phara-voice/livekit.yaml
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/voice-regular-direct/keys.yaml
+        target: /run/phara-voice/keys.yaml
+        read_only: true
+        bind: {create_host_path: false}
+networks:
+  voice-regular-control:
+    internal: true
+    enable_ipv6: false
+    driver: bridge
+    ipam:
+      config: [{subnet: "${PHARA_REGULAR_VOICE_CONTROL_SUBNET:?exact collision-checked private /29}"}]
+  voice-regular-media:
+    internal: false
+    enable_ipv6: false
+    driver: bridge
+    ipam:
+      config: [{subnet: "${PHARA_REGULAR_VOICE_MEDIA_SUBNET:?exact collision-checked media /29}"}]

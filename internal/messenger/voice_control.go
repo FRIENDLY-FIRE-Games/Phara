@@ -101,6 +101,7 @@ type VoiceController struct {
 	transport                 VoiceRoomTransport
 	moderation                VoiceModerationStore
 	canary                    *voiceCanaryGate
+	regular                   *voiceRegularAudioGate
 	now                       func() time.Time
 	maxRooms, maxParticipants int
 	sessions                  map[string]*voiceSession
@@ -176,6 +177,7 @@ func sameVoiceSources(a, b []string) bool {
 	return true
 }
 func (v *VoiceController) issue(s *voiceSession) (VoiceJoinResult, error) {
+	if v.regularAudioOnly() && v.regular.closed.Load() { return VoiceJoinResult{}, errVoiceDenied }
 	now := v.now()
 	expiry := now.Add(voiceTokenTTL)
 	if capExpiry := time.Unix(s.cap.ExpiresAt, 0); capExpiry.Before(expiry) {
@@ -200,7 +202,7 @@ func (v *VoiceController) issue(s *voiceSession) (VoiceJoinResult, error) {
 		return VoiceJoinResult{}, errVoiceUnavailable
 	}
 	s.tokenID = id
-	policy:="";if v.canary!=nil&&v.canary.direct!=nil{policy="supervised-direct-audio-only"}
+	policy:="";if v.regularAudioOnly(){policy=regularVoiceMediaPolicy}else if v.canary!=nil&&v.canary.direct!=nil{policy="supervised-direct-audio-only"}
 	return VoiceJoinResult{Session: s.view, Token: token, TokenExpiresAt: expiry,MediaPolicy:policy}, nil
 }
 func (v *VoiceController) sign(c voiceJWT) (string, error) {
@@ -267,7 +269,7 @@ func (v *VoiceController) Join(ctx context.Context, cap platform.Capability, tic
 	}
 	for _, s := range v.sessions {
 		rooms[s.room]++
-		if v.canary != nil && s.cap.Subject == cap.Subject && !sameVoicePrincipal(s.cap, cap) {
+		if (v.canary != nil || v.regularAudioOnly()) && s.cap.Subject == cap.Subject && !sameVoicePrincipal(s.cap, cap) {
 			v.mu.Unlock(); return VoiceJoinResult{}, errVoiceConflict
 		}
 		if s.cap.ServerScope == cap.ServerScope && s.cap.Subject == cap.Subject && s.cap.SessionID == cap.SessionID {
@@ -461,8 +463,8 @@ func (v *VoiceController) Moderate(ctx context.Context, cap platform.Capability,
 	failed := false
 	for _, c := range changes {
 		// The ordinary SFU permission updater includes camera/screenshare. For
-		// canary mode revoke instead, then a fresh grant uses durable mute state.
-		if v.canary != nil {
+		// mic-only modes revoke instead, then a fresh grant uses durable mute state.
+		if v.canary != nil || v.regularAudioOnly() {
 			if err := v.revoke(ctx, c.id); err != nil { failed = true }; continue
 		}
 		if err := v.transport.SetMicrophoneAllowed(ctx, c.room, c.participant, !muted); err != nil {

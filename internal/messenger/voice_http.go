@@ -321,17 +321,24 @@ func (s Server) voiceValidate(w http.ResponseWriter, r *http.Request) {
 		voiceHTTPError(w, errVoiceUnavailable)
 		return
 	}
+	// Legacy native proof does not bind source kind. A regular mic-only
+	// room cannot authorize camera/display capture through that old proof.
+
 	var in struct {
 		ClientID string `json:"clientId"`
+		Source string `json:"source,omitempty"`
 	}
 	if !readChannelJSON(w, r, &in, 256) {
 		return
 	}
+	if s.Voice.regularAudioOnly()&&in.Source!="microphone"{voiceHTTPError(w,errVoiceDenied);return}
+	if !s.Voice.regularAudioOnly()&&in.Source!=""&&in.Source!="microphone"&&in.Source!="camera"&&in.Source!="display"&&in.Source!="projection"&&in.Source!="screen"{voiceHTTPError(w,errVoiceDenied);return}
 	view, e := s.Voice.CurrentVoiceParticipant(r.Context(), cap, r.Header.Get("X-Phara-Capability"), r.PathValue("room"), in.ClientID)
 	if e != nil {
 		voiceHTTPError(w, e)
 		return
 	}
+	if s.Voice.regularAudioOnly(){if view.AdminMuted{voiceHTTPError(w,errVoiceDenied);return};response(w,http.StatusOK,struct{VoiceSessionView;MediaPolicy string `json:"mediaPolicy"`;Source string `json:"source"`}{VoiceSessionView:view,MediaPolicy:regularVoiceMediaPolicy,Source:"microphone"});return}
 	response(w, http.StatusOK, view)
 }
 
@@ -341,6 +348,7 @@ func (s Server) voiceValidate(w http.ResponseWriter, r *http.Request) {
 // their prior behavior, with no ordinary startup fallback.
 func(s Server) voiceAvailableFor(ctx context.Context,cap platform.Capability,ticket string)bool{
  if s.Voice==nil||s.VoiceMedia==nil{return false}
+ if s.Voice.regularAudioOnly(){return !s.Voice.regular.closed.Load()}
  if !s.voiceCanaryOnly(){return true}
  return s.Voice.check(ctx,cap,ticket,s.Voice.canary.permit.channel)==nil
 }

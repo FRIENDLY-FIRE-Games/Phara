@@ -136,12 +136,13 @@ func (v *VoiceController) closeCanaryReview() {
 }
 
 func (v *VoiceController) canaryAllowed(cap platform.Capability, channel string) bool {
+    if v.regularAudioOnly() && v.regular.closed.Load() { return false }
     if v.canary == nil { return true }
     _, ok := v.canary.deadline(cap, channel, v.now()); return ok
 }
 
 func (v *VoiceController) publication(muted bool) (bool, []string) {
-    if v.canary == nil { return true, voicePublishSources(muted) }
+    if v.canary == nil && !v.regularAudioOnly() { return true, voicePublishSources(muted) }
     if muted { return false, []string{} } // false, never empty-list wildcard publish
     return true, []string{"microphone"}
 }

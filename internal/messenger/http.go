@@ -181,7 +181,7 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.voiceAvailableFor(r.Context(),capability,r.Header.Get("X-Phara-Capability")) {
 		capabilities = append(capabilities, "voice-v1")
-		if !s.voiceCanaryOnly() { capabilities = append(capabilities, "voice-social-v1") }
+		if !s.voiceSocialDisabled() { capabilities = append(capabilities, "voice-social-v1") }
 	}
 	response(w, http.StatusOK, struct {
 		AccountID    int64    `json:"accountId"`

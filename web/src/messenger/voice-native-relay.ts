@@ -5,7 +5,7 @@
 export type NativeVoiceProof={sessionId:string;clientId:string;channelId:string;accountId:number};
 export type RelayMessage={type:"offer"|"answer";sdp:string}|{type:"ice";candidate:RTCIceCandidateInit|null};
 export interface NativeMediaBridge{
- mediaAvailable:boolean;screenAvailable:boolean;
+ mediaAvailable:boolean;screenAvailable:boolean;microphoneAvailable?:boolean;
  arm:(kind:"microphone"|"camera",proof:NativeVoiceProof)=>Promise<boolean>;
  startScreen:(proof:NativeVoiceProof)=>Promise<string>;
  sendScreenSignal:(id:string,message:RelayMessage)=>Promise<boolean>;

@@ -64,7 +64,7 @@ func (x voiceSocialServer) preferences(w http.ResponseWriter, r *http.Request) {
 	response(w, http.StatusOK, p)
 }
 func (x voiceSocialServer) current(w http.ResponseWriter, r *http.Request, cap platform.Capability, clientID string) (socialParticipant, bool) {
-	if x.server.Voice == nil || x.server.voiceCanaryOnly() {
+	if x.server.Voice == nil || x.server.voiceSocialDisabled() {
 		voiceSocialError(w, errVoiceUnavailable, "1")
 		return socialParticipant{}, false
 	}
@@ -177,7 +177,7 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.Voice == nil || s.voiceCanaryOnly() {
+	if s.Voice == nil || s.voiceSocialDisabled() {
 		voiceSocialError(w, errVoiceUnavailable, "1")
 		return
 	}
