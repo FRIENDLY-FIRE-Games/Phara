@@ -2,7 +2,7 @@
 const test=require("node:test"),assert=require("node:assert/strict"),{EventEmitter}=require("node:events");
 const {proof,verifyVoiceProof,createPermissionGate,captureChoices,validCandidate,validSDP,createRelayGuard,CAPTURE_URL,entryAllowed}=require("./voice-native.cjs"),{createDesktopCaptureBroker}=require("./voice-capture.cjs");
 const origin="https://phara.example.test",input={sessionId:"a".repeat(32),clientId:"b".repeat(32),channelId:"11111111-1111-4111-8111-111111111111",accountId:7};
-function entry(){return {server:{id:"s",origin},documentGeneration:1,contentsId:10,context:{signedIn:true,service:"messenger"},view:{webContents:{isDestroyed:()=>false,mainFrame:{url:origin+"/messenger/?channel=abc"}}}};}
+function entry(){return {server:{id:"s",origin},documentGeneration:1,contentsId:10,context:{signedIn:true,service:"messenger",accountId:7},view:{webContents:{isDestroyed:()=>false,mainFrame:{url:origin+"/messenger/?channel=abc"}}}};}
 const cookie={secure:true,httpOnly:true,hostOnly:true,path:"/",value:"c".repeat(43)};
 test("native voice proof exact active account/session/channel and bounded private request",async()=>{const e=entry();let fetched;const value=await verifyVoiceProof({entry:e,input,assertEntry:item=>assert.equal(item,e),getCookie:async()=>cookie,fetcher:async(url,options)=>{fetched={url,options};return new Response(JSON.stringify({id:input.sessionId,channelId:input.channelId,accountId:7,connected:true}));}});assert.deepEqual(value,input);assert.equal(fetched.url,origin+`/api/messenger/v1/voice/${input.sessionId}/validate`);assert.equal(fetched.options.redirect,"error");assert.equal(fetched.options.headers["X-Phara-Account"],"7");assert.deepEqual(JSON.parse(fetched.options.body),{clientId:input.clientId});for(const result of [{id:input.sessionId,channelId:input.channelId,accountId:8,connected:true},{id:input.sessionId,channelId:input.channelId,accountId:7,connected:false},{id:"wrong",channelId:input.channelId,accountId:7,connected:true}])await assert.rejects(verifyVoiceProof({entry:e,input,assertEntry:()=>{},getCookie:async()=>cookie,fetcher:async()=>new Response(JSON.stringify(result))}));assert.throws(()=>proof({...input,extra:"token"}));});
 test("exact active validated messenger frame only, one explicit native permission, no display/legacy bypass",async()=>{const e=entry(),validated=new Set(["s"]);let now=1000,confirmed=0;assert.equal(entryAllowed(e,e,validated),true);assert.equal(entryAllowed(e,entry(),validated),false);const gate=createPermissionGate({allowed:item=>entryAllowed(item,e,validated),verify:async(_entry,p)=>proof(p),confirm:async()=>{confirmed++;return true},now:()=>now});const details={isMainFrame:true,requestingUrl:origin+"/messenger/",securityOrigin:origin,mediaTypes:["audio"]};assert.equal(await gate.arm(e,"microphone",input),true);assert.equal(confirmed,1);assert.equal(gate.consume(e,"display-capture",details),false);assert.equal(Boolean(gate.consume(e,"media",{...details,isMainFrame:false})),false);assert.deepEqual(gate.consume(e,"media",details),input);assert.equal(Boolean(gate.consume(e,"media",details)),false);await gate.arm(e,"camera",input);assert.equal(Boolean(gate.consume(e,"media",details)),false);await gate.arm(e,"microphone",input);now+=11000;assert.equal(Boolean(gate.consume(e,"media",details)),false);await gate.arm(e,"microphone",input);e.documentGeneration++;assert.equal(Boolean(gate.consume(e,"media",details)),false);e.context.signedIn=false;assert.equal(await gate.arm(e,"microphone",input),false);});
@@ -36,4 +36,42 @@ test("revoked voice proof or cookie rotation during response body never confirms
 test("revocation while screen choices are being resolved cannot open a delayed capture window",async()=>{
  let release,entered;const started=new Promise(resolve=>entered=resolve);const fixture=brokerFixture(true,source=>{entered();return new Promise(resolve=>release=()=>resolve([source]));});
  const pending=fixture.broker.start(fixture.e,input);await started;fixture.broker.invalidate(fixture.e);release();await assert.rejects(pending,/capture-unavailable/);assert.equal(fixture.captures.length,0);
+});
+
+test("ordinary native microphone verification requires trusted source and exact regular connected current account response; never retries unbound",async()=>{
+ const e=entry(),result={id:input.sessionId,channelId:input.channelId,accountId:7,connected:true,mediaPolicy:"direct-audio-only",source:"microphone",adminMuted:false};
+ let calls=0;const verify=(value,source="microphone")=>verifyVoiceProof({entry:e,input,source,assertEntry:item=>assert.equal(item,e),getCookie:async()=>cookie,fetcher:async(url,options)=>{calls++;assert.equal(url,origin+"/api/messenger/v1/voice/"+input.sessionId+"/validate");assert.equal(options.redirect,"error");assert.equal(options.credentials,"omit");assert.equal(options.cache,"no-store");assert.equal(options.headers.Cookie,"__Host-phara_session="+cookie.value);assert.equal(options.headers.Origin,origin);assert.equal(options.headers["X-Phara-Account"],"7");assert.deepEqual(JSON.parse(options.body),{clientId:input.clientId,source:"microphone"});return new Response(JSON.stringify(value));}});
+ assert.deepEqual(await verify(result),input);assert.equal(calls,1);
+ for(const bad of [{...result,source:undefined},{...result,source:"camera"},{...result,mediaPolicy:undefined},{...result,mediaPolicy:"supervised-direct-audio-only"},{...result,adminMuted:true},{...result,adminMuted:"true"},{...result,connected:false},{...result,accountId:8},{...result,channelId:"wrong"}]){const before=calls;await assert.rejects(verify(bad));assert.equal(calls,before+1,"one source-bound request, no fallback");}
+ const before=calls;await assert.rejects(verify(result,"camera"));assert.equal(calls,before);
+ e.context.accountId=8;await assert.rejects(verify(result));assert.equal(calls,before,"foreign current native context denied before request");
+ // An explicitly separate legacy source-less verifier must never recognize
+ // a regular policy, even if a buggy server answers with success.
+ e.context.accountId=7;for(const value of [result,{...result,source:undefined}])await assert.rejects(verifyVoiceProof({entry:e,input,assertEntry:()=>{},getCookie:async()=>cookie,fetcher:async()=>new Response(JSON.stringify(value))}));
+});
+test("ordinary source proof cannot survive active account change while response body is being read",async()=>{
+ const e=entry();let release,entered;const started=new Promise(resolve=>entered=resolve);
+ const result={id:input.sessionId,channelId:input.channelId,accountId:7,connected:true,mediaPolicy:"direct-audio-only",source:"microphone"};
+ const stream=new ReadableStream({start(controller){release=()=>{controller.enqueue(Buffer.from(JSON.stringify(result)));controller.close();};entered();}});
+ const pending=verifyVoiceProof({entry:e,input,source:"microphone",assertEntry:()=>{},getCookie:async()=>cookie,fetcher:async()=>new Response(stream)});
+ await started;await new Promise(r=>setImmediate(r));e.context.accountId=8;release();await assert.rejects(pending,/voice-session-unavailable/);
+});
+test("native consent verifies actual requested source before/after explicit dialog, one-shot exact mic not camera/display/mixed",async()=>{
+ const e=entry(),kinds=[],dialogs=[];const gate=createPermissionGate({allowed:()=>true,verify:async(_e,p,kind)=>{kinds.push(kind);if(kind!=="microphone")throw Error("regular-source-denied");return proof(p);},confirm:async(_e,kind)=>{dialogs.push(kind);return true;}});
+ const details={isMainFrame:true,requestingUrl:origin+"/messenger/",securityOrigin:origin,mediaTypes:["audio"]};
+ assert.equal(await gate.arm(e,"camera",input),false);assert.deepEqual(dialogs,[]);assert.equal(await gate.arm(e,"microphone",input),true);
+ assert.deepEqual(kinds,["camera","microphone","microphone"]);assert.deepEqual(dialogs,["microphone"]);
+ for(const [permission,request] of [["display-capture",details],["media",{...details,mediaTypes:["audio","video"]}],["media",{...details,mediaTypes:["video"]}],["media",{...details,isMainFrame:false}],["media",{...details,securityOrigin:"https://other.invalid"}]])assert.equal(Boolean(gate.consume(e,permission,request)),false);
+ assert.deepEqual(gate.consume(e,"media",details),input);assert.equal(Boolean(gate.consume(e,"media",details)),false);
+});
+test("actual preload default capability is mic-only and user-activated exact assigned main frame; camera/display flags retained",async()=>{
+ const vm=require("node:vm"),fs=require("node:fs"),path=require("node:path"),source=fs.readFileSync(path.join(__dirname,"preload.cjs"),"utf8");
+ function run({main=true,url=origin,spike=false,activation=true}={}){
+  const exposed={},calls=[],navigator={userActivation:{isActive:activation}},ipc={on(){},invoke(...args){calls.push(args);return Promise.resolve(true);},send(){}};
+  vm.runInNewContext(source,{require:name=>{assert.equal(name,"electron");return {contextBridge:{exposeInMainWorld:(name,value)=>exposed[name]=value},ipcRenderer:ipc};},process:{argv:["--phara-guest-origin="+origin,...(spike?["--phara-native-media-spike=1"]:[])],isMainFrame:main},location:{origin:url,protocol:"https:"},navigator});
+  return {media:exposed.pharaMedia,calls,navigator};
+ }
+ const f=run();assert.equal(f.media.microphoneAvailable,true);assert.equal(f.media.mediaAvailable,false);assert.equal(f.media.screenAvailable,false);assert.equal(await f.media.arm("camera",input),false);assert.equal(await f.media.arm("display",input),false);assert.equal(await f.media.arm("microphone",input),true);assert.deepEqual(f.calls,[["phara:voice-arm","microphone",input]]);
+ f.navigator.userActivation.isActive=false;assert.equal(await f.media.arm("microphone",input),false);assert.equal(f.calls.length,1);assert.equal(run({main:false}).media,undefined);assert.equal(run({url:"https://other.invalid"}).media,undefined);
+ const legacy=run({spike:true});assert.equal(legacy.media.mediaAvailable,true);assert.equal(legacy.media.screenAvailable,false);assert.equal(await legacy.media.arm("camera",input),true);assert.deepEqual(legacy.calls,[["phara:voice-arm","camera",input]]);
 });

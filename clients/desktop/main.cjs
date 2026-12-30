@@ -16,7 +16,7 @@ const {createNativeTabOverlay}=require("./native-tab-overlay.cjs");
 const {UnreadBadges,badgeKey,serviceOf,fetchUnread}=require("./unread-badges.cjs");
 const NativeUI=require("./native-ui.cjs");
 let bundledUI=null;
-const {entryAllowed,verifyVoiceProof,createPermissionGate}=require("./voice-native.cjs");
+const {entryAllowed,verifyVoiceProof,createPermissionGate,permissionKind}=require("./voice-native.cjs");
 const {createDesktopCaptureBroker}=require("./voice-capture.cjs");
 
 app.setAppUserModelId("games.friendlyfire.phara");
@@ -86,7 +86,7 @@ function persistContext(){void persist().catch(()=>setError("registry-write-fail
 const nativeMediaSpike=process.env.PHARA_NATIVE_MEDIA_SPIKE==="true";
 const desktopCaptureSpike=process.env.PHARA_DESKTOP_CAPTURE_SPIKE==="true";
 const voiceAllowed=entry=>entryAllowed(entry,activeEntry(),validated,closing||busy||panelOpen||dragging||Boolean(entry?.error));
-const voiceVerify=(entry,input)=>verifyVoiceProof({entry,input,assertEntry:item=>{if(!voiceAllowed(item))throw Error("voice-untrusted-entry");},getCookie:item=>getSessionCookie(profile(item.server),item.server.origin)});
+const voiceVerify=(entry,input,kind)=>verifyVoiceProof({entry,input,source:kind==="microphone"?"microphone":undefined,assertEntry:item=>{if(!voiceAllowed(item))throw Error("voice-untrusted-entry");},getCookie:item=>getSessionCookie(profile(item.server),item.server.origin)});
 const voiceGate=createPermissionGate({allowed:voiceAllowed,verify:voiceVerify,confirm:async(entry,kind)=>{const device=kind==="microphone"?"микрофон":"камеру";const reply=await dialog.showMessageBox(window,{type:"question",title:"Разрешение голосового канала",message:`Разрешить использовать ${device}?`,detail:`Сервер: ${entry.server.label}. Только для текущего голосового сеанса.`,buttons:["Разрешить","Отмена"],defaultId:1,cancelId:1});return reply.response===0;}});
 const captureBroker=createDesktopCaptureBroker({BrowserWindow,desktopCapturer,session,ipcMain,root:__dirname,enabled:desktopCaptureSpike,allowed:voiceAllowed,verify:voiceVerify,sendGuest:sendTo,parent:()=>window});
 function revokeNativeVoice(entry){entry.voiceEpoch=(entry.voiceEpoch||0)+1;voiceGate.clear(entry);captureBroker.invalidate(entry);sendTo(entry,"phara:voice-revoked");}
@@ -94,10 +94,14 @@ function configurePermissions(ses,server){
   ses.setPermissionRequestHandler(async(contents,permission,callback,details)=>{
     // Never allow display-capture in a remote guest: legacy getUserMedia also
     // uses this permission and could bypass a native source picker.
-    if(!nativeMediaSpike||!server||permission!=="media")return callback(false);
+    if(!server||permission!=="media")return callback(false);
+    // Default regular release authorizes only a source-bound microphone.
+    // Camera retains its existing explicit local spike flag; display,
+    // mixed media and non-main-frame requests remain denied.
+    const kind=permissionKind(details);if(kind!=="microphone"&&!(nativeMediaSpike&&kind==="camera"))return callback(false);
     const entry=guestIds.get(contents?.id);if(!entry||entry.server!==server)return callback(false);
     const p=voiceGate.consume(entry,permission,details);if(!p)return callback(false);
-    const generation=entry.documentGeneration,voiceEpoch=entry.voiceEpoch;let approved=false;try{await voiceVerify(entry,p);approved=voiceAllowed(entry)&&entry.documentGeneration===generation&&entry.voiceEpoch===voiceEpoch;}catch{}callback(approved);
+    const generation=entry.documentGeneration,voiceEpoch=entry.voiceEpoch;let approved=false;try{await voiceVerify(entry,p,kind);approved=voiceAllowed(entry)&&entry.documentGeneration===generation&&entry.voiceEpoch===voiceEpoch;}catch{}callback(approved);
   });
   ses.setPermissionCheckHandler(()=>false);
   ses.setDevicePermissionHandler?.(()=>false);
@@ -489,7 +493,7 @@ ipcMain.handle("phara:open-external",async(event,raw)=>{
     return true;
   }catch{return false;}finally{externalPrompt=false;}
 });
-ipcMain.handle("phara:voice-arm",async(event,kind,input)=>{const entry=guest(event);return nativeMediaSpike?voiceGate.arm(entry,kind,input):false;});
+ipcMain.handle("phara:voice-arm",async(event,kind,input)=>{const entry=guest(event);return kind==="microphone"||nativeMediaSpike&&kind==="camera"?voiceGate.arm(entry,kind,input):false;});
 ipcMain.handle("phara:screen-start",async(event,input)=>captureBroker.start(guest(event),input));
 ipcMain.handle("phara:screen-signal",(event,id,message)=>captureBroker.signal(guest(event),id,message));
 ipcMain.handle("phara:screen-stop",(event,id)=>captureBroker.stop(guest(event),id));
