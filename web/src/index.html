@@ -113,6 +113,7 @@
               <button type="button" data-view="overview" data-sidebar-tab="overview" aria-label="Обзор" title="Обзор" aria-controls="overview-view" aria-current="page"><span class="icon icon-grid" aria-hidden="true"></span><span class="rail-label">Обзор</span></button>
               <button type="button" data-view="documents" data-sidebar-tab="documents" aria-label="Документы" title="Документы" aria-controls="spaces"><span class="icon icon-doc" aria-hidden="true"></span><span class="rail-label">Документы</span></button>
               <button type="button" data-view="tasks" data-sidebar-tab="tasks" aria-label="Задачи" title="Задачи" data-task-feature hidden aria-controls="tasks-view"><span class="icon icon-task" aria-hidden="true"></span><span class="rail-label">Задачи</span></button>
+              <button type="button" data-view="board" data-board-feature hidden aria-label="Доска" title="Доска" aria-controls="board-view"><span class="icon icon-grid" aria-hidden="true"></span><span class="rail-label">Доска</span></button>
             </nav>
             <section class="workspace-sidebar" aria-label="Текущее пространство">
               <p id="space-access" hidden></p>
@@ -282,6 +283,11 @@
                 <ul id="task-notification-list" class="task-notification-list" data-notification-list></ul>
                 <button id="task-notification-more" type="button" class="notification-link notification-more" data-notification-more hidden>Показать ещё</button>
               </section>
+            </section>
+            <section id="board-view" class="standalone-view" hidden>
+              <div class="view-heading"><h1>Доска</h1></div>
+              <p>Если доска доступна в этом пространстве, откройте её ниже. Доступ настраивает администратор пространства.</p>
+              <div id="board-view-content"></div>
             </section>
             <section id="tasks-view" class="standalone-view" hidden>
               <div class="view-heading">

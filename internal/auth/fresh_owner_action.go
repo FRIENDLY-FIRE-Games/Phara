@@ -23,6 +23,7 @@ type freshOwnerPurpose uint8
 
 const freshOwnerMandatoryQuiet freshOwnerPurpose = 1
 const freshOwnerVoiceCanary freshOwnerPurpose = 2
+const freshOwnerPresenceCatalogue freshOwnerPurpose = 3
 
 func (p freshOwnerPurpose) auditAction() (string, bool) {
 	switch p {
@@ -30,6 +31,8 @@ func (p freshOwnerPurpose) auditAction() (string, bool) {
 		return "settings.notification-quiet-hours-mandatory", true
 	case freshOwnerVoiceCanary:
 		return "messenger.voice-canary-approve", true
+	case freshOwnerPresenceCatalogue:
+		return "settings.presence-catalogue", true
 	default:
 		return "", false
 	}
@@ -38,6 +41,7 @@ func (p freshOwnerPurpose) auditAction() (string, bool) {
 type freshOwnerAuthority struct {
 	id, epoch, revision int64
 	scope               string
+	incarnation         string // only presence catalogue purpose
 	sessionDigest       [32]byte
 	expires             time.Time
 }
@@ -53,6 +57,9 @@ type freshOwnerIdentity struct {
 // session -> typed action policy/envelope in the binder. Prepare can derive
 // authority without reading credential columns; only apply requests read them.
 func (s *Service) lockFreshOwnerIdentity(ctx context.Context, tx pgx.Tx, account int64, sessionHash []byte, credentials bool) (freshOwnerIdentity, error) {
+	return s.lockFreshOwnerIdentityForPurpose(ctx, tx, account, sessionHash, credentials, freshOwnerMandatoryQuiet)
+}
+func (s *Service) lockFreshOwnerIdentityForPurpose(ctx context.Context, tx pgx.Tx, account int64, sessionHash []byte, credentials bool, purpose freshOwnerPurpose) (freshOwnerIdentity, error) {
 	var f freshOwnerIdentity
 	var admin bool
 	var e error
@@ -65,6 +72,14 @@ func (s *Service) lockFreshOwnerIdentity(ctx context.Context, tx pgx.Tx, account
 	}
 	if !platform.ValidID(f.authority.scope) {
 		return freshOwnerIdentity{}, errFreshOwnerBinding
+	}
+	if purpose == freshOwnerPresenceCatalogue {
+		if e = tx.QueryRow(ctx, "SELECT incarnation::text FROM phara_presence_review_epoch WHERE singleton AND phase='open' FOR SHARE").Scan(&f.authority.incarnation); e != nil {
+			return freshOwnerIdentity{}, e
+		}
+		if !platform.ValidID(f.authority.incarnation) {
+			return freshOwnerIdentity{}, errFreshOwnerBinding
+		}
 	}
 	const tail = ` FROM phara_accounts a JOIN phara_web_sessions w ON w.account_id=a.id WHERE a.id=$1 AND w.token_hash=$2 AND w.expires_at>$3 AND a.activated_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id) FOR UPDATE OF a FOR SHARE OF w`
 	if credentials {
@@ -136,7 +151,7 @@ func (s *Service) runFreshOwnerAction(parent context.Context, account int64, ses
 	defer cancel()
 	result := freshOwnerObsolete
 	e := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		identity, e := s.lockFreshOwnerIdentity(ctx, tx, account, sessionHash, true)
+		identity, e := s.lockFreshOwnerIdentityForPurpose(ctx, tx, account, sessionHash, true, purpose)
 		if e != nil {
 			return e
 		}

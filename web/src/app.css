@@ -2027,3 +2027,28 @@ html[data-universal-dragging] * { user-select: none !important; cursor: grabbing
 [data-drag-preview].timeline-epic { background:#78509a; }
 [data-drag-preview].timeline-subtask { background:#397b71; }
 .timeline-bar-label[data-drag-handle] { user-select:none; -webkit-touch-callout:none; }
+
+.workspace-board-read-panel{min-width:0;margin-block:12px;display:grid;gap:6px}.workspace-board-read-panel[hidden]{display:none}.workspace-board-read-surface{height:min(65vh,680px);min-height:320px;min-width:0;overflow:hidden}
+
+.workspace-board-history{border:1px solid var(--edge,#3a3e45);border-radius:8px;padding:8px;display:grid;gap:6px;max-height:300px;overflow:auto;min-width:0}.workspace-board-history[hidden]{display:none}.workspace-board-history details{padding:5px;border-bottom:1px solid var(--edge,#3a3e45);overflow-wrap:anywhere}.workspace-board-history ul{margin:4px 0;padding-inline-start:20px;overflow-wrap:anywhere}.workspace-board-history time,.workspace-board-history output{color:var(--muted,#aaa5a2);font-size:12px}
+/* Account presence (mounted only with current scoped capability). */
+.own-presence-review-anchor{position:relative}
+.own-presence-review-badge{position:absolute;inset:auto 0 0 auto;inline-size:.8rem;block-size:.8rem;border:2px solid var(--panel,#fff);border-radius:50%;box-sizing:border-box;pointer-events:none}
+.own-presence-review-badge[hidden]{display:none}
+.own-presence-review-badge[data-status="online"]{background:#239b56}
+.own-presence-review-badge[data-status="away"]{background:#d4a20a}
+.own-presence-review-badge[data-status="dnd"]{background:#d43b45}
+.own-presence-review-badge[data-status="offline"]{background:#88909a}
+.own-presence-review{padding:.6rem;display:grid;gap:.45rem;min-inline-size:0}
+.own-presence-review-summary{margin:0;font-size:.85rem}
+.own-presence-review-choices{display:grid;gap:.25rem}
+.own-presence-review-choices button[aria-pressed="true"]{font-weight:600;outline:1px solid currentColor;outline-offset:-1px}
+.own-presence-review label{display:grid;gap:.25rem;font-size:.85rem}
+.own-presence-review select{max-inline-size:100%;min-block-size:2rem;color:inherit;background:var(--panel,Canvas)}
+.own-presence-review [role="status"]{margin:0;font-size:.8rem;overflow-wrap:anywhere}
+.presence-admin-review{margin-block:1rem;padding:.75rem;border:1px solid var(--edge);border-radius:.5rem;min-inline-size:0}
+.presence-admin-review summary{cursor:pointer;font-weight:600}
+.presence-admin-review form,.presence-admin-review form+div{display:grid;gap:.5rem;max-inline-size:26rem}
+.presence-admin-review form[hidden],.presence-admin-review form+div[hidden]{display:none}
+.presence-admin-review label{display:grid;gap:.25rem;min-inline-size:0}
+.presence-admin-review input,.presence-admin-review select{max-inline-size:100%;min-inline-size:0}

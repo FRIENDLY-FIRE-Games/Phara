@@ -317,3 +317,4 @@ button.messenger-attachment:disabled{opacity:.55;}
 
 [data-messenger-drag-category] > .messenger-row { visibility:hidden !important; }
 :is(.messenger-row-select,.messenger-category-toggle)[data-drag-handle] { user-select:none; -webkit-touch-callout:none; }
+.direct-presence-review-description{font-size:.72rem;color:var(--muted);max-inline-size:min(12rem,35vw);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.direct-presence-review-description[hidden]{display:none}

@@ -39,6 +39,7 @@ func run(ctx context.Context, args []string) error {
 	if len(args) != 1 || (args[0] != "migrate" && args[0] != "serve" && args[0] != "voice-direct-membership") {
 		return errors.New("usage: phara-messenger migrate | serve | attachment-space-probe | voice-off-stage-probe | voice-direct-membership")
 	}
+	if args[0]=="serve" {if err:=messenger.ChannelMentionReviewStartupGuard(os.Getenv("PHARA_CHANNEL_MENTIONS_ENABLED"));err!=nil{return err}}
 	scope, err := platform.ScopeEnv()
 	if err != nil {
 		return err
@@ -117,6 +118,7 @@ func run(ctx context.Context, args []string) error {
 	hub := messenger.NewMessageHub()
 	go hub.Run(ctx, db)
 	server := messenger.Server{Store: store, Identity: identity, Hub: hub, ReceiptKey: messenger.ReceiptKey(secret), PublicOrigin: publicOrigin, Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: ticketKeys, KeyNotAfter: ticketLimits}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: webhookKeys, KeyNotAfter: webhookLimits}}
+	if err:=configureOrdinaryPresenceDirect(ctx,&server);err!=nil{return err}
 	// Uploads are opt-in only after verified independent DB/probe volume disk
 	// topology and a fresh schema-9 recovery point. Reads remain available.
 	if os.Getenv("PHARA_MESSENGER_ATTACHMENTS_ENABLED") == "true" && messenger.AttachmentDiskSpace() {
