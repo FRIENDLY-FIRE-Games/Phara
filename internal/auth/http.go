@@ -453,20 +453,24 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			identity = &profile
 		}
-		var profileDetailsScope string
+		// The authenticated server identity scopes device-local settings even
+		// when profile-details is unavailable. It is not a capability grant.
+		var serverScope, profileDetailsScope string
+		if err := s.db.QueryRow(r.Context(), `SELECT server_scope::text FROM phara_platform_config WHERE singleton`).Scan(&serverScope); err != nil {
+			internalError(w, err)
+			return
+		}
 		if s.profileDetailsEnabled {
-			if err := s.db.QueryRow(r.Context(), `SELECT server_scope::text FROM phara_platform_config WHERE singleton`).Scan(&profileDetailsScope); err != nil {
-				internalError(w, err)
-				return
-			}
+			profileDetailsScope = serverScope
 		}
 		respond(w, http.StatusOK, struct {
 			browserSession
 			TasksEnabled        bool            `json:"tasksEnabled"`
 			AccountID           int64           `json:"accountId"`
 			Profile             *accountProfile `json:"profile,omitempty"`
+			ServerScope         string          `json:"serverScope"`
 			ProfileDetailsScope string          `json:"profileDetailsScope,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, profileDetailsScope})
+		}{account, !s.tasksDisabled, account.ID, identity, serverScope, profileDetailsScope})
 	}
 }
 

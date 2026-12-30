@@ -9,7 +9,7 @@ import { setupMessageComposer } from "./composer.js";
 import {createReceiptController} from "./receipts.js";
 import {setupInteractionUI} from "./interactions.js";
 import {senderStatus,validSummary,type StatusItem} from "./receipt-model.js";
-import {setupMessageActions,type PinDialogEntry,type PinPanelEntry} from "./message-actions.js";
+import {setupMessageActions,type PinDialogEntry,type PinPanelEntry,type VisiblePinCount} from "./message-actions.js";
 import {setupThreadPanel} from "./thread.js";
 import {setupAttachmentGallery} from "./attachment-gallery.js";
 import {androidAttachmentPort,saveAndroidAttachment} from "./attachment-android.js";
@@ -20,7 +20,7 @@ export type MessengerChatOptions={
   downloadAttachment:(channelId:string,messageId:string,attachmentId:string,size:number,signal?:AbortSignal)=>Promise<Blob>;
   channels:()=>readonly Channel[];onOpenChannel:(id:string)=>void;
   onAuthLost:()=>void;onChannelLost:(id:string)=>void;onUnreadChanged:()=>void;
-  searchButton:HTMLButtonElement;onMembersChanged:(id:string,people:readonly Person[]|undefined)=>void;onThreadOpened:()=>void;
+  searchButton:HTMLButtonElement;onMembersChanged:(id:string,people:readonly Person[]|undefined)=>void;onThreadOpened:()=>void;onVisiblePinCount?:(receipt:VisiblePinCount|undefined)=>void;
 };
 const button=(text:string,action:()=>void)=>{const b=document.createElement("button");b.type="button";b.textContent=text;b.addEventListener("click",action);return b;};
 const path=(id:string)=>{if(!UUID.test(id))throw Error("Invalid channel");return `/channels/${id}`;};
@@ -44,7 +44,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
   const gallery=setupAttachmentGallery({load:options.downloadAttachment,active:m=>!!channel&&!!identity&&m.channelId===channel.id&&!removedIDs.has(m.id)&&!(m.threadRootId&&hiddenRoots.has(m.threadRootId)),onAuthLost:loseAuth});
   const actionsEnabled=()=>!!identity?.capabilities.includes("message-actions-v1");
   const thread=setupThreadPanel({host:threadHost,request,session:()=>identity,channel:()=>channel?.id,people:()=>people,emojiAPI:options.emojiAPI,renderRow,pending:root=>channel?outgoing(channel.id).filter(p=>p.threadRootId===root):[],onSend:(root,body,text,files,group)=>{if(!channel)return false;const accepted=enqueueDelivery(channel.id,body,text,thread.reference,root,files,group);if(accepted)thread.setReference();return accepted;},onOpen:root=>{host.dataset.threadOpen=String(!!root);if(root)options.onThreadOpened();syncVisible();},onVisible:()=>syncVisible(),onReceived:reconcilePending,onUnread:options.onUnreadChanged,onAuthLost:loseAuth,onUnavailable:()=>{note("Тред больше недоступен.");void snapshot();},note});
-  const actions=setupMessageActions({request,channel:()=>channel,channels:options.channels,session:()=>identity,people:()=>people,quoteRange,onReference:applyReference,onForward:forwardTo,onThread:root=>void thread.open(root),onJump:jumpByID,onMutation:(ids,action)=>{if(action==="pin")void actions.refreshPins();else removeMessages(ids,action);},onContextInvalidated:invalidateReferences,onReaction:(m,anchor)=>interactions.pickReaction(m,anchor),canReact:m=>receiptsEnabled()&&!!m.receiptSummary,recentReactions:()=>interactions.recentReactions(),onQuickReaction:(m,value)=>void interactions.toggleReaction(m,value,true),mountDetails:(m,host)=>interactions.mountDetails(m,host),onError:e=>{if(e instanceof MessengerError&&e.status===401){loseAuth();return true;}return false;},note});
+  const actions=setupMessageActions({request,channel:()=>channel,channels:options.channels,session:()=>identity,people:()=>people,quoteRange,onReference:applyReference,onForward:forwardTo,onThread:root=>void thread.open(root),onJump:jumpByID,onMutation:(ids,action)=>{if(action==="pin")void actions.refreshPins();else removeMessages(ids,action);},onContextInvalidated:invalidateReferences,onVisiblePinCount:options.onVisiblePinCount,onReaction:(m,anchor)=>interactions.pickReaction(m,anchor),canReact:m=>receiptsEnabled()&&!!m.receiptSummary,recentReactions:()=>interactions.recentReactions(),onQuickReaction:(m,value)=>void interactions.toggleReaction(m,value,true),mountDetails:(m,host)=>interactions.mountDetails(m,host),onError:e=>{if(e instanceof MessengerError&&e.status===401){loseAuth();return true;}return false;},note});
   mainPane.append(header,actions.pinsElement,timeline.viewport,empty,newer,liveNote,composeHost);host.replaceChildren(mainPane,threadHost);
   let syncScheduled=false,lastVisible="";function syncVisible(){if(syncScheduled)return;syncScheduled=true;queueMicrotask(()=>{syncScheduled=false;gallery.prune();if(!actionsEnabled())return;const ids=[...new Set([...host.querySelectorAll<HTMLElement>(".messenger-message-row:not([data-pending])")].map(row=>row.dataset.messageId!).filter(Boolean))].slice(0,100);const key=channel?.id+":"+connected+":"+ids.join(",");if(key===lastVisible){actions.pruneRows();return;}lastVisible=key;actions.syncVisible(ids,connected);});}
   const actionObserver=new MutationObserver(syncVisible);actionObserver.observe(timeline.viewport,{childList:true,subtree:true});actionObserver.observe(threadHost,{childList:true,subtree:true});

@@ -38,7 +38,7 @@ test("untouched protocol buckets remain flat, renamed categories preserve conten
  assert.equal(group.id,"legacy-default-text");assert.deepEqual(group.channelIds,["a"]);assert.equal(group.collapsed,true);assert.equal(isUngrouped(group),false);
  assert.equal(ungroupedDestination(r,"text"),"default-text");assert.ok(r.categories.filter(isUngrouped).every(c=>["default-text","default-voice"].includes(c.id)));
 });
-const {participantProfileTarget,renderParticipantRow,participantMatches}=await compiled("src/messenger/participant-row.ts");
+const {participantProfileTarget,renderParticipantRow,participantMatches,participantGroups,directPeerProfileTarget}=await compiled("src/messenger/participant-row.ts");
 test("participant profile rows require current verified capability, membership and exact channel authority",()=>{
  const rendered=channel("channel-a","text"),member={accountId:8,displayName:"Colleague",handle:"colleague"};
  const current={...rendered},latest={...member,displayName:"Updated colleague"};
@@ -65,7 +65,7 @@ test("one channel panel: two direct entries, nested members and pins back to Inf
  assert.equal(nextChannelPanel("members",open("info")),"info");assert.equal(nextChannelPanel(undefined,{kind:"back"}),undefined);
 });
 
-const {channelInfoIdentifier,channelInfoLink,channelMemberAction}=await compiled("src/messenger/channel-info-details.ts");
+const {channelInfoIdentifier,channelInfoLink,channelMemberAction,currentVisiblePinCount}=await compiled("src/messenger/channel-info-details.ts");
 test("Info displays only real authorized channel UUID and copies exact same-origin deep link without grants",()=>{
  const uuid="00000000-0000-4000-8000-000000000022",current=channel(uuid,"text"),origin="https://server.example.test:8443";
  assert.equal(channelInfoIdentifier(current),uuid);assert.equal(channelInfoLink(current,origin),origin+"/messenger/?channel="+uuid);assert.equal(channelInfoLink(channel(uuid,"direct"),"http://127.0.0.1:8081"),"http://127.0.0.1:8081/messenger/?channel="+uuid);
@@ -86,4 +86,31 @@ test("local authorized member search is case-insensitive, stable, unique and cre
  const p=[{accountId:8,displayName:"Alice",handle:"alpha"},{accountId:7,displayName:"Zed",handle:"creator"},{accountId:9,displayName:"Alice",handle:"beta"},{accountId:8,displayName:"Duplicate",handle:"duplicate"}];
  const ids=q=>participantMatches(p,q,7).map(x=>x.accountId);
  assert.deepEqual(ids(""),[7,8,9]);assert.deepEqual(ids(" ALICE "),[8,9]);assert.deepEqual(ids("@BETA"),[9]);assert.deepEqual(ids("@alice"),[]);assert.deepEqual(ids("@"),[]);assert.deepEqual(ids("missing"),[]);assert.equal(p.length,4);assert.deepEqual(participantMatches(p,"",undefined).map(x=>x.accountId),[8,9,7]);
+});
+
+test("participant groups show actual creator and ordinary members independently, never invent admins",()=>{
+ const people=[{accountId:7,displayName:"Creator"},{accountId:8,displayName:"Colleague"},{accountId:9,displayName:"Alice"}];
+ const groups=(q,creator=7,grouped=true)=>participantGroups(participantMatches(people,q,creator),creator,grouped).map(g=>[g.heading,g.people.map(p=>p.accountId)]);
+ assert.deepEqual(groups(""),[["Создатель канала",[7]],["Участники",[9,8]]]);
+ assert.deepEqual(groups("Colleague"),[["Участники",[8]]]);assert.deepEqual(groups("Creator"),[["Создатель канала",[7]]]);
+ assert.deepEqual(groups("",99),[["Участники",[9,8,7]]]);assert.deepEqual(groups("missing"),[]);
+ assert.deepEqual(groups("",99,false),[[undefined,[9,8,7]]]);
+});
+
+test("only confirmed visible pin counts in exact current actor and channel authority are displayed",()=>{
+ const c=channel("channel-a","text"),s={accountId:7,serverScope:"server-a",capabilities:["message-actions-v1"]},receipt={channel:c,accountId:7,serverScope:"server-a",count:0};
+ assert.equal(currentVisiblePinCount(receipt,c,s),0);assert.equal(currentVisiblePinCount({...receipt,count:100},c,s),100);
+ for(const count of [-1,101,NaN,1.5,"1"])assert.equal(currentVisiblePinCount({...receipt,count},c,s),undefined);
+ for(const actual of [undefined,{...c,id:"channel-b"},{...c,version:2},{...c,member:false},{...c,canManage:false}])assert.equal(currentVisiblePinCount(receipt,actual,s),undefined);
+ for(const session of [undefined,{...s,accountId:8},{...s,serverScope:"server-b"},{...s,capabilities:[]}])assert.equal(currentVisiblePinCount(receipt,c,session),undefined);
+ assert.equal(currentVisiblePinCount(undefined,c,s),undefined);
+});
+
+test("direct peer shortcut requires actual current peer, actor membership and profile capability",()=>{
+ const self={accountId:7,displayName:"Owner"},peer={accountId:8,displayName:"Actual peer"},other={accountId:9,displayName:"Other"},dm={...channel("dm","direct"),canManage:false,peer};
+ assert.equal(directPeerProfileTarget(dm,dm,[self,peer],7,true),peer);
+ for(const c of [undefined,{...dm,id:"other"},{...dm,version:2},{...dm,member:false},{...dm,peer:other},{...dm,kind:"text",visibility:"public"}])assert.equal(directPeerProfileTarget(dm,c,[self,peer,other],7,true),undefined);
+ for(const people of [undefined,[],[self],[peer],[self,other]])assert.equal(directPeerProfileTarget(dm,dm,people,7,true),undefined);
+ for(const actor of [undefined,0,8,9])assert.equal(directPeerProfileTarget(dm,dm,[self,peer],actor,true),undefined);
+ assert.equal(directPeerProfileTarget(dm,dm,[self,peer],7,false),undefined);
 });

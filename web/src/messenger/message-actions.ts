@@ -11,6 +11,7 @@ export type MessageContext={messageId:string;reference?:SourceReference;threadCo
 export type ActionMessage=Message & {threadRootId?:string};
 type Pin={id:string;channelId:string;plainText:string;pinnedAt:string;attachments?:MessageAttachment[]};
 type Mutation="pin"|"hide"|"delete";
+export type VisiblePinCount={channel:Channel;accountId:number;serverScope:string;count:number};
 export type PinPanelEntry={host:HTMLElement;current:()=>boolean;beforeJump:()=>boolean;focusFallback:()=>void};
 export type PinDialogEntry={anchor:HTMLElement;current:()=>boolean;beforeJump:()=>boolean;unavailable:()=>void};
 export type MessageActionOptions={
@@ -24,6 +25,7 @@ export type MessageActionOptions={
   onJump:(channelId:string,messageId:string)=>void;
   onMutation:(ids:string[],action:Mutation)=>void;
   onContextInvalidated?:()=>void;
+  onVisiblePinCount?:(receipt:VisiblePinCount|undefined)=>void;
   onReaction?:(message:ActionMessage,anchor:HTMLElement)=>void;
   canReact?:(message:ActionMessage)=>boolean;recentReactions?:()=>Promise<string[]>;onQuickReaction?:(message:ActionMessage,value:string)=>void;mountDetails?:(message:ActionMessage,host:HTMLDetailsElement)=>()=>void;
   onError:(e:unknown)=>boolean;note:(text:string)=>void;
@@ -132,8 +134,9 @@ export function setupMessageActions(options:MessageActionOptions){
    const available=ensure();pinPanel=entry;
    if(available&&connected)void refreshPins();else paintPinPanel();return ()=>closePinPanel(entry);
  }
+ function publishPinCount(){const c=channel(),s=options.session();options.onVisiblePinCount?.(c&&s&&live(generation)&&connected&&pinsLoaded&&!pinsBusy?{channel:c,accountId:s.accountId,serverScope:s.serverScope,count:pins.length}:undefined);}
  function paintPins(){
-   paintPinPanel();pinsElement.replaceChildren();pinsElement.hidden=pins.length===0;
+   publishPinCount();paintPinPanel();pinsElement.replaceChildren();pinsElement.hidden=pins.length===0;
    if(!pins.length)return;
    const latest=pins[0];const link=btn("",()=>options.onJump(latest.channelId,latest.id),"messenger-pin-preview");
    link.append(el("strong","","Закреплено"),el("span","",[latest.plainText,attachmentSummary(latest.attachments)].filter(Boolean).join(" · ")||"Сообщение"));
@@ -195,10 +198,10 @@ export function setupMessageActions(options:MessageActionOptions){
  }
  async function refreshPins(force=true){
   const c=channel();if(!ensure()||!connected||!c||pinsBusy&&!force)return;
-  pinAbort?.abort();const g=generation,ctrl=new AbortController();pinAbort=ctrl;pinsBusy=true;paintPinPanel();
+  pinAbort?.abort();const g=generation,ctrl=new AbortController();pinAbort=ctrl;pinsBusy=true;publishPinCount();paintPinPanel();
   try{const response=await options.request<{pins:unknown[]}>(`/channels/${c.id}/pins`,"GET",undefined,ctrl.signal);if(!live(g)||pinAbort!==ctrl||ctrl.signal.aborted||!connected)return;const next=decodePinList(response?.pins,c.id);if(!next)throw Error("invalid-pins");pins=next;pinsLoaded=true;paintPins();}
   catch(e){if(live(g)&&pinAbort===ctrl&&!ctrl.signal.aborted){pins=[];pinsLoaded=false;paintPins();if(e instanceof MessengerError&&e.status===401)options.onError(e);}}
-  finally{if(pinAbort===ctrl){pinAbort=undefined;pinsBusy=false;paintPinPanel();}}
+  finally{if(pinAbort===ctrl){pinAbort=undefined;pinsBusy=false;publishPinCount();paintPinPanel();}}
  }
  function openDialog(title:string,anchor?:HTMLElement){
   closeMenu();closeDialog();const d=el("dialog","messenger-action-dialog"),header=el("header","messenger-action-dialog-heading"),heading=el("h2","",title);
