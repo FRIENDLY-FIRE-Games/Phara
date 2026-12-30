@@ -38,29 +38,14 @@ func TestProfileDetailsMigrationAndProductionMux(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer base.Close()
-	schema := fmt.Sprintf("profile_067_%d", time.Now().UnixNano())
-	if _, err = base.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if _, err := base.Exec(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-	}()
-	config := cfg.Copy()
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	config.MaxConns = 4
-	db, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	fixtureConfig := cfg.Copy()
+	fixtureConfig.MaxConns = 4
+	db, cleanupDB := newMigrationFixtureDB(t, ctx, base, fixtureConfig, "profile_067")
+	defer cleanupDB()
 	// Reconstruct the genuine version-66 schema from the historical ordered files.
 	// Seed existing accounts before invoking the actual embedded 067 migration.
 	files, err := filepath.Glob("migrations/*.sql")
-	if err != nil || len(files) != 67 {
+	if err != nil || len(files) != schemaVersion {
 		t.Fatal("unexpected migration inventory", len(files), err)
 	}
 	for i, file := range files[:66] {
@@ -162,7 +147,7 @@ func TestProfileDetailsMigrationAndProductionMux(t *testing.T) {
 	if err = migrate(ctx, db); err != nil {
 		t.Fatal("idempotent migration", err)
 	}
-	if v, e := readSchemaVersion(ctx, db); e != nil || v != 67 {
+	if v, e := readSchemaVersion(ctx, db); e != nil || v != schemaVersion {
 		t.Fatal("post-upgrade schema", v, e)
 	}
 	var initialRows int

@@ -69,13 +69,27 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("start Phara: %w", err)
 	}
 
+	rankEnabled := envOr("PHARA_RANKED_ORDER_ENABLED", "0")
+	if rankEnabled != "0" && rankEnabled != "1" {
+		return errors.New("PHARA_RANKED_ORDER_ENABLED must be 0 or 1")
+	}
+	if rankEnabled == "1" {
+		check, done := context.WithTimeout(ctx, 10*time.Second)
+		err = auth.CheckRankedSchema(check, db)
+		done()
+		if err != nil { return fmt.Errorf("start ranked order: %w", err) }
+	}
 	dataDir := envOr("PHARA_DATA_DIR", "data")
 	documentImages := filepath.Join(dataDir, "attachments")
 	if err := checkDataDirectory(documentImages); err != nil {
 		return fmt.Errorf("check application data directory: %w", err)
 	}
 	webFiles := os.DirFS(envOr("PHARA_WEB_DIR", "web/dist"))
-	readiness := func(ctx context.Context) error { return checkSchema(ctx, db) }
+	readiness := func(ctx context.Context) error {
+		if err := checkSchema(ctx, db); err != nil { return err }
+		if rankEnabled == "1" { return auth.CheckRankedSchema(ctx, db) }
+		return nil
+	}
 	accounts.SetDiagnosticsReadiness(readiness)
 	handler, err := newHandler(webFiles, readiness)
 	if err != nil {
@@ -106,6 +120,9 @@ func run(ctx context.Context, args []string) error {
 		accounts.EnableProfileDetails()
 	}
 	accounts.Register(handler)
+	if rankEnabled == "1" {
+		if err := accounts.RegisterRankedOrder(ctx, handler); err != nil { return err }
+	}
 	accounts.RegisterClientReleases(handler, os.DirFS(envOr("PHARA_CLIENT_RELEASE_DIR", "client-releases")))
 	accounts.RegisterDocumentImages(handler, documentImages)
 	attachmentLimit, err := strconv.ParseInt(envOr("PHARA_TASK_ATTACHMENT_MAX_BYTES", "26214400"), 10, 64)

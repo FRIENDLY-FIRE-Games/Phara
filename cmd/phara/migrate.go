@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const schemaVersion = 67
+const schemaVersion = 68
 
 //go:embed migrations/001_bootstrap.sql
 var migration001 string
@@ -211,6 +211,9 @@ var migration066 string
 
 //go:embed migrations/067_profile_details.sql
 var migration067 string
+
+//go:embed migrations/068_workspace_ranked_order.sql
+var migration068 string
 
 func migrate(ctx context.Context, db *pgxpool.Pool) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
@@ -553,6 +556,15 @@ func migrate(ctx context.Context, db *pgxpool.Pool) error {
 		if version <= 66 {
 			if _, err := tx.Exec(ctx, migration067); err != nil {
 				return fmt.Errorf("migration 067: %w", err)
+			}
+		}
+		if version <= 67 {
+			var public bool
+			if err := tx.QueryRow(ctx, `SELECT current_schema()='public'`).Scan(&public); err != nil || !public {
+				return fmt.Errorf("migration 068 requires isolated public application schema")
+			}
+			if _, err := tx.Exec(ctx, migration068); err != nil {
+				return fmt.Errorf("migration 068: %w", err)
 			}
 		}
 		return checkSchema(ctx, tx)

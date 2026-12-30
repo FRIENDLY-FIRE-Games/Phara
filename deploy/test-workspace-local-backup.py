@@ -130,23 +130,35 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
         self.assertNotRegex(w.RESTORE_ACL_CONTEXT+w.RESTORE_ACL_LEGACY+w.RESTORE_ACL_M066,r'(?im)^\s*(GRANT\b|ALTER DEFAULT PRIVILEGES|ALTER ROLE|CREATE ROLE|DROP\b)')
     def test_reviewed_schema_selection_and_bounded_psql_transaction(self):
         with patch.object(w.subprocess,'run') as command:
-            for schema in (49,65,66,67):
+            for schema in (49,65,66,67,68):
                 w.restore_known_acl(schema)
                 args=command.call_args.args[0];sql=command.call_args.kwargs['input'].decode()
                 self.assertIn('--single-transaction',args);self.assertIn('--dbname=phara',args)
                 self.assertIn('--set=workspace_schema='+str(schema),args)
                 self.assertIn('SET LOCAL search_path=pg_catalog',sql)
                 self.assertEqual('REVOKE EXECUTE' in sql,schema>=66)
+                self.assertEqual('rank schema68 function metadata mismatch' in sql,schema==68)
                 self.assertTrue(command.call_args.kwargs['check'])
                 self.assertEqual(command.call_args.kwargs['stderr'],subprocess.DEVNULL)
             command.reset_mock()
-            for schema in (48,68,False,'67',None):
+            for schema in (48,69,False,'67',None):
                 with self.assertRaises(E):w.restore_known_acl(schema)
             command.assert_not_called()
     def test_unreviewed_restore_rejected_before_target_access(self):
-        with patch.object(w,'marker',return_value={'schema':68}),patch.object(w.shared,'query') as query,patch.object(w.common,'process') as process,self.assertRaises(E):
+        with patch.object(w,'marker',return_value={'schema':69}),patch.object(w.shared,'query') as query,patch.object(w.common,'process') as process,self.assertRaises(E):
             w.restore(None,'not-read',KEY)
         query.assert_not_called();process.assert_not_called()
+    def test_rank68_exact_policy_and_unknown_schema_refusal(self):
+        review=(Path(__file__).parent/'load/workspace-ranked-restore-acl-68-review.sql').read_text(encoding='utf-8')
+        self.assertEqual(w.RESTORE_ACL_RANK68.strip(),review.strip())
+        self.assertEqual(w.MAX_REVIEWED_RESTORE_SCHEMA,68)
+        self.assertEqual(re.findall(r'^REVOKE[^\n]+',w.RESTORE_ACL_RANK68,re.M),[
+          'REVOKE EXECUTE ON FUNCTION public.phara_rank_rail_visible(text[]) FROM PUBLIC;',
+          'REVOKE EXECUTE ON FUNCTION public.phara_rank_rail_revision() FROM PUBLIC;',
+          'REVOKE EXECUTE ON FUNCTION public.phara_rank_tree_sync() FROM PUBLIC;',
+          'REVOKE EXECUTE ON FUNCTION public.phara_rank_kanban_status() FROM PUBLIC;',
+          'REVOKE EXECUTE ON FUNCTION public.phara_rank_kanban_sync() FROM PUBLIC;'])
+        self.assertNotRegex(w.RESTORE_ACL_RANK68,r'(?im)^\s*(GRANT\b|ALTER DEFAULT PRIVILEGES|ALTER ROLE|CREATE ROLE|DROP\b)')
     def test_failed_acl_reapply_never_returns_success(self):
         with patch.object(w.subprocess,'run',side_effect=subprocess.CalledProcessError(1,['psql'])) as command,self.assertRaises(subprocess.CalledProcessError):
             w.restore_known_acl(67)

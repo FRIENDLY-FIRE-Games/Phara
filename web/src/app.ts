@@ -35,6 +35,7 @@ import { setupSidebarLayout } from "./sidebar-layout.js";
 import { setupNativeShell } from "./native-shell.js";
 import { accountLink } from "./account-link.js";
 import { nativeWorkspaceLink } from "./native-workspace-link.js";
+import {createRankClient} from "./rank-client.js";
 import { bindNativeAccount, nativeSessionHeaders } from "./native-session.js";
 
 const readiness = document.querySelector<HTMLElement>("#status")!;
@@ -45,6 +46,7 @@ let profileDetailsScope: string | undefined;
 let verifiedSession = false, verifiedAdmin = false;
 let restoringWorkspace = false;
 let sessionEpoch = 0;
+const ranks=createRankClient(()=>verifiedSession&&confirmedAccount?{account:confirmedAccount,epoch:sessionEpoch}:undefined,()=>invalidateBoundSession());
 let booting = false;
 let bootRetryTimer = 0;
 const message = document.querySelector<HTMLElement>("#auth-message")!;
@@ -135,7 +137,7 @@ function show(view: HTMLElement) {
   clientUpdates.setAccount(view === account ? confirmedAccount : undefined);
   taskNotifications.setSignedIn(view === account);
   if (view !== account) {
-    sessionEpoch++;
+    sessionEpoch++;ranks.clear();
     spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
     mountedRefresh.cancel();
     cancelSessionChecks();
@@ -153,7 +155,8 @@ function show(view: HTMLElement) {
     workspace.setAdmin(false);
     spaceNavigation.clear();
     navigationSelection++;
-    library.clear();
+    library.clear();library.setRankTransport();
+    tasks.setRankClient();
     tasks.showAccount();
     tasks.setSpace();
     clearDocumentSearch();
@@ -538,13 +541,18 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 async function loadAccount() {
   const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown }>("session");
   if (recoveryToken || activationToken) return;
-  sessionEpoch++;
+  sessionEpoch++;ranks.clear();
   mountedRefresh.cancel();cancelSessionChecks();
   serviceLauncher.clear();
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
   profileDetails.clear();profileDetailsScope=verifiedProfileDetailsScope(session.profileDetailsScope);
   bindNativeAccount(session.accountId);
+  library.clear();library.setRankTransport();
+  const rankEpoch=sessionEpoch;
+  const capabilities=session.accountId?await ranks.start({account:session.accountId,epoch:rankEpoch}):undefined;
+  if(rankEpoch!==sessionEpoch||!verifiedSession||confirmedAccount!==session.accountId)return;
+  if(capabilities?.treeSibling)library.setRankTransport(capabilities.treeCross?ranks.tree:{read:ranks.tree.read,move:ranks.tree.move});
   shortcutSettings.show(session.accountId);
   inboxPreference.show(session.accountId);
   const saved = session.accountId ? sessionCache.load(session.accountId) : undefined;
@@ -568,6 +576,7 @@ async function loadAccount() {
   settingsPages.showAccount(session.email, verifiedAdmin,session.accountId);
   profileIdentity.show(session.email,session.accountId,session.profile);
   sidebarLayout.showAccount(session.email, session.accountId);
+  tasks.setRankClient(tasksEnabled&&capabilities?.kanbanSibling?ranks:undefined);
   tasks.showAccount(session.email, session.accountId,sessionEpoch);
   workspace.setAdmin(verifiedAdmin);
   if(consoleEntry&&!verifiedAdmin){const url=new URL(location.href);writeServiceRoute(url,"launcher");history.replaceState(null,"",url);nativeShell.setService("launcher");}
@@ -589,6 +598,7 @@ async function loadAccount() {
   createSpace.hidden = !session.admin;
   createSpace.reset();
   spaceNavigation.startAccount(session.admin, tasksEnabled);
+  if(capabilities?.personalRail&&session.accountId)void spaceNavigation.startRank(ranks.rail,session.accountId,tasksEnabled);
   spaceAccess.hidden = true;
   spaceSettings.hidden = true;
   settingsPages.setSpace(false, true);

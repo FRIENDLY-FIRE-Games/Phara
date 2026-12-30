@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,24 +35,8 @@ func TestAdminOverviewAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close()
-	schema := fmt.Sprintf("admin_overview_%d", time.Now().UnixNano())
-	if _, err = admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if _, err = admin.Exec(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-	}()
-	fixture := config.Copy()
-	fixture.ConnConfig.RuntimeParams["search_path"] = schema
-	db, err := pgxpool.NewWithConfig(ctx, fixture)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db, cleanupDB := newMigrationFixtureDB(t, ctx, admin, config, "admin_overview")
+	defer cleanupDB()
 	if err = migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}

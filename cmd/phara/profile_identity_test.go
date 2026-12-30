@@ -171,22 +171,8 @@ func TestProfileIdentityBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close()
-	schema := fmt.Sprintf("profile_identity_%d", time.Now().UnixNano())
-	if _, err = admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		_, _ = admin.Exec(cleanup, "DROP SCHEMA "+schema+" CASCADE")
-	}()
-	fixture := config.Copy()
-	fixture.ConnConfig.RuntimeParams["search_path"] = schema
-	db, err := pgxpool.NewWithConfig(ctx, fixture)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db, cleanupDB := newMigrationFixtureDB(t, ctx, admin, config, "profile_identity")
+	defer cleanupDB()
 	// Build the exact previous schema before adding the profile migration.
 	for _, migration := range []string{migration001, migration002, migration003, migration004, migration005, migration006, migration007, migration008, migration009, migration010, migration011, migration012, migration013, migration014, migration015, migration016, migration017, migration018, migration019, migration020, migration021, migration022, migration023, migration024, migration025, migration026, migration027, migration028, migration029, migration030, migration031, migration032, migration033, migration034, migration035, migration036, migration037, migration038, migration039, migration040, migration041, migration042, migration043, migration044, migration045, migration046, migration047, migration048, migration049, migration050, migration051, migration052, migration053, migration054, migration055, migration056, migration057, migration058} {
 		if _, err = db.Exec(ctx, migration); err != nil {

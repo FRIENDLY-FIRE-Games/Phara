@@ -2,7 +2,7 @@ import {accessFailure} from "./workspace-refresh.js";
 import {folderEntries,reconcileLibraryList,validFolderContents,type Folder,type FolderContents,type LibraryEntry} from "./library-list.js";
 import { pickEditorEmoji } from "./emoji-rich-text.js";
 import { attachEmojiInput,emojiText } from "./emoji-picker.js";
-import { setupDocumentTree, type TreeRef } from "./document-tree.js";
+import { setupDocumentTree, type TreeRef, type TreeRankTransport } from "./document-tree.js";
 import { personLabel,personAvatar,type PersonRef } from "./person.js";
 import { Editor, type JSONContent } from "@tiptap/core";
 import { externalMediaURL, insertExternalMediaLink } from "./editor-media.js";
@@ -119,6 +119,8 @@ export class Library {
   private editorRequest = 0;
   private folderRequest = 0;
   private taskLinksRequest = 0;
+
+  setRankTransport(value?:TreeRankTransport){this.tree.setRankTransport(value);}
 
   constructor(
     private readonly api: Request,
