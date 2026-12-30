@@ -111,3 +111,5 @@ body.dock-resizing[data-resize-axis="y"] { cursor:row-resize;user-select:none; }
 /* Top-level unread slot never changes width when a count appears or clears. */
 .native-tab-unread-slot { flex:0 0 29px; width:29px; display:flex; align-items:center; justify-content:center; pointer-events:none; }
 .native-tab-unread-slot>.native-tab-unread { max-width:100%; padding-inline:3px; white-space:nowrap; }
+
+.context-menu-mark{display:block;flex:none;fill:currentColor;pointer-events:none}.server-stack-mark{display:block;flex:none;width:18px;height:18px;pointer-events:none}

@@ -4,6 +4,7 @@ const {execFileSync}=require("node:child_process"),{X509Certificate}=require("no
 const { _electron }=require(process.env.PHARA_SMOKE_PLAYWRIGHT_PATH||"../../deploy/load/node_modules/playwright-core");
 const electronPath=require("electron");
 const {createFixtureMouse}=require("./windows-smoke-mouse.cjs");
+const {contextPopupFixture}=require("./context-popup-smoke-helper.cjs");
 const mainPath=path.join(__dirname,"main.cjs");
 const tokenA="A".repeat(43),tokenB="B".repeat(43),caps=["native-tabs-v1","native-prepare-leave-v1","native-session-v1"];
 async function waitFor(fn,timeout=10000){const deadline=Date.now()+timeout;while(Date.now()<deadline){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,80));}throw new Error("smoke timeout");}
@@ -27,7 +28,7 @@ async function run(){
     if(url.pathname==="/logout"){res.setHeader("Set-Cookie","__Host-phara_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0");res.end("ok");return;}
     res.setHeader("Set-Cookie",`__Host-phara_session=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600`);
     res.setHeader("Content-Type","text/html; charset=utf-8");res.end(`<!doctype html><meta charset=utf-8><title>${name}</title><h1>${name}</h1><script>
-      window.__dirty=false;window.__prepared=0;window.__invalidated=0;window.__checked=0;window.__bridge=Boolean(window.pharaShell&&window.pharaNative);
+      window.__dirty=false;window.__prepared=0;window.__invalidated=0;window.__checked=0;window.__guestPresses=0;window.__voiceRevokes=0;window.addEventListener("pointerdown",()=>window.__guestPresses++);window.pharaMedia?.onRevoked(()=>window.__voiceRevokes++);window.__bridge=Boolean(window.pharaShell&&window.pharaNative);
       if(window.__bridge){window.pharaShell.onPrepareLeave(()=>{window.__prepared++;return !window.__dirty;});window.pharaShell.onSessionInvalidated(()=>window.__invalidated++);window.pharaShell.onCheckUpdates(()=>window.__checked++);
       window.pharaShell.reportContext({signedIn:true,accountId:${name==="Alpha"?7:8},service:${JSON.stringify(url.pathname==="/messenger/"?"messenger":"workspace")},spaceId:9,title:${JSON.stringify(name+" Space")},emoji:"📁"});}
       if(!localStorage.getItem('canary'))localStorage.setItem('canary',${JSON.stringify(name)});
@@ -41,6 +42,7 @@ async function run(){
   console.log("Launching isolated Electron shell",a,b);app=await launch();console.log("Electron launched");let shell=await app.firstWindow({timeout:15000});shell.setDefaultTimeout(8000);console.log("Shell ready",shell.url());
   shell.on("pageerror",error=>console.error("SHELL ERROR",error.message));
   await shell.locator("#server-panel:not([hidden])").waitFor();assert.equal(await shell.locator("#server-list .server-row").count(),0,"clean chooser must not connect automatically");
+  let popup=contextPopupFixture(app,()=>fixtureMouse);
   const readState=()=>shell.evaluate(()=>window.pharaDesktop.getState());
   // Shell IPC updates are asynchronous. A selected DOM row can still be stale
   // while activate() persists the new tab or an earlier command is busy.
@@ -49,15 +51,22 @@ async function run(){
     return !state.busy&&!state.dragging&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&current?.ready&&state.activeServerId===serverId&&current.activeTabId===tabId?state:null;
   });
   async function add(origin){
-    if(!await shell.locator("#server-panel").isVisible())await shell.locator("#server-menu").click();
-    await shell.locator("#show-add").click();await shell.locator("#address").fill(origin);await shell.locator("#probe").click();
-    await shell.locator("#confirm-form:not([hidden])").waitFor();assert.equal(await shell.locator("#confirmed-origin").textContent(),origin);
-    await shell.locator("#confirm").click();await waitFor(async()=>{const state=await readState();return !state.busy&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&state.servers.find(s=>s.origin===origin&&s.id===state.activeServerId&&s.ready&&s.tabs[0].title.endsWith(" Space"));});
+    if(await shell.locator("#server-panel").isVisible()){
+      await shell.locator("#show-add").click();await shell.locator("#address").fill(origin);await shell.locator("#probe").click();await shell.locator("#confirm-form:not([hidden])").waitFor();assert.equal(await shell.locator("#confirmed-origin").textContent(),origin);await shell.locator("#confirm").click();
+    }else{await shell.locator("#server-menu").click();await popup.click("#show-add");await popup.fill("#address",origin);await popup.click("#probe");assert.equal(await popup.text("#confirmed-origin"),origin);await popup.click("#confirm");}await waitFor(async()=>{const state=await readState();return !state.busy&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&state.servers.find(s=>s.origin===origin&&s.id===state.activeServerId&&s.ready&&s.tabs[0].title.endsWith(" Space"));});
   }
   const guests=()=>app.evaluate(({webContents})=>webContents.getAllWebContents().filter(c=>c.getURL().startsWith("https://127.0.0.1:")).map(c=>({id:c.id,url:c.getURL()})));
   async function guestEval(id,script){return app.evaluate(async({webContents},{id,script})=>webContents.fromId(id).executeJavaScript(script),{id,script});}
   async function guestFor(origin,count){return waitFor(async()=>{const list=(await guests()).filter(c=>c.url.startsWith(origin));return list.length===count?list:null;});}
   console.log("Adding Alpha");await add(a);console.log("Alpha opened");const first=(await guestFor(a,1))[0];assert.equal(await guestEval(first.id,"window.__bridge"),true);assert.equal(await guestEval(first.id,"localStorage.getItem('canary')"),"Alpha");assert.equal(await guestEval(first.id,"typeof window.pharaDesktop"),"undefined");
+  fixtureMouse=await createFixtureMouse(app,profile,electronPath);
+  // The actual child overlay must leave the existing visible guest and its draft
+  // and media lifecycle untouched. Hosted Windows backdrop uses real OS input.
+  const guestView=()=>app.evaluate(({BrowserWindow},id)=>{const window=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/shell.html"),view=window.contentView.children.find(v=>v.webContents?.id===id);return {id:view.webContents.id,visible:view.getVisible(),bounds:view.getBounds()};},first.id);
+  await guestEval(first.id,"window.__dirty=true");const beforePopup=await guestView(),beforeMedia=await guestEval(first.id,"[window.__voiceRevokes,window.__prepared,window.__guestPresses]");assert.equal(beforePopup.visible,true);
+  await shell.locator("#app-menu").click();await popup.wait("#app-panel");assert.deepEqual(await guestView(),beforePopup);assert.equal(await shell.locator("#app-panel").isVisible(),false);assert.equal((await readState()).contextPopup,"app");await popup.outside();await waitFor(async()=>!(await readState()).contextPopup);
+  assert.deepEqual(await guestView(),beforePopup);assert.deepEqual(await guestEval(first.id,"[window.__voiceRevokes,window.__prepared,window.__guestPresses]"),beforeMedia,"context open/dismiss neither revokes media nor sends click through or prepares leave");assert.equal(await guestEval(first.id,"window.__dirty"),true);await guestEval(first.id,"window.__dirty=false");
+  console.log("PASS native popup retains real guest view, draft, media lifecycle and outside dismissal (hosted Windows OS pointer)");
   await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs[0].unread===3);
   assert.equal(await shell.locator(".native-tab-unread:visible").textContent(),"3");
   const png=await guestEval(first.id,"(()=>{const canvas=document.createElement('canvas');canvas.width=canvas.height=32;const ctx=canvas.getContext('2d');ctx.fillStyle='#ff914d';ctx.fillRect(0,0,32,32);return canvas.toDataURL('image/png').split(',')[1]})()");
@@ -102,7 +111,7 @@ async function run(){
   assert.ok(traffic.filter(r=>r.name==="Alpha").every(r=>!r.cookie.includes(tokenB)));assert.ok(traffic.filter(r=>r.name==="Beta").every(r=>!r.cookie.includes(tokenA)));
   const blocked=await guestEval(beta.id,`fetch(${JSON.stringify(a+"/?cross=1")}).then(()=>false,()=>true)`);assert.equal(blocked,true);
   const alphaState=(await readState()).servers.find(s=>s.origin===a),[firstTab,secondTab]=alphaState.tabs;
-  await shell.locator("#server-menu").click();assert.ok(await shell.locator(".server-select").filter({hasText:"Alpha"}).locator("small").filter({hasText:a}).isVisible());await shell.locator(".server-select").filter({hasText:"Alpha"}).click();
+  await shell.locator("#server-menu").click();assert.ok((await popup.text(".server-select","Alpha")).includes(a));await popup.click(".server-select","Alpha");
   await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#tab-strip .tab").count(),2);
   // Drive the real exact-frame IPC with a synthetic user activation, but intercept
   // the OS browser handoff/confirmation in the isolated test harness only.
@@ -145,9 +154,9 @@ async function run(){
   console.log("PASS compact native titlebar, server name only, Phara theme and plus adjacent to tabs");
   if(screenshotDir){
     await shell.locator("#app-menu").click();
-    await shell.locator("#app-panel").waitFor();
+    await popup.wait("#app-panel");
     await shell.screenshot({path:path.join(screenshotDir,"compact-native-header-menu.png")});
-    await shell.locator("#app-menu").click();
+    await popup.escape();
   }
   console.log("Docking, reordering and resizing live views");
   // A hosted Windows runner may have a much smaller display than a developer's PC.
@@ -158,7 +167,7 @@ async function run(){
   });
   console.log("Native viewport",fullSize,await shell.evaluate(()=>[innerWidth,innerHeight]));
   await waitFor(()=>shell.evaluate(([width,height])=>Math.abs(innerWidth-width)<=2&&Math.abs(innerHeight-height)<=2,fullSize));
-  fixtureMouse=await createFixtureMouse(app,profile,electronPath);const mouse=fixtureMouse||shell.mouse;
+  const mouse=fixtureMouse||shell.mouse;
   const waitGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return !state.busy&&!state.dragging&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
   const waitLiveGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return state.dragging&&!state.busy&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
   async function overlayProof(kind,screenPixels=false){
@@ -336,7 +345,7 @@ async function run(){
   }catch(error){console.error("Ambiguous release failure",JSON.stringify(await pointerDiagnostics()));throw error;}finally{await ambiguousOrigin.dispose();}
   await cdp.detach();
   // A normal click still opens the layout menu, without moving or closing a tab.
-  await topGrip(secondTab.id).click();await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#layout-panel").isVisible(),false);await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator("#layout-panel:not([hidden])").waitFor();await shell.keyboard.press("Escape");
+  await topGrip(secondTab.id).click();await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#layout-panel").isVisible(),false);await shell.locator("#app-menu").click();await popup.click("#layout-menu");await popup.wait("#layout-panel");await popup.escape();
   await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
   console.log("PASS native queued unheld startup recovery/timeout and normal grip click");
   // Escape cancels a real held gesture and restores guests/window movement.
@@ -358,7 +367,7 @@ async function run(){
   await drag(topGrip(secondTab.id),firstBox.x+2,firstBox.y+firstBox.height/2,async()=>{const live=await waitLiveGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));await assertBounds(live);await overlayProof("insert");assert.ok(await shell.locator("#drop-preview.insert").isVisible());});
   await waitGeometry(g=>orderIs(g,[secondTab.id,firstTab.id]));
   // The keyboard/menu reorder path is equally real and must preserve both live pages.
-  await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator("#layout-later").click();await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
+  await shell.locator("#app-menu").click();await popup.click("#layout-menu");await popup.click("#layout-later");await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
   async function assertBounds(geometry,pairs=[[firstTab,first],[secondTab,second]]){
     const viewData=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/shell.html").contentView.children.filter(v=>v.webContents).map(v=>({id:v.webContents.id,bounds:v.getBounds(),visible:v.getVisible()})));
     for(const [tab,guest] of pairs){const pane=geometry.panes.find(item=>item.activeTabId===tab.id);const view=viewData.find(item=>item.id===guest.id);assert.ok(view,"existing guest view retained");if(pane){assert.deepEqual(view.bounds,pane.content);assert.equal(view.visible,true);}else assert.equal(view.visible,false);}
@@ -435,9 +444,9 @@ async function run(){
   // explicitly exercises the native child-view release route too.
   await dockEdge("left",secondTab.id,undefined,true);
   await shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-undock`).click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
-  await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator('[data-dock-placement="right"]').click();
+  await shell.locator("#app-menu").click();await popup.click("#layout-menu");await popup.click('[data-dock-placement="right"]');
   const keyboardDock=await waitGeometry(g=>g.groups.length===2&&g.splitters[0]?.axis==="x");await assertBounds(keyboardDock);
-  await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator("#layout-undock").click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
+  await shell.locator("#app-menu").click();await popup.click("#layout-menu");await popup.click("#layout-undock");await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
   assert.deepEqual((await guestFor(a,2)).map(g=>g.id).sort(),[first.id,second.id].sort(),"all docking operations keep original WebContents alive");
   console.log("PASS native drag reorder, four docking edges, real view bounds, min-size resize, keyboard resize, undock, merge and responsive restoration");
 
@@ -452,7 +461,7 @@ async function run(){
   assert.equal(await guestEval(second.id,"window.pharaShell.prepareSessionEnd()"),true);
   assert.equal(await guestEval(first.id,"window.__prepared"),prepared+2,"clean peer must actually be checked");
   await guestEval(second.id,"window.pharaShell.sessionEnded()");await waitFor(()=>guestEval(first.id,"window.__invalidated===1"));assert.equal(await guestEval(beta.id,"window.__invalidated"),0);
-  await shell.locator("#app-menu").click();await shell.locator("#check-updates").click();await waitFor(()=>guestEval(second.id,"window.__checked===1"));
+  await shell.locator("#app-menu").click();await popup.click("#check-updates");await waitFor(()=>guestEval(second.id,"window.__checked===1"));
   // Refused close must retain two tabs. Afterwards close clean tab.
   await guestEval(first.id,"window.__dirty=true");await shell.locator("#tab-strip .tab-close").first().click();const refused=await waitActive(alphaState.id,firstTab.id);
   assert.equal(refused.error,"leave-denied");assert.equal(await shell.locator("#tab-strip .tab").count(),2);await guestEval(first.id,"window.__dirty=false");
@@ -462,15 +471,15 @@ async function run(){
   await shell.locator("#add-tab").click();const withThird=await waitGeometry(g=>g.groups.length===1&&topOrder(g).length===2);const thirdTab=topOrder(withThird)[1];
   const third=(await guestFor(a,2)).find(g=>g.id!==second.id);await waitFor(()=>guestEval(third.id,"window.__bridge"));
   const retainedLayout=await dockEdge("bottom",thirdTab,[[secondTab,second],[{id:thirdTab},third]]);assert.equal(retainedLayout.groups.length,2);
-  const betaState=(await readState()).servers.find(s=>s.origin===b);await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Beta"}).click();await waitActive(betaState.id,betaState.activeTabId);
+  const betaState=(await readState()).servers.find(s=>s.origin===b);await shell.locator("#server-menu").click();await popup.click(".server-select","Beta");await waitActive(betaState.id,betaState.activeTabId);
   // Restart using only safe workspace routes and retained independent profiles.
-  console.log("Restarting isolated Electron");await app.close();app=await launch();shell=await app.firstWindow({timeout:15000});shell.setDefaultTimeout(8000);await waitFor(async()=>await shell.locator("#server-name").textContent()==="Beta");const restoredBeta=(await guestFor(b,1))[0];await waitFor(()=>guestEval(restoredBeta.id,"window.__bridge"));const restored=await readState();assert.equal(restored.servers.length,2);assert.equal(restored.servers.find(s=>s.origin===a).tabs.length,2);
-  await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Alpha"}).click();
+  console.log("Restarting isolated Electron");if(fixtureMouse){await fixtureMouse.close();fixtureMouse=null;}await app.close();app=await launch();shell=await app.firstWindow({timeout:15000});shell.setDefaultTimeout(8000);popup=contextPopupFixture(app,()=>fixtureMouse);await waitFor(async()=>await shell.locator("#server-name").textContent()==="Beta");const restoredBeta=(await guestFor(b,1))[0];await waitFor(()=>guestEval(restoredBeta.id,"window.__bridge"));const restored=await readState();assert.equal(restored.servers.length,2);assert.equal(restored.servers.find(s=>s.origin===a).tabs.length,2);
+  await shell.locator("#server-menu").click();await popup.click(".server-select","Alpha");
   const restoredLayout=await waitGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));
   assert.equal(restoredLayout.splitters[0].axis,"y");assert.equal(restoredLayout.splitters[0].ratio,.5);assert.equal(restoredLayout.primaryGroupId,retainedLayout.primaryGroupId);
   const restoredAlpha=await guestFor(a,2);for(const g of restoredAlpha)await waitFor(()=>guestEval(g.id,"window.__bridge"));
-  await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Beta"}).click();await waitActive(betaState.id,betaState.activeTabId);
-  await shell.locator("#server-menu").click();await shell.locator('button[aria-label="Удалить Alpha"]').click();
+  await shell.locator("#server-menu").click();await popup.click(".server-select","Beta");await waitActive(betaState.id,betaState.activeTabId);
+  await shell.locator("#server-menu").click();await popup.click('button[aria-label="Удалить Alpha"]');
   // Registry removal/tombstone precede asynchronous native closure and profile cleanup.
   // Do not mistake this transient state for completion of the exclusive remove request.
   const removed=await waitFor(async()=>{

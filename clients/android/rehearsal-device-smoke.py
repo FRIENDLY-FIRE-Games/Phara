@@ -169,7 +169,7 @@ def wait_server_probe(name, baseline):
 def add_server(name,port,first):
     if first: tap(find(text_is("Добавить сервер"),"initial chooser"))
     else:
-        tap(find(text_is("Выбрать сервер"),"server selector")); tap(find(text_is("+ Добавить сервер"),"add second server"))
+        tap(find(text_is("Меню приложения"),"one-row application menu")); tap(find(text_is("Выбрать сервер"),"server selector inside application menu")); tap(find(text_is("+ Добавить сервер"),"add second server"))
     address=f"https://127.0.0.1:{port}"
     enter(find(lambda n:n.get("class")=="android.widget.EditText","server address"),address)
     dismiss_keyboard()
@@ -221,6 +221,17 @@ def main():
         print("PASS exact loopback TLS listener chain and adb reverse routes",flush=True)
         adb("shell","am","start","-W","-n",PACKAGE+"/.MainActivity")
         add_server("Alpha",PORTS[0],True);login("Alpha")
+        # One native row; expanding the server section stays in this popup.
+        menu=find(text_is("Меню приложения"),"fixed application menu"); plus=find(text_is("Новая вкладка"),"plus in same row")
+        def box(node): return tuple(map(int,re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",node.attrib["bounds"]).groups()))
+        assert box(menu)[1]==box(plus)[1] and box(menu)[3]==box(plus)[3],"menu and plus must be on the same row"
+        before=sum(1 for n in nodes() if n.get("content-desc","").startswith("Закрыть ")); assert before>0
+        tap(menu);tap(find(text_is("Выбрать сервер"),"same popup server selector"));find(text_is("+ Добавить сервер"),"expanded list");find(text_is("Обновить активную вкладку"),"application action retained in same popup")
+        adb("shell","input","keyevent","4");wait_for(lambda:not any(text_is("Выбрать сервер")(n) for n in nodes()),"Back dismissed contextual popup only")
+        tap(find(text_is("Меню приложения"),"reopen contextual popup"));find(text_is("Выбрать сервер"),"popup open");tap(plus)
+        wait_for(lambda:not any(text_is("Выбрать сервер")(n) for n in nodes()),"outside tap dismissed contextual popup")
+        assert sum(1 for n in nodes() if n.get("content-desc","").startswith("Закрыть "))==before,"outside tap must not create another tab"
+        print("PASS installed Android one-row contextual server list, Back and outside tap",flush=True)
         add_server("Beta",PORTS[1],False);login("Beta")
         with LOCK:
             assert all(not r[4] for r in RECORDS),"cross-port cookie leakage"

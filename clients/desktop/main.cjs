@@ -13,6 +13,7 @@ const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
 const Dock=require("./dock-layout.cjs");
 const TabDrag=require("./native-tab-drag.cjs");
 const {createNativeTabOverlay}=require("./native-tab-overlay.cjs");
+const {createContextPopup,validOpen,scopeValid}=require("./native-context-popup.cjs");
 const {UnreadBadges,badgeKey,serviceOf,fetchUnread}=require("./unread-badges.cjs");
 const NativeUI=require("./native-ui.cjs");
 let bundledUI=null;
@@ -26,7 +27,9 @@ const currentVersion=app.getVersion(), currentBuild=Number(currentVersion.split(
 const HEADER=46, LEAVE_TIMEOUT=60000;
 const OVERLAY={dark:{color:"#17191d",symbolColor:"#f4f1ed",height:HEADER},light:{color:"#f7f6f3",symbolColor:"#292621",height:HEADER}};
 const profiles=new Map(), entries=new Map(), guestIds=new Map(), validated=new Set(), checkingRegistered=new Map(), epochs=new Map();
-let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, dragScope=null, liveResize=null, liveTab=null, shellTheme="dark", tabOverlay=null;
+let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, dragScope=null, liveResize=null, liveTab=null, shellTheme="dark", tabOverlay=null,contextPopup=null,contextOpening=false,mediaAdmissionEpoch=0;
+const shellActions=new Map();
+const contextActive=()=>contextOpening||Boolean(contextPopup?.current);
 
 function activeServer(){return registry?.get(registry.state.activeServerId);}
 function activeModel(){const server=activeServer();return {server,tab:registry?.tab(server,server?.activeTabId)};}
@@ -60,7 +63,7 @@ function badgeFor(server,entry){
 }
 function state(){
   const current=activeServer();
-  return {activeServerId:registry.state.activeServerId,preferredTopTabWidth:preferredTopTabWidth(),busy,prepareFocus,dragging,dragToken,theme:activeEntry()?.theme||"dark",error:errorCode,update:updater?.progress||null,
+  return {activeServerId:registry.state.activeServerId,preferredTopTabWidth:preferredTopTabWidth(),contextPopup:contextPopup?.current?.kind??null,busy,prepareFocus,dragging,dragToken,theme:activeEntry()?.theme||"dark",error:errorCode,update:updater?.progress||null,
     servers:registry.state.servers.map(server=>{
       const geometry=server===current?geometryFor(server):null;
       if(geometry)for(const pane of geometry.panes){const entry=entries.get(pane.activeTabId);pane.loaded=Boolean(entry&&!entry.error);pane.error=entry?.error||"";}
@@ -72,11 +75,13 @@ function state(){
 function notify(){
   if(!window||window.isDestroyed()||!registry)return;
   badgePoller.sync(badgeScopes());
+  if(contextPopup?.current&&!contextScopeValid(contextPopup.current.scope))dismissContext(false,false);
   const next=state();
   if(next.theme!==shellTheme){shellTheme=next.theme;
     if(process.platform==="win32")try{window.setTitleBarOverlay(OVERLAY[shellTheme]);}catch{/* Native controls remain usable. */}
   }
   window.webContents.send("phara-shell:changed",next);
+  if(contextPopup?.current)contextPopup.update(contextModel());
 }
 function persist(){return registry.save();}
 function persistContext(){void persist().catch(()=>setError("registry-write-failed"));}
@@ -86,9 +91,10 @@ function persistContext(){void persist().catch(()=>setError("registry-write-fail
 const nativeMediaSpike=process.env.PHARA_NATIVE_MEDIA_SPIKE==="true";
 const desktopCaptureSpike=process.env.PHARA_DESKTOP_CAPTURE_SPIKE==="true";
 const voiceAllowed=entry=>entryAllowed(entry,activeEntry(),validated,closing||busy||panelOpen||dragging||Boolean(entry?.error));
-const voiceVerify=(entry,input)=>verifyVoiceProof({entry,input,assertEntry:item=>{if(!voiceAllowed(item))throw Error("voice-untrusted-entry");},getCookie:item=>getSessionCookie(profile(item.server),item.server.origin)});
-const voiceGate=createPermissionGate({allowed:voiceAllowed,verify:voiceVerify,confirm:async(entry,kind)=>{const device=kind==="microphone"?"микрофон":"камеру";const reply=await dialog.showMessageBox(window,{type:"question",title:"Разрешение голосового канала",message:`Разрешить использовать ${device}?`,detail:`Сервер: ${entry.server.label}. Только для текущего голосового сеанса.`,buttons:["Разрешить","Отмена"],defaultId:1,cancelId:1});return reply.response===0;}});
-const captureBroker=createDesktopCaptureBroker({BrowserWindow,desktopCapturer,session,ipcMain,root:__dirname,enabled:desktopCaptureSpike,allowed:voiceAllowed,verify:voiceVerify,sendGuest:sendTo,parent:()=>window});
+const voiceVerify=(entry,input)=>verifyVoiceProof({entry,input,assertEntry:item=>{if(!voiceAllowed(item)||item.context?.accountId!==input?.accountId)throw Error("voice-untrusted-entry");},getCookie:item=>getSessionCookie(profile(item.server),item.server.origin)});
+const newVoiceAllowed=entry=>!contextActive()&&voiceAllowed(entry);
+const voiceGate=createPermissionGate({allowed:newVoiceAllowed,verify:voiceVerify,confirm:async(entry,kind)=>{const device=kind==="microphone"?"микрофон":"камеру";const reply=await dialog.showMessageBox(window,{type:"question",title:"Разрешение голосового канала",message:`Разрешить использовать ${device}?`,detail:`Сервер: ${entry.server.label}. Только для текущего голосового сеанса.`,buttons:["Разрешить","Отмена"],defaultId:1,cancelId:1});return reply.response===0;}});
+const captureBroker=createDesktopCaptureBroker({BrowserWindow,desktopCapturer,session,ipcMain,root:__dirname,enabled:desktopCaptureSpike,allowed:voiceAllowed,admit:newVoiceAllowed,verify:voiceVerify,sendGuest:sendTo,parent:()=>window});
 function revokeNativeVoice(entry){entry.voiceEpoch=(entry.voiceEpoch||0)+1;voiceGate.clear(entry);captureBroker.invalidate(entry);sendTo(entry,"phara:voice-revoked");}
 function configurePermissions(ses,server){
   ses.setPermissionRequestHandler(async(contents,permission,callback,details)=>{
@@ -97,7 +103,7 @@ function configurePermissions(ses,server){
     if(!nativeMediaSpike||!server||permission!=="media")return callback(false);
     const entry=guestIds.get(contents?.id);if(!entry||entry.server!==server)return callback(false);
     const p=voiceGate.consume(entry,permission,details);if(!p)return callback(false);
-    const generation=entry.documentGeneration,voiceEpoch=entry.voiceEpoch;let approved=false;try{await voiceVerify(entry,p);approved=voiceAllowed(entry)&&entry.documentGeneration===generation&&entry.voiceEpoch===voiceEpoch;}catch{}callback(approved);
+    const generation=entry.documentGeneration,voiceEpoch=entry.voiceEpoch,admission=mediaAdmissionEpoch;let approved=false;try{await voiceVerify(entry,p);approved=newVoiceAllowed(entry)&&admission===mediaAdmissionEpoch&&entry.documentGeneration===generation&&entry.voiceEpoch===voiceEpoch;}catch{}callback(approved);
   });
   ses.setPermissionCheckHandler(()=>false);
   ses.setDevicePermissionHandler?.(()=>false);
@@ -118,7 +124,7 @@ function profile(server){
     ses.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>callback({cancel:!(bundledUI?NativeUI.allowRequest(details.url,server.origin,details.resourceType,bundledUI):requestAllowed(details.url,server.origin,details.resourceType))}));
     if(bundledUI)ses.protocol.handle("https",NativeUI.nativeHandler(ses,server.origin,bundledUI));
     profiles.set(key,ses);
-    ses.cookies.on("changed",(_event,cookie)=>{if(cookie.name==="__Host-phara_session"){clearTabWidth(server);if(server.id===activeServer()?.id){badgePoller.invalidate();notify();}}});
+    ses.cookies.on("changed",(_event,cookie)=>{if(cookie.name==="__Host-phara_session"){clearTabWidth(server);if(contextPopup?.current?.scope.server===server)dismissContext(false,false);if(server.id===activeServer()?.id){badgePoller.invalidate();notify();}}});
   }
   return ses;
 }
@@ -157,6 +163,7 @@ function layout(){
     if(pane){const old=entry.view.getBounds(),next=pane.content;if(old.x!==next.x||old.y!==next.y||old.width!==next.width||old.height!==next.height)entry.view.setBounds(next);}
     if(entry.view.getVisible()!==visible){if(!visible)revokeNativeVoice(entry);entry.view.setVisible(visible);}
   }
+  contextPopup?.raise();
 }
 function hydrateVisible(server){
   if(!server||registry.get(server.id)!==server||closing)return;
@@ -243,7 +250,8 @@ function openView(server,tab){
   });
   contents.on("dom-ready",()=>{entry.everLoaded=true;});
   contents.on("focus",()=>focusGuest(entry));
-  contents.on("before-mouse-event",(event,mouse)=>routeDockMouse(entry,event,mouse));
+  contents.on("before-mouse-event",(event,mouse)=>{if(contextActive()){event.preventDefault();if(mouse.type==="mouseUp")dismissContext();return;}routeDockMouse(entry,event,mouse);});
+  contents.on("before-input-event",(event,input)=>{if(input.type==="keyUp"&&input.key==="Escape"&&entry.contextEscape){entry.contextEscape=false;event.preventDefault();return;}if(contextActive()){event.preventDefault();if(input.type==="keyDown"&&input.key==="Escape"){entry.contextEscape=true;dismissContext();}}});
   contents.on("did-fail-load",(_event,code,_description,_url,isMain)=>{
     if(isMain&&code!==-3){entry.error="server-unreachable";if(activeEntry()===entry)errorCode=entry.error;layout();notify();}
   });
@@ -269,7 +277,7 @@ async function activate(server,tab){
 }
 function focusGuest(entry){
   const {server,tab}=entry;
-  if(busy||closing||panelOpen||dragging||activeServer()!==server||server.activeTabId===tab.id||entry.error)return;
+  if(busy||closing||panelOpen||contextActive()||dragging||activeServer()!==server||server.activeTabId===tab.id||entry.error)return;
   if(!geometryFor(server)?.panes.some(pane=>pane.activeTabId===tab.id))return;
   const previous=activeEntry();if(previous&&previous!==entry)revokeNativeVoice(previous);
   registry.activate(server,tab);errorCode="";persistContext();layout();notify();
@@ -314,7 +322,34 @@ async function runExclusive(action,keepDrag=false){
   catch(error){setError(error);throw error;}
   finally{if(keepDrag)stopDrag();busy=false;prepareFocus=false;layout();notify();}
 }
-function shellHandler(channel,handler){ipcMain.handle(`phara-shell:${channel}`,async(event,...args)=>{verifyShell(event,window?.webContents);return handler(...args);});}
+function shellHandler(channel,handler){shellActions.set(channel,handler);ipcMain.handle(`phara-shell:${channel}`,async(event,...args)=>{verifyShell(event,window?.webContents);if(contextActive()&&!["state","context-close"].includes(channel))throw Error("busy");return handler(...args);});}
+function contextScopeValid(scope){const entry=activeEntry(),server=activeServer();return scopeValid(scope,{entry,server,epoch:server?epoch(server):undefined,validated:Boolean(server&&validated.has(server.id)),closing,panelOpen,prepareFocus,dragging,busy,working:contextPopup?.current?.working});}
+function contextModel(){const server=activeServer(),geometry=geometryFor(server);return {theme:shellTheme,busy,activeServerId:server?.id,servers:registry.state.servers.map(item=>({id:item.id,label:item.label,origin:item.origin})),groups:geometry?.groups.map(group=>({id:group.id,primary:group.primary,activeTabId:group.activeTabId,tabs:group.tabs.map(id=>({id,title:cleanText(tabFor(server,id).title,100)||"Phara"}))}))||[],activeTabId:server?.activeTabId};}
+function dismissContext(focus=true,publish=true,preserveProbe=false,previous=contextPopup?.current){if(!previous)return false;contextPopup?.hide();if(!preserveProbe&&previous.probeToken&&pendingProbe?.token===previous.probeToken)pendingProbe=null;if(focus&&window&&!window.isDestroyed()){window.webContents.focus();window.webContents.send("phara-shell:context-dismissed",previous.kind);}if(publish)notify();return true;}
+function openContext(kind,anchor){const entry=activeEntry(),server=activeServer();if(!contextPopup?.ready||contextActive()||!entry||!server||busy||closing||panelOpen||prepareFocus||dragging||!entry.view.getVisible()||entry.error||!validated.has(server.id)||!validOpen(kind,anchor,window.getContentSize()[0]))return false;
+ const scope={entry,server,generation:entry.documentGeneration,epoch:epoch(server),signedIn:entry.context?.signedIn,account:entry.context?.accountId};contextOpening=true;mediaAdmissionEpoch++;
+ // A popup never revokes existing tracks or capture ownership. Pending arms and
+ // not-yet-granted capture are different: no admission can survive this opening.
+ try{voiceGate.clearAll();captureBroker.cancelPending();return contextPopup.open(kind,anchor,contextModel(),scope);}finally{contextOpening=false;notify();}}
+const appContextActions=new Set(["reload","updates","restore-cache","about","layout-move","layout-select","layout-earlier","layout-later","layout-undock"]),serverContextActions=new Set(["probe","add","rename","select-server","remove"]);
+ipcMain.handle("phara-context:action",async(event,token,action,args)=>{
+ if(!contextPopup?.authorize(event,token,action,args))throw Error("untrusted-context-popup");const popup=contextPopup.current;
+ if(action==="dismiss")return dismissContext();if(popup.working||busy||!contextScopeValid(popup.scope)||!(popup.kind==="app"?appContextActions:serverContextActions).has(action))throw Error("invalid-context-action");
+ popup.working=true;
+ try{
+  if(action==="probe"||action==="rename"){const result=await shellActions.get(action)(...args);if(contextPopup.current!==popup||!contextScopeValid(popup.scope)){if(action==="probe"&&pendingProbe?.token===result?.token)pendingProbe=null;return false;}if(action==="probe")popup.probeToken=result.token;return result??true;}
+  if(action==="add"&&(!popup.probeToken||args[0]!==popup.probeToken||pendingProbe?.token!==popup.probeToken))throw Error("probe-expired");
+  if(action==="layout-select"){const server=activeServer();tabFor(server,args[0]);dismissContext(false,true);return await shellActions.get("select-tab")(server.id,args[0]);}
+  if(action.startsWith("layout-")){const server=activeServer(),tab=tabFor(server,server.activeTabId),geometry=geometryFor(server),group=geometry.groups.find(item=>item.tabs.includes(tab.id));let target,placement="center",index;
+   if(action==="layout-move"){target=geometry.groups.find(item=>item.id===args[0]);placement=args[1];index=target?.tabs.length;}
+   else if(action==="layout-undock"){if(group?.primary)throw Error("invalid-dock");target=geometry.groups.find(item=>item.primary);index=target?.tabs.length;}
+   else {target=group;const at=group?.tabs.indexOf(tab.id)??-1;if(at<0||action==="layout-earlier"&&at===0||action==="layout-later"&&at===group.tabs.length-1)throw Error("invalid-dock");index=at+(action==="layout-earlier"?-1:2);}
+   if(!target||!Number.isSafeInteger(index))throw Error("invalid-dock");dismissContext(false,true);return await shellActions.get("move-tab")(server.id,tab.id,target.id,placement,index);
+  }
+  dismissContext(false,true,action==="add");return await shellActions.get(action)(...args);
+ }finally{if(contextPopup?.current===popup){popup.working=false;notify();}}
+});
+shellHandler("context-open",openContext);shellHandler("context-close",()=>dismissContext());
 
 shellHandler("state",()=>state());
 shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");if(prepareFocus&&open)return;if(open)stopDrag();panelOpen=open;layout();});
@@ -563,7 +598,7 @@ ipcMain.handle("phara:install",async(event,version,requestId)=>{
 
 async function closeWindow(event){
   if(closeAllowed){for(const entry of [...entries.values()])void destroyEntry(entry);return;}
-  event.preventDefault();if(closing||busy)return;stopDrag();
+  event.preventDefault();if(contextActive()){dismissContext();return;}if(closing||busy)return;stopDrag();
   if(updater){setError("busy");return;}
   closing=true;busy=true;notify();
   try{
@@ -599,11 +634,12 @@ async function createWindow(){
   const badgeTimer=setInterval(()=>{notify();void badgePoller.poll();},15000);badgeTimer.unref();
   window.on("focus",()=>{badgePoller.sync(badgeScopes());void badgePoller.poll();});window.once("closed",()=>{clearInterval(badgeTimer);clearTimeout(badgeWake);badgeWake=null;badgePoller.sync([]);});
   powerMonitor.on("suspend",cancelDrag);window.once("closed",()=>powerMonitor.removeListener("suspend",cancelDrag));
-  window.on("minimize",()=>{cancelDrag();tabOverlay?.hide();});
-  window.on("blur",()=>{if(liveTab)cancelDrag();else tabOverlay?.hide();});window.on("move",()=>{if(liveTab)cancelDrag();else tabOverlay?.hide();});
-  window.on("resize",()=>{if(liveTab)cancelDrag();if(!busy&&!dragging&&!panelOpen)hydrateVisible(activeServer());layout();notify();});window.on("close",event=>void closeWindow(event));
+  window.on("minimize",()=>{dismissContext(false);cancelDrag();tabOverlay?.hide();});
+  window.on("blur",()=>{dismissContext(false);if(liveTab)cancelDrag();else tabOverlay?.hide();});window.on("move",()=>{dismissContext(false);if(liveTab)cancelDrag();else tabOverlay?.hide();});
+  window.on("resize",()=>{dismissContext(false);if(liveTab)cancelDrag();if(!busy&&!dragging&&!panelOpen)hydrateVisible(activeServer());layout();notify();});window.on("close",event=>void closeWindow(event));
   await window.loadURL(SHELL_URL);
-  window.once("closed",()=>{tabOverlay?.destroy();tabOverlay=null;});
+  try{contextPopup=createContextPopup({WebContentsView,session,parent:window,root:__dirname,header:HEADER,onFailure:previous=>{if(previous)dismissContext(true,true,false,previous);else notify();}});}catch{/* Live guest remains visible; contextual action fails closed. */}
+  window.once("closed",()=>{contextPopup?.destroy();contextPopup=null;tabOverlay?.destroy();tabOverlay=null;});
   const {server,tab}=activeModel();
   if(server&&tab)await runExclusive(()=>activate(server,tab)).catch(()=>{});else{panelOpen=true;notify();}
   if(registry.recoveryError){errorCode="registry-recovered";notify();}

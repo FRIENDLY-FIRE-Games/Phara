@@ -2,7 +2,7 @@
 const api=window.pharaDesktop;
 const $=id=>document.getElementById(id);
 let state={servers:[],activeServerId:null}, panel=null, confirmToken=null, renameId=null, working=false, gesture=null, settling=null, suppressClickUntil=0, cancelledPointerId=null, headerKey=null, dockKey=null;
-let topGeometryKey="",topRenderRAF=0;
+let topGeometryKey="",topRenderRAF=0,contextOutsidePointer=null,suppressContextClick=false;
 const topWidths=globalThis.PharaTabWidth;
 const errors={
   "invalid-address":"Укажите HTTPS-адрес сервера без пути, логина, параметров или фрагмента.",
@@ -20,6 +20,8 @@ const errors={
 };
 function human(error){const text=String(error?.message||error||"");return Object.entries(errors).find(([key])=>text.includes(key))?.[1]||"Не удалось выполнить действие. Попробуйте ещё раз.";}
 function showMessage(message){$("message").textContent=message||"";}
+async function openContextMenu(kind,opener){if(!hasPage())return choosePanel(panel===kind&&(kind==="app"||active())?null:kind);if(!api.openContextPopup){contextFailure();return;}const opened=await api.openContextPopup(kind,opener.getBoundingClientRect().left);if(!opened)contextFailure();}
+function contextFailure(){const status=$("action-status");status.hidden=false;status.textContent="Контекстное окно недоступно. Текущая вкладка сохранена.";status.title=status.textContent;}
 function active(){return state.servers.find(s=>s.id===state.activeServerId);}
 function hasPage(){const server=active();return Boolean(server?.ready||server?.visibleReady); }
 function setWorking(value){working=value;document.body.dataset.shellBusy=String(value);}
@@ -366,6 +368,7 @@ function render(){
     $("app-menu").setAttribute("aria-expanded","false");$("server-menu").setAttribute("aria-expanded","false");$("layout-menu").setAttribute("aria-expanded","false");
     $("shell-surface").hidden=true;$("dock-canvas").hidden=false;
   }
+  $("app-menu").setAttribute("aria-expanded",String(state.contextPopup==="app"||panel==="app"||panel==="layout"));$("server-menu").setAttribute("aria-expanded",String(state.contextPopup==="servers"||panel==="servers"));
   $("server-name").textContent=server?.label||"Сервер";
   $("server-menu").title=server?.label||"Выберите сервер";
   $("app-menu").disabled=$("server-menu").disabled=Boolean(state.prepareFocus);
@@ -420,8 +423,15 @@ api.onState(value=>{
   if(!gesture)render();
   else if(gesture.activated&&value.dragToken===gesture.token){if(gesture.kind==="split")renderDock(active());else updateTabBadges(active());}
 });
-$("app-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="app"?null:"app")));
-$("server-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="servers"&&active()?null:"servers")));
+api.onContextDismissed?.(kind=>$(kind==="servers"?"server-menu":"app-menu").focus({preventScroll:true}));
+// A title-row outside press is swallowed through release/click; no tab selection
+// or drag must happen underneath the contextual popup.
+window.addEventListener("pointerdown",event=>{if(!state.contextPopup){suppressContextClick=false;return;}contextOutsidePointer=event.pointerId;event.preventDefault();event.stopImmediatePropagation();},true);
+window.addEventListener("pointerup",event=>{if(contextOutsidePointer!==event.pointerId)return;contextOutsidePointer=null;suppressContextClick=true;event.preventDefault();event.stopImmediatePropagation();void api.closeContextPopup?.();},true);
+window.addEventListener("pointercancel",event=>{if(contextOutsidePointer===event.pointerId)contextOutsidePointer=null;},true);
+window.addEventListener("click",event=>{if(!state.contextPopup&&!suppressContextClick)return;suppressContextClick=false;event.preventDefault();event.stopImmediatePropagation();if(state.contextPopup)void api.closeContextPopup?.();},true);
+$("app-menu").addEventListener("click",()=>void run(()=>openContextMenu("app",$("app-menu"))));
+$("server-menu").addEventListener("click",()=>void run(()=>openContextMenu("servers",$("server-menu"))));
 $("layout-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="layout"?null:"layout")));
 for(const close of document.querySelectorAll(".dismiss-panel"))close.addEventListener("click",()=>void run(()=>choosePanel(active()?null:"servers")));
 $("open-chooser").addEventListener("click",()=>void run(()=>choosePanel("servers")));
@@ -436,7 +446,7 @@ $("address").addEventListener("input",()=>{confirmToken=null;$("confirm-form").h
 $("add-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{const result=await api.probe($("address").value);confirmToken=result.token;$("confirmed-name").textContent=result.name;$("confirmed-origin").textContent=result.origin;$("label").value=result.name;$("confirm-form").hidden=false;$("label").focus();});});
 $("confirm-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{if(!confirmToken)throw new Error("probe-expired");await choosePanel(null);await api.addServer(confirmToken,$("label").value);confirmToken=null;$("add-form").hidden=true;$("confirm-form").hidden=true;$("address").value="";});});
 $("rename-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{await api.renameServer(renameId,$("rename-label").value);$("rename-form").hidden=true;renameId=null;});});
-window.addEventListener("keydown",event=>{if(event.key==="Escape"&&gesture){cancelGesture("escape");event.preventDefault();}else if(event.key==="Escape"&&panel&&active())void run(()=>choosePanel(null));});
+window.addEventListener("keydown",event=>{if(state.contextPopup){event.preventDefault();event.stopImmediatePropagation();if(event.key==="Escape")void api.closeContextPopup?.();return;}if(event.key==="Escape"&&gesture){cancelGesture("escape");event.preventDefault();}else if(event.key==="Escape"&&panel&&active())void run(()=>choosePanel(null));});
 // Electron's native overlay provides the actual usable title bar rectangle. The CSS
 // fallback conservatively reserves the standard Windows caption area until geometry arrives.
 function captionGeometry(){
