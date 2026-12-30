@@ -152,6 +152,7 @@ button.messenger-participant-row:is(:hover,:focus-visible){background:var(--rais
 @media (max-width:640px){.messenger-content{overflow:hidden;}.messenger-message-avatar{flex-basis:1.55rem;width:1.55rem;height:1.55rem;}.messenger-message-line{gap:.42rem;}.messenger-chat-status{padding-inline:.45rem;}.messenger-compose-host{padding-inline:.45rem;}.messenger-compose-send-actions{gap:.22rem;}.messenger-message-editor{min-height:2.1rem;max-height:24vh;}.messenger-send{min-height:2.5rem;}}
 
 /* E receipts and reactions reflect explicit server confirmations only. */
+html[data-hide-notification-badges] .messenger-unread-badge{display:none;}
 .messenger-unread-badge{flex:0 0 auto;min-inline-size:1.35rem;padding:.1rem .34rem;border-radius:999px;background:var(--accent);color:var(--action-ink);font-size:.71rem;font-weight:700;line-height:1.15;text-align:center;margin-inline-start:auto;}
 .messenger-receipt-indicator{border:0;background:transparent;color:var(--muted);font-size:.87rem;font-weight:700;letter-spacing:-.14em;padding:0 .25rem;min-height:1.5rem;}
 .messenger-receipt-indicator[data-read-all="true"]{color:var(--accent-hover);}

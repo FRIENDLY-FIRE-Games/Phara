@@ -97,6 +97,12 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
     <p class="muted">На этом устройстве при следующем открытии списка уведомлений командного пространства, включая выпадающее окно. Ручной фильтр в открытом списке, доставка, счётчик и сообщения мессенджера не меняются.</p>
     <p id="workspace-inbox-default-status" role="status" class="muted"></p><button id="workspace-inbox-default-reset" type="button" class="button-quiet" disabled>Сбросить фильтр по умолчанию</button>
   </section>
+  <section class="surface" aria-label="Счётчики непрочитанных">
+    <h2>Счётчики непрочитанных</h2>
+    <label data-settings-search-description="Числовые бейджи уведомлений пространства и каналов мессенджера"><input id="notification-badges-visible" type="checkbox" checked disabled> Показывать числовые счётчики</label>
+    <p class="muted">Только на этом устройстве: скрывает числовые бейджи, не отмечая уведомления и сообщения прочитанными. Доставка, входящие вызовы и доступность счётчика для программы чтения с экрана не меняются.</p>
+    <p id="notification-badges-status" role="status" class="muted"></p><button id="notification-badges-reset" type="button" class="button-quiet" disabled>Сбросить отображение счётчиков</button>
+  </section>
   <section class="surface"><h2>Вызовы и сигналы</h2>
     <p class="muted">Настройки входящих вызовов синхронизируются на этом сервере. Они не отключают микрофон, звук разговора или уведомления о сообщениях.</p>
     <label data-settings-search-description="Входящие голосовые сигналы"><input id="voice-ring-enabled" type="checkbox" disabled> Принимать вызовы</label>

@@ -26,6 +26,7 @@ import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from
 import { setupTaskView } from "./tasks.js";
 import { setupTaskNotifications } from "./task-notifications.js";
 import {setupWorkspaceInboxPreference} from "./workspace-inbox-preference.js";
+import {setupNotificationBadgePreference} from "./notification-badge-preference.js";
 import {setupCallDeviceSettings} from "./call-device-settings.js";
 import {setupChatPreferences} from "./chat-preferences-settings.js";
 import { setupClientUpdates } from "./client-updates.js";
@@ -45,6 +46,7 @@ const bootShell = document.querySelector<HTMLElement>("#boot-shell")!;
 const bootRetry = document.querySelector<HTMLElement>("#boot-retry")!;
 let confirmedAccount: number | undefined;
 let profileDetailsScope: string | undefined;
+let notificationServerScope: string | undefined;
 let verifiedSession = false, verifiedAdmin = false;
 let restoringWorkspace = false;
 let sessionEpoch = 0;
@@ -144,14 +146,14 @@ function show(view: HTMLElement) {
     spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
     mountedRefresh.cancel();
     cancelSessionChecks();
-    confirmedAccount = undefined; profileDetailsScope = undefined;
+    confirmedAccount = undefined; profileDetailsScope = undefined;notificationServerScope=undefined;
     verifiedSession = false; verifiedAdmin = false;
     serviceLauncher.clear();
     restoringWorkspace = false;
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     liveSettings.clear();currentSessionSettings.clear();
     settingsPages.clear();
-    shortcutSettings.clear();voicePreferences.clear();inboxPreference.clear();personalCLI.clear();chatPreferences.clear();
+    shortcutSettings.clear();voicePreferences.clear();inboxPreference.clear();badgePreference.clear();personalCLI.clear();chatPreferences.clear();
     profileIdentity.clear();profileDetails.clear();
     sidebarLayout.clear();panelLayoutReset.clear();navigationCacheSettings.clear();
     workspace.identity("");workspace.space();
@@ -309,7 +311,7 @@ function navigationCacheTarget(){
  return {scope:{accountId:confirmedAccount,origin:location.origin,epoch:sessionEpoch},current:authority?Number(authority.space):undefined};
 }
 const navigationCacheSettings=setupNavigationCacheSettings(accountPanels.cache,{count:()=>{const target=navigationCacheTarget();return target&&spaceViewMemory.inactiveCount(target.scope,target.current);},clearInactive:()=>{const target=navigationCacheTarget();return target&&spaceViewMemory.clearInactive(target.scope,target.current);}});
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="cache")navigationCacheSettings.clear();if(panel==="appearance")panelLayoutReset.cancelTransfer();if(panel==="profile")profileDetails.clear();if(panel==="security"){cliApproval.pause();currentSessionSettings.clear();}if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{cliApproval.pause();profileDetails.clear();if(account.dataset.activeView==="profile"&&verifiedSession)void profileDetails.open();currentSessionSettings.clear();voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();navigationCacheSettings.clear();},onSelect:panel=>{if(panel!=="cache")navigationCacheSettings.clear();if(panel!=="profile")profileDetails.clear();if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security"){cliApproval.pause();personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance"){settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();}if(panel==="profile"){profileIdentity.open();void profileDetails.open();}else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else if(panel==="cache")navigationCacheSettings.open();else {personalCLI.open();currentSessionSettings.open();cliApproval.focusIfPending();}}});
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="cache")navigationCacheSettings.clear();if(panel==="appearance")panelLayoutReset.cancelTransfer();if(panel==="profile")profileDetails.clear();if(panel==="security"){cliApproval.pause();currentSessionSettings.clear();}if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{cliApproval.pause();profileDetails.clear();if(account.dataset.activeView==="profile"&&verifiedSession)void profileDetails.open();currentSessionSettings.clear();voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();navigationCacheSettings.clear();},onSelect:panel=>{if(panel!=="cache")navigationCacheSettings.clear();if(panel!=="profile")profileDetails.clear();if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security"){cliApproval.pause();personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance"){settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();}if(panel==="profile"){profileIdentity.open();void profileDetails.open();}else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();badgePreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else if(panel==="cache")navigationCacheSettings.open();else {personalCLI.open();currentSessionSettings.open();cliApproval.focusIfPending();}}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const panelLayoutActor=()=>verifiedSession&&!account.hidden&&account.dataset.activeView!=="launcher"&&account.dataset.activeView!=="system-console"?confirmedAccount:undefined;
@@ -318,6 +320,7 @@ const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace
 const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current),
   (space, doc, current) => openDocumentNotification(account.dataset.activeView as View, space, doc, current), () => nativeShell.refreshUnread());
 const inboxPreference=setupWorkspaceInboxPreference(accountPanels.voice,taskNotifications.setDefaultUnreadOnly);
+const badgePreference=setupNotificationBadgePreference(accountPanels.voice,taskNotifications.setBadgeVisibility);
 const library = new Library(api, () => workspace.open("documents", true), id => {
   workspace.open("tasks", true);
   tasks.showCard(id);
@@ -387,9 +390,9 @@ async function revalidateSession() {
   const controller=sessionChecks.begin();if(!controller)return;
   const expected = confirmedAccount, epoch = sessionEpoch, state=spaceView;
   try {
-    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown}>("session",undefined,"GET",controller.signal);
+    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown;serverScope?:unknown}>("session",undefined,"GET",controller.signal);
     if (controller.signal.aborted||epoch !== sessionEpoch || account.hidden) return;
-    if(verifiedProfileDetailsScope(session.profileDetailsScope)!==profileDetailsScope){profileDetails.clear();show(login);window.location.reload();return;}
+    if(verifiedProfileDetailsScope(session.profileDetailsScope)!==profileDetailsScope||verifiedProfileDetailsScope(session.serverScope)!==notificationServerScope){profileDetails.clear();show(login);window.location.reload();return;}
     if(session.accountId!==expected || typeof session.admin!=="boolean" || serverConsoleAllowed(session)!==verifiedAdmin || (state&&spaceView===state&&session.admin!==state.admin)){
       // Account or administrative authority changed: scrub old private route,
       // including console, and re-enter only through a newly verified boot.
@@ -545,14 +548,14 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 }
 
 async function loadAccount() {
-  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown }>("session");
+  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;serverScope?:unknown }>("session");
   if (recoveryToken || activationToken) return;
   sessionEpoch++;ranks.clear();
   mountedRefresh.cancel();cancelSessionChecks();
   serviceLauncher.clear();
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
   confirmedAccount = session.accountId;
-  profileDetails.clear();profileDetailsScope=verifiedProfileDetailsScope(session.profileDetailsScope);
+  profileDetails.clear();profileDetailsScope=verifiedProfileDetailsScope(session.profileDetailsScope);notificationServerScope=verifiedProfileDetailsScope(session.serverScope);
   bindNativeAccount(session.accountId);
   library.clear();library.setRankTransport();
   const rankEpoch=sessionEpoch;
@@ -561,6 +564,7 @@ async function loadAccount() {
   if(capabilities?.treeSibling)library.setRankTransport(capabilities.treeCross?ranks.tree:{read:ranks.tree.read,move:ranks.tree.move});
   shortcutSettings.show(session.accountId);
   inboxPreference.show(session.accountId);
+  badgePreference.show(session.accountId,notificationServerScope);
   const saved = session.accountId ? sessionCache.load(session.accountId) : undefined;
   const previous = sessionCache.previousAccount();
   // An internally-generated URL belongs to its verified account, unlike a

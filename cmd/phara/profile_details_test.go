@@ -138,6 +138,9 @@ func TestProfileDetailsMigrationAndProductionMux(t *testing.T) {
 	expect(call(prod, 1, "1", "GET", path, "", origin), 404)
 	beforeIdentity := expect(call(prod, 1, "1", "GET", "/api/auth/profile", "", origin), 200)
 	beforeSession := expect(call(prod, 1, "1", "GET", "/api/auth/session", "", origin), 200)
+	if beforeSession["serverScope"] != scope {
+		t.Fatal("verified device setting scope missing before profile feature", beforeSession)
+	}
 	if _, ok := beforeSession["profileDetailsScope"]; ok {
 		t.Fatal("pre-migration capability")
 	}
@@ -155,7 +158,11 @@ func TestProfileDetailsMigrationAndProductionMux(t *testing.T) {
 		t.Fatal("profile data must not be backfilled", err)
 	}
 	expect(call(prod, 1, "1", "GET", path, "", origin), 404)
-	if _, ok := expect(call(prod, 1, "1", "GET", "/api/auth/session", "", origin), 200)["profileDetailsScope"]; ok {
+	disabledSession := expect(call(prod, 1, "1", "GET", "/api/auth/session", "", origin), 200)
+	if disabledSession["serverScope"] != scope {
+		t.Fatal("verified device setting scope missing with profile feature disabled", disabledSession)
+	}
+	if _, ok := disabledSession["profileDetailsScope"]; ok {
 		t.Fatal("disabled flag advertises profile details")
 	}
 	enabledApp, err := auth.New(db, origin, base64.StdEncoding.EncodeToString(make([]byte, 32)))
@@ -165,7 +172,7 @@ func TestProfileDetailsMigrationAndProductionMux(t *testing.T) {
 	enabledApp.EnableProfileDetails()
 	mux := http.NewServeMux()
 	enabledApp.Register(mux)
-	if enabled := expect(call(mux, 1, "1", "GET", "/api/auth/session", "", origin), 200); enabled["profileDetailsScope"] != scope {
+	if enabled := expect(call(mux, 1, "1", "GET", "/api/auth/session", "", origin), 200); enabled["profileDetailsScope"] != scope || enabled["serverScope"] != scope {
 		t.Fatal("missing current scope capability", enabled)
 	}
 	bearer := func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+cliToken) }

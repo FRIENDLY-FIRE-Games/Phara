@@ -1,5 +1,6 @@
 import { taskDateLabel } from "./task-fields.js";
 import {inboxFilterOnOpen} from "./workspace-inbox-preference.js";
+import {badgeHidden} from "./notification-badge-preference.js";
 
 type TaskNotification = {
   id: number;
@@ -72,6 +73,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
   let reportedUnread = 0;
   let unreadOnly = false;
   let defaultUnreadOnly = false;
+  let showBadges = true;
   let notes: TaskNotification[] = [];
   let next: string | null = null;
   let loaded = false;
@@ -80,11 +82,14 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
   let feedback = "";
   const visible = () => pageActive || !popup.hidden;
 
-  function renderControls() {
-    if (signedIn && reportedUnread !== unread) { reportedUnread = unread; onUnreadChanged(); }
-    badge.hidden = unread === 0;
+  function renderBadge() {
+    badge.hidden = badgeHidden(unread,showBadges);
     badge.textContent = unread > 99 ? "99+" : String(unread);
     shortcut.setAttribute("aria-label", unread ? `Уведомления, непрочитанных ${unread}` : "Уведомления");
+  }
+  function renderControls() {
+    if (signedIn && reportedUnread !== unread) { reportedUnread = unread; onUnreadChanged(); }
+    renderBadge();
     for (const surface of surfaces) {
       surface.filter.checked = unreadOnly;
       surface.filter.disabled = mutating;
@@ -301,6 +306,7 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
 
   return {
     setDefaultUnreadOnly(value:boolean){defaultUnreadOnly=value;},
+    setBadgeVisibility(value:boolean){showBadges=value;renderBadge();},
     setActive(active: boolean) {
       const wasVisible = visible();
       interaction++;
