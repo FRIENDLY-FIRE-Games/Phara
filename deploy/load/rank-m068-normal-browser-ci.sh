@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Actual normal M068 OFF/ON browser regression on immutable candidate image.
+# Actual normal ranked OFF/ON browser regression on immutable candidate M069 image.
 # Disposable GitHub-hosted internal-only network; no host ports or real data.
 set -Eeuo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && $(uname -s) == Linux && $# == 0 ]]
@@ -43,8 +43,8 @@ INSERT INTO phara_tasks(space_id,number,status_id,title,version,author_id) VALUE
 INSERT INTO phara_task_versions(task_id,version,title,status_id,status,author_id,created_at) SELECT t.id,t.version,t.title,t.status_id,s.name,t.author_id,now() FROM phara_tasks t JOIN phara_task_statuses s ON s.space_id=t.space_id AND s.id=t.status_id;
 SQL
 app_db=(-e PGHOST=postgres -e PGPORT=5432 -e PGDATABASE=phara -e PGUSER=phara -e PGPASSWORD=fixture -e PGSSLMODE=disable)
-docker run --rm --pull never --network "$net" --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 --read-only "${app_db[@]}" phara:ci migrate >/dev/null
-[[ $(docker exec "$pg" psql -XAt -U phara -d phara -c 'SELECT max(version) FROM phara_schema_migrations') == 68 ]]
+docker run --rm --pull never --network "$net" --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 --read-only "${app_db[@]}" -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 phara:ci migrate >/dev/null
+[[ $(docker exec "$pg" psql -XAt -U phara -d phara -c 'SELECT max(version) FROM phara_schema_migrations') == 69 ]]
 for mode in off on; do
  app="$prefix-$mode"; flag=0; [[ $mode == on ]] && flag=1
  docker run -d --pull never --name "$app" --label "$label" --network "$net" --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 --read-only --memory 512m --memory-swap 512m \
@@ -63,4 +63,4 @@ query(){ docker exec "$pg" psql -XAt -U phara -d phara -c "$1"; }
 [[ $(query "SELECT array_to_string(tab_order,',') FROM phara_navigation_preferences WHERE account_id=1") == overview,tasks,documents ]]
 [[ $(query "SELECT string_agg(node_id::text,',' ORDER BY rank) FROM phara_tree_rank WHERE parent_kind='folder' AND parent_id=1") == 1,2 ]]
 [[ $(query "SELECT string_agg(task_id::text,',' ORDER BY rank) FROM phara_kanban_rank WHERE status_id=1") == 1,2 ]]
-echo 'PASS actual candidate M068 normal browser OFF/ON and exact persisted PG order; no host ports.'
+echo 'PASS actual candidate M069 normal rank browser OFF/ON and exact persisted PG order; no host ports.'

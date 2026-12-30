@@ -52,6 +52,7 @@ func run(ctx context.Context, args []string) error {
 	if args[0] == "migrate" {
 		migrationCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		if err:=requireVoiceM069MigrationApproval(migrationCtx,db);err!=nil{return err}
 		return migrate(migrationCtx, db)
 	}
 	accounts, err := auth.New(db, envOr("PHARA_BASE_URL", "http://localhost:8080"), os.Getenv("PHARA_AUTH_KEY"))

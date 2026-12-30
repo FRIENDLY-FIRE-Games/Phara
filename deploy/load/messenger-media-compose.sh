@@ -46,6 +46,7 @@ chmod 700 "$work"
 : > "$work/empty.env"
 mkdir -m 700 "$work/empty-releases"
 export PHARA_MEDIA_EMPTY_RELEASES="$work/empty-releases"
+export PHARA_MEDIA_LEGACY_BINARY="$work/voice-fixture-messenger"
 cat > "$work/fixture-caps.yaml" <<'YAML'
 services:
   postgres:
@@ -62,6 +63,15 @@ services:
   messenger:
     cpus: 1.0
     mem_limit: 512m
+    # Dedicated tagged test binary. The ordinary release binary intentionally
+    # refuses the legacy unrestricted fixture flag. Never ship this mount.
+    entrypoint: ["/synthetic/voice-fixture-messenger"]
+    environment:
+      PHARA_MEDIA_LEGACY_SYNTHETIC: "1"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ${PHARA_MEDIA_LEGACY_BINARY:?Set exact synthetic fixture binary}:/synthetic/voice-fixture-messenger:ro
   platform:
     cpus: 0.5
     mem_limit: 256m
@@ -90,7 +100,7 @@ cleanup(){
   remains+="$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" || code=1
   remains+="$(docker network ls -q --filter "label=com.docker.compose.project=$project")" || code=1
   if [[ -n "$remains" ]]; then echo "Fixture project cleanup incomplete" >&2; code=1; fi
-  rm -f -- "$work/empty.env" "$work/ed25519.pem" "$work/voice.yaml" "$work/caddy.log" "$work/stats.log" "$work/fixture-caps.yaml" "$work/service.log"
+  rm -f -- "$work/empty.env" "$work/ed25519.pem" "$work/voice.yaml" "$work/caddy.log" "$work/stats.log" "$work/fixture-caps.yaml" "$work/service.log" "$work/voice-fixture-messenger"
   if [[ -n "$nat_mode" ]]; then
     # Remove only explicitly created CA files and the isolated NSS profile.
     rm -f -- "$work/ca.key" "$work/ca.crt" "$work/ca.srl" "$work/turn.csr" "$work/turn.key" "$work/turn.crt" "$work/turn.ext"
@@ -104,6 +114,12 @@ cleanup(){
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Preserve the historical hosted synthetic 2/8 media matrix without allowing
+# the actual production executable to construct broad voice. Compile exactly
+# this isolated source with an explicit fixture-only tag and mount only here.
+docker run --rm --cap-drop=ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOPATH=/tmp/go -e GOCACHE=/tmp/go-cache -e GOMODCACHE=/tmp/go-mod -e CGO_ENABLED=0 -v "$GITHUB_WORKSPACE:/src:ro" -v "$work:/out" -w /src \
+  golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e go build -trimpath -tags phara_voice_legacy_media_fixture -o /out/voice-fixture-messenger ./cmd/phara-messenger
+[[ -x $PHARA_MEDIA_LEGACY_BINARY && ! -L $PHARA_MEDIA_LEGACY_BINARY ]]
 unset PHARA_SMTP_ADDRESS PHARA_SMTP_FROM PHARA_SMTP_USER PHARA_SMTP_PASSWORD PHARA_OPENAI_API_KEY
 unset PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL
 unset PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_UNTIL
@@ -144,6 +160,9 @@ sed -e "s/REPLACE_SYNTHETIC_KEY/$PHARA_VOICE_SFU_KEY/g" -e "s/REPLACE_WITH_RANDO
 chmod 644 "$work/voice.yaml" # parent directory mode 700; isolated container can read mounted file
 # Pinned overlay publishes no SFU ports; the test process enters only the
 # exact verified internal SFU namespace, then drops all privilege.
+# Explicit disposable-only exact M069 approval; no live Compose change.
+"${base[@]}" up -d --wait --wait-timeout 90 postgres
+"${base[@]}" run --rm --no-deps -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 migrate
 "${base[@]}" up -d postgres migrate
 "${base[@]}" wait migrate
 export PHARA_PLATFORM_SCOPE="$("${base[@]}" run --rm --no-deps --entrypoint /usr/local/bin/phara-platform migrate scope | tail -1 | tr -d '\r')"

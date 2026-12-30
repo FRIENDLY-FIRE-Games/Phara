@@ -9,8 +9,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const schemaVersion = 68
-
 //go:embed migrations/001_bootstrap.sql
 var migration001 string
 
@@ -567,6 +565,9 @@ func migrate(ctx context.Context, db *pgxpool.Pool) error {
 				return fmt.Errorf("migration 068: %w", err)
 			}
 		}
+		if err := migrateVoiceOwnerReview(ctx, tx, version); err != nil {
+			return err
+		}
 		return checkSchema(ctx, tx)
 	})
 }
@@ -591,5 +592,5 @@ func checkSchema(ctx context.Context, db schemaReader) error {
 	if version != schemaVersion {
 		return fmt.Errorf("schema version is %d, expected %d", version, schemaVersion)
 	}
-	return nil
+	return checkVoiceOwnerReviewSchema(ctx, db)
 }

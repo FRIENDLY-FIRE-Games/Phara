@@ -21,7 +21,7 @@ import (
 	"phara/internal/auth"
 )
 
-// Real historical schema67 -> actual numbered M068 -> ordinary run() OFF/ON.
+// Real historical schema67 -> exact M068 -> approved M069 -> ordinary run() rank OFF/ON.
 // This uses only the explicitly named local synthetic base DB and a fresh public
 // database created/removed by newMigrationFixtureDB. No external ports/data.
 func TestRankedOrderM068NormalStartup(t *testing.T) {
@@ -52,7 +52,7 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		}
 	}
 	files, e := filepath.Glob("migrations/*.sql")
-	if e != nil || len(files) != 68 {
+	if e != nil || len(files) != 69 {
 		t.Fatal("numbered migration inventory", len(files), e)
 	}
 	for _, file := range files[:67] {
@@ -116,11 +116,34 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		}
 	}
 	t.Setenv("PHARA_WEB_DIR", web)
-	if e = run(ctx, []string{"migrate"}); e != nil {
-		t.Fatal("actual migrate 67 -> 68", e)
+	// Preserve the genuine historical numbered M068 boundary and prove the
+	// ordinary new binary cannot implicitly admit or advance this schema.
+	b, e := os.ReadFile(files[67])
+	if e != nil {
+		t.Fatal(e)
 	}
+	exec(string(b))
+	var historical int
+	if e = db.QueryRow(ctx, `SELECT max(version) FROM phara_schema_migrations`).Scan(&historical); e != nil || historical != 68 {
+		t.Fatal("exact historical M068", historical, e)
+	}
+	if e = auth.CheckRankedSchema(ctx, db); e == nil {
+		t.Fatal("ordinary M069 rank admitted old68")
+	}
+	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", "")
+	if e = run(ctx, []string{"migrate"}); e == nil || !strings.Contains(e.Error(), "separately reviewed maintenance approval") {
+		t.Fatal("unapproved M069 admitted", e)
+	}
+	if e = db.QueryRow(ctx, `SELECT max(version) FROM phara_schema_migrations`).Scan(&historical); e != nil || historical != 68 {
+		t.Fatal("unapproved M069 altered ledger", historical, e)
+	}
+	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", voiceM069CatalogPin)
 	if e = run(ctx, []string{"migrate"}); e != nil {
-		t.Fatal("idempotent actual M068", e)
+		t.Fatal("approved ordinary 68 -> 69", e)
+	}
+	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", "")
+	if e = run(ctx, []string{"migrate"}); e != nil {
+		t.Fatal("idempotent exact M069 without approval pin", e)
 	}
 	if e = checkSchema(ctx, db); e != nil {
 		t.Fatal(e)
@@ -139,10 +162,10 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 			_, err := tx.Exec(ctx, string(raw))
 			return err
 		})
-		t.Fatal("actual M068 public ACL/catalog not accepted", e, "synthetic exact guard diagnostic", diagnostic)
+		t.Fatal("actual M069 with preserved M068 public ACL/catalog not accepted", e, "synthetic exact guard diagnostic", diagnostic)
 	}
 	var rankCount, cardCount, version int
-	if e = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM phara_tree_rank),(SELECT count(*) FROM phara_kanban_rank),(SELECT count(*) FROM phara_schema_migrations)`).Scan(&rankCount, &cardCount, &version); e != nil || rankCount != 3 || cardCount != 3 || version != 68 {
+	if e = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM phara_tree_rank),(SELECT count(*) FROM phara_kanban_rank),(SELECT count(*) FROM phara_schema_migrations)`).Scan(&rankCount, &cardCount, &version); e != nil || rankCount != 3 || cardCount != 3 || version != 69 {
 		t.Fatal("rank backfill or ledger", rankCount, cardCount, version, e)
 	}
 	listener, e := net.Listen("tcp", "127.0.0.1:0")

@@ -179,8 +179,9 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 	if s.Attachments != nil {
 		capabilities = append(capabilities, "message-attachments-v1", "message-images-v1")
 	}
-	if s.Voice != nil && s.VoiceMedia != nil {
-		capabilities = append(capabilities, "voice-v1", "voice-social-v1")
+	if s.voiceAvailableFor(r.Context(),capability,r.Header.Get("X-Phara-Capability")) {
+		capabilities = append(capabilities, "voice-v1")
+		if !s.voiceCanaryOnly() { capabilities = append(capabilities, "voice-social-v1") }
 	}
 	response(w, http.StatusOK, struct {
 		AccountID    int64    `json:"accountId"`

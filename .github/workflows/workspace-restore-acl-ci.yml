@@ -60,6 +60,18 @@ jobs:
           sed 's/^RUN npm test \&\& npm run build$/RUN npm run build/' "$exact/Dockerfile" > "$exact/Dockerfile.rank-review"
           grep -Fx 'RUN npm run build' "$exact/Dockerfile.rank-review"
           docker build --platform linux/amd64 --file "$exact/Dockerfile.rank-review" --label "org.opencontainers.image.revision=$old" --tag phara-rank-old:ci "$exact"
+      - name: Build exact released M068 app for historical rank recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]]
+          historic=b7366952fffeba62e477ceaecedae95987d4f7d29a2d254fd24dfdc43efb5489
+          git merge-base --is-ancestor "$historic" HEAD
+          exact=$(mktemp -d "${RUNNER_TEMP:?}/rank68-old-image.XXXXXX")
+          git archive "$historic" | tar -x -C "$exact"
+          sed 's/^RUN npm test \&\& npm run build$/RUN npm run build/' "$exact/Dockerfile" > "$exact/Dockerfile.rank-review"
+          grep -Fx 'RUN npm run build' "$exact/Dockerfile.rank-review"
+          docker build --platform linux/amd64 --file "$exact/Dockerfile.rank-review" --label "org.opencontainers.image.revision=$historic" --tag phara-rank68:ci "$exact"
       - name: Actual numbered M068 encrypted rank recovery and old binary refusal
         shell: bash
         run: timeout --signal=TERM --kill-after=15s 8m bash deploy/load/workspace-ranked-restore-acl.sh
@@ -75,6 +87,6 @@ jobs:
           npm ci --prefix deploy/load --ignore-scripts --no-audit --no-fund
           docker pull postgres:17.12@sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934
           docker pull --platform linux/amd64 mcr.microsoft.com/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c
-      - name: Actual ordinary M068 OFF and ON browser on exact candidate image
+      - name: Actual ordinary M069 rank OFF and ON browser on exact candidate image
         shell: bash
         run: timeout --signal=TERM --kill-after=15s 3m bash deploy/load/rank-m068-normal-browser-ci.sh

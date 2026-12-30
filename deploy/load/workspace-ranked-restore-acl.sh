@@ -10,6 +10,8 @@ umask 077
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
 revision=$(git -C "$repo" rev-parse HEAD)
 old_revision=0c4beed6ac64ada3c401b6fffd9ee7fa6b1ef0c3157ce68764e9786bdab26a9c
+historic_revision=b7366952fffeba62e477ceaecedae95987d4f7d29a2d254fd24dfdc43efb5489
+[[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' phara-rank68:ci)" == "$historic_revision" ]]
 [[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' phara-rank-old:ci)" == "$old_revision" ]]
 [[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' phara-backup:ci)" == "$revision" ]]
 [[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' phara:ci)" == "$revision" ]]
@@ -216,7 +218,7 @@ schema_fingerprint "$source_db" > "$case_dir/pre/schema.expected"; data_fingerpr
 capture_point "$source_net" "$case_dir/source-data" "$case_dir/pre/ciphertext"; pre_point="$point"
 phase=numbered-m068
 export DATABASE_URL="postgres://phara:$PGPASSWORD@postgres:5432/phara?sslmode=disable"
-docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate >/dev/null
+docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara-rank68:ci migrate >/dev/null
 unset DATABASE_URL
 [[ "$(query "$source_db" 'SELECT max(version) FROM phara_schema_migrations')" == 68 ]]
 # Actual proposed numbered migration in this disposable database only.
@@ -297,3 +299,68 @@ remove_pair "$target_db" "$target_net"
 echo 'PASS exact old binary migrate and actual serve readiness on independently restored pre-transition schema67.'
 check_attachment "$case_dir/source-data"
 echo 'PASS numbered candidate rank schema68 encrypted recovery, exact old schema refusal and rollback point; no real data, installed helper change, live deployment or activation.'
+
+# The historical M068 cases above remain complete and unchanged. Reuse the
+# same scoped disposable source for the ordinary M069 transition only after
+# restoring the deliberately malformed test function and proving exact68.
+phase=voice69-pre-transition
+exec_sql "$source_db" 'ALTER FUNCTION public.phara_rank_tree_sync() SECURITY INVOKER'
+verify_fixed "$source_db" "$case_dir/source-data" "$case_dir" 68
+export DATABASE_URL="postgres://phara:$PGPASSWORD@postgres:5432/phara?sslmode=disable"
+if docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate > "$work/unapproved-69.log" 2>&1; then echo 'Unapproved M069 admitted' >&2; exit 1; fi
+grep -F 'M069 migration requires separately reviewed maintenance approval' "$work/unapproved-69.log" >/dev/null
+[[ $(query "$source_db" "SELECT max(version)=68 AND to_regclass('public.phara_draft_voice_canary_owner_actions') IS NULL FROM phara_schema_migrations") == t ]]
+docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 phara:ci migrate >/dev/null
+docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate >/dev/null
+[[ $(query "$source_db" 'SELECT max(version) FROM phara_schema_migrations') == 69 ]]
+for cmd in serve migrate; do
+  if timeout 12s docker run --rm --pull never --network "$source_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara-rank68:ci "$cmd" > "$work/refuse-69-$cmd.log" 2>&1; then rc=0; else rc=$?; fi
+  [[ "$rc" != 0 && "$rc" != 124 ]] && grep -F 'schema version is 69, expected 68' "$work/refuse-69-$cmd.log"
+done
+unset DATABASE_URL
+phase=voice69-seed-and-capture
+# Exact prior synthetic owner/diagnostic/runtime nonce evidence, no authority.
+docker exec -i "$source_db" psql -X -q -1 -v ON_ERROR_STOP=1 -U phara -d phara < "$repo/deploy/load/voice-m069-seed-review.sql" >/dev/null
+voice_dir="$work/schema-69"; mkdir -m 700 "$voice_dir"; new_capture_dir "$voice_dir/ciphertext"
+schema_fingerprint "$source_db" > "$voice_dir/schema.expected"
+acl_fingerprint "$source_db" > "$voice_dir/acl.expected"
+data_fingerprint "$source_db" > "$voice_dir/data.expected"
+# Exact former local proof's only intended data changes: owner states, human
+# sessions and revocation outbox/aggregate versions. Compare all other rows.
+unchanged_voice(){ data_fingerprint "$1" | grep -Ev '^phara_(web_sessions|draft_voice_canary_owner_actions|platform_outbox|platform_aggregate_versions)\|'; }
+unchanged_voice "$source_db" > "$voice_dir/unchanged.expected"
+owner_expected=$(query "$source_db" "SELECT encode(sha256(convert_to(jsonb_agg(to_jsonb(p)||jsonb_build_object('state',CASE WHEN state IN('prepared','approved','claimed') THEN 'revoked' ELSE state END) ORDER BY permit_id)::text,'UTF8')),'hex') FROM phara_draft_voice_canary_owner_actions p")
+expected_revocation=$(query "$source_db" "SELECT platform_session_id::text||'|'||account_id||'|'||platform_session_epoch FROM phara_web_sessions WHERE token_hash=decode(repeat('51',32),'hex')")
+[[ "$owner_expected" =~ ^[a-f0-9]{64}$ && "$expected_revocation" =~ ^[a-f0-9-]{36}\|[0-9]+\|7$ ]]
+capture_point "$source_net" "$case_dir/source-data" "$voice_dir/ciphertext"; voice_point="$point"
+old68_helper="$helper_dir/legacy-schema68-helper.py"
+git -C "$repo" show "$historic_revision:deploy/workspace-local-backup.py" > "$old68_helper"; chmod 644 "$old68_helper"
+phase=voice69-old-helper-refusal
+start_db voice69-old-helper restore-postgres owner; target_db="$db"; target_net="$net_name"; target_data="$voice_dir/old-restore"; new_restore_dir "$target_data"
+if output=$(restore_point "$target_net" "$target_data" "$voice_dir/ciphertext" "$old68_helper" "$voice_point" 2>/dev/null); then echo 'Schema69 admitted by exact old68 helper' >&2; exit 1; fi
+[[ -z "$output" && ! -e "$target_data/attachments" && $(query "$target_db" "SELECT to_regclass('public.phara_schema_migrations') IS NULL") == t ]]
+phase=voice69-real-restore
+[[ $(restore_point "$target_net" "$target_data" "$voice_dir/ciphertext" "$helper" "$voice_point") == "$voice_point" ]]
+[[ $(query "$target_db" 'SELECT max(version) FROM phara_schema_migrations') == 69 ]]
+schema_fingerprint "$target_db" | cmp -s - "$voice_dir/schema.expected"
+acl_fingerprint "$target_db" | cmp -s - "$voice_dir/acl.expected"
+unchanged_voice "$target_db" | cmp -s - "$voice_dir/unchanged.expected"
+check_attachment "$target_data"
+[[ $(query "$target_db" "SELECT encode(sha256(convert_to(jsonb_agg(to_jsonb(p) ORDER BY permit_id)::text,'UTF8')),'hex') FROM phara_draft_voice_canary_owner_actions p") == "$owner_expected" ]]
+[[ $(query "$target_db" "SELECT count(*) FROM phara_web_sessions WHERE token_hash=decode(repeat('51',32),'hex')") == 0 ]]
+[[ $(query "$target_db" "SELECT (payload->>'sessionId')||'|'||(payload->>'accountId')||'|'||(payload->>'sessionEpoch') FROM phara_platform_outbox WHERE event_type='identity.session.revoked'") == "$expected_revocation" ]]
+[[ $(query "$target_db" "SELECT count(*) FROM phara_draft_voice_runtime_bindings b JOIN phara_draft_voice_canary_owner_actions p USING(permit_id) WHERE p.state IN ('prepared','approved','claimed')") == 0 ]]
+[[ $(query "$target_db" "SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE (left(p.proname,11)='phara_rank_' OR p.proname='phara_account_deactivation_revoke') AND a.grantee=0") == 0 ]]
+exec_sql "$target_db" "UPDATE phara_navigation_preferences SET visible_tabs=ARRAY['overview'] WHERE account_id=1; UPDATE phara_tasks SET status_id=2 WHERE id=1;"
+[[ $(query "$target_db" 'SELECT tabs_version FROM phara_navigation_preferences WHERE account_id=1') == 3 && $(query "$target_db" 'SELECT revision FROM phara_kanban_rank_bucket WHERE status_id=1') == 8 ]]
+data_fingerprint "$source_db" | cmp -s - "$voice_dir/data.expected"
+phase=voice69-restored-ordinary-startup
+export DATABASE_URL="postgres://phara:$PGPASSWORD@restore-postgres:5432/phara?sslmode=disable"
+docker run --rm --pull never --network "$target_net" -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate >/dev/null
+old_server="phara-ranked-review-voice69-$nonce"
+docker run -d --rm --pull never --name "$old_server" --label "$label" --network "$target_net" -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_BASE_URL=http://127.0.0.1:8080 -e PHARA_ADDR=127.0.0.1:8080 -e PHARA_RANKED_ORDER_ENABLED=1 --mount "type=bind,source=$target_data,target=/var/lib/phara" phara:ci serve >/dev/null
+for i in $(seq 1 40); do if docker exec "$old_server" /usr/local/bin/phara check http://127.0.0.1:8080/readyz >/dev/null 2>&1; then break; fi; sleep 1; done
+docker exec "$old_server" /usr/local/bin/phara check http://127.0.0.1:8080/readyz >/dev/null
+docker rm -f "$old_server" >/dev/null; old_server=""; unset DATABASE_URL
+remove_pair "$target_db" "$target_net"
+echo 'PASS actual ordinary M069 encrypted restore, exact old68 binary/helper refusal, terminal voice owner evidence, M065 human session fence, unchanged rank/ACL/attachment and current restored readiness; no activation.'

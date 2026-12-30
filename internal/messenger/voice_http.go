@@ -79,10 +79,9 @@ func (s Server) registerVoice(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+voiceBase+"/voice/signal/rtc/v1/validate", s.voiceSignal)
 }
 func (s Server) voiceStatus(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.channelRequest(w, r); !ok {
-		return
-	}
-	response(w, http.StatusOK, map[string]bool{"enabled": s.Voice != nil && s.VoiceMedia != nil})
+	cap, ok := s.channelRequest(w, r)
+	if !ok { return }
+	response(w, http.StatusOK, map[string]bool{"enabled": s.voiceAvailableFor(r.Context(),cap,r.Header.Get("X-Phara-Capability"))})
 }
 func (s Server) voiceJoin(w http.ResponseWriter, r *http.Request) {
 	cap, ok := s.channelRequest(w, r)
@@ -329,4 +328,14 @@ func (s Server) voiceValidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response(w, http.StatusOK, view)
+}
+
+// Both session capability advertisement and explicit status use the same
+// exact current canary/member authority; outsiders and expired/unknown
+// authority receive no voice capability. Legacy synthetic controllers retain
+// their prior behavior, with no ordinary startup fallback.
+func(s Server) voiceAvailableFor(ctx context.Context,cap platform.Capability,ticket string)bool{
+ if s.Voice==nil||s.VoiceMedia==nil{return false}
+ if !s.voiceCanaryOnly(){return true}
+ return s.Voice.check(ctx,cap,ticket,s.Voice.canary.permit.channel)==nil
 }

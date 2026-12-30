@@ -176,7 +176,8 @@ jobs:
           # release's verified read and publication, not just its readiness probe.
           python3 -c 'import time; print(time.monotonic())' > "$fixture_dir/upgrade-start.txt"
           docker rm -f phara-legacy-ci >/dev/null
-          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate
+          # Exact disposable restored database only; ordinary live migration remains separately approved.
+          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 phara:ci migrate
           docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate
           PGDATABASE=phara_load_fixture "${rehearsal[@]}" verify-db /fixture
           PGDATABASE=phara_load_source "${rehearsal[@]}" verify-source /fixture
