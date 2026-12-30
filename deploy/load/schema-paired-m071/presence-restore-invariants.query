@@ -1,0 +1,34 @@
+-- Exact intended restored semantics: durable preference and evidence retained;
+-- old session, current lease/handle/activity and prepared action cannot resume.
+WITH actor AS (SELECT id FROM public.phara_accounts WHERE email='presence-m071-fixture@example.test')
+SELECT (SELECT count(*) FROM actor)=1
+ AND (SELECT count(*) FROM public.phara_presence_review_epoch)=1
+ AND EXISTS(SELECT 1 FROM public.phara_presence_review_epoch WHERE singleton AND phase='retired'
+   AND incarnation<>'20000000-0000-4000-8000-000000000001')
+ AND EXISTS(SELECT 1 FROM public.phara_presence_review_catalog WHERE singleton AND version=2)
+ AND (SELECT count(*) FROM public.phara_presence_review_templates)=1
+ AND EXISTS(SELECT 1 FROM public.phara_presence_review_templates WHERE id='20000000-0000-4000-8000-000000000010'
+   AND name='Synthetic focus' AND emoji='?' AND enabled AND version=2)
+ AND (SELECT count(*) FROM public.phara_presence_review_choices)=1
+ AND EXISTS(SELECT 1 FROM public.phara_presence_review_choices c JOIN actor a ON a.id=c.account_id
+   WHERE c.mode='away' AND c.label_id='20000000-0000-4000-8000-000000000010' AND c.version=2 AND c.availability_revision=2)
+ AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_activity)
+ AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_leases)
+ AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_connection_handles)
+ AND NOT EXISTS(SELECT 1 FROM public.phara_web_sessions WHERE token_hash=decode(repeat('72',32),'hex'))
+ AND (SELECT count(*) FROM public.phara_presence_review_checkpoint)=1
+ AND EXISTS(SELECT 1 FROM public.phara_presence_review_checkpoint c JOIN actor a ON a.id=c.account_id
+   WHERE c.incarnation='20000000-0000-4000-8000-000000000001'
+     AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_epoch e WHERE e.singleton AND e.phase='open' AND e.incarnation=c.incarnation))
+ AND (SELECT count(*) FROM public.phara_presence_review_catalog_actions)=2
+ AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_catalog_actions WHERE state='prepared')
+ AND EXISTS(SELECT 1 FROM public.phara_presence_review_catalog_actions c JOIN actor a ON a.id=c.actor_id
+   WHERE c.challenge_hash=decode(repeat('74',32),'hex') AND c.state='invalidated' AND c.incarnation='20000000-0000-4000-8000-000000000001')
+ AND EXISTS(SELECT 1 FROM public.phara_presence_review_catalog_actions c JOIN actor a ON a.id=c.actor_id
+   WHERE c.challenge_hash=decode(repeat('76',32),'hex') AND c.state='consumed' AND c.incarnation='20000000-0000-4000-8000-000000000001')
+ AND (SELECT count(*) FROM public.phara_presence_review_direct_requests)=1
+ AND EXISTS(SELECT 1 FROM public.phara_presence_review_direct_requests d JOIN actor a ON a.id=d.viewer_id
+   WHERE d.incarnation='20000000-0000-4000-8000-000000000001' AND d.request_id='20000000-0000-4000-8000-000000000030')
+ AND (SELECT count(*) FROM public.phara_presence_review_direct_budget)=1
+ AND EXISTS(SELECT 1 FROM public.phara_presence_review_direct_budget d JOIN actor a ON a.id=d.viewer_id
+   WHERE d.incarnation='20000000-0000-4000-8000-000000000001' AND d.count=2);

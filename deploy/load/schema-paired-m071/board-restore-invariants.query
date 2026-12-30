@@ -1,0 +1,55 @@
+-- Read-only synthetic M071 Board invariant after target restore.
+-- Full durable row/sequence/catalog parity is independently measured by harness.
+WITH fixture AS (SELECT id FROM public.phara_accounts WHERE email='board-m071-fixture@example.test'),
+ reader AS (SELECT id FROM public.phara_accounts WHERE email='board-m071-reader@example.test'),
+ active_board AS (SELECT * FROM public.phara_visual_boards WHERE id='10000000-0000-4000-8000-000000000001'),
+ disabled_board AS (SELECT * FROM public.phara_visual_boards WHERE id='10000000-0000-4000-8000-000000000002')
+SELECT (SELECT count(*) FROM fixture)=1 AND (SELECT count(*) FROM reader)=1
+ AND (SELECT count(*) FROM public.phara_board_policy)=2
+ AND (SELECT count(*) FROM public.phara_visual_boards)=2
+ AND EXISTS(SELECT 1 FROM active_board b JOIN public.phara_board_policy p ON p.space_id=b.space_id
+   JOIN public.phara_spaces s ON s.id=b.space_id JOIN fixture a ON a.id=s.owner_id
+   WHERE b.generation=1 AND b.revision=2 AND p.revision=2 AND p.enabled AND p.allow_view AND p.allow_comment AND p.allow_edit AND NOT p.allow_cross_space_references)
+ AND EXISTS(SELECT 1 FROM disabled_board b JOIN public.phara_board_policy p ON p.space_id=b.space_id
+   WHERE b.generation=1 AND b.revision=0 AND p.revision=1 AND NOT p.enabled AND NOT p.allow_view AND NOT p.allow_comment AND NOT p.allow_edit AND NOT p.allow_cross_space_references)
+ AND (SELECT count(*) FROM public.phara_board_objects)=4
+ AND EXISTS(SELECT 1 FROM public.phara_board_objects o JOIN active_board b ON b.id=o.board_id
+   WHERE o.id='10000000-0000-4000-8000-000000000022' AND o.kind='shape' AND o.revision=2 AND o.deleted_at IS NOT NULL)
+ AND (SELECT count(*) FROM public.phara_board_references)=1
+ AND EXISTS(SELECT 1 FROM public.phara_board_references r JOIN active_board b ON r.board_id=b.id
+   JOIN public.phara_documents d ON d.id=r.target_id AND d.space_id=b.space_id
+   JOIN public.phara_document_versions v ON v.document_id=d.id AND v.version=1
+   WHERE r.slot='10000000-0000-4000-8000-000000000024' AND r.source_space_id=b.space_id
+     AND r.source_kind='document' AND v.title='Synthetic Board M071 source')
+ AND (SELECT count(*) FROM public.phara_board_labels)=1
+ AND EXISTS(SELECT 1 FROM public.phara_board_labels l JOIN active_board b ON b.id=l.board_id
+   WHERE l.object_id='10000000-0000-4000-8000-000000000021' AND l.label='Synthetic literal <img> & CAS' AND l.color='sand')
+ AND (SELECT count(*) FROM public.phara_board_lines)=1
+ AND EXISTS(SELECT 1 FROM public.phara_board_lines l JOIN active_board b ON b.id=l.board_id
+   WHERE l.id='10000000-0000-4000-8000-000000000025' AND l.revision=1 AND l.deleted_at IS NULL
+     AND l.color='slate' AND l.arrow AND l.from_object='10000000-0000-4000-8000-000000000020' AND l.from_side='right'
+     AND l.to_object='10000000-0000-4000-8000-000000000021' AND l.to_side='left')
+ AND (SELECT count(*) FROM public.phara_board_operations)=2
+ AND EXISTS(SELECT 1 FROM public.phara_board_operations o JOIN active_board b ON b.id=o.board_id
+   JOIN fixture a ON a.id=o.actor_id WHERE o.seq=1 AND o.request_sha256=decode(repeat('ab',32),'hex'))
+ AND EXISTS(SELECT 1 FROM public.phara_board_operations o JOIN active_board b ON b.id=o.board_id
+   JOIN fixture a ON a.id=o.actor_id WHERE o.seq=2 AND o.request_sha256=decode(repeat('cd',32),'hex'))
+ AND (SELECT count(*) FROM public.phara_board_operation_targets)=6
+ AND EXISTS(SELECT 1 FROM public.phara_board_operation_targets t JOIN active_board b ON b.id=t.board_id
+   WHERE t.seq=2 AND t.object_id='10000000-0000-4000-8000-000000000022' AND t.object_revision=2 AND t.action='deleted')
+ AND (SELECT count(*) FROM public.phara_board_policy_history)=1
+ AND EXISTS(SELECT 1 FROM public.phara_board_policy_history h JOIN fixture a ON a.id=h.actor_id JOIN active_board b ON b.space_id=h.space_id
+   WHERE h.revision=2 AND h.previous_revision=1 AND NOT h.previous_enabled AND h.enabled)
+ AND (SELECT count(*) FROM public.phara_board_comment_state)=1
+ AND EXISTS(SELECT 1 FROM public.phara_board_comment_state s JOIN active_board b ON b.id=s.board_id WHERE s.generation=1 AND s.seq=1)
+ AND (SELECT count(*) FROM public.phara_board_comment_threads)=1
+ AND (SELECT count(*) FROM public.phara_board_comment_commands)=1
+ AND (SELECT count(*) FROM public.phara_board_comment_messages)=1
+ AND EXISTS(SELECT 1 FROM public.phara_board_comment_threads t JOIN public.phara_board_comment_messages m
+     ON m.board_id=t.board_id AND m.generation=t.generation AND m.thread_id=t.id
+   JOIN public.phara_board_comment_commands c ON c.board_id=t.board_id AND c.generation=t.generation AND c.thread_id=t.id
+   JOIN active_board b ON b.id=t.board_id JOIN reader a ON a.id=t.creator_id AND a.id=m.actor_id AND a.id=c.actor_id
+   WHERE t.id='10000000-0000-4000-8000-000000000030' AND t.object_id='10000000-0000-4000-8000-000000000021'
+   AND t.revision=1 AND c.seq=1 AND c.action='create' AND c.digest=decode(repeat('ef',32),'hex') AND m.seq=1 AND m.body='Synthetic comment')
+ AND (SELECT count(*) FROM public.phara_board_runtime_authority)=1
+ AND EXISTS(SELECT 1 FROM public.phara_board_runtime_authority WHERE singleton AND epoch=1);
