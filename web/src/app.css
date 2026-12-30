@@ -1451,7 +1451,7 @@ code {
 .timeline-subtask { background: #397b71; }
 .timeline-completed { opacity: .65; }
 .timeline-archived { opacity: .48; }
-.timeline-bar-label { border: 0; color: inherit; background: transparent; min-width: 0; width: 100%; height: 100%; padding: 0 .45rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; font-size: .74rem; border-radius: inherit; cursor: grab; touch-action: none; }
+.timeline-bar-label { border: 0; color: inherit; background: transparent; min-width: 0; width: 100%; height: 100%; padding: 0 .45rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; font-size: .74rem; border-radius: inherit; cursor: grab; touch-action: auto; }
 .timeline-bar-label:hover { color: #fff; background: #ffffff12; }
 .timeline-resize { position: absolute; top: 0; width: 8px; height: 100%; border: 0; background: #ffffff25; color: white; padding: 0; cursor: ew-resize; touch-action: none; min-height: 0; min-width: 0; border-radius: 3px; }
 .timeline-resize-start { left: 0; } .timeline-resize-end { right: 0; }
@@ -2021,3 +2021,7 @@ html[data-universal-dragging] * { user-select: none !important; cursor: grabbing
 [data-drag-preview].document-tree-row :is(.tree-add,.tree-more) { opacity:0; }
 
 [data-drag-preview].task-board-card { list-style:none; }
+[data-drag-preview].timeline-bar { background:#355a83; color:#fff; }
+[data-drag-preview].timeline-epic { background:#78509a; }
+[data-drag-preview].timeline-subtask { background:#397b71; }
+.timeline-bar-label[data-drag-handle] { user-select:none; -webkit-touch-callout:none; }

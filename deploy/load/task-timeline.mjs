@@ -47,7 +47,7 @@ try {
   const epic = await create("CI timeline epic", "epic", null, 0, 4), child = await create("CI timeline task", "task", epic.id, 1, 3), sub = await create("CI timeline subtask", "subtask", child.id, 3, 5), child2 = await create("CI timeline task 2", "task", epic.id, 4, 6);
   await create("W".repeat(90), "task", null); // Long dependency options must not widen the page.
   const page = await open(a);
-  const row = id => page.locator(`[data-timeline-row="${id}"]`), bar = id => page.locator(`.timeline-bar[data-task-id="${id}"]`);
+  const row = id => page.locator(`[data-timeline-row="${id}"]`), bar = id => page.locator(`.timeline-bar[data-task-id="${id}"]:not([data-drag-preview])`);
   await row(epic.id).waitFor(); assert.equal(await row(child.id).count(),0);
   await row(epic.id).locator(".timeline-disclosure").click(); await row(child.id).waitFor(); assert.equal(await row(sub.id).count(),0);
   await row(child.id).locator(".timeline-disclosure").click(); await row(sub.id).waitFor(); assert.equal(await row(sub.id).getAttribute("data-depth"),"2");
@@ -58,9 +58,27 @@ try {
   async function range(source, delta, expectedStart, expectedEnd) {
     const waiting = page.waitForResponse(r => r.url() === route(child.id) + "/timeline" && r.request().method() === "PUT");
     await drag(page,source,delta); assert.ok((await waiting).ok());
-    await page.waitForFunction(({id,s,e}) => {const node=document.querySelector(`.timeline-bar[data-task-id="${id}"]`);return node?.dataset.start===s && node?.dataset.end===e && !node.querySelector(".timeline-port:disabled");}, {id:child.id,s:addDays(today,expectedStart),e:addDays(today,expectedEnd)});
+    await page.waitForFunction(({id,s,e}) => {const node=document.querySelector(`.timeline-bar[data-task-id="${id}"]:not([data-drag-preview])`);return node?.dataset.start===s && node?.dataset.end===e && !node.querySelector(".timeline-port:disabled");}, {id:child.id,s:addDays(today,expectedStart),e:addDays(today,expectedEnd)});
   }
-  await range(bar(child.id).locator(".timeline-bar-label"),32,2,4);
+  const scheduled=bar(child.id).locator(".timeline-bar-label");
+  await scheduled.scrollIntoViewIfNeeded();
+  const original=await bar(child.id).boundingBox(),other=await bar(child2.id).boundingBox(),press=await scheduled.boundingBox();
+  assert.ok(original&&other&&press);
+  let attempts=0;page.on("request",r=>{if(r.url()===route(child.id)+"/timeline"&&r.method()==="PUT")attempts++;});
+  const before=await api(a,"GET",`/${child.id}`);
+  async function beginMove(){await page.mouse.move(press.x+press.width/2,press.y+press.height/2);await page.mouse.down();await page.mouse.move(press.x+press.width/2+32,press.y+press.height/2,{steps:8});await page.locator("[data-drag-preview].timeline-bar").waitFor();}
+  await beginMove();
+  assert.deepEqual(await bar(child.id).evaluate(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};}),original);
+  assert.deepEqual(await bar(child2.id).boundingBox(),other);
+  assert.equal(await bar(child.id).getAttribute("data-drag-placeholder"),"");
+  await page.locator('[data-drag-indicator="container"]:not([hidden])').waitFor();
+  assert.equal(await page.locator("[data-drag-preview].timeline-bar").evaluate(el=>el.getBoundingClientRect().left),original.x+32);
+  await page.keyboard.press("Escape"); await page.mouse.up(); await page.locator("[data-drag-preview]").waitFor({state:"detached"});
+  assert.equal(attempts,0); assert.equal((await api(a,"GET",`/${child.id}`)).version,before.version);
+  await beginMove();await page.mouse.move(other.x+other.width/2,other.y+other.height/2,{steps:8});
+  await page.locator('[data-drag-indicator]:not([hidden])').waitFor({state:"hidden"});await page.mouse.up();await page.locator("[data-drag-preview]").waitFor({state:"detached"});
+  assert.equal(attempts,0); assert.equal((await api(a,"GET",`/${child.id}`)).version,before.version);
+  await range(scheduled,32,2,4); assert.equal(attempts,1);
   await range(bar(child.id).locator('[data-timeline-resize="start"]'),-32,1,4);
   await range(bar(child.id).locator('[data-timeline-resize="end"]'),32,1,5);
   for(const target of [sub,child2]) {

@@ -1281,14 +1281,16 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
 
   async function changeTimeline(action: TimelineAction) {
     const origin = state;
-    if (!origin || origin.busy || origin.page?.role !== "editor" || action.task.archived) return;
+    if (!origin || origin.busy || origin.page?.role !== "editor" || action.task.archived) return false;
     const selected = origin.card;
     const changes = selected && editing ? taskEdits(selected) : {};
+    let acknowledged=false;
     await run(async scope => {
       try {
         const route = `${scope.route}/${action.task.id}`;
         if (action.kind === "range") await api<Card>(`${route}/timeline`, { version: action.task.version, start: action.start, end: action.end, clear: action.start === null && action.end === null }, "PUT");
         else await api<Card>(`${route}/dependencies`, { version: action.task.version, taskId: action.target, direction: action.direction, linked: action.linked }, "PUT");
+        acknowledged=true;
       } catch (error) {
         if (state !== scope) return;
         const code = error instanceof Error ? error.message : "";
@@ -1309,6 +1311,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       }
       if (state === scope) timeline.showMessage(action.kind === "range" ? "Сроки сохранены." : action.linked ? "Связь создана." : "Связь удалена.");
     }, "Не удалось изменить таймлайн. Проверьте данные и повторите.", timeline.feedback);
+    return acknowledged&&state===origin;
   }
 
   function changeDependency(taskId: number, direction: DependencyDirection, linked: boolean) {

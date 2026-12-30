@@ -1,5 +1,6 @@
 import {emojiText} from "./emoji-picker.js";
 import type { Request } from "./library.js";
+import { setupUniversalDrag } from "./universal-drag.js";
 import { taskTypeIcon } from "./task-presentation.js";
 import type { TaskKind } from "./task-hierarchy.js";
 
@@ -52,7 +53,7 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,
   const element = document.createElementNS(svgNS, tag); for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, String(value)); return element;
 }
 
-export function setupTaskTimeline(api: Request, openTask: (id: number) => void, mutate: (action: TimelineAction) => Promise<void>) {
+export function setupTaskTimeline(api: Request, openTask: (id: number) => void, mutate: (action: TimelineAction) => Promise<boolean>) {
   const root = document.querySelector<HTMLElement>("#task-timeline")!;
   const toolbar = el("div", "timeline-toolbar");
   const heading = el("div", "timeline-heading");
@@ -97,13 +98,49 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
   let suppressClickUntil = 0;
   let generation = 0, loading = false, busy = false, mutating = false, initialized = false;
   let overlay: SVGSVGElement | undefined, body: HTMLElement | undefined, positioned: Positioned[] = [];
-  let drag: { pointer: number; control: HTMLElement; task: TimelineTask; mode: "move" | "start" | "end" | "link" | "create";
+  let drag: { pointer: number; control: HTMLElement; task: TimelineTask; mode: "start" | "end" | "link" | "create";
     at: number; y: number; startScroll: number; original?: Range; range?: Range; target?: TimelineTask; moved: boolean } | undefined;
   const config = () => zooms[scale];
   const canEdit = (task: TimelineTask) => writable && !loading && !busy && !mutating && !task.archived;
   const maxDay = () => origin + config().days - 1;
   const width = () => config().days * config().unit;
   const currentTask = (id: number) => tasks.find(task => task.id === id);
+  type ScheduledMove = {task: TimelineTask; track: HTMLElement; initialX: number; initialTrackX: number; original: Range; scope: TimelineScope; unit: number; origin: number; committing?:boolean};
+  let scheduledActive=false;
+  const moveLive=el("span");moveLive.dataset.universalDragLive="";moveLive.setAttribute("role","status");moveLive.setAttribute("aria-live","polite");root.append(moveLive);
+  const scheduledMove = setupUniversalDrag<ScheduledMove,Range>({
+    source(element,point) {
+      const handle=element.closest<HTMLElement>(".timeline-bar-label[data-drag-handle]");
+      const bar=handle?.closest<HTMLElement>(".timeline-bar"),track=bar?.closest<HTMLElement>(".timeline-track");
+      const task=bar&&currentTask(Number(bar.dataset.taskId)),original=task&&timelineRange(task);
+      if(!handle||!bar||!track||!task||!original||!scope||root.hidden||!root.contains(bar)||!canEdit(task)||drag) return;
+      return {element:bar,label:task.number+" "+task.title,value:{task,track,initialX:point.x,initialTrackX:track.getBoundingClientRect().left,original,scope,unit:config().unit,origin}};
+    },
+    target(value,point,hit) {
+      const {task,track,original}=value;
+      if(!scope||scope.route!==value.scope.route||scope.search!==value.scope.search||origin!==value.origin||config().unit!==value.unit||currentTask(task.id)?.version!==task.version||!canEdit(task)||!track.isConnected||hit?.closest(".timeline-track")!==track) return;
+      const t=track.getBoundingClientRect(),v=viewport.getBoundingClientRect(),label=track.previousElementSibling?.getBoundingClientRect();
+      const left=Math.max(0,v.left,t.left,label?.right??0),right=Math.min(innerWidth,v.right,t.right);
+      const top=Math.max(0,v.top,t.top),bottom=Math.min(innerHeight,v.bottom,t.bottom);
+      if(point.x<left||point.x>=right||point.y<top||point.y>=bottom) return;
+      const delta=Math.round((point.x-value.initialX+value.initialTrackX-t.left)/value.unit);
+      const range=timelineResize(original,"move",delta);
+      if(range.start===original.start&&range.end===original.end) return;
+      const start=Math.max(left,t.left+xDate(range.start)),end=Math.min(right,t.left+xDate(range.end+1));
+      const barTop=Math.max(top,t.top+8),barBottom=Math.min(bottom,t.top+34);
+      if(end<=start||barBottom<=barTop) return;
+      return {value:range,key:`range:${range.start}:${range.end}`,kind:"container",rect:{left:start,top:barTop,width:end-start,height:barBottom-barTop}};
+    },
+    commit(value,range) {
+      if(!scope||scope.route!==value.scope.route||scope.search!==value.scope.search||currentTask(value.task.id)?.version!==value.task.version||!canEdit(value.task))return false;
+      value.committing=true;
+      return perform({kind:"range",task:value.task,start:timelineISO(range.start),end:timelineISO(range.end)},false);
+    },
+    onStart(){scheduledActive=true;},
+    onSettled(value,outcome){scheduledActive=false; if(outcome!=="reset"&&value.committing&&scope?.route===value.scope.route&&scope.search===value.scope.search){void fetchPage(false,true).then(()=>focusCard(value.task.id));}},
+    scrollContainers(point) {const r=viewport.getBoundingClientRect();return point.x>=r.left&&point.x<=r.right&&point.y>=r.top&&point.y<=r.bottom?[viewport]:[];},
+    announce(phase,label) {moveLive.textContent=({grabbed:"Перенос срока:",target:"Новый срок:",cancelled:"Перенос отменён:",moved:"Срок сохранён:",failed:"Не удалось сохранить срок:"})[phase]+" "+label;}
+  });
   function showMessage(text: string) { feedback.hidden = !text; feedback.textContent = text; }
   function jump(day: number) { origin = clamp(day, MIN, MAX - config().days + 1); viewport.scrollLeft = 0; draw(); }
   zoom.addEventListener("change", () => { scale = Number(zoom.value); jump(origin); });
@@ -130,11 +167,11 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
     if (task.id === target.id || edges.some(edge => edge.from === task.id && edge.to === target.id)) { showMessage("Такая связь уже существует или ведёт к этой же карточке."); return; }
     return perform({ kind: "dependency", task, target: target.id, direction: "blocks", linked: true });
   }
-  async function perform(action: TimelineAction) {
-    if (!scope || !canEdit(action.task)) return;
+  async function perform(action: TimelineAction, refresh=true) {
+    if (!scope || !canEdit(action.task)) return false;
     const source = scope.route; mutating = true; cancelDrag(false); updateControls();
-    try { await mutate(action); }
-    finally { mutating = false; if (scope?.route === source) { await fetchPage(false, true); updateControls(); focusCard(action.task.id); } }
+    try { return await mutate(action); }
+    finally { mutating = false; if (refresh&&scope?.route === source) { await fetchPage(false, true); updateControls(); focusCard(action.task.id); } }
   }
   function renderLinks() {
     const task = selected === undefined ? undefined : currentTask(selected); linkPanel.hidden = !task;
@@ -184,7 +221,8 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
     bar.style.left = `${start}px`; bar.style.width = `${Math.max(3, end - start)}px`; bar.classList.toggle("timeline-completed", task.completed); bar.classList.toggle("timeline-archived", task.archived);
     bar.title = `${task.number} ${task.title}\n${labelDate(range.start)} – ${labelDate(range.end)} · ${task.status}${task.start && task.end && task.start > task.end ? " · Срок раньше начала, исправьте диапазон" : ""}`;
     const center = el("button", "timeline-bar-label", ""); emojiText(center,task.title);center.type = "button"; center.setAttribute("aria-label", `${task.number}: ${task.title}, ${labelDate(range.start)} — ${labelDate(range.end)}. Открыть карточку`); center.addEventListener("click", () => openTask(task.id));
-    center.addEventListener("pointerdown", event => { if (canEdit(task)) beginDrag(event, task, "move", center); });
+    if(writable&&!task.archived) center.dataset.dragHandle="";
+    bar.addEventListener("dragstart",event=>event.preventDefault());
     bar.append(center); bar.dataset.linkTarget = String(task.id);
     if (writable && !task.archived) {
       for (const side of ["start", "end"] as const) if (side === "start" ? range.start >= origin : range.end <= maxDay()) {
@@ -281,11 +319,11 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
     root.removeAttribute("data-timeline-dragging"); if (redraw) draw();
   }
   function beginDrag(event: PointerEvent, task: TimelineTask, mode: NonNullable<typeof drag>["mode"], control: HTMLElement) {
-    if (!canEdit(task) || loading || event.button !== 0 || drag) return;
+    if (!canEdit(task) || loading || event.button !== 0 || drag || scheduledActive) return;
     const original = timelineRange(task); if (mode !== "create" && !original) return;
     const at = event.clientX; drag = { pointer: event.pointerId, control, task, mode, at, y: event.clientY, startScroll: viewport.scrollLeft, original, range: original, moved: false };
     control.setPointerCapture(event.pointerId); root.dataset.timelineDragging = mode;
-    if (mode !== "move") event.preventDefault(); event.stopPropagation();
+    event.preventDefault(); event.stopPropagation();
   }
   document.addEventListener("pointermove", event => {
     const action = drag; if (!action || action.pointer !== event.pointerId || !scope) return;
@@ -325,14 +363,14 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
     feedback, showMessage, focusCard,
     location() { return initialized ? { expanded: [...expanded], origin, scale } : undefined; },
     restoreLocation(value: {expanded: number[]; origin: number; scale: number}) { expanded = new Set(value.expanded); scale = value.scale; zoom.value = String(scale); initialized = true; jump(value.origin); },
-    setBusy(value: boolean) { busy=value; if(value)cancelDrag(); updateControls(); },
+    setBusy(value: boolean) { busy=value; if(value){scheduledMove.cancel();cancelDrag();} updateControls(); },
     render(value?: TimelineScope) {
       root.hidden = !value;
-      if (!value) { if (scope) { generation++; scope=undefined; loading=false; writable=false; tasks=[]; edges=[]; next=null; selected=undefined; initialized=false; expanded.clear(); cancelDrag(false); if(dialog.open)dialog.close(); surface.replaceChildren(); showMessage(""); } return; }
+      if (!value) { if (scope) { generation++; scope=undefined; loading=false; writable=false; tasks=[]; edges=[]; next=null; selected=undefined; initialized=false; expanded.clear(); scheduledMove.reset();cancelDrag(false); if(dialog.open)dialog.close(); surface.replaceChildren(); showMessage(""); } return; }
       const previous = scope; scope=value;
-      if (!previous || previous.route !== value.route || previous.search !== value.search) { generation++; writable=false; tasks=[];edges=[];next=null;selected=undefined;expanded.clear();initialized=false;cancelDrag(false);if(dialog.open)dialog.close();showMessage("");draw();void fetchPage(false); }
+      if (!previous || previous.route !== value.route || previous.search !== value.search) { generation++; writable=false; tasks=[];edges=[];next=null;selected=undefined;expanded.clear();initialized=false;scheduledMove.reset();cancelDrag(false);if(dialog.open)dialog.close();showMessage("");draw();void fetchPage(false); }
       else if (previous.revision !== value.revision) { if (!mutating) void fetchPage(false,true); }
-      else if (previous.selected !== value.selected && !drag) draw();
+      else if (previous.selected !== value.selected && !drag && !scheduledActive) draw();
     },
   };
 }
