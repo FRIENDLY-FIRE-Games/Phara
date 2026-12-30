@@ -38,7 +38,7 @@ test("untouched protocol buckets remain flat, renamed categories preserve conten
  assert.equal(group.id,"legacy-default-text");assert.deepEqual(group.channelIds,["a"]);assert.equal(group.collapsed,true);assert.equal(isUngrouped(group),false);
  assert.equal(ungroupedDestination(r,"text"),"default-text");assert.ok(r.categories.filter(isUngrouped).every(c=>["default-text","default-voice"].includes(c.id)));
 });
-const {participantProfileTarget,renderParticipantRow}=await compiled("src/messenger/participant-row.ts");
+const {participantProfileTarget,renderParticipantRow,participantMatches}=await compiled("src/messenger/participant-row.ts");
 test("participant profile rows require current verified capability, membership and exact channel authority",()=>{
  const rendered=channel("channel-a","text"),member={accountId:8,displayName:"Colleague",handle:"colleague"};
  const current={...rendered},latest={...member,displayName:"Updated colleague"};
@@ -64,10 +64,25 @@ test("one channel panel: two direct entries, nested members back to Info, root b
  assert.equal(nextChannelPanel("members",open("info")),"info");assert.equal(nextChannelPanel(undefined,{kind:"back"}),undefined);
 });
 
-const {channelInfoIdentifier,channelInfoLink}=await compiled("src/messenger/channel-info-details.ts");
+const {channelInfoIdentifier,channelInfoLink,channelMemberAction}=await compiled("src/messenger/channel-info-details.ts");
 test("Info displays only real authorized channel UUID and copies exact same-origin deep link without grants",()=>{
  const uuid="00000000-0000-4000-8000-000000000022",current=channel(uuid,"text"),origin="https://server.example.test:8443";
  assert.equal(channelInfoIdentifier(current),uuid);assert.equal(channelInfoLink(current,origin),origin+"/messenger/?channel="+uuid);assert.equal(channelInfoLink(channel(uuid,"direct"),"http://127.0.0.1:8081"),"http://127.0.0.1:8081/messenger/?channel="+uuid);
  for(const c of [undefined,{...current,id:"@invented"},{...current,id:"../other"},{...current,member:false},{...current,version:0},{...current,visibility:"direct"}]){assert.equal(channelInfoIdentifier(c),undefined);assert.equal(channelInfoLink(c,origin),undefined);}
  for(const bad of ["https://user:secret@server.example.test","https://server.example.test/path","https://server.example.test?token=x","javascript:alert(1)","https://server.example.test/#private"])assert.equal(channelInfoLink(current,bad),undefined);
+});
+
+test("panel member actions use real private invite and current manager authority",()=>{
+ const id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",c={...channel(id,"text"),visibility:"private",canManage:true};
+ assert.equal(channelMemberAction(c,c,"info","invite"),c);assert.equal(channelMemberAction(c,c,"members","manage"),c);
+ const pub={...c,visibility:"public"};assert.equal(channelMemberAction(pub,pub,"members","manage"),pub);assert.equal(channelMemberAction(pub,pub,"info","invite"),undefined);
+ for(const disallowed of [{...c,kind:"direct",visibility:"direct"},{...c,canManage:false},{...c,member:false}])assert.equal(channelMemberAction(disallowed,disallowed,"members","manage"),undefined);
+ for(const changed of [{...c,version:c.version+1},{...c,id:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"},{...c,canManage:false},undefined])assert.equal(channelMemberAction(c,changed,"info","invite"),undefined);
+ assert.equal(channelMemberAction(c,c,undefined,"invite"),undefined);
+});
+
+test("local authorized member search is case-insensitive, stable, unique and creator-first",()=>{
+ const p=[{accountId:8,displayName:"Alice",handle:"alpha"},{accountId:7,displayName:"Zed",handle:"creator"},{accountId:9,displayName:"Alice",handle:"beta"},{accountId:8,displayName:"Duplicate",handle:"duplicate"}];
+ const ids=q=>participantMatches(p,q,7).map(x=>x.accountId);
+ assert.deepEqual(ids(""),[7,8,9]);assert.deepEqual(ids(" ALICE "),[8,9]);assert.deepEqual(ids("@BETA"),[9]);assert.deepEqual(ids("@alice"),[]);assert.deepEqual(ids("@"),[]);assert.deepEqual(ids("missing"),[]);assert.equal(p.length,4);assert.deepEqual(participantMatches(p,"",undefined).map(x=>x.accountId),[8,9,7]);
 });
