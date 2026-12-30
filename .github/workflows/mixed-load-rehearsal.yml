@@ -62,7 +62,7 @@ jobs:
           export DATABASE_URL="postgres://phara:fixture@127.0.0.1:5432/phara_load_fixture?sslmode=disable"
           export PHARA_AUTH_KEY
           PHARA_AUTH_KEY="$(openssl rand -base64 32)"
-          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:load migrate
+          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 phara:load migrate
           source deploy/load/self-hosted-go-cache.sh
           phara_go_run --rm --network host -e DATABASE_URL \
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$fixture_dir:/fixture" -w /src \

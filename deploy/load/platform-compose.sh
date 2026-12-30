@@ -48,9 +48,19 @@ openssl genpkey -algorithm ED25519 -out "$work/ed25519.pem" >/dev/null 2>&1
 export PHARA_PLATFORM_SIGNING_KEY_ID=fixture-ticket-v1
 export PHARA_PLATFORM_SIGNING_SEED="$(openssl pkey -in "$work/ed25519.pem" -outform DER | tail -c 32 | base64 | tr -d '\n')"
 export PHARA_PLATFORM_PUBLIC_KEY="$(openssl pkey -in "$work/ed25519.pem" -pubout -outform DER | tail -c 32 | base64 | tr -d '\n')"
+# Explicit disposable-only exact M069 approval; no live Compose change.
+"${base[@]}" up -d --wait --wait-timeout 90 postgres
+"${base[@]}" run --rm --no-deps -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 migrate
 "${base[@]}" up -d postgres migrate
 # 'scope' runs using the fixture migrate service's login, not a production role.
-"${base[@]}" wait migrate
+# The exact already-completed idempotent migrate can exit before Compose
+# enumerates running containers. Include stopped containers, then wait on
+# the single actual owned service ID and require its recorded success.
+migrate_container=$("${base[@]}" ps --all -q migrate)
+[[ "$migrate_container" =~ ^[a-f0-9]{64}$ ]]
+[[ "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}:{{index .Config.Labels "com.docker.compose.service"}}' "$migrate_container")" == "$project:migrate" ]]
+[[ "$(timeout --signal=TERM --kill-after=5s 45s docker wait "$migrate_container")" == 0 ]]
+[[ "$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$migrate_container")" == exited:0 ]]
 export PHARA_PLATFORM_SCOPE="$("${base[@]}" run --rm --no-deps --entrypoint /usr/local/bin/phara-platform migrate scope | tail -1 | tr -d '\r')"
 [[ "$PHARA_PLATFORM_SCOPE" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
 "${overlay[@]}" config -q

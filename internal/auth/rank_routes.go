@@ -22,8 +22,9 @@ func CheckRankedSchema(ctx context.Context, db *pgxpool.Pool) error {
  return pgx.BeginTxFunc(ctx,db,pgx.TxOptions{AccessMode:pgx.ReadOnly, IsoLevel:pgx.RepeatableRead},func(tx pgx.Tx)error{
   var normal bool
   if err:=tx.QueryRow(ctx,`SELECT current_schema()='public'`).Scan(&normal);err!=nil||!normal{return errors.New("rank schema requires public application schema")}
+  guard,guardErr:=rankGuardForCurrentSchema(ctx,tx);if guardErr!=nil{return guardErr}
   if _,err:=tx.Exec(ctx,`SET LOCAL search_path=pg_catalog`);err!=nil{return errors.New("rank catalog context unavailable")}
-  if _,err:=tx.Exec(ctx,rankSchemaGuard);err!=nil{return errors.New("rank schema68 catalog or ACL unavailable")}
+  if _,err:=tx.Exec(ctx,guard);err!=nil{return errors.New("rank schema68 catalog or ACL unavailable")}
   return nil
  })
 }

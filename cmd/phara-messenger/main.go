@@ -35,8 +35,9 @@ func run(ctx context.Context, args []string) error {
 		_, err := fmt.Fprintf(os.Stdout, "%d %d\n", device, available)
 		return err
 	}
+	if len(args)==1&&args[0]=="voice-off-stage-probe"{return runVoiceOffStageProbe(ctx)}
 	if len(args) != 1 || (args[0] != "migrate" && args[0] != "serve") {
-		return errors.New("usage: phara-messenger migrate | serve | attachment-space-probe")
+		return errors.New("usage: phara-messenger migrate | serve | attachment-space-probe | voice-off-stage-probe")
 	}
 	scope, err := platform.ScopeEnv()
 	if err != nil {
@@ -120,23 +121,10 @@ func run(ctx context.Context, args []string) error {
 	if os.Getenv("PHARA_MESSENGER_ATTACHMENTS_ENABLED") == "true" && messenger.AttachmentDiskSpace() {
 		server.Attachments = messenger.AttachmentDiskSpace
 	}
-	// Voice is opt-in and must never prevent text service startup. The media
-	// endpoint is private; all browser signalling passes the messenger gateway.
-	if os.Getenv("PHARA_VOICE_ENABLED") == "true" {
-		voiceKey := os.Getenv("PHARA_VOICE_SFU_KEY")
-		voiceSecret := []byte(os.Getenv("PHARA_VOICE_SFU_SECRET"))
-		media, voiceErr := messenger.NewLiveKitVoice(platform.Env("PHARA_VOICE_SFU_ORIGIN", "http://livekit:7880"), voiceKey, voiceSecret)
-		if voiceErr == nil {
-			server.Voice, voiceErr = messenger.NewVoiceController(scope, voiceKey, voiceSecret, server.AuthorizeVoice, media, 2, 8)
-		}
-		if voiceErr != nil {
-			log.Print("voice disabled: configuration unavailable")
-		} else {
-			server.VoiceMedia = media
-			server.Voice.SetModerationStore(store)
-			go server.Voice.Run(ctx)
-		}
-	}
+	// Installed provider is fail-closed until the real signed owner
+	// authority, trusted observation and exact deployment/recovery composition
+	// are separately reviewed. A request can never fall back to legacy 2/8.
+	if state:=configureVoiceStartup(ctx,&server,os.Getenv,installedVoicePrivateProvider(scope,os.Getenv));state!="off"&&state!="canary-ready"&&state!="synthetic-fixture-ready"{log.Print("voice disabled: "+state)}
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()

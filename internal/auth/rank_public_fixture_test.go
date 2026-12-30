@@ -20,7 +20,7 @@ import (
 var rankTestDBName = regexp.MustCompile(`^phara_test_rank_(rail|tree|kanban)_[0-9a-f]{16}$`)
 
 // Run the actual domain regression assertions against the real public M068
-// definitions, sharing the existing explicit local synthetic fixture DSN. The
+// definitions plus exact additive M069, sharing the explicit local synthetic fixture DSN. The
 // fixture role must already have database creation privilege; never grant it.
 func newRankDomainFixture(t *testing.T, ctx context.Context, scope string) (*pgxpool.Pool, func()) {
 	t.Helper()
@@ -91,9 +91,9 @@ func newRankDomainFixture(t *testing.T, ctx context.Context, scope string) (*pgx
 		t.Fatal("wrong public migration fixture identity", e)
 	}
 	files, e := filepath.Glob("../../cmd/phara/migrations/*.sql")
-	if e != nil || len(files) != 68 {
+	if e != nil || len(files) != 69 {
 		cleanup()
-		t.Fatal("expected exact numbered M068 inventory", len(files), e)
+		t.Fatal("expected exact numbered M069 inventory", len(files), e)
 	}
 	for i, file := range files[:67] {
 		if !strings.HasPrefix(filepath.Base(file), fmt.Sprintf("%03d_", i+1)) {
@@ -129,7 +129,27 @@ func applyRankM068Fixture(t *testing.T, ctx context.Context, db *pgxpool.Pool) {
 	if _, e = db.Exec(ctx, string(b)); e != nil {
 		t.Fatal(e)
 	}
+	// Preserve the exact historical schema68 guard before adding voice tables.
+	if e = pgx.BeginTxFunc(ctx, db, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL search_path=pg_catalog`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, rankSchemaGuard)
+		return err
+	}); e != nil {
+		t.Fatal("historical exact M068 rank catalog", e)
+	}
+	if e = CheckRankedSchema(ctx, db); e == nil {
+		t.Fatal("ordinary M069 rank admitted old68")
+	}
+	b, e = os.ReadFile("../../cmd/phara/migrations/069_voice_owner_review.sql")
+	if e != nil || bytes.Contains(b, []byte("\r\n")) {
+		t.Fatal("exact M069 migration bytes", e)
+	}
+	if _, e = db.Exec(ctx, string(b)); e != nil {
+		t.Fatal(e)
+	}
 	if e = CheckRankedSchema(ctx, db); e != nil {
-		t.Fatal("exact rank catalog not admitted", e)
+		t.Fatal("exact rank catalog on M069 not admitted", e)
 	}
 }
