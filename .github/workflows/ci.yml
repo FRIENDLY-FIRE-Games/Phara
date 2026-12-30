@@ -42,6 +42,8 @@ jobs:
         run: |
           node --test deploy/runner/*.test.cjs
           bash deploy/test-messenger-vps.sh
+          python3 -B deploy/test-platform-owner-separation.py
+          bash deploy/test-platform-owner-transition.sh
           node --test deploy/load/messenger-media-pilot-rollback.test.mjs
           python3 -B deploy/test-messenger-attachment-volume-preflight.py
           python3 -B deploy/test-prune-phara-images.py

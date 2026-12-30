@@ -4,16 +4,16 @@ services:
   platform-init:
     image: postgres:17.12
     restart: "no"
-    entrypoint: ["/bin/sh", "/scripts/provision-platform.sh"]
+    entrypoint: ["/bin/sh", "/scripts/verify-platform.sh"]
     environment:
       PGHOST: postgres
       PGDATABASE: phara
-      PGUSER: phara
-      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      PGUSER: phara_platform
+      PGPASSWORD: ${PHARA_PLATFORM_DB_PASSWORD:?Set PHARA_PLATFORM_DB_PASSWORD}
       PGSSLMODE: disable
-      PHARA_PLATFORM_DB_PASSWORD: ${PHARA_PLATFORM_DB_PASSWORD:?Set PHARA_PLATFORM_DB_PASSWORD}
+      PHARA_PLATFORM_SCOPE: ${PHARA_PLATFORM_SCOPE:?Set existing server scope}
     volumes:
-      - ./deploy/provision-platform.sh:/scripts/provision-platform.sh:ro
+      - ./deploy/verify-platform.sh:/scripts/verify-platform.sh:ro
     depends_on:
       migrate:
         condition: service_completed_successfully

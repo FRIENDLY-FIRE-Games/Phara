@@ -79,8 +79,10 @@ services:
     cpus: 0.25
     mem_limit: 128m
 YAML
-base=(docker compose --env-file "$work/empty.env" --project-name "$project" -f compose.yaml)
-overlay=(docker compose --env-file "$work/empty.env" --project-name "$project" -f compose.yaml -f compose.messenger.yaml -f compose.voice-spike.yaml -f "$work/fixture-caps.yaml")
+source deploy/load/workspace-owner-fixture.sh
+workspace_owner_fixture_config
+base=(docker compose --env-file "$work/empty.env" --project-name "$project" -f compose.yaml -f "$work/workspace-owner.fixture.yaml")
+overlay=(docker compose --env-file "$work/empty.env" --project-name "$project" -f compose.yaml -f compose.messenger.yaml -f compose.voice-spike.yaml -f "$work/fixture-caps.yaml" -f "$work/workspace-owner.fixture.yaml")
 # Do not accept arbitrary compose flags or files through the test invocation.
 if [[ -n "$nat_mode" ]]; then
   overlay+=(-f deploy/load/messenger-media-nat.overlay.yaml)
@@ -100,7 +102,7 @@ cleanup(){
   remains+="$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" || code=1
   remains+="$(docker network ls -q --filter "label=com.docker.compose.project=$project")" || code=1
   if [[ -n "$remains" ]]; then echo "Fixture project cleanup incomplete" >&2; code=1; fi
-  rm -f -- "$work/empty.env" "$work/ed25519.pem" "$work/voice.yaml" "$work/caddy.log" "$work/stats.log" "$work/fixture-caps.yaml" "$work/service.log" "$work/voice-fixture-messenger"
+  rm -f -- "$work/empty.env" "$work/ed25519.pem" "$work/voice.yaml" "$work/caddy.log" "$work/stats.log" "$work/fixture-caps.yaml" "$work/workspace-owner.fixture.yaml" "$work/service.log" "$work/voice-fixture-messenger"
   if [[ -n "$nat_mode" ]]; then
     # Remove only explicitly created CA files and the isolated NSS profile.
     rm -f -- "$work/ca.key" "$work/ca.crt" "$work/ca.srl" "$work/turn.csr" "$work/turn.key" "$work/turn.crt" "$work/turn.ext"
@@ -162,7 +164,9 @@ chmod 644 "$work/voice.yaml" # parent directory mode 700; isolated container can
 # exact verified internal SFU namespace, then drops all privilege.
 # Explicit disposable-only exact M069 approval; no live Compose change.
 "${base[@]}" up -d --wait --wait-timeout 90 postgres
+workspace_owner_fixture_bootstrap
 "${base[@]}" run --rm --no-deps -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 migrate
+workspace_owner_fixture_provision_platform
 "${base[@]}" up -d postgres migrate
 # The exact already-completed idempotent migrate can exit before Compose
 # enumerates running containers. Include stopped containers, then wait on

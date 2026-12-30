@@ -20,8 +20,10 @@ fixture_image_id=$(docker image inspect --format '{{.Id}}' phara:ci)
 if docker image inspect "$fixture_image" >/dev/null 2>&1; then exit 2;fi
 work="$(mktemp -d)"
 chmod 700 "$work"
-base=(docker compose --project-name "$project" -f compose.yaml)
-overlay=(docker compose --project-name "$project" -f compose.yaml -f compose.messenger.yaml)
+source deploy/load/workspace-owner-fixture.sh
+workspace_owner_fixture_config
+base=(docker compose --project-name "$project" -f compose.yaml -f "$work/workspace-owner.fixture.yaml")
+overlay=(docker compose --project-name "$project" -f compose.yaml -f compose.messenger.yaml -f "$work/workspace-owner.fixture.yaml")
 cleanup(){
   code=$?
   if [[ "$code" != 0 ]]; then
@@ -29,7 +31,7 @@ cleanup(){
   fi
   "${overlay[@]}" down -v --remove-orphans >/dev/null 2>&1 || "${base[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
   if [[ "$(docker image inspect --format '{{.Id}}' "$fixture_image" 2>/dev/null || true)" == "$fixture_image_id" ]]; then docker image rm "$fixture_image" >/dev/null || code=1; fi
-  rm -f -- "$work/ed25519.pem"
+  rm -f -- "$work/ed25519.pem" "$work/workspace-owner.fixture.yaml"
   rmdir -- "$work" || true
   exit "$code"
 }
@@ -50,7 +52,9 @@ export PHARA_PLATFORM_SIGNING_SEED="$(openssl pkey -in "$work/ed25519.pem" -outf
 export PHARA_PLATFORM_PUBLIC_KEY="$(openssl pkey -in "$work/ed25519.pem" -pubout -outform DER | tail -c 32 | base64 | tr -d '\n')"
 # Explicit disposable-only exact M069 approval; no live Compose change.
 "${base[@]}" up -d --wait --wait-timeout 90 postgres
+workspace_owner_fixture_bootstrap
 "${base[@]}" run --rm --no-deps -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 migrate
+workspace_owner_fixture_provision_platform
 "${base[@]}" up -d postgres migrate
 # 'scope' runs using the fixture migrate service's login, not a production role.
 # The exact already-completed idempotent migrate can exit before Compose

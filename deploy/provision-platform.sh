@@ -1,12 +1,22 @@
 #!/bin/sh
 set -eu
-[ "${#PHARA_PLATFORM_DB_PASSWORD}" -ge 24 ] || { echo "platform DB password too short" >&2; exit 1; }
-[ "$PHARA_PLATFORM_DB_PASSWORD" != "$PGPASSWORD" ] || { echo "platform runtime password must differ from bootstrap" >&2; exit 1; }
-psql -X --set=ON_ERROR_STOP=1 <<'SQL'
+# Explicit operator-only bootstrap/rotation via the PostgreSQL container's
+# local Unix socket. Ordinary Compose never invokes this administrative path.
+[ "${PGUSER:-}" = phara_cluster_admin ] && [ "${PGDATABASE:-}" = phara ] && [ "${PGHOST:-}" = /var/run/postgresql ] || { echo 'explicit local cluster admin required' >&2; exit 1; }
+[ "${#PHARA_PLATFORM_DB_PASSWORD}" -ge 24 ] || { echo 'platform DB password too short' >&2; exit 1; }
+[ "$PHARA_PLATFORM_DB_PASSWORD" != "${POSTGRES_PASSWORD:-}" ] || { echo 'platform runtime password must differ from bootstrap' >&2; exit 1; }
+psql -X --no-password --set=ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DO $$
+BEGIN
+ IF current_database()<>'phara' OR current_user<>'phara_cluster_admin' OR session_user<>current_user
+ OR inet_client_addr() IS NOT NULL OR NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolcanlogin AND rolsuper)
+ THEN RAISE EXCEPTION 'explicit local cluster admin context required'; END IF;
+END $$;
 \getenv role_password PHARA_PLATFORM_DB_PASSWORD
-SELECT format('CREATE ROLE phara_platform LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD %L', :'role_password')
+SELECT format('CREATE ROLE phara_platform LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L', :'role_password')
 WHERE NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='phara_platform') \gexec
-ALTER ROLE phara_platform NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+ALTER ROLE phara_platform NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
 SELECT format('ALTER ROLE phara_platform PASSWORD %L', :'role_password') \gexec
 GRANT CONNECT ON DATABASE phara TO phara_platform;
 GRANT USAGE ON SCHEMA public TO phara_platform;
@@ -29,4 +39,5 @@ BEGIN
  THEN RAISE EXCEPTION 'platform role has unexpected privileges'; END IF;
 END $$;
 
+COMMIT;
 SQL
