@@ -5,6 +5,7 @@ umask 077
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 python3 -B "$repo/deploy/test-voice-regular-managed-contract.py"
 python3 -B "$repo/deploy/test-voice-regular-managed-executor.py"
+python3 -B "$repo/deploy/test-voice-regular-ddns-runtime.py"
 tmpbase=$(cd -- "${TMPDIR:-/tmp}" && pwd -P)
 work=$(mktemp -d "$tmpbase/phara-messenger-vps-test.XXXXXXXX")
 cleanup(){ [[ "$work" == "$tmpbase"/phara-messenger-vps-test.* && -d "$work" && ! -L "$work" ]] && rm -rf -- "$work"; }
@@ -166,7 +167,7 @@ printf 'keep unchanged\n' > "$root/client-releases/latest.json"
 printf '%s\n' "$root/deploy/Caddyfile" > "$MOCK_MOUNT"
 sha1=$(printf 'a%.0s' {1..64});sha2=$(printf 'b%.0s' {1..64});sha3=$(printf 'c%.0s' {1..64})
 printf 'PHARA_BASE_URL=https://phara-fixture.invalid\nPHARA_IMAGE=phara:%s\n' "$sha1" > "$root/.env"
-stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/prune-phara-images.py deploy/messenger-vps.sh deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/provision-platform.sh deploy/provision-messenger.sh .env.messenger.example deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer;do mkdir -p "$(dirname -- "$root/$name/$f")"; cp "$repo/$f" "$root/$name/$f";done;
+stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/prune-phara-images.py deploy/messenger-vps.sh deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/provision-platform.sh deploy/provision-messenger.sh .env.messenger.example deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer;do mkdir -p "$(dirname -- "$root/$name/$f")"; cp "$repo/$f" "$root/$name/$f";done;
  # The actual independent cleanup helper has its own synthetic Docker tests.
  # This recorder verifies invocation happens only after the deployment commit.
  cat > "$root/$name/deploy/prune-phara-images.py" <<'MOCK'
