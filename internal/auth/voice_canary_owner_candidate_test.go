@@ -21,7 +21,20 @@ func TestVoiceCanaryOwnerReviewExactBinding(t *testing.T) {
 	p,a,now := voiceCanaryOwnerTestAction(t)
 	if !p.matches(a,now) { t.Fatal("valid prepared binding rejected") }
 	if label, ok := freshOwnerVoiceCanary.auditAction(); !ok || label != "messenger.voice-canary-approve" { t.Fatal("unapproved audit purpose") }
-	if _, ok := freshOwnerPurpose(3).auditAction(); ok { t.Fatal("unknown generic owner purpose accepted") }
+	// Presence catalogue deliberately registered a third distinct typed purpose.
+	// Verify the entire uint8 namespace: all three exact labels, no unknowns.
+	known := map[freshOwnerPurpose]string{
+		freshOwnerMandatoryQuiet: "settings.notification-quiet-hours-mandatory",
+		freshOwnerVoiceCanary: "messenger.voice-canary-approve",
+		freshOwnerPresenceCatalogue: "settings.presence-catalogue",
+	}
+	if len(known) != 3 { t.Fatal("owner purpose collision") }
+	for n := 0; n <= 255; n++ {
+		purpose := freshOwnerPurpose(n)
+		want, allowed := known[purpose]
+		label, ok := purpose.auditAction()
+		if ok != allowed || label != want { t.Fatalf("owner purpose %d not exact", n) }
+	}
 	for _, tc := range []struct { name string; change func(*voiceCanaryPreparedAction,*freshOwnerAuthority,*time.Time) }{
 		{"actor",func(p *voiceCanaryPreparedAction,a *freshOwnerAuthority,n *time.Time){a.id++}},
 		{"scope",func(p *voiceCanaryPreparedAction,a *freshOwnerAuthority,n *time.Time){a.scope=p.intent.Channel}},

@@ -327,8 +327,14 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	}
 	exec(`ALTER FUNCTION public.phara_rank_tree_sync() SECURITY DEFINER`)
 	t.Setenv("PHARA_RANKED_ORDER_ENABLED", "1")
-	if e = run(ctx, []string{"serve"}); e == nil || !strings.Contains(e.Error(), "start ranked order") {
-		t.Fatal("malformed catalog admitted", e)
+	// Registered M071 now checks the same historical rank ACL before ranked
+	// feature admission (even when rank is OFF). Preserve the independent
+	// M068 guard and require the precise earlier failure, not any error.
+	if e = auth.CheckRankedSchema(ctx, db); e == nil {
+		t.Fatal("malformed catalog admitted by M068 guard")
+	}
+	if e = run(ctx, []string{"serve"}); e == nil || e.Error() != "start Phara: historical M066/M068 ACL mismatch" {
+		t.Fatal("malformed catalog did not fail at exact registered schema guard", e)
 	}
 	if c, e := net.DialTimeout("tcp", address, 200*time.Millisecond); e == nil {
 		c.Close()
@@ -337,6 +343,9 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	exec(`ALTER FUNCTION public.phara_rank_tree_sync() SECURITY INVOKER`)
 	if e = auth.CheckRankedSchema(ctx, db); e != nil {
 		t.Fatal("restore exact rank catalog", e)
+	}
+	if e = checkSchema(ctx, db); e != nil {
+		t.Fatal("restore exact registered catalog", e)
 	}
 	t.Log("PASS actual M068 migrate, ordinary OFF/ON startup, authenticated rail/tree/Kanban cross CAS, role/origin denial, readiness/catalog drift, invalid flag and Tasks-disabled scope")
 }
