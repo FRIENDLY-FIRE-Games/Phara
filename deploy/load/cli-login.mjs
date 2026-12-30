@@ -90,15 +90,15 @@ try {
   await page.locator("#personal-settings-button").click();
   const cliSettings=page.locator("#live-personal-settings");
   if(!await cliSettings.locator('[data-section="security"]').isVisible())await cliSettings.locator(".personal-settings-back").click();
-  await cliSettings.locator('[data-section="security"]').click();await cliSettings.locator("#legacy-cli-entry").click();
-  await page.locator("#account-settings-view:not([hidden])").waitFor();
-  await page.locator("#cli-connections > summary").click();
+  await cliSettings.locator('[data-section="security"]').click();await cliSettings.locator("#security-view:not([hidden])").waitFor();
+  if(!await cliSettings.locator("#cli-connections").evaluate(el=>el.open))await cliSettings.locator("#cli-connections > summary").click();
   const revoke = page.locator("#cli-connection-list button");
   await revoke.waitFor();
   assert.equal(await revoke.count(), 1);
   await revoke.click();
   await page.locator("#cli-connection-list").getByRole("button", {name:"Отмена",exact:true}).click();
   assert.equal(JSON.parse(cli(0, "doc", "get", "2", "--json")).id, 2);
+  await cliSettings.locator(".personal-settings-back").click();if(await cliSettings.isVisible())await cliSettings.locator(".personal-settings-back").click();await cliSettings.waitFor({state:"hidden"});
   await page.locator("#personal-settings-button").click();
   const security=page.locator("#live-personal-settings");
   await security.locator('[data-section="security"]').click();

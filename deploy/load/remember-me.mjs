@@ -105,8 +105,8 @@ try {
   async function accountPage(view) {
     await closePersonalSettings();
     if(view==="profile"){await resumed.locator("#profile-toggle").click();await resumed.locator('#profile-menu [data-open-view="profile"]').click();}
-    else {await resumed.locator("#personal-settings-button").click();const modal=resumed.locator("#live-personal-settings"),section=modal.locator(`[data-section="${view==="account-settings"?"security":"appearance"}"]`);if(!await section.isVisible())await modal.locator(".personal-settings-back").click();await section.click();if(view==="account-settings")await modal.locator("#legacy-cli-entry").click();}
-    await resumed.locator(`#${view}-view:not([hidden])`).waitFor();
+    else {await resumed.locator("#personal-settings-button").click();const modal=resumed.locator("#live-personal-settings"),section=modal.locator(`[data-section="${view==="account-settings"?"security":"appearance"}"]`);if(!await section.isVisible())await modal.locator(".personal-settings-back").click();await section.click();}
+    await resumed.locator(`#${view==="account-settings"?"security":view}-view:not([hidden])`).waitFor();
     if(view==="profile"||view==="appearance")await resumed.locator(`#live-personal-settings #${view}-view:not([hidden])`).waitFor();
   }
   await accountPage("profile");
@@ -114,7 +114,7 @@ try {
   assert.equal(await resumed.locator("#profile-role").textContent(),"Пользователь");
   await accountPage("account-settings");
   await resumed.locator("#cli-connections > summary").waitFor();
-  await resumed.locator("#client-updates").waitFor();
+  const accountModal=resumed.locator("#live-personal-settings"),updatesSection=accountModal.locator('[data-section="updates"]');if(!await updatesSection.isVisible())await accountModal.locator(".personal-settings-back").click();await updatesSection.click();await accountModal.locator("#client-updates").waitFor();
   assert.equal(await resumed.locator("#space-settings").isVisible(),false);
   assert.equal(await resumed.locator("#admin-settings").isVisible(),false);
   await closePersonalSettings();

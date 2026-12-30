@@ -17,6 +17,7 @@ import { Library } from "./library.js";
 import { documentLocation, spaceLocation, type DocumentLocation } from "./document-media.js";
 import { setupDocumentSearch } from "./document-search.js";
 import { setupCLIAccess } from "./cli-access.js";
+import {setupPersonalCLIApproval} from "./personal-cli-approval.js";
 import { setupAudit } from "./audit.js";
 import { setupWorkspaceView, type View } from "./workspace-view.js";
 import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
@@ -160,7 +161,7 @@ function show(view: HTMLElement) {
     tasks.showAccount();
     tasks.setSpace();
     clearDocumentSearch();
-    cliAccess.clearAccount();
+    cliApproval.clear();cliAccess.clearAccount();
     serverAudit.clear();adminUsers.clear();adminDiagnostics.clear();
     spaceAudit.clear();
     teamView = undefined;
@@ -292,6 +293,7 @@ const profileDetails=mountProfileDetailsDraft(accountPanels.profile,memberProfil
 const shortcutSettings=setupDeviceShortcutSettings(accountPanels.shortcuts);
 const voicePreferences=setupVoicePreferencesSettings(accountPanels.voice,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
 const personalCLI=setupPersonalCLIConnections(accountPanels.security,()=>verifiedSession?confirmedAccount:undefined,()=>void revalidateSession());
+const cliApproval=setupPersonalCLIApproval(accountPanels.security,()=>verifiedSession&&confirmedAccount&&!account.hidden?{accountId:confirmedAccount,epoch:sessionEpoch}:undefined,invalidateBoundSession,prepareCurrentTab);
 const chatPreferences=setupChatPreferences(accountPanels.chat,()=>verifiedSession&&confirmedAccount?{accountId:confirmedAccount,epoch:sessionEpoch}:undefined,async(signal,actor)=>{
  const response=await fetch("/api/messenger/v1/session",{credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"X-Phara-Account":String(actor)},signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])});
  if(!response.ok)throw Error("chat-unavailable");return response.json();
@@ -305,15 +307,8 @@ function navigationCacheTarget(){
  return {scope:{accountId:confirmedAccount,origin:location.origin,epoch:sessionEpoch},current:authority?Number(authority.space):undefined};
 }
 const navigationCacheSettings=setupNavigationCacheSettings(accountPanels.cache,{count:()=>{const target=navigationCacheTarget();return target&&spaceViewMemory.inactiveCount(target.scope,target.current);},clearInactive:()=>{const target=navigationCacheTarget();return target&&spaceViewMemory.clearInactive(target.scope,target.current);}});
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="cache")navigationCacheSettings.clear();if(panel==="appearance")panelLayoutReset.cancelTransfer();if(panel==="profile")profileDetails.clear();if(panel==="security")currentSessionSettings.clear();if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{profileDetails.clear();if(account.dataset.activeView==="profile"&&verifiedSession)void profileDetails.open();currentSessionSettings.clear();voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();navigationCacheSettings.clear();},onSelect:panel=>{if(panel!=="cache")navigationCacheSettings.clear();if(panel!=="profile")profileDetails.clear();if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security"){personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance"){settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();}if(panel==="profile"){profileIdentity.open();void profileDetails.open();}else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else if(panel==="cache")navigationCacheSettings.open();else {personalCLI.open();currentSessionSettings.open();}}});
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="cache")navigationCacheSettings.clear();if(panel==="appearance")panelLayoutReset.cancelTransfer();if(panel==="profile")profileDetails.clear();if(panel==="security"){cliApproval.pause();currentSessionSettings.clear();}if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{cliApproval.pause();profileDetails.clear();if(account.dataset.activeView==="profile"&&verifiedSession)void profileDetails.open();currentSessionSettings.clear();voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();navigationCacheSettings.clear();},onSelect:panel=>{if(panel!=="cache")navigationCacheSettings.clear();if(panel!=="profile")profileDetails.clear();if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security"){cliApproval.pause();personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance"){settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();}if(panel==="profile"){profileIdentity.open();void profileDetails.open();}else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else if(panel==="cache")navigationCacheSettings.open();else {personalCLI.open();currentSessionSettings.open();cliApproval.focusIfPending();}}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
-// CLI approval/native callback still has a dedicated secure compatibility view.
-// Keep it reachable from the common Security section until those controls are migrated.
-document.querySelector<HTMLButtonElement>("#legacy-cli-entry")!.addEventListener("click",()=>{
-  if(!verifiedSession||account.hidden||!liveSettings.isOpen()||accountPanels.security.hidden)return;
-  const epoch=sessionEpoch,actor=confirmedAccount;liveSettings.close();
-  void prepareCurrentTab().then(allowed=>{if(allowed&&verifiedSession&&!account.hidden&&epoch===sessionEpoch&&actor===confirmedAccount)workspace.open("account-settings",true);});
-});
 const sidebarLayout = setupSidebarLayout();
 const panelLayoutActor=()=>verifiedSession&&!account.hidden&&account.dataset.activeView!=="launcher"&&account.dataset.activeView!=="system-console"?confirmedAccount:undefined;
 const panelLayoutReset=setupPanelLayoutReset(accountPanels.appearance,"На этом устройстве: ширина и сворачивание боковой панели командного пространства. Документы, задачи и окно не сбрасываются.",()=>sidebarLayout.canReset(panelLayoutActor()),()=>sidebarLayout.reset(panelLayoutActor()),{module:"workspace",snapshot:()=>sidebarLayout.portableSnapshot(panelLayoutActor()),apply:(before,desired)=>sidebarLayout.applyPortable(panelLayoutActor(),before,desired)});
@@ -589,12 +584,19 @@ async function loadAccount() {
   if(consoleEntry&&!verifiedAdmin){const url=new URL(location.href);writeServiceRoute(url,"launcher");history.replaceState(null,"",url);nativeShell.setService("launcher");}
   show(account);
   cliAccess.showAccount(session.admin);
-  if (!document.querySelector<HTMLElement>("#cli-approval")!.hidden) workspace.open("account-settings");
-  else if (documentLocation()) workspace.open("documents");
+  const explicitCLI=cliApproval.sync();
+  if (documentLocation()) workspace.open("documents");
   else if (explicitAccount) workspace.open(explicitAccount);
   else if (launcher || restoredLauncher) workspace.open("launcher");
   else if (nativeShell.newTab) workspace.open("spaces-directory");
   else if (restore) workspace.open(restore.view);
+  // Old account view remains a compatibility shell for explicit return URLs
+  // and saved view enums. The user-facing destination is the shared overlay.
+  const legacyView=explicitAccount??restore?.view;
+  if(explicitCLI||legacyView==="account-settings"||legacyView==="appearance"){
+    const opened=liveSettings.open(explicitCLI||legacyView==="account-settings"?"security":"appearance");
+    if(opened&&explicitCLI)requestAnimationFrame(()=>{if(verifiedSession&&liveSettings.isOpen()&&!accountPanels.security.hidden)cliApproval.focusIfPending();});
+  }
   if (verifiedAdmin) {serverAudit.show();adminUsers.show();adminDiagnostics.show();}
   if (verifiedAdmin) {
     void loadDomains();

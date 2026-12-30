@@ -733,20 +733,6 @@
               <div class="personal-settings-stack">
                 <section class="surface" id="account-settings">
                   <h2>Подключения к аккаунту</h2>
-                  <form id="cli-native-link" hidden>
-                    <label>Ссылка из команды phara login --no-browser на этом компьютере
-                      <input name="link" type="password" maxlength="2048" autocomplete="off" required>
-                    </label>
-                    <button type="submit">Проверить ссылку CLI</button>
-                  </form>
-                  <section id="cli-approval" aria-labelledby="cli-approval-title" hidden>
-                    <h2 id="cli-approval-title">Подключение CLI</h2>
-                    <p>Разрешить этому подключению работать с документами от вашего имени?</p>
-                    <button id="cli-approve" type="button">Подтвердить подключение CLI</button>
-                    <button id="cli-native-callback" type="button" hidden>Открыть локальное подтверждение CLI</button>
-                    <button id="cli-decline" type="button">Отмена</button>
-                    <p id="cli-approval-status" role="status"></p>
-                  </section>
                   <div data-account-panel-slot="security"></div>
                 </section>
                 <div data-account-panel-slot="updates"></div>
