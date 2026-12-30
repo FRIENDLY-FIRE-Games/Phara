@@ -11,6 +11,7 @@ export type MessageContext={messageId:string;reference?:SourceReference;threadCo
 export type ActionMessage=Message & {threadRootId?:string};
 type Pin={id:string;channelId:string;plainText:string;pinnedAt:string;attachments?:MessageAttachment[]};
 type Mutation="pin"|"hide"|"delete";
+export type PinDialogEntry={anchor:HTMLElement;current:()=>boolean;beforeJump:()=>boolean;unavailable:()=>void};
 export type MessageActionOptions={
   request:<T>(route:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<T>;
   channel:()=>Channel|undefined;channels:()=>readonly Channel[];session:()=>Session|undefined;
@@ -67,6 +68,8 @@ export function normalizePins(raw:unknown,channel:string):Pin[]{
  }
  return out;
 }
+/** Actual server bound is 100; a malformed list is unavailable, not empty. */
+export function decodePinList(raw:unknown,channel:string):Pin[]|undefined{if(!Array.isArray(raw)||raw.length>100)return;const pins=normalizePins(raw,channel);return pins.length===raw.length?pins:undefined;}
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,cls="",text=""):HTMLElementTagNameMap[K]=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 const btn=(label:string,action:()=>void,cls="messenger-action-button")=>{const b=el("button",cls,label);b.type="button";b.addEventListener("click",action);return b;};
 const blocked=(target:EventTarget|null)=>target instanceof Element&&!!target.closest("button,input,textarea,select,[contenteditable=true]");
@@ -169,7 +172,7 @@ export function setupMessageActions(options:MessageActionOptions){
  async function refreshPins(force=true){
   const c=channel();if(!ensure()||!connected||!c||pinsBusy&&!force)return;
   pinAbort?.abort();const g=generation,ctrl=new AbortController();pinAbort=ctrl;pinsBusy=true;
-  try{const response=await options.request<{pins:unknown[]}>(`/channels/${c.id}/pins`,"GET",undefined,ctrl.signal);if(!live(g)||pinAbort!==ctrl||ctrl.signal.aborted||!connected)return;pins=normalizePins(response?.pins,c.id);pinsLoaded=true;paintPins();}
+  try{const response=await options.request<{pins:unknown[]}>(`/channels/${c.id}/pins`,"GET",undefined,ctrl.signal);if(!live(g)||pinAbort!==ctrl||ctrl.signal.aborted||!connected)return;const next=decodePinList(response?.pins,c.id);if(!next)throw Error("invalid-pins");pins=next;pinsLoaded=true;paintPins();}
   catch(e){if(live(g)&&pinAbort===ctrl&&!ctrl.signal.aborted){pins=[];pinsLoaded=false;paintPins();if(e instanceof MessengerError&&e.status===401)options.onError(e);}}
   finally{if(pinAbort===ctrl){pinAbort=undefined;pinsBusy=false;}}
  }
@@ -202,13 +205,13 @@ export function setupMessageActions(options:MessageActionOptions){
   const footer=el("div","messenger-action-dialog-footer"),cancel=btn("Отмена",()=>closeDialog(true)),confirm=btn(global?"Удалить для всех":"Скрыть",()=>{closeDialog();void mutation(global?"delete":"hide",message);},global?"messenger-action-danger":"messenger-action-primary");
   footer.append(cancel,confirm);d.append(footer);cancel.focus();
  }
- async function showPins(){
-  if(!ensure()||!connected)return;const g=generation;
-  if(!pinsLoaded)await refreshPins(false);if(!live(g)||!connected)return;
-  const d=openDialog("Закреплённые сообщения",pinsElement.querySelector("button")??undefined),list=el("div","messenger-pin-dialog-list");d.append(list);
+ async function showPins(entry?:PinDialogEntry){
+  if(entry&&!entry.current())return;if(!ensure()||!connected){entry?.unavailable();return;}const g=generation;
+  if(!pinsLoaded)await refreshPins();if(!live(g)||!connected||entry&&!entry.current())return;if(!pinsLoaded){if(entry)entry.unavailable();else options.note("Не удалось загрузить закреплённые сообщения.");return;}
+  const d=openDialog("Закреплённые сообщения",entry?.anchor??pinsElement.querySelector("button")??undefined),list=el("div","messenger-pin-dialog-list");if(!d.isConnected||!d.open)return;d.append(list);
   if(!pins.length)list.append(el("p","messenger-action-description","Нет закреплённых сообщений."));
-  for(const p of pins){const row=el("div","messenger-pin-dialog-row"),link=btn([p.plainText,attachmentSummary(p.attachments)].filter(Boolean).join(" · ")||"Сообщение",()=>{closeDialog();options.onJump(p.channelId,p.id);},"messenger-pin-dialog-link");row.append(link);
-   const c=channel();if(c?.canManage||c?.kind==="direct"){const remove=btn("Снять",()=>{closeDialog();void mutation("pin",{id:p.id,channelId:p.channelId,version:1},true);});row.append(remove);}
+  for(const p of pins){const row=el("div","messenger-pin-dialog-row"),link=btn([p.plainText,attachmentSummary(p.attachments)].filter(Boolean).join(" · ")||"Сообщение",()=>{closeDialog();if(entry&&!entry.beforeJump())return;options.onJump(p.channelId,p.id);},"messenger-pin-dialog-link");row.append(link);
+   const c=channel();if(c?.canManage||c?.kind==="direct"){const remove=btn("Снять",()=>{closeDialog();if(entry&&!entry.current())return;void mutation("pin",{id:p.id,channelId:p.channelId,version:1},true);});row.append(remove);}
    list.append(row);}
  }
  function chooseTargets(message:ActionMessage,quote:QuoteRange|undefined,forward:boolean,anchor:HTMLElement){

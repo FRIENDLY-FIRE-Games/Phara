@@ -88,6 +88,11 @@ try {
   await login(page);
   await page.goto(origin);
   await page.locator("#account:not([hidden])").waitFor();
+  // The authenticated shell becomes visible before loadSpaces/loadSpace finish.
+  // Wait for this fixture's real mounted editor space and canonical URL before
+  // recording the view that Security must preserve (not the transient boot URL).
+  const expectedWorkspaceURL=origin+"/?space="+editor.space;
+  await page.waitForFunction(({space,url})=>location.href===url&&document.querySelector("#space-select")?.value===String(space)&&!document.querySelector("#active-space-name")?.hidden&&Number.isSafeInteger(history.state?.pharaWorkspaceAccount)&&history.state.pharaWorkspaceAccount>0,{space:editor.space,url:expectedWorkspaceURL}).catch(async error=>{console.error("authenticated workspace readiness",await page.evaluate(()=>({url:location.href,space:document.querySelector("#space-select")?.value,view:document.querySelector("#account")?.dataset.activeView,activeSpaceHidden:document.querySelector("#active-space-name")?.hidden,routeOwnerVerified:Number.isSafeInteger(history.state?.pharaWorkspaceAccount)&&history.state.pharaWorkspaceAccount>0})));throw error;});
   const accountURL=page.url(),accountView=await page.locator("#account").getAttribute("data-active-view");
   await page.locator("#personal-settings-button").click();
   const cliSettings=page.locator("#live-personal-settings");

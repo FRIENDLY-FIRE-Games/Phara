@@ -9,7 +9,7 @@ import { setupMessageComposer } from "./composer.js";
 import {createReceiptController} from "./receipts.js";
 import {setupInteractionUI} from "./interactions.js";
 import {senderStatus,validSummary,type StatusItem} from "./receipt-model.js";
-import {setupMessageActions} from "./message-actions.js";
+import {setupMessageActions,type PinDialogEntry} from "./message-actions.js";
 import {setupThreadPanel} from "./thread.js";
 import {setupAttachmentGallery} from "./attachment-gallery.js";
 import {androidAttachmentPort,saveAndroidAttachment} from "./attachment-android.js";
@@ -299,5 +299,5 @@ export function setupMessengerChat(options:MessengerChatOptions){
   function online(){if(channel&&ready){timeline.refreshRows();thread.refreshRows();}if(channel&&ready&&!socket){window.clearTimeout(reconnectTimer);connect();}void flushPending();}
   function offline(){abortDownloads();if(channel){clearTransport();status("Нет сети. Отправим после подключения.");}}
   window.addEventListener("online",online);window.addEventListener("offline",offline);
-  return {setChannel,openMessageLink:jumpByID,clear,prune,closeThread:()=>thread.close(),showPins:()=>{if(actionsEnabled())void actions.showPins();},focusSearch:()=>{if(!searchButton.hidden&&channel){interactions.openSearch(searchButton);return true;}return false;},hasUnsent(){return drafts.size>0||pending.size>0||thread.hasDrafts();},refreshPeople(){if(channel)void loadPeople(channel.id,generation);},destroy(){clear();actionObserver.disconnect();actions.destroy();gallery.destroy();thread.destroy();timeline.destroy();window.removeEventListener("online",online);window.removeEventListener("offline",offline);host.replaceChildren();}};
+  return {setChannel,openMessageLink:jumpByID,clear,prune,closeThread:()=>thread.close(),showPins:(entry?:PinDialogEntry)=>{if(actionsEnabled())void actions.showPins(entry);else if(entry?.current())entry.unavailable();},focusSearch:()=>{if(!searchButton.hidden&&channel){interactions.openSearch(searchButton);return true;}return false;},hasUnsent(){return drafts.size>0||pending.size>0||thread.hasDrafts();},refreshPeople(){if(channel)void loadPeople(channel.id,generation);},destroy(){clear();actionObserver.disconnect();actions.destroy();gallery.destroy();thread.destroy();timeline.destroy();window.removeEventListener("online",online);window.removeEventListener("offline",offline);host.replaceChildren();}};
 }

@@ -38,3 +38,36 @@ test("untouched protocol buckets remain flat, renamed categories preserve conten
  assert.equal(group.id,"legacy-default-text");assert.deepEqual(group.channelIds,["a"]);assert.equal(group.collapsed,true);assert.equal(isUngrouped(group),false);
  assert.equal(ungroupedDestination(r,"text"),"default-text");assert.ok(r.categories.filter(isUngrouped).every(c=>["default-text","default-voice"].includes(c.id)));
 });
+const {participantProfileTarget,renderParticipantRow}=await compiled("src/messenger/participant-row.ts");
+test("participant profile rows require current verified capability, membership and exact channel authority",()=>{
+ const rendered=channel("channel-a","text"),member={accountId:8,displayName:"Colleague",handle:"colleague"};
+ const current={...rendered},latest={...member,displayName:"Updated colleague"};
+ assert.equal(participantProfileTarget(rendered,current,"members",[latest],8,true),latest);
+ for(const c of [undefined,{...current,id:"channel-b"},{...current,version:2},{...current,member:false},{...current,canManage:false}])assert.equal(participantProfileTarget(rendered,c,"members",[member],8,true),undefined);
+ for(const [mode,people,id,available] of [["info",[member],8,true],["members",undefined,8,true],["members",[],8,true],["members",[member],8,false],["members",[member],0,true],["members",[member],"8",true]])assert.equal(participantProfileTarget(rendered,current,mode,people,id,available),undefined);
+});
+test("participant row uses native button only when action exists, complete text and no detached activation",()=>{
+ class Element {constructor(tag){this.tagName=tag.toUpperCase();this.dataset={};this.children=[];this.attrs={};this.listeners={};this.isConnected=false;}append(...nodes){this.children.push(...nodes);}setAttribute(key,value){this.attrs[key]=value;}addEventListener(key,fn){this.listeners[key]=fn;}}
+ class Button extends Element {constructor(){super("button");}}
+ const oldDocument=globalThis.document,oldButton=globalThis.HTMLButtonElement;
+ try{globalThis.document={createElement:tag=>tag==="button"?new Button():new Element(tag)};globalThis.HTMLButtonElement=Button;const image=new Element("span"),person={accountId:8,displayName:"Administrator "+"A".repeat(80),handle:"long_tag"};let opened=0;
+ const row=renderParticipantRow(person,image,()=>opened++);assert.equal(row.tagName,"BUTTON");assert.equal(row.type,"button");assert.equal(row.children.length,2);assert.equal(row.children[0],image);assert.equal(row.children[1].children[0].textContent,person.displayName);assert.equal(row.children[1].children[1].textContent,"@long_tag");assert.ok(row.attrs["aria-label"].includes(person.displayName));assert.ok(row.attrs["aria-label"].includes("@long_tag"));assert.equal(row.dataset.memberId,"8");row.listeners.click();assert.equal(opened,0);row.isConnected=true;row.listeners.click();assert.equal(opened,1);
+ const plain=renderParticipantRow({...person,handle:""},image);assert.equal(plain.tagName,"DIV");assert.equal(plain.children[1].children.length,1);assert.equal(plain.listeners.click,undefined);assert.equal(plain.attrs["aria-label"],undefined);
+ }finally{if(oldDocument===undefined)delete globalThis.document;else globalThis.document=oldDocument;if(oldButton===undefined)delete globalThis.HTMLButtonElement;else globalThis.HTMLButtonElement=oldButton;}
+});
+
+const {nextChannelPanel}=await compiled("src/messenger/channel-info-navigation.ts");
+test("one channel panel: two direct entries, nested members back to Info, root back and close dismiss",()=>{
+ const open=(mode,toggle=true)=>({kind:"open",mode,toggle});
+ assert.equal(nextChannelPanel(undefined,open("info")),"info");assert.equal(nextChannelPanel(undefined,open("members")),"members");assert.equal(nextChannelPanel("info",open("members",false)),"members");assert.equal(nextChannelPanel("members",{kind:"back"}),"info");assert.equal(nextChannelPanel("info",{kind:"back"}),undefined);
+ for(const mode of ["info","members"]){assert.equal(nextChannelPanel(mode,{kind:"close"}),undefined);assert.equal(nextChannelPanel(mode,open(mode)),undefined);assert.equal(nextChannelPanel(mode,open(mode,false)),mode);}
+ assert.equal(nextChannelPanel("members",open("info")),"info");assert.equal(nextChannelPanel(undefined,{kind:"back"}),undefined);
+});
+
+const {channelInfoIdentifier,channelInfoLink}=await compiled("src/messenger/channel-info-details.ts");
+test("Info displays only real authorized channel UUID and copies exact same-origin deep link without grants",()=>{
+ const uuid="00000000-0000-4000-8000-000000000022",current=channel(uuid,"text"),origin="https://server.example.test:8443";
+ assert.equal(channelInfoIdentifier(current),uuid);assert.equal(channelInfoLink(current,origin),origin+"/messenger/?channel="+uuid);assert.equal(channelInfoLink(channel(uuid,"direct"),"http://127.0.0.1:8081"),"http://127.0.0.1:8081/messenger/?channel="+uuid);
+ for(const c of [undefined,{...current,id:"@invented"},{...current,id:"../other"},{...current,member:false},{...current,version:0},{...current,visibility:"direct"}]){assert.equal(channelInfoIdentifier(c),undefined);assert.equal(channelInfoLink(c,origin),undefined);}
+ for(const bad of ["https://user:secret@server.example.test","https://server.example.test/path","https://server.example.test?token=x","javascript:alert(1)","https://server.example.test/#private"])assert.equal(channelInfoLink(current,bad),undefined);
+});
