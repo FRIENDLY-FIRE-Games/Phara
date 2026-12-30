@@ -65,7 +65,7 @@ test("one channel panel: two direct entries, nested members and pins back to Inf
  assert.equal(nextChannelPanel("members",open("info")),"info");assert.equal(nextChannelPanel(undefined,{kind:"back"}),undefined);
 });
 
-const {channelInfoIdentifier,channelInfoLink,channelMemberAction}=await compiled("src/messenger/channel-info-details.ts");
+const {channelInfoIdentifier,channelInfoLink,channelMemberAction,currentVisiblePinCount}=await compiled("src/messenger/channel-info-details.ts");
 test("Info displays only real authorized channel UUID and copies exact same-origin deep link without grants",()=>{
  const uuid="00000000-0000-4000-8000-000000000022",current=channel(uuid,"text"),origin="https://server.example.test:8443";
  assert.equal(channelInfoIdentifier(current),uuid);assert.equal(channelInfoLink(current,origin),origin+"/messenger/?channel="+uuid);assert.equal(channelInfoLink(channel(uuid,"direct"),"http://127.0.0.1:8081"),"http://127.0.0.1:8081/messenger/?channel="+uuid);
@@ -95,4 +95,13 @@ test("participant groups show actual creator and ordinary members independently,
  assert.deepEqual(groups("Colleague"),[["Участники",[8]]]);assert.deepEqual(groups("Creator"),[["Создатель канала",[7]]]);
  assert.deepEqual(groups("",99),[["Участники",[9,8,7]]]);assert.deepEqual(groups("missing"),[]);
  assert.deepEqual(groups("",99,false),[[undefined,[9,8,7]]]);
+});
+
+test("only confirmed visible pin counts in exact current actor and channel authority are displayed",()=>{
+ const c=channel("channel-a","text"),s={accountId:7,serverScope:"server-a",capabilities:["message-actions-v1"]},receipt={channel:c,accountId:7,serverScope:"server-a",count:0};
+ assert.equal(currentVisiblePinCount(receipt,c,s),0);assert.equal(currentVisiblePinCount({...receipt,count:100},c,s),100);
+ for(const count of [-1,101,NaN,1.5,"1"])assert.equal(currentVisiblePinCount({...receipt,count},c,s),undefined);
+ for(const actual of [undefined,{...c,id:"channel-b"},{...c,version:2},{...c,member:false},{...c,canManage:false}])assert.equal(currentVisiblePinCount(receipt,actual,s),undefined);
+ for(const session of [undefined,{...s,accountId:8},{...s,serverScope:"server-b"},{...s,capabilities:[]}])assert.equal(currentVisiblePinCount(receipt,c,session),undefined);
+ assert.equal(currentVisiblePinCount(undefined,c,s),undefined);
 });
