@@ -1,3 +1,4 @@
+const TabWidth=require("./tab-width.js");
 const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol,shell,desktopCapturer,powerMonitor}=require("electron");
 const fs=require("node:fs/promises");
 const path=require("node:path");
@@ -12,6 +13,7 @@ const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
 const Dock=require("./dock-layout.cjs");
 const TabDrag=require("./native-tab-drag.cjs");
 const {createNativeTabOverlay}=require("./native-tab-overlay.cjs");
+const {createContextPopup,validOpen,scopeValid}=require("./native-context-popup.cjs");
 const {UnreadBadges,badgeKey,serviceOf,fetchUnread}=require("./unread-badges.cjs");
 const NativeUI=require("./native-ui.cjs");
 let bundledUI=null;
@@ -25,7 +27,9 @@ const currentVersion=app.getVersion(), currentBuild=Number(currentVersion.split(
 const HEADER=46, LEAVE_TIMEOUT=60000;
 const OVERLAY={dark:{color:"#17191d",symbolColor:"#f4f1ed",height:HEADER},light:{color:"#f7f6f3",symbolColor:"#292621",height:HEADER}};
 const profiles=new Map(), entries=new Map(), guestIds=new Map(), validated=new Set(), checkingRegistered=new Map(), epochs=new Map();
-let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, dragScope=null, liveResize=null, liveTab=null, shellTheme="dark", tabOverlay=null;
+let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, dragScope=null, liveResize=null, liveTab=null, shellTheme="dark", tabOverlay=null,contextPopup=null,contextOpening=false,mediaAdmissionEpoch=0;
+const shellActions=new Map();
+const contextActive=()=>contextOpening||Boolean(contextPopup?.current);
 
 function activeServer(){return registry?.get(registry.state.activeServerId);}
 function activeModel(){const server=activeServer();return {server,tab:registry?.tab(server,server?.activeTabId)};}
@@ -38,41 +42,46 @@ function geometryFor(server){
 }
 const badgePoller=new UnreadBadges(fetchUnread,()=>notify());
 let badgeWake=null,lastBadgeWake=0;
+let widthPreference=null,widthRequest=0;
+function clearTabWidth(server){if(widthPreference?.server===server)widthPreference=null;if(activeServer()===server)widthRequest++;}
+function preferredTopTabWidth(){const entry=activeEntry(),server=activeServer();return entry&&server&&validated.has(server.id)&&!closing&&!entry.error&&entry.context?.signedIn&&widthPreference?.server===server&&widthPreference.account===entry.context.accountId&&widthPreference.epoch===epoch(server)?widthPreference.width:TabWidth.DEFAULT;}
 function wakeBadges(){if(badgeWake)return;badgeWake=setTimeout(()=>{badgeWake=null;lastBadgeWake=Date.now();badgePoller.sync(badgeScopes());void badgePoller.poll();},Math.max(0,2000-(Date.now()-lastBadgeWake)));badgeWake.unref();}
-function badgeScopeId(server,entry){return server.id+":"+server.profileId+":"+entry.tab.id+":"+entry.documentGeneration;}
+function badgeScopeId(server){return JSON.stringify([server.id,server.origin,server.profileId]);}
 function badgeScopes(){
   const server=activeServer(),entry=activeEntry(),current=entry?.context;
   if(!server||!entry||entry.error||!validated.has(server.id)||closing||!current?.signedIn||!Number.isSafeInteger(current.accountId)||current.accountId<1)return [];
-  const scopes=new Map(),scopeId=badgeScopeId(server,entry);
+  const scopes=new Map(),scopeId=badgeScopeId(server);
   for(const entry of entries.values())if(entry.server===server&&!entry.error&&entry.context?.accountId===current.accountId){
     const service=serviceOf(entry.context),key=badgeKey(scopeId,epoch(server),current.accountId,service);
     if(key)scopes.set(key,{key,session:profile(server),origin:server.origin,accountId:current.accountId,service});
   }
   return [...scopes.values()];
 }
-function badgeFor(server,context){
-  const active=activeEntry();
-  return active&&server===activeServer()&&context?.accountId===active.context?.accountId?badgePoller.count(badgeKey(badgeScopeId(server,active),epoch(server),context?.accountId,serviceOf(context))):0;
+function badgeFor(server,entry){
+  const active=activeEntry(),context=entry?.context;
+  return active&&!active.error&&active.context?.signedIn&&entry?.server===server&&!entry.error&&server===activeServer()&&validated.has(server.id)&&!closing&&context?.accountId===active.context.accountId?badgePoller.count(badgeKey(badgeScopeId(server),epoch(server),context?.accountId,serviceOf(context))):0;
 }
 function state(){
   const current=activeServer();
-  return {activeServerId:registry.state.activeServerId,busy,prepareFocus,dragging,dragToken,theme:activeEntry()?.theme||"dark",error:errorCode,update:updater?.progress||null,
+  return {activeServerId:registry.state.activeServerId,preferredTopTabWidth:preferredTopTabWidth(),contextPopup:contextPopup?.current?.kind??null,busy,prepareFocus,dragging,dragToken,theme:activeEntry()?.theme||"dark",error:errorCode,update:updater?.progress||null,
     servers:registry.state.servers.map(server=>{
       const geometry=server===current?geometryFor(server):null;
       if(geometry)for(const pane of geometry.panes){const entry=entries.get(pane.activeTabId);pane.loaded=Boolean(entry&&!entry.error);pane.error=entry?.error||"";}
       return {id:server.id,origin:server.origin,label:server.label,activeTabId:server.activeTabId,geometry,
         ready:Boolean(entries.get(server.activeTabId)&&!entries.get(server.activeTabId).error),visibleReady:Boolean(geometry?.panes.some(pane=>pane.loaded)),
-        tabs:server.tabs.map(tab=>{const context=entries.get(tab.id)?.context;return {id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji,unread:badgeFor(server,context),...(context?.signedIn&&context.spaceId===tab.spaceId&&context.emojiPNG?{emojiPNG:context.emojiPNG}:{})};})};
+        tabs:server.tabs.map(tab=>{const entry=entries.get(tab.id),context=entry?.context;return {id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji,unread:badgeFor(server,entry),...(context?.signedIn&&context.spaceId===tab.spaceId&&context.emojiPNG?{emojiPNG:context.emojiPNG}:{})};})};
     })};
 }
 function notify(){
   if(!window||window.isDestroyed()||!registry)return;
   badgePoller.sync(badgeScopes());
+  if(contextPopup?.current&&!contextScopeValid(contextPopup.current.scope))dismissContext(false,false);
   const next=state();
   if(next.theme!==shellTheme){shellTheme=next.theme;
     if(process.platform==="win32")try{window.setTitleBarOverlay(OVERLAY[shellTheme]);}catch{/* Native controls remain usable. */}
   }
   window.webContents.send("phara-shell:changed",next);
+  if(contextPopup?.current)contextPopup.update(contextModel());
 }
 function persist(){return registry.save();}
 function persistContext(){void persist().catch(()=>setError("registry-write-failed"));}
@@ -82,9 +91,10 @@ function persistContext(){void persist().catch(()=>setError("registry-write-fail
 const nativeMediaSpike=process.env.PHARA_NATIVE_MEDIA_SPIKE==="true";
 const desktopCaptureSpike=process.env.PHARA_DESKTOP_CAPTURE_SPIKE==="true";
 const voiceAllowed=entry=>entryAllowed(entry,activeEntry(),validated,closing||busy||panelOpen||dragging||Boolean(entry?.error));
-const voiceVerify=(entry,input)=>verifyVoiceProof({entry,input,assertEntry:item=>{if(!voiceAllowed(item))throw Error("voice-untrusted-entry");},getCookie:item=>getSessionCookie(profile(item.server),item.server.origin)});
-const voiceGate=createPermissionGate({allowed:voiceAllowed,verify:voiceVerify,confirm:async(entry,kind)=>{const device=kind==="microphone"?"микрофон":"камеру";const reply=await dialog.showMessageBox(window,{type:"question",title:"Разрешение голосового канала",message:`Разрешить использовать ${device}?`,detail:`Сервер: ${entry.server.label}. Только для текущего голосового сеанса.`,buttons:["Разрешить","Отмена"],defaultId:1,cancelId:1});return reply.response===0;}});
-const captureBroker=createDesktopCaptureBroker({BrowserWindow,desktopCapturer,session,ipcMain,root:__dirname,enabled:desktopCaptureSpike,allowed:voiceAllowed,verify:voiceVerify,sendGuest:sendTo,parent:()=>window});
+const voiceVerify=(entry,input)=>verifyVoiceProof({entry,input,assertEntry:item=>{if(!voiceAllowed(item)||item.context?.accountId!==input?.accountId)throw Error("voice-untrusted-entry");},getCookie:item=>getSessionCookie(profile(item.server),item.server.origin)});
+const newVoiceAllowed=entry=>!contextActive()&&voiceAllowed(entry);
+const voiceGate=createPermissionGate({allowed:newVoiceAllowed,verify:voiceVerify,confirm:async(entry,kind)=>{const device=kind==="microphone"?"микрофон":"камеру";const reply=await dialog.showMessageBox(window,{type:"question",title:"Разрешение голосового канала",message:`Разрешить использовать ${device}?`,detail:`Сервер: ${entry.server.label}. Только для текущего голосового сеанса.`,buttons:["Разрешить","Отмена"],defaultId:1,cancelId:1});return reply.response===0;}});
+const captureBroker=createDesktopCaptureBroker({BrowserWindow,desktopCapturer,session,ipcMain,root:__dirname,enabled:desktopCaptureSpike,allowed:voiceAllowed,admit:newVoiceAllowed,verify:voiceVerify,sendGuest:sendTo,parent:()=>window});
 function revokeNativeVoice(entry){entry.voiceEpoch=(entry.voiceEpoch||0)+1;voiceGate.clear(entry);captureBroker.invalidate(entry);sendTo(entry,"phara:voice-revoked");}
 function configurePermissions(ses,server){
   ses.setPermissionRequestHandler(async(contents,permission,callback,details)=>{
@@ -93,7 +103,7 @@ function configurePermissions(ses,server){
     if(!nativeMediaSpike||!server||permission!=="media")return callback(false);
     const entry=guestIds.get(contents?.id);if(!entry||entry.server!==server)return callback(false);
     const p=voiceGate.consume(entry,permission,details);if(!p)return callback(false);
-    const generation=entry.documentGeneration,voiceEpoch=entry.voiceEpoch;let approved=false;try{await voiceVerify(entry,p);approved=voiceAllowed(entry)&&entry.documentGeneration===generation&&entry.voiceEpoch===voiceEpoch;}catch{}callback(approved);
+    const generation=entry.documentGeneration,voiceEpoch=entry.voiceEpoch,admission=mediaAdmissionEpoch;let approved=false;try{await voiceVerify(entry,p);approved=newVoiceAllowed(entry)&&admission===mediaAdmissionEpoch&&entry.documentGeneration===generation&&entry.voiceEpoch===voiceEpoch;}catch{}callback(approved);
   });
   ses.setPermissionCheckHandler(()=>false);
   ses.setDevicePermissionHandler?.(()=>false);
@@ -114,7 +124,7 @@ function profile(server){
     ses.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>callback({cancel:!(bundledUI?NativeUI.allowRequest(details.url,server.origin,details.resourceType,bundledUI):requestAllowed(details.url,server.origin,details.resourceType))}));
     if(bundledUI)ses.protocol.handle("https",NativeUI.nativeHandler(ses,server.origin,bundledUI));
     profiles.set(key,ses);
-    ses.cookies.on("changed",(_event,cookie)=>{if(cookie.name==="__Host-phara_session"&&server.id===activeServer()?.id){badgePoller.invalidate();notify();}});
+    ses.cookies.on("changed",(_event,cookie)=>{if(cookie.name==="__Host-phara_session"){clearTabWidth(server);if(contextPopup?.current?.scope.server===server)dismissContext(false,false);if(server.id===activeServer()?.id){badgePoller.invalidate();notify();}}});
   }
   return ses;
 }
@@ -153,6 +163,7 @@ function layout(){
     if(pane){const old=entry.view.getBounds(),next=pane.content;if(old.x!==next.x||old.y!==next.y||old.width!==next.width||old.height!==next.height)entry.view.setBounds(next);}
     if(entry.view.getVisible()!==visible){if(!visible)revokeNativeVoice(entry);entry.view.setVisible(visible);}
   }
+  contextPopup?.raise();
 }
 function hydrateVisible(server){
   if(!server||registry.get(server.id)!==server||closing)return;
@@ -239,7 +250,8 @@ function openView(server,tab){
   });
   contents.on("dom-ready",()=>{entry.everLoaded=true;});
   contents.on("focus",()=>focusGuest(entry));
-  contents.on("before-mouse-event",(event,mouse)=>routeDockMouse(entry,event,mouse));
+  contents.on("before-mouse-event",(event,mouse)=>{if(contextActive()){event.preventDefault();if(mouse.type==="mouseUp")dismissContext();return;}routeDockMouse(entry,event,mouse);});
+  contents.on("before-input-event",(event,input)=>{if(input.type==="keyUp"&&input.key==="Escape"&&entry.contextEscape){entry.contextEscape=false;event.preventDefault();return;}if(contextActive()){event.preventDefault();if(input.type==="keyDown"&&input.key==="Escape"){entry.contextEscape=true;dismissContext();}}});
   contents.on("did-fail-load",(_event,code,_description,_url,isMain)=>{
     if(isMain&&code!==-3){entry.error="server-unreachable";if(activeEntry()===entry)errorCode=entry.error;layout();notify();}
   });
@@ -265,7 +277,7 @@ async function activate(server,tab){
 }
 function focusGuest(entry){
   const {server,tab}=entry;
-  if(busy||closing||panelOpen||dragging||activeServer()!==server||server.activeTabId===tab.id||entry.error)return;
+  if(busy||closing||panelOpen||contextActive()||dragging||activeServer()!==server||server.activeTabId===tab.id||entry.error)return;
   if(!geometryFor(server)?.panes.some(pane=>pane.activeTabId===tab.id))return;
   const previous=activeEntry();if(previous&&previous!==entry)revokeNativeVoice(previous);
   registry.activate(server,tab);errorCode="";persistContext();layout();notify();
@@ -297,7 +309,7 @@ async function prepareEntries(list){
 }
 function invalidateServer(server,source){
   if(dragScope?.server===server)cancelDrag();if(activeServer()===server)tabOverlay?.hide();
-  epochs.set(server.id,epoch(server)+1);
+  epochs.set(server.id,epoch(server)+1);clearTabWidth(server);
   if(updater?.server===server)updater.controller.abort(new Error("session-expired"));
   registry.clearServerDisplay(server);
   for(const item of entries.values())if(item.server===server){revokeNativeVoice(item);item.context={signedIn:false};if(item!==source)sendTo(item,"phara:session-invalidated");}
@@ -310,7 +322,34 @@ async function runExclusive(action,keepDrag=false){
   catch(error){setError(error);throw error;}
   finally{if(keepDrag)stopDrag();busy=false;prepareFocus=false;layout();notify();}
 }
-function shellHandler(channel,handler){ipcMain.handle(`phara-shell:${channel}`,async(event,...args)=>{verifyShell(event,window?.webContents);return handler(...args);});}
+function shellHandler(channel,handler){shellActions.set(channel,handler);ipcMain.handle(`phara-shell:${channel}`,async(event,...args)=>{verifyShell(event,window?.webContents);if(contextActive()&&!["state","context-close"].includes(channel))throw Error("busy");return handler(...args);});}
+function contextScopeValid(scope){const entry=activeEntry(),server=activeServer();return scopeValid(scope,{entry,server,epoch:server?epoch(server):undefined,validated:Boolean(server&&validated.has(server.id)),closing,panelOpen,prepareFocus,dragging,busy,working:contextPopup?.current?.working});}
+function contextModel(){const server=activeServer(),geometry=geometryFor(server);return {theme:shellTheme,busy,activeServerId:server?.id,servers:registry.state.servers.map(item=>({id:item.id,label:item.label,origin:item.origin})),groups:geometry?.groups.map(group=>({id:group.id,primary:group.primary,activeTabId:group.activeTabId,tabs:group.tabs.map(id=>({id,title:cleanText(tabFor(server,id).title,100)||"Phara"}))}))||[],activeTabId:server?.activeTabId};}
+function dismissContext(focus=true,publish=true,preserveProbe=false,previous=contextPopup?.current){if(!previous)return false;contextPopup?.hide();if(!preserveProbe&&previous.probeToken&&pendingProbe?.token===previous.probeToken)pendingProbe=null;if(focus&&window&&!window.isDestroyed()){window.webContents.focus();window.webContents.send("phara-shell:context-dismissed",previous.kind);}if(publish)notify();return true;}
+function openContext(kind,anchor){const entry=activeEntry(),server=activeServer();if(!contextPopup?.ready||contextActive()||!entry||!server||busy||closing||panelOpen||prepareFocus||dragging||!entry.view.getVisible()||entry.error||!validated.has(server.id)||!validOpen(kind,anchor,window.getContentSize()[0]))return false;
+ const scope={entry,server,generation:entry.documentGeneration,epoch:epoch(server),signedIn:entry.context?.signedIn,account:entry.context?.accountId};contextOpening=true;mediaAdmissionEpoch++;
+ // A popup never revokes existing tracks or capture ownership. Pending arms and
+ // not-yet-granted capture are different: no admission can survive this opening.
+ try{voiceGate.clearAll();captureBroker.cancelPending();return contextPopup.open(kind,anchor,contextModel(),scope);}finally{contextOpening=false;notify();}}
+const appContextActions=new Set(["reload","updates","restore-cache","about","layout-move","layout-select","layout-earlier","layout-later","layout-undock"]),serverContextActions=new Set(["probe","add","rename","select-server","remove"]);
+ipcMain.handle("phara-context:action",async(event,token,action,args)=>{
+ if(!contextPopup?.authorize(event,token,action,args))throw Error("untrusted-context-popup");const popup=contextPopup.current;
+ if(action==="dismiss")return dismissContext();if(popup.working||busy||!contextScopeValid(popup.scope)||!(popup.kind==="app"?appContextActions:serverContextActions).has(action))throw Error("invalid-context-action");
+ popup.working=true;
+ try{
+  if(action==="probe"||action==="rename"){const result=await shellActions.get(action)(...args);if(contextPopup.current!==popup||!contextScopeValid(popup.scope)){if(action==="probe"&&pendingProbe?.token===result?.token)pendingProbe=null;return false;}if(action==="probe")popup.probeToken=result.token;return result??true;}
+  if(action==="add"&&(!popup.probeToken||args[0]!==popup.probeToken||pendingProbe?.token!==popup.probeToken))throw Error("probe-expired");
+  if(action==="layout-select"){const server=activeServer();tabFor(server,args[0]);dismissContext(false,true);return await shellActions.get("select-tab")(server.id,args[0]);}
+  if(action.startsWith("layout-")){const server=activeServer(),tab=tabFor(server,server.activeTabId),geometry=geometryFor(server),group=geometry.groups.find(item=>item.tabs.includes(tab.id));let target,placement="center",index;
+   if(action==="layout-move"){target=geometry.groups.find(item=>item.id===args[0]);placement=args[1];index=target?.tabs.length;}
+   else if(action==="layout-undock"){if(group?.primary)throw Error("invalid-dock");target=geometry.groups.find(item=>item.primary);index=target?.tabs.length;}
+   else {target=group;const at=group?.tabs.indexOf(tab.id)??-1;if(at<0||action==="layout-earlier"&&at===0||action==="layout-later"&&at===group.tabs.length-1)throw Error("invalid-dock");index=at+(action==="layout-earlier"?-1:2);}
+   if(!target||!Number.isSafeInteger(index))throw Error("invalid-dock");dismissContext(false,true);return await shellActions.get("move-tab")(server.id,tab.id,target.id,placement,index);
+  }
+  dismissContext(false,true,action==="add");return await shellActions.get(action)(...args);
+ }finally{if(contextPopup?.current===popup){popup.working=false;notify();}}
+});
+shellHandler("context-open",openContext);shellHandler("context-close",()=>dismissContext());
 
 shellHandler("state",()=>state());
 shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");if(prepareFocus&&open)return;if(open)stopDrag();panelOpen=open;layout();});
@@ -433,7 +472,8 @@ ipcMain.on("phara:tab-context",(event,input)=>{
   const imageChanged=entry.context?.emojiPNG!==context.emojiPNG;
   const identityChanged=entry.context?.accountId!==context.accountId||entry.context?.signedIn!==context.signedIn;
   if(entry.context?.signedIn&&context.signedIn&&entry.context.accountId&&context.accountId&&entry.context.accountId!==context.accountId)invalidateServer(entry.server,entry);
-  if(identityChanged&&entry===activeEntry())cancelDrag();
+  if(entry.context?.signedIn&&!context.signedIn&&entry.server===activeServer())badgePoller.invalidate(false);
+  if(identityChanged&&entry===activeEntry()){cancelDrag();if(!context.signedIn||entry.context?.accountId!==context.accountId)clearTabWidth(entry.server);}
   entry.context=context;if(!context.signedIn){revokeNativeVoice(entry);}
   // While signed out preserve the last safe workspace route for re-login; the displayed tab is still a login tab.
   const title=context.signedIn?(context.title||"Новое пространство"):"Вход",emoji=context.signedIn?context.emoji:"";
@@ -442,6 +482,14 @@ ipcMain.on("phara:tab-context",(event,input)=>{
   if(entry.tab.title!==title||entry.tab.emoji!==emoji||entry.tab.spaceId!==spaceId||entry.tab.service!==service){Object.assign(entry.tab,{title,emoji,spaceId,service});persistContext();notify();}
   else if(imageChanged||identityChanged)notify();
   // Login is revalidated by the web UI on focus. Broadcast only explicit logout; startup context can be transient.
+});
+// Only the existing exact assigned HTTPS top frame of the currently verified
+// account may report this bounded visual preference. No storage or generic IPC.
+ipcMain.on("phara:tab-width",async(event,accountId,width)=>{
+  const entry=maybeGuest(event);if(!entry||entry!==activeEntry()||!Number.isSafeInteger(accountId)||accountId<=0||!TabWidth.valid(width)||!entry.context?.signedIn||entry.context.accountId!==accountId)return;
+  const server=entry.server,generation=entry.documentGeneration,startEpoch=epoch(server),request=++widthRequest;
+  const allowed=()=>request===widthRequest&&maybeGuest(event)===entry&&entry===activeEntry()&&!entry.error&&!closing&&validated.has(server.id)&&registry.get(server.id)===server&&entry.documentGeneration===generation&&epoch(server)===startEpoch&&entry.context?.signedIn&&entry.context.accountId===accountId;
+  try{if(!allowed()||!await getSessionCookie(profile(server),server.origin)||!allowed())return;if(widthPreference?.server===server&&widthPreference.account===accountId&&widthPreference.epoch===startEpoch&&widthPreference.width===width)return;widthPreference={server,account:accountId,epoch:startEpoch,width};notify();}catch{/* default/last authorized width remains */}
 });
 ipcMain.on("phara:refresh-unread",event=>{const entry=maybeGuest(event);if(entry&&entry.server===activeServer()&&entry.context?.accountId===activeEntry()?.context?.accountId&&serviceOf(entry.context))wakeBadges();});
 ipcMain.on("phara:prepare-leave-ready",event=>{const entry=maybeGuest(event);if(entry)entry.ready=true;});
@@ -550,7 +598,7 @@ ipcMain.handle("phara:install",async(event,version,requestId)=>{
 
 async function closeWindow(event){
   if(closeAllowed){for(const entry of [...entries.values()])void destroyEntry(entry);return;}
-  event.preventDefault();if(closing||busy)return;stopDrag();
+  event.preventDefault();if(contextActive()){dismissContext();return;}if(closing||busy)return;stopDrag();
   if(updater){setError("busy");return;}
   closing=true;busy=true;notify();
   try{
@@ -571,7 +619,7 @@ async function createWindow(){
   let cleanupFailed=false;
   for(const record of [...registry.state.retiredProfiles])try{await clearRetired(record);}catch{cleanupFailed=true;}
   const shellSession=session.fromPartition("phara-shell-ui");configurePermissions(shellSession);
-  const files=new Map([["/shell.html","text/html; charset=utf-8"],["/shell.css","text/css; charset=utf-8"],["/shell.js","text/javascript; charset=utf-8"]]);
+  const files=new Map([["/shell.html","text/html; charset=utf-8"],["/shell.css","text/css; charset=utf-8"],["/shell.js","text/javascript; charset=utf-8"],["/tab-width.js","text/javascript; charset=utf-8"]]);
   shellSession.protocol.handle("phara-shell",async request=>{
     const url=new URL(request.url),type=files.get(url.pathname);
     if(request.method!=="GET"||url.host!=="app"||url.username||url.password||url.search||url.hash||!type)return new Response("Not found",{status:404});
@@ -586,11 +634,12 @@ async function createWindow(){
   const badgeTimer=setInterval(()=>{notify();void badgePoller.poll();},15000);badgeTimer.unref();
   window.on("focus",()=>{badgePoller.sync(badgeScopes());void badgePoller.poll();});window.once("closed",()=>{clearInterval(badgeTimer);clearTimeout(badgeWake);badgeWake=null;badgePoller.sync([]);});
   powerMonitor.on("suspend",cancelDrag);window.once("closed",()=>powerMonitor.removeListener("suspend",cancelDrag));
-  window.on("minimize",()=>{cancelDrag();tabOverlay?.hide();});
-  window.on("blur",()=>{if(liveTab)cancelDrag();else tabOverlay?.hide();});window.on("move",()=>{if(liveTab)cancelDrag();else tabOverlay?.hide();});
-  window.on("resize",()=>{if(liveTab)cancelDrag();if(!busy&&!dragging&&!panelOpen)hydrateVisible(activeServer());layout();notify();});window.on("close",event=>void closeWindow(event));
+  window.on("minimize",()=>{dismissContext(false);cancelDrag();tabOverlay?.hide();});
+  window.on("blur",()=>{dismissContext(false);if(liveTab)cancelDrag();else tabOverlay?.hide();});window.on("move",()=>{dismissContext(false);if(liveTab)cancelDrag();else tabOverlay?.hide();});
+  window.on("resize",()=>{dismissContext(false);if(liveTab)cancelDrag();if(!busy&&!dragging&&!panelOpen)hydrateVisible(activeServer());layout();notify();});window.on("close",event=>void closeWindow(event));
   await window.loadURL(SHELL_URL);
-  window.once("closed",()=>{tabOverlay?.destroy();tabOverlay=null;});
+  try{contextPopup=createContextPopup({WebContentsView,session,parent:window,root:__dirname,header:HEADER,onFailure:previous=>{if(previous)dismissContext(true,true,false,previous);else notify();}});}catch{/* Live guest remains visible; contextual action fails closed. */}
+  window.once("closed",()=>{contextPopup?.destroy();contextPopup=null;tabOverlay?.destroy();tabOverlay=null;});
   const {server,tab}=activeModel();
   if(server&&tab)await runExclusive(()=>activate(server,tab)).catch(()=>{});else{panelOpen=true;notify();}
   if(registry.recoveryError){errorCode="registry-recovered";notify();}

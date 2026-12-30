@@ -16,7 +16,7 @@ button.quiet { background:transparent;border-color:transparent; }
 button.icon { flex:none;display:inline-flex;align-items:center;justify-content:center; font-size:19px;width:29px;height:30px;min-height:30px;min-width:29px; padding:1px 3px;border-color:transparent;background:transparent;color:var(--muted);border-radius:.4rem; }
 button.icon:hover:not(:disabled),button.icon[aria-expanded="true"] { color:var(--ink);background:var(--raised);border-color:var(--edge); }
 #toolbar { position:relative;z-index:2;display:flex;align-items:center;gap:4px;padding:4px 6px;height:var(--header-height);width:calc(100% - 150px);min-width:0;background:var(--canvas);border-bottom:1px solid var(--edge); }
-#toolbar button,#toolbar #tab-strip,#toolbar #native-progress,#toolbar #action-status { -webkit-app-region:no-drag;app-region:no-drag; }
+#toolbar button,#toolbar #top-tabs,#toolbar #tab-strip,#toolbar #native-progress,#toolbar #action-status { -webkit-app-region:no-drag;app-region:no-drag; }
 #title-drag-space { flex:1 1 25px;min-width:12px;align-self:stretch;-webkit-app-region:drag;app-region:drag; }
 /* The blank titlebar is a native non-client drag region only at rest. During a tab/split drag it must receive ordinary captured pointer events, not window-move hit tests. */
 body:is(.dock-dragging,.dock-resizing) #title-drag-space { -webkit-app-region:no-drag;app-region:no-drag; }
@@ -24,7 +24,16 @@ body:is(.dock-dragging,.dock-resizing) #title-drag-space { -webkit-app-region:no
 #server-menu:hover,#server-menu[aria-expanded="true"] { background:var(--raised);color:var(--ink);border-color:var(--edge); }
 #server-name { display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
 #server-name { color:var(--ink);font-weight:550;font-size:.85rem; min-width:0; }
-#tab-strip { display:flex;align-items:center;gap:3px;flex:0 1 auto;min-width:28px;max-width:100%;overflow-x:auto;scrollbar-width:thin; }
+#top-tabs { display:flex;align-items:center;gap:3px;flex:0 1 auto;min-width:60px;max-width:100%;width:var(--top-tabs-desired,60px); }
+#tab-strip { display:flex;align-items:center;gap:3px;flex:0 1 auto;min-width:0;width:var(--top-tabs-viewport,28px);max-width:100%;overflow-x:auto;scrollbar-width:thin; }
+#tab-strip>.tab { flex:0 0 var(--top-tab-width,120px);width:var(--top-tab-width,120px);min-width:0;max-width:none; }
+#tab-strip .tab-select { display:flex;align-items:center;text-align:left;overflow:hidden;padding-inline:5px; }
+#tab-strip .native-tab-emoji { flex:none; }
+.top-tab-title { min-width:0;overflow:hidden;white-space:nowrap;flex:1; }
+.top-tab-title[data-clipped] { mask-image:linear-gradient(to right,#000 calc(100% - 9px),transparent); }
+#tab-strip[data-fade-start] { mask-image:linear-gradient(to right,transparent,#000 9px); }
+#tab-strip[data-fade-end] { mask-image:linear-gradient(to left,transparent,#000 9px); }
+#tab-strip[data-fade-start][data-fade-end] { mask-image:linear-gradient(to right,transparent,#000 9px,#000 calc(100% - 9px),transparent); }
 .tab { display:flex;align-items:center;flex:0 0 auto;max-width:170px;border:1px solid transparent;border-radius:.42rem;min-width:78px;background:transparent;color:var(--muted); }
 .tab:hover { background:var(--raised);color:var(--ink); }
 .tab[data-drag-placeholder] { opacity:0; }
@@ -33,7 +42,7 @@ body:is(.dock-dragging,.dock-resizing) #title-drag-space { -webkit-app-region:no
 .tab-select { border:0;background:transparent;color:inherit;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-inline:8px;flex:1;text-align:left;cursor:grab;touch-action:none;min-height:29px;font-size:.79rem; }
 .tab-close,.tab-undock { border:0;background:transparent;color:var(--muted);min-width:21px;padding:2px 5px;font-weight:400;min-height:26px; }
 .tab-undock { color:var(--accent-hover); }
-#add-tab { flex:none;margin-inline:0 2px; }
+#add-tab { flex:none;margin-inline:0; }
 #action-status { color:var(--error);max-width:150px;min-width:0;flex:0 1 auto;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
 #native-progress { max-width:130px;min-width:48px;display:grid;gap:3px;font-size:10px;color:var(--muted);flex:0 1 auto; }
 #native-progress-label { white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
@@ -98,3 +107,9 @@ body.dock-resizing[data-resize-axis="y"] { cursor:row-resize;user-select:none; }
 
 .native-tab-unread { flex:none; min-width:17px; padding:2px 4px; background:#b12542; color:#fff; border-radius:9px; font-size:10px; line-height:1.15; font-weight:700; text-align:center; }
 .native-tab-unread[hidden] { display:none; }
+
+/* Top-level unread slot never changes width when a count appears or clears. */
+.native-tab-unread-slot { flex:0 0 29px; width:29px; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+.native-tab-unread-slot>.native-tab-unread { max-width:100%; padding-inline:3px; white-space:nowrap; }
+
+.context-menu-mark{display:block;flex:none;fill:currentColor;pointer-events:none}.server-stack-mark{display:block;flex:none;width:18px;height:18px;pointer-events:none}

@@ -77,6 +77,12 @@
       "shell.html",
       "shell.css",
       "shell.js",
+      "tab-width.js",
+      "native-context-popup.cjs",
+      "context-popup-preload.cjs",
+      "context-popup.html",
+      "context-popup.css",
+      "context-popup.js",
       "package.json"
     ],
     "extraResources": [

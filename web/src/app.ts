@@ -1,3 +1,4 @@
+import {setupNativeTabWidthSettings} from "./native-tab-width-settings.js";
 import {setupAdminDiagnostics} from "./admin-diagnostics.js";
 import {setupAdminUsers} from "./admin-users.js";
 import {setupAdminAudit} from "./admin-audit.js";
@@ -135,6 +136,7 @@ function show(view: HTMLElement) {
   bootRetry.hidden = true;
   window.clearTimeout(bootRetryTimer);
   nativeShell.setSignedIn(view === account, confirmedAccount);
+  if(view===account&&verifiedSession)nativeTabWidth.show(confirmedAccount);else nativeTabWidth.clear();
   clientUpdates.setAccount(view === account ? confirmedAccount : undefined);
   taskNotifications.setSignedIn(view === account);
   if (view !== account) {
@@ -398,6 +400,7 @@ async function revalidateSession() {
       // ordinary account-scoped location hint for the newly verified boot.
       show(login);window.location.reload();return;
     }
+    nativeTabWidth.show(expected);
     if(state&&spaceView===state&&!sessionChecks.pending(controller))void refreshMountedSpace(state);
   } catch (error) {
     if (error instanceof APIError && [401,403].includes(error.status) && epoch === sessionEpoch && !account.hidden) invalidateConfirmedSession();
@@ -412,6 +415,7 @@ const nativeShell = setupNativeShell({
     else message.textContent = "Войдите на сервер, чтобы проверить обновления приложения.";
   },
 });
+const nativeTabWidth=setupNativeTabWidthSettings(accountPanels.appearance,nativeShell);
 workspaceLinkForm.hidden = !nativeShell.available;
 const sessionCache = workspaceSession(nativeShell.available);
 const skeletonTitles = { launcher: "Приложения", overview: "Обзор", documents: "Документы", tasks: "Задачи", notifications: "Уведомления", search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы", profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид", "system-console": "Настройки" };
