@@ -15,6 +15,15 @@ identity=load('paired_hosted_backup_identity',HERE/'schema-paired-hosted-backup-
 class Hosted(local.Fixture):
     def __init__(self,*args,archive,receipt,receipt_sha,**kwargs):
         super().__init__(*args,**kwargs);self.archive=archive;self.receipt=receipt;self.receipt_sha=receipt_sha
+    def build_user(self,vol):
+        # Host-owned 0700 cache binds are accessible to their exact owner,
+        # not cap-dropped uid 0. Existing volume-only init grants no host access.
+        uid,gid=os.geteuid(),os.getegid()
+        local.need(uid>0 and gid>0,'hosted-build-nonroot-owner')
+        for p in (self.cache,self.cache/'go-mod',self.cache/'go-build'):
+            st=p.lstat();local.need(p.resolve(strict=True)==p and p.is_dir() and st.st_uid==uid and st.st_gid==gid and st.st_mode & 0o777==0o700,'hosted-build-cache-owner')
+        self.init_vol(vol,f'chmod 755 /setup; chown {uid}:{gid} /setup')
+        return f'{uid}:{gid}'
     def guard_engine(self):
         identity.hosted();local.need(os.environ.get('PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE')=='1','explicit-hosted-only')
         local.need(self.out('context','show')=='default' and self.out('context','inspect','default','--format','{{.Endpoints.docker.Host}}')=='unix:///var/run/docker.sock','hosted-docker-context')

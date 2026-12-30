@@ -1,5 +1,6 @@
 import importlib.util,pathlib,sys,tempfile,unittest
-from unittest.mock import patch
+from unittest.mock import patch,MagicMock
+from types import SimpleNamespace
 spec=importlib.util.spec_from_file_location('fixture_identity',pathlib.Path(__file__).with_name('schema-paired-hosted-backup-identity.py'))
 m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
 
@@ -17,4 +18,18 @@ class BackupRecipe(unittest.TestCase):
     def test_hosted_guard_rejects_non_hosted(self):
         with patch.dict(m.os.environ,{'GITHUB_ACTIONS':'false','RUNNER_ENVIRONMENT':'local'},clear=True):
             with self.assertRaises(ValueError):m.hosted()
+class HostedBuildOwner(unittest.TestCase):
+    def test_exact_host_owner_and_volume_only_init(self):
+        path=pathlib.Path(__file__).with_name('schema-paired-transition-hosted-review.py')
+        spec=importlib.util.spec_from_file_location('hosted_build_owner',path)
+        hosted=importlib.util.module_from_spec(spec);sys.modules[spec.name]=hosted;spec.loader.exec_module(hosted)
+        fixture=hosted.Hosted.__new__(hosted.Hosted);fixture.cache=MagicMock();fixture.init_vol=MagicMock()
+        p=fixture.cache;p.__truediv__.return_value=p;p.resolve.return_value=p;p.is_dir.return_value=True
+        p.lstat.return_value=SimpleNamespace(st_uid=1001,st_gid=1002,st_mode=0o40700)
+        with patch.object(hosted.os,'geteuid',return_value=1001,create=True),patch.object(hosted.os,'getegid',return_value=1002,create=True):
+            self.assertEqual(fixture.build_user('synthetic-volume'),'1001:1002')
+            fixture.init_vol.assert_called_once_with('synthetic-volume','chmod 755 /setup; chown 1001:1002 /setup')
+            p.lstat.return_value.st_uid=0
+            with self.assertRaises(hosted.local.Refused):fixture.build_user('synthetic-volume')
+            fixture.init_vol.assert_called_once()
 if __name__=='__main__':unittest.main()

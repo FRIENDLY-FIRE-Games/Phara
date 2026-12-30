@@ -141,8 +141,9 @@ class Fixture:
     def ledger(self,db):
         table='phara_schema_migrations' if db['kind']=='workspace' else 'messenger_schema_migrations'
         return [int(x) for x in self.query(db,f'SELECT version FROM public.{table} ORDER BY version;').splitlines()]
+    def build_user(self,vol):return '0:0'
     def build(self,root,vol):
-        args=self.common(user='0:0',memory='2g')+['--read-only','--tmpfs','/tmp:rw,exec,nosuid,nodev,size=1073741824','-e','GOTOOLCHAIN=local','-e','GOPROXY=off','-e','GOSUMDB=off','-e','GOFLAGS=-mod=readonly','-e','GOMODCACHE=/go/pkg/mod','-e','GOCACHE=/local-cache','-e','GOMAXPROCS=2',*self.bind(root,'/src'),*self.bind(self.cache/'go-mod','/go/pkg/mod',False),*self.bind(self.cache/'go-build','/local-cache',False),*self.volmount(vol,'/out'),'-w','/src','--entrypoint','sh',GO,'-ec','go build -trimpath -buildvcs=false -o /out/phara ./cmd/phara; go build -trimpath -buildvcs=false -o /out/phara-messenger ./cmd/phara-messenger']
+        args=self.common(user=self.build_user(vol),memory='2g')+['--read-only','--tmpfs','/tmp:rw,exec,nosuid,nodev,size=1073741824','-e','HOME=/tmp','-e','GOTOOLCHAIN=local','-e','GOPROXY=off','-e','GOSUMDB=off','-e','GOFLAGS=-mod=readonly','-e','GOMODCACHE=/go/pkg/mod','-e','GOCACHE=/local-cache','-e','GOMAXPROCS=2',*self.bind(root,'/src'),*self.bind(self.cache/'go-mod','/go/pkg/mod',False),*self.bind(self.cache/'go-build','/local-cache',False),*self.volmount(vol,'/out'),'-w','/src','--entrypoint','sh',GO,'-ec','umask 022; go build -trimpath -buildvcs=false -o /out/phara ./cmd/phara; go build -trimpath -buildvcs=false -o /out/phara-messenger ./cmd/phara-messenger']
         self.d(*args,timeout=600)
     def binary(self,db,vol,action,flags=(),assert_refusal=False):
         binary='phara' if db['kind']=='workspace' else 'phara-messenger'

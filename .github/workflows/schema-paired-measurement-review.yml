@@ -6,6 +6,10 @@ on:
     branches: ['review/schema-paired-hosted-2026-12-30']
     paths:
       - 'deploy/load/schema-paired-transition.review.json'
+      - '.github/workflows/schema-paired-measurement-review.yml'
+      - 'deploy/load/schema-paired-transition-hosted-review.py'
+      - 'deploy/load/schema-paired-transition-local-review.py'
+      - 'deploy/load/test-schema-paired-hosted-review.py'
 permissions:
   contents: read
 concurrency:
@@ -45,8 +49,21 @@ jobs:
           base="$RUNNER_TEMP/.worktrees"
           test ! -e "$base"
           mkdir -m 700 "$base"
-          git worktree add --detach "$base/old" "$old"
-          git worktree add --detach "$base/target" "$TARGET_SHA"
+          # Only public, committed synthetic source is readable inside the
+          # bind mounts; the containing host directory stays mode 0700.
+          (umask 022; git worktree add --detach "$base/old" "$old"; git worktree add --detach "$base/target" "$TARGET_SHA")
+          test "$(stat -c '%a:%u:%g' "$base")" = "700:$(id -u):$(id -g)"
+          for src in "$base/old" "$base/target"; do
+            test "$(stat -c '%a:%u:%g' "$src")" = "755:$(id -u):$(id -g)"
+            for f in deploy/backup.py deploy/messenger-backup.py deploy/workspace-local-backup.py; do
+              test -f "$src/$f" && test ! -L "$src/$f"
+              test "$(stat -c '%a' "$src/$f")" = 644 || test "$(stat -c '%a' "$src/$f")" = 755
+            done
+          done
+          for f in deploy/workspace-m071-review-backup.py deploy/schema-backup-receipt.py; do
+            test -f "$base/target/$f" && test ! -L "$base/target/$f"
+            test "$(stat -c '%a' "$base/target/$f")" = 644 || test "$(stat -c '%a' "$base/target/$f")" = 755
+          done
           mkdir -m 700 "$base/local-test-cache" "$base/local-test-cache/go-mod" "$base/local-test-cache/go-build"
           test -z "$(git -C "$base/old" status --porcelain --untracked-files=all)"
           test -z "$(git -C "$base/target" status --porcelain --untracked-files=all)"
@@ -70,7 +87,7 @@ jobs:
           test "$(docker image inspect --format '{{.Id}}' "$GO_REF")" = "$GO_ID"
           base="$RUNNER_TEMP/.worktrees"
           for src in "$base/old" "$base/target"; do
-            docker run --rm --pull never --network bridge --cap-drop ALL --security-opt no-new-privileges --cpus 2 --memory 2g               -e GOTOOLCHAIN=local -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org -e GOFLAGS=-mod=readonly               -e GOMODCACHE=/go/pkg/mod -e GOCACHE=/local-cache               --mount "type=bind,source=$src,target=/src,readonly"               --mount "type=bind,source=$base/local-test-cache/go-mod,target=/go/pkg/mod"               --mount "type=bind,source=$base/local-test-cache/go-build,target=/local-cache"               -w /src --entrypoint sh "$GO_ID" -ec 'go mod download; go mod verify'
+            docker run --rm --pull never --network bridge --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1073741824 --cap-drop ALL --security-opt no-new-privileges --cpus 2 --memory 2g               -e HOME=/tmp -e GOTOOLCHAIN=local -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org -e GOFLAGS=-mod=readonly               -e GOMODCACHE=/go/pkg/mod -e GOCACHE=/local-cache               --mount "type=bind,source=$src,target=/src,readonly"               --mount "type=bind,source=$base/local-test-cache/go-mod,target=/go/pkg/mod"               --mount "type=bind,source=$base/local-test-cache/go-build,target=/local-cache"               -w /src --entrypoint sh "$GO_ID" -ec 'go mod download; go mod verify'
           done
       - name: Build and verify fixture-only backup image from exact pinned official recipe
         shell: bash
