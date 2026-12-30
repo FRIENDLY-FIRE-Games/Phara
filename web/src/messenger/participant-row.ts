@@ -25,3 +25,11 @@ export function participantMatches(people:readonly Person[],query:string,creator
   const term=query.trim().toLocaleLowerCase("ru"),tagOnly=term.startsWith("@"),needle=tagOnly?term.slice(1):term;
   return [...unique.values()].filter(person=>!term||(!!needle&&(person.handle?.toLocaleLowerCase("ru").includes(needle)||!tagOnly&&person.displayName?.toLocaleLowerCase("ru").includes(needle)))).sort((a,b)=>Number(b.accountId===creatorId)-Number(a.accountId===creatorId)||memberOrder.compare(personName(a),personName(b))||a.accountId-b.accountId);
 }
+
+/** A missing/filtered creator never removes the ordinary member group. DMs remain a flat list. */
+export function participantGroups(matches:readonly Person[],creatorId:number|undefined,grouped:boolean):{heading?:string;people:readonly Person[]}[] {
+  if(!matches.length)return [];
+  if(!grouped)return [{people:matches}];
+  const creator=matches.filter(person=>person.accountId===creatorId),members=matches.filter(person=>person.accountId!==creatorId);
+  return [...(creator.length?[{heading:"Создатель канала",people:creator}]:[]),...(members.length?[{heading:"Участники",people:members}]:[])];
+}

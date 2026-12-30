@@ -38,7 +38,7 @@ test("untouched protocol buckets remain flat, renamed categories preserve conten
  assert.equal(group.id,"legacy-default-text");assert.deepEqual(group.channelIds,["a"]);assert.equal(group.collapsed,true);assert.equal(isUngrouped(group),false);
  assert.equal(ungroupedDestination(r,"text"),"default-text");assert.ok(r.categories.filter(isUngrouped).every(c=>["default-text","default-voice"].includes(c.id)));
 });
-const {participantProfileTarget,renderParticipantRow,participantMatches}=await compiled("src/messenger/participant-row.ts");
+const {participantProfileTarget,renderParticipantRow,participantMatches,participantGroups}=await compiled("src/messenger/participant-row.ts");
 test("participant profile rows require current verified capability, membership and exact channel authority",()=>{
  const rendered=channel("channel-a","text"),member={accountId:8,displayName:"Colleague",handle:"colleague"};
  const current={...rendered},latest={...member,displayName:"Updated colleague"};
@@ -86,4 +86,13 @@ test("local authorized member search is case-insensitive, stable, unique and cre
  const p=[{accountId:8,displayName:"Alice",handle:"alpha"},{accountId:7,displayName:"Zed",handle:"creator"},{accountId:9,displayName:"Alice",handle:"beta"},{accountId:8,displayName:"Duplicate",handle:"duplicate"}];
  const ids=q=>participantMatches(p,q,7).map(x=>x.accountId);
  assert.deepEqual(ids(""),[7,8,9]);assert.deepEqual(ids(" ALICE "),[8,9]);assert.deepEqual(ids("@BETA"),[9]);assert.deepEqual(ids("@alice"),[]);assert.deepEqual(ids("@"),[]);assert.deepEqual(ids("missing"),[]);assert.equal(p.length,4);assert.deepEqual(participantMatches(p,"",undefined).map(x=>x.accountId),[8,9,7]);
+});
+
+test("participant groups show actual creator and ordinary members independently, never invent admins",()=>{
+ const people=[{accountId:7,displayName:"Creator"},{accountId:8,displayName:"Colleague"},{accountId:9,displayName:"Alice"}];
+ const groups=(q,creator=7,grouped=true)=>participantGroups(participantMatches(people,q,creator),creator,grouped).map(g=>[g.heading,g.people.map(p=>p.accountId)]);
+ assert.deepEqual(groups(""),[["Создатель канала",[7]],["Участники",[9,8]]]);
+ assert.deepEqual(groups("Colleague"),[["Участники",[8]]]);assert.deepEqual(groups("Creator"),[["Создатель канала",[7]]]);
+ assert.deepEqual(groups("",99),[["Участники",[9,8,7]]]);assert.deepEqual(groups("missing"),[]);
+ assert.deepEqual(groups("",99,false),[[undefined,[9,8,7]]]);
 });
