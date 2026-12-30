@@ -104,8 +104,8 @@ try {
   }
   async function accountPage(view) {
     await closePersonalSettings();
-    await resumed.locator("#profile-toggle").click();
-    await resumed.locator(`#profile-menu [data-open-view="${view}"]`).click();
+    if(view==="profile"){await resumed.locator("#profile-toggle").click();await resumed.locator('#profile-menu [data-open-view="profile"]').click();}
+    else {await resumed.locator("#personal-settings-button").click();const modal=resumed.locator("#live-personal-settings"),section=modal.locator(`[data-section="${view==="account-settings"?"security":"appearance"}"]`);if(!await section.isVisible())await modal.locator(".personal-settings-back").click();await section.click();if(view==="account-settings")await modal.locator("#legacy-cli-entry").click();}
     await resumed.locator(`#${view}-view:not([hidden])`).waitFor();
     if(view==="profile"||view==="appearance")await resumed.locator(`#live-personal-settings #${view}-view:not([hidden])`).waitFor();
   }

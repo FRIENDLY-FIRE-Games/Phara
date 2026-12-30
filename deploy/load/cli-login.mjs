@@ -87,8 +87,11 @@ try {
   await page.goto(origin);
   await login(page);
   await page.goto(origin);
-  await page.locator("#profile-toggle").click();
-  await page.locator('#profile-menu [data-open-view="account-settings"]').click();
+  await page.locator("#personal-settings-button").click();
+  const cliSettings=page.locator("#live-personal-settings");
+  if(!await cliSettings.locator('[data-section="security"]').isVisible())await cliSettings.locator(".personal-settings-back").click();
+  await cliSettings.locator('[data-section="security"]').click();await cliSettings.locator("#legacy-cli-entry").click();
+  await page.locator("#account-settings-view:not([hidden])").waitFor();
   await page.locator("#cli-connections > summary").click();
   const revoke = page.locator("#cli-connection-list button");
   await revoke.waitFor();

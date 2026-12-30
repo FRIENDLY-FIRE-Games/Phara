@@ -1,4 +1,4 @@
-import {setupAccountMenu} from "./account-chrome.js";
+import {setupAccountMenu,paintAccountHeader} from "./account-chrome.js";
 import {deviceShortcutMatches,setupShortcutHint} from "./device-shortcuts.js";
 export type SidebarTab = "overview" | "documents" | "tasks";
 export type View = SidebarTab | "launcher" | "notifications" | "search" | "settings" | "spaces-directory" | "profile" | "account-settings" | "appearance" | "system-console";
@@ -107,8 +107,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
       }
     },
     identity(email: string) {
-      document.querySelector<HTMLElement>("#account-email")!.textContent = email;
-      document.querySelector<HTMLElement>("#account-avatar")!.textContent = email.slice(0, 1).toUpperCase();
+      paintAccountHeader(email);
     },
     space(name?: string) {
       document.querySelector<HTMLElement>("#workspace-name")!.textContent = name ?? "Обзор";

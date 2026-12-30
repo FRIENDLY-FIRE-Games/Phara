@@ -25,7 +25,7 @@ async function mark(page,name,selector,screenshot=true){
  assert.ok(width.s<=width.w+2,`${name}: horizontal overflow ${width.s}/${width.w}`);
  checks.push(name);if(screenshot)await page.screenshot({path:join(output,name+".png"),animations:"disabled"});console.log("PASS UI screen",name);
 }
-async function accountMenu(page,view,selector){await page.locator("#profile-toggle").click();await page.locator(`#profile-menu [data-open-view="${view}"]`).click();await page.locator(selector).waitFor();}
+async function accountMenu(page,view,selector){if(view==="profile"){await page.locator("#profile-toggle").click();await page.locator('#profile-menu [data-open-view="profile"]').click();}else{await page.locator("#personal-settings-button").click();const modal=page.locator("#live-personal-settings"),section=modal.locator(`[data-section="${view==="account-settings"?"security":"appearance"}"]`);if(!await section.isVisible())await modal.locator(".personal-settings-back").click();await section.click();if(view==="account-settings")await modal.locator("#legacy-cli-entry").click();}await page.locator(selector).waitFor();}
 let lastTasksStatus;
 async function openTasks(page){
  await page.goto(origin+"/?space=1");await page.locator("#account:not([hidden])").waitFor();await page.waitForFunction(()=>document.querySelector("#space-select")?.value==="1");

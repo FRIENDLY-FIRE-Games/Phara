@@ -22,7 +22,6 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
                   <p id="profile-edit-status" role="status" class="feedback"></p>
                   <button type="button" id="profile-reload" class="button-quiet">Обновить данные профиля</button>
                 </div>
-                <button type="button" data-open-view="account-settings">Настройки аккаунта</button>
               </section>
             </section>
 <section id="appearance-view" class="standalone-view personal-view" hidden>
@@ -115,6 +114,7 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
   <section class="surface">
     <h2>Текущий сеанс</h2><p class="muted">Срок действия текущего входа на этом сервере, подтверждённый при проверке. Сеанс может завершиться раньше, а другие сеансы здесь не перечисляются.</p><dl id="current-session-details" hidden><dt>Действует до</dt><dd><time id="current-session-expiry"></time></dd><dt>Проверено</dt><dd><time id="current-session-asof"></time></dd></dl><button id="current-session-refresh" type="button" class="button-quiet" disabled>Проверить срок сеанса</button><p id="current-session-status" role="status" class="muted"></p>
   </section><section class="surface">
+    <button id="legacy-cli-entry" type="button" class="button-quiet" data-settings-search-reference data-settings-search-title="Подключить CLI" data-settings-search-description="Подтверждение нового подключения CLI и ручная ссылка в приложении">Подключить CLI</button>
     <details id="cli-connections">
       <summary>Подключения CLI</summary>
       <p class="muted">Активные подключения CLI и внешних инструментов от имени вашего аккаунта на этом сервере. Отзыв отключает выбранное подключение; для продолжения работы потребуется новый вход в CLI. Сеанс приложения останется активен.</p>

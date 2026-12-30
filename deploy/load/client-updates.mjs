@@ -31,8 +31,10 @@ try {
   });
   const page = await context.newPage();
   async function accountSettings() {
-    await page.locator("#profile-toggle").click();
-    await page.locator('#profile-menu [data-open-view="account-settings"]').click();
+    await page.locator("#personal-settings-button").click();
+    const modal=page.locator("#live-personal-settings");
+    if(!await modal.locator('[data-section="security"]').isVisible())await modal.locator(".personal-settings-back").click();
+    await modal.locator('[data-section="security"]').click();await modal.locator("#legacy-cli-entry").click();await page.locator("#account-settings-view:not([hidden])").waitFor();
   }
   await page.goto(origin);
   await page.locator('#login:not([hidden])').waitFor();

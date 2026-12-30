@@ -19,7 +19,7 @@ async function session(user){
 }
 async function openProfile(page){
   const active=await page.locator("#account").getAttribute("data-active-view");
-  await page.locator("#profile-toggle").click();await page.locator('#profile-menu [data-open-view="profile"]').click();
+  await page.locator("#profile-toggle").click();const menu=page.locator("#profile-menu");await menu.waitFor();assert.equal(await menu.locator("button").count(),3);assert.equal(await menu.locator("#switch-account,#logout").count(),2);const avatar=await menu.locator("#account-menu-avatar").boundingBox(),label=await menu.locator("#account-display-name").boundingBox();assert.ok(avatar&&label&&avatar.x+avatar.width<=label.x);await menu.locator('[data-open-view="profile"]').click();
   await page.locator("#profile-editing:not([hidden])").waitFor();await page.locator("#live-personal-settings[open]").waitFor();assert.equal(await page.locator("#account").getAttribute("data-active-view"),active);
 }
 async function closeProfile(page){const overlay=page.locator("#live-personal-settings");await overlay.locator(".personal-settings-back").click();if(await overlay.isVisible())await overlay.locator(".personal-settings-back").click();await overlay.waitFor({state:"hidden"});}
@@ -58,6 +58,8 @@ try{
   await a.page.locator("#profile-avatar img").evaluate(img=>img.decode());
   assert.equal(await a.page.locator("#profile-avatar img").evaluate(img=>img.naturalWidth),256);
   await same.locator("#account-avatar img").waitFor();
+  await same.locator("#account-menu-avatar img").waitFor({state:"attached"});
+  assert.equal(await same.locator("#account-menu-avatar img").getAttribute("src"),await same.locator("#account-avatar img").getAttribute("src"));
   const updated=await profile(a.page);assert.ok(updated.avatarUrl);
   const scoped=await r.page.request.get(origin+"/api/spaces/1/people/"+updated.id+"/avatar?rev="+updated.avatarRevision);
   assert.ok(scoped.ok(),`scoped avatar: ${scoped.status()} ${scoped.statusText()}`);assert.equal(scoped.headers()["cache-control"],"private, no-store");
@@ -82,7 +84,7 @@ try{
   await openProfile(a.page);
   await a.page.locator("#profile-avatar-delete").click();
   await a.page.locator("#profile-avatar img").waitFor({state:"detached"});
-  await same.locator("#account-avatar img").waitFor({state:"detached"});
+  await same.locator("#account-avatar img").waitFor({state:"detached"});await same.locator("#account-menu-avatar img").waitFor({state:"detached"});
   await same.close();
   console.log("PASS profile tag uniqueness, name, avatar preview/save/delete, same-account cross-tab refresh and persisted reload");
 
