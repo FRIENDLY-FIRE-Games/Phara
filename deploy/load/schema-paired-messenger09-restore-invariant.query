@@ -1,0 +1,4 @@
+-- Durable old Messenger message and membership survive paired restore.
+SELECT (SELECT count(*) FROM messenger_channels WHERE id IN ('00000000-0000-4000-8000-000000000201','00000000-0000-4000-8000-000000000202'))=2
+ AND (SELECT count(*) FROM messenger_channel_members WHERE channel_id IN ('00000000-0000-4000-8000-000000000201','00000000-0000-4000-8000-000000000202') AND left_at IS NULL)=4
+ AND EXISTS(SELECT 1 FROM messenger_messages WHERE id='00000000-0000-4000-8000-000000000301' AND plain_text='synthetic' AND version=1);

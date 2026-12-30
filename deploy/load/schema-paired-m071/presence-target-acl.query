@@ -1,0 +1,45 @@
+-- Exact M070 Presence current owner ACL/shape, final synthetic ledger71.
+-- Derived from actual startup guard, not a measured catalog pin.
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+WITH owner AS (
+ SELECT oid FROM pg_roles WHERE rolname=current_user AND NOT rolsuper AND NOT rolcreaterole
+   AND NOT rolcreatedb AND NOT rolreplication AND NOT rolbypassrls
+ ),
+ expected(name,persistence,columns) AS (VALUES
+ ('phara_presence_review_epoch','p','singleton,incarnation,phase'),
+ ('phara_presence_review_catalog','p','singleton,version'),
+ ('phara_presence_review_templates','p','id,name,emoji,enabled,version'),
+ ('phara_presence_review_choices','p','account_id,mode,label_id,version,availability_revision'),
+ ('phara_presence_review_activity','u','account_id,incarnation,last_activity,last_confirmed'),
+ ('phara_presence_review_leases','u','id,connection_id,account_id,incarnation,session_id,session_epoch,sequence,confirmed_at,expires_at'),
+ ('phara_presence_review_checkpoint','p','account_id,incarnation,confirmed_at'),
+ ('phara_presence_review_catalog_actions','p','challenge_hash,server_scope,incarnation,actor_id,session_hash,session_epoch,authority_revision,purpose,intent_hash,issued_at,expires_at,state'),
+ ('phara_presence_review_connection_handles','u','handle_hash,lease_id'),
+ ('phara_presence_review_direct_requests','p','incarnation,request_id,viewer_id,expires_at'),
+ ('phara_presence_review_direct_budget','p','incarnation,viewer_id,window_start,count')),
+ rel AS (
+ SELECT c.*,e.persistence AS expected_persistence,e.columns AS expected_columns
+ FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN expected e ON e.name=c.relname
+ WHERE n.nspname='public'
+ )
+SELECT current_setting('search_path')='pg_catalog' AND current_user=session_user
+ AND (SELECT count(*) FROM owner)=1
+ AND EXISTS(SELECT 1 FROM pg_database d,owner o WHERE d.datname=current_database() AND d.datdba=o.oid)
+ AND (SELECT array_agg(version ORDER BY version) FROM public.phara_schema_migrations)=ARRAY(SELECT generate_series(1,71))
+ AND (SELECT count(*) FROM rel)=11
+ AND NOT EXISTS(SELECT 1 FROM pg_class c WHERE left(c.relname,length('phara_presence_review_'))='phara_presence_review_'
+    AND c.relkind='r' AND c.oid NOT IN(SELECT oid FROM rel))
+ AND NOT EXISTS(SELECT 1 FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a,owner o
+    WHERE d.defaclrole=o.oid AND d.defaclobjtype='r' AND d.defaclnamespace IN(0,(SELECT oid FROM pg_namespace WHERE nspname='public'))
+      AND (a.grantee<>o.oid OR a.grantor<>o.oid))
+ AND NOT EXISTS(SELECT 1 FROM rel r,owner o WHERE r.relkind<>'r' OR r.relpersistence::text<>r.expected_persistence OR r.relowner<>o.oid
+   OR r.relrowsecurity OR r.relforcerowsecurity OR r.relispartition
+   OR (SELECT string_agg(a.attname,',' ORDER BY a.attnum) FROM pg_attribute a WHERE a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped)<>r.expected_columns
+   OR EXISTS(SELECT 1 FROM aclexplode(coalesce(r.relacl,acldefault('r',r.relowner))) a WHERE a.grantee<>o.oid OR a.grantor<>o.oid)
+   OR EXISTS(SELECT 1 FROM pg_attribute c CROSS JOIN LATERAL aclexplode(c.attacl) a WHERE c.attrelid=r.oid AND c.attnum>0 AND NOT c.attisdropped AND (a.grantee<>o.oid OR a.grantor<>o.oid))
+   OR EXISTS(SELECT 1 FROM pg_roles u WHERE u.rolcanlogin AND NOT u.rolsuper AND u.oid<>o.oid
+       AND (pg_has_role(u.oid,o.oid,'MEMBER') OR has_table_privilege(u.oid,r.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR has_any_column_privilege(u.oid,r.oid,'SELECT,INSERT,UPDATE,REFERENCES'))))
+ AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_choices WHERE mode NOT IN('available','away'));
+COMMIT;

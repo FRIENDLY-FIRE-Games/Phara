@@ -1,0 +1,123 @@
+name: Isolated registered paired schema (review)
+on:
+  # Dedicated registered synthetic-only branch; never a main deployment or PR gate.
+  # Push the reviewed manifest once after explicit fixture approval.
+  push:
+    branches: ['review/schema-paired-registered-2026-12-30']
+    paths:
+      - 'deploy/load/schema-paired-transition.review.json'
+      - '.github/workflows/schema-paired-registered-review.yml'
+      - 'deploy/load/schema-paired-transition-hosted-review.py'
+      - 'deploy/load/schema-paired-transition-local-review.py'
+      - 'deploy/load/test-schema-paired-hosted-review.py'
+permissions:
+  contents: read
+concurrency:
+  group: phara-schema-paired-registered-review-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  registered:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/review/schema-paired-registered-2026-12-30'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TARGET_SHA: ${{ github.sha }}
+      PG_REF: postgres@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+      PG_ID: sha256:4b444e65387d720c34e85ca9a6ae6b1c232d0d02d23f874dbaf8779a34c35359
+      GO_REF: golang@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+      GO_ID: sha256:0a8feea804651ce50932b36253b27566fe2bdca8289455a324aae2da2375dbce
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact source and fixture manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]]
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{64}$ && "$(git rev-parse HEAD)" == "$TARGET_SHA" ]]
+          [[ -z "${DOCKER_HOST:-}" && -z "${DOCKER_CONTEXT:-}" ]]
+          [[ "$(docker context show)" == default && "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" == unix:///var/run/docker.sock ]]
+          manifest=deploy/load/schema-paired-transition.review.json
+          test -f "$manifest" && test ! -L "$manifest"
+          old=$(python3 -B -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["oldRevision"])' "$manifest")
+          [[ "$old" =~ ^[0-9a-f]{64}$ && "$old" != "$TARGET_SHA" ]]
+          git merge-base --is-ancestor "$old" "$TARGET_SHA"
+          base="$RUNNER_TEMP/.worktrees"
+          test ! -e "$base"
+          mkdir -m 700 "$base"
+          # Only public, committed synthetic source is readable inside the
+          # bind mounts; the containing host directory stays mode 0700.
+          (umask 022; git worktree add --detach "$base/old" "$old"; git worktree add --detach "$base/target" "$TARGET_SHA")
+          test "$(stat -c '%a:%u:%g' "$base")" = "700:$(id -u):$(id -g)"
+          for src in "$base/old" "$base/target"; do
+            test "$(stat -c '%a:%u:%g' "$src")" = "755:$(id -u):$(id -g)"
+            for f in deploy/backup.py deploy/messenger-backup.py deploy/workspace-local-backup.py; do
+              test -f "$src/$f" && test ! -L "$src/$f"
+              test "$(stat -c '%a' "$src/$f")" = 644 || test "$(stat -c '%a' "$src/$f")" = 755
+            done
+          done
+          for f in deploy/schema-backup-receipt.py; do
+            test -f "$base/target/$f" && test ! -L "$base/target/$f"
+            test "$(stat -c '%a' "$base/target/$f")" = 644 || test "$(stat -c '%a' "$base/target/$f")" = 755
+          done
+          mkdir -m 700 "$base/local-test-cache" "$base/local-test-cache/go-mod" "$base/local-test-cache/go-build"
+          test -z "$(git -C "$base/old" status --porcelain --untracked-files=all)"
+          test -z "$(git -C "$base/target" status --porcelain --untracked-files=all)"
+          # Validate exact committed manifest/source hashes before any image
+          # pull/build or public dependency warm. Require registered source, no production deployment.
+          python3 -B -I - "$base/target" "$base/old" "$TARGET_SHA" "$manifest" <<'PY'
+          import importlib.util,pathlib,sys
+          root,old=map(pathlib.Path,sys.argv[1:3])
+          path=root/'deploy/load/schema-paired-transition-local-review.py'
+          spec=importlib.util.spec_from_file_location('paired_manifest_only',path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+          review=m.validate(root,old,sys.argv[3],sys.argv[4])
+          m.registered_contract(review)
+          PY
+      - name: Pull only pinned public fixture bases and warm locked Go modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          docker pull --platform linux/amd64 "$PG_REF"
+          docker pull --platform linux/amd64 "$GO_REF"
+          test "$(docker image inspect --format '{{.Id}}' "$PG_REF")" = "$PG_ID"
+          test "$(docker image inspect --format '{{.Id}}' "$GO_REF")" = "$GO_ID"
+          base="$RUNNER_TEMP/.worktrees"
+          for src in "$base/old" "$base/target"; do
+            docker run --rm --pull never --network bridge --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1073741824 --cap-drop ALL --security-opt no-new-privileges --cpus 2 --memory 2g               -e HOME=/tmp -e GOTOOLCHAIN=local -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org -e GOFLAGS=-mod=readonly               -e GOMODCACHE=/go/pkg/mod -e GOCACHE=/local-cache               --mount "type=bind,source=$src,target=/src,readonly"               --mount "type=bind,source=$base/local-test-cache/go-mod,target=/go/pkg/mod"               --mount "type=bind,source=$base/local-test-cache/go-build,target=/local-cache"               -w /src --entrypoint sh "$GO_ID" -ec 'go mod download; go mod verify'
+          done
+      - name: Build and verify fixture-only backup image from exact pinned official recipe
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          target="$RUNNER_TEMP/.worktrees/target"
+          helper="$target/deploy/load/schema-paired-hosted-backup-identity.py"
+          recipe="$RUNNER_TEMP/schema-fixture-backup.Dockerfile"
+          archive="$RUNNER_TEMP/schema-fixture-backup.tar.gz"
+          receipt="$RUNNER_TEMP/schema-fixture-backup-receipt.json"
+          python3 -B -I "$helper" recipe "$target" "$TARGET_SHA" "$recipe"
+          # Official backup recipe, sole alteration is existing pinned PG base.
+          # Fixture-only build has no production environment or credentials.
+          docker build --platform linux/amd64 --pull=false --file "$recipe"             --label "org.opencontainers.image.revision=$TARGET_SHA"             --label phara.fixture.schema-paired=true --tag "phara-backup:$TARGET_SHA" "$target"
+          docker save "phara-backup:$TARGET_SHA" | gzip -n > "$archive"
+          python3 -B -I "$helper" derive "$target" "$TARGET_SHA" "$archive" > "$receipt"
+          chmod 600 "$receipt"
+      - name: One isolated actual registered CLI paired recovery
+        shell: bash
+        env:
+          PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          base="$RUNNER_TEMP/.worktrees"
+          archive="$RUNNER_TEMP/schema-fixture-backup.tar.gz"
+          receipt="$RUNNER_TEMP/schema-fixture-backup-receipt.json"
+          receipt_sha=$(sha256sum "$receipt" | cut -d' ' -f1)
+          # All actual fixture containers from here use network none or a
+          # unique internal-only bridge, no published ports or real data.
+          timeout --signal=TERM --kill-after=60s 26m python3 -B "$base/target/deploy/load/schema-paired-transition-hosted-review.py"             --old-source "$base/old" --target-revision "$TARGET_SHA"             --manifest deploy/load/schema-paired-transition.review.json             --cache "$base/local-test-cache" --backup-archive "$archive"             --backup-receipt "$receipt" --backup-receipt-sha "$receipt_sha"

@@ -1,0 +1,42 @@
+-- Exact M070 Presence relation catalog measurement, final proposed ledger71.
+-- No data/role/identity values returned, expected digest unmeasured.
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+WITH names(name,persistence) AS (VALUES
+ ('phara_presence_review_epoch','p'),('phara_presence_review_catalog','p'),
+ ('phara_presence_review_templates','p'),('phara_presence_review_choices','p'),
+ ('phara_presence_review_activity','u'),('phara_presence_review_leases','u'),
+ ('phara_presence_review_checkpoint','p'),('phara_presence_review_catalog_actions','p'),
+ ('phara_presence_review_connection_handles','u'),('phara_presence_review_direct_requests','p'),
+ ('phara_presence_review_direct_budget','p')),
+ rel AS (
+ SELECT c.*,e.persistence AS expected_persistence FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+ JOIN names e ON e.name=c.relname WHERE n.nspname='public'
+ ),
+ idx AS (SELECT i.* FROM pg_index i JOIN rel r ON r.oid=i.indrelid),
+ entries AS (
+ SELECT 'table|'||relname||'|'||relkind::text||'|'||relpersistence::text||'|'||relrowsecurity||'|'||relforcerowsecurity||'|'||relispartition AS line FROM rel
+ UNION ALL SELECT 'column|'||r.relname||'|'||a.attnum||'|'||a.attname||'|'||format_type(a.atttypid,a.atttypmod)||'|'||a.attnotnull||'|'||a.attidentity::text||'|'||a.attgenerated::text||'|'||coalesce(n.nspname||'.'||co.collname,'')||'|'||coalesce(pg_get_expr(d.adbin,d.adrelid),'')
+ FROM rel r JOIN pg_attribute a ON a.attrelid=r.oid LEFT JOIN pg_attrdef d ON d.adrelid=r.oid AND d.adnum=a.attnum
+ LEFT JOIN pg_collation co ON co.oid=a.attcollation LEFT JOIN pg_namespace n ON n.oid=co.collnamespace
+ WHERE a.attnum>0 AND NOT a.attisdropped
+ UNION ALL SELECT 'constraint|'||r.relname||'|'||k.conname||'|'||k.convalidated||'|'||k.condeferrable||'|'||k.condeferred||'|'||k.connoinherit||'|'||pg_get_constraintdef(k.oid,false)
+ FROM rel r JOIN pg_constraint k ON k.conrelid=r.oid
+ UNION ALL SELECT 'index|'||r.relname||'|'||i.indisvalid||'|'||i.indisready||'|'||i.indislive||'|'||i.indisunique||'|'||i.indisprimary||'|'||i.indisexclusion||'|'||pg_get_indexdef(i.indexrelid)
+ FROM rel r JOIN idx i ON i.indrelid=r.oid
+ ),
+ exact AS (
+ SELECT current_setting('search_path')='pg_catalog'
+  AND (SELECT count(*) FROM rel)=11
+  AND NOT EXISTS(SELECT 1 FROM rel WHERE relkind<>'r' OR relpersistence::text<>expected_persistence OR relrowsecurity OR relforcerowsecurity OR relispartition)
+  AND NOT EXISTS(SELECT 1 FROM pg_class c WHERE left(c.relname,length('phara_presence_review_'))='phara_presence_review_'
+     AND c.oid NOT IN(SELECT oid FROM rel) AND c.oid NOT IN(SELECT indexrelid FROM idx))
+  AND NOT EXISTS(SELECT 1 FROM pg_proc p WHERE left(p.proname,length('phara_presence_review_'))='phara_presence_review_')
+  AND NOT EXISTS(SELECT 1 FROM pg_trigger t JOIN rel r ON r.oid=t.tgrelid WHERE NOT t.tgisinternal)
+  AND NOT EXISTS(SELECT 1 FROM pg_policy p JOIN rel r ON p.polrelid=r.oid)
+  AS ok
+ )
+SELECT CASE WHEN (SELECT ok FROM exact)
+ THEN encode(sha256(convert_to(string_agg(line,chr(10) ORDER BY line COLLATE "C"),'UTF8')),'hex')
+ ELSE NULL END FROM entries;
+COMMIT;
