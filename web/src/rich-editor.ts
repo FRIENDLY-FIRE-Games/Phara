@@ -180,7 +180,8 @@ export function mountRichToolbar(host:HTMLElement,getEditor:()=>Editor|undefined
  if(profile==="message"){
   group(action("bold"),action("italic"),action("underline"),action("strike"),action("code"),action("quote"),dropdown("Дополнительно","more",["codeBlock","clear"],"more"));
   group(action("bulletList"),action("orderedList"));
-  group(...(actions.mentionPerson?[action("mentionPerson")]:[]),...(actions.openLink?[action("link")]:[]),...(actions.pickEmoji&&!options.emojiHost?[action("emoji")]:[]));
+  // Messages keep typed @ autocomplete and slash commands, not a duplicate @ toolbar button.
+  group(...(actions.openLink?[action("link")]:[]),...(actions.pickEmoji&&!options.emojiHost?[action("emoji")]:[]));
   if(actions.pickEmoji&&options.emojiHost)options.emojiHost.append(action("emoji"));
  }else if(profile==="compact"){
   group(action("bold"),action("italic"),action("underline"),dropdown("Дополнительно","more",["strike","code","clear","quote","heading","codeBlock"],"more"));

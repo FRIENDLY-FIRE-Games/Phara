@@ -114,18 +114,18 @@ button.messenger-quiet:hover{background:var(--raised);}
 .messenger-new-messages{align-self:center;border:0;background:var(--accent-soft);color:var(--accent-hover);font-size:.82rem;padding:.34rem .72rem;border-radius:1rem;margin:.3rem;}
 .messenger-compose-host{flex:none;padding:.35rem clamp(.55rem,2.2vw,1.8rem) .6rem;}
 .messenger-composer{border:1px solid var(--edge);border-radius:.4rem;background:var(--surface);min-width:0;}
-.messenger-compose-footer{display:flex;align-items:center;justify-content:space-between;gap:.3rem;flex-wrap:wrap;padding:.18rem .45rem;border-top:1px solid var(--edge);}.messenger-compose-toolbar{min-width:0;flex:1;}.messenger-compose-send-actions{display:flex;align-items:center;gap:.35rem;margin-inline-start:auto;}.messenger-compose-emoji{padding:0;}
-.messenger-compose-surface{min-width:0;}
-.messenger-message-editor{position:relative;min-height:2.7rem;max-height:min(28vh,12rem);overflow:auto;}
+.messenger-compose-footer{display:flex;align-items:center;justify-content:space-between;gap:.25rem .4rem;flex-wrap:wrap;padding:.18rem .45rem;border-top:1px solid var(--edge);}
+.messenger-compose-toolbar{min-width:0;flex:1;}.messenger-compose-send-actions{display:flex;align-items:center;gap:.3rem;margin-inline-start:auto;flex:0 0 auto;max-width:100%;}.messenger-compose-emoji{padding:0;}
+.messenger-compose-surface{min-width:0;padding:.38rem .55rem;}
+.messenger-message-editor{position:relative;min-height:2.2rem;max-height:min(28vh,12rem);overflow:auto;}
 .messenger-message-editor[data-empty="true"]::before{content:attr(data-placeholder);position:absolute;inset:0 auto auto 0;color:var(--muted);pointer-events:none;user-select:none;}
-.messenger-compose-actions{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding:.15rem .55rem .35rem;font-size:.75rem;color:var(--muted);}
-.messenger-enter-pref{display:flex;align-items:center;gap:.25rem;}
-.messenger-enter-pref input{width:auto;min-width:0;}
-.messenger-compose-warning{min-width:0;flex:1;overflow-wrap:anywhere;}
+.messenger-compose-count{flex:none;white-space:nowrap;font-size:.72rem;color:var(--muted);font-variant-numeric:tabular-nums;}
+.messenger-compose-warning{min-width:0;flex:1 1 100%;overflow-wrap:anywhere;font-size:.75rem;color:var(--accent-hover);}
+.messenger-compose-warning:empty{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
 .messenger-send{margin-inline-start:auto;color:var(--action-ink);background:var(--accent);border:0;border-radius:.4rem;font-weight:650;padding:.42rem .85rem;}
 .messenger-send:disabled{opacity:.45;}
 .messenger-link-dialog{max-width:min(28rem,calc(100vw - 1.5rem));}
-@media (max-width:640px){.messenger-content{overflow:hidden;}.messenger-message-avatar{flex-basis:1.55rem;width:1.55rem;height:1.55rem;}.messenger-message-line{gap:.42rem;}.messenger-chat-status{padding-inline:.45rem;}.messenger-compose-host{padding-inline:.45rem;}.messenger-compose-actions{gap:.35rem;}.messenger-message-editor{min-height:2.4rem;max-height:24vh;}.messenger-send{min-height:2.5rem;}}
+@media (max-width:640px){.messenger-content{overflow:hidden;}.messenger-message-avatar{flex-basis:1.55rem;width:1.55rem;height:1.55rem;}.messenger-message-line{gap:.42rem;}.messenger-chat-status{padding-inline:.45rem;}.messenger-compose-host{padding-inline:.45rem;}.messenger-compose-send-actions{gap:.22rem;}.messenger-message-editor{min-height:2.1rem;max-height:24vh;}.messenger-send{min-height:2.5rem;}}
 
 /* E receipts and reactions reflect explicit server confirmations only. */
 .messenger-unread-badge{flex:0 0 auto;min-inline-size:1.35rem;padding:.1rem .34rem;border-radius:999px;background:var(--accent);color:var(--action-ink);font-size:.71rem;font-weight:700;line-height:1.15;text-align:center;margin-inline-start:auto;}
@@ -238,7 +238,7 @@ button.messenger-quiet:hover{background:var(--raised);}
 @media(max-width:900px){.messenger-channel-workspace>.messenger-pane-resize{display:none;}}
 
 /* Messenger attachments: no inline file previews, compact lower-bar picker. */
-.messenger-compose-tools{display:flex;align-items:center;gap:.22rem;flex:1;min-width:0;}
+.messenger-compose-tools{display:flex;align-items:center;flex:1 1 17rem;min-width:0;max-width:100%;}
 .messenger-compose-tools .messenger-compose-toolbar{flex:1;min-width:0;}
 .messenger-paperclip{display:inline-flex;align-items:center;justify-content:center;flex:none;width:2rem;height:2rem;padding:.2rem;border:0;border-radius:.32rem;background:transparent;color:var(--muted);}
 .messenger-paperclip svg{width:1.15rem;height:1.15rem;}
