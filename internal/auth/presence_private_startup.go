@@ -33,6 +33,10 @@ func (s *Service) PrepareOrdinaryPresencePrivateServer(ctx context.Context, c Or
 		host = c.Direct.Host
 		mux.Handle("POST "+ordinaryDirectPresencePath, direct)
 		mux.Handle("POST "+ordinaryDirectReadyPath, direct)
+		if c.Direct.Members {
+			mux.Handle("POST "+ordinaryMembersPresencePath, direct)
+			mux.Handle("POST "+ordinaryMembersReadyPath, direct)
+		}
 	}
 	if c.Audience != nil {
 		if host != "" && host != c.Audience.Host {

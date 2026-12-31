@@ -318,3 +318,5 @@ button.messenger-attachment:disabled{opacity:.55;}
 [data-messenger-drag-category] > .messenger-row { visibility:hidden !important; }
 :is(.messenger-row-select,.messenger-category-toggle)[data-drag-handle] { user-select:none; -webkit-touch-callout:none; }
 .direct-presence-review-description{font-size:.72rem;color:var(--muted);max-inline-size:min(12rem,35vw);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.direct-presence-review-description[hidden]{display:none}
+
+.messenger-member-presence-accessible{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.messenger-member-presence-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.messenger-members-presence-refresh{flex:none}

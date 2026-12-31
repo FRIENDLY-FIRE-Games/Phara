@@ -117,6 +117,7 @@ func (s Server) Handler() http.Handler {
 	s.registerChannels(mux)
 	if s.ordinaryDirectPresence != nil {
 		mux.HandleFunc(directPresenceReviewPattern, s.ordinaryDirectPresenceHTTP)
+		if s.ordinaryDirectPresence.members { mux.HandleFunc(membersPresenceReviewPattern,s.ordinaryMembersPresenceHTTP) }
 	}
 	s.registerMessages(mux)
 	s.registerMessageActions(mux)
@@ -183,6 +184,7 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 	if s.ordinaryDirectPresenceReady(r.Context()) {
 		capabilities = append(capabilities, ordinaryDirectReadCapability)
 	}
+	if s.ordinaryMembersPresenceReady(r.Context()) { capabilities=append(capabilities,ordinaryMembersReadCapability) }
 	if s.Attachments != nil {
 		capabilities = append(capabilities, "message-attachments-v1", "message-images-v1")
 	}

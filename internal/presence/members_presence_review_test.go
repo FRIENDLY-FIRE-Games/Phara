@@ -73,3 +73,24 @@ func TestMembersPresenceExactScopeRosterAndNoTimestamp(t *testing.T) {
 		t.Fatal("extra timestamp")
 	}
 }
+
+func TestMembersReadinessCannotReuseDirectProof(t *testing.T) {
+	now := time.Now()
+	keys := DirectKeys{Request: bytes.Repeat([]byte{1}, 32), Response: bytes.Repeat([]byte{2}, 32)}
+	group := MembersReadinessKeys(keys)
+	scope, inc := platform.RandomID(), platform.RandomID()
+	q, raw, mac, e := SignDirectReadyRequest(group, now, scope, inc)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = VerifyDirectReadyRequest(keys, now, raw, mac); e == nil {
+		t.Fatal("group request accepted as direct")
+	}
+	proof, sig, e := SignDirectReadyProof(group, now, q, raw)
+	if e != nil || VerifyDirectReadyProof(group, now, q, raw, proof, sig) != nil {
+		t.Fatal("group proof")
+	}
+	if VerifyDirectReadyProof(keys, now, q, raw, proof, sig) == nil {
+		t.Fatal("group proof accepted as direct")
+	}
+}

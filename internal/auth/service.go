@@ -57,6 +57,7 @@ type Service struct {
 	presenceReview        *presenceReviewCapability
 	presenceIncarnation     string
 	presenceDirectPeerUntil atomic.Int64
+	presenceMembersPeerUntil atomic.Int64
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.

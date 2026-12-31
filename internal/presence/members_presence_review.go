@@ -136,3 +136,12 @@ func VerifyMembersPresenceResponse(keys DirectKeys, now time.Time, q MembersPres
 	}
 	return r.Entries, nil
 }
+
+// MembersReadinessKeys separates group readiness from direct readiness and
+// projection. A direct-ready proof cannot satisfy the member capability.
+func MembersReadinessKeys(base DirectKeys) DirectKeys {
+	if !base.readyValid() {
+		return DirectKeys{}
+	}
+	return DirectKeys{Request: directMAC(base.Request, "members-ready-key-v1", nil), Response: directMAC(base.Response, "members-ready-key-v1", nil)}
+}

@@ -11,9 +11,14 @@ import (
 )
 
 const ordinaryPresenceDirectStartupApproved = false
+const ordinaryPresenceMembersStartupApproved = false
 
 func configureOrdinaryPresenceDirect(ctx context.Context, s *messenger.Server) error {
 	flag := platform.Env("PHARA_PRESENCE_DIRECT_ENABLED", "0")
+	members := platform.Env("PHARA_PRESENCE_MEMBERS_ENABLED", "0")
+	if members != "0" && (members != "1" || !ordinaryPresenceMembersStartupApproved || flag != "1") {
+		return errors.New("member presence-control release not approved")
+	}
 	if flag == "0" {
 		return s.ConfigureOrdinaryDirectPresence(ctx, "0", messenger.OrdinaryDirectPresenceConfig{})
 	}
@@ -32,7 +37,7 @@ func configureOrdinaryPresenceDirect(ctx context.Context, s *messenger.Server) e
 	if e != nil {
 		return e
 	}
-	c := messenger.OrdinaryDirectPresenceConfig{OwnerOrigin: "https://app:8443", Scope: s.Store.Scope, Incarnation: inc, Keys: presence.DirectKeys{Request: request, Response: response}}
+	c := messenger.OrdinaryDirectPresenceConfig{OwnerOrigin: "https://app:8443", Scope: s.Store.Scope, Incarnation: inc, Keys: presence.DirectKeys{Request: request, Response: response}, Members: members == "1"}
 	c.TLS.OwnerSPKI, e = platform.ReadPresencePrivatePin("owner-spki")
 	if e != nil {
 		return e

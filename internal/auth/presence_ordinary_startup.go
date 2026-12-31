@@ -17,6 +17,7 @@ type presenceReviewCapability struct {
 	Scope   string `json:"scope"`
 	Self    bool   `json:"self"`
 	Direct  bool   `json:"direct"`
+	Members bool   `json:"members,omitempty"`
 }
 
 var errOrdinaryPresenceStartup = errors.New("presence requires approved owner M070, recovery and exact private table schema")
@@ -32,6 +33,7 @@ func (s *Service) ConfigureOrdinaryPresence(parent context.Context, flag string)
 		s.presenceReview = nil
 		s.presenceIncarnation = ""
 		s.presenceDirectPeerUntil.Store(0)
+		s.presenceMembersPeerUntil.Store(0)
 		return nil
 	}
 	if flag != "1" || s.db == nil {
@@ -39,7 +41,9 @@ func (s *Service) ConfigureOrdinaryPresence(parent context.Context, flag string)
 	}
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
-	if err := schema71.Check(ctx,s.db); err != nil { return errOrdinaryPresenceStartup }
+	if err := schema71.Check(ctx, s.db); err != nil {
+		return errOrdinaryPresenceStartup
+	}
 	var min, max, count, distinct int
 	if e := s.db.QueryRow(ctx, "SELECT min(version),max(version),count(*),count(DISTINCT version) FROM phara_schema_migrations").Scan(&min, &max, &count, &distinct); e != nil || min != 1 || max != proposedPresenceSchema || count != proposedPresenceSchema || distinct != count {
 		return errOrdinaryPresenceStartup
@@ -66,6 +70,7 @@ func (s *Service) ConfigureOrdinaryPresence(parent context.Context, flag string)
 	}
 	s.presenceIncarnation = inc
 	s.presenceDirectPeerUntil.Store(0)
+	s.presenceMembersPeerUntil.Store(0)
 	s.presenceReview = &presenceReviewCapability{Version: 1, Scope: scope, Self: true, Direct: false}
 	return nil
 }
@@ -128,5 +133,6 @@ func (s *Service) currentOrdinaryPresenceCapability(r *http.Request, account int
 	}
 	cap := *s.presenceReview
 	cap.Direct = s.presenceDirectPeerUntil.Load() > time.Now().UnixMilli()
+	cap.Members = s.presenceMembersPeerUntil.Load() > time.Now().UnixMilli()
 	return &cap
 }

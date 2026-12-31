@@ -5,12 +5,12 @@ const exact=(x:Record<string,unknown>,keys:string[])=>Object.keys(x).length===ke
 const uuid=(x:unknown):x is string=>typeof x==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x)&&x!=="00000000-0000-0000-0000-000000000000";
 const positive=(x:unknown):x is number=>typeof x==="number"&&Number.isSafeInteger(x)&&x>0;
 const status=(x:unknown):x is OwnPresenceStatus=>x==="online"||x==="away"||x==="dnd"||x==="offline";
-export type PresenceReviewCapabilities={scope:string;self:true;direct:boolean};
+export type PresenceReviewCapabilities={scope:string;self:true;direct:boolean;members?:true};
 // Only the explicitly current, authenticated session response supplies this
 // distinct capability; never derive it from profile-details or socket count.
 export function parsePresenceReviewCapabilities(raw:unknown,expectedScope?:string):PresenceReviewCapabilities|undefined{
- if(!obj(raw)||!exact(raw,["version","scope","self","direct"])||raw.version!==1||!uuid(raw.scope)||expectedScope!==undefined&&raw.scope!==expectedScope||raw.self!==true||typeof raw.direct!=="boolean")return;
- return {scope:raw.scope,self:true,direct:raw.direct};
+ if(!obj(raw)||!(exact(raw,["version","scope","self","direct"])||exact(raw,["version","scope","self","direct","members"])&&raw.members===true)||raw.version!==1||!uuid(raw.scope)||expectedScope!==undefined&&raw.scope!==expectedScope||raw.self!==true||typeof raw.direct!=="boolean")return;
+ return {scope:raw.scope,self:true,direct:raw.direct,...(raw.members===true?{members:true as const}:{})};
 }
 // Only a confirmed offline selected DM can supply this timestamp. Use local
 // calendar days and clock, never infer last seen from current browser time.
