@@ -66,6 +66,8 @@
       "server-url.cjs",
       "ipc-security.cjs",
       "update-source.cjs",
+      "task-page-cache-native.cjs",
+      "task-page-cache-broker.cjs",
       "unread-badges.cjs",
       "voice-native.cjs",
       "voice-capture.cjs",
