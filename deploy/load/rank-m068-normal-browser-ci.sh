@@ -46,7 +46,7 @@ INSERT INTO phara_task_versions(task_id,version,title,status_id,status,author_id
 SQL
 app_db=(-e PGHOST=postgres -e PGPORT=5432 -e PGDATABASE=phara -e PGUSER=phara -e PGPASSWORD=fixture -e PGSSLMODE=disable)
 docker run --rm --pull never --network "$net" --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 --read-only "${app_db[@]}" -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 phara:ci migrate >/dev/null
-[[ $(docker exec "$pg" psql -XAt -U phara -d phara -c 'SELECT max(version) FROM phara_schema_migrations') == 71 ]]
+[[ $(docker exec "$pg" psql -XAt -U phara -d phara -c 'SELECT max(version) FROM phara_schema_migrations') == 72 ]]
 for mode in off on; do
  app="$prefix-$mode"; flag=0; [[ $mode == on ]] && flag=1
  docker run -d --pull never --name "$app" --label "$label" --network "$net" --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 --read-only --memory 512m --memory-swap 512m \
