@@ -143,8 +143,30 @@ class BackupTest(unittest.TestCase):
             m.verify_m011_catalog(SCOPE);self.assertEqual(query.call_count,4)
         for bad in (['t','0'*64,'t',m.M010_PIN],['t',m.M011_PIN,'f',m.M010_PIN],['t',m.M011_PIN,'t','0'*64]):
             with patch.dict(os.environ,{m.STORAGE_BACKEND_ENV:'local'},clear=True),patch.object(m,'m010_query',side_effect=bad),self.assertRaises(E):m.verify_m011_catalog(SCOPE)
-        with patch.object(m,'verify_m011_catalog') as catalog,patch.object(m.subprocess,'run') as command:
-            m.restore_m011(SCOPE);self.assertEqual(catalog.call_count,2);self.assertEqual(command.call_args.kwargs['input'],m.M010_RETIRE11.encode('utf-8'))
+        with patch.object(m,'verify_m011_catalog') as catalog,patch.object(m,'verify_m011_explicit_acl') as explicit,patch.object(m.subprocess,'run') as command:
+            m.restore_m011(SCOPE);self.assertEqual(catalog.call_count,2);explicit.assert_called_once_with();self.assertEqual(command.call_args.kwargs['input'],(m.M010_RETIRE11+m.M011_RESTORE_ACL).encode('utf-8'))
+            self.assertIn('--single-transaction',command.call_args.args[0]);self.assertTrue(command.call_args.kwargs['check'])
+    def test_m011_acl_representation_repair_is_exact_and_fail_closed(self):
+        sql=m.M011_RESTORE_ACL;target='public.messenger_channel_personal_preferences,public.messenger_channel_info_metadata'
+        self.assertIn('LOCK TABLE '+target+' IN ACCESS EXCLUSIVE MODE;',sql)
+        self.assertEqual(sql.count('REVOKE ALL ON '+target+' FROM PUBLIC;'),1)
+        self.assertLess(sql.index('LOCK TABLE'),sql.index(m.M011_EFFECTIVE_ACL_PREDICATE));self.assertLess(sql.index(m.M011_EFFECTIVE_ACL_PREDICATE),sql.index('REVOKE ALL ON'));self.assertLess(sql.index('REVOKE ALL ON'),sql.index(m.M011_EXPLICIT_ACL_PREDICATE))
+        self.assertIn('c.relacl IS NOT NULL',m.M011_EXPLICIT_ACL_PREDICATE)
+        for predicate in (m.M011_EFFECTIVE_ACL_PREDICATE,m.M011_EXPLICIT_ACL_PREDICATE):
+            self.assertIn('count(*)=2',predicate);self.assertIn('a.grantee<>c.relowner OR a.grantor<>c.relowner',predicate);self.assertIn("n.nspname='public'",predicate)
+        self.assertNotIn('GRANT ',sql);self.assertNotIn('ALTER ',sql)
+        with patch.object(m,'verify_m011_catalog',side_effect=E('effective foreign ACL refused')),patch.object(m,'verify_m011_explicit_acl') as explicit,patch.object(m.subprocess,'run') as command,self.assertRaises(E):
+            m.restore_m011(SCOPE)
+        explicit.assert_not_called();command.assert_not_called()
+        for output in ('f','', 'unexpected'):
+            with patch.object(m,'m010_query',return_value=output),self.assertRaises(E):m.verify_m011_explicit_acl('00000001-00000001-1')
+        with patch.object(m,'m010_query',return_value='t') as query:
+            m.verify_m011_explicit_acl('00000001-00000001-1');query.assert_called_once_with(m.M011_EXPLICIT_ACL,'00000001-00000001-1')
+        events=[]
+        with patch.object(m,'verify_m011_catalog',side_effect=lambda scope:events.append('effective')),patch.object(m,'verify_m011_explicit_acl',side_effect=lambda:events.append('explicit')),patch.object(m.subprocess,'run',side_effect=lambda *a,**kw:events.append('transaction')):
+            m.restore_m011(SCOPE)
+        self.assertEqual(events,['effective','transaction','effective','explicit'])
+        self.assertNotIn('messenger_channel_info_metadata',m.M010_RETIRE)
 
     def test_unknown_snapshot_does_not_prepare_or_rotate_old_points(self):
         with tempfile.TemporaryDirectory() as name:

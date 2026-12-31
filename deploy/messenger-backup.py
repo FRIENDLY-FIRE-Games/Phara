@@ -354,7 +354,8 @@ def dump_snapshot(destination,scope):
         require(isinstance(snapshot,str) and re.fullmatch(r'[0-9A-Fa-f-]{1,128}',snapshot),'invalid exported snapshot')
         info=metadata(value.get('meta'),scope)
         if schema==10:verify_m010_catalog(scope,snapshot)
-        elif schema==11:verify_m011_catalog(scope,snapshot)
+        elif schema==11:
+            verify_m011_catalog(scope,snapshot);verify_m011_explicit_acl(snapshot)
         subprocess.run(['pg_dump','--no-password','--format=custom','--no-owner','--no-privileges','--snapshot='+snapshot,'--file='+str(destination)],check=True,stderr=subprocess.DEVNULL)
         if schema==10:verify_m010_dump_inventory(destination)
         elif schema==11:verify_m011_dump_inventory(destination)
@@ -431,7 +432,8 @@ def status(store,scope,key):
     require(isinstance(actual,dict) and actual.get('serverScope')==scope,'current messenger scope differs from recovery point')
     require(actual['schema']==record['schema'] and actual['postgresMajor']==record['postgresMajor'],'fresh backup required for current messenger schema')
     if record['schema']==10:verify_m010_catalog(scope)
-    elif record['schema']==11:verify_m011_catalog(scope)
+    elif record['schema']==11:
+        verify_m011_catalog(scope);verify_m011_explicit_acl()
     print(f'{point} {int(age.total_seconds())}s')
 
 
@@ -509,6 +511,24 @@ M010_CATALOG11='BEGIN READ ONLY;\nSET LOCAL search_path=pg_catalog;\nWITH names(
 # The exact historical retirement differs only in the independently admitted ledger.
 M010_RETIRE11=M010_RETIRE.replace('generate_series(1,10)','generate_series(1,11)')
 
+# M011 migration explicitly revoked PUBLIC privileges on these two exact tables.
+# pg_restore --no-privileges restores default (NULL) ACLs; reproduce only the
+# original explicit owner-only representation after the complete effective ACL
+# gate, never repair unexpected grants or normalize historical objects.
+# Both predicates cover exactly the new relation names and their ordinary owner;
+# NULL is accepted only before the repair, if the effective privileges are
+# exactly the defaults. Lock both targets and recheck in the restore transaction.
+M011_EFFECTIVE_ACL_PREDICATE="""(SELECT count(*)=2 AND bool_and(c.relkind='r' AND c.relowner=current_user::regrole AND coalesce(c.relacl,acldefault('r',c.relowner))=acldefault('r',c.relowner) AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE a.grantee<>c.relowner OR a.grantor<>c.relowner))
+ FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('messenger_channel_personal_preferences','messenger_channel_info_metadata'))"""
+M011_EXPLICIT_ACL_PREDICATE="""(SELECT count(*)=2 AND bool_and(c.relkind='r' AND c.relowner=current_user::regrole AND c.relacl IS NOT NULL AND c.relacl=acldefault('r',c.relowner) AND NOT EXISTS(SELECT 1 FROM aclexplode(c.relacl) a WHERE a.grantee<>c.relowner OR a.grantor<>c.relowner))
+ FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('messenger_channel_personal_preferences','messenger_channel_info_metadata'))"""
+M011_EXPLICIT_ACL="SELECT "+M011_EXPLICIT_ACL_PREDICATE+";"
+M011_RESTORE_ACL="""LOCK TABLE public.messenger_channel_personal_preferences,public.messenger_channel_info_metadata IN ACCESS EXCLUSIVE MODE;
+DO $$ BEGIN IF NOT """+M011_EFFECTIVE_ACL_PREDICATE+""" THEN RAISE EXCEPTION 'exact M011 owner ACL precondition refused'; END IF; END $$;
+REVOKE ALL ON public.messenger_channel_personal_preferences,public.messenger_channel_info_metadata FROM PUBLIC;
+DO $$ BEGIN IF NOT """+M011_EXPLICIT_ACL_PREDICATE+""" THEN RAISE EXCEPTION 'exact M011 explicit owner ACL restoration refused'; END IF; END $$;
+"""
+
 def verify_m011_catalog(scope,snapshot=None):
     require(re.fullmatch(r'[a-f0-9]{64}',M011_PIN),'M011 exact independently measured catalogue unavailable')
     require(storage_backend()=='local' and UUID.fullmatch(scope) and scope!='00000000-0000-0000-0000-000000000000','M011 scope/backend mismatch')
@@ -521,10 +541,16 @@ def verify_m011_dump_inventory(path):
     tables=re.findall(r'^\d+; \d+ \d+ TABLE public ([a-z0-9_]+) [^\r\n]+$',raw,re.M);data=re.findall(r'^\d+; \d+ \d+ TABLE DATA public ([a-z0-9_]+) [^\r\n]+$',raw,re.M)
     require(all(tables.count(t)==1 and data.count(t)==1 for t in M010_DURABLE+M011_DURABLE),'M011 durable archive inventory mismatch')
 
+def verify_m011_explicit_acl(snapshot=None):
+    require(m010_query(M011_EXPLICIT_ACL,snapshot)=='t','M011 exact explicit owner ACL mismatch')
+
 def restore_m011(scope):
+    # Full target schema/effective ACL check first. A foreign grant must fail
+    # here before the explicit PUBLIC revoke can change any representation.
     verify_m011_catalog(scope)
-    subprocess.run(common.PSQL+['--dbname=messenger','--single-transaction','--file=-'],input=M010_RETIRE11.encode('utf-8'),check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    subprocess.run(common.PSQL+['--dbname=messenger','--single-transaction','--file=-'],input=(M010_RETIRE11+M011_RESTORE_ACL).encode('utf-8'),check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     verify_m011_catalog(scope)
+    verify_m011_explicit_acl()
 
 
 def main():
