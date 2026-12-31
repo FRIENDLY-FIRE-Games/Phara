@@ -1,0 +1,33 @@
+name: Exact archive delta hosted review only
+on:
+  push:
+    branches:
+      - review/deploy-archive-delta-hosted
+permissions:
+  contents: read
+jobs:
+  exact-archive-protocol:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/review/deploy-archive-delta-hosted'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Real isolated scratch OCI archive delta and original verifier
+        shell: bash
+        env:
+          PHARA_ARCHIVE_DELTA_HOSTED: '1'
+          PHARA_REVIEW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$CI" == true ]]
+          [[ "$GITHUB_REF" == refs/heads/review/deploy-archive-delta-hosted && "$PHARA_REVIEW_SHA" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]]
+          test "$(git rev-parse HEAD)" = "$PHARA_REVIEW_SHA"
+          test -z "$(git status --porcelain)"
+          test -z "${DOCKER_HOST:-}" && test -z "${DOCKER_CONTEXT:-}"
+          gzip --version | head -1
+          gzip --help | grep -q -- --rsyncable
+          python3 -B deploy/test-archive-delta-docker-review.py
+          test -z "$(git status --porcelain)"

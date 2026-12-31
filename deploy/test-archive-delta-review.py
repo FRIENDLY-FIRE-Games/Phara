@@ -10,6 +10,8 @@ from pathlib import Path
 import random
 import shutil
 import struct
+import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -181,5 +183,40 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(m.Invalid):
             with m.open_private_cache(cache):pass
 
+    @unittest.skipUnless(os.name=='posix','POSIX kernel lock and nofollow require actual Linux runner')
+    def test_private_cache_contention_and_lock_nofollow(self):
+        cache=self.root/'cache-lock';cache.mkdir(mode=0o700)
+        lock=cache/'.lock'
+        with m.cache_lock(cache):
+            child="""import fcntl, os, sys
+f = os.open(sys.argv[1], os.O_RDWR | os.O_NOFOLLOW)
+try:
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(0)
+else:
+    sys.exit(1)
+"""
+            result=subprocess.run([sys.executable,'-c',child,str(lock)],timeout=5,check=False)
+            self.assertEqual(result.returncode,0)
+            with self.assertRaises(BlockingIOError):
+                with m.cache_lock(cache):pass
+        with m.cache_lock(cache):pass
+        # Same exact name, wrong mode or extra hardlink must fail.
+        lock.chmod(0o644)
+        with self.assertRaises(m.Invalid):
+            with m.cache_lock(cache):pass
+        lock.chmod(0o600)
+        alias=self.root/'lock-alias';os.link(lock,alias)
+        with self.assertRaises(m.Invalid):
+            with m.cache_lock(cache):pass
+        alias.unlink();lock.unlink()
+        foreign=self.root/'lock-target';foreign.write_bytes(b'untouched');foreign.chmod(0o600)
+        lock.symlink_to(foreign)
+        with self.assertRaises(OSError):
+            with m.cache_lock(cache):pass
+        self.assertEqual(foreign.read_bytes(),b'untouched')
+        lock.unlink()
+        with m.cache_lock(cache):pass
 
 if __name__=='__main__':unittest.main()
