@@ -21,6 +21,8 @@ export class MessageTimeline {
   private scrolled=()=>{if(!this.nearBottom())this.tail=false;this.schedule();this.onScroll();};
   private anchor(){const index=positionAt(this.prefix,this.viewport.scrollTop);return {key:this.keys[index],offset:this.viewport.scrollTop-(this.prefix[index]??0)};}
   private restore(anchor:{key?:string;offset:number}){if(!anchor.key)return;const index=this.keys.indexOf(anchor.key);if(index>=0)this.viewport.scrollTop=Math.max(0,this.prefix[index]+anchor.offset);}
+  captureAnchor(){return {...this.anchor(),pinned:this.tail||this.nearBottom()};}
+  restoreAnchor(anchor:ReturnType<MessageTimeline["captureAnchor"]>){if(anchor.pinned||!anchor.key||!this.keys.includes(anchor.key))return false;this.tail=false;this.restore(anchor);this.paint();this.restore(anchor);this.schedule();return true;}
   private rebuild(){this.prefix=prefixHeights(this.keys,this.heights);}
   nearBottom(){return this.viewport.scrollHeight-this.viewport.clientHeight-this.viewport.scrollTop<80;}
   setItems(items:readonly TimelineItem[],jump=false){

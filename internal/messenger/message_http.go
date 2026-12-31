@@ -78,7 +78,7 @@ func (s Server) messageHistory(w http.ResponseWriter, r *http.Request) {
 		messageError(w, err)
 		return
 	}
-	response(w, http.StatusOK, page)
+	s.writeHistoryPage(w, r, cap, r.PathValue("id"), before, limit, page)
 }
 func (s Server) messageEvents(w http.ResponseWriter, r *http.Request) {
 	cap, ok := s.channelRequest(w, r)
