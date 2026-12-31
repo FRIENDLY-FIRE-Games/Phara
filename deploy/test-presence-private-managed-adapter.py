@@ -23,6 +23,12 @@ class TestAdapter(unittest.TestCase):
         for f in (lambda r:r.update(internal=False),lambda r:r["labels"].update({"com.docker.compose.project":"other"}),lambda r:r["members"].update({"d"*64:{"IPv4Address":"172.30.250.4/29"}}),lambda r:r["members"][APP].update(IPv4Address="172.30.250.4/29")):
             v=copy.deepcopy(NET);f(v)
             with self.assertRaises(a.Refused):a.network_receipt(v,APP,MES,True,"172.30.250.0/29","172.30.250.2")
+    def test_channel_info_uses_same_managed_private_config_in_render_and_recreate(self):
+        path=pathlib.Path(__file__).with_name('presence-private-managed-adapter.py')
+        text=path.read_text();line='env["PHARA_MESSENGER_CHANNEL_INFO_ENABLED"]=self.v.channel_info_setting()'
+        self.assertEqual(text.count(line),2)
+        for start,end in (("def render(","def render_guard("),("def run_plan(","def reanchor_voice(")):
+            self.assertIn(line,text.split(start,1)[1].split(end,1)[0])
     def test_source_hook_pre_stop_and_staged_assets(self):
         root=pathlib.Path(__file__).resolve().parents[1]
         deploy=(root/"deploy/vps.sh").read_text()

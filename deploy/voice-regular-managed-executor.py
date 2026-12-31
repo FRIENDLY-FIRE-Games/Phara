@@ -150,8 +150,23 @@ def check_net(n,sub,internal):
     need(view('network',i,'.Name')==n and view('network',i,'(index .Labels "com.docker.compose.project")')=='phara' and view('network',i,'(index .Labels "com.docker.compose.network")')==n.removeprefix('phara_') and view('network',i,'.Internal') is internal and view('network',i,'.Driver')=='bridge' and view('network',i,'.EnableIPv6') is False,'network-identity')
     items=view('network',i,'.IPAM.Config');need(len(items)==1 and items[0]['Subnet']==sub,'network-subnet')
     return i
+def channel_info_setting():
+    # Only the bounded owned private .messenger.env can supply this flag.
+    raw=smallfile(ROOT/'.messenger.env',0o600);need(len(raw)<=16384,'channel-info-config-size')
+    try:
+        lines=raw.decode('ascii').splitlines()
+    except UnicodeError:raise Refusal('channel-info-config') from None
+    key='PHARA_MESSENGER_CHANNEL_INFO_ENABLED';values=[line[len(key)+1:] for line in lines if line.startswith(key+'=')]
+    need(len(values)<=1 and all(v in ('true','false') for v in values),'channel-info-config')
+    value=values[0] if values else 'false'
+    if value=='true':
+        need(not any(exists(n) for n in ('.schema-maintenance.transition','.schema-maintenance.recovery')),'channel-info-maintenance-off')
+        need(schema_gate().ordinary_pin()=={'workspace':72,'messenger':11},'channel-info-schema-pin')
+        ledger()
+    return value
+
 def compose(release,enabled,*args,source=None):
-    env=dict(DIRECT);env['PHARA_IMAGE']='phara:'+release
+    env=dict(DIRECT);env['PHARA_IMAGE']='phara:'+release;env['PHARA_MESSENGER_CHANNEL_INFO_ENABLED']=channel_info_setting()
     a=['/usr/bin/docker','compose','--project-name','phara','--project-directory',str(ROOT),'--env-file','.env','--env-file','.messenger.env']
     if enabled: a+=['--env-file',str(ENV)]
     base=ROOT if source is None else source

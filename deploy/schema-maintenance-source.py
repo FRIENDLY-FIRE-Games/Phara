@@ -20,7 +20,7 @@ def pin(x):
     need(type(x) is dict and set(x)==set(KINDS) and all(type(n) is int and 1<=n<=1024 for n in x.values()))
     return tuple(x[k] for k in KINDS)
 def source_bytes(stage,name,expected):
-    need(type(name) is str and re.fullmatch(r'(?:cmd/phara/migrations/|internal/messenger/migrations/|internal/visualboard/sql/|internal/auth/|internal/schema71/sql/|internal/schema72/sql/|deploy/schema-guards/)[a-zA-Z0-9_.-]+\.(?:sql|query|json)',name) and hex64(expected))
+    need(type(name) is str and (re.fullmatch(r'(?:cmd/phara/migrations/|internal/messenger/migrations/|internal/visualboard/sql/|internal/auth/|internal/schema71/sql/|internal/schema72/sql/|deploy/schema-guards/)[a-zA-Z0-9_.-]+\.(?:sql|query|json)',name) or re.fullmatch(r'internal/schema11/sql/messenger-(?:catalog11|acl11|quiet-catalog11)\.query',name)) and hex64(expected))
     p=stage/name;s=p.lstat()
     need(p.resolve(strict=True)==p and stat.S_ISREG(s.st_mode) and not p.is_symlink() and 0<s.st_size<=1024*1024)
     raw=p.read_bytes();need(sha(raw)==expected);return raw

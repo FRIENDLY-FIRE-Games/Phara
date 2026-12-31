@@ -71,6 +71,18 @@ def lock():
         need(not os.path.lexists(ROOT/'.archive-delta-transition') and not any(re.fullmatch(r'\.release\.[a-f0-9]{32}',p.name) for p in ROOT.glob('.release.*')) and not any(ROOT.glob('.release-delta.*')),'archive-delta-continuation-required')
         need(not any(os.path.lexists(ROOT/n) for n in (".presence-private.enabled",".presence-private.transition",".presence-private.rollback")),"presence-private-continuation-required")
     except BaseException:os.close(fd);raise
+def require_channel_info_config_off():
+    raw=read(ROOT/'.messenger.env',0o600,16384)
+    key=b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED='
+    values=[line[len(key):] for line in raw.splitlines() if line.startswith(key)]
+    need(len(values)<=1 and all(v==b'false' for v in values),'channel-info-maintenance-off')
+
+def require_channel_info_runtime_off(i):
+    need(HEX.fullmatch(i),'channel-info-container')
+    fmt='{{range .Config.Env}}{{if eq (index (split . "=") 0) "PHARA_MESSENGER_CHANNEL_INFO_ENABLED"}}{{println .}}{{end}}{{end}}'
+    raw=docker('container','inspect','--format',fmt,i)
+    need(raw in (b'',b'\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\n\n'),'channel-info-runtime-off')
+
 def run(args,env=None,data=None,timeout=180):
     e={'PATH':'/usr/bin:/bin','HOME':str(pathlib.Path.home()),'LANG':'C','DOCKER_HOST':'unix:///var/run/docker.sock'}
     if env:e.update(env)
@@ -81,7 +93,7 @@ def run(args,env=None,data=None,timeout=180):
 def docker(*args,**kw):return run(['/usr/bin/docker',*args],**kw)
 def view(kind,ref,expr):return json.loads(docker(kind,'inspect','--format','{{json '+expr+'}}',ref))
 def compose(stage,release,*args):
-    return docker('compose','--project-name','phara','--project-directory',str(ROOT),'--env-file','.env','--env-file','.messenger.env','--file',str(stage/'compose.yaml'),'--file',str(stage/'compose.messenger.yaml'),*args,env={'PHARA_IMAGE':'phara:'+release},timeout=240)
+    return docker('compose','--project-name','phara','--project-directory',str(ROOT),'--env-file','.env','--env-file','.messenger.env','--file',str(stage/'compose.yaml'),'--file',str(stage/'compose.messenger.yaml'),*args,env={'PHARA_IMAGE':'phara:'+release,'PHARA_MESSENGER_CHANNEL_INFO_ENABLED':'false'},timeout=240)
 def shell(stage,release,operation,*args,env=None):
     # Fixed trusted release functions, no caller-supplied shell code.
     commands={
@@ -207,7 +219,7 @@ def execute(stage,target,identity_sha,approval_sha):
     old_helpers,target_helpers=helper_compatibility(stage,source,entry)
     for name,installed in (('backup.py','workspace-backup-common.py'),('messenger-backup.py','workspace-backup-storage.py'),('workspace-local-backup.py','workspace-local-backup.py')):
         need(sha(read(ROOT/'deploy'/installed,limit=1024*1024))==old_helpers[name] and sha(read(stage/'deploy'/name,limit=1024*1024))==target_helpers[name],'prestop-workspace-helper-pin')
-    if entry['oldSchema']=={'workspace':71,'messenger':9} and entry['targetSchema']=={'workspace':72,'messenger':10}:
+    if entry['oldSchema']=={'workspace':71,'messenger':9} and entry['targetSchema']=={'workspace':72,'messenger':10} or m011_pair(entry):
         need(sha(read(ROOT/'deploy/messenger-backup.py',limit=1024*1024))==old_helpers['messenger-backup.py'] and sha(read(ROOT/'deploy/messenger-backup-common.py',limit=1024*1024))==old_helpers['backup.py'],'prestop-messenger-helper-pin')
     need(not os.path.lexists(MARKER) and not os.path.lexists(ROOT/'.schema-maintenance.recovery'),'existing-maintenance')
     need(not any(os.path.lexists(ROOT/n) for n in ('.voice-pilot.enabled','.voice-pilot.transition','.voice-pilot.rollback','.voice-regular.transition','.voice-regular.rollback','.messenger.transition')),'other-maintenance')
@@ -234,6 +246,7 @@ def execute(stage,target,identity_sha,approval_sha):
     else:
         need(m.ids('livekit') is None,'unexpected-voice-sfu')
         messenger=m.current_messenger(old,old_image,False);sfu=None
+    require_channel_info_runtime_off(messenger)
     proof=proof_record(read(PRIVATE/'recovery-proof.json',0o400,32768),old,target)
     stacks=entry['backupStacks']['old'];status={k:status_receipt(stage,old,k,stacks[k],proof['backupImages'][k]) for k in ('workspace','messenger')}
     pair_sha,_=source.verify_pair(status,proof['restored'],plan['oldSchema'],stacks,int(time.time()),proof['captureWindow'])
@@ -262,6 +275,9 @@ def execute(stage,target,identity_sha,approval_sha):
     n=dict(r);n.update(phase='target-schema-verified',targetVerified=True);replace_marker(r,n);r=n
     commit_target_text(stage,target,r,m,source,entry,next_env)
 
+def m011_pair(entry):
+    return entry['oldSchema']=={'workspace':72,'messenger':10} and entry['targetSchema']=={'workspace':72,'messenger':11}
+
 def helper_compatibility(stage,source,entry):
     # This reviewed transition changes only the Workspace wrapper. Common
     # archive implementation and independent Messenger helper must remain exact.
@@ -270,7 +286,7 @@ def helper_compatibility(stage,source,entry):
     need(set(record)=={'format','oldSchema','targetSchema','oldHelpers','targetHelpers','measurement'} and record['format']==1 and record['oldSchema']==entry['oldSchema'] and record['targetSchema']==entry['targetSchema'],'paired-helper-manifest-shape')
     measurement=record['measurement'];quiet_pair=entry['oldSchema']=={'workspace':71,'messenger':9} and entry['targetSchema']=={'workspace':72,'messenger':10}
     keys={'mode','runID','oldRevision','targetRevision','oldPairSHA256','oldRestoreSHA256','targetPairSHA256','targetRestoreSHA256','measuredTargetHelperSHA256'}
-    if quiet_pair:
+    if quiet_pair or m011_pair(entry):
         # A fixture-only generalized source measurement is not this proof.
         keys=(keys-{'measuredTargetHelperSHA256'})|{'measuredTargetHelpers'}
         need(type(measurement) is dict and set(measurement)==keys and measurement['mode']=='normal-registered-pair' and type(measurement['runID']) is int and measurement['runID']>0 and all(type(measurement[k]) is str and HEX.fullmatch(measurement[k]) for k in keys-{'mode','runID','measuredTargetHelpers'}) and measurement['measuredTargetHelpers']==record['targetHelpers'],'normal-paired-measurement-proof-pin')
@@ -280,9 +296,13 @@ def helper_compatibility(stage,source,entry):
     for key,which in (('oldHelpers','old'),('targetHelpers','target')):
         h=record[key];need(type(h) is dict and set(h)==names and all(type(v) is str and HEX.fullmatch(v) for v in h.values()),'individual-helper-pins')
         need(sha(canonical(h))==entry['backupStacks'][which]['workspace'] and sha(canonical({n:h[n] for n in ('backup.py','messenger-backup.py')}))==entry['backupStacks'][which]['messenger'],'helper-stack-manifest-pin')
-    old,target=record['oldHelpers'],record['targetHelpers'];need(old['backup.py']==target['backup.py'] and old['workspace-local-backup.py']!=target['workspace-local-backup.py'],'reviewed-workspace-wrapper-change')
-    if quiet_pair:need(old['messenger-backup.py']!=target['messenger-backup.py'],'reviewed-messenger-helper-change')
-    else:need(old['messenger-backup.py']==target['messenger-backup.py'],'only-reviewed-workspace-wrapper-change')
+    old,target=record['oldHelpers'],record['targetHelpers']
+    if m011_pair(entry):
+        need(old['backup.py']==target['backup.py'] and old['workspace-local-backup.py']==target['workspace-local-backup.py'] and old['messenger-backup.py']!=target['messenger-backup.py'],'reviewed-messenger-only-helper-change')
+    else:
+        need(old['backup.py']==target['backup.py'] and old['workspace-local-backup.py']!=target['workspace-local-backup.py'],'reviewed-workspace-wrapper-change')
+        if quiet_pair:need(old['messenger-backup.py']!=target['messenger-backup.py'],'reviewed-messenger-helper-change')
+        else:need(old['messenger-backup.py']==target['messenger-backup.py'],'only-reviewed-workspace-wrapper-change')
     return old,target
 
 def install_workspace_helper(stage,r,source,entry):
@@ -291,6 +311,9 @@ def install_workspace_helper(stage,r,source,entry):
     verify_workspace_role();verify_ledger(r['plan']['targetSchema']);verify_checks(stage,source,entry['targetChecks'])
     if entry['oldSchema']=={'workspace':71,'messenger':9} and entry['targetSchema']=={'workspace':72,'messenger':10}:
         install_quiet_pair_helpers(stage,old,target);return
+    if m011_pair(entry):
+        need(sha(read(ROOT/'deploy/workspace-local-backup.py',limit=1024*1024))==old['workspace-local-backup.py']==target['workspace-local-backup.py'],'unchanged-workspace-wrapper-pin')
+        install_quiet_pair_helpers(stage,old,target,messenger_only=True);return
     paths={'backup.py':ROOT/'deploy/workspace-backup-common.py','messenger-backup.py':ROOT/'deploy/workspace-backup-storage.py','workspace-local-backup.py':ROOT/'deploy/workspace-local-backup.py'}
     # The independent common/storage files are not changed by this migration.
     for name in ('backup.py','messenger-backup.py'):
@@ -309,10 +332,11 @@ def install_workspace_helper(stage,r,source,entry):
     finally:
         if tmp.exists():tmp.unlink()
 
-def install_quiet_pair_helpers(stage,old,target):
+def install_quiet_pair_helpers(stage,old,target,messenger_only=False):
     # Called only by sticky targetVerified path after both exact ledgers/ACL.
     # On a partial file install only identical target bytes may be resumed.
     pairs={'workspace-local-backup.py':'workspace-local-backup.py','workspace-backup-storage.py':'messenger-backup.py','messenger-backup.py':'messenger-backup.py'}
+    if messenger_only:del pairs['workspace-local-backup.py']
     for name in ('workspace-backup-common.py','messenger-backup-common.py'):
         need(sha(read(ROOT/'deploy'/name,limit=1024*1024))==old['backup.py']==target['backup.py'],'quiet-common-helper-drift')
     for installed_name,source_name in pairs.items():
@@ -343,7 +367,7 @@ def commit_target_text(stage,target,r,m,source,entry,next_env):
     install_workspace_helper(stage,r,source,entry)
     # Only the fully verified target image can start now; never old fallback.
     compose(stage,target,'up','-d','--wait','--wait-timeout','120','--no-deps','--no-build','--pull','never','app','platform','messenger')
-    m.verify_anchors(anchors,target,target_image);i=m.current_messenger(target,target_image,False)
+    m.verify_anchors(anchors,target,target_image);i=m.current_messenger(target,target_image,False);require_channel_info_runtime_off(i)
     expected=voice['messengerMounts'] if voice is not None else r['messengerMounts']
     need([list(x) for x in m.mounts(i)]==expected,'target-messenger-mounts')
     shell(stage,target,'health')
@@ -380,7 +404,7 @@ def finalize(stage,target,identity_sha,post_sha):
     select_workspace(stage);bind_workspace(m);need(WORKSPACE_CONTAINER==r['anchors']['postgres']['id'],'workspace-topology-anchor')
     target_image=plan['targetImage'];m.stored_release(target);image_pin('phara:'+target,target_image)
     verify_workspace_role();verify_ledger(plan['targetSchema']);verify_checks(stage,source,entry['targetChecks'])
-    anchors=m.verify_anchors(r['anchors'],target,target_image);baseline=m.current_messenger(target,target_image,False);shell(stage,target,'health')
+    anchors=m.verify_anchors(r['anchors'],target,target_image);baseline=m.current_messenger(target,target_image,False);require_channel_info_runtime_off(baseline);shell(stage,target,'health')
     proof=proof_record(read(PRIVATE/'postpoint-proof.json',0o400,32768),target,target)
     stacks=entry['backupStacks']['target'];status={k:status_receipt(stage,target,k,stacks[k],proof['backupImages'][k]) for k in ('workspace','messenger')}
     pair_sha,_=source.verify_pair(status,proof['restored'],plan['targetSchema'],stacks,int(time.time()),proof['captureWindow'])
@@ -395,7 +419,7 @@ def finalize(stage,target,identity_sha,post_sha):
         m.expected_messenger_mounts(baseline,voice,False)
         try:
             docker('container','start',sfu);time.sleep(3);need(m.sfu_check(v)==sfu,'sfu-restart-drift')
-            m.recreate(target,True);i=m.current_messenger(target,target_image,True);m.expected_messenger_mounts(i,voice,True)
+            m.recreate(target,True);i=m.current_messenger(target,target_image,True);require_channel_info_runtime_off(i);m.expected_messenger_mounts(i,voice,True)
             m.private_config(i,sfu,v);m.local_health(i,v['PHARA_REGULAR_VOICE_CONTROL_IP']);time.sleep(7);m.local_health(i,v['PHARA_REGULAR_VOICE_CONTROL_IP'])
             need(m.verify_anchors(r['anchors'],target,target_image)==anchors,'target-anchor-drift');m.site_health(v)
             record={'release':target,'image':target_image,'anchors':anchors,'messenger':baseline,'messengerMounts':voice['messengerMounts'],'schema':plan['targetSchema']}
@@ -408,7 +432,7 @@ def finalize(stage,target,identity_sha,post_sha):
             # original sole schema-specific transition.
             if m.markers()==['transition'] and m.smallfile(m.marker('transition'),0o600)==m.canonical(known):
                 m.exact_sfu(sfu);m.halt(sfu,'livekit');m.recreate(target,False)
-                i=m.current_messenger(target,target_image,False);m.expected_messenger_mounts(i,voice,False);m.verify_anchors(r['anchors'],target,target_image);shell(stage,target,'health')
+                i=m.current_messenger(target,target_image,False);require_channel_info_runtime_off(i);m.expected_messenger_mounts(i,voice,False);m.verify_anchors(r['anchors'],target,target_image);shell(stage,target,'health')
             raise Refused('target-voice-continuation-refused')
     else:
         need(not m.markers() and m.ids('livekit') is None,'unexpected-voice-mode')
@@ -419,6 +443,7 @@ def main():
     stage=pathlib.Path(sys.argv[2]);need(stage.parent==ROOT and re.fullmatch(r'\.release\.[A-Za-z0-9]+',stage.name),'exact-stage')
     directory(ROOT);directory(stage,0o700);directory(PRIVATE,0o700);lock()
     try:
+        require_channel_info_config_off()
         if sys.argv[1]=='--execute':execute(stage,*sys.argv[3:])
         elif sys.argv[1]=='--recover-target':recover_target(stage,*sys.argv[3:])
         else:finalize(stage,*sys.argv[3:])

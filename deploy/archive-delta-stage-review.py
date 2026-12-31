@@ -44,7 +44,7 @@ deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-bac
 deploy/archive-delta-review.py deploy/archive-delta-stage-review.py'''.split())
 MIGRATION = re.compile(r'(?:cmd/phara/migrations/|internal/messenger/migrations/)[0-9]{3}_[a-zA-Z0-9_]+\.sql')
 GUARD = re.compile(r'deploy/schema-guards/[a-zA-Z0-9_.-]+\.(?:sql|json)')
-QUERY = re.compile(r'internal/schema(?:71|72)/sql/[a-zA-Z0-9_-]+\.query')
+QUERY = re.compile(r'(?:internal/schema(?:71|72)/sql/[a-zA-Z0-9_-]+|internal/schema11/sql/messenger-(?:catalog11|acl11|quiet-catalog11))\.query')
 
 
 class Invalid(Exception):pass

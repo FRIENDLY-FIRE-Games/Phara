@@ -96,12 +96,12 @@ case $1 in
  exec)
    case ${5:-} in
      postgres|workspace-postgres) db=phara; role=phara; table=phara_schema_migrations; version=72; ledger=${MOCK_WORKSPACE_LEDGER:-exact};;
-     messenger-postgres) db=messenger; role=phara_messenger_bootstrap; table=messenger_schema_migrations; version=10; ledger=${MOCK_MESSENGER_LEDGER:-exact};;
+     messenger-postgres) db=messenger; role=phara_messenger_bootstrap; table=messenger_schema_migrations; version=11; ledger=${MOCK_MESSENGER_LEDGER:-exact};;
      *) exit 1;;
    esac
    query="SELECT current_database()='$db' AND current_user='$role' AND session_user='$role' AND (SELECT array_agg(version ORDER BY version)=ARRAY(SELECT generate_series(1,$version)) FROM public.$table)"
    [[ $# == 18 && "$*" == "exec -T -e PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000 $5 psql -X -w -q -At -v ON_ERROR_STOP=1 -U $role -d $db -c $query" && ${!#} == "$query" ]] || exit 1
-   case "$ledger" in exact) echo t;; old|partial|future) echo f;; missing|unreadable) exit 1;; extra) printf 't\nunexpected\n';; *) exit 1;; esac;;
+   case "$ledger" in exact) echo t;; old|partial|future|live10) echo f;; missing|unreadable) exit 1;; extra) printf 't\nunexpected\n';; *) exit 1;; esac;;
  stop) :;;
  *) echo "Unexpected synthetic Docker operation: $1" >&2;exit 1;;
 esac
@@ -302,6 +302,25 @@ if MOCK_HTTP_FAIL=1 bash deploy/messenger-vps.sh enable; then exit 1; fi
 [[ ! -e .messenger.enabled && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile" ]]
 bash deploy/messenger-vps.sh enable
 [[ $(<.messenger.enabled) == text-v1 && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile.messenger" ]]
+# Channel Info uses one private literal, not inherited or .env configuration.
+: > "$MOCK_LOG"
+(PHARA_MESSENGER_CHANNEL_INFO_ENABLED=true;export PHARA_MESSENGER_CHANNEL_INFO_ENABLED;messenger_compose_setup;[[ $PHARA_MESSENGER_CHANNEL_INFO_ENABLED == false ]])
+[[ ! -s $MOCK_LOG ]]
+for value in TRUE '' 1;do
+  printf 'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=%s\n' "$value" >> .messenger.env
+  : > "$MOCK_LOG";if (messenger_compose_setup);then exit 1;fi;[[ ! -s $MOCK_LOG ]]
+  sed -i '/^PHARA_MESSENGER_CHANNEL_INFO_ENABLED=/d' .messenger.env
+done
+printf 'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=true\n' >> .messenger.env
+for ledger in live10 partial future unreadable extra;do
+  : > "$MOCK_LOG";if (export MOCK_MESSENGER_LEDGER="$ledger";messenger_compose_setup);then exit 1;fi
+  grep -q 'exec .*generate_series(1,11)' "$MOCK_LOG";! grep -Eq 'stop |up |run ' "$MOCK_LOG"
+done
+for marker in .schema-maintenance.transition .schema-maintenance.recovery;do
+  touch "$marker";: > "$MOCK_LOG";if (messenger_compose_setup);then exit 1;fi;[[ ! -s $MOCK_LOG ]];rm -- "$marker"
+done
+: > "$MOCK_LOG";(messenger_compose_setup;[[ $PHARA_MESSENGER_CHANNEL_INFO_ENABLED == true ]]);grep -q 'exec .*generate_series(1,11)' "$MOCK_LOG";! grep -Eq 'stop |up |run ' "$MOCK_LOG"
+sed -i '/^PHARA_MESSENGER_CHANNEL_INFO_ENABLED=/d' .messenger.env
 # The exact same pre-stop refusal protects all three enabled writers, after
 # existing scope verification and before backup status or the ordinary migrator.
 for ledger in old partial future missing unreadable extra; do
@@ -309,17 +328,18 @@ for ledger in old partial future missing unreadable extra; do
   if MOCK_WORKSPACE_LEDGER="$ledger" bash "enabled-workspace-$ledger/deploy/vps.sh" "$root/enabled-workspace-$ledger" "$sha2"; then exit 1;fi
   grep -q 'run .*migrate scope' "$MOCK_LOG"
   grep -q 'exec .*generate_series(1,72)' "$MOCK_LOG"
-  ! grep -Eq 'generate_series\(1,10\)|run .*messenger.*backup status|stop app|up .*app|run .* -T migrate$|run .*messenger-migrate|PHARA_(WORKSPACE|MESSENGER)_M[0-9]+_APPROVAL' "$MOCK_LOG"
+  ! grep -Eq 'generate_series\(1,11\)|run .*messenger.*backup status|stop app|up .*app|run .* -T migrate$|run .*messenger-migrate|PHARA_(WORKSPACE|MESSENGER)_M[0-9]+_APPROVAL' "$MOCK_LOG"
   [[ $(<.messenger.release) == "phara:$sha1" ]]
 done
 # The exact new Messenger ledger is an independent pre-stop gate. Workspace
 # passes first; no backup status, old/new writers or approval pins follow a refusal.
-for ledger in old partial future missing unreadable extra; do
+# live10 explicitly models the currently deployed complete old ledger.
+for ledger in live10 old partial future missing unreadable extra; do
   : > "$MOCK_LOG"; stage "enabled-messenger-$ledger"
   if MOCK_MESSENGER_LEDGER="$ledger" bash "enabled-messenger-$ledger/deploy/vps.sh" "$root/enabled-messenger-$ledger" "$sha2"; then exit 1;fi
   grep -q 'run .*migrate scope' "$MOCK_LOG"
   grep -q 'exec .*generate_series(1,72)' "$MOCK_LOG"
-  grep -q 'exec .*generate_series(1,10)' "$MOCK_LOG"
+  grep -q 'exec .*generate_series(1,11)' "$MOCK_LOG"
   ! grep -Eq 'run .*messenger.*backup status|stop app|up .*app|run .* -T migrate$|run .*messenger-migrate|PHARA_(WORKSPACE|MESSENGER)_M[0-9]+_APPROVAL' "$MOCK_LOG"
   [[ $(<.messenger.release) == "phara:$sha1" ]]
 done
@@ -386,7 +406,7 @@ verified=lines.index('verified-image-stage')
 status=next(i for i,s in enumerate(lines) if 'run ' in s and 'messenger-backup status' in s)
 stop=next(i for i,s in enumerate(lines) if 'stop app platform messenger' in s)
 workspace=next(i for i,s in enumerate(lines) if 'exec -T -e PGOPTIONS=' in s and 'generate_series(1,72)' in s)
-messenger=next(i for i,s in enumerate(lines) if 'exec -T -e PGOPTIONS=' in s and 'generate_series(1,10)' in s)
+messenger=next(i for i,s in enumerate(lines) if 'exec -T -e PGOPTIONS=' in s and 'generate_series(1,11)' in s)
 ordinary=next(i for i,s in enumerate(lines) if s.endswith('run --rm --no-deps -T migrate'))
 assert verified < workspace < messenger < status < stop < ordinary
 import re

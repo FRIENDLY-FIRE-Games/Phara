@@ -18,7 +18,7 @@ class ManagedExecutor(unittest.TestCase):
         m.CONFIG=self.root/'config.json';m.CONFIG.write_bytes(b'{}')
         for d in (self.root,m.STAGE):
             for name in ('compose.yaml','compose.messenger.yaml'):(d/name).write_bytes((str(d)+name).encode())
-        self.old={'release':'a'*64,'image':'sha256:'+'b'*64,'messenger':'9'*64,'messengerMounts':[],'schema':{'workspace':72,'messenger':10},
+        self.old={'release':'a'*64,'image':'sha256:'+'b'*64,'messenger':'9'*64,'messengerMounts':[],'schema':{'workspace':72,'messenger':11},
                   'anchors':{s:{'id':str(i)*64,'image':'sha256:'+'a'*64,'mounts':[],'networks':['phara_default'],'ports':{}} for i,s in enumerate(m.OTHER,1)}}
         self.release='c'*64;self.image='sha256:'+'d'*64;self.sfu='7'*64;self.current='8'*64;self.baseline='6'*64
         self.v={'PHARA_REGULAR_VOICE_CONTROL_IP':'172.29.244.2'}
@@ -52,6 +52,28 @@ class ManagedExecutor(unittest.TestCase):
     def drain(self):m.drain(self.release,'https://fixture.invalid')
     def commit_files(self):
         for name in ('compose.yaml','compose.messenger.yaml'):(self.root/name).write_bytes((m.STAGE/name).read_bytes())
+    def test_channel_info_private_literal_and_exact_enable_boundary(self):
+        p=self.root/'.messenger.env'
+        def write(raw):p.write_bytes(raw);p.chmod(0o600)
+        write(b'PHARA_PLATFORM_SCOPE=fixture\n')
+        with patch.dict(os.environ,{'PHARA_MESSENGER_CHANNEL_INFO_ENABLED':'true'}):self.assertEqual(m.channel_info_setting(),'false')
+        self.assertNotIn('ledger',self.trace())
+        write(b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\n');self.assertEqual(m.channel_info_setting(),'false')
+        for raw in (b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=TRUE\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=true\nPHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\n'):
+            write(raw)
+            with self.assertRaisesRegex(m.Refusal,'channel-info-config'):m.channel_info_setting()
+        write(b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=true\n')
+        for marker in ('.schema-maintenance.transition','.schema-maintenance.recovery'):
+            q=self.root/marker;q.write_bytes(b'fixture')
+            with self.assertRaisesRegex(m.Refusal,'channel-info-maintenance-off'):m.channel_info_setting()
+            q.unlink()
+        with patch.object(m,'schema_gate') as gate:
+            gate.return_value.ordinary_pin.return_value={'workspace':72,'messenger':10}
+            with self.assertRaisesRegex(m.Refusal,'channel-info-schema-pin'):m.channel_info_setting()
+        with patch.object(m,'ledger',side_effect=m.Refusal('schema-drift')):
+            with self.assertRaisesRegex(m.Refusal,'schema-drift'):m.channel_info_setting()
+        self.assertEqual(m.channel_info_setting(),'true');self.assertIn('ledger',self.trace())
+
     def test_same_release_verification_only_requires_exact_commit_and_health(self):
         with self.assertRaisesRegex(m.Refusal,'same-release'):m.check_current(self.old['release'],'https://fixture.invalid')
         with self.assertRaisesRegex(m.Refusal,'different-release'):m.verify_current(self.release,'https://fixture.invalid')
@@ -81,7 +103,7 @@ class ManagedExecutor(unittest.TestCase):
         self.assertNotIn('halt',self.trace())
     def test_old_or_partial_schema_marker_refuses_before_mutation(self):
         enabled=m.marker('enabled')
-        for pin in ({'workspace':71,'messenger':9},{'workspace':72,'messenger':9},{'workspace':71,'messenger':10},{'workspace':73,'messenger':10}):
+        for pin in ({'workspace':72,'messenger':10},{'workspace':72,'messenger':12},{'workspace':71,'messenger':9},{'workspace':72,'messenger':9},{'workspace':71,'messenger':10},{'workspace':73,'messenger':10}):
             with self.subTest(pin=pin):
                 raw=m.canonical(dict(self.old,schema=pin));enabled.write_bytes(raw);self.log.clear()
                 with self.assertRaisesRegex(m.Refusal,'numbered-schema-maintenance-required'):self.drain()

@@ -124,7 +124,9 @@ func (s *Service) readDocument(w http.ResponseWriter, r *http.Request, accountID
 	}
 	var result documentDetail
 	ctx := r.Context()
-	err = s.withLibraryRole(ctx, accountID, spaceID, false, func(tx pgx.Tx, role string) error {
+	var role string
+	err = s.withLibraryRole(ctx, accountID, spaceID, false, func(tx pgx.Tx, currentRole string) error {
+		role = currentRole
 		var err error
 		result, err = documentState(ctx, tx, id, spaceID, accountID, role)
 		if err != nil || r.Method == http.MethodHead {
@@ -136,7 +138,7 @@ func (s *Service) readDocument(w http.ResponseWriter, r *http.Request, accountID
 		libraryError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, result)
+	respondAuthorizedDocumentPage(w, r, accountID, spaceID, role, result)
 }
 
 func documentState(ctx context.Context, tx pgx.Tx, id, spaceID, accountID int64, role string) (documentDetail, error) {

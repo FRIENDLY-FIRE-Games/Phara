@@ -9,14 +9,17 @@ cleanup(){ [[ "$work" == "$tmpbase"/phara-platform-owner-transition.* && -d "$wo
 trap cleanup EXIT
 mkdir -p "$work/active/deploy" "$work/stage/deploy"
 old=08f46346282dd5775abf5ee5c53fbf76932396dd754988551f9e882afdda5850
+# Historical owner separation admits only this exact already reviewed pair.
+# Current normal Compose can evolve independently and must not broaden that guard.
+target=d6e89616dfa0a636ecb3f3c98abec1e58069f61de06c8124655a877c36468b12
 for file in compose.yaml deploy/Caddyfile.messenger deploy/provision-messenger.sh; do
   cp "$repo/$file" "$work/active/$file";cp "$repo/$file" "$work/stage/$file"
 done
 for file in compose.messenger.yaml deploy/provision-platform.sh; do
   git -C "$repo" show "$old:$file" > "$work/active/$file"
-  cp "$repo/$file" "$work/stage/$file"
+  git -C "$repo" show "$target:$file" > "$work/stage/$file"
 done
-cp "$repo/deploy/verify-platform.sh" "$work/stage/deploy/verify-platform.sh"
+git -C "$repo" show "$target:deploy/verify-platform.sh" > "$work/stage/deploy/verify-platform.sh"
 # Source the actual gate, mock only its external Compose and lock operations.
 source "$repo/deploy/messenger-vps.sh"
 flock(){ [[ $# == 2 && $1 == -n && $2 == 9 ]]; }
@@ -40,7 +43,15 @@ git -C "$repo" show "$old:deploy/provision-platform.sh" | cmp -s - deploy/provis
 printf '\n# changed\n' >> "$work/stage/deploy/verify-platform.sh"
 if (messenger_check_files "$work/stage"); then exit 1;fi
 [[ ! -s "$work/log" && ! -e deploy/verify-platform.sh ]]
-cp "$repo/deploy/verify-platform.sh" "$work/stage/deploy/verify-platform.sh"
+git -C "$repo" show "$target:deploy/verify-platform.sh" > "$work/stage/deploy/verify-platform.sh"
+# The current later default-off configuration is NOT the old owner's reviewed
+# provisioning pair. It must refuse before runtime verification on legacy active.
+cp "$repo/compose.messenger.yaml" "$work/stage/compose.messenger.yaml"
+if ! cmp -s "$repo/compose.messenger.yaml" <(git -C "$repo" show "$target:compose.messenger.yaml"); then
+  if (messenger_check_files "$work/stage"); then exit 1;fi
+  [[ ! -s "$work/log" && ! -e deploy/verify-platform.sh ]]
+fi
+git -C "$repo" show "$target:compose.messenger.yaml" > "$work/stage/compose.messenger.yaml"
 # Active Compose mismatch cannot use the exact legacy transition.
 printf '\n# changed\n' >> compose.messenger.yaml
 if (messenger_check_files "$work/stage"); then exit 1;fi

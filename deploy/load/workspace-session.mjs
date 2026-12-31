@@ -207,6 +207,18 @@ try{
  await doc.waitForFunction(()=>window.__warmEditor===document.querySelector("#document-editor .tiptap"));
  await doc.route(detailURL,r=>r.fulfill({status:403,contentType:"application/json",body:'{"error":"space"}'}));
  const denied=doc.waitForResponse(r=>r.url()===detailURL&&r.status()===403);await triggerWarm(doc,denied);await doc.locator("#spaces-directory:not([hidden])").waitFor();assert.equal(await doc.locator("#account").isVisible(),true);assert.equal(await doc.locator("#document-editor .tiptap").count(),0);assert.equal(await doc.locator("#space-select").inputValue(),"");await warmDoc.close();
+ // Published manual reader: seeded document 4 is manual/current version;
+ // the existing editor test above deliberately uses collaborative document 5.
+ const readerDocCtx=await context(reader),readerDoc=await readerDocCtx.newPage();readerDoc.setDefaultTimeout(20000);
+ const publishedURL=origin+"/api/spaces/1/documents/4";
+ const readerFirst=readerDoc.waitForResponse(r=>r.url()===publishedURL&&r.status()===200&&r.request().headers()["x-phara-document-page-cache"]==="1");
+ await open(readerDoc,origin+"/?space=1&document=4");const publishedFirst=await readerFirst;
+ const publishedTag=(await publishedFirst.allHeaders()).etag;assert.match(publishedTag,/^"phara-document-page-v1-[0-9a-f]{64}"$/);
+ await readerDoc.locator("#document-editor .tiptap").waitFor();await readerDoc.evaluate(()=>{window.__publishedReaderView=document.querySelector("#document-editor .tiptap");});
+ const readerMatch=readerDoc.waitForResponse(r=>r.url()===publishedURL&&r.status()===304&&r.request().headers()["if-none-match"]===publishedTag);
+ await triggerWarm(readerDoc,readerMatch);const publishedMatch=await readerMatch;assert.equal((await publishedMatch.allHeaders()).etag,publishedTag);assert.equal((await publishedMatch.allHeaders())["cache-control"],"no-store");
+ assert.equal(await readerDoc.evaluate(()=>window.__publishedReaderView===document.querySelector("#document-editor .tiptap")),true);
+ await readerDocCtx.close();console.log("PASS actual published manual reader conditional body, unchanged mounted view");
  // Session revoked while an old authorized-space response is still pending.
  const pendingCtx=await context(editor),pendingPage=await pendingCtx.newPage();await open(pendingPage);await pendingPage.locator('button[data-view="tasks"]').click();await pendingPage.locator('[data-task-layout="table"]').click();await pendingPage.locator("#task-table").waitFor();await saved(pendingPage,"table");
  let releaseOld,enterOld,finishOld;const oldHold=new Promise(r=>releaseOld=r),oldStarted=new Promise(r=>enterOld=r),oldDone=new Promise(r=>finishOld=r);await pendingPage.route(detailURL,async r=>{enterOld();await oldHold;await r.continue().catch(()=>{});finishOld();});
@@ -240,7 +252,7 @@ try{
  await triggerWarm(folderPage,folderStarted);
  const stable=()=>folderPage.evaluate(({stableSelector,stableID})=>{const f=window.__warmList;return f.row===document.querySelector(stableSelector)&&f.quick===document.querySelector(`#overview-entries button[data-document-id="${stableID}"]`)&&document.activeElement===f.row&&(f.scroll?.scrollTop??0)===f.scrollTop;},{stableSelector,stableID});
  assert.equal(await stable(),true,"already authorized focused row stays mounted while delayed response is pending");
- const folderResponse=folderPage.waitForResponse(r=>r.url()===folderURL&&r.status()===200),treeAfterFolder=folderPage.waitForResponse(r=>new URL(r.url()).pathname===folderTreePath&&new URL(r.url()).searchParams.get("kind")==="root"&&r.status()===200);releaseFolder();await folderResponse;await treeAfterFolder;await folderPage.unroute(folderURL);assert.equal(await stable(),true,"unchanged fresh folder response keeps DOM/focus/scroll");
+ const folderResponse=folderPage.waitForResponse(r=>r.url()===folderURL&&r.status()===304&&r.request().headers()["x-phara-folder-page-cache"]==="1"),treeAfterFolder=folderPage.waitForResponse(r=>new URL(r.url()).pathname===folderTreePath&&new URL(r.url()).searchParams.get("kind")==="root"&&r.status()===200);releaseFolder();const sameFolder=await folderResponse;assert.match((await sameFolder.allHeaders()).etag,/^"phara-folder-page-v1-[0-9a-f]{64}"$/);assert.equal((await sameFolder.allHeaders())["cache-control"],"no-store");assert.equal(sameFolder.request().headers()["if-none-match"],(await sameFolder.allHeaders()).etag);await treeAfterFolder;await folderPage.unroute(folderURL);assert.equal(await stable(),true,"unchanged fresh folder response keeps DOM/focus/scroll");
  // Move only the newly created synthetic child, not seeded data. The real
  // authorized folder response must remove the old row, while retained rows stay.
  const moved=await folderCtx.request.put(origin+folderTreePath+"/move",{headers:{Origin:origin},data:{node:{kind:"folder",id:temporaryFolder},parent:{kind:"root",id:0},expectedParent:{kind:"folder",id:1}}});assert.equal(moved.status(),200);
@@ -252,7 +264,7 @@ try{
  // Re-enter only via a fresh verified route, then deliver an old folder proof
  // after a newer revoked-space response clears private UI. It cannot remount.
  await openFixtureFolder();let lateStart,lateCapture,lateFail,lateRelease,lateFinish;const lateStarted=new Promise(r=>lateStart=r),lateCaptured=new Promise((r,j)=>{lateCapture=r;lateFail=j;}),lateHold=new Promise(r=>lateRelease=r),lateDone=new Promise(r=>lateFinish=r);
- await folderPage.route(folderURL,async route=>{lateStart();try{const response=await route.fetch({timeout:15000});assert.equal(response.status(),200);lateCapture();await lateHold;await route.fulfill({response});}catch{lateFail(Error("old authorized folder fixture capture failed"));await lateHold;await route.abort().catch(()=>{});}finally{lateFinish();}});
+ await folderPage.route(folderURL,async route=>{lateStart();try{const response=await route.fetch({timeout:15000});assert.ok([200,304].includes(response.status()));lateCapture();await lateHold;await route.fulfill({response});}catch{lateFail(Error("old authorized folder fixture capture failed"));await lateHold;await route.abort().catch(()=>{});}finally{lateFinish();}});
  await triggerWarm(folderPage,lateStarted);await lateCaptured;await folderPage.route(detailURL,r=>r.fulfill({status:403,contentType:"application/json",body:'{"error":"space"}'}));const newerDenial=folderPage.waitForResponse(r=>r.url()===detailURL&&r.status()===403);await triggerWarm(folderPage,newerDenial);await folderPage.locator("#spaces-directory:not([hidden])").waitFor();lateRelease();await lateDone;assert.equal(await folderPage.locator("#workspace-documents button,#overview-entries button").count(),0);await folderCtx.close();
  console.log("PASS warm mounted folder retains focused DOM/scroll, real moved row removed, 403 and stale response clear scope");
 

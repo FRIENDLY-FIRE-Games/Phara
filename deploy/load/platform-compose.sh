@@ -70,7 +70,7 @@ export PHARA_PLATFORM_SCOPE="$("${base[@]}" run --rm --no-deps --entrypoint /usr
 "${overlay[@]}" config -q
 # Explicit once-only migration in this newly provisioned disposable project.
 "${overlay[@]}" up -d --wait --wait-timeout 90 messenger-postgres
-"${overlay[@]}" run --rm --no-deps -e PHARA_MESSENGER_M010_APPROVAL=548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec messenger-migrate
+"${overlay[@]}" run --rm --no-deps -e PHARA_MESSENGER_M010_APPROVAL=548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec -e PHARA_MESSENGER_M011_APPROVAL=7ec3c13c692eea579dc85d47ed715b7b79893502ced8cbfde7efe5c1ee640882 messenger-migrate
 "${overlay[@]}" up -d --wait --wait-timeout 90
 timeout --signal=TERM --kill-after=5s 45s bash deploy/load/messenger-attachment-volume-preflight.sh
 origin=http://127.0.0.1:19081
