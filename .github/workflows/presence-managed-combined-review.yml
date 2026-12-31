@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/presence-managed-combined-review.yml'
       - 'deploy/load/presence-managed-combined-hosted-review.py'
+      - 'cmd/phara-messenger/main.go'
+      - 'cmd/phara-messenger/startup_lifetime_test.go'
 permissions:
   contents: read
 concurrency:
