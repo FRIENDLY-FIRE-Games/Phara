@@ -4,7 +4,7 @@ set -Eeuo pipefail
 [[ $# == 0 && ${PHARA_PRESENCE_M071_SYNTHETIC_RUN:-} == 1 && ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == Linux && $(uname -m) == x86_64 ]]
 [[ -z ${DOCKER_HOST:-} || $DOCKER_HOST == unix:///var/run/docker.sock ]]
 [[ -z ${DOCKER_CONTEXT:-} || $DOCKER_CONTEXT == default ]]
-[[ $(docker context inspect default --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock ]]
+[[ $(docker context show) == default && $(docker context inspect default --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock ]]
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
 revision=$(git -C "$repo" rev-parse HEAD)
 [[ $revision =~ ^[a-f0-9]{64}$ && $revision == "${PHARA_PRESENCE_M071_EXPECTED_SHA:-}" ]]
@@ -33,7 +33,11 @@ cleanup(){
     if [[ $(docker network inspect -f "{{index .Labels \"$key\"}}" "$n" 2>/dev/null || true) == "$nonce" ]]; then docker network rm "$n" >/dev/null || rc=1; fi
   done
   [[ $scratch == "$scratchroot/$prefix."* ]] && { rm -f -- "$scratch/presence.test"; rmdir -- "$scratch" || rc=1; }
-  [[ -z $(docker ps -aq --filter "label=$label") && -z $(docker network ls -q --filter "label=$label") ]] || rc=1
+  local containers networks
+  containers=$(docker ps -aq --filter "label=$label") || rc=1
+  networks=$(docker network ls -q --filter "label=$label") || rc=1
+  [[ -z $containers && -z $networks ]] || rc=1
+  if [[ $rc == 0 ]]; then echo "PASS exact labelled fixture cleanup"; fi
   exit "$rc"
 }
 trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -56,21 +60,23 @@ start_pg() {
   local name=$1 net=$2 alias=$3 bootstrap=$4
   docker run -d --name "$name" --label "$label" --pull never --network "$net" --network-alias "$alias" --user 999:999 --cap-drop ALL --security-opt no-new-privileges --memory 768m --memory-swap 768m --pids-limit 128 \
     --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=536870912,uid=999,gid=999,mode=0700 --tmpfs /var/run/postgresql:rw,nosuid,nodev,size=16777216,uid=999,gid=999,mode=0750 \
-    -e POSTGRES_DB=postgres -e "POSTGRES_USER=$bootstrap" -e POSTGRES_PASSWORD=fixture "$pg_image" >/dev/null
+    -e POSTGRES_DB=postgres -e "POSTGRES_USER=$bootstrap" -e POSTGRES_PASSWORD=fixture-bootstrap "$pg_image" >/dev/null
   guard "$name"
-  [[ $(docker inspect -f '{{len .NetworkSettings.Networks}}' "$name") == 1 ]]
+  [[ $(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{println $n}}{{end}}' "$name") == "$net" ]]
   for _ in $(seq 1 40); do
     if docker exec "$name" pg_isready -h 127.0.0.1 -U "$bootstrap" -d postgres >/dev/null 2>&1; then break; fi; sleep .5
   done
   docker exec "$name" pg_isready -h 127.0.0.1 -U "$bootstrap" -d postgres >/dev/null
-  if docker exec "$name" cat /proc/net/route | grep -Eq '^[^[:space:]]+[[:space:]]+00000000[[:space:]]'; then return 1; fi
+  local routes
+  routes=$(docker exec "$name" cat /proc/net/route)
+  if grep -Eq '^[^[:space:]]+[[:space:]]+00000000[[:space:]]' <<<"$routes"; then return 1; fi
 }
 start_pg "$owner" "$ownnet" owner-postgres phara_cluster_admin
 start_pg "$msg" "$msgnet" messenger-postgres phara_messenger_bootstrap
 sql() { docker exec "$1" psql -Xq -v ON_ERROR_STOP=1 -U "$2" -d "$3" -c "$4"; }
 sql "$owner" phara_cluster_admin postgres "CREATE ROLE phara LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'fixture'"
 sql "$owner" phara_cluster_admin postgres 'CREATE DATABASE phara OWNER phara'
-sql "$msg" phara_messenger_bootstrap postgres "CREATE ROLE phara_messenger LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'fixture'"
+sql "$msg" phara_messenger_bootstrap postgres "CREATE ROLE phara_messenger LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD 'fixture'"
 sql "$msg" phara_messenger_bootstrap postgres 'CREATE DATABASE messenger OWNER phara_messenger_bootstrap'
 sql "$msg" phara_messenger_bootstrap postgres 'REVOKE ALL ON DATABASE messenger FROM PUBLIC; GRANT CONNECT ON DATABASE messenger TO phara_messenger'
 sql "$msg" phara_messenger_bootstrap messenger 'REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT USAGE,CREATE ON SCHEMA public TO phara_messenger'
@@ -82,9 +88,10 @@ docker create --name "$runner" --label "$label" --pull never --network "$ownnet"
   --entrypoint /fixture/presence.test "$go_image" -test.v -test.run '^TestPresenceM071PrivateTransport$' -test.timeout 100s >/dev/null
 docker network connect "$msgnet" "$runner"
 guard "$runner"
-[[ $(docker inspect -f '{{len .NetworkSettings.Networks}}' "$runner") == 2 ]]
+[[ $(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{println $n}}{{end}}' "$runner") == "$(printf '%s\n' "$msgnet" "$ownnet")" ]]
 docker start -a "$runner"
 [[ $(docker inspect -f '{{.State.ExitCode}}' "$runner") == 0 ]]
+[[ $(docker exec "$msg" psql -XAtq -v ON_ERROR_STOP=1 -U phara_messenger -d messenger -c "SELECT NOT rolinherit AND NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE member=pg_roles.oid OR roleid=pg_roles.oid) FROM pg_roles WHERE rolname=current_user") == t ]]
 acl=$(docker exec -i "$msg" psql -XAtq -v ON_ERROR_STOP=1 -U phara_messenger -d messenger <"$repo/internal/schema71/sql/messenger-nine-acl.query")
 [[ $acl == t ]]
 catalog=$(docker exec -i "$msg" psql -XAtq -v ON_ERROR_STOP=1 -U phara_messenger -d messenger <"$repo/internal/schema71/sql/messenger-nine-catalog.query")

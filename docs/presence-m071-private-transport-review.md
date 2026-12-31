@@ -30,8 +30,7 @@ presence refresh or imply that unavailable status means offline.
 
 ## One actual synthetic gate required
 
-Use a fresh GitHub-hosted Linux x86_64 runner only. This branch is source-only,
-no workflow trigger provided or authorized. Stage the two exact public Go/PG
+Use a fresh GitHub-hosted Linux x86_64 runner only. The dedicated workflow .github/workflows/presence-m071-transport-review.yml may run on the exact review branch push or manual event only; it is not an ordinary PR/main gate and must not be merged as-is. No run has been authorized by this source. Stage the two exact public Go/PG
 image pins in deploy/load/presence-m071-transport-review.sh and verify their
 RepoDigests and platform. Warm dependencies using the exact reviewed go.sum
 and pinned Go image as normal existing isolated fixture preparation; no private
