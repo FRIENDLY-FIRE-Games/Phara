@@ -95,6 +95,28 @@ class BackupTest(unittest.TestCase):
                 m.restore(store,SCOPE,point,KEY)
             query.assert_not_called();command.assert_not_called()
 
+    def test_authenticated_future_schema_is_refused_before_any_restore_io(self):
+        point='20261226T120000Z-0123456789ab';store=Store()
+        base={'format':m.FORMAT,'service':m.SERVICE,'serverScope':SCOPE,'point':point,
+              'postgresMajor':17,'size':16,'sha256':'a'*64}
+        for schema in (7,8,9):
+            record={**base,'schema':schema};record['authTag']=m.marker_tag(record,KEY)
+            store.objects[store.uri(point,m.common.MARKER_SUFFIX)]=m.common.json_bytes(record)
+            self.assertEqual(m.marker_record(store,point,SCOPE,KEY),record)
+            value={**info(), 'schema':schema}
+            if schema>=8:value['counts'].update({t:0 for t in m.ATTACHMENT_COUNTS})
+            if schema>=9:value['counts'].update({t:0 for t in m.IMAGE_COUNTS})
+            self.assertEqual(m.metadata(value,SCOPE),value)
+            self.assertTrue(m.meta_expression(schema))
+        for schema in (6,10,999,True):
+            record={**base,'schema':schema};record['authTag']=m.marker_tag(record,KEY)
+            store.objects[store.uri(point,m.common.MARKER_SUFFIX)]=m.common.json_bytes(record)
+            with patch.dict(os.environ,{'PHARA_MESSENGER_RESTORE_PROJECT':'phara-messenger-restore-abcdef'},clear=True),patch.object(m,'query') as query,patch.object(m.subprocess,'run') as command,patch.object(m.common,'process') as child,self.assertRaises(E):
+                m.restore(store,SCOPE,point,KEY)
+            query.assert_not_called();command.assert_not_called();child.assert_not_called()
+            self.assertEqual(store.downloads,0)
+            with self.assertRaises(E):m.meta_expression(schema)
+            with self.assertRaises(E):m.metadata({**info(),'schema':schema},SCOPE)
     def test_scratch_failure_never_creates_dump_or_marker(self):
         with tempfile.TemporaryDirectory() as name:
             recipients=Path(name)/'recipients';recipients.write_text('fixture only');store=Store()
