@@ -76,6 +76,7 @@ type Server struct {
 	VoiceMedia   *LiveKitVoice
 	Now          func() time.Time
 	ordinaryDirectPresence *ordinaryDirectPresenceRuntime
+	ordinaryChannelInfo *ordinaryChannelInfoRuntime
 }
 
 func (s Server) now() time.Time {
@@ -115,6 +116,7 @@ func (s Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/messenger/v1/session", s.session)
 	mux.HandleFunc("POST /internal/webhooks/v1/events", s.webhook)
 	s.registerChannels(mux)
+	s.registerOrdinaryChannelInfo(mux)
 	if s.ordinaryDirectPresence != nil {
 		mux.HandleFunc(directPresenceReviewPattern, s.ordinaryDirectPresenceHTTP)
 		if s.ordinaryDirectPresence.members {
@@ -184,6 +186,9 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	capabilities := []string{"platform-session-v1", "webhook-v1", "channels-v1", "durable-chat-v1", "receipts-v1", "message-actions-v1", channelFilesCapability}
+	if s.ordinaryChannelInfoReady(r.Context()) {
+		capabilities = append(capabilities, "channel-favorites-v1", "channel-info-metadata-v1")
+	}
 	if s.ordinaryDirectPresenceReady(r.Context()) {
 		capabilities = append(capabilities, ordinaryDirectReadCapability)
 	}

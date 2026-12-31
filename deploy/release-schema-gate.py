@@ -6,7 +6,9 @@ import sys
 # Update ONLY alongside a separately reviewed registered migration, canonical
 # catalog/ACL/backup/restore changes and explicit maintenance approval. Never
 # infer desired versions from database MAX(), environment or marker inputs.
-CURRENT={'workspace':72,'messenger':10}
+# Held M011 candidate: ordinary deployment must refuse live72/10 before stop.
+# Explicit maintenance registry remains closed pending actual paired recovery.
+CURRENT={'workspace':72,'messenger':11}
 LEGACY_ENABLED={'workspace':69,'messenger':9}
 SERVICES={
     'workspace':('postgres','phara','phara','phara_schema_migrations'),

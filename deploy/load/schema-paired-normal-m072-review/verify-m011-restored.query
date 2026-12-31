@@ -1,0 +1,14 @@
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+SELECT (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations)=ARRAY(SELECT generate_series(1,11))
+ AND EXISTS(SELECT 1 FROM public.messenger_channel_personal_preferences p JOIN public.messenger_channel_members m ON m.id=p.membership_id WHERE m.channel_id='00000000-0000-4000-8000-000000000201' AND m.account_id=1 AND p.version=3 AND p.favorite AND NOT p.mute_requested)
+ AND EXISTS(SELECT 1 FROM public.messenger_channel_info_metadata WHERE channel_id='00000000-0000-4000-8000-000000000201' AND version=4 AND header='Synthetic M011 header' AND handle='synthetic_handle' AND public_handle IS NULL)
+ AND EXISTS(SELECT 1 FROM public.messenger_messages WHERE id='00000000-0000-4000-8000-000000000301' AND plain_text='synthetic')
+ AND EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_context WHERE singleton AND phase='unknown' AND incarnation NOT IN('72727272-7272-4272-8272-727272727287','72727272-7272-4272-8272-727272727288'))
+ AND EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_recipient WHERE recipient_id=2 AND phase='unknown')
+ AND (SELECT count(*) FROM public.messenger_draft_quiet_fence_inbox WHERE event_id IN('72727272-7272-4272-8272-727272727274','72727272-7272-4272-8272-727272727294') AND drain_state='unconfirmed' AND terminal_at IS NOT NULL)=2
+ AND (SELECT count(*) FROM public.messenger_draft_quiet_receiver_leases WHERE lease_id IN('72727272-7272-4272-8272-727272727279','72727272-7272-4272-8272-727272727299') AND state='closed')=2
+ AND (SELECT count(*) FROM public.messenger_draft_quiet_fence_nonces WHERE nonce IN('72727272-7272-4272-8272-727272727280','72727272-7272-4272-8272-727272727300'))=2
+ AND EXISTS(SELECT 1 FROM public.messenger_channel_mention_review_dispatch WHERE dispatch_id='72727272-7272-4272-8272-727272727305' AND state='suppressed')
+ AND EXISTS(SELECT 1 FROM public.messenger_channel_mention_review_dispatch WHERE dispatch_id='72727272-7272-4272-8272-727272727306' AND state='app-accepted' AND acknowledged_at='2026-01-01T00:00:00Z');
+COMMIT;

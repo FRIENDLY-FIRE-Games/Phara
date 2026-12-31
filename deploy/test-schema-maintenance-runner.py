@@ -9,6 +9,8 @@ class Runner(unittest.TestCase):
             root=pathlib.Path(td).resolve();private=root/'.schema-maintenance';private.mkdir();stage=root/'.release.fixture';(stage/'deploy').mkdir(parents=True)
             for name in ('schema-maintenance-source.py','schema-maintenance-registry.py','release-schema-gate.py','release-schema-transition-review.py'):
                 shutil.copyfile(pathlib.Path(__file__).with_name(name),stage/'deploy'/name)
+            # Preserve the historical M072/M010 source registration test on its historical staged target.
+            gate=stage/'deploy/release-schema-gate.py';gate.write_text(gate.read_text().replace("CURRENT={'workspace':72,'messenger':11}","CURRENT={'workspace':72,'messenger':10}"))
             target='a'*64;record={'targetRelease':target,'targetSchema':{'workspace':72,'messenger':10},'oldSchema':{'workspace':71,'messenger':10}}
             raw=m.canonical(record);p=private/'approved-plan.json';p.write_bytes(raw);p.chmod(0o400)
             with patch.object(m,'ROOT',root),patch.object(m,'PRIVATE',private),patch.object(m,'MARKER',root/'.schema-maintenance.transition'),patch.object(m,'docker',side_effect=AssertionError('unexpected Docker')),patch.object(m,'run',side_effect=AssertionError('unexpected command')):
@@ -16,6 +18,17 @@ class Runner(unittest.TestCase):
                 # Exact newly registered transition still refuses an incomplete
                 # staged release before any Docker operation or marker write.
                 record['oldSchema']={'workspace':71,'messenger':9};raw=m.canonical(record);p.chmod(0o600);p.write_bytes(raw);p.chmod(0o400)
+                with self.assertRaises(OSError):m.execute(stage,target,'b'*64,m.sha(raw))
+            self.assertFalse((root/'.schema-maintenance.transition').exists())
+    def test_m011_registered_incomplete_stage_refuses_before_docker_and_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td).resolve();private=root/'.schema-maintenance';private.mkdir();stage=root/'.release.fixture';(stage/'deploy').mkdir(parents=True)
+            for name in ('schema-maintenance-source.py','schema-maintenance-registry.py','release-schema-gate.py','release-schema-transition-review.py'):
+                shutil.copyfile(pathlib.Path(__file__).with_name(name),stage/'deploy'/name)
+            target='a'*64;record={'targetRelease':target,'targetSchema':{'workspace':72,'messenger':11},'oldSchema':{'workspace':72,'messenger':10}}
+            raw=m.canonical(record);p=private/'approved-plan.json';p.write_bytes(raw);p.chmod(0o400)
+            with patch.object(m,'ROOT',root),patch.object(m,'PRIVATE',private),patch.object(m,'MARKER',root/'.schema-maintenance.transition'),patch.object(m,'docker',side_effect=AssertionError('unexpected Docker')),patch.object(m,'run',side_effect=AssertionError('unexpected command')):
+                # Actual registered M011 still requires exact source and proof files before Docker.
                 with self.assertRaises(OSError):m.execute(stage,target,'b'*64,m.sha(raw))
             self.assertFalse((root/'.schema-maintenance.transition').exists())
     def test_workspace_topology_selects_exact_container_and_keeps_logical_anchor(self):
@@ -110,5 +123,23 @@ class Runner(unittest.TestCase):
                 for path in ('workspace-local-backup.py','workspace-backup-storage.py','messenger-backup.py'):
                     name=paths[path];retained=private/('retained-quiet-'+path+'-'+oldh[name]);self.assertEqual(retained.read_bytes(),old[name]);self.assertEqual(retained.stat().st_mode&0o777,0o400)
                 (root/'deploy/messenger-backup.py').write_bytes(b'unknown')
+                with self.assertRaises(ValueError):m.install_workspace_helper(stage,r,None,entry)
+    def test_m011_helper_install_only_two_messenger_copies_after_target_verified(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td).resolve();private=root/'.schema-maintenance';private.mkdir();stage=root/'.release.fixture';(root/'deploy').mkdir();(stage/'deploy').mkdir(parents=True)
+            old={'backup.py':b'common','messenger-backup.py':b'old-storage','workspace-local-backup.py':b'unchanged-wrapper'};target=dict(old,**{'messenger-backup.py':b'new-storage'})
+            paths={'workspace-backup-common.py':'backup.py','messenger-backup-common.py':'backup.py','workspace-backup-storage.py':'messenger-backup.py','messenger-backup.py':'messenger-backup.py','workspace-local-backup.py':'workspace-local-backup.py'}
+            for path,name in paths.items():p=root/'deploy'/path;p.write_bytes(old[name]);p.chmod(0o644)
+            for name,b in target.items():(stage/'deploy'/name).write_bytes(b)
+            oldh={n:m.sha(b) for n,b in old.items()};newh={n:m.sha(b) for n,b in target.items()};entry={'oldSchema':{'workspace':72,'messenger':10},'targetSchema':{'workspace':72,'messenger':11},'targetChecks':[]};r={'sqlStarted':True,'targetVerified':False,'targetTextCommitted':False,'plan':{'targetSchema':entry['targetSchema']}}
+            with patch.object(m,'ROOT',root),patch.object(m,'PRIVATE',private),patch.object(m,'helper_compatibility',return_value=(oldh,newh)),patch.object(m,'verify_workspace_role'),patch.object(m,'verify_ledger'),patch.object(m,'verify_checks'):
+                with self.assertRaises(ValueError):m.install_workspace_helper(stage,r,None,entry)
+                self.assertEqual((root/'deploy/messenger-backup.py').read_bytes(),old['messenger-backup.py'])
+                r['targetVerified']=True;m.install_workspace_helper(stage,r,None,entry);m.install_workspace_helper(stage,r,None,entry)
+                for path,name in paths.items():self.assertEqual((root/'deploy'/path).read_bytes(),target[name])
+                retained=sorted(p.name for p in private.iterdir());self.assertEqual(len(retained),2)
+                for path in ('workspace-backup-storage.py','messenger-backup.py'):
+                    p=private/('retained-quiet-'+path+'-'+oldh['messenger-backup.py']);self.assertEqual(p.read_bytes(),old['messenger-backup.py']);self.assertEqual(p.stat().st_mode&0o777,0o400)
+                (root/'deploy/workspace-local-backup.py').write_bytes(b'wrong-wrapper')
                 with self.assertRaises(ValueError):m.install_workspace_helper(stage,r,None,entry)
 if __name__=='__main__':unittest.main()
