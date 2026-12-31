@@ -7,23 +7,23 @@ import (
 )
 
 func TestPresenceDirectStartupRequiresReviewedRelease(t *testing.T) {
-	if ordinaryPresenceDirectStartupApproved {
-		t.Fatal("unreviewed private release enabled")
+	if !ordinaryPresenceDirectStartupApproved || !ordinaryPresenceMembersStartupApproved {
+		t.Fatal("reviewed scoped read approval missing")
 	}
 	t.Setenv("PHARA_PRESENCE_DIRECT_ENABLED", "0")
+	t.Setenv("PHARA_PRESENCE_MEMBERS_ENABLED", "0")
 	if e := configureOrdinaryPresenceDirect(context.Background(), &messenger.Server{}); e != nil {
 		t.Fatal("OFF not inert", e)
 	}
 	t.Setenv("PHARA_PRESENCE_DIRECT_ENABLED", "1")
-	if e := configureOrdinaryPresenceDirect(context.Background(), nil); e == nil {
-		t.Fatal("unreviewed input/peer accepted")
+	t.Setenv("PHARA_PRESENCE_MEMBERS_ENABLED", "1")
+	t.Setenv("PHARA_PRESENCE_CONTROL_INCARNATION", "")
+	if e := configureOrdinaryPresenceDirect(context.Background(), &messenger.Server{}); e == nil {
+		t.Fatal("missing current incarnation accepted")
 	}
 }
 
-func TestPresenceMembersConsumerHardOff(t *testing.T) {
-	if ordinaryPresenceMembersStartupApproved {
-		t.Fatal("unapproved group consumer")
-	}
+func TestPresenceMembersConsumerRequiresDirect(t *testing.T) {
 	t.Setenv("PHARA_PRESENCE_DIRECT_ENABLED", "0")
 	t.Setenv("PHARA_PRESENCE_MEMBERS_ENABLED", "1")
 	if e := configureOrdinaryPresenceDirect(context.Background(), &messenger.Server{}); e == nil {

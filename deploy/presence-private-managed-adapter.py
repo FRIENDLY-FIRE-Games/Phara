@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Actual fixed host metadata/continuation adapter, review source only.
 
-The mutation gate is deliberately false. A later exact combined disposable
-fixture and atomic vps/Voice integration review are required. No runtime
+Scoped read source is approved after exact 72/10 private transport and
+combined runtime review; each live operator action still requires its exact
+protected transition and current actual readiness. No runtime
 secrets are read or printed here. Only the original deployment lock is valid.
 """
 import copy
@@ -22,7 +23,7 @@ PRIVATE=ROOT/".presence-private-managed"
 ENV=PRIVATE/"presence.env"
 FIRST_APPROVAL=PRIVATE/"first-approval.json"
 MARKER={k:ROOT/(".presence-private."+k) for k in ("enabled","transition","rollback")}
-APPROVED=False
+APPROVED=True
 PHASE="preflight"
 PRESENCE_NET="phara_presence-control"
 HEX=re.compile("[a-f0-9]{64}")

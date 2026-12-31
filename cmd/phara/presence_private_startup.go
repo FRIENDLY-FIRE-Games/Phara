@@ -18,9 +18,9 @@ import (
 
 // Only exact grouped migration/restore/transport review can change the
 // compiled release gate. No existing deployment reads any new key or listens.
-const ordinaryPresencePrivateListenerApproved = false
+const ordinaryPresencePrivateListenerApproved = true
 const ordinaryMentionAudienceStartupApproved = false
-const ordinaryPresenceMembersProviderApproved = false
+const ordinaryPresenceMembersProviderApproved = true
 
 func startOrdinaryPresencePrivate(ctx context.Context, accounts *auth.Service, stopRuntime context.CancelFunc) (func(), error) {
 	off := func() {}

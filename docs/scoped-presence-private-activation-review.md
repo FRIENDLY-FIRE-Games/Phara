@@ -247,3 +247,61 @@ observed state under lock. If the root approval expires after new operation
 starts, exact same-target recovery remains authorized by the immutable
 existing consumed receipt; no new activation can use an expired receipt.
 This review does not install/provision a live operator or relax any guard.
+## Reviewed scoped release admission and retained exact stage
+
+This follow-on changes only the four previously reviewed scoped read compile
+approvals and the source operator/continuation approval to true. This does
+not change any ordinary deployment flag/default, advertise an unavailable
+capability, authorize audience/mentions/global DND, provision credentials or
+run the first activation. The earlier false-gate statements describe the
+predecessor review. Actual owner/Messenger request config, private mTLS,
+current scope/incarnation and exact schema/role/readiness remain mandatory.
+No pilot accounts; ordinary current authorized DM/channel membership only.
+Default deployment has no Presence marker, does not load the review overlay,
+retains existing self status, and does not read new keys/listen. Initial
+activation still requires the separate explicit exact root interruption
+acknowledgement from the previous section. No M011/schema work is included.
+
+Official deployment cleanup removes the stage and exact successful artifact.
+Do not wait until cleanup and invent an artifact receipt or reconstruct
+archives from a same-source rebuild or installed image. After this exact
+protected release build completes, before successful cleanup, independently
+pin the official main workflow run/head SHA/build-attempt/artifact ID/digest
+and app/backup archive SHA outputs as in `deploy-vps.yml`. Use the same
+GitHub artifact-by-ID metadata and ZIP digest verification, fixed two regular
+archive member names, size limits and independently verified archive SHA;
+retain those exact `phara-image.tar.gz` and `phara-backup-image.tar.gz` bytes
+in an authorized private project recovery workspace. Run the exact source's
+`verify-deploy-images.py derive <private-stage> <sourceSHA> <appSHA>
+<backupSHA> <runID> <buildAttempt> <artifactID> <artifactZIPDigest>` exactly
+once from verified official artifact, preserving resulting receipt bytes
+and its SHA. Never substitute a Docker image inspection or newly rebuilt
+artifact for these received bytes. `verify-present` actually hashes both
+transported archives, so a source-only stage is insufficient.
+
+Use the exact official source revision + deploy-vps workflow allowlist
+(including the registered source archive paths) to prepare a source-only
+bundle, with no working-copy files, `.env`, secrets or user data. After the
+same exact default-OFF release is committed/healthy, under original deployment
+FD9 with no unresolved archive delta/other transition, prepare an independent
+private fixed `/opt/phara/.release.<mktemp>` stage (existing ordinary random
+alphanumeric stage convention, not a pending 32-hex delta token), deployment
+owner0700, regular single-link files without group/world write. Transfer
+verified artifact pair + exact receipt + exact source allowlist only via
+already authorized pinned host transport; compare source/artefact/receipt
+SHA to the independent retained copies. Do not retain or copy any staged
+`next.env`, credential or production backup. Use the exact source's
+`workspace-postgres-topology.py /opt/phara <stage>` under original lock to
+verify the current normalized selector and render *only this stage's* two
+Compose files to the actual installed workspace-v2 layout. No rewriting the
+installed Compose or fake selector. Verify rendered Compose and every exact
+`SOURCE_PINS` hash against installed same-release source. Run fixed
+`verify-deploy-images.py verify-present <stage> <sourceSHA>`; it must prove
+both existing installed app/backup exact immutable image identities without
+loading or replacing. Keep the independent stage and original receipt until
+first activation/any same-target recovery completes; do not obstruct official
+cleanup or reuse a delta transition marker. If actual official artifact is
+already deleted and no independently authenticated retained bytes exist or
+current source/image is not identical, stop; use next official release's
+retained artefact, not fabricated metadata. No secret file contents or real
+operator action are performed by this source change.

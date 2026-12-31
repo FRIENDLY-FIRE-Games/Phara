@@ -37,16 +37,21 @@ class TestAdapter(unittest.TestCase):
             for asset in ("deploy/vps.sh","compose.presence-private.review.yaml","deploy/presence-private-managed-adapter.py","deploy/presence-private-managed-transition.py","deploy/presence-private-managed-contract.py"):
                 self.assertIn(asset,src)
         self.assertIn('presence-private-managed-adapter.py" supported',deploy)
-    def test_default_no_mutation_gate(self):
-        self.assertIs(a.APPROVED,False)
+    def test_reviewed_source_no_arbitrary_plan(self):
+        self.assertIs(a.APPROVED,True)
         dummy=object.__new__(a.Host)
-        with self.assertRaises(a.Refused):dummy.run_plan({"commands":[]})
+        with self.assertRaises(a.Refused):dummy.run_plan({"commands":[["/bin/false","app"]]})
 class TestFirstAdapter(unittest.TestCase):
-    def test_first_mutations_default_off_before_file_or_docker(self):
-        self.assertIs(a.APPROVED,False)
-        dummy=object.__new__(a.Host)
-        for action in (dummy.activate_first,dummy.recover_first):
-            with self.assertRaises(a.Refused):action()
+    def test_first_mutations_require_actual_baseline_and_approval(self):
+        self.assertIs(a.APPROVED,True)
+        dummy=object.__new__(a.Host);dummy.v=object();dummy.t=object()
+        class MissingApproval(a.Refused):pass
+        dummy.first_baseline=lambda:(None,None,None,None,None)
+        def missing():raise MissingApproval("first-approval-file")
+        dummy.read_first_approval=missing
+        with self.assertRaises(MissingApproval):dummy.activate_first()
+        dummy.markers=lambda:[]
+        with self.assertRaises(a.Refused):dummy.recover_first()
     def test_first_marker_and_archive_preflight_refuse(self):
         class Fake:
             def archive_delta_pending(self):return True,set()
