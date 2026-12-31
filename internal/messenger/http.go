@@ -75,7 +75,10 @@ type Server struct {
 	Voice        *VoiceController
 	VoiceMedia   *LiveKitVoice
 	Now          func() time.Time
-	ordinaryDirectPresence *ordinaryDirectPresenceRuntime
+	// Review-only optional consumer composition. Ordinary startup leaves these nil/false.
+	channelMentionReadReview    bool
+	channelMentionRuntimeReview *channelMentionRuntimeReview
+	ordinaryDirectPresence      *ordinaryDirectPresenceRuntime
 }
 
 func (s Server) now() time.Time {
@@ -186,9 +189,11 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 	if s.Attachments != nil {
 		capabilities = append(capabilities, "message-attachments-v1", "message-images-v1")
 	}
-	if s.voiceAvailableFor(r.Context(),capability,r.Header.Get("X-Phara-Capability")) {
+	if s.voiceAvailableFor(r.Context(), capability, r.Header.Get("X-Phara-Capability")) {
 		capabilities = append(capabilities, "voice-v1")
-		if !s.voiceSocialDisabled() { capabilities = append(capabilities, "voice-social-v1") }
+		if !s.voiceSocialDisabled() {
+			capabilities = append(capabilities, "voice-social-v1")
+		}
 	}
 	response(w, http.StatusOK, struct {
 		AccountID    int64    `json:"accountId"`

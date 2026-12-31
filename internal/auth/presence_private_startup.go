@@ -17,10 +17,12 @@ type OrdinaryPresencePrivateConfig struct {
 	Direct   *OrdinaryDirectPresenceConfig
 	Audience *OrdinaryMentionAudienceConfig
 	TLS      platform.PrivateMTLSServerConfigReview
+	// Private future-only constructor; no ordinary config/startup sets this.
+	effective *ownerPresenceProductionReview
 }
 
 func (s *Service) PrepareOrdinaryPresencePrivateServer(ctx context.Context, c OrdinaryPresencePrivateConfig) (*http.Server, error) {
-	if c.Direct == nil && c.Audience == nil {
+	if c.Direct == nil && c.Audience == nil && c.effective == nil {
 		return nil, errOrdinaryPresenceStartup
 	}
 	mux := http.NewServeMux()
@@ -55,6 +57,32 @@ func (s *Service) PrepareOrdinaryPresencePrivateServer(ctx context.Context, c Or
 			return nil, e
 		}
 		mux.Handle("POST "+ordinaryMentionAudiencePath, audience)
+	}
+	if c.effective != nil {
+		// One fixed listener; the effective provider owns its audience path, never
+		// mount two competing audience authorities. Existing direct is independent.
+		o := c.effective
+		if c.Audience != nil || o.service != s || o.config.PrivateHost != "app:8443" || !ownerPresenceProductionConfigValid(o.config) || !o.mentionProviderReady(ctx) {
+			return nil, errOrdinaryPresenceStartup
+		}
+		if c.Direct != nil {
+			d := c.Direct
+			if d.Host != o.config.PrivateHost || d.Incarnation != o.config.Incarnation || d.Verifier.Scope != o.config.Scope || d.PeerSPKI == o.config.PeerSPKI {
+				return nil, errOrdinaryPresenceStartup
+			}
+			for _, dk := range [][]byte{d.Keys.Request, d.Keys.Response} {
+				for _, ek := range [][]byte{o.config.Direct.Request, o.config.Direct.Response, o.config.Worker.Request, o.config.Worker.Response, o.config.QuietForward.Secret, o.config.QuietReceipt.Secret, o.config.RingRequest.Secret, o.config.RingReceipt.Secret, o.config.ReadinessRequest, o.config.AudienceRequest, o.config.PlatformServiceKey, o.config.IdentityWebhookKey, o.config.ReadinessSigner.Seed(), o.config.AudienceSigner.Seed(), o.config.ReadinessSigner.Public().(ed25519.PublicKey), o.config.AudienceSigner.Public().(ed25519.PublicKey)} {
+					if hmac.Equal(dk, ek) {
+						return nil, errOrdinaryPresenceStartup
+					}
+				}
+			}
+		}
+		host = o.config.PrivateHost
+		handler := o.mentionPrivateProviderReview()
+		for _, path := range []string{ownerEffectiveRingPath, ownerMentionReadinessPath, ownerMentionAudiencePath, ownerMentionPermitPath, ownerMentionSocketPath, ownerMentionAppPath} {
+			mux.Handle("POST "+path, handler)
+		}
 	}
 	// Future Compose private network uses fixed app:8443 with zero host ports;
 	// no caller-supplied bind address, arbitrary path or shared public listener.

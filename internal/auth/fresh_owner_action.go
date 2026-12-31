@@ -24,6 +24,7 @@ type freshOwnerPurpose uint8
 const freshOwnerMandatoryQuiet freshOwnerPurpose = 1
 const freshOwnerVoiceCanary freshOwnerPurpose = 2
 const freshOwnerPresenceCatalogue freshOwnerPurpose = 3
+const freshOwnerNotificationPolicy freshOwnerPurpose = 4
 
 func (p freshOwnerPurpose) auditAction() (string, bool) {
 	switch p {
@@ -33,6 +34,8 @@ func (p freshOwnerPurpose) auditAction() (string, bool) {
 		return "messenger.voice-canary-approve", true
 	case freshOwnerPresenceCatalogue:
 		return "settings.presence-catalogue", true
+	case freshOwnerNotificationPolicy:
+		return "settings.notification-preferences-policy", true
 	default:
 		return "", false
 	}
@@ -73,7 +76,7 @@ func (s *Service) lockFreshOwnerIdentityForPurpose(ctx context.Context, tx pgx.T
 	if !platform.ValidID(f.authority.scope) {
 		return freshOwnerIdentity{}, errFreshOwnerBinding
 	}
-	if purpose == freshOwnerPresenceCatalogue {
+	if purpose == freshOwnerPresenceCatalogue || purpose == freshOwnerNotificationPolicy {
 		if e = tx.QueryRow(ctx, "SELECT incarnation::text FROM phara_presence_review_epoch WHERE singleton AND phase='open' FOR SHARE").Scan(&f.authority.incarnation); e != nil {
 			return freshOwnerIdentity{}, e
 		}

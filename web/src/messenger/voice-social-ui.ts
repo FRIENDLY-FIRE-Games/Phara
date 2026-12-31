@@ -11,7 +11,8 @@ export function localVoiceRingTone():VoiceRingTone{
   stop,dispose(){stop();const current=context;context=undefined;if(current)void current.close().catch(()=>{});},enabled(){return context?.state==="running";}
  };
 }
-type Options=Omit<VoiceSocialOptions,"onReaction"|"onRing"|"onReady"|"onPreferences">&{
+type Options=Omit<VoiceSocialOptions,"onReaction"|"onRing"|"onReady"|"onPreferences"|"reviewQuiet">&{
+ quietV2?:boolean;
  emojiAPI:EmojiAPI;tileHost:HTMLElement;noticeHost:HTMLElement;label:(accountId:number)=>string;deafened:()=>boolean;tone?:VoiceRingTone;
  onReady?:(ready:boolean)=>void;
 };
@@ -23,7 +24,7 @@ export function setupVoiceSocialUI(options:Options){
  const tone=options.tone??localVoiceRingTone(),{tileHost,noticeHost}=options;
  let identity:VoiceSocialIdentity|undefined,scope:VoiceSocialScope|undefined,disposed=false,closePicker:(()=>void)|undefined,ring:VoiceRing|undefined,ringTimer=0,dialog:HTMLDialogElement|undefined,dialogGeneration=0,dialogAnchor:HTMLElement|undefined,painting=false;
  noticeHost.classList.add("messenger-voice-social-notice");noticeHost.hidden=true;noticeHost.setAttribute("role","status");noticeHost.setAttribute("aria-live","polite");
- const client=new VoiceSocialClient({...options,onReaction:paintTiles,onRing:showRing,onReady:ready=>{if(!ready){clearRing();closePicker?.();closePicker=undefined;}options.onReady?.(ready);},onPreferences:prefs=>{if(ring&&!permitsRing(prefs,ring.accountId))clearRing();}});
+ const client=new VoiceSocialClient({...options,...(options.quietV2?{reviewQuiet:{stop:(candidate:string)=>{if(!scope||scopeKey(scope)!==candidate)return false;clearRing();return !ring&&noticeHost.hidden===true;}}}:{}),onReaction:paintTiles,onRing:showRing,onReady:ready=>{if(!ready){clearRing();closePicker?.();closePicker=undefined;}options.onReady?.(ready);},onPreferences:prefs=>{if(ring&&!permitsRing(prefs,ring.accountId))clearRing();}});
  function paintTiles(){
   if(disposed||painting)return;painting=true;
   try{for(const tile of tileHost.querySelectorAll<HTMLElement>(".messenger-voice-tile[data-participant]")){

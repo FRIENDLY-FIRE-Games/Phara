@@ -54,9 +54,11 @@ type Service struct {
 	visualBoardReadEnabled     bool
 	visualBoardCommentsEnabled bool
 	visualBoardLiveHandler     http.Handler
-	presenceReview        *presenceReviewCapability
-	presenceIncarnation     string
-	presenceDirectPeerUntil atomic.Int64
+	presenceReview             *presenceReviewCapability
+	presenceIncarnation        string
+	presenceDirectPeerUntil    atomic.Int64
+	// Only a validated future owner/receiver lifecycle may supply this private binding.
+	effectiveFenceReview *effectiveFenceBinding
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.

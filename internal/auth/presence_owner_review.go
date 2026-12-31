@@ -83,7 +83,7 @@ func (s *Service) selectPresenceReviewMode(parent context.Context, account int64
 func (s *Service) selectPresenceReviewModeBound(parent context.Context, account int64, sessionHash []byte, scope string, expected int64, mode presence.Mode) (presence.Settings, error) {
 	// Stage 1 never claims global DND. Existing voice-only preference remains
 	// independent until real owner effective call/alert consumers are wired.
-	if mode != presence.Available && mode != presence.ManualAway {
+	if mode != presence.Available && mode != presence.ManualAway && (mode != presence.DoNotDisturb || s.effectiveFenceReview == nil) {
 		return presence.Settings{}, presence.ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
@@ -101,7 +101,7 @@ func (s *Service) selectPresenceReviewModeBound(parent context.Context, account 
 		if e != nil {
 			return e
 		}
-		if old.Mode == presence.DoNotDisturb {
+		if old.Mode == presence.DoNotDisturb && s.effectiveFenceReview == nil {
 			return presence.ErrDenied
 		}
 		now := f.proof.CheckedAt
@@ -122,7 +122,15 @@ func (s *Service) selectPresenceReviewModeBound(parent context.Context, account 
 				return presence.ErrConflict
 			}
 			if next.AvailabilityRevision != old.AvailabilityRevision {
-				return presence.ErrDenied
+				if s.effectiveFenceReview == nil {
+					return presence.ErrDenied
+				}
+				if _, e = tx.Exec(ctx, `INSERT INTO phara_presence_review_fences(account_id,incarnation,availability_revision,created_at) VALUES($1,$2::uuid,$3,$4)`, account, f.proof.Binding.Incarnation, next.AvailabilityRevision, now); e != nil {
+					return e
+				}
+				if e = s.recordEffectiveFence(ctx, tx, f.proof.Binding.Incarnation, account, effectiveAvailability, next.AvailabilityRevision); e != nil {
+					return e
+				}
 			}
 		}
 		if e = setPresenceReviewActivity(ctx, tx, f, true, false); e != nil {

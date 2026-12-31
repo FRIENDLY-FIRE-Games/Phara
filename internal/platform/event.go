@@ -177,8 +177,17 @@ func one(h http.Header, name string) string {
 	}
 	return values[0]
 }
-func (v WebhookVerifier) Verify(h http.Header, body []byte, now time.Time) (VerifiedEvent, error) {
-	var verified VerifiedEvent
+
+// Verify only the existing exact signed body boundary. Each typed protocol
+// still must independently validate its envelope and allowed event types.
+// Ordinary Verify remains unchanged in what it accepts.
+type verifiedWebhookBody struct {
+	KeyID, Nonce string
+	Timestamp    time.Time
+}
+
+func (v WebhookVerifier) verifySignedBody(h http.Header, body []byte, now time.Time) (verifiedWebhookBody, error) {
+	var verified verifiedWebhookBody
 	if len(body) == 0 || len(body) > MaxEventBytes || one(h, "Content-Type") != "application/json" {
 		return verified, ErrEvent
 	}
@@ -205,9 +214,17 @@ func (v WebhookVerifier) Verify(h http.Header, body []byte, now time.Time) (Veri
 	if err != nil || !hmac.Equal(signature, signWebhook(secret, kid, stamp, nonce, body)) {
 		return verified, ErrEvent
 	}
+	return verifiedWebhookBody{KeyID: kid, Nonce: nonce, Timestamp: t}, nil
+}
+
+func (v WebhookVerifier) Verify(h http.Header, body []byte, now time.Time) (VerifiedEvent, error) {
+	signed, err := v.verifySignedBody(h, body, now)
+	if err != nil {
+		return VerifiedEvent{}, err
+	}
 	var event Event
 	if !DecodeStrictJSON(body, &event) || !event.Valid(v.Scope, now) {
-		return verified, ErrEvent
+		return VerifiedEvent{}, ErrEvent
 	}
-	return VerifiedEvent{Event: event, Body: append([]byte(nil), body...), KeyID: kid, Nonce: nonce, Timestamp: t}, nil
+	return VerifiedEvent{Event: event, Body: append([]byte(nil), body...), KeyID: signed.KeyID, Nonce: signed.Nonce, Timestamp: signed.Timestamp}, nil
 }

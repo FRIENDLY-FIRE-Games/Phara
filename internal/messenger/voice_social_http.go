@@ -15,15 +15,18 @@ import (
 // is not the chat replay socket, never carries media or triggers a device.
 // Construction of the mux creates one bounded hub for this server process.
 // Explicit accepted canary calls have no optional ring/reaction/socket dispatch.
-// Own preference routes remain available; the future authoritative DND policy
-// is separate and ordinary behavior is unchanged.
+// Ordinary registration never selects the separate reviewed quiet protocol.
 type voiceSocialServer struct {
-	server Server
-	hub    *VoiceSocialHub
+	server      Server
+	hub         *VoiceSocialHub
+	quietReview voiceSocialQuietReview
 }
 
 func (s Server) registerVoiceSocial(mux *http.ServeMux) {
 	x := voiceSocialServer{server: s, hub: NewVoiceSocialHub()}
+	if ordinaryChannelMentionRuntimeApproved && s.channelMentionRuntimeReview != nil && s.channelMentionRuntimeReview.quietVoice != nil {
+		x.quietReview = s.channelMentionRuntimeReview.quietVoice
+	}
 	mux.HandleFunc("GET "+voiceBase+"/voice/preferences", x.preferences)
 	mux.HandleFunc("PUT "+voiceBase+"/voice/preferences", x.preferences)
 	mux.HandleFunc("POST "+voiceBase+"/voice/{room}/ring/{accountId}", x.ring)
@@ -113,7 +116,11 @@ func (x voiceSocialServer) ring(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if emit {
-		x.hub.ring(source, target, input.RequestID, expires, x.server.now())
+		if x.quietReview == nil {
+			x.hub.ring(source, target, input.RequestID, expires, x.server.now())
+		} else if sub, dispatch, allowed := x.quietReview.reserve(r.Context(), target); allowed {
+			x.hub.ringBound(source, target, input.RequestID, expires, x.server.now(), sub, dispatch)
+		}
 	}
 	// Suppressed, duplicate and accepted requests have the identical response.
 	// Do not reveal recipient's private DND/ignore state or whether sound played.
@@ -200,7 +207,11 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	kind, raw, err := conn.ReadMessage()
 	var in voiceSocialSubscribe
-	if err != nil || kind != websocket.TextMessage || !platform.DecodeStrictJSON(raw, &in) || in.Type != "subscribe" || in.Version != 1 || in.AccountID != cap.Subject || !validVoiceClientID(in.SessionID) || !validVoiceClientID(in.ClientID) {
+	version := 1
+	if x.quietReview != nil {
+		version = 2
+	}
+	if err != nil || kind != websocket.TextMessage || !platform.DecodeStrictJSON(raw, &in) || in.Type != "subscribe" || in.Version != version || in.AccountID != cap.Subject || !validVoiceClientID(in.SessionID) || !validVoiceClientID(in.ClientID) {
 		closeSocket(conn, websocket.ClosePolicyViolation, "subscribe")
 		return
 	}
@@ -219,14 +230,53 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer x.hub.unsubscribe(sub)
-	if err = writeSocket(conn, map[string]any{"type": "ready", "channelId": member.channel, "nextReactionSequence": next}); err != nil {
+	ready := map[string]any{"type": "ready", "channelId": member.channel, "nextReactionSequence": next}
+	var quietPeer voiceSocialQuietPeer
+	if x.quietReview != nil {
+		quietPeer, err = x.quietReview.bind(ctx, sub, cap, ticket)
+		if err != nil {
+			closeSocket(conn, websocket.ClosePolicyViolation, "quiet receiver unavailable")
+			return
+		}
+		defer quietPeer.close()
+		global, own := quietPeer.generations()
+		ready["quietProtocol"] = "quiet-v2"
+		ready["globalGeneration"] = global
+		ready["ownGeneration"] = own
+	}
+	if err = writeSocket(conn, ready); err != nil {
 		return
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(35 * time.Second))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(35 * time.Second)) })
 	readDone := make(chan struct{})
-	go func() { defer close(readDone); _, _, _ = conn.ReadMessage() }() // no client commands after subscribe; ping/pong handled by reader
-	poll := time.NewTicker(2 * time.Second)
+	var quietAcks chan voiceSocialQuietAck
+	interval := 2 * time.Second
+	if quietPeer == nil {
+		go func() { defer close(readDone); _, _, _ = conn.ReadMessage() }()
+	} else {
+		interval = 150 * time.Millisecond
+		quietAcks = make(chan voiceSocialQuietAck, 1)
+		go func() {
+			defer close(readDone)
+			for {
+				kind, data, e := conn.ReadMessage()
+				if e != nil {
+					return
+				}
+				var ack voiceSocialQuietAck
+				if kind != websocket.TextMessage || !platform.DecodeStrictJSON(data, &ack) || ack.Type != "fence.ack" || !platform.ValidID(ack.EventID) || !platform.ValidID(ack.Nonce) {
+					return
+				}
+				select {
+				case quietAcks <- ack:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+	poll := time.NewTicker(interval)
 	defer poll.Stop()
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
@@ -252,13 +302,21 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 			if conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(2*time.Second)) != nil {
 				return
 			}
+		case ack := <-quietAcks:
+			if quietPeer == nil || !checkViewer() || !quietPeer.ack(ctx, ack.EventID, ack.Nonce) {
+				return
+			}
 		case <-poll.C:
 			if !checkViewer() {
 				closeSocket(conn, wsMembership, "voice session")
 				return
 			}
 			x.hub.prune(s.Voice.socialActiveSessions())
+			if quietPeer != nil && !quietPeer.poll(ctx, func(frame any) error { return writeSocket(conn, frame) }) {
+				return
+			}
 		case envelope := <-sub.queue:
+			var quietDeadline time.Time
 			if !x.hub.deliverable(sub, envelope, s.now()) {
 				continue
 			}
@@ -277,8 +335,39 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 				if e != nil || !p.permits(source.account) {
 					continue
 				}
+				if quietPeer != nil {
+					// Provider/claim waits can outlive membership, DND or the
+					// transient event. Recheck current source/viewer and queue
+					// immediately before and after the independent local claim.
+					recheck := func() bool {
+						if !checkViewer() || !x.hub.deliverable(sub, envelope, s.now()) {
+							return false
+						}
+						a, e := s.Voice.socialByID(ctx, envelope.source.id)
+						if e != nil || a != envelope.source {
+							return false
+						}
+						prefs, e := s.Store.VoiceSocialPreferences(ctx, member.account)
+						return e == nil && prefs.permits(a.account)
+					}
+					if !platform.ValidID(envelope.quietDispatch) {
+						continue
+					}
+					deadline, claimed := quietPeer.claim(ctx, envelope.quietDispatch, recheck)
+					if !claimed || !recheck() || !s.now().Before(deadline) {
+						continue
+					}
+					quietDeadline = deadline
+
+					global, own := quietPeer.generations()
+					envelope.event.QuietGlobalGeneration = &global
+					envelope.event.QuietOwnGeneration = &own
+				}
 			}
 			if !x.hub.deliverable(sub, envelope, s.now()) {
+				continue
+			}
+			if !quietDeadline.IsZero() && !s.now().Before(quietDeadline) {
 				continue
 			}
 			if err = writeSocket(conn, envelope.event); err != nil {

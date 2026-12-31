@@ -24,18 +24,21 @@ type socialParticipant struct {
 	account                  int64
 }
 type VoiceSocialEvent struct {
-	Type          string    `json:"type"`
-	ChannelID     string    `json:"channelId"`
-	ParticipantID string    `json:"participantId"`
-	AccountID     int64     `json:"accountId"`
-	Sequence      int64     `json:"sequence"`
-	ExpiresAt     time.Time `json:"expiresAt"`
-	Emoji         string    `json:"emoji,omitempty"`
-	RingID        string    `json:"ringId,omitempty"`
+	Type                  string    `json:"type"`
+	ChannelID             string    `json:"channelId"`
+	ParticipantID         string    `json:"participantId"`
+	AccountID             int64     `json:"accountId"`
+	Sequence              int64     `json:"sequence"`
+	ExpiresAt             time.Time `json:"expiresAt"`
+	Emoji                 string    `json:"emoji,omitempty"`
+	RingID                string    `json:"ringId,omitempty"`
+	QuietGlobalGeneration *int64    `json:"quietGlobalGeneration,omitempty"`
+	QuietOwnGeneration    *int64    `json:"quietOwnGeneration,omitempty"`
 }
 type socialEnvelope struct {
 	event          VoiceSocialEvent
 	source, target socialParticipant
+	quietDispatch  string
 }
 type voiceSocialSubscription struct {
 	member       socialParticipant
@@ -295,10 +298,13 @@ func (h *VoiceSocialHub) reaction(source socialParticipant, requestID string, cl
 	return nil
 }
 func (h *VoiceSocialHub) ring(source, target socialParticipant, requestID string, expires, now time.Time) {
+	h.ringBound(source, target, requestID, expires, now, nil, "")
+}
+func (h *VoiceSocialHub) ringBound(source, target socialParticipant, requestID string, expires, now time.Time, expected *voiceSocialSubscription, dispatch string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	sub := h.subs[target.id]
-	if sub == nil || sub.member != target || source.channel != target.channel || !expires.After(now) {
+	if sub == nil || sub.member != target || source.channel != target.channel || !expires.After(now) || expected == nil && dispatch != "" || expected != nil && (sub != expected || !platform.ValidID(dispatch)) {
 		return
 	}
 	if sub.ringSequence >= socialMaxSequence {
@@ -306,7 +312,7 @@ func (h *VoiceSocialHub) ring(source, target socialParticipant, requestID string
 	}
 	sub.ringSequence++
 	// A targeted ring must not create visible gaps in the room emoji sequence.
-	enqueueSocial(sub, socialEnvelope{source: source, target: target, event: VoiceSocialEvent{Type: "voice.ring", ChannelID: source.channel, ParticipantID: source.participant, AccountID: source.account, Sequence: sub.ringSequence, ExpiresAt: expires.UTC(), RingID: requestID}})
+	enqueueSocial(sub, socialEnvelope{source: source, target: target, quietDispatch: dispatch, event: VoiceSocialEvent{Type: "voice.ring", ChannelID: source.channel, ParticipantID: source.participant, AccountID: source.account, Sequence: sub.ringSequence, ExpiresAt: expires.UTC(), RingID: requestID}})
 }
 func (h *VoiceSocialHub) deliverable(sub *voiceSocialSubscription, event socialEnvelope, now time.Time) bool {
 	h.mu.Lock()
