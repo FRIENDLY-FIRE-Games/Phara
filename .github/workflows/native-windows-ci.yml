@@ -87,3 +87,8 @@ jobs:
           node clients/desktop/verify-native-ui-package.cjs $archive
           if ($LASTEXITCODE -ne 0) { throw 'packaged native UI verification failed' }
           Get-FileHash $installer.FullName -Algorithm SHA256
+
+      - name: Review packaged task-page cache with actual Windows DPAPI
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 3
+        run: node clients/desktop/task-page-cache-native-smoke.cjs

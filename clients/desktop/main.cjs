@@ -1,5 +1,5 @@
 const TabWidth=require("./tab-width.js");
-const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol,shell,desktopCapturer,powerMonitor}=require("electron");
+const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol,shell,desktopCapturer,powerMonitor,safeStorage}=require("electron");
 const fs=require("node:fs/promises");
 const path=require("node:path");
 const {spawn}=require("node:child_process");
@@ -10,6 +10,7 @@ const {SHELL_URL,verifyShell,verifyGuest,tabContext,validEmojiPNG}=require("./ip
 const {validateRelease,jsonResponse}=require("./release.cjs");
 const {downloadWithDelta,restoreInstallerCache,readSeedCatalog,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
 const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
+const {NATIVE_TASK_PAGE_APPROVED,preparePrivateTaskPageRoot,registerTaskPageRead}=require("./task-page-cache-native.cjs");
 const Dock=require("./dock-layout.cjs");
 const TabDrag=require("./native-tab-drag.cjs");
 const {createNativeTabOverlay}=require("./native-tab-overlay.cjs");
@@ -233,7 +234,7 @@ function openView(server,tab){
   if(entries.has(tab.id))return entries.get(tab.id);
   if(entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
   const view=new WebContentsView({webPreferences:{
-    preload:path.join(__dirname,"preload.cjs"),additionalArguments:[`--phara-guest-origin=${server.origin}`,`--phara-native-media-spike=${nativeMediaSpike?1:0}`,`--phara-desktop-capture-spike=${desktopCaptureSpike?1:0}`],session:profile(server),
+    preload:path.join(__dirname,"preload.cjs"),additionalArguments:[`--phara-guest-origin=${server.origin}`,`--phara-native-media-spike=${nativeMediaSpike?1:0}`,`--phara-desktop-capture-spike=${desktopCaptureSpike?1:0}`,...(NATIVE_TASK_PAGE_APPROVED?["--phara-task-page-cache=1"]:[])],session:profile(server),
     contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,webSecurity:true,
     allowRunningInsecureContent:false,webviewTag:false,backgroundThrottling:true,
   }});
@@ -497,6 +498,7 @@ ipcMain.handle("phara:voice-arm",async(event,kind,input)=>{const entry=guest(eve
 ipcMain.handle("phara:screen-start",async(event,input)=>captureBroker.start(guest(event),input));
 ipcMain.handle("phara:screen-signal",(event,id,message)=>captureBroker.signal(guest(event),id,message));
 ipcMain.handle("phara:screen-stop",(event,id)=>captureBroker.stop(guest(event),id));
+registerTaskPageRead({enabled:NATIVE_TASK_PAGE_APPROVED,ipcMain,guest,activeEntry,profile,epoch,validated:server=>validated.has(server.id)&&registry.get(server.id)===server,closing:()=>closing||busy,privateRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData")),safeStorage});
 ipcMain.handle("phara:info",event=>{guest(event);return {platform:"windows",version:currentVersion,build:currentBuild};});
 async function restoreCacheFor(entry){
  const server=entry?.server;if(!app.isPackaged||process.platform!=="win32"||!server||entry!==activeEntry()||entry.context?.signedIn!==true||!validated.has(server.id)||updater||busy||closing)return {status:"unavailable"};
