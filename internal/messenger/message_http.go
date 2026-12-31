@@ -56,6 +56,7 @@ func (s Server) registerMessages(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base+"/channels/{id}/messages", s.messageHistory)
 	mux.HandleFunc("POST "+base+"/channels/{id}/messages", s.sendMessage)
 	mux.HandleFunc("GET "+base+"/channels/{id}/messages/{message}/attachments/{attachment}", s.downloadAttachment)
+	mux.HandleFunc("GET "+base+"/channels/{id}/files", s.listChannelFiles)
 	mux.HandleFunc("GET "+base+"/channels/{id}/events", s.messageEvents)
 	mux.HandleFunc("GET "+base+"/ws", s.messageSocket)
 }

@@ -20,7 +20,7 @@ export type MessengerChatOptions={
   downloadAttachment:(channelId:string,messageId:string,attachmentId:string,size:number,signal?:AbortSignal)=>Promise<Blob>;
   channels:()=>readonly Channel[];onOpenChannel:(id:string)=>void;
   onAuthLost:()=>void;onChannelLost:(id:string)=>void;onUnreadChanged:()=>void;
-  searchButton:HTMLButtonElement;onMembersChanged:(id:string,people:readonly Person[]|undefined)=>void;onThreadOpened:()=>void;onVisiblePinCount?:(receipt:VisiblePinCount|undefined)=>void;
+  searchButton:HTMLButtonElement;onMembersChanged:(id:string,people:readonly Person[]|undefined)=>void;onThreadOpened:()=>void;onVisiblePinCount?:(receipt:VisiblePinCount|undefined)=>void;onFilesInvalidated?:()=>void;
 };
 const button=(text:string,action:()=>void)=>{const b=document.createElement("button");b.type="button";b.textContent=text;b.addEventListener("click",action);return b;};
 const path=(id:string)=>{if(!UUID.test(id))throw Error("Invalid channel");return `/channels/${id}`;};
@@ -67,18 +67,22 @@ export function setupMessengerChat(options:MessengerChatOptions){
     }
     composer?.setAttachmentEnabled(value,images);thread.setAttachmentEnabled(value,images);if(channel){render(false);timeline.refreshRows();thread.refreshRows();}
   }
-  async function saveAttachment(message:Message,file:MessageAttachment,anchor:HTMLButtonElement){
-    if(!channel||!identity||message.channelId!==channel.id||removedIDs.has(message.id)||message.threadRootId&&hiddenRoots.has(message.threadRootId)||!validAttachmentFilename(file.filename))return;
+  async function saveAttachment(message:Pick<Message,"id"|"channelId"|"threadRootId">,file:MessageAttachment,anchor:HTMLButtonElement,guard:()=>boolean=()=>true,panelSignal?:AbortSignal){
+    if(!guard()||panelSignal?.aborted||!channel||!identity||message.channelId!==channel.id||removedIDs.has(message.id)||message.threadRootId&&hiddenRoots.has(message.threadRootId)||!validAttachmentFilename(file.filename))return;
     const nativeAndroid=Boolean((window as Window&{pharaShellAndroid?:unknown}).pharaShellAndroid),nativePort=androidAttachmentPort();if(nativeAndroid&&!nativePort){note("\u041e\u0431\u043d\u043e\u0432\u0438\u0442\u0435 \u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\u0438\u0435 Android.");return;}
     const id=channel.id,token=generation,scopeKey=ownerKey,key=message.id+":"+file.id;if(downloads.has(key))return;
-    const ctrl=new AbortController();downloads.set(key,{ctrl,messageId:message.id,threadRootId:message.threadRootId});anchor.disabled=true;const timeout=window.setTimeout(()=>ctrl.abort(),nativeAndroid?185000:30000);
+    // Native SAF deliberately backgrounds the WebView while the explicit save
+    // is in progress. Actual account/channel generation and hide/delete still
+    // cancel it through the existing download registry; transient panel
+    // visibility must not cancel the native picker itself.
+    const ctrl=new AbortController(),panelAbort=()=>ctrl.abort(),viewSignal=nativeAndroid?undefined:panelSignal;viewSignal?.addEventListener("abort",panelAbort,{once:true});const downloadCurrent=()=>!ctrl.signal.aborted&&alive(token,id)&&scopeKey===ownerKey&&!removedIDs.has(message.id)&&!(message.threadRootId&&hiddenRoots.has(message.threadRootId));downloads.set(key,{ctrl,messageId:message.id,threadRootId:message.threadRootId});anchor.disabled=true;const timeout=window.setTimeout(()=>ctrl.abort(),nativeAndroid?185000:30000);
     try{
-      if(nativeAndroid&&nativePort){const saved=await saveAndroidAttachment(nativePort,file,identity.accountId,()=>options.downloadAttachment(id,message.id,file.id,file.size,ctrl.signal),ctrl.signal);if(alive(token,id)&&scopeKey===ownerKey&&!ctrl.signal.aborted)note(saved?"\u0424\u0430\u0439\u043b \u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d.":"\u0421\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u0438\u0435 \u043e\u0442\u043c\u0435\u043d\u0435\u043d\u043e \u0438\u043b\u0438 \u043d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c.");return;}
+      if(nativeAndroid&&nativePort){const saved=await saveAndroidAttachment(nativePort,file,identity.accountId,()=>downloadCurrent()?options.downloadAttachment(id,message.id,file.id,file.size,ctrl.signal):Promise.reject(Error("stale-attachment-scope")),ctrl.signal);if(alive(token,id)&&scopeKey===ownerKey&&!ctrl.signal.aborted)note(saved?"\u0424\u0430\u0439\u043b \u0441\u043e\u0445\u0440\u0430\u043d\u0451\u043d.":"\u0421\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u0438\u0435 \u043e\u0442\u043c\u0435\u043d\u0435\u043d\u043e \u0438\u043b\u0438 \u043d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c.");return;}
       const blob=await options.downloadAttachment(id,message.id,file.id,file.size,ctrl.signal);
-      if(ctrl.signal.aborted||!alive(token,id)||scopeKey!==ownerKey||removedIDs.has(message.id)||message.threadRootId&&hiddenRoots.has(message.threadRootId)||blob.size!==file.size||blob.type!=="application/octet-stream")return;
+      if(!guard()||ctrl.signal.aborted||!alive(token,id)||scopeKey!==ownerKey||removedIDs.has(message.id)||message.threadRootId&&hiddenRoots.has(message.threadRootId)||blob.size!==file.size||blob.type!=="application/octet-stream")return;
       const url=URL.createObjectURL(blob);objectURLs.add(url);const link=document.createElement("a");link.href=url;link.download=file.filename;link.rel="noopener";document.body.append(link);try{link.click();}finally{link.remove();window.setTimeout(()=>{if(objectURLs.delete(url))URL.revokeObjectURL(url);},1000);}
-    }catch(e){if(!ctrl.signal.aborted&&alive(token,id)&&scopeKey===ownerKey){if(e instanceof MessengerError&&e.status===401)loseAuth();else note(e instanceof MessengerError&&e.status===404?"Вложение больше недоступно.":e instanceof MessengerError&&e.status===429?"Слишком много загрузок. Повторите позже.":"Не удалось скачать вложение.");}}
-    finally{window.clearTimeout(timeout);if(downloads.get(key)?.ctrl===ctrl)downloads.delete(key);anchor.disabled=false;}
+    }catch(e){if(!ctrl.signal.aborted&&alive(token,id)&&scopeKey===ownerKey){if(e instanceof MessengerError&&e.status===401)loseAuth();else {if(panelSignal&&e instanceof MessengerError&&[403,404,409].includes(e.status))options.onFilesInvalidated?.();note(e instanceof MessengerError&&e.status===404?"Вложение больше недоступно.":e instanceof MessengerError&&e.status===429?"Слишком много загрузок. Повторите позже.":"Не удалось скачать вложение.");}}}
+    finally{viewSignal?.removeEventListener("abort",panelAbort);window.clearTimeout(timeout);if(downloads.get(key)?.ctrl===ctrl)downloads.delete(key);anchor.disabled=false;}
   }
   function updateNewer(){newer.hidden=!tailDetached&&!newBelow;newer.textContent=newBelow?`Новые сообщения (${newBelow>99?"99+":newBelow})`:"К последним сообщениям";}
   function userLabel(author:number){return personName(people.get(author),author===identity?.accountId?"Вы":"Пользователь недоступен");}
@@ -180,7 +184,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
     }catch(e){if(alive(token,id)&&!backendFailure(e,id))note("Не удалось открыть найденное сообщение.");}
   }
   function messageFailure(e:unknown,id:string){if(e instanceof MessengerError){if(e.status===401){loseAuth();return true;}if(e.status===403||e.status===404){if(channel?.id===id){actions.invalidate();void snapshot();}return true;}}return false;}
-  function invalidateReferences(){interactions.closeReactionPicker();interactions.closeDetails();referenceRevision++;mainReference=undefined;composer?.setReference();thread.setReference();}
+  function invalidateReferences(){options.onFilesInvalidated?.();interactions.closeReactionPicker();interactions.closeDetails();referenceRevision++;mainReference=undefined;composer?.setReference();thread.setReference();}
   function removeMessages(ids:readonly string[],kind:"hide"|"delete"){
     abortDownloads(new Set(ids),kind==="hide");
     const set=new Set(ids);ids.forEach(id=>{removedIDs.add(id);if(kind==="hide")hiddenRoots.add(id);});while(removedIDs.size>4000)removedIDs.delete(removedIDs.values().next().value!);while(hiddenRoots.size>4000)hiddenRoots.delete(hiddenRoots.values().next().value!);
@@ -201,7 +205,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
   function forwardTo(reference:MessageReferenceInput,targets:string[],_source:Message){if(!connected||reference.kind!=="forward")return;const allowed=[...new Set(targets)].filter(id=>options.channels().some(c=>c.id===id&&c.member));if(allowed.length!==new Set(targets).size)return;const capacity=50-[...pending.values()].reduce((n,list)=>n+list.length,0);if(allowed.length>capacity){note("Слишком много ожидающих сообщений.");return;}for(const id of allowed)enqueue(id,EMPTY_MESSAGE,"",reference);note("Пересылка поставлена в очередь.");}
   function accept(page:EventPage,id:string){
     const result=acceptedEvents(page,id,cursor);if(result.hiddenIDs.length)removeMessages(result.hiddenIDs,"hide");if(result.deletedIDs.length)removeMessages(result.deletedIDs,"delete");if(result.pinChanged)void actions.refreshPins();
-    const incoming=result.messages.filter(m=>!removedIDs.has(m.id)&&!(m.threadRootId&&hiddenRoots.has(m.threadRootId)));
+    const incoming=result.messages.filter(m=>!removedIDs.has(m.id)&&!(m.threadRootId&&hiddenRoots.has(m.threadRootId)));if(incoming.some(m=>!!m.attachments?.length))options.onFilesInvalidated?.();
     const main=incoming.filter(m=>!m.threadRootId),replies=incoming.filter(m=>!!m.threadRootId),known=new Set(messages.map(m=>m.id)),fresh=main.filter(m=>!known.has(m.id)),pinned=timeline.nearBottom()&&!tailDetached;
     receipts?.received([...main,...replies.filter(m=>m.threadRootId!==thread.rootId)]);reconcilePending(incoming);thread.apply(replies);cursor=result.cursor;
     if(replies.length)void actions.refreshContext([...new Set(replies.map(m=>m.threadRootId!))]);
@@ -299,5 +303,5 @@ export function setupMessengerChat(options:MessengerChatOptions){
   function online(){if(channel&&ready){timeline.refreshRows();thread.refreshRows();}if(channel&&ready&&!socket){window.clearTimeout(reconnectTimer);connect();}void flushPending();}
   function offline(){abortDownloads();if(channel){clearTransport();status("Нет сети. Отправим после подключения.");}}
   window.addEventListener("online",online);window.addEventListener("offline",offline);
-  return {setChannel,openMessageLink:jumpByID,clear,prune,closeThread:()=>thread.close(),mountPinPanel:(entry:PinPanelEntry)=>{if(actionsEnabled())return actions.mountPinPanel(entry);if(entry.current()){const status=document.createElement("p");status.setAttribute("role","status");status.className="messenger-action-description";status.textContent="Закреплённые сообщения пока недоступны.";entry.host.replaceChildren(status);return ()=>status.remove();}return ()=>{};},showPins:(entry?:PinDialogEntry)=>{if(actionsEnabled())void actions.showPins(entry);else if(entry?.current())entry.unavailable();},focusSearch:()=>{if(!searchButton.hidden&&channel){interactions.openSearch(searchButton);return true;}return false;},hasUnsent(){return drafts.size>0||pending.size>0||thread.hasDrafts();},refreshPeople(){if(channel)void loadPeople(channel.id,generation);},destroy(){clear();actionObserver.disconnect();actions.destroy();gallery.destroy();thread.destroy();timeline.destroy();window.removeEventListener("online",online);window.removeEventListener("offline",offline);host.replaceChildren();}};
+  return {setChannel,savePanelAttachment:saveAttachment,openMessageLink:jumpByID,clear,prune,closeThread:()=>thread.close(),mountPinPanel:(entry:PinPanelEntry)=>{if(actionsEnabled())return actions.mountPinPanel(entry);if(entry.current()){const status=document.createElement("p");status.setAttribute("role","status");status.className="messenger-action-description";status.textContent="Закреплённые сообщения пока недоступны.";entry.host.replaceChildren(status);return ()=>status.remove();}return ()=>{};},showPins:(entry?:PinDialogEntry)=>{if(actionsEnabled())void actions.showPins(entry);else if(entry?.current())entry.unavailable();},focusSearch:()=>{if(!searchButton.hidden&&channel){interactions.openSearch(searchButton);return true;}return false;},hasUnsent(){return drafts.size>0||pending.size>0||thread.hasDrafts();},refreshPeople(){if(channel)void loadPeople(channel.id,generation);},destroy(){clear();actionObserver.disconnect();actions.destroy();gallery.destroy();thread.destroy();timeline.destroy();window.removeEventListener("online",online);window.removeEventListener("offline",offline);host.replaceChildren();}};
 }

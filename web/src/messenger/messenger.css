@@ -60,8 +60,10 @@ button.messenger-quiet:hover{background:var(--raised);}
 .messenger-info-icon{inline-size:1.25rem;block-size:1.25rem;flex:none;color:var(--muted);}
 .messenger-info-members{display:flex;align-items:center;gap:.45rem;min-height:44px;}
 .messenger-info-row-label{flex:1;min-width:0;line-height:1.25;}
+.messenger-files-page{display:flex;align-items:center;justify-content:space-between;gap:.4rem;}
+.messenger-files-page button{min-height:44px;}
 .messenger-info-chevron{flex:none;color:var(--muted);font-size:1.25rem;line-height:1;}
-#messenger-info-member-count,#messenger-info-pin-count{flex:none;font-variant-numeric:tabular-nums;}
+#messenger-info-member-count,#messenger-info-pin-count,#messenger-info-files-count{flex:none;font-variant-numeric:tabular-nums;}
 #messenger-info-content,#messenger-participants-content{display:grid;gap:.7rem;padding:.8rem;min-width:0;overflow-wrap:anywhere;}
 #messenger-channel-description{white-space:pre-wrap;}
 #messenger-participants-search-wrap{display:grid;gap:.3rem;min-width:0;font-size:.8rem;}

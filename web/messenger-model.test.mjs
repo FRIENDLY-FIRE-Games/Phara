@@ -60,8 +60,8 @@ const {nextChannelPanel}=await compiled("src/messenger/channel-info-navigation.t
 test("one channel panel: two direct entries, nested members and pins back to Info, root back and close dismiss",()=>{
  const open=(mode,toggle=true)=>({kind:"open",mode,toggle});
  assert.equal(nextChannelPanel(undefined,open("info")),"info");assert.equal(nextChannelPanel(undefined,open("members")),"members");assert.equal(nextChannelPanel("info",open("members",false)),"members");assert.equal(nextChannelPanel("members",{kind:"back"}),"info");assert.equal(nextChannelPanel("info",{kind:"back"}),undefined);
- assert.equal(nextChannelPanel("info",open("pins",false)),"pins");assert.equal(nextChannelPanel("pins",{kind:"back"}),"info");assert.equal(nextChannelPanel("pins",open("members")),"members");
- for(const mode of ["info","members","pins"]){assert.equal(nextChannelPanel(mode,{kind:"close"}),undefined);assert.equal(nextChannelPanel(mode,open(mode)),undefined);assert.equal(nextChannelPanel(mode,open(mode,false)),mode);}
+ assert.equal(nextChannelPanel("info",open("pins",false)),"pins");assert.equal(nextChannelPanel("pins",{kind:"back"}),"info");assert.equal(nextChannelPanel("info",open("files",false)),"files");assert.equal(nextChannelPanel("files",{kind:"back"}),"info");assert.equal(nextChannelPanel("pins",open("members")),"members");
+ for(const mode of ["info","members","pins","files"]){assert.equal(nextChannelPanel(mode,{kind:"close"}),undefined);assert.equal(nextChannelPanel(mode,open(mode)),undefined);assert.equal(nextChannelPanel(mode,open(mode,false)),mode);}
  assert.equal(nextChannelPanel("members",open("info")),"info");assert.equal(nextChannelPanel(undefined,{kind:"back"}),undefined);
 });
 

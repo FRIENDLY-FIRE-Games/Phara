@@ -32,13 +32,14 @@ type MessageHub struct {
 	interactionRates        map[int64]messageRate
 	attachmentRates         map[int64]messageRate
 	attachmentDownloadRates map[int64]messageRate
+	attachmentListRates     map[int64]messageRate
 	attachmentUploads       chan struct{}
 	attachmentDownloads     chan struct{}
 	total                   int
 }
 
 func NewMessageHub() *MessageHub {
-	return &MessageHub{channels: map[string]map[*messageSubscription]struct{}{}, accounts: map[int64]int{}, rates: map[int64]messageRate{}, interactionRates: map[int64]messageRate{}, attachmentRates: map[int64]messageRate{}, attachmentDownloadRates: map[int64]messageRate{}, attachmentUploads: make(chan struct{}, attachmentUploadSlots), attachmentDownloads: make(chan struct{}, attachmentDownloadSlots)}
+	return &MessageHub{channels: map[string]map[*messageSubscription]struct{}{}, accounts: map[int64]int{}, rates: map[int64]messageRate{}, interactionRates: map[int64]messageRate{}, attachmentRates: map[int64]messageRate{}, attachmentDownloadRates: map[int64]messageRate{}, attachmentListRates: map[int64]messageRate{}, attachmentUploads: make(chan struct{}, attachmentUploadSlots), attachmentDownloads: make(chan struct{}, attachmentDownloadSlots)}
 }
 func wakeSubscription(sub *messageSubscription) {
 	select {
@@ -144,6 +145,9 @@ func (h *MessageHub) AllowAttachment(account int64, now time.Time) bool {
 }
 func (h *MessageHub) AllowAttachmentDownload(account int64, now time.Time) bool {
 	return h.allowRate(account, now, 8, 2, h.attachmentDownloadRates)
+}
+func (h *MessageHub) AllowAttachmentList(account int64, now time.Time) bool {
+	return h.allowRate(account, now, 6, .5, h.attachmentListRates)
 }
 func (h *MessageHub) ReserveAttachmentUpload() bool {
 	select {
