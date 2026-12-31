@@ -327,3 +327,5 @@ button.messenger-attachment:disabled{opacity:.55;}
 [data-messenger-drag-category] > .messenger-row { visibility:hidden !important; }
 :is(.messenger-row-select,.messenger-category-toggle)[data-drag-handle] { user-select:none; -webkit-touch-callout:none; }
 .direct-presence-review-description{font-size:.72rem;color:var(--muted);max-inline-size:min(12rem,35vw);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.direct-presence-review-description[hidden]{display:none}
+
+.messenger-info-extra-metadata:not([hidden]){display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.messenger-info-extra-metadata p{margin:0}.messenger-info-metadata-form:not([hidden]){display:grid;gap:8px;min-width:0}.messenger-info-metadata-form label{display:grid;gap:4px;min-width:0}.messenger-info-metadata-form input{width:100%;min-width:0;box-sizing:border-box}.messenger-info-metadata-form>div{display:flex;flex-wrap:wrap;gap:8px}

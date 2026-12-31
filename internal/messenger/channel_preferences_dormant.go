@@ -109,6 +109,13 @@ func (s Store) channelPreferenceReview(ctx context.Context, key []byte, cap plat
 		if e = s.checkActionSession(ctx, tx, cap); e != nil {
 			return e
 		}
+		currentChannel, e := memberChannel(ctx, tx, cap.Subject, channel)
+		if e != nil {
+			return e
+		}
+		if currentChannel.Kind == "direct" {
+			return errChannelNotFound
+		}
 		proof := channelPreferenceReviewProof(key, cap, access.MembershipID, channel)
 		if proof == "" {
 			return errIdentityDenied
