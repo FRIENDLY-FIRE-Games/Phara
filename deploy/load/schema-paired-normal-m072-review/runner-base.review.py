@@ -33,6 +33,8 @@ def failure_code(exc):
     if isinstance(exc,Refused) and re.fullmatch('[a-z0-9-]{1,100}',str(exc)):return str(exc)
     if isinstance(exc,subprocess.TimeoutExpired):return 'command-timeout'
     if isinstance(exc,TimeoutError):return 'operation-timeout'
+    if isinstance(exc,FileNotFoundError):return 'system-file-absent'
+    if isinstance(exc,PermissionError):return 'system-permission-denied'
     if isinstance(exc,OSError):return 'system-operation-failed'
     for cls,code in ((AttributeError,'python-attribute-error'),(KeyError,'python-key-error'),(TypeError,'python-type-error'),(UnicodeError,'python-unicode-error'),(ValueError,'python-value-error'),(IndexError,'python-index-error'),(RuntimeError,'python-runtime-error')):
         if isinstance(exc,cls):return code
