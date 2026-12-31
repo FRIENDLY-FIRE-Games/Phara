@@ -28,6 +28,24 @@ def verify_pair(marker,status,schemas,catalogs,key):
     expected=pair_marker(status,schemas,catalogs,key)
     need(set(marker)=={'body','authTag'} and hmac.compare_digest(marker['authTag'],expected['authTag']) and marker['body']==expected['body'],'pair-marker-mismatch')
 
+def safe_phase(phase):
+    return phase if isinstance(phase,str) and re.fullmatch('[a-z0-9-]{1,100}',phase) else 'unknown-phase'
+
+def command_diagnostic(args,process):
+    # Only fixed categories, never echo commands, environment, SQL or stderr.
+    verbs={'run','exec','info','inspect','context','ps','container','network','volume','image'}
+    top=args[0] if args and args[0] in verbs else 'other'
+    raw=process.stderr[-16384:]+process.stdout[-4096:]
+    category=base.command_failure(process,'synthetic-command')
+    if category=='synthetic-command-failed':
+        markers=((b'permission denied','permission-denied'),(b'no such file or directory','file-absent'),(b'no space left on device','disk-full'),(b'not enough memory','memory'),(b'out of memory','memory'),(b'cannot allocate memory','memory'),(b'oci runtime','oci-runtime'),(b'command not found','command-absent'),(b'no such image','image-absent'),(b'undefined:','go-compile'),(b'cannot find module','module-absent'),(b'no matching manifest','image-platform'),(b'failed to mount','mount-failed'))
+        matches={label for marker,label in markers if marker in raw.lower()}
+        if len(matches)==1:category='synthetic-command-'+matches.pop()
+    return top,category,process.returncode
+
+def report_phase_failure(fixture,error):
+    print('quiet fixture failed phase='+safe_phase(fixture.phase)+' category='+base.failure_code(error),file=sys.stderr,flush=True)
+
 class Quiet(base.Fixture):
     def __init__(self,cache,scratch):
         super().__init__(ROOT,ROOT,cache,{})
@@ -37,6 +55,13 @@ class Quiet(base.Fixture):
         self.pinpath=scratch/'quiet-pins.json'
         self.old_helpers={n:{'path':'deploy/'+n,'sha256':d} for n,d in materialize.BASE.items()}
         self.pairkey=secrets.token_bytes(32)
+    def d(self,*args,data=None,timeout=240,check=True):
+        p=super().d(*args,data=data,timeout=timeout,check=False)
+        if check and p.returncode!=0:
+            verb,category,rc=command_diagnostic(args,p)
+            print('quiet fixture command failed phase='+safe_phase(self.phase)+' command='+verb+' category='+category+' exit='+str(rc),file=sys.stderr,flush=True)
+            raise base.Refused(category)
+        return p
     def helper_mounts(self,root,entries,kind):
         if root!=self.target:return super().helper_mounts(root,entries,kind)
         args=[];hashes={}
@@ -72,7 +97,8 @@ class Quiet(base.Fixture):
         before=self.fingerprints_pair(pair,exclude);full=self.fingerprints_pair(pair,{k:[] for k in KINDS});status={};restored={};targets={}
         for k in KINDS:
             self.phase=suffix+'-capture-'+k
-            point=self.backup(pair[k],resources[k],root,helpers,'create');status[k]=self.backup(pair[k],resources[k],root,helpers,'status');need(status[k]['point']==point,'status-point')
+            point=self.backup(pair[k],resources[k],root,helpers,'create')
+            self.phase=suffix+'-status-'+k;status[k]=self.backup(pair[k],resources[k],root,helpers,'status');need(status[k]['point']==point,'status-point')
         marker=pair_marker(status,schemas,catalogs,self.pairkey)
         timestamps=[int(base.datetime.strptime(status[k]['point'].split('-')[0],'%Y%m%dT%H%M%SZ').replace(tzinfo=base.timezone.utc).timestamp()) for k in KINDS]
         need(max(timestamps)-min(timestamps)<=1800,'pair-capture-window')
@@ -80,15 +106,16 @@ class Quiet(base.Fixture):
         # pair must fail before target writes; no network or data leaves fixture.
         verify_pair(marker,status,schemas,catalogs,self.pairkey)
         for k in KINDS:
-            self.phase=suffix+'-restore-'+k
+            self.phase=suffix+'-restore-db-'+k
             verify_pair(marker,status,schemas,catalogs,self.pairkey)
             targets[k]=self.pg(k,suffix+'-'+k,'restore-postgres' if k=='workspace' else 'messenger-postgres')
             self.platform_reader(targets[k],True)
             res=self.restore_resources(resources[k],suffix+'-'+k,k)
+            self.phase=suffix+'-restore-helper-'+k
             restored[k]=self.backup(targets[k],res,root,helpers,'restore',status[k]['point'])
             need(all(restored[k].get(n)==v for n,v in status[k].items()) and restored[k]['isolatedRestoreVerified'] is True,'restore-receipt-mismatch')
-            self.platform_reader(targets[k])
-            actual=self.fingerprints(targets[k],exclude[k]);need(actual==before[k],'restored-schema-durable-acl-mismatch')
+            self.phase=suffix+'-restore-acl-'+k;self.platform_reader(targets[k])
+            self.phase=suffix+'-restored-fingerprint-'+k;actual=self.fingerprints(targets[k],exclude[k]);need(actual==before[k],'restored-schema-durable-acl-mismatch')
             need(self.fingerprints(pair[k])==full[k],'capture-source-mutated')
         return targets,sha(canonical(marker)),sha(canonical(restored))
     def run(self):
@@ -98,18 +125,21 @@ class Quiet(base.Fixture):
         self.d(*self.common(),'--read-only',*self.volmount(keys,'/keys'),*self.volmount(recipients,'/recipients'), '--entrypoint','sh',base.BACKUP,'-ec','umask 077; age-keygen -o /keys/identity >/dev/null 2>&1; age-keygen -y /keys/identity > /recipients/recipients.txt')
         self.phase='compile-current71-9';binvol=self.vol('old-bin');self.build(ROOT,binvol)
         old={k:self.pg(k,'old-'+k,'postgres' if k=='workspace' else 'messenger-postgres') for k in KINDS}
-        self.phase='current-baseline-migrate';self.binary(old['workspace'],binvol,'migrate',BASE_APPROVALS)
+        self.phase='current-baseline-workspace-migrate';self.binary(old['workspace'],binvol,'migrate',BASE_APPROVALS)
+        self.phase='current-baseline-scope'
         self.query(old['workspace'],"UPDATE public.phara_platform_config SET server_scope='"+SCOPE+"' WHERE singleton AND NOT capture_enabled;",False)
         need(self.query(old['workspace'],'SELECT server_scope FROM public.phara_platform_config WHERE singleton;')==SCOPE,'fixed-source-scope')
-        self.binary(old['messenger'],binvol,'migrate')
+        self.phase='current-baseline-messenger-migrate';self.binary(old['messenger'],binvol,'migrate')
         for k,n in (('workspace',71),('messenger',9)):need(self.ledger(old[k])==list(range(1,n+1)),'old-ledger')
-        self.platform_reader(old['workspace'],True)
-        for name in ('baseline-workspace-seed.sql','baseline-presence-seed.sql','baseline-board-seed.sql'):self.query(old['workspace'],(HERE/name).read_bytes(),False)
-        self.query(old['messenger'],(HERE/'baseline-messenger-seed.sql').read_bytes(),False)
-        self.platform_reader(old['workspace'])
+        self.phase='baseline-reader-create';self.platform_reader(old['workspace'],True)
+        for ix,name in enumerate(('baseline-workspace-seed.sql','baseline-presence-seed.sql','baseline-board-seed.sql')):
+            self.phase='baseline-workspace-seed-'+str(ix+1);self.query(old['workspace'],(HERE/name).read_bytes(),False)
+        self.phase='baseline-messenger-seed';self.query(old['messenger'],(HERE/'baseline-messenger-seed.sql').read_bytes(),False)
+        self.phase='baseline-platform-acl';self.platform_reader(old['workspace'])
         self.phase='old-paired-encrypted-recovery';oldres={k:self.resources('pre-'+k,k,keys,recipients) for k in KINDS}
         migrated,oldpair,oldrestore=self.encrypted_round(old,oldres,ROOT,self.old_helpers,'old-restore',{'workspace':OLD_CHANGED,'messenger':[]},{'workspace':71,'messenger':9},{})
-        self.phase='proposed-migration';self.fixture_sql(migrated['workspace'],'apply-owner-synthetic.psql');self.fixture_sql(migrated['messenger'],'apply-messenger-synthetic.psql')
+        self.phase='proposed-owner-migration';self.fixture_sql(migrated['workspace'],'apply-owner-synthetic.psql')
+        self.phase='proposed-messenger-migration';self.fixture_sql(migrated['messenger'],'apply-messenger-synthetic.psql')
         for k,n in (('workspace',72),('messenger',10)):
             need(self.ledger(migrated[k])==list(range(1,n+1)),'target-ledger');self.binary(migrated[k],binvol,'migrate',assert_refusal=True)
         # The old encrypted restore retired the presence epoch. For the new
@@ -142,6 +172,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='.quiet-schema-fixture-',dir=ROOT.parent) as temp:
         fixture=Quiet(cache,pathlib.Path(temp));try_result=None
         try:try_result=fixture.run()
+        except BaseException as error:
+            report_phase_failure(fixture,error);raise
         finally:fixture.cleanup()
         print(canonical(try_result).decode('ascii'))
 if __name__=='__main__':

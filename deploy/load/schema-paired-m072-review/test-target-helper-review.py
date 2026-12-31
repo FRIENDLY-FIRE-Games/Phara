@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
 """Pure exact source tests only; no PostgreSQL, Docker, credentials or encryption claim."""
-import importlib.util,pathlib,tempfile,unittest,sys,hashlib
+import importlib.util,pathlib,tempfile,unittest,sys,hashlib,os,stat,subprocess,io
+from contextlib import redirect_stderr
 from unittest.mock import patch
 HERE=pathlib.Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('quiet_pair_runner',HERE/'run-paired-review.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 class ReviewTest(unittest.TestCase):
  def test_materialized_exact_source_and_guards(self):
-    with tempfile.TemporaryDirectory(prefix='.quiet-source-test-',dir=HERE) as name:
-        out=pathlib.Path(name)/'target';pins=m.materialize.build(out)
+    # Use ephemeral Linux tmpfs for POSIX mode semantics (DrvFS may ignore chmod).
+    with tempfile.TemporaryDirectory(prefix='.quiet-source-test-',dir='/dev/shm') as name:
+        out=pathlib.Path(name)/'target';previous=os.umask(0o077)
+        try:pins=m.materialize.build(out)
+        finally:os.umask(previous)
+        self.assertEqual(stat.S_IMODE(out.stat().st_mode),0o700)
+        for helper in ('backup.py','workspace-local-backup.py','messenger-backup.py'):
+            self.assertEqual(stat.S_IMODE((out/helper).stat().st_mode),0o644)
+            self.assertEqual(hashlib.sha256((out/helper).read_bytes()).hexdigest(),pins[helper])
         self.assertEqual(pins['backup.py'],m.materialize.BASE['backup.py'])
+        self.assertEqual(pins['messenger-backup.py'],'63f34fe94c9312290b24e2fc06e5f0ef52baf6432b0d7bdbc480e71610f47ef6')
+        self.assertEqual(pins['workspace-local-backup.py'],'bd02b189c0b77e9da15e506f176e53f1b2fb9a4cd053a94c9fd48b5cbb158bee')
         owner=m.load('test_owner_generated',out/'workspace-local-backup.py');messenger=m.load('test_messenger_generated',out/'messenger-backup.py')
         self.assertEqual(len(owner.QUIET_OWNER_VOLATILE),4);self.assertEqual(len(owner.QUIET_OWNER_DURABLE)+4,31);self.assertEqual(len(messenger.QUIET_MESSENGER_DURABLE),10)
         self.assertIn('phara_presence_review_app_socket_bindings',owner.QUIET_OWNER_VOLATILE)
@@ -33,4 +43,12 @@ class ReviewTest(unittest.TestCase):
     with self.assertRaises(m.base.Refused):m.verify_pair(marker,altered,schemas,catalogs,key)
     with self.assertRaises(m.base.Refused):m.verify_pair(marker,receipts,schemas,{**catalogs,'workspace':'d'*64},key)
     with self.assertRaises(m.base.Refused):m.verify_pair(marker,receipts,schemas,catalogs,bytes(range(2,34)))
+ def test_redacted_failure_diagnostic(self):
+    p=subprocess.CompletedProcess(['secret-command'],1,b'',b'permission denied sensitive-value=fixture-secret')
+    self.assertEqual(m.command_diagnostic(('exec','secret-argument'),p),('exec','synthetic-command-permission-denied',1))
+    stream=io.StringIO();fixture=type('Fixture',(),{'phase':'target-restore-helper-workspace'})()
+    with redirect_stderr(stream):m.report_phase_failure(fixture,m.base.Refused('synthetic-command-permission-denied'))
+    self.assertEqual(stream.getvalue(),'quiet fixture failed phase=target-restore-helper-workspace category=synthetic-command-permission-denied\n')
+    self.assertNotIn('secret',stream.getvalue())
+    self.assertEqual(m.safe_phase('unsafe value'), 'unknown-phase')
 if __name__=='__main__':unittest.main()

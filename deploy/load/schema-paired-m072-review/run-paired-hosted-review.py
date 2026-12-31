@@ -45,6 +45,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='.quiet-schema-fixture-',dir=ROOT.parent) as temp:
         fixture=HostedQuiet(cache,pathlib.Path(temp),archive,receipt,a.backup_receipt_sha)
         try:result=fixture.run()
+        except BaseException as error:
+            quiet.report_phase_failure(fixture,error);raise
         finally:fixture.cleanup()
         print(quiet.canonical(result).decode('ascii'))
 if __name__=='__main__':

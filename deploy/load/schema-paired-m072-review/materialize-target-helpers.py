@@ -106,7 +106,10 @@ def build(out):
     generated={'backup.py':base['backup.py'],'messenger-backup.py':messenger(base['messenger-backup.py']),'workspace-local-backup.py':workspace(base['workspace-local-backup.py'])}
     pins={}
     for name,text in generated.items():
-        compile(text,name,'exec');raw=text.encode('utf-8');(out/name).write_bytes(raw);pins[name]=sha(raw)
+        compile(text,name,'exec');raw=text.encode('utf-8');path=out/name;path.write_bytes(raw)
+        # Only generated nonsecret source is readable to container uid10001.
+        # Parent stays 0700, bind remains read-only, exact bytes unchanged.
+        path.chmod(0o644);pins[name]=sha(raw)
     (out/'helper-source.json').write_text(json.dumps(pins,sort_keys=True,separators=(',',':'))+'\n',encoding='ascii')
     return pins
 if __name__=='__main__':
