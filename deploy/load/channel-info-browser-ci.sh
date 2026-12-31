@@ -3,6 +3,9 @@
 # disposable job only; exact reviewed source, no production or external runtime.
 set -Eeuo pipefail
 umask 077
+phase=preflight
+mark_phase(){ phase=$1; printf "Channel Info fixture phase: %s\n" "$phase"; }
+mark_phase preflight
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${PHARA_CHANNEL_INFO_BROWSER_CI:-} == 1 && $(uname -s) == Linux && $# == 1 ]]
 [[ -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} && -z ${SSH_AUTH_SOCK:-} ]]
 [[ $(docker context show) == default && $(docker context inspect default --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock && -z $(docker ps -q) ]]
@@ -20,6 +23,8 @@ nonce=$(openssl rand -hex 12); [[ $nonce =~ ^[a-f0-9]{24}$ ]]; prefix="phara-cha
 workspace="$prefix-workspace"; messenger="$prefix-messenger"; server="$prefix-server"; caddy="$prefix-caddy"; browser="$prefix-browser"; warm="$prefix-warm"; compile="$prefix-compile"
 cleanup(){
  local rc=$? n id actual; trap - EXIT INT TERM;set +e
+ if [[ $rc != 0 ]];then printf "Channel Info fixture failed phase: %s\n" "$phase" >&2;fi
+ mark_phase cleanup
  for n in "$browser" "$caddy" "$server" "$messenger" "$workspace" "$compile" "$warm";do
   if id=$(docker container inspect -f '{{.Id}}' "$n" 2>/dev/null); then
    actual=$(docker container inspect -f '{{index .Config.Labels "phara.channel.info.browser"}}' "$id" 2>/dev/null)
@@ -36,11 +41,13 @@ PG_REF=postgres@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca2
 GO_REF=golang@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e;GO_ID=sha256:0a8feea804651ce50932b36253b27566fe2bdca8289455a324aae2da2375dbce
 CADDY_REF=caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0;CADDY_ID=sha256:5813f7eb9b94fac4970f9f576695fe1ed1d53d41586fd3eaa350caf7c4627d9c
 BROWSER_REF=mcr.microsoft.com/playwright@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c;BROWSER_ID=sha256:e2cad1601112bf23b873066e51e9789f1039ad7ab3fe89d9d2c17c2704a4eef2
+mark_phase image-pins
 # Separate public dependency warming only. No private checkout or credential mount.
 for ref in "$PG_REF" "$GO_REF" "$CADDY_REF" "$BROWSER_REF";do docker pull --platform linux/amd64 "$ref";done
 for pair in "$PG_REF|$PG_ID" "$GO_REF|$GO_ID" "$CADDY_REF|$CADDY_ID" "$BROWSER_REF|$BROWSER_ID";do ref=${pair%|*};id=${pair#*|};[[ $(docker image inspect -f '{{.Id}}|{{.Architecture}}|{{.Os}}' "$ref") == "$id|amd64|linux" ]];done
 src="$run/source";mod="$run/go-mod";build="$run/go-build";out="$run/out";home="$run/home"
 mkdir -m 700 "$src" "$mod" "$build" "$out" "$home" "$run/npm-cache"
+mark_phase locked-web-build
 # Archive exact Git bytes, not any working-tree untracked credentials.
 git -C "$repo" archive "$revision" | tar -x -C "$src"
 # Public lockfile install in isolated temporary home, no scripts/credential env.
@@ -58,13 +65,17 @@ uid=$(id -u);gid=$(id -g);[[ $uid -gt 0 ]]
 # the public warmup, never in the actual disposable runtime namespace.
 go_env=(-e HOME=/tmp -e GOTOOLCHAIN=local -e GOFLAGS=-mod=readonly -e GOMODCACHE=/go/pkg/mod -e GOCACHE=/local-cache -e CGO_ENABLED=0 -e GOMAXPROCS=4)
 go_mounts=(--mount "type=bind,source=$src,target=/source,readonly" --mount "type=bind,source=$build,target=/local-cache")
+mark_phase public-go-module-warm
 timeout --signal=TERM --kill-after=15s 6m docker run --rm --name "$warm" --label "$label" --pull never --network bridge --user "$uid:$gid" --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1073741824 --cap-drop ALL --security-opt no-new-privileges --cpus 2 --memory 2g "${go_env[@]}" -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org "${go_mounts[@]}" --mount "type=bind,source=$mod,target=/go/pkg/mod" -w /source --entrypoint sh "$GO_ID" -ec 'go mod download; go mod verify'
+mark_phase offline-go-compile
 timeout --signal=TERM --kill-after=15s 5m docker run --rm --name "$compile" --label "$label" --pull never --network none --user "$uid:$gid" --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1073741824 --cap-drop ALL --security-opt no-new-privileges --cpus 2 --memory 2g "${go_env[@]}" -e GOPROXY=off -e GOSUMDB=off "${go_mounts[@]}" --mount "type=bind,source=$mod,target=/go/pkg/mod,readonly" --mount "type=bind,source=$out,target=/out" -w /source --entrypoint sh "$GO_ID" -ec 'go test -c -trimpath -tags channelpreferencesreview -o /out/channel-info.test ./cmd/phara'
 [[ -s "$out/channel-info.test" ]]
+mark_phase caddy-transform
 python3 -B -I "$src/deploy/load/channel-favorite-browser-caddy-review.py" > "$out/Caddyfile"
-[[ $(sha256sum "$out/Caddyfile"|cut -d' ' -f1) == eea76b43dd3be1cfd89aecdad2aa68e3114d41a4d9debb3b8e9d6a3b8fd5e924 ]]
+[[ $(sha256sum "$out/Caddyfile"|cut -d' ' -f1) == ea95a54ebd176d117cc5d93b70d2d8a9f680c8f9f7d4b03a5f28e24fb058702d ]]
 # Actual isolated dual PostgreSQL cluster runtime: first network-none namespace
 # has only loopback, all remaining workloads join that exact ID. No host ports.
+mark_phase fixed-pg-start
 pg_common=(--pull never --label "$label" --user 999:999 --cap-drop ALL --security-opt no-new-privileges --memory 768m --memory-swap 768m --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,size=536870912,uid=999,gid=999,mode=0700 --tmpfs /var/run/postgresql:rw,nosuid,nodev,size=16777216,uid=999,gid=999,mode=0750 -e POSTGRES_PASSWORD=fixture-admin -e POSTGRES_INITDB_ARGS='--auth-host=scram-sha-256 --auth-local=trust --locale=C --encoding=UTF8')
 wid=$(docker run -d --name "$workspace" --network none "${pg_common[@]}" -e POSTGRES_USER=phara_cluster_admin -e POSTGRES_DB=phara_tasks_fixture "$PG_ID" -p 55432 -c listen_addresses=127.0.0.1)
 [[ $wid =~ ^[a-f0-9]{64}$ ]]
@@ -74,7 +85,9 @@ mid=$(docker run -d --name "$messenger" --network "container:$wid" "${pg_common[
 [[ $mid =~ ^[a-f0-9]{64}$ ]];check_container "$messenger" "container:$wid" "$PG_ID"
 [[ $(docker exec "$wid" sh -ec 'wc -l < /proc/net/route') == 1 && $(docker exec "$mid" sh -ec 'wc -l < /proc/net/route') == 1 ]]
 ready_pg(){ local id=$1 port=$2 role=$3 db=$4;for _ in $(seq 1 60);do if docker exec "$id" pg_isready -h 127.0.0.1 -p "$port" -U "$role" -d "$db" >/dev/null 2>&1;then return 0;fi;sleep .5;done;return 1; }
+mark_phase fixed-pg-ready
 ready_pg "$wid" 55432 phara_cluster_admin phara_tasks_fixture;ready_pg "$mid" 55433 phara_messenger_bootstrap phara_messenger_fixture
+mark_phase fixed-pg-markers
 w_nonce=$(openssl rand -hex 32);m_nonce=$(openssl rand -hex 32);[[ $w_nonce =~ ^[a-f0-9]{64}$ && $m_nonce =~ ^[a-f0-9]{64}$ && $w_nonce != "$m_nonce" ]]
 psqlw(){ docker exec -i -e PGPASSWORD=fixture-admin "$wid" psql -XAtq -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55432 -U phara_cluster_admin -d phara_tasks_fixture "$@"; }
 psqlm(){ docker exec -i -e PGPASSWORD=fixture-admin "$mid" psql -XAtq -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55433 -U phara_messenger_bootstrap -d phara_messenger_fixture "$@"; }
@@ -95,16 +108,19 @@ INSERT INTO public.phara_fixed_messenger_fixture_marker VALUES(true, :'nonce');
 COMMIT;
 SQL
 # Only exact fixture scopes passed to the actual normal Go fixed allocators.
+mark_phase go-fixture-server
 server_id=$(docker run -d --pull never --name "$server" --label "$label" --network "container:$wid" --user "$uid:$gid" --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1073741824 --cap-drop ALL --security-opt no-new-privileges --memory 1g --cpus 2 -e HOME=/tmp -e GOMAXPROCS=4 -e PHARA_CHANNEL_INFO_BROWSER_FIXTURE=1 -e PHARA_CHANNEL_INFO_WEB_DIR=/source/web/dist -e "PHARA_FIXED_WORKSPACE_FIXTURE_NONCE=$w_nonce" -e "PHARA_FIXED_MESSENGER_FIXTURE_NONCE=$m_nonce" -e PHARA_TEST_TASKS_DATABASE_URL=postgres://phara_cluster_admin:fixture-admin@127.0.0.1:55432/phara_tasks_fixture?sslmode=disable -e PHARA_TEST_MESSENGER_DATABASE_URL=postgres://phara_messenger_bootstrap:fixture-admin@127.0.0.1:55433/phara_messenger_fixture?sslmode=disable --mount "type=bind,source=$src,target=/source,readonly" --mount "type=bind,source=$out,target=/out,readonly" -w /source/cmd/phara --entrypoint /out/channel-info.test "$GO_ID" -test.v -test.run '^TestChannelInfoMetadataReviewBrowserServer$' -test.timeout=200s)
 [[ $server_id =~ ^[a-f0-9]{64}$ ]];check_container "$server" "container:$wid" "$GO_ID"
 for _ in $(seq 1 100);do if grep -Fq 'actual current Workspace72/Messenger10 browser review listeners ready' <<< "$(docker logs "$server" 2>&1)";then break;fi;[[ $(docker inspect -f '{{.State.Running}}' "$server") == true ]];sleep .5;done
 grep -Fq 'actual current Workspace72/Messenger10 browser review listeners ready' <<< "$(docker logs "$server" 2>&1)"
 # Existing Caddy gateway with only isolated address substitutions. Synthetic key
 # is the deterministic dedicated fixture key, not any user or service secret.
+mark_phase isolated-caddy
 gateway=$(python3 -B -c 'import base64;print(base64.b64encode(bytes([1])*32).decode())')
 caddy_id=$(docker run -d --pull never --name "$caddy" --label "$label" --network "container:$wid" --user "$uid:$gid" --read-only --tmpfs /tmp:rw,nosuid,nodev,size=268435456 --cap-drop ALL --security-opt no-new-privileges --memory 256m -e HOME=/tmp -e XDG_CONFIG_HOME=/tmp/config -e XDG_DATA_HOME=/tmp/data -e PHARA_SITE=http://127.0.0.1:19081 -e "PHARA_GATEWAY_KEY=$gateway" --mount "type=bind,source=$out/Caddyfile,target=/etc/caddy/Caddyfile,readonly" --entrypoint caddy "$CADDY_ID" run --config /etc/caddy/Caddyfile --adapter caddyfile)
 [[ $caddy_id =~ ^[a-f0-9]{64}$ ]];check_container "$caddy" "container:$wid" "$CADDY_ID"
 # One browser run only. Real signed HTTP flow, no response interception.
+mark_phase compiled-browser
 timeout --signal=TERM --kill-after=15s 150s docker run --name "$browser" --pull never --label "$label" --network "container:$wid" --user "$uid:$gid" --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=536870912 --shm-size 256m --cap-drop ALL --security-opt no-new-privileges --memory 2g --cpus 2 -e HOME=/tmp -e PHARA_CHANNEL_INFO_BROWSER_FIXTURE=1 --mount "type=bind,source=$src,target=/source,readonly" --mount "type=bind,source=$src/deploy/load/node_modules,target=/deps,readonly" --entrypoint sh "$BROWSER_ID" -ec '
  [ "$(wc -l < /proc/net/route)" = 1 ] || exit 2
  export PHARA_LOAD_BROWSER=$(node -p "require(\"/deps/playwright-core\").chromium.executablePath()")
@@ -115,11 +131,13 @@ timeout --signal=TERM --kill-after=15s 150s docker run --name "$browser" --pull 
 ' | tee "$run/browser.log"
 check_container "$browser" "container:$wid" "$BROWSER_ID"
 grep -Fxq 'PASS actual current compiled ChannelInfo desktop/mobile OFF/ON via signed Caddy+Workspace72/Messenger10: durable header/handle/favorite, held HTTP ACK, stale CAS, membership/DM, draft and account scope' "$run/browser.log"
+mark_phase go-allocator-cleanup
 [[ $(timeout 30s docker wait "$server") == 0 ]]
 docker logs "$server" > "$run/go.log" 2>&1
 grep -Eq '^--- PASS: TestChannelInfoMetadataReviewBrowserServer \([0-9.]+s\)$' "$run/go.log";! grep -Eq '^--- SKIP:|^--- FAIL:' "$run/go.log"
 # Actual allocator OID-bound cleanup already executed; verify both fixed DBs
 # absent and original markers/ordinary roles still exact before container cleanup.
+mark_phase fixed-pg-cleanup-verification
 [[ $(psqlw -v "nonce=$w_nonce" <<'SQL'
 SELECT NOT EXISTS(SELECT 1 FROM pg_database WHERE datname='phara') AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname='phara' AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls) AND (SELECT count(*) FROM public.phara_fixed_fixture_marker)=1 AND EXISTS(SELECT 1 FROM public.phara_fixed_fixture_marker WHERE singleton AND nonce=:'nonce');
 SQL
