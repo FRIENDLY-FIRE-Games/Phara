@@ -21,6 +21,13 @@ fi
 exec 9>.deploy.lock
 flock -n 9
 source "$stage/deploy/messenger-vps.sh"
+managed_presence=false
+if [[ -e .presence-private.enabled || -L .presence-private.enabled || -e .presence-private.transition || -L .presence-private.transition || -e .presence-private.rollback || -L .presence-private.rollback ]]; then
+  [[ -f .presence-private.enabled && ! -L .presence-private.enabled && ! -e .presence-private.transition && ! -L .presence-private.transition && ! -e .presence-private.rollback && ! -L .presence-private.rollback && "$receipt_sha" =~ ^[a-f0-9]{64}$ && -f "$stage/deploy/presence-private-managed-adapter.py" && ! -L "$stage/deploy/presence-private-managed-adapter.py" ]] || messenger_fail 'Private Presence maintenance is incomplete; recover before updating.'
+  # This is deliberately false in the review source; ordinary OFF unchanged.
+  python3 -B -I "$stage/deploy/presence-private-managed-adapter.py" supported || messenger_fail 'Managed Presence continuation is not approved.'
+  managed_presence=true
+fi
 managed_regular_voice=false
 if [[ -f .voice-regular.enabled && ! -L .voice-regular.enabled && -d .voice-regular-managed && ! -L .voice-regular-managed && -f .voice-regular-managed/config.json && ! -L .voice-regular-managed/config.json && -f .voice-regular-managed/regular-direct.env && ! -L .voice-regular-managed/regular-direct.env ]]; then
   for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback .voice-regular.transition .voice-regular.rollback .schema-maintenance.transition .schema-maintenance.recovery; do
@@ -38,10 +45,39 @@ WORKSPACE_SERVICE=$(python3 -B -I "$stage/deploy/workspace-postgres-topology.py"
 if [[ "$managed_regular_voice" == true && "$MESSENGER_MODE" != enabled ]]; then
   messenger_fail 'Managed voice requires the existing enabled Messenger topology.'
 fi
+if [[ "$managed_presence" == true && ( "$managed_regular_voice" != true || "$MESSENGER_MODE" != enabled ) ]]; then
+  messenger_fail 'Managed Presence requires exact existing regular Voice and Messenger topology.'
+fi
+presence_op() {
+  local operation=$1 origin
+  origin=$(messenger_public_origin) || return 1
+  python3 -B -I "$stage/deploy/presence-private-managed-adapter.py" "$operation" "$stage" "$commit" "$origin" "$receipt_sha"
+}
 managed_voice_op() {
   local operation=$1 origin
   origin=$(messenger_public_origin) || return 1
-  python3 -B -I "$stage/deploy/voice-regular-managed-executor.py" "$operation" "$stage" "$commit" "$origin"
+  if [[ "$managed_presence" == true ]]; then
+    python3 -B -I "$stage/deploy/voice-regular-managed-executor.py" "$operation" "$stage" "$commit" "$origin" --presence-transition "$receipt_sha"
+  else
+    python3 -B -I "$stage/deploy/voice-regular-managed-executor.py" "$operation" "$stage" "$commit" "$origin"
+  fi
+}
+managed_combined_exit() {
+  local rc=$?
+  trap - EXIT INT TERM
+  if [[ "$rc" != 0 ]]; then
+    # Before Voice drains, normalization owns failure; after Voice commit,
+    # optional Presence rollback must never invoke old Voice recovery.
+    if [[ -f .voice-regular.transition && ! -L .voice-regular.transition ]]; then
+      managed_voice_op recover || echo 'Managed voice recovery requires operator attention; marker retained.' >&2
+    fi
+    if [[ -f .presence-private.transition && ! -L .presence-private.transition ]]; then
+      if presence_op mark-failure; then
+        presence_op recover-target || echo 'Managed Presence recovery requires operator attention; sticky marker retained.' >&2
+      fi
+    fi
+  fi
+  exit "$rc"
 }
 managed_voice_exit() {
   local rc=$?
@@ -68,13 +104,13 @@ if [[ "$managed_regular_voice" == true && -f .messenger.release && ! -L .messeng
   python3 -B -I "$stage/deploy/verify-deploy-images.py" verify-present "$stage" "$commit" || messenger_fail 'Current release image identity verification failed.'
   messenger_compose_setup
   messenger_mount_check deploy/Caddyfile.messenger "${messenger_active[@]}"
-  managed_voice_op verify-current
+  if [[ "$managed_presence" == true ]]; then presence_op verify-current; else managed_voice_op verify-current; fi
   messenger_public_health enabled
   echo 'Current official release verified; no deployment changes performed.'
   exit 0
 fi
 if [[ "$managed_regular_voice" == true ]]; then
-  managed_voice_op check
+  if [[ "$managed_presence" == true ]]; then presence_op inspect-current; else managed_voice_op check; fi
 fi
 
 compose=(docker compose --project-name phara --project-directory "$PWD" --env-file .env)
@@ -192,8 +228,17 @@ if [[ "$MESSENGER_MODE" == enabled ]]; then
   require_messenger_schema_pre_stop
   messenger_backup_run status || messenger_fail 'Verify a fresh encrypted messenger backup before updating the service.'
   if [[ "$managed_regular_voice" == true ]]; then
-    trap managed_voice_exit EXIT
-    trap 'exit 1' INT TERM
+    if [[ "$managed_presence" == true ]]; then
+      trap managed_combined_exit EXIT
+      trap 'exit 1' INT TERM
+      # Preserve both exact pre-stop schema checks, verified artifact,
+      # recovery memory and backup gates before app/Messenger recreation.
+      presence_op normalize
+      managed_voice_op check
+    else
+      trap managed_voice_exit EXIT
+      trap 'exit 1' INT TERM
+    fi
     managed_voice_op drain
   fi
   "${release[@]}" stop app platform messenger
@@ -223,6 +268,10 @@ mv -f -- "$stage/compose.yaml" compose.yaml
 mv -f -- "$stage/next.env" .env
 if [[ "$managed_regular_voice" == true ]]; then
   managed_voice_op finish
+  if [[ "$managed_presence" == true ]]; then
+    presence_op record-target
+    presence_op reapply
+  fi
   trap - EXIT INT TERM
 fi
 

@@ -66,6 +66,7 @@ def lock():
         if fd!=9:os.dup2(fd,9,inheritable=True);os.close(fd);fd=9
         else:os.set_inheritable(9,True)
         fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        need(not any(os.path.lexists(ROOT/n) for n in (".presence-private.enabled",".presence-private.transition",".presence-private.rollback")),"presence-private-continuation-required")
     except BaseException:os.close(fd);raise
 def run(args,env=None,data=None,timeout=180):
     e={'PATH':'/usr/bin:/bin','HOME':str(pathlib.Path.home()),'LANG':'C','DOCKER_HOST':'unix:///var/run/docker.sock'}
