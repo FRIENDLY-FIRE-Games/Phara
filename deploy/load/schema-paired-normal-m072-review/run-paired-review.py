@@ -65,9 +65,11 @@ class Quiet(base.Fixture):
             raise base.Refused(category)
         return p
     def fixture_sql(self,db,name,old_epoch=None):
+        need((db['kind'],name) in (('workspace','seed-owner-synthetic.psql'),('messenger','seed-messenger-synthetic.psql')),'normal-seed-file')
         raw=(HERE/name).read_text(encoding='utf-8')
-        for linked in ('proposed-072-owner.sql','proposed-010-messenger.sql'):
-            raw=raw.replace('\\ir '+linked,(HERE/linked).read_text(encoding='utf-8'))
+        # Normal CLI has already installed exact embedded DDL. Never import or
+        # read the separate proposed synthetic migration files in this fixture.
+        need(not re.search('^'+chr(92)+'s*'+re.escape(chr(92))+'(?:i|ir|include|include_relative)'+chr(92)+'b',raw,re.M),'normal-seed-external-include')
         args=['exec','-i',db['id'],'psql','-XAtq','-v','ON_ERROR_STOP=1','-v','phara_disposable_pair=1','-U',db['role'],'-d',db['db']]
         if old_epoch is not None:
             need(re.fullmatch('[a-f0-9-]{36}',old_epoch),'fixture-old-incarnation');args+=['-v','old_epoch='+old_epoch]
@@ -137,13 +139,16 @@ class Quiet(base.Fixture):
             self.phase='normal-unapproved-refusal-'+k;before=self.fingerprints(migrated[k]);self.binary(migrated[k],targetbin,'migrate',assert_refusal=True);need(self.ledger(migrated[k])==list(range(1,n+1)) and self.fingerprints(migrated[k])==before,'unapproved-migration-mutated')
         for k,n in (('workspace',72),('messenger',10)):
             self.phase='normal-explicit-migrate-'+k;self.binary(migrated[k],targetbin,'migrate',('-e',TARGET_APPROVALS[k]));need(self.ledger(migrated[k])==list(range(1,n+1)),'target-ledger')
-            self.binary(migrated[k],binvol,'migrate',assert_refusal=True);self.binary(migrated[k],targetbin,'migrate')
+            self.phase='normal-old-refusal-'+k;self.binary(migrated[k],binvol,'migrate',assert_refusal=True)
+            self.phase='normal-target-idempotent-'+k;self.binary(migrated[k],targetbin,'migrate')
         # The old encrypted restore retired the presence epoch. For the new
         # synthetic target seed only, set a new explicitly isolated current epoch;
         # do not change old durable choices/history or real activation.
+        self.phase='normal-target-seed-epoch'
         self.query(migrated['workspace'],"UPDATE public.phara_presence_review_epoch SET incarnation='72727272-7272-4272-8272-727272727287',phase='open' WHERE singleton AND phase='retired';",False)
         old_epoch=self.query(migrated['workspace'],'SELECT incarnation FROM public.phara_presence_review_epoch WHERE singleton;')
-        self.fixture_sql(migrated['workspace'],'seed-owner-synthetic.psql');self.fixture_sql(migrated['messenger'],'seed-messenger-synthetic.psql',old_epoch)
+        self.phase='normal-target-seed-workspace';self.fixture_sql(migrated['workspace'],'seed-owner-synthetic.psql')
+        self.phase='normal-target-seed-messenger';self.fixture_sql(migrated['messenger'],'seed-messenger-synthetic.psql',old_epoch)
         self.phase='independent-normal-catalog-measurement';catalogs={}
         expected={'workspace':'31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02','messenger':'548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec'}
         for k,name in (('workspace','owner-catalog.query'),('messenger','messenger-catalog.query')):
