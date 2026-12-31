@@ -3,7 +3,7 @@ export type DragPoint = { x: number; y: number };
 export type DragSource<T> = { element: HTMLElement; value: T; label: string };
 export type DragTarget<T> = {
   value: T; key: string; rect: { left: number; top: number; width: number; height: number };
-  kind: "line" | "container"; expand?: () => void;
+  kind: "line" | "container"; expand?: () => void | Promise<void>;
 };
 export type DragAdapter<S, T> = {
   source(element: Element, point: DragPoint): DragSource<S> | undefined;
@@ -86,7 +86,12 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
     if(g.target?.key!==hit?.key) {
       window.clearTimeout(g.expand);
       if(hit?.expand)g.expand=window.setTimeout(()=>{
-        if(gesture===g&&g.phase==="dragging"&&g.target?.key===hit.key){hit.expand?.();refresh(g);}
+        if(gesture!==g||g.phase!=="dragging"||g.target?.key!==hit.key)return;
+        const refreshCurrent=()=>{if(gesture===g&&g.phase==="dragging"&&g.target?.key===hit.key&&g.source.element.isConnected)refresh(g);};
+        // Synchronous expansion updates now; an asynchronous folder load may
+        // replace the target under a stationary pointer later. Never revive a
+        // cancelled/committed gesture or refresh a target the pointer left.
+        try{const completion=hit.expand?.();refreshCurrent();if(completion)void completion.then(refreshCurrent,()=>{});}catch{/* Adapter reports its own load error. */}
       },650);
       if(hit)announce("target",g);
     }

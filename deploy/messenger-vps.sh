@@ -31,7 +31,7 @@ messenger_mode() {
   else MESSENGER_MODE=disabled
   fi
 }
-messenger_files=(compose.messenger.yaml deploy/workspace-postgres-topology.py deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/release-schema-gate.py deploy/schema-backup-receipt.py deploy/schema-maintenance-registry.py deploy/schema-maintenance-source.py deploy/schema-maintenance-runner.py deploy/release-schema-transition-review.py deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
+messenger_files=(compose.messenger.yaml deploy/workspace-postgres-topology.py deploy/voice-pilot-guard.sh deploy/vps.sh compose.voice-regular-direct.yaml compose.presence-private.review.yaml deploy/presence-private-managed-contract.py deploy/presence-private-managed-transition.py deploy/presence-private-managed-adapter.py deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/release-schema-gate.py deploy/schema-backup-receipt.py deploy/schema-maintenance-registry.py deploy/schema-maintenance-source.py deploy/schema-maintenance-runner.py deploy/release-schema-transition-review.py deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh .env.messenger.example deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer)
 # Values are deliberately restricted to literal formats; never source this file,
 # accept custom Compose keys, interpolate shell variables, or print a secret.
 messenger_env_scope() {
@@ -419,6 +419,19 @@ PY
   "${messenger_active[@]}" --file deploy/messenger-backup.compose.yaml run --rm --no-deps -T "$service" "$action"
   fi
 }
+messenger_archive_delta_require_inactive() {
+  local candidate
+  if [[ -e .archive-delta-transition || -L .archive-delta-transition ]]; then
+    messenger_fail 'Archive delta transition is unresolved; operator review required.'
+  fi
+  for candidate in .release.* .release-delta.*; do
+    if [[ -e "$candidate" || -L "$candidate" ]]; then
+      if [[ "$candidate" =~ ^\.release\.[a-f0-9]{32}$ || "$candidate" == .release-delta.* ]]; then
+        messenger_fail 'Archive delta stage is unresolved; operator review required.'
+      fi
+    fi
+  done
+}
 messenger_cli() {
   set -euo pipefail
   umask 077
@@ -426,8 +439,20 @@ messenger_cli() {
   [[ $# == 1 && ( "$action" == prepare || "$action" == enable || "$action" == disable || "$action" == backup-create || "$action" == backup-status ) ]] || messenger_fail 'Usage: deploy/messenger-vps.sh prepare|enable|disable|backup-create|backup-status'
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
   [[ -f .env && -f compose.yaml ]] || messenger_fail 'Deploy the base workspace first.'
-  exec 9>.deploy.lock
-  if [[ "$action" == backup-* ]]; then flock -w 120 9; else flock -n 9; voice_pilot_require_inactive || exit 1; fi
+  if [[ "$action" == backup-* ]]; then
+    # Existing read/backup recovery path unchanged.
+    exec 9>.deploy.lock
+    flock -w 120 9
+  else
+    if [[ -e .deploy.lock || -L .deploy.lock ]]; then
+      [[ -f .deploy.lock && ! -L .deploy.lock && $(stat -c '%u:%a:%h:%s' -- .deploy.lock) == "$(id -u):600:1:0" ]] || messenger_fail 'Invalid deployment mutex identity.'
+    fi
+    exec 9<>.deploy.lock
+    flock -n 9
+    [[ -f .deploy.lock && ! -L .deploy.lock && $(stat -c '%u:%a:%h:%s' -- .deploy.lock) == "$(id -u):600:1:0" && $(stat -Lc '%d:%i' "/proc/$$/fd/9") == "$(stat -c '%d:%i' -- .deploy.lock)" ]] || messenger_fail 'Deployment mutex identity changed.'
+    messenger_archive_delta_require_inactive || exit 1
+    voice_pilot_require_inactive || exit 1
+  fi
   WORKSPACE_SERVICE=$(python3 -B -I deploy/workspace-postgres-topology.py "$PWD") || messenger_fail 'Workspace cluster selector refused.'
   [[ "$WORKSPACE_SERVICE" == postgres || "$WORKSPACE_SERVICE" == workspace-postgres ]] || messenger_fail 'Invalid workspace cluster selector.'
   messenger_private_file .messenger.release || messenger_fail 'Deploy the reviewed messenger-capable main first.'

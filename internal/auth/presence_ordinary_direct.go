@@ -19,6 +19,8 @@ import (
 
 const ordinaryDirectPresencePath = "/internal/presence-review/v1/direct"
 const ordinaryDirectReadyPath = "/internal/presence-review/v1/direct-ready"
+const ordinaryMembersPresencePath = "/internal/presence-review/v1/members"
+const ordinaryMembersReadyPath = "/internal/presence-review/v1/members-ready"
 
 // Concrete private selected-pair provider. Caller must install it on a
 // separate bounded TLS1.3 RequireAndVerifyClientCert listener with dedicated
@@ -30,6 +32,7 @@ type OrdinaryDirectPresenceConfig struct {
 	PeerSPKI    [32]byte
 	Keys        presence.DirectKeys
 	Verifier    platform.Verifier
+	Members     bool // explicit additional reviewed provider, default false
 }
 
 func (s *Service) OrdinaryDirectPresenceHandler(ctx context.Context, c OrdinaryDirectPresenceConfig) (http.Handler, error) {
@@ -62,15 +65,42 @@ func (s *Service) OrdinaryDirectPresenceHandler(ctx context.Context, c OrdinaryD
 	slots := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r == nil || r.URL == nil || r.Host != c.Host || r.Method != "POST" || (r.URL.Path != ordinaryDirectPresencePath && r.URL.Path != ordinaryDirectReadyPath) || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.Fragment != "" || r.Body == nil || r.ContentLength <= 0 || r.ContentLength > 2048 || len(r.TransferEncoding) != 0 || len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" || !ordinaryDirectPeer(r, c.PeerSPKI) {
+		if r == nil || r.URL == nil || r.Host != c.Host || r.Method != "POST" || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.Fragment != "" || r.Body == nil || r.ContentLength <= 0 || len(r.TransferEncoding) != 0 || len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Type") != "application/json" || !ordinaryDirectPeer(r, c.PeerSPKI) {
 			http.NotFound(w, r)
 			return
 		}
-		for _, field := range []string{"Origin", "Cookie", "Authorization", "Content-Encoding", "X-Phara-Account", "X-Forwarded-Client-Cert", "X-Client-Cert", "X-Phara-Presence-Handle", "X-Phara-Audience-MAC", "X-Phara-Review-Readiness-MAC", "X-Phara-Notification-Worker-MAC", "X-Phara-Notification-Policy-MAC", "X-Phara-Socket-Current-MAC", "X-Phara-App-Current-MAC"} {
-			if len(r.Header.Values(field)) != 0 {
+		members, ready, max, header := false, false, 2048, "X-Phara-Projection-MAC"
+		switch r.URL.Path {
+		case ordinaryDirectPresencePath:
+		case ordinaryDirectReadyPath:
+			ready, max, header = true, 1024, "X-Phara-Direct-Readiness-MAC"
+		case ordinaryMembersPresencePath:
+			members, max, header = true, presence.MembersPresenceMaxBytes, "X-Phara-Members-Projection-MAC"
+		case ordinaryMembersReadyPath:
+			members, ready, max, header = true, true, 1024, "X-Phara-Members-Readiness-MAC"
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		if members && !c.Members || r.ContentLength > int64(max) {
+			http.NotFound(w, r)
+			return
+		}
+		for _, field := range []string{"Origin", "Cookie", "Authorization", "Content-Encoding", "X-Phara-Account", "X-Forwarded-Client-Cert", "X-Client-Cert", "X-Phara-Presence-Handle", "X-Phara-Audience-MAC", "X-Phara-Review-Readiness-MAC", "X-Phara-Notification-Worker-MAC", "X-Phara-Notification-Policy-MAC", "X-Phara-Socket-Current-MAC", "X-Phara-App-Current-MAC", "X-Phara-Projection-MAC", "X-Phara-Direct-Readiness-MAC", "X-Phara-Members-Projection-MAC", "X-Phara-Members-Readiness-MAC"} {
+			if field != header && len(r.Header.Values(field)) != 0 {
 				http.NotFound(w, r)
 				return
 			}
+		}
+		tickets, values := r.Header.Values("X-Phara-Capability"), r.Header.Values(header)
+		if len(values) != 1 || len(values[0]) != 43 || ready && len(tickets) != 0 || !ready && (len(tickets) != 1 || len(tickets[0]) == 0 || len(tickets[0]) > 2048) {
+			http.NotFound(w, r)
+			return
+		}
+		mac, e := base64.RawStdEncoding.Strict().DecodeString(values[0])
+		if e != nil || len(mac) != 32 || base64.RawStdEncoding.EncodeToString(mac) != values[0] {
+			http.NotFound(w, r)
+			return
 		}
 		select {
 		case slots <- struct{}{}:
@@ -79,89 +109,58 @@ func (s *Service) OrdinaryDirectPresenceHandler(ctx context.Context, c OrdinaryD
 			w.WriteHeader(503)
 			return
 		}
-		if r.URL.Path == ordinaryDirectReadyPath {
-			if len(r.Header.Values("X-Phara-Capability")) != 0 || len(r.Header.Values("X-Phara-Projection-MAC")) != 0 || r.ContentLength > 1024 {
-				http.NotFound(w, r)
-				return
+		body, e := io.ReadAll(io.LimitReader(r.Body, int64(max+1)))
+		if e != nil || len(body) == 0 || len(body) > max || int64(len(body)) != r.ContentLength {
+			http.NotFound(w, r)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if !s.ordinaryPresenceCurrent(ctx) || s.presenceIncarnation != c.Incarnation {
+			w.WriteHeader(503)
+			return
+		}
+		if ready {
+			k := keys
+			until := &s.presenceDirectPeerUntil
+			if members {
+				k = presence.MembersReadinessKeys(keys)
+				until = &s.presenceMembersPeerUntil
 			}
-			values := r.Header.Values("X-Phara-Direct-Readiness-MAC")
-			if len(values) != 1 || len(values[0]) != 43 {
-				http.NotFound(w, r)
-				return
-			}
-			mac, e := base64.RawStdEncoding.Strict().DecodeString(values[0])
-			if e != nil || len(mac) != 32 || base64.RawStdEncoding.EncodeToString(mac) != values[0] {
-				http.NotFound(w, r)
-				return
-			}
-			raw, e := io.ReadAll(io.LimitReader(r.Body, 1025))
-			if e != nil || len(raw) == 0 || len(raw) > 1024 || int64(len(raw)) != r.ContentLength {
-				http.NotFound(w, r)
-				return
-			}
-			q, e := presence.VerifyDirectReadyRequest(keys, time.Now(), raw, mac)
+			q, e := presence.VerifyDirectReadyRequest(k, time.Now(), body, mac)
 			if e != nil || q.Scope != c.Verifier.Scope || q.Incarnation != c.Incarnation {
 				http.NotFound(w, r)
 				return
 			}
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-			defer cancel()
-			if !s.ordinaryPresenceCurrent(ctx) || s.presenceIncarnation != c.Incarnation {
-				w.WriteHeader(503)
-				return
-			}
-			body, signature, e := presence.SignDirectReadyProof(keys, time.Now(), q, raw)
+			raw, sig, e := presence.SignDirectReadyProof(k, time.Now(), q, body)
 			if e != nil {
 				w.WriteHeader(503)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("X-Phara-Direct-Readiness-MAC", base64.RawStdEncoding.EncodeToString(signature))
-			if _, e = w.Write(body); e == nil && ctx.Err() == nil {
-				// A replay cannot extend the original signed deadline; only actual mTLS
-				// request handling produces this short owner-side peer freshness signal.
+			w.Header().Set(header, base64.RawStdEncoding.EncodeToString(sig))
+			if _, e = w.Write(raw); e == nil && ctx.Err() == nil {
 				for {
-					old := s.presenceDirectPeerUntil.Load()
-					if q.ExpiresAt <= old || s.presenceDirectPeerUntil.CompareAndSwap(old, q.ExpiresAt) {
+					old := until.Load()
+					if q.ExpiresAt <= old || until.CompareAndSwap(old, q.ExpiresAt) {
 						break
 					}
 				}
 			}
 			return
 		}
-		if len(r.Header.Values("X-Phara-Direct-Readiness-MAC")) != 0 {
-			http.NotFound(w, r)
-			return
+		var raw, sig []byte
+		if members {
+			raw, sig, e = s.membersPresenceProjectionReview(ctx, keys, verifier, tickets[0], body, mac, c.Incarnation)
+		} else {
+			raw, sig, e = s.directPresenceProjectionBoundReview(ctx, keys, verifier, tickets[0], body, mac, c.Incarnation, true)
 		}
-		tickets, macs := r.Header.Values("X-Phara-Capability"), r.Header.Values("X-Phara-Projection-MAC")
-		if len(tickets) != 1 || len(tickets[0]) == 0 || len(tickets[0]) > 2048 || len(macs) != 1 || len(macs[0]) != 43 {
-			http.NotFound(w, r)
-			return
-		}
-		mac, e := base64.RawStdEncoding.Strict().DecodeString(macs[0])
-		if e != nil || len(mac) != 32 || base64.RawStdEncoding.EncodeToString(mac) != macs[0] {
-			http.NotFound(w, r)
-			return
-		}
-
-		body, e := io.ReadAll(io.LimitReader(r.Body, 2049))
-		if e != nil || len(body) == 0 || len(body) > 2048 || int64(len(body)) != r.ContentLength {
-			http.NotFound(w, r)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if !s.ordinaryPresenceCurrent(ctx) {
-			w.WriteHeader(503)
-			return
-		}
-		raw, sig, e := s.directPresenceProjectionBoundReview(ctx, keys, verifier, tickets[0], body, mac, c.Incarnation, true)
 		if e != nil {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-Phara-Projection-MAC", base64.RawStdEncoding.EncodeToString(sig))
+		w.Header().Set(header, base64.RawStdEncoding.EncodeToString(sig))
 		_, _ = w.Write(raw)
 	}), nil
 }

@@ -1,0 +1,108 @@
+# Reviewed explicit scoped presence overlay; not auto-loaded or currently approved.
+# Only app and Messenger join this internal network; no host ports or Caddy route.
+# Exact static private listener IP/subnet are provided by the reviewed operator.
+services:
+  app:
+    networks:
+      default: {}
+      presence-control:
+        ipv4_address: ${PHARA_PRESENCE_CONTROL_LISTEN_IP:?exact private app address}
+    environment:
+      PHARA_PRESENCE_PRIVATE_ENABLED: ${PHARA_PRESENCE_PRIVATE_ENABLED:-0}
+      PHARA_PRESENCE_DIRECT_PROVIDER_ENABLED: ${PHARA_PRESENCE_DIRECT_PROVIDER_ENABLED:-0}
+      PHARA_PRESENCE_MEMBERS_PROVIDER_ENABLED: ${PHARA_PRESENCE_MEMBERS_PROVIDER_ENABLED:-0}
+      PHARA_PRESENCE_AUDIENCE_PROVIDER_ENABLED: "0"
+      PHARA_PRESENCE_CONTROL_INCARNATION: ${PHARA_PRESENCE_CONTROL_INCARNATION:?current owner incarnation}
+      PHARA_PRESENCE_CONTROL_LISTEN_IP: ${PHARA_PRESENCE_CONTROL_LISTEN_IP:?exact private app address}
+      PHARA_PRESENCE_CONTROL_SUBNET: ${PHARA_PRESENCE_CONTROL_SUBNET:?exact collision-checked private /29}
+      PHARA_PLATFORM_SCOPE: ${PHARA_PLATFORM_SCOPE:?existing scope}
+      PHARA_PLATFORM_SIGNING_KEY_ID: ${PHARA_PLATFORM_SIGNING_KEY_ID:?existing signing key id}
+      PHARA_PLATFORM_PUBLIC_KEY: ${PHARA_PLATFORM_PUBLIC_KEY:?existing signing public key}
+      PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID: ${PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID:-}
+      PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY: ${PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY:-}
+      PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL: ${PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL:-}
+    volumes:
+      - type: bind
+        source: /etc/phara/presence-control/owner/phara_presence_direct-request
+        target: /run/secrets/phara_presence_direct-request
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/presence-control/owner/phara_presence_direct-response
+        target: /run/secrets/phara_presence_direct-response
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/presence-control/owner/phara_presence_direct-peer-spki
+        target: /run/secrets/phara_presence_direct-peer-spki
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/presence-control/owner/phara_presence_peer-ca.pem
+        target: /run/secrets/phara_presence_peer-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/presence-control/owner/phara_presence_app-cert.pem
+        target: /run/secrets/phara_presence_app-cert.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/presence-control/owner/phara_presence_app-key.pem
+        target: /run/secrets/phara_presence_app-key.pem
+        read_only: true
+        bind: {create_host_path: false}
+  messenger:
+    networks:
+      messenger-control: {}
+      messenger-data: {}
+      presence-control: {}
+    environment:
+      PHARA_PRESENCE_DIRECT_ENABLED: ${PHARA_PRESENCE_DIRECT_ENABLED:-0}
+      PHARA_PRESENCE_MEMBERS_ENABLED: ${PHARA_PRESENCE_MEMBERS_ENABLED:-0}
+      PHARA_PRESENCE_CONTROL_INCARNATION: ${PHARA_PRESENCE_CONTROL_INCARNATION:?current owner incarnation}
+    volumes:
+      - type: bind
+        source: /etc/phara/presence-control/messenger/phara_presence_direct-request
+        target: /run/secrets/phara_presence_direct-request
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/presence-control/messenger/phara_presence_direct-response
+        target: /run/secrets/phara_presence_direct-response
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/presence-control/messenger/phara_presence_owner-spki
+        target: /run/secrets/phara_presence_owner-spki
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/presence-control/messenger/phara_presence_owner-ca.pem
+        target: /run/secrets/phara_presence_owner-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/presence-control/messenger/phara_presence_direct-client-cert.pem
+        target: /run/secrets/phara_presence_direct-client-cert.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/phara/presence-control/messenger/phara_presence_direct-client-key.pem
+        target: /run/secrets/phara_presence_direct-client-key.pem
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on:
+      app:
+        condition: service_healthy
+      messenger-migrate:
+        condition: service_completed_successfully
+networks:
+  presence-control:
+    internal: true
+    enable_ipv6: false
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${PHARA_PRESENCE_CONTROL_SUBNET:?exact collision-checked private /29}
+          gateway: ${PHARA_PRESENCE_CONTROL_GATEWAY:?derived private /29 gateway}

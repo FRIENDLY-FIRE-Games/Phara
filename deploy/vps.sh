@@ -18,9 +18,71 @@ if [[ ! -f .env ]]; then
   echo 'Configure /opt/phara/.env before deploying.' >&2
   exit 1
 fi
-exec 9>.deploy.lock
-flock -n 9
+# BEGIN exact archive-delta transition guard (same existing deployment mutex)
+if [[ -e .deploy.lock || -L .deploy.lock ]]; then
+  [[ -f .deploy.lock && ! -L .deploy.lock && $(stat -c '%u:%a:%h:%s' -- .deploy.lock) == "$(id -u):600:1:0" ]] || { echo 'Invalid deployment mutex identity.' >&2; exit 1; }
+fi
+collect_archive_delta_stages() {
+  local candidate
+  archive_delta_stages=()
+  shopt -s nullglob
+  for candidate in .release.* .release-delta.*; do
+    if [[ "$candidate" =~ ^\.release\.[a-f0-9]{32}$ || "$candidate" == .release-delta.* ]]; then archive_delta_stages+=("$candidate"); fi
+  done
+  shopt -u nullglob
+}
+archive_delta_marker=.archive-delta-transition
+if [[ -e "$archive_delta_marker" || -L "$archive_delta_marker" ]]; then
+  # Only the exact stage whose owning wrapper already holds FD9 can continue.
+  # Independent probes must see both original and per-stage locks held. A new
+  # descriptor opening the same lock cannot adopt an unrelated held lock.
+  collect_archive_delta_stages
+  archive_delta_name=$(basename -- "$stage")
+  [[ -f "$archive_delta_marker" && ! -L "$archive_delta_marker" && $(stat -c '%u:%a:%h' -- "$archive_delta_marker") == "$(id -u):600:1" && "$archive_delta_name" =~ ^\.release\.[a-f0-9]{32}$ && "$receipt_sha" =~ ^[a-f0-9]{64}$ && -d "$stage" && ! -L "$stage" && $(realpath -e -- "$stage") == "$PWD/$archive_delta_name" && $(stat -c '%u:%a' -- "$stage") == "$(id -u):700" && ${#archive_delta_stages[@]} == 1 && ${archive_delta_stages[0]:-} == "$archive_delta_name" ]] || { echo 'Unresolved archive delta transition; operator review required.' >&2; exit 1; }
+  cmp -s -- "$archive_delta_marker" <(printf 'PHARA_ARCHIVE_DELTA_V1\nstage=%s\nsource=%s\nreceipt=%s\n' "$archive_delta_name" "$commit" "$receipt_sha") || { echo 'Archive delta transition marker does not match exact release.' >&2; exit 1; }
+  [[ -f .deploy.lock && ! -L .deploy.lock && -e /proc/$$/fd/9 && $(stat -Lc '%d:%i' "/proc/$$/fd/9") == "$(stat -c '%d:%i' -- .deploy.lock)" ]] || { echo 'Archive delta requires inherited original deployment FD9.' >&2; exit 1; }
+  exec {archive_delta_probe}<>.deploy.lock
+  [[ $(stat -Lc '%d:%i' "/proc/$$/fd/$archive_delta_probe") == "$(stat -c '%d:%i' -- .deploy.lock)" ]] || { echo 'Deployment mutex probe identity mismatch.' >&2; exit 1; }
+  if flock -n -E 75 "$archive_delta_probe"; then flock -u "$archive_delta_probe"; echo 'Archive delta deployment mutex was not already held.' >&2; exit 1; else [[ $? == 75 ]] || { echo 'Deployment mutex probe failed.' >&2; exit 1; }; fi
+  exec {archive_delta_probe}>&-
+  archive_delta_stage_lock="$stage/.transfer.lock"
+  [[ -f "$archive_delta_stage_lock" && ! -L "$archive_delta_stage_lock" && $(stat -c '%u:%a:%h:%s' -- "$archive_delta_stage_lock") == "$(id -u):600:1:5" ]] || { echo 'Invalid archive delta stage lock.' >&2; exit 1; }
+  exec {archive_delta_probe}<>"$archive_delta_stage_lock"
+  [[ $(stat -Lc '%d:%i' "/proc/$$/fd/$archive_delta_probe") == "$(stat -c '%d:%i' -- "$archive_delta_stage_lock")" ]] || { echo 'Stage lock probe identity mismatch.' >&2; exit 1; }
+  if flock -n -E 75 "$archive_delta_probe"; then flock -u "$archive_delta_probe"; echo 'Archive delta stage lock is not held by its owning wrapper.' >&2; exit 1; else [[ $? == 75 ]] || { echo 'Stage lock probe failed.' >&2; exit 1; }; fi
+  exec {archive_delta_probe}>&-
+  flock -n 9 || { echo 'Archive delta FD9 is not the held deployment mutex.' >&2; exit 1; }
+  cmp -s -- "$archive_delta_marker" <(printf 'PHARA_ARCHIVE_DELTA_V1\nstage=%s\nsource=%s\nreceipt=%s\n' "$archive_delta_name" "$commit" "$receipt_sha") || { echo 'Archive delta marker changed under lock.' >&2; exit 1; }
+  python3 -B -I - "$stage" "$archive_delta_name" "$commit" "$receipt_sha" <<'PY_DELTA_STATE' || { echo 'Archive delta stage is not exact committing state.' >&2; exit 1; }
+import json, os, re, stat, sys
+from pathlib import Path
+p=Path(sys.argv[1])/'phara-transfer-state.json';s=p.lstat()
+if not (p.resolve()==p and stat.S_ISREG(s.st_mode) and s.st_uid==os.geteuid() and stat.S_IMODE(s.st_mode)==0o600 and s.st_nlink==1 and 0<s.st_size<=8192):raise SystemExit(1)
+fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+with os.fdopen(fd,'rb') as f:
+    a=os.fstat(f.fileno())
+    if (a.st_dev,a.st_ino,a.st_size)!=(s.st_dev,s.st_ino,s.st_size):raise SystemExit(1)
+    raw=f.read(8193)
+try:tx=json.loads(raw)
+except (ValueError,TypeError):raise SystemExit(1)
+if not (len(raw)==s.st_size and type(tx) is dict and json.dumps(tx,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode('ascii')==raw and set(tx)=={'token','sourceSha','receiptSha256','manifestSha256','bundleSha256','created','phase'} and tx['token']==sys.argv[2].removeprefix('.release.') and tx['sourceSha']==sys.argv[3] and tx['receiptSha256']==sys.argv[4] and tx['phase']=='committing' and type(tx['created']) is int and tx['created']>0 and all(isinstance(tx[k],str) and re.fullmatch(r'[a-f0-9]{64}',tx[k]) for k in ('manifestSha256','bundleSha256'))):raise SystemExit(1)
+PY_DELTA_STATE
+else
+  exec 9<>.deploy.lock
+  flock -n 9
+  collect_archive_delta_stages
+  [[ ! -e "$archive_delta_marker" && ! -L "$archive_delta_marker" && ${#archive_delta_stages[@]} == 0 ]] || { echo 'Unresolved archive delta stage; operator review required.' >&2; exit 1; }
+fi
+[[ -f .deploy.lock && ! -L .deploy.lock && $(stat -c '%u:%a:%h:%s' -- .deploy.lock) == "$(id -u):600:1:0" && $(stat -Lc '%d:%i' "/proc/$$/fd/9") == "$(stat -c '%d:%i' -- .deploy.lock)" ]] || { echo 'Deployment mutex identity changed.' >&2; exit 1; }
+# END exact archive-delta transition guard
 source "$stage/deploy/messenger-vps.sh"
+managed_presence=false
+if [[ -e .presence-private.enabled || -L .presence-private.enabled || -e .presence-private.transition || -L .presence-private.transition || -e .presence-private.rollback || -L .presence-private.rollback ]]; then
+  [[ -f .presence-private.enabled && ! -L .presence-private.enabled && ! -e .presence-private.transition && ! -L .presence-private.transition && ! -e .presence-private.rollback && ! -L .presence-private.rollback && "$receipt_sha" =~ ^[a-f0-9]{64}$ && -f "$stage/deploy/presence-private-managed-adapter.py" && ! -L "$stage/deploy/presence-private-managed-adapter.py" ]] || messenger_fail 'Private Presence maintenance is incomplete; recover before updating.'
+  # This is deliberately false in the review source; ordinary OFF unchanged.
+  python3 -B -I "$stage/deploy/presence-private-managed-adapter.py" supported || messenger_fail 'Managed Presence continuation is not approved.'
+  managed_presence=true
+fi
 managed_regular_voice=false
 if [[ -f .voice-regular.enabled && ! -L .voice-regular.enabled && -d .voice-regular-managed && ! -L .voice-regular-managed && -f .voice-regular-managed/config.json && ! -L .voice-regular-managed/config.json && -f .voice-regular-managed/regular-direct.env && ! -L .voice-regular-managed/regular-direct.env ]]; then
   for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback .voice-regular.transition .voice-regular.rollback .schema-maintenance.transition .schema-maintenance.recovery; do
@@ -38,10 +100,39 @@ WORKSPACE_SERVICE=$(python3 -B -I "$stage/deploy/workspace-postgres-topology.py"
 if [[ "$managed_regular_voice" == true && "$MESSENGER_MODE" != enabled ]]; then
   messenger_fail 'Managed voice requires the existing enabled Messenger topology.'
 fi
+if [[ "$managed_presence" == true && ( "$managed_regular_voice" != true || "$MESSENGER_MODE" != enabled ) ]]; then
+  messenger_fail 'Managed Presence requires exact existing regular Voice and Messenger topology.'
+fi
+presence_op() {
+  local operation=$1 origin
+  origin=$(messenger_public_origin) || return 1
+  python3 -B -I "$stage/deploy/presence-private-managed-adapter.py" "$operation" "$stage" "$commit" "$origin" "$receipt_sha"
+}
 managed_voice_op() {
   local operation=$1 origin
   origin=$(messenger_public_origin) || return 1
-  python3 -B -I "$stage/deploy/voice-regular-managed-executor.py" "$operation" "$stage" "$commit" "$origin"
+  if [[ "$managed_presence" == true ]]; then
+    python3 -B -I "$stage/deploy/voice-regular-managed-executor.py" "$operation" "$stage" "$commit" "$origin" --presence-transition "$receipt_sha"
+  else
+    python3 -B -I "$stage/deploy/voice-regular-managed-executor.py" "$operation" "$stage" "$commit" "$origin"
+  fi
+}
+managed_combined_exit() {
+  local rc=$?
+  trap - EXIT INT TERM
+  if [[ "$rc" != 0 ]]; then
+    # Before Voice drains, normalization owns failure; after Voice commit,
+    # optional Presence rollback must never invoke old Voice recovery.
+    if [[ -f .voice-regular.transition && ! -L .voice-regular.transition ]]; then
+      managed_voice_op recover || echo 'Managed voice recovery requires operator attention; marker retained.' >&2
+    fi
+    if [[ -f .presence-private.transition && ! -L .presence-private.transition ]]; then
+      if presence_op mark-failure; then
+        presence_op recover-target || echo 'Managed Presence recovery requires operator attention; sticky marker retained.' >&2
+      fi
+    fi
+  fi
+  exit "$rc"
 }
 managed_voice_exit() {
   local rc=$?
@@ -68,13 +159,13 @@ if [[ "$managed_regular_voice" == true && -f .messenger.release && ! -L .messeng
   python3 -B -I "$stage/deploy/verify-deploy-images.py" verify-present "$stage" "$commit" || messenger_fail 'Current release image identity verification failed.'
   messenger_compose_setup
   messenger_mount_check deploy/Caddyfile.messenger "${messenger_active[@]}"
-  managed_voice_op verify-current
+  if [[ "$managed_presence" == true ]]; then presence_op verify-current; else managed_voice_op verify-current; fi
   messenger_public_health enabled
   echo 'Current official release verified; no deployment changes performed.'
   exit 0
 fi
 if [[ "$managed_regular_voice" == true ]]; then
-  managed_voice_op check
+  if [[ "$managed_presence" == true ]]; then presence_op inspect-current; else managed_voice_op check; fi
 fi
 
 compose=(docker compose --project-name phara --project-directory "$PWD" --env-file .env)
@@ -192,8 +283,17 @@ if [[ "$MESSENGER_MODE" == enabled ]]; then
   require_messenger_schema_pre_stop
   messenger_backup_run status || messenger_fail 'Verify a fresh encrypted messenger backup before updating the service.'
   if [[ "$managed_regular_voice" == true ]]; then
-    trap managed_voice_exit EXIT
-    trap 'exit 1' INT TERM
+    if [[ "$managed_presence" == true ]]; then
+      trap managed_combined_exit EXIT
+      trap 'exit 1' INT TERM
+      # Preserve both exact pre-stop schema checks, verified artifact,
+      # recovery memory and backup gates before app/Messenger recreation.
+      presence_op normalize
+      managed_voice_op check
+    else
+      trap managed_voice_exit EXIT
+      trap 'exit 1' INT TERM
+    fi
     managed_voice_op drain
   fi
   "${release[@]}" stop app platform messenger
@@ -223,6 +323,10 @@ mv -f -- "$stage/compose.yaml" compose.yaml
 mv -f -- "$stage/next.env" .env
 if [[ "$managed_regular_voice" == true ]]; then
   managed_voice_op finish
+  if [[ "$managed_presence" == true ]]; then
+    presence_op record-target
+    presence_op reapply
+  fi
   trap - EXIT INT TERM
 fi
 
