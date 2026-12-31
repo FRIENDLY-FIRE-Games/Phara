@@ -165,13 +165,9 @@ func TestChannelInfoM011RegisteredRestorePostgres(t *testing.T) {
 		t.Fatal("invalid bounded synthetic archive", e)
 	}
 	toc := string(run(db, restoreTool, "--list", path))
-	for _, name := range []string{"messenger_channel_personal_preferences", "messenger_channel_info_metadata", "messenger_draft_quiet_fence_context", "messenger_draft_quiet_fence_recipient", "messenger_draft_quiet_fence_inbox", "messenger_draft_quiet_fence_nonces", "messenger_draft_quiet_receiver_leases", "messenger_draft_quiet_fence_expected", "messenger_draft_quiet_writer_claims", "messenger_channel_mention_review_rate", "messenger_channel_mention_review_intent", "messenger_channel_mention_review_dispatch"} {
-		for _, kind := range []string{"TABLE", "TABLE DATA"} {
-			r := regexp.MustCompile(`(?m)^\d+; \d+ \d+ ` + kind + ` public ` + name + ` [^\r\n]+$`)
-			if len(r.FindAllString(toc, -1)) != 1 {
-				t.Fatal("exact durable dump inventory missing", name, kind)
-			}
-		}
+	t.Logf("native TOC newline counts CRLF=%d LF=%d", strings.Count(toc, "\r\n"), strings.Count(toc, "\n"))
+	if failure := m011DurableInventory(toc); failure != "" {
+		t.Fatal("exact durable dump inventory missing or duplicate", failure)
 	}
 	// Source still exact and unchanged before its own verified cleanup; target is independently allocated new OID.
 	check(db, `SELECT EXISTS(SELECT 1 FROM messenger_draft_quiet_fence_context WHERE incarnation=$1 AND phase='open') AND EXISTS(SELECT 1 FROM messenger_channel_info_metadata WHERE channel_id=$2 AND header='Synthetic header')`, epoch, channel)
@@ -203,4 +199,49 @@ func TestChannelInfoM011RegisteredRestorePostgres(t *testing.T) {
 		t.Fatal("restored normal exact startup", e)
 	}
 	t.Log("M011 normal migration, exact ACL/catalog/foreign/future denial, old boundary refusal, independent custom dump/restore, durable rows and exact quiet retirement passed")
+}
+
+var m011DurableTables = []string{"messenger_channel_personal_preferences", "messenger_channel_info_metadata", "messenger_draft_quiet_fence_context", "messenger_draft_quiet_fence_recipient", "messenger_draft_quiet_fence_inbox", "messenger_draft_quiet_fence_nonces", "messenger_draft_quiet_receiver_leases", "messenger_draft_quiet_fence_expected", "messenger_draft_quiet_writer_claims", "messenger_channel_mention_review_rate", "messenger_channel_mention_review_intent", "messenger_channel_mention_review_dispatch"}
+
+// Native pg_restore emits CRLF on Windows. Normalize only line endings, then
+// require the same exact TABLE and TABLE DATA match count for every durable table.
+func m011DurableInventory(toc string) string {
+	toc = strings.ReplaceAll(toc, "\r\n", "\n")
+	if strings.ContainsRune(toc, '\r') {
+		return "malformed-line-ending"
+	}
+	for _, name := range m011DurableTables {
+		for _, kind := range []string{"TABLE", "TABLE DATA"} {
+			r := regexp.MustCompile(`(?m)^\d+; \d+ \d+ ` + kind + ` public ` + name + ` [^\r\n]+$`)
+			if len(r.FindAllString(toc, -1)) != 1 {
+				return name + " " + kind
+			}
+		}
+	}
+	return ""
+}
+func TestM011NativeDumpInventoryLineEndings(t *testing.T) {
+	var rows strings.Builder
+	for _, name := range m011DurableTables {
+		rows.WriteString("1; 1259 42 TABLE public " + name + " phara_messenger\n2; 0 42 TABLE DATA public " + name + " phara_messenger\n")
+	}
+	lf := rows.String()
+	crlf := strings.ReplaceAll(lf, "\n", "\r\n")
+	old := regexp.MustCompile(`(?m)^\d+; \d+ \d+ TABLE public messenger_channel_personal_preferences [^\r\n]+$`)
+	if len(old.FindAllString(lf, -1)) != 1 || len(old.FindAllString(crlf, -1)) != 0 {
+		t.Fatal("old exact matcher failure not reproduced")
+	}
+	for _, toc := range []string{lf, crlf} {
+		if got := m011DurableInventory(toc); got != "" {
+			t.Fatal(got)
+		}
+	}
+	missing := strings.Replace(lf, "2; 0 42 TABLE DATA public messenger_channel_personal_preferences phara_messenger\n", "", 1)
+	duplicate := lf + "1; 1259 42 TABLE public messenger_channel_personal_preferences phara_messenger\n"
+	wrongSchema := strings.Replace(lf, "TABLE public messenger_channel_personal_preferences", "TABLE other messenger_channel_personal_preferences", 1)
+	for _, toc := range []string{missing, duplicate, wrongSchema, lf + "\r"} {
+		if m011DurableInventory(toc) == "" {
+			t.Fatal("malformed/missing/duplicate inventory accepted")
+		}
+	}
 }
