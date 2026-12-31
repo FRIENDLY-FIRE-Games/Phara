@@ -473,6 +473,7 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 		if s.profileDetailsEnabled {
 			profileDetailsScope = serverScope
 		}
+		leaf := ordinaryBoardLeafFeatures(s.visualBoardLiveHandler != nil)
 		respond(w, http.StatusOK, struct {
 			browserSession
 			TasksEnabled                 bool            `json:"tasksEnabled"`
@@ -496,7 +497,7 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 			VisualBoardLeafInverseEnabled bool `json:"visualBoardLeafInverseEnabled,omitempty"`
 			VisualBoardHistoryEnabled bool `json:"visualBoardHistoryEnabled,omitempty"`
 			PresenceReview *presenceReviewCapability `json:"presenceReview,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, serverScope, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, false, false, false, false, false, s.visualBoardReadEnabled, s.currentOrdinaryPresenceCapability(r, account.ID)})
+		}{account, !s.tasksDisabled, account.ID, identity, serverScope, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, leaf.ChildCreate, leaf.Reparent, leaf.Group, leaf.Ungroup, leaf.Inverse, s.visualBoardReadEnabled, s.currentOrdinaryPresenceCapability(r, account.ID)})
 	}
 }
 
