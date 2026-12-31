@@ -51,6 +51,28 @@ managed_voice_exit() {
   fi
   exit "$rc"
 }
+if [[ "$managed_regular_voice" == true && -f .messenger.release && ! -L .messenger.release && $(<.messenger.release) == "phara:$commit" ]]; then
+  # A retry of the exact official artifact after an already-committed release
+  # is verification, not deployment. No import, writer stop, migrate, file
+  # replacement, image pruning or service recreation is permitted here.
+  [[ "$receipt_sha" =~ ^[a-f0-9]{64}$ && -f "$stage/phara-deploy-identities.json" && ! -L "$stage/phara-deploy-identities.json" && -f "$stage/deploy/verify-deploy-images.py" && ! -L "$stage/deploy/verify-deploy-images.py" ]] || messenger_fail 'Current release requires verified artifact receipt.'
+  [[ $(sha256sum "$stage/phara-deploy-identities.json" | cut -d' ' -f1) == "$receipt_sha" ]] || messenger_fail 'Current release receipt digest mismatch.'
+  for file in compose.yaml deploy/Caddyfile "${messenger_files[@]}"; do
+    [[ -f "$file" && ! -L "$file" && -f "$stage/$file" && ! -L "$stage/$file" ]] && cmp -s -- "$file" "$stage/$file" || messenger_fail 'Current release source differs from verified artifact.'
+  done
+  for pair in 'deploy/messenger-backup-common.py:deploy/backup.py' 'deploy/workspace-backup-common.py:deploy/backup.py' 'deploy/workspace-backup-storage.py:deploy/messenger-backup.py' 'deploy/workspace-local-backup.py:deploy/workspace-local-backup.py'; do
+    file=${pair%%:*}; staged=${pair#*:}
+    [[ -f "$file" && ! -L "$file" && -f "$stage/$staged" && ! -L "$stage/$staged" ]] && cmp -s -- "$file" "$stage/$staged" || messenger_fail 'Current recovery helper differs from verified artifact.'
+  done
+  [[ $(grep -Ec '^[[:space:]]*(export[[:space:]]+)?PHARA_MESSENGER_BACKUP_IMAGE[[:space:]]*[:=]' .env) == 1 ]] && grep -Fxq "PHARA_MESSENGER_BACKUP_IMAGE=phara-backup:$commit" .env || messenger_fail 'Current backup image setting differs.'
+  python3 -B -I "$stage/deploy/verify-deploy-images.py" verify-present "$stage" "$commit" || messenger_fail 'Current release image identity verification failed.'
+  messenger_compose_setup
+  messenger_mount_check deploy/Caddyfile.messenger "${messenger_active[@]}"
+  managed_voice_op verify-current
+  messenger_public_health enabled
+  echo 'Current official release verified; no deployment changes performed.'
+  exit 0
+fi
 if [[ "$managed_regular_voice" == true ]]; then
   managed_voice_op check
 fi

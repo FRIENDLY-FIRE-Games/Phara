@@ -357,10 +357,20 @@ def ensure(stage, commit, runner=subprocess.run):
             print('Reusing exact verified ' + kind + ' image')
 
 
+def verify_present(stage, commit, runner=subprocess.run):
+    # Idempotent verification only. Missing or divergent tags refuse; there is
+    # deliberately no image load, replacement, cleanup or same-source guess.
+    records = verified_receipt(stage, commit)
+    for kind in ARCHIVES:
+        record = records[kind]
+        actual = inspect_image(record['tag'], runner)
+        require(actual is not None and matches_identity(record, actual, runner), 'current deployment image identity mismatch')
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest='operation', required=True)
-    for action in ('derive', 'ensure'):
+    for action in ('derive', 'ensure', 'verify-present'):
         command = sub.add_parser(action)
         command.add_argument('stage', type=Path)
         command.add_argument('commit')
@@ -371,8 +381,10 @@ def main():
     try:
         if args.operation == 'derive':
             derive(args.stage, args.commit, args.app_sha, args.backup_sha, args.run, args.attempt, args.artifact, args.digest)
-        else:
+        elif args.operation == 'ensure':
             ensure(args.stage, args.commit)
+        else:
+            verify_present(args.stage, args.commit)
     except (Invalid, OSError, ValueError, TypeError, KeyError, tarfile.TarError, EOFError, subprocess.SubprocessError) as error:
         # Fixed diagnostics only; never print Docker output, archive JSON or paths.
         print('Deployment image identity refused: ' + (str(error) if isinstance(error, Invalid) else 'invalid or unavailable input'), file=sys.stderr)

@@ -52,6 +52,28 @@ class ManagedExecutor(unittest.TestCase):
     def drain(self):m.drain(self.release,'https://fixture.invalid')
     def commit_files(self):
         for name in ('compose.yaml','compose.messenger.yaml'):(self.root/name).write_bytes((m.STAGE/name).read_bytes())
+    def test_same_release_verification_only_requires_exact_commit_and_health(self):
+        with self.assertRaisesRegex(m.Refusal,'same-release'):m.check_current(self.old['release'],'https://fixture.invalid')
+        with self.assertRaisesRegex(m.Refusal,'different-release'):m.verify_current(self.release,'https://fixture.invalid')
+        with self.assertRaisesRegex(m.Refusal,'committed-source-drift'):m.verify_current(self.old['release'],'https://fixture.invalid')
+        self.commit_files();self.log.clear();m.verify_current(self.old['release'],'https://fixture.invalid')
+        self.assertEqual(m.markers(),['enabled']);self.assertEqual(m.smallfile(m.marker('enabled'),0o600),m.canonical(self.old))
+        self.assertIn('ledger',self.trace());self.assertIn('local_health',self.trace());self.assertIn('site_health',self.trace())
+        self.assertFalse(any(x in self.trace() for x in ('halt','recreate','docker')))
+        for name in ('ledger','local_health','site_health'):
+            with patch.object(m,name,side_effect=m.Refusal('fixture-refusal')),self.assertRaisesRegex(m.Refusal,'fixture-refusal'):
+                m.verify_current(self.old['release'],'https://fixture.invalid')
+        self.assertEqual(m.markers(),['enabled'])
+        self.assertFalse(any(x in self.trace() for x in ('halt','recreate','docker')))
+
+    def test_same_release_shell_branch_exits_before_mutating_ordinary_path(self):
+        text=Path(__file__).with_name('vps.sh').read_text(encoding='utf-8')
+        branch=text.split('# A retry of the exact official artifact',1)[1].split('managed_voice_op check',1)[0]
+        for guard in ('verify-present','managed_voice_op verify-current','messenger_public_health enabled','cmp -s','exit 0'):
+            self.assertIn(guard,branch)
+        for forbidden in ('ensure-local','docker image load','managed_voice_op drain','stop app','run --rm --no-deps','messenger_install_files'):
+            self.assertNotIn(forbidden,branch)
+
     def test_preflight_refusal_leaves_old_mode(self):
         with patch.object(m,'public_dns',side_effect=m.Refusal('public-ip-changed')):
             with self.assertRaises(m.Refusal):self.drain()
