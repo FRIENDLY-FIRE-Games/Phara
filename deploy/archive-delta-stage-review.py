@@ -7,6 +7,7 @@ and digest fields. No network, credential lookup or ordinary mount here.
 """
 import argparse
 import contextlib
+import errno
 import hashlib
 import importlib.util
 import io
@@ -35,6 +36,7 @@ ARCHIVES = ('phara-image.tar.gz','phara-backup-image.tar.gz')
 HEX = re.compile(r'[a-f0-9]{64}')
 SOURCE = re.compile(r'(?:[a-f0-9]{40}|[a-f0-9]{64})')
 TOKEN = re.compile(r'[a-f0-9]{32}')
+DELTA_STAGE = re.compile(r'\.release\.[a-f0-9]{32}')
 BASE_FILES = frozenset('''compose.yaml deploy/Caddyfile deploy/vps.sh deploy/prune-phara-images.py deploy/verify-deploy-images.py
 compose.messenger.yaml deploy/workspace-postgres-topology.py deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/release-schema-gate.py deploy/schema-backup-receipt.py deploy/schema-maintenance-registry.py deploy/schema-maintenance-source.py deploy/schema-maintenance-runner.py deploy/release-schema-transition-review.py .env.messenger.example
 deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/workspace-local-backup.py deploy/workspace-local-backup.compose.yaml
@@ -131,7 +133,7 @@ def fsync_dir(path):
 def stage_path(root,token):
     require(TOKEN.fullmatch(token),'invalid stage token');root=Path(root)
     require(root.is_absolute() and root.resolve()==root and root.is_dir() and not root.is_symlink(),'invalid fixed deployment root')
-    return root/('.release-delta.'+token)
+    return root/('.release.'+token)
 
 
 def capability_installed(root):
@@ -151,9 +153,15 @@ def capability_installed(root):
     private_directory(root/'.release-transfer-cache');return True
 
 
+def delta_stages(root):
+    # Existing whole-upload mktemp uses eight alphanumerics. Delta's exact
+    # 32-hex name fits the existing managed Voice/Presence stage authority.
+    return {p.name for p in root.glob('.release.*') if DELTA_STAGE.fullmatch(p.name)} | {p.name for p in root.glob('.release-delta.*')}
+
+
 def require_no_unresolved(root):
     marker=root/TRANSITION
-    require(not marker.exists() and not marker.is_symlink() and not any(root.glob('.release-delta.*')),'unresolved archive delta transition/stage; operator review required')
+    require(not marker.exists() and not marker.is_symlink() and not delta_stages(root),'unresolved archive delta transition/stage; operator review required')
 
 
 def capability(root):
@@ -170,12 +178,30 @@ def deploy_lock(root):
         st=os.fstat(fd);require(stat.S_ISREG(st.st_mode) and st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o600 and st.st_nlink==1 and st.st_size==0,'invalid deployment lock identity')
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         named=(root/'.deploy.lock').lstat();require((named.st_dev,named.st_ino)==(st.st_dev,st.st_ino),'deployment lock path changed')
-        yield
+        yield fd
     finally:os.close(fd)
 
 
+@contextlib.contextmanager
+def inherited_lock9(root,fd):
+    """Pass the same already-held original lock description, never reopen."""
+    held=os.fstat(fd);named=(root/'.deploy.lock').lstat()
+    require(stat.S_ISREG(held.st_mode) and (held.st_dev,held.st_ino)==(named.st_dev,named.st_ino),'inherited deployment lock identity mismatch')
+    if fd==9:
+        previous=os.get_inheritable(9);os.set_inheritable(9,True)
+        try:yield
+        finally:os.set_inheritable(9,previous)
+        return
+    try:os.fstat(9)
+    except OSError as exc:require(exc.errno==errno.EBADF,'cannot prove inherited FD9 unused')
+    else:raise Invalid('existing FD9 cannot be replaced')
+    os.dup2(fd,9,inheritable=True)
+    try:yield
+    finally:os.close(9)
+
+
 def transition_bytes(stage,ident):
-    require(stage.name=='.release-delta.'+ident['token'],'transition stage mismatch')
+    require(stage.name=='.release.'+ident['token'],'transition stage mismatch')
     return ('PHARA_ARCHIVE_DELTA_V1\nstage='+stage.name+'\nsource='+ident['sourceSha']+'\nreceipt='+ident['receiptSha256']+'\n').encode('ascii')
 
 
@@ -185,7 +211,7 @@ def check_transition(root,stage,ident):
 
 def safe_remove(stage):
     stage=private_directory(stage)
-    require(stage.name.startswith('.release-delta.') and TOKEN.fullmatch(stage.name.removeprefix('.release-delta.')) and shutil.rmtree.avoids_symlink_attacks,'unsafe stage cleanup')
+    require(DELTA_STAGE.fullmatch(stage.name) and shutil.rmtree.avoids_symlink_attacks,'unsafe stage cleanup')
     shutil.rmtree(stage);fsync_dir(stage.parent)
 
 
@@ -301,25 +327,28 @@ def finalize(root,ident,fixture=False):
     with stage_lock(stage):
         old=state(stage,ident,{'verified'});verify_source(stage,ident,archives_allowed=True);delta=load_delta(stage)
         delta.validate_receipt(stage,ident['sourceSha'],ident['receiptSha256']);delta.ver.verified_receipt(stage,ident['sourceSha'])
-        # Create the exact transition marker while holding the existing mutex.
-        # Release it before vps.sh reacquires the same mutex and validates the
-        # token/source/receipt marker. Every other ordinary path is blocked.
-        with deploy_lock(root):
+        # Keep the SAME original open lock description held through vps.
+        # FD9 is inherited, no release/reacquire window for other operators.
+        with deploy_lock(root) as fd, inherited_lock9(root,fd):
             require(fixture or capability_installed(root),'ordinary delta capability disabled')
-            require({p.name for p in root.glob('.release-delta.*')}=={stage.name},'unresolved concurrent delta stage')
+            require(delta_stages(root)=={stage.name},'unresolved concurrent delta stage')
             write_new(root/TRANSITION,transition_bytes(stage,ident));fsync_dir(root)
             advance(stage,old,'committing')
-        if fixture:
-            # Real marker/mutex lifecycle, but no vps invocation in fixture.
-            with deploy_lock(root):check_transition(root,stage,ident)
-            if os.environ.get('PHARA_ARCHIVE_STAGE_FIXTURE_FAIL_AFTER_MARKER')=='1':
-                advance(stage,old,'uncertain');raise Invalid('synthetic finalize uncertainty after exact marker')
-            advance(stage,old,'fixture-verified');return {'fixtureVerified':True,**ident}
-        try:
-            subprocess.run(['/bin/bash',str(stage/'deploy/vps.sh'),str(stage),ident['sourceSha'],ident['receiptSha256']],check=True,timeout=1800,stdout=sys.stderr)
-        except BaseException:
-            advance(stage,old,'uncertain');raise
-        advance(stage,old,'committed')
+            try:
+                if fixture:
+                    # Execute only the exact existing vps lock-adjacent guard
+                    # while the original inherited FD9 and stage lock are held.
+                    # No other vps source or service command is invoked.
+                    text=(stage/'deploy/vps.sh').read_text()
+                    guard=text.split('# BEGIN exact archive-delta transition guard (same existing deployment mutex)',1)[1].split('# END exact archive-delta transition guard',1)[0]
+                    prefix='set -euo pipefail\numask 077\ncd -- "$1"\nstage="$2"\ncommit="$3"\nreceipt_sha="$4"\n'
+                    subprocess.run(['/bin/bash','-ec',prefix+guard,'--',str(root),str(stage),ident['sourceSha'],ident['receiptSha256']],check=True,timeout=10,pass_fds=(9,))
+                    if os.environ.get('PHARA_ARCHIVE_STAGE_FIXTURE_FAIL_AFTER_MARKER')=='1':raise Invalid('synthetic finalize uncertainty after exact marker')
+                    advance(stage,old,'fixture-verified');return {'fixtureVerified':True,**ident}
+                subprocess.run(['/bin/bash',str(stage/'deploy/vps.sh'),str(stage),ident['sourceSha'],ident['receiptSha256']],check=True,timeout=1800,stdout=sys.stderr,pass_fds=(9,))
+            except BaseException:
+                advance(stage,old,'uncertain');raise
+            advance(stage,old,'committed')
         cache=root/'.release-transfer-cache'
         if cache.exists() and not cache.is_symlink():
             try:delta.retain_after_successful_release(cache,stage,ident['sourceSha'],ident['receiptSha256'])

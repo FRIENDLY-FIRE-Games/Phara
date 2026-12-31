@@ -51,15 +51,18 @@ nonblocking `flock -n`; require owner600 regular nlink1 empty file, no symlink,
 same opened pathname inode, no truncation of unexpected file. With no pending
 delta state, ordinary full path unchanged. Refuse all ordinary full retries
 (including flag0), manual full paths and malformed/unresolved stages unless
-there is exactly one exact `.release-delta.<32hex>` stage and the fixed
+there is exactly one exact `.release.<32 lowercase hex>` stage and the fixed
 `.archive-delta-transition` marker is regular same-owner600 nlink1 and bytewise
 matches token/source/receipt. No other bypass. PR230's upcoming DND pre-stop
 logic is independent and must be retained unchanged when integrating.
 
 Stage finalization writes exact transition marker under the **same existing
 deploy mutex**, after verified complete stage/current-main check; fsync, mark
-committing, release mutex so original vps reacquires and validates exact marker.
-No deploy lock held over slow upload. Actual vps original source/receipt,
+committing, keep the same locked open description inherited as FD9 through
+original vps. Exact stage and marker, original lock file identity, independent
+held-lock probes for deploy mutex and private stage lock, and nonblocking flock
+on inherited FD9 required. No release/reacquire race or generic environment
+adoption. No deploy lock held over slow upload. Actual vps original source/receipt,
 backup/schema/memory/daemon/health gates untouched. On vps error/timeout or
 uncertain result marker and stage retained; no auto cleanup or retry. Cache
 promotion only after actual successful vps, optional failure not authority.
@@ -99,7 +102,7 @@ check. Real ordinary workflow integration has not run, no push/deploy.
    cannot assume the existing lock mode: read-only verify exact `/opt/phara`,
    actual existing deployment SSH user/group, `.deploy.lock` regular current
    owner600 nlink1 empty file, no root path symlink, no unresolved
-   `.release-delta.*` or `.archive-delta-transition`, existing healthy release,
+   exact 32-hex `.release.*` delta stage or `.archive-delta-transition`, existing healthy release,
    sufficient disk (one previous archive pair<=1 GiB, <=2 GiB rollover plus
    stage/temp allowance; reserve at least4 GiB beyond normal recovery needs).
    If lock/ownership differs, stop for explicit operator review; don't chmod
@@ -127,7 +130,7 @@ check. Real ordinary workflow integration has not run, no push/deploy.
    only under explicit separate operator review, idle lock and no unresolved
    state; never auto-remove generated/unknown cache/stage paths. Cache may remain
    private bounded or be explicitly retired after exact owner/path verification.
-5. If any `.archive-delta-transition` or `.release-delta.*` unresolved, flag0
+5. If any `.archive-delta-transition` or exact 32-hex `.release.*` delta stage unresolved, flag0
    is **not** recovery. Inspect exact marker/state/token/source/receipt and
    current `.messenger.release`, actual container/daemon identity and current
    public health, original verified official producer artifact and existing

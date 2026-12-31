@@ -51,7 +51,7 @@ class StageTests(unittest.TestCase):
         self.files={name:b'# synthetic source file\n' for name in stage.BASE_FILES}
         self.files[query]=b'SELECT 1;\n'
         self.files['deploy/schema-maintenance-registry.py']=('print('+repr(query)+')\n').encode()
-        self.files['deploy/vps.sh']=b'#!/bin/sh\nexit 99\n'
+        self.files['deploy/vps.sh']=Path(__file__).with_name('vps.sh').read_bytes()
         for name in ('archive-delta-stage-review.py','archive-delta-review.py','verify-deploy-images.py'):
             self.files['deploy/'+name]=Path(__file__).with_name(name).read_bytes()
         self.files[stage.RECEIPT]=(self.artifact/stage.RECEIPT).read_bytes()
@@ -61,7 +61,7 @@ class StageTests(unittest.TestCase):
     def run_stage(self,transport,check=lambda:SOURCE):
         return sender.orchestrate(transport,self.artifact,SOURCE,self.pin,self.bundle,self.manifest,self.bundle_pin,check,fixture=True)
     def assert_no_stage(self):
-        self.assertFalse(any(self.deploy.glob('.release-delta.*')))
+        self.assertFalse(stage.delta_stages(self.deploy))
         self.assertFalse((self.deploy/stage.TRANSITION).exists())
     def test_current_registered_schema_path_shapes(self):
         for path in ('cmd/phara/migrations/072_quiet_authority.sql','internal/messenger/migrations/010_quiet_authority.sql','internal/schema72/sql/owner-catalog.query','deploy/schema-guards/m071-m072-m010-backup-compatibility.json'):
