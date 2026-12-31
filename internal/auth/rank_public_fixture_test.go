@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/schema71"
+	"phara/internal/schema72"
 	"phara/internal/testfixture"
 )
 
@@ -37,7 +38,7 @@ func newRankDomainFixture(t *testing.T, ctx context.Context, scope string) (*pgx
 	db, release := testfixture.FixedWorkspace(t, ctx, admin, cfg, "rank_"+scope)
 	cleanup := func() { release(); admin.Close() }
 	files, e := filepath.Glob("../../cmd/phara/migrations/*.sql")
-	if e != nil || len(files) != 71 {
+	if e != nil || len(files) != 72 {
 		cleanup()
 		t.Fatal("expected exact registered migration inventory", len(files), e)
 	}
@@ -118,7 +119,25 @@ func applyRankM068Fixture(t *testing.T, ctx context.Context, db *pgxpool.Pool) {
 	if e = schema71.Check(ctx, db); e != nil {
 		t.Fatal("exact grouped schema not admitted", e)
 	}
+	if rankFixtureSchemaVersion != schema72.OwnerVersion {
+		t.Fatal("unrecognized current rank fixture version")
+	}
+	if e = CheckRankedSchema(ctx, db); e == nil {
+		t.Fatal("ordinary current rank admitted old71")
+	}
+	b, e = os.ReadFile("../../cmd/phara/migrations/072_quiet_authority.sql")
+	if e != nil || bytes.Contains(b, []byte("\r\n")) {
+		t.Fatal("exact M072 migration bytes", e)
+	}
+	// The fixed marker-bound fixture alone exercises the exact registered SQL.
+	// The normal CLI approval interlock is independently tested, never bypassed.
+	if e = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, string(b)); return err }); e != nil {
+		t.Fatal("current fixture M072", e)
+	}
+	if e = schema72.CheckOwner(ctx, db); e != nil {
+		t.Fatal("exact current schema72 not admitted", e)
+	}
 	if e = CheckRankedSchema(ctx, db); e != nil {
-		t.Fatal("exact rank catalog on M071 not admitted", e)
+		t.Fatal("exact rank catalog on M072 not admitted", e)
 	}
 }

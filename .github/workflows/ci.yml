@@ -45,6 +45,19 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 12
+      messenger-fixed:
+        image: postgres:17.12
+        env:
+          POSTGRES_DB: phara_messenger_fixture
+          POSTGRES_USER: phara_messenger_bootstrap
+          POSTGRES_PASSWORD: fixture-admin
+        ports:
+          - 127.0.0.1:55433:5432
+        options: >-
+          --health-cmd "pg_isready -U phara_messenger_bootstrap -d phara_messenger_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -76,9 +89,19 @@ jobs:
 
       - name: Go tests and vet
         run: |
-          for database in phara_platform_fixture phara_messenger_fixture; do
-            docker run --rm --network host -e PGPASSWORD=fixture postgres:17.12 createdb -h 127.0.0.1 -U phara "$database"
-          done
+          docker run --rm --network host -e PGPASSWORD=fixture postgres:17.12 createdb -h 127.0.0.1 -U phara phara_platform_fixture
+          # Dedicated loopback-only synthetic Messenger cluster; no production data or credentials.
+          export PHARA_FIXED_MESSENGER_FIXTURE_NONCE=$(openssl rand -hex 32)
+          [[ "$PHARA_FIXED_MESSENGER_FIXTURE_NONCE" =~ ^[a-f0-9]{64}$ ]]
+          docker run --rm -i --network host -e PGPASSWORD=fixture-admin -e PHARA_FIXED_MESSENGER_FIXTURE_NONCE postgres:17.12 psql -Xq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55433 -U phara_messenger_bootstrap -d phara_messenger_fixture <<'SQL'
+          BEGIN;
+          DO $$ BEGIN IF current_database()<>'phara_messenger_fixture' OR current_user<>'phara_messenger_bootstrap' OR EXISTS(SELECT 1 FROM pg_roles WHERE rolname='phara_messenger') OR EXISTS(SELECT 1 FROM pg_database WHERE datname='messenger') THEN RAISE EXCEPTION 'fixed synthetic Messenger cluster not fresh'; END IF; END $$;
+          CREATE ROLE phara_messenger LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'fixture';
+          CREATE TABLE public.phara_fixed_messenger_fixture_marker(singleton boolean PRIMARY KEY CHECK(singleton),nonce text NOT NULL CHECK(nonce ~ '^[a-f0-9]{64}$'));
+          \getenv fixture_nonce PHARA_FIXED_MESSENGER_FIXTURE_NONCE
+          INSERT INTO public.phara_fixed_messenger_fixture_marker VALUES(true, :'fixture_nonce');
+          COMMIT;
+          SQL
           # Independent fixed-identity Workspace fixture, never the older shared
           # privileged database. Every test checks this random cluster marker.
           export PHARA_FIXED_WORKSPACE_FIXTURE_NONCE=$(openssl rand -hex 32)
@@ -99,7 +122,8 @@ jobs:
             -e PHARA_FIXED_WORKSPACE_FIXTURE_NONCE \
             -e PHARA_TEST_TASKS_DATABASE_URL=postgres://phara_cluster_admin:fixture-admin@127.0.0.1:55432/phara_tasks_fixture?sslmode=disable \
             -e PHARA_TEST_PLATFORM_DATABASE_URL=postgres://phara:fixture@127.0.0.1:5432/phara_platform_fixture?sslmode=disable \
-            -e PHARA_TEST_MESSENGER_DATABASE_URL=postgres://phara:fixture@127.0.0.1:5432/phara_messenger_fixture?sslmode=disable \
+            -e PHARA_FIXED_MESSENGER_FIXTURE_NONCE \
+            -e PHARA_TEST_MESSENGER_DATABASE_URL=postgres://phara_messenger_bootstrap:fixture-admin@127.0.0.1:55433/phara_messenger_fixture?sslmode=disable \
             golang:1.27-bookworm \
             sh -ec 'go test -p 1 ./... && go vet ./...'
 
@@ -211,7 +235,7 @@ jobs:
           python3 -c 'import time; print(time.monotonic())' > "$fixture_dir/upgrade-start.txt"
           docker rm -f phara-legacy-ci >/dev/null
           # Exact disposable restored database only; ordinary live migration remains separately approved.
-          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 phara:ci migrate
+          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 -e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02 phara:ci migrate
           docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate
           PGPORT=55432 PGDATABASE=phara "${rehearsal[@]}" verify-db /fixture
           PGPORT=5432 PGDATABASE=phara_load_source "${rehearsal[@]}" verify-source /fixture

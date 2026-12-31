@@ -52,7 +52,7 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		}
 	}
 	files, e := filepath.Glob("migrations/*.sql")
-	if e != nil || len(files) != 71 {
+	if e != nil || len(files) != 72 {
 		t.Fatal("numbered migration inventory", len(files), e)
 	}
 	for _, file := range files[:67] {
@@ -139,14 +139,18 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		t.Fatal("unapproved M069 altered ledger", historical, e)
 	}
 	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", voiceM069CatalogPin)
-	if schemaVersion == 71 {
+	if schemaVersion >= 71 {
 		t.Setenv("PHARA_WORKSPACE_M070_APPROVAL", "86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675")
 		t.Setenv("PHARA_WORKSPACE_M071_APPROVAL", "41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01")
+	}
+	if schemaVersion >= 72 {
+		t.Setenv("PHARA_WORKSPACE_M072_APPROVAL", "31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02")
 	}
 	if e = run(ctx, []string{"migrate"}); e != nil {
 		t.Fatal("approved ordinary 68 -> 69", e)
 	}
 	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", "")
+	t.Setenv("PHARA_WORKSPACE_M072_APPROVAL", "")
 	if e = run(ctx, []string{"migrate"}); e != nil {
 		t.Fatal("idempotent exact M069 without approval pin", e)
 	}
@@ -327,13 +331,13 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	}
 	exec(`ALTER FUNCTION public.phara_rank_tree_sync() SECURITY DEFINER`)
 	t.Setenv("PHARA_RANKED_ORDER_ENABLED", "1")
-	// Registered M071 now checks the same historical rank ACL before ranked
+	// Registered M072 checks the same historical rank ACL before ranked
 	// feature admission (even when rank is OFF). Preserve the independent
 	// M068 guard and require the precise earlier failure, not any error.
 	if e = auth.CheckRankedSchema(ctx, db); e == nil {
 		t.Fatal("malformed catalog admitted by M068 guard")
 	}
-	if e = run(ctx, []string{"serve"}); e == nil || e.Error() != "start Phara: historical M066/M068 ACL mismatch" {
+	if e = run(ctx, []string{"serve"}); e == nil || e.Error() != "start Phara: schema72 historical ACL mismatch" {
 		t.Fatal("malformed catalog did not fail at exact registered schema guard", e)
 	}
 	if c, e := net.DialTimeout("tcp", address, 200*time.Millisecond); e == nil {

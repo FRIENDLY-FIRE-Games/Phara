@@ -1,0 +1,17 @@
+\set ON_ERROR_STOP on
+\if :phara_disposable_pair
+\else
+ SELECT 1/0;
+\endif
+BEGIN;
+SET LOCAL search_path=public,pg_catalog;
+DO $$ BEGIN
+ IF current_database()<>'messenger' OR current_user<>'phara_messenger' OR session_user<>'phara_messenger' OR NOT EXISTS(SELECT 1 FROM messenger_platform_config WHERE singleton AND server_scope='72727272-7272-4272-8272-727272727272') OR (SELECT max(version) FROM messenger_schema_migrations)<>10 THEN RAISE EXCEPTION 'fixture-only seed'; END IF;
+END $$;
+-- Owner fixture supplies the same exact old epoch, obtained from its synthetic
+-- current ledger and not a browser or a production value.
+INSERT INTO messenger_draft_quiet_fence_context VALUES(true,'72727272-7272-4272-8272-727272727272',:'old_epoch'::uuid,1,'open',NULL);
+INSERT INTO messenger_draft_quiet_fence_inbox(event_id,server_scope,incarnation,kind,recipient_id,generation,body_hash,deadline,drain_state) VALUES('72727272-7272-4272-8272-727272727274','72727272-7272-4272-8272-727272727272',:'old_epoch'::uuid,'global',0,1,decode(repeat('11',32),'hex'),'2026-01-02T00:00:00Z','pending');
+INSERT INTO messenger_draft_quiet_fence_nonces VALUES('fixture','72727272-7272-4272-8272-727272727280','72727272-7272-4272-8272-727272727274',decode(repeat('11',32),'hex'),'2026-01-02T00:00:00Z');
+INSERT INTO messenger_draft_quiet_receiver_leases VALUES('72727272-7272-4272-8272-727272727277','72727272-7272-4272-8272-727272727278',1,'72727272-7272-4272-8272-727272727276',1,'72727272-7272-4272-8272-727272727279','2026-01-02T00:00:00Z',1,0,'active');
+COMMIT;

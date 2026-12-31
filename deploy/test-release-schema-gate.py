@@ -7,13 +7,13 @@ m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exe
 
 class SchemaPin(unittest.TestCase):
     def test_exact_current_and_legacy(self):
-        self.assertEqual(m.ordinary_pin(),{'workspace':71,'messenger':9})
+        self.assertEqual(m.ordinary_pin(),{'workspace':72,'messenger':10})
         self.assertEqual(m.enabled_pin({}),{'workspace':69,'messenger':9})
         self.assertFalse(m.same_schema(m.enabled_pin({}),m.ordinary_pin()))
         self.assertTrue(m.same_schema(m.enabled_pin({"schema":m.ordinary_pin()}),m.ordinary_pin()))
-        self.assertIn('generate_series(1,71)',m.sql('workspace'))
-        self.assertIn('generate_series(1,9)',m.sql('messenger'))
-        for pin in ({'workspace':70,'messenger':9},{'workspace':69,'messenger':10},{'workspace':69,'messenger':True},{'workspace':69}):
+        self.assertIn('generate_series(1,72)',m.sql('workspace'))
+        self.assertIn('generate_series(1,10)',m.sql('messenger'))
+        for pin in ({'workspace':71,'messenger':9},{'workspace':72,'messenger':9},{'workspace':71,'messenger':10},{'workspace':70,'messenger':9},{'workspace':69,'messenger':10},{'workspace':69,'messenger':True},{'workspace':69}):
             self.assertFalse(m.same_schema(pin,m.ordinary_pin()))
     def test_future_reviewed_pin_does_not_upgrade_old_marker(self):
         old=m.CURRENT

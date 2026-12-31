@@ -36,4 +36,38 @@ class Source(unittest.TestCase):
         self.assertEqual(len(m.verify_pair(status,restored,old,stacks,now,window)),2)
         restored['workspace']['ciphertextSHA256']='e'*64
         with self.assertRaises(m.Refused):m.verify_pair(status,restored,old,stacks,now,window)
+    def test_quiet_pair_scope_and_intermediate_unregistered(self):
+        captured=int(datetime(2026,12,30,tzinfo=timezone.utc).timestamp());window={'start':captured-10,'end':captured+10};now=captured+120
+        old={'workspace':71,'messenger':9};target={'workspace':72,'messenger':10}
+        with self.assertRaises(m.Refused):m.registry_entry(pathlib.Path('/not-read'),registry.REGISTERED_TRANSITIONS,old,{'workspace':72,'messenger':9})
+        with self.assertRaises(m.Refused):m.registry_entry(pathlib.Path('/not-read'),registry.REGISTERED_TRANSITIONS,old,{'workspace':71,'messenger':10})
+        for schema in (old,target):
+            stacks={k:'d'*64 for k in m.KINDS};status={};restored={};scope='11111111-1111-4111-8111-111111111111'
+            for i,k in enumerate(m.KINDS):
+                r={'point':'20261230T000000Z-'+'a'*12,'schema':schema[k],'postgresMajor':17,'sha256':'b'*64,'authTag':'c'*64}
+                if k=='messenger':r['serverScope']=scope
+                status[k]=receipt.receipt(k,r,stacks[k],scope);restored[k]=dict(status[k],isolatedRestoreVerified=True,restoreProjectSHA256=str(i+1)*64,verifiedAt=captured+60)
+            self.assertEqual(status['workspace']['scopeSHA256'],status['messenger']['scopeSHA256']);self.assertEqual(len(m.verify_pair(status,restored,schema,stacks,now,window)),2)
+            status['workspace']['scopeSHA256']='e'*64;restored['workspace']['scopeSHA256']='e'*64
+            with self.assertRaises(m.Refused):m.verify_pair(status,restored,schema,stacks,now,window)
+    def test_exact_pending_normal_manifest_is_structural_only(self):
+        import json
+        root=pathlib.Path(__file__).resolve().parents[1]
+        draft=json.loads((root/registry.PENDING_QUIET_REVIEW).read_bytes());self.assertIs(draft['registered'],False)
+        entry=draft['entry'];old=entry['oldSchema'];target=entry['targetSchema']
+        active,active_manifest,active_pins=m.registry_entry(root,registry.REGISTERED_TRANSITIONS,old,target)
+        _,manifest,pins=m.registry_entry(root,[entry],old,target)
+        self.assertEqual([(x['kind'],x['version']) for x in manifest],[('workspace',72),('messenger',10)])
+        self.assertEqual(m.approvals('workspace',pins),('-e','PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02'))
+        self.assertEqual(m.approvals('messenger',pins),('-e','PHARA_MESSENGER_M010_APPROVAL=548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec'))
+        compatibility=json.loads((root/entry['steps'][0]['backupCompatibilityPath']).read_bytes());self.assertIs(compatibility['normalMeasurement'],None)
+        runner=load('pending_runner','schema-maintenance-runner.py')
+        with self.assertRaises(runner.Refused):runner.helper_compatibility(root,m,entry)
+        self.assertEqual(active_pins,pins)
+        self.assertEqual([(x['kind'],x['version']) for x in active_manifest],[('workspace',72),('messenger',10)])
+        self.assertEqual(active['oldChecks'],entry['oldChecks']);self.assertEqual(active['targetChecks'],entry['targetChecks']);self.assertEqual(active['backupStacks'],entry['backupStacks'])
+        old_helpers,target_helpers=runner.helper_compatibility(root,m,active)
+        self.assertEqual(target_helpers,compatibility['targetHelpers']);self.assertEqual(old_helpers,compatibility['oldHelpers'])
+        proof=json.loads((root/active['steps'][0]['backupCompatibilityPath']).read_bytes())['measurement']
+        self.assertEqual(proof['runID'],52878211695);self.assertEqual(proof['targetRevision'],'1166313574d166c87dcfd5b6cab57faf6e0643a7c87018cf31e26337f3ae9ca4')
 if __name__=='__main__':unittest.main()

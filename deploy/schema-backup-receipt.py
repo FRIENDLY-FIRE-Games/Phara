@@ -35,6 +35,9 @@ def receipt(service,record,stack,scope=None):
     if service=='messenger':
         need(type(scope) is str and record['serverScope']==scope)
         out['scopeSHA256']=sha(scope.encode('ascii'))
+    elif record['schema'] in (71,72):
+        need(type(scope) is str and re.fullmatch('[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',scope) and scope!='00000000-0000-0000-0000-000000000000')
+        out['scopeSHA256']=sha(scope.encode('ascii'))
     return out
 def run(service,operation,expected,point=None):
     need(operation in ('status','restore') and ((operation=='status' and point is None) or (operation=='restore' and type(point) is str and POINT.fullmatch(point))))
@@ -55,7 +58,10 @@ def run(service,operation,expected,point=None):
                 out=io.StringIO()
                 with contextlib.redirect_stdout(out):m.restore(store,point,key)
                 need(out.getvalue().strip()==point)
-            result=receipt(service,record,expected)
+            # Bind current authenticated source/independent restored scope for
+            # both post-M070 pair sides, not a caller-supplied scope.
+            scope=m.shared.query('SELECT server_scope::text FROM public.phara_platform_config WHERE singleton') if record['schema'] in (71,72) else None
+            result=receipt(service,record,expected,scope)
     else:
         scope=m.configuration();key=m.auth_key();m.scratch_dir()
         # Current reviewed local backend only: remote status does not verify

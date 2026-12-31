@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Actual schema-9 encrypted local-backend recovery at the maximum attachment
+# Actual schema-10 encrypted local-backend recovery at the maximum attachment
 # payload budget. Disposable GitHub-hosted CI ONLY, no public ports/real data.
 set -euo pipefail
 umask 077
@@ -46,15 +46,21 @@ start_db(){
   local name="$1" net="$2"
   docker network create --internal --label "$label" "$net" >/dev/null
   [[ "$(docker network inspect -f '{{.Internal}}:{{index .Labels "phara.attachment-recovery"}}' "$net")" == "true:$nonce" ]]
+  local bootstrap_password
+  bootstrap_password=$(openssl rand -hex 32)
+  [[ "$bootstrap_password" =~ ^[a-f0-9]{64}$ && "$PGPASSWORD" =~ ^[a-f0-9]{64}$ && "$bootstrap_password" != "$PGPASSWORD" ]]
   docker run -d --pull never --name "$name" --label "$label" --network "$net" --network-alias messenger-postgres --memory 384m \
-    -e POSTGRES_PASSWORD="$(openssl rand -hex 32)" -e POSTGRES_DB=postgres postgres:17.12 >/dev/null
-  for _ in $(seq 1 40); do if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d postgres >/dev/null 2>&1; then break; fi; sleep 1; done
-  docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d postgres >/dev/null
+    -e POSTGRES_PASSWORD="$bootstrap_password" -e POSTGRES_DB=messenger -e POSTGRES_USER=phara_messenger_bootstrap \
+    -e PHARA_MESSENGER_DB_PASSWORD="$PGPASSWORD" --mount "type=bind,source=$repo/deploy/provision-messenger.sh,target=/docker-entrypoint-initdb.d/001-role.sh,readonly" postgres:17.12 >/dev/null
+  for _ in $(seq 1 40); do if docker exec "$name" pg_isready -h 127.0.0.1 -U phara_messenger_bootstrap -d messenger >/dev/null 2>&1; then break; fi; sleep 1; done
+  docker exec "$name" pg_isready -h 127.0.0.1 -U phara_messenger_bootstrap -d messenger >/dev/null
   [[ "$(docker container inspect -f '{{len .HostConfig.PortBindings}}:{{index .Config.Labels "phara.attachment-recovery"}}' "$name")" == "0:$nonce" ]]
-  printf "CREATE ROLE phara_messenger LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '%s';\nCREATE DATABASE messenger OWNER phara_messenger;\n" "$PGPASSWORD" | docker exec -i "$name" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres >/dev/null
+  # Both source and independent restore DB must have the ordinary runtime and
+  # separate bootstrap owner exactly as the production Messenger topology.
+  [[ "$(docker exec -e PGPASSWORD "$name" psql -XAtq -v ON_ERROR_STOP=1 -h 127.0.0.1 -U phara_messenger -d messenger -c "SELECT current_database()='messenger' AND current_user='phara_messenger' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND oid<>10 AND rolcanlogin AND NOT(rolinherit OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) AND NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE member=current_user::regrole OR roleid=current_user::regrole) AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname='phara_messenger_bootstrap' AND rolcanlogin AND rolsuper) AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND datdba='phara_messenger_bootstrap'::regrole) AND NOT EXISTS(SELECT 1 FROM pg_database d CROSS JOIN LATERAL aclexplode(coalesce(d.datacl,acldefault('d',d.datdba))) a WHERE d.datname=current_database() AND a.grantee=0) AND NOT EXISTS(SELECT 1 FROM pg_namespace n CROSS JOIN LATERAL aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a WHERE n.nspname='public' AND a.grantee=0 AND a.privilege_type='CREATE') AND has_database_privilege(current_user,current_database(),'CONNECT') AND has_schema_privilege(current_user,'public','USAGE,CREATE') AND to_regclass('public.messenger_schema_migrations') IS NULL;")" == t ]]
 }
 start_db "$source_db" "$source_net"
-docker run --rm --pull never --network "$source_net" -e PGHOST -e PGDATABASE -e PGUSER -e PGPASSWORD -e PGSSLMODE -e PHARA_PLATFORM_SCOPE --entrypoint /usr/local/bin/phara-messenger phara:ci migrate
+docker run --rm --pull never --network "$source_net" -e PGHOST -e PGDATABASE -e PGUSER -e PGPASSWORD -e PGSSLMODE -e PHARA_PLATFORM_SCOPE -e PHARA_MESSENGER_M010_APPROVAL=548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec --entrypoint /usr/local/bin/phara-messenger phara:ci migrate
 # Four messages × two 4MiB files, two accounts/channels within all payload
 # quotas. Deterministic incompressible synthetic fixture generated on a pipe;
 # only hash aggregate/count/size are kept for verification.
@@ -100,6 +106,6 @@ verify_db "$source_db"
 start_db "$restore_db" "$restore_net"
 "${backup[@]}" --network "$restore_net" --mount "type=bind,source=$work/ciphertext,target=/run/phara-messenger-backups,readonly" -e "PHARA_MESSENGER_RESTORE_PROJECT=phara-messenger-restore-$nonce" phara-backup:ci -I /opt/phara/messenger-backup.py restore "$point" < "$work/identity" >/dev/null
 verify_db "$restore_db"
-[[ "$(docker exec "$restore_db" psql -XAtq -U phara_messenger -d messenger -c 'SELECT max(version) FROM messenger_schema_migrations')" == 9 ]]
+[[ "$(docker exec "$restore_db" psql -XAtq -U phara_messenger -d messenger -c 'SELECT max(version) FROM messenger_schema_migrations')" == 10 ]]
 verify_db "$source_db"
-echo 'PASS actual schema-9 local encrypted recovery at full 32MiB attachment payload budget; byte hash/count preserved.'
+echo 'PASS actual schema-10 local encrypted recovery at full 32MiB attachment payload budget; byte hash/count preserved.'

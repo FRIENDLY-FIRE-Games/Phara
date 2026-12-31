@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/platform"
+	"phara/internal/testfixture"
 )
 
 func TestReceiptProofAndSparseRanges(t *testing.T) {
@@ -75,24 +75,8 @@ func TestM004UpgradeRetainsMessagesWithoutInventedReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close()
-	schema := "m004_" + strings.ReplaceAll(platform.RandomID(), "-", "")
-	if _, err = admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if _, e := admin.Exec(cleanup, "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); e != nil {
-			t.Error(e)
-		}
-	}()
-	local := cfg.Copy()
-	local.ConnConfig.RuntimeParams["search_path"] = schema
-	db, err := pgxpool.NewWithConfig(ctx, local)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db, cleanupDB := testfixture.FixedMessenger(t, ctx, admin, cfg, "m004")
+	defer cleanupDB()
 	exec := func(sql string, args ...any) {
 		t.Helper()
 		if _, e := db.Exec(ctx, sql, args...); e != nil {

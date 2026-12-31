@@ -20,7 +20,7 @@ def pin(x):
     need(type(x) is dict and set(x)==set(KINDS) and all(type(n) is int and 1<=n<=1024 for n in x.values()))
     return tuple(x[k] for k in KINDS)
 def source_bytes(stage,name,expected):
-    need(type(name) is str and re.fullmatch(r'(?:cmd/phara/migrations/|internal/messenger/migrations/|internal/visualboard/sql/|internal/auth/|internal/schema71/sql/|deploy/schema-guards/)[a-zA-Z0-9_.-]+\.(?:sql|query|json)',name) and hex64(expected))
+    need(type(name) is str and re.fullmatch(r'(?:cmd/phara/migrations/|internal/messenger/migrations/|internal/visualboard/sql/|internal/auth/|internal/schema71/sql/|internal/schema72/sql/|deploy/schema-guards/)[a-zA-Z0-9_.-]+\.(?:sql|query|json)',name) and hex64(expected))
     p=stage/name;s=p.lstat()
     need(p.resolve(strict=True)==p and stat.S_ISREG(s.st_mode) and not p.is_symlink() and 0<s.st_size<=1024*1024)
     raw=p.read_bytes();need(sha(raw)==expected);return raw
@@ -63,14 +63,15 @@ def verify_pair(status,restored,old,stacks,now,window):
     for k in KINDS:
         s,t=status[k],restored[k]
         base={'format','service','point','schema','postgresMajor','ciphertextSHA256','authenticatedMarkerSHA256','helperStackSHA256'}
-        if k=='messenger':base|={'scopeSHA256'}
+        if k=='messenger' or old[k] in (71,72):base|={'scopeSHA256'}
         need(type(s) is dict and type(t) is dict and set(s)==base and set(t)==base|{'isolatedRestoreVerified','restoreProjectSHA256','verifiedAt'})
         need(all(s[n]==t[n] for n in base) and s['format']==1 and s['service']==k and POINT.fullmatch(s['point']) and s['schema']==old[k] and type(s['postgresMajor']) is int and s['postgresMajor']>=17)
         need(all(hex64(s[n]) for n in ('ciphertextSHA256','authenticatedMarkerSHA256','helperStackSHA256')) and s['helperStackSHA256']==stacks[k])
-        if k=='messenger':need(hex64(s['scopeSHA256']))
+        if 'scopeSHA256' in base:need(hex64(s['scopeSHA256']))
         captured=int(datetime.strptime(s['point'].split('-')[0],'%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc).timestamp())
         need(window['start']<=captured<=window['end'] and t['isolatedRestoreVerified'] is True and hex64(t['restoreProjectSHA256']) and type(t['verifiedAt']) is int and captured<=t['verifiedAt']<=now and now-t['verifiedAt']<=86400)
     need(restored['workspace']['restoreProjectSHA256']!=restored['messenger']['restoreProjectSHA256'])
+    if old['workspace'] in (71,72):need(status['workspace']['scopeSHA256']==status['messenger']['scopeSHA256'])
     return sha(canonical(status)),sha(canonical(restored))
 def approvals(kind,approval):
     need(kind in KINDS)

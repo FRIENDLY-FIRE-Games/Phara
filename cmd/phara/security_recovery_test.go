@@ -231,7 +231,7 @@ func TestDeactivationMigrationCleanup(t *testing.T) {
 	db, cleanup := newMigrationFixtureDB(t, ctx, admin, cfg, "deactivation_m065")
 	defer cleanup()
 	files, err := filepath.Glob("migrations/*.sql")
-	if err != nil || len(files) != 71 {
+	if err != nil || len(files) != 72 {
 		t.Fatal("exact registered migration inventory", len(files), err)
 	}
 	for i, file := range files[:65] {

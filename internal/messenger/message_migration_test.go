@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/platform"
+	"phara/internal/testfixture"
 )
 
 func TestM003UpgradeWithExistingChannel(t *testing.T) {
@@ -31,24 +31,8 @@ func TestM003UpgradeWithExistingChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close()
-	schema := "m003_" + strings.ReplaceAll(platform.RandomID(), "-", "")
-	if _, err = admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if _, err := admin.Exec(cleanup, "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-	}()
-	config := cfg.Copy()
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	db, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db, cleanupDB := testfixture.FixedMessenger(t, ctx, admin, cfg, "m003")
+	defer cleanupDB()
 	scope, channel := platform.RandomID(), platform.RandomID()
 	if _, err = db.Exec(ctx, migration001); err != nil {
 		t.Fatal(err)
@@ -74,7 +58,7 @@ func TestM003UpgradeWithExistingChannel(t *testing.T) {
 	}
 	var versions string
 	var rows int
-	if err = db.QueryRow(ctx, `SELECT string_agg(version::text,',' ORDER BY version) FROM messenger_schema_migrations`).Scan(&versions); err != nil || versions != "1,2,3,4,5,6,7,8,9" {
+	if err = db.QueryRow(ctx, `SELECT string_agg(version::text,',' ORDER BY version) FROM messenger_schema_migrations`).Scan(&versions); err != nil || versions != "1,2,3,4,5,6,7,8,9,10" {
 		t.Fatal("migration order", versions, err)
 	}
 	if err = db.QueryRow(ctx, `SELECT count(*) FROM messenger_channels c JOIN messenger_channel_members m ON c.id=m.channel_id WHERE c.id=$1::uuid AND c.name='Seeded M002' AND m.account_id=42`, channel).Scan(&rows); err != nil || rows != 1 {
@@ -133,24 +117,8 @@ func TestM007AttachmentUpgradePreservesText(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close()
-	schema := "m007_" + strings.ReplaceAll(platform.RandomID(), "-", "")
-	if _, err = admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if _, err := admin.Exec(cleanup, "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-	}()
-	config := cfg.Copy()
-	config.ConnConfig.RuntimeParams["search_path"] = schema
-	db, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db, cleanupDB := testfixture.FixedMessenger(t, ctx, admin, cfg, "m007")
+	defer cleanupDB()
 	scope := platform.RandomID()
 	if _, err = db.Exec(ctx, migration001); err != nil {
 		t.Fatal(err)
