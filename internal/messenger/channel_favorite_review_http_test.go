@@ -15,60 +15,6 @@ import (
 	"phara/internal/platform"
 )
 
-// Favorite-only write shape: mute, account or channel in JSON are rejected by
-// existing strict readChannelJSON. This review handler is never registered in
-// Server.Handler or advertised in session capabilities.
-type channelFavoriteReviewInput struct {
-	MembershipProof string `json:"membershipProof"`
-	Version         *int64 `json:"version"`
-	Favorite        *bool  `json:"favorite"`
-}
-
-func (s Server) channelFavoriteReviewHTTP(key []byte, enabled bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !enabled || len(key) != 32 {
-			http.NotFound(w, r)
-			return
-		}
-		cap, ok := s.channelRequest(w, r)
-		if !ok {
-			return
-		}
-		// Only the explicitly enabled disposable review schema may exercise this
-		// handler. Future production enable requires registered migration and
-		// verified capability bootstrap, not just a table name or a client flag.
-		var available bool
-		if err := s.Store.DB.QueryRow(r.Context(), `SELECT to_regclass('messenger_channel_personal_preferences') IS NOT NULL`).Scan(&available); err != nil || !available {
-			unavailable(w)
-			return
-		}
-		var input *channelPreferenceReviewInput
-		switch r.Method {
-		case http.MethodGet:
-		case http.MethodPut:
-			var body channelFavoriteReviewInput
-			if !readChannelJSON(w, r, &body, 1024) {
-				return
-			}
-			if body.Favorite == nil || body.Version == nil {
-				channelError(w, errChannelInput)
-				return
-			}
-			input = &channelPreferenceReviewInput{MembershipProof: body.MembershipProof, Version: body.Version, Favorite: body.Favorite}
-		default:
-			w.Header().Set("Allow", "GET, PUT")
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		value, err := s.Store.channelPreferenceReview(r.Context(), key, cap, r.PathValue("id"), input)
-		if err != nil {
-			channelError(w, err)
-			return
-		}
-		response(w, http.StatusOK, value)
-	}
-}
-
 func TestChannelFavoriteReviewEndpointDisabled(t *testing.T) {
 	for _, handler := range []http.HandlerFunc{(Server{}).channelFavoriteReviewHTTP(make([]byte, 32), false), (Server{}).channelFavoriteReviewHTTP(nil, true)} {
 		w := httptest.NewRecorder()
