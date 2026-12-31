@@ -31,6 +31,22 @@ class TestFixtureSource(unittest.TestCase):
             self.assertEqual(len(changed),1)
             self.assertTrue(changed[0][1]["source"].endswith("/wrong-owner-spki") or changed[0][1]["source"].endswith("\\wrong-owner-spki"))
             self.assertEqual(changed[0][0]["target"],changed[0][1]["target"])
+    def test_exact_adapter_network_receipt_and_sanitized_refusal(self):
+        f=object.__new__(m.Fixture);f.adapter=m.load("receipt_adapter","presence-private-managed-adapter.py")
+        f.ids={"app":"a"*64,"messenger":"b"*64}
+        raw={"id":"c"*64,"name":m.PRESENCE_NET,"internal":True,"driver":"bridge","ipv6":False,
+             "ipam":[{"Subnet":m.PRESENCE_SUB,"Gateway":"172.30.250.1"}],
+             "labels":{"com.docker.compose.project":"phara","com.docker.compose.network":"presence-control"},
+             "members":{f.ids["app"]:{"IPv4Address":"172.30.250.2/29","IPv6Address":""},f.ids["messenger"]:{"IPv4Address":"172.30.250.3/29","IPv6Address":""}}}
+        self.assertEqual(f.network_proof(raw,True)["members"],sorted(f.ids.values()))
+        for field,value,category in (("ipam",[{"Subnet":m.PRESENCE_SUB}],"network-subnet"),("labels",{},"network-label"),("members",{},"network-members")):
+            broken={**raw,field:value}
+            with self.assertRaisesRegex(m.Refused,"^adapter-"+category+"$"):f.network_proof(broken,True)
+        with self.assertRaisesRegex(m.Refused,"^adapter-network-members$"):f.network_proof(raw,False)
+        self.assertEqual(f.network_proof({**raw,"members":{}},False)["members"],[])
+        def invalid(*_):raise f.adapter.Refused("not-a-known-reason")
+        f.adapter.network_receipt=invalid
+        with self.assertRaisesRegex(m.Refused,"^adapter-exact-adapter-refused$"):f.network_proof(raw,True)
     def test_compiled_guard_not_ordinary_approval(self):
         root=pathlib.Path(__file__).resolve().parents[2]
         default=(root/"internal/platform/presence_managed_fixture_default.go").read_text()

@@ -187,7 +187,7 @@ class Fixture:
         for _ in range(attempts):
             if self.docker("exec",i,"/usr/local/bin/phara","check","http://127.0.0.1:8080/"+path,ok=False).returncode==0:return
             need(self.view("container",i,".State.Running") is True);time.sleep(.4)
-        raise Refused("actual readiness missing")
+        raise Refused("actual-readiness-missing")
     def once(self,key,gen,nets,env,args,entry,extra=()):
         i=self.create(key,self.images[gen]["tag"],nets,key,env,list(extra),args,entry=entry,record=False)
         try:
@@ -312,19 +312,36 @@ class Fixture:
             except Refused:
                 if attempt==11:raise
                 time.sleep(.5)
+    def network_proof(self,raw,presence):
+        # Only known constant refusal codes from the actual candidate parser;
+        # never print raw Docker metadata or arbitrary exception messages.
+        try:
+            return self.adapter.network_receipt(raw,self.ids["app"],self.ids["messenger"],presence,PRESENCE_SUB,APP_IP)
+        except self.adapter.Refused as e:
+            category=self.adapter.safe(e)
+            if category not in {"network-fields","network-identity","network-label","network-subnet","network-members","network-member-address","app-private-ip"}:
+                category="exact-adapter-refused"
+            raise Refused("adapter-"+category) from None
     def prove(self,gen,presence,voice=True):
+        proof="proof-"+gen+"-"+("presence" if presence else "voice" if voice else "text")
+        step(proof+"-ready")
         for key in ("app","messenger","platform"):self.wait(key)
+        step(proof+"-namespace")
         for key in ("app","messenger","platform","postgres","messenger-postgres","caddy")+(("livekit",) if voice else ()):
             self.namespace_route(self.ids[key])
+        step(proof+"-file-metadata")
         for key in ("app","messenger"):
             i=self.ids[key];need(self.view("container",i,".Image")==self.images[gen]["id"])
             if presence:self.docker("exec",i,"/usr/local/bin/phara","presence-private-file-metadata","owner" if key=="app" else key)
+        step(proof+"-private-state")
         self.docker("exec",self.ids["messenger"],"/usr/local/bin/phara","presence-private-local-state","enabled" if presence else "disabled")
         # Actual authorized Platform service -> Messenger capability, genuine
         # normal regular Voice controller + independently authenticated Presence.
+        step(proof+"-current-capability")
         e=self.db("owner")|self.synthetic()|{"PHARA_PLATFORM_SIGNING_KEY_ID":"fixture-signing","PHARA_PLATFORM_SIGNING_SEED":self.secret["signing-seed"]}
         out=self.once("capability-probe",gen,["owner","messenger-control"],e,["presence-managed-fixture-proof",("enabled" if presence else "disabled") if voice else "text"],"/usr/local/bin/phara")
         need(out==b"PASS actual current authenticated Voice and scoped Presence capability state\n")
+        step(proof+"-private-https")
         for attempt in range(6):
             try:
                 self.once("https-probe",gen,["owner"],{"SSL_CERT_FILE":"/fixture/ca.pem"},["check","https://phara-fixture.invalid:8443/readyz"],"/usr/local/bin/phara",self.bind(self.work/"site-keys"/"ca.pem","/fixture/ca.pem"))
@@ -332,8 +349,10 @@ class Fixture:
             except Refused:
                 if attempt==5:raise
                 time.sleep(.5)
+        step(proof+"-network-receipt")
         n=self.networks["presence"];raw={"id":self.view("network",n,".Id"),"name":self.view("network",n,".Name"),"internal":self.view("network",n,".Internal"),"driver":self.view("network",n,".Driver"),"ipv6":self.view("network",n,".EnableIPv6"),"ipam":self.view("network",n,".IPAM.Config"),"labels":self.view("network",n,".Labels"),"members":self.view("network",n,".Containers")}
-        self.adapter.network_receipt(raw,self.ids["app"],self.ids["messenger"],presence,PRESENCE_SUB,APP_IP)
+        self.network_proof(raw,presence)
+        print("PASS "+proof+" complete",flush=True)
     def anchors(self,keys):
         out={}
         for k in keys:
