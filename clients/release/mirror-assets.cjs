@@ -16,15 +16,42 @@ function validate(inputs){
   requireThat([build,run,runNumber,attempt].every(Number.isSafeInteger)&&build>0&&build<=2100000000&&run>0&&runNumber>0&&attempt>0&&attempt<100&&buildAttempt>0&&buildAttempt<=attempt&&Math.floor(build/100)===runNumber&&inputs.version===`1.0.${build}`,"Invalid exact published build/run inputs");
   return buildAttempt;
 }
-function publishedAttempt(inputs,run,jobs,buildAttempt){
-  requireThat(run?.id===inputs.run&&run.run_number===inputs.runNumber&&run.run_attempt===buildAttempt&&run.head_sha===inputs.sha&&run.head_branch==="main"&&run.path===WORKFLOW&&run.head_repository?.id===REPO_ID&&run.head_repository?.full_name===REPO&&run.repository?.id===REPO_ID&&run.repository?.full_name===REPO&&["workflow_run","workflow_dispatch"].includes(run.event),"Original publication run identity differs");
-  // Original run may have failed solely in the mirror. Its specific protected
-  // publish job must have completed successfully; never rebuild or resign it.
-  requireThat(Array.isArray(jobs?.jobs)&&jobs.total_count===jobs.jobs.length,"Incomplete original job list");
-  const matching=jobs.jobs.filter(job=>job.name==="publish");
-  requireThat(matching.length===1&&matching[0].run_id===inputs.run&&matching[0].head_sha===inputs.sha&&matching[0].status==="completed"&&matching[0].conclusion==="success","Original protected publish job not verified");
-  const steps=(matching[0].steps??[]).filter(s=>s.name==="Sign release manifest and publish GitHub Release");
-  requireThat(steps.length===1&&steps[0].conclusion==="success","Original protected release step not verified");
+function publishedAttempt(inputs,io,buildAttempt){
+  // The producer build is immutable, but the protected publish job may succeed
+  // on a later failed-jobs rerun. Examine only this exact workflow run and the
+  // bounded interval from its authenticated producer attempt to this attempt.
+  const attempts=new Map();let event,successful=0;
+  const protectedSteps=["Authenticate exact original producer attempt and signed release bytes","Sign release manifest and publish GitHub Release"];
+  for(let attempt=buildAttempt;attempt<=inputs.attempt;attempt++){
+    const run=io.run(attempt),jobs=io.jobs(attempt);
+    requireThat(run?.id===inputs.run&&run.run_number===inputs.runNumber&&run.run_attempt===attempt&&run.head_sha===inputs.sha&&run.head_branch==="main"&&run.path===WORKFLOW&&run.head_repository?.id===REPO_ID&&run.head_repository?.full_name===REPO&&run.repository?.id===REPO_ID&&run.repository?.full_name===REPO&&["workflow_run","workflow_dispatch"].includes(run.event)&&(event===undefined||run.event===event),"Publication run identity differs");
+    event=run.event;
+    requireThat(Array.isArray(jobs?.jobs)&&jobs.total_count===jobs.jobs.length,"Incomplete publication job list");
+    const matching=jobs.jobs.filter(job=>job.name==="publish");
+    requireThat(matching.length<=1,"Ambiguous protected publish job");
+    if(!matching.length)continue;
+    const job=matching[0],actual=job.run_attempt;
+    requireThat(Number.isSafeInteger(job.id)&&job.id>0&&job.run_id===inputs.run&&job.head_sha===inputs.sha&&Number.isSafeInteger(actual)&&actual>=buildAttempt&&actual<=attempt&&job.status==="completed","Protected publish job identity differs");
+    const steps=protectedSteps.map(name=>(job.steps??[]).filter(s=>s.name===name));
+    const evidence={id:job.id,conclusion:job.conclusion,steps:steps.map(matches=>matches.map(s=>[s.status,s.conclusion]))};
+    if(actual!==attempt){
+      // A later mirror-only retry can report the same earlier job. Accept only
+      // an identical record already verified in its own attempt, never a new
+      // candidate from the wrong attempt or a different outcome for that job.
+      requireThat(attempts.has(actual)&&JSON.stringify(attempts.get(actual))===JSON.stringify(evidence),"Reused protected publish job differs");
+      continue;
+    }
+    requireThat(![...attempts.values()].some(old=>old.id===job.id),"Protected publish job ID reused across attempts");
+    attempts.set(actual,evidence);
+    const passed=matches=>matches.length===1&&matches[0].status==="completed"&&matches[0].conclusion==="success";
+    if(job.conclusion==="success"){
+      requireThat(steps.every(passed),"Protected publication authentication or release step not verified");
+      successful++;
+    }else{
+      requireThat(!passed(steps[1]),"Ambiguous completed release step in unsuccessful job");
+    }
+  }
+  requireThat(successful===1,"Exactly one protected successful publication required");
 }
 async function verifyFile(file,asset){
   const info=lstatSync(file);
@@ -36,7 +63,7 @@ async function verifyFile(file,asset){
 async function acquire(inputs,io,directory){
   const buildAttempt=validate(inputs);
   requireThat(io.publicRepo()&&io.head()===inputs.sha,"Wrong exact local published source or repository");
-  publishedAttempt(inputs,io.run(buildAttempt),io.jobs(buildAttempt),buildAttempt);
+  publishedAttempt(inputs,io,buildAttempt);
   const latest=io.latest(),source=provenance(latest,io.releases(),inputs);
   requireThat(source&&source.sha===inputs.sha&&source.build===inputs.build&&source.tag===`v${inputs.version}`&&tagMatches(io.tag(source.tag),source),"Exact latest immutable release provenance unavailable");
   // A fresh job owns this empty directory. All names/IDs/digests come from the
