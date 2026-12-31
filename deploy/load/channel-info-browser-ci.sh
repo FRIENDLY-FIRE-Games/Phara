@@ -122,8 +122,8 @@ SQL
 mark_phase go-fixture-server
 server_id=$(docker run -d --pull never --name "$server" --label "$label" --network "container:$wid" --user "$uid:$gid" --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1073741824 --cap-drop ALL --security-opt no-new-privileges --memory 1g --cpus 2 -e HOME=/tmp -e GOMAXPROCS=4 -e PHARA_CHANNEL_INFO_BROWSER_FIXTURE=1 -e PHARA_CHANNEL_INFO_WEB_DIR=/source/web/dist -e "PHARA_FIXED_WORKSPACE_FIXTURE_NONCE=$w_nonce" -e "PHARA_FIXED_MESSENGER_FIXTURE_NONCE=$m_nonce" -e PHARA_TEST_TASKS_DATABASE_URL=postgres://phara_cluster_admin:fixture-admin@127.0.0.1:55432/phara_tasks_fixture?sslmode=disable -e PHARA_TEST_MESSENGER_DATABASE_URL=postgres://phara_messenger_bootstrap:fixture-admin@127.0.0.1:55433/phara_messenger_fixture?sslmode=disable --mount "type=bind,source=$src,target=/source,readonly" --mount "type=bind,source=$out,target=/out,readonly" -w /source/cmd/phara --entrypoint /out/channel-info.test "$GO_ID" -test.v -test.run '^TestChannelInfoMetadataReviewBrowserServer$' -test.timeout=200s)
 [[ $server_id =~ ^[a-f0-9]{64}$ ]];check_container "$server" "container:$wid" "$GO_ID"
-for _ in $(seq 1 100);do if grep -Fq 'actual current Workspace72/Messenger10 browser review listeners ready' <<< "$(docker logs "$server" 2>&1)";then break;fi;[[ $(docker inspect -f '{{.State.Running}}' "$server") == true ]];sleep .5;done
-grep -Fq 'actual current Workspace72/Messenger10 browser review listeners ready' <<< "$(docker logs "$server" 2>&1)"
+for _ in $(seq 1 100);do if grep -Fq 'actual current Workspace72/Messenger11 browser review listeners ready' <<< "$(docker logs "$server" 2>&1)";then break;fi;[[ $(docker inspect -f '{{.State.Running}}' "$server") == true ]];sleep .5;done
+grep -Fq 'actual current Workspace72/Messenger11 browser review listeners ready' <<< "$(docker logs "$server" 2>&1)"
 # Existing Caddy gateway with only isolated address substitutions. Synthetic key
 # is the deterministic dedicated fixture key, not any user or service secret.
 mark_phase isolated-caddy
@@ -141,7 +141,7 @@ timeout --signal=TERM --kill-after=15s 150s docker run --name "$browser" --pull 
  exec node /source/deploy/load/channel-info-metadata-browser-review.mjs
 ' | tee "$run/browser.log"
 check_container "$browser" "container:$wid" "$BROWSER_ID"
-grep -Fxq 'PASS actual current compiled ChannelInfo desktop/mobile OFF/ON via signed Caddy+Workspace72/Messenger10: durable header/handle/favorite, held HTTP ACK, stale CAS, membership/DM, draft and account scope' "$run/browser.log"
+grep -Fxq 'PASS actual current compiled ChannelInfo desktop/mobile OFF/ON via signed Caddy+Workspace72/Messenger11: durable header/handle/favorite, held HTTP ACK, stale CAS, membership/DM, draft and account scope' "$run/browser.log"
 mark_phase go-allocator-cleanup
 [[ $(timeout 30s docker wait "$server") == 0 ]]
 docker logs "$server" > "$run/go.log" 2>&1
