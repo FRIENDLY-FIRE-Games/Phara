@@ -153,7 +153,7 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
   },
   target(value,p,hit){
    if(!hit)return;
-   const make=(ref:TreeRef,element:HTMLElement,expand?:()=>void):DragTarget<Target>|undefined=>{
+   const make=(ref:TreeRef,element:HTMLElement,expand?:()=>void|Promise<void>):DragTarget<Target>|undefined=>{
     if(!validTarget(value,ref))return;
     return {value:{container:{kind:ref.kind,id:ref.id}},key:key(ref),rect:element.getBoundingClientRect(),kind:"container",expand};
    };
@@ -162,7 +162,7 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
    const node=rowRef(row);if(!node)return;
    const r=row.getBoundingClientRect(),edge=p.y-r.top<r.height*.25?"before":r.bottom-p.y<r.height*.25?"after":undefined;
    if(edge&&ranked){const rect={left:r.left,top:(edge==="before"?r.top:r.bottom)-1,width:r.width,height:2};if(same(parent(node),parent(value.node))){const command=rankedCommand(value,node,edge);if(!command)return;return {value:{rank:command},key:"rank:"+key(node)+":"+edge,kind:"line",rect};}const cross=crossRankCommand(value,node,edge);if(cross)return {value:{crossRank:cross},key:"cross-rank:"+key(node)+":"+edge,kind:"line",rect};}
-   return make(node,row,node.hasChildren&&!expandedState(node)?()=>void hoverExpand(value,node,row):undefined);
+   return make(node,row,node.hasChildren&&!expandedState(node)?()=>hoverExpand(value,node,row):undefined);
   },
   onStart(value){closeMenu();dragging=value;value.row.parentElement?.setAttribute("data-tree-drag-subtree","");},
   onSettled(value){
