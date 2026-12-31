@@ -1,0 +1,73 @@
+name: Isolated Presence/Voice managed continuation (review)
+on:
+  # Source-only isolated review branch. Never runs for main/ordinary deploy.
+  push:
+    branches: ['review/messenger-presence-72-combined-fixture']
+    paths:
+      - '.github/workflows/presence-managed-combined-review.yml'
+      - 'deploy/load/presence-managed-combined-hosted-review.py'
+permissions:
+  contents: read
+concurrency:
+  group: phara-presence-managed-combined-review-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/review/messenger-presence-72-combined-fixture' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TARGET_SHA: ${{ github.sha }}
+      PG_REF: postgres:17.12@sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934
+      GO_REF: golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+      SFU_REF: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+      CADDY_REF: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+      GO_ID: sha256:0a8feea804651ce50932b36253b27566fe2bdca8289455a324aae2da2375dbce
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify source and warm pinned public modules
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == Linux && "$(uname -m)" == x86_64 ]]
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{64}$ && "$(git rev-parse HEAD)" == "$TARGET_SHA" && -z "$(git status --porcelain --untracked-files=all)" ]]
+          [[ -z "${DOCKER_HOST:-}" && -z "${DOCKER_CONTEXT:-}" ]]
+          [[ "$(docker context show)" == default && "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" == unix:///var/run/docker.sock ]]
+          [[ $(realpath -e "$RUNNER_TEMP") == /home/runner/work/_temp ]]
+          [[ ! -e "$RUNNER_TEMP/presence-mod" && ! -e "$RUNNER_TEMP/presence-build" ]]
+          mkdir -m 700 "$RUNNER_TEMP/presence-mod" "$RUNNER_TEMP/presence-build"
+          test "$(stat -c '%a:%u:%g' "$RUNNER_TEMP/presence-mod")" == "700:$(id -u):$(id -g)"
+          test "$(stat -c '%a:%u:%g' "$RUNNER_TEMP/presence-build")" == "700:$(id -u):$(id -g)"
+          docker pull --platform linux/amd64 "$PG_REF"
+          docker pull --platform linux/amd64 "$GO_REF"
+          docker pull --platform linux/amd64 "$SFU_REF"
+          docker pull --platform linux/amd64 "$CADDY_REF"
+          for image in "$PG_REF" "$GO_REF" "$SFU_REF" "$CADDY_REF"; do
+            [[ $(docker image inspect -f '{{.Os}}:{{.Architecture}}' "$image") == linux:amd64 ]]
+            docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -Fx "${image%%:*}@${image##*@}" >/dev/null
+          done
+          [[ $(docker image inspect -f '{{.Id}}' "$GO_REF") == "$GO_ID" ]]
+          # Only this warmup has ordinary bridge networking. Fixed public Go
+          # proxy/sumdb, no direct VCS fallback, no private config/credentials,
+          # source readonly. Actual fixture is offline and separate.
+          docker run --rm --pull never --network bridge --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,size=1073741824 --cap-drop ALL --security-opt no-new-privileges --cpus 2 --memory 2g --pids-limit 256 \
+            -e HOME=/tmp -e GOENV=off -e GOWORK=off -e GOTOOLCHAIN=local -e GOPATH=/tmp/go -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org -e GOPRIVATE= -e GONOPROXY=none -e GONOSUMDB=none -e GOINSECURE= -e GOVCS=*:off -e GOFLAGS=-mod=readonly \
+            -e GIT_CONFIG_NOSYSTEM=1 -e GIT_TERMINAL_PROMPT=0 -e GOMODCACHE=/go/pkg/mod -e GOCACHE=/local-cache \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/presence-mod,target=/go/pkg/mod" \
+            --mount "type=bind,source=$RUNNER_TEMP/presence-build,target=/local-cache" \
+            -w /src --entrypoint sh "$GO_ID" -ec 'go mod download; go mod verify'
+          [[ -z "$(git status --porcelain --untracked-files=all)" ]]
+      - name: Actual combined ordinary Voice/Presence continuation and same-target recovery
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export PHARA_PRESENCE_COMBINED_SYNTHETIC=1
+          export PHARA_PRESENCE_COMBINED_EXPECTED_SHA="$TARGET_SHA"
+          export PHARA_PRESENCE_COMBINED_GOMODCACHE="$RUNNER_TEMP/presence-mod"
+          export PHARA_PRESENCE_COMBINED_GOCACHE="$RUNNER_TEMP/presence-build"
+          python3 -B -I deploy/load/presence-managed-combined-hosted-review.py
