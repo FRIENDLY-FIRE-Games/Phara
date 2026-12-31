@@ -176,10 +176,20 @@ require_workspace_schema_pre_stop() {
   workspace_schema_ready_for_ordinary_release || messenger_fail "Ordinary deployment requires exact workspace $label; complete separately approved maintenance before stopping writers."
 }
 
+require_messenger_schema_pre_stop() {
+  local exact query label
+  query=$(python3 -B -I "$stage/deploy/release-schema-gate.py" messenger-sql) || messenger_fail 'Missing reviewed Messenger schema pin.'
+  label=$(python3 -B -I "$stage/deploy/release-schema-gate.py" messenger-label) || messenger_fail 'Missing reviewed Messenger schema label.'
+  [[ "$label" =~ ^M[0-9]{3,4}$ ]] || messenger_fail 'Invalid Messenger schema label.'
+  exact=$("${release[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000' messenger-postgres     psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara_messenger_bootstrap -d messenger -c "$query" </dev/null 2>/dev/null) || messenger_fail 'Cannot verify exact Messenger schema before stopping writers.'
+  [[ "$exact" == t ]] || messenger_fail "Ordinary deployment requires exact Messenger $label; complete paired maintenance before stopping writers."
+}
+
 if [[ "$MESSENGER_MODE" == enabled ]]; then
   "${release[@]}" up -d --wait --wait-timeout 120 --no-recreate "$WORKSPACE_SERVICE" messenger-postgres
   messenger_scope_check "${release[@]}"
   require_workspace_schema_pre_stop
+  require_messenger_schema_pre_stop
   messenger_backup_run status || messenger_fail 'Verify a fresh encrypted messenger backup before updating the service.'
   if [[ "$managed_regular_voice" == true ]]; then
     trap managed_voice_exit EXIT

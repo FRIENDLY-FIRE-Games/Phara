@@ -6,7 +6,7 @@ import sys
 # Update ONLY alongside a separately reviewed registered migration, canonical
 # catalog/ACL/backup/restore changes and explicit maintenance approval. Never
 # infer desired versions from database MAX(), environment or marker inputs.
-CURRENT={'workspace':71,'messenger':9}
+CURRENT={'workspace':72,'messenger':10}
 LEGACY_ENABLED={'workspace':69,'messenger':9}
 SERVICES={
     'workspace':('postgres','phara','phara','phara_schema_migrations'),
@@ -45,6 +45,8 @@ if __name__=='__main__':
     if len(sys.argv)!=2:sys.exit('schema release gate requires one fixed operation')
     op=sys.argv[1]
     if op=='workspace-sql':print(sql('workspace'))
+    elif op=='messenger-sql':print(sql('messenger'))
     elif op=='workspace-label':print('M%03d'%CURRENT['workspace'])
+    elif op=='messenger-label':print('M%03d'%CURRENT['messenger'])
     elif op=='pin':print(json.dumps(CURRENT,sort_keys=True,separators=(',',':')))
     else:sys.exit('unknown schema release gate operation')

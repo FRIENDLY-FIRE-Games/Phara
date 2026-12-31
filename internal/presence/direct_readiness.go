@@ -11,8 +11,8 @@ import (
 	"phara/internal/platform"
 )
 
-const DirectOwnerReleaseSchema = 71 // exact measured grouped M070/M071 owner ledger
-const DirectMessengerReleaseSchema = 9
+const DirectOwnerReleaseSchema = 72 // exact measured additive quiet owner storage; capability still separately gated
+const DirectMessengerReleaseSchema = 10
 const DirectReadinessTTL = 2 * time.Second
 
 type DirectReadyRequest struct {

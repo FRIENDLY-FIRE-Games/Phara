@@ -3,16 +3,30 @@ package messenger
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
+	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/platform"
+	"phara/internal/schema72"
 )
 
-const schemaVersion = 9
+const schemaVersion = schema72.MessengerVersion
+
+//go:embed migrations/010_quiet_authority.sql
+var migration010Quiet string
+
+func requireM010Approval() error {
+	if os.Getenv("PHARA_MESSENGER_M010_APPROVAL") != schema72.MessengerPin {
+		return errors.New("M010 quiet migration requires separately reviewed paired maintenance approval")
+	}
+	return nil
+}
+
 const migration001 = `
 CREATE TABLE messenger_schema_migrations(version integer PRIMARY KEY);
 CREATE TABLE messenger_platform_config(singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),server_scope uuid NOT NULL UNIQUE);
@@ -58,6 +72,9 @@ func (s Store) Migrate(ctx context.Context) error {
 			return err
 		}
 		if !exists {
+			if err := requireM010Approval(); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, migration001); err != nil {
 				return err
 			}
@@ -72,6 +89,12 @@ func (s Store) Migrate(ctx context.Context) error {
 		}
 		if scope != s.Scope || version < 1 || version > schemaVersion {
 			return errors.New("messenger database scope or schema mismatch")
+		}
+		if version == schemaVersion {
+			return schema72.CheckMessengerTx(ctx, tx, s.Scope)
+		}
+		if err := requireM010Approval(); err != nil {
+			return err
 		}
 		if version == 1 {
 			if _, err := tx.Exec(ctx, migration002); err != nil {
@@ -113,7 +136,13 @@ func (s Store) Migrate(ctx context.Context) error {
 				return err
 			}
 		}
-		return s.ready(ctx, tx)
+		if err := schema72.CheckMessengerPredecessor(ctx, tx, s.Scope); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, migration010Quiet); err != nil {
+			return err
+		}
+		return schema72.CheckMessengerTx(ctx, tx, s.Scope)
 	})
 }
 
@@ -122,18 +151,9 @@ type queryer interface {
 }
 
 func (s Store) ready(ctx context.Context, q queryer) error {
-	var version int
-	var scope string
-	err := q.QueryRow(ctx, `SELECT (SELECT COALESCE(max(version),0) FROM messenger_schema_migrations),server_scope::text FROM messenger_platform_config WHERE singleton`).Scan(&version, &scope)
-	if err != nil {
-		return err
-	}
-	if scope != s.Scope || version != schemaVersion {
-		return errors.New("messenger database scope or schema mismatch")
-	}
-	return nil
+	return schema72.CheckMessenger(ctx, q, s.Scope)
 }
-func (s Store) Ready(ctx context.Context) error { return s.ready(ctx, s.DB) }
+func (s Store) Ready(ctx context.Context) error { return schema72.CheckMessenger(ctx, s.DB, s.Scope) }
 
 type Receipt struct {
 	Duplicate bool `json:"duplicate"`

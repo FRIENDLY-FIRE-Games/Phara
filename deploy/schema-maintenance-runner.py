@@ -158,8 +158,8 @@ def verify_workspace_role():
     # normalization). Never alter roles from the deployment runner.
     raw=b'''SELECT current_database()='phara' AND current_user='phara' AND session_user='phara'
 AND EXISTS(SELECT 1 FROM pg_roles r JOIN pg_database d ON d.datdba=r.oid AND d.datname=current_database()
- WHERE r.rolname=current_user AND r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls
- AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid))
+ WHERE r.rolname=current_user AND r.oid<>10 AND r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls
+ AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid OR m.roleid=r.oid))
 AND EXISTS(SELECT 1 FROM pg_roles a WHERE a.rolname<>current_user AND a.rolcanlogin AND a.rolsuper);'''
     need(db_query('workspace',raw)=='t','workspace-owner-role-normalization-required')
 
@@ -203,6 +203,8 @@ def execute(stage,target,identity_sha,approval_sha):
     old_helpers,target_helpers=helper_compatibility(stage,source,entry)
     for name,installed in (('backup.py','workspace-backup-common.py'),('messenger-backup.py','workspace-backup-storage.py'),('workspace-local-backup.py','workspace-local-backup.py')):
         need(sha(read(ROOT/'deploy'/installed,limit=1024*1024))==old_helpers[name] and sha(read(stage/'deploy'/name,limit=1024*1024))==target_helpers[name],'prestop-workspace-helper-pin')
+    if entry['oldSchema']=={'workspace':71,'messenger':9} and entry['targetSchema']=={'workspace':72,'messenger':10}:
+        need(sha(read(ROOT/'deploy/messenger-backup.py',limit=1024*1024))==old_helpers['messenger-backup.py'] and sha(read(ROOT/'deploy/messenger-backup-common.py',limit=1024*1024))==old_helpers['backup.py'],'prestop-messenger-helper-pin')
     need(not os.path.lexists(MARKER) and not os.path.lexists(ROOT/'.schema-maintenance.recovery'),'existing-maintenance')
     need(not any(os.path.lexists(ROOT/n) for n in ('.voice-pilot.enabled','.voice-pilot.transition','.voice-pilot.rollback','.voice-regular.transition','.voice-regular.rollback','.messenger.transition')),'other-maintenance')
     m=stage_module(stage,'voice-regular-managed-executor.py');m.ROOT=ROOT;m.OWNER=os.geteuid();m.STAGE=stage;m.OVERLAY=stage/'compose.voice-regular-direct.yaml'
@@ -262,19 +264,29 @@ def helper_compatibility(stage,source,entry):
     paths={(step['backupCompatibilityPath'],step['backupCompatibilitySHA256']) for step in entry['steps']}
     need(len(paths)==1,'paired-helper-manifest');path,expected=next(iter(paths));record=strict(source.source_bytes(stage,path,expected))
     need(set(record)=={'format','oldSchema','targetSchema','oldHelpers','targetHelpers','measurement'} and record['format']==1 and record['oldSchema']==entry['oldSchema'] and record['targetSchema']==entry['targetSchema'],'paired-helper-manifest-shape')
-    measurement=record['measurement'];keys={'mode','runID','oldRevision','targetRevision','oldPairSHA256','oldRestoreSHA256','targetPairSHA256','targetRestoreSHA256','measuredTargetHelperSHA256'}
-    need(type(measurement) is dict and set(measurement)==keys and measurement['mode']=='measurement-only' and type(measurement['runID']) is int and measurement['runID']>0 and all(type(measurement[k]) is str and HEX.fullmatch(measurement[k]) for k in keys-{'mode','runID'}),'paired-measurement-proof-pin')
+    measurement=record['measurement'];quiet_pair=entry['oldSchema']=={'workspace':71,'messenger':9} and entry['targetSchema']=={'workspace':72,'messenger':10}
+    keys={'mode','runID','oldRevision','targetRevision','oldPairSHA256','oldRestoreSHA256','targetPairSHA256','targetRestoreSHA256','measuredTargetHelperSHA256'}
+    if quiet_pair:
+        # A fixture-only generalized source measurement is not this proof.
+        keys=(keys-{'measuredTargetHelperSHA256'})|{'measuredTargetHelpers'}
+        need(type(measurement) is dict and set(measurement)==keys and measurement['mode']=='normal-registered-pair' and type(measurement['runID']) is int and measurement['runID']>0 and all(type(measurement[k]) is str and HEX.fullmatch(measurement[k]) for k in keys-{'mode','runID','measuredTargetHelpers'}) and measurement['measuredTargetHelpers']==record['targetHelpers'],'normal-paired-measurement-proof-pin')
+    else:
+        need(type(measurement) is dict and set(measurement)==keys and measurement['mode']=='measurement-only' and type(measurement['runID']) is int and measurement['runID']>0 and all(type(measurement[k]) is str and HEX.fullmatch(measurement[k]) for k in keys-{'mode','runID'}),'paired-measurement-proof-pin')
     names={'backup.py','messenger-backup.py','workspace-local-backup.py'}
     for key,which in (('oldHelpers','old'),('targetHelpers','target')):
         h=record[key];need(type(h) is dict and set(h)==names and all(type(v) is str and HEX.fullmatch(v) for v in h.values()),'individual-helper-pins')
         need(sha(canonical(h))==entry['backupStacks'][which]['workspace'] and sha(canonical({n:h[n] for n in ('backup.py','messenger-backup.py')}))==entry['backupStacks'][which]['messenger'],'helper-stack-manifest-pin')
-    old,target=record['oldHelpers'],record['targetHelpers'];need(old['backup.py']==target['backup.py'] and old['messenger-backup.py']==target['messenger-backup.py'] and old['workspace-local-backup.py']!=target['workspace-local-backup.py'],'only-reviewed-workspace-wrapper-change')
+    old,target=record['oldHelpers'],record['targetHelpers'];need(old['backup.py']==target['backup.py'] and old['workspace-local-backup.py']!=target['workspace-local-backup.py'],'reviewed-workspace-wrapper-change')
+    if quiet_pair:need(old['messenger-backup.py']!=target['messenger-backup.py'],'reviewed-messenger-helper-change')
+    else:need(old['messenger-backup.py']==target['messenger-backup.py'],'only-reviewed-workspace-wrapper-change')
     return old,target
 
 def install_workspace_helper(stage,r,source,entry):
     need(r['sqlStarted'] is True and r['targetVerified'] is True and r['targetTextCommitted'] is False,'workspace-helper-before-target-verification')
     old,target=helper_compatibility(stage,source,entry)
     verify_workspace_role();verify_ledger(r['plan']['targetSchema']);verify_checks(stage,source,entry['targetChecks'])
+    if entry['oldSchema']=={'workspace':71,'messenger':9} and entry['targetSchema']=={'workspace':72,'messenger':10}:
+        install_quiet_pair_helpers(stage,old,target);return
     paths={'backup.py':ROOT/'deploy/workspace-backup-common.py','messenger-backup.py':ROOT/'deploy/workspace-backup-storage.py','workspace-local-backup.py':ROOT/'deploy/workspace-local-backup.py'}
     # The independent common/storage files are not changed by this migration.
     for name in ('backup.py','messenger-backup.py'):
@@ -292,6 +304,26 @@ def install_workspace_helper(stage,r,source,entry):
         need(sha(read(installed,mode,1024*1024))==target[wrapper],'installed-target-helper-pin')
     finally:
         if tmp.exists():tmp.unlink()
+
+def install_quiet_pair_helpers(stage,old,target):
+    # Called only by sticky targetVerified path after both exact ledgers/ACL.
+    # On a partial file install only identical target bytes may be resumed.
+    pairs={'workspace-local-backup.py':'workspace-local-backup.py','workspace-backup-storage.py':'messenger-backup.py','messenger-backup.py':'messenger-backup.py'}
+    for name in ('workspace-backup-common.py','messenger-backup-common.py'):
+        need(sha(read(ROOT/'deploy'/name,limit=1024*1024))==old['backup.py']==target['backup.py'],'quiet-common-helper-drift')
+    for installed_name,source_name in pairs.items():
+        installed=ROOT/'deploy'/installed_name;new=read(stage/'deploy'/source_name,limit=1024*1024);need(sha(new)==target[source_name],'quiet-target-helper-pin')
+        current=read(installed,limit=1024*1024);retained=PRIVATE/('retained-quiet-'+installed_name+'-'+old[source_name])
+        if os.path.lexists(retained):need(sha(read(retained,0o400,1024*1024))==old[source_name],'retained-quiet-helper-drift')
+        else:need(sha(current)==old[source_name],'old-quiet-helper-pin');put(retained,current,0o400);sync_dir(PRIVATE)
+        if sha(current)==target[source_name]:continue
+        need(sha(current)==old[source_name],'installed-quiet-helper-drift');mode=stat.S_IMODE(file(installed).st_mode);need(mode in (0o600,0o644),'installed-quiet-helper-mode')
+        tmp=installed.parent/('.quiet-helper-write-'+os.urandom(16).hex());put(tmp,new,mode)
+        try:
+            need(read(installed,limit=1024*1024)==current,'quiet-helper-race');os.replace(tmp,installed);sync_dir(installed.parent)
+            need(sha(read(installed,mode,1024*1024))==target[source_name],'installed-target-quiet-helper-pin')
+        finally:
+            if tmp.exists():tmp.unlink()
 
 def commit_target_text(stage,target,r,m,source,entry,next_env):
     plan=r['plan'];target_image=plan['targetImage'];anchors=r['anchors'];voice=r['voice']
