@@ -2,4 +2,4 @@
 
 package auth
 
-const rankFixtureSchemaVersion = 71
+const rankFixtureSchemaVersion = 72
