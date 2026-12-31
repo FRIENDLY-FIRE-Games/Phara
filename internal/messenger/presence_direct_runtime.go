@@ -11,16 +11,19 @@ import (
 )
 
 const ordinaryDirectReadCapability = "presence-direct-review-v1"
+const ordinaryMembersReadCapability = "presence-members-review-v1"
 
 type OrdinaryDirectPresenceConfig struct {
 	OwnerOrigin, Scope, Incarnation string
 	TLS                             platform.PrivateMTLSConfigReview
 	Keys                            presence.DirectKeys
+	Members                         bool
 }
 type ordinaryDirectPresenceRuntime struct {
 	scope, incarnation string
 	keys               presence.DirectKeys
 	transport          *directPresenceTransportReview
+	members            bool
 }
 
 // Real ordinary before-Handler binding, no positive unless actual fixed mTLS
@@ -31,6 +34,9 @@ func (s *Server) ConfigureOrdinaryDirectPresence(parent context.Context, flag st
 		return presence.ErrProjection
 	}
 	if flag == "" || flag == "0" {
+		if c.Members {
+			return presence.ErrProjection
+		}
 		if s.ordinaryDirectPresence != nil {
 			s.ordinaryDirectPresence.transport.client.CloseIdleConnections()
 		}
@@ -50,10 +56,10 @@ func (s *Server) ConfigureOrdinaryDirectPresence(parent context.Context, flag st
 	if e != nil {
 		return e
 	}
-	r := &ordinaryDirectPresenceRuntime{scope: c.Scope, incarnation: c.Incarnation, keys: presence.DirectKeys{Request: append([]byte(nil), c.Keys.Request...), Response: append([]byte(nil), c.Keys.Response...)}, transport: t}
+	r := &ordinaryDirectPresenceRuntime{scope: c.Scope, incarnation: c.Incarnation, keys: presence.DirectKeys{Request: append([]byte(nil), c.Keys.Request...), Response: append([]byte(nil), c.Keys.Response...)}, transport: t, members: c.Members}
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
-	if r.ready(ctx, s.Store) != nil {
+	if r.ready(ctx, s.Store) != nil || c.Members && r.readyMembers(ctx, s.Store) != nil {
 		t.client.CloseIdleConnections()
 		return presence.ErrProjection
 	}
@@ -89,4 +95,33 @@ func (s Server) ordinaryDirectPresenceHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.directPresenceReviewHTTP(d.keys, d.incarnation, d.transport)(w, r.WithContext(ctx))
+}
+
+func (r *ordinaryDirectPresenceRuntime) readyMembers(ctx context.Context, s Store) error {
+	if r == nil || !r.members || r.transport == nil || s.DB == nil || s.Scope != r.scope || schemaVersion != presence.DirectMessengerReleaseSchema || s.Ready(ctx) != nil {
+		return presence.ErrProjection
+	}
+	return r.transport.readyMembers(ctx, r.keys, r.scope, r.incarnation)
+}
+func (s Server) ordinaryMembersPresenceReady(parent context.Context) bool {
+	if s.ordinaryDirectPresence == nil || !s.ordinaryDirectPresence.members {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
+	return s.ordinaryDirectPresence.readyMembers(ctx, s.Store) == nil
+}
+func (s Server) ordinaryMembersPresenceHTTP(w http.ResponseWriter, r *http.Request) {
+	d := s.ordinaryDirectPresence
+	if d == nil || !d.members {
+		http.NotFound(w, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if s.Store.Scope != d.scope || s.Store.Ready(ctx) != nil {
+		unavailable(w)
+		return
+	}
+	s.membersPresenceReviewHTTP(d.keys, d.incarnation, d.transport)(w, r.WithContext(ctx))
 }

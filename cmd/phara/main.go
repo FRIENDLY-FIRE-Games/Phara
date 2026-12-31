@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/auth"
 	"phara/internal/cli"
+	"phara/internal/platform"
 )
 
 func main() {
@@ -31,6 +32,12 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) == 2 && args[0] == "presence-private-local-state" {
+		return platform.CheckPresenceLocalState(ctx,args[1])
+	}
+	if len(args) == 2 && args[0] == "presence-private-file-metadata" {
+		return platform.CheckPresencePrivateMetadata(args[1])
+	}
 	if len(args) == 2 && args[0] == "check" {
 		return checkHTTP(ctx, args[1])
 	}

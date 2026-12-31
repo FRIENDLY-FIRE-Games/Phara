@@ -215,10 +215,11 @@ def strict(raw):
 def sha(path):return hashlib.sha256(smallfile(path)).hexdigest()
 def directory(path,mode=None):
     s=path.lstat();need(path.resolve(strict=True)==path and stat.S_ISDIR(s.st_mode) and s.st_uid==OWNER and not s.st_mode&0o022 and (mode is None or stat.S_IMODE(s.st_mode)==mode),'directory-identity')
-def lock():
+def lock(presence_transition=False):
     s=exact_file(ROOT/'.deploy.lock',0o600);a=os.fstat(9)
     need(stat.S_ISREG(a.st_mode) and (a.st_dev,a.st_ino)==(s.st_dev,s.st_ino),'original-lock')
     fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    need(presence_transition or not any(os.path.lexists(ROOT/n) for n in (".presence-private.enabled",".presence-private.transition",".presence-private.rollback")),"presence-private-continuation-required")
 def sync_dir():
     f=os.open(ROOT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:os.fsync(f)
@@ -447,13 +448,36 @@ def retry(release,origin):
         print('Managed voice retry failed: '+PHASE+':'+safe_failure(e),file=sys.stderr)
         recover(release,origin);raise Refusal('retry-restored-text')
     print('Ordinary voice continuation restored on verified text baseline')
+def paired_presence_authority(action,release,receipt):
+    # This exception is available ONLY for the normalized same-schema
+    # ordinary release under the exact inherited original lock. Separate
+    # DDNS/schema/retry paths still call lock() without the exception.
+    need(action in ("check","drain","finish","recover") and re.fullmatch("[a-f0-9]{64}",receipt),"presence-phase")
+    need(not exists(".presence-private.enabled") and not exists(".presence-private.rollback") and exists(".presence-private.transition"),"presence-transition-marker")
+    raw=smallfile(ROOT/".presence-private.transition",0o600);tx=strict(raw)
+    need(tx.get("kind")=="presence-continuation" and tx.get("phase")=="old-baseline-verified" and tx["baseline"] is not None and tx["target"]["release"]==release and tx["target"]["stage"]==str(STAGE) and tx["target"]["artifactSHA"]==receipt and tx["target"]["schema"]==schema_gate().ordinary_pin(),"presence-transition-binding")
+    paths=("deploy/presence-private-managed-adapter.py","deploy/presence-private-managed-transition.py")
+    need(all(sha(STAGE/p)==tx["target"]["sources"][p] for p in paths),"presence-source-pin")
+    # Explicit code approval, false in this source. No env/marker override.
+    path=STAGE/paths[0];spec=importlib.util.spec_from_file_location("presence_bound_adapter",path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+    need(m.APPROVED is True,"presence-execution-not-approved")
+    path=STAGE/paths[1];spec=importlib.util.spec_from_file_location("presence_bound_transition",path);t=importlib.util.module_from_spec(spec);spec.loader.exec_module(t)
+    need(set(tx)=={"kind","phase","old","target","baseline","targetText"} and tx["targetText"] is None and sha(STAGE/"phara-deploy-identities.json")==receipt,"presence-transition-shape")
+    t.pins(tx["target"]["sources"]);t.marker_check(tx["old"],True);t.marker_check(tx["baseline"],False)
+    need(all(tx["old"][k]==tx["baseline"][k] for k in ("release","image","schema","sources")),"presence-normalized-baseline")
+    t.stable(tx["old"],tx["baseline"],t.DURABLE|{"platform"});t.topology_transform(tx["old"],tx["baseline"],True,False)
+    if action in ("check","drain"):
+        need(markers()==["enabled"] and hashlib.sha256(smallfile(marker("enabled"),0o600)).hexdigest()==tx["baseline"]["voiceSHA"],"presence-normalized-voice-marker")
+    need(smallfile(ROOT/".presence-private.transition",0o600)==raw,"presence-transition-drift")
 def main():
     global STAGE,OVERLAY,OWNER
     OWNER=os.geteuid()
-    need(OWNER>0 and len(sys.argv)==5 and sys.argv[1] in ('check','verify-current','drain','finish','recover','retry') and re.fullmatch('[a-f0-9]{64}',sys.argv[3]),'explicit-arguments')
-    action,path,release,origin=sys.argv[1:];STAGE=Path(path);OVERLAY=STAGE/'compose.voice-regular-direct.yaml'
+    paired=len(sys.argv)==7 and sys.argv[5]=="--presence-transition"
+    need(OWNER>0 and (len(sys.argv)==5 or paired) and sys.argv[1] in ('check','verify-current','drain','finish','recover','retry') and re.fullmatch('[a-f0-9]{64}',sys.argv[3]),'explicit-arguments')
+    action,path,release,origin=sys.argv[1:5];STAGE=Path(path);OVERLAY=STAGE/'compose.voice-regular-direct.yaml'
     need(ROOT.resolve(strict=True)==ROOT and Path.cwd()==ROOT and STAGE.parent==ROOT and re.fullmatch(r'\.release\.[A-Za-z0-9]+',STAGE.name),'project-stage')
-    directory(ROOT);directory(STAGE,0o700);lock();select_workspace()
+    directory(ROOT);directory(STAGE,0o700);lock(paired);select_workspace()
+    if paired:paired_presence_authority(action,release,sys.argv[6])
     need(not any(exists('.voice-pilot.'+s) for s in ('enabled','transition','rollback')) and exists('.messenger.enabled') and not exists('.messenger.transition'),'other-mode')
     if action=='check':check_current(release,origin)
     elif action=='verify-current':verify_current(release,origin)

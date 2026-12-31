@@ -180,7 +180,7 @@ printf 'keep unchanged\n' > "$root/client-releases/latest.json"
 printf '%s\n' "$root/deploy/Caddyfile" > "$MOCK_MOUNT"
 sha1=$(printf 'a%.0s' {1..64});sha2=$(printf 'b%.0s' {1..64});sha3=$(printf 'c%.0s' {1..64})
 printf 'PHARA_BASE_URL=https://phara-fixture.invalid\nPHARA_IMAGE=phara:%s\n' "$sha1" > "$root/.env"
-stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/workspace-postgres-topology.py deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/prune-phara-images.py deploy/messenger-vps.sh deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/release-schema-gate.py deploy/schema-backup-receipt.py deploy/schema-maintenance-registry.py deploy/schema-maintenance-source.py deploy/schema-maintenance-runner.py deploy/release-schema-transition-review.py deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh .env.messenger.example deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer;do mkdir -p "$(dirname -- "$root/$name/$f")"; cp "$repo/$f" "$root/$name/$f";done;
+stage(){ local name=$1 f;mkdir -p "$root/$name/deploy";for f in compose.yaml compose.messenger.yaml deploy/workspace-postgres-topology.py deploy/Caddyfile deploy/Caddyfile.messenger deploy/vps.sh deploy/prune-phara-images.py deploy/messenger-vps.sh deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml compose.presence-private.review.yaml deploy/presence-private-managed-contract.py deploy/presence-private-managed-transition.py deploy/presence-private-managed-adapter.py deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/release-schema-gate.py deploy/schema-backup-receipt.py deploy/schema-maintenance-registry.py deploy/schema-maintenance-source.py deploy/schema-maintenance-runner.py deploy/release-schema-transition-review.py deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh .env.messenger.example deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer;do mkdir -p "$(dirname -- "$root/$name/$f")"; cp "$repo/$f" "$root/$name/$f";done;
  # The actual independent cleanup helper has its own synthetic Docker tests.
  # This recorder verifies invocation happens only after the deployment commit.
  cat > "$root/$name/deploy/prune-phara-images.py" <<'MOCK'
@@ -396,7 +396,7 @@ grep -q 'up .*postgres messenger-postgres' "$MOCK_LOG";grep -q 'stop app platfor
 [[ $(<.messenger.release) == "phara:$sha2" && $(<.messenger.enabled) == text-v1 ]]
 [[ $(<.cleanup-observed) == "$sha2" ]]
 : > "$MOCK_LOG";stage pilot-blocked
-for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback .voice-regular.enabled .voice-regular.transition .voice-regular.rollback .schema-maintenance.transition .schema-maintenance.recovery; do
+for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback .voice-regular.enabled .voice-regular.transition .voice-regular.rollback .schema-maintenance.transition .schema-maintenance.recovery .presence-private.enabled .presence-private.transition .presence-private.rollback; do
   touch "$marker"
   if bash pilot-blocked/deploy/vps.sh "$root/pilot-blocked" "$sha3"; then exit 1;fi
   if bash deploy/messenger-vps.sh disable; then exit 1;fi
@@ -404,6 +404,13 @@ for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback
   [[ ! -s "$MOCK_LOG" && -e .messenger.enabled && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile.messenger" ]]
   rm -- "$marker"
 done
+# Even a well-formed receipt argument cannot enable the staged review
+# adapter while its compiled mutation approval remains false.
+touch .presence-private.enabled
+receipt_fixture=$(printf '%064d' 1)
+if bash pilot-blocked/deploy/vps.sh "$root/pilot-blocked" "$sha3" "$receipt_fixture"; then exit 1;fi
+[[ ! -s "$MOCK_LOG" && -e .presence-private.enabled ]]
+rm -- .presence-private.enabled
 # Windows Git Bash can emulate symlinks by copying their target and cannot make
 # a dangling link without OS permissions. Linux CI always executes this gate.
 if [[ $(uname -s) == Linux ]]; then
