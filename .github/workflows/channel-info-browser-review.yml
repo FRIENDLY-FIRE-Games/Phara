@@ -1,0 +1,44 @@
+name: Channel Info current isolated browser review
+
+on:
+  push:
+    branches:
+      - 'dev-check/channel-info-browser/2026-12-31-current'
+    paths:
+      - '.github/workflows/channel-info-browser-review.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-channel-info-current-browser-review
+  cancel-in-progress: false
+
+jobs:
+  channel-info-browser-review:
+    if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/dev-check/channel-info-browser/2026-12-31-current' &&
+      github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          check-latest: false
+      - name: Exact current Channel Info browser only
+        shell: bash
+        env:
+          PHARA_CHANNEL_INFO_BROWSER_CI: '1'
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REPOSITORY" == FRIENDLY-FIRE-Games/Phara && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/dev-check/channel-info-browser/2026-12-31-current ]]
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_SHA" =~ ^[a-f0-9]{64}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          timeout --signal=TERM --kill-after=45s 16m bash deploy/load/channel-info-browser-ci.sh "$GITHUB_SHA"
