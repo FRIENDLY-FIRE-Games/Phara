@@ -5,7 +5,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
-/** Review-only typed host broker. No Activity/WebMessage registration or offline data. */
+/** Review-only typed host broker. Activity registration stays gated OFF; no offline data. */
 final class TaskPageLiveBroker {
     static final boolean APPROVED=false;
     static final class Binding {
@@ -20,7 +20,7 @@ final class TaskPageLiveBroker {
     // Host implementation must obtain actual current WebView profile/cookie
     // via WebViewCompat.getProfile(view) (never CookieManager.getInstance),
     // exact current assigned frame and registry/visible generation on UI thread.
-    // No guest-supplied values, and no real runtime implementation registered.
+    // No guest-supplied values; real registration stays OFF pending provider proof.
     interface Host { Binding capture() throws Exception; String cookie(Binding binding) throws Exception; }
     interface Validator extends TaskPageRepresentation.PageValidator { String currentServerScope(byte[] bytes,long account) throws Exception; }
     static final class Reply { final int status;final String etag,cacheControl;final byte[] body;Reply(int status,String etag,String cacheControl,byte[] body){this.status=status;this.etag=etag;this.cacheControl=cacheControl;this.body=body;} }

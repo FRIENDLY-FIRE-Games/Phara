@@ -11,7 +11,7 @@ import java.util.*;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 
-/** Dedicated no-backup, app-private AndroidKeyStore cache. Not imported by Activity yet. */
+/** Dedicated no-backup, app-private AndroidKeyStore cache. Activity registration remains gated OFF. */
 final class AndroidTaskPageStore implements TaskPageRepresentation.Store {
     private static final String PREFIX="phara-task-page-v1-";
     private final File root;
