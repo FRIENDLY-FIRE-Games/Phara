@@ -32,6 +32,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args)==2 && args[0]=="presence-managed-fixture-proof" { return presenceManagedFixtureProof(ctx,args[1]) }
 	if len(args) == 2 && args[0] == "presence-private-local-state" {
 		return platform.CheckPresenceLocalState(ctx,args[1])
 	}

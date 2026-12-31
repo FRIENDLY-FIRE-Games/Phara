@@ -26,13 +26,13 @@ func startOrdinaryPresencePrivate(ctx context.Context, accounts *auth.Service, s
 	off := func() {}
 	flag := envOr("PHARA_PRESENCE_PRIVATE_ENABLED", "0")
 	members := envOr("PHARA_PRESENCE_MEMBERS_PROVIDER_ENABLED", "0")
-	if members != "0" && (members != "1" || !ordinaryPresenceMembersProviderApproved || flag != "1" || envOr("PHARA_PRESENCE_DIRECT_PROVIDER_ENABLED", "0") != "1") {
+	if members != "0" && (members != "1" || (!ordinaryPresenceMembersProviderApproved && !platform.PresenceManagedFixtureApproved("owner")) || flag != "1" || envOr("PHARA_PRESENCE_DIRECT_PROVIDER_ENABLED", "0") != "1") {
 		return nil, errors.New("member presence-control release not approved")
 	}
 	if flag == "0" {
 		return off, nil
 	}
-	if flag != "1" || !ordinaryPresencePrivateListenerApproved {
+	if flag != "1" || (!ordinaryPresencePrivateListenerApproved && !platform.PresenceManagedFixtureApproved("owner")) {
 		return nil, errors.New("private presence-control release not approved")
 	}
 	direct, audience := envOr("PHARA_PRESENCE_DIRECT_PROVIDER_ENABLED", "0"), envOr("PHARA_PRESENCE_AUDIENCE_PROVIDER_ENABLED", "0")

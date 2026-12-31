@@ -16,13 +16,13 @@ const ordinaryPresenceMembersStartupApproved = false
 func configureOrdinaryPresenceDirect(ctx context.Context, s *messenger.Server) error {
 	flag := platform.Env("PHARA_PRESENCE_DIRECT_ENABLED", "0")
 	members := platform.Env("PHARA_PRESENCE_MEMBERS_ENABLED", "0")
-	if members != "0" && (members != "1" || !ordinaryPresenceMembersStartupApproved || flag != "1") {
+	if members != "0" && (members != "1" || (!ordinaryPresenceMembersStartupApproved && !platform.PresenceManagedFixtureApproved("messenger")) || flag != "1") {
 		return errors.New("member presence-control release not approved")
 	}
 	if flag == "0" {
 		return s.ConfigureOrdinaryDirectPresence(ctx, "0", messenger.OrdinaryDirectPresenceConfig{})
 	}
-	if flag != "1" || !ordinaryPresenceDirectStartupApproved {
+	if flag != "1" || (!ordinaryPresenceDirectStartupApproved && !platform.PresenceManagedFixtureApproved("messenger")) {
 		return errors.New("direct presence-control release not approved")
 	}
 	inc := os.Getenv("PHARA_PRESENCE_CONTROL_INCARNATION")

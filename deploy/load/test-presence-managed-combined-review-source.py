@@ -1,0 +1,51 @@
+"""Pure source fixture plan checks; no Docker, sudo, credentials or runtime."""
+import importlib.util
+import json
+import pathlib
+import tempfile
+import unittest
+spec=importlib.util.spec_from_file_location("combined_fixture",pathlib.Path(__file__).with_name("presence-managed-combined-hosted-review.py"))
+m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+
+class TestFixtureSource(unittest.TestCase):
+    def test_exact_compose_profiles_and_real_pin_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            f=object.__new__(m.Fixture);f.work=pathlib.Path(d).resolve();f.prefix="phara-presence-source-test";f.nonce="fixture"
+            f.networks={k:"synthetic-"+k for k in ("owner","messenger-data","messenger-control","voice","presence")}
+            f.exact_image=lambda gen:"fixture:"+gen;f.data=f.work/"app-data"
+            f.owner_env=lambda on:{"PHARA_PRESENCE_PRIVATE_ENABLED":str(int(on))}
+            f.messenger_env=lambda on,voice:{"PHARA_PRESENCE_DIRECT_ENABLED":str(int(on)),"PHARA_VOICE_REGULAR_DIRECT_REQUESTED":"true" if voice else "false"}
+            def doc(on,wrong=False,voice=True):
+                return json.loads(f.compose_service("target2",on,wrong,voice).read_text())
+            active=doc(True);text=doc(False,voice=False);fail=doc(True,True)
+            self.assertEqual(set(active["services"]),{"app","messenger"})
+            self.assertEqual(set(active["services"]["app"]["networks"]),{"owner","presence"})
+            self.assertEqual(set(active["services"]["messenger"]["networks"]),{"messenger-control","messenger-data","voice","presence"})
+            self.assertEqual(set(text["services"]["messenger"]["networks"]),{"messenger-control","messenger-data"})
+            self.assertTrue(all(not s.get("ports") for s in active["services"].values()))
+            self.assertEqual(len(active["services"]["app"]["volumes"]),7)
+            self.assertEqual(len(active["services"]["messenger"]["volumes"]),7)
+            original=active["services"]["messenger"]["volumes"]
+            broken=fail["services"]["messenger"]["volumes"]
+            changed=[(a,b) for a,b in zip(original,broken) if a!=b]
+            self.assertEqual(len(changed),1)
+            self.assertTrue(changed[0][1]["source"].endswith("/wrong-owner-spki") or changed[0][1]["source"].endswith("\\wrong-owner-spki"))
+            self.assertEqual(changed[0][0]["target"],changed[0][1]["target"])
+    def test_compiled_guard_not_ordinary_approval(self):
+        root=pathlib.Path(__file__).resolve().parents[2]
+        default=(root/"internal/platform/presence_managed_fixture_default.go").read_text()
+        tagged=(root/"internal/platform/presence_managed_fixture_tagged.go").read_text()
+        self.assertIn("return false",default);self.assertIn("//go:build phara_presence_managed_fixture",tagged)
+        self.assertIn("/proc/net/route",tagged);self.assertIn("phara-fixture.invalid",tagged)
+        self.assertIn("const ordinaryPresencePrivateListenerApproved = false",(root/"cmd/phara/presence_private_startup.go").read_text())
+        self.assertIn("const ordinaryPresenceDirectStartupApproved = false",(root/"cmd/phara-messenger/presence_direct_startup.go").read_text())
+        self.assertIn("APPROVED=False",(root/"deploy/presence-private-managed-adapter.py").read_text())
+    def test_source_has_actual_failed_target_and_no_old_recovery(self):
+        src=pathlib.Path(m.__file__).read_text()
+        self.assertIn('("target1","target2",True)',src)
+        self.assertIn("same-target-disabled-recovered-sticky",src)
+        self.assertIn("actual current authenticated Voice and scoped Presence capability state",src)
+        self.assertIn('self.messenger(target,True,wrong=fail)',src)
+        self.assertIn('self.app(target,False);self.messenger(target,False)',src)
+        self.assertIn('"--no-deps","--force-recreate","--no-build","--pull","never"',src)
+if __name__=="__main__":unittest.main()
