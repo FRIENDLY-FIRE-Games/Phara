@@ -1,0 +1,8 @@
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+SELECT (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations)=ARRAY(SELECT generate_series(1,10))
+ AND EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_context WHERE singleton AND phase='unknown' AND incarnation='72727272-7272-4272-8272-727272727273')
+ AND EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_inbox WHERE event_id='72727272-7272-4272-8272-727272727274' AND drain_state='unconfirmed' AND terminal_at IS NOT NULL)
+ AND EXISTS(SELECT 1 FROM public.messenger_draft_quiet_receiver_leases WHERE lease_id='72727272-7272-4272-8272-727272727279' AND state='closed')
+ AND EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_nonces WHERE key_id='fixture' AND nonce='72727272-7272-4272-8272-727272727280');
+COMMIT;

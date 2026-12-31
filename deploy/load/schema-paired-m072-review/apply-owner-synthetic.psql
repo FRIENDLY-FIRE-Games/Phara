@@ -1,0 +1,19 @@
+\set ON_ERROR_STOP on
+\if :phara_disposable_pair
+\else
+ SELECT 1/0;
+\endif
+BEGIN;
+SET LOCAL search_path=public,pg_catalog;
+DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM public.phara_platform_config WHERE singleton AND server_scope='72727272-7272-4272-8272-727272727272'::uuid) THEN RAISE EXCEPTION 'fixture-only scope required'; END IF; END $$;
+-- The fixture runner is required to establish separate disposable DB/network
+-- and a seeded PHARA owner. This script only executes under that runner.
+\ir proposed-072-owner.sql
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM public.phara_presence_review_choices WHERE mode NOT IN ('available','away'))
+ OR EXISTS(SELECT 1 FROM public.phara_presence_review_notification_policy WHERE initialized OR version<>0)
+ OR EXISTS(SELECT 1 FROM public.phara_draft_quiet_fence_context)
+ OR EXISTS(SELECT 1 FROM public.phara_presence_review_effective_global)
+ THEN RAISE EXCEPTION 'new authority must remain inert'; END IF;
+END $$;
+COMMIT;

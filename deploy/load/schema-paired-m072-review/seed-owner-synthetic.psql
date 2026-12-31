@@ -1,0 +1,23 @@
+\set ON_ERROR_STOP on
+\if :phara_disposable_pair
+\else
+ SELECT 1/0;
+\endif
+BEGIN;
+SET LOCAL search_path=public,pg_catalog;
+DO $$
+DECLARE a bigint; inc uuid;
+BEGIN
+ IF current_database()<>'phara' OR current_user<>'phara' OR session_user<>'phara' OR NOT EXISTS(SELECT 1 FROM phara_platform_config WHERE singleton AND server_scope='72727272-7272-4272-8272-727272727272') OR (SELECT max(version) FROM phara_schema_migrations)<>72 THEN RAISE EXCEPTION 'fixture-only seed'; END IF;
+ SELECT min(id) INTO a FROM phara_accounts WHERE activated_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=phara_accounts.id);
+ IF a IS NULL THEN RAISE EXCEPTION 'fixture must contain human account'; END IF;
+ SELECT incarnation INTO STRICT inc FROM phara_presence_review_epoch WHERE singleton AND phase='open';
+ INSERT INTO phara_presence_review_choices(account_id,mode,version,availability_revision) VALUES(a,'dnd',2,2) ON CONFLICT(account_id) DO UPDATE SET mode='dnd',version=phara_presence_review_choices.version+1,availability_revision=phara_presence_review_choices.availability_revision+1;
+ INSERT INTO phara_draft_notification_quiet_preferences VALUES(a,1,true,true,'Asia/Vladivostok',1320,420);
+ INSERT INTO phara_draft_quiet_fence_context VALUES(true,'72727272-7272-4272-8272-727272727272',inc,1,'open');
+ INSERT INTO phara_draft_quiet_fence_outbox(event_id,server_scope,incarnation,kind,recipient_id,generation) VALUES('72727272-7272-4272-8272-727272727274','72727272-7272-4272-8272-727272727272',inc,'global',0,1);
+ -- Pending durable permit: actual exact NOT NULL/check constraints. Restore must deny.
+ INSERT INTO phara_draft_quiet_durable_permits(dispatch_id,server_scope,incarnation,recipient_id,session_id,session_epoch,authority_revision,connection_id,instance_id,lease_id,global_generation,own_generation,created_at,expires_at,state) VALUES('72727272-7272-4272-8272-727272727275','72727272-7272-4272-8272-727272727272',inc,a,'72727272-7272-4272-8272-727272727276',1,0,'72727272-7272-4272-8272-727272727277','72727272-7272-4272-8272-727272727278','72727272-7272-4272-8272-727272727279',1,0,'2026-01-01T00:00:00Z','2026-01-01T00:00:01Z','reserved');
+ INSERT INTO phara_draft_quiet_fence_receipt_nonces VALUES('fixture','72727272-7272-4272-8272-727272727280','72727272-7272-4272-8272-727272727274',decode(repeat('11',32),'hex'),'2026-01-02T00:00:00Z');
+END $$;
+COMMIT;

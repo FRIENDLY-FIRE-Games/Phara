@@ -1,0 +1,16 @@
+\set ON_ERROR_STOP on
+\if :phara_disposable_pair
+\else
+ SELECT 1/0;
+\endif
+BEGIN;
+SET LOCAL search_path=public,pg_catalog;
+DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM public.messenger_platform_config WHERE singleton AND server_scope='72727272-7272-4272-8272-727272727272'::uuid) THEN RAISE EXCEPTION 'fixture-only scope required'; END IF; END $$;
+\ir proposed-010-messenger.sql
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_context)
+ OR EXISTS(SELECT 1 FROM public.messenger_draft_quiet_receiver_leases)
+ OR EXISTS(SELECT 1 FROM public.messenger_channel_mention_review_dispatch)
+ THEN RAISE EXCEPTION 'new receiver must remain inert'; END IF;
+END $$;
+COMMIT;

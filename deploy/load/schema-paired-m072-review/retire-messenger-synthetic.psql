@@ -1,0 +1,22 @@
+\set ON_ERROR_STOP on
+\if :phara_disposable_pair
+\else
+ SELECT 1/0;
+\endif
+BEGIN;
+SET LOCAL search_path=pg_catalog;
+DO $$
+DECLARE fresh_epoch constant uuid:='72727272-7272-4272-8272-727272727273';
+BEGIN
+ IF current_database()<>'messenger' OR current_user<>'phara_messenger' OR session_user<>'phara_messenger'
+ OR (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations) IS DISTINCT FROM ARRAY(SELECT generate_series(1,10))
+ OR NOT EXISTS(SELECT 1 FROM public.messenger_platform_config WHERE singleton AND server_scope='72727272-7272-4272-8272-727272727272') THEN RAISE EXCEPTION 'fixture target mismatch'; END IF;
+ IF EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_context WHERE incarnation=fresh_epoch OR server_scope<>'72727272-7272-4272-8272-727272727272') OR EXISTS(SELECT 1 FROM public.messenger_channel_mention_review_intent WHERE incarnation=fresh_epoch) OR EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_inbox WHERE incarnation=fresh_epoch) OR EXISTS(SELECT 1 FROM public.messenger_draft_quiet_writer_claims WHERE incarnation=fresh_epoch) THEN RAISE EXCEPTION 'fixture incarnation replay'; END IF;
+ UPDATE public.messenger_draft_quiet_fence_context SET incarnation=fresh_epoch,phase='unknown',event_id=NULL WHERE singleton;
+ UPDATE public.messenger_draft_quiet_fence_recipient SET phase='unknown',event_id=NULL;
+ UPDATE public.messenger_draft_quiet_receiver_leases SET state='closed',lease_until=LEAST(lease_until,clock_timestamp()) WHERE state<>'closed';
+ UPDATE public.messenger_draft_quiet_fence_inbox SET drain_state='unconfirmed',terminal_at=clock_timestamp() WHERE drain_state='pending';
+ UPDATE public.messenger_channel_mention_review_dispatch SET state='suppressed' WHERE state IN ('pending','consumed');
+ IF EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_context WHERE phase<>'unknown') OR EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_recipient WHERE phase<>'unknown') OR EXISTS(SELECT 1 FROM public.messenger_draft_quiet_receiver_leases WHERE state<>'closed') OR EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_inbox WHERE drain_state='pending') OR EXISTS(SELECT 1 FROM public.messenger_channel_mention_review_dispatch WHERE state IN ('pending','consumed')) THEN RAISE EXCEPTION 'old receiver admission survived'; END IF;
+END $$;
+COMMIT;
