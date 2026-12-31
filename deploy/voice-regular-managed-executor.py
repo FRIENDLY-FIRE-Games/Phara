@@ -349,16 +349,26 @@ def change(r,phase_name,committed=None):
     n=dict(r);n['phase']=phase_name
     if committed is not None:n['textCommitted']=committed
     replace_tx(r,n);return n
-def check_current(release,origin):
+def check_current(release,origin,already=False):
     phase('preflight');need(markers()==['enabled'],'enabled-marker')
     raw=smallfile(marker('enabled'),0o600);old_contract(raw);old=strict(raw)
-    c,v=config(origin);need(old['release']!=release,'same-release');same_schema(old)
+    c,v=config(origin);need((old['release']==release) is already,'same-release' if not already else 'different-release');same_schema(old)
     stored_release(old['release']);old_image=old['image'];image_check(old['release'],old_image)
     need(anchors()==old['anchors'],'current-anchor-drift')
     m=current_messenger(old['release'],old_image,True);expected_messenger_mounts(m,old,True)
     sfu=sfu_check(v);private_config(m,sfu,v)
     compose(release,False,'config','--quiet',source=STAGE);compose(release,True,'config','--quiet',source=STAGE)
     return raw,old,v,m,sfu
+def verify_current(release,origin):
+    # Only the already-committed exact enabled release may take this path.
+    # The normal drain/finish path retains its strict different-release check.
+    raw,old,v,m,sfu=check_current(release,origin,already=True)
+    need(source_hashes(ROOT)==source_hashes(STAGE),'committed-source-drift')
+    ledger();local_health(m,v['PHARA_REGULAR_VOICE_CONTROL_IP']);site_health(v)
+    need(smallfile(marker('enabled'),0o600)==raw and anchors()==old['anchors'] and
+         current_messenger(release,old['image'],True)==m and sfu_check(v)==sfu,'current-anchor-drift')
+    print('Exact already-committed release and ordinary voice locally verified (no service changes)')
+
 def drain(release,origin):
     raw,old,v,m,sfu=check_current(release,origin)
     target=image_id(release);image_check(release,target)
@@ -440,12 +450,13 @@ def retry(release,origin):
 def main():
     global STAGE,OVERLAY,OWNER
     OWNER=os.geteuid()
-    need(OWNER>0 and len(sys.argv)==5 and sys.argv[1] in ('check','drain','finish','recover','retry') and re.fullmatch('[a-f0-9]{64}',sys.argv[3]),'explicit-arguments')
+    need(OWNER>0 and len(sys.argv)==5 and sys.argv[1] in ('check','verify-current','drain','finish','recover','retry') and re.fullmatch('[a-f0-9]{64}',sys.argv[3]),'explicit-arguments')
     action,path,release,origin=sys.argv[1:];STAGE=Path(path);OVERLAY=STAGE/'compose.voice-regular-direct.yaml'
     need(ROOT.resolve(strict=True)==ROOT and Path.cwd()==ROOT and STAGE.parent==ROOT and re.fullmatch(r'\.release\.[A-Za-z0-9]+',STAGE.name),'project-stage')
     directory(ROOT);directory(STAGE,0o700);lock();select_workspace()
     need(not any(exists('.voice-pilot.'+s) for s in ('enabled','transition','rollback')) and exists('.messenger.enabled') and not exists('.messenger.transition'),'other-mode')
     if action=='check':check_current(release,origin)
+    elif action=='verify-current':verify_current(release,origin)
     elif action=='drain':drain(release,origin)
     elif action=='finish':finish(release,origin)
     elif action=='recover':recover(release,origin)

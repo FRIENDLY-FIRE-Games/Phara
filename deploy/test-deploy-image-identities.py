@@ -81,6 +81,17 @@ class ImageTests(unittest.TestCase):
     def derive(self):
         m.derive(self.stage,COMMIT,self.app,self.backup,'123','1','456','d'*64)
         return m.verified_receipt(self.stage,COMMIT)
+    def test_verification_only_requires_exact_present_pair(self):
+        records=self.derive();docker=FakeDocker(records);docker.images={v['tag']:v['identity'] for v in records.values()}
+        m.verify_present(self.stage,COMMIT,docker);self.assertEqual(docker.loads(),[])
+        for kind in records:
+            row=records[kind];del docker.images[row['tag']]
+            with self.assertRaisesRegex(m.Invalid,'current deployment image identity mismatch'):m.verify_present(self.stage,COMMIT,docker)
+            self.assertEqual(docker.loads(),[])
+            docker.images[row['tag']]={**row['identity'],'id':'sha256:'+'f'*64}
+            with self.assertRaisesRegex(m.Invalid,'current deployment image identity mismatch'):m.verify_present(self.stage,COMMIT,docker)
+            self.assertEqual(docker.loads(),[]);docker.images[row['tag']]=row['identity']
+
     def test_exact_pair_reused_without_load(self):
         records=self.derive();docker=FakeDocker(records);docker.images={v['tag']:v['identity'] for v in records.values()}
         m.ensure(self.stage,COMMIT,docker);self.assertEqual(docker.loads(),[])
