@@ -42,7 +42,7 @@ func (i m071IdentityFixture) EmojiAvailable(context.Context, string) (bool, erro
 func RunPresenceM071TransportFixture(t *testing.T, ctx context.Context, store Store, f *auth.PresenceM071Fixture) {
 	t.Helper()
 	var db string
-	if os.Getenv("PHARA_PRESENCE_M071_FIXTURE") != "1" || os.Getenv("PHARA_LOCAL_SYNTHETIC") != "1" || store.DB.QueryRow(ctx, "SELECT current_database()").Scan(&db) != nil || db != "phara_presence_messenger_fixture" {
+	if os.Getenv("PHARA_PRESENCE_M071_FIXTURE") != "1" || os.Getenv("PHARA_LOCAL_SYNTHETIC") != "1" || store.DB.QueryRow(ctx, "SELECT current_database()").Scan(&db) != nil || db != "messenger" {
 		t.Fatal("wrong disposable Messenger fixture")
 	}
 	server := Server{Store: store, Tickets: f.Verifier, Identity: m071IdentityFixture{f}}

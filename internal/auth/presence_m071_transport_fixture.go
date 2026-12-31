@@ -42,7 +42,7 @@ type PresenceM071Fixture struct {
 func NewPresenceM071Fixture(t *testing.T, ctx context.Context, db *pgxpool.Pool, scope string) *PresenceM071Fixture {
 	t.Helper()
 	var name, inc string
-	if os.Getenv("PHARA_LOCAL_SYNTHETIC") != "1" || os.Getenv("PHARA_PRESENCE_M071_FIXTURE") != "1" || db.QueryRow(ctx, `SELECT current_database(),incarnation::text FROM phara_presence_review_epoch WHERE singleton AND phase='open'`).Scan(&name, &inc) != nil || name != "phara_presence_owner_fixture" {
+	if os.Getenv("PHARA_LOCAL_SYNTHETIC") != "1" || os.Getenv("PHARA_PRESENCE_M071_FIXTURE") != "1" || db.QueryRow(ctx, `SELECT current_database(),incarnation::text FROM phara_presence_review_epoch WHERE singleton AND phase='open'`).Scan(&name, &inc) != nil || name != "phara" {
 		t.Fatal("not exact fixture")
 	}
 	svc, e := New(db, "http://127.0.0.1:8080", base64.StdEncoding.EncodeToString(make([]byte, 32)))

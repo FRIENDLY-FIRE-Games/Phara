@@ -34,10 +34,12 @@ cleanup(){
   done
   [[ $scratch == "$scratchroot/$prefix."* ]] && { rm -f -- "$scratch/presence.test"; rmdir -- "$scratch" || rc=1; }
   local containers networks
-  containers=$(docker ps -aq --filter "label=$label") || rc=1
-  networks=$(docker network ls -q --filter "label=$label") || rc=1
-  [[ -z $containers && -z $networks ]] || rc=1
-  if [[ $rc == 0 ]]; then echo "PASS exact labelled fixture cleanup"; fi
+  if containers=$(docker ps -aq --filter "label=$label") && networks=$(docker network ls -q --filter "label=$label") && [[ -z $containers && -z $networks ]]; then
+    echo "PASS exact labelled fixture cleanup (containers=0 networks=0)"
+  else
+    echo "REFUSED exact labelled fixture cleanup" >&2
+    rc=1
+  fi
   exit "$rc"
 }
 trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
