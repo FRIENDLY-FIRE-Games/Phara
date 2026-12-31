@@ -11,13 +11,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
-	"regexp"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/platform"
+	"phara/internal/testfixture"
 )
 
 func TestChannelInfoMetadataReviewEndpointDisabled(t *testing.T) {
@@ -32,32 +32,36 @@ func TestChannelInfoMetadataReviewEndpointDisabled(t *testing.T) {
 
 // The current M010 guard requires the actual public DB and ordinary role. Do not
 // reuse the historical random-schema fixture or bypass its registered guard.
-// A separately isolated fresh normal M010 database must be provisioned by its
-// reviewed fixture runner, with the exact disposable marker and no product rows.
-// The runner owns cleanup of the entire synthetic database/project.
+// Reuse existing FixedMessenger marker-bound normal public database allocator,
+// including its exact M010 approval and OID-bound cleanup. No production DSN.
 func TestChannelInfoMetadataReviewCurrentPostgres(t *testing.T) {
 	if os.Getenv("PHARA_CHANNEL_INFO_REVIEW_FIXTURE") != "1" {
 		t.Skip("requires explicit current normal disposable Messenger10 fixture")
 	}
-	nonce := os.Getenv("PHARA_CHANNEL_INFO_REVIEW_NONCE")
-	if !regexp.MustCompile(`^[a-f0-9]{32}$`).MatchString(nonce) {
-		t.Fatal("missing disposable fixture nonce")
-	}
 	cfg, e := pgxpool.ParseConfig(os.Getenv("PHARA_TEST_MESSENGER_DATABASE_URL"))
-	if e != nil || cfg.ConnConfig.Host != "127.0.0.1" || cfg.ConnConfig.Database != "messenger" || cfg.ConnConfig.User != "phara_messenger" {
-		t.Fatal("wrong disposable database target")
+	if e != nil || cfg.ConnConfig.Host != "127.0.0.1" || cfg.ConnConfig.Port != 55433 || cfg.ConnConfig.Database != "phara_messenger_fixture" || cfg.ConnConfig.User != "phara_messenger_bootstrap" || len(cfg.ConnConfig.Fallbacks) != 0 {
+		t.Fatal("wrong dedicated fixture administrator target")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	db, e := pgxpool.NewWithConfig(ctx, cfg)
+	admin, e := pgxpool.NewWithConfig(ctx, cfg)
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer db.Close()
+	defer admin.Close()
+	// The existing reviewed allocator requires exact random cluster marker and
+	// absent fixed messenger database, separately verifies OID/owner/comment,
+	// scopes M010 approval to this synthetic test, and cleans only its own DB.
+	db, cleanupDB := testfixture.FixedMessenger(t, ctx, admin, cfg, "channelinfo")
+	defer cleanupDB()
+	scope := platform.RandomID()
+	store := Store{DB: db, Scope: scope}
+	if e = store.Migrate(ctx); e != nil {
+		t.Fatal("normal registered Messenger10 migration", e)
+	}
 	var ok bool
-	var scope string
-	e = db.QueryRow(ctx, `SELECT current_database()='messenger' AND current_schema()='public' AND current_user='phara_messenger' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) AND EXISTS(SELECT 1 FROM pg_database d JOIN pg_roles r ON r.oid=d.datdba WHERE d.datname=current_database() AND r.rolname='phara_messenger_bootstrap') AND (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations)=ARRAY(SELECT generate_series(1,10)) AND NOT EXISTS(SELECT 1 FROM public.messenger_channels) AND NOT EXISTS(SELECT 1 FROM public.messenger_messages) AND to_regclass('public.messenger_channel_personal_preferences') IS NULL AND to_regclass('public.messenger_channel_info_metadata') IS NULL AND EXISTS(SELECT 1 FROM public.channel_info_review_fixture_guard WHERE singleton AND nonce=$1),server_scope::text FROM public.messenger_platform_config WHERE singleton`, nonce).Scan(&ok, &scope)
-	if e != nil || !ok || !platform.ValidID(scope) {
+	e = db.QueryRow(ctx, `SELECT current_database()='messenger' AND current_schema()='public' AND current_user='phara_messenger' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) AND EXISTS(SELECT 1 FROM pg_database d JOIN pg_roles r ON r.oid=d.datdba WHERE d.datname=current_database() AND r.rolname='phara_messenger_bootstrap') AND (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations)=ARRAY(SELECT generate_series(1,10)) AND NOT EXISTS(SELECT 1 FROM public.messenger_channels) AND NOT EXISTS(SELECT 1 FROM public.messenger_messages) AND to_regclass('public.messenger_channel_personal_preferences') IS NULL AND to_regclass('public.messenger_channel_info_metadata') IS NULL AND server_scope=$1::uuid FROM public.messenger_platform_config WHERE singleton`, scope).Scan(&ok)
+	if e != nil || !ok {
 		t.Fatal("not a fresh verified disposable exact Messenger10 database", e)
 	}
 	for _, ddl := range []string{channelPreferenceReviewDDL, channelInfoMetadataReviewDDL} {
@@ -65,7 +69,6 @@ func TestChannelInfoMetadataReviewCurrentPostgres(t *testing.T) {
 			t.Fatal("disposable proposed DDL", e)
 		}
 	}
-	store := Store{DB: db, Scope: scope}
 	pub, priv, e := ed25519.GenerateKey(nil)
 	if e != nil {
 		t.Fatal(e)
