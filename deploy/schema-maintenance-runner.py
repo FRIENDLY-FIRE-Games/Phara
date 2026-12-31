@@ -71,6 +71,18 @@ def lock():
         need(not os.path.lexists(ROOT/'.archive-delta-transition') and not any(re.fullmatch(r'\.release\.[a-f0-9]{32}',p.name) for p in ROOT.glob('.release.*')) and not any(ROOT.glob('.release-delta.*')),'archive-delta-continuation-required')
         need(not any(os.path.lexists(ROOT/n) for n in (".presence-private.enabled",".presence-private.transition",".presence-private.rollback")),"presence-private-continuation-required")
     except BaseException:os.close(fd);raise
+def require_channel_info_config_off():
+    raw=read(ROOT/'.messenger.env',0o600,16384)
+    key=b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED='
+    values=[line[len(key):] for line in raw.splitlines() if line.startswith(key)]
+    need(len(values)<=1 and all(v==b'false' for v in values),'channel-info-maintenance-off')
+
+def require_channel_info_runtime_off(i):
+    need(HEX.fullmatch(i),'channel-info-container')
+    fmt='{{range .Config.Env}}{{if eq (index (split . "=") 0) "PHARA_MESSENGER_CHANNEL_INFO_ENABLED"}}{{println .}}{{end}}{{end}}'
+    raw=docker('container','inspect','--format',fmt,i)
+    need(raw in (b'',b'\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\n\n'),'channel-info-runtime-off')
+
 def run(args,env=None,data=None,timeout=180):
     e={'PATH':'/usr/bin:/bin','HOME':str(pathlib.Path.home()),'LANG':'C','DOCKER_HOST':'unix:///var/run/docker.sock'}
     if env:e.update(env)
@@ -81,7 +93,7 @@ def run(args,env=None,data=None,timeout=180):
 def docker(*args,**kw):return run(['/usr/bin/docker',*args],**kw)
 def view(kind,ref,expr):return json.loads(docker(kind,'inspect','--format','{{json '+expr+'}}',ref))
 def compose(stage,release,*args):
-    return docker('compose','--project-name','phara','--project-directory',str(ROOT),'--env-file','.env','--env-file','.messenger.env','--file',str(stage/'compose.yaml'),'--file',str(stage/'compose.messenger.yaml'),*args,env={'PHARA_IMAGE':'phara:'+release},timeout=240)
+    return docker('compose','--project-name','phara','--project-directory',str(ROOT),'--env-file','.env','--env-file','.messenger.env','--file',str(stage/'compose.yaml'),'--file',str(stage/'compose.messenger.yaml'),*args,env={'PHARA_IMAGE':'phara:'+release,'PHARA_MESSENGER_CHANNEL_INFO_ENABLED':'false'},timeout=240)
 def shell(stage,release,operation,*args,env=None):
     # Fixed trusted release functions, no caller-supplied shell code.
     commands={
@@ -234,6 +246,7 @@ def execute(stage,target,identity_sha,approval_sha):
     else:
         need(m.ids('livekit') is None,'unexpected-voice-sfu')
         messenger=m.current_messenger(old,old_image,False);sfu=None
+    require_channel_info_runtime_off(messenger)
     proof=proof_record(read(PRIVATE/'recovery-proof.json',0o400,32768),old,target)
     stacks=entry['backupStacks']['old'];status={k:status_receipt(stage,old,k,stacks[k],proof['backupImages'][k]) for k in ('workspace','messenger')}
     pair_sha,_=source.verify_pair(status,proof['restored'],plan['oldSchema'],stacks,int(time.time()),proof['captureWindow'])
@@ -354,7 +367,7 @@ def commit_target_text(stage,target,r,m,source,entry,next_env):
     install_workspace_helper(stage,r,source,entry)
     # Only the fully verified target image can start now; never old fallback.
     compose(stage,target,'up','-d','--wait','--wait-timeout','120','--no-deps','--no-build','--pull','never','app','platform','messenger')
-    m.verify_anchors(anchors,target,target_image);i=m.current_messenger(target,target_image,False)
+    m.verify_anchors(anchors,target,target_image);i=m.current_messenger(target,target_image,False);require_channel_info_runtime_off(i)
     expected=voice['messengerMounts'] if voice is not None else r['messengerMounts']
     need([list(x) for x in m.mounts(i)]==expected,'target-messenger-mounts')
     shell(stage,target,'health')
@@ -391,7 +404,7 @@ def finalize(stage,target,identity_sha,post_sha):
     select_workspace(stage);bind_workspace(m);need(WORKSPACE_CONTAINER==r['anchors']['postgres']['id'],'workspace-topology-anchor')
     target_image=plan['targetImage'];m.stored_release(target);image_pin('phara:'+target,target_image)
     verify_workspace_role();verify_ledger(plan['targetSchema']);verify_checks(stage,source,entry['targetChecks'])
-    anchors=m.verify_anchors(r['anchors'],target,target_image);baseline=m.current_messenger(target,target_image,False);shell(stage,target,'health')
+    anchors=m.verify_anchors(r['anchors'],target,target_image);baseline=m.current_messenger(target,target_image,False);require_channel_info_runtime_off(baseline);shell(stage,target,'health')
     proof=proof_record(read(PRIVATE/'postpoint-proof.json',0o400,32768),target,target)
     stacks=entry['backupStacks']['target'];status={k:status_receipt(stage,target,k,stacks[k],proof['backupImages'][k]) for k in ('workspace','messenger')}
     pair_sha,_=source.verify_pair(status,proof['restored'],plan['targetSchema'],stacks,int(time.time()),proof['captureWindow'])
@@ -406,7 +419,7 @@ def finalize(stage,target,identity_sha,post_sha):
         m.expected_messenger_mounts(baseline,voice,False)
         try:
             docker('container','start',sfu);time.sleep(3);need(m.sfu_check(v)==sfu,'sfu-restart-drift')
-            m.recreate(target,True);i=m.current_messenger(target,target_image,True);m.expected_messenger_mounts(i,voice,True)
+            m.recreate(target,True);i=m.current_messenger(target,target_image,True);require_channel_info_runtime_off(i);m.expected_messenger_mounts(i,voice,True)
             m.private_config(i,sfu,v);m.local_health(i,v['PHARA_REGULAR_VOICE_CONTROL_IP']);time.sleep(7);m.local_health(i,v['PHARA_REGULAR_VOICE_CONTROL_IP'])
             need(m.verify_anchors(r['anchors'],target,target_image)==anchors,'target-anchor-drift');m.site_health(v)
             record={'release':target,'image':target_image,'anchors':anchors,'messenger':baseline,'messengerMounts':voice['messengerMounts'],'schema':plan['targetSchema']}
@@ -419,7 +432,7 @@ def finalize(stage,target,identity_sha,post_sha):
             # original sole schema-specific transition.
             if m.markers()==['transition'] and m.smallfile(m.marker('transition'),0o600)==m.canonical(known):
                 m.exact_sfu(sfu);m.halt(sfu,'livekit');m.recreate(target,False)
-                i=m.current_messenger(target,target_image,False);m.expected_messenger_mounts(i,voice,False);m.verify_anchors(r['anchors'],target,target_image);shell(stage,target,'health')
+                i=m.current_messenger(target,target_image,False);require_channel_info_runtime_off(i);m.expected_messenger_mounts(i,voice,False);m.verify_anchors(r['anchors'],target,target_image);shell(stage,target,'health')
             raise Refused('target-voice-continuation-refused')
     else:
         need(not m.markers() and m.ids('livekit') is None,'unexpected-voice-mode')
@@ -430,6 +443,7 @@ def main():
     stage=pathlib.Path(sys.argv[2]);need(stage.parent==ROOT and re.fullmatch(r'\.release\.[A-Za-z0-9]+',stage.name),'exact-stage')
     directory(ROOT);directory(stage,0o700);directory(PRIVATE,0o700);lock()
     try:
+        require_channel_info_config_off()
         if sys.argv[1]=='--execute':execute(stage,*sys.argv[3:])
         elif sys.argv[1]=='--recover-target':recover_target(stage,*sys.argv[3:])
         else:finalize(stage,*sys.argv[3:])

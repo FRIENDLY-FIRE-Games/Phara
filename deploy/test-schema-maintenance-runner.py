@@ -4,6 +4,27 @@ spec=importlib.util.spec_from_file_location('schema_runner',pathlib.Path(__file_
 m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)
 
 class Runner(unittest.TestCase):
+    def test_channel_info_remains_off_through_numbered_maintenance(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td).resolve();p=root/'.messenger.env'
+            with patch.object(m,'ROOT',root):
+                for raw in (b'PHARA_PLATFORM_SCOPE=fixture\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\n'):
+                    p.write_bytes(raw);p.chmod(0o600);m.require_channel_info_config_off()
+                for raw in (b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=true\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\nPHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\n'):
+                    p.write_bytes(raw);p.chmod(0o600)
+                    with self.assertRaisesRegex(ValueError,'channel-info-maintenance-off'):m.require_channel_info_config_off()
+                with patch.object(m,'docker',return_value=b'') as docker:
+                    for raw in (b'',b'\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\n\n'):
+                        docker.return_value=raw;m.require_channel_info_runtime_off('a'*64)
+                    for raw in (b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=true\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false \n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\nPHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\n'):
+                        docker.return_value=raw
+                        with self.assertRaisesRegex(ValueError,'channel-info-runtime-off'):m.require_channel_info_runtime_off('a'*64)
+                    docker.reset_mock();m.compose(root,'b'*64,'config','--quiet');self.assertEqual(docker.call_args.kwargs['env']['PHARA_MESSENGER_CHANNEL_INFO_ENABLED'],'false')
+        text=pathlib.Path(__file__).with_name('schema-maintenance-runner.py').read_text()
+        main=text.split('def main():',1)[1];self.assertLess(main.index('require_channel_info_config_off()'),main.index('if sys.argv[1]'))
+        self.assertIn('require_channel_info_runtime_off(messenger)',text)
+        self.assertIn('require_channel_info_runtime_off(baseline)',text)
+
     def test_unregistered_transition_no_docker_no_marker(self):
         with tempfile.TemporaryDirectory() as td:
             root=pathlib.Path(td).resolve();private=root/'.schema-maintenance';private.mkdir();stage=root/'.release.fixture';(stage/'deploy').mkdir(parents=True)

@@ -54,8 +54,9 @@ try:
     ids={'PHARA_PLATFORM_SIGNING_KEY_ID','PHARA_IDENTITY_WEBHOOK_KEY_ID'}
     previous=(('PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID','PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY','PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL'),('PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID','PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY','PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_UNTIL'))
     required={scope}|passwords|keys|ids
-    allowed=required|{key for group in previous for key in group}|{"PHARA_MESSENGER_ATTACHMENTS_ENABLED"}
-    if values.get("PHARA_MESSENGER_ATTACHMENTS_ENABLED","false") not in {"true","false"}:raise ValueError()
+    allowed=required|{key for group in previous for key in group}|{"PHARA_MESSENGER_ATTACHMENTS_ENABLED","PHARA_MESSENGER_CHANNEL_INFO_ENABLED"}
+    for feature in ("PHARA_MESSENGER_ATTACHMENTS_ENABLED","PHARA_MESSENGER_CHANNEL_INFO_ENABLED"):
+        if values.get(feature,"false") not in {"true","false"}:raise ValueError()
     if not required<=values.keys()<=allowed: raise ValueError()
     if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',values[scope]) or values[scope]=='00000000-0000-0000-0000-000000000000': raise ValueError()
     if any(not re.fullmatch(r'[0-9a-f]{64}',values[k]) for k in passwords) or len({values[k] for k in passwords})!=len(passwords): raise ValueError()
@@ -203,6 +204,19 @@ messenger_compose_setup() {
   messenger_base=(docker compose --project-name phara --project-directory "$PWD" --env-file .env --file compose.yaml)
   messenger_compose=(docker compose --project-name phara --project-directory "$PWD" --env-file .env --env-file .messenger.env)
   messenger_active=("${messenger_compose[@]}" --file compose.yaml --file compose.messenger.yaml)
+  # The private validated file is the sole source; neither inherited shell nor
+  # the base .env may activate this independently reviewed capability.
+  PHARA_MESSENGER_CHANNEL_INFO_ENABLED=$(sed -n 's/^PHARA_MESSENGER_CHANNEL_INFO_ENABLED=//p' .messenger.env)
+  export PHARA_MESSENGER_CHANNEL_INFO_ENABLED="${PHARA_MESSENGER_CHANNEL_INFO_ENABLED:-false}"
+  if [[ "$PHARA_MESSENGER_CHANNEL_INFO_ENABLED" == true ]]; then
+    [[ ! -e .schema-maintenance.transition && ! -L .schema-maintenance.transition && ! -e .schema-maintenance.recovery && ! -L .schema-maintenance.recovery ]] || messenger_fail 'Channel Info must stay off during numbered maintenance.'
+    messenger_marker .messenger.enabled || messenger_fail 'Channel Info requires an existing enabled Messenger release.'
+    local query exact
+    [[ -f deploy/release-schema-gate.py && ! -L deploy/release-schema-gate.py && $(python3 -B -I deploy/release-schema-gate.py messenger-label) == M011 ]] || messenger_fail 'Channel Info requires reviewed Messenger11.'
+    query=$(python3 -B -I deploy/release-schema-gate.py messenger-sql) || messenger_fail 'Channel Info schema pin unavailable.'
+    exact=$("${messenger_active[@]}" exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000' messenger-postgres psql -X -w -q -At -v ON_ERROR_STOP=1 -U phara_messenger_bootstrap -d messenger -c "$query" </dev/null 2>/dev/null) || messenger_fail 'Channel Info exact Messenger11 ledger unavailable.'
+    [[ "$exact" == t ]] || messenger_fail 'Channel Info requires exact live Messenger11.'
+  fi
 }
 messenger_scope_check() {
   local actual

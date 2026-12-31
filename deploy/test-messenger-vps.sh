@@ -302,6 +302,25 @@ if MOCK_HTTP_FAIL=1 bash deploy/messenger-vps.sh enable; then exit 1; fi
 [[ ! -e .messenger.enabled && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile" ]]
 bash deploy/messenger-vps.sh enable
 [[ $(<.messenger.enabled) == text-v1 && ! -e .messenger.transition && $(<"$MOCK_MOUNT") == "$root/deploy/Caddyfile.messenger" ]]
+# Channel Info uses one private literal, not inherited or .env configuration.
+: > "$MOCK_LOG"
+(PHARA_MESSENGER_CHANNEL_INFO_ENABLED=true;export PHARA_MESSENGER_CHANNEL_INFO_ENABLED;messenger_compose_setup;[[ $PHARA_MESSENGER_CHANNEL_INFO_ENABLED == false ]])
+[[ ! -s $MOCK_LOG ]]
+for value in TRUE '' 1;do
+  printf 'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=%s\n' "$value" >> .messenger.env
+  : > "$MOCK_LOG";if (messenger_compose_setup);then exit 1;fi;[[ ! -s $MOCK_LOG ]]
+  sed -i '/^PHARA_MESSENGER_CHANNEL_INFO_ENABLED=/d' .messenger.env
+done
+printf 'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=true\n' >> .messenger.env
+for ledger in live10 partial future unreadable extra;do
+  : > "$MOCK_LOG";if (export MOCK_MESSENGER_LEDGER="$ledger";messenger_compose_setup);then exit 1;fi
+  grep -q 'exec .*generate_series(1,11)' "$MOCK_LOG";! grep -Eq 'stop |up |run ' "$MOCK_LOG"
+done
+for marker in .schema-maintenance.transition .schema-maintenance.recovery;do
+  touch "$marker";: > "$MOCK_LOG";if (messenger_compose_setup);then exit 1;fi;[[ ! -s $MOCK_LOG ]];rm -- "$marker"
+done
+: > "$MOCK_LOG";(messenger_compose_setup;[[ $PHARA_MESSENGER_CHANNEL_INFO_ENABLED == true ]]);grep -q 'exec .*generate_series(1,11)' "$MOCK_LOG";! grep -Eq 'stop |up |run ' "$MOCK_LOG"
+sed -i '/^PHARA_MESSENGER_CHANNEL_INFO_ENABLED=/d' .messenger.env
 # The exact same pre-stop refusal protects all three enabled writers, after
 # existing scope verification and before backup status or the ordinary migrator.
 for ledger in old partial future missing unreadable extra; do

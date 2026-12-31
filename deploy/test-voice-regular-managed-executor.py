@@ -52,6 +52,28 @@ class ManagedExecutor(unittest.TestCase):
     def drain(self):m.drain(self.release,'https://fixture.invalid')
     def commit_files(self):
         for name in ('compose.yaml','compose.messenger.yaml'):(self.root/name).write_bytes((m.STAGE/name).read_bytes())
+    def test_channel_info_private_literal_and_exact_enable_boundary(self):
+        p=self.root/'.messenger.env'
+        def write(raw):p.write_bytes(raw);p.chmod(0o600)
+        write(b'PHARA_PLATFORM_SCOPE=fixture\n')
+        with patch.dict(os.environ,{'PHARA_MESSENGER_CHANNEL_INFO_ENABLED':'true'}):self.assertEqual(m.channel_info_setting(),'false')
+        self.assertNotIn('ledger',self.trace())
+        write(b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\n');self.assertEqual(m.channel_info_setting(),'false')
+        for raw in (b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=TRUE\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=\n',b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=true\nPHARA_MESSENGER_CHANNEL_INFO_ENABLED=false\n'):
+            write(raw)
+            with self.assertRaisesRegex(m.Refusal,'channel-info-config'):m.channel_info_setting()
+        write(b'PHARA_MESSENGER_CHANNEL_INFO_ENABLED=true\n')
+        for marker in ('.schema-maintenance.transition','.schema-maintenance.recovery'):
+            q=self.root/marker;q.write_bytes(b'fixture')
+            with self.assertRaisesRegex(m.Refusal,'channel-info-maintenance-off'):m.channel_info_setting()
+            q.unlink()
+        with patch.object(m,'schema_gate') as gate:
+            gate.return_value.ordinary_pin.return_value={'workspace':72,'messenger':10}
+            with self.assertRaisesRegex(m.Refusal,'channel-info-schema-pin'):m.channel_info_setting()
+        with patch.object(m,'ledger',side_effect=m.Refusal('schema-drift')):
+            with self.assertRaisesRegex(m.Refusal,'schema-drift'):m.channel_info_setting()
+        self.assertEqual(m.channel_info_setting(),'true');self.assertIn('ledger',self.trace())
+
     def test_same_release_verification_only_requires_exact_commit_and_health(self):
         with self.assertRaisesRegex(m.Refusal,'same-release'):m.check_current(self.old['release'],'https://fixture.invalid')
         with self.assertRaisesRegex(m.Refusal,'different-release'):m.verify_current(self.release,'https://fixture.invalid')
