@@ -1,0 +1,68 @@
+name: Focused packaged Windows task-page DPAPI review
+on:
+  push:
+    branches: ['dev-check/windows-task-cache-dpapi/7cb839d7']
+permissions:
+  contents: read
+jobs:
+  packaged-dpapi-review:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
+      github.ref == 'refs/heads/dev-check/windows-task-cache-dpapi/7cb839d7' &&
+      github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Confirm exact reviewed parent and only workflow addition
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'hosted review only' }
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'checkout mismatch' }
+          if ((git rev-parse 'HEAD^') -cne '7cb839d78eac8da2696ef6be9dc7a154de1972ffa611d6f6a9cb89abbbf29aac') { throw 'review parent mismatch' }
+          $paths = @(git diff --name-only 'HEAD^' HEAD)
+          if ($paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/windows-task-page-dpapi-focused-review.yml') { throw 'unexpected focused source changes' }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+      - name: Install exact existing lockfiles and runtime
+        shell: pwsh
+        run: |
+          if ((node -v) -cne 'v24.24.0' -or (npm -v) -cne '11.21.3') { throw 'toolchain mismatch' }
+          npm --prefix clients/desktop ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'desktop npm install failed' }
+          node -e "const fs=require('node:fs');const pkg=require('./clients/desktop/node_modules/electron/package.json');if(pkg.version!=='45.8.2'||!fs.existsSync(require('./clients/desktop/node_modules/electron')))throw Error('Electron runtime mismatch')"
+          if ($LASTEXITCODE -ne 0) { throw 'Electron install failed' }
+          npm --prefix deploy/load ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'web dependency install failed' }
+      - name: Assemble exact unpacked test package without redundant installer
+        shell: pwsh
+        run: |
+          npm --prefix web run build
+          if ($LASTEXITCODE -ne 0) { throw 'web build failed' }
+          $env:PHARA_BUNDLED_UI = '1'
+          $env:PHARA_RELEASE_PUBLIC_KEY = node -e "process.stdout.write(require('node:crypto').generateKeyPairSync('rsa',{modulusLength:2048}).publicKey.export({format:'der',type:'spki'}).toString('base64'))"
+          if ($LASTEXITCODE -ne 0) { throw 'synthetic public key generation failed' }
+          Push-Location clients/desktop
+          try {
+            node prepare-build.cjs
+            if ($LASTEXITCODE -ne 0) { throw 'package preparation failed' }
+            & .\node_modules\.bin\electron-builder.cmd --dir --win --x64 --publish never
+            if ($LASTEXITCODE -ne 0) { throw 'unpacked package build failed' }
+          } finally { Pop-Location }
+          $app = Get-Item clients/desktop/dist/win-unpacked/Phara.exe
+          if ($app.VersionInfo.ProductName -ne 'Phara') { throw 'wrong product name' }
+          if (Test-Path clients/desktop/dist/Phara-Setup.exe) { throw 'unexpected installer' }
+          node clients/desktop/verify-native-ui-package.cjs clients/desktop/dist/win-unpacked/resources/app.asar
+          if ($LASTEXITCODE -ne 0) { throw 'packaged native UI verification failed' }
+          node -e "const fs=require('node:fs'),path=require('node:path'),asar=require('./clients/desktop/node_modules/@electron/asar'),root='clients/desktop',archive=path.join(root,'dist/win-unpacked/resources/app.asar');for(const file of ['main.cjs','preload.cjs','ipc-security.cjs','registry.cjs','server-url.cjs','update-source.cjs','task-page-cache-native.cjs','task-page-cache-broker.cjs'])if(!asar.extractFile(archive,file).equals(fs.readFileSync(path.join(root,file))))throw Error('packaged module mismatch: '+file);console.log('PASS exact packaged native bridge and default held sources');"
+          if ($LASTEXITCODE -ne 0) { throw 'packaged module verification failed' }
+      - name: Run exact packaged synthetic two-origin DPAPI diagnostic
+        timeout-minutes: 3
+        run: node clients/desktop/task-page-cache-native-smoke.cjs
