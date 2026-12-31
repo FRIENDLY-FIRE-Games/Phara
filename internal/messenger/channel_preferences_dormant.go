@@ -1,7 +1,6 @@
 package messenger
 
-// Dormant reusable preference contract, deliberately not registered or invoked by
-// ordinary startup. The DDL below is an unnumbered review shape, not a migration.
+// Shared preference contract. The legacy review DDL below exists only for isolated tests; registered M011 owns actual schema.
 import (
 	"context"
 	"crypto/hmac"
@@ -93,10 +92,15 @@ func channelPreferenceReviewChange(current channelPreferenceReviewValue, in chan
 // Read and write are independent of category/order preferences, receipts, and
 // message history. Membership row identity changes on leave/rejoin. Retain the
 // versioned row even when both flags revert to false (no version-zero ABA).
-// This helper is not called by any production server; the isolated tagged fixture exercises it.
-func (s Store) channelPreferenceReview(ctx context.Context, key []byte, cap platform.Capability, channel string, in *channelPreferenceReviewInput) (channelPreferenceReviewValue, error) {
+// Ordinary mounting always requires exact schema11 in this transaction.
+func (s Store) channelPreferenceReviewWithSchema(ctx context.Context, key []byte, cap platform.Capability, channel string, in *channelPreferenceReviewInput, exactSchema bool) (channelPreferenceReviewValue, error) {
 	var out channelPreferenceReviewValue
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if exactSchema {
+			if e := s.ready(ctx, tx); e != nil {
+				return e
+			}
+		}
 		// Existing lockChannel/messageChannelAccess serializes membership/archive
 		// changes with preference CAS. No public-directory access or admin override.
 		if e := s.checkActionSession(ctx, tx, cap); e != nil {

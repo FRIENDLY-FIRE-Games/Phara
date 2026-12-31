@@ -226,6 +226,35 @@ func TestChannelInfoMetadataReviewBrowserServer(t *testing.T) {
 		}
 		w.WriteHeader(204)
 	})
+	// This handler exists only in the marker-bound synthetic fixture. Remove
+	// the exact ledger row to prove the ordinary capability and transaction
+	// refuse a wrong schema even though both tables remain present.
+	control.HandleFunc("POST /schema-off", func(w http.ResponseWriter, r *http.Request) {
+		if store.Ready(r.Context()) != nil {
+			w.WriteHeader(409)
+			return
+		}
+		tag, e := messengerDB.Exec(r.Context(), `DELETE FROM public.messenger_schema_migrations WHERE version=11`)
+		if e != nil || tag.RowsAffected() != 1 || store.Ready(r.Context()) == nil {
+			t.Error("exact synthetic schema-off transition failed")
+			w.WriteHeader(500)
+			return
+		}
+		w.WriteHeader(204)
+	})
+	control.HandleFunc("POST /schema-on", func(w http.ResponseWriter, r *http.Request) {
+		if store.Ready(r.Context()) == nil {
+			w.WriteHeader(409)
+			return
+		}
+		tag, e := messengerDB.Exec(r.Context(), `INSERT INTO public.messenger_schema_migrations(version) VALUES(11)`)
+		if e != nil || tag.RowsAffected() != 1 || store.Ready(r.Context()) != nil {
+			t.Error("exact synthetic schema-on transition failed")
+			w.WriteHeader(500)
+			return
+		}
+		w.WriteHeader(204)
+	})
 	control.HandleFunc("POST /done", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204); doneOnce.Do(func() { close(done) }) })
 	servers := []*http.Server{}
 	defer func() {

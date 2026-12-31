@@ -4,7 +4,6 @@ package messenger
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -15,9 +14,9 @@ import (
 	"sync/atomic"
 )
 
-// Only the explicitly isolated current fixed normal Messenger11 test may mount
-// these routes. The existing actual Server.Handler is retained; no production
-// route/capability or default registration.
+// Explicitly isolated current fixed normal Messenger11 browser fixture.
+// Both OFF and ON use the ordinary Server.Handler and trusted startup path.
+// The only interception is delaying the exact HTTP response after execution.
 type ChannelInfoBrowserReview struct {
 	Room, Direct Channel
 	Handler      http.Handler
@@ -55,13 +54,11 @@ func NewChannelInfoBrowserReview(ctx context.Context, s Server, serviceKey []byt
 	}
 	v := &ChannelInfoBrowserReview{Room: room, Direct: direct}
 	normal := s.Handler()
-	mux := http.NewServeMux()
-	const p = "/api/messenger/v1/channels/{id}/personal-preferences"
-	const m = "/api/messenger/v1/channels/{id}/info-metadata"
-	mux.HandleFunc("GET "+p, s.channelFavoriteReviewHTTP(channelPreferenceReviewKey(serviceKey), true))
-	mux.HandleFunc("PUT "+p, s.channelFavoriteReviewHTTP(channelPreferenceReviewKey(serviceKey), true))
-	mux.HandleFunc("GET "+m, s.channelInfoMetadataReviewHTTP(channelInfoMetadataReviewKey(serviceKey), true))
-	mux.HandleFunc("PUT "+m, s.channelInfoMetadataReviewHTTP(channelInfoMetadataReviewKey(serviceKey), true))
+	on := s
+	if e = on.ConfigureOrdinaryChannelInfo(ctx, serviceKey, "true"); e != nil {
+		return nil, e
+	}
+	enabled := on.Handler()
 	copyResponse := func(w http.ResponseWriter, r *httptest.ResponseRecorder) {
 		for k, vs := range r.Header() {
 			for _, x := range vs {
@@ -76,25 +73,6 @@ func NewChannelInfoBrowserReview(ctx context.Context, s Server, serviceKey []byt
 			normal.ServeHTTP(w, r)
 			return
 		}
-		if r.Method == http.MethodGet && r.URL.Path == "/api/messenger/v1/session" {
-			rec := httptest.NewRecorder()
-			normal.ServeHTTP(rec, r)
-			if rec.Code != http.StatusOK {
-				copyResponse(w, rec)
-				return
-			}
-			var data map[string]json.RawMessage
-			var caps []string
-			var exists bool
-			if json.Unmarshal(rec.Body.Bytes(), &data) != nil || json.Unmarshal(data["capabilities"], &caps) != nil || s.Store.DB.QueryRow(r.Context(), `SELECT to_regclass('public.messenger_channel_personal_preferences') IS NOT NULL AND to_regclass('public.messenger_channel_info_metadata') IS NOT NULL`).Scan(&exists) != nil || !exists {
-				unavailable(w)
-				return
-			}
-			caps = append(caps, "channel-favorites-v1", "channel-info-metadata-v1")
-			data["capabilities"], _ = json.Marshal(caps)
-			response(w, http.StatusOK, data)
-			return
-		}
 		if strings.HasPrefix(r.URL.Path, "/api/messenger/v1/channels/") && (strings.HasSuffix(r.URL.Path, "/personal-preferences") || strings.HasSuffix(r.URL.Path, "/info-metadata")) {
 			var wait chan struct{}
 			v.mu.Lock()
@@ -104,11 +82,11 @@ func NewChannelInfoBrowserReview(ctx context.Context, s Server, serviceKey []byt
 			}
 			v.mu.Unlock()
 			if wait == nil {
-				mux.ServeHTTP(w, r)
+				enabled.ServeHTTP(w, r)
 				return
 			}
 			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, r)
+			enabled.ServeHTTP(rec, r)
 			v.mu.Lock()
 			v.held = true
 			v.mu.Unlock()
@@ -120,7 +98,7 @@ func NewChannelInfoBrowserReview(ctx context.Context, s Server, serviceKey []byt
 			}
 			return
 		}
-		normal.ServeHTTP(w, r)
+		enabled.ServeHTTP(w, r)
 	})
 	return v, nil
 }

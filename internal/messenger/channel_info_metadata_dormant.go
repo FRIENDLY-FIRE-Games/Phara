@@ -1,7 +1,6 @@
 package messenger
 
-// Review-only durable channel Info, never registered or advertised by ordinary
-// startup. Existing title/name and purpose/description remain the actual Channel
+// Durable channel Info. Existing title/name and purpose/description remain the actual Channel
 // fields. No global/private handle resolver, no synthetic metadata.
 import (
 	"context"
@@ -107,12 +106,17 @@ func channelInfoMetadataConflict(err error) error {
 	return err
 }
 
-func (s Store) channelInfoMetadataReview(ctx context.Context, key []byte, cap platform.Capability, id string, expectedChannelVersion int64, in *channelInfoMetadataReviewInput) (channelInfoMetadataReviewValue, error) {
+func (s Store) channelInfoMetadataReviewWithSchema(ctx context.Context, key []byte, cap platform.Capability, id string, expectedChannelVersion int64, in *channelInfoMetadataReviewInput, exactSchema bool) (channelInfoMetadataReviewValue, error) {
 	var out channelInfoMetadataReviewValue
 	if expectedChannelVersion <= 0 || expectedChannelVersion > channelPreferenceReviewMaxVersion {
 		return out, errChannelInput
 	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if exactSchema {
+			if e := s.ready(ctx, tx); e != nil {
+				return e
+			}
+		}
 		if e := s.checkActionSession(ctx, tx, cap); e != nil {
 			return e
 		}
