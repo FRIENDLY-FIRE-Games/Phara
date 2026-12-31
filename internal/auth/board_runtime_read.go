@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"phara/internal/schema72"
 	"phara/internal/visualboard"
-	"phara/internal/schema71"
 	"strconv"
 )
 
@@ -13,18 +13,23 @@ import (
 // policy provisioning or migration registration. A deployment lacking the
 // reviewed additive schema refuses startup if someone enables this flag.
 // Set to the exact managed workspace migration only in the grouped migration/recovery release.
-const visualBoardRegisteredSchema int = 71
+const visualBoardRegisteredSchema int = 72
+
 func (s *Service) EnableVisualBoardRead(ctx context.Context) error {
 	if visualBoardRegisteredSchema == 0 {
-        return errors.New("visual board managed migration not registered")
-    }
-    if s.db == nil {
+		return errors.New("visual board managed migration not registered")
+	}
+	if s.db == nil {
 		return errors.New("visual board read schema unavailable")
 	}
-	if err := schema71.Check(ctx,s.db); err != nil { return errors.New("visual board measured schema unavailable") }
+	if err := schema72.CheckOwner(ctx, s.db); err != nil {
+		return errors.New("visual board measured schema unavailable")
+	}
 	var version int
-    if err := s.db.QueryRow(ctx, `SELECT COALESCE(MAX(version),0) FROM public.phara_schema_migrations`).Scan(&version); err != nil || version != visualBoardRegisteredSchema { return errors.New("visual board managed schema mismatch") }
-    var ready bool
+	if err := s.db.QueryRow(ctx, `SELECT COALESCE(MAX(version),0) FROM public.phara_schema_migrations`).Scan(&version); err != nil || version != visualBoardRegisteredSchema {
+		return errors.New("visual board managed schema mismatch")
+	}
+	var ready bool
 	e := s.db.QueryRow(ctx, `SELECT to_regclass('phara_board_policy') IS NOT NULL AND to_regclass('phara_visual_boards') IS NOT NULL AND to_regclass('phara_board_objects') IS NOT NULL AND to_regclass('phara_board_labels') IS NOT NULL AND to_regclass('phara_board_lines') IS NOT NULL AND to_regclass('phara_board_operations') IS NOT NULL AND to_regclass('phara_board_operation_targets') IS NOT NULL`).Scan(&ready)
 	if e != nil || !ready {
 		return errors.New("visual board read schema unavailable")
@@ -46,10 +51,14 @@ func (s *Service) EnableVisualBoardComments(ctx context.Context) error {
 	if !s.visualBoardReadEnabled || s.db == nil {
 		return errors.New("visual board comments schema unavailable")
 	}
-	if err := schema71.Check(ctx,s.db); err != nil { return errors.New("visual board measured schema unavailable") }
+	if err := schema72.CheckOwner(ctx, s.db); err != nil {
+		return errors.New("visual board measured schema unavailable")
+	}
 	var version int
-    if err := s.db.QueryRow(ctx, `SELECT COALESCE(MAX(version),0) FROM public.phara_schema_migrations`).Scan(&version); err != nil || version != visualBoardRegisteredSchema { return errors.New("visual board managed schema mismatch") }
-    var ready bool
+	if err := s.db.QueryRow(ctx, `SELECT COALESCE(MAX(version),0) FROM public.phara_schema_migrations`).Scan(&version); err != nil || version != visualBoardRegisteredSchema {
+		return errors.New("visual board managed schema mismatch")
+	}
+	var ready bool
 	e := s.db.QueryRow(ctx, `SELECT to_regclass('phara_board_policy_history') IS NOT NULL AND to_regclass('phara_board_comment_state') IS NOT NULL AND to_regclass('phara_board_comment_threads') IS NOT NULL AND to_regclass('phara_board_comment_commands') IS NOT NULL AND to_regclass('phara_board_comment_messages') IS NOT NULL`).Scan(&ready)
 	if e != nil || !ready {
 		return errors.New("visual board comments schema unavailable")
@@ -87,10 +96,14 @@ func (s *Service) EnableVisualBoardLive(ctx context.Context) error {
 	if s.visualBoardLiveHandler != nil {
 		return nil
 	}
-	if err := schema71.Check(ctx,s.db); err != nil { return errors.New("visual board measured schema unavailable") }
+	if err := schema72.CheckOwner(ctx, s.db); err != nil {
+		return errors.New("visual board measured schema unavailable")
+	}
 	var version int
-    if err := s.db.QueryRow(ctx, `SELECT COALESCE(MAX(version),0) FROM public.phara_schema_migrations`).Scan(&version); err != nil || version != visualBoardRegisteredSchema { return errors.New("visual board managed schema mismatch") }
-    var ready bool
+	if err := s.db.QueryRow(ctx, `SELECT COALESCE(MAX(version),0) FROM public.phara_schema_migrations`).Scan(&version); err != nil || version != visualBoardRegisteredSchema {
+		return errors.New("visual board managed schema mismatch")
+	}
+	var ready bool
 	e := s.db.QueryRow(ctx, `SELECT count(*)=8 AND coalesce(bool_and(t.tgenabled='O'),false) FROM (VALUES
  ('phara_board_runtime_epoch_monotonic',to_regclass('phara_board_runtime_authority')),
  ('phara_board_runtime_objects',to_regclass('phara_board_objects')),

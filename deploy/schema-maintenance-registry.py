@@ -12,6 +12,9 @@ M069={
     'catalogSHA256':'205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3',
     'aclQuerySHA256':'ae5203d0e356245673803e46590949827d7b1e843a5934952aaa11092b7ed44b',
 }
+# Exact proposed 71/9 -> 72/10 is intentionally NOT registered here until
+# normal CLI/normal helper paired evidence (not the fixed synthetic helper run).
+PENDING_QUIET_REVIEW='deploy/schema-guards/m071-m072-m010-pending-registry.json'
 # Exact 69/9 -> 71/9 only, from isolated paired measurement run52766515963.
 # An authenticated source registry is not live operator authorization.
 REGISTERED_TRANSITIONS=({'oldSchema': {'messenger': 9, 'workspace': 69},

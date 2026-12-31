@@ -1,0 +1,17 @@
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+SELECT (SELECT array_agg(version ORDER BY version) FROM public.phara_schema_migrations)=ARRAY(SELECT generate_series(1,72))
+ AND EXISTS(SELECT 1 FROM public.phara_presence_review_epoch WHERE singleton AND phase='retired' AND incarnation<>'72727272-7272-4272-8272-727272727287')
+ AND EXISTS(SELECT 1 FROM public.phara_presence_review_choices WHERE mode='dnd')
+ AND EXISTS(SELECT 1 FROM public.phara_draft_notification_quiet_preferences WHERE overridden AND enabled AND zone='Asia/Vladivostok' AND start_minute=1320 AND end_minute=420)
+ AND EXISTS(SELECT 1 FROM public.phara_draft_quiet_fence_context WHERE singleton AND phase='unknown' AND incarnation<>'72727272-7272-4272-8272-727272727287')
+ AND EXISTS(SELECT 1 FROM public.phara_draft_quiet_durable_permits WHERE dispatch_id='72727272-7272-4272-8272-727272727275' AND state='denied' AND terminal_at IS NOT NULL)
+ AND EXISTS(SELECT 1 FROM public.phara_draft_quiet_fence_outbox WHERE event_id='72727272-7272-4272-8272-727272727274' AND drain_state='unconfirmed' AND dead_at IS NOT NULL AND lease_id IS NULL)
+ AND EXISTS(SELECT 1 FROM public.phara_draft_quiet_fence_receipt_nonces WHERE key_id='fixture' AND nonce='72727272-7272-4272-8272-727272727280')
+ AND EXISTS(SELECT 1 FROM public.phara_draft_quiet_durable_permits WHERE dispatch_id='72727272-7272-4272-8272-727272727281' AND state='consumed' AND terminal_at=expires_at)
+ AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_activity)
+ AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_leases)
+ AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_connection_handles)
+ AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_app_socket_bindings)
+ AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_effective_global WHERE incarnation=(SELECT incarnation FROM public.phara_presence_review_epoch WHERE singleton)) AND EXISTS(SELECT 1 FROM public.phara_draft_quiet_fence_context q JOIN public.phara_presence_review_epoch e ON e.incarnation=q.incarnation WHERE e.singleton AND q.singleton AND q.phase='unknown' AND e.phase='retired');
+COMMIT;

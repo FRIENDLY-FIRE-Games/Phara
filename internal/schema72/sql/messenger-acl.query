@@ -1,0 +1,33 @@
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+WITH names(name,persistence) AS (VALUES ('messenger_channel_mention_review_dispatch','p'),('messenger_channel_mention_review_intent','p'),('messenger_channel_mention_review_rate','p'),('messenger_draft_quiet_fence_context','p'),('messenger_draft_quiet_fence_expected','p'),('messenger_draft_quiet_fence_inbox','p'),('messenger_draft_quiet_fence_nonces','p'),('messenger_draft_quiet_fence_recipient','p'),('messenger_draft_quiet_receiver_leases','p'),('messenger_draft_quiet_writer_claims','p')),
+ rel AS (SELECT c.*,e.persistence FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN names e ON e.name=c.relname WHERE n.nspname='public'),
+ idx AS (SELECT i.* FROM pg_index i JOIN rel r ON r.oid=i.indrelid),
+ entries AS (
+ SELECT jsonb_build_array('table',relname,relkind,relpersistence,relrowsecurity,relforcerowsecurity,relispartition)::text line FROM rel
+ UNION ALL SELECT jsonb_build_array('column',r.relname,a.attnum,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,a.attidentity,a.attgenerated,coalesce(a.attcollation::regcollation::text,''),coalesce(pg_get_expr(d.adbin,d.adrelid),''))::text FROM rel r JOIN pg_attribute a ON a.attrelid=r.oid LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attnum>0 AND NOT a.attisdropped
+ UNION ALL SELECT jsonb_build_array('constraint',r.relname,k.conname,k.convalidated,k.condeferrable,k.condeferred,k.connoinherit,pg_get_constraintdef(k.oid,false))::text FROM rel r JOIN pg_constraint k ON k.conrelid=r.oid
+ UNION ALL SELECT jsonb_build_array('index',r.relname,i.indisvalid,i.indisready,i.indislive,i.indisunique,i.indisprimary,i.indisexclusion,pg_get_indexdef(i.indexrelid))::text FROM rel r JOIN idx i ON i.indrelid=r.oid),
+ exact AS (SELECT current_database()='messenger' AND current_user='phara_messenger' AND current_user=session_user
+ AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND oid<>10 AND rolcanlogin AND NOT(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))
+ AND NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE member=current_user::regrole OR roleid=current_user::regrole)
+ AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname='phara_messenger_bootstrap' AND rolcanlogin AND rolsuper AND rolname<>current_user)
+ AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND datdba='phara_messenger_bootstrap'::regrole)
+ AND (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations)=ARRAY(SELECT generate_series(1,10))
+ AND EXISTS(SELECT 1 FROM public.messenger_platform_config WHERE singleton AND server_scope<>'00000000-0000-0000-0000-000000000000'::uuid)
+ AND (SELECT count(*) FROM rel)=10
+ AND NOT EXISTS(SELECT 1 FROM rel WHERE relkind<>'r' OR relpersistence::text<>persistence OR relowner<>current_user::regrole OR relrowsecurity OR relforcerowsecurity OR relispartition)
+ AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND (starts_with(c.relname,'messenger_draft_quiet_') OR starts_with(c.relname,'messenger_channel_mention_review_')) AND c.oid NOT IN(SELECT oid FROM rel) AND c.oid NOT IN(SELECT indexrelid FROM idx))
+ AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND (starts_with(p.proname,'messenger_draft_quiet_') OR starts_with(p.proname,'messenger_channel_mention_review_')))
+ AND NOT EXISTS(SELECT 1 FROM pg_trigger t JOIN rel r ON r.oid=t.tgrelid WHERE NOT t.tgisinternal OR t.tgenabled<>'O')
+ AND NOT EXISTS(SELECT 1 FROM pg_policy p JOIN rel r ON r.oid=p.polrelid)
+ AND NOT EXISTS(SELECT 1 FROM pg_rewrite w JOIN rel r ON r.oid=w.ev_class)
+ AND NOT EXISTS(SELECT 1 FROM pg_constraint k JOIN rel r ON r.oid=k.conrelid WHERE NOT k.convalidated)
+ AND NOT EXISTS(SELECT 1 FROM idx WHERE NOT indisvalid OR NOT indisready OR NOT indislive)
+ AND NOT EXISTS(SELECT 1 FROM rel r WHERE NOT EXISTS(SELECT 1 FROM pg_constraint k WHERE k.conrelid=r.oid AND k.contype='p'))
+ AND NOT EXISTS(SELECT 1 FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a WHERE d.defaclrole=current_user::regrole AND d.defaclobjtype='r' AND d.defaclnamespace IN(0,(SELECT oid FROM pg_namespace WHERE nspname='public')) AND (a.grantee<>d.defaclrole OR a.grantor<>d.defaclrole))
+ AND NOT EXISTS(SELECT 1 FROM rel r CROSS JOIN LATERAL aclexplode(COALESCE(r.relacl,acldefault('r',r.relowner))) a WHERE a.grantee<>r.relowner OR a.grantor<>r.relowner)
+ AND NOT EXISTS(SELECT 1 FROM rel r JOIN pg_attribute a ON a.attrelid=r.oid WHERE a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL)
+ AND NOT EXISTS(SELECT 1 FROM rel r CROSS JOIN pg_roles candidate WHERE candidate.rolcanlogin AND NOT candidate.rolsuper AND candidate.oid<>r.relowner AND (pg_has_role(candidate.oid,r.relowner,'MEMBER') OR has_table_privilege(candidate.oid,r.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(candidate.oid,r.oid,'SELECT,INSERT,UPDATE,REFERENCES'))) AS ok)
+ SELECT (SELECT ok FROM exact) AND count(*)>0 FROM entries;
+COMMIT;
