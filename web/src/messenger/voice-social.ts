@@ -16,7 +16,7 @@ export class VoiceSocialClient{
  private readonly clock:TimerPort;private readonly createSocket:(url:string)=>Socket;private readonly randomID:()=>string;private readonly isOnline:()=>boolean;private readonly projection:VoiceSocialProjection;private readonly ringsPending=new Set<string>();
  constructor(private readonly options:VoiceSocialOptions){
   this.clock=options.clock??defaultClock;this.createSocket=options.socket??(url=>new WebSocket(url));this.randomID=options.randomID??(()=>crypto.randomUUID());this.isOnline=options.online??(()=>navigator.onLine);
-  this.projection=new VoiceSocialProjection(this.clock,options.onReaction,event=>{if(permitsRing(this.prefs,event.accountId))options.onRing(event);});
+  this.projection=new VoiceSocialProjection(this.clock,options.onReaction,event=>{if(this.prefs?.version!==event.policyVersion){this.refreshPreferences();return;}if(permitsRing(this.prefs,event.accountId))options.onRing(event);});
  }
  get ready(){return this.onlineReady;}
  currentScope(){return this.scope?{...this.scope}:undefined;}

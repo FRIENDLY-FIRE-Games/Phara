@@ -108,11 +108,12 @@ func voiceSessionDigest(id string) [32]byte {
 // abuse limits in PostgreSQL across concurrent tabs/processes. The record is
 // anti-abuse/dedupe only, never a queue to replay. Policy suppression is not
 // revealed to the caller; a valid request still consumes its rate budget.
-func (s Store) reserveVoiceRing(ctx context.Context, source, target socialParticipant, requestID string) (bool, time.Time, error) {
+func (s Store) reserveVoiceRing(ctx context.Context, source, target socialParticipant, requestID string) (bool, time.Time, int64, error) {
 	var emit bool
 	var expires time.Time
+	var policyVersion int64 = -1
 	if !platform.ValidID(requestID) || source.account <= 0 || target.account <= 0 || source.account == target.account || !platform.ValidID(source.channel) || source.channel != target.channel || source.id == "" || target.id == "" {
-		return false, expires, errVoiceDenied
+		return false, expires, -1, errVoiceDenied
 	}
 	sh, th := voiceSessionDigest(source.id), voiceSessionDigest(target.id)
 	lo, hi := source.account, target.account
@@ -166,10 +167,54 @@ func (s Store) reserveVoiceRing(ctx context.Context, source, target socialPartic
 		if _, err = tx.Exec(ctx, `INSERT INTO messenger_voice_ring_requests(sender_account_id,request_id,recipient_account_id,channel_id,sender_session_hash,recipient_session_hash,created_at,expires_at) VALUES($1,$2::uuid,$3,$4::uuid,$5,$6,$7,$8)`, source.account, requestID, target.account, source.channel, sh[:], th[:], now, expires); err != nil {
 			return err
 		}
-		emit = recipientCount < voiceRingGlobalCap && prefs.permits(source.account)
+		policyVersion = prefs.Version
+		emit = recipientCount < voiceRingGlobalCap && voiceRingPolicyMatches(prefs, source.account, policyVersion)
 		return nil
 	})
-	return emit && err == nil, expires, err
+	return emit && err == nil, expires, policyVersion, err
+}
+
+// A known default revision zero is legitimate; unknown/error is never admitted.
+// A changed revision invalidates the old ring even if DND was toggled back off.
+func voiceRingPolicyMatches(p VoiceSocialPreferences, sender, expected int64) bool {
+	return expected >= 0 && expected <= socialMaxSequence && p.Version == expected && p.permits(sender)
+}
+
+// Final optional ring admission shares the recipient's preference transaction
+// lock. Never wait behind a preference update, and bound a socket write while
+// holding the lock. A database/read failure suppresses the event; only a socket
+// write failure closes the socket. Already emitted frames cannot be recalled.
+func (s Store) deliverVoiceRing(ctx context.Context, recipient, sender, version int64, expires time.Time, write func(time.Time) error) error {
+	if recipient <= 0 || sender <= 0 || recipient == sender || version < 0 || write == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+	defer cancel()
+	var writeErr error
+	_ = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		var locked bool
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('messenger:voice-social:'||$1::bigint::text,0))`, recipient).Scan(&locked); err != nil || !locked {
+			return err
+		}
+		p, err := readVoiceSocialPreferences(ctx, tx, recipient)
+		if err != nil || !voiceRingPolicyMatches(p, sender, version) {
+			return err
+		}
+		var now time.Time
+		if err = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil || !expires.After(now) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		deadline := time.Now().Add(500 * time.Millisecond)
+		if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+			deadline = end
+		}
+		writeErr = write(deadline)
+		return writeErr
+	})
+	return writeErr
 }
 func (s Store) cleanupVoiceRings(ctx context.Context, now time.Time) error {
 	_, err := s.DB.Exec(ctx, `DELETE FROM messenger_voice_ring_requests WHERE ctid IN (SELECT ctid FROM messenger_voice_ring_requests WHERE created_at<$1 ORDER BY created_at LIMIT 1000)`, now.Add(-voiceRingRetention))

@@ -23,7 +23,7 @@ export function setupVoiceSocialUI(options:Options){
  const tone=options.tone??localVoiceRingTone(),{tileHost,noticeHost}=options;
  let identity:VoiceSocialIdentity|undefined,scope:VoiceSocialScope|undefined,disposed=false,closePicker:(()=>void)|undefined,ring:VoiceRing|undefined,ringTimer=0,dialog:HTMLDialogElement|undefined,dialogGeneration=0,dialogAnchor:HTMLElement|undefined,painting=false;
  noticeHost.classList.add("messenger-voice-social-notice");noticeHost.hidden=true;noticeHost.setAttribute("role","status");noticeHost.setAttribute("aria-live","polite");
- const client=new VoiceSocialClient({...options,onReaction:paintTiles,onRing:showRing,onReady:ready=>{if(!ready){clearRing();closePicker?.();closePicker=undefined;}options.onReady?.(ready);},onPreferences:prefs=>{if(ring&&!permitsRing(prefs,ring.accountId))clearRing();}});
+ const client=new VoiceSocialClient({...options,onReaction:paintTiles,onRing:showRing,onReady:ready=>{if(!ready){clearRing();closePicker?.();closePicker=undefined;}options.onReady?.(ready);},onPreferences:prefs=>{if(ring&&(prefs?.version!==ring.policyVersion||!permitsRing(prefs,ring.accountId)))clearRing();}});
  function paintTiles(){
   if(disposed||painting)return;painting=true;
   try{for(const tile of tileHost.querySelectorAll<HTMLElement>(".messenger-voice-tile[data-participant]")){
@@ -35,7 +35,7 @@ export function setupVoiceSocialUI(options:Options){
  const observer=new MutationObserver(paintTiles);observer.observe(tileHost,{childList:true,subtree:true});
  function clearRing(){window.clearTimeout(ringTimer);ringTimer=0;ring=undefined;tone.stop();noticeHost.replaceChildren();noticeHost.hidden=true;}
  function showRing(event:VoiceRing){
-  if(disposed||event.expiresAt<=Date.now()||scope?.channelId!==event.channelId||!permitsRing(client.preferences(),event.accountId))return;clearRing();ring=event;
+  if(disposed||event.expiresAt<=Date.now()||scope?.channelId!==event.channelId||client.preferences()?.version!==event.policyVersion||!permitsRing(client.preferences(),event.accountId))return;clearRing();ring=event;
   const text=document.createElement("span");text.textContent=`${options.label(event.accountId)} зовёт вас в голосовом канале`;const dismiss=button("×",clearRing);dismiss.setAttribute("aria-label","Закрыть вызов");noticeHost.append(text,dismiss);noticeHost.hidden=false;
   if(!options.deafened()&&document.visibilityState==="visible"&&document.hasFocus()&&tone.enabled())tone.play();
   ringTimer=window.setTimeout(()=>{if(ring===event)clearRing();},Math.max(0,event.expiresAt-Date.now()));
@@ -45,7 +45,7 @@ export function setupVoiceSocialUI(options:Options){
   if(disposed||!identity)return;closeSettings();const owner=identityKey(identity),token=++dialogGeneration,d=document.createElement("dialog");dialog=d;dialogAnchor=anchor;d.className="messenger-voice-social-dialog";const title=heading("Вызовы и сигналы");title.id="voice-social-"+crypto.randomUUID();d.setAttribute("aria-labelledby",title.id);const status=document.createElement("p");status.setAttribute("role","status");status.textContent="Загрузка настроек…";const close=button("Закрыть",()=>closeSettings(true));const formHost=document.createElement("div");d.append(title,status,formHost,close);document.body.append(d);d.addEventListener("cancel",e=>{e.preventDefault();closeSettings(true);});d.addEventListener("close",()=>{if(dialog===d)closeSettings();},{once:true});d.showModal();
   const live=()=>dialog===d&&dialogGeneration===token&&identityKey(identity)===owner;
   function showForm(prefs:VoiceSocialPreferences){
-   if(!live()||!identity)return;formHost.replaceChildren();status.textContent="";const form=document.createElement("form"),enabled=checkbox("Принимать вызовы",prefs.ringEnabled),dnd=checkbox("Не беспокоить",prefs.doNotDisturb),ignored=new Set(prefs.ignoredAccountIds);form.append(enabled.label,dnd.label);
+   if(!live()||!identity)return;formHost.replaceChildren();status.textContent="";const form=document.createElement("form"),enabled=checkbox("Принимать вызовы",prefs.ringEnabled),dnd=checkbox("Не беспокоить — сигналы голосового канала",prefs.doNotDisturb),ignored=new Set(prefs.ignoredAccountIds);form.append(enabled.label,dnd.label);const scopeHelp=document.createElement("p");scopeHelp.className="messenger-voice-social-help";scopeHelp.textContent="Только сигналы вызова в голосовом канале. Сообщения и текущие разговоры не изменяются.";form.append(scopeHelp);
    const soundStatus=document.createElement("p");soundStatus.className="messenger-voice-social-help";const updateSound=()=>soundStatus.textContent=tone.enabled()?"Звук разрешён в этой вкладке.":"Без разрешения браузера вызов отображается только в интерфейсе.";
    const arm=button("Разрешить звук в этой вкладке",()=>{void tone.arm().then(()=>{if(live())updateSound();});});updateSound();form.append(arm,soundStatus);
    const list=document.createElement("fieldset"),legend=document.createElement("legend");legend.textContent="Не принимать вызовы от";list.append(legend);
