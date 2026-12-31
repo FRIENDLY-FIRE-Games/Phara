@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/platform"
+	"phara/internal/testfixture"
 )
 
 // Synthetic SFU transport owns only test participant IDs. No real media,
@@ -92,24 +92,8 @@ func TestM007VoiceSocialHTTPAndWebSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close()
-	schema := "m007_" + strings.ReplaceAll(platform.RandomID(), "-", "")
-	if _, err = admin.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if _, e := admin.Exec(cleanup, "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE"); e != nil {
-			t.Error(e)
-		}
-	}()
-	local := cfg.Copy()
-	local.ConnConfig.RuntimeParams["search_path"] = schema
-	db, err := pgxpool.NewWithConfig(ctx, local)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db, cleanupDB := testfixture.FixedMessenger(t, ctx, admin, cfg, "m007")
+	defer cleanupDB()
 	store := Store{DB: db, Scope: platform.RandomID()}
 	if err = store.Migrate(ctx); err != nil {
 		t.Fatal(err)

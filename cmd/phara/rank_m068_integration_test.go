@@ -139,14 +139,18 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 		t.Fatal("unapproved M069 altered ledger", historical, e)
 	}
 	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", voiceM069CatalogPin)
-	if schemaVersion == 71 {
+	if schemaVersion >= 71 {
 		t.Setenv("PHARA_WORKSPACE_M070_APPROVAL", "86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675")
 		t.Setenv("PHARA_WORKSPACE_M071_APPROVAL", "41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01")
+	}
+	if schemaVersion >= 72 {
+		t.Setenv("PHARA_WORKSPACE_M072_APPROVAL", "31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02")
 	}
 	if e = run(ctx, []string{"migrate"}); e != nil {
 		t.Fatal("approved ordinary 68 -> 69", e)
 	}
 	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", "")
+	t.Setenv("PHARA_WORKSPACE_M072_APPROVAL", "")
 	if e = run(ctx, []string{"migrate"}); e != nil {
 		t.Fatal("idempotent exact M069 without approval pin", e)
 	}

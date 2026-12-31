@@ -125,5 +125,6 @@ func FixedWorkspace(t *testing.T, ctx context.Context, admin *pgxpool.Pool, cfg 
 		cleanup()
 		t.Fatal(fmt.Errorf("fixed Workspace owner identity mismatch: %w", err))
 	}
+	t.Setenv("PHARA_WORKSPACE_M072_APPROVAL", "31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02")
 	return db, cleanup
 }

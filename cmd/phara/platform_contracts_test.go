@@ -23,6 +23,7 @@ import (
 	"phara/internal/auth"
 	"phara/internal/messenger"
 	"phara/internal/platform"
+	"phara/internal/testfixture"
 )
 
 type overviewIdentityCheck func(context.Context, string) (bool, error)
@@ -96,10 +97,9 @@ func TestPlatformContracts(t *testing.T) {
 	// Roles are unique to this test, created only in the explicitly named fixtures.
 	suffix := strings.ReplaceAll(platform.RandomID(), "-", "")[:12]
 	platformRole = "platform_test_" + suffix
-	messengerRole := "messenger_test_" + suffix
+	messengerRole := "phara_messenger"
 	exec(clusterAdmin, "CREATE ROLE "+platformRole+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD 'fixture-password-not-for-production'")
 	platformCreated = true
-	exec(messengerAdmin, "CREATE ROLE "+messengerRole+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD 'fixture-password-not-for-production'")
 	// Apply the same column grants as optional Compose provisioning.
 	script, err := os.ReadFile("../../deploy/provision-platform.sh")
 	if err != nil {
@@ -115,22 +115,23 @@ func TestPlatformContracts(t *testing.T) {
 	grants = strings.ReplaceAll(grants, "'phara_platform'", "'"+platformRole+"'")
 	exec(identityAdmin, "REVOKE CONNECT ON DATABASE phara FROM PUBLIC")
 	exec(identityAdmin, grants)
-	exec(messengerAdmin, "REVOKE CONNECT ON DATABASE phara_messenger_fixture FROM PUBLIC; GRANT CONNECT ON DATABASE phara_messenger_fixture TO "+messengerRole+"; GRANT USAGE,CREATE ON SCHEMA public TO "+messengerRole)
 	roleConfig := func(admin *pgxpool.Config, role string) *pgxpool.Config {
 		out := admin.Copy()
 		out.ConnConfig.User = role
 		out.ConnConfig.Password = "fixture-password-not-for-production"
 		return out
 	}
-	identityRoleConfig, messengerRoleConfig := roleConfig(identityConfig, platformRole), roleConfig(messengerConfig, messengerRole)
-	identityDB, messengerDB := connect(identityRoleConfig), connect(messengerRoleConfig)
+	identityRoleConfig := roleConfig(identityConfig, platformRole)
+	identityDB := connect(identityRoleConfig)
 	defer identityDB.Close()
+	messengerDB, cleanupMessenger := testfixture.FixedMessenger(t, ctx, messengerAdmin, messengerConfig, "platform_contracts")
+	defer cleanupMessenger()
 	for _, sql := range []string{"SELECT password_hash FROM phara_accounts", "SELECT * FROM phara_tasks", "UPDATE phara_accounts SET is_first_admin=true", "CREATE TABLE forbidden_test(id int)"} {
 		if _, err = identityDB.Exec(ctx, sql); err == nil {
 			t.Fatalf("identity role has forbidden access: %s", sql)
 		}
 	}
-	for _, config := range []*pgxpool.Config{roleConfig(identityConfig, messengerRole), roleConfig(messengerConfig, platformRole)} {
+	for _, config := range []*pgxpool.Config{roleConfig(identityConfig, messengerRole), roleConfig(messengerDB.Config(), platformRole)} {
 		pool, makeErr := pgxpool.NewWithConfig(ctx, config)
 		if makeErr != nil {
 			t.Fatal(makeErr)
