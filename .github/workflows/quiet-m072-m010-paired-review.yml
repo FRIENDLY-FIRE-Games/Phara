@@ -1,0 +1,63 @@
+name: Isolated quiet schema paired recovery (review only)
+
+on:
+  push:
+    branches:
+      - review/quiet-m072-m010-recovery
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-quiet-schema-paired-review-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  paired-synthetic:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/review/quiet-m072-m010-recovery' && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE: '1'
+      PHARA_QUIET_SCHEMA_SYNTHETIC: '1'
+      TARGET_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify the exact review source and pure fixture contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]]
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{64}$ && "$(git rev-parse HEAD)" == "$TARGET_SHA" ]]
+          [[ -z "$(git status --porcelain --untracked-files=all)" ]]
+          [[ -z "${DOCKER_HOST:-}" && -z "${DOCKER_CONTEXT:-}" && -z "${SSH_AUTH_SOCK:-}" ]]
+          review=deploy/load/schema-paired-m072-review
+          [[ -f "$review/source.sha256" && ! -L "$review/source.sha256" ]]
+          [[ "$(git hash-object --no-filters "$review/source.sha256")" == "$(git rev-parse "HEAD:$review/source.sha256")" ]]
+          (cd "$review"; sha256sum --strict -c source.sha256)
+          bash -n "$review/prepare-hosted-review.sh"
+          python3 -B "$review/test-target-helper-review.py"
+          [[ -z "$(git status --porcelain --untracked-files=all)" ]]
+      - name: One isolated actual paired old and proposed schema recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Public pinned dependency preparation is separate inside this script.
+          # Actual fixture has no external route, published ports, or production data.
+          timeout --signal=TERM --kill-after=90s 37m bash deploy/load/schema-paired-m072-review/prepare-hosted-review.sh "$TARGET_SHA"
+      - name: Verify fixture-owned resources are absent
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner owns cleanup of exact nonce-labelled resources. This is
+          # read-only verification, never broad delete or host resource cleanup.
+          [[ "$(docker context show)" == default && "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" == unix:///var/run/docker.sock ]]
+          [[ -z "$(docker container ls --all --filter label=phara.local.paired.schema --format '{{.ID}}')" ]]
+          [[ -z "$(docker network ls --filter label=phara.local.paired.schema --format '{{.ID}}')" ]]
+          [[ -z "$(docker volume ls --filter label=phara.local.paired.schema --format '{{.Name}}')" ]]
