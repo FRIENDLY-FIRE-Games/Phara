@@ -30,10 +30,19 @@ func respondAuthorizedFolderPage(w http.ResponseWriter, r *http.Request, account
 	respondAuthorizedScopedPage(w, r, accountID, spaceID, role, page, "X-Phara-Folder-Page-Cache", "phara-folder-page-v1")
 }
 
-// A published manual reader is the only document detail eligible. Editor
-// drafts, retained generations, collaborative state and noncanonical queries
-// are never assigned a cache validator, even if a caller requests it.
+// The original published reader policy remains unchanged. A separate opt-in
+// permits only an exact current nonconflicting manual editor DTO.
 func respondAuthorizedDocumentPage(w http.ResponseWriter, r *http.Request, accountID, spaceID int64, role string, page documentDetail) {
+	// The editable lane is explicit and distinct from the existing reader
+	// protocol. documentState selected only the current actor's own draft.
+	if len(r.Header.Values("X-Phara-Editable-Document-Page-Cache")) != 0 {
+		if len(r.Header.Values("X-Phara-Document-Page-Cache")) != 0 || !eligibleEditableDocument(r, role, page) {
+			respond(w, http.StatusOK, page)
+			return
+		}
+		respondAuthorizedScopedPage(w, r, accountID, spaceID, role, page, "X-Phara-Editable-Document-Page-Cache", "phara-editable-document-page-v1")
+		return
+	}
 	if r.URL.RawQuery != "" || role != "reader" || page.CanEdit || page.ID < 1 || page.Version < 1 || page.Generation < 1 || page.Mode != manualDocument || page.SyncRevision != 0 || page.Published == nil || page.Draft != nil || len(page.Retained) != 0 || page.Merged {
 		respond(w, http.StatusOK, page)
 		return
@@ -41,7 +50,19 @@ func respondAuthorizedDocumentPage(w http.ResponseWriter, r *http.Request, accou
 	respondAuthorizedScopedPage(w, r, accountID, spaceID, role, page, "X-Phara-Document-Page-Cache", "phara-document-page-v1")
 }
 
-// Only the three fixed authorized page handlers above may use this writer.
+// A conflict or retained generation must follow the ordinary editor recovery
+// path. No collaborative state and no local unsaved edits participate.
+func eligibleEditableDocument(r *http.Request, role string, page documentDetail) bool {
+	if r.URL.RawQuery != "" || role != "editor" || !page.CanEdit || page.ID < 1 || page.Version < 0 || page.Generation < 1 || page.Mode != manualDocument || page.SyncRevision != 0 || len(page.Retained) != 0 || page.Merged || (page.Version > 0) != (page.Published != nil) {
+		return false
+	}
+	if page.Draft == nil {
+		return page.Published != nil
+	}
+	return page.Draft.Revision > 0 && page.Draft.BaseVersion == page.Version
+}
+
+// Only the fixed authorized page handlers above may use this writer.
 func respondAuthorizedScopedPage(w http.ResponseWriter, r *http.Request, accountID, spaceID int64, role string, page any, header, namespace string) {
 	if r.Method != http.MethodGet || len(r.Header.Values(header)) != 1 || r.Header.Get(header) != "1" || accountID < 1 || spaceID < 1 || role != "reader" && role != "editor" {
 		respond(w, http.StatusOK, page)
