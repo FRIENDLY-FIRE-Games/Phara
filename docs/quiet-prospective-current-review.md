@@ -53,3 +53,34 @@ repin actual schema72/11 compatibility to new versions, then prove one actual
 isolated PG/mTLS/WS gate of new interval. Never substitute prior 72/10 positive
 component proof or the pure classifier for this actual proof. No ordinary
 activation or historical drain claim in this source change.
+
+Concrete integration blocker and final write transaction boundary:
+`voice_social_http.go socket` currently accepts `Version==1` only, emits a
+legacy ready frame, then performs one ReadMessage solely to detect closure.
+It cannot establish recipient v2 same-connection challenge/echo/heartbeat,
+current opaque receiver identity or final app ACK. No future ring provider can
+legitimately return affirmative admission on this path today. Reuse reviewed
+negotiated v2 code only after current owner/session/epoch revalidation; never
+mark v1 ready, change the reader into concurrent readers, or claim physical
+silence. Existing ordinary local DND/ignore continues unchanged.
+
+At reserve, after existing exact channel/session/target checks, require fresh
+owner policy proof before optional enqueue in the prospective mode. Preserve
+existing rate/dedupe audit even when suppressed and identical accepted response
+(no DND/quiet leakage). At final delivery, obtain a distinct current recipient
+permit from authenticated owner, verify exact epoch/projection/session and v2
+same-connection witness, atomically insert unique attempt and **commit before
+writing**. The current legacy `deliverVoiceRing` function holds local preference
+advisory lock during its socket callback within an outer transaction. Simply
+inserting attempt into that transaction is wrong: a failed socket or commit
+could erase a previously transmitted attempt. After pre-write attempt commit,
+revalidate the exact current owner proof/recipient session/generation and local
+legacy preference lock immediately before actual write; if any fail, retain
+attempt unconfirmed/suppressed, never retry unknown, never revive old history.
+The already-existing local final check and newly clamped write deadline must
+remain conjuncts. After authentic current same-socket app acceptance, separate
+exact CAS records ACK; failure/disconnect/unknown remains unconfirmed. This
+provides a prospective admission boundary, not atomic cross-DB effects or
+instant guaranteed device silence on policy CAS. Do not mount or advertise
+this runtime until actual M073/12 measured migration, protected epoch approval,
+private owner provider and negotiated receiver readiness are all available.
