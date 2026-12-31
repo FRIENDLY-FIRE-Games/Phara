@@ -2,8 +2,12 @@
 const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
 const {createTaskPageGuestCapture,createTaskPageCacheBroker,purgeTaskPageProfile,profileHash}=require('./task-page-cache-broker.cjs');
 const CHANNEL='phara:task-page-read';
-// Release switch is a reviewed source literal, not a CLI/env or renderer flag.
-const NATIVE_TASK_PAGE_APPROVED=false;
+// Reviewed Windows content cohort only; no CLI/env or renderer activation.
+const NATIVE_TASK_PAGE_APPROVED=true;
+function nativeTaskPageEnabled({platform,packaged,bundled,safeStorage}){
+ if(!NATIVE_TASK_PAGE_APPROVED||platform!=='win32'||packaged!==true||bundled!==true)return false;
+ try{return safeStorage?.isEncryptionAvailable?.()===true;}catch{return false;}
+}
 const ACL=`$ErrorActionPreference='Stop'
 # Fixed .NET path, no module auto-load/provider or NTAccount name lookup.
 $PSModuleAutoLoadingPreference='None'
@@ -70,4 +74,4 @@ function registerTaskPageRead({enabled,ipcMain,guest,activeEntry,profile,epoch,v
  });
  return Object.freeze({cancel,purge});
 }
-module.exports={NATIVE_TASK_PAGE_APPROVED,preparePrivateTaskPageRoot,registerTaskPageRead};
+module.exports={NATIVE_TASK_PAGE_APPROVED,nativeTaskPageEnabled,preparePrivateTaskPageRoot,registerTaskPageRead};

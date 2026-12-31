@@ -54,3 +54,40 @@ ordinary main lifecycle entry points are source-reviewed; actual signed
 production enablement and measured latency are still unproved. No cache grant,
 offline, broader filters/paginated/document/history/Messenger native cache or
 Android persistent-cache claim.
+## Actual lifecycle acceptance and activation
+
+Exact focused hosted source **9eccca12bd3a04b967ecc9c200177173512bea567c1db70020f7a9591642899c**
+(parent product dc1c1a436cc469e267a531af20a8bb858184cbbbf4c5cb3eefe2d93f3f9de67a),
+run **52937226509**, job **163894272192**, completed successfully. Its actual
+packaged ASAR/pinned Electron/DPAPI log reports restart with exact two-origin
+same-account live 304, denied purge, late same-binding cancellation,
+profile logout isolation and fresh re-login. This supersedes the earlier
+held-stage description above, not the separate signed production-device proof.
+
+This activation changes only the source literal and ordinary admission seam:
+the feature is enabled on Windows only, when the actual app is packaged,
+the bundled UI has been loaded and its exact asset manifest checked, and
+real Electron safeStorage reports available. Registration occurs after
+app readiness and successful verified bundle load; the preload capability
+is emitted only after actual registration. Unpackaged dev/legacy remote UI,
+other operating systems, unavailable or throwing safeStorage expose no
+native task cache route. No external runtime switch or renderer activation.
+The ordinary release publication/signing pipeline is unchanged; app.isPackaged
+is not itself a cryptographic Authenticode verification. This proof used
+the actual packaged ASAR and pinned real Electron, not a customer's installed
+signed package. The existing packaged CI fixture now expects the activated
+literal and loads/verifies the real packaged bundle in the review harness:
+actual unpackaged harness is denied ordinary eligibility, while the
+explicit isolated packaged-eligibility exercise uses real DPAPI and the
+verified bundled source. All earlier revalidation, ciphertext, restart,
+cross-profile, cancellation and logout assertions remain required.
+
+Only the first unfiltered board=1 task page is eligible. Real current
+account/session, exact server instance, current selected workspace and
+authorized full server conditional GET are verified before any persistent
+body is released. Other queries and unavailable native paths fall back to
+the existing authenticated web/API cache. No offline display, no Android
+activation, no document/filter/paginated/history/Messenger native cache
+and no promised end-to-end speed measurement. Ordinary official release
+still must pass protected CI/build/signing/publication; this candidate
+does not publish or install anything.

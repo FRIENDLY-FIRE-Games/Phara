@@ -10,7 +10,7 @@ const {SHELL_URL,verifyShell,verifyGuest,tabContext,validEmojiPNG}=require("./ip
 const {validateRelease,jsonResponse}=require("./release.cjs");
 const {downloadWithDelta,restoreInstallerCache,readSeedCatalog,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
 const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
-const {NATIVE_TASK_PAGE_APPROVED,preparePrivateTaskPageRoot,registerTaskPageRead}=require("./task-page-cache-native.cjs");
+const {nativeTaskPageEnabled,preparePrivateTaskPageRoot,registerTaskPageRead}=require("./task-page-cache-native.cjs");
 const Dock=require("./dock-layout.cjs");
 const TabDrag=require("./native-tab-drag.cjs");
 const {createNativeTabOverlay}=require("./native-tab-overlay.cjs");
@@ -237,7 +237,7 @@ function openView(server,tab){
   if(entries.has(tab.id))return entries.get(tab.id);
   if(entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
   const view=new WebContentsView({webPreferences:{
-    preload:path.join(__dirname,"preload.cjs"),additionalArguments:[`--phara-guest-origin=${server.origin}`,`--phara-native-media-spike=${nativeMediaSpike?1:0}`,`--phara-desktop-capture-spike=${desktopCaptureSpike?1:0}`,...(NATIVE_TASK_PAGE_APPROVED&&app.isPackaged&&process.platform==="win32"&&bundledUI?["--phara-task-page-cache=1"]:[])],session:profile(server),
+    preload:path.join(__dirname,"preload.cjs"),additionalArguments:[`--phara-guest-origin=${server.origin}`,`--phara-native-media-spike=${nativeMediaSpike?1:0}`,`--phara-desktop-capture-spike=${desktopCaptureSpike?1:0}`,...(taskPageControl?["--phara-task-page-cache=1"]:[])],session:profile(server),
     contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,webSecurity:true,
     allowRunningInsecureContent:false,webviewTag:false,backgroundThrottling:true,
   }});
@@ -505,7 +505,7 @@ ipcMain.handle("phara:voice-arm",async(event,kind,input)=>{const entry=guest(eve
 ipcMain.handle("phara:screen-start",async(event,input)=>captureBroker.start(guest(event),input));
 ipcMain.handle("phara:screen-signal",(event,id,message)=>captureBroker.signal(guest(event),id,message));
 ipcMain.handle("phara:screen-stop",(event,id)=>captureBroker.stop(guest(event),id));
-taskPageControl=registerTaskPageRead({enabled:NATIVE_TASK_PAGE_APPROVED&&app.isPackaged&&process.platform==="win32",ipcMain,guest,activeEntry,profile,epoch,validated:server=>Boolean(bundledUI)&&validated.has(server.id)&&registry.get(server.id)===server,closing:()=>closing||busy||panelOpen||dragging||window?.isMinimized()===true,privateRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData")),existingRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData"),{create:false}),safeStorage});
+
 ipcMain.handle("phara:info",event=>{guest(event);return {platform:"windows",version:currentVersion,build:currentBuild};});
 async function restoreCacheFor(entry){
  const server=entry?.server;if(!app.isPackaged||process.platform!=="win32"||!server||entry!==activeEntry()||entry.context?.signedIn!==true||!validated.has(server.id)||updater||busy||closing)return {status:"unavailable"};
@@ -591,6 +591,9 @@ async function createWindow(){
   const mode=app.isPackaged?JSON.parse(await fs.readFile(path.join(__dirname,"build/native-ui-mode.json"),"utf8")): {bundled:process.env.PHARA_BUNDLED_UI==="1"};
   if(typeof mode.bundled!=="boolean")throw Error("native-ui-mode");
   if(mode.bundled)bundledUI=await NativeUI.readBundle(path.join(__dirname,"build/native-ui"));
+  // Register only once after real app readiness, verified bundled assets and
+  // Windows encryption admission. The capability follows successful registration.
+  taskPageControl=registerTaskPageRead({enabled:nativeTaskPageEnabled({platform:process.platform,packaged:app.isPackaged,bundled:Boolean(bundledUI),safeStorage}),ipcMain,guest,activeEntry,profile,epoch,validated:server=>Boolean(bundledUI)&&validated.has(server.id)&&registry.get(server.id)===server,closing:()=>closing||busy||panelOpen||dragging||window?.isMinimized()===true,privateRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData")),existingRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData"),{create:false}),safeStorage});
   await cleanCacheStaging(path.join(app.getPath("userData"),"verified-installer-v1"));
   await cleanInstallerHandoff(app.getPath("temp"),app.getPath("userData"));
   registry=new Registry(app.getPath("userData"));await registry.load();
