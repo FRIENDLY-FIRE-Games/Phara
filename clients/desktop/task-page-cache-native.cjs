@@ -1,6 +1,6 @@
 "use strict";
 const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
-const {createTaskPageGuestCapture,createTaskPageCacheBroker}=require('./task-page-cache-broker.cjs');
+const {createTaskPageGuestCapture,createTaskPageCacheBroker,purgeTaskPageProfile,profileHash}=require('./task-page-cache-broker.cjs');
 const CHANNEL='phara:task-page-read';
 // Release switch is a reviewed source literal, not a CLI/env or renderer flag.
 const NATIVE_TASK_PAGE_APPROVED=false;
@@ -38,18 +38,36 @@ if($r.IdentityReference -ne $sid -or $r.IsInherited -or $r.AccessControlType -ne
 [Console]::Write('OK')`;
 // Only the new exact dedicated app-owned directory can receive an ACL change.
 // Never alter userData itself, an existing cache ACL, or user/system settings.
-function preparePrivateTaskPageRoot(userData){
- if(process.platform!=='win32'||typeof userData!=='string'||!path.isAbsolute(userData))throw Error('cache-unavailable');const base=fs.realpathSync.native(userData),st=fs.lstatSync(base);if(!st.isDirectory()||st.isSymbolicLink()||fs.lstatSync(userData).isSymbolicLink())throw Error('cache-directory');const dir=path.join(base,'task-page-private-v1');let created=false;try{fs.mkdirSync(dir,{mode:0o700});created=true;}catch(e){if(e.code!=='EEXIST')throw e;}const d=fs.lstatSync(dir);if(!d.isDirectory()||d.isSymbolicLink()||fs.realpathSync.native(dir)!==dir)throw Error('cache-directory');
+function preparePrivateTaskPageRoot(userData,{create=true}={}){
+ if(process.platform!=='win32'||typeof userData!=='string'||!path.isAbsolute(userData))throw Error('cache-unavailable');const base=fs.realpathSync.native(userData),st=fs.lstatSync(base);if(!st.isDirectory()||st.isSymbolicLink()||fs.lstatSync(userData).isSymbolicLink())throw Error('cache-directory');const dir=path.join(base,'task-page-private-v1');let created=false;if(create){try{fs.mkdirSync(dir,{mode:0o700});created=true;}catch(e){if(e.code!=='EEXIST')throw e;}}else if(!fs.existsSync(dir))return undefined;const d=fs.lstatSync(dir);if(!d.isDirectory()||d.isSymbolicLink()||fs.realpathSync.native(dir)!==dir)throw Error('cache-directory');
  const sys=process.env.SystemRoot;if(typeof sys!=='string'||!path.isAbsolute(sys))throw Error('cache-unavailable');const program=path.join(sys,'System32','WindowsPowerShell','v1.0','powershell.exe');if(!fs.statSync(program).isFile())throw Error('cache-unavailable');const env={SystemRoot:sys,WINDIR:sys,PATH:path.join(sys,'System32'),PHARA_TASK_CACHE_ROOT:dir,PHARA_TASK_CACHE_NEW:created?'1':'0'};for(const k of ['TEMP','TMP','USERPROFILE'])if(process.env[k])env[k]=process.env[k];
  const result=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-Command',ACL],{env,encoding:'utf8',stdio:['ignore','pipe','pipe'],windowsHide:true,timeout:5000,maxBuffer:16384});if(result!==(created?'begin;path;identity;initial;modified;readback;OK':'begin;path;identity;initial;readback;OK')||fs.realpathSync.native(dir)!==dir)throw Error('cache-acl');return dir;
 }
-function registerTaskPageRead({enabled,ipcMain,guest,activeEntry,profile,epoch,validated,closing,privateRoot,safeStorage,fetcher}){
+function registerTaskPageRead({enabled,ipcMain,guest,activeEntry,profile,epoch,validated,closing,privateRoot,existingRoot,safeStorage,fetcher}){
  if(enabled!==true)return false;
- let root;const active=new WeakMap();
+ let root;const active=new Map(),blocked=new Set();
+ const cancel=entry=>{for(const [assigned,broker] of active)if(!entry||assigned===entry)broker.cancel();};
+ // Host-only: root callers pass an existing verified server or its durable
+ // retired-profile tombstone, never origin/profile arguments from IPC.
+ const purge=server=>{
+  if(server?.profileId==='legacy')return true;
+  let key;try{key=profileHash(server);}catch{return false;}
+  for(const [assigned,broker] of active)if(profileHash(assigned.server)===key)broker.cancel();
+  blocked.add(key);
+  try{const dir=existingRoot();if(dir!==undefined)purgeTaskPageProfile(dir,server);blocked.delete(key);return true;}catch{return false;}
+ };
  ipcMain.handle(CHANNEL,async (event,...args)=>{
-  // No renderer path, account, DTO, validator, key or destination arguments.
   if(args.length)return undefined;
-  let entry,broker;try{entry=guest(event);if(active.has(entry)||closing()||entry!==activeEntry())return undefined;const capture=createTaskPageGuestCapture({event,guest,activeEntry,profile,epoch,validated,closing});capture();root??=privateRoot();broker=createTaskPageCacheBroker({privateRoot:root,safeStorage,capture,fetcher});active.set(entry,broker);return await broker.read();}catch{return undefined;}finally{if(broker&&active.get(entry)===broker)active.delete(entry);}
- });return true;
+  let entry,broker;
+  try{
+   entry=guest(event);if(active.has(entry)||closing()||entry!==activeEntry())return undefined;
+   const capture=createTaskPageGuestCapture({event,guest,activeEntry,profile,epoch,validated,closing});capture();
+   if(blocked.has(profileHash(entry.server))&&!purge(entry.server))return undefined;
+   root??=privateRoot();
+   broker=createTaskPageCacheBroker({privateRoot:root,safeStorage,capture,fetcher,onSessionDenied:()=>purge(entry.server)});
+   active.set(entry,broker);return await broker.read();
+  }catch{return undefined;}finally{if(broker&&active.get(entry)===broker)active.delete(entry);}
+ });
+ return Object.freeze({cancel,purge});
 }
 module.exports={NATIVE_TASK_PAGE_APPROVED,preparePrivateTaskPageRoot,registerTaskPageRead};

@@ -4,9 +4,15 @@
 // the ONLY authority to release a cached body. No renderer-provided body/URL.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {getSessionCookie}=require('./update-source.cjs');
-const MAX_BODY=1024*1024,MAX_FILE=MAX_BODY*2,MAX_FILES=8,MAGIC=Buffer.from('PTP1'),QUERY='board=1';
+const MAX_BODY=1024*1024,MAX_FILE=MAX_BODY*2,MAX_FILES=8,MAX_MARKERS=16,MAGIC=Buffer.from('PTP1'),QUERY='board=1',PURGE=Buffer.from('PTP-PURGE-1');
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const uuid=v=>typeof v==='string'&&UUID.test(v)&&v!=='00000000-0000-0000-0000-000000000000';
+const RECORD=/^[a-f0-9]{64}\.[a-f0-9]{64}\.pcc$/,TEMP=/^\.[a-f0-9]{64}\.[a-f0-9]{64}\.[a-f0-9]{32}\.tmp$/,MARKER=/^[a-f0-9]{64}\.purge$/;
+function profileHash({origin,profileId}){
+ if(!uuid(profileId)||typeof origin!=='string')throw Error('cache-profile');const url=new URL(origin);
+ if(url.origin!==origin||url.protocol!=='https:'||url.port==='0'||url.hostname.endsWith('.'))throw Error('cache-profile');
+ return crypto.createHash('sha256').update(JSON.stringify([1,origin,profileId])).digest('hex');
+}
 const pos=v=>Number.isSafeInteger(v)&&v>0, nonneg=v=>Number.isSafeInteger(v)&&v>=0, bool=v=>typeof v==='boolean', str=v=>typeof v==='string',nullable=(v,f)=>v===null||f(v);
 const obj=v=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype;
 const shape=(v,req,opt=[])=>obj(v)&&req.every(k=>Object.hasOwn(v,k))&&Object.keys(v).every(k=>req.includes(k)||opt.includes(k));
@@ -30,14 +36,31 @@ function taskTag(account,space,role,raw){const prefix=`phara-task-page-v1\0${acc
 function exactPage(raw,etag,binding){try{if(!Buffer.isBuffer(raw)||raw.length>MAX_BODY||!tagOK(etag))return;const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));if(!page(value)||taskTag(binding.accountId,binding.spaceId,value.role,raw)!==etag)return;return value;}catch{}}
 function exactDir(dir){const s=fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync.native(dir)!==dir)throw Error('cache-dir');}
 function exactFile(p){const s=fs.lstatSync(p);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||fs.realpathSync.native(p)!==p||s.size<1||s.size>MAX_FILE)throw Error('cache-file');return s;}
+function exactMarker(file){if(exactFile(file).size!==PURGE.length||!fs.readFileSync(file).equals(PURGE))throw Error('cache-marker');}
+function recordDirectory(root){exactDir(root);return path.join(root,'task-page-representation-v1');}
+// Explicit logout/retirement deletes only this exact opaque origin/profile
+// family. A durable fixed marker makes an interrupted purge resume before read.
+function purgeTaskPageProfile(root,scope){
+ const prefix=profileHash(scope),dir=recordDirectory(root);
+ if(!fs.existsSync(dir))return true;exactDir(dir);
+ const marker=path.join(dir,prefix+'.purge');
+ const selected=()=>fs.readdirSync(dir).filter(name=>name.startsWith(prefix+'.')||name.startsWith('.'+prefix+'.')).filter(name=>name!==prefix+'.purge');
+ const names=selected();
+ if(!names.length&&!fs.existsSync(marker))return true;
+ if(!fs.existsSync(marker)){const fd=fs.openSync(marker,'wx',0o600);try{fs.writeFileSync(fd,PURGE);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
+ exactMarker(marker);
+ for(const n of names)if(!RECORD.test(n)&&!TEMP.test(n))throw Error('cache-dir');
+ for(const n of names){const target=path.join(dir,n);exactFile(target);fs.unlinkSync(target);}
+ if(selected().length)throw Error('cache-purge');exactMarker(marker);fs.unlinkSync(marker);return true;
+}
 // Stable representation namespace is intentionally distinct from the pending
 // grant/authGeneration model. It has NO local read authority across sessions.
 function representationStore(privateRoot,safeStorage,binding,serverScope){
  if(!safeStorage?.isEncryptionAvailable?.()||typeof safeStorage.encryptString!=='function'||typeof safeStorage.decryptString!=='function'||typeof privateRoot!=='string'||path.resolve(privateRoot)!==privateRoot)throw Error('cache-unavailable');exactDir(privateRoot);
- const dir=path.join(privateRoot,'task-page-representation-v1');try{fs.mkdirSync(dir,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}exactDir(dir);
- const namespace=JSON.stringify([1,binding.origin,serverScope,binding.profileId,binding.accountId,binding.spaceId,QUERY]),id=crypto.createHash('sha256').update(namespace).digest('hex'),file=path.join(dir,id+'.pcc');
+ const dir=recordDirectory(privateRoot);try{fs.mkdirSync(dir,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}exactDir(dir);const prefix=profileHash(binding);if(fs.existsSync(path.join(dir,prefix+'.purge')))purgeTaskPageProfile(privateRoot,binding);
+ const namespace=JSON.stringify([1,binding.origin,serverScope,binding.profileId,binding.accountId,binding.spaceId,QUERY]),id=prefix+'.'+crypto.createHash('sha256').update(namespace).digest('hex'),file=path.join(dir,id+'.pcc');
  const aad=(prefix,wrapped)=>Buffer.concat([Buffer.from('phara-task-page-representation-v1\n'+namespace+'\n'),prefix,wrapped]);
- function inventory(){exactDir(dir);for(const n of fs.readdirSync(dir))if(n.startsWith('.'+id+'.')&&/^\.[a-f0-9]{64}\.[a-f0-9]{32}\.tmp$/.test(n)){const p=path.join(dir,n);exactFile(p);fs.unlinkSync(p);}const names=fs.readdirSync(dir);if(names.length>MAX_FILES)throw Error('cache-quota');for(const n of names){if(!/^[a-f0-9]{64}\.pcc$/.test(n))throw Error('cache-dir');exactFile(path.join(dir,n));}return names;}
+ function inventory(){exactDir(dir);if(fs.existsSync(path.join(dir,prefix+'.purge')))throw Error('cache-purge');for(const n of fs.readdirSync(dir))if(n.startsWith('.'+id+'.')&&TEMP.test(n)){const p=path.join(dir,n);exactFile(p);fs.unlinkSync(p);}const names=fs.readdirSync(dir),records=[];let markers=0;for(const n of names){if(MARKER.test(n)){if(++markers>MAX_MARKERS)throw Error('cache-quota');exactMarker(path.join(dir,n));continue;}if(!RECORD.test(n))throw Error('cache-dir');exactFile(path.join(dir,n));records.push(n);}if(records.length>MAX_FILES)throw Error('cache-quota');return records;}
  function remove(){try{inventory();if(fs.existsSync(file)){exactFile(file);fs.unlinkSync(file);}}catch{}}
  function read(){let key,plain;try{if(!safeStorage.isEncryptionAvailable()||!inventory().includes(path.basename(file)))return;const raw=fs.readFileSync(file);if(raw.length>MAX_FILE||raw.length<35||!raw.subarray(0,4).equals(MAGIC))return;const len=raw.readUInt16BE(4);if(len<1||len>4096||raw.length<=34+len)return;const prefix=raw.subarray(0,6),wrapped=raw.subarray(6,6+len),nonce=raw.subarray(6+len,18+len);const text=safeStorage.decryptString(wrapped);if(typeof text!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(text))return;key=Buffer.from(text,'base64url');if(key.length!==32||key.toString('base64url')!==text)return;const dec=crypto.createDecipheriv('aes-256-gcm',key,nonce);dec.setAAD(aad(prefix,wrapped));dec.setAuthTag(raw.subarray(18+len,34+len));plain=Buffer.concat([dec.update(raw.subarray(34+len)),dec.final()]);const rec=JSON.parse(plain.toString('utf8'));if(!shape(rec,['etag','body'])||typeof rec.body!=='string'||rec.body.length>Math.ceil(MAX_BODY/3)*4)return;const body=Buffer.from(rec.body,'base64');if(body.toString('base64')!==rec.body||!exactPage(body,rec.etag,binding))return;return {etag:rec.etag,body};}catch{return;}finally{key?.fill(0);plain?.fill(0);}}
  function write(etag,body,current){let key,plain,fd,stage;try{if(!safeStorage.isEncryptionAvailable()||!exactPage(body,etag,binding))return false;const files=inventory();if(!files.includes(path.basename(file))&&files.length>=MAX_FILES)return false;key=crypto.randomBytes(32);const wrapped=safeStorage.encryptString(key.toString('base64url'));if(!Buffer.isBuffer(wrapped)||wrapped.length<1||wrapped.length>4096)return false;const prefix=Buffer.alloc(6);MAGIC.copy(prefix);prefix.writeUInt16BE(wrapped.length,4);const nonce=crypto.randomBytes(12);plain=Buffer.from(JSON.stringify({etag,body:body.toString('base64')}));const enc=crypto.createCipheriv('aes-256-gcm',key,nonce);enc.setAAD(aad(prefix,wrapped));const data=Buffer.concat([prefix,wrapped,nonce,enc.update(plain),enc.final()]);const bytes=Buffer.concat([data.subarray(0,18+wrapped.length),enc.getAuthTag(),data.subarray(18+wrapped.length)]);if(bytes.length>MAX_FILE)return false;current();stage=path.join(dir,'.'+id+'.'+crypto.randomBytes(16).toString('hex')+'.tmp');fd=fs.openSync(stage,'wx',0o600);fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;current();exactDir(dir);if(fs.existsSync(file))exactFile(file);fs.renameSync(stage,file);stage=undefined;try{current();}catch(e){remove();throw e;}return true;}catch{return false;}finally{if(fd!==undefined)fs.closeSync(fd);if(stage&&fs.existsSync(stage)){exactFile(stage);fs.unlinkSync(stage);}key?.fill(0);plain?.fill(0);}}
@@ -49,12 +72,12 @@ async function bounded(response,max){if(!response.body)throw Error('cache-respon
 // capture() is a trusted host callback; real integration must independently
 // verify current active assigned main frame+registry+partition every call.
 // This review module never registers an IPC or exposes capture to renderer.
-function createTaskPageCacheBroker({privateRoot,safeStorage,capture,fetcher=fetch}){
+function createTaskPageCacheBroker({privateRoot,safeStorage,capture,fetcher=fetch,onSessionDenied=()=>{}}){
  if(typeof capture!=='function')throw Error('cache-unavailable');let request=0;
  return Object.freeze({async read(){let store,prior;const seq=++request;let binding,cookie;
-  try{binding=validateBinding(capture());const current=()=>{if(seq!==request||!sameBinding(binding,validateBinding(capture())))throw Error('cache-stale');};const assertCookie=async()=>{current();const c=await getSessionCookie(binding.session,binding.origin);current();if(!c||c.value!==cookie?.value)throw Error('cache-stale');};cookie=await getSessionCookie(binding.session,binding.origin);current();if(!cookie)return undefined;
+  try{binding=validateBinding(capture());const current=()=>{if(seq!==request||!sameBinding(binding,validateBinding(capture())))throw Error('cache-stale');};const assertCookie=async()=>{current();const c=await getSessionCookie(binding.session,binding.origin);current();if(!c||c.value!==cookie?.value)throw Error('cache-stale');};cookie=await getSessionCookie(binding.session,binding.origin);current();if(!cookie){onSessionDenied();return undefined;}
    const call=async (route,headers={})=>{await assertCookie();const response=await fetcher(binding.origin+route,{method:'GET',headers:{Cookie:`__Host-phara_session=${cookie.value}`,'X-Phara-Account':String(binding.accountId),'Cache-Control':'no-store','Accept-Encoding':'identity',...headers},credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});try{await assertCookie();}catch(e){await response.body?.cancel().catch(()=>{});throw e;}return response;};
-   const session=async()=>{const r=await call('/api/auth/session');if(r.status!==200){await r.body?.cancel().catch(()=>{});throw Error('cache-session');}const s=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await bounded(r,128*1024)));await assertCookie();if(!obj(s)||s.accountId!==binding.accountId||s.tasksEnabled!==true||!uuid(s.serverScope))throw Error('cache-session');return s.serverScope;};
+   const session=async()=>{const r=await call('/api/auth/session');if(r.status!==200){await r.body?.cancel().catch(()=>{});current();if(r.status===401||r.status===403)onSessionDenied();throw Error('cache-session');}const s=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await bounded(r,128*1024)));await assertCookie();if(!obj(s)||s.accountId!==binding.accountId||s.tasksEnabled!==true||!uuid(s.serverScope))throw Error('cache-session');return s.serverScope;};
    const scope=await session();current();try{store=representationStore(privateRoot,safeStorage,binding,scope);prior=store.read();}catch{/* healthy live request remains possible */}current();
    const route=`/api/spaces/${binding.spaceId}/tasks?${QUERY}`,headers={'X-Phara-Task-Page-Cache':'1',...(prior?{'If-None-Match':prior.etag}:{})};let r=await call(route,headers),reused=false,normalFallback=false,cacheable=false,body,etag,value;
    const denied=async()=>{if([401,403,404].includes(r.status)){await r.body?.cancel().catch(()=>{});current();store?.remove();throw Error('cache-denied');}};await denied();
@@ -62,7 +85,7 @@ function createTaskPageCacheBroker({privateRoot,safeStorage,capture,fetcher=fetc
    if(!reused){if(r.status!==200){await r.body?.cancel().catch(()=>{});return undefined;}const wire=await bounded(r,MAX_BODY+1);await assertCookie();etag=r.headers.get('etag');if(!wire.length){store?.remove();return undefined;}body=wire[wire.length-1]===10?wire.subarray(0,-1):wire;cacheable=!normalFallback&&wire[wire.length-1]===10&&r.headers.get('cache-control')==='no-store'&&Boolean(exactPage(body,etag,binding));if(cacheable)value=exactPage(body,etag,binding);else{store?.remove();if(etag!==null&&!normalFallback)return undefined;try{const live=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(wire));if(page(live))value=live;}catch{}if(!value)return undefined;}}
    // Recheck actual current server instance and account after response, not
    // merely renderer generation or cookie equality. No offline release.
-   if(await session()!==scope){store?.remove();return undefined;}await assertCookie();current();if(!reused&&cacheable){store?.remove();store?.write(etag,body,current);}await assertCookie();current();return {page:value,source:reused?'live-304':'live-200'};
+   if(await session()!==scope){store?.remove();return undefined;}await assertCookie();current();if(!reused&&cacheable){store?.remove();store?.write(etag,body,current);}await assertCookie();current();return {page:value,source:reused?'live-304':'live-200',serverScope:scope};
   }catch{return undefined;}finally{prior?.body.fill(0);}
  },cancel(){request++;}});
 }
@@ -80,4 +103,4 @@ function createTaskPageGuestCapture({event,guest,activeEntry,profile,epoch,valid
   return validateBinding({origin:server.origin,profileId:server.profileId,tabId:entry.tab.id,accountId:entry.context.accountId,spaceId,documentGeneration:entry.documentGeneration,serverEpoch:epoch(server),frameURL,session});
  };
 }
-module.exports={createTaskPageCacheBroker,createTaskPageGuestCapture};
+module.exports={createTaskPageCacheBroker,createTaskPageGuestCapture,purgeTaskPageProfile,profileHash};

@@ -250,11 +250,11 @@ async function taskPageRead<T>(route:string,signal?:AbortSignal):Promise<T>{
     const now=spaceView&&mountedAuthority(spaceView);
     return !signal?.aborted&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
   };
-  const native=(window as Window&{pharaTaskPageCache?:{read():Promise<{page:T;source:"live-200"|"live-304"}|undefined>}}).pharaTaskPageCache;
+  const native=(window as Window&{pharaTaskPageCache?:{read():Promise<{page:T;source:"live-200"|"live-304";serverScope:string}|undefined>}}).pharaTaskPageCache;
   if(native&&route===`/api/spaces/${a.space}/tasks?board=1`&&current()){
     const result=await native.read().catch(()=>undefined);
     if(!current())throw new DOMException("Request cancelled","AbortError");
-    if(result&&(result.source==="live-200"||result.source==="live-304"))return result.page;
+    if(result&&result.serverScope===server&&(result.source==="live-200"||result.source==="live-304"))return result.page;
   }
   return taskPageCache.read<T>(bound,route,current,exchange=>api<T>(route,undefined,"GET",signal,exchange));
 }
