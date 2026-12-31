@@ -1,0 +1,77 @@
+name: Isolated normal M072 M010 paired recovery (review only)
+
+on:
+  push:
+    branches:
+      - review/quiet-m072-m010-normal
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-quiet-normal-paired-review-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  normal-paired-synthetic:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/review/quiet-m072-m010-normal' && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE: '1'
+      PHARA_QUIET_SCHEMA_SYNTHETIC: '1'
+      TARGET_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact normal source and gated registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]]
+          [[ "$TARGET_SHA" =~ ^[0-9a-f]{64}$ && "$(git rev-parse HEAD)" == "$TARGET_SHA" ]]
+          [[ -z "$(git status --porcelain --untracked-files=all)" ]]
+          [[ -z "${DOCKER_HOST:-}" && -z "${DOCKER_CONTEXT:-}" && -z "${SSH_AUTH_SOCK:-}" ]]
+          git merge-base --is-ancestor f9b2f29a9ea4db7150bcdfc1771fe88b318500816b08840253985e37d304079d "$TARGET_SHA"
+          git merge-base --is-ancestor 0432b7fc34c251f92c67d18cec200034fa70660bccfa9577129d3d76983441d1 "$TARGET_SHA"
+          review=deploy/load/schema-paired-normal-m072-review
+          [[ -f "$review/source.sha256" && ! -L "$review/source.sha256" ]]
+          [[ "$(git hash-object --no-filters "$review/source.sha256")" == "$(git rev-parse "HEAD:$review/source.sha256")" ]]
+          (cd "$review"; sha256sum --strict -c source.sha256)
+          bash -n "$review/prepare-hosted-review.sh"
+          python3 -B "$review/test-normal-quiet-helpers.py"
+          python3 -B deploy/test-schema-maintenance-source.py
+          python3 -B -I - <<'PY'
+          import hashlib,json,pathlib
+          root=pathlib.Path('.')
+          record=json.loads((root/'deploy/schema-guards/m071-m072-m010-normal-pending-compatibility.json').read_bytes())
+          assert record['registered'] is False and record['normalMeasurement'] is None
+          assert record['oldRevision']=='f9b2f29a9ea4db7150bcdfc1771fe88b318500816b08840253985e37d304079d'
+          for name,digest in record['targetHelpers'].items():
+              assert name in ('backup.py','workspace-local-backup.py','messenger-backup.py')
+              p=root/'deploy'/name
+              assert p.is_file() and not p.is_symlink() and hashlib.sha256(p.read_bytes()).hexdigest()==digest
+          PY
+          [[ -z "$(git status --porcelain --untracked-files=all)" ]]
+      - name: One actual isolated normal CLI and encrypted paired recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Exact old f9 and exact target normal bytes, not generated synthetic helpers.
+          # Public immutable dependency warm is separate from internal-only fixtures.
+          timeout --signal=TERM --kill-after=90s 37m bash deploy/load/schema-paired-normal-m072-review/prepare-hosted-review.sh "$TARGET_SHA"
+      - name: Verify fixture-owned resources are absent
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Actual runner cleans exact nonce-labelled resources. This verifies
+          # absence read-only, never removes broad host resources.
+          [[ "$(docker context show)" == default && "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" == unix:///var/run/docker.sock ]]
+          [[ -z "$(docker container ls --all --filter label=phara.local.paired.schema --format '{{.ID}}')" ]]
+          [[ -z "$(docker network ls --filter label=phara.local.paired.schema --format '{{.ID}}')" ]]
+          [[ -z "$(docker volume ls --filter label=phara.local.paired.schema --format '{{.Name}}')" ]]

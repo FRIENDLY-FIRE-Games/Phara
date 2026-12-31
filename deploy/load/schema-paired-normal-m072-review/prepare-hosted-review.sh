@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Source-only entrypoint for an explicitly authorized GitHub-hosted synthetic job.
-# Intentionally not registered in .github/workflows and not executed locally.
+# Dedicated review branch workflow only; never executed on local/production hosts.
 set -euo pipefail
 umask 077
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]]
