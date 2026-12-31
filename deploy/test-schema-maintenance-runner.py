@@ -9,6 +9,8 @@ class Runner(unittest.TestCase):
             root=pathlib.Path(td).resolve();private=root/'.schema-maintenance';private.mkdir();stage=root/'.release.fixture';(stage/'deploy').mkdir(parents=True)
             for name in ('schema-maintenance-source.py','schema-maintenance-registry.py','release-schema-gate.py','release-schema-transition-review.py'):
                 shutil.copyfile(pathlib.Path(__file__).with_name(name),stage/'deploy'/name)
+            # Preserve the historical M072/M010 source registration test on its historical staged target.
+            gate=stage/'deploy/release-schema-gate.py';gate.write_text(gate.read_text().replace("CURRENT={'workspace':72,'messenger':11}","CURRENT={'workspace':72,'messenger':10}"))
             target='a'*64;record={'targetRelease':target,'targetSchema':{'workspace':72,'messenger':10},'oldSchema':{'workspace':71,'messenger':10}}
             raw=m.canonical(record);p=private/'approved-plan.json';p.write_bytes(raw);p.chmod(0o400)
             with patch.object(m,'ROOT',root),patch.object(m,'PRIVATE',private),patch.object(m,'MARKER',root/'.schema-maintenance.transition'),patch.object(m,'docker',side_effect=AssertionError('unexpected Docker')),patch.object(m,'run',side_effect=AssertionError('unexpected command')):
@@ -17,6 +19,16 @@ class Runner(unittest.TestCase):
                 # staged release before any Docker operation or marker write.
                 record['oldSchema']={'workspace':71,'messenger':9};raw=m.canonical(record);p.chmod(0o600);p.write_bytes(raw);p.chmod(0o400)
                 with self.assertRaises(OSError):m.execute(stage,target,'b'*64,m.sha(raw))
+            self.assertFalse((root/'.schema-maintenance.transition').exists())
+    def test_m011_current_candidate_unregistered_before_docker_and_marker(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td).resolve();private=root/'.schema-maintenance';private.mkdir();stage=root/'.release.fixture';(stage/'deploy').mkdir(parents=True)
+            for name in ('schema-maintenance-source.py','schema-maintenance-registry.py','release-schema-gate.py','release-schema-transition-review.py'):
+                shutil.copyfile(pathlib.Path(__file__).with_name(name),stage/'deploy'/name)
+            target='a'*64;record={'targetRelease':target,'targetSchema':{'workspace':72,'messenger':11},'oldSchema':{'workspace':72,'messenger':10}}
+            raw=m.canonical(record);p=private/'approved-plan.json';p.write_bytes(raw);p.chmod(0o400)
+            with patch.object(m,'ROOT',root),patch.object(m,'PRIVATE',private),patch.object(m,'MARKER',root/'.schema-maintenance.transition'),patch.object(m,'docker',side_effect=AssertionError('unexpected Docker')),patch.object(m,'run',side_effect=AssertionError('unexpected command')):
+                with self.assertRaisesRegex(ValueError,'registered schema maintenance refused'):m.execute(stage,target,'b'*64,m.sha(raw))
             self.assertFalse((root/'.schema-maintenance.transition').exists())
     def test_workspace_topology_selects_exact_container_and_keeps_logical_anchor(self):
         stage=pathlib.Path('/opt/phara/.release.fixture');current='a'*64
