@@ -1,4 +1,4 @@
-import {setupUniversalDrag,type DragTarget} from "../universal-drag.js";
+import {setupUniversalDrag,placePendingDragNode,type DragTarget} from "../universal-drag.js";
 import {channelName,isUngrouped,moveCategory,moveChannel,type Category,type Channel,type Preferences} from "./model.js";
 type Snapshot={epoch:number;ready:boolean;prefs:Preferences;channels:readonly Channel[]};
 type Item={kind:"category"|"channel";id:string;epoch:number;version:number;layout:string;authority:string;committing:boolean;expanded:Set<string>;element:HTMLElement};
@@ -39,6 +39,27 @@ export function setupMessengerNavigationDrag(o:Options){
     if(edge){const y=edge==="before"?r.top:r.bottom;if(y<minY-1||y>maxY+1)return;return {left,top:Math.max(minY,Math.min(maxY-2,y-1)),width:right-left,height:2};}
     const top=Math.max(minY,r.top),bottom=Math.min(maxY,r.bottom);if(bottom<=top)return;return {left,top,width:right-left,height:bottom-top};
   }
+  function pendingNavigation(item:Item,d:Destination){
+    const s=o.snapshot();if(active!==item||!safe(item,s)||!s||!propose(s,item,d))return;
+    const section=(id:string)=>Array.from(o.categories.querySelectorAll<HTMLElement>(":scope > .messenger-category")).find(el=>el.dataset.categoryId===id);
+    const row=(id:string)=>Array.from(o.sidebar.querySelectorAll<HTMLElement>(".messenger-row[data-channel-id]")).find(el=>el.dataset.channelId===id);
+    const categoryFirst=(id:string)=>section(id)??Array.from(o.categories.children).find(el=>el instanceof HTMLElement&&el.dataset.group===id) as HTMLElement|undefined;
+    const nextCategory=(id:string)=>{const index=s.prefs.categories.findIndex(c=>c.id===id);return s.prefs.categories.slice(index+1).map(c=>categoryFirst(c.id)).find(Boolean);};
+    if(item.kind==="category"){
+      const wrap=item.element.parentElement;if(!wrap||wrap.parentElement!==o.categories)return;
+      const anchor=d.before?categoryFirst(d.before)??nextCategory(d.before):undefined;
+      return placePendingDragNode(wrap,o.categories,anchor??null);
+    }
+    let dest:HTMLElement|undefined,anchor:HTMLElement|undefined;
+    if(d.target==="direct"){dest=o.direct;anchor=d.before?row(d.before):undefined;}
+    else{const cat=s.prefs.categories.find(c=>c.id===d.target);if(!cat)return;
+      if(isUngrouped(cat)){dest=o.categories;anchor=d.before?row(d.before):nextCategory(cat.id);}
+      else{dest=section(cat.id);anchor=d.before?row(d.before):undefined;}}
+    if(!dest||anchor&&anchor.parentElement!==dest)return;
+    // Do not change data-group or handlers using the confirmed preferences.
+    // This inert pending row is visible but cannot act on a tentative group.
+    return placePendingDragNode(item.element,dest,anchor??null);
+  }
   function reset(){const source=active;active=undefined;source?.element.parentElement?.removeAttribute("data-messenger-drag-category");drag.reset();live.textContent="";}
   const drag=setupUniversalDrag<Item,Destination>({
     source(element){
@@ -53,7 +74,7 @@ export function setupMessengerNavigationDrag(o:Options){
       const s=o.snapshot();if(!safe(item,s)||!s||!hit||!o.sidebar.contains(hit))return;
       const make=(destination:Destination,element:HTMLElement,edge?:"before"|"after",expand?:()=>void):DragTarget<Destination>|undefined=>{
         if(!propose(s,item,destination))return;const rect=rectFor(element,edge);if(!rect)return;
-        return {value:destination,key:destination.target+":"+(destination.before??"end")+":"+(edge??"inside"),rect,kind:edge?"line":"container",expand};
+        return {value:destination,key:destination.target+":"+(destination.before??"end")+":"+(edge??"inside"),rect,kind:edge?"line":"container",expand,visual:()=>pendingNavigation(item,destination)};
       };
       const row=hit.closest<HTMLElement>(".messenger-row[data-channel-id]"),section=hit.closest<HTMLElement>(".messenger-category[data-category-id]"),head=hit.closest<HTMLElement>(".messenger-category-heading[data-category-head]");
       if(item.kind==="category"){
@@ -81,11 +102,12 @@ export function setupMessengerNavigationDrag(o:Options){
       }
     },
     onStart(item){active=item;if(item.kind==="category")item.element.parentElement?.setAttribute("data-messenger-drag-category","");},
+    onPending(item){item.element.parentElement?.removeAttribute("data-messenger-drag-category");},
     onSettled(item){
       item.element.parentElement?.removeAttribute("data-messenger-drag-category");
-      if(active!==item)return;active=undefined;o.render();
+      if(active!==item)return;const keepFocus=document.activeElement===document.body||item.element.contains(document.activeElement),categoriesScroll=o.categories.scrollTop,directScroll=o.direct.scrollTop;active=undefined;o.render();o.categories.scrollTop=categoriesScroll;o.direct.scrollTop=directScroll;
       const key=item.kind+":"+item.id;
-      Array.from(o.sidebar.querySelectorAll<HTMLElement>("[data-focus-key]")).find(control=>control.dataset.focusKey===key)?.focus({preventScroll:true});
+      if(keepFocus)Array.from(o.sidebar.querySelectorAll<HTMLElement>("[data-focus-key]")).find(control=>control.dataset.focusKey===key)?.focus({preventScroll:true});
     },
     async commit(item,destination){
       const s=o.snapshot();if(!safe(item,s)||!s)return false;const next=propose(s,item,destination);if(!next)return false;

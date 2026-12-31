@@ -1,4 +1,5 @@
-import type { Channel, Person, Preferences, Session } from "./model.js";
+import {sameChannelAuthority,validChannelAuthority,type Channel,type Person,type Preferences,type Session} from "./model.js";
+import {historyPage,sequence,UUID,type HistoryPage} from "./message-model.js";
 import {ATTACHMENT_CAPABILITY,IMAGE_CAPABILITY,MAX_ATTACHMENT_BYTES} from "./attachment-model.js";
 export class MessengerError extends Error {constructor(readonly status:number,readonly code:string,readonly retryAfterSeconds?:number){super(code);}}
 const base="/api/messenger/v1";
@@ -8,9 +9,40 @@ export type ChannelInput = Pick<Channel,"kind"|"visibility"|"name"|"description"
 export type ChannelEdit = Pick<Channel,"version"|"name"|"description"|"emoji">;
 // The gateway owns capability injection. Never forward a bearer or arbitrary route.
 export class MessengerAPI {
-  private bound?:Session;private bindingGeneration=0;
+  private bound?:Session;private bindingGeneration=0;private historyGeneration=0;
+  private historyMemory=new Map<string,{channel:Channel;tag:string;raw:string}>();
+  private static readonly historyTag=/^"phara-history-v1-[a-f0-9]{64}"$/;
+  private static readonly historyMaxBytes=2*1024*1024;
+  private static readonly historyMaxPages=8;
   constructor(private readonly request:typeof fetch=(...args)=>fetch(...args)){}
-  clear(){this.bound=undefined;this.bindingGeneration++;}
+  clear(){this.bound=undefined;this.bindingGeneration++;this.invalidateHistory();}
+  invalidateHistory(channelId?:string){this.historyGeneration++;for(const [key,value] of this.historyMemory)if(!channelId||value.channel.id===channelId)this.historyMemory.delete(key);}
+  pruneHistory(channels:readonly Channel[]){for(const value of [...this.historyMemory.values()]){const channel=channels.find(c=>c.id===value.channel.id);if(!channel||!sameChannelAuthority(channel,value.channel))this.invalidateHistory(value.channel.id);}}
+  async history(channel:Channel,before?:number,signal?:AbortSignal):Promise<HistoryPage>{
+    const bound=this.bound;if(!bound)throw new MessengerError(401,"messenger-session");
+    if(!UUID.test(channel.id)||!channel.member||!validChannelAuthority(channel)||before!==undefined&&!sequence(before,1))throw Error("invalid-history-request");
+    const binding=this.bindingGeneration,generation=this.historyGeneration,key=channel.id+":"+(before??0),entry=this.historyMemory.get(key);
+    const cached=entry&&sameChannelAuthority(channel,entry.channel)?entry:undefined;
+    if(entry&&!cached)this.historyMemory.delete(key);
+    const route=base+`/channels/${channel.id}/messages?${before===undefined?"":`before=${before}&`}limit=50`;
+    const headers=new Headers({Accept:"application/json","X-Phara-Account":accountId(bound.accountId)});if(cached)headers.set("If-None-Match",cached.tag);
+    const active=()=>!signal?.aborted&&binding===this.bindingGeneration&&generation===this.historyGeneration&&this.bound?.accountId===bound.accountId&&this.bound.serverScope===bound.serverScope;
+    const current=()=>{if(!active())throw new DOMException("Aborted","AbortError");};
+    const parse=(raw:string)=>{const page=historyPage(JSON.parse(raw),channel.id);if(page.messages.some(m=>m.threadRootId||before!==undefined&&m.messageSeq>=before))throw Error("invalid-history-page");return page;};
+    try{
+      const r=await this.request(route,{method:"GET",headers,credentials:"same-origin",cache:"no-store",redirect:"error",signal});current();
+      const tag=r.headers.get("ETag");
+      if(r.status===304){if(!cached||tag!==cached.tag||this.historyMemory.get(key)!==cached||r.headers.get("Cache-Control")!=="no-store")throw Error("invalid-history-validator");const page=parse(cached.raw);current();this.historyMemory.delete(key);this.historyMemory.set(key,cached);return page;}
+      if(!r.ok){let code="request";try{const error=await r.json();if(typeof error?.error==="string")code=error.error;}catch{}current();throw new MessengerError(r.status,code);}
+      if(r.status!==200)throw Error("invalid-history-status");
+      const raw=await r.text();current();const page=parse(raw);this.historyMemory.delete(key);
+      if(tag&&MessengerAPI.historyTag.test(tag)&&r.headers.get("Cache-Control")==="no-store"&&raw.length*2<=MessengerAPI.historyMaxBytes){
+        this.historyMemory.set(key,{channel:{...channel,peer:channel.peer?{...channel.peer}:undefined},tag,raw});
+        while(this.historyMemory.size>MessengerAPI.historyMaxPages||[...this.historyMemory.values()].reduce((sum,v)=>sum+v.raw.length*2,0)>MessengerAPI.historyMaxBytes)this.historyMemory.delete(this.historyMemory.keys().next().value!);
+      }
+      return page;
+    }catch(error){if(active()){if(error instanceof MessengerError&&error.status===401)this.invalidateHistory();else this.invalidateHistory(channel.id);}throw error;}
+  }
   requestJSON<T>(route:string,method="GET",body?:unknown,signal?:AbortSignal,channelVersion?:number):Promise<T>{return this.json<T>(route,method,body,signal,false,channelVersion); }
   private async json<T>(route:string,method="GET",body?:unknown,signal?:AbortSignal,session=false,channelVersion?:number):Promise<T>{
     if(!route.startsWith("/")||route.startsWith("//")||route.includes("\\")||route.includes("#"))throw new Error("Invalid messenger route");
@@ -48,6 +80,7 @@ export class MessengerAPI {
     accountId(s.accountId);
     if(typeof s.serverScope!=="string"||!s.serverScope)throw new MessengerError(401,"messenger-session");
     if(this.bound&&(this.bound.accountId!==s.accountId||this.bound.serverScope!==s.serverScope)){this.clear();throw new MessengerError(401,"messenger-session-changed");}
+    if(this.bound&&(this.bound.platformAdmin!==s.platformAdmin||JSON.stringify([...this.bound.capabilities].sort())!==JSON.stringify([...s.capabilities].sort())))this.invalidateHistory();
     this.bound=s;return s;
   }
   channels(signal?:AbortSignal){return this.requestJSON<{channels:Channel[]}>("/channels","GET",undefined,signal).then(r=>r.channels);}

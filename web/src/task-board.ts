@@ -1,6 +1,6 @@
 import {emojiText} from "./emoji-picker.js";
 import type { Card } from "./task-card.js";
-import {setupUniversalDrag,type DragTarget} from "./universal-drag.js";
+import {setupUniversalDrag,placePendingDragNode,type DragTarget} from "./universal-drag.js";
 
 export type BoardStatus = { id: number; name: string; completed: boolean; start?: boolean };
 export type BoardWorkflow = {
@@ -155,6 +155,12 @@ export function setupTaskBoard(
     const control=board.querySelector<HTMLButtonElement>(`[data-task-id="${id}"] > button`);
     (control??feedback).focus({preventScroll:true});
   }
+  function pendingCard(value:BoardDrag,column:HTMLElement,before?:ChildNode|null){
+    const row=board.querySelector<HTMLElement>(`[data-task-id="${value.card.id}"]`),list=column.querySelector<HTMLElement>(":scope > ul");
+    if(!row||!list||!board.contains(column)||dragging!==value||!writable)return;
+    const empty=list.querySelector<HTMLElement>(":scope > .task-board-empty");
+    return placePendingDragNode(row,list,before??empty??null,()=>{const was=empty?.hidden;if(empty)empty.hidden=true;return ()=>{if(empty&&was!==undefined)empty.hidden=was;};});
+  }
   function resetDrag(){dragging=undefined;pending=false;drag.reset();}
   const live=document.createElement("div");live.dataset.universalDragLive="";live.setAttribute("role","status");live.setAttribute("aria-live","polite");board.insertAdjacentElement("afterend",live);
   const drag=setupUniversalDrag<BoardDrag,Target>({
@@ -169,27 +175,27 @@ export function setupTaskBoard(
       if(busy||board.hidden||!canStart())return;
       const column=hit?.closest<HTMLElement>(".task-board-column");if(!column||!board.contains(column))return;
       const status=Number(column.dataset.statusId);
-      if(status===value.card.statusId){const row=rankTargetRow(column,hit,p),anchor=row&&cards.get(Number(row.dataset.taskId));if(!row||!anchor)return;const r=row.getBoundingClientRect(),side=p.y<r.top+r.height/2?"before":"after",command=rankCommand(value,anchor,side);if(!command)return;value.reorder=true;const b=board.getBoundingClientRect(),left=Math.max(0,r.left,b.left),right=Math.min(innerWidth,r.right,b.right),y=side==="before"?r.top:r.bottom;if(right<=left||y<Math.max(0,b.top)||y>Math.min(innerHeight,b.bottom))return;return {value:{rank:command},key:"rank:"+anchor.id+":"+side,rect:{left,top:y-1,width:right-left,height:2},kind:"line"};}
+      if(status===value.card.statusId){const row=rankTargetRow(column,hit,p),anchor=row&&cards.get(Number(row.dataset.taskId));if(!row||!anchor)return;const r=row.getBoundingClientRect(),side=p.y<r.top+r.height/2?"before":"after",command=rankCommand(value,anchor,side);if(!command)return;value.reorder=true;const b=board.getBoundingClientRect(),left=Math.max(0,r.left,b.left),right=Math.min(innerWidth,r.right,b.right),y=side==="before"?r.top:r.bottom;if(right<=left||y<Math.max(0,b.top)||y>Math.min(innerHeight,b.bottom))return;return {value:{rank:command},key:"rank:"+anchor.id+":"+side,rect:{left,top:y-1,width:right-left,height:2},kind:"line",visual:()=>pendingCard(value,column,side==="before"?row:row.nextSibling)};}
       if(!allowed(value.card,status)){value.forbidden=status!==value.card.statusId;return;}
       // A precise cross-status insertion exists only on card edge/gap, with
       // complete validated boards and a current allowed workflow. Card center
       // and empty column remain the existing ordinary status container.
       const row=rankTargetRow(column,hit,p),anchor=row&&cards.get(Number(row.dataset.taskId));
-      if(row&&anchor){const r=row.getBoundingClientRect(),side=p.y-r.top<r.height*.25?"before":r.bottom-p.y<r.height*.25?"after":undefined,command=side&&crossRankCommand(value,anchor,side);if(command){const b=board.getBoundingClientRect(),left=Math.max(0,r.left,b.left),right=Math.min(innerWidth,r.right,b.right),y=side==="before"?r.top:r.bottom;if(right>left&&y>=Math.max(0,b.top)&&y<=Math.min(innerHeight,b.bottom)){value.reorder=true;return {value:{crossRank:command},key:"cross-rank:"+anchor.id+":"+side,rect:{left,top:y-1,width:right-left,height:2},kind:"line"};}}}
+      if(row&&anchor){const r=row.getBoundingClientRect(),side=p.y-r.top<r.height*.25?"before":r.bottom-p.y<r.height*.25?"after":undefined,command=side&&crossRankCommand(value,anchor,side);if(command){const b=board.getBoundingClientRect(),left=Math.max(0,r.left,b.left),right=Math.min(innerWidth,r.right,b.right),y=side==="before"?r.top:r.bottom;if(right>left&&y>=Math.max(0,b.top)&&y<=Math.min(innerHeight,b.bottom)){value.reorder=true;return {value:{crossRank:command},key:"cross-rank:"+anchor.id+":"+side,rect:{left,top:y-1,width:right-left,height:2},kind:"line",visual:()=>pendingCard(value,column,side==="before"?row:row.nextSibling)};}}}
       // Task order is server-assigned by task number; this is a status container
       // rather than a claimed insertion position.
       const r=column.getBoundingClientRect(),b=board.getBoundingClientRect();
       const left=Math.max(0,r.left,b.left),top=Math.max(0,r.top,b.top),right=Math.min(innerWidth,r.right,b.right),bottom=Math.min(innerHeight,r.bottom,b.bottom);
       if(right<=left||bottom<=top)return;
-      return {value:{status},key:String(status),rect:{left,top,width:right-left,height:bottom-top},kind:"container"};
+      return {value:{status},key:String(status),rect:{left,top,width:right-left,height:bottom-top},kind:"container",visual:()=>pendingCard(value,column)};
     },
     onStart(value){dragging=value;},
     onSettled(value,outcome){
       if(dragging!==value)return;
-      dragging=undefined;const refresh=pending;pending=false;
+      const keepFocus=document.activeElement===document.body||board.querySelector(`[data-task-id="${value.card.id}"]`)?.contains(document.activeElement);dragging=undefined;const refresh=pending;pending=false;
       if(refresh)flushRender();
       if(outcome==="invalid"&&value.forbidden)showMessage(forbiddenMove);
-      if(cards.has(value.card.id))focusCard(value.card.id);
+      if(keepFocus&&cards.has(value.card.id))focusCard(value.card.id);
     },
     commit:async(value,target)=>{
       if("rank" in target)return commitRank(value,target.rank);if("crossRank" in target)return commitCrossRank(value,target.crossRank);const status=target.status;

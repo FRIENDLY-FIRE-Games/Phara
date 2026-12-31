@@ -407,7 +407,7 @@ func (s *Service) listTasks(w http.ResponseWriter, r *http.Request) {
 		taskError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, result)
+	respondAuthorizedTaskPage(w, r, account.ID, spaceID, result.Role, result)
 }
 
 func (s *Service) configureTaskSpace(w http.ResponseWriter, r *http.Request) {

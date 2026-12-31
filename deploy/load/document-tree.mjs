@@ -70,8 +70,13 @@ try{
  await a.page.mouse.down();await a.page.mouse.move(dragTarget.x+dragTarget.width/2,dragTarget.y+dragTarget.height/2,{steps:10});
  await a.page.locator('[data-drag-preview]').waitFor();await a.page.locator('[data-drag-indicator="container"]').waitFor();
  assert.equal((await request(a,path(created))).at(-1).parentId,originalParent,"server hierarchy unchanged before release");
+ // The drop now places the real row immediately. That visual state is not a persistence ACK.
+ const moveAck=a.page.waitForResponse(r=>r.url()===origin+tree+"/move"&&r.request().method()==="PUT");
  await a.page.mouse.up();
  await a.page.waitForFunction(({target,id})=>Boolean(document.querySelector(`li[data-tree-kind="document"][data-tree-id="${target}"] li[data-tree-kind="document"][data-tree-id="${id}"]`)),{target:d2.id,id:created.id});
+ const moveResponse=await moveAck;assert.ok(moveResponse.ok(),await moveResponse.text());
+ assert.equal((await moveResponse.json()).parentId,d2.id);
+ await a.page.waitForFunction(()=>!document.querySelector("[data-drag-committing]"));
  assert.equal((await request(a,path(created))).at(-1).parentId,d2.id);
  await row(a.page,created).hover();await row(a.page,created).locator(".tree-more").click();
  await a.page.getByRole("button",{name:"Переместить…",exact:true}).click();

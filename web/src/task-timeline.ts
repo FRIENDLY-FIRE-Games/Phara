@@ -1,6 +1,6 @@
 import {emojiText} from "./emoji-picker.js";
 import type { Request } from "./library.js";
-import { setupUniversalDrag } from "./universal-drag.js";
+import { setupUniversalDrag, placePendingDragGeometry } from "./universal-drag.js";
 import { taskTypeIcon } from "./task-presentation.js";
 import type { TaskKind } from "./task-hierarchy.js";
 
@@ -105,7 +105,7 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
   const maxDay = () => origin + config().days - 1;
   const width = () => config().days * config().unit;
   const currentTask = (id: number) => tasks.find(task => task.id === id);
-  type ScheduledMove = {task: TimelineTask; track: HTMLElement; initialX: number; initialTrackX: number; original: Range; scope: TimelineScope; unit: number; origin: number; committing?:boolean};
+  type ScheduledMove = {task: TimelineTask; bar: HTMLElement; track: HTMLElement; initialX: number; initialTrackX: number; original: Range; scope: TimelineScope; unit: number; origin: number; committing?:boolean};
   let scheduledActive=false;
   const moveLive=el("span");moveLive.dataset.universalDragLive="";moveLive.setAttribute("role","status");moveLive.setAttribute("aria-live","polite");root.append(moveLive);
   const scheduledMove = setupUniversalDrag<ScheduledMove,Range>({
@@ -114,7 +114,7 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
       const bar=handle?.closest<HTMLElement>(".timeline-bar"),track=bar?.closest<HTMLElement>(".timeline-track");
       const task=bar&&currentTask(Number(bar.dataset.taskId)),original=task&&timelineRange(task);
       if(!handle||!bar||!track||!task||!original||!scope||root.hidden||!root.contains(bar)||!canEdit(task)||drag) return;
-      return {element:bar,label:task.number+" "+task.title,value:{task,track,initialX:point.x,initialTrackX:track.getBoundingClientRect().left,original,scope,unit:config().unit,origin}};
+      return {element:bar,label:task.number+" "+task.title,value:{task,bar,track,initialX:point.x,initialTrackX:track.getBoundingClientRect().left,original,scope,unit:config().unit,origin}};
     },
     target(value,point,hit) {
       const {task,track,original}=value;
@@ -129,7 +129,7 @@ export function setupTaskTimeline(api: Request, openTask: (id: number) => void, 
       const start=Math.max(left,t.left+xDate(range.start)),end=Math.min(right,t.left+xDate(range.end+1));
       const barTop=Math.max(top,t.top+8),barBottom=Math.min(bottom,t.top+34);
       if(end<=start||barBottom<=barTop) return;
-      return {value:range,key:`range:${range.start}:${range.end}`,kind:"container",rect:{left:start,top:barTop,width:end-start,height:barBottom-barTop}};
+      return {value:range,key:`range:${range.start}:${range.end}`,kind:"container",rect:{left:start,top:barTop,width:end-start,height:barBottom-barTop},visual:()=>placePendingDragGeometry(value.bar,`${clamp(xDate(range.start),0,width())}px`,`${Math.max(3,clamp(xDate(range.end+1),0,width())-clamp(xDate(range.start),0,width()))}px`)};
     },
     commit(value,range) {
       if(!scope||scope.route!==value.scope.route||scope.search!==value.scope.search||currentTask(value.task.id)?.version!==value.task.version||!canEdit(value.task))return false;
