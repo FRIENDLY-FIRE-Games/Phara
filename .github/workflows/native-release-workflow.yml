@@ -44,7 +44,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs clients/release/native-rehearsal-policy.test.cjs clients/release/mirror-assets.test.cjs clients/desktop/fixture-windows-trust.test.cjs && bash clients/release/publish.test.sh
+      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs clients/release/native-rehearsal-policy.test.cjs clients/release/mirror-assets.test.cjs clients/desktop/fixture-windows-trust.test.cjs && bash clients/release/publish.test.sh && python3 -B clients/release/test-native-publish-provenance.py
   prepare:
     if: >-
       github.repository == 'FRIENDLY-FIRE-Games/Phara' && (
@@ -59,6 +59,7 @@ jobs:
     outputs:
       sha: ${{ steps.version.outputs.sha }}
       build: ${{ steps.version.outputs.build }}
+      build_attempt: ${{ steps.version.outputs.build_attempt }}
       version: ${{ steps.version.outputs.version }}
       bundled_ui: ${{ steps.version.outputs.bundled_ui }}
       expected_cert: ${{ steps.version.outputs.expected_cert }}
@@ -116,7 +117,7 @@ jobs:
           else
             EXPECTED_CERT=
           fi
-          printf 'sha=%s\nbuild=%s\nversion=1.0.%s\nbundled_ui=%s\nexpected_cert=%s\nacceptance=%s\nrelease_public_key=%s\n' "$RELEASE_SHA" "$build" "$build" "$BUNDLED_UI" "$EXPECTED_CERT" "$acceptance" "$PHARA_RELEASE_PUBLIC_KEY" >> "$GITHUB_OUTPUT"
+          printf 'sha=%s\nbuild=%s\nbuild_attempt=%s\nversion=1.0.%s\nbundled_ui=%s\nexpected_cert=%s\nacceptance=%s\nrelease_public_key=%s\n' "$RELEASE_SHA" "$build" "$GITHUB_RUN_ATTEMPT" "$build" "$BUNDLED_UI" "$EXPECTED_CERT" "$acceptance" "$PHARA_RELEASE_PUBLIC_KEY" >> "$GITHUB_OUTPUT"
       - id: gate
         name: Build native clients unless the deployed change is provably server-only
         shell: bash
@@ -152,11 +153,16 @@ jobs:
     if: ${{ needs.prepare.outputs.release_required == 'true' }}
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      installer_sha: ${{ steps.installer.outputs.installer_sha }}
+      build_attempt: ${{ steps.installer.outputs.build_attempt }}
       artifact_name: phara-windows-${{ github.run_attempt }}
     runs-on: windows-2025
     timeout-minutes: 30
     env:
       PHARA_VERSION: ${{ needs.prepare.outputs.version }}
+      PREPARE_ATTEMPT: ${{ needs.prepare.outputs.build_attempt }}
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
       PHARA_BUNDLED_UI: ${{ needs.prepare.outputs.bundled_ui }}
       PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
     steps:
@@ -167,8 +173,10 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
-      - shell: pwsh
+      - id: installer
+        shell: pwsh
         run: |
+          if ($env:PREPARE_ATTEMPT -ne $env:GITHUB_RUN_ATTEMPT -or (git rev-parse HEAD) -ne $env:RELEASE_SHA) { throw 'Build requires original prepare attempt and exact checkout; rerun all producer jobs' }
           if ($env:PHARA_BUNDLED_UI -eq '1') {
             npm --prefix web ci --ignore-scripts --no-audit --no-fund
             if ($LASTEXITCODE -ne 0) { throw 'web dependency install failed' }
@@ -193,7 +201,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
           node clients/desktop/verify-native-ui-package.cjs clients/desktop/dist/win-unpacked/resources/app.asar
           if ($LASTEXITCODE -ne 0) { throw 'packaged native UI verification failed' }
-          Get-Item clients/desktop/dist/Phara-Setup.exe
+          $installer = Get-Item -LiteralPath clients/desktop/dist/Phara-Setup.exe
+          if ($installer.LinkType -or $installer.Length -le 0 -or $installer.Length -gt 536870912) { throw 'Invalid installer file' }
+          "installer_sha=$((Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "build_attempt=$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
       - name: Install exact rehearsal Windows package on disposable hosted runner
         if: needs.prepare.outputs.acceptance == 'true'
         timeout-minutes: 8
@@ -243,12 +254,14 @@ jobs:
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
       artifact_name: phara-android-unsigned-${{ github.run_attempt }}
       apk_sha: ${{ steps.unsigned.outputs.apk_sha }}
+      build_attempt: ${{ steps.unsigned.outputs.build_attempt }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
       PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
       PHARA_ANDROID_UNSIGNED: '1'
+      PREPARE_ATTEMPT: ${{ needs.prepare.outputs.build_attempt }}
       PHARA_BUNDLED_UI: ${{ needs.prepare.outputs.bundled_ui }}
       RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
     steps:
@@ -261,6 +274,7 @@ jobs:
         run: |
           set -euo pipefail
           test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
@@ -297,7 +311,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
           if [[ "$PHARA_BUNDLED_UI" == 1 ]]; then cmp <(unzip -p "$apk" assets/native-ui/manifest.json) clients/android/app/build/generated/pharaNativeAssets/native-ui/manifest.json; fi
           install -m 0600 "$apk" "$RUNNER_TEMP/Phara-unsigned.apk"
-          printf 'apk_sha=%s\n' "$(sha256sum "$RUNNER_TEMP/Phara-unsigned.apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          printf 'apk_sha=%s\nbuild_attempt=%s\n' "$(sha256sum "$RUNNER_TEMP/Phara-unsigned.apk" | cut -d' ' -f1)" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -316,6 +330,10 @@ jobs:
       artifact_name: phara-android-${{ github.run_attempt }}
       apk_sha: ${{ steps.signed.outputs.apk_sha || steps.rehearsal_signed.outputs.apk_sha }}
       cert_sha: ${{ steps.signed.outputs.cert_sha || steps.rehearsal_signed.outputs.cert_sha }}
+      build_attempt: ${{ steps.signer.outputs.build_attempt }}
+      unsigned_sha: ${{ steps.signer.outputs.unsigned_sha }}
+      unsigned_id: ${{ steps.signer.outputs.unsigned_id }}
+      unsigned_digest: ${{ steps.signer.outputs.unsigned_digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -330,10 +348,13 @@ jobs:
     steps:
       # No source checkout, build tool dependency execution, or cache restoration
       # in the production signer. Install the official pinned SDK before keys exist.
-      - name: Prepare signer and verify exact unsigned artifact
+      - id: signer
+        name: Prepare signer and verify exact unsigned artifact
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.build_attempt }}
+          UNSIGNED_ATTEMPT: ${{ needs.android-build.outputs.build_attempt }}
           ARTIFACT_ID: ${{ needs.android-build.outputs.artifact_id }}
           ARTIFACT_DIGEST: ${{ needs.android-build.outputs.artifact_digest }}
           ARTIFACT_NAME: ${{ needs.android-build.outputs.artifact_name }}
@@ -348,6 +369,8 @@ jobs:
           else
             test -z "$EXPECTED_CERT"
           fi
+          test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+          test "$UNSIGNED_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
           test "$ARTIFACT_NAME" = "phara-android-unsigned-$GITHUB_RUN_ATTEMPT"
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg name "$ARTIFACT_NAME" --arg digest "sha256:$ARTIFACT_DIGEST" --arg sha "$RELEASE_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" '.name == $name and .digest == $digest and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 536870912 and .workflow_run.id == $run and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "main" and .workflow_run.head_sha == $sha' >/dev/null
@@ -384,6 +407,7 @@ jobs:
           "$tools/aapt" dump badging "$APK" | grep -F "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
           "$tools/zipalign" -c -P 16 4 "$APK"
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA"
+          printf 'build_attempt=%s\nunsigned_sha=%s\nunsigned_id=%s\nunsigned_digest=%s\n' "$GITHUB_RUN_ATTEMPT" "$APK_SHA" "$ARTIFACT_ID" "$ARTIFACT_DIGEST" >> "$GITHUB_OUTPUT"
       - id: signed
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.rehearsal == true) }}
         name: Sign verified APK using stable protected identity
@@ -543,7 +567,7 @@ jobs:
   publish:
     if: ${{ needs.prepare.outputs.release_required == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.rehearsal == true) }}
     environment: production-release-publish
-    needs: [prepare, windows, android-sign]
+    needs: [prepare, windows, android-build, android-sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -558,30 +582,50 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ${{ needs.windows.outputs.artifact_name }}
-          path: release
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: ${{ needs.android-sign.outputs.artifact_name }}
-          path: release
-      - name: Verify the exact protected Android signer output
+      - name: Authenticate exact original producer attempt and signed release bytes
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          ARTIFACT_ID: ${{ needs.android-sign.outputs.artifact_id }}
-          ARTIFACT_DIGEST: ${{ needs.android-sign.outputs.artifact_digest }}
-          ARTIFACT_NAME: ${{ needs.android-sign.outputs.artifact_name }}
-          APK_SHA: ${{ needs.android-sign.outputs.apk_sha }}
+          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.build_attempt }}
+          WINDOWS_ATTEMPT: ${{ needs.windows.outputs.build_attempt }}
+          UNSIGNED_ATTEMPT: ${{ needs.android-build.outputs.build_attempt }}
+          ANDROID_ATTEMPT: ${{ needs.android-sign.outputs.build_attempt }}
+          WINDOWS_ARTIFACT_ID: ${{ needs.windows.outputs.artifact_id }}
+          WINDOWS_ARTIFACT_DIGEST: ${{ needs.windows.outputs.artifact_digest }}
+          WINDOWS_ARTIFACT_NAME: ${{ needs.windows.outputs.artifact_name }}
+          WINDOWS_FILE_SHA: ${{ needs.windows.outputs.installer_sha }}
+          UNSIGNED_ARTIFACT_ID: ${{ needs.android-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.android-build.outputs.artifact_digest }}
+          UNSIGNED_ARTIFACT_NAME: ${{ needs.android-build.outputs.artifact_name }}
+          UNSIGNED_FILE_SHA: ${{ needs.android-build.outputs.apk_sha }}
+          SIGNED_UNSIGNED_SHA: ${{ needs.android-sign.outputs.unsigned_sha }}
+          SIGNED_UNSIGNED_ID: ${{ needs.android-sign.outputs.unsigned_id }}
+          SIGNED_UNSIGNED_DIGEST: ${{ needs.android-sign.outputs.unsigned_digest }}
+          ANDROID_ARTIFACT_ID: ${{ needs.android-sign.outputs.artifact_id }}
+          ANDROID_ARTIFACT_DIGEST: ${{ needs.android-sign.outputs.artifact_digest }}
+          ANDROID_ARTIFACT_NAME: ${{ needs.android-sign.outputs.artifact_name }}
+          ANDROID_FILE_SHA: ${{ needs.android-sign.outputs.apk_sha }}
+          ANDROID_CERT_SHA: ${{ needs.android-sign.outputs.cert_sha }}
+          CURRENT_CERT_SHA: ${{ vars.PHARA_ANDROID_CERT_PUBLIC_SHA256 }}
+          PREPARE_CERT_SHA: ${{ needs.prepare.outputs.expected_cert }}
         run: |
           set -euo pipefail
-          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ && "$APK_SHA" =~ ^[a-f0-9]{64}$ ]]
-          test "$ARTIFACT_NAME" = "phara-android-$GITHUB_RUN_ATTEMPT"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg name "$ARTIFACT_NAME" --arg digest "sha256:$ARTIFACT_DIGEST" --arg sha "$RELEASE_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" '.name == $name and .digest == $digest and .expired == false and .workflow_run.id == $run and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "main" and .workflow_run.head_sha == $sha' >/dev/null
-          test -f release/Phara.apk
-          test ! -L release/Phara.apk
-          echo "$APK_SHA  release/Phara.apk" | sha256sum --check
+          [[ "$PREPARE_ATTEMPT" =~ ^[1-9][0-9]?$ && "$WINDOWS_ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$UNSIGNED_ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ANDROID_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          [[ "$PHARA_VERSION" =~ ^1[.]0[.][1-9][0-9]{0,9}$ ]]
+          umask 077
+          proof=$(mktemp -d "$RUNNER_TEMP/native-publish-proof.XXXXXXXX")
+          gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" > "$proof/main.json"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/tags/v$PHARA_VERSION" > "$proof/tag.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$PREPARE_ATTEMPT" > "$proof/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$PREPARE_ATTEMPT/jobs?per_page=100" > "$proof/jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$WINDOWS_ARTIFACT_ID" > "$proof/WINDOWS.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$UNSIGNED_ARTIFACT_ID" > "$proof/UNSIGNED.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ANDROID_ARTIFACT_ID" > "$proof/ANDROID.json"
+          python3 -B clients/release/native-publish-provenance.py "$proof" --verify-metadata
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$WINDOWS_ARTIFACT_ID/zip" > "$proof/WINDOWS.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ANDROID_ARTIFACT_ID/zip" > "$proof/ANDROID.zip"
+          python3 -B clients/release/native-publish-provenance.py "$proof" release
       - name: Sign release manifest and publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

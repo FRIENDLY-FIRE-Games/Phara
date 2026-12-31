@@ -4,7 +4,7 @@ export type VoiceSocialScope=VoiceSocialIdentity&{sessionId:string;clientId:stri
 export type VoiceSocialParticipant={participantId:string;accountId:number;connected:boolean;muted?:boolean;deafened?:boolean};
 export type VoiceSocialPreferences={version:number;ringEnabled:boolean;doNotDisturb:boolean;ignoredAccountIds:number[]};
 export type VoiceReaction={type:"voice.reaction";channelId:string;participantId:string;accountId:number;emoji:string;sequence:number;expiresAt:number};
-export type VoiceRing={type:"voice.ring";channelId:string;participantId:string;accountId:number;sequence:number;expiresAt:number;ringId:string};
+export type VoiceRing={type:"voice.ring";channelId:string;participantId:string;accountId:number;sequence:number;expiresAt:number;ringId:string;policyVersion:number};
 export type VoiceSocialEvent=VoiceReaction|VoiceRing;
 export const MAX_SEQUENCE=Number.MAX_SAFE_INTEGER;
 export const uuid=(v:unknown):v is string=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -38,7 +38,7 @@ export function decodeEvent(raw:unknown,scope:VoiceSocialScope,participants:Read
   // Server's absolute expiry is authoritative; cap remaining display time if local clock lags.
   const base={channelId:scope.channelId,participantId:v.participantId,accountId:v.accountId,sequence:v.sequence};
   if(v.type==="voice.reaction"&&validVoiceEmoji(v.emoji))return {...base,type:v.type,emoji:v.emoji,expiresAt:Math.min(expiry,now+1000)};
-  if(v.type==="voice.ring"&&v.accountId!==scope.accountId&&uuid(v.ringId))return {...base,type:v.type,ringId:v.ringId,expiresAt:Math.min(expiry,now+5000)};
+  if(v.type==="voice.ring"&&v.accountId!==scope.accountId&&uuid(v.ringId)&&integer(v.policyVersion,0))return {...base,type:v.type,ringId:v.ringId,policyVersion:v.policyVersion,expiresAt:Math.min(expiry,now+5000)};
 }
 export type TimerPort={now:()=>number;set:(fn:()=>void,delay:number)=>unknown;clear:(id:unknown)=>void};
 /** One current overlay per participant. No replay or persisted state. Separate room/private sequences. */

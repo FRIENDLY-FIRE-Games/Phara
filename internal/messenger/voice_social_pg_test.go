@@ -322,7 +322,7 @@ func TestM007VoiceSocialHTTPAndWebSocket(t *testing.T) {
 		t.Fatal("ring response")
 	}
 	ring := event(fb, "voice.ring")
-	if ring.RingID != ringID || ring.ParticipantID != a.view.ParticipantID {
+	if ring.RingID != ringID || ring.ParticipantID != a.view.ParticipantID || ring.PolicyVersion == nil || *ring.PolicyVersion != 0 {
 		t.Fatal("wrong target event", ring)
 	}
 	none(fa)
@@ -346,6 +346,33 @@ func TestM007VoiceSocialHTTPAndWebSocket(t *testing.T) {
 		t.Fatal("private DND leaked in response")
 	}
 	none(fb)
+	// A previously admitted revision must never become eligible after DND off.
+	call("PUT", "/voice/preferences", b, map[string]any{"version": 1, "ringEnabled": true, "doNotDisturb": false, "ignoredAccountIds": []int64{}}, 200)
+	writes := 0
+	write := func(time.Time) error { writes++; return nil }
+	if err = store.deliverVoiceRing(ctx, b.cap.Subject, a.cap.Subject, 0, time.Now().Add(time.Second), write); err != nil || writes != 0 {
+		t.Fatal("stale pre-DND reservation delivered", err, writes)
+	}
+	// A concurrent recipient update owns the existing transaction lock; an
+	// optional notification must drop rather than wait or write behind it.
+	lockedTx, lockErr := db.Begin(ctx)
+	if lockErr != nil {
+		t.Fatal(lockErr)
+	}
+	if lockErr = lockVoiceSocialAccount(ctx, lockedTx, b.cap.Subject); lockErr != nil {
+		_ = lockedTx.Rollback(ctx)
+		t.Fatal(lockErr)
+	}
+	if err = store.deliverVoiceRing(ctx, b.cap.Subject, a.cap.Subject, 2, time.Now().Add(time.Second), write); err != nil || writes != 0 {
+		_ = lockedTx.Rollback(ctx)
+		t.Fatal("ring leaked while policy update owns lock", err, writes)
+	}
+	if lockErr = lockedTx.Rollback(ctx); lockErr != nil {
+		t.Fatal(lockErr)
+	}
+	if err = store.deliverVoiceRing(ctx, b.cap.Subject, a.cap.Subject, 2, time.Now().Add(time.Second), write); err != nil || writes != 1 {
+		t.Fatal("current reservation not delivered", err, writes)
+	}
 	if err = store.ChangeMember(ctx, 1, room.ID, 2, false); err != nil {
 		t.Fatal(err)
 	}

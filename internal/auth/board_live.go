@@ -19,8 +19,24 @@ import (
 func (s *Service) boardLiveHandler(enabled bool, board visualboard.Board, hub *visualboard.Collaboration) http.Handler {
 	return s.boardLiveHandlerWithAuthority(enabled, board, hub, nil)
 }
+// The ordinary M071 live route and session capability must grant the same
+// bounded leaf operation set. There is deliberately no separate schema or
+// permission grant: every operation still uses current runtime authority,
+// per-space policy, human member Edit permission, lease and exact CAS.
+type boardLeafFeatures struct {
+	ChildCreate, Reparent, Group, Ungroup, Inverse bool
+}
+
+func ordinaryBoardLeafFeatures(liveReady bool) boardLeafFeatures {
+	if !liveReady {
+		return boardLeafFeatures{}
+	}
+	return boardLeafFeatures{ChildCreate: true, Reparent: true, Group: true, Ungroup: true, Inverse: true}
+}
+
 func (s *Service) boardLiveHandlerWithAuthority(enabled bool, board visualboard.Board, hub *visualboard.Collaboration, authority *visualboard.RuntimeAuthority) http.Handler {
-	return visualboard.NewDraftLiveHTTP(visualboard.LiveHTTPConfig{Enabled: enabled, ReportHead: authority != nil, AllowRootCreate: authority != nil, AllowRootLabel: authority != nil, AllowRootDelete: authority != nil, AllowConnectorCreate: authority != nil, AllowConnectorMutation: authority != nil, AllowConnectorReanchor: authority != nil, AllowChildCreate: false, AllowLeafReparent: false, AllowLeafGroup: false, AllowLeafUngroup: false, AllowLeafInverse: false, Origin: s.origin, Board: board, Hub: hub, Now: s.now,
+	leaf := ordinaryBoardLeafFeatures(enabled && authority != nil)
+	return visualboard.NewDraftLiveHTTP(visualboard.LiveHTTPConfig{Enabled: enabled, ReportHead: authority != nil, AllowRootCreate: authority != nil, AllowRootLabel: authority != nil, AllowRootDelete: authority != nil, AllowConnectorCreate: authority != nil, AllowConnectorMutation: authority != nil, AllowConnectorReanchor: authority != nil, AllowChildCreate: leaf.ChildCreate, AllowLeafReparent: leaf.Reparent, AllowLeafGroup: leaf.Group, AllowLeafUngroup: leaf.Ungroup, AllowLeafInverse: leaf.Inverse, Origin: s.origin, Board: board, Hub: hub, Now: s.now,
 		Authorize: func(w http.ResponseWriter, r *http.Request) (visualboard.LiveIdentity, bool) {
 			account, ok := s.requireAccount(w, r)
 			if !ok {

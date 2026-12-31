@@ -32,6 +32,7 @@ type VoiceSocialEvent struct {
 	ExpiresAt     time.Time `json:"expiresAt"`
 	Emoji         string    `json:"emoji,omitempty"`
 	RingID        string    `json:"ringId,omitempty"`
+	PolicyVersion *int64    `json:"policyVersion,omitempty"`
 }
 type socialEnvelope struct {
 	event          VoiceSocialEvent
@@ -294,11 +295,11 @@ func (h *VoiceSocialHub) reaction(source socialParticipant, requestID string, cl
 	}
 	return nil
 }
-func (h *VoiceSocialHub) ring(source, target socialParticipant, requestID string, expires, now time.Time) {
+func (h *VoiceSocialHub) ring(source, target socialParticipant, requestID string, policyVersion int64, expires, now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	sub := h.subs[target.id]
-	if sub == nil || sub.member != target || source.channel != target.channel || !expires.After(now) {
+	if sub == nil || sub.member != target || source.channel != target.channel || !expires.After(now) || policyVersion < 0 || policyVersion > socialMaxSequence {
 		return
 	}
 	if sub.ringSequence >= socialMaxSequence {
@@ -306,7 +307,7 @@ func (h *VoiceSocialHub) ring(source, target socialParticipant, requestID string
 	}
 	sub.ringSequence++
 	// A targeted ring must not create visible gaps in the room emoji sequence.
-	enqueueSocial(sub, socialEnvelope{source: source, target: target, event: VoiceSocialEvent{Type: "voice.ring", ChannelID: source.channel, ParticipantID: source.participant, AccountID: source.account, Sequence: sub.ringSequence, ExpiresAt: expires.UTC(), RingID: requestID}})
+	enqueueSocial(sub, socialEnvelope{source: source, target: target, event: VoiceSocialEvent{Type: "voice.ring", ChannelID: source.channel, ParticipantID: source.participant, AccountID: source.account, Sequence: sub.ringSequence, ExpiresAt: expires.UTC(), RingID: requestID, PolicyVersion: &policyVersion}})
 }
 func (h *VoiceSocialHub) deliverable(sub *voiceSocialSubscription, event socialEnvelope, now time.Time) bool {
 	h.mu.Lock()
@@ -320,7 +321,7 @@ func (h *VoiceSocialHub) deliverable(sub *voiceSocialSubscription, event socialE
 	}
 	switch event.event.Type {
 	case "voice.ring":
-		return event.target == sub.member
+		return event.target == sub.member && event.event.PolicyVersion != nil
 	case "voice.reaction":
 		return r.latest[event.source.id] == event.event.Sequence
 	default:

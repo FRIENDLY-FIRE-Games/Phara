@@ -107,13 +107,13 @@ func (x voiceSocialServer) ring(w http.ResponseWriter, r *http.Request) {
 		voiceSocialError(w, err, "30")
 		return
 	}
-	emit, expires, err := x.server.Store.reserveVoiceRing(r.Context(), source, target, input.RequestID)
+	emit, expires, policyVersion, err := x.server.Store.reserveVoiceRing(r.Context(), source, target, input.RequestID)
 	if err != nil {
 		voiceSocialError(w, err, "30")
 		return
 	}
 	if emit {
-		x.hub.ring(source, target, input.RequestID, expires, x.server.now())
+		x.hub.ring(source, target, input.RequestID, policyVersion, expires, x.server.now())
 	}
 	// Suppressed, duplicate and accepted requests have the identical response.
 	// Do not reveal recipient's private DND/ignore state or whether sound played.
@@ -273,10 +273,22 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if envelope.event.Type == "voice.ring" {
-				p, e := s.Store.VoiceSocialPreferences(ctx, member.account)
-				if e != nil || !p.permits(source.account) {
+				if envelope.event.PolicyVersion == nil {
 					continue
 				}
+				err = s.Store.deliverVoiceRing(ctx, member.account, source.account, *envelope.event.PolicyVersion, envelope.event.ExpiresAt, func(deadline time.Time) error {
+					if !x.hub.deliverable(sub, envelope, s.now()) || ctx.Err() != nil {
+						return nil
+					}
+					if e := conn.SetWriteDeadline(deadline); e != nil {
+						return e
+					}
+					return conn.WriteJSON(envelope.event)
+				})
+				if err != nil {
+					return
+				}
+				continue
 			}
 			if !x.hub.deliverable(sub, envelope, s.now()) {
 				continue

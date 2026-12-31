@@ -133,12 +133,12 @@ func TestVoiceSocialTransientLatestAndNoReplay(t *testing.T) {
 		t.Fatal("room replay on reconnect", e)
 	}
 	ring := platform.RandomID()
-	h.ring(a, b, ring, now.Add(voiceRingTTL), now)
+	h.ring(a, b, ring, 0, now.Add(voiceRingTTL), now)
 	if len(sa.queue) != 0 || len(sc.queue) != 0 || len(sb.queue) != 1 {
 		t.Fatal("ring leaked beyond target")
 	}
 	event := <-sb.queue
-	if event.event.RingID != ring || event.event.Type != "voice.ring" || !h.deliverable(sb, event, now) || h.deliverable(sb, event, now.Add(voiceRingTTL)) {
+	if event.event.RingID != ring || event.event.PolicyVersion == nil || *event.event.PolicyVersion != 0 || event.event.Type != "voice.ring" || !h.deliverable(sb, event, now) || h.deliverable(sb, event, now.Add(voiceRingTTL)) {
 		t.Fatal("ring expiry/target")
 	}
 	h.prune(map[string]int64{a.id: a.account, c.id: c.account})
@@ -184,5 +184,26 @@ func TestVoiceSocialRateAndPreferences(t *testing.T) {
 	p.IgnoredAccountIDs = []int64{2}
 	if p.permits(2) || !p.permits(3) {
 		t.Fatal("ignore policy wrong")
+	}
+}
+
+func TestVoiceRingPolicyVersionFence(t *testing.T) {
+	p := defaultVoiceSocialPreferences()
+	if !voiceRingPolicyMatches(p, 8, 0) {
+		t.Fatal("known default revision denied")
+	}
+	p.Version = 1
+	p.DoNotDisturb = true
+	if voiceRingPolicyMatches(p, 8, 1) || voiceRingPolicyMatches(p, 8, 0) {
+		t.Fatal("DND admitted")
+	}
+	p.Version = 2
+	p.DoNotDisturb = false
+	if voiceRingPolicyMatches(p, 8, 0) || voiceRingPolicyMatches(p, 8, 1) || !voiceRingPolicyMatches(p, 8, 2) {
+		t.Fatal("stale ring revived after DND toggle")
+	}
+	p.IgnoredAccountIDs = []int64{8}
+	if voiceRingPolicyMatches(p, 8, 2) || voiceRingPolicyMatches(p, 9, -1) {
+		t.Fatal("ignore or unknown admitted")
 	}
 }

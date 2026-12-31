@@ -50,8 +50,13 @@ TABLES = ('messenger_channels','messenger_channel_members','messenger_messages',
 # M008 includes attachment row/byte counts from the SAME exported snapshot.
 ATTACHMENT_COUNTS = ('messenger_message_attachments','messenger_attachment_bytes')
 IMAGE_COUNTS = ('messenger_attachment_images','messenger_attachment_image_bytes')
+# Exact versions whose archive/metadata and restore policy are reviewed.
+# A valid authentication tag does not authorize an unknown future schema.
+REVIEWED_SCHEMAS = (7,8,9)
+def reviewed_schema(schema):
+    return type(schema) is int and schema in REVIEWED_SCHEMAS
 def meta_expression(schema):
-    require(type(schema) is int and schema>=7,'invalid messenger snapshot schema')
+    require(reviewed_schema(schema),'invalid messenger snapshot schema')
     counts = ["'%s',(SELECT count(*) FROM %s)" % (t,t) for t in TABLES]
     if schema>=8:
         counts += ["'messenger_message_attachments',(SELECT count(*) FROM messenger_message_attachments)",
@@ -299,7 +304,7 @@ def query(sql):
 
 
 def metadata(value, scope):
-    require(isinstance(value,dict) and value.get('serverScope') == scope and type(value.get('schema')) is int and value['schema']>=7 and
+    require(isinstance(value,dict) and value.get('serverScope') == scope and reviewed_schema(value.get('schema')) and
             type(value.get('postgresMajor')) is int and value['postgresMajor']>=17,'messenger scope/schema metadata mismatch')
     counts=value.get('counts')
     expected=set(TABLES)|(set(ATTACHMENT_COUNTS) if value['schema']>=8 else set())|(set(IMAGE_COUNTS) if value['schema']>=9 else set())
@@ -320,7 +325,7 @@ def marker_record(store, point, scope, key, size=None):
     record=store.marker(point,size)
     require(isinstance(record,dict) and set(record)==MARKER_FIELDS|{'authTag'} and record.get('point')==point and
             record.get('service')==SERVICE and record.get('serverScope')==scope and record.get('format')==FORMAT and
-            type(record.get('schema')) is int and record['schema']>=7 and type(record.get('postgresMajor')) is int and record['postgresMajor']>=17 and
+            reviewed_schema(record.get('schema')) and type(record.get('postgresMajor')) is int and record['postgresMajor']>=17 and
             type(record.get('size')) is int and 0<record['size']<MAX_CIPHERTEXT_BYTES and (size is None or size==record['size']) and
             isinstance(record.get('sha256'),str) and re.fullmatch(r'[0-9a-f]{64}',record['sha256']) and
             isinstance(record.get('authTag'),str) and re.fullmatch(r'[0-9a-f]{64}',record['authTag']),'invalid messenger recovery metadata')

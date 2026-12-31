@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
@@ -12,6 +13,12 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.KeyEvent;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ImageView;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
@@ -41,6 +48,8 @@ import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -78,6 +87,8 @@ public final class MainActivity extends Activity {
     private NativeRegistry.Server renderedTabServer;
     private String widthScope="",widthCookie="",tabRevealKey="";private int preferredTabWidth=TopTabWidth.DEFAULT;
     private final HashMap<String,TabRow> tabRows=new HashMap<>();
+    private TabDrag tabDrag,returningTabDrag;private boolean tabEscapeConsumed;
+    private final int moveTabLeft=View.generateViewId(),moveTabRight=View.generateViewId();
     private LiveTab visible;
     private LiveTab pickerTab;
     private ValueCallback<Uri[]> chooseFiles;
@@ -215,7 +226,10 @@ public final class MainActivity extends Activity {
         TabRow(NativeRegistry.Server server,NativeRegistry.Tab tab){
             this.tab=tab;row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setBackgroundColor(BAR);
             label=button("","");label.setTextSize(13);label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setHorizontalFadingEdgeEnabled(true);label.setFadingEdgeLength(dp(9));
-            label.setOnClickListener(v->activate(server,tab));row.addView(label,new LinearLayout.LayoutParams(0,dp(44),1));
+            label.setOnClickListener(v->activate(server,tab));label.setOnTouchListener((v,event)->tabDragTouch(server,this,event));
+            label.setAccessibilityDelegate(new View.AccessibilityDelegate(){@Override public void onInitializeAccessibilityNodeInfo(View host,AccessibilityNodeInfo info){super.onInitializeAccessibilityNodeInfo(host,info);if(!tabOrderAllowed(server))return;int index=server.tabs.indexOf(tab);if(index>0)info.addAction(new AccessibilityNodeInfo.AccessibilityAction(moveTabLeft,"Переместить вкладку влево"));if(index>=0&&index+1<server.tabs.size())info.addAction(new AccessibilityNodeInfo.AccessibilityAction(moveTabRight,"Переместить вкладку вправо"));}
+                @Override public boolean performAccessibilityAction(View host,int action,Bundle args){if(action!=moveTabLeft&&action!=moveTabRight)return super.performAccessibilityAction(host,action,args);if(!tabOrderAllowed(server)||tabDrag!=null||returningTabDrag!=null)return false;List<String> order=tabOrder(server);int index=order.indexOf(tab.id);if(index<0||action==moveTabLeft&&index==0||action==moveTabRight&&index+1>=order.size())return false;String before=action==moveTabLeft?order.get(index-1):index+2<order.size()?order.get(index+2):null;return commitTabOrder(server,order,tab.id,before);}});
+            row.addView(label,new LinearLayout.LayoutParams(0,dp(44),1));
             badge=new TextView(MainActivity.this);badge.setTextSize(10);badge.setTextColor(Color.WHITE);badge.setGravity(Gravity.CENTER);badge.setPadding(dp(4),0,dp(4),0);badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             android.graphics.drawable.GradientDrawable pill=new android.graphics.drawable.GradientDrawable();pill.setCornerRadius(dp(9));pill.setColor(Color.rgb(177,37,66));badge.setBackground(pill);badge.setVisibility(View.INVISIBLE);
             row.addView(badge,new LinearLayout.LayoutParams(Math.max(dp(29),(int)Math.ceil(badge.getPaint().measureText("99+"))+dp(8)),dp(18)));
@@ -235,9 +249,67 @@ public final class MainActivity extends Activity {
             if(!closeDescription.equals(nextClose)){closeDescription=nextClose;close.setContentDescription(closeDescription);}
         }
     }
+    private List<String> tabOrder(NativeRegistry.Server server){ArrayList<String> ids=new ArrayList<>();for(NativeRegistry.Tab t:server.tabs)ids.add(t.id);return ids;}
+    private boolean tabOrderAllowed(NativeRegistry.Server server){return !disposed&&!preparing&&!probing&&!installGuard&&registry!=null&&registry.server(registry.active)==server&&renderedTabServer==server&&supported(server)&&server.tabs.size()>1;}
+    private boolean commitTabOrder(NativeRegistry.Server server,List<String> expected,String source,String before){
+        if(!tabOrderAllowed(server))return false;List<String> next=TopTabDragOrder.move(expected,tabOrder(server),source,before);if(next==null)return false;
+        ArrayList<NativeRegistry.Tab> previous=new ArrayList<>(server.tabs),ordered=new ArrayList<>();for(String id:next){NativeRegistry.Tab tab=server.tab(id);if(tab==null)return false;ordered.add(tab);}
+        server.tabs.clear();server.tabs.addAll(ordered);if(!registry.save()){server.tabs.clear();server.tabs.addAll(previous);registry.save();toast("Не удалось сохранить порядок вкладок.");return false;}
+        tabRevealKey="";renderToolbar();return true;
+    }
+    private final class TabDrag {
+        final NativeRegistry.Server server;final TabRow source;final List<String> expected;final String active;final int pointer;final long downTime;final float startX,startY,localX,localY;
+        final Runnable hold=()->beginTabDrag(this),scroll=()->scrollTabDrag(this);
+        float x,y,offsetX,offsetY;int width,height;boolean dragging;ViewGroup decor;ImageView ghost;View line;Bitmap bitmap;
+        TabDrag(NativeRegistry.Server server,TabRow source,MotionEvent event){this.server=server;this.source=source;expected=tabOrder(server);active=server.activeTab;pointer=event.getPointerId(0);downTime=event.getDownTime();startX=x=event.getRawX();startY=y=event.getRawY();localX=event.getX();localY=event.getY();}
+        boolean current(){return tabOrderAllowed(server)&&Objects.equals(active,server.activeTab)&&expected.equals(tabOrder(server))&&tabRows.get(source.tab.id)==source&&source.row.getParent()==tabs;}
+    }
+    private boolean tabDragTouch(NativeRegistry.Server server,TabRow source,MotionEvent event){
+        int action=event.getActionMasked();if(action==MotionEvent.ACTION_DOWN){cancelTabDrag(false);finishReturningTabDrag();if(!tabOrderAllowed(server)||!source.label.isEnabled()||event.getPointerCount()!=1)return false;TabDrag g=new TabDrag(server,source,event);tabDrag=g;handler.postDelayed(g.hold,ViewConfiguration.getLongPressTimeout());return false;}
+        TabDrag g=tabDrag;if(g==null||g.source!=source)return false;boolean active=g.dragging;
+        if(!g.current()||event.getPointerCount()!=1||event.getPointerId(0)!=g.pointer||action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN){cancelTabDrag(active);return active;}
+        g.x=event.getRawX();g.y=event.getRawY();if(!active){int slop=ViewConfiguration.get(this).getScaledTouchSlop();if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_MOVE&&Math.hypot(g.x-g.startX,g.y-g.startY)>slop)cancelTabDrag(false);return false;}
+        if(action==MotionEvent.ACTION_MOVE){paintTabDrag(g);return true;}
+        if(action==MotionEvent.ACTION_UP){TopTabDragOrder.Target target=tabDragTarget(g);if(target!=null&&g.current()){
+            // Stop the gesture before rebuilding row order, but keep the original position until the synchronous registry receipt.
+            tabDrag=null;handler.removeCallbacks(g.scroll);handler.removeCallbacks(g.hold);source.label.getParent().requestDisallowInterceptTouchEvent(false);if(commitTabOrder(g.server,g.expected,source.tab.id,target.before)){clearTabDragVisual(g);return true;}tabDrag=g;
+        }cancelTabDrag(true);return true;}return true;
+    }
+    private void beginTabDrag(TabDrag g){
+        if(tabDrag!=g||!g.current()||!g.source.label.isEnabled()||g.source.row.getWidth()<=0||g.source.row.getHeight()<=0){if(tabDrag==g)cancelTabDrag(false);return;}
+        if(!(getWindow().getDecorView() instanceof ViewGroup)){cancelTabDrag(false);return;}g.decor=(ViewGroup)getWindow().getDecorView();g.width=g.source.row.getWidth();g.height=g.source.row.getHeight();int[] source=new int[2];g.source.row.getLocationOnScreen(source);g.offsetX=g.startX-source[0];g.offsetY=g.startY-source[1];
+        // Only native tab chrome is drawn; no WebView, credentials or guest content are captured.
+        try{g.bitmap=Bitmap.createBitmap(g.width,g.height,Bitmap.Config.ARGB_8888);g.source.row.draw(new Canvas(g.bitmap));g.ghost=new ImageView(this);g.ghost.setImageBitmap(g.bitmap);g.ghost.measure(View.MeasureSpec.makeMeasureSpec(g.width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(g.height,View.MeasureSpec.EXACTLY));g.ghost.setAlpha(.92f);g.line=new View(this);g.line.setBackgroundColor(ACCENT);g.decor.getOverlay().add(g.ghost);g.decor.getOverlay().add(g.line);}catch(RuntimeException error){cancelTabDrag(false);return;}
+        g.dragging=true;g.source.row.setAlpha(0f);g.source.label.getParent().requestDisallowInterceptTouchEvent(true);g.source.label.cancelLongPress();MotionEvent cancel=MotionEvent.obtain(g.downTime,android.os.SystemClock.uptimeMillis(),MotionEvent.ACTION_CANCEL,g.localX,g.localY,0);g.source.label.onTouchEvent(cancel);cancel.recycle();g.source.label.setPressed(false);paintTabDrag(g);handler.postDelayed(g.scroll,16);
+    }
+    private TopTabDragOrder.Target tabDragTarget(TabDrag g){
+        if(!g.current()||!g.dragging)return null;int[] clip=new int[2];tabScroll.getLocationOnScreen(clip);ArrayList<TopTabDragOrder.Slot> slots=new ArrayList<>();for(String id:g.expected){TabRow item=tabRows.get(id);if(item==null||item.row.getParent()!=tabs)return null;int[] position=new int[2];item.row.getLocationOnScreen(position);slots.add(new TopTabDragOrder.Slot(id,position[0],position[0]+item.row.getWidth()));}
+        return TopTabDragOrder.target(g.expected,slots,g.source.tab.id,g.x,g.y,clip[0],clip[1],clip[0]+tabScroll.getWidth(),clip[1]+tabScroll.getHeight());
+    }
+    private void paintTabDrag(TabDrag g){
+        if(tabDrag!=g||!g.current()){if(tabDrag==g)cancelTabDrag(false);return;}int[] origin=new int[2],clip=new int[2];g.decor.getLocationOnScreen(origin);tabScroll.getLocationOnScreen(clip);
+        int x=Math.round(g.x-g.offsetX)-origin[0],y=Math.round(g.y-g.offsetY)-origin[1];g.ghost.layout(x,y,x+g.width,y+g.height);TopTabDragOrder.Target target=tabDragTarget(g);g.line.setVisibility(target==null?View.GONE:View.VISIBLE);
+        if(target!=null){int left=Math.max(clip[0],Math.min(target.line-dp(1),clip[0]+tabScroll.getWidth()-dp(2)))-origin[0],top=clip[1]-origin[1]+dp(3);g.line.layout(left,top,left+dp(2),top+tabScroll.getHeight()-dp(6));}
+    }
+    private void scrollTabDrag(TabDrag g){
+        if(tabDrag!=g||!g.dragging)return;if(!g.current()){cancelTabDrag(false);return;}int[] clip=new int[2];tabScroll.getLocationOnScreen(clip);int right=clip[0]+tabScroll.getWidth();if(g.y>=clip[1]&&g.y<clip[1]+tabScroll.getHeight()&&g.x>=clip[0]&&g.x<right){int step=g.x<clip[0]+dp(24)?-dp(6):g.x>right-dp(24)?dp(6):0;if(step!=0){tabScroll.scrollBy(step,0);paintTabDrag(g);}}handler.postDelayed(g.scroll,16);
+    }
+    private void clearTabDragVisual(TabDrag g){
+        g.source.row.setAlpha(1f);if(g.decor!=null){if(g.ghost!=null)g.decor.getOverlay().remove(g.ghost);if(g.line!=null)g.decor.getOverlay().remove(g.line);}if(g.ghost!=null)g.ghost.setImageDrawable(null);g.bitmap=null;if(returningTabDrag==g)returningTabDrag=null;
+    }
+    private void finishReturningTabDrag(){TabDrag g=returningTabDrag;if(g==null)return;returningTabDrag=null;g.ghost.animate().withEndAction(null).cancel();clearTabDragVisual(g);}
+    private void cancelTabDrag(boolean animate){
+        TabDrag g=tabDrag;if(g==null)return;tabDrag=null;handler.removeCallbacks(g.hold);handler.removeCallbacks(g.scroll);if(g.source.label.getParent()!=null)g.source.label.getParent().requestDisallowInterceptTouchEvent(false);
+        if(animate&&g.dragging&&g.current()&&g.ghost!=null&&android.animation.ValueAnimator.areAnimatorsEnabled()){
+            finishReturningTabDrag();returningTabDrag=g;g.line.setVisibility(View.GONE);int[] source=new int[2],origin=new int[2];g.source.row.getLocationOnScreen(source);g.decor.getLocationOnScreen(origin);g.ghost.animate().translationX(source[0]-origin[0]-g.ghost.getLeft()).translationY(source[1]-origin[1]-g.ghost.getTop()).setDuration(180).withEndAction(()->clearTabDragVisual(g)).start();
+        }else clearTabDragVisual(g);
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event){if(event.getKeyCode()==KeyEvent.KEYCODE_ESCAPE){if(event.getAction()==KeyEvent.ACTION_DOWN&&tabDrag!=null&&tabDrag.dragging){tabEscapeConsumed=true;cancelTabDrag(true);return true;}if(tabEscapeConsumed){if(event.getAction()==KeyEvent.ACTION_UP)tabEscapeConsumed=false;return true;}}return super.dispatchKeyEvent(event);}
+    @Override public void onWindowFocusChanged(boolean focused){if(!focused){cancelTabDrag(false);finishReturningTabDrag();tabEscapeConsumed=false;}super.onWindowFocusChanged(focused);}
     private void renderToolbar(){
         syncBadgeScope();
         NativeRegistry.Server server=registry.server(registry.active);
+        if(tabDrag!=null&&!tabDrag.current())cancelTabDrag(false);if(returningTabDrag!=null&&!returningTabDrag.current())finishReturningTabDrag();
         serverMenu.setText(server==null?"Сервер ▾":server.label+" ▾");
         plus.setEnabled(!preparing&&!probing&&!installGuard&&server!=null&&supported(server)&&server.tabs.size()<NativeRegistry.MAX_TABS);
         appMenu.setEnabled(!preparing&&!probing&&!installGuard);serverMenu.setEnabled(!preparing&&!installGuard);
@@ -260,6 +332,7 @@ public final class MainActivity extends Activity {
         if(tabBar==null||registry==null)return;syncPreferredTabWidth();NativeRegistry.Server server=registry.server(registry.active);if(server==null||tabBar.getWidth()<=0)return;
         int minimum=dp(110);for(TabRow item:tabRows.values())minimum=Math.max(minimum,item.badge.getLayoutParams().width+dp(81));
         TopTabWidth.Layout layout=TopTabWidth.layout(server.tabs.size(),dp(preferredTabWidth),minimum,Math.max(0,tabBar.getWidth()-dp(44)),tabs.getPaddingLeft()+tabs.getPaddingRight());
+        boolean changed=tabScroll.getLayoutParams().width!=layout.strip;for(TabRow item:tabRows.values())changed|=item.row.getLayoutParams().width!=layout.width;if(changed){cancelTabDrag(false);finishReturningTabDrag();}else if((tabDrag!=null&&tabDrag.dragging)||returningTabDrag!=null)return;
         if(tabScroll.getLayoutParams().width!=layout.strip){tabScroll.getLayoutParams().width=layout.strip;tabScroll.requestLayout();}
         for(TabRow item:tabRows.values())if(item.row.getLayoutParams().width!=layout.width){item.row.getLayoutParams().width=layout.width;item.row.requestLayout();}
         String key=server.id+":"+server.activeTab+":"+layout.width+":"+layout.strip+":"+server.tabs.size();if(key.equals(tabRevealKey))return;tabRevealKey=key;
@@ -619,8 +692,8 @@ public final class MainActivity extends Activity {
         ValueCallback<Uri[]> callback=chooseFiles;boolean valid=pickerTab!=null&&pickerTab.alive&&pickerTab.signedIn&&visible==pickerTab&&validated.contains(pickerTab.server.id)&&pickerGeneration==pickerTab.generation&&ServerAddress.sameOrigin(pickerTab.server.origin,pickerTab.view.getUrl());chooseFiles=null;pickerTab=null;
         if(callback!=null){Uri[] selected=null;try{if(valid){selected=WebChromeClient.FileChooserParams.parseResult(resultCode,data);if(selected!=null){if(selected.length>32)selected=null;else for(Uri uri:selected)if(uri==null||!NativeProtocol.pickerURI(uri.toString(),getPackageName()+".updates")||checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED){selected=null;break;}}}}catch(RuntimeException ignored){selected=null;}callback.onReceiveValue(selected);}
     }}
-    @Override protected void onPause(){if(bundleFailed){super.onPause();return;}if(pendingSave!=null&&!pendingSave.picking)cancelSave(null);badgePaused=true;handler.removeCallbacks(badgeTick);clearBadges();if(registry!=null&&tabs!=null)renderToolbar();flushProfiles();save();if(visible!=null){revokeVoice(visible);visible.view.onPause();}super.onPause();}
+    @Override protected void onPause(){cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){super.onPause();return;}if(pendingSave!=null&&!pendingSave.picking)cancelSave(null);badgePaused=true;handler.removeCallbacks(badgeTick);clearBadges();if(registry!=null&&tabs!=null)renderToolbar();flushProfiles();save();if(visible!=null){revokeVoice(visible);visible.view.onPause();}super.onPause();}
     @Override protected void onResume(){super.onResume();badgePaused=false;if(visible!=null)visible.view.onResume();if(registry!=null)renderToolbar();}
-    @Override public void onBackPressed(){if(bundleFailed){finish();return;}if(preparing||probing||installGuard)return;LiveTab active=visible;if(active!=null&&active.view.canGoBack()){prepareTabs(Collections.singletonList(active),allowed->{if(allowed&&active.alive)active.view.goBack();});}else prepareTabs(new ArrayList<>(live.values()),allowed->{if(allowed)finish();else toast("Сначала сохраните изменения вкладок.");});}
-    @Override protected void onDestroy(){if(bundleFailed){saveExecutor.shutdownNow();disposed=true;discovery.shutdownNow();badgeExecutor.shutdownNow();super.onDestroy();return;}cancelSave(null);saveExecutor.shutdown();disposed=true;selectionGeneration++;handler.removeCallbacksAndMessages(null);save();discovery.shutdownNow();badgeExecutor.shutdownNow();updater.destroy();for(LiveTab tab:new ArrayList<>(live.values()))destroyView(tab);releaseInstallGuard();super.onDestroy();}
+    @Override public void onBackPressed(){if(tabDrag!=null&&tabDrag.dragging){cancelTabDrag(true);return;}if(bundleFailed){finish();return;}if(preparing||probing||installGuard)return;LiveTab active=visible;if(active!=null&&active.view.canGoBack()){prepareTabs(Collections.singletonList(active),allowed->{if(allowed&&active.alive)active.view.goBack();});}else prepareTabs(new ArrayList<>(live.values()),allowed->{if(allowed)finish();else toast("Сначала сохраните изменения вкладок.");});}
+    @Override protected void onDestroy(){cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){saveExecutor.shutdownNow();disposed=true;discovery.shutdownNow();badgeExecutor.shutdownNow();super.onDestroy();return;}cancelSave(null);saveExecutor.shutdown();disposed=true;selectionGeneration++;handler.removeCallbacksAndMessages(null);save();discovery.shutdownNow();badgeExecutor.shutdownNow();updater.destroy();for(LiveTab tab:new ArrayList<>(live.values()))destroyView(tab);releaseInstallGuard();super.onDestroy();}
 }

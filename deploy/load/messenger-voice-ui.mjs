@@ -32,7 +32,7 @@ const first=message(voice1,1,"Voice room history",undefined);lists.get(voice1).p
 const channels=()=>[...accessible].map(cid=>({id:cid,name:names.get(cid),kind:cid===text?"text":"voice",visibility:"public",description:"",emoji:"",creatorId:account,version:1,canManage:true,member:true}));
 function socialFrame(frame){const current=socialSockets.findLast(s=>!s.closed&&s.cid===active?.session.channelId);if(current)current.ws.send(JSON.stringify({channelId:current.cid,...frame}));}
 function reactionFrame(emoji,peer=true,ms=1000){socialFrame({type:"voice.reaction",participantId:peer?"peer-participant":"participant",accountId:peer?8:account,sequence:++socialSequence,emoji,expiresAt:new Date(Date.now()+ms).toISOString()});}
-function ringFrame(ms=5000){socialFrame({type:"voice.ring",participantId:"peer-participant",accountId:8,sequence:++ringSequence,ringId:crypto.randomUUID(),expiresAt:new Date(Date.now()+ms).toISOString()});}
+function ringFrame(ms=5000){socialFrame({type:"voice.ring",participantId:"peer-participant",accountId:8,sequence:++ringSequence,ringId:crypto.randomUUID(),policyVersion:prefs.version,expiresAt:new Date(Date.now()+ms).toISOString()});}
 function broadcast(cid){for(const s of socketList.filter(s=>s.id===cid&&!s.closed)){const stream=streams.get(cid),events=stream.filter(e=>e.eventSeq>s.after);s.after=stream.at(-1)?.eventSeq??0;s.ws.send(JSON.stringify({type:"events",channelId:cid,cursor:s.after,more:false,events}));}}
 async function until(fn){for(let i=0;i<200;i++){if(await fn())return;await new Promise(r=>setTimeout(r,25));}throw Error("fixture condition not met");}
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
