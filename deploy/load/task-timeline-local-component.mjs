@@ -34,7 +34,7 @@ const target=p=>p.locator('[data-drag-indicator="container"]:not([hidden])');
 const rect=async l=>l.evaluate(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};});
 const center=async p=>{const b=await rect(bar(p,1).locator(".timeline-bar-label"));return {x:b.x+b.width/2,y:b.y+b.height/2};};
 async function mouseBegin(p){const a=await center(p);await p.mouse.move(a.x,a.y);await p.mouse.down();await p.mouse.move(a.x+32,a.y,{steps:6});await preview(p).waitFor();return a;}
-async function settled(p){await preview(p).waitFor({state:"detached"});}
+async function settled(p){await p.waitForFunction(()=>!document.querySelector("[data-drag-preview],[data-drag-committing]"));}
 try {
   const {context,page:p}=await open();
   const first=await rect(bar(p,1)),second=await rect(bar(p,2));
@@ -44,7 +44,7 @@ try {
   await p.keyboard.press("Escape");await p.mouse.up();await settled(p);assert.equal(await p.evaluate(()=>attempts.length),0);
   await mouseBegin(p);await p.mouse.move(second.x+second.width/2,second.y+second.height/2,{steps:8});await target(p).waitFor({state:"hidden"});await p.mouse.up();await settled(p);assert.equal(await p.evaluate(()=>attempts.length),0);
   await p.evaluate(()=>{window.accept=false;});await mouseBegin(p);await p.mouse.up();await settled(p);assert.equal(await bar(p,1).getAttribute("data-start"),"2027-01-03");assert.equal(await p.evaluate(()=>attempts.length),1);
-  await p.evaluate(()=>{window.accept=true;window.hold=true;});await mouseBegin(p);await p.mouse.up();await p.waitForFunction(()=>attempts.length===2&&!!window.release);assert.equal(await bar(p,1).getAttribute("data-start"),"2027-01-03");assert.equal(await preview(p).count(),1);await p.evaluate(()=>window.release());await settled(p);await p.waitForFunction(()=>document.querySelector('.timeline-bar[data-task-id="1"]')?.dataset.start==="2027-01-04");
+  await p.evaluate(()=>{window.accept=true;window.hold=true;});await mouseBegin(p);await p.mouse.up();await p.waitForFunction(()=>attempts.length===2&&!!window.release);assert.equal(await bar(p,1).getAttribute("data-start"),"2027-01-03");assert.equal(await preview(p).count(),0);assert.equal(await bar(p,1).evaluate(el=>el.inert&&el.hasAttribute("data-drag-pending")),true);assert.equal((await rect(bar(p,1))).x,first.x+32);assert.equal((await rect(bar(p,1))).width,first.width);await p.evaluate(()=>window.release());await settled(p);await p.waitForFunction(()=>document.querySelector('.timeline-bar[data-task-id="1"]')?.dataset.start==="2027-01-04");
   assert.equal(await bar(p,1).getAttribute("data-start"),"2027-01-04");assert.equal(await bar(p,1).getAttribute("data-end"),"2027-01-06");assert.deepEqual(await p.evaluate(()=>attempts.at(-1)),{kind:"range",version:1,start:"2027-01-04",end:"2027-01-06",wholeMove:true});
   await bar(p,1).locator(".timeline-bar-label").click();assert.equal(await p.evaluate(()=>opens.length),1);await context.close();
   const readonly=await open(false,false);const ro=await center(readonly.page);await readonly.page.mouse.move(ro.x,ro.y);await readonly.page.mouse.down();await readonly.page.mouse.move(ro.x+32,ro.y);await readonly.page.mouse.up();assert.equal(await preview(readonly.page).count(),0);assert.equal(await readonly.page.evaluate(()=>attempts.length),0);await readonly.context.close();
