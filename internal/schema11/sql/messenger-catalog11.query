@@ -1,0 +1,33 @@
+-- Exact Messenger11 complete ordinary catalogue including M011; M010 independently pinned.
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+WITH rel AS (SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY(ARRAY['messenger_schema_migrations','messenger_platform_config','messenger_webhook_inbox','messenger_webhook_nonces','messenger_identity_projection','messenger_session_revocations','messenger_channels','messenger_channel_members','messenger_direct_pairs','messenger_navigation_preferences','messenger_categories','messenger_category_items','messenger_direct_preferences','messenger_channel_streams','messenger_messages','messenger_channel_event_log','messenger_stream_acknowledgements','messenger_receipt_checkpoints','messenger_receipt_ranges','messenger_message_reactions','messenger_message_refs','messenger_message_hides','messenger_channel_pins','messenger_message_action_audit','messenger_context_revisions','messenger_voice_moderation','messenger_voice_moderation_audit','messenger_voice_social_preferences','messenger_voice_ring_requests','messenger_message_attachments','messenger_channel_personal_preferences','messenger_channel_info_metadata'])),
+ seq AS (SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY(ARRAY['messenger_channel_members_id_seq','messenger_receipt_ranges_id_seq','messenger_message_action_audit_id_seq','messenger_voice_moderation_audit_id_seq'])),
+ fn AS (SELECT p.* FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname=ANY(ARRAY['messenger_channel_membership_wake','messenger_channel_archive_wake','messenger_invalidate_member_context','messenger_invalidate_channel_context','messenger_delete_message_attachments'])),
+ idx AS (SELECT i.* FROM pg_index i JOIN rel r ON r.oid=i.indrelid),
+ trg AS (SELECT t.* FROM pg_trigger t JOIN rel r ON r.oid=t.tgrelid WHERE NOT t.tgisinternal),
+ exact AS (SELECT
+ (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations)=ARRAY(SELECT generate_series(1,11))
+ AND (SELECT count(*) FROM rel)=32 AND (SELECT count(*) FROM seq)=4 AND (SELECT count(*) FROM fn)=5
+ AND (SELECT count(*) FROM trg)=7 AND NOT EXISTS(SELECT 1 FROM trg WHERE NOT tgname=ANY(ARRAY['messenger_channel_membership_wake','messenger_channel_archive_wake','messenger_invalidate_member_context','messenger_invalidate_hide_context','messenger_invalidate_archive_context','messenger_invalidate_delete_context','messenger_delete_message_attachments']))
+ AND NOT EXISTS(SELECT 1 FROM rel WHERE relkind<>'r' OR relpersistence<>'p' OR relrowsecurity OR relforcerowsecurity OR relispartition)
+ AND NOT EXISTS(SELECT 1 FROM seq WHERE relkind<>'S' OR relpersistence<>'p')
+ AND NOT EXISTS(SELECT 1 FROM fn WHERE prokind<>'f' OR pronargs<>0 OR prorettype<>'trigger'::regtype OR prosecdef)
+ AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'
+ AND c.oid NOT IN(SELECT oid FROM rel) AND c.oid NOT IN(SELECT oid FROM seq) AND c.oid NOT IN(SELECT indexrelid FROM idx) AND NOT(c.relkind='r' AND c.relname IN ('messenger_channel_mention_review_dispatch','messenger_channel_mention_review_intent','messenger_channel_mention_review_rate','messenger_draft_quiet_fence_context','messenger_draft_quiet_fence_expected','messenger_draft_quiet_fence_inbox','messenger_draft_quiet_fence_nonces','messenger_draft_quiet_fence_recipient','messenger_draft_quiet_receiver_leases','messenger_draft_quiet_writer_claims')) AND NOT(c.relkind='i' AND EXISTS(SELECT 1 FROM pg_index i JOIN pg_class x ON x.oid=i.indrelid JOIN pg_namespace n2 ON n2.oid=x.relnamespace WHERE i.indexrelid=c.oid AND n2.nspname='public' AND x.relname IN ('messenger_channel_mention_review_dispatch','messenger_channel_mention_review_intent','messenger_channel_mention_review_rate','messenger_draft_quiet_fence_context','messenger_draft_quiet_fence_expected','messenger_draft_quiet_fence_inbox','messenger_draft_quiet_fence_nonces','messenger_draft_quiet_fence_recipient','messenger_draft_quiet_receiver_leases','messenger_draft_quiet_writer_claims'))))
+ AND NOT EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.oid NOT IN(SELECT oid FROM fn))
+ AS ok),
+ entries AS (
+ SELECT 'table|'||relname||'|'||relkind::text||'|'||relpersistence::text||'|'||relrowsecurity||'|'||relforcerowsecurity AS line FROM rel
+ UNION ALL SELECT 'column|'||r.relname||'|'||a.attnum||'|'||a.attname||'|'||format_type(a.atttypid,a.atttypmod)||'|'||a.attnotnull||'|'||a.attidentity::text||'|'||a.attgenerated::text||'|'||coalesce(n.nspname||'.'||co.collname,'')||'|'||coalesce(pg_get_expr(d.adbin,d.adrelid),'')
+ FROM rel r JOIN pg_attribute a ON a.attrelid=r.oid LEFT JOIN pg_attrdef d ON d.adrelid=r.oid AND d.adnum=a.attnum LEFT JOIN pg_collation co ON co.oid=a.attcollation LEFT JOIN pg_namespace n ON n.oid=co.collnamespace WHERE a.attnum>0 AND NOT a.attisdropped
+ UNION ALL SELECT 'constraint|'||r.relname||'|'||k.conname||'|'||k.convalidated||'|'||k.condeferrable||'|'||k.condeferred||'|'||k.connoinherit||'|'||pg_get_constraintdef(k.oid,false) FROM rel r JOIN pg_constraint k ON k.conrelid=r.oid
+ UNION ALL SELECT 'index|'||r.relname||'|'||i.indisvalid||'|'||i.indisready||'|'||i.indislive||'|'||i.indisunique||'|'||i.indisprimary||'|'||i.indisexclusion||'|'||pg_get_indexdef(i.indexrelid) FROM rel r JOIN idx i ON i.indrelid=r.oid
+ UNION ALL SELECT 'sequence|'||s.relname||'|'||format_type(q.seqtypid,NULL)||'|'||q.seqstart||'|'||q.seqincrement||'|'||q.seqmax||'|'||q.seqmin||'|'||q.seqcache||'|'||q.seqcycle||'|'||r.relname||'|'||a.attname||'|'||d.deptype::text
+ FROM seq s JOIN pg_sequence q ON q.seqrelid=s.oid JOIN pg_depend d ON d.classid='pg_class'::regclass AND d.objid=s.oid AND d.refclassid='pg_class'::regclass AND d.deptype='i' JOIN rel r ON r.oid=d.refobjid JOIN pg_attribute a ON a.attrelid=r.oid AND a.attnum=d.refobjsubid
+ UNION ALL SELECT 'function|'||p.proname||'|'||pg_get_functiondef(p.oid) FROM fn p
+ UNION ALL SELECT 'trigger|'||r.relname||'|'||t.tgenabled::text||'|'||pg_get_triggerdef(t.oid,false) FROM trg t JOIN rel r ON r.oid=t.tgrelid
+ )
+SELECT CASE WHEN (SELECT ok FROM exact) AND (SELECT count(*) FROM entries WHERE left(line,9)='sequence|')=4
+ THEN encode(sha256(convert_to(string_agg(line,chr(10) ORDER BY line COLLATE "C"),'UTF8')),'hex') ELSE NULL END FROM entries;
+COMMIT;
