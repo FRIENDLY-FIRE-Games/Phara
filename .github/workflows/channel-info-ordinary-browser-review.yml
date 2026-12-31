@@ -1,0 +1,48 @@
+name: Channel Info Messenger11 ordinary isolated browser review
+
+on:
+  push:
+    branches:
+      - 'dev-check/channel-info-browser/2026-12-31-m011-sentinel'
+    paths:
+      - '.github/workflows/channel-info-ordinary-browser-review.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-channel-info-m011-sentinel-browser-review
+  cancel-in-progress: false
+
+jobs:
+  channel-info-browser-review:
+    if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/dev-check/channel-info-browser/2026-12-31-m011-sentinel' &&
+      github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          check-latest: false
+      - name: Exact Messenger11 ordinary signed browser entry only
+        shell: bash
+        env:
+          PHARA_CHANNEL_INFO_BROWSER_CI: '1'
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REPOSITORY" == FRIENDLY-FIRE-Games/Phara && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/dev-check/channel-info-browser/2026-12-31-m011-sentinel ]]
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_SHA" =~ ^[a-f0-9]{64}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          parent=29a3fe4813ebe87a02307dc61a38e0dae5c31c9dc4933c052795343cb6eb79f5
+          tree=657ddb71882244079a2895c9b6ee5d6173a899d330ee97344aab2002ba62641d
+          [[ "$(git show -s --format=%P HEAD)" == "$parent" && "$(git rev-parse "$parent^{tree}")" == "$tree" ]]
+          [[ "$(git diff --name-status "$parent" HEAD)" == $'A\t.github/workflows/channel-info-ordinary-browser-review.yml' ]]
+          timeout --signal=TERM --kill-after=45s 16m bash deploy/load/channel-info-browser-ci.sh "$GITHUB_SHA"
