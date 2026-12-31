@@ -19,8 +19,8 @@ VOICE_MOUNT=["bind","","/etc/phara/voice-regular-direct/runtime","/run/phara-voi
 SERVICES={"app","messenger","platform","postgres","messenger-postgres","caddy","livekit"}
 DURABLE={"postgres","messenger-postgres","caddy","livekit"}
 VOICE_ANCHORS={"app","platform","postgres","messenger-postgres","caddy"}
-SOURCE_PINS={"compose.yaml","compose.messenger.yaml","compose.voice-regular-direct.yaml","compose.presence-private.review.yaml","deploy/presence-private-managed-contract.py","deploy/presence-private-managed-transition.py","deploy/voice-regular-managed-executor.py","deploy/release-schema-gate.py","deploy/vps.sh","deploy/messenger-vps.sh","deploy/voice-pilot-guard.sh"}
-PRESENCE_PINS={"compose.presence-private.review.yaml","deploy/presence-private-managed-contract.py","deploy/presence-private-managed-transition.py"}
+SOURCE_PINS={"compose.yaml","compose.messenger.yaml","compose.voice-regular-direct.yaml","compose.presence-private.review.yaml","deploy/presence-private-managed-contract.py","deploy/presence-private-managed-transition.py","deploy/voice-regular-managed-executor.py","deploy/release-schema-gate.py","deploy/vps.sh","deploy/messenger-vps.sh","deploy/voice-pilot-guard.sh","deploy/presence-private-managed-adapter.py"}
+PRESENCE_PINS={"compose.presence-private.review.yaml","deploy/presence-private-managed-contract.py","deploy/presence-private-managed-transition.py","deploy/presence-private-managed-adapter.py"}
 FILES={
  "app":("app-cert.pem","app-key.pem","peer-ca.pem","direct-peer-spki","direct-request","direct-response"),
  "messenger":("owner-ca.pem","owner-spki","direct-client-cert.pem","direct-client-key.pem","direct-request","direct-response"),
@@ -205,7 +205,7 @@ def normalization_plan(tx):
     return _compose_recreate_plan(tx["old"]["release"],"/opt/phara",False)
 def target_reapply_plan(tx):
     need(tx["phase"]=="target-reapplying")
-    return _compose_recreate_plan(tx["target"]["release"],tx["target"]["stage"],True)
+    return _compose_recreate_plan(tx["target"]["release"],"/opt/phara",True)
 def recovery_plan(tx,observed_disabled,raw_voice,evidence):
     # This method only describes an already verified baseline retry, never
     # repairs ambiguous partial state on a caller's assertion.

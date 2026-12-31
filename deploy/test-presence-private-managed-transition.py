@@ -68,7 +68,7 @@ class TestTransition(unittest.TestCase):
         self.assertEqual([x[-1] for x in plan["commands"]],["app","messenger"])
         self.assertEqual(plan["image"],"phara:"+t["release"])
         for x in plan["commands"]:
-            self.assertIn(t["stage"]+"/compose.voice-regular-direct.yaml",x);self.assertIn(t["stage"]+"/compose.presence-private.review.yaml",x)
+            self.assertIn("/opt/phara/compose.voice-regular-direct.yaml",x);self.assertIn("/opt/phara/compose.presence-private.review.yaml",x)
             self.assertIn("--no-deps",x);self.assertIn("never",x)
         final=transform(new,True,1200);v=voice(final)
         self.assertEqual(m.committed(tx,final,v,evidence(True)),final)
