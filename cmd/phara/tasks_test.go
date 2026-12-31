@@ -214,6 +214,42 @@ func TestTaskCards(t *testing.T) {
 		t.Fatalf("owner without read permission received unexpected list: %+v", owner)
 	}
 	expect(request(3, http.MethodGet, tasks, ""), http.StatusNotFound)
+	// Use the actual registered handler and live membership/query transaction,
+	// not a mocked conditional endpoint. An old validator is not access proof.
+	conditional := func(actor int, path, validator string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, origin+path, nil)
+		req.AddCookie(&http.Cookie{Name: "phara_session", Value: tokens[actor]})
+		req.Header.Set("X-Phara-Account", fmt.Sprint(actor+1))
+		req.Header.Set("X-Phara-Task-Page-Cache", "1")
+		if validator != "" {
+			req.Header.Set("If-None-Match", validator)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	cachePath := tasks + "?board=1"
+	cached := conditional(2, cachePath, "")
+	expect(cached, http.StatusOK)
+	validator := cached.Header().Get("ETag")
+	if validator == "" || cached.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("authorized task page missing validator")
+	}
+	matched := conditional(2, cachePath, validator)
+	expect(matched, http.StatusNotModified)
+	if matched.Body.Len() != 0 || matched.Header().Get("ETag") != validator {
+		t.Fatal("conditional body or validator changed")
+	}
+	otherActor := conditional(1, cachePath, validator)
+	expect(otherActor, http.StatusOK)
+	if otherActor.Header().Get("ETag") == validator {
+		t.Fatal("cross-account conditional accepted")
+	}
+	deniedCache := conditional(3, cachePath, validator)
+	expect(deniedCache, http.StatusNotFound)
+	if deniedCache.Header().Get("ETag") != "" {
+		t.Fatal("denied actor received validator")
+	}
 	path := fmt.Sprintf("%s/%d", tasks, first.ID)
 	expect(request(0, http.MethodPut, tasks+"/settings", `{"code":"NEW"}`), http.StatusConflict)
 	expect(request(0, http.MethodPut, tasks+"/settings", `{"code":"OPS"}`), http.StatusOK)

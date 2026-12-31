@@ -149,7 +149,7 @@ const errors: Record<string, string> = {
   "library-read-only": "Для этого действия недостаточно прав.",
 };
 
-export function setupTaskView(api: Request, showDocument: (id: number) => void, openRelatedTask: (card: TaskCopyReference) => void) {
+export function setupTaskView(api: Request, showDocument: (id: number) => void, openRelatedTask: (card: TaskCopyReference) => void, readTaskPage: <T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal)) {
   const discussion = setupTaskDiscussion(api);
   const area = document.querySelector<HTMLElement>("#task-area")!;
   const message = document.querySelector<HTMLElement>("#task-message")!;
@@ -924,7 +924,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const search = taskFilterSearch({ completion, mine, unassigned, archived, fieldFilters, query, searchArchive });
     if (before) search.set("before", String(before));
     search.set("board", "1");
-    const page = prefetched ?? await api<Page>(scope.route + (search.size ? "?" + search : ""));
+    const page = prefetched ?? await readTaskPage<Page>(scope.route + (search.size ? "?" + search : ""));
     if (state !== scope) return;
     let catalog = openedView ?? scope.views;
     if (catalog && (catalog.canRead !== Boolean(page.role) || catalog.canManage !== page.canManage || !page.code)) {
@@ -1550,7 +1550,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       // Discard the page if a different saved view was selected in the meantime.
       const [catalog, page] = await Promise.all([
         api<TaskViewCatalog>(taskViewsRoute(scope.id)),
-        reopenView ? undefined : api<Page>(scope.route + (search.size ? "?" + search : "")),
+        reopenView ? undefined : readTaskPage<Page>(scope.route + (search.size ? "?" + search : "")),
       ]);
       if (state !== scope) return;
       if (reopenView || previous.selectedId !== catalog.selectedId) openedView = catalog;
@@ -1585,7 +1585,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
     const sameRole=(page:Page)=>page.role===previous.role&&page.canManage===previous.canManage&&page.code===previous.code;
     const resetScope=()=>{setSpace(undefined);setSpace(scope.id,authority);};
     try{
-      let page=await api<Page>(scope.route+(query?"?"+query:""),undefined,"GET",signal);
+      let page=await readTaskPage<Page>(scope.route+(query?"?"+query:""),signal);
       if(signal.aborted||state!==scope)return;
       if(!sameRole(page)){resetScope();return;}
       if(!current()||catalog.canRead!==Boolean(page.role)||catalog.canManage!==page.canManage||!page.code)return;
@@ -1605,7 +1605,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       if(selectedChanged&&freshCatalog){
         filters=viewSettings(freshCatalog);openedView=freshCatalog;
         const nextSearch=taskFilterSearch({...scope,...filters});nextSearch.set("board","1");
-        page=await api<Page>(scope.route+"?"+nextSearch,undefined,"GET",signal);
+        page=await readTaskPage<Page>(scope.route+"?"+nextSearch,signal);
         if(signal.aborted||state!==scope)return;if(!sameRole(page)){resetScope();return;}if(!current())return;
       }
       if(reenter&&freshCatalog)warmReturnPending=false;

@@ -25,8 +25,21 @@ try{
  await page.route(detailURL,async route=>{enterWarm();await heldWarm;await route.continue().catch(()=>{});});
  await page.evaluate(()=>{window.__warmBoard=document.querySelector("#task-board");});await triggerWarm(page,warmStarted);
  assert.equal(await page.locator("#account").isVisible(),true);assert.equal(await page.locator("#task-board").isVisible(),true);assert.equal(await page.locator("#boot-shell").isVisible(),false);assert.equal(await page.evaluate(()=>window.__warmBoard===document.querySelector("#task-board")),true);
- const warmed=page.waitForResponse(r=>r.url()===detailURL&&r.status()===200),freshTasks=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/spaces/1/tasks"&&r.status()===200);releaseWarm();await warmed;await freshTasks;await page.unroute(detailURL);await page.locator("#task-board").waitFor();await saved(page,"board");
+ const warmed=page.waitForResponse(r=>r.url()===detailURL&&r.status()===200),freshTasks=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/spaces/1/tasks"&&[200,304].includes(r.status()));releaseWarm();await warmed;await freshTasks;await page.unroute(detailURL);await page.locator("#task-board").waitFor();await saved(page,"board");
  console.log("PASS warm workspace keeps mounted board during actual delayed authority request");
+ // Two actual bound task list refreshes with stable query. The second may
+ // reuse detached memory only after the actual authorized server validator.
+ await page.waitForFunction(()=>!document.querySelector("#task-refresh").disabled);
+ const taskPageResponse=r=>new URL(r.url()).pathname==="/api/spaces/1/tasks"&&r.request().headers()["x-phara-task-page-cache"]==="1"&&[200,304].includes(r.status());
+ let taskPage=page.waitForResponse(taskPageResponse);await page.locator("#task-refresh").click();const exactPage=await taskPage;
+ const validator=(await exactPage.allHeaders()).etag;assert.match(validator,/^"phara-task-page-v1-[0-9a-f]{64}"$/);
+ await page.waitForFunction(()=>!document.querySelector("#task-refresh").disabled);
+ taskPage=page.waitForResponse(r=>taskPageResponse(r)&&r.status()===304&&r.request().headers()["if-none-match"]===validator);
+ await page.locator("#task-refresh").click();const matched=await taskPage;
+ assert.equal((await matched.allHeaders()).etag,validator);assert.equal((await matched.allHeaders())["cache-control"],"no-store");
+ await page.waitForFunction(()=>!document.querySelector("#task-refresh").disabled);
+ assert.equal(await page.locator("#task-board [data-task-id]").first().isVisible(),true);
+ console.log("PASS actual scoped task list conditional validator/no-store, retained view");
  // Warm return to an already loaded same-space board. The actual old eager
  // refresh disabled all controls while waiting for this real catalog response.
  // Capture the real board row and selected task, leave, then return without
