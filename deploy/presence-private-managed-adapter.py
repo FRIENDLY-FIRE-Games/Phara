@@ -20,6 +20,7 @@ import time
 ROOT=Path("/opt/phara")
 PRIVATE=ROOT/".presence-private-managed"
 ENV=PRIVATE/"presence.env"
+FIRST_APPROVAL=PRIVATE/"first-approval.json"
 MARKER={k:ROOT/(".presence-private."+k) for k in ("enabled","transition","rollback")}
 APPROVED=False
 PHASE="preflight"
@@ -204,6 +205,101 @@ class Host:
         target=self.target()
         self.render_guard(old["release"],ROOT,old);self.render_guard(self.release,self.stage,old)
         return self.t.begin(raw,voice,actual,e,self.raw_env(),target)
+    def first_baseline(self):
+        """Real readonly first install preflight; no invented enabled record."""
+        phase("first-baseline");v=self.v;t=self.t
+        need(self.markers()==[],"first-marker-present")
+        marked,stages=v.archive_delta_pending()
+        need(not marked and not stages,"first-archive-transition")
+        target=self.target();scope,inc=self.identity();raw_env=self.raw_env()
+        env=filtered_env(raw_env,NONSECRET|{"PHARA_PRESENCE_CONTROL_GATEWAY"})
+        reference={"scope":scope,"incarnation":inc,"network":{"subnet":env.get("PHARA_PRESENCE_CONTROL_SUBNET"),"appIP":env.get("PHARA_PRESENCE_CONTROL_LISTEN_IP")}}
+        # Already-created, exact labelled empty internal network only. No
+        # provisioning, secrets, file changes or recreation in this preflight.
+        t.check_addr(reference["network"]["subnet"],reference["network"]["appIP"])
+        base,e=self.collect(reference,False,self.release);voice=self.read_voice()
+        t.first_preflight(base,voice,e,raw_env,target,self.markers())
+        self.render_guard(self.release,ROOT,base);self.render_guard(self.release,self.stage,base)
+        return base,e,voice,raw_env,target
+    def inspect_first(self):
+        base,_,_,_,target=self.first_baseline()
+        # Fixed nonsecret hashes needed to bind an operator's explicit consent.
+        print(self.t.canonical({"release":base["release"],"image":base["image"],"artifactSHA":target["artifactSHA"],"baselineSHA":self.t.digest(self.t.canonical(base))}).decode("ascii"))
+    def read_first_approval(self):
+        # Root-controlled, exact fixed path. Deploy user cannot create a
+        # root-owned approval. No argument/body/env supplied receipt.
+        p=FIRST_APPROVAL;s=p.lstat()
+        def admitted(x):
+            return stat.S_ISREG(x.st_mode) and x.st_uid==0 and x.st_gid==os.getegid() and stat.S_IMODE(x.st_mode)==0o440 and x.st_nlink==1 and 0<x.st_size<=4096
+        need(p.resolve(strict=True)==p and admitted(s),"first-approval-file")
+        fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        try:
+            a=os.fstat(fd);need(admitted(a) and (a.st_dev,a.st_ino,a.st_size)==(s.st_dev,s.st_ino,s.st_size),"first-approval-race")
+            with os.fdopen(fd,"rb",closefd=False) as f:raw=f.read(4097)
+            b=os.fstat(fd);need(admitted(b) and (b.st_dev,b.st_ino,b.st_size,b.st_mtime_ns)==(a.st_dev,a.st_ino,a.st_size,a.st_mtime_ns) and len(raw)==a.st_size,"first-approval-race")
+            return raw
+        finally:os.close(fd)
+    def first_tx(self,kind):
+        need(self.markers()==[kind],"first-marker")
+        marked,stages=self.v.archive_delta_pending();need(not marked and not stages,"first-archive-transition")
+        raw=self.v.smallfile(MARKER[kind],0o600);tx=self.t.strict(raw);self.t.first_check(tx)
+        need(tx["target"]==self.target(),"first-target-binding")
+        need(tx["authority"]["kind"]=="acknowledged-interruption","first-approval-kind")
+        used=PRIVATE/("first-used-"+tx["nonce"]+".json")
+        need(self.v.smallfile(used,0o600)==self.t.canonical({"nonce":tx["nonce"],"approvalSHA":tx["authority"]["sha"],"baselineSHA":self.t.digest(self.t.canonical(tx["baseline"]))}),"first-used-receipt")
+        return raw,tx
+    def activate_first(self):
+        need(APPROVED,"presence-execution-not-approved")
+        t=self.t;v=self.v;base,e,voice,env,target=self.first_baseline()
+        approval=self.read_first_approval()
+        tx=t.first_begin_interruption(base,voice,e,env,target,self.markers(),approval,int(time.time()*1000))
+        raw=t.canonical(tx);used=PRIVATE/("first-used-"+tx["nonce"]+".json")
+        # One-use receipt first; crash here consumes nonce without touching
+        # services. Never delete or overwrite a consumed approval.
+        v.create(used,t.canonical({"nonce":tx["nonce"],"approvalSHA":tx["authority"]["sha"],"baselineSHA":t.digest(t.canonical(base))}))
+        fd=os.open(PRIVATE,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+        v.create(MARKER["transition"],raw);v.sync_dir()
+        # Re-read complete same disabled baseline and still-fresh protected
+        # approval immediately before first potentially interrupting recreate.
+        current,ce=self.collect(base,False,self.release)
+        n,plan=t.first_applying_interruption(tx,current,self.read_voice(),ce,self.raw_env(),self.read_first_approval(),int(time.time()*1000))
+        nxt=t.canonical(n);self.replace(MARKER["transition"],raw,nxt)
+        phase("first-applying")
+        self.run_plan(plan)
+        observed,oe=self.collect(base,True,self.release)
+        newvoice=self.reanchor_voice(observed,voice)
+        committed=t.first_committed(n,observed,newvoice,oe)
+        self.replace(v.marker("enabled"),voice,newvoice)
+        v.create(MARKER["enabled"],t.canonical(committed));v.sync_dir()
+        need(v.smallfile(MARKER["transition"],0o600)==nxt,"first-transition-drift")
+        MARKER["transition"].unlink();v.sync_dir()
+        print("Verified first scoped Presence activation; interruption acknowledged")
+    def recover_first(self):
+        need(APPROVED,"presence-execution-not-approved")
+        v=self.v;t=self.t;phase("first-recovery")
+        markers=self.markers();need(markers in (["transition"],["rollback"]),"first-recovery-marker")
+        kind=markers[0];raw,tx=self.first_tx(kind);base=tx["baseline"]
+        # A pre-apply crash never needs to recreate. Verify exact unchanged
+        # baseline and leave the sticky marker for explicit operator review.
+        if tx["phase"]=="first-disabled-verified":
+            observed,e=self.collect(base,False,self.release)
+            need(observed==base,"first-preapply-drift");t.actual_check(observed,self.read_voice(),e,False)
+            print("Verified unchanged first disabled baseline; marker retained");return
+        if kind=="transition":
+            if tx["phase"]=="first-applying":
+                tx=t.first_failure(tx);n=t.canonical(tx);self.replace(MARKER["transition"],raw,n);raw=n
+            need(tx["phase"]=="first-recovery-required" and not os.path.lexists(MARKER["rollback"]),"first-recovery-state")
+            os.rename(MARKER["transition"],MARKER["rollback"]);v.sync_dir()
+        need(tx["phase"]=="first-recovery-required","first-recovery-state")
+        observed=self.rollback_observation(base)
+        plan=t.first_candidate_recovery_plan(tx,observed)
+        voice=self.read_voice();self.run_plan(plan)
+        final,e=self.collect(base,False,self.release);newvoice=self.reanchor_voice(final,voice)
+        t.first_recovered(tx,final,newvoice,e);self.replace(v.marker("enabled"),voice,newvoice)
+        need(v.smallfile(MARKER["rollback"],0o600)==raw,"first-recovery-drift")
+        print("Verified same-target disabled first Presence baseline; rollback marker retained")
     def replace(self,path,old,new):
         v=self.v;need(v.smallfile(path,0o600)==old,"marker-drift")
         tmp=ROOT/(".presence-marker-"+os.urandom(16).hex());v.create(tmp,new)
@@ -283,7 +379,16 @@ class Host:
         need(self.markers()==["rollback"],"rollback-marker")
         v=self.v;t=self.t;raw=v.smallfile(MARKER["rollback"],0o600);tx=t.strict(raw)
         need(tx.get("kind")=="presence-continuation" and tx["target"]["release"]==self.release and tx["target"]["stage"]==str(self.stage) and tx["target"]["artifactSHA"]==self.receipt_sha and tx["targetText"] is not None,"rollback-binding")
-        base=tx["targetText"];v.stored_release(self.release);image=v.image_id(self.release);v.image_check(self.release,image);v.ledger()
+        base=tx["targetText"];observed=self.rollback_observation(base)
+        plan=t.rollback_candidate_plan(tx,observed)
+        voice=self.read_voice();self.run_plan(plan)
+        final,e=self.collect(base,False,self.release);newvoice=self.reanchor_voice(final,voice)
+        t.recovery_baseline(tx,final,newvoice,e);self.replace(v.marker("enabled"),voice,newvoice)
+        need(v.smallfile(MARKER["rollback"],0o600)==raw,"rollback-marker-drift")
+        print("Verified same-target disabled Presence baseline; rollback marker retained")
+
+    def rollback_observation(self,base):
+        v=self.v;t=self.t;v.stored_release(self.release);image=v.image_id(self.release);v.image_check(self.release,image);v.ledger()
         _,cfg=v.config(self.origin);sfu=v.sfu_check(cfg);a={}
         for service in sorted(t.SERVICES):
             i=v.ids(service);need(i is not None,"candidate-container-missing")
@@ -293,20 +398,14 @@ class Host:
         scope,inc=self.identity();n=self.net(a["app"]["id"],a["messenger"]["id"],None,base["network"])
         observed={"release":self.release,"image":image,"schema":dict(t.SCHEMA),"sources":self.sources(ROOT),"scope":scope,"incarnation":inc,"networkID":n["id"],"envSHA":t.digest(self.raw_env()),"anchors":a,"lock":True,"catalog":True,"identity":True}
         t.check_env_receipt(base,self.raw_env())
-        plan=t.rollback_candidate_plan(tx,observed)
-        voice=self.read_voice();self.run_plan(plan)
-        final,e=self.collect(base,False,self.release);newvoice=self.reanchor_voice(final,voice)
-        t.recovery_baseline(tx,final,newvoice,e);self.replace(v.marker("enabled"),voice,newvoice)
-        # Keep sticky rollback exact. No auto-resume or clearing.
-        need(v.smallfile(MARKER["rollback"],0o600)==raw,"rollback-marker-drift")
-        print("Verified same-target disabled Presence baseline; rollback marker retained")
+        return observed
 
 def main():
     if sys.argv[1:]==["supported"]:
         sys.exit(0 if APPROVED else 1)
-    need(len(sys.argv)==6 and sys.argv[1] in ("inspect-current","verify-current","check","normalize","record-target","reapply","mark-failure","recover-target"),"arguments")
+    need(len(sys.argv)==6 and sys.argv[1] in ("inspect-current","verify-current","check","normalize","record-target","reapply","mark-failure","recover-target","inspect-first","activate-first","recover-first"),"arguments")
     action,stage,release,origin,receipt=sys.argv[1:]
-    if action not in ("inspect-current","verify-current","check"):need(APPROVED,"presence-execution-not-approved")
+    if action not in ("inspect-current","verify-current","check","inspect-first"):need(APPROVED,"presence-execution-not-approved")
     host=Host(stage,release,origin,receipt)
     if action=="inspect-current":host.inspect_current();print("Exact current Presence/Voice and staged source preflight (no image import)")
     elif action=="verify-current":host.inspect_current(already=True);host.target();print("Exact already committed Presence/Voice release verified")
@@ -315,6 +414,9 @@ def main():
     elif action=="record-target":host.record_target()
     elif action=="reapply":host.reapply()
     elif action=="mark-failure":host.mark_failure()
+    elif action=="inspect-first":host.inspect_first()
+    elif action=="activate-first":host.activate_first()
+    elif action=="recover-first":host.recover_first()
     else:host.recover_target()
 if __name__=="__main__":
     try:main()

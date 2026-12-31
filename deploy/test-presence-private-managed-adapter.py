@@ -41,4 +41,18 @@ class TestAdapter(unittest.TestCase):
         self.assertIs(a.APPROVED,False)
         dummy=object.__new__(a.Host)
         with self.assertRaises(a.Refused):dummy.run_plan({"commands":[]})
+class TestFirstAdapter(unittest.TestCase):
+    def test_first_mutations_default_off_before_file_or_docker(self):
+        self.assertIs(a.APPROVED,False)
+        dummy=object.__new__(a.Host)
+        for action in (dummy.activate_first,dummy.recover_first):
+            with self.assertRaises(a.Refused):action()
+    def test_first_marker_and_archive_preflight_refuse(self):
+        class Fake:
+            def archive_delta_pending(self):return True,set()
+        dummy=object.__new__(a.Host);dummy.v=Fake();dummy.t=object()
+        dummy.markers=lambda:["transition"]
+        with self.assertRaises(a.Refused):dummy.first_baseline()
+        dummy.markers=lambda:[]
+        with self.assertRaises(a.Refused):dummy.first_baseline()
 if __name__=="__main__":unittest.main()

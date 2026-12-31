@@ -153,3 +153,97 @@ negative contract and marker guard tests are targeted source evidence.
 The real new bind/topology and activation procedure must be tested
 under controlled isolated or approved actual same-schema operation.
 No production config/timer/keys/network changes are part of proposal.
+
+## First activation under exact same committed release (review child)
+
+The existing continuation requires an enabled marker and a different target
+release; do not construct such a marker for first install. New source-only
+`inspect-first`, `activate-first`, `recover-first` use the same fixed adapter,
+original FD9 lock, current normalized Workspace selector, official stage and
+artifact verification, exact stored release and product image. No operation
+is run here. `APPROVED=False` remains and all four compiled scoped startup
+approvals remain false. Audience/mentions/global DND remain OFF. An ordinary
+release with no Presence marker behaves unchanged. The reviewed scoped
+72/10 private transport and actual combined runtime proofs remain sufficient
+for the already tested portions; only the new first host action needs review.
+
+First deploy an independently reviewed same-schema release authorizing this
+specific source and the four scoped-only owner/consumer startup checks (flags
+still default0), and preserve the exact authenticated official source stage
+and receipt. Before maintenance, root independently verifies all fixed six
+per-side runtime files and the dedicated CA, validity/EKU/pins/independent
+HMACs without printing contents, explicit collision-free /29 host/Docker
+routing, exact empty labelled internal network with derived first gateway,
+no conflict/unresolved transition; prepare exact canonical nonsecret env
+receipt at `/opt/phara/.presence-private-managed/presence.env` mode0400 under
+existing deployment owner mode0700 directory. These are prerequisites, not
+created by the adapter. Root's independent current file/certificate checks
+are needed because the deploy user cannot inspect the root-private key
+contents before readonly mount. Actual constructor validates key/cert/pin
+and signed readiness after mount; no metadata substitutes for it.
+
+Protected operator arguments are exactly `inspect-first <verified-stage>
+<current-release> <current-origin> <receipt-sha>` to the existing adapter,
+under original inherited FD9. No pending archive delta stage/marker, no other
+mode or Presence marker. Readonly inspection obtains real disabled baseline
+(with exact empty precreated network), actual 72/10 schema/ordinary roles,
+current scope/incarnation, image+source pins, normal+Voice anchors, fixed
+voice flags and local readiness (requires disabled exact404), no public
+private flags/listener. Both base/overlay Compose renders must match exact
+additive contract. Output is bounded four-field nonsecret canonical JSON:
+release, image, artifactSHA, baselineSHA, for explicit scoped consent.
+
+The existing controller has no complete sticky no-new-joins + current/pending
+session + SFU participant closure proof. Its pure idle branch therefore
+requires independently verified exact process proof and cannot be invoked
+by this host adapter. Do not infer idle from SFU health, DB count or elapsed
+time. Instead *only after Roman explicitly accepts a bounded maintenance
+interrupt in that exact first-activation window* (active voice calls may
+disconnect; this is not an idle/silence claim), trusted host root writes the
+fixed `/opt/phara/.presence-private-managed/first-approval.json` canonical
+ASCII no-LF, root-owned, deploy-group, mode0440, regular single-link file.
+Fields exactly: `kind=presence-first-interruption-v1`, fresh nonzero UUID
+`nonce`, exact four preflight fields above, `acknowledgement=active-calls-may-disconnect`,
+`issuedAt` and `expiresAt` Unix milliseconds (max5 minutes, current at apply).
+No env or ordinary input bypass; this is an explicit trusted root-maintenance
+handoff after actual owner consent, not a purported application credential
+proof or automatic authorization from a source file. Do not stage a real
+approval in the repo or reuse a previous nonce. No accounts are selected:
+scoped read applies only to actual currently authorized DM peers and channel
+members; no global presence lookup or pilot restriction.
+
+`activate-first` takes the same four arguments. The disabled source refuses
+before any live action. After independent release review/approval, it derives
+same actual disabled baseline again, opens only the fixed root-owned approval
+with identity/size/mode/race checks, validates exact fresh nonce+baseline+
+artifact+release binding, writes immutable one-use `first-used-<uuid>.json`
+under PRIVATE with exclusive create+fsync before sticky `.presence-private.transition`.
+Nonce consumption before a crash cannot trigger another service write; no
+service change before the transition commits. Re-read baseline/approval and
+validate at the actual pre-recreate boundary; any changed anchor, expired
+approval, missing role, source, network, or flags refuses. Existing fixed
+`_compose_recreate_plan` recreates only app then Messenger, bounded each at
+150s, no pull/build/deps; ongoing calls may disconnect within the explicitly
+acknowledged operation. No SFU/PG/Platform/Caddy or volume recreation. No
+schema write. Read actual signed dual scoped readiness (loopback only), normal
+readyz/LAN HTTPS and Voice/SFU health, immutable durable anchors, exact added
+readonly mounts, internal network membership and current scope/incarnation.
+Only then re-anchor current Voice marker, create canonical enabled record,
+fsync and remove exact transition. No fake scope/status, global notification
+readiness, actual audio or WAN test required.
+
+`recover-first` same verified current stage/image/receipt under original lock
+requires exact first transition/rollback and consumed acknowledgement. A
+pre-apply failure checks unchanged disabled baseline and does not recreate.
+If first-applying is left interrupted, mark sticky recovery-required, derive
+actual partial current anchors (only baseline or exact allowed added Presence
+topology, same release; missing container/foreign/ambiguous state refuses),
+run same-target disabled restore only, verify actual exact404/normal/Voice
+and durable anchors and re-anchor Voice; keep rollback marker. Never use an
+older image, remove data/secrets/network, delete consumed receipt, or auto clear
+an ambiguous transition. If both enabled and transition exist due interruption
+between final durable writes, refuse recovery automation and inspect exact
+observed state under lock. If the root approval expires after new operation
+starts, exact same-target recovery remains authorized by the immutable
+existing consumed receipt; no new activation can use an expired receipt.
+This review does not install/provision a live operator or relax any guard.
