@@ -76,6 +76,7 @@ class Fixture:
             args=["network","create","--internal","--driver","bridge","--label",self.label]
             if key=="presence":args+=["--label","com.docker.compose.project=phara","--label","com.docker.compose.network=presence-control"]
             if sub:args+=["--subnet",sub]
+            if key=="presence":args+=["--gateway",str(ipaddress.IPv4Network(PRESENCE_SUB).network_address+1)]
             self.docker(*args,name);self.networks[key]=name
             need(self.view("network",name,".Internal") is True and self.view("network",name,".EnableIPv6") is False)
     def root_install(self,src,dst,uid,gid,mode):
@@ -321,6 +322,14 @@ class Fixture:
             category=self.adapter.safe(e)
             if category not in {"network-fields","network-identity","network-label","network-subnet","network-members","network-member-address","app-private-ip"}:
                 category="exact-adapter-refused"
+            if category=="network-subnet":
+                ipam=raw.get("ipam") if type(raw) is dict else None
+                one=type(ipam) is list and len(ipam)==1
+                row=ipam[0] if one and type(ipam[0]) is dict else {}
+                count_exact=one
+                subnet_exact=row.get("Subnet")==PRESENCE_SUB
+                gateway_exact=row.get("Gateway")==str(ipaddress.IPv4Network(PRESENCE_SUB).network_address+1)
+                print("IPAM exact booleans: count="+str(int(count_exact))+" subnet="+str(int(subnet_exact))+" gateway="+str(int(gateway_exact)),flush=True)
             raise Refused("adapter-"+category) from None
     def prove(self,gen,presence,voice=True):
         proof="proof-"+gen+"-"+("presence" if presence else "voice" if voice else "text")

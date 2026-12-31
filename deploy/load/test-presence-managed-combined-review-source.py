@@ -1,4 +1,6 @@
 """Pure source fixture plan checks; no Docker, sudo, credentials or runtime."""
+import contextlib
+import io
 import importlib.util
 import json
 import pathlib
@@ -31,6 +33,17 @@ class TestFixtureSource(unittest.TestCase):
             self.assertEqual(len(changed),1)
             self.assertTrue(changed[0][1]["source"].endswith("/wrong-owner-spki") or changed[0][1]["source"].endswith("\\wrong-owner-spki"))
             self.assertEqual(changed[0][0]["target"],changed[0][1]["target"])
+    def test_presence_network_has_explicit_exact_gateway_only(self):
+        f=object.__new__(m.Fixture);f.prefix="source-test";f.label="test=synthetic";f.networks={};commands=[]
+        f.docker=lambda *args:commands.append(args)
+        f.view=lambda kind,name,field:field==".Internal"
+        f.create_networks()
+        self.assertEqual(len(commands),5)
+        presence=next(cmd for cmd in commands if cmd[-1]==m.PRESENCE_NET)
+        self.assertIn("--internal",presence)
+        self.assertEqual(presence[presence.index("--subnet")+1],m.PRESENCE_SUB)
+        self.assertEqual(presence[presence.index("--gateway")+1],"172.30.250.1")
+        self.assertTrue(all("--gateway" not in cmd for cmd in commands if cmd!=presence))
     def test_exact_adapter_network_receipt_and_sanitized_refusal(self):
         f=object.__new__(m.Fixture);f.adapter=m.load("receipt_adapter","presence-private-managed-adapter.py")
         f.ids={"app":"a"*64,"messenger":"b"*64}
@@ -41,7 +54,11 @@ class TestFixtureSource(unittest.TestCase):
         self.assertEqual(f.network_proof(raw,True)["members"],sorted(f.ids.values()))
         for field,value,category in (("ipam",[{"Subnet":m.PRESENCE_SUB}],"network-subnet"),("labels",{},"network-label"),("members",{},"network-members")):
             broken={**raw,field:value}
-            with self.assertRaisesRegex(m.Refused,"^adapter-"+category+"$"):f.network_proof(broken,True)
+            out=io.StringIO()
+            with contextlib.redirect_stdout(out):
+                with self.assertRaisesRegex(m.Refused,"^adapter-"+category+"$"):f.network_proof(broken,True)
+            if category=="network-subnet":self.assertEqual(out.getvalue(),"IPAM exact booleans: count=1 subnet=1 gateway=0\n")
+            else:self.assertEqual(out.getvalue(),"")
         with self.assertRaisesRegex(m.Refused,"^adapter-network-members$"):f.network_proof(raw,False)
         self.assertEqual(f.network_proof({**raw,"members":{}},False)["members"],[])
         def invalid(*_):raise f.adapter.Refused("not-a-known-reason")
