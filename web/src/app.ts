@@ -242,21 +242,14 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
 
 // A current mounted Workspace detail is necessary to ask for a detached
 // snapshot revalidation, but only the new task-list response may release it.
-async function taskPageRead<T>(route:string,signal?:AbortSignal):Promise<T>{
+function taskPageRead<T>(route:string,signal?:AbortSignal):Promise<T>{
   const a=spaceView&&mountedAuthority(spaceView),server=notificationServerScope;
   if(!a||!server||!spaceView?.role||!taskPageRoute(route)||!route.startsWith(`/api/spaces/${a.space}/tasks?`))return api<T>(route,undefined,"GET",signal);
   const bound=JSON.stringify([a.accountId,a.origin,a.epoch,server]);
-  const current=()=>{
+  return taskPageCache.read<T>(bound,route,()=>{
     const now=spaceView&&mountedAuthority(spaceView);
     return !signal?.aborted&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
-  };
-  const native=(window as Window&{pharaTaskPageCache?:{read():Promise<{page:T;source:"live-200"|"live-304"}|undefined>}}).pharaTaskPageCache;
-  if(native&&route===`/api/spaces/${a.space}/tasks?board=1`&&current()){
-    const result=await native.read().catch(()=>undefined);
-    if(!current())throw new DOMException("Request cancelled","AbortError");
-    if(result&&(result.source==="live-200"||result.source==="live-304"))return result.page;
-  }
-  return taskPageCache.read<T>(bound,route,current,exchange=>api<T>(route,undefined,"GET",signal,exchange));
+  },exchange=>api<T>(route,undefined,"GET",signal,exchange));
 }
 
 // Folder listing uses an independent exact DTO/tag namespace. Current
