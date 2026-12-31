@@ -13,6 +13,7 @@ import (
 // do not create reusable authorization or expose it via JSON.
 type directPresencePending struct {
 	request   presence.DirectRequest
+	audience  directPresenceAudienceBinding
 	body, mac []byte
 	used      atomic.Bool
 }
@@ -24,15 +25,15 @@ func (s Server) prepareDirectPresenceReview(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return nil, presence.ErrProjection
 	}
-	target, e := s.Store.directPresenceReviewAudience(r.Context(), cap.Subject, channel)
+	audience, e := s.Store.directPresenceReviewBinding(r.Context(), cap.Subject, channel)
 	if e != nil {
 		return nil, presence.ErrProjection
 	}
-	q, body, mac, e := presence.SignDirectRequest(keys, s.now(), cap, r.Header.Get("X-Phara-Capability"), incarnation, channel, target)
+	q, body, mac, e := presence.SignDirectRequest(keys, s.now(), cap, r.Header.Get("X-Phara-Capability"), incarnation, channel, audience.Peer)
 	if e != nil {
 		return nil, presence.ErrProjection
 	}
-	return &directPresencePending{request: q, body: body, mac: mac}, nil
+	return &directPresencePending{request: q, audience: audience, body: body, mac: mac}, nil
 }
 
 // No ordinary code calls this. Recheck exact current session/role via existing
@@ -50,8 +51,8 @@ func (s Server) finishDirectPresenceReview(w http.ResponseWriter, r *http.Reques
 	if _, e := presence.VerifyDirectRequest(keys, s.now(), p.body, p.mac, r.Header.Get("X-Phara-Capability")); e != nil {
 		return presence.Projection{}, e
 	}
-	target, e := s.Store.directPresenceReviewAudience(r.Context(), cap.Subject, p.request.Channel)
-	if e != nil || target != p.request.Target {
+	audience, e := s.Store.directPresenceReviewBinding(r.Context(), cap.Subject, p.request.Channel)
+	if e != nil || audience != p.audience || audience.Peer != p.request.Target {
 		return presence.Projection{}, presence.ErrProjection
 	}
 	return presence.VerifyDirectResponse(keys, s.now(), p.request, p.body, body, mac)

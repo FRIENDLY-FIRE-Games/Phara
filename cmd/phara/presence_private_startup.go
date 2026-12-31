@@ -19,10 +19,15 @@ import (
 // compiled release gate. No existing deployment reads any new key or listens.
 const ordinaryPresencePrivateListenerApproved = false
 const ordinaryMentionAudienceStartupApproved = false
+const ordinaryPresenceMembersProviderApproved = false
 
 func startOrdinaryPresencePrivate(ctx context.Context, accounts *auth.Service, stopRuntime context.CancelFunc) (func(), error) {
 	off := func() {}
 	flag := envOr("PHARA_PRESENCE_PRIVATE_ENABLED", "0")
+	members := envOr("PHARA_PRESENCE_MEMBERS_PROVIDER_ENABLED", "0")
+	if members != "0" && (members != "1" || !ordinaryPresenceMembersProviderApproved || flag != "1" || envOr("PHARA_PRESENCE_DIRECT_PROVIDER_ENABLED", "0") != "1") {
+		return nil, errors.New("member presence-control release not approved")
+	}
 	if flag == "0" {
 		return off, nil
 	}
@@ -30,7 +35,9 @@ func startOrdinaryPresencePrivate(ctx context.Context, accounts *auth.Service, s
 		return nil, errors.New("private presence-control release not approved")
 	}
 	direct, audience := envOr("PHARA_PRESENCE_DIRECT_PROVIDER_ENABLED", "0"), envOr("PHARA_PRESENCE_AUDIENCE_PROVIDER_ENABLED", "0")
-	if audience == "1" && !ordinaryMentionAudienceStartupApproved { return nil, errors.New("mention audience release not approved") }
+	if audience == "1" && !ordinaryMentionAudienceStartupApproved {
+		return nil, errors.New("mention audience release not approved")
+	}
 	if (direct != "0" && direct != "1") || (audience != "0" && audience != "1") || direct == "0" && audience == "0" {
 		return nil, errors.New("invalid private presence-control feature")
 	}
@@ -73,7 +80,7 @@ func startOrdinaryPresencePrivate(ctx context.Context, accounts *auth.Service, s
 		if e != nil {
 			return nil, e
 		}
-		c.Direct = &auth.OrdinaryDirectPresenceConfig{Host: "app:8443", Incarnation: inc, PeerSPKI: pin, Keys: presence.DirectKeys{Request: request, Response: response}, Verifier: verifier}
+		c.Direct = &auth.OrdinaryDirectPresenceConfig{Host: "app:8443", Incarnation: inc, PeerSPKI: pin, Keys: presence.DirectKeys{Request: request, Response: response}, Verifier: verifier, Members: members == "1"}
 	}
 	if audience == "1" {
 		key, e := platform.ReadPresencePrivateKey("audience-request")

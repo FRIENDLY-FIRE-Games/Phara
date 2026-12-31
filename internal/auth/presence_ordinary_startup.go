@@ -17,6 +17,7 @@ type presenceReviewCapability struct {
 	Scope   string `json:"scope"`
 	Self    bool   `json:"self"`
 	Direct  bool   `json:"direct"`
+	Members bool   `json:"members,omitempty"`
 }
 
 var errOrdinaryPresenceStartup = errors.New("presence requires approved owner M070, recovery and exact private table schema")
@@ -32,6 +33,7 @@ func (s *Service) ConfigureOrdinaryPresence(parent context.Context, flag string)
 		s.presenceReview = nil
 		s.presenceIncarnation = ""
 		s.presenceDirectPeerUntil.Store(0)
+		s.presenceMembersPeerUntil.Store(0)
 		return nil
 	}
 	if flag != "1" || s.db == nil {
@@ -68,6 +70,7 @@ func (s *Service) ConfigureOrdinaryPresence(parent context.Context, flag string)
 	}
 	s.presenceIncarnation = inc
 	s.presenceDirectPeerUntil.Store(0)
+	s.presenceMembersPeerUntil.Store(0)
 	s.presenceReview = &presenceReviewCapability{Version: 1, Scope: scope, Self: true, Direct: false}
 	return nil
 }
@@ -130,5 +133,6 @@ func (s *Service) currentOrdinaryPresenceCapability(r *http.Request, account int
 	}
 	cap := *s.presenceReview
 	cap.Direct = s.presenceDirectPeerUntil.Load() > time.Now().UnixMilli()
+	cap.Members = s.presenceMembersPeerUntil.Load() > time.Now().UnixMilli()
 	return &cap
 }
