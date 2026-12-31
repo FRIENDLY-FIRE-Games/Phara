@@ -13,7 +13,26 @@ import (
 // Ordinary non-opt-in callers, manager-only settings, and oversized pages
 // keep the existing response behavior; no shared HTTP storage is permitted.
 func respondAuthorizedTaskPage(w http.ResponseWriter, r *http.Request, accountID, spaceID int64, role string, page any) {
-	if r.Method != http.MethodGet || len(r.Header.Values("X-Phara-Task-Page-Cache")) != 1 || r.Header.Get("X-Phara-Task-Page-Cache") != "1" || accountID < 1 || spaceID < 1 || role != "reader" && role != "editor" {
+	respondAuthorizedScopedPage(w, r, accountID, spaceID, role, page, "X-Phara-Task-Page-Cache", "phara-task-page-v1")
+}
+
+// Folder listing is separately opt-in and accepts only its existing exact
+// root/folder selector; no task tag or arbitrary query can be reused.
+func respondAuthorizedFolderPage(w http.ResponseWriter, r *http.Request, accountID, spaceID int64, role string, folderID *int64, page any) {
+	query := ""
+	if folderID != nil {
+		query = fmt.Sprintf("folder=%d", *folderID)
+	}
+	if r.URL.RawQuery != query {
+		respond(w, http.StatusOK, page)
+		return
+	}
+	respondAuthorizedScopedPage(w, r, accountID, spaceID, role, page, "X-Phara-Folder-Page-Cache", "phara-folder-page-v1")
+}
+
+// Only the two fixed authorized page handlers above may use this writer.
+func respondAuthorizedScopedPage(w http.ResponseWriter, r *http.Request, accountID, spaceID int64, role string, page any, header, namespace string) {
+	if r.Method != http.MethodGet || len(r.Header.Values(header)) != 1 || r.Header.Get(header) != "1" || accountID < 1 || spaceID < 1 || role != "reader" && role != "editor" {
 		respond(w, http.StatusOK, page)
 		return
 	}
@@ -23,9 +42,9 @@ func respondAuthorizedTaskPage(w http.ResponseWriter, r *http.Request, accountID
 		return
 	}
 	h := sha256.New()
-	fmt.Fprintf(h, "phara-task-page-v1\x00%d\x00%d\x00%s\x00%s\x00%s\x00", accountID, spaceID, role, r.URL.EscapedPath(), r.URL.RawQuery)
+	fmt.Fprintf(h, "%s\x00%d\x00%d\x00%s\x00%s\x00%s\x00", namespace, accountID, spaceID, role, r.URL.EscapedPath(), r.URL.RawQuery)
 	_, _ = h.Write(raw)
-	tag := `"phara-task-page-v1-` + hex.EncodeToString(h.Sum(nil)) + `"`
+	tag := `"` + namespace + `-` + hex.EncodeToString(h.Sum(nil)) + `"`
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

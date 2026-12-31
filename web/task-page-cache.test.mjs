@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {createTaskPageCache,taskPageRoute} from "./src/task-page-cache.ts";
+import {build} from "esbuild";
+const compiled=await build({entryPoints:["src/task-page-cache.ts"],bundle:true,format:"esm",platform:"node",write:false});
+const {createTaskPageCache,taskPageRoute,createFolderPageCache,folderPageRoute}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
 const route="/api/spaces/1/tasks?board=1", other="/api/spaces/2/tasks?board=1", filter=route+"&query=x";
 const tag='"phara-task-page-v1-'+"a".repeat(64)+'"', newer='"phara-task-page-v1-'+"b".repeat(64)+'"';
 const data=()=>({role:"reader",tasks:[{id:1,title:"fixture"}]});
@@ -36,4 +38,17 @@ test("old response after same-query supersession, revoke or changed mounted scop
 test("bounded memory evicts old pages and rejects manager-only and overlarge snapshots",async()=>{
  const c=createTaskPageCache();for(let i=1;i<=9;i++)await c.read("scope",`/api/spaces/${i}/tasks?board=1`,take,full(undefined));await c.read("scope",route,take,full(undefined));
  await c.read("manager",route,take,full(undefined,tag,{role:"",tasks:[]}));await c.read("manager",route,take,full(undefined,tag,{role:"reader",tasks:[{title:"a".repeat(1100000)}]}));await c.read("manager",route,take,full(undefined));
+});
+test("folder list tags and exact root/folder selectors never reuse task or wrong folder DTO",async()=>{
+ const c=createFolderPageCache(),root="/api/spaces/1/library",folder=root+"?folder=2",next=root+"?folder=3";
+ const ftag='"phara-folder-page-v1-'+"a".repeat(64)+'"',data={folder:{id:2,parentId:null,name:"Fixture"},folders:[],documents:[{id:7,title:"Published",published:true}]};
+ const fullFolder=(expect,t=ftag,v=data)=>e=>{assert.equal(e.kind,"folder");assert.equal(e.tag,expect);e.full(t,v);return Promise.resolve(v);};
+ assert.ok(folderPageRoute(root)&&folderPageRoute(folder));for(const bad of [route,root+"?folder=2&extra=1",root+"?folder=02",root+"?folder=0",root+"/tree",root+"#draft"])assert.equal(folderPageRoute(bad),false);
+ await c.read("scope",folder,take,fullFolder(undefined,tag));await c.read("scope",folder,take,fullFolder(undefined));
+ const matched=await c.read("scope",folder,take,e=>Promise.resolve(e.notModified(ftag)));matched.documents[0].title="mutated";
+ assert.equal((await c.read("scope",folder,take,e=>Promise.resolve(e.notModified(ftag)))).documents[0].title,"Published");
+ await c.read("scope",next,take,fullFolder(undefined));await c.read("scope",next,take,fullFolder(undefined)); // mismatched folder never stored
+ await c.read("scope",root,take,fullFolder(undefined,ftag,{folder:null,folders:[],documents:[]}));
+ c.forgetSpace("1");await c.read("scope",folder,take,fullFolder(undefined));
+ let release;const held=new Promise(r=>release=r);const late=c.read("scope",folder,take,async e=>{await held;return e.notModified(ftag);});c.forgetSpace("1");release();await assert.rejects(late,{name:"AbortError"});
 });

@@ -55,3 +55,38 @@ func TestAuthorizedTaskPageConditionalExactRepresentation(t *testing.T) {
 		}
 	}
 }
+func TestAuthorizedFolderPageConditionalExactRepresentation(t *testing.T) {
+	page := map[string]any{"folder": nil, "folders": []any{}, "documents": []any{map[string]any{"id": 7, "title": "fixture", "published": true}}}
+	request := func(actor int64, path, role, tag, header string, folder *int64, current any) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set(header, "1")
+		if tag != "" {
+			r.Header.Set("If-None-Match", tag)
+		}
+		w := httptest.NewRecorder()
+		respondAuthorizedFolderPage(w, r, actor, 1, role, folder, current)
+		return w
+	}
+	const header = "X-Phara-Folder-Page-Cache"
+	const root = "/api/spaces/1/library"
+	first := request(4, root, "reader", "", header, nil, page)
+	tag := first.Header().Get("ETag")
+	if first.Code != 200 || tag == "" || first.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("missing folder validator")
+	}
+	match := request(4, root, "reader", tag, header, nil, page)
+	if match.Code != 304 || match.Body.Len() != 0 || match.Header().Get("ETag") != tag {
+		t.Fatal("exact fresh folder match not 304")
+	}
+	folder := int64(2)
+	for _, changed := range []*httptest.ResponseRecorder{request(5, root, "reader", tag, header, nil, page), request(4, root, "editor", tag, header, nil, page), request(4, root+"?folder=2", "reader", tag, header, &folder, page), request(4, root, "reader", tag, header, nil, map[string]any{"folder": nil, "folders": []any{}, "documents": []any{}})} {
+		if changed.Code != 200 || changed.Header().Get("ETag") == tag {
+			t.Fatal("changed folder returned stale validator")
+		}
+	}
+	for _, uncached := range []*httptest.ResponseRecorder{request(4, root+"?folder=2&extra=1", "reader", tag, header, &folder, page), request(4, root, "reader", tag, "X-Phara-Task-Page-Cache", nil, page), request(4, root, "", tag, header, nil, page)} {
+		if uncached.Code != 200 || uncached.Header().Get("ETag") != "" {
+			t.Fatal("noncanonical or unauthorized folder validator")
+		}
+	}
+}

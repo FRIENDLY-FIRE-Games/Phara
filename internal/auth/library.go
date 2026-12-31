@@ -145,7 +145,13 @@ func (s *Service) listFolder(w http.ResponseWriter, r *http.Request, accountID, 
 		Documents []libraryDocument `json:"documents"`
 	}
 	ctx := r.Context()
-	err := s.withLibraryRole(ctx, accountID, spaceID, false, func(tx pgx.Tx, role string) error {
+	var role string
+	err := pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		role, err = libraryRole(ctx, tx, accountID, spaceID)
+		if err != nil {
+			return err
+		}
 		current, err := folderInSpace(ctx, tx, spaceID, accountID, folderID, role == "editor")
 		if err != nil {
 			return err
@@ -176,7 +182,7 @@ func (s *Service) listFolder(w http.ResponseWriter, r *http.Request, accountID, 
 		libraryError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, result)
+	respondAuthorizedFolderPage(w, r, accountID, spaceID, role, folderID, result)
 }
 
 func (s *Service) createFolder(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {

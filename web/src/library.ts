@@ -127,6 +127,7 @@ export class Library {
     private readonly showDocuments: () => void,
     private readonly showTask: (id: number) => void,
     private readonly tasksEnabled: () => boolean,
+    private readonly readFolderPage: <T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal),
   ) {
     this.history = new DocumentHistory(api,
       () => {
@@ -424,7 +425,7 @@ export class Library {
     const request = ++this.folderRequest;this.loadingFolder=request;
     try {
       const query = folderId ? `?folder=${folderId}` : "";
-      const result = await this.api<FolderContents>(`${this.path(scope.id)}/library${query}`,undefined,"GET",signal);
+      const result = await this.readFolderPage<FolderContents>(`${this.path(scope.id)}/library${query}`,signal);
       if (signal?.aborted || scope !== this.scope || request !== this.folderRequest || navigation !== this.navigation) return;
       if(!validFolderContents(result,folderId))throw Error("invalid-library-folder");
       // Same current mounted folder only, after the actual bound, authorized
