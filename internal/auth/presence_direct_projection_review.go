@@ -80,23 +80,26 @@ func (s *Service) directPresenceProjectionBoundReview(parent context.Context, ke
 			}
 		}
 		var mode presence.Mode
-		var live, active bool
+		var live, unbound, active bool
 		var labelID, name, emoji string
 		var checkpoint *time.Time
 		// Exact target only, no global view. Real current live session join,
 		// no SFU/transport connection proxy; checkpoint incarnation must match.
 		e = tx.QueryRow(ctx, `SELECT COALESCE(c.mode,'available'),
-          EXISTS(SELECT 1 FROM phara_presence_review_leases l JOIN phara_web_sessions w ON w.account_id=l.account_id AND w.platform_session_id=l.session_id AND w.platform_session_epoch=l.session_epoch WHERE l.account_id=$1 AND l.incarnation=$2::uuid AND l.expires_at>$3 AND w.expires_at>$3),
+          EXISTS(SELECT 1 FROM phara_presence_review_leases l JOIN phara_presence_review_connection_handles h ON h.lease_id=l.id JOIN phara_web_sessions w ON w.account_id=l.account_id AND w.platform_session_id=l.session_id AND w.platform_session_epoch=l.session_epoch WHERE l.account_id=$1 AND l.incarnation=$2::uuid AND l.confirmed_at<=$3 AND l.expires_at>$3 AND w.expires_at>$3),
+          EXISTS(SELECT 1 FROM phara_presence_review_leases l JOIN phara_web_sessions w ON w.account_id=l.account_id AND w.platform_session_id=l.session_id AND w.platform_session_epoch=l.session_epoch WHERE l.account_id=$1 AND l.incarnation=$2::uuid AND l.expires_at>$3 AND w.expires_at>$3 AND (l.confirmed_at>$3 OR NOT EXISTS(SELECT 1 FROM phara_presence_review_connection_handles h WHERE h.lease_id=l.id))),
           EXISTS(SELECT 1 FROM phara_presence_review_activity a WHERE a.account_id=$1 AND a.incarnation=$2::uuid AND a.last_activity<=$3 AND a.last_activity>$3::timestamptz-interval '5 minutes'),
           COALESCE(t.id::text,''),COALESCE(t.name,''),COALESCE(t.emoji,''),k.confirmed_at
           FROM phara_accounts u LEFT JOIN phara_presence_review_choices c ON c.account_id=u.id
           LEFT JOIN phara_presence_review_templates t ON t.id=c.label_id AND t.enabled
           LEFT JOIN phara_presence_review_checkpoint k ON k.account_id=u.id AND k.incarnation=$2::uuid AND k.confirmed_at<=$3
-          WHERE u.id=$1`, q.Target, incarnation, now).Scan(&mode, &live, &active, &labelID, &name, &emoji, &checkpoint)
+          WHERE u.id=$1`, q.Target, incarnation, now).Scan(&mode, &live, &unbound, &active, &labelID, &name, &emoji, &checkpoint)
 		if e != nil {
 			return e
 		}
-		projection := presence.Projection{Status: presenceReviewStatus(mode, live, active)}
+		status := ordinaryObservedPresence(mode, live, unbound, active, checkpoint)
+		if status == "" { return presence.ErrProjection }
+		projection := presence.Projection{Status: status}
 		if labelID != "" {
 			projection.Label = &presence.Label{ID: labelID, Name: name, Emoji: emoji}
 		}

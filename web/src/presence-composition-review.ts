@@ -12,6 +12,15 @@ export function parsePresenceReviewCapabilities(raw:unknown,expectedScope?:strin
  if(!obj(raw)||!exact(raw,["version","scope","self","direct"])||raw.version!==1||!uuid(raw.scope)||expectedScope!==undefined&&raw.scope!==expectedScope||raw.self!==true||typeof raw.direct!=="boolean")return;
  return {scope:raw.scope,self:true,direct:raw.direct};
 }
+// Only a confirmed offline selected DM can supply this timestamp. Use local
+// calendar days and clock, never infer last seen from current browser time.
+export function formatDirectPresenceLastSeen(value:string,now=new Date()):string|undefined{
+ const t=new Date(value);if(!Number.isFinite(t.getTime())||!Number.isFinite(now.getTime())||t.getTime()>now.getTime())return;
+ const day=(d:Date)=>`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`,yesterday=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1);
+ const when=day(t)===day(now)?"сегодня":day(t)===day(yesterday)?"вчера":new Intl.DateTimeFormat("ru-RU",{year:"numeric",month:"2-digit",day:"2-digit"}).format(t);
+ const time=new Intl.DateTimeFormat("ru-RU",{hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(t);
+ return `Был(а) в сети ${when} в ${time}`;
+}
 export type DirectPresenceSelection=OwnPresenceIdentity&{channel:string;peer:number};
 export type DirectPresenceReviewSnapshot={status:OwnPresenceStatus;label?:OwnPresenceLabel;lastConfirmedOnline?:string};
 type Transport=(selection:DirectPresenceSelection,signal:AbortSignal)=>Promise<unknown>;
