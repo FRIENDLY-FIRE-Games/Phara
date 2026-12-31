@@ -184,18 +184,27 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
         query.assert_not_called()
     def test_grouped_capture_schema_guard_precedes_dump_and_rechecks_snapshot(self):
         query_sql='SELECT max(version) FROM phara_schema_migrations'
-        for schema in ('48','70','72',''):
+        for schema in ('48','70','73',''):
             with self.subTest(schema=schema),patch.object(w.shared,'query',return_value=schema) as query,patch.object(w.common,'dump_snapshot') as legacy,patch.object(w.common,'process') as target,self.assertRaises(E):
                 w.m071_dump_snapshot(Path('unused'))
             query.assert_called_once_with(query_sql)
             legacy.assert_not_called();target.assert_not_called()
-        for schema in (65,70,71):
+        for schema in (65,70,71,72):
             with self.subTest(snapshot=schema),patch.object(w.shared,'query',return_value='64'),patch.object(w.common,'dump_snapshot',return_value=({'schema':schema},[])) as legacy,self.assertRaises(E):
                 w.m071_dump_snapshot(Path('unused'))
             legacy.assert_called_once_with(Path('unused'))
         with patch.object(w.shared,'query',return_value='64'),patch.object(w.common,'dump_snapshot',return_value=({'schema':64},[])) as legacy:
             self.assertEqual(w.m071_dump_snapshot(Path('unused')),({'schema':64},[]))
         legacy.assert_called_once_with(Path('unused'))
+        # Both registered target paths require the exported snapshot to match
+        # the initial ledger observation exactly, before any catalog/dump.
+        for initial,captured in (('71',72),('72',71),('72',73),('72',70)):
+            @contextmanager
+            def process(*args,**kwargs):
+                yield types.SimpleNamespace(stdin=io.StringIO(),stdout=io.StringIO('{"schema":%d,"snapshot":"fixture"}\n'%captured))
+            with self.subTest(initial=initial,captured=captured),patch.object(w.shared,'query',return_value=initial) as query,patch.object(w,'m071_pins'),patch.object(w.common,'process',side_effect=process) as target,patch.object(w.common,'dump_snapshot') as legacy,patch.object(w,'verify_m071_catalog') as old,patch.object(w,'verify_m072_catalog') as new,patch.object(w.subprocess,'run') as command,self.assertRaisesRegex(E,'workspace target changed inside snapshot'):
+                w.m071_dump_snapshot(Path('unused'))
+            query.assert_called_once_with(query_sql);target.assert_called_once();legacy.assert_not_called();old.assert_not_called();new.assert_not_called();command.assert_not_called()
 
     def test_grouped_exact_capture_catalog_and_acl(self):
         pins=w.m071_pins()

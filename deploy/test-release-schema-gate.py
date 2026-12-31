@@ -13,7 +13,7 @@ class SchemaPin(unittest.TestCase):
         self.assertTrue(m.same_schema(m.enabled_pin({"schema":m.ordinary_pin()}),m.ordinary_pin()))
         self.assertIn('generate_series(1,72)',m.sql('workspace'))
         self.assertIn('generate_series(1,10)',m.sql('messenger'))
-        for pin in ({'workspace':70,'messenger':9},{'workspace':69,'messenger':10},{'workspace':69,'messenger':True},{'workspace':69}):
+        for pin in ({'workspace':71,'messenger':9},{'workspace':72,'messenger':9},{'workspace':71,'messenger':10},{'workspace':70,'messenger':9},{'workspace':69,'messenger':10},{'workspace':69,'messenger':True},{'workspace':69}):
             self.assertFalse(m.same_schema(pin,m.ordinary_pin()))
     def test_future_reviewed_pin_does_not_upgrade_old_marker(self):
         old=m.CURRENT
