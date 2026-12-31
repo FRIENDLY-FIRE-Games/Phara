@@ -44,7 +44,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.webkit.CookieManagerCompat;
 import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.Profile;
 import androidx.webkit.ProfileStore;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
@@ -107,6 +109,89 @@ public final class MainActivity extends Activity {
     private final NativeProtocol.FilePickerGate saveGate=new NativeProtocol.FilePickerGate();
     private final ExecutorService saveExecutor=Executors.newSingleThreadExecutor();
     private PendingSave pendingSave; private boolean saveWriting;
+    private final ExecutorService taskPageExecutor=TaskPageLiveBroker.APPROVED?Executors.newSingleThreadExecutor():null;
+    private PendingTaskPage pendingTaskPage;
+
+    /** Only an already validated visible native tab may request this one fixed representation. */
+    private final class PendingTaskPage implements TaskPageLiveBroker.Host {
+        final LiveTab item;
+        final CookieManager manager;
+        final TaskPageLiveBroker.Binding initial;
+        final String initialCookie;
+        final JavaScriptReplyProxy reply;
+        volatile boolean cancelled;
+        PendingTaskPage(LiveTab item,JavaScriptReplyProxy reply) throws Exception {
+            this.item=item;this.reply=reply;
+            manager=WebViewCompat.getProfile(item.view).getCookieManager();
+            initial=captureUI();
+            initialCookie=currentCookieUI();
+            if(initialCookie==null)throw new SecurityException("cache-cookie");
+        }
+        private TaskPageLiveBroker.Binding captureUI() {
+            if(Looper.myLooper()!=Looper.getMainLooper()||cancelled||disposed||bundleFailed||bundledUI==null||badgePaused||preparing||installGuard||
+               !item.alive||item.failed||visible!=item||!item.signedIn||!item.knownContext||item.badgeAccountId<=0||
+               live.get(item.tab.id)!=item||registry.server(registry.active)!=item.server||item.server.tab(item.tab.id)!=item.tab||
+               !item.tab.id.equals(item.server.activeTab)||!validated.contains(item.server.id)||!multiProfile||
+               !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)||!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)||NativeRegistry.LEGACY.equals(item.server.profile)||
+               item.tab.directory||item.tab.launcher||item.tab.messenger||item.tab.console)throw new SecurityException("cache-frame");
+            Profile current=WebViewCompat.getProfile(item.view);
+            if(!item.server.profile.equals(current.getName())||current.getCookieManager()!=manager||manager!=item.cookies)
+                throw new SecurityException("cache-profile");
+            String url=item.view.getUrl();
+            if(!TaskPageCookieProof.exactRoute(item.server.origin,item.tab.id,item.tab.spaceId,url))
+                throw new SecurityException("cache-route");
+            return new TaskPageLiveBroker.Binding(item.server.origin,item.server.profile,item.tab.id,url,item.badgeAccountId,
+                item.tab.spaceId,item.generation,manager);
+        }
+        private String currentCookieUI(){
+            if(!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))return null;
+            if(WebViewCompat.getProfile(item.view).getCookieManager()!=manager||manager!=item.cookies)return null;
+            String root=item.server.origin+"/";
+            return TaskPageCookieProof.current(item.server.origin,manager.getCookie(root),CookieManagerCompat.getCookieInfo(manager,root));
+        }
+        private <T> T ui(java.util.concurrent.Callable<T> action) throws Exception {
+            if(Looper.myLooper()==Looper.getMainLooper())return action.call();
+            java.util.concurrent.FutureTask<T> call=new java.util.concurrent.FutureTask<>(action);
+            if(cancelled||!handler.post(call))throw new SecurityException("cache-cancelled");
+            try{return call.get(2,java.util.concurrent.TimeUnit.SECONDS);}
+            finally{call.cancel(false);}
+        }
+        @Override public TaskPageLiveBroker.Binding capture() throws Exception {
+            return ui(()->{if(pendingTaskPage!=this)throw new SecurityException("cache-stale");return captureUI();});
+        }
+        @Override public String cookie(TaskPageLiveBroker.Binding binding) throws Exception {
+            return ui(()->{if(pendingTaskPage!=this||!binding.same(captureUI()))throw new SecurityException("cache-stale");
+                String cookie=currentCookieUI();
+                if(!initialCookie.equals(cookie))throw new SecurityException("cache-cookie");return cookie;});
+        }
+        void finish(TaskPageLiveBroker.Result result) {
+            try {
+                if(pendingTaskPage!=this||!initial.same(captureUI())||!initialCookie.equals(cookie(initial)))return;
+                JSONObject message=newMessage("taskPageResult");
+                if(result!=null)message.put("page",new JSONObject(new String(result.body,java.nio.charset.StandardCharsets.UTF_8))).put("reused",result.reused);
+                else message.put("page",JSONObject.NULL);
+                reply.postMessage(message.toString());
+            }catch(Exception denied){/* fail closed */}
+            finally{if(pendingTaskPage==this)pendingTaskPage=null;if(result!=null)java.util.Arrays.fill(result.body,(byte)0);}
+        }
+    }
+    private void cancelTaskPage(LiveTab item){
+        if(pendingTaskPage!=null&&(item==null||pendingTaskPage.item==item))pendingTaskPage.cancelled=true;
+    }
+    private void handleTaskPage(LiveTab item,String data,JavaScriptReplyProxy reply){
+        if(!TaskPageLiveBroker.APPROVED||taskPageExecutor==null||!"read".equals(data)||pendingTaskPage!=null)return;
+        try{
+            PendingTaskPage pending=new PendingTaskPage(item,reply);pendingTaskPage=pending;
+            taskPageExecutor.execute(()->{
+                TaskPageLiveBroker.Result result=null;
+                try{if(!pending.cancelled)result=new TaskPageLiveBroker(pending,new AndroidTaskPageValidator(),
+                    new TaskPageHttpsTransport(),new AndroidTaskPageStore(getApplicationContext())).read();}
+                catch(Exception denied){/* fail closed */}
+                TaskPageLiveBroker.Result completed=result;
+                if(!handler.post(()->pending.finish(completed))&&completed!=null)java.util.Arrays.fill(completed.body,(byte)0);
+            });
+        }catch(Exception denied){if(pendingTaskPage!=null&&pendingTaskPage.item==item)pendingTaskPage=null;}
+    }
 
     private final class LiveTab {
         final NativeRegistry.Server server;
@@ -515,6 +600,7 @@ public final class MainActivity extends Activity {
                         return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Collections.emptyMap(),new ByteArrayInputStream(new byte[0]));
                     return null;
                 }
+                @Override public void doUpdateVisitedHistory(WebView sender,String url,boolean reload){cancelTaskPage(item);}
                 @Override public void onPageStarted(WebView sender,String url,android.graphics.Bitmap icon){
                     item.invalidate();item.started=true;item.failed=false;renderToolbar();
                     if(bundledUI!=null?!NativeUIAssets.canNavigate(server.origin,url):!ServerAddress.sameOrigin(server.origin,url)){sender.stopLoading();item.failed=true;if(visible==item)failedTab(item,"Переход за пределы сервера заблокирован.");}
@@ -535,6 +621,9 @@ public final class MainActivity extends Activity {
                 WebViewCompat.addWebMessageListener(view,"pharaAttachmentAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
                     if(validFrame(item,sender,origin,main))handleAttachmentSave(item,message.getData(),reply);
                 });
+                if(TaskPageLiveBroker.APPROVED&&bundledUI!=null&&!legacy&&multiProfile&&WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))WebViewCompat.addWebMessageListener(view,"pharaTaskPageAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
+                    if(validFrame(item,sender,origin,main))handleTaskPage(item,message.getData(),reply);
+                });
                 WebViewCompat.addWebMessageListener(view,"pharaShellAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
                     if(validFrame(item,sender,origin,main))handleShell(item,message.getData(),reply);
                 });
@@ -552,7 +641,7 @@ public final class MainActivity extends Activity {
         }catch(Exception ignored){}
     }
     private void revokeVoice(LiveTab item){
-        if(item==null)return;JavaScriptReplyProxy reply=item.voiceReply;item.voiceReply=null;
+        if(item==null)return;cancelTaskPage(item);JavaScriptReplyProxy reply=item.voiceReply;item.voiceReply=null;
         if(reply!=null)try{reply.postMessage(newMessage("revoked").toString());}catch(Exception ignored){}
         VoiceProjectionService.invalidate(this,item.server.origin,item.tab.id);
     }
@@ -565,7 +654,7 @@ public final class MainActivity extends Activity {
                 boolean now=context.getBoolean("signedIn");String service=context.optString("service");if(!NativeProtocol.messengerContext(item.server.origin,item.view.getUrl(),true,now,service))return;
                 long nextAccount=now?UnreadBadges.integer(context.opt("accountId")):0;if(now&&"system-console".equals(service)&&nextAccount<=0)return;
                 boolean newLogin=item.knownContext&&now&&(!item.signedIn||item.badgeAccountId>0&&nextAccount>0&&item.badgeAccountId!=nextAccount);
-                if(item.badgeAccountId!=nextAccount)cancelSave(item);
+                if(item.badgeAccountId!=nextAccount){cancelSave(item);cancelTaskPage(item);}
                 if(item.knownContext&&item.signedIn&&(!now||newLogin)){cancelSave(item);revokeVoice(item);item.generation++;}
                 item.shell=reply;item.signedIn=now;item.badgeAccountId=nextAccount;item.knownContext=true;
                 if(newLogin){item.server.clearDisplay(item.tab);for(LiveTab other:live.values())if(other!=item&&other.server==item.server){cancelSave(other);revokeVoice(other);other.signedIn=false;other.badgeAccountId=0;other.generation++;other.clearEmoji();send(other,newMessage("sessionInvalidated"));}}
@@ -746,8 +835,8 @@ public final class MainActivity extends Activity {
         ValueCallback<Uri[]> callback=chooseFiles;boolean valid=pickerTab!=null&&pickerTab.alive&&pickerTab.signedIn&&visible==pickerTab&&validated.contains(pickerTab.server.id)&&pickerGeneration==pickerTab.generation&&ServerAddress.sameOrigin(pickerTab.server.origin,pickerTab.view.getUrl());chooseFiles=null;pickerTab=null;
         if(callback!=null){Uri[] selected=null;try{if(valid){selected=WebChromeClient.FileChooserParams.parseResult(resultCode,data);if(selected!=null){if(selected.length>32)selected=null;else for(Uri uri:selected)if(uri==null||!NativeProtocol.pickerURI(uri.toString(),getPackageName()+".updates")||checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED){selected=null;break;}}}}catch(RuntimeException ignored){selected=null;}callback.onReceiveValue(selected);}
     }}
-    @Override protected void onPause(){dismissContextPopup(false);cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){super.onPause();return;}if(pendingSave!=null&&!pendingSave.picking)cancelSave(null);badgePaused=true;handler.removeCallbacks(badgeTick);clearBadges();if(registry!=null&&tabs!=null)renderToolbar();flushProfiles();save();if(visible!=null){revokeVoice(visible);visible.view.onPause();}super.onPause();}
+    @Override protected void onPause(){cancelTaskPage(null);dismissContextPopup(false);cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){super.onPause();return;}if(pendingSave!=null&&!pendingSave.picking)cancelSave(null);badgePaused=true;handler.removeCallbacks(badgeTick);clearBadges();if(registry!=null&&tabs!=null)renderToolbar();flushProfiles();save();if(visible!=null){revokeVoice(visible);visible.view.onPause();}super.onPause();}
     @Override protected void onResume(){super.onResume();badgePaused=false;if(visible!=null)visible.view.onResume();if(registry!=null)renderToolbar();}
     @Override public void onBackPressed(){if(contextPopup!=null){dismissContextPopup(true);return;}if(tabDrag!=null&&tabDrag.dragging){cancelTabDrag(true);return;}if(bundleFailed){finish();return;}if(preparing||probing||installGuard)return;LiveTab active=visible;if(active!=null&&active.view.canGoBack()){prepareTabs(Collections.singletonList(active),allowed->{if(allowed&&active.alive)active.view.goBack();});}else prepareTabs(new ArrayList<>(live.values()),allowed->{if(allowed)finish();else toast("Сначала сохраните изменения вкладок.");});}
-    @Override protected void onDestroy(){dismissContextPopup(false);cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){saveExecutor.shutdownNow();disposed=true;discovery.shutdownNow();badgeExecutor.shutdownNow();super.onDestroy();return;}cancelSave(null);saveExecutor.shutdown();disposed=true;selectionGeneration++;handler.removeCallbacksAndMessages(null);save();discovery.shutdownNow();badgeExecutor.shutdownNow();updater.destroy();for(LiveTab tab:new ArrayList<>(live.values()))destroyView(tab);releaseInstallGuard();super.onDestroy();}
+    @Override protected void onDestroy(){cancelTaskPage(null);if(taskPageExecutor!=null)taskPageExecutor.shutdownNow();dismissContextPopup(false);cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){saveExecutor.shutdownNow();disposed=true;discovery.shutdownNow();badgeExecutor.shutdownNow();super.onDestroy();return;}cancelSave(null);saveExecutor.shutdown();disposed=true;selectionGeneration++;handler.removeCallbacksAndMessages(null);save();discovery.shutdownNow();badgeExecutor.shutdownNow();updater.destroy();for(LiveTab tab:new ArrayList<>(live.values()))destroyView(tab);releaseInstallGuard();super.onDestroy();}
 }
