@@ -55,7 +55,7 @@ class GuardTests(unittest.TestCase):
         prefix='set -euo pipefail\numask 077\ncd -- "$1"\nstage="$2"\ncommit="$3"\nreceipt_sha="$4"\n'
         return subprocess.run(['bash','-ec',prefix+self.guard,'--',str(self.root),str(path or self.full),source,receipt],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5,pass_fds=(9,) if inherit else ())
     def marked_stage(self):
-        self.delta.mkdir(mode=0o700);stage.write_new(self.delta/'.transfer.lock',b'lock\n');stage.write_new(self.marker,stage.transition_bytes(self.delta,self.ident))
+        self.delta.mkdir(mode=0o700);stage.write_new(self.delta/'.transfer.lock',b'lock\n');stage.write_new(self.delta/stage.STATE,stage.canonical({**self.ident,'created':1,'phase':'committing'}));stage.write_new(self.marker,stage.transition_bytes(self.delta,self.ident))
     @contextlib.contextmanager
     def wrong_fd9(self,path):
         fd=os.open(path,os.O_RDWR|os.O_NOFOLLOW)
@@ -73,10 +73,14 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.run_guard().returncode,0)
         self.delta.mkdir(mode=0o700);stage.write_new(self.delta/'.transfer.lock',b'lock\n')
         self.assertNotEqual(self.run_guard().returncode,0);self.assertNotEqual(self.run_guard(self.delta).returncode,0)
+        stage.write_new(self.delta/stage.STATE,stage.canonical({**self.ident,'created':1,'phase':'committing'}))
         stage.write_new(self.marker,stage.transition_bytes(self.delta,self.ident))
         self.assertNotEqual(self.run_guard(self.delta).returncode,0)
         with stage.stage_lock(self.delta),stage.deploy_lock(self.root) as fd,stage.inherited_lock9(self.root,fd):
             self.assertEqual(self.run_guard(self.delta,inherit=True).returncode,0)
+            (self.delta/stage.STATE).write_bytes(stage.canonical({**self.ident,'created':1,'phase':'uncertain'}))
+            self.assertNotEqual(self.run_guard(self.delta,inherit=True).returncode,0)
+            (self.delta/stage.STATE).write_bytes(stage.canonical({**self.ident,'created':1,'phase':'committing'}))
             for path,source,receipt in ((self.full,SOURCE,RECEIPT),(self.delta,'f'*64,RECEIPT),(self.delta,SOURCE,'e'*64)):
                 self.assertNotEqual(self.run_guard(path,source,receipt,inherit=True).returncode,0)
             # Concurrent ordinary client with no inherited description cannot proceed.
@@ -87,7 +91,7 @@ class GuardTests(unittest.TestCase):
         # merely by taking a fresh otherwise valid original deployment lock.
         with stage.deploy_lock(self.root) as fd,stage.inherited_lock9(self.root,fd):
             self.assertNotEqual(self.run_guard(self.delta,inherit=True).returncode,0)
-        self.marker.unlink();(self.delta/'.transfer.lock').unlink();self.delta.rmdir();self.assertEqual(self.run_guard().returncode,0)
+        self.marker.unlink();(self.delta/'.transfer.lock').unlink();(self.delta/stage.STATE).unlink();self.delta.rmdir();self.assertEqual(self.run_guard().returncode,0)
     def test_wrong_fd_and_unheld_or_unrelated_lock_refused(self):
         self.marked_stage();lock=self.root/'.deploy.lock';stage.write_new(lock,b'')
         foreign=self.root/'foreign-lock';stage.write_new(foreign,b'x')

@@ -85,10 +85,9 @@ class Host:
         need(not any(v.exists(x) for x in (".voice-pilot.enabled",".voice-pilot.transition",".voice-pilot.rollback",".schema-maintenance.transition",".schema-maintenance.recovery",".messenger.transition")) and v.exists(".messenger.enabled"),"other-mode")
         need(v.schema_gate().ordinary_pin()==self.t.SCHEMA,"target-schema")
     def lock(self):
-        import fcntl
-        v=self.v;s=v.exact_file(ROOT/".deploy.lock",0o600);a=os.fstat(9)
-        need(stat.S_ISREG(a.st_mode) and (a.st_dev,a.st_ino)==(s.st_dev,s.st_ino),"original-lock")
-        fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        # Same exact Voice executor authority and inherited original lock. This
+        # Presence continuation is already scoped by its own stage/receipt.
+        self.v.lock(True,self.stage,self.release,self.receipt_sha)
     def sources(self,base):
         return {k:self.v.sha(base/k) for k in sorted(self.t.SOURCE_PINS)}
     def markers(self):

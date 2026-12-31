@@ -215,10 +215,48 @@ def strict(raw):
 def sha(path):return hashlib.sha256(smallfile(path)).hexdigest()
 def directory(path,mode=None):
     s=path.lstat();need(path.resolve(strict=True)==path and stat.S_ISDIR(s.st_mode) and s.st_uid==OWNER and not s.st_mode&0o022 and (mode is None or stat.S_IMODE(s.st_mode)==mode),'directory-identity')
-def lock(presence_transition=False):
+def archive_delta_pending():
+    stages={p.name for p in ROOT.glob('.release.*') if re.fullmatch(r'\.release\.[a-f0-9]{32}',p.name)} | {p.name for p in ROOT.glob('.release-delta.*')}
+    return os.path.lexists(ROOT/'.archive-delta-transition'),stages
+
+def archive_delta_lock_held(path,size):
+    # Independent descriptor must see an existing lock; never create, unlock
+    # or replace the caller's original open file description.
+    s=exact_file(path,0o600);need(s.st_size==size,'archive-delta-lock-size')
+    fd=os.open(path,os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        a=os.fstat(fd);need((a.st_dev,a.st_ino)==(s.st_dev,s.st_ino),'archive-delta-lock-identity')
+        try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:return
+        else:
+            fcntl.flock(fd,fcntl.LOCK_UN);need(False,'archive-delta-lock-not-held')
+    finally:os.close(fd)
+
+def archive_delta_authority(stage=None,release=None,receipt_sha=None):
+    marked,stages=archive_delta_pending()
+    if not marked and not stages:return
+    # Independent voice/DDNS has no exact vps stage/receipt arguments and must
+    # fail closed before any service operation. Explicit continuation is only
+    # the same private delta stage under the still-held original lock.
+    need(marked and isinstance(stage,Path) and stage.parent==ROOT and re.fullmatch(r'\.release\.[a-f0-9]{32}',stage.name) and stages=={stage.name} and isinstance(release,str) and re.fullmatch(r'[a-f0-9]{64}',release),'archive-delta-continuation-required')
+    directory(stage,0o700)
+    actual=hashlib.sha256(smallfile(stage/'phara-deploy-identities.json',0o600)).hexdigest()
+    need(receipt_sha is None or receipt_sha==actual,'archive-delta-receipt-mismatch')
+    marker=ROOT/'.archive-delta-transition'
+    expected=('PHARA_ARCHIVE_DELTA_V1\nstage='+stage.name+'\nsource='+release+'\nreceipt='+actual+'\n').encode('ascii')
+    need(smallfile(marker,0o600)==expected,'archive-delta-marker-mismatch')
+    tx=strict(smallfile(stage/'phara-transfer-state.json',0o600))
+    need(set(tx)=={'token','sourceSha','receiptSha256','manifestSha256','bundleSha256','created','phase'} and tx['token']==stage.name.removeprefix('.release.') and tx['sourceSha']==release and tx['receiptSha256']==actual and tx['phase']=='committing' and type(tx['created']) is int and tx['created']>0 and all(isinstance(tx[k],str) and re.fullmatch(r'[a-f0-9]{64}',tx[k]) for k in ('manifestSha256','bundleSha256')),'archive-delta-stage-not-committing')
+    archive_delta_lock_held(ROOT/'.deploy.lock',0)
+    archive_delta_lock_held(stage/'.transfer.lock',5)
+    need(smallfile(marker,0o600)==expected,'archive-delta-marker-drift')
+
+def lock(presence_transition=False,archive_stage=None,archive_release=None,archive_receipt=None):
     s=exact_file(ROOT/'.deploy.lock',0o600);a=os.fstat(9)
     need(stat.S_ISREG(a.st_mode) and (a.st_dev,a.st_ino)==(s.st_dev,s.st_ino),'original-lock')
+    archive_delta_authority(archive_stage,archive_release,archive_receipt)
     fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    archive_delta_authority(archive_stage,archive_release,archive_receipt)
     need(presence_transition or not any(os.path.lexists(ROOT/n) for n in (".presence-private.enabled",".presence-private.transition",".presence-private.rollback")),"presence-private-continuation-required")
 def sync_dir():
     f=os.open(ROOT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
@@ -476,7 +514,7 @@ def main():
     need(OWNER>0 and (len(sys.argv)==5 or paired) and sys.argv[1] in ('check','verify-current','drain','finish','recover','retry') and re.fullmatch('[a-f0-9]{64}',sys.argv[3]),'explicit-arguments')
     action,path,release,origin=sys.argv[1:5];STAGE=Path(path);OVERLAY=STAGE/'compose.voice-regular-direct.yaml'
     need(ROOT.resolve(strict=True)==ROOT and Path.cwd()==ROOT and STAGE.parent==ROOT and re.fullmatch(r'\.release\.[A-Za-z0-9]+',STAGE.name),'project-stage')
-    directory(ROOT);directory(STAGE,0o700);lock(paired);select_workspace()
+    directory(ROOT);directory(STAGE,0o700);lock(paired,STAGE,release,sys.argv[6] if paired else None);select_workspace()
     if paired:paired_presence_authority(action,release,sys.argv[6])
     need(not any(exists('.voice-pilot.'+s) for s in ('enabled','transition','rollback')) and exists('.messenger.enabled') and not exists('.messenger.transition'),'other-mode')
     if action=='check':check_current(release,origin)

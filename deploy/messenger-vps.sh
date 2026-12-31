@@ -419,6 +419,19 @@ PY
   "${messenger_active[@]}" --file deploy/messenger-backup.compose.yaml run --rm --no-deps -T "$service" "$action"
   fi
 }
+messenger_archive_delta_require_inactive() {
+  local candidate
+  if [[ -e .archive-delta-transition || -L .archive-delta-transition ]]; then
+    messenger_fail 'Archive delta transition is unresolved; operator review required.'
+  fi
+  for candidate in .release.* .release-delta.*; do
+    if [[ -e "$candidate" || -L "$candidate" ]]; then
+      if [[ "$candidate" =~ ^\.release\.[a-f0-9]{32}$ || "$candidate" == .release-delta.* ]]; then
+        messenger_fail 'Archive delta stage is unresolved; operator review required.'
+      fi
+    fi
+  done
+}
 messenger_cli() {
   set -euo pipefail
   umask 077
@@ -426,8 +439,20 @@ messenger_cli() {
   [[ $# == 1 && ( "$action" == prepare || "$action" == enable || "$action" == disable || "$action" == backup-create || "$action" == backup-status ) ]] || messenger_fail 'Usage: deploy/messenger-vps.sh prepare|enable|disable|backup-create|backup-status'
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
   [[ -f .env && -f compose.yaml ]] || messenger_fail 'Deploy the base workspace first.'
-  exec 9>.deploy.lock
-  if [[ "$action" == backup-* ]]; then flock -w 120 9; else flock -n 9; voice_pilot_require_inactive || exit 1; fi
+  if [[ "$action" == backup-* ]]; then
+    # Existing read/backup recovery path unchanged.
+    exec 9>.deploy.lock
+    flock -w 120 9
+  else
+    if [[ -e .deploy.lock || -L .deploy.lock ]]; then
+      [[ -f .deploy.lock && ! -L .deploy.lock && $(stat -c '%u:%a:%h:%s' -- .deploy.lock) == "$(id -u):600:1:0" ]] || messenger_fail 'Invalid deployment mutex identity.'
+    fi
+    exec 9<>.deploy.lock
+    flock -n 9
+    [[ -f .deploy.lock && ! -L .deploy.lock && $(stat -c '%u:%a:%h:%s' -- .deploy.lock) == "$(id -u):600:1:0" && $(stat -Lc '%d:%i' "/proc/$$/fd/9") == "$(stat -c '%d:%i' -- .deploy.lock)" ]] || messenger_fail 'Deployment mutex identity changed.'
+    messenger_archive_delta_require_inactive || exit 1
+    voice_pilot_require_inactive || exit 1
+  fi
   WORKSPACE_SERVICE=$(python3 -B -I deploy/workspace-postgres-topology.py "$PWD") || messenger_fail 'Workspace cluster selector refused.'
   [[ "$WORKSPACE_SERVICE" == postgres || "$WORKSPACE_SERVICE" == workspace-postgres ]] || messenger_fail 'Invalid workspace cluster selector.'
   messenger_private_file .messenger.release || messenger_fail 'Deploy the reviewed messenger-capable main first.'

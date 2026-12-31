@@ -53,6 +53,20 @@ if [[ -e "$archive_delta_marker" || -L "$archive_delta_marker" ]]; then
   exec {archive_delta_probe}>&-
   flock -n 9 || { echo 'Archive delta FD9 is not the held deployment mutex.' >&2; exit 1; }
   cmp -s -- "$archive_delta_marker" <(printf 'PHARA_ARCHIVE_DELTA_V1\nstage=%s\nsource=%s\nreceipt=%s\n' "$archive_delta_name" "$commit" "$receipt_sha") || { echo 'Archive delta marker changed under lock.' >&2; exit 1; }
+  python3 -B -I - "$stage" "$archive_delta_name" "$commit" "$receipt_sha" <<'PY_DELTA_STATE' || { echo 'Archive delta stage is not exact committing state.' >&2; exit 1; }
+import json, os, re, stat, sys
+from pathlib import Path
+p=Path(sys.argv[1])/'phara-transfer-state.json';s=p.lstat()
+if not (p.resolve()==p and stat.S_ISREG(s.st_mode) and s.st_uid==os.geteuid() and stat.S_IMODE(s.st_mode)==0o600 and s.st_nlink==1 and 0<s.st_size<=8192):raise SystemExit(1)
+fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
+with os.fdopen(fd,'rb') as f:
+    a=os.fstat(f.fileno())
+    if (a.st_dev,a.st_ino,a.st_size)!=(s.st_dev,s.st_ino,s.st_size):raise SystemExit(1)
+    raw=f.read(8193)
+try:tx=json.loads(raw)
+except (ValueError,TypeError):raise SystemExit(1)
+if not (len(raw)==s.st_size and type(tx) is dict and json.dumps(tx,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode('ascii')==raw and set(tx)=={'token','sourceSha','receiptSha256','manifestSha256','bundleSha256','created','phase'} and tx['token']==sys.argv[2].removeprefix('.release.') and tx['sourceSha']==sys.argv[3] and tx['receiptSha256']==sys.argv[4] and tx['phase']=='committing' and type(tx['created']) is int and tx['created']>0 and all(isinstance(tx[k],str) and re.fullmatch(r'[a-f0-9]{64}',tx[k]) for k in ('manifestSha256','bundleSha256'))):raise SystemExit(1)
+PY_DELTA_STATE
 else
   exec 9<>.deploy.lock
   flock -n 9

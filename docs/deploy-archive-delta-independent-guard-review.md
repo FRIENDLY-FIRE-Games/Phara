@@ -1,0 +1,11 @@
+# Archive-delta independent maintenance guard review
+
+Source-only follow-up on the combined archive-delta/Presence candidate. An earlier isolated POSIX lock audit found that independent schema maintenance and Voice/DDNS lock entry could accept a synthetic unresolved delta transition. This correction preserves the existing original deploy mutex and ordinary absent-marker paths, while rejecting uncertain state before any service or database operation.
+
+- Independent numbered schema maintenance and Messenger prepare/enable/disable reject the marker or unresolved private 32-hex/legacy stages while holding the original lock. Existing Messenger backup-create/status recovery path is deliberately unchanged.
+- Voice/DDNS and scoped Presence continuation use the original FD9 inode and same held open description; a separate no-follow probe verifies both existing locks. Only the exact private stage, source, independently bound receipt, canonical committing state and marker can continue. Retained uncertain state cannot re-enter even if an operator reacquires locks. No auto-recovery.
+- Staged `vps.sh` repeats the canonical committing-state check after exact inherited lock and marker checks. Existing schema pre-stop, ordinary full-upload path, Voice/Presence authority and archive verification remain unchanged.
+
+Focused actual WSL POSIX lock-only evidence: independent guard suite 5/5 green (0.144 s); actual Bash guard suite 3/3 green (0.327 s). These exercised absent marker, marker/unresolved stages, wrong descriptor/inode/receipt/source, exact same inherited locks, and sticky uncertainty. The two additional existing stage tests were launched, but their final output was not recoverable after the execution session ended; they are not counted as new passing evidence. No matching `/tmp/phara-*` fixture remained. Earlier actual hosted loopback SSH and OCI verifier proofs continue to be separate frozen checkpoints; this is not new hosted or live deployment evidence.
+
+No production service/database operations, keys, credentials, actual cache installation, or schema changes were made. Arbitrary manual shell commands are not claimed to be protected by these application entry points. The existing deploy source-pins inventory remains unchanged; the capability is still OFF by default and requires explicit future activation.
