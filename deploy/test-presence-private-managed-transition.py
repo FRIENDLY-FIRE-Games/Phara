@@ -139,4 +139,75 @@ class TestTransition(unittest.TestCase):
         tx,new,_=text();tx=m.reapplying(tx);final=transform(new,True,1200);v=voice(final);e=evidence(True);e["presence"]=False
         with self.assertRaises(m.Refused):m.committed(tx,final,v,e)
         self.assertEqual(m.recovery_required(tx)["phase"],"recovery-required")
+
+class TestFirstActivation(unittest.TestCase):
+    now=1000000
+    nonce="e0f05ccb-e420-4a81-91b5-f765397b1158"
+    def baseline(self):
+        b=record(False);v=voice(b);t=target(b)
+        for k in ("release","image","schema","sources"):t[k]=copy.deepcopy(b[k])
+        return b,v,t,m.enabled_env_receipt(b)
+    def idle(self,b):
+        return {"scope":b["scope"],"incarnation":b["incarnation"],"release":b["release"],"messenger":b["anchors"]["messenger"]["id"],"sfu":b["anchors"]["livekit"]["id"],"nonce":self.nonce,"admissionClosed":True,"controllerKnown":True,"sfuKnown":True,"sessions":0,"pending":0,"revocations":0,"participants":0,"observedAt":self.now,"expiresAt":self.now+1000,"proofSHA":h(903)}
+    def approval(self,b,t):
+        return {"kind":"presence-first-interruption-v1","nonce":self.nonce,"release":b["release"],"image":b["image"],"artifactSHA":t["artifactSHA"],"baselineSHA":m.digest(m.canonical(b)),"acknowledgement":"active-calls-may-disconnect","issuedAt":self.now-500,"expiresAt":self.now+1000}
+    def test_idle_unknown_and_active_never_pass(self):
+        b,v,t,env=self.baseline();idle=self.idle(b)
+        tx=m.first_begin(b,v,evidence(False),env,t,[],self.nonce,idle,self.now)
+        for key in ("sessions","pending","revocations","participants"):
+            bad=dict(idle,**{key:1})
+            with self.assertRaises(m.Refused):m.first_begin(b,v,evidence(False),env,t,[],self.nonce,bad,self.now)
+        for key in ("admissionClosed","controllerKnown","sfuKnown"):
+            bad=dict(idle,**{key:False})
+            with self.assertRaises(m.Refused):m.first_applying(tx,b,v,evidence(False),env,bad,self.now)
+        for key in ("messenger","sfu","proofSHA","nonce","incarnation"):
+            bad=dict(idle,**{key:h(999)})
+            with self.assertRaises(m.Refused):m.first_applying(tx,b,v,evidence(False),env,bad,self.now)
+        with self.assertRaises(m.Refused):m.first_applying(tx,b,v,evidence(False),env,idle,self.now+1000)
+        a,plan=m.first_applying(tx,b,v,evidence(False),env,idle,self.now+1)
+        self.assertEqual(a["authority"]["kind"],"idle-closure");self.assertEqual([x[-1] for x in plan["commands"]],["app","messenger"])
+    def test_explicit_interruption_same_target_and_recovery(self):
+        b,v,t,env=self.baseline();approval=m.canonical(self.approval(b,t))
+        tx=m.first_begin_interruption(b,v,evidence(False),env,t,[],approval,self.now)
+        self.assertEqual(tx["authority"]["kind"],"acknowledged-interruption")
+        a,plan=m.first_applying_interruption(tx,b,v,evidence(False),env,approval,self.now+1)
+        self.assertEqual(plan["image"],"phara:"+b["release"])
+        self.assertEqual([x[-1] for x in plan["commands"]],["app","messenger"])
+        for cmd in plan["commands"]:self.assertIn("--no-deps",cmd);self.assertIn("never",cmd)
+        final=transform(b,True,1200);newvoice=voice(final)
+        self.assertEqual(m.first_committed(a,final,newvoice,evidence(True)),final)
+        with self.assertRaises(m.Refused):m.first_committed(a,final,newvoice,evidence(False))
+        for k in ("postgres","platform","caddy","livekit","messenger-postgres"):
+            bad=copy.deepcopy(final);bad["anchors"][k]["id"]=h(9999);badvoice=voice(bad)
+            with self.assertRaises(m.Refused):m.first_committed(a,bad,badvoice,evidence(True))
+        failed=m.first_failure(a);partial=transform(b,True,1300);partial["anchors"]["messenger"]=copy.deepcopy(b["anchors"]["messenger"])
+        obs={k:copy.deepcopy(partial[k]) for k in ("release","image","schema","sources","scope","incarnation","envSHA","anchors")}
+        obs.update(networkID=b["network"]["id"],lock=True,catalog=True,identity=True)
+        rollback=m.first_candidate_recovery_plan(failed,obs)
+        self.assertEqual(rollback["image"],"phara:"+b["release"])
+        self.assertTrue(all("/opt/phara/compose.presence-private.review.yaml" not in x for x in rollback["commands"]))
+        broken=copy.deepcopy(obs);broken["anchors"].pop("postgres")
+        with self.assertRaises(m.Refused):m.first_candidate_recovery_plan(failed,broken)
+        broken=copy.deepcopy(obs);broken["release"]=h(9999)
+        with self.assertRaises(m.Refused):m.first_candidate_recovery_plan(failed,broken)
+        recovered=transform(b,False,1400);rv=voice(recovered)
+        self.assertEqual(m.first_recovered(failed,recovered,rv,evidence(False)),failed)
+    def test_no_missing_or_changed_approval_or_baseline(self):
+        b,v,t,env=self.baseline();p=self.approval(b,t);raw=m.canonical(p)
+        for key in ("release","image","artifactSHA","baselineSHA","acknowledgement","nonce"):
+            bad=dict(p,**{key:"invalid"})
+            with self.assertRaises(m.Refused):m.first_begin_interruption(b,v,evidence(False),env,t,[],m.canonical(bad),self.now)
+        for bad in (b"",raw+b"\n",m.canonical(dict(p,expiresAt=self.now)),m.canonical(dict(p,issuedAt=self.now+1)),m.canonical(dict(p,expiresAt=self.now+300001))):
+            with self.assertRaises(m.Refused):m.first_begin_interruption(b,v,evidence(False),env,t,[],bad,self.now)
+        for markers in (["enabled"],["transition"],["rollback"]):
+            with self.assertRaises(m.Refused):m.first_begin_interruption(b,v,evidence(False),env,t,markers,raw,self.now)
+        for change in (dict(t,release=h(999)),dict(t,artifactVerified=False),dict(t,stage="/tmp/foreign")):
+            with self.assertRaises(m.Refused):m.first_begin_interruption(b,v,evidence(False),env,change,[],raw,self.now)
+        tx=m.first_begin_interruption(b,v,evidence(False),env,t,[],raw,self.now)
+        altered=dict(p,nonce="e0f05ccb-e420-4a81-91b5-f765397b1159")
+        with self.assertRaises(m.Refused):m.first_applying_interruption(tx,b,v,evidence(False),env,m.canonical(altered),self.now)
+        with self.assertRaises(m.Refused):m.first_applying(tx,b,v,evidence(False),env,self.idle(b),self.now)
+        changed=copy.deepcopy(b);changed["anchors"]["app"]["id"]=h(8888);cv=voice(changed)
+        with self.assertRaises(m.Refused):m.first_applying_interruption(tx,changed,cv,evidence(False),env,raw,self.now)
+        with self.assertRaises(m.Refused):m.first_applying_interruption(tx,b,v,evidence(False),env,raw,self.now+1000)
 if __name__=="__main__":unittest.main()

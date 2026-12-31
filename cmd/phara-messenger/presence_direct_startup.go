@@ -10,8 +10,8 @@ import (
 	"phara/internal/presence"
 )
 
-const ordinaryPresenceDirectStartupApproved = false
-const ordinaryPresenceMembersStartupApproved = false
+const ordinaryPresenceDirectStartupApproved = true
+const ordinaryPresenceMembersStartupApproved = true
 
 func configureOrdinaryPresenceDirect(ctx context.Context, s *messenger.Server) error {
 	flag := platform.Env("PHARA_PRESENCE_DIRECT_ENABLED", "0")

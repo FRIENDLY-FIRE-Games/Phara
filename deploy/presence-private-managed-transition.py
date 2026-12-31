@@ -225,7 +225,9 @@ def rollback_candidate_plan(tx,observed):
     Missing/foreign containers or source ambiguity require operator recovery.
     """
     need(tx["phase"]=="recovery-required" and tx["targetText"] is not None)
-    base=tx["targetText"]
+    return _disabled_candidate_plan(tx["targetText"],observed)
+
+def _disabled_candidate_plan(base,observed):
     need(type(observed) is dict and set(observed)=={"release","image","schema","sources","scope","incarnation","networkID","envSHA","anchors","lock","catalog","identity"})
     need(all(observed[k] is True for k in ("lock","catalog","identity")))
     need(all(observed[k]==base[k] for k in ("release","image","schema","sources","scope","incarnation","envSHA")) and observed["networkID"]==base["network"]["id"])
@@ -242,3 +244,105 @@ def rollback_candidate_plan(tx,observed):
         for item in (x,b,allowed):item.pop("id")
         need(x==b or x==allowed)
     return _compose_recreate_plan(base["release"],"/opt/phara",False)
+
+# Distinct first activation on an already committed same release. The existing
+# continuation state machine deliberately cannot fabricate an enabled marker.
+# This pure contract does not obtain, authorize or execute live evidence.
+FIRST_KIND="presence-first-activation"
+FIRST_IDLE_TTL_MS=2000
+FIRST_INTERRUPT_TTL_MS=300000
+
+def first_target_check(base,target):
+    need(type(target) is dict and set(target)=={"release","image","schema","sources","artifactSHA","artifactVerified","stage"})
+    need(all(target[k]==base[k] for k in ("release","image","schema","sources")))
+    need(target["artifactVerified"] is True and valid(target["artifactSHA"]) and type(target["stage"]) is str and re.fullmatch(r"/opt/phara/\.release\.[A-Za-z0-9]+",target["stage"]))
+
+def first_idle_check(base,nonce,idle,now_ms):
+    """Independent actual owner/controller + SFU closure evidence required.
+
+    No idle probe, boolean from the operator, timeout, empty DB table or
+    stopped previous process is sufficient. The future adapter must derive
+    this from a current exact process; admissions stay closed under the
+    same nonce until exact replacement or protected release. No current
+    production source issues this evidence.
+    """
+    need(type(idle) is dict and set(idle)=={"scope","incarnation","release","messenger","sfu","nonce","admissionClosed","controllerKnown","sfuKnown","sessions","pending","revocations","participants","observedAt","expiresAt","proofSHA"})
+    need(uuid_ok(nonce) and idle["nonce"]==nonce and all(idle[k]==base[k] for k in ("scope","incarnation","release")))
+    need(idle["messenger"]==base["anchors"]["messenger"]["id"] and idle["sfu"]==base["anchors"]["livekit"]["id"] and valid(idle["proofSHA"]) and idle["proofSHA"]!="0"*64)
+    need(all(idle[k] is True for k in ("admissionClosed","controllerKnown","sfuKnown")))
+    need(all(type(idle[k]) is int and idle[k]==0 for k in ("sessions","pending","revocations","participants")))
+    need(all(type(v) is int for v in (idle["observedAt"],idle["expiresAt"],now_ms)) and 0<idle["observedAt"]<=now_ms<idle["expiresAt"] and idle["expiresAt"]-idle["observedAt"]<=FIRST_IDLE_TTL_MS)
+
+def first_preflight(base,raw_voice,evidence,raw_env,target,markers):
+    need(type(markers) is list and markers==[])
+    actual_check(base,raw_voice,evidence,False);check_env_receipt(base,raw_env)
+    first_target_check(base,target)
+
+def first_begin(base,raw_voice,evidence,raw_env,target,markers,nonce,idle,now_ms):
+    first_preflight(base,raw_voice,evidence,raw_env,target,markers)
+    first_idle_check(base,nonce,idle,now_ms)
+    # Never substitute a continuation's fake old-enabled record. The immutable
+    # disabled baseline is the only rollback target for this same release.
+    return {"kind":FIRST_KIND,"phase":"first-disabled-verified","baseline":copy.deepcopy(base),"target":copy.deepcopy(target),"nonce":nonce,"authority":{"kind":"idle-closure","sha":idle["proofSHA"]}}
+
+def first_check(tx):
+    need(type(tx) is dict and set(tx)=={"kind","phase","baseline","target","nonce","authority"} and tx["kind"]==FIRST_KIND and tx["phase"] in ("first-disabled-verified","first-applying","first-recovery-required"))
+    marker_check(tx["baseline"],False);first_target_check(tx["baseline"],tx["target"])
+    need(uuid_ok(tx["nonce"]) and type(tx["authority"]) is dict and set(tx["authority"])=={"kind","sha"} and tx["authority"]["kind"] in ("idle-closure","acknowledged-interruption") and valid(tx["authority"]["sha"]) and tx["authority"]["sha"]!="0"*64)
+
+def first_applying(tx,base,raw_voice,evidence,raw_env,idle,now_ms):
+    first_check(tx);need(tx["phase"]=="first-disabled-verified" and base==tx["baseline"])
+    actual_check(base,raw_voice,evidence,False);check_env_receipt(base,raw_env)
+    first_idle_check(base,tx["nonce"],idle,now_ms)
+    # The independent gate must still be held before each destructive step.
+    # New evidence may be fresher but must bind the same immutable inventory.
+    need(tx["authority"]=={"kind":"idle-closure","sha":idle["proofSHA"]})
+    return dict(tx,phase="first-applying"),_compose_recreate_plan(base["release"],"/opt/phara",True)
+
+def first_committed(tx,observed,raw_voice,evidence):
+    first_check(tx);need(tx["phase"]=="first-applying")
+    old=tx["baseline"];actual_check(observed,raw_voice,evidence,True)
+    need(all(observed[k]==old[k] for k in ("release","image","schema","sources")))
+    stable(old,observed,DURABLE|{"platform"});topology_transform(old,observed,False,True)
+    need(all(observed["anchors"][k]["id"]!=old["anchors"][k]["id"] for k in ("app","messenger")))
+    return copy.deepcopy(observed)
+
+def first_failure(tx):
+    first_check(tx);need(tx["phase"]=="first-applying")
+    return dict(tx,phase="first-recovery-required")
+
+def first_candidate_recovery_plan(tx,observed):
+    first_check(tx);need(tx["phase"]=="first-recovery-required")
+    return _disabled_candidate_plan(tx["baseline"],observed)
+
+def first_recovered(tx,observed,raw_voice,evidence):
+    first_check(tx);need(tx["phase"]=="first-recovery-required")
+    old=tx["baseline"];actual_check(observed,raw_voice,evidence,False)
+    need(all(observed[k]==old[k] for k in ("release","image","schema","sources")))
+    stable(old,observed,DURABLE|{"platform"});topology_transform(old,observed,False,False)
+    # Retain exact recovery marker, never clear/enable automatically.
+    return copy.deepcopy(tx)
+
+def first_interruption_check(base,target,raw,now_ms):
+    """Explicit fresh operator handoff, NOT proof of idle or silent clients.
+
+    Live adapter must obtain bytes only from exact root-owned approval file
+    after owner consent. This pure parser does not grant authorization.
+    """
+    p=strict(raw)
+    need(set(p)=={"kind","nonce","release","image","artifactSHA","baselineSHA","acknowledgement","issuedAt","expiresAt"})
+    need(p["kind"]=="presence-first-interruption-v1" and uuid_ok(p["nonce"]) and p["release"]==base["release"] and p["image"]==base["image"] and p["artifactSHA"]==target["artifactSHA"] and p["baselineSHA"]==digest(canonical(base)))
+    need(p["acknowledgement"]=="active-calls-may-disconnect" and all(type(v) is int for v in (p["issuedAt"],p["expiresAt"],now_ms)) and 0<p["issuedAt"]<=now_ms<p["expiresAt"] and p["expiresAt"]-p["issuedAt"]<=FIRST_INTERRUPT_TTL_MS)
+    return p
+
+def first_begin_interruption(base,raw_voice,evidence,raw_env,target,markers,raw_approval,now_ms):
+    first_preflight(base,raw_voice,evidence,raw_env,target,markers)
+    a=first_interruption_check(base,target,raw_approval,now_ms)
+    return {"kind":FIRST_KIND,"phase":"first-disabled-verified","baseline":copy.deepcopy(base),"target":copy.deepcopy(target),"nonce":a["nonce"],"authority":{"kind":"acknowledged-interruption","sha":digest(raw_approval)}}
+
+def first_applying_interruption(tx,base,raw_voice,evidence,raw_env,raw_approval,now_ms):
+    first_check(tx);need(tx["phase"]=="first-disabled-verified" and base==tx["baseline"])
+    actual_check(base,raw_voice,evidence,False);check_env_receipt(base,raw_env)
+    a=first_interruption_check(base,tx["target"],raw_approval,now_ms)
+    need(a["nonce"]==tx["nonce"] and tx["authority"]=={"kind":"acknowledged-interruption","sha":digest(raw_approval)})
+    return dict(tx,phase="first-applying"),_compose_recreate_plan(base["release"],"/opt/phara",True)

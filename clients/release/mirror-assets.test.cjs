@@ -16,15 +16,30 @@ function fixture(){
  const updateCatalog=()=>{const bytes=Buffer.from(JSON.stringify(catalog)+"\n"),s=Buffer.from([...sums,`${digest(bytes)}  latest.json`].join("\n")+"\n");for(const [name,value] of [["latest.json",bytes],["SHA256SUMS",s]]){const a=assets.find(x=>x.name===name);if(!a)add(name,value);else{a.size=value.length;a.digest=`sha256:${digest(value)}`;files.set(a.id,value);}}};updateCatalog();
  const latest={id:4,tag_name:tag,draft:false,prerelease:false,immutable:true,name:"Phara 1.0.301",author:{login:"github-actions[bot]"},published_at:"2026-12-30T00:00:00Z",body:notes(sha,"0",key,cert),assets};
  const ref={ref:`refs/tags/${tag}`,object:{type:"commit",sha}},run={id:7,head_sha:sha,head_branch:"main",head_repository:{full_name:repo,id:1480755663},repository:{full_name:repo,id:1480755663},path:".github/workflows/native-release-workflow.yml",event:"workflow_run",run_number:3,run_attempt:1,status:"completed",conclusion:"failure"};
- const job={name:"publish",run_id:7,head_sha:sha,status:"completed",conclusion:"success",steps:[{name:"Sign release manifest and publish GitHub Release",conclusion:"success"}]},jobs={total_count:1,jobs:[job]};
- const io={publicRepo:()=>true,head:()=>sha,run:a=>{assert.equal(a,1);return run;},jobs:a=>{assert.equal(a,1);return jobs;},latest:()=>structuredClone(latest),releases:()=>[structuredClone(latest)],tag:()=>ref,download:(id,file)=>{downloads.push(id);fs.writeFileSync(file,files.get(id),{flag:"wx"});}};
- return {inputs,io,latest,ref,run,job,jobs,files,assets,downloads,catalog,updateCatalog};
+ const job={id:100,name:"publish",run_id:7,run_attempt:1,head_sha:sha,status:"completed",conclusion:"success",steps:[{name:"Authenticate exact original producer attempt and signed release bytes",status:"completed",conclusion:"success"},{name:"Sign release manifest and publish GitHub Release",status:"completed",conclusion:"success"}]},jobs={total_count:1,jobs:[job]},attemptRuns=new Map([[1,run]]),attemptJobs=new Map([[1,jobs]]);
+ const io={publicRepo:()=>true,head:()=>sha,run:a=>attemptRuns.get(a),jobs:a=>attemptJobs.get(a),latest:()=>structuredClone(latest),releases:()=>[structuredClone(latest)],tag:()=>ref,download:(id,file)=>{downloads.push(id);fs.writeFileSync(file,files.get(id),{flag:"wx"});}};
+ return {inputs,io,latest,ref,run,job,jobs,attemptRuns,attemptJobs,files,assets,downloads,catalog,updateCatalog};
 }
 async function isolated(fn){const parent=path.resolve(os.tmpdir()),dir=fs.mkdtempSync(path.join(parent,"phara-mirror-fixture-"));try{return await fn(path.join(dir,"release"));}finally{assert.equal(path.dirname(path.resolve(dir)),parent);assert.ok(path.basename(dir).startsWith("phara-mirror-fixture-"));fs.rmSync(dir,{recursive:true,force:true});}}
 test("same immutable assets verify on initial and later mirror-only retry, original failed run publication still exact",async()=>{
- for(const attempt of [1,2]){const f=fixture();f.inputs.attempt=attempt;await isolated(async dir=>{const source=await acquire(f.inputs,f.io,dir);assert.equal(source.build,301);assert.deepEqual(f.downloads,[3,4,1,2]);for(const a of f.assets)assert.equal(`sha256:${digest(fs.readFileSync(path.join(dir,a.name)))}`,a.digest);});}
+ for(const attempt of [1,2]){const f=fixture();f.inputs.attempt=attempt;if(attempt===2){f.attemptRuns.set(2,{...f.run,run_attempt:2});f.attemptJobs.set(2,{total_count:1,jobs:[structuredClone(f.job)]});}await isolated(async dir=>{const source=await acquire(f.inputs,f.io,dir);assert.equal(source.build,301);assert.deepEqual(f.downloads,[3,4,1,2]);for(const a of f.assets)assert.equal(`sha256:${digest(fs.readFileSync(path.join(dir,a.name)))}`,a.digest);});}
 });
 test("wrong original run/job, mutable/foreign/superseded release, forged signature/digest deny before transfer",async()=>{
  const mutations=[f=>f.inputs.run=8,f=>f.inputs.attempt=0,f=>f.inputs.sha="f".repeat(40),f=>f.run.run_attempt=2,f=>f.run.repository.id=1,f=>f.job.conclusion="failure",f=>f.job.steps[0].conclusion="failure",f=>f.jobs.total_count=2,f=>f.latest.immutable=false,f=>f.latest.author.login="owner",f=>f.ref.object.sha="e".repeat(40),f=>f.catalog.windows.signature=Buffer.alloc(256).toString("base64"),f=>f.files.set(1,Buffer.from("bad same asset")),f=>f.io.releases=()=>[f.latest,{...f.latest,id:5,tag_name:"v1.0.401"}],f=>{let called=0;f.io.latest=()=>++called===1?structuredClone(f.latest):{...f.latest,id:5};}];
  for(const mutate of mutations){const f=fixture();mutate(f);if(f.catalog.windows.signature===Buffer.alloc(256).toString("base64"))f.updateCatalog();await isolated(dir=>assert.rejects(acquire(f.inputs,f.io,dir),undefined,mutate.toString()));}
+});
+
+function retryFixture(){
+ const f=fixture(),success=structuredClone(f.job);f.inputs.attempt=2;
+ f.job.conclusion="failure";f.job.steps[0].conclusion="failure";f.job.steps[1].conclusion="skipped";
+ f.attemptRuns.set(2,{...f.run,run_attempt:2});
+ const retry={...success,id:101,run_attempt:2};f.attemptJobs.set(2,{total_count:1,jobs:[retry]});return {f,retry,success};
+}
+test("protected publish retry preserves original signed producer and later mirror-only retry",async()=>{
+ for(const reuse of [false,true]){const {f,retry}=retryFixture();f.inputs.attempt=3;f.attemptRuns.set(3,{...f.run,run_attempt:3});f.attemptJobs.set(3,reuse?{total_count:1,jobs:[structuredClone(retry)]}:{total_count:0,jobs:[]});await isolated(async dir=>{assert.equal((await acquire(f.inputs,f.io,dir)).build,301);assert.deepEqual(f.downloads,[3,4,1,2]);});}
+ const {f}=retryFixture();await isolated(dir=>assert.doesNotReject(acquire(f.inputs,f.io,dir)));
+});
+test("refuse ambiguous or unauthenticated retry publication before any asset download",async()=>{
+ const mutations=[({f})=>f.attemptRuns.get(2).head_sha="f".repeat(40),({f})=>f.attemptRuns.get(2).event="workflow_dispatch",({f})=>f.attemptRuns.get(2).id=8,({retry})=>retry.run_attempt=1,({retry})=>retry.run_id=9,({retry})=>retry.head_sha="e".repeat(40),({retry})=>retry.id=100,({retry})=>retry.steps.shift(),({retry})=>retry.steps[0].status="in_progress",({retry})=>retry.steps[0].conclusion="failure",({retry})=>retry.steps[1].conclusion="failure",({f})=>f.attemptJobs.get(2).total_count=2,({f,retry})=>{f.attemptJobs.get(2).jobs.push({...retry,id:102});f.attemptJobs.get(2).total_count=2;},({f,success})=>Object.assign(f.job,success),({f})=>f.job.steps[1].conclusion="success",({f,retry})=>{f.inputs.attempt=3;f.attemptRuns.set(3,{...f.run,run_attempt:3});f.attemptJobs.set(3,{total_count:1,jobs:[{...retry,id:102}]});},({f,retry})=>{f.inputs.attempt=3;f.attemptRuns.set(3,{...f.run,run_attempt:3});f.attemptJobs.set(3,{total_count:1,jobs:[{...retry,id:102,run_attempt:3}]});}];
+ for(const mutate of mutations){const x=retryFixture();mutate(x);await isolated(dir=>assert.rejects(acquire(x.f.inputs,x.f.io,dir),undefined,mutate.toString()));assert.deepEqual(x.f.downloads,[]);}
 });

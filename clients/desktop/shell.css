@@ -111,3 +111,97 @@ body.dock-resizing[data-resize-axis="y"] { cursor:row-resize;user-select:none; }
 /* Top-level unread slot never changes width when a count appears or clears. */
 .native-tab-unread-slot { flex:0 0 29px; width:29px; display:flex; align-items:center; justify-content:center; pointer-events:none; }
 .native-tab-unread-slot>.native-tab-unread { max-width:100%; padding-inline:3px; white-space:nowrap; }
+
+/* Shared single-choice dropdowns. The customizable native select renders its
+   picker in the top layer; existing forms, keyboard, labels, validation and
+   dynamic options remain native. Unsupported engines/forced colors retain the
+   accessible system picker rather than an incomplete emulation. */
+@media (forced-colors: none) {
+  @supports (appearance: base-select) and selector(::picker(select)) {
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]),
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"])::picker(select) {
+      appearance: base-select;
+    }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) {
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      gap: .55rem;
+      align-items: center;
+    }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]):disabled { cursor: default; }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"])::picker-icon {
+      content: "";
+      flex: 0 0 .45rem;
+      inline-size: .45rem;
+      block-size: .45rem;
+      margin-inline: auto .12rem;
+      border-inline-end: 1.5px solid var(--muted);
+      border-block-end: 1.5px solid var(--muted);
+      transform: translateY(-.1rem) rotate(45deg);
+    }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]):open::picker-icon {
+      transform: translateY(.1rem) rotate(225deg);
+      border-color: var(--accent);
+    }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"])::picker(select) {
+      color: var(--ink);
+      background: var(--surface);
+      border: 1px solid var(--edge);
+      border-radius: .55rem;
+      padding: .25rem;
+      margin-block: .3rem;
+      min-inline-size: min(anchor-size(width), calc(100dvw - 1rem));
+      max-inline-size: calc(100dvw - 1rem);
+      max-block-size: min(19rem, calc(100dvh - 1rem));
+      overflow: auto;
+      overscroll-behavior: contain;
+      box-shadow: 0 .45rem 1.4rem #0005;
+      font: inherit;
+    }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) option {
+      display: flex;
+      align-items: center;
+      gap: .55rem;
+      min-block-size: 2rem;
+      padding: .36rem .6rem;
+      color: var(--ink);
+      background: transparent;
+      border-radius: .32rem;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      cursor: pointer;
+    }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) option:checked {
+      color: var(--ink);
+      background: var(--accent-soft);
+    }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) option:not(:disabled):hover,
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) option:not(:disabled):focus-visible {
+      background: var(--raised);
+      outline: 1px solid var(--edge);
+      outline-offset: -1px;
+    }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) option::checkmark {
+      content: "";
+      order: 1;
+      margin-inline-start: auto;
+      flex: 0 0 .9rem;
+      color: var(--accent);
+      font-weight: 700;
+    }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) option:checked::checkmark { content: "✓"; }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) option:disabled {
+      color: var(--muted);
+      opacity: .63;
+      cursor: default;
+    }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) optgroup {
+      color: var(--muted);
+      font-size: 1em;
+    }
+    select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) optgroup option { font-size: 1em; }
+    @media (pointer: coarse) {
+      select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) option { min-block-size: 2.75rem; }
+    }
+  }
+}
