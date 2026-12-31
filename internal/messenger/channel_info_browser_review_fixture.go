@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 )
 
-// Only the explicitly isolated current fixed normal Messenger10 test may mount
+// Only the explicitly isolated current fixed normal Messenger11 test may mount
 // these routes. The existing actual Server.Handler is retained; no production
 // route/capability or default registration.
 type ChannelInfoBrowserReview struct {
@@ -34,14 +34,9 @@ func NewChannelInfoBrowserReview(ctx context.Context, s Server, serviceKey []byt
 		return nil, errors.New("explicit isolated fixed browser review required")
 	}
 	var ok bool
-	e = s.Store.DB.QueryRow(ctx, `SELECT current_database()='messenger' AND current_schema()='public' AND current_user='phara_messenger' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND datdba='phara_messenger_bootstrap'::regrole AND shobj_description(oid,'pg_database')=$1) AND (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations)=ARRAY(SELECT generate_series(1,10)) AND NOT EXISTS(SELECT 1 FROM public.messenger_channels) AND NOT EXISTS(SELECT 1 FROM public.messenger_messages) AND to_regclass('public.messenger_channel_personal_preferences') IS NULL AND to_regclass('public.messenger_channel_info_metadata') IS NULL`, "phara-fixed-messenger-fixture:"+nonce+":channel_info_browser").Scan(&ok)
+	e = s.Store.DB.QueryRow(ctx, `SELECT current_database()='messenger' AND current_schema()='public' AND current_user='phara_messenger' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND datdba='phara_messenger_bootstrap'::regrole AND shobj_description(oid,'pg_database')=$1) AND (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations)=ARRAY(SELECT generate_series(1,11)) AND NOT EXISTS(SELECT 1 FROM public.messenger_channels) AND NOT EXISTS(SELECT 1 FROM public.messenger_messages) AND NOT EXISTS(SELECT 1 FROM public.messenger_channel_personal_preferences) AND NOT EXISTS(SELECT 1 FROM public.messenger_channel_info_metadata)`, "phara-fixed-messenger-fixture:"+nonce+":channel_info_browser").Scan(&ok)
 	if e != nil || !ok {
 		return nil, errors.New("wrong fixed Messenger browser fixture")
-	}
-	for _, ddl := range []string{channelPreferenceReviewDDL, channelInfoMetadataReviewDDL} {
-		if _, e = s.Store.DB.Exec(ctx, ddl); e != nil {
-			return nil, e
-		}
 	}
 	room, e := s.Store.CreateChannel(ctx, owner, channelInput{Kind: "text", Visibility: "private", Name: "Synthetic channel info", Description: "Synthetic actual purpose"})
 	if e != nil {

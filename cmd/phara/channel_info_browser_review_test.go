@@ -2,7 +2,7 @@
 
 package main
 
-// Current normal fixed Workspace72 + Messenger10, real auth/PlatformFacade,
+// Current normal fixed Workspace72 + Messenger11, real auth/PlatformFacade,
 // exact production Caddy gateway and compiled browser assets. Synthetic only.
 import (
 	"bytes"
@@ -126,7 +126,7 @@ func TestChannelInfoMetadataReviewBrowserServer(t *testing.T) {
 	defer cleanupMessenger()
 	store := messenger.Store{DB: messengerDB, Scope: scope}
 	if e = store.Migrate(ctx); e != nil {
-		t.Fatal("normal Messenger10 migrate", e)
+		t.Fatal("normal Messenger11 migrate", e)
 	}
 	type actor struct {
 		AccountID int64  `json:"accountId"`
@@ -252,7 +252,7 @@ func TestChannelInfoMetadataReviewBrowserServer(t *testing.T) {
 	serve("127.0.0.1:19083", review.Handler)
 	serve("127.0.0.1:19084", appMux)
 	serve("127.0.0.1:19085", control)
-	t.Log("actual current Workspace72/Messenger10 browser review listeners ready")
+	t.Log("actual current Workspace72/Messenger11 browser review listeners ready")
 	select {
 	case <-done:
 	case <-ctx.Done():

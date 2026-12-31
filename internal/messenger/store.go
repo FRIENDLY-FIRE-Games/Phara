@@ -12,13 +12,24 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/platform"
+	"phara/internal/schema11"
 	"phara/internal/schema72"
 )
 
-const schemaVersion = schema72.MessengerVersion
+const schemaVersion = schema11.MessengerVersion
 
 //go:embed migrations/010_quiet_authority.sql
 var migration010Quiet string
+
+//go:embed migrations/011_channel_info.sql
+var migration011ChannelInfo string
+
+func requireM011Approval() error {
+	if len(schema11.CatalogPin) != 64 || os.Getenv("PHARA_MESSENGER_M011_APPROVAL") != schema11.CatalogPin {
+		return errors.New("M011 channel info migration requires separately reviewed maintenance approval")
+	}
+	return nil
+}
 
 func requireM010Approval() error {
 	if os.Getenv("PHARA_MESSENGER_M010_APPROVAL") != schema72.MessengerPin {
@@ -59,7 +70,14 @@ type Store struct {
 	Scope string
 }
 
-func (s Store) Migrate(ctx context.Context) error {
+func (s Store) Migrate(ctx context.Context) error { return s.migrate(ctx, schemaVersion) }
+
+// Internal historical target only for exact synthetic regression of schema10.
+// No ordinary startup or exported caller can choose an older target.
+func (s Store) migrate(ctx context.Context, target int) error {
+	if target != schema72.MessengerVersion && target != schemaVersion {
+		return errors.New("unsupported private migration target")
+	}
 	if !platform.ValidID(s.Scope) {
 		return platform.ErrEvent
 	}
@@ -72,6 +90,11 @@ func (s Store) Migrate(ctx context.Context) error {
 			return err
 		}
 		if !exists {
+			if target == schemaVersion {
+				if err := requireM011Approval(); err != nil {
+					return err
+				}
+			}
 			if err := requireM010Approval(); err != nil {
 				return err
 			}
@@ -87,62 +110,81 @@ func (s Store) Migrate(ctx context.Context) error {
 		if err := tx.QueryRow(ctx, `SELECT (SELECT COALESCE(max(version),0) FROM messenger_schema_migrations),server_scope::text FROM messenger_platform_config WHERE singleton`).Scan(&version, &scope); err != nil {
 			return err
 		}
-		if scope != s.Scope || version < 1 || version > schemaVersion {
+		if scope != s.Scope || version < 1 || version > target {
 			return errors.New("messenger database scope or schema mismatch")
 		}
-		if version == schemaVersion {
+		if version == target {
+			if target == schemaVersion {
+				return schema11.CheckTx(ctx, tx, s.Scope)
+			}
 			return schema72.CheckMessengerTx(ctx, tx, s.Scope)
 		}
-		if err := requireM010Approval(); err != nil {
+		if target == schemaVersion {
+			if err := requireM011Approval(); err != nil {
+				return err
+			}
+		}
+		if version < schema72.MessengerVersion {
+			if err := requireM010Approval(); err != nil {
+				return err
+			}
+			if version == 1 {
+				if _, err := tx.Exec(ctx, migration002); err != nil {
+					return err
+				}
+			}
+			if version <= 2 {
+				if _, err := tx.Exec(ctx, migration003); err != nil {
+					return err
+				}
+			}
+			if version <= 3 {
+				if _, err := tx.Exec(ctx, migration004); err != nil {
+					return err
+				}
+			}
+			if version <= 4 {
+				if _, err := tx.Exec(ctx, migration005); err != nil {
+					return err
+				}
+			}
+			if version <= 5 {
+				if _, err := tx.Exec(ctx, migration006); err != nil {
+					return err
+				}
+			}
+			if version <= 6 {
+				if _, err := tx.Exec(ctx, migration007); err != nil {
+					return err
+				}
+			}
+			if version <= 7 {
+				if _, err := tx.Exec(ctx, migration008); err != nil {
+					return err
+				}
+			}
+			if version <= 8 {
+				if _, err := tx.Exec(ctx, migration009); err != nil {
+					return err
+				}
+			}
+			if err := schema72.CheckMessengerPredecessor(ctx, tx, s.Scope); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, migration010Quiet); err != nil {
+				return err
+			}
+		}
+		if err := schema72.CheckMessengerTx(ctx, tx, s.Scope); err != nil {
 			return err
 		}
-		if version == 1 {
-			if _, err := tx.Exec(ctx, migration002); err != nil {
-				return err
-			}
+		if target == schema72.MessengerVersion {
+			return nil
 		}
-		if version <= 2 {
-			if _, err := tx.Exec(ctx, migration003); err != nil {
-				return err
-			}
-		}
-		if version <= 3 {
-			if _, err := tx.Exec(ctx, migration004); err != nil {
-				return err
-			}
-		}
-		if version <= 4 {
-			if _, err := tx.Exec(ctx, migration005); err != nil {
-				return err
-			}
-		}
-		if version <= 5 {
-			if _, err := tx.Exec(ctx, migration006); err != nil {
-				return err
-			}
-		}
-		if version <= 6 {
-			if _, err := tx.Exec(ctx, migration007); err != nil {
-				return err
-			}
-		}
-		if version <= 7 {
-			if _, err := tx.Exec(ctx, migration008); err != nil {
-				return err
-			}
-		}
-		if version <= 8 {
-			if _, err := tx.Exec(ctx, migration009); err != nil {
-				return err
-			}
-		}
-		if err := schema72.CheckMessengerPredecessor(ctx, tx, s.Scope); err != nil {
+		if _, err := tx.Exec(ctx, migration011ChannelInfo); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, migration010Quiet); err != nil {
-			return err
-		}
-		return schema72.CheckMessengerTx(ctx, tx, s.Scope)
+		return schema11.CheckTx(ctx, tx, s.Scope)
 	})
 }
 
@@ -151,9 +193,9 @@ type queryer interface {
 }
 
 func (s Store) ready(ctx context.Context, q queryer) error {
-	return schema72.CheckMessenger(ctx, q, s.Scope)
+	return schema11.Check(ctx, q, s.Scope)
 }
-func (s Store) Ready(ctx context.Context) error { return schema72.CheckMessenger(ctx, s.DB, s.Scope) }
+func (s Store) Ready(ctx context.Context) error { return schema11.Check(ctx, s.DB, s.Scope) }
 
 type Receipt struct {
 	Duplicate bool `json:"duplicate"`

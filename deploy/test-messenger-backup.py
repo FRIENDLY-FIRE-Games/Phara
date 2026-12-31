@@ -99,18 +99,19 @@ class BackupTest(unittest.TestCase):
         point='20261226T120000Z-0123456789ab';store=Store()
         base={'format':m.FORMAT,'service':m.SERVICE,'serverScope':SCOPE,'point':point,
               'postgresMajor':17,'size':16,'sha256':'a'*64}
-        for schema in (7,8,9,10):
+        for schema in (7,8,9,10,11):
             record={**base,'schema':schema};record['authTag']=m.marker_tag(record,KEY)
             store.objects[store.uri(point,m.common.MARKER_SUFFIX)]=m.common.json_bytes(record)
             with patch.dict(os.environ,{m.STORAGE_BACKEND_ENV:'local'},clear=True):self.assertEqual(m.marker_record(store,point,SCOPE,KEY),record)
-            if schema==10:
+            if schema in (10,11):
                 with patch.dict(os.environ,{m.STORAGE_BACKEND_ENV:'s3'},clear=True),self.assertRaises(E):m.marker_record(store,point,SCOPE,KEY)
             value={**info(), 'schema':schema}
             if schema>=8:value['counts'].update({t:0 for t in m.ATTACHMENT_COUNTS})
             if schema>=9:value['counts'].update({t:0 for t in m.IMAGE_COUNTS})
+            if schema==11:value['counts'].update({t:0 for t in m.M011_DURABLE})
             self.assertEqual(m.metadata(value,SCOPE),value)
             self.assertTrue(m.meta_expression(schema))
-        for schema in (6,11,999,True):
+        for schema in (6,12,999,True):
             record={**base,'schema':schema};record['authTag']=m.marker_tag(record,KEY)
             store.objects[store.uri(point,m.common.MARKER_SUFFIX)]=m.common.json_bytes(record)
             with patch.dict(os.environ,{'PHARA_MESSENGER_RESTORE_PROJECT':'phara-messenger-restore-abcdef'},clear=True),patch.object(m,'query') as query,patch.object(m.subprocess,'run') as command,patch.object(m.common,'process') as child,self.assertRaises(E):
@@ -119,6 +120,32 @@ class BackupTest(unittest.TestCase):
             self.assertEqual(store.downloads,0)
             with self.assertRaises(E):m.meta_expression(schema)
             with self.assertRaises(E):m.metadata({**info(),'schema':schema},SCOPE)
+    def test_m011_exact_catalogue_inventory_and_retirement(self):
+        root=Path(__file__).parent.parent/'internal'/'schema11'/'sql'
+        self.assertEqual(m.M011_CATALOG,(root/'messenger-catalog11.query').read_text(encoding='utf-8'))
+        self.assertEqual(m.M011_ACL,(root/'messenger-acl11.query').read_text(encoding='utf-8'))
+        self.assertEqual(m.M010_CATALOG11,m.M010_CATALOG.replace('generate_series(1,10)','generate_series(1,11)'))
+        self.assertEqual(m.M010_RETIRE11,m.M010_RETIRE.replace('generate_series(1,10)','generate_series(1,11)'))
+        self.assertEqual(m.M010_RETIRE11,(root/'messenger-quiet-retire11.query').read_text(encoding='utf-8'))
+        rows={**info(),'schema':11};rows['counts'].update({t:0 for t in m.ATTACHMENT_COUNTS+m.IMAGE_COUNTS+m.M011_DURABLE})
+        self.assertEqual(m.metadata(rows,SCOPE),rows)
+        for name in m.M011_DURABLE:
+            self.assertIn(name,m.meta_expression(11));self.assertNotIn(name,m.meta_expression(10))
+            bad={**rows,'counts':{k:v for k,v in rows['counts'].items() if k!=name}}
+            with self.assertRaises(E):m.metadata(bad,SCOPE)
+        items=m.M010_DURABLE+m.M011_DURABLE
+        toc=''.join(f'{i*2+1}; 1259 42 TABLE public {name} phara_messenger\n{i*2+2}; 0 42 TABLE DATA public {name} phara_messenger\n' for i,name in enumerate(items))
+        with patch.object(m.subprocess,'check_output',return_value=toc):m.verify_m011_dump_inventory(Path('synthetic'))
+        for name in items:
+            missing='\n'.join(line for line in toc.splitlines() if f'TABLE DATA public {name} ' not in line)+'\n'
+            with patch.object(m.subprocess,'check_output',return_value=missing),self.assertRaises(E):m.verify_m011_dump_inventory(Path('synthetic'))
+        with patch.dict(os.environ,{m.STORAGE_BACKEND_ENV:'local'},clear=True),patch.object(m,'m010_query',side_effect=['t',m.M011_PIN,'t',m.M010_PIN]) as query:
+            m.verify_m011_catalog(SCOPE);self.assertEqual(query.call_count,4)
+        for bad in (['t','0'*64,'t',m.M010_PIN],['t',m.M011_PIN,'f',m.M010_PIN],['t',m.M011_PIN,'t','0'*64]):
+            with patch.dict(os.environ,{m.STORAGE_BACKEND_ENV:'local'},clear=True),patch.object(m,'m010_query',side_effect=bad),self.assertRaises(E):m.verify_m011_catalog(SCOPE)
+        with patch.object(m,'verify_m011_catalog') as catalog,patch.object(m.subprocess,'run') as command:
+            m.restore_m011(SCOPE);self.assertEqual(catalog.call_count,2);self.assertEqual(command.call_args.kwargs['input'],m.M010_RETIRE11.encode('utf-8'))
+
     def test_unknown_snapshot_does_not_prepare_or_rotate_old_points(self):
         with tempfile.TemporaryDirectory() as name:
             recipients=Path(name)/'recipients';recipients.write_text('fixture only');store=object.__new__(m.LocalStore)

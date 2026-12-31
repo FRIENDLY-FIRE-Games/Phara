@@ -140,5 +140,6 @@ func FixedMessenger(t *testing.T, ctx context.Context, admin *pgxpool.Pool, cfg 
 		t.Fatal(fmt.Errorf("fixed Messenger owner identity mismatch: %w", err))
 	}
 	t.Setenv("PHARA_MESSENGER_M010_APPROVAL", "548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec")
+	t.Setenv("PHARA_MESSENGER_M011_APPROVAL", "7ec3c13c692eea579dc85d47ed715b7b79893502ced8cbfde7efe5c1ee640882")
 	return db, cleanup
 }

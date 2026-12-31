@@ -41,7 +41,7 @@ func TestChannelInfoM011MeasurePostgres(t *testing.T) {
 	defer cleanup()
 	scope := platform.RandomID()
 	s := Store{DB: db, Scope: scope}
-	if e = s.Migrate(ctx); e != nil {
+	if e = s.migrate(ctx, schema72.MessengerVersion); e != nil {
 		t.Fatal(e)
 	}
 	if e = schema72.CheckMessenger(ctx, db, scope); e != nil {

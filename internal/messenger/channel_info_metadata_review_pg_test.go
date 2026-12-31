@@ -36,7 +36,7 @@ func TestChannelInfoMetadataReviewEndpointDisabled(t *testing.T) {
 // including its exact M010 approval and OID-bound cleanup. No production DSN.
 func TestChannelInfoMetadataReviewCurrentPostgres(t *testing.T) {
 	if os.Getenv("PHARA_CHANNEL_INFO_REVIEW_FIXTURE") != "1" {
-		t.Skip("requires explicit current normal disposable Messenger10 fixture")
+		t.Skip("requires explicit current normal disposable Messenger11 fixture")
 	}
 	cfg, e := pgxpool.ParseConfig(os.Getenv("PHARA_TEST_MESSENGER_DATABASE_URL"))
 	if e != nil || cfg.ConnConfig.Host != "127.0.0.1" || cfg.ConnConfig.Port != 55433 || cfg.ConnConfig.Database != "phara_messenger_fixture" || cfg.ConnConfig.User != "phara_messenger_bootstrap" || len(cfg.ConnConfig.Fallbacks) != 0 {
@@ -57,17 +57,12 @@ func TestChannelInfoMetadataReviewCurrentPostgres(t *testing.T) {
 	scope := platform.RandomID()
 	store := Store{DB: db, Scope: scope}
 	if e = store.Migrate(ctx); e != nil {
-		t.Fatal("normal registered Messenger10 migration", e)
+		t.Fatal("normal registered Messenger11 migration", e)
 	}
 	var ok bool
-	e = db.QueryRow(ctx, `SELECT current_database()='messenger' AND current_schema()='public' AND current_user='phara_messenger' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) AND EXISTS(SELECT 1 FROM pg_database d JOIN pg_roles r ON r.oid=d.datdba WHERE d.datname=current_database() AND r.rolname='phara_messenger_bootstrap') AND (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations)=ARRAY(SELECT generate_series(1,10)) AND NOT EXISTS(SELECT 1 FROM public.messenger_channels) AND NOT EXISTS(SELECT 1 FROM public.messenger_messages) AND to_regclass('public.messenger_channel_personal_preferences') IS NULL AND to_regclass('public.messenger_channel_info_metadata') IS NULL AND server_scope=$1::uuid FROM public.messenger_platform_config WHERE singleton`, scope).Scan(&ok)
+	e = db.QueryRow(ctx, `SELECT current_database()='messenger' AND current_schema()='public' AND current_user='phara_messenger' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) AND EXISTS(SELECT 1 FROM pg_database d JOIN pg_roles r ON r.oid=d.datdba WHERE d.datname=current_database() AND r.rolname='phara_messenger_bootstrap') AND (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations)=ARRAY(SELECT generate_series(1,11)) AND NOT EXISTS(SELECT 1 FROM public.messenger_channels) AND NOT EXISTS(SELECT 1 FROM public.messenger_messages) AND NOT EXISTS(SELECT 1 FROM public.messenger_channel_personal_preferences) AND NOT EXISTS(SELECT 1 FROM public.messenger_channel_info_metadata) AND server_scope=$1::uuid FROM public.messenger_platform_config WHERE singleton`, scope).Scan(&ok)
 	if e != nil || !ok {
-		t.Fatal("not a fresh verified disposable exact Messenger10 database", e)
-	}
-	for _, ddl := range []string{channelPreferenceReviewDDL, channelInfoMetadataReviewDDL} {
-		if _, e = db.Exec(ctx, ddl); e != nil {
-			t.Fatal("disposable proposed DDL", e)
-		}
+		t.Fatal("not a fresh verified disposable exact Messenger11 database", e)
 	}
 	pub, priv, e := ed25519.GenerateKey(nil)
 	if e != nil {
@@ -256,7 +251,7 @@ func TestChannelInfoMetadataReviewCurrentPostgres(t *testing.T) {
 	}
 	deny(member, latest, nil, errIdentityDenied)
 	var version int
-	if e = db.QueryRow(ctx, `SELECT max(version) FROM public.messenger_schema_migrations`).Scan(&version); e != nil || version != 10 {
+	if e = db.QueryRow(ctx, `SELECT max(version) FROM public.messenger_schema_migrations`).Scan(&version); e != nil || version != 11 {
 		t.Fatal("proposal altered registered ledger", version, e)
 	}
 }
