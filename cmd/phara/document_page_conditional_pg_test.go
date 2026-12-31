@@ -35,7 +35,7 @@ func TestPublishedDocumentConditionalActualPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close()
-	db, cleanup := newMigrationFixtureDB(t, ctx, admin, cfg.Copy(), "conditional_published_document")
+	db, cleanup := newMigrationFixtureDB(t, ctx, admin, cfg.Copy(), "conditional_published_doc")
 	defer cleanup()
 	if err = migrate(ctx, db); err != nil {
 		t.Fatal(err)
