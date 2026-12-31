@@ -6,6 +6,7 @@ on:
       - 'dev-check/channel-info-browser/2026-12-31-current'
     paths:
       - '.github/workflows/channel-info-browser-review.yml'
+      - 'deploy/load/channel-info-browser-ci.sh'
 
 permissions:
   contents: read

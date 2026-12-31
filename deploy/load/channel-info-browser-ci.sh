@@ -44,7 +44,10 @@ mkdir -m 700 "$src" "$mod" "$build" "$out" "$home" "$run/npm-cache"
 # Archive exact Git bytes, not any working-tree untracked credentials.
 git -C "$repo" archive "$revision" | tar -x -C "$src"
 # Public lockfile install in isolated temporary home, no scripts/credential env.
-public_npm=(env -i "PATH=$PATH" "HOME=$home" "npm_config_cache=$run/npm-cache" npm_config_userconfig=/dev/null npm_config_globalconfig=/dev/null npm_config_registry=https://registry.npmjs.org)
+# npm rejects using the same pathname for both configuration layers, even
+# /dev/null. Distinct empty files preserve the original no-credential policy.
+: > "$home/npm-user.npmrc"; : > "$home/npm-global.npmrc"
+public_npm=(env -i "PATH=$PATH" "HOME=$home" "npm_config_cache=$run/npm-cache" "npm_config_userconfig=$home/npm-user.npmrc" "npm_config_globalconfig=$home/npm-global.npmrc" npm_config_registry=https://registry.npmjs.org)
 "${public_npm[@]}" npm ci --prefix "$src/web" --ignore-scripts --no-audit --no-fund
 "${public_npm[@]}" npm ci --prefix "$src/deploy/load" --ignore-scripts --no-audit --no-fund
 [[ $(node -p "require('$src/deploy/load/node_modules/playwright-core/package.json').version") == 1.65.2 ]]
