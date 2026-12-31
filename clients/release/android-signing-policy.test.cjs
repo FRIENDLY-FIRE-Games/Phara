@@ -31,11 +31,18 @@ test("protected signing uses official tooling, only exact current-run verified a
 });
 test("publish depends on protected signer and verifies its exact APK before release",()=>{
   const publish=job("publish","cleanup-artifacts");
-  assert.match(publish,/needs: \[prepare, windows, android-sign\]/);
+  assert.match(publish,/needs: \[prepare, windows, android-build, android-sign\]/);
   assert.match(publish,/if:.*!\(github\.event_name == 'workflow_dispatch' && inputs\.rehearsal == true\)/);
   assert.match(publish,/needs\.android-sign\.outputs\.artifact_id/);assert.match(publish,/needs\.android-sign\.outputs\.artifact_digest/);
-  assert.match(publish,/needs\.android-sign\.outputs\.apk_sha/);assert.match(publish,/APK_SHA  release\/Phara\.apk/);
-  assert.ok(publish.indexOf("APK_SHA  release/Phara.apk")<publish.indexOf("gh release create"));
+  assert.match(publish,/needs\.android-sign\.outputs\.apk_sha/);
+  assert.match(publish,/needs\.windows\.outputs\.artifact_digest/);assert.match(publish,/needs\.windows\.outputs\.installer_sha/);
+  assert.match(publish,/attempts\/\$PREPARE_ATTEMPT\/jobs/);
+  assert.match(publish,/native-publish-provenance\.py/);
+  assert.ok(publish.indexOf("native-publish-provenance.py")<publish.indexOf("gh release create"));
+  const provenance=readFileSync(path.join(root,"clients/release/native-publish-provenance.py"),"utf8");
+  assert.match(provenance,/digest\(target\)==expected_file/);assert.match(provenance,/digest\(path\)==expected_zip/);
+  assert.match(provenance,/SIGNED_UNSIGNED_SHA.*UNSIGNED_FILE_SHA/);
+  assert.match(provenance,/PREPARE_CERT_SHA.*ANDROID_CERT_SHA.*CURRENT_CERT_SHA/);
   assert.match(publish,/git\/ref\/heads\/main/);
   assert.match(publish,/git\/ref\/tags\/\$tag/);assert.match(publish,/\.object\.type == "commit" and \.object\.sha == \$sha/);
   assert.match(publish,/--verify-tag/);assert.doesNotMatch(publish,/--target "\$RELEASE_SHA"/);
