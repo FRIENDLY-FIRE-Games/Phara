@@ -1,0 +1,47 @@
+name: Messenger11 isolated encrypted pair review
+
+on:
+  push:
+    branches:
+      - 'dev-check/m011-encrypted-pair/2026-12-31-acl-fix'
+    paths:
+      - '.github/workflows/m011-encrypted-pair-review.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-m011-encrypted-pair-acl-fix-review
+  cancel-in-progress: false
+
+jobs:
+  m011-encrypted-pair-review:
+    if: >-
+      github.repository == 'FRIENDLY-FIRE-Games/Phara' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/dev-check/m011-encrypted-pair/2026-12-31-acl-fix' &&
+      github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact M011 normal encrypted pair only
+        shell: bash
+        env:
+          PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE: '1'
+          PHARA_QUIET_SCHEMA_SYNTHETIC: '1'
+          PHARA_M011_PAIR_SYNTHETIC: '1'
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REPOSITORY" == FRIENDLY-FIRE-Games/Phara && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/dev-check/m011-encrypted-pair/2026-12-31-acl-fix ]]
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_SHA" =~ ^[a-f0-9]{64}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          parent=083bb8a4f2fce147267313180e3287fb56f543ec7286bdacd7bf0d1e68c0f5e7
+          [[ "$(git rev-list --parents -n 1 "$GITHUB_SHA")" == "$GITHUB_SHA $parent" ]]
+          [[ "$(git rev-parse "$parent^{tree}")" == 7c083c42de623afe11a3153d7ae40848a9dc095f120b5124e3039f506171bba7 ]]
+          [[ "$(git diff --name-only "$parent" "$GITHUB_SHA")" == .github/workflows/m011-encrypted-pair-review.yml ]]
+          [[ -z "$(git status --porcelain --untracked-files=all)" ]]
+          timeout --signal=TERM --kill-after=90s 42m bash deploy/load/schema-paired-normal-m072-review/prepare-m011-hosted-review.sh "$GITHUB_SHA"
