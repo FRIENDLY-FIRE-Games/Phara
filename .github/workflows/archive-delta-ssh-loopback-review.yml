@@ -1,0 +1,35 @@
+name: Exact archive delta SSH loopback review only
+on:
+  push:
+    branches:
+      - review/deploy-archive-delta-ssh-loopback
+permissions:
+  contents: read
+jobs:
+  exact-ssh-loopback:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/review/deploy-archive-delta-ssh-loopback'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Genuine isolated pinned SSH loopback stage review
+        shell: bash
+        env:
+          PHARA_ARCHIVE_SSH_LOOPBACK: '1'
+          PHARA_REVIEW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$CI" == true ]]
+          [[ "$GITHUB_REF" == refs/heads/review/deploy-archive-delta-ssh-loopback && "$PHARA_REVIEW_SHA" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]]
+          test "$(git rev-parse HEAD)" = "$PHARA_REVIEW_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(id -u)" != 0
+          if [[ ! -x /usr/sbin/sshd ]] || ! command -v ssh >/dev/null || ! command -v ssh-keygen >/dev/null; then
+            echo 'BLOCKED: existing OpenSSH server/client/keygen unavailable; no install permitted' >&2
+            exit 1
+          fi
+          python3 -B deploy/test-archive-delta-ssh-loopback-review.py
+          test -z "$(git status --porcelain)"
