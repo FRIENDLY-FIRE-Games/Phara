@@ -64,9 +64,9 @@ class StageTests(unittest.TestCase):
         self.assertFalse(stage.delta_stages(self.deploy))
         self.assertFalse((self.deploy/stage.TRANSITION).exists())
     def test_current_registered_schema_path_shapes(self):
-        for path in ('cmd/phara/migrations/072_quiet_authority.sql','internal/messenger/migrations/010_quiet_authority.sql','internal/schema72/sql/owner-catalog.query','deploy/schema-guards/m071-m072-m010-backup-compatibility.json'):
+        for path in ('cmd/phara/migrations/072_quiet_authority.sql','internal/messenger/migrations/010_quiet_authority.sql','internal/schema72/sql/owner-catalog.query','deploy/schema-guards/m071-m072-m010-backup-compatibility.json','internal/messenger/migrations/011_channel_info.sql','internal/schema11/sql/messenger-catalog11.query','internal/schema11/sql/messenger-acl11.query','internal/schema11/sql/messenger-quiet-catalog11.query'):
             self.assertTrue(stage.allowed(path),path)
-        for path in ('internal/schema73/sql/owner-catalog.query','internal/messenger/migrations/../../foreign.sql','internal/messenger/other.sql','internal/schema72/sql/secret.json','/etc/passwd','../other'):
+        for path in ('internal/schema73/sql/owner-catalog.query','internal/messenger/migrations/../../foreign.sql','internal/messenger/other.sql','internal/schema72/sql/secret.json','internal/schema11/sql/messenger-quiet-retire11.query','internal/schema11/sql/arbitrary.query','/etc/passwd','../other'):
             self.assertFalse(stage.allowed(path),path)
 
     def test_exact_cold_then_warm_local_process(self):

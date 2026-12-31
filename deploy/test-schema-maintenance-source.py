@@ -70,4 +70,20 @@ class Source(unittest.TestCase):
         self.assertEqual(target_helpers,compatibility['targetHelpers']);self.assertEqual(old_helpers,compatibility['oldHelpers'])
         proof=json.loads((root/active['steps'][0]['backupCompatibilityPath']).read_bytes())['measurement']
         self.assertEqual(proof['runID'],52878211695);self.assertEqual(proof['targetRevision'],'1166313574d166c87dcfd5b6cab57faf6e0643a7c87018cf31e26337f3ae9ca4')
+    def test_m011_pending_exact_source_refuses_live_registration(self):
+        import json
+        root=pathlib.Path(__file__).resolve().parents[1]
+        draft=json.loads((root/'deploy/schema-guards/m072-m011-pending-registry.json').read_bytes())
+        self.assertIs(draft['registered'],False);old,target=draft['entry']['oldSchema'],draft['entry']['targetSchema']
+        self.assertEqual(old,{'workspace':72,'messenger':10});self.assertEqual(target,{'workspace':72,'messenger':11})
+        with self.assertRaises(m.Refused):m.registry_entry(root,registry.REGISTERED_TRANSITIONS,old,target)
+        entry,manifest,pins=m.registry_entry(root,[draft['entry']],old,target)
+        self.assertEqual([(x['kind'],x['version']) for x in manifest],[('messenger',11)])
+        self.assertEqual(m.approvals('workspace',pins),());self.assertEqual(m.approvals('messenger',pins),('-e','PHARA_MESSENGER_M011_APPROVAL=7ec3c13c692eea579dc85d47ed715b7b79893502ced8cbfde7efe5c1ee640882'))
+        compat=json.loads((root/entry['steps'][0]['backupCompatibilityPath']).read_bytes());self.assertIsNone(compat['normalMeasurement'])
+        runner=load('m011_pending_runner','schema-maintenance-runner.py')
+        with self.assertRaises(runner.Refused):runner.helper_compatibility(root,m,entry)
+        self.assertEqual(compat['oldHelpers']['workspace-local-backup.py'],compat['targetHelpers']['workspace-local-backup.py'])
+        self.assertEqual(compat['oldHelpers']['backup.py'],compat['targetHelpers']['backup.py'])
+        self.assertNotEqual(compat['oldHelpers']['messenger-backup.py'],compat['targetHelpers']['messenger-backup.py'])
 if __name__=='__main__':unittest.main()
