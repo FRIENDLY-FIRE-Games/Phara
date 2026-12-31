@@ -40,9 +40,9 @@ compose.messenger.yaml deploy/workspace-postgres-topology.py deploy/Caddyfile.me
 deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/workspace-local-backup.py deploy/workspace-local-backup.compose.yaml
 deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer
 deploy/archive-delta-review.py deploy/archive-delta-stage-review.py'''.split())
-MIGRATION = re.compile(r'cmd/phara/migrations/[0-9]{3}_[a-zA-Z0-9_]+\.sql')
+MIGRATION = re.compile(r'(?:cmd/phara/migrations/|internal/messenger/migrations/)[0-9]{3}_[a-zA-Z0-9_]+\.sql')
 GUARD = re.compile(r'deploy/schema-guards/[a-zA-Z0-9_.-]+\.(?:sql|json)')
-QUERY = re.compile(r'internal/schema71/sql/[a-zA-Z0-9_-]+\.query')
+QUERY = re.compile(r'internal/schema(?:71|72)/sql/[a-zA-Z0-9_-]+\.query')
 
 
 class Invalid(Exception):pass

@@ -63,6 +63,12 @@ class StageTests(unittest.TestCase):
     def assert_no_stage(self):
         self.assertFalse(any(self.deploy.glob('.release-delta.*')))
         self.assertFalse((self.deploy/stage.TRANSITION).exists())
+    def test_current_registered_schema_path_shapes(self):
+        for path in ('cmd/phara/migrations/072_quiet_authority.sql','internal/messenger/migrations/010_quiet_authority.sql','internal/schema72/sql/owner-catalog.query','deploy/schema-guards/m071-m072-m010-backup-compatibility.json'):
+            self.assertTrue(stage.allowed(path),path)
+        for path in ('internal/schema73/sql/owner-catalog.query','internal/messenger/migrations/../../foreign.sql','internal/messenger/other.sql','internal/schema72/sql/secret.json','/etc/passwd','../other'):
+            self.assertFalse(stage.allowed(path),path)
+
     def test_exact_cold_then_warm_local_process(self):
         t=self.transport();sent=self.run_stage(t)
         self.assertEqual(t.ops,['prepare','transfer','finalize','cleanup'])
