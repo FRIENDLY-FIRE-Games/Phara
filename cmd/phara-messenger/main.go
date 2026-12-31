@@ -24,6 +24,16 @@ func main() {
 		os.Exit(1)
 	}
 }
+// A startup or HTTP failure can return while the message hub holds a LISTEN
+// connection. Cancel run-owned workers before closing their pool; the parent
+// context belongs to main and may remain live until run returns.
+func messengerRunLifetime(parent context.Context, closePool func()) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
+	return ctx, func() {
+		defer closePool()
+		cancel()
+	}
+}
 func run(ctx context.Context, args []string) error {
 	// Fixed local metadata command: no configuration, database, network or
 	// secret environment is needed. It accepts no path or other parameters.
@@ -48,7 +58,8 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	ctx, closeRun := messengerRunLifetime(ctx, db.Close)
+	defer closeRun()
 	store := messenger.Store{DB: db, Scope: scope}
 	if args[0]=="voice-direct-membership"{if err=store.Ready(ctx);err!=nil{return err};return voiceDirectMembership(ctx,store)}
 	if args[0] == "migrate" {
