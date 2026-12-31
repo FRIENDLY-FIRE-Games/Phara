@@ -18,8 +18,25 @@ if [[ ! -f .env ]]; then
   echo 'Configure /opt/phara/.env before deploying.' >&2
   exit 1
 fi
-exec 9>.deploy.lock
+# BEGIN exact archive-delta transition guard (same existing deployment mutex)
+if [[ -e .deploy.lock || -L .deploy.lock ]]; then
+  [[ -f .deploy.lock && ! -L .deploy.lock && $(stat -c '%u:%a:%h:%s' -- .deploy.lock) == "$(id -u):600:1:0" ]] || { echo 'Invalid deployment mutex identity.' >&2; exit 1; }
+fi
+exec 9<>.deploy.lock
 flock -n 9
+[[ -f .deploy.lock && ! -L .deploy.lock && $(stat -c '%u:%a:%h:%s' -- .deploy.lock) == "$(id -u):600:1:0" && $(stat -Lc '%d:%i' "/proc/$$/fd/9") == "$(stat -c '%d:%i' -- .deploy.lock)" ]] || { echo 'Deployment mutex identity changed.' >&2; exit 1; }
+shopt -s nullglob
+archive_delta_stages=(.release-delta.*)
+shopt -u nullglob
+archive_delta_marker=.archive-delta-transition
+if [[ -e "$archive_delta_marker" || -L "$archive_delta_marker" ]]; then
+  archive_delta_name=$(basename -- "$stage")
+  [[ -f "$archive_delta_marker" && ! -L "$archive_delta_marker" && $(stat -c '%u:%a:%h' -- "$archive_delta_marker") == "$(id -u):600:1" && "$archive_delta_name" =~ ^\.release-delta\.[a-f0-9]{32}$ && "$receipt_sha" =~ ^[a-f0-9]{64}$ && -d "$stage" && ! -L "$stage" && $(realpath -e -- "$stage") == "$PWD/$archive_delta_name" && $(stat -c '%u:%a' -- "$stage") == "$(id -u):700" && ${#archive_delta_stages[@]} == 1 && ${archive_delta_stages[0]:-} == "$archive_delta_name" ]] || { echo 'Unresolved archive delta transition; operator review required.' >&2; exit 1; }
+  cmp -s -- "$archive_delta_marker" <(printf 'PHARA_ARCHIVE_DELTA_V1\nstage=%s\nsource=%s\nreceipt=%s\n' "$archive_delta_name" "$commit" "$receipt_sha") || { echo 'Archive delta transition marker does not match exact release.' >&2; exit 1; }
+elif (( ${#archive_delta_stages[@]} != 0 )); then
+  echo 'Unresolved archive delta stage; operator review required.' >&2; exit 1
+fi
+# END exact archive-delta transition guard
 source "$stage/deploy/messenger-vps.sh"
 managed_regular_voice=false
 if [[ -f .voice-regular.enabled && ! -L .voice-regular.enabled && -d .voice-regular-managed && ! -L .voice-regular-managed && -f .voice-regular-managed/config.json && ! -L .voice-regular-managed/config.json && -f .voice-regular-managed/regular-direct.env && ! -L .voice-regular-managed/regular-direct.env ]]; then

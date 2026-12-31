@@ -24,6 +24,7 @@ jobs:
       app_sha: ${{ steps.images.outputs.app_sha }}
       backup_sha: ${{ steps.images.outputs.backup_sha }}
       build_attempt: ${{ steps.images.outputs.build_attempt }}
+      archive_mode: ${{ steps.images.outputs.archive_mode }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -34,21 +35,29 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PHARA_ARCHIVE_DELTA_ENABLED: ${{ vars.PHARA_ARCHIVE_DELTA_ENABLED || '0' }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || { echo "Deployment SHA is no longer current main." >&2; exit 1; }
+          case "$PHARA_ARCHIVE_DELTA_ENABLED" in 0|1) ;; *) echo 'Unrecognized archive delta capability' >&2; exit 1 ;; esac
+          archive_mode=full
+          gzip_args=()
+          if [[ "$PHARA_ARCHIVE_DELTA_ENABLED" == 1 ]]; then
+            archive_mode=delta
+            gzip_args=(-n --rsyncable)
+          fi
           image="phara:$GITHUB_SHA"
           docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
-          docker image save "$image" | gzip > "$RUNNER_TEMP/phara-image.tar.gz"
+          docker image save "$image" | gzip "${gzip_args[@]}" > "$RUNNER_TEMP/phara-image.tar.gz"
           backup_image="phara-backup:$GITHUB_SHA"
           docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" --file deploy/backup.Dockerfile --tag "$backup_image" .
-          docker image save "$backup_image" | gzip > "$RUNNER_TEMP/phara-backup-image.tar.gz"
+          docker image save "$backup_image" | gzip "${gzip_args[@]}" > "$RUNNER_TEMP/phara-backup-image.tar.gz"
           for file in phara-image.tar.gz phara-backup-image.tar.gz; do
             test -f "$RUNNER_TEMP/$file" && test ! -L "$RUNNER_TEMP/$file"
             test "$(stat -c '%s' "$RUNNER_TEMP/$file")" -gt 0
           done
-          printf 'app_sha=%s\nbackup_sha=%s\nbuild_attempt=%s\n' "$(sha256sum "$RUNNER_TEMP/phara-image.tar.gz" | cut -d' ' -f1)" "$(sha256sum "$RUNNER_TEMP/phara-backup-image.tar.gz" | cut -d' ' -f1)" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          printf 'app_sha=%s\nbackup_sha=%s\nbuild_attempt=%s\narchive_mode=%s\n' "$(sha256sum "$RUNNER_TEMP/phara-image.tar.gz" | cut -d' ' -f1)" "$(sha256sum "$RUNNER_TEMP/phara-backup-image.tar.gz" | cut -d' ' -f1)" "$GITHUB_RUN_ATTEMPT" "$archive_mode" >> "$GITHUB_OUTPUT"
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -83,8 +92,10 @@ jobs:
           APP_SHA: ${{ needs.build.outputs.app_sha }}
           BACKUP_SHA: ${{ needs.build.outputs.backup_sha }}
           BUILD_ATTEMPT: ${{ needs.build.outputs.build_attempt }}
+          PHARA_ARCHIVE_MODE: ${{ needs.build.outputs.archive_mode }}
         run: |
           set -euo pipefail
+          [[ "$PHARA_ARCHIVE_MODE" == full || "$PHARA_ARCHIVE_MODE" == delta ]]
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ && "$APP_SHA" =~ ^[a-f0-9]{64}$ && "$BACKUP_SHA" =~ ^[a-f0-9]{64}$ ]]
           [[ "$BUILD_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ && "$BUILD_ATTEMPT" -le "$GITHUB_RUN_ATTEMPT" ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -124,7 +135,10 @@ jobs:
           VPS_PORT: ${{ vars.VPS_PORT || '22' }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          PHARA_ARCHIVE_DELTA_ENABLED: ${{ vars.PHARA_ARCHIVE_DELTA_ENABLED || '0' }}
+          PHARA_ARCHIVE_MODE: ${{ needs.build.outputs.archive_mode }}
         run: |
+          set -euo pipefail
           : "${VPS_HOST:?Set VPS_HOST}" "${VPS_USER:?Set VPS_USER}"
           : "${VPS_SSH_KEY:?Set VPS_SSH_KEY}" "${VPS_KNOWN_HOSTS:?Set VPS_KNOWN_HOSTS}"
           : "${PHARA_PUBLIC_URL:?Set PHARA_PUBLIC_URL}"
@@ -140,6 +154,24 @@ jobs:
           trap 'rm -rf -- "$credentials"' EXIT
           printf '%s\n' "$VPS_SSH_KEY" > "$credentials/key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$credentials/known_hosts"
+
+          case "$PHARA_ARCHIVE_DELTA_ENABLED" in 0|1) ;; *) echo 'Unrecognized archive delta capability' >&2; exit 1 ;; esac
+          [[ "$PHARA_ARCHIVE_MODE" == full || "$PHARA_ARCHIVE_MODE" == delta ]]
+          # Both explicit producer and deployment opt-in are required; the
+          # remote root-owned capability is checked independently by the helper.
+          if [[ "$PHARA_ARCHIVE_DELTA_ENABLED" == 1 && "$PHARA_ARCHIVE_MODE" == delta ]]; then
+            delta_rc=0
+            env -u VPS_SSH_KEY -u VPS_KNOWN_HOSTS python3 -B -I deploy/archive-delta-ordinary.py \
+              --artifact-stage "$RUNNER_TEMP" --source "$GITHUB_SHA" --receipt-sha "$receipt_sha" \
+              --host "$VPS_HOST" --user "$VPS_USER" --port "$VPS_PORT" \
+              --key-path "$credentials/key" --known-hosts-path "$credentials/known_hosts" || delta_rc=$?
+            case "$delta_rc" in
+              0) exit 0 ;;
+              10) echo 'Using original verified full upload after explicit prewrite fallback.' ;;
+              *) echo 'Archive delta stopped; no automatic retry after uncertain release.' >&2; exit "$delta_rc" ;;
+            esac
+          fi
+          test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || { echo "Deployment SHA is no longer current main." >&2; exit 1; }
 
           remote_command=$(cat <<'REMOTE'
           set -eu
