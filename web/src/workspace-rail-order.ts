@@ -1,4 +1,4 @@
-import {setupUniversalDrag,type DragTarget} from "./universal-drag.js";
+import {setupUniversalDrag,placePendingDragNode,type DragTarget} from "./universal-drag.js";
 import type {SidebarTab} from "./workspace-view.js";
 const keys:readonly SidebarTab[]=["overview","documents","tasks"];
 type Snapshot={visibleTabs:SidebarTab[];tabOrder:SidebarTab[];tabsVersion:number};
@@ -54,7 +54,7 @@ export function setupWorkspaceRailOrder(nav:HTMLElement,transport:RailTransport,
    const horizontal=Math.abs(other.left-r.left)>Math.abs(other.top-r.top);const side=(horizontal?p.x>r.left+r.width/2:p.y>r.top+r.height/2)?"after":"before";
    const d={key:b.dataset.sidebarTab,side} as Destination;if(!destination(s,d))return;
    const rect=horizontal?{left:(side==="before"?r.left:r.right)-1,top:r.top,width:2,height:r.height}:{left:r.left,top:(side==="before"?r.top:r.bottom)-1,width:r.width,height:2};
-   return {value:d,key:d.key+":"+d.side,rect,kind:"line"};},
+   return {value:d,key:d.key+":"+d.side,rect,kind:"line",visual:()=>{const source=get(s.key);return source&&destination(s,d)?placePendingDragNode(source,nav,d.side==="before"?b:b.nextSibling):undefined;}};},
   onStart(){dragging=true;},onSettled(){dragging=false;render();},commit,
   announce(phase,title){if(phase==="grabbed"||phase==="cancelled"||phase==="moved")status(({grabbed:"Moving",cancelled:"Move cancelled",moved:"Order saved"})[phase]+": "+title);}
  });

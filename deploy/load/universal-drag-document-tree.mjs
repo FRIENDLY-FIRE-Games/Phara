@@ -52,7 +52,7 @@ const open=(kind,id)=>row(kind,id).locator(".tree-node-name");
 const box=async locator=>{const r=await locator.boundingBox();assert.ok(r);return r;};
 const begin=async(kind,id)=>{const r=await box(open(kind,id));await page.mouse.move(r.x+16,r.y+r.height/2);await page.mouse.down();return r;};
 const moveTo=async locator=>{const r=await box(locator);await page.mouse.move(r.x+r.width/2,r.y+r.height/2,{steps:10});};
-const settled=()=>page.locator("[data-drag-preview]").waitFor({state:"detached"});
+const settled=()=>page.waitForFunction(()=>!document.querySelector("[data-drag-preview],[data-drag-committing]"));
 const calls=()=>page.evaluate(()=>window.calls);
 const count=async()=> (await calls()).length;
 try {
@@ -72,13 +72,13 @@ try {
  assert.equal(await page.locator("[data-drag-preview]").count(),1);assert.equal(await count(),initial);
  await row("document",4).waitFor();assert.equal(await item("folder",2).getAttribute("aria-expanded"),"true");
  assert.equal(await sourceHandle.evaluate(el=>el.isConnected),true,"hover opens destination without replacing the active source");
- await moveTo(row("document",4));await page.locator('[data-drag-indicator="container"]').waitFor();await page.mouse.up();await settled();
+ await moveTo(row("document",4));await page.locator('[data-drag-indicator="container"]').waitFor();await page.evaluate(()=>{window.holdMove=true;window.releaseMove=undefined;});await page.mouse.up();await page.waitForFunction(()=>typeof window.releaseMove==="function");assert.equal(await item("document",4).locator('li[data-tree-kind="document"][data-tree-id="1"]').count(),1);assert.equal(await sourceHandle.evaluate(el=>el.isConnected),true);assert.equal(await page.evaluate(()=>window.moves.length),0);assert.equal(await page.locator("[data-drag-preview],[data-drag-placeholder],[data-drag-indicator],html[data-universal-dragging]").count(),0);await page.evaluate(()=>{window.holdMove=false;window.releaseMove();});await settled();
  assert.equal(await item("document",4).locator('li[data-tree-kind="document"][data-tree-id="1"]').count(),1);
  assert.deepEqual((await calls()).at(-1),{space:1,body:{node:{kind:"document",id:1},parent:{kind:"document",id:4},expectedParent:{kind:"root",id:0}}});
  assert.equal(await page.evaluate(()=>window.moves.at(-1)),"document:1");
  // Reject server write, restore exact original branch; no callback on failure.
- initial=await count();await page.evaluate(()=>window.rejectMove="library-read-only");
- await begin("document",1);await moveTo(page.locator("#library-tree-root-drop"));await page.locator('[data-drag-indicator="container"]').waitFor();await page.mouse.up();await settled();
+ initial=await count();await page.evaluate(()=>{window.rejectMove="library-read-only";window.holdMove=true;window.releaseMove=undefined;});
+ await begin("document",1);await moveTo(page.locator("#library-tree-root-drop"));await page.locator('[data-drag-indicator="container"]').waitFor();await page.mouse.up();await page.waitForFunction(()=>typeof window.releaseMove==="function");assert.equal(await page.locator('#library-documents > li[data-tree-kind="document"][data-tree-id="1"]').count(),1);assert.equal(await page.locator("[data-drag-preview],[data-drag-placeholder]").count(),0);await page.evaluate(()=>{window.holdMove=false;window.releaseMove();});await settled();
  assert.equal(await count(),initial+1);assert.equal(await page.evaluate(()=>window.moves.length),1);
  assert.equal(await item("document",4).locator('li[data-tree-id="1"][data-tree-kind="document"]').count(),1);
  assert.equal(await page.locator("#library-tree-feedback").isVisible(),true);await page.evaluate(()=>window.rejectMove="tree-conflict");
@@ -93,7 +93,7 @@ try {
  await row("document",3).waitFor();
  const childBefore=await box(row("document",3));initial=await count();
  await begin("folder",1);await moveTo(row("document",5));assert.deepEqual(await box(row("document",3)),childBefore);assert.equal(await item("folder",1).getAttribute("data-tree-drag-subtree"),"");
- await page.mouse.up();await settled();assert.equal(await count(),initial+1);
+ await page.evaluate(()=>{window.holdMove=true;window.releaseMove=undefined;});await page.mouse.up();await page.waitForFunction(()=>typeof window.releaseMove==="function");assert.equal(await item("document",5).locator('li[data-tree-kind="folder"][data-tree-id="1"] li[data-tree-kind="document"][data-tree-id="3"]').count(),1);assert.equal(await page.locator("[data-drag-preview],[data-drag-placeholder]").count(),0);await page.evaluate(()=>{window.holdMove=false;window.releaseMove();});await settled();assert.equal(await count(),initial+1);
  assert.equal(await item("document",5).locator('li[data-tree-kind="folder"][data-tree-id="1"] li[data-tree-kind="document"][data-tree-id="3"]').count(),1);
  assert.deepEqual((await calls()).at(-1).body,{node:{kind:"folder",id:1},parent:{kind:"document",id:5},expectedParent:{kind:"root",id:0}});
  // Reader never gets a drag source or compatible root zone.
@@ -105,12 +105,12 @@ try {
  const tap=(type,touchPoints)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints});
  const touch=await box(open("document",1)),t={x:Math.round(touch.x+16),y:Math.round(touch.y+touch.height/2)};
  await tap("touchStart",[t]);await tap("touchMove",[{x:t.x,y:t.y+20}]);await page.waitForTimeout(600);assert.equal(await page.locator("[data-drag-preview]").count(),0);await tap("touchEnd",[]);assert.equal(await count(),initial);
- await tap("touchStart",[t]);await page.locator("[data-drag-preview]").waitFor();const destination=await box(row("folder",2));await tap("touchMove",[{x:Math.round(destination.x+destination.width/2),y:Math.round(destination.y+destination.height/2)}]);await page.locator('[data-drag-indicator="container"]').waitFor();await tap("touchEnd",[]);await settled();
+ await tap("touchStart",[t]);await page.locator("[data-drag-preview]").waitFor();const destination=await box(row("folder",2));await tap("touchMove",[{x:Math.round(destination.x+destination.width/2),y:Math.round(destination.y+destination.height/2)}]);await page.locator('[data-drag-indicator="container"]').waitFor();await page.evaluate(()=>{window.holdMove=true;window.releaseMove=undefined;});await tap("touchEnd",[]);await page.waitForFunction(()=>typeof window.releaseMove==="function");assert.equal(await item("folder",2).locator('li[data-tree-id="1"][data-tree-kind="document"]').count(),1);assert.equal(await page.locator("[data-drag-preview],[data-drag-placeholder]").count(),0);await page.evaluate(()=>{window.holdMove=false;window.releaseMove();});await settled();
  assert.equal(await item("folder",2).locator('li[data-tree-id="1"][data-tree-kind="document"]').count(),1);
  await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:false});await cdp.detach();
  // A scope switch while the server is processing must not publish the old response.
- await page.evaluate(()=>window.holdMove=true);await begin("document",1);await moveTo(page.locator("#library-tree-root-drop"));await page.mouse.up();await page.waitForFunction(()=>typeof window.releaseMove==="function");
- const movedBefore=await page.evaluate(()=>window.moves.length);await page.evaluate(()=>window.mountTree(2,true));await row("folder",9).waitFor();await page.evaluate(()=>window.releaseMove());await page.waitForTimeout(150);assert.equal(await page.evaluate(()=>window.moves.length),movedBefore);assert.equal(await item("document",1).count(),0);assert.equal(await page.locator("[data-drag-preview]").count(),0);
+ await page.evaluate(()=>{window.holdMove=true;window.releaseMove=undefined;});await begin("document",1);await moveTo(page.locator("#library-tree-root-drop"));await page.mouse.up();await page.waitForFunction(()=>typeof window.releaseMove==="function");
+ const movedBefore=await page.evaluate(()=>window.moves.length);await page.evaluate(()=>window.mountTree(2,true));await row("folder",9).waitFor();await page.evaluate(()=>window.releaseMove());await page.waitForTimeout(150);assert.equal(await page.evaluate(()=>window.moves.length),movedBefore);assert.equal(await item("document",1).count(),0);assert.equal(await page.locator("[data-drag-preview],[data-drag-pending],[data-drag-committing]").count(),0);
  assert.deepEqual(errors,[]);
  console.log("PASS document tree: typed CAS payload, click, cycle/current-parent prevention, hover expansion, stable source/layout, server denial/conflict, Escape, root and subtree moves, reader, emulated touch and stale scope response");
 }finally{await browser.close();}

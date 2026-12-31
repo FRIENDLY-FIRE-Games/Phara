@@ -1211,7 +1211,12 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
       } catch (error) {
         if (state !== scope) return;
         const code = error instanceof Error ? error.message : "";
-        if (!["task-version-conflict", "task-transition-forbidden", "task-status", "task-archived", "library-read-only"].includes(code)) throw error;
+        if (!["task-version-conflict", "task-transition-forbidden", "task-status", "task-archived", "library-read-only"].includes(code)) {
+          // Unknown write outcomes are never retried. Re-read the same scoped
+          // page, if still available, before the pending visual settles.
+          if(!fromCard&&board.dragging()){try{await loadPage(scope);}catch{/* Existing error stays visible. */}}
+          throw error;
+        }
         await loadPage(scope);
         if (state !== scope) return;
         if (selected && scope.page?.role) await reloadCardWithEdits(scope, selected.id, edits);

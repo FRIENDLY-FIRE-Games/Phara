@@ -83,7 +83,7 @@ try{
  await page.mouse.move(genericSource.x+15,genericSource.y+15);await page.mouse.down();await page.mouse.move(folder.x+30,folder.y+20,{steps:8});
  await page.locator('[data-drag-indicator="container"]').waitFor();await page.waitForFunction(()=>window.generic.expanded===1);
  assert.equal(await page.evaluate(()=>window.generic.other),0,"only one adapter owns the active gesture");
- await page.evaluate(()=>window.generic.fail=true);await page.mouse.up();await page.locator("[data-drag-preview]").waitFor({state:"detached"});
+ await page.evaluate(()=>window.generic.fail=true);await page.mouse.up();assert.equal(await page.locator("[data-drag-preview]").count(),0);await page.waitForFunction(()=>!document.querySelector("[data-drag-committing]"));
  assert.equal(await page.evaluate(()=>window.generic.commits),1,"asynchronous rejected domain commit called only once");
  assert.equal(await page.locator("#generic-source").isVisible(),true);
  await page.mouse.move(genericSource.x+15,genericSource.y+15);await page.mouse.down();await page.mouse.move(genericSource.x+30,genericSource.y+145,{steps:8});

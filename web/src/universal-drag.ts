@@ -4,6 +4,7 @@ export type DragSource<T> = { element: HTMLElement; value: T; label: string };
 export type DragTarget<T> = {
   value: T; key: string; rect: { left: number; top: number; width: number; height: number };
   kind: "line" | "container"; expand?: () => void | Promise<void>;
+  visual?: () => PendingDragVisual | undefined;
 };
 export type DragAdapter<S, T> = {
   source(element: Element, point: DragPoint): DragSource<S> | undefined;
@@ -11,6 +12,7 @@ export type DragAdapter<S, T> = {
   commit(source: S, target: T): boolean | Promise<boolean>;
   scrollContainers?(point: DragPoint, element: Element | null): HTMLElement[];
   onStart?(source:S): void;
+  onPending?(source:S): void;
   onSettled?(source:S,outcome:DragOutcome): void;
   announce?(message: "grabbed" | "target" | "cancelled" | "moved" | "failed", label: string): void;
 };
@@ -23,9 +25,37 @@ type Gesture<S,T> = {
   source: DragSource<S>; start: DragPoint; point: DragPoint; id: number; touch: boolean;
   phase: "pressed" | "dragging" | "committing" | "returning"; outcome?:DragOutcome;
   hold?: number; rect?: DOMRect; preview?: HTMLElement; target?: DragTarget<T>;
-  indicator?: HTMLElement; expand?: number; raf?: number; oldFocus?: HTMLElement;
+  indicator?: HTMLElement; expand?: number; raf?: number; oldFocus?: HTMLElement; visual?: PendingDragVisual;
 };
 
+/** A visual placement only; confirmed data/permissions stay in the adapter.
+ * The moved real keyed node is inert until the exact existing request settles.
+ * A reset restores only the still-current DOM, never resurrects detached state. */
+export type PendingDragVisual = { restore(): boolean; complete(): void };
+export function placePendingDragNode(element: HTMLElement, parent: HTMLElement, before: ChildNode | null = null, decorate?: () => (() => void) | undefined): PendingDragVisual | undefined {
+  const oldParent=element.parentElement, oldNext=element.nextSibling;
+  if(!oldParent||!element.isConnected||!parent.isConnected||element.contains(parent)||before&&before.parentNode!==parent||before===element||parent===oldParent&&before===oldNext)return;
+  const oldInert=element.inert;
+  const scrollState=()=>{const seen=new Set<HTMLElement>();for(const start of [oldParent,parent])for(let n:HTMLElement|null=start;n;n=n.parentElement)if(n.scrollHeight>n.clientHeight||n.scrollWidth>n.clientWidth)seen.add(n);const page=document.scrollingElement;if(page instanceof HTMLElement)seen.add(page);return [...seen].map(n=>({n,x:n.scrollLeft,y:n.scrollTop}));};
+  const preserveScroll=(at:ReturnType<typeof scrollState>)=>{for(const {n,x,y} of at)if(n.isConnected){n.scrollLeft=x;n.scrollTop=y;}};
+  let done=false, undoDecoration:(()=>void)|undefined;
+  const at=scrollState();parent.insertBefore(element,before);element.inert=true;element.dataset.dragPending="";preserveScroll(at);
+  try{undoDecoration=decorate?.();}catch{/* Domain-independent visual decoration is optional. */}
+  const finish=()=>{if(done)return;done=true;delete element.dataset.dragPending;element.inert=oldInert;try{undoDecoration?.();}catch{/* Detached visual only. */}};
+  return {restore(){if(done)return false;
+    if(element.parentNode!==parent||!element.isConnected){finish();return false;}
+    if(!oldParent.isConnected||oldNext&&oldNext.parentNode!==oldParent){element.remove();finish();return false;}
+    const at=scrollState();oldParent.insertBefore(element,oldNext);finish();preserveScroll(at);return true;
+  },complete:finish};
+}
+/** Same-node geometry placement for a timeline; confirmed range data is not changed. */
+export function placePendingDragGeometry(element:HTMLElement,left:string,width:string):PendingDragVisual|undefined{
+  if(!element.isConnected)return;
+  const oldLeft=element.style.left,oldWidth=element.style.width,oldInert=element.inert;
+  element.style.left=left;element.style.width=width;element.inert=true;element.dataset.dragPending="";let done=false;
+  const finish=()=>{if(done)return;done=true;element.inert=oldInert;delete element.dataset.dragPending;};
+  return {restore(){if(done)return false;const connected=element.isConnected;if(connected){element.style.left=oldLeft;element.style.width=oldWidth;}finish();return connected;},complete:finish};
+}
 /** One source at a time; the adapter owns compatibility, persistence and domain validation.
  * Touch uses non-passive touchmove only after long press, leaving ordinary swipe native.
  * No DOM reorder or mutation of domain state happens before release. */
@@ -102,10 +132,23 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
       left:hit.rect.left+"px",top:hit.rect.top+"px",width:hit.rect.width+"px",height:hit.rect.height+"px",
     });}
   }
+  function releaseVisual(g: Gesture<S,T>) {
+    if(!g.touch&&g.source.element.hasPointerCapture(g.id))g.source.element.releasePointerCapture(g.id);
+    delete g.source.element.dataset.dragPlaceholder;g.preview?.remove();g.preview=undefined;g.indicator?.remove();g.indicator=undefined;
+    if(activeOwner===owner){activeOwner=undefined;delete document.documentElement.dataset.universalDragging;}
+  }
+  function returnPreview(g:Gesture<S,T>,rect:DOMRect){
+    const clone=g.source.element.cloneNode(true) as HTMLElement;clone.removeAttribute("id");
+    for(const node of clone.querySelectorAll("[id]"))node.removeAttribute("id");
+    clone.setAttribute("aria-hidden","true");clone.inert=true;delete clone.dataset.dragPlaceholder;delete clone.dataset.dragPending;clone.dataset.dragPreview="";
+    Object.assign(clone.style,{left:rect.left+"px",top:rect.top+"px",width:rect.width+"px",height:rect.height+"px"});
+    document.body.append(clone);g.preview=clone;g.source.element.dataset.dragPlaceholder="";
+  }
   function cleanup(g: Gesture<S,T>) {
     window.clearTimeout(g.hold);window.clearTimeout(g.expand);cancelAnimationFrame(g.raf??0);
-    if(!g.touch&&g.source.element.hasPointerCapture(g.id))g.source.element.releasePointerCapture(g.id);
-    delete g.source.element.dataset.dragPlaceholder;g.preview?.remove();g.indicator?.remove();
+    delete g.source.element.dataset.dragCommitting;
+    if(g.visual){if(g.outcome==="moved")g.visual.complete();else g.visual.restore();g.visual=undefined;}
+    releaseVisual(g);
     if(gesture===g){gesture=undefined;if(activeOwner===owner){activeOwner=undefined;delete document.documentElement.dataset.universalDragging;}if(g.phase!=="pressed")adapter.onSettled?.(g.source.value,g.outcome??"reset");}
   }
   async function finish(g: Gesture<S,T>, commit: boolean) {
@@ -116,17 +159,26 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
     suppressSource=g.source.element;suppressClickUntil=performance.now()+700;
     const hit=commit?g.target:undefined;
     if(hit){
-      g.phase="committing";
+      g.phase="committing";g.source.element.dataset.dragCommitting="";
+      // Commit the *visual* on pointer release, not after network ACK. The
+      // descriptor and exact domain command remain independently validated.
+      // Same adapter stays serialized until settlement; global drag ownership
+      // and capture are released immediately, so no frozen floating preview.
+      releaseVisual(g);
+      try{adapter.onPending?.(g.source.value);g.visual=hit.visual?.();}catch{/* No safe placement: show confirmed source while saving. */}
       try{const committed=await adapter.commit(g.source.value,hit.value);if(gesture!==g)return;if(committed){g.outcome="moved";announce("moved",g);cleanup(g);return;}}
       catch{/* Adapter reports its domain-specific error. */}
       if(gesture!==g)return;g.outcome="rejected";announce("failed",g);
+      if(g.visual){const from=g.source.element.getBoundingClientRect();const restored=g.visual.restore();g.visual=undefined;
+        if(restored&&g.source.element.isConnected&&from.width&&from.height&&!matchMedia("(prefers-reduced-motion: reduce)").matches)returnPreview(g,from);
+      }
     }else {g.outcome=commit?"invalid":"cancelled";announce("cancelled",g);}
     g.phase="returning";
     const preview=g.preview,rect=g.source.element.isConnected?g.source.element.getBoundingClientRect():g.rect;
     if(preview&&rect&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
       try{await preview.animate([{left:preview.style.left,top:preview.style.top},{left:rect.left+"px",top:rect.top+"px"}],{duration:180,easing:"ease-out",fill:"forwards"}).finished;}catch{/* animation cancelled */}
     }
-    if(gesture!==g)return;cleanup(g);if(g.oldFocus?.isConnected)g.oldFocus.focus({preventScroll:true});
+    if(gesture!==g)return;const keepFocus=document.activeElement===document.body||g.source.element.contains(document.activeElement);cleanup(g);if(keepFocus&&g.oldFocus?.isConnected)g.oldFocus.focus({preventScroll:true});
   }
   function move(g: Gesture<S,T>, position: DragPoint) {
     g.point=position;
@@ -147,7 +199,7 @@ export function setupUniversalDrag<S,T>(adapter: DragAdapter<S,T>) {
   document.addEventListener("touchcancel",()=>{if(gesture?.touch)void finish(gesture,false);}, {capture:true,signal});
   document.addEventListener("click",e=>{if(e.detail!==0&&suppressSource&&performance.now()<suppressClickUntil){e.preventDefault();e.stopImmediatePropagation();suppressSource=undefined;}}, {capture:true,signal});
   document.addEventListener("contextmenu",e=>{if(gesture?.touch&&(gesture.phase==="pressed"||gesture.phase==="dragging")){e.preventDefault();e.stopImmediatePropagation();}}, {capture:true,signal});
-  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&gesture){e.preventDefault();e.stopImmediatePropagation();void finish(gesture,false);}}, {capture:true,signal});
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&gesture&&(gesture.phase==="pressed"||gesture.phase==="dragging")){e.preventDefault();e.stopImmediatePropagation();void finish(gesture,false);}}, {capture:true,signal});
   window.addEventListener("blur",()=>{if(gesture)void finish(gesture,false);}, {signal});
   document.addEventListener("visibilitychange",()=>{if(document.hidden&&gesture)void finish(gesture,false);}, {signal});
   return {cancel(){if(gesture)void finish(gesture,false);},reset(){if(gesture){gesture.outcome="reset";if(gesture.phase!=="pressed"){suppressSource=gesture.source.element;suppressClickUntil=performance.now()+700;}cleanup(gesture);}},destroy(){controller.abort();if(gesture)cleanup(gesture);}};

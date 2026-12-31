@@ -37,7 +37,7 @@ const row=id=>page.locator(`#messenger-sidebar [data-channel-id="${id}"]`),head=
 const box=async loc=>{const r=await loc.boundingBox();assert.ok(r);return r;};
 const begin=async loc=>{const r=await box(loc.locator("button:first-child"));await page.mouse.move(r.x+15,r.y+r.height/2);await page.mouse.down();};
 const target=async(loc,fraction=.5)=>{const r=await box(loc);await page.mouse.move(r.x+r.width/2,r.y+r.height*fraction,{steps:10});};
-const count=()=>page.evaluate(()=>window.calls.length),prefs=()=>page.evaluate(()=>window.prefs()),settled=()=>page.locator("[data-drag-preview]").waitFor({state:"detached"});
+const count=()=>page.evaluate(()=>window.calls.length),prefs=()=>page.evaluate(()=>window.prefs()),settled=()=>page.waitForFunction(()=>!document.querySelector("[data-drag-preview],[data-drag-committing]"));
 try{
  await page.goto("https://messenger-drag-fixture.invalid/");await page.addScriptTag({content:outputFiles[0].text});await row("a").waitFor();
  await row("a").locator(".messenger-row-select").click();assert.equal(await page.evaluate(()=>window.clicks.at(-1)),"a");
@@ -46,7 +46,7 @@ try{
  await page.evaluate(()=>window.refreshUnread());assert.equal(await handle.evaluate(el=>el.isConnected),true);
  await page.keyboard.press("Escape");await page.mouse.up();await settled();assert.equal(await count(),0);
  await page.evaluate(()=>window.pause=true);await begin(row("b"));await target(row("a"),.2);await page.mouse.up();await page.waitForFunction(()=>typeof window.release==="function");assert.deepEqual((await prefs()).categories[0].channelIds,["a","b"]);
- assert.equal(await page.locator("[data-drag-placeholder]").count(),1);await page.evaluate(()=>{window.pause=false;window.release();});await settled();assert.deepEqual((await prefs()).categories[0].channelIds,["b","a"]);assert.equal((await prefs()).version,9);
+ assert.ok((await box(row("b"))).y<(await box(row("a"))).y);assert.equal(await row("b").getAttribute("data-drag-pending"),"");assert.equal(await page.locator("[data-drag-preview],[data-drag-placeholder],[data-drag-indicator],html[data-universal-dragging]").count(),0);await page.evaluate(()=>{window.pause=false;window.release();});await settled();assert.deepEqual((await prefs()).categories[0].channelIds,["b","a"]);assert.equal((await prefs()).version,9);
  assert.equal(await page.evaluate(()=>window.calls[0].version),8);
  // Direct and channel groups never exchange types.
  let n=await count();await begin(row("dm1"));await target(row("a"));assert.equal(await page.locator("[data-drag-indicator]:not([hidden])").count(),0);await page.mouse.up();await settled();assert.equal(await count(),n);
@@ -59,17 +59,17 @@ try{
  await begin(head("cat2"));await target(head("cat1"),.2);await page.locator('[data-drag-indicator="line"]').waitFor();await page.mouse.up();await settled();
  assert.ok((await prefs()).categories.findIndex(c=>c.id==="cat2")<(await prefs()).categories.findIndex(c=>c.id==="cat1"));
  assert.deepEqual((await prefs()).categories.find(c=>c.id==="cat2").channelIds,["b","d"]);
- // A rejection never displays the proposed order; account membership revocation
+ // Held rejection rolls back the pending visual; account membership revocation
  // during a gesture scrubs the old row and preview immediately.
- await page.evaluate(()=>window.reject=true);n=await count();await begin(row("a"));await target(row("c"),.2);await page.mouse.up();await settled();assert.equal(await count(),n+1);assert.equal(await row("a").getAttribute("data-group"),"default-text");await page.evaluate(()=>window.reject=false);
+ await page.evaluate(()=>{window.reject=true;window.pause=true;window.release=undefined;});n=await count();await begin(row("a"));await target(row("c"),.2);await page.mouse.up();await page.waitForFunction(()=>typeof window.release==="function");assert.equal(await group("cat1").locator('[data-channel-id="a"]').count(),1);assert.equal(await row("a").getAttribute("data-group"),"default-text");await page.evaluate(()=>{window.pause=false;window.release();});await settled();assert.equal(await count(),n+1);assert.equal(await row("a").getAttribute("data-group"),"default-text");await page.evaluate(()=>window.reject=false);
  n=await count();await begin(row("a"));await target(row("c"),.2);await page.locator("[data-drag-preview]").waitFor();await page.evaluate(()=>window.revoke("a"));await settled();await page.mouse.up();assert.equal(await row("a").count(),0);assert.equal(await count(),n);
  // Deliberate touch hold versus swipe; same persisted line semantics.
  const cdp=await context.newCDPSession(page);await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});const tap=(type,touchPoints)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints});
  const r=await box(row("b").locator("button:first-child")),t={x:Math.round(r.x+15),y:Math.round(r.y+r.height/2)};
  await tap("touchStart",[t]);await tap("touchMove",[{x:t.x,y:t.y+20}]);await page.waitForTimeout(600);assert.equal(await page.locator("[data-drag-preview]").count(),0);await tap("touchEnd",[]);assert.equal(await count(),n);
- await tap("touchStart",[t]);await page.locator("[data-drag-preview]").waitFor();const destination=await box(row("c"));await tap("touchMove",[{x:Math.round(destination.x+destination.width/2),y:Math.round(destination.y+destination.height*.2)}]);await page.locator('[data-drag-indicator="line"]').waitFor();await tap("touchEnd",[]);await settled();assert.equal(await row("b").getAttribute("data-group"),"cat1");
+ await tap("touchStart",[t]);await page.locator("[data-drag-preview]").waitFor();const destination=await box(row("c"));await tap("touchMove",[{x:Math.round(destination.x+destination.width/2),y:Math.round(destination.y+destination.height*.2)}]);await page.locator('[data-drag-indicator="line"]').waitFor();await page.evaluate(()=>{window.pause=true;window.release=undefined;});await tap("touchEnd",[]);await page.waitForFunction(()=>typeof window.release==="function");assert.equal(await group("cat1").locator('[data-channel-id="b"]').count(),1);assert.equal(await page.locator("[data-drag-preview],[data-drag-placeholder]").count(),0);await page.evaluate(()=>{window.pause=false;window.release();});await settled();assert.equal(await row("b").getAttribute("data-group"),"cat1");
  await cdp.send("Emulation.setTouchEmulationEnabled",{enabled:false});await cdp.detach();
- await page.evaluate(()=>{window.pause=true;window.release=undefined;});await begin(row("c"));await target(row("d"),.2);await page.mouse.up();await page.waitForFunction(()=>typeof window.release==="function");await page.evaluate(()=>window.changeScope());await row("new").waitFor();await page.evaluate(()=>window.release());await page.waitForTimeout(100);assert.equal(await row("c").count(),0);assert.equal(await page.locator("[data-drag-preview]").count(),0);
+ await page.evaluate(()=>{window.pause=true;window.release=undefined;});await begin(row("c"));await target(row("d"),.2);await page.mouse.up();await page.waitForFunction(()=>typeof window.release==="function");await page.evaluate(()=>window.changeScope());await row("new").waitFor();await page.evaluate(()=>window.release());await page.waitForTimeout(100);assert.equal(await row("c").count(),0);assert.equal(await page.locator("[data-drag-preview],[data-drag-pending],[data-drag-committing]").count(),0);
  assert.deepEqual(errors,[]);
  console.log("PASS actual messenger navigation adapter: line/container targets, stable source/ACK, channel & DM separation, category reorder/hover, denial, revoke, touch and stale scope");
 }finally{await browser.close();}

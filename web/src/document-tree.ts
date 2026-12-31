@@ -2,7 +2,7 @@ import {accessFailure} from "./workspace-refresh.js";
 import {attachEmojiInput,emojiText,emojiTextFallback} from "./emoji-picker.js";
 import type {Request} from "./library-request.js";
 import {documentHref} from "./document-link.js";
-import {setupUniversalDrag, type DragTarget} from "./universal-drag.js";
+import {setupUniversalDrag, placePendingDragNode, type DragTarget} from "./universal-drag.js";
 export type TreeKind="root"|"folder"|"document";
 export type TreeRef={kind:TreeKind;id:number};
 export type TreeNode=TreeRef & {kind:"folder"|"document";title:string;published:boolean;parentKind:TreeKind;parentId:number;hasChildren:boolean};
@@ -33,7 +33,7 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
  const moveHere=button("Переместить сюда","Переместить в выбранное место",()=>void submitMove(),"button-primary"),moveUp=button("↑ Выше","На уровень выше",()=>void moveBack()),moveCancel=button("Отмена","Отменить перемещение",()=>moveDialog.close(),"button-quiet"),moveActions=el("div","action-row");moveActions.append(moveCancel,moveHere);moveDialog.append(moveHeading,moveCrumb,moveUp,moveList);if(ranked?.crossMove)moveDialog.append(movePlacementLabel);moveDialog.append(moveFeedback,moveActions);document.body.append(moveDialog);
  const renameDialog=el("dialog","form-dialog document-tree-dialog"),renameHeading=el("h2","","Переименовать папку"),renameForm=el("form"),renameInput=el("input"),renameLabel=el("label","","Название"),renameError=el("p","feedback"),renameActions=el("div","action-row");renameInput.required=true;renameInput.maxLength=100;renameLabel.append(renameInput);attachEmojiInput(renameInput,api);renameError.setAttribute("role","status");const renameSave=el("button","button-primary","Сохранить");renameSave.type="submit";renameActions.append(button("Отмена","Отмена",()=>renameDialog.close(),"button-quiet"),renameSave);renameForm.append(renameLabel,renameError,renameActions);renameDialog.append(renameHeading,renameForm);document.body.append(renameDialog);
  let scope:Scope|undefined,generation=0,expanded=new Set<string>(),selected:TreeRef|undefined,focused:TreeRef|undefined,branches=new Map<string,Branch>(),nodes=new Map<string,TreeNode>(),menuAnchor:HTMLElement|undefined,menuNode:TreeNode|undefined;
- type TreeDrag={node:TreeNode;ticket:number;row:HTMLElement;rankToken?:string};
+ type TreeDrag={node:TreeNode;ticket:number;row:HTMLElement;rankToken?:string;committing?:boolean};
  type Target={container:TreeRef}|{rank:RankCommand}|{crossRank:CrossRankCommand};
  const hoverMounts=new Map<string,{value:TreeDrag;children:HTMLElement;level:number}>();
  let dragging:TreeDrag|undefined,rankKeyboardBusy=false;let moveSource:TreeNode|undefined,moveTrail:TreeRef[]=[root],moveTicket=0,moveNext:string|null=null,moveBusy=false,renameNode:TreeNode|undefined,moveSourceRankToken:string|undefined,moveTargetRankToken:string|undefined;
@@ -130,7 +130,7 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
  // During transfer the regular render is fenced. Expand only this unrelated
  // destination subtree, leaving the dragged row and all other row nodes intact.
  async function hoverExpand(value:TreeDrag,node:TreeNode,row:HTMLElement){
-  if(dragging!==value||!validTarget(value,node)||expandedState(node)||!node.hasChildren)return;
+  if(dragging!==value||value.committing||!validTarget(value,node)||expandedState(node)||!node.hasChildren)return;
   const item=row.parentElement;if(!item)return;
   expanded.add(key(node));save();item.setAttribute("aria-expanded","true");
   const disclosure=row.querySelector<HTMLButtonElement>(".tree-disclosure");
@@ -141,7 +141,28 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
   if(!branches.has(key(node))){
    children.append(el("li","tree-note","Загрузка…"));await load(node);
   }
-  if(dragging===value&&value.ticket===generation&&children.isConnected)renderBranch(children,node,level);
+  if(dragging===value&&!value.committing&&value.ticket===generation&&children.isConnected)renderBranch(children,node,level);
+ }
+ function pendingTree(value:TreeDrag,container:TreeRef,anchor?:HTMLElement,edge?:"before"|"after"){
+  if(value.ticket!==generation||!scope?.writable||!value.row.isConnected||!list.contains(value.row))return;
+  const item=value.row.parentElement;if(!item)return;
+  let target:HTMLElement|undefined,temporary:HTMLElement|undefined,owner:HTMLElement|undefined,before:ChildNode|null=null;
+  if(anchor){if(!list.contains(anchor)||!anchor.parentElement?.parentElement)return;const li=anchor.parentElement;target=li.parentElement??undefined;before=edge==="after"?li.nextSibling:li;}
+  else if(container.kind==="root")target=list;
+  else{if(!validTarget(value,container))return;owner=Array.from(list.querySelectorAll<HTMLElement>("li[data-tree-kind][data-tree-id]")).find(n=>n.dataset.treeKind===container.kind&&n.dataset.treeId===String(container.id));if(!owner||item.contains(owner))return;
+   target=owner.querySelector<HTMLElement>(":scope > .document-tree-children")??undefined;
+   if(!target){temporary=el("ul","document-tree-children");temporary.setAttribute("role","group");owner.append(temporary);target=temporary;}}
+  if(!target)return;if(!anchor)before=Array.from(target.children).find(child=>!child.matches("li[data-tree-kind][data-tree-id]"))??null;
+  const parentItem=target.parentElement?.closest<HTMLElement>("li[data-tree-kind][data-tree-id]");
+  const nextLevel=target===list?1:Number(parentItem?.getAttribute("aria-level")??0)+1,delta=nextLevel-Number(item.getAttribute("aria-level")??1);
+  const marked=[item,...item.querySelectorAll<HTMLElement>("li[data-tree-kind][data-tree-id]")];
+  const levels=marked.map(li=>({li,level:li.getAttribute("aria-level"),row:li.querySelector<HTMLElement>(":scope > .document-tree-row"),depth:li.querySelector<HTMLElement>(":scope > .document-tree-row")?.style.getPropertyValue("--tree-depth")}));
+  const priorExpanded=owner?.getAttribute("aria-expanded");
+  const placed=placePendingDragNode(item,target,before,()=>{
+    owner?.setAttribute("aria-expanded","true");for(const v of levels){const level=Math.max(1,Number(v.level??1)+delta);v.li.setAttribute("aria-level",String(level));v.row?.style.setProperty("--tree-depth",String(Math.min(level-1,12)));}
+    return ()=>{if(owner){if(priorExpanded===null)owner.removeAttribute("aria-expanded");else if(priorExpanded!==undefined)owner.setAttribute("aria-expanded",priorExpanded);}for(const v of levels){if(v.level===null)v.li.removeAttribute("aria-level");else v.li.setAttribute("aria-level",v.level);if(v.depth!==undefined)v.row?.style.setProperty("--tree-depth",v.depth);}if(temporary&&!temporary.hasChildNodes())temporary.remove();};
+  });
+  if(!placed&&temporary&&!temporary.hasChildNodes())temporary.remove();return placed;
  }
  const live=el("div");live.dataset.universalDragLive="";live.setAttribute("role","status");live.setAttribute("aria-live","polite");body.append(live);
  const drag=setupUniversalDrag<TreeDrag,Target>({
@@ -155,20 +176,21 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
    if(!hit)return;
    const make=(ref:TreeRef,element:HTMLElement,expand?:()=>void|Promise<void>):DragTarget<Target>|undefined=>{
     if(!validTarget(value,ref))return;
-    return {value:{container:{kind:ref.kind,id:ref.id}},key:key(ref),rect:element.getBoundingClientRect(),kind:"container",expand};
+    return {value:{container:{kind:ref.kind,id:ref.id}},key:key(ref),rect:element.getBoundingClientRect(),kind:"container",expand,visual:()=>pendingTree(value,ref)};
    };
    if(!rootDrop.hidden&&rootDrop.contains(hit))return make(root,rootDrop);
    const row=hit.closest<HTMLElement>(".document-tree-row");if(!row||!list.contains(row))return;
    const node=rowRef(row);if(!node)return;
    const r=row.getBoundingClientRect(),edge=p.y-r.top<r.height*.25?"before":r.bottom-p.y<r.height*.25?"after":undefined;
-   if(edge&&ranked){const rect={left:r.left,top:(edge==="before"?r.top:r.bottom)-1,width:r.width,height:2};if(same(parent(node),parent(value.node))){const command=rankedCommand(value,node,edge);if(!command)return;return {value:{rank:command},key:"rank:"+key(node)+":"+edge,kind:"line",rect};}const cross=crossRankCommand(value,node,edge);if(cross)return {value:{crossRank:cross},key:"cross-rank:"+key(node)+":"+edge,kind:"line",rect};}
+   if(edge&&ranked){const rect={left:r.left,top:(edge==="before"?r.top:r.bottom)-1,width:r.width,height:2};if(same(parent(node),parent(value.node))){const command=rankedCommand(value,node,edge);if(!command)return;return {value:{rank:command},key:"rank:"+key(node)+":"+edge,kind:"line",rect,visual:()=>pendingTree(value,parent(node),row,edge)};}const cross=crossRankCommand(value,node,edge);if(cross)return {value:{crossRank:cross},key:"cross-rank:"+key(node)+":"+edge,kind:"line",rect,visual:()=>pendingTree(value,parent(node),row,edge)};}
    return make(node,row,node.hasChildren&&!expandedState(node)?()=>hoverExpand(value,node,row):undefined);
   },
   onStart(value){closeMenu();dragging=value;value.row.parentElement?.setAttribute("data-tree-drag-subtree","");},
+  onPending(value){value.committing=true;hoverMounts.clear();value.row.parentElement?.removeAttribute("data-tree-drag-subtree");},
   onSettled(value){
    value.row.parentElement?.removeAttribute("data-tree-drag-subtree");
    if(dragging!==value)return;dragging=undefined;hoverMounts.clear();if(value.ticket!==generation)return;
-   render();focus(value.node);
+   const keepFocus=document.activeElement===document.body||value.row.contains(document.activeElement),scroll=list.scrollTop,bodyScroll=body.scrollTop;render();list.scrollTop=scroll;body.scrollTop=bodyScroll;if(keepFocus)focus(value.node);
   },
   async commit(value,destination){if("rank" in destination)return reorder(value,destination.rank);if("crossRank" in destination)return crossReorder(value,destination.crossRank);if(!validTarget(value,destination.container))return false;return move(value.node,destination.container);},
   scrollContainers(_p,hit){
@@ -193,7 +215,7 @@ export function setupDocumentTree(api:Request,callbacks:{open:(node:TreeNode)=>v
  }
  async function move(node:TreeNode,destination:TreeRef){if(!scope?.writable)return false;const ticket=generation;if(same(parent(node),destination))return true;try{const result=await api<TreeNode>(url()+"/move",{node:{kind:node.kind,id:node.id},parent:{kind:destination.kind,id:destination.id},expectedParent:parent(node)},"PUT");if(ticket!==generation)return false;
    const from=wantedBranch(parent(node));from.nodes=from.nodes.filter(item=>!same(item,node));nodes.delete(key(node));if(destination.kind!=="root"){const dest=nodes.get(key(destination));if(dest){dest.hasChildren=true;}expanded.add(key(destination));}save();await load(parent(node),false,true);await load(destination,false,true);if(ticket!==generation)return false;nodes.set(key(result),result);callbacks.moved(result);await reveal(result);info("Перемещено.");return true;
-  }catch(error){if(ticket===generation){info(msg(error));if(error instanceof Error&&error.message==="tree-conflict")await refresh();}return false;}}
+  }catch(error){if(ticket===generation){info(msg(error));const code=error instanceof Error?error.message:"";if(code==="tree-conflict"||accessFailure(error)){await refresh();}else if(dragging?.committing&&!["tree-cycle","library-access","library-read-only"].includes(code)){await Promise.all([load(parent(node),false,true),load(destination,false,true)]);if(ticket===generation){const current=nodes.get(key(node));if(current&&same(parent(current),destination)&&branches.get(key(destination))?.nodes.some(n=>same(n,current))){callbacks.moved(current);info("Положение обновлено.");return true;}}}}return false;}}
  async function openMove(node:TreeNode){moveSource=node;moveSourceRankToken=branches.get(key(parent(node)))?.rankToken;moveTrail=[root];moveNext=null;moveFeedback.textContent="";emojiText(moveHeading,`Переместить: ${node.title}`);moveDialog.showModal();await moveBrowse();}
  async function moveBrowse(append=false){if(!scope||!moveSource)return;const ticket=++moveTicket,destination=moveTrail.at(-1)!;moveBusy=true;moveHere.disabled=true;movePlacementLabel.hidden=true;movePlacement.replaceChildren();moveTargetRankToken=undefined;moveUp.disabled=moveTrail.length<=1;moveFeedback.textContent="Загрузка…";
   emojiText(moveCrumb,moveTrail.map(ref=>ref.kind==="root"?"Корень":nodes.get(key(ref))?.title??"Раздел").join(" / "));if(!append)moveList.replaceChildren();else moveList.querySelector("[data-more]")?.remove();

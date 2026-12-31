@@ -230,7 +230,7 @@ function render(message?:string){
 async function savePrefs(next:Preferences,confirmedOnly=false){
   if(!session||pending||next===prefs)return false;if(!preferencesFresh&&!refreshing){note("\u0421\u043d\u0430\u0447\u0430\u043b\u0430 \u043e\u0431\u043d\u043e\u0432\u0438\u0442\u0435 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u043d\u0430\u0432\u0438\u0433\u0430\u0446\u0438\u0438.");return false;}if(refreshing){note("Список обновляется. Повторите действие.");return false;}const before=prefs,current=epoch,proposed=reconcile(next,channels);pending=true;shell.setAttribute("aria-busy","true");if(!confirmedOnly){prefs=proposed;render();}
   try{const saved=await api.savePreferences(proposed);if(current!==epoch)return false;prefs=reconcile(saved,channels);render();return true;}
-  catch(e){if(current!==epoch)return false;if(authFailure(e)){resetView(errorMessage(e),true);return false;}prefs=before;render();note(errorMessage(e));if(e instanceof MessengerError&&e.status===409){pending=false;await refresh();}return false;}
+  catch(e){if(current!==epoch)return false;if(authFailure(e)){resetView(errorMessage(e),true);return false;}prefs=before;render();note(errorMessage(e));if(confirmedOnly||e instanceof MessengerError&&e.status===409){pending=false;await refresh();}return false;}
   finally{if(current===epoch){pending=false;if(!refreshing)shell.removeAttribute("aria-busy");}}
 }
 async function mutation<T>(action:()=>Promise<T>,after:(value:T)=>void|Promise<void>,dialog?:HTMLDialogElement){
