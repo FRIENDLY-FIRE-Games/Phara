@@ -30,7 +30,18 @@ func respondAuthorizedFolderPage(w http.ResponseWriter, r *http.Request, account
 	respondAuthorizedScopedPage(w, r, accountID, spaceID, role, page, "X-Phara-Folder-Page-Cache", "phara-folder-page-v1")
 }
 
-// Only the two fixed authorized page handlers above may use this writer.
+// A published manual reader is the only document detail eligible. Editor
+// drafts, retained generations, collaborative state and noncanonical queries
+// are never assigned a cache validator, even if a caller requests it.
+func respondAuthorizedDocumentPage(w http.ResponseWriter, r *http.Request, accountID, spaceID int64, role string, page documentDetail) {
+	if r.URL.RawQuery != "" || role != "reader" || page.CanEdit || page.ID < 1 || page.Version < 1 || page.Generation < 1 || page.Mode != manualDocument || page.SyncRevision != 0 || page.Published == nil || page.Draft != nil || len(page.Retained) != 0 || page.Merged {
+		respond(w, http.StatusOK, page)
+		return
+	}
+	respondAuthorizedScopedPage(w, r, accountID, spaceID, role, page, "X-Phara-Document-Page-Cache", "phara-document-page-v1")
+}
+
+// Only the three fixed authorized page handlers above may use this writer.
 func respondAuthorizedScopedPage(w http.ResponseWriter, r *http.Request, accountID, spaceID int64, role string, page any, header, namespace string) {
 	if r.Method != http.MethodGet || len(r.Header.Values(header)) != 1 || r.Header.Get(header) != "1" || accountID < 1 || spaceID < 1 || role != "reader" && role != "editor" {
 		respond(w, http.StatusOK, page)

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -87,6 +88,50 @@ func TestAuthorizedFolderPageConditionalExactRepresentation(t *testing.T) {
 	for _, uncached := range []*httptest.ResponseRecorder{request(4, root+"?folder=2&extra=1", "reader", tag, header, &folder, page), request(4, root, "reader", tag, "X-Phara-Task-Page-Cache", nil, page), request(4, root, "", tag, header, nil, page)} {
 		if uncached.Code != 200 || uncached.Header().Get("ETag") != "" {
 			t.Fatal("noncanonical or unauthorized folder validator")
+		}
+	}
+}
+func TestAuthorizedDocumentPageConditionalExactPublishedReader(t *testing.T) {
+	page := documentDetail{ID: 4, Version: 1, Generation: 1, Mode: manualDocument, Published: &documentContent{Title: "Fixture", Body: json.RawMessage(`{"type":"doc","content":[]}`)}}
+	const path = "/api/spaces/1/documents/4"
+	const header = "X-Phara-Document-Page-Cache"
+	request := func(actor int64, p, role, tag, kind string, current documentDetail) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, p, nil)
+		r.Header.Set(kind, "1")
+		if tag != "" {
+			r.Header.Set("If-None-Match", tag)
+		}
+		w := httptest.NewRecorder()
+		respondAuthorizedDocumentPage(w, r, actor, 1, role, current)
+		return w
+	}
+	first := request(4, path, "reader", "", header, page)
+	tag := first.Header().Get("ETag")
+	if first.Code != 200 || tag == "" || first.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("reader document missing validator")
+	}
+	match := request(4, path, "reader", tag, header, page)
+	if match.Code != 304 || match.Body.Len() != 0 || match.Header().Get("ETag") != tag {
+		t.Fatal("reader document exact response not 304")
+	}
+	updated := page
+	updated.Version = 2
+	for _, changed := range []*httptest.ResponseRecorder{request(5, path, "reader", tag, header, page), request(4, path, "reader", tag, header, updated)} {
+		if changed.Code != 200 || changed.Header().Get("ETag") == tag {
+			t.Fatal("stale document validator")
+		}
+	}
+	for _, change := range []func(*documentDetail){func(p *documentDetail) { p.CanEdit = true }, func(p *documentDetail) { p.Mode = collaborativeDocument }, func(p *documentDetail) { p.Draft = &documentDraft{} }, func(p *documentDetail) { p.Retained = []int64{1} }, func(p *documentDetail) { p.Published = nil }, func(p *documentDetail) { p.SyncRevision = 1 }, func(p *documentDetail) { p.Version = 0 }} {
+		bad := page
+		change(&bad)
+		w := request(4, path, "reader", tag, header, bad)
+		if w.Code != 200 || w.Header().Get("ETag") != "" {
+			t.Fatal("ineligible reader detail received validator")
+		}
+	}
+	for _, uncached := range []*httptest.ResponseRecorder{request(4, path, "editor", tag, header, page), request(4, path+"?extra=1", "reader", tag, header, page), request(4, path, "reader", tag, "X-Phara-Folder-Page-Cache", page)} {
+		if uncached.Code != 200 || uncached.Header().Get("ETag") != "" {
+			t.Fatal("wrong document policy received validator")
 		}
 	}
 }

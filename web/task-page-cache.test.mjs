@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {build} from "esbuild";
 const compiled=await build({entryPoints:["src/task-page-cache.ts"],bundle:true,format:"esm",platform:"node",write:false});
-const {createTaskPageCache,taskPageRoute,createFolderPageCache,folderPageRoute}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+const {createTaskPageCache,taskPageRoute,createFolderPageCache,folderPageRoute,createDocumentPageCache,documentPageRoute}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
 const route="/api/spaces/1/tasks?board=1", other="/api/spaces/2/tasks?board=1", filter=route+"&query=x";
 const tag='"phara-task-page-v1-'+"a".repeat(64)+'"', newer='"phara-task-page-v1-'+"b".repeat(64)+'"';
 const data=()=>({role:"reader",tasks:[{id:1,title:"fixture"}]});
@@ -51,4 +51,16 @@ test("folder list tags and exact root/folder selectors never reuse task or wrong
  await c.read("scope",root,take,fullFolder(undefined,ftag,{folder:null,folders:[],documents:[]}));
  c.forgetSpace("1");await c.read("scope",folder,take,fullFolder(undefined));
  let release;const held=new Promise(r=>release=r);const late=c.read("scope",folder,take,async e=>{await held;return e.notModified(ftag);});c.forgetSpace("1");release();await assert.rejects(late,{name:"AbortError"});
+});
+test("published manual reader detail only, exact document/version and current auth before body reuse",async()=>{
+ const c=createDocumentPageCache(),path="/api/spaces/1/documents/4",other="/api/spaces/1/documents/5",dtag='"phara-document-page-v1-'+"a".repeat(64)+'"',dnew='"phara-document-page-v1-'+"b".repeat(64)+'"';
+ const value=()=>({id:4,version:1,generation:1,folderId:null,mode:"manual",canEdit:false,published:{title:"Published",body:{type:"doc",content:[]}},draft:null});
+ const receive=(expect,tagValue=dtag,data=value())=>e=>{assert.equal(e.kind,"document");assert.equal(e.tag,expect);e.full(tagValue,data);return Promise.resolve(data);};
+ assert.ok(documentPageRoute(path));for(const bad of [path+"?draft=1",path+"/versions/1",path+"/draft","/api/spaces/1/documents/04",route])assert.equal(documentPageRoute(bad),false);
+ for(const invalid of [{...value(),canEdit:true},{...value(),mode:"collaborative"},{...value(),draft:{title:"private"}},{...value(),retainedDrafts:[1]},{...value(),syncRevision:2},{...value(),published:null},{...value(),version:0},{...value(),id:5},{...value(),extra:"unknown"}])await c.read("scope",path,take,receive(undefined,dtag,invalid));
+ let page=await c.read("scope",path,take,receive(undefined));page.published.title="mutated";
+ let release;const held=new Promise(r=>release=r);let done=false;const pending=c.read("scope",path,take,async e=>{await held;return e.notModified(dtag);}).then(v=>{done=true;return v;});await Promise.resolve();assert.equal(done,false);release();assert.equal((await pending).published.title,"Published");
+ await c.read("scope",other,take,receive(undefined));await c.read("scope",other,take,receive(undefined)); // mismatched id not retained
+ await c.read("scope",path,take,receive(dtag,dnew,{...value(),version:2}));assert.equal((await c.read("scope",path,take,e=>Promise.resolve(e.notModified(dnew)))).version,2);
+ c.forgetSpace("1");await c.read("scope",path,take,receive(undefined));await c.read("other-scope",path,take,receive(undefined));
 });

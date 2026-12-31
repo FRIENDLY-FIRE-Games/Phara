@@ -207,6 +207,18 @@ try{
  await doc.waitForFunction(()=>window.__warmEditor===document.querySelector("#document-editor .tiptap"));
  await doc.route(detailURL,r=>r.fulfill({status:403,contentType:"application/json",body:'{"error":"space"}'}));
  const denied=doc.waitForResponse(r=>r.url()===detailURL&&r.status()===403);await triggerWarm(doc,denied);await doc.locator("#spaces-directory:not([hidden])").waitFor();assert.equal(await doc.locator("#account").isVisible(),true);assert.equal(await doc.locator("#document-editor .tiptap").count(),0);assert.equal(await doc.locator("#space-select").inputValue(),"");await warmDoc.close();
+ // Published manual reader: seeded document 4 is manual/current version;
+ // the existing editor test above deliberately uses collaborative document 5.
+ const readerDocCtx=await context(reader),readerDoc=await readerDocCtx.newPage();readerDoc.setDefaultTimeout(20000);
+ const publishedURL=origin+"/api/spaces/1/documents/4";
+ const readerFirst=readerDoc.waitForResponse(r=>r.url()===publishedURL&&r.status()===200&&r.request().headers()["x-phara-document-page-cache"]==="1");
+ await open(readerDoc,origin+"/?space=1&document=4");const publishedFirst=await readerFirst;
+ const publishedTag=(await publishedFirst.allHeaders()).etag;assert.match(publishedTag,/^"phara-document-page-v1-[0-9a-f]{64}"$/);
+ await readerDoc.locator("#document-editor .tiptap").waitFor();await readerDoc.evaluate(()=>{window.__publishedReaderView=document.querySelector("#document-editor .tiptap");});
+ const readerMatch=readerDoc.waitForResponse(r=>r.url()===publishedURL&&r.status()===304&&r.request().headers()["if-none-match"]===publishedTag);
+ await triggerWarm(readerDoc,readerMatch);const publishedMatch=await readerMatch;assert.equal((await publishedMatch.allHeaders()).etag,publishedTag);assert.equal((await publishedMatch.allHeaders())["cache-control"],"no-store");
+ assert.equal(await readerDoc.evaluate(()=>window.__publishedReaderView===document.querySelector("#document-editor .tiptap")),true);
+ await readerDocCtx.close();console.log("PASS actual published manual reader conditional body, unchanged mounted view");
  // Session revoked while an old authorized-space response is still pending.
  const pendingCtx=await context(editor),pendingPage=await pendingCtx.newPage();await open(pendingPage);await pendingPage.locator('button[data-view="tasks"]').click();await pendingPage.locator('[data-task-layout="table"]').click();await pendingPage.locator("#task-table").waitFor();await saved(pendingPage,"table");
  let releaseOld,enterOld,finishOld;const oldHold=new Promise(r=>releaseOld=r),oldStarted=new Promise(r=>enterOld=r),oldDone=new Promise(r=>finishOld=r);await pendingPage.route(detailURL,async r=>{enterOld();await oldHold;await r.continue().catch(()=>{});finishOld();});

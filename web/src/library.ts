@@ -128,6 +128,7 @@ export class Library {
     private readonly showTask: (id: number) => void,
     private readonly tasksEnabled: () => boolean,
     private readonly readFolderPage: <T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal),
+    private readonly readDocumentPage: <T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal),
   ) {
     this.history = new DocumentHistory(api,
       () => {
@@ -335,7 +336,7 @@ export class Library {
   async refreshMounted(signal:AbortSignal){
     const scope=this.scope,doc=this.current,navigation=this.navigation;if(!scope||signal.aborted||this.pendingNavigation!==undefined||this.loadingFolder!==undefined)return;
     if(doc){
-      let detail:DocumentDetails;try{detail=await this.api<DocumentDetails>(this.documentPath(doc),undefined,"GET",signal);}catch(error){if(signal.aborted||scope!==this.scope||doc!==this.current||navigation!==this.navigation)return;throw error;}
+      let detail:DocumentDetails;try{detail=await (!scope.writable&&!doc.detail.canEdit&&doc.detail.mode==="manual"?this.readDocumentPage<DocumentDetails>(this.documentPath(doc),signal):this.api<DocumentDetails>(this.documentPath(doc),undefined,"GET",signal));}catch(error){if(signal.aborted||scope!==this.scope||doc!==this.current||navigation!==this.navigation)return;throw error;}
       if(signal.aborted||scope!==this.scope||doc!==this.current||navigation!==this.navigation)return;
       if(detail.id!==doc.detail.id||typeof detail.canEdit!=="boolean")throw new Error("invalid-document-detail");
       if(detail.canEdit!==doc.detail.canEdit){if(!detail.canEdit)doc.collaboration?.revokeAuthority();this.open(detail,"Права доступа к документу изменились.");return;}
@@ -465,7 +466,7 @@ export class Library {
     try {
       if (!current() || !scope || !await this.canLeave() || !current() || this.scope !== scope || navigation !== this.navigation) return;
       const path = `${this.path(scope.id)}/documents/${id}`;
-      const detailRequest = this.api<DocumentDetails>(path);
+      const detailRequest = scope.writable?this.api<DocumentDetails>(path):this.readDocumentPage<DocumentDetails>(path);
       const mentions = this.requestMentions(path);
       const detail = await detailRequest;
       if (!current() || scope !== this.scope || navigation !== this.navigation || !await this.canLeave()) return;

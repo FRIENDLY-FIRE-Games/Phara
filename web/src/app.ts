@@ -31,7 +31,7 @@ import {isLiveAdmissionBusy} from "./visual-board/live-client.js";
 import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
-import {createTaskPageCache,createFolderPageCache,taskPageRoute,folderPageRoute,type ScopedPageExchange} from "./task-page-cache.js";
+import {createTaskPageCache,createFolderPageCache,createDocumentPageCache,taskPageRoute,folderPageRoute,documentPageRoute,type ScopedPageExchange} from "./task-page-cache.js";
 import { setupTaskNotifications } from "./task-notifications.js";
 import {setupWorkspaceInboxPreference} from "./workspace-inbox-preference.js";
 import {setupNotificationBadgePreference} from "./notification-badge-preference.js";
@@ -59,7 +59,7 @@ let visualBoardReadEnabled=false,visualBoardCommentsEnabled=false,visualBoardLiv
 let verifiedSession = false, verifiedAdmin = false;
 let restoringWorkspace = false;
 let sessionEpoch = 0;
-const taskPageCache=createTaskPageCache(),folderPageCache=createFolderPageCache();
+const taskPageCache=createTaskPageCache(),folderPageCache=createFolderPageCache(),documentPageCache=createDocumentPageCache();
 const ranks=createRankClient(()=>verifiedSession&&confirmedAccount?{account:confirmedAccount,epoch:sessionEpoch}:undefined,()=>invalidateBoundSession());
 let booting = false;
 let bootRetryTimer = 0;
@@ -154,7 +154,7 @@ function show(view: HTMLElement) {
   taskNotifications.setSignedIn(view === account);
   if (view !== account) {
 presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;
-    sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();
+    sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();documentPageCache.clear();
     spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
     mountedRefresh.cancel();
     cancelSessionChecks();
@@ -206,8 +206,8 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
   const publicRoute = sessionCheck || ["registration", "login", "totp", "activation", "activate", "register", "password-reset", "password-reset/complete", "totp-recovery/prepare", "totp-recovery/complete"].includes(route);
   const epoch = sessionEpoch;
   if (!publicRoute && !verifiedSession) throw new APIError(401,"auth",null);
-  if(scopedPage&&(method!=="GET"||body!==undefined||!(scopedPage.kind==="task"?taskPageRoute(route):scopedPage.kind==="folder"&&folderPageRoute(route))))throw new Error("scoped-page-route");
-  const headers:Record<string,string>|undefined=scopedPage?{[scopedPage.kind==="task"?"X-Phara-Task-Page-Cache":"X-Phara-Folder-Page-Cache"]:"1",...(scopedPage.tag?{"If-None-Match":scopedPage.tag}:{})}:body===undefined?undefined:{"Content-Type":"application/json"};
+  if(scopedPage&&(method!=="GET"||body!==undefined||!(scopedPage.kind==="task"?taskPageRoute(route):scopedPage.kind==="folder"?folderPageRoute(route):scopedPage.kind==="document"&&documentPageRoute(route))))throw new Error("scoped-page-route");
+  const headers:Record<string,string>|undefined=scopedPage?{[scopedPage.kind==="task"?"X-Phara-Task-Page-Cache":scopedPage.kind==="folder"?"X-Phara-Folder-Page-Cache":"X-Phara-Document-Page-Cache"]:"1",...(scopedPage.tag?{"If-None-Match":scopedPage.tag}:{})}:body===undefined?undefined:{"Content-Type":"application/json"};
   const response = await fetch(route.startsWith("/") ? route : `/api/auth/${route}`, {
     method,
     headers: sessionCheck ? headers : nativeSessionHeaders(headers),
@@ -235,7 +235,7 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
   // Known successful library writes invalidate any previously fetched list
   // for that space. External writers are still detected by the new live tag.
   const changedLibrary=method!=="GET"&&/^\/api\/spaces\/([1-9][0-9]*)\/(?:folders|documents|library\/tree)(?:\/|\?|$)/.exec(route);
-  if(changedLibrary)folderPageCache.forgetSpace(changedLibrary[1]);
+  if(changedLibrary){folderPageCache.forgetSpace(changedLibrary[1]);documentPageCache.forgetSpace(changedLibrary[1]);}
   scopedPage?.full(response.headers.get("ETag"),data as T);
   return data as T;
 }
@@ -262,6 +262,19 @@ function folderPageRead<T>(route:string,signal?:AbortSignal):Promise<T>{
   return folderPageCache.read<T>(bound,route,()=>{
     const now=spaceView&&mountedAuthority(spaceView);
     return !signal?.aborted&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
+  },exchange=>api<T>(route,undefined,"GET",signal,exchange));
+}
+
+// Only a manual published reader detail can ever receive a validator. The
+// server enforces that independently; this wrapper also requires the current
+// live reader scope and exact document route before a revalidation request.
+function documentPageRead<T>(route:string,signal?:AbortSignal):Promise<T>{
+  const a=spaceView&&mountedAuthority(spaceView),server=notificationServerScope;
+  if(!a||!server||spaceView?.role!=="reader"||!documentPageRoute(route)||!route.startsWith(`/api/spaces/${a.space}/documents/`))return api<T>(route,undefined,"GET",signal);
+  const bound=JSON.stringify([a.accountId,a.origin,a.epoch,server]);
+  return documentPageCache.read<T>(bound,route,()=>{
+    const now=spaceView&&mountedAuthority(spaceView);
+    return !signal?.aborted&&spaceView?.role==="reader"&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
   },exchange=>api<T>(route,undefined,"GET",signal,exchange));
 }
 
@@ -388,7 +401,7 @@ const badgePreference=setupNotificationBadgePreference(accountPanels.voice,taskN
 const library = new Library(api, () => workspace.open("documents", true), id => {
   workspace.open("tasks", true);
   tasks.showCard(id);
-}, () => tasksEnabled,folderPageRead);
+}, () => tasksEnabled,folderPageRead,documentPageRead);
 const clearDocumentSearch = setupDocumentSearch(api, (space, task) => openTaskFromView("search", space, task), () => tasksEnabled);
 const cliAccess = setupCLIAccess(api);
 const serverAudit=setupAdminAudit(async<T>(route:string)=>{
@@ -516,13 +529,13 @@ function rememberCurrentSpaceView() {
   displayedSpaceView={authority,view};rememberSpaceLocation(authority,view);
 }
 function forgetSpaceView(id:string) {
-  taskPageCache.forgetSpace(id);folderPageCache.forgetSpace(id);
+  taskPageCache.forgetSpace(id);folderPageCache.forgetSpace(id);documentPageCache.forgetSpace(id);
   if(confirmedAccount)spaceViewMemory.forget({accountId:confirmedAccount,origin:location.origin,epoch:sessionEpoch},Number(id));
   if(displayedSpaceView?.authority.space===id)displayedSpaceView=undefined;
   if(pendingSpaceDocumentRestore?.space===id)pendingSpaceDocumentRestore=undefined;
 }
 function pruneSpaceViews(spaces:readonly Space[]) {
-  const authorized=new Set(spaces.filter(s=>s.role==="reader"||s.role==="editor").map(s=>String(s.id)));taskPageCache.prune(authorized);folderPageCache.prune(authorized);
+  const authorized=new Set(spaces.filter(s=>s.role==="reader"||s.role==="editor").map(s=>String(s.id)));taskPageCache.prune(authorized);folderPageCache.prune(authorized);documentPageCache.prune(authorized);
   if(verifiedSession&&confirmedAccount)spaceViewMemory.prune({accountId:confirmedAccount,origin:location.origin,epoch:sessionEpoch},spaces);
 }
 function rememberWorkspace() {
@@ -554,7 +567,7 @@ function rememberWorkspace() {
 window.addEventListener("focus", () => void revalidateSession());
 window.addEventListener("online", () => { if (!bootShell.hidden) void start(); else void revalidateSession(); });
 window.addEventListener("pagehide", event => {
-  taskPageCache.clear();folderPageCache.clear();
+  taskPageCache.clear();folderPageCache.clear();documentPageCache.clear();
 presenceChrome.clear(true);presenceAdmin.clear(true);currentPresenceReview=undefined;
   profileDetails.clear();navigationCacheSettings.clear();mountedRefresh.cancel();cancelSessionChecks();rememberWorkspace();spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
   // BFCache retains a live DOM. Never flash the prior user's private view on
@@ -624,7 +637,7 @@ async function loadAccount() {
   const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;serverScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown;visualBoardConnectorReanchorEnabled?:unknown;visualBoardChildCreateEnabled?:unknown;visualBoardLeafReparentEnabled?:unknown;visualBoardLeafGroupEnabled?:unknown;visualBoardLeafUngroupEnabled?:unknown;visualBoardLeafInverseEnabled?:unknown;presenceReview?:unknown;visualBoardHistoryEnabled?:unknown }>("session");
   if (recoveryToken || activationToken) return;
 presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;
-sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();
+sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();documentPageCache.clear();
   mountedRefresh.cancel();cancelSessionChecks();
   serviceLauncher.clear();
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
