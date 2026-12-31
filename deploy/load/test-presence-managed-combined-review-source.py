@@ -5,6 +5,7 @@ import importlib.util
 import json
 import pathlib
 import tempfile
+import types
 import unittest
 spec=importlib.util.spec_from_file_location("combined_fixture",pathlib.Path(__file__).with_name("presence-managed-combined-hosted-review.py"))
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
@@ -64,6 +65,23 @@ class TestFixtureSource(unittest.TestCase):
         def invalid(*_):raise f.adapter.Refused("not-a-known-reason")
         f.adapter.network_receipt=invalid
         with self.assertRaisesRegex(m.Refused,"^adapter-exact-adapter-refused$"):f.network_proof(raw,True)
+    def test_wrong_pin_receipt_requires_failed_stopped_exact_pin_projection(self):
+        f=object.__new__(m.Fixture);f.work=pathlib.Path("fixture")
+        state={".State.Running":False,".State.ExitCode":1,".Mounts":[{"Type":"bind","Source":str(f.work/"messenger-keys"/"wrong-owner-spki"),"Destination":"/run/secrets/phara_presence_owner-spki","RW":False}]}
+        f.view=lambda kind,ident,field:state[field]
+        result=types.SimpleNamespace(returncode=1)
+        log=types.SimpleNamespace(returncode=0,stdout=b"",stderr=b"2000/01/01 00:00:00 presence projection unavailable\n")
+        f.docker=lambda *a,**kw:log
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):f.wrong_pin_receipt("fixture",result)
+        self.assertEqual(out.getvalue(),"wrong-pin exact booleans: compose-failed=1 stopped=1 exit-nonzero=1 pin-mount=1 projection-refused=1\n")
+        for field,badvalue in ((".State.Running",True),(".State.ExitCode",0),(".Mounts",[])):
+            old=state[field];state[field]=badvalue
+            with contextlib.redirect_stdout(io.StringIO()),self.assertRaisesRegex(m.Refused,"^wrong-pin-rejection$"):f.wrong_pin_receipt("fixture",result)
+            state[field]=old
+        with contextlib.redirect_stdout(io.StringIO()),self.assertRaisesRegex(m.Refused,"^wrong-pin-rejection$"):f.wrong_pin_receipt("fixture",types.SimpleNamespace(returncode=0))
+        log.stderr=b"some unrelated startup error\n"
+        with contextlib.redirect_stdout(io.StringIO()),self.assertRaisesRegex(m.Refused,"^wrong-pin-rejection$"):f.wrong_pin_receipt("fixture",result)
     def test_compiled_guard_not_ordinary_approval(self):
         root=pathlib.Path(__file__).resolve().parents[2]
         default=(root/"internal/platform/presence_managed_fixture_default.go").read_text()

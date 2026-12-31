@@ -151,10 +151,10 @@ class Fixture:
             self.images[gen]={"tag":tag,"id":ident,"sha":digest(archive)}
         need(len({x["id"] for x in self.images.values()})==3)
     def guard(self,i,nets):
-        need(self.view("container",i,".Id")==i and self.view("container",i,".Config.Labels")["phara.presence.combined"]==self.nonce and not self.view("container",i,".HostConfig.PortBindings") and self.view("container",i,".HostConfig.CapDrop")==["ALL"])
-        need(self.view("container",i,".HostConfig.ReadonlyRootfs") is True and self.view("container",i,".HostConfig.Privileged") is False and self.view("container",i,".HostConfig.PublishAllPorts") is False and not self.view("container",i,".HostConfig.Devices") and not self.view("container",i,".HostConfig.VolumesFrom") and self.view("container",i,".Config.User") in ("10001:10001","999:999"))
-        need(set(self.view("container",i,".NetworkSettings.Networks"))=={self.networks[n] for n in nets})
-        for n in nets:need(self.view("network",self.networks[n],".Internal") is True)
+        need(self.view("container",i,".Id")==i and self.view("container",i,".Config.Labels")["phara.presence.combined"]==self.nonce and not self.view("container",i,".HostConfig.PortBindings") and self.view("container",i,".HostConfig.CapDrop")==["ALL"],"container-identity-label-ports-caps")
+        need(self.view("container",i,".HostConfig.ReadonlyRootfs") is True and self.view("container",i,".HostConfig.Privileged") is False and self.view("container",i,".HostConfig.PublishAllPorts") is False and not self.view("container",i,".HostConfig.Devices") and not self.view("container",i,".HostConfig.VolumesFrom") and self.view("container",i,".Config.User") in ("10001:10001","999:999"),"container-security-metadata")
+        need(set(self.view("container",i,".NetworkSettings.Networks"))=={self.networks[n] for n in nets},"container-network-membership")
+        for n in nets:need(self.view("network",self.networks[n],".Internal") is True,"container-network-internal")
     def namespace_route(self,i):
         if i in self.routes:return
         # The target is exact synthetic container ID, no host network and no
@@ -272,19 +272,34 @@ class Fixture:
             services[name]={"image":image,"container_name":self.prefix+"-"+name,"entrypoint":["/usr/local/bin/phara" if name=="app" else "/usr/local/bin/phara-messenger"],"command":["serve"],"environment":env,"networks":net,"volumes":mounts(extra),"labels":{"phara.presence.combined":self.nonce},"user":"10001:10001","read_only":True,"cap_drop":["ALL"],"security_opt":["no-new-privileges:true"],"mem_limit":"768m","pids_limit":128,"tmpfs":["/tmp:rw,nosuid,nodev,size=67108864,mode=1777"],"healthcheck":{"test":["CMD","/usr/local/bin/phara","check","http://127.0.0.1:8080/readyz"],"interval":"2s","timeout":"4s","retries":15}}
         doc={"name":self.prefix,"services":services,"networks":{n:{"external":True,"name":self.networks[n]} for n in set(an+mn)}}
         f=self.work/"combined-compose.json";f.write_text(json.dumps(doc,sort_keys=True));return f
+    def wrong_pin_receipt(self,i,p):
+        # Only exact synthetic state/metadata; logs are not emitted. The
+        # known constructor failure must be present, not any unrelated exit.
+        failed=p.returncode!=0
+        stopped=self.view("container",i,".State.Running") is False
+        exit_nonzero=self.view("container",i,".State.ExitCode")!=0
+        mounts=self.view("container",i,".Mounts")
+        pin=[m for m in mounts if m.get("Destination")=="/run/secrets/phara_presence_owner-spki"]
+        pin_exact=len(pin)==1 and pin[0].get("Type")=="bind" and pin[0].get("Source")==str(self.work/"messenger-keys"/"wrong-owner-spki") and pin[0].get("RW") is False
+        logs=self.docker("logs","--tail","30",i,ok=False)
+        projection_refused=logs.returncode==0 and any(line.endswith(b" presence projection unavailable") for line in (logs.stdout+logs.stderr).splitlines())
+        print("wrong-pin exact booleans: compose-failed="+str(int(failed))+" stopped="+str(int(stopped))+" exit-nonzero="+str(int(exit_nonzero))+" pin-mount="+str(int(pin_exact))+" projection-refused="+str(int(projection_refused)),flush=True)
+        need(failed and stopped and exit_nonzero and pin_exact and projection_refused,"wrong-pin-rejection")
     def compose_recreate(self,key,gen,presence,wrong=False,voice=True):
+        step("recreate-"+gen+"-"+key+"-"+("wrong-pin" if wrong else "presence" if presence else "voice" if voice else "text"))
         f=self.compose_service(gen,presence,wrong,voice);cmd=["compose","--project-name",self.prefix,"--project-directory",str(self.work),"--file",str(f)]
         before=json.loads(self.docker(*cmd,"config","--format","json").stdout)
         need(set(before["services"])=={"app","messenger"} and all(not v.get("ports") for v in before["services"].values()))
         old=self.ids.get(key)
         p=self.docker(*cmd,"up","-d","--wait","--wait-timeout","40","--no-deps","--force-recreate","--no-build","--pull","never",key,ok=False,timeout=70)
         rows=self.docker("container","ls","--all","--no-trunc","--filter","label="+self.label,"--filter","label=com.docker.compose.service="+key,"--format","{{.ID}}").stdout.decode().splitlines()
-        need(len(rows)==1 and rows[0]!=old and re.fullmatch("[a-f0-9]{64}",rows[0]))
+        need(len(rows)==1 and rows[0]!=old and re.fullmatch("[a-f0-9]{64}",rows[0]),"recreate-exact-container")
         i=rows[0];self.ids[key]=i
         nets=(["owner"] if key=="app" else ["messenger-control","messenger-data"]+(["voice"] if voice else []))+(["presence"] if presence else [])
-        self.guard(i,nets);need(self.view("container",i,".Image")==self.images[gen]["id"])
+        if wrong:self.wrong_pin_receipt(i,p)
+        self.guard(i,nets);need(self.view("container",i,".Image")==self.images[gen]["id"],"recreate-exact-image")
         if wrong:
-            need(p.returncode!=0 and self.view("container",i,".State.Running") is False and self.view("container",i,".State.ExitCode")!=0)
+            print("PASS wrong-pin constructor denied under exact container guards",flush=True)
         else:
             if p.returncode!=0:
                 p=self.docker("logs","--tail","30",i,ok=False);logs=p.stdout+p.stderr
