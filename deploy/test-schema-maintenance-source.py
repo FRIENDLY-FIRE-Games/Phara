@@ -70,4 +70,27 @@ class Source(unittest.TestCase):
         self.assertEqual(target_helpers,compatibility['targetHelpers']);self.assertEqual(old_helpers,compatibility['oldHelpers'])
         proof=json.loads((root/active['steps'][0]['backupCompatibilityPath']).read_bytes())['measurement']
         self.assertEqual(proof['runID'],52878211695);self.assertEqual(proof['targetRevision'],'1166313574d166c87dcfd5b6cab57faf6e0643a7c87018cf31e26337f3ae9ca4')
+    def test_m011_pending_record_remains_unapproved_and_actual_registry_exact(self):
+        import json
+        root=pathlib.Path(__file__).resolve().parents[1]
+        draft=json.loads((root/'deploy/schema-guards/m072-m011-pending-registry.json').read_bytes())
+        self.assertIs(draft['registered'],False);old,target=draft['entry']['oldSchema'],draft['entry']['targetSchema']
+        self.assertEqual(old,{'workspace':72,'messenger':10});self.assertEqual(target,{'workspace':72,'messenger':11})
+        pending_entry,pending_manifest,pending_pins=m.registry_entry(root,[draft['entry']],old,target)
+        runner=load('m011_pending_runner','schema-maintenance-runner.py')
+        compat=json.loads((root/pending_entry['steps'][0]['backupCompatibilityPath']).read_bytes());self.assertIsNone(compat['normalMeasurement'])
+        with self.assertRaises(runner.Refused):runner.helper_compatibility(root,m,pending_entry)
+        for wrong in ({'workspace':73,'messenger':11},{'workspace':72,'messenger':12},{'workspace':71,'messenger':11}):
+            with self.assertRaises(m.Refused):m.registry_entry(root,registry.REGISTERED_TRANSITIONS,old,wrong)
+        entry,manifest,pins=m.registry_entry(root,registry.REGISTERED_TRANSITIONS,old,target)
+        self.assertEqual([(x['kind'],x['version']) for x in manifest],[('messenger',11)])
+        self.assertEqual(m.approvals('workspace',pins),());self.assertEqual(m.approvals('messenger',pins),('-e','PHARA_MESSENGER_M011_APPROVAL=7ec3c13c692eea579dc85d47ed715b7b79893502ced8cbfde7efe5c1ee640882'))
+        self.assertEqual(pending_pins,pins);self.assertEqual(entry['oldChecks'],pending_entry['oldChecks']);self.assertEqual(entry['targetChecks'],pending_entry['targetChecks']);self.assertEqual(entry['backupStacks'],pending_entry['backupStacks'])
+        self.assertEqual(len(pending_manifest),1);self.assertNotEqual(manifest,pending_manifest)
+        old_helpers,target_helpers=runner.helper_compatibility(root,m,entry)
+        self.assertEqual(old_helpers,compat['oldHelpers']);self.assertEqual(target_helpers,compat['targetHelpers'])
+        self.assertEqual(old_helpers['workspace-local-backup.py'],target_helpers['workspace-local-backup.py']);self.assertEqual(old_helpers['backup.py'],target_helpers['backup.py']);self.assertNotEqual(old_helpers['messenger-backup.py'],target_helpers['messenger-backup.py'])
+        active=json.loads((root/entry['steps'][0]['backupCompatibilityPath']).read_bytes());proof=active['measurement']
+        self.assertEqual(proof['runID'],52910661964);self.assertEqual(proof['mode'],'normal-registered-pair');self.assertEqual(proof['oldRevision'],'7590302cc26770e7afec7b3cf4a7cb053252e1d763f169596bdd08306d582de1');self.assertEqual(proof['targetRevision'],'06f0801d5d063ae9807ee1144d7ae901e0e20dd84f08f61141fb7a7ba71f1538');self.assertEqual(proof['measuredTargetHelpers'],target_helpers)
+        self.assertEqual(m.sha(m.canonical(manifest)),'2b24e29cb9c7e8a9b2bc52fd3fc7d8b51ee7c4946cffc277fff460d102cb565d')
 if __name__=='__main__':unittest.main()

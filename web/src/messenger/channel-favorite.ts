@@ -1,0 +1,19 @@
+import {decodePreferenceReview,preferenceReviewAck,preferenceReviewChange,validPreferenceReviewScope,type PreferenceReviewScope,type PreferenceReviewSnapshot} from "./channel-preferences-review.js";
+export const CHANNEL_FAVORITES_CAPABILITY="channel-favorites-v1";
+type Context={key:string;scope:PreferenceReviewScope};
+type Request=(route:string,method:string,body:unknown,signal:AbortSignal)=>Promise<unknown>;
+/** No optimistic state or local storage; the control appears only after an
+ * authenticated scoped durable GET, and changes only after an exact CAS ACK. */
+export function setupChannelFavorite(button:HTMLButtonElement,status:HTMLElement,context:()=>Context|undefined,request:Request,label:HTMLElement=button){
+ let active:Context|undefined,controller:AbortController|undefined,snapshot:PreferenceReviewSnapshot|undefined,attempted=false;
+ const same=(a:Context|undefined,b:Context|undefined)=>!!a&&!!b&&a.key===b.key&&validPreferenceReviewScope(a.scope)&&validPreferenceReviewScope(b.scope)&&a.scope.origin===b.scope.origin&&a.scope.serverScope===b.scope.serverScope&&a.scope.accountId===b.scope.accountId&&a.scope.channelId===b.scope.channelId&&a.scope.epoch===b.scope.epoch;
+ const current=(ctx:Context)=>same(ctx,active)&&same(ctx,context());
+ const showStatus=(text:string)=>{status.textContent=text;status.hidden=!text;};
+ function paint(){const ctx=context(),valid=!!snapshot&&!!ctx&&same(ctx,active)&&!!preferenceReviewChange(snapshot,ctx.scope,"favorite",!snapshot.value.favorite);button.hidden=!valid;button.disabled=!valid||!!controller;if(!valid){button.removeAttribute("aria-pressed");label.textContent="В избранное";return;}button.setAttribute("aria-pressed",String(snapshot!.value.favorite));label.textContent=snapshot!.value.favorite?"Убрать из избранного":"В избранное";}
+ function clear(){controller?.abort();controller=undefined;active=undefined;snapshot=undefined;attempted=false;showStatus("");paint();}
+ function route(ctx:Context){return `/channels/${ctx.scope.channelId}/personal-preferences`;}
+ async function load(ctx:Context,note=""){const ctrl=new AbortController();controller=ctrl;attempted=true;paint();try{const raw=await request(route(ctx),"GET",undefined,ctrl.signal);if(controller!==ctrl||ctrl.signal.aborted||!current(ctx))return;snapshot=decodePreferenceReview(ctx.scope,raw);showStatus(snapshot?note:"Настройка избранного пока недоступна.");}catch{if(controller===ctrl&&!ctrl.signal.aborted&&current(ctx)){snapshot=undefined;showStatus("Настройка избранного пока недоступна.");}}finally{if(controller===ctrl){controller=undefined;paint();}}}
+ async function sync(refresh=false){const ctx=context();if(!ctx||!validPreferenceReviewScope(ctx.scope)){if(active!==undefined||controller||snapshot)clear();return;}if(!same(active,ctx)){clear();active={key:ctx.key,scope:{...ctx.scope,capabilities:[...ctx.scope.capabilities]}};}if((!attempted||refresh)&&!controller)await load(ctx);else paint();}
+ async function toggle(){const ctx=context(),before=snapshot;if(!ctx||!same(ctx,active)||!before||controller||!current(ctx))return;const change=preferenceReviewChange(before,ctx.scope,"favorite",!before.value.favorite);if(!change)return;const ctrl=new AbortController();controller=ctrl;showStatus("");paint();let refresh=false;try{const raw=await request(route(ctx),"PUT",change,ctrl.signal);if(controller!==ctrl||ctrl.signal.aborted||!current(ctx))return;const ack=preferenceReviewAck(before,ctx.scope,change,raw);if(ack){snapshot=ack;showStatus(ack.value.favorite?"Канал добавлен в избранное.":"Канал убран из избранного.");}else refresh=true;}catch{if(controller===ctrl&&!ctrl.signal.aborted&&current(ctx))refresh=true;}finally{if(controller===ctrl){controller=undefined;if(refresh){snapshot=undefined;paint();await load(ctx,"Проверьте актуальную настройку и повторите действие при необходимости.");}else paint();}}}
+ button.addEventListener("click",()=>void toggle());clear();return {sync,toggle,clear};
+}

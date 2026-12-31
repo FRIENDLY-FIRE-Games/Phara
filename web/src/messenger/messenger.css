@@ -58,6 +58,7 @@ button.messenger-quiet:hover{background:var(--raised);}
 #messenger-info-content .messenger-info-quick-actions:not(:has(>button:not([hidden]))){display:none;}
 #messenger-info-content .messenger-info-quick-actions button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.3rem;min-height:60px;padding:.4rem .3rem;text-align:center;font-size:.81rem;line-height:1.25;}
 .messenger-info-icon{inline-size:1.25rem;block-size:1.25rem;flex:none;color:var(--muted);}
+#messenger-info-favorite[aria-pressed="true"] .messenger-info-icon{color:var(--accent);fill:currentColor;}
 .messenger-info-members{display:flex;align-items:center;gap:.45rem;min-height:44px;}
 .messenger-info-row-label{flex:1;min-width:0;line-height:1.25;}
 .messenger-files-page{display:flex;align-items:center;justify-content:space-between;gap:.4rem;}
@@ -328,3 +329,4 @@ button.messenger-attachment:disabled{opacity:.55;}
 .direct-presence-review-description{font-size:.72rem;color:var(--muted);max-inline-size:min(12rem,35vw);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.direct-presence-review-description[hidden]{display:none}
 
 .messenger-member-presence-accessible{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.messenger-member-presence-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.messenger-members-presence-refresh{flex:none}
+.messenger-info-extra-metadata:not([hidden]){display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.messenger-info-extra-metadata p{margin:0}.messenger-info-metadata-form:not([hidden]){display:grid;gap:8px;min-width:0}.messenger-info-metadata-form label{display:grid;gap:4px;min-width:0}.messenger-info-metadata-form input{width:100%;min-width:0;box-sizing:border-box}.messenger-info-metadata-form>div{display:flex;flex-wrap:wrap;gap:8px}

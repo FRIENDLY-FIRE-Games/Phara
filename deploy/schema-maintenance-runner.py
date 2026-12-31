@@ -207,7 +207,7 @@ def execute(stage,target,identity_sha,approval_sha):
     old_helpers,target_helpers=helper_compatibility(stage,source,entry)
     for name,installed in (('backup.py','workspace-backup-common.py'),('messenger-backup.py','workspace-backup-storage.py'),('workspace-local-backup.py','workspace-local-backup.py')):
         need(sha(read(ROOT/'deploy'/installed,limit=1024*1024))==old_helpers[name] and sha(read(stage/'deploy'/name,limit=1024*1024))==target_helpers[name],'prestop-workspace-helper-pin')
-    if entry['oldSchema']=={'workspace':71,'messenger':9} and entry['targetSchema']=={'workspace':72,'messenger':10}:
+    if entry['oldSchema']=={'workspace':71,'messenger':9} and entry['targetSchema']=={'workspace':72,'messenger':10} or m011_pair(entry):
         need(sha(read(ROOT/'deploy/messenger-backup.py',limit=1024*1024))==old_helpers['messenger-backup.py'] and sha(read(ROOT/'deploy/messenger-backup-common.py',limit=1024*1024))==old_helpers['backup.py'],'prestop-messenger-helper-pin')
     need(not os.path.lexists(MARKER) and not os.path.lexists(ROOT/'.schema-maintenance.recovery'),'existing-maintenance')
     need(not any(os.path.lexists(ROOT/n) for n in ('.voice-pilot.enabled','.voice-pilot.transition','.voice-pilot.rollback','.voice-regular.transition','.voice-regular.rollback','.messenger.transition')),'other-maintenance')
@@ -262,6 +262,9 @@ def execute(stage,target,identity_sha,approval_sha):
     n=dict(r);n.update(phase='target-schema-verified',targetVerified=True);replace_marker(r,n);r=n
     commit_target_text(stage,target,r,m,source,entry,next_env)
 
+def m011_pair(entry):
+    return entry['oldSchema']=={'workspace':72,'messenger':10} and entry['targetSchema']=={'workspace':72,'messenger':11}
+
 def helper_compatibility(stage,source,entry):
     # This reviewed transition changes only the Workspace wrapper. Common
     # archive implementation and independent Messenger helper must remain exact.
@@ -270,7 +273,7 @@ def helper_compatibility(stage,source,entry):
     need(set(record)=={'format','oldSchema','targetSchema','oldHelpers','targetHelpers','measurement'} and record['format']==1 and record['oldSchema']==entry['oldSchema'] and record['targetSchema']==entry['targetSchema'],'paired-helper-manifest-shape')
     measurement=record['measurement'];quiet_pair=entry['oldSchema']=={'workspace':71,'messenger':9} and entry['targetSchema']=={'workspace':72,'messenger':10}
     keys={'mode','runID','oldRevision','targetRevision','oldPairSHA256','oldRestoreSHA256','targetPairSHA256','targetRestoreSHA256','measuredTargetHelperSHA256'}
-    if quiet_pair:
+    if quiet_pair or m011_pair(entry):
         # A fixture-only generalized source measurement is not this proof.
         keys=(keys-{'measuredTargetHelperSHA256'})|{'measuredTargetHelpers'}
         need(type(measurement) is dict and set(measurement)==keys and measurement['mode']=='normal-registered-pair' and type(measurement['runID']) is int and measurement['runID']>0 and all(type(measurement[k]) is str and HEX.fullmatch(measurement[k]) for k in keys-{'mode','runID','measuredTargetHelpers'}) and measurement['measuredTargetHelpers']==record['targetHelpers'],'normal-paired-measurement-proof-pin')
@@ -280,9 +283,13 @@ def helper_compatibility(stage,source,entry):
     for key,which in (('oldHelpers','old'),('targetHelpers','target')):
         h=record[key];need(type(h) is dict and set(h)==names and all(type(v) is str and HEX.fullmatch(v) for v in h.values()),'individual-helper-pins')
         need(sha(canonical(h))==entry['backupStacks'][which]['workspace'] and sha(canonical({n:h[n] for n in ('backup.py','messenger-backup.py')}))==entry['backupStacks'][which]['messenger'],'helper-stack-manifest-pin')
-    old,target=record['oldHelpers'],record['targetHelpers'];need(old['backup.py']==target['backup.py'] and old['workspace-local-backup.py']!=target['workspace-local-backup.py'],'reviewed-workspace-wrapper-change')
-    if quiet_pair:need(old['messenger-backup.py']!=target['messenger-backup.py'],'reviewed-messenger-helper-change')
-    else:need(old['messenger-backup.py']==target['messenger-backup.py'],'only-reviewed-workspace-wrapper-change')
+    old,target=record['oldHelpers'],record['targetHelpers']
+    if m011_pair(entry):
+        need(old['backup.py']==target['backup.py'] and old['workspace-local-backup.py']==target['workspace-local-backup.py'] and old['messenger-backup.py']!=target['messenger-backup.py'],'reviewed-messenger-only-helper-change')
+    else:
+        need(old['backup.py']==target['backup.py'] and old['workspace-local-backup.py']!=target['workspace-local-backup.py'],'reviewed-workspace-wrapper-change')
+        if quiet_pair:need(old['messenger-backup.py']!=target['messenger-backup.py'],'reviewed-messenger-helper-change')
+        else:need(old['messenger-backup.py']==target['messenger-backup.py'],'only-reviewed-workspace-wrapper-change')
     return old,target
 
 def install_workspace_helper(stage,r,source,entry):
@@ -291,6 +298,9 @@ def install_workspace_helper(stage,r,source,entry):
     verify_workspace_role();verify_ledger(r['plan']['targetSchema']);verify_checks(stage,source,entry['targetChecks'])
     if entry['oldSchema']=={'workspace':71,'messenger':9} and entry['targetSchema']=={'workspace':72,'messenger':10}:
         install_quiet_pair_helpers(stage,old,target);return
+    if m011_pair(entry):
+        need(sha(read(ROOT/'deploy/workspace-local-backup.py',limit=1024*1024))==old['workspace-local-backup.py']==target['workspace-local-backup.py'],'unchanged-workspace-wrapper-pin')
+        install_quiet_pair_helpers(stage,old,target,messenger_only=True);return
     paths={'backup.py':ROOT/'deploy/workspace-backup-common.py','messenger-backup.py':ROOT/'deploy/workspace-backup-storage.py','workspace-local-backup.py':ROOT/'deploy/workspace-local-backup.py'}
     # The independent common/storage files are not changed by this migration.
     for name in ('backup.py','messenger-backup.py'):
@@ -309,10 +319,11 @@ def install_workspace_helper(stage,r,source,entry):
     finally:
         if tmp.exists():tmp.unlink()
 
-def install_quiet_pair_helpers(stage,old,target):
+def install_quiet_pair_helpers(stage,old,target,messenger_only=False):
     # Called only by sticky targetVerified path after both exact ledgers/ACL.
     # On a partial file install only identical target bytes may be resumed.
     pairs={'workspace-local-backup.py':'workspace-local-backup.py','workspace-backup-storage.py':'messenger-backup.py','messenger-backup.py':'messenger-backup.py'}
+    if messenger_only:del pairs['workspace-local-backup.py']
     for name in ('workspace-backup-common.py','messenger-backup-common.py'):
         need(sha(read(ROOT/'deploy'/name,limit=1024*1024))==old['backup.py']==target['backup.py'],'quiet-common-helper-drift')
     for installed_name,source_name in pairs.items():
