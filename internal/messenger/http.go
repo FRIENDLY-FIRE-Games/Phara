@@ -117,7 +117,10 @@ func (s Server) Handler() http.Handler {
 	s.registerChannels(mux)
 	if s.ordinaryDirectPresence != nil {
 		mux.HandleFunc(directPresenceReviewPattern, s.ordinaryDirectPresenceHTTP)
-		if s.ordinaryDirectPresence.members { mux.HandleFunc(membersPresenceReviewPattern,s.ordinaryMembersPresenceHTTP) }
+		if s.ordinaryDirectPresence.members {
+            mux.HandleFunc(membersPresenceReviewPattern,s.ordinaryMembersPresenceHTTP)
+            mux.HandleFunc("GET "+ordinaryMembersLocalReadyPath,s.ordinaryMembersLocalReadyHTTP)
+        }
 	}
 	s.registerMessages(mux)
 	s.registerMessageActions(mux)

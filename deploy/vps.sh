@@ -21,6 +21,7 @@ fi
 exec 9>.deploy.lock
 flock -n 9
 source "$stage/deploy/messenger-vps.sh"
+presence_private_require_inactive || exit 1
 managed_regular_voice=false
 if [[ -f .voice-regular.enabled && ! -L .voice-regular.enabled && -d .voice-regular-managed && ! -L .voice-regular-managed && -f .voice-regular-managed/config.json && ! -L .voice-regular-managed/config.json && -f .voice-regular-managed/regular-direct.env && ! -L .voice-regular-managed/regular-direct.env ]]; then
   for marker in .voice-pilot.enabled .voice-pilot.transition .voice-pilot.rollback .voice-regular.transition .voice-regular.rollback .schema-maintenance.transition .schema-maintenance.recovery; do

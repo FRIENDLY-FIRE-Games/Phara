@@ -219,6 +219,7 @@ def lock():
     s=exact_file(ROOT/'.deploy.lock',0o600);a=os.fstat(9)
     need(stat.S_ISREG(a.st_mode) and (a.st_dev,a.st_ino)==(s.st_dev,s.st_ino),'original-lock')
     fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    need(not any(os.path.lexists(ROOT/n) for n in (".presence-private.enabled",".presence-private.transition",".presence-private.rollback")),"presence-private-continuation-required")
 def sync_dir():
     f=os.open(ROOT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:os.fsync(f)

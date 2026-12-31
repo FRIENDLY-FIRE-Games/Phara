@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"time"
 
@@ -40,6 +41,16 @@ func startOrdinaryPresencePrivate(ctx context.Context, accounts *auth.Service, s
 	}
 	if (direct != "0" && direct != "1") || (audience != "0" && audience != "1") || direct == "0" && audience == "0" {
 		return nil, errors.New("invalid private presence-control feature")
+	}
+	// Never bind the private control listener to the default or wildcard
+	// interfaces. The reviewed overlay assigns one exact private /29 address.
+	addrs, e := net.InterfaceAddrs()
+	if e != nil {
+		return nil, errors.New("presence-control interface unavailable")
+	}
+	bind, e := presencePrivateBindAddress(os.Getenv("PHARA_PRESENCE_CONTROL_LISTEN_IP"), os.Getenv("PHARA_PRESENCE_CONTROL_SUBNET"), addrs)
+	if e != nil {
+		return nil, e
 	}
 	scope, e := platform.ScopeEnv()
 	if e != nil {
@@ -117,7 +128,8 @@ func startOrdinaryPresencePrivate(ctx context.Context, accounts *auth.Service, s
 	if e != nil {
 		return nil, e
 	}
-	listener, e := net.Listen("tcp", server.Addr)
+	server.Addr = bind
+	listener, e := net.Listen("tcp4", server.Addr)
 	if e != nil {
 		return nil, errors.New("presence-control listener unavailable")
 	}
@@ -133,4 +145,38 @@ func startOrdinaryPresencePrivate(ctx context.Context, accounts *auth.Service, s
 		_ = server.Shutdown(shutdown)
 		_ = listener.Close()
 	}, nil
+}
+
+// The configured address must be the exact assigned private IPv4 interface of
+// the dedicated internal /29. No wildcard, loopback, public, gateway, broadcast
+// or address borrowed from another interface can reach the listener.
+func presencePrivateBindAddress(rawIP, rawSubnet string, addrs []net.Addr) (string, error) {
+	bad := errors.New("invalid private presence-control listener address")
+	ip, e := netip.ParseAddr(rawIP)
+	if e != nil || !ip.Is4() || !ip.IsPrivate() || ip.String() != rawIP {
+		return "", bad
+	}
+	p, e := netip.ParsePrefix(rawSubnet)
+	if e != nil || !p.Addr().Is4() || !p.Addr().IsPrivate() || p.Bits() != 29 || p.Masked() != p || p.String() != rawSubnet || !p.Contains(ip) {
+		return "", bad
+	}
+	netaddr := p.Addr()
+	broadcast := netaddr
+	for i := 0; i < 7; i++ {
+		broadcast = broadcast.Next()
+	}
+	if ip == netaddr || ip == netaddr.Next() || ip == broadcast {
+		return "", bad
+	}
+	matches := 0
+	for _, a := range addrs {
+		local, err := netip.ParsePrefix(a.String())
+		if err == nil && local.Addr() == ip && local.Bits() == 29 && local.Masked() == p {
+			matches++
+		}
+	}
+	if matches != 1 {
+		return "", bad
+	}
+	return net.JoinHostPort(ip.String(), "8443"), nil
 }
