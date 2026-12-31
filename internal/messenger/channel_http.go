@@ -123,6 +123,10 @@ func (s Server) listChannels(w http.ResponseWriter, r *http.Request) {
 		}
 		channels = visible
 	}
+	if r.Method == http.MethodGet && r.URL.Path == "/api/messenger/v1/channels" && r.URL.RawQuery == "" {
+		s.writeCurrentChannelList(w, r, cap, channels)
+		return
+	}
 	response(w, http.StatusOK, map[string]any{"channels": channels})
 }
 func (s Server) createChannel(w http.ResponseWriter, r *http.Request) {
