@@ -1,0 +1,139 @@
+name: Isolated exact artifact HTTPS pull review
+on:
+  push:
+    branches:
+      - dev-check/artifact-pull-6c1bed50
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-artifact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      app_sha: ${{ steps.fixture.outputs.app_sha }}
+      backup_sha: ${{ steps.fixture.outputs.backup_sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Synthetic exact archive tests
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$GITHUB_REF" = refs/heads/dev-check/artifact-pull-6c1bed50
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 6c1bed50eac65fe89d8d47bc7f2e13e43e502b53f1b73253063e2d258012c215
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = .github/workflows/artifact-pull-isolated-review.yml
+          python3 -B -I deploy/test-artifact-pull-review.py
+          python3 -B -I deploy/test-deploy-image-identities.py
+      - name: Build harmless synthetic archive pair
+        id: fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m700 "$RUNNER_TEMP/pull-fixture"
+          python3 -B -I - <<'PY'
+          import importlib.util, os
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('fixture',Path('deploy/test-deploy-image-identities.py'))
+          fixture=importlib.util.module_from_spec(spec); spec.loader.exec_module(fixture)
+          fixture.COMMIT=os.environ['GITHUB_SHA']
+          p=Path(os.environ['RUNNER_TEMP'])/'pull-fixture'
+          app=fixture.archive(p/'phara-image.tar.gz','app','oci')
+          backup=fixture.archive(p/'phara-backup-image.tar.gz','backup','legacy')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              output.write(f'app_sha={app}\nbackup_sha={backup}\n')
+          PY
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-pull-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/pull-fixture/phara-image.tar.gz
+            ${{ runner.temp }}/pull-fixture/phara-backup-image.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  exact-https-pull:
+    needs: synthetic-artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Independent official metadata and original ZIP receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.synthetic-artifact.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.synthetic-artifact.outputs.artifact_digest }}
+          APP_SHA: ${{ needs.synthetic-artifact.outputs.app_sha }}
+          BACKUP_SHA: ${{ needs.synthetic-artifact.outputs.backup_sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$GITHUB_REF" = refs/heads/dev-check/artifact-pull-6c1bed50
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 6c1bed50eac65fe89d8d47bc7f2e13e43e502b53f1b73253063e2d258012c215
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ && "$APP_SHA" =~ ^[a-f0-9]{64}$ && "$BACKUP_SHA" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          stage="$RUNNER_TEMP/pull-reference"
+          mkdir -m700 "$stage" "$RUNNER_TEMP/pull-target"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" 2>/dev/null | jq -e --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" '.id == $run and .run_attempt == $attempt and .path == ".github/workflows/artifact-pull-isolated-review.yml" and .repository.id == $repo and .head_repository.id == $repo and .head_branch == "dev-check/artifact-pull-6c1bed50" and .head_sha == $sha and .event == "push"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" 2>/dev/null | jq -e --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" '.total_count == (.jobs | length) and ([.jobs[] | select(.name == "synthetic-artifact" and .run_id == $run and .head_sha == $sha and .status == "completed" and .conclusion == "success")] | length) == 1 and ([.jobs[] | select(.name == "synthetic-artifact")] | length) == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" 2>/dev/null | jq -er --arg name "isolated-pull-$GITHUB_RUN_ATTEMPT" --arg digest "sha256:$ARTIFACT_DIGEST" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" --argjson artifact "$ARTIFACT_ID" 'select(.id == $artifact and .name == $name and .digest == $digest and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 1048576 and .workflow_run.id == $run and .workflow_run.repository_id == $repo and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "dev-check/artifact-pull-6c1bed50" and .workflow_run.head_sha == $sha) | .size_in_bytes' > "$stage/size"
+          [[ "$(cat "$stage/size")" =~ ^[1-9][0-9]{0,6}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$stage/original.zip" 2>/dev/null || { echo 'Original fixture download refused'; exit 1; }
+          test "$(stat -c '%s' "$stage/original.zip")" = "$(cat "$stage/size")"
+          echo "$ARTIFACT_DIGEST  $stage/original.zip" | sha256sum --check
+          python3 -B -I - <<'PY'
+          import os, stat, shutil, zipfile
+          from pathlib import Path
+          p=Path(os.environ['RUNNER_TEMP'])/'pull-reference'
+          names={'phara-image.tar.gz','phara-backup-image.tar.gz'}
+          with zipfile.ZipFile(p/'original.zip') as archive:
+              entries=archive.infolist()
+              assert len(entries)==2 and {e.filename for e in entries}==names
+              for e in entries:
+                  assert not e.is_dir() and stat.S_IFMT(e.external_attr>>16) in (0,stat.S_IFREG) and 0<e.file_size<=1048576
+                  with archive.open(e) as src,(p/e.filename).open('xb') as dst:
+                      shutil.copyfileobj(src,dst)
+          PY
+          echo "$APP_SHA  $stage/phara-image.tar.gz" | sha256sum --check
+          echo "$BACKUP_SHA  $stage/phara-backup-image.tar.gz" | sha256sum --check
+          python3 -B -I deploy/verify-deploy-images.py derive "$stage" "$GITHUB_SHA" "$APP_SHA" "$BACKUP_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
+          cp "$stage/phara-deploy-identities.json" "$RUNNER_TEMP/pull-target/"
+      - name: Actual short-lived direct HTTPS capability and exact original byte proof
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.synthetic-artifact.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stage="$RUNNER_TEMP/pull-reference"
+          target="$RUNNER_TEMP/pull-target"
+          receipt_sha="$(sha256sum "$stage/phara-deploy-identities.json" | cut -d' ' -f1)"
+          # URL/headers/token never printed, stored in output variables or placed in argv.
+          # The prepare process receives only the short-lived single-payload capability.
+          python3 -B -I deploy/artifact-pull-review.py issue "$ARTIFACT_ID" "$(cat "$stage/size")" |
+            env -u GH_TOKEN python3 -B -I deploy/artifact-pull-review.py prepare "$target" "$GITHUB_SHA" "$receipt_sha"
+          cmp "$stage/phara-image.tar.gz" "$target/phara-image.tar.gz"
+          cmp "$stage/phara-backup-image.tar.gz" "$target/phara-backup-image.tar.gz"
+          cmp "$stage/phara-deploy-identities.json" "$target/phara-deploy-identities.json"
+          test "$(find "$target" -mindepth 1 -maxdepth 1 -type f | wc -l)" = 3
+          test "$(find "$target" -mindepth 1 -maxdepth 1 -type d | wc -l)" = 0
+          echo 'PHARA_ARTIFACT_PULL_REAL_API_TLS_RECEIPT_PASS'
