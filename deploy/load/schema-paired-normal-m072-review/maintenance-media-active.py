@@ -7,8 +7,10 @@ import base64,hashlib,ipaddress,json,os,pathlib,re,secrets,shutil,subprocess,tem
 HEX=re.compile('[a-f0-9]{64}');IMAGE=re.compile('sha256:[a-f0-9]{64}')
 SFU='livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c'
 CADDY='caddy:2.11.9-alpine';ORIGIN='https://127.0.0.1:19443';FLAGS=('PHARA_PRESENCE_ENABLED','PHARA_PRESENCE_PRIVATE_ENABLED','PHARA_PRESENCE_DIRECT_PROVIDER_ENABLED','PHARA_PRESENCE_MEMBERS_PROVIDER_ENABLED','PHARA_VISUAL_BOARD_READ_ENABLED','PHARA_VISUAL_BOARD_COMMENTS_ENABLED','PHARA_VISUAL_BOARD_LIVE_ENABLED')
+class IntegratedRefused(ValueError):
+    pass
 def need(ok,r):
-    if not ok:raise ValueError(r)
+    if not ok:raise IntegratedRefused(r)
 def b64(raw):return base64.b64encode(raw).decode('ascii')
 def canonical(r):return json.dumps(r,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode('ascii')
 def sha(raw):return hashlib.sha256(raw).hexdigest()
@@ -115,7 +117,7 @@ logging:
         for _ in range(60):
             if self.docker('exec',i,'/usr/local/bin/phara','check',url,check=False).returncode==0:return
             need(self.f.inspect('container',i)['State']['Running'],'integrated-product-exited');time.sleep(.5)
-        raise ValueError('integrated-readiness-timeout')
+        raise IntegratedRefused('integrated-readiness-timeout')
     def env(self,kind,pair,inc):
         need(kind in ('app','platform','messenger'),'integrated-service-role')
         cfg={'PHARA_BASE_URL':ORIGIN,'PHARA_PLATFORM_SCOPE':self.f.scope,'PHARA_PLATFORM_SIGNING_KEY_ID':'maintenance-fixture'}
@@ -142,7 +144,13 @@ logging:
         self.sfu=self.create('media-livekit',sfu_image,self.sfunet,mounts=self.f.bind(self.work/'sfu.yaml','/fixture/sfu.yaml'),command=('--config','/fixture/sfu.yaml'),ip=self.sfu_ip,readonly=True);self.attach(self.sfu,self.medianet)
         self.caddy=self.create('media-caddy',caddy_image,self.appnet,env={'PHARA_SITE':ORIGIN,'PHARA_GATEWAY_KEY':self.secret['gateway']},mounts=self.f.bind(self.work/'Caddyfile','/etc/caddy/Caddyfile')+self.f.bind(self.work/'tls.crt','/fixture/tls.crt')+self.f.bind(self.caddy_tls_key,'/fixture/tls.key')+self.f.volmount(self.caddydata,'/data')+self.f.volmount(self.caddyconfig,'/config'),user='0:0');self.attach(self.caddy,self.msgnet);self.attach(self.caddy,self.medianet)
     def anchor(self,i):
-        v=self.f.inspect('container',i);return {'id':v['Id'],'image':v['Image'],'mounts':v['Mounts'],'networks':{n:self.f.inspect('network',n)['Id'] for n in sorted(v['NetworkSettings']['Networks'])},'ports':v['HostConfig']['PortBindings'] or {}}
+        v=self.f.inspect('container',i)
+        # Docker Engine reports mount points from an unordered map; order is
+        # not identity. Retain every field and exact multiplicity, canonicalize
+        # only enumeration order before hashing the immutable anchor.
+        mounts=v['Mounts'];need(type(mounts) is list and all(type(m) is dict and type(m.get('Destination')) is str for m in mounts),'integrated-anchor-mount-shape')
+        need(len({m['Destination'] for m in mounts})==len(mounts),'integrated-anchor-mount-duplicate')
+        return {'id':v['Id'],'image':v['Image'],'mounts':sorted(mounts,key=canonical),'networks':{n:self.f.inspect('network',n)['Id'] for n in sorted(v['NetworkSettings']['Networks'])},'ports':v['HostConfig']['PortBindings'] or {}}
     def browser(self,phase,app,messenger):
         s=self.f.inspect('container',self.sfu);c=self.f.inspect('container',self.caddy);need(s['State']['Running'] and c['State']['Running'] and set(s['NetworkSettings']['Networks'])=={self.sfunet,self.medianet} and set(c['NetworkSettings']['Networks'])=={self.appnet,self.msgnet,self.medianet},'integrated-sfu-network')
         for n,ids in ((self.sfunet,{self.sfu,messenger}),(self.medianet,{self.sfu,self.caddy}),(self.f.control,{app,messenger})):
@@ -158,7 +166,7 @@ logging:
                 if line.startswith('Ordinary synthetic audio failed '):
                     try:e=json.loads(line[len('Ordinary synthetic audio failed '):]);label=e.get('stage');category=e.get('category');need(type(label) is str and re.fullmatch('[a-z0-9-]{1,60}',label) and type(category) is str and re.fullmatch('[A-Za-z0-9_-]{1,60}',category),'integrated-media-diagnostic');print('Integrated actual media refused '+phase+' stage='+label+' category='+category,flush=True)
                     except Exception:pass
-            raise ValueError('integrated-real-media-failed')
+            raise IntegratedRefused('integrated-real-media-failed')
         rows=[json.loads(line) for line in p.stdout.decode('utf-8').splitlines() if line.startswith('{"ordinary":true,')];need(len(rows)==1,'integrated-media-result');result=rows[0];need(result.get('https') is True and result.get('authenticatedDistinctAccounts')==3 and all(result.get(k) is True for k in ('legacyCookieDenied','outsiderDenied','wrongNonceDenied')) and result.get('toneOnsets')==3 and result.get('deviceCaptureAttempts')==0 and all(type(v) is int and v>0 for key in ('audioPackets','decodedAudioSamples') for v in result[key]) and len(result['audioPackets'])==len(result['decodedAudioSamples'])==2,'integrated-actual-audio-proof');return result
     def active(self,pair,phase,inc,app_data):
         need(phase in ('old','target') and phase not in self.summaries,'integrated-media-phase');need((phase=='old' and not self.f.sql_started) or (phase=='target' and self.f.sql_started and self.f.target_verified),'integrated-sticky-no-old-runtime')
@@ -167,7 +175,7 @@ logging:
             self.setup(pair)
         else:
             marker=json.loads(self.f.marker.read_bytes());need(self.f.marker.read_bytes()==self.f.last_marker and marker.get('phase')=='postpoint-verified' and marker.get('sqlStarted') is True and marker.get('targetVerified') is True,'integrated-target-postpoint-marker')
-            need(self.actual_key_digest()==self.fixed_key_digest and self.old_anchor==sha(canonical({'sfu':self.anchor(self.sfu),'caddy':self.anchor(self.caddy),'keys':self.fixed_key_digest})),'integrated-media-anchor-drift')
+            need(self.actual_key_digest()==self.fixed_key_digest,'integrated-before-target-key-drift');need(self.old_anchor==sha(canonical({'sfu':self.anchor(self.sfu),'caddy':self.anchor(self.caddy),'keys':self.fixed_key_digest})),'integrated-before-target-ingress-drift')
         image=os.environ['PHARA_INTEGRATED_'+phase.upper()+'_IMAGE'];need(IMAGE.fullmatch(image),'integrated-product-image');meta=self.f.inspect('image',image);revision=self.base.git(self.f.old if phase=='old' else self.root,'rev-parse','HEAD');need(meta['Id']==image and meta['Config']['User']=='10001:10001' and meta['Config']['Labels']['org.opencontainers.image.revision']==revision and meta['Os']=='linux' and meta['Architecture']=='amd64','integrated-product-source-identity')
         # Durable synthetic journal claim before first runtime dispatch;
         # after SQL start only the verified target may ever enter this phase.
@@ -178,7 +186,7 @@ logging:
             p=self.f.d(*self.f.common(self.sfunet),'--entrypoint','/usr/local/bin/phara',image,'check','http://'+self.sfu_ip+':7880/',check=False)
             if p.returncode==0:break
             time.sleep(.5)
-        else:raise ValueError('integrated-sfu-ready')
+        else:raise IntegratedRefused('integrated-sfu-ready')
         app=self.create('media-app-'+phase,image,pair['workspace']['net'],env=self.env('app',pair,inc),mounts=self.f.volmount(app_data,'/var/lib/phara')+self.f.volmount(self.releases,'/fixture/releases',True)+tuple(self.presence['owner']),command=('serve',));self.attach(app,self.appnet,alias='app');self.attach(app,self.f.control,alias='app',ip=self.f.control_ip)
         platform=self.create('media-platform-'+phase,image,pair['workspace']['net'],env=self.env('platform',pair,inc),entrypoint='/usr/local/bin/phara-platform',command=('serve',));self.attach(platform,self.msgnet,alias='platform')
         messenger=self.create('media-messenger-'+phase,image,pair['messenger']['net'],env=self.env('messenger',pair,inc),mounts=self.f.bind(self.runtime,'/run/phara-voice-regular-direct/runtime')+tuple(self.presence['messenger']),entrypoint='/usr/local/bin/phara-messenger',command=('serve',));self.attach(messenger,self.msgnet,alias='messenger');self.attach(messenger,self.sfunet);self.attach(messenger,self.f.control)

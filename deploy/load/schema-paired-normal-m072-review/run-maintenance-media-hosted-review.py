@@ -20,7 +20,13 @@ class Integrated(r.Rehearsal):
         r.need(phase in ('old','target') and self.media_data is not None,'integrated-current-media-phase')
         self.phase='maintenance-'+phase+'-ordinary-real-media'
         if self.actual_media is None:self.actual_media=media.Media(self,r.base)
-        self.actual_media.active(pair,phase,inc,self.media_data)
+        try:self.actual_media.active(pair,phase,inc,self.media_data)
+        except media.IntegratedRefused as e:
+            # This exception's fields originate only from fixed source-owned
+            # refusal labels; never emit subprocess/DB/API error strings.
+            label=str(e)
+            if r.re.fullmatch(r'integrated-[a-z0-9-]{1,70}',label):print('Integrated actual media refused '+phase+' check='+label,flush=True)
+            raise
     def run(self):
         result=super().run();r.need(self.actual_media is not None and set(self.actual_media.summaries)=={'old','target'} and self.actual_media.old_anchor is not None,'integrated-both-real-media')
         result['actualMedia']=self.actual_media.summaries;result['sameIngressIdentityAndKeys']=True;result['result']='actual-single-pair-registry-encrypted-recovery-private-readiness-and-ordinary-media-before-after';result['limitations']=['synthetic common marker only; no real production marker promotion','isolated HTTPS and direct literal loopback, not WAN ICE or uninterrupted calls','no DND/discussions activation'];return result
