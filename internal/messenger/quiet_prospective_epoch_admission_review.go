@@ -81,18 +81,40 @@ func verifyProspectivePreparedSeed(ctx context.Context,tx pgx.Tx,seed quietdeliv
 	return nil
 }
 
+// Server-selected plan, not an external switch that can bypass legacy proof.
+type prospectiveWriterEpochPlan struct{
+	Binding quietdelivery.ProspectiveFenceBinding
+	Predecessor string
+	ReleaseDigest [32]byte
+	Check func(context.Context,pgx.Tx,quietdelivery.ProspectiveFenceSeed,quietdelivery.ProspectiveEpochApproval,[]byte)([32]byte,error)
+	BeforePrepare func(context.Context,pgx.Tx,quietdelivery.ProspectiveEpochApproval,[32]byte,time.Time)error
+}
+func terminalWriterEpochPlan(c prospectiveEpochWriterConfig,closure quietdelivery.ProspectiveEpochClosure,csig []byte)prospectiveWriterEpochPlan{
+	return prospectiveWriterEpochPlan{Binding:closure.Binding,Predecessor:closure.PredecessorEvent,ReleaseDigest:closure.ReleaseDigest,
+		Check:func(ctx context.Context,tx pgx.Tx,seed quietdelivery.ProspectiveFenceSeed,_ quietdelivery.ProspectiveEpochApproval,_ []byte)([32]byte,error){
+			h,e:=lockProspectiveWriterClosure(ctx,tx,c,closure.PriorIncarnation,closure.PredecessorEvent,closure.PriorGeneration,true);if e!=nil||h!=closure.PriorBodyDigest{return [32]byte{},errProspectiveFenceDelivery}
+			var now time.Time;if e=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return [32]byte{},e}
+			return quietdelivery.VerifyProspectiveEpochClosure(closure,csig,seed.WriterKey,now)
+		},
+	}
+}
+func(s Store) prepareProspectiveWriterEpochReview(parent context.Context,c prospectiveEpochWriterConfig,seed quietdelivery.ProspectiveFenceSeed,closure quietdelivery.ProspectiveEpochClosure,csig []byte,a quietdelivery.ProspectiveEpochApproval,asig []byte)(quietdelivery.ProspectiveEpochReceipt,[]byte,error){
+	return s.prepareProspectiveWriterEpochPlan(parent,c,seed,terminalWriterEpochPlan(c,closure,csig),a,asig)
+}
+func(s Store) commitProspectiveWriterEpochReview(parent context.Context,c prospectiveEpochWriterConfig,seed quietdelivery.ProspectiveFenceSeed,closure quietdelivery.ProspectiveEpochClosure,csig []byte,a quietdelivery.ProspectiveEpochApproval,asig []byte,r quietdelivery.ProspectiveEpochReceipt,rsig []byte,commit quietdelivery.ProspectiveEpochCommit,commitSig []byte)error{
+	return s.commitProspectiveWriterEpochPlan(parent,c,seed,terminalWriterEpochPlan(c,closure,csig),a,asig,r,rsig,commit,commitSig)
+}
 // Signed approval and exact current old closure can create a pending writer
 // epoch. Exact duplicate reconstructs the same durable receipt; no row is
 // assumed current until separately verified owner commit.
-func(s Store) prepareProspectiveWriterEpochReview(parent context.Context,c prospectiveEpochWriterConfig,seed quietdelivery.ProspectiveFenceSeed,closure quietdelivery.ProspectiveEpochClosure,csig []byte,a quietdelivery.ProspectiveEpochApproval,asig []byte)(quietdelivery.ProspectiveEpochReceipt,[]byte,error){
+func(s Store) prepareProspectiveWriterEpochPlan(parent context.Context,c prospectiveEpochWriterConfig,seed quietdelivery.ProspectiveFenceSeed,plan prospectiveWriterEpochPlan,a quietdelivery.ProspectiveEpochApproval,asig []byte)(quietdelivery.ProspectiveEpochReceipt,[]byte,error){
 	deny:=func()(quietdelivery.ProspectiveEpochReceipt,[]byte,error){return quietdelivery.ProspectiveEpochReceipt{},nil,errProspectiveFenceDelivery}
-	if s.DB==nil||s.Scope!=c.Ring.Scope||!c.seedValid(seed)||closure.Binding!=seed.Binding||closure.PredecessorEvent!=a.PredecessorEvent||closure.ReleaseDigest!=c.ReleaseDigest||a.ReleaseDigest!=c.ReleaseDigest{return deny()}
+	if s.DB==nil||s.Scope!=c.Ring.Scope||!c.seedValid(seed)||plan.Binding!=seed.Binding||plan.Predecessor!=a.PredecessorEvent||plan.ReleaseDigest!=c.ReleaseDigest||a.ReleaseDigest!=c.ReleaseDigest{return deny()}
 	ctx,cancel:=context.WithTimeout(parent,2*time.Second);defer cancel()
 	var receipt quietdelivery.ProspectiveEpochReceipt;var sig []byte
 	e:=pgx.BeginFunc(ctx,s.DB,func(tx pgx.Tx)error{
-		h,e:=lockProspectiveWriterClosure(ctx,tx,c,closure.PriorIncarnation,closure.PredecessorEvent,closure.PriorGeneration,true);if e!=nil||h!=closure.PriorBodyDigest{return errProspectiveFenceDelivery}
+		ch,e:=plan.Check(ctx,tx,seed,a,asig);if e!=nil||ch!=a.ClosureDigest{return errProspectiveFenceDelivery}
 		var now time.Time;if e=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return e}
-		ch,e:=quietdelivery.VerifyProspectiveEpochClosure(closure,csig,seed.WriterKey,now);if e!=nil||ch!=a.ClosureDigest{return errProspectiveFenceDelivery}
 		ah,e:=quietdelivery.VerifyProspectiveEpochApproval(seed,a,asig,now);if e!=nil{return e}
 		var exists bool
 		if e=tx.QueryRow(ctx,"SELECT EXISTS(SELECT 1 FROM public.messenger_quiet_prospective_epochs WHERE delivery_epoch=$1::uuid)",a.Binding.DeliveryEpoch).Scan(&exists);e!=nil{return e}
@@ -101,6 +123,7 @@ func(s Store) prepareProspectiveWriterEpochReview(parent context.Context,c prosp
 			r,e:=readProspectiveWriterEpoch(ctx,tx,a,ah);if e!=nil||r.Committed!=nil||r.Commit!=nil{return errProspectiveFenceDelivery}
 			at=r.Prepared
 		}else{
+			if plan.BeforePrepare!=nil{if e:=plan.BeforePrepare(ctx,tx,a,ah,at);e!=nil{return e}}
 			tag,e:=tx.Exec(ctx,"INSERT INTO public.messenger_quiet_prospective_epochs(delivery_epoch,server_scope,presence_incarnation,predecessor_event,predecessor_disposition,approval_nonce,owner_approval_sha256,release_manifest_sha256,prior_writer_closure_sha256,policy_snapshot_sha256,writer_instance,prepared_at,expires_at) VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,'unconfirmed',$5::uuid,$6,$7,$8,$9,$10::uuid,$11,$12)",a.Binding.DeliveryEpoch,a.Binding.Scope,a.Binding.Incarnation,a.PredecessorEvent,a.ApprovalNonce,ah[:],a.ReleaseDigest[:],a.ClosureDigest[:],a.SeedDigest[:],a.Binding.WriterInstance,at,a.ExpiresAt)
 			if e!=nil||tag.RowsAffected()!=1{return errProspectiveFenceDelivery}
 			for _,p:=range seed.Targets{tag,e=tx.Exec(ctx,"INSERT INTO public.messenger_quiet_prospective_policy_fences(delivery_epoch,recipient_id,generation,policy_binding_sha256,phase,projected_at) VALUES($1::uuid,$2,1,$3,'current',$4)",a.Binding.DeliveryEpoch,p.Recipient,p.PolicyDigest[:],at);if e!=nil||tag.RowsAffected()!=1{return errProspectiveFenceDelivery}}
@@ -113,13 +136,12 @@ func(s Store) prepareProspectiveWriterEpochReview(parent context.Context,c prosp
 	return receipt,sig,nil
 }
 
-func(s Store) commitProspectiveWriterEpochReview(parent context.Context,c prospectiveEpochWriterConfig,seed quietdelivery.ProspectiveFenceSeed,closure quietdelivery.ProspectiveEpochClosure,csig []byte,a quietdelivery.ProspectiveEpochApproval,asig []byte,r quietdelivery.ProspectiveEpochReceipt,rsig []byte,commit quietdelivery.ProspectiveEpochCommit,commitSig []byte)error{
-	if s.DB==nil||s.Scope!=c.Ring.Scope||!c.seedValid(seed)||closure.Binding!=seed.Binding||closure.ReleaseDigest!=c.ReleaseDigest||closure.PredecessorEvent!=a.PredecessorEvent||a.ReleaseDigest!=c.ReleaseDigest{return errProspectiveFenceDelivery}
+func(s Store) commitProspectiveWriterEpochPlan(parent context.Context,c prospectiveEpochWriterConfig,seed quietdelivery.ProspectiveFenceSeed,plan prospectiveWriterEpochPlan,a quietdelivery.ProspectiveEpochApproval,asig []byte,r quietdelivery.ProspectiveEpochReceipt,rsig []byte,commit quietdelivery.ProspectiveEpochCommit,commitSig []byte)error{
+	if s.DB==nil||s.Scope!=c.Ring.Scope||!c.seedValid(seed)||plan.Binding!=seed.Binding||plan.ReleaseDigest!=c.ReleaseDigest||plan.Predecessor!=a.PredecessorEvent||a.ReleaseDigest!=c.ReleaseDigest{return errProspectiveFenceDelivery}
 	ctx,cancel:=context.WithTimeout(parent,2*time.Second);defer cancel()
 	return pgx.BeginFunc(ctx,s.DB,func(tx pgx.Tx)error{
-		h,e:=lockProspectiveWriterClosure(ctx,tx,c,closure.PriorIncarnation,closure.PredecessorEvent,closure.PriorGeneration,true);if e!=nil||h!=closure.PriorBodyDigest{return errProspectiveFenceDelivery}
+		ch,e:=plan.Check(ctx,tx,seed,a,asig);if e!=nil||ch!=a.ClosureDigest{return errProspectiveFenceDelivery}
 		var now time.Time;if e=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return e}
-		ch,e:=quietdelivery.VerifyProspectiveEpochClosure(closure,csig,seed.WriterKey,now);if e!=nil||ch!=a.ClosureDigest{return errProspectiveFenceDelivery}
 		ah,e:=quietdelivery.VerifyProspectiveEpochApproval(seed,a,asig,now);if e!=nil{return e}
 		hash,e:=quietdelivery.VerifyProspectiveEpochCommit(seed,a,asig,r,rsig,commit,commitSig,now);if e!=nil{return e}
 		row,e:=readProspectiveWriterEpoch(ctx,tx,a,ah);if e!=nil||!row.Prepared.Equal(r.PreparedAt)||!row.Expires.Equal(r.ExpiresAt){return errProspectiveFenceDelivery}

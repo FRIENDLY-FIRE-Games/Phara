@@ -25,6 +25,7 @@ const freshOwnerMandatoryQuiet freshOwnerPurpose = 1
 const freshOwnerVoiceCanary freshOwnerPurpose = 2
 const freshOwnerPresenceCatalogue freshOwnerPurpose = 3
 const freshOwnerProspectiveQuietEpoch freshOwnerPurpose = 4
+const freshOwnerVirginQuietEpoch freshOwnerPurpose = 5
 
 func (p freshOwnerPurpose) auditAction() (string, bool) {
 	switch p {
@@ -36,6 +37,8 @@ func (p freshOwnerPurpose) auditAction() (string, bool) {
 		return "settings.presence-catalogue", true
 	case freshOwnerProspectiveQuietEpoch:
 		return "settings.notification-quiet-prospective-epoch", true
+	case freshOwnerVirginQuietEpoch:
+		return "settings.notification-quiet-virgin-closure", true
 	default:
 		return "", false
 	}
@@ -76,7 +79,7 @@ func (s *Service) lockFreshOwnerIdentityForPurpose(ctx context.Context, tx pgx.T
 	if !platform.ValidID(f.authority.scope) {
 		return freshOwnerIdentity{}, errFreshOwnerBinding
 	}
-	if purpose == freshOwnerPresenceCatalogue || purpose == freshOwnerProspectiveQuietEpoch {
+	if purpose == freshOwnerPresenceCatalogue || purpose == freshOwnerProspectiveQuietEpoch || purpose == freshOwnerVirginQuietEpoch {
 		if e = tx.QueryRow(ctx, "SELECT incarnation::text FROM phara_presence_review_epoch WHERE singleton AND phase='open' FOR SHARE").Scan(&f.authority.incarnation); e != nil {
 			return freshOwnerIdentity{}, e
 		}

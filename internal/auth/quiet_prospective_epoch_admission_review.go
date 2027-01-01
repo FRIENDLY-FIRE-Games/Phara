@@ -87,18 +87,44 @@ type prospectiveEpochPrepared struct{
 	Intent quietdelivery.ProspectiveEpochIntent
 	Signature []byte
 }
+// Server-selected plan only. The terminal and virgin branches are distinct
+// proof domains. Never choose a plan from untrusted request fields.
+type prospectiveOwnerEpochPlan struct{
+	Binding quietdelivery.ProspectiveFenceBinding
+	Predecessor string
+	ExpiresAt time.Time
+	Purpose freshOwnerPurpose
+	Check func(context.Context,pgx.Tx,bool)(quietdelivery.ProspectiveFenceSeed,[32]byte,error)
+	Verify func(time.Time)([32]byte,error)
+	BeforePending func(context.Context,pgx.Tx,time.Time)error
+}
+func terminalOwnerEpochPlan(c prospectiveEpochOwnerConfig,closure quietdelivery.ProspectiveEpochClosure,csig []byte)prospectiveOwnerEpochPlan{
+	return prospectiveOwnerEpochPlan{Binding:closure.Binding,Predecessor:closure.PredecessorEvent,ExpiresAt:closure.ExpiresAt,Purpose:freshOwnerProspectiveQuietEpoch,
+		Check:func(ctx context.Context,tx pgx.Tx,pending bool)(quietdelivery.ProspectiveFenceSeed,[32]byte,error){return lockProspectiveOwnerOpeningState(ctx,tx,c,closure,csig,pending)},
+		Verify:func(now time.Time)([32]byte,error){return quietdelivery.VerifyProspectiveEpochClosure(closure,csig,c.WriterKey,now)},
+	}
+}
 func(s *Service) prepareProspectiveEpochReview(parent context.Context,c prospectiveEpochOwnerConfig,closure quietdelivery.ProspectiveEpochClosure,csig []byte,actor int64,sessionHash []byte)(prospectiveEpochPrepared,error){
+	return s.prepareProspectiveEpochPlan(parent,c,terminalOwnerEpochPlan(c,closure,csig),actor,sessionHash)
+}
+func(s *Service) approveProspectiveEpochReview(parent context.Context,c prospectiveEpochOwnerConfig,closure quietdelivery.ProspectiveEpochClosure,csig []byte,prepared prospectiveEpochPrepared,actor int64,sessionHash []byte,password,code string)(quietdelivery.ProspectiveEpochApproval,[]byte,error){
+	return s.approveProspectiveEpochPlan(parent,c,terminalOwnerEpochPlan(c,closure,csig),prepared,actor,sessionHash,password,code)
+}
+func(s *Service) commitProspectiveEpochReview(parent context.Context,c prospectiveEpochOwnerConfig,closure quietdelivery.ProspectiveEpochClosure,csig []byte,seed quietdelivery.ProspectiveFenceSeed,approval quietdelivery.ProspectiveEpochApproval,asig []byte,receipt quietdelivery.ProspectiveEpochReceipt,rsig []byte)(quietdelivery.ProspectiveEpochCommit,[]byte,error){
+	return s.commitProspectiveEpochPlan(parent,c,terminalOwnerEpochPlan(c,closure,csig),seed,approval,asig,receipt,rsig)
+}
+func(s *Service) prepareProspectiveEpochPlan(parent context.Context,c prospectiveEpochOwnerConfig,plan prospectiveOwnerEpochPlan,actor int64,sessionHash []byte)(prospectiveEpochPrepared,error){
 	var out prospectiveEpochPrepared
 	if s==nil||s.db==nil{return out,errProspectivePolicy}
 	ctx,cancel:=context.WithTimeout(parent,freshOwnerWorkTimeout);defer cancel()
 	e:=pgx.BeginFunc(ctx,s.db,func(tx pgx.Tx)error{
-		f,e:=s.lockFreshOwnerIdentityForPurpose(ctx,tx,actor,sessionHash,false,freshOwnerProspectiveQuietEpoch)
-		if e!=nil||f.authority.scope!=closure.Binding.Scope||f.authority.incarnation!=closure.Binding.Incarnation{return errProspectivePolicy}
-		seed,closureHash,e:=lockProspectiveOwnerOpening(ctx,tx,c,closure,csig);if e!=nil{return e}
+		f,e:=s.lockFreshOwnerIdentityForPurpose(ctx,tx,actor,sessionHash,false,plan.Purpose)
+		if e!=nil||f.authority.scope!=plan.Binding.Scope||f.authority.incarnation!=plan.Binding.Incarnation{return errProspectivePolicy}
+		seed,closureHash,e:=plan.Check(ctx,tx,false);if e!=nil{return e}
 		d,e:=seed.Digest();if e!=nil{return e}
 		var now time.Time;if e=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return e}
-		deadline:=minTimeProspective(now.Add(freshOwnerActionTTL),f.authority.expires,closure.ExpiresAt)
-		i:=quietdelivery.ProspectiveEpochIntent{Binding:seed.Binding,SeedDigest:d,ReleaseDigest:c.ReleaseDigest,ClosureDigest:closureHash,PredecessorEvent:closure.PredecessorEvent,ApprovalNonce:platform.RandomID(),Challenge:platform.RandomID(),Actor:f.authority.id,SessionEpoch:f.authority.epoch,AuthorityRevision:f.authority.revision,SessionHash:f.authority.sessionDigest,IssuedAt:now,ExpiresAt:deadline}
+		deadline:=minTimeProspective(now.Add(freshOwnerActionTTL),f.authority.expires,plan.ExpiresAt)
+		i:=quietdelivery.ProspectiveEpochIntent{Binding:seed.Binding,SeedDigest:d,ReleaseDigest:c.ReleaseDigest,ClosureDigest:closureHash,PredecessorEvent:plan.Predecessor,ApprovalNonce:platform.RandomID(),Challenge:platform.RandomID(),Actor:f.authority.id,SessionEpoch:f.authority.epoch,AuthorityRevision:f.authority.revision,SessionHash:f.authority.sessionDigest,IssuedAt:now,ExpiresAt:deadline}
 		sig,e:=quietdelivery.SignProspectiveEpochIntent(i,c.OwnerKey,seed.OwnerKey);if e!=nil{return e}
 		out=prospectiveEpochPrepared{Seed:seed,Intent:i,Signature:sig};return nil
 	})
@@ -110,17 +136,17 @@ func(s *Service) prepareProspectiveEpochReview(parent context.Context,c prospect
 // outer transaction commit. Binder rederives every current policy digest and
 // verifies stateless signed challenge against current exact actor/session.
 // Unique challenge/nonce/epoch columns durably consume the approval.
-func(s *Service) approveProspectiveEpochReview(parent context.Context,c prospectiveEpochOwnerConfig,closure quietdelivery.ProspectiveEpochClosure,csig []byte,prepared prospectiveEpochPrepared,actor int64,sessionHash []byte,password,code string)(quietdelivery.ProspectiveEpochApproval,[]byte,error){
+func(s *Service) approveProspectiveEpochPlan(parent context.Context,c prospectiveEpochOwnerConfig,plan prospectiveOwnerEpochPlan,prepared prospectiveEpochPrepared,actor int64,sessionHash []byte,password,code string)(quietdelivery.ProspectiveEpochApproval,[]byte,error){
 	deny:=func()(quietdelivery.ProspectiveEpochApproval,[]byte,error){return quietdelivery.ProspectiveEpochApproval{},nil,errProspectivePolicy}
 	if s==nil||s.db==nil{return deny()}
 	var approval quietdelivery.ProspectiveEpochApproval
 	var seed quietdelivery.ProspectiveFenceSeed
-	result,e:=s.runFreshOwnerAction(parent,actor,sessionHash,freshOwnerProspectiveQuietEpoch,password,code,func(ctx context.Context,q freshOwnerQueryer,f freshOwnerAuthority)(*freshOwnerBoundAction,error){
+	result,e:=s.runFreshOwnerAction(parent,actor,sessionHash,plan.Purpose,password,code,func(ctx context.Context,q freshOwnerQueryer,f freshOwnerAuthority)(*freshOwnerBoundAction,error){
 		tx,ok:=q.(pgx.Tx);if !ok{return nil,errProspectivePolicy}
 		i:=prepared.Intent
-		if i.Actor!=f.id||i.SessionHash!=f.sessionDigest||i.SessionEpoch!=f.epoch||i.AuthorityRevision!=f.revision||i.Binding.Scope!=f.scope||i.Binding.Incarnation!=f.incarnation||i.Binding!=closure.Binding||i.ReleaseDigest!=c.ReleaseDigest||i.PredecessorEvent!=closure.PredecessorEvent{return nil,errProspectivePolicy}
+		if i.Actor!=f.id||i.SessionHash!=f.sessionDigest||i.SessionEpoch!=f.epoch||i.AuthorityRevision!=f.revision||i.Binding.Scope!=f.scope||i.Binding.Incarnation!=f.incarnation||i.Binding!=plan.Binding||i.ReleaseDigest!=c.ReleaseDigest||i.PredecessorEvent!=plan.Predecessor{return nil,errProspectivePolicy}
 		var closureHash [32]byte;var e error
-		seed,closureHash,e=lockProspectiveOwnerOpening(ctx,tx,c,closure,csig);if e!=nil{return nil,e}
+		seed,closureHash,e=plan.Check(ctx,tx,false);if e!=nil{return nil,e}
 		d,e:=seed.Digest();if e!=nil{return nil,e};offered,e:=prepared.Seed.Digest();if e!=nil||offered!=d||d!=i.SeedDigest||closureHash!=i.ClosureDigest{return nil,errProspectivePolicy}
 		var now time.Time;if e=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return nil,e}
 		intentHash,challengeHash,e:=quietdelivery.VerifyProspectiveEpochIntent(i,prepared.Signature,seed.OwnerKey,now);if e!=nil{return nil,e}
@@ -128,6 +154,7 @@ func(s *Service) approveProspectiveEpochReview(parent context.Context,c prospect
 			var at time.Time;if e:=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&at);e!=nil{return e}
 			if !at.Before(i.ExpiresAt)||at.Before(i.IssuedAt){return errProspectivePolicy}
 			approval=quietdelivery.ProspectiveEpochApproval{Binding:i.Binding,SeedDigest:d,ReleaseDigest:i.ReleaseDigest,ClosureDigest:i.ClosureDigest,IntentDigest:intentHash,ChallengeDigest:challengeHash,PredecessorEvent:i.PredecessorEvent,ApprovalNonce:i.ApprovalNonce,Actor:i.Actor,SessionEpoch:i.SessionEpoch,AuthorityRevision:i.AuthorityRevision,ApprovedAt:at,ExpiresAt:i.ExpiresAt}
+			if plan.BeforePending!=nil{if e:=plan.BeforePending(ctx,tx,at);e!=nil{return e}}
 			tag,e:=tx.Exec(ctx,"INSERT INTO public.phara_quiet_prospective_epochs(delivery_epoch,server_scope,presence_incarnation,predecessor_event,predecessor_disposition,approval_nonce,actor_id,session_hash,session_epoch,authority_revision,challenge_hash,intent_hash,release_manifest_sha256,prior_writer_closure_sha256,policy_snapshot_sha256,approved_at,expires_at) VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,'unconfirmed',$5::uuid,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",i.Binding.DeliveryEpoch,i.Binding.Scope,i.Binding.Incarnation,i.PredecessorEvent,i.ApprovalNonce,i.Actor,i.SessionHash[:],i.SessionEpoch,i.AuthorityRevision,challengeHash[:],intentHash[:],i.ReleaseDigest[:],i.ClosureDigest[:],d[:],at,i.ExpiresAt)
 			if e!=nil||tag.RowsAffected()!=1{return errProspectivePolicy}
 			// Still pending: no seed projection, fabricated receipt or commit.
@@ -143,23 +170,23 @@ func(s *Service) approveProspectiveEpochReview(parent context.Context,c prospect
 // Revalidate live actor/session, exact pending row, closure and actual seed;
 // owner map creation and commit CAS are one transaction. This is not a
 // cross-DB commit: writer must still verify the signed owner commit separately.
-func(s *Service) commitProspectiveEpochReview(parent context.Context,c prospectiveEpochOwnerConfig,closure quietdelivery.ProspectiveEpochClosure,csig []byte,seed quietdelivery.ProspectiveFenceSeed,approval quietdelivery.ProspectiveEpochApproval,asig []byte,receipt quietdelivery.ProspectiveEpochReceipt,rsig []byte)(quietdelivery.ProspectiveEpochCommit,[]byte,error){
+func(s *Service) commitProspectiveEpochPlan(parent context.Context,c prospectiveEpochOwnerConfig,plan prospectiveOwnerEpochPlan,seed quietdelivery.ProspectiveFenceSeed,approval quietdelivery.ProspectiveEpochApproval,asig []byte,receipt quietdelivery.ProspectiveEpochReceipt,rsig []byte)(quietdelivery.ProspectiveEpochCommit,[]byte,error){
 	deny:=func()(quietdelivery.ProspectiveEpochCommit,[]byte,error){return quietdelivery.ProspectiveEpochCommit{},nil,errProspectivePolicy}
-	if s==nil||s.db==nil||approval.Binding!=closure.Binding||approval.ReleaseDigest!=c.ReleaseDigest{return deny()}
+	if s==nil||s.db==nil||approval.Binding!=plan.Binding||approval.ReleaseDigest!=c.ReleaseDigest{return deny()}
 	skeleton,e:=c.seedSkeleton(seed.Binding);if e!=nil||skeleton.OwnerKey!=seed.OwnerKey||skeleton.WriterKey!=seed.WriterKey{return deny()}
 	ctx,cancel:=context.WithTimeout(parent,freshOwnerWorkTimeout);defer cancel()
 	var commit quietdelivery.ProspectiveEpochCommit
 	e=pgx.BeginFunc(ctx,s.db,func(tx pgx.Tx)error{
 		var sessionHash []byte;var now time.Time
 		if e:=tx.QueryRow(ctx,"SELECT session_hash FROM public.phara_quiet_prospective_epochs WHERE delivery_epoch=$1::uuid",approval.Binding.DeliveryEpoch).Scan(&sessionHash);e!=nil{return e}
-		f,e:=s.lockFreshOwnerIdentityForPurpose(ctx,tx,approval.Actor,sessionHash,false,freshOwnerProspectiveQuietEpoch)
+		f,e:=s.lockFreshOwnerIdentityForPurpose(ctx,tx,approval.Actor,sessionHash,false,plan.Purpose)
 		if e!=nil||f.authority.scope!=approval.Binding.Scope||f.authority.incarnation!=approval.Binding.Incarnation||f.authority.epoch!=approval.SessionEpoch||f.authority.revision!=approval.AuthorityRevision{return errProspectivePolicy}
 		if e=schema73.CheckOwnerTx(ctx,tx);e!=nil{return e}
 		if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(hashtextextended('phara:prospective-epoch:'||$1::text,0))",approval.Binding.Scope);e!=nil{return e}
 		if e=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return e}
 		ah,e:=quietdelivery.VerifyProspectiveEpochApproval(seed,approval,asig,now);if e!=nil{return e}
 		rh,e:=quietdelivery.VerifyProspectiveEpochReceipt(seed,approval,asig,receipt,rsig,now);if e!=nil{return e}
-		ch,e:=quietdelivery.VerifyProspectiveEpochClosure(closure,csig,c.WriterKey,now);if e!=nil||ch!=approval.ClosureDigest{return errProspectivePolicy}
+		ch,e:=plan.Verify(now);if e!=nil||ch!=approval.ClosureDigest{return errProspectivePolicy}
 		var oldReceipt []byte;var committed *time.Time
 		if e=tx.QueryRow(ctx,"SELECT writer_receipt_sha256,committed_at FROM public.phara_quiet_prospective_epochs WHERE delivery_epoch=$1::uuid AND server_scope=$2::uuid AND presence_incarnation=$3::uuid AND predecessor_event=$4::uuid AND predecessor_disposition='unconfirmed' AND approval_nonce=$5::uuid AND actor_id=$6 AND session_hash=$7 AND session_epoch=$8 AND authority_revision=$9 AND challenge_hash=$10 AND intent_hash=$11 AND release_manifest_sha256=$12 AND prior_writer_closure_sha256=$13 AND policy_snapshot_sha256=$14 AND approved_at=$15 AND expires_at=$16 AND retired_at IS NULL FOR UPDATE",approval.Binding.DeliveryEpoch,approval.Binding.Scope,approval.Binding.Incarnation,approval.PredecessorEvent,approval.ApprovalNonce,approval.Actor,sessionHash,approval.SessionEpoch,approval.AuthorityRevision,approval.ChallengeDigest[:],approval.IntentDigest[:],approval.ReleaseDigest[:],approval.ClosureDigest[:],approval.SeedDigest[:],approval.ApprovedAt,approval.ExpiresAt).Scan(&oldReceipt,&committed);e!=nil{return errProspectivePolicy}
 		commit=quietdelivery.ProspectiveEpochCommit{Binding:approval.Binding,SeedDigest:approval.SeedDigest,ApprovalDigest:ah,ReceiptDigest:rh,ExpiresAt:approval.ExpiresAt}
@@ -168,7 +195,7 @@ func(s *Service) commitProspectiveEpochReview(parent context.Context,c prospecti
 			commit.CommittedAt=*committed;return nil
 		}
 		if oldReceipt!=nil{return errProspectivePolicy}
-		actual,hash,e:=lockProspectiveOwnerOpeningState(ctx,tx,c,closure,csig,true);if e!=nil||hash!=approval.ClosureDigest{return errProspectivePolicy}
+		actual,hash,e:=plan.Check(ctx,tx,true);if e!=nil||hash!=approval.ClosureDigest{return errProspectivePolicy}
 		d,e:=actual.Digest();if e!=nil||d!=approval.SeedDigest{return errProspectivePolicy}
 		var empty bool
 		if e=tx.QueryRow(ctx,"SELECT NOT EXISTS(SELECT 1 FROM public.phara_quiet_prospective_policy_fences WHERE delivery_epoch=$1::uuid) AND NOT EXISTS(SELECT 1 FROM public.phara_quiet_prospective_fence_events WHERE delivery_epoch=$1::uuid) AND NOT EXISTS(SELECT 1 FROM public.phara_quiet_prospective_permit_epochs WHERE delivery_epoch=$1::uuid)",approval.Binding.DeliveryEpoch).Scan(&empty);e!=nil||!empty{return errProspectivePolicy}
