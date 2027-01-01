@@ -118,8 +118,8 @@ class Console:
   need(valid(digest) and sha(canon(v))==digest,'outer-prompt-digest');display=prompt_value(label,v);raw=canon(display);need(len(raw)<=8192,'outer-prompt-bound')
   # Only bounded digest metadata from fixed reviewed fields, no private keys,
   # credentials, DSN, unstructured exception, raw health or configuration.
-  with open('/dev/tty','r+',encoding='utf-8',buffering=1) as tty:
-   tty.write('\n'+label+'\n'+raw.decode('ascii')+'\nConfirm exact SHA256 '+digest+' (paste digest, other input refuses):\n');tty.flush();answer=tty.readline(128).strip()
+  with open('/dev/tty','w',encoding='utf-8',buffering=1) as tty_out, open('/dev/tty','r',encoding='utf-8') as tty_in:
+   tty_out.write('\n'+label+'\n'+raw.decode('ascii')+'\nConfirm exact SHA256 '+digest+' (paste digest, other input refuses):\n');tty_out.flush();answer=tty_in.readline(128).strip()
   need(answer==digest,'outer-operator-refused');return digest
 
 def assemble(stage,acceptance,entries,owner,root_mods):
@@ -129,7 +129,7 @@ def assemble(stage,acceptance,entries,owner,root_mods):
   need(os.geteuid()==owner and owner>0 and pathlib.Path.cwd()==ROOT,'outer-child-owner');mods=types.SimpleNamespace()
   for role,name in CHILD_MODULES.items():
    n=P+name+'.py';raw=read_file(stage/n,owner,expected=entries[n]['bytes']);need(sha(raw)==entries[n]['sha256'],'outer-child-module-drift');setattr(mods,role,load_bytes(role,raw,stage/n))
-  preflight=mods.adapter.LivePreflight(stage,MAIN,ORIGIN,acceptance['targetReceiptSHA256']);prepared,_,_=preflight.prepare();state.update(preflight=preflight,modules=mods,prepared=prepared);return prepared
+  preflight=mods.adapter.LivePreflight(stage,MAIN,ORIGIN,acceptance['targetReceiptSHA256']);prepared,_,_=preflight.prepare();need(prepared['plan']['targetImage']==acceptance['images']['app']['actualInstalledID'],'outer-actual-installed-app-id');images=root_mods['binding'].backup_images(preflight,prepared);need(images['target']['workspace']['image']==images['target']['messenger']['image']==acceptance['images']['backup']['actualInstalledID'],'outer-actual-installed-backup-id');state.update(preflight=preflight,modules=mods,prepared=prepared);return prepared
  def run_child(prepared,digest,client):
   need(os.geteuid()==owner and state.get('prepared')==prepared,'outer-child-prepared');return root_mods['binding'].Driver(state['preflight'],state['modules'],client,console,acceptance).run(prepared,digest)
  return prepare_child,run_child,console.confirm_exact
