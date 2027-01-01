@@ -42,7 +42,7 @@ jobs:
           done 2>&1 | tee "$RUNNER_TEMP/receipt-pure.log"
           test "$(grep -c '^OK$' "$RUNNER_TEMP/receipt-pure.log")" = 7
           test "$(awk '/^Ran [0-9]+ tests? in /{sum+=$2} END{print sum}' "$RUNNER_TEMP/receipt-pure.log")" = 33
-      - name: Actual fixture: 0600 staged bind refused and exact 0444 read-only bind passes
+      - name: "Actual fixture: 0600 staged bind refused and exact 0444 read-only bind passes"
         shell: bash
         run: |
           set -euo pipefail
