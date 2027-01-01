@@ -88,11 +88,11 @@ async function run(){
   await waitFor(async()=>{const tabs=(await readState()).servers.find(s=>s.origin===a).tabs;return tabs[0].unread===3&&tabs[1].unread===122;});
   await guestEval(second.id,"location.assign('/')");
   await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs.every(t=>t.unread===3));
-  const slotsBefore=await shell.locator("#tab-strip .native-tab-unread-slot").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width));
+  const badgeGeometry=()=>shell.locator("#tab-strip>.tab").evaluateAll(rows=>rows.map(row=>({width:row.getBoundingClientRect().width,close:row.querySelector(".tab-close").getBoundingClientRect().x,title:row.querySelector(".top-tab-title").getBoundingClientRect().width,slot:row.querySelector(".native-tab-unread-slot").getBoundingClientRect().width})));const slotsBefore=await badgeGeometry();assert.ok(slotsBefore.every(r=>r.slot===29));
   counts.Alpha.workspace=0;await guestEval(second.id,"window.pharaShell.refreshUnread()");
   await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs.every(t=>t.unread===0));
   await shell.waitForFunction(()=>[...document.querySelectorAll("#tab-strip .native-tab-unread")].every(node=>node.hidden));
-  assert.equal(await shell.locator(".native-tab-unread:visible").count(),0);assert.deepEqual(await shell.locator("#tab-strip .native-tab-unread-slot").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width)),slotsBefore);
+  assert.equal(await shell.locator(".native-tab-unread:visible").count(),0);const slotsAfter=await badgeGeometry();assert.deepEqual(slotsAfter,slotsBefore.map(r=>({...r,title:r.title+29,slot:0})));
   console.log("PASS native scoped workspace/messenger badges, read wake, fixed service routes and shared workspace total");
   console.log("Adding Beta");await add(b);console.log("Beta opened");const beta=(await guestFor(b,1))[0];assert.equal(await guestEval(beta.id,"localStorage.getItem('canary')"),"Beta");
   assert.equal(await shell.locator("#tab-strip .tab").count(),1,"foreign tabs are not mixed into current server");

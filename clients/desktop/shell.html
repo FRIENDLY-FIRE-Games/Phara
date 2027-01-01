@@ -6,8 +6,8 @@
 </head>
 <body>
   <header id="toolbar">
-    <button id="app-menu" type="button" class="icon" aria-label="Меню приложения" aria-expanded="false" aria-controls="app-panel">⋮</button>
-    <button id="server-menu" type="button" aria-expanded="false" aria-label="Выбрать сервер" aria-controls="server-panel"><span id="server-name">Сервер</span><span aria-hidden="true">⌄</span></button>
+    <button id="app-menu" type="button" class="icon" aria-label="Меню приложения" aria-expanded="false" aria-controls="app-panel"><svg class="toolbar-icon toolbar-more-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="4" r="1.7"/><circle cx="10" cy="10" r="1.7"/><circle cx="10" cy="16" r="1.7"/></svg></button>
+    <button id="server-menu" type="button" aria-expanded="false" aria-label="Выбрать сервер" aria-controls="server-panel"><svg class="toolbar-icon toolbar-server-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2.5" y="3.5" width="15" height="5" rx="1"/><rect x="2.5" y="11.5" width="15" height="5" rx="1"/><path d="M5.5 6h.1M5.5 14h.1M9 6h5.5M9 14h5.5"/></svg><span id="server-name">Сервер</span><svg class="toolbar-icon toolbar-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 8 5 5 5-5"/></svg></button>
     <div id="top-tabs"><div id="tab-strip" aria-label="Вкладки текущего сервера" role="tablist"></div><button id="add-tab" class="icon" type="button" aria-label="Новая вкладка" disabled>+</button></div>
     <span id="action-status" role="status" hidden></span>
     <div id="native-progress" hidden><span id="native-progress-label"></span><progress aria-label="Скачивание обновления"></progress></div>

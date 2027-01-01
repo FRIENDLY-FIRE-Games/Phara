@@ -54,7 +54,7 @@ function renderTab(server,group,tab){
   const close=button("×","tab-close",async()=>{await choosePanel(null);await api.closeTab(server.id,tab.id);},`Закрыть ${caption}`);close.disabled=state.busy;
   const badge=document.createElement("span");badge.className="native-tab-unread";badge.setAttribute("aria-hidden","true");badge.hidden=true;
   row.append(select);
-  if(group.primary){const slot=document.createElement("span");slot.className="native-tab-unread-slot";slot.append(badge);row.append(slot);}else row.append(badge);
+  if(group.primary){const slot=document.createElement("span");slot.className="native-tab-unread-slot";slot.hidden=true;slot.append(badge);row.append(slot);}else row.append(badge);
   if(!group.primary){const back=button("↖","tab-undock",()=>moveBack(server,tab),`Вернуть ${caption} в верхние вкладки`);back.title="Вернуть в верхние вкладки";back.disabled=state.busy;row.append(back);}
   row.append(close);return row;
 }
@@ -67,6 +67,7 @@ function updateTabBadges(server){
     for(const button of row.querySelectorAll("button"))if(button.disabled!==Boolean(state.busy))button.disabled=Boolean(state.busy);
     const count=Number.isSafeInteger(tab.unread)&&tab.unread>0?tab.unread:0,text=count>99?"99+":String(count);
     if(badge.hidden!==!count)badge.hidden=!count;if(badge.textContent!==text)badge.textContent=text;
+    if(group.primary){const slot=row.querySelector(".native-tab-unread-slot"),title=control.querySelector(".top-tab-title");if(slot&&slot.hidden!==!count)slot.hidden=!count;if(title)title.toggleAttribute("data-clipped",title.scrollWidth>title.clientWidth+1);}
     const caption=tabCaption(tab),label=count?`${caption} · ${count} непрочитанных`:caption;
     if(control.getAttribute("aria-label")!==label)control.setAttribute("aria-label",label);if(control.title!==label)control.title=label;
   }
@@ -368,6 +369,7 @@ function render(){
   }
   $("server-name").textContent=server?.label||"Сервер";
   $("server-menu").title=server?.label||"Выберите сервер";
+  $("server-menu").setAttribute("aria-label",server?.label?`Выбрать сервер: ${server.label}`:"Выбрать сервер");
   $("app-menu").disabled=$("server-menu").disabled=Boolean(state.prepareFocus);
   $("layout-menu").disabled=!server||state.busy;
   $("add-tab").disabled=!server||state.busy;
