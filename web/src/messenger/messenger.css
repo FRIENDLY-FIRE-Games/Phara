@@ -428,3 +428,26 @@ button.messenger-attachment:disabled{opacity:.55;}
    blank row; pending/error text and activity retain their own space. */
 .messenger-message-row:not([data-pending]) .messenger-message-content:has(.messenger-message-stamp:not(:empty)):not(:has(.messenger-reactions,.messenger-thread-action:not([hidden]))){padding-inline-end:1.75rem;}
 .messenger-message-row:not([data-pending]) .messenger-message-content:has(.messenger-message-stamp:not(:empty)):not(:has(.messenger-reactions,.messenger-thread-action:not([hidden])))>.messenger-message-footer{position:absolute;inset:auto 0 0 auto;}
+/* Permanent sidebar navigation controls; categories and direct messages remain scrollable. */
+.messenger-brand.rail-brand{justify-content:space-between;gap:.45rem;position:relative;grid-column:1;grid-row:1;}
+.messenger-toolbar.app-header{grid-column:2;grid-row:1;}
+.messenger-brand.rail-brand:has(#messenger-channel-add-menu:not([hidden])){z-index:6;}
+.messenger-header-add-button{display:grid;place-items:center;inline-size:2.2rem;block-size:2.2rem;min-inline-size:2.2rem;padding:0;border:1px solid var(--edge);border-radius:50%;background:var(--raised);color:var(--ink);}
+.messenger-header-add-button:hover,.messenger-header-add-button[aria-expanded="true"]{border-color:var(--accent);color:var(--accent);background:var(--accent-soft);}
+.messenger-header-add-button svg,.messenger-filter-button svg{inline-size:1.2rem;block-size:1.2rem;}
+#messenger-header-add[hidden],#messenger-sidebar-shortcuts:empty,.messenger-direct[hidden]{display:none;}
+#messenger-sidebar-shortcuts{flex:none;}
+#messenger-header-add{position:static;}
+#messenger-header-add .messenger-add-menu{inset-inline-start:.35rem;inset-inline-end:auto;min-inline-size:11rem;}
+.messenger-sidebar-controls{display:flex;align-items:center;gap:.38rem;padding:.1rem .15rem .4rem;flex:none;min-inline-size:0;}
+.messenger-filter-button{display:grid;place-items:center;inline-size:2.25rem;block-size:2.25rem;flex:none;padding:0;border:1px solid var(--edge);border-radius:.45rem;background:var(--surface);color:var(--muted);}
+.messenger-filter-button:hover,.messenger-filter-button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--accent-soft);}
+.messenger-filter-button[aria-pressed="true"] svg{fill:currentColor;}
+.messenger-sidebar-search{position:relative;display:flex;align-items:center;min-inline-size:0;flex:1;}
+.messenger-sidebar-search svg{position:absolute;inset-inline-start:.5rem;inline-size:1rem;block-size:1rem;color:var(--muted);pointer-events:none;}
+.messenger-sidebar-search input{inline-size:100%;min-inline-size:0;block-size:2.25rem;padding:.35rem .45rem .35rem 1.8rem;border:1px solid var(--edge);border-radius:.45rem;background:var(--surface);color:var(--ink);font:inherit;font-size:.84rem;}
+.messenger-sidebar-search input:focus-visible,.messenger-filter-button:focus-visible,.messenger-header-add-button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+.messenger-sidebar-results{padding:.1rem .4rem .3rem;font-size:.75rem;flex:none;}
+.messenger-sidebar-results[hidden]{display:none;}
+.messenger-category-toggle:disabled{opacity:1;cursor:default;}
+@media(max-width:640px){.messenger-header[data-mobile-channel="true"] .messenger-toolbar.app-header{grid-column:1;}.messenger-brand.rail-brand{gap:.15rem;}.messenger-header-add-button{inline-size:2.75rem;block-size:2.75rem;min-inline-size:2.75rem;}.messenger-filter-button,.messenger-sidebar-search input{block-size:2.75rem;}.messenger-filter-button{inline-size:2.75rem;}}

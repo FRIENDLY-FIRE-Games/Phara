@@ -114,3 +114,10 @@ test("direct peer shortcut requires actual current peer, actor membership and pr
  for(const actor of [undefined,0,8,9])assert.equal(directPeerProfileTarget(dm,dm,[self,peer],actor,true),undefined);
  assert.equal(directPeerProfileTarget(dm,dm,[self,peer],7,false),undefined);
 });
+
+const {matchesSidebarChannel,sidebarFilterActive}=await compiled("src/messenger/sidebar-filter.ts");
+test("sidebar search and unread toggle expose only current memberships without changing read state or order",()=>{
+ const fixture=[{...channel("zero","text"),name:"Общий чат",unread:0},{...channel("one","voice"),name:"Голосовой канал",unread:3},{...channel("two","direct"),name:"Roman",peer:{accountId:7,displayName:"Роман Борик",handle:"noiha"},unread:1},{...channel("revoked","text",false),name:"Голосовой секретный",unread:99},{...channel("unknown","text"),name:"Общий канал"}];
+ const before=JSON.stringify(fixture),select=(query,unreadOnly=false)=>fixture.filter(c=>matchesSidebarChannel(c,{query,unreadOnly})).map(c=>c.id);
+ assert.deepEqual(select(""),["zero","one","two","unknown"]);assert.deepEqual(select("  КАНАЛ  "),["one","unknown"]);assert.deepEqual(select("роман борик"),["two"]);assert.deepEqual(select("@NOIHA"),["two"]);assert.deepEqual(select("",true),["one","two"]);assert.deepEqual(select("канал",true),["one"]);assert.deepEqual(select("секретный"),[]);assert.equal(JSON.stringify(fixture),before);assert.equal(sidebarFilterActive({query:"  ",unreadOnly:false}),false);assert.equal(sidebarFilterActive({query:"",unreadOnly:true}),true);
+});
