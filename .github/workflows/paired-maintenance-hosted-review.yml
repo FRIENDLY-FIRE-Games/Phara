@@ -1,0 +1,32 @@
+name: Exact paired active feature maintenance rehearsal
+on:
+  push:
+    branches:
+      - dev-check/paired-maintenance-33d66f5e
+permissions:
+  contents: read
+jobs:
+  maintenance:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check exact review source
+        run: |
+          set -euo pipefail
+          product=33d66f5ee5c62c712885e05046e90ba7fab87aefe0bff0a950af31d436bd843b
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = e382ec12117cc513c4f78645bab7680e7a09f91b19632ca9b15761e94b099815
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/paired-maintenance-hosted-review.yml
+      - name: Actual disposable migration recovery and active feature rehearsal
+        env:
+          PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE: '1'
+          PHARA_QUIET_SCHEMA_SYNTHETIC: '1'
+          PHARA_PAIRED_MAINTENANCE_SYNTHETIC: '1'
+        run: |
+          set -euo pipefail
+          bash deploy/load/schema-paired-normal-m072-review/prepare-maintenance-hosted-review.sh "$(git rev-parse HEAD)"
