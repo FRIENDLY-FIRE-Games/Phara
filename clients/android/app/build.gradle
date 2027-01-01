@@ -23,6 +23,7 @@ android {
     buildToolsVersion '36.0.0'
     defaultConfig {
         applicationId 'games.friendlyfire.phara'
+        testInstrumentationRunner 'games.friendlyfire.phara.AndroidCacheFixtureRunner'
         minSdk (nativeUI ? 28 : 26)
         buildConfigField 'boolean', 'BUNDLED_UI', (nativeUI ? 'true' : 'false')
         targetSdk 36
@@ -44,7 +45,10 @@ android {
             }
         }
     }
-    buildTypes { release { signingConfig (unsignedRelease ? null : signingConfigs.release); minifyEnabled false } }
+    buildTypes {
+        debug { if (System.getenv('PHARA_CACHE_FIXTURE') == '1') applicationIdSuffix '.cachefixture' }
+        release { signingConfig (unsignedRelease ? null : signingConfigs.release); minifyEnabled false }
+    }
 }
 dependencies {
     implementation 'androidx.webkit:webkit:1.14.0'

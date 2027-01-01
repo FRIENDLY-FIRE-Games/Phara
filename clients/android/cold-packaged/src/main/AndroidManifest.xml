@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:allowBackup="false" android:label="Phara cold fixture" android:usesCleartextTraffic="false">
+        <activity android:name="games.friendlyfire.phara.ColdPackagedFixtureActivity" android:exported="false"/>
+    </application>
+    <instrumentation android:name="games.friendlyfire.phara.ColdPackagedFixtureRunner" android:targetPackage="games.friendlyfire.phara.coldpackagedfixture"/>
+</manifest>
