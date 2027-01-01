@@ -105,7 +105,9 @@ func (s *Service) readVersion(w http.ResponseWriter, r *http.Request, accountID,
 		Body json.RawMessage `json:"body"`
 	}
 	ctx := r.Context()
-	err := s.withLibraryRole(ctx, accountID, spaceID, false, func(tx pgx.Tx, _ string) error {
+	var admittedRole string
+	err := s.withLibraryRole(ctx, accountID, spaceID, false, func(tx pgx.Tx, role string) error {
+		admittedRole = role
 		err := tx.QueryRow(ctx, `SELECT v.version, v.title, COALESCE(service.name,a.email), phara_space_person_json($2,v.author_id), v.published_at, v.restored_from,v.agent_job_id, v.body
 			FROM phara_document_versions v
 			JOIN phara_documents d ON d.id=v.document_id
@@ -124,7 +126,9 @@ func (s *Service) readVersion(w http.ResponseWriter, r *http.Request, accountID,
 		libraryError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, result)
+	// The existing read transaction, current library ACL and audit must succeed
+	// even on 304. Only the exact published saved-version route opts in.
+	respondAuthorizedDocumentVersion(w, r, accountID, spaceID, id, version, admittedRole, result)
 }
 
 func (s *Service) restoreVersion(w http.ResponseWriter, r *http.Request, accountID, spaceID int64) {

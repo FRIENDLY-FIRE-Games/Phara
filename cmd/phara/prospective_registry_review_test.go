@@ -14,6 +14,7 @@ import (
 	"phara/internal/schema11"
 	"phara/internal/schema72"
 	"phara/internal/schema73"
+	"phara/internal/schema74"
 	"phara/internal/schema13"
 )
 
@@ -75,6 +76,7 @@ func TestOrdinaryProspectiveRegistryPair(t *testing.T) {
 	exactPredecessors()
 	// Prove no dependency on old approvals once the exact predecessor is present.
 	t.Setenv("PHARA_WORKSPACE_M072_APPROVAL", "")
+	t.Setenv("PHARA_WORKSPACE_M074_APPROVAL", schema74.MigrationPin)
 	t.Setenv("PHARA_MESSENGER_M011_APPROVAL", "")
 	for _, pair := range [][2]string{{"", ""}, {schema73.MessengerPin, schema73.OwnerPin}, {"true", "true"}} {
 		t.Setenv("PHARA_WORKSPACE_M073_APPROVAL", pair[0])
@@ -97,6 +99,7 @@ func TestOrdinaryProspectiveRegistryPair(t *testing.T) {
 		t.Fatal("exact ordinary writer migrate", e)
 	}
 	t.Setenv("PHARA_WORKSPACE_M073_APPROVAL", "")
+	t.Setenv("PHARA_WORKSPACE_M074_APPROVAL", "")
 	t.Setenv("PHARA_MESSENGER_M012_APPROVAL", "")
 	t.Setenv("PHARA_MESSENGER_M013_APPROVAL", "")
 	if e := requireVoiceM069MigrationApproval(ctx, owner); e != nil {

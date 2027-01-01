@@ -124,10 +124,9 @@ func (s *Service) recordDescriptionAnchors(ctx context.Context, tx pgx.Tx, card 
 func insertDescriptionMentionNotification(ctx context.Context, tx pgx.Tx, card taskCard, account int64, now time.Time) error {
 	// A recipient may have been removed from the space; current ACL is checked
 	// again before delivery, and the visibility view also checks it on every read.
-	_, err := tx.Exec(ctx, `INSERT INTO phara_task_notifications(account_id,task_id,kind,description_version,created_at)
+	return captureWorkspaceAlertInsertReview(ctx,tx,"task",workspaceAlertDescriptionKindReview,`INSERT INTO phara_task_notifications(account_id,task_id,kind,description_version,created_at)
  SELECT $1,$2,'description-mention',$3,$4 WHERE EXISTS(SELECT 1 FROM phara_tasks t JOIN phara_space_member_access a ON a.space_id=t.space_id AND a.account_id=$1 WHERE t.id=$2)
  ON CONFLICT (task_id,account_id) WHERE kind='description-mention' DO NOTHING`, account, card.ID, card.Version, now)
-	return err
 }
 func descriptionPeople(ctx context.Context, tx pgx.Tx, spaceID int64, groups ...[]taskDescriptionAnchor) (map[int64]PersonRef, error) {
 	ids := []int64{}

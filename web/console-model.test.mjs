@@ -55,3 +55,8 @@ test("account activation and first-publication trends are optional for old serve
  assert.equal(parseConsoleAggregate({...current,metrics:{...current.metrics,documents:{state:"limit"}}}),undefined);
  assert.equal(parseConsoleAggregate({...current,metrics:{...current.metrics,documents:exact(10001)}}),undefined);
 });
+
+test("password policy is searchable in the security console",()=>{
+ const entries=searchConsole("Минимальная длина пароля");
+ assert.ok(entries.some(e=>e.section==="sessions"&&e.target==="#password-policy-settings input[name=minimumLength]"));
+});

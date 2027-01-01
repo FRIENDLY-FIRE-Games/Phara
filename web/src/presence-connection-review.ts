@@ -26,12 +26,13 @@ export function presenceConnectionReviewTransport(request:typeof fetch=fetch):Tr
 };}
 type Scheduler={set(fn:()=>void,delay:number):unknown;clear(id:unknown):void};
 const scheduler:Scheduler={set:(fn,delay)=>setTimeout(fn,delay),clear:id=>clearTimeout(id as ReturnType<typeof setTimeout>)};
-export type PresenceConnectionReviewOptions={identity:()=>OwnPresenceIdentity|undefined;transport:Transport;confirmed:(status:OwnPresenceStatus|undefined)=>void;clock?:Scheduler};
+export type PresenceConnectionReviewOptions={identity:()=>OwnPresenceIdentity|undefined;transport:Transport;confirmed:(status:OwnPresenceStatus|undefined)=>void;leaseConfirmed?:()=>void;clock?:Scheduler};
 export function createPresenceConnectionReview(options:PresenceConnectionReviewOptions){
  const clock=options.clock??scheduler;let owner:OwnPresenceIdentity|undefined,handle:string|undefined,sequence=0,pendingActivity=false,request:AbortController|undefined,timer:unknown,generation=0,last:OwnPresenceStatus|undefined;
  const report=(v:OwnPresenceStatus|undefined)=>{if(v!==last){last=v;options.confirmed(v);}};
+ const notifyLease=()=>{try{options.leaseConfirmed?.();}catch{/* optional review observer cannot reset ordinary presence */}};
  const clearTimer=()=>{if(timer!==undefined){clock.clear(timer);timer=undefined;}};
- function reset(){generation++;request?.abort();request=undefined;clearTimer();owner=undefined;handle=undefined;sequence=0;pendingActivity=false;report(undefined);}
+ function reset(){generation++;request?.abort();request=undefined;clearTimer();owner=undefined;handle=undefined;sequence=0;pendingActivity=false;report(undefined);notifyLease();}
  // Close only while exact same verified account/session epoch still current.
  // Account switch or lost response relies on bounded server lease expiry; never
  // send old handle with a new cookie, never report Offline as a local guess.
@@ -40,13 +41,13 @@ export function createPresenceConnectionReview(options:PresenceConnectionReviewO
  async function pulse(g:number){
   if(g!==generation)return;if(!owner||!handle||!same(owner,options.identity())||request){reset();return;}
   const active={...owner},token=handle;if(sequence>=Number.MAX_SAFE_INTEGER){await stop();return;}const body:Pulse={handle:token,sequence:++sequence,activity:pendingActivity};pendingActivity=false;const controller=new AbortController();request=controller;
-  try{const raw=await options.transport(active,"heartbeat",body,controller.signal);if(g!==generation||!same(active,options.identity())){if(g===generation)reset();return;}const reply=parsePresenceConnectionReview(raw,active,"heartbeat");report(reply.status);schedule(g);}
+  try{const raw=await options.transport(active,"heartbeat",body,controller.signal);if(g!==generation||!same(active,options.identity())){if(g===generation)reset();return;}const reply=parsePresenceConnectionReview(raw,active,"heartbeat");report(reply.status);schedule(g);notifyLease();}
   catch{if(g===generation)reset();}finally{if(request===controller)request=undefined;}
  }
  async function start(){
   const candidate=options.identity();if(!validIdentity(candidate)){reset();return false;}const actual={...candidate};if(same(owner,actual)&&handle)return true;if(same(owner,actual)&&request)return false;
   const closing=stop(),startingGeneration=generation;await closing;if(startingGeneration!==generation)return false;const current=options.identity();if(!validIdentity(current)||!same(actual,current)){reset();return false;}owner={...current};const active={...current},g=++generation,controller=new AbortController();request=controller;
-  try{const raw=await options.transport(active,"connect",{},controller.signal);if(g!==generation||!same(active,options.identity())){if(g===generation)reset();return false;}const reply=parsePresenceConnectionReview(raw,active,"connect");handle=reply.handle;report(reply.status);schedule(g);return true;}
+  try{const raw=await options.transport(active,"connect",{},controller.signal);if(g!==generation||!same(active,options.identity())){if(g===generation)reset();return false;}const reply=parsePresenceConnectionReview(raw,active,"connect");handle=reply.handle;report(reply.status);schedule(g);notifyLease();return true;}
   catch{if(g===generation)reset();return false;}finally{if(request===controller)request=undefined;}
  }
  // Coarse pulse only from trusted Phara UI events; no key/pointer values or

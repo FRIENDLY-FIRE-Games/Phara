@@ -1,5 +1,6 @@
 import {parsePresenceReviewCapabilities} from "./presence-composition-review.js";
 import {createPresenceChromeReview} from "./presence-chrome-review.js";
+import {createWorkspaceAlertChrome} from "./workspace-alert-chrome.js";
 import {createPresenceAdminReview} from "./presence-admin-review.js";
 import {setupNativeTabWidthSettings} from "./native-tab-width-settings.js";
 import {setupAdminDiagnostics} from "./admin-diagnostics.js";
@@ -31,8 +32,10 @@ import {isLiveAdmissionBusy} from "./visual-board/live-client.js";
 import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
-import {createTaskPageCache,createFolderPageCache,createDocumentPageCache,createEditableDocumentPageCache,taskPageRoute,folderPageRoute,documentPageRoute,type ScopedPageExchange} from "./task-page-cache.js";
+import {createTaskPageCache,createFolderPageCache,createDocumentPageCache,createEditableDocumentPageCache,createDocumentVersionCache,versionPageRoute,taskPageRoute,folderPageRoute,documentPageRoute,type ScopedPageExchange} from "./task-page-cache.js";
 import { setupTaskNotifications } from "./task-notifications.js";
+import {setupWorkspaceQuietControl} from "./workspace-quiet-control.js";
+import {setupVirginEpochOperator} from "./quiet-virgin-epoch-operator.js";
 import {setupWorkspaceInboxPreference} from "./workspace-inbox-preference.js";
 import {setupNotificationBadgePreference} from "./notification-badge-preference.js";
 import {setupCallDeviceSettings} from "./call-device-settings.js";
@@ -59,7 +62,7 @@ let visualBoardReadEnabled=false,visualBoardCommentsEnabled=false,visualBoardLiv
 let verifiedSession = false, verifiedAdmin = false;
 let restoringWorkspace = false;
 let sessionEpoch = 0;
-const taskPageCache=createTaskPageCache(),folderPageCache=createFolderPageCache(),documentPageCache=createDocumentPageCache(),editableDocumentPageCache=createEditableDocumentPageCache();
+const taskPageCache=createTaskPageCache(),folderPageCache=createFolderPageCache(),documentPageCache=createDocumentPageCache(),editableDocumentPageCache=createEditableDocumentPageCache(),documentVersionCache=createDocumentVersionCache();
 const ranks=createRankClient(()=>verifiedSession&&confirmedAccount?{account:confirmedAccount,epoch:sessionEpoch}:undefined,()=>invalidateBoundSession());
 let booting = false;
 let bootRetryTimer = 0;
@@ -71,6 +74,7 @@ const totp = document.querySelector<HTMLFormElement>("#totp")!;
 const activation = document.querySelector<HTMLFormElement>("#activation")!;
 const account = document.querySelector<HTMLElement>("#account")!;
 const presenceChrome=createPresenceChromeReview(account),presenceAdmin=createPresenceAdminReview();let currentPresenceReview:unknown;
+const workspaceAlerts=createWorkspaceAlertChrome(account,presenceChrome,()=>verifiedSession&&confirmedAccount&&notificationServerScope&&!account.hidden&&currentPresenceReview?{accountId:confirmedAccount,serverScope:notificationServerScope,epoch:sessionEpoch}:undefined);
 const accountPanels=installLiveAccountPanels();
 const logout = document.querySelector<HTMLButtonElement>("#logout")!;
 const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account")!;
@@ -78,6 +82,11 @@ const domains = document.querySelector<HTMLFormElement>("#registration-domains")
 const domainsInput = domains.querySelector<HTMLTextAreaElement>("textarea")!;
 const sessionSettings = document.querySelector<HTMLFormElement>("#session-settings")!;
 const rememberDays = sessionSettings.querySelector<HTMLInputElement>("input[name=rememberDays]")!;
+const passwordPolicySettings = document.querySelector<HTMLFormElement>("#password-policy-settings")!;
+const passwordMinimum = passwordPolicySettings.querySelector<HTMLInputElement>("input[name=minimumLength]")!;
+const passwordPolicySubmit = passwordPolicySettings.querySelector<HTMLButtonElement>("button[type=submit]")!;
+const passwordPolicyWarning = document.querySelector<HTMLElement>("#password-policy-warning")!;
+const passwordPolicyStatus = document.querySelector<HTMLElement>("#password-policy-status")!;
 const invite = document.querySelector<HTMLFormElement>("#invite")!;
 const openRegistration = document.querySelector<HTMLButtonElement>("#open-registration")!;
 const resetRequest = document.querySelector<HTMLFormElement>("#password-reset-request")!;
@@ -153,8 +162,8 @@ function show(view: HTMLElement) {
   clientUpdates.setAccount(view === account ? confirmedAccount : undefined);
   taskNotifications.setSignedIn(view === account);
   if (view !== account) {
-presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;
-    sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();documentPageCache.clear();editableDocumentPageCache.clear();
+virginEpochOperator.clear();quietControl.clear();workspaceAlerts.clear();presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;
+    sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();documentPageCache.clear();editableDocumentPageCache.clear();documentVersionCache.clear();
     spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
     mountedRefresh.cancel();
     cancelSessionChecks();
@@ -203,11 +212,11 @@ class APIError extends Error {
 
 async function api<T>(route: string, body?: Record<string, unknown>, method = body === undefined ? "GET" : "POST", signal?:AbortSignal, scopedPage?:ScopedPageExchange<T>): Promise<T> {
   const sessionCheck = route === "session" || route === "/api/auth/session";
-  const publicRoute = sessionCheck || ["registration", "login", "totp", "activation", "activate", "register", "password-reset", "password-reset/complete", "totp-recovery/prepare", "totp-recovery/complete"].includes(route);
+  const publicRoute = sessionCheck || ["registration", "login", "totp", "activation", "activate", "register", "password-reset", "password-reset/complete", "password-policy", "totp-recovery/prepare", "totp-recovery/complete"].includes(route);
   const epoch = sessionEpoch;
   if (!publicRoute && !verifiedSession) throw new APIError(401,"auth",null);
-  if(scopedPage&&(method!=="GET"||body!==undefined||!(scopedPage.kind==="task"?taskPageRoute(route):scopedPage.kind==="folder"?folderPageRoute(route):(scopedPage.kind==="document"||scopedPage.kind==="editableDocument")&&documentPageRoute(route))))throw new Error("scoped-page-route");
-  const headers:Record<string,string>|undefined=scopedPage?{[scopedPage.kind==="task"?"X-Phara-Task-Page-Cache":scopedPage.kind==="folder"?"X-Phara-Folder-Page-Cache":scopedPage.kind==="editableDocument"?"X-Phara-Editable-Document-Page-Cache":"X-Phara-Document-Page-Cache"]:"1",...(scopedPage.tag?{"If-None-Match":scopedPage.tag}:{})}:body===undefined?undefined:{"Content-Type":"application/json"};
+  if(scopedPage&&(method!=="GET"||body!==undefined||!(scopedPage.kind==="task"?taskPageRoute(route):scopedPage.kind==="folder"?folderPageRoute(route):scopedPage.kind==="version"?versionPageRoute(route):(scopedPage.kind==="document"||scopedPage.kind==="editableDocument")&&documentPageRoute(route))))throw new Error("scoped-page-route");
+  const headers:Record<string,string>|undefined=scopedPage?{[scopedPage.kind==="task"?"X-Phara-Task-Page-Cache":scopedPage.kind==="folder"?"X-Phara-Folder-Page-Cache":scopedPage.kind==="editableDocument"?"X-Phara-Editable-Document-Page-Cache":scopedPage.kind==="version"?"X-Phara-Document-Version-Cache":"X-Phara-Document-Page-Cache"]:"1",...(scopedPage.tag?{"If-None-Match":scopedPage.tag}:{})}:body===undefined?undefined:{"Content-Type":"application/json"};
   const response = await fetch(route.startsWith("/") ? route : `/api/auth/${route}`, {
     method,
     headers: sessionCheck ? headers : nativeSessionHeaders(headers),
@@ -224,6 +233,7 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
   if(signal&&[403,404].includes(response.status))throw new APIError(response.status,"library-access",null);
   if(scopedPage&&response.status===304){
     if(!verifiedSession||epoch!==sessionEpoch)throw new APIError(401,"auth",null);
+    if(scopedPage.kind==="version"&&(response.headers.get("Cache-Control")!=="no-store"||response.body))throw Error("version-page-validator");
     return scopedPage.notModified(response.headers.get("ETag"));
   }
   const data = await response.json().catch(error => { if(response.ok) throw error; return {error:[401,403].includes(response.status)?"auth":"request-failed"}; });
@@ -235,8 +245,8 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
   // Known successful library writes invalidate any previously fetched list
   // for that space. External writers are still detected by the new live tag.
   const changedLibrary=method!=="GET"&&/^\/api\/spaces\/([1-9][0-9]*)\/(?:folders|documents|library\/tree)(?:\/|\?|$)/.exec(route);
-  if(changedLibrary){folderPageCache.forgetSpace(changedLibrary[1]);documentPageCache.forgetSpace(changedLibrary[1]);editableDocumentPageCache.forgetSpace(changedLibrary[1]);}
-  scopedPage?.full(response.headers.get("ETag"),data as T);
+  if(changedLibrary){folderPageCache.forgetSpace(changedLibrary[1]);documentPageCache.forgetSpace(changedLibrary[1]);editableDocumentPageCache.forgetSpace(changedLibrary[1]);documentVersionCache.forgetSpace(changedLibrary[1]);}
+  scopedPage?.full(scopedPage.kind==="version"&&response.headers.get("Cache-Control")!=="no-store"?null:response.headers.get("ETag"),data as T);
   return data as T;
 }
 
@@ -280,6 +290,18 @@ function documentPageRead<T>(route:string,signal?:AbortSignal,editable=false):Pr
   if(!a||!server||spaceView?.role!==role||!documentPageRoute(route)||!route.startsWith(`/api/spaces/${a.space}/documents/`))return api<T>(route,undefined,"GET",signal);
   const bound=JSON.stringify([a.accountId,a.origin,a.epoch,server]);
   return cache.read<T>(bound,route,()=>{
+    const now=spaceView&&mountedAuthority(spaceView);
+    return !signal?.aborted&&spaceView?.role===role&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
+  },exchange=>api<T>(route,undefined,"GET",signal,exchange));
+}
+
+// Only published saved-version previews. The ordinary endpoint still
+// verifies current ACL and records its read audit for every conditional GET.
+function documentVersionRead<T>(route:string,signal?:AbortSignal):Promise<T>{
+  const a=spaceView&&mountedAuthority(spaceView),server=notificationServerScope,role=spaceView?.role;
+  if(!a||!server||role!=="reader"&&role!=="editor"||!versionPageRoute(route)||!route.startsWith(`/api/spaces/${a.space}/documents/`))return api<T>(route,undefined,"GET",signal);
+  const bound=JSON.stringify([a.accountId,a.origin,a.epoch,server,role]);
+  return documentVersionCache.read<T>(bound,route,()=>{
     const now=spaceView&&mountedAuthority(spaceView);
     return !signal?.aborted&&spaceView?.role===role&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
   },exchange=>api<T>(route,undefined,"GET",signal,exchange));
@@ -329,7 +351,7 @@ const workspace = setupWorkspaceView(view => {
   if (view === "profile") {profileIdentity.open();void profileDetails.open();} else profileDetails.clear();
   if (view === "appearance") settingsPages.openAppearance();else settingsPages.cancelAppearanceTransfer();
   if (view === "system-console") settingsPages.openConsole();else settingsPages.closeConsole();
-presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,view==="system-console");
+presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,view==="system-console");virginEpochOperator.setVisible();
   const warmTaskAuthority=view==="tasks"&&!restoringWorkspace&&spaceView?.loaded?mountedAuthority(spaceView):undefined;
   tasks.setActive(view === "tasks",warmTaskAuthority);
   taskNotifications.setActive(view === "notifications");
@@ -395,7 +417,7 @@ function navigationCacheTarget(){
  return {scope:{accountId:confirmedAccount,origin:location.origin,epoch:sessionEpoch},current:authority?Number(authority.space):undefined};
 }
 const navigationCacheSettings=setupNavigationCacheSettings(accountPanels.cache,{count:()=>{const target=navigationCacheTarget();return target&&spaceViewMemory.inactiveCount(target.scope,target.current);},clearInactive:()=>{const target=navigationCacheTarget();return target&&spaceViewMemory.clearInactive(target.scope,target.current);}});
-const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="cache")navigationCacheSettings.clear();if(panel==="appearance")panelLayoutReset.cancelTransfer();if(panel==="profile")profileDetails.clear();if(panel==="security"){cliApproval.pause();currentSessionSettings.clear();}if(panel==="voice")voicePreferences.cancelExclusionReset();},onClose:()=>{cliApproval.pause();profileDetails.clear();if(account.dataset.activeView==="profile"&&verifiedSession)void profileDetails.open();currentSessionSettings.clear();voicePreferences.cancelExclusionReset();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();navigationCacheSettings.clear();},onSelect:panel=>{if(panel!=="cache")navigationCacheSettings.clear();if(panel!=="profile")profileDetails.clear();if(panel!=="voice")voicePreferences.cancelExclusionReset();if(panel!=="security"){cliApproval.pause();personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance"){settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();}if(panel==="profile"){profileIdentity.open();void profileDetails.open();}else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();badgePreference.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else if(panel==="cache")navigationCacheSettings.open();else {personalCLI.open();currentSessionSettings.open();cliApproval.focusIfPending();}}});
+const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="cache")navigationCacheSettings.clear();if(panel==="appearance")panelLayoutReset.cancelTransfer();if(panel==="profile")profileDetails.clear();if(panel==="security"){cliApproval.pause();currentSessionSettings.clear();}if(panel==="voice"){voicePreferences.cancelExclusionReset();quietControl.pause();}},onClose:()=>{cliApproval.pause();profileDetails.clear();if(account.dataset.activeView==="profile"&&verifiedSession)void profileDetails.open();currentSessionSettings.clear();voicePreferences.cancelExclusionReset();quietControl.pause();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();navigationCacheSettings.clear();},onSelect:panel=>{if(panel!=="cache")navigationCacheSettings.clear();if(panel!=="profile")profileDetails.clear();if(panel!=="voice"){voicePreferences.cancelExclusionReset();quietControl.pause();}if(panel!=="security"){cliApproval.pause();personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance"){settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();}if(panel==="profile"){profileIdentity.open();void profileDetails.open();}else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();badgePreference.open();quietControl.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else if(panel==="cache")navigationCacheSettings.open();else {personalCLI.open();currentSessionSettings.open();cliApproval.focusIfPending();}}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
 const panelLayoutActor=()=>verifiedSession&&!account.hidden&&account.dataset.activeView!=="launcher"&&account.dataset.activeView!=="system-console"?confirmedAccount:undefined;
@@ -404,11 +426,13 @@ const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace
 const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current),
   (space, doc, current) => openDocumentNotification(account.dataset.activeView as View, space, doc, current), () => nativeShell.refreshUnread());
 const inboxPreference=setupWorkspaceInboxPreference(accountPanels.voice,taskNotifications.setDefaultUnreadOnly);
+const virginEpochOperator=setupVirginEpochOperator(document.querySelector<HTMLElement>("#console-sessions")!,()=>verifiedSession&&verifiedAdmin&&confirmedAccount&&notificationServerScope&&!account.hidden?{accountId:confirmedAccount,serverScope:notificationServerScope,epoch:sessionEpoch}:undefined,()=>account.dataset.activeView==="system-console"&&!document.querySelector<HTMLElement>("#console-sessions")!.hidden);
+const quietControl=setupWorkspaceQuietControl(accountPanels.voice,()=>verifiedSession&&confirmedAccount&&notificationServerScope&&!account.hidden?{accountId:confirmedAccount,serverScope:notificationServerScope,epoch:sessionEpoch}:undefined);
 const badgePreference=setupNotificationBadgePreference(accountPanels.voice,taskNotifications.setBadgeVisibility);
 const library = new Library(api, () => workspace.open("documents", true), id => {
   workspace.open("tasks", true);
   tasks.showCard(id);
-}, () => tasksEnabled,folderPageRead,documentPageRead);
+}, () => tasksEnabled,folderPageRead,documentPageRead,documentVersionRead);
 const clearDocumentSearch = setupDocumentSearch(api, (space, task) => openTaskFromView("search", space, task), () => tasksEnabled);
 const cliAccess = setupCLIAccess(api);
 const serverAudit=setupAdminAudit(async<T>(route:string)=>{
@@ -475,7 +499,7 @@ async function revalidateSession() {
   boardRead.pause(); // private Board pixels wait for fresh session/workspace proof
   const expected = confirmedAccount, epoch = sessionEpoch, state=spaceView;
   try {
-    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown;serverScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown;visualBoardConnectorReanchorEnabled?:unknown;visualBoardChildCreateEnabled?:unknown;visualBoardLeafReparentEnabled?:unknown;visualBoardLeafGroupEnabled?:unknown;visualBoardLeafUngroupEnabled?:unknown;visualBoardLeafInverseEnabled?:unknown;presenceReview?:unknown;visualBoardHistoryEnabled?:unknown}>("session",undefined,"GET",controller.signal);
+    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown;serverScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown;visualBoardConnectorReanchorEnabled?:unknown;visualBoardChildCreateEnabled?:unknown;visualBoardLeafReparentEnabled?:unknown;visualBoardLeafGroupEnabled?:unknown;visualBoardLeafUngroupEnabled?:unknown;visualBoardLeafInverseEnabled?:unknown;presenceReview?:unknown;workspaceAlertReview?:unknown;workspaceQuietControl?:unknown;virginEpochOperator?:unknown;visualBoardHistoryEnabled?:unknown}>("session",undefined,"GET",controller.signal);
     if (controller.signal.aborted||epoch !== sessionEpoch || account.hidden) return;
     if(verifiedProfileDetailsScope(session.profileDetailsScope)!==profileDetailsScope||verifiedProfileDetailsScope(session.serverScope)!==notificationServerScope){profileDetails.clear();show(login);window.location.reload();return;}
     if((session.visualBoardReadEnabled===true)!==visualBoardReadEnabled||(session.visualBoardCommentsEnabled===true)!==visualBoardCommentsEnabled||(session.visualBoardLiveEnabled===true)!==visualBoardLiveEnabled||(session.visualBoardRootCreateEnabled===true)!==visualBoardRootCreateEnabled||(session.visualBoardRootLabelEnabled===true)!==visualBoardRootLabelEnabled||(session.visualBoardRootDeleteEnabled===true)!==visualBoardRootDeleteEnabled||(session.visualBoardConnectorCreateEnabled===true)!==visualBoardConnectorCreateEnabled||(session.visualBoardConnectorMutationEnabled===true)!==visualBoardConnectorMutationEnabled||(session.visualBoardConnectorReanchorEnabled===true)!==visualBoardConnectorReanchorEnabled||(session.visualBoardChildCreateEnabled===true)!==visualBoardChildCreateEnabled||(session.visualBoardLeafReparentEnabled===true)!==visualBoardLeafReparentEnabled||(session.visualBoardLeafGroupEnabled===true)!==visualBoardLeafGroupEnabled||(session.visualBoardLeafUngroupEnabled===true)!==visualBoardLeafUngroupEnabled||(session.visualBoardLeafInverseEnabled===true)!==visualBoardLeafInverseEnabled||(session.visualBoardHistoryEnabled===true)!==visualBoardHistoryEnabled){boardRead.clear();visualBoardReadEnabled=session.visualBoardReadEnabled===true;visualBoardCommentsEnabled=session.visualBoardCommentsEnabled===true;visualBoardLiveEnabled=session.visualBoardLiveEnabled===true;visualBoardRootCreateEnabled=session.visualBoardRootCreateEnabled===true;visualBoardRootLabelEnabled=session.visualBoardRootLabelEnabled===true;visualBoardRootDeleteEnabled=session.visualBoardRootDeleteEnabled===true;visualBoardConnectorCreateEnabled=session.visualBoardConnectorCreateEnabled===true;visualBoardConnectorMutationEnabled=session.visualBoardConnectorMutationEnabled===true;visualBoardConnectorReanchorEnabled=session.visualBoardConnectorReanchorEnabled===true;visualBoardChildCreateEnabled=session.visualBoardChildCreateEnabled===true;visualBoardLeafReparentEnabled=session.visualBoardLeafReparentEnabled===true;visualBoardLeafGroupEnabled=session.visualBoardLeafGroupEnabled===true;visualBoardLeafUngroupEnabled=session.visualBoardLeafUngroupEnabled===true;visualBoardLeafInverseEnabled=session.visualBoardLeafInverseEnabled===true;visualBoardHistoryEnabled=session.visualBoardHistoryEnabled===true;}
@@ -491,11 +515,11 @@ async function revalidateSession() {
     }
     nativeTabWidth.show(expected);
     if(!visualBoardReadEnabled)workspace.setBoardAvailable(false);
-currentPresenceReview=notificationServerScope&&parsePresenceReviewCapabilities(session.presenceReview,notificationServerScope)?session.presenceReview:undefined;presenceChrome.sync(currentPresenceReview,{accountId:confirmedAccount,epoch:sessionEpoch,serverScope:notificationServerScope});presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,account.dataset.activeView==="system-console");
+currentPresenceReview=notificationServerScope&&parsePresenceReviewCapabilities(session.presenceReview,notificationServerScope)?session.presenceReview:undefined;presenceChrome.sync(currentPresenceReview,{accountId:confirmedAccount,epoch:sessionEpoch,serverScope:notificationServerScope});void workspaceAlerts.sync(session.workspaceAlertReview);quietControl.sync(session.workspaceQuietControl);virginEpochOperator.sync(session.virginEpochOperator);presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,account.dataset.activeView==="system-console");
     if(state&&spaceView===state&&!sessionChecks.pending(controller))void refreshMountedSpace(state);
   } catch (error) {
     if (error instanceof APIError && [401,403].includes(error.status) && epoch === sessionEpoch && !account.hidden) invalidateConfirmedSession();
-    if(epoch===sessionEpoch){presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;}
+    if(epoch===sessionEpoch){virginEpochOperator.clear();quietControl.clear();workspaceAlerts.clear();presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;}
 // Transport failures are not proof of revocation; retry on reconnect/focus.
   } finally { if(sessionChecks.finish(controller)&&epoch===sessionEpoch&&verifiedSession&&!account.hidden)void revalidateSession(); }
 }
@@ -536,13 +560,13 @@ function rememberCurrentSpaceView() {
   displayedSpaceView={authority,view};rememberSpaceLocation(authority,view);
 }
 function forgetSpaceView(id:string) {
-  taskPageCache.forgetSpace(id);folderPageCache.forgetSpace(id);documentPageCache.forgetSpace(id);editableDocumentPageCache.forgetSpace(id);
+  taskPageCache.forgetSpace(id);folderPageCache.forgetSpace(id);documentPageCache.forgetSpace(id);editableDocumentPageCache.forgetSpace(id);documentVersionCache.forgetSpace(id);
   if(confirmedAccount)spaceViewMemory.forget({accountId:confirmedAccount,origin:location.origin,epoch:sessionEpoch},Number(id));
   if(displayedSpaceView?.authority.space===id)displayedSpaceView=undefined;
   if(pendingSpaceDocumentRestore?.space===id)pendingSpaceDocumentRestore=undefined;
 }
 function pruneSpaceViews(spaces:readonly Space[]) {
-  const authorized=new Set(spaces.filter(s=>s.role==="reader"||s.role==="editor").map(s=>String(s.id)));taskPageCache.prune(authorized);folderPageCache.prune(authorized);documentPageCache.prune(authorized);editableDocumentPageCache.prune(new Set(spaces.filter(s=>s.role==="editor").map(s=>String(s.id))));
+  const authorized=new Set(spaces.filter(s=>s.role==="reader"||s.role==="editor").map(s=>String(s.id)));taskPageCache.prune(authorized);folderPageCache.prune(authorized);documentPageCache.prune(authorized);documentVersionCache.prune(authorized);editableDocumentPageCache.prune(new Set(spaces.filter(s=>s.role==="editor").map(s=>String(s.id))));
   if(verifiedSession&&confirmedAccount)spaceViewMemory.prune({accountId:confirmedAccount,origin:location.origin,epoch:sessionEpoch},spaces);
 }
 function rememberWorkspace() {
@@ -574,8 +598,8 @@ function rememberWorkspace() {
 window.addEventListener("focus", () => void revalidateSession());
 window.addEventListener("online", () => { if (!bootShell.hidden) void start(); else void revalidateSession(); });
 window.addEventListener("pagehide", event => {
-  taskPageCache.clear();folderPageCache.clear();documentPageCache.clear();editableDocumentPageCache.clear();
-presenceChrome.clear(true);presenceAdmin.clear(true);currentPresenceReview=undefined;
+  taskPageCache.clear();folderPageCache.clear();documentPageCache.clear();editableDocumentPageCache.clear();documentVersionCache.clear();
+virginEpochOperator.clear();quietControl.clear();workspaceAlerts.clear();presenceChrome.clear(true);presenceAdmin.clear(true);currentPresenceReview=undefined;
   profileDetails.clear();navigationCacheSettings.clear();mountedRefresh.cancel();cancelSessionChecks();rememberWorkspace();spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
   // BFCache retains a live DOM. Never flash the prior user's private view on
   // a back/forward navigation before the cookie is validated again.
@@ -587,11 +611,38 @@ window.setInterval(() => { if (!document.hidden) { rememberWorkspace(); } }, 150
 window.setInterval(() => { if (!document.hidden) void revalidateSession(); }, 60000);
 document.querySelector<HTMLButtonElement>("#boot-retry-button")!.addEventListener("click", () => void start());
 
+function validPasswordMinimum(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 8 && value <= 256;
+}
+
+function passwordPolicyHint(minimum: number) {
+  const hint = `Минимальная длина: ${minimum} символов. Максимум — 1024 байта.`;
+  document.querySelectorAll<HTMLElement>("[data-password-policy-hint]").forEach(node => node.textContent = hint);
+}
+
+async function refreshPasswordPolicyHint() {
+  document.querySelectorAll<HTMLElement>("[data-password-policy-hint]").forEach(node => node.textContent = "Требования к длине пароля задаёт администратор.");
+  try {
+    const policy = await api<{minimumLength:number}>("password-policy");
+    if (validPasswordMinimum(policy.minimumLength)) passwordPolicyHint(policy.minimumLength);
+  } catch { /* The server always validates against current policy. */ }
+}
+
 function showError(error: unknown, fallback: string) {
+  if (error instanceof APIError && error.code === "password") {
+    const minimum = (error.payload as {minimumLength?:unknown}|null)?.minimumLength;
+    if (validPasswordMinimum(minimum)) {
+      passwordPolicyHint(minimum);
+      message.textContent = `Выберите пароль длиной не менее ${minimum} символов и не длиннее 1024 байт.`;
+      return;
+    }
+  }
   if (error instanceof APIError) {
     const text: Record<string, string> = {
       activation: "Ссылка недействительна или больше не действует. Запросите новое письмо у оператора.",
-      password: "Выберите пароль не короче 15 символов и не длиннее 1024 байт.",
+      password: "Пароль не соответствует требованиям сервера.",
+      "password-minimum": "Укажите целое число от 8 до 256.",
+      "password-policy-unavailable": "Настройка требований пока недоступна на сервере.",
       totp: "Код не подошёл. Проверьте настройку аутентификатора.",
       rate: "Слишком много одновременных попыток. Повторите немного позже.",
       origin: "Откройте Phara по настроенному адресу сервиса.",
@@ -641,10 +692,10 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 }
 
 async function loadAccount() {
-  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;serverScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown;visualBoardConnectorReanchorEnabled?:unknown;visualBoardChildCreateEnabled?:unknown;visualBoardLeafReparentEnabled?:unknown;visualBoardLeafGroupEnabled?:unknown;visualBoardLeafUngroupEnabled?:unknown;visualBoardLeafInverseEnabled?:unknown;presenceReview?:unknown;visualBoardHistoryEnabled?:unknown }>("session");
+  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;serverScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown;visualBoardConnectorReanchorEnabled?:unknown;visualBoardChildCreateEnabled?:unknown;visualBoardLeafReparentEnabled?:unknown;visualBoardLeafGroupEnabled?:unknown;visualBoardLeafUngroupEnabled?:unknown;visualBoardLeafInverseEnabled?:unknown;presenceReview?:unknown;workspaceAlertReview?:unknown;workspaceQuietControl?:unknown;virginEpochOperator?:unknown;visualBoardHistoryEnabled?:unknown }>("session");
   if (recoveryToken || activationToken) return;
-presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;
-sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();documentPageCache.clear();editableDocumentPageCache.clear();
+virginEpochOperator.clear();quietControl.clear();workspaceAlerts.clear();presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;
+sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();documentPageCache.clear();editableDocumentPageCache.clear();documentVersionCache.clear();
   mountedRefresh.cancel();cancelSessionChecks();
   serviceLauncher.clear();
   verifiedSession = true; verifiedAdmin = serverConsoleAllowed(session);
@@ -686,7 +737,7 @@ sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();docum
   workspace.setAdmin(verifiedAdmin);
   if(consoleEntry&&!verifiedAdmin){const url=new URL(location.href);writeServiceRoute(url,"launcher");history.replaceState(null,"",url);nativeShell.setService("launcher");}
   show(account);
-currentPresenceReview=notificationServerScope&&parsePresenceReviewCapabilities(session.presenceReview,notificationServerScope)?session.presenceReview:undefined;presenceChrome.sync(currentPresenceReview,{accountId:confirmedAccount,epoch:sessionEpoch,serverScope:notificationServerScope});presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,account.dataset.activeView==="system-console");
+currentPresenceReview=notificationServerScope&&parsePresenceReviewCapabilities(session.presenceReview,notificationServerScope)?session.presenceReview:undefined;presenceChrome.sync(currentPresenceReview,{accountId:confirmedAccount,epoch:sessionEpoch,serverScope:notificationServerScope});void workspaceAlerts.sync(session.workspaceAlertReview);quietControl.sync(session.workspaceQuietControl);virginEpochOperator.sync(session.virginEpochOperator);presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,account.dataset.activeView==="system-console");
 cliAccess.showAccount(session.admin);
   const explicitCLI=cliApproval.sync();
   if (documentLocation()) workspace.open("documents");
@@ -705,6 +756,7 @@ cliAccess.showAccount(session.admin);
   if (verifiedAdmin) {
     void loadDomains();
     void loadSessionSettings();
+    void loadPasswordPolicySettings();
   }
   const spaces: SpaceView = { ...session, request: 0 };
   spaceView = spaces;
@@ -1128,6 +1180,51 @@ async function loadSessionSettings() {
   }
 }
 
+function updatePasswordPolicyWarning() {
+  passwordPolicyWarning.hidden = !validPasswordMinimum(passwordMinimum.valueAsNumber) || passwordMinimum.valueAsNumber >= 15;
+}
+passwordMinimum.addEventListener("input", updatePasswordPolicyWarning);
+
+function setPasswordPolicyForm(result: {minimumLength:number; configurable:boolean}) {
+  if (!validPasswordMinimum(result.minimumLength)) throw new Error("password-policy");
+  passwordMinimum.value = String(result.minimumLength);
+  passwordMinimum.disabled = passwordPolicySubmit.disabled = !result.configurable;
+  passwordPolicyStatus.textContent = result.configurable ? "" : "Настройка пока недоступна: требуется обновление сервера.";
+  updatePasswordPolicyWarning();
+}
+
+async function loadPasswordPolicySettings() {
+  passwordMinimum.disabled = passwordPolicySubmit.disabled = true;
+  passwordMinimum.value = "";
+  passwordPolicyStatus.textContent = "";
+  updatePasswordPolicyWarning();
+  try {
+    setPasswordPolicyForm(await api<{minimumLength:number;configurable:boolean}>("admin/password-policy"));
+  } catch {
+    passwordPolicyStatus.textContent = "Не удалось загрузить требования к паролю.";
+  }
+}
+
+passwordPolicySettings.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (passwordPolicySubmit.disabled || passwordMinimum.disabled || !verifiedAdmin) return;
+  const epoch = sessionEpoch, minimumLength = passwordMinimum.valueAsNumber;
+  if (!validPasswordMinimum(minimumLength)) return;
+  passwordPolicySubmit.disabled = passwordMinimum.disabled = true;
+  try {
+    setPasswordPolicyForm(await api<{minimumLength:number;configurable:boolean}>("admin/password-policy", {minimumLength}, "PUT"));
+    passwordPolicyStatus.textContent = "Требования к паролю сохранены.";
+  } catch (error) {
+    if (epoch !== sessionEpoch) return;
+    if (error instanceof APIError && [401,403,409].includes(error.status)) {
+      passwordPolicyStatus.textContent = "Изменение требований к паролю недоступно.";
+      return;
+    }
+    passwordPolicyStatus.textContent = "Не удалось сохранить требования к паролю.";
+    passwordPolicySubmit.disabled = passwordMinimum.disabled = false;
+  }
+});
+
 async function loadDomains() {
   const submit = domains.querySelector<HTMLButtonElement>("button[type=submit]")!;
   submit.disabled = true;
@@ -1292,6 +1389,7 @@ function beginRecovery(kind: "password-recovery" | "totp-recovery", token: strin
   recoveryToken = token;
   message.textContent = "";
   show(kind === "password-recovery" ? passwordRecovery : totpRecovery);
+  if (kind === "password-recovery") void refreshPasswordPolicyHint();
 }
 
 nativeAccountLink.addEventListener("submit", event => {
@@ -1333,6 +1431,7 @@ async function start() {
       document.querySelector<HTMLElement>("#activation-totp")!.hidden = !activationRequiresTOTP;
       activation.querySelector<HTMLInputElement>("input[name=code]")!.required = activationRequiresTOTP;
       show(activation);
+      void refreshPasswordPolicyHint();
     } catch (error) {
       if (token !== activationToken) return;
       activationToken = "";

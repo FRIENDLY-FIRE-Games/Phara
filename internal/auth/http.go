@@ -34,12 +34,18 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+ownCurrentSessionRoute, s.ownCurrentSessionMetadata)
 	s.registerProfiles(mux)
 	s.registerOrdinaryPresence(mux)
+	s.registerOrdinaryWorkspaceAlerts(mux)
+	s.registerOrdinaryWorkspaceQuietControl(mux)
+	s.registerOrdinaryVirginEpochOperator(mux)
 	if s.profileDetailsEnabled {
 		s.registerProfileDetails(mux)
 	}
 	s.registerPlatformRegistry(mux)
 	s.registerEmojiPicker(mux)
 	mux.HandleFunc("GET /api/auth/admin/session-settings", s.getSessionSettings)
+	mux.HandleFunc("GET /api/auth/password-policy", s.getPublicPasswordPolicy)
+	mux.HandleFunc("GET /api/auth/admin/password-policy", s.getAdminPasswordPolicy)
+	mux.HandleFunc("PUT /api/auth/admin/password-policy", s.sameOrigin(s.setPasswordPolicy))
 	mux.HandleFunc("GET /api/auth/admin/overview", s.adminOverview)
 	mux.HandleFunc("GET /api/auth/admin/audit", s.adminAudit)
 	mux.HandleFunc("GET /api/auth/admin/users", s.adminUsers)
@@ -193,6 +199,7 @@ func (s *Service) activate(w http.ResponseWriter, r *http.Request) {
 	defer func() { <-s.passwordSlots }()
 	ctx, now := r.Context(), s.now()
 	outcome := "activation"
+	minimum := defaultPasswordMinimum
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var id int64
 		var email string
@@ -219,7 +226,12 @@ func (s *Service) activate(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}
 		}
-		password, err := newPassword(input.Password)
+		policy, err := readPasswordPolicy(ctx, tx, true)
+		if err != nil {
+			return err
+		}
+		minimum = policy.MinimumLength
+		password, err := newPasswordWithMinimum(input.Password, minimum)
 		if err != nil {
 			outcome = "password"
 			return nil
@@ -234,6 +246,10 @@ func (s *Service) activate(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		internalError(w, err)
+		return
+	}
+	if outcome == "password" {
+		writePasswordPolicyError(w, minimum)
 		return
 	}
 	if outcome != "" {
@@ -474,6 +490,7 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 			profileDetailsScope = serverScope
 		}
 		leaf := ordinaryBoardLeafFeatures(s.visualBoardLiveHandler != nil)
+		alertCap := s.currentOrdinaryWorkspaceAlertCapability(r, account.ID)
 		respond(w, http.StatusOK, struct {
 			browserSession
 			TasksEnabled                 bool            `json:"tasksEnabled"`
@@ -497,7 +514,10 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 			VisualBoardLeafInverseEnabled bool `json:"visualBoardLeafInverseEnabled,omitempty"`
 			VisualBoardHistoryEnabled bool `json:"visualBoardHistoryEnabled,omitempty"`
 			PresenceReview *presenceReviewCapability `json:"presenceReview,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, serverScope, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, leaf.ChildCreate, leaf.Reparent, leaf.Group, leaf.Ungroup, leaf.Inverse, s.visualBoardReadEnabled, s.currentOrdinaryPresenceCapability(r, account.ID)})
+			WorkspaceAlertReview *ordinaryWorkspaceAlertCapability `json:"workspaceAlertReview,omitempty"`
+			WorkspaceQuietControl *ordinaryWorkspaceQuietCapability `json:"workspaceQuietControl,omitempty"`
+			VirginEpochOperator *virginEpochCapability `json:"virginEpochOperator,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity, serverScope, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, leaf.ChildCreate, leaf.Reparent, leaf.Group, leaf.Ungroup, leaf.Inverse, s.visualBoardReadEnabled, s.currentOrdinaryPresenceCapability(r, account.ID), alertCap, s.currentWorkspaceQuietCapability(alertCap), s.currentVirginEpochCapability(r,account)})
 	}
 }
 
