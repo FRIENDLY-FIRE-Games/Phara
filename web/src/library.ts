@@ -129,6 +129,7 @@ export class Library {
     private readonly tasksEnabled: () => boolean,
     private readonly readFolderPage: <T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal),
     private readonly readDocumentPage: <T>(route:string,signal?:AbortSignal,editable?:boolean)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal),
+    private readonly readDocumentVersion: <T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal),
   ) {
     this.history = new DocumentHistory(api,
       () => {
@@ -142,7 +143,7 @@ export class Library {
         return this.documentPath(doc);
       },
       () => this.current?.collaboration?.clientId,
-      (restore, source) => this.applyRestoration(restore, source));
+      (restore, source) => this.applyRestoration(restore, source),this.readDocumentVersion);
     this.recovery = new DocumentRecovery(() => this.current?.editor, value => {
       title.value = value;
       title.dispatchEvent(new Event("input"));

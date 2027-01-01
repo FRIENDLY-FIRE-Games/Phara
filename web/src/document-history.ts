@@ -27,6 +27,7 @@ type HistoryState = {
   selected?: number;
   editor?: Editor;
   previewRequest: number;
+  previewAbort?:AbortController;
   restoring: boolean;
 };
 
@@ -51,6 +52,7 @@ export class DocumentHistory {
     path: () => string | undefined,
     private readonly client: () => string | undefined,
     private readonly apply: (restore: () => Promise<DocumentDetails>, source: number) => Promise<boolean>,
+    private readonly readVersion:<T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal),
   ) {
     openButton.addEventListener("click", () => {
       const documentPath = path();
@@ -152,9 +154,10 @@ export class DocumentHistory {
     this.clearPreview(state);
     const request = state.previewRequest;
     state.selected = version;
+    const abort=new AbortController();state.previewAbort=abort;
     status.textContent = "Загружаем версию…";
     try {
-      const detail = await this.api<VersionEntry & { body: JSONContent }>(`${state.path}/versions/${version}`);
+      const detail = await this.readVersion<VersionEntry & { body: JSONContent }>(`${state.path}/versions/${version}`,abort.signal);
       if (this.state !== state || state.previewRequest !== request) return;
       state.editor = new Editor({
         element: content,
@@ -176,6 +179,7 @@ export class DocumentHistory {
   }
 
   private clearPreview(state: HistoryState) {
+    state.previewAbort?.abort();state.previewAbort=undefined;
     state.previewRequest++;
     state.editor?.destroy();
     state.editor = undefined;

@@ -62,6 +62,17 @@ func eligibleEditableDocument(r *http.Request, role string, page documentDetail)
 	return page.Draft.Revision > 0 && page.Draft.BaseVersion == page.Version
 }
 
+// Already-published version body only, after current authorization and read
+// audit. Never treat a client validator as an entitlement or cache a query.
+func respondAuthorizedDocumentVersion(w http.ResponseWriter, r *http.Request, accountID, spaceID, documentID, version int64, role string, page any) {
+	expected := fmt.Sprintf("/api/spaces/%d/documents/%d/versions/%d", spaceID, documentID, version)
+	if documentID < 1 || version < 1 || r.URL.EscapedPath() != expected || r.URL.RawQuery != "" {
+		respond(w, http.StatusOK, page)
+		return
+	}
+	respondAuthorizedScopedPage(w, r, accountID, spaceID, role, page, "X-Phara-Document-Version-Cache", "phara-document-version-v1")
+}
+
 // Only the fixed authorized page handlers above may use this writer.
 func respondAuthorizedScopedPage(w http.ResponseWriter, r *http.Request, accountID, spaceID int64, role string, page any, header, namespace string) {
 	if r.Method != http.MethodGet || len(r.Header.Values(header)) != 1 || r.Header.Get(header) != "1" || accountID < 1 || spaceID < 1 || role != "reader" && role != "editor" {

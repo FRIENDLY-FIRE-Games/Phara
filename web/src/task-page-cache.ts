@@ -3,7 +3,7 @@ import {validFolderContents} from "./library-list.js";
 // Live renderer memory only. A detached task page is never a display grant:
 // an exact new authenticated conditional GET must return its own validator.
 export type ScopedPageExchange<T> = {
-  kind:"task"|"folder"|"document"|"editableDocument";
+  kind:"task"|"folder"|"document"|"editableDocument"|"version";
   tag?: string;
   notModified(tag: string | null): T;
   full(tag: string | null, data: T): void;
@@ -11,10 +11,13 @@ export type ScopedPageExchange<T> = {
 const taskTag = /^"phara-task-page-v1-[0-9a-f]{64}"$/;
 const folderTag = /^"phara-folder-page-v1-[0-9a-f]{64}"$/;
 const documentTag = /^"phara-document-page-v1-[0-9a-f]{64}"$/;
+const versionTag = /^"phara-document-version-v1-[0-9a-f]{64}"$/;
 const editableDocumentTag = /^"phara-editable-document-page-v1-[0-9a-f]{64}"$/;
 const taskRoute = /^\/api\/spaces\/([1-9][0-9]*)\/tasks\?[^#\s]+$/;
 const folderRoute = /^\/api\/spaces\/([1-9][0-9]*)\/library(?:\?folder=([1-9][0-9]*))?$/;
 const documentRoute = /^\/api\/spaces\/([1-9][0-9]*)\/documents\/([1-9][0-9]*)$/;
+const versionRoute = /^\/api\/spaces\/([1-9][0-9]*)\/documents\/([1-9][0-9]*)\/versions\/([1-9][0-9]*)$/;
+export const versionPageRoute = (route:string) => route.length<=160&&versionRoute.test(route);
 export const taskPageRoute = (route: string) => route.length <= 8192 && taskRoute.test(route);
 export const folderPageRoute = (route:string) => route.length<=128&&folderRoute.test(route);
 export const documentPageRoute = (route:string) => route.length<=128&&documentRoute.test(route);
@@ -41,9 +44,21 @@ export function createTaskPageCache(){return createScopedPageCache("task");}
 export function createFolderPageCache(){return createScopedPageCache("folder");}
 export function createDocumentPageCache(){return createScopedPageCache("document");}
 export function createEditableDocumentPageCache(){return createScopedPageCache("editableDocument");}
-function createScopedPageCache(kind:"task"|"folder"|"document"|"editableDocument") {
-  const routePattern=kind==="task"?taskRoute:kind==="folder"?folderRoute:documentRoute,tagPattern=kind==="task"?taskTag:kind==="folder"?folderTag:kind==="editableDocument"?editableDocumentTag:documentTag;
-  const validRoute=kind==="task"?taskPageRoute:kind==="folder"?folderPageRoute:documentPageRoute;
+export function createDocumentVersionCache(){return createScopedPageCache("version");}
+function validSavedVersion(value:unknown,expected:number){
+  if(!value||typeof value!=="object"||Array.isArray(value))return false;
+  const v=value as Record<string,unknown>,positive=(x:unknown)=>typeof x==="number"&&Number.isSafeInteger(x)&&x>0;
+  if(!positive(expected)||v.version!==expected||typeof v.title!=="string"||typeof v.author!=="string"||typeof v.publishedAt!=="string"||!Number.isFinite(Date.parse(v.publishedAt))||!v.body||typeof v.body!=="object"||Array.isArray(v.body)||(v.body as {type?:unknown}).type!=="doc")return false;
+  if(v.restoredFrom!==undefined&&!positive(v.restoredFrom)||v.agentJobId!==undefined&&!positive(v.agentJobId))return false;
+  if(v.authorPerson!==null&&v.authorPerson!==undefined){
+    const p=v.authorPerson as Record<string,unknown>;
+    if(typeof p!=="object"||Array.isArray(p)||!positive(p.id)||typeof p.displayName!=="string"||typeof p.handle!=="string"||typeof p.avatarRevision!=="number"||!Number.isSafeInteger(p.avatarRevision)||p.avatarRevision<0||p.avatarUrl!==undefined&&typeof p.avatarUrl!=="string"||Object.keys(p).some(k=>!["id","displayName","handle","avatarRevision","avatarUrl"].includes(k)))return false;
+  }
+  return !Object.keys(v).some(k=>!["version","title","author","authorPerson","publishedAt","restoredFrom","agentJobId","body"].includes(k));
+}
+function createScopedPageCache(kind:"task"|"folder"|"document"|"editableDocument"|"version") {
+  const routePattern=kind==="task"?taskRoute:kind==="folder"?folderRoute:kind==="version"?versionRoute:documentRoute,tagPattern=kind==="task"?taskTag:kind==="folder"?folderTag:kind==="editableDocument"?editableDocumentTag:kind==="version"?versionTag:documentTag;
+  const validRoute=kind==="task"?taskPageRoute:kind==="folder"?folderPageRoute:kind==="version"?versionPageRoute:documentPageRoute;
   let scope: string | undefined, bytes = 0;
   const entries = new Map<string, Entry>(), pending = new Map<string, object>();
   const drop = (route: string) => {const e=entries.get(route);if(e){bytes-=e.bytes;entries.delete(route);}};
@@ -83,6 +98,8 @@ function createScopedPageCache(kind:"task"|"folder"|"document"|"editableDocument
         }else if(kind==="folder"){
           const id=folderRoute.exec(route)?.[2];
           if(!validFolderContents(data,id?Number(id):null))return;
+        }else if(kind==="version"){
+          if(!validSavedVersion(data,Number(versionRoute.exec(route)?.[3])))return;
         }else{
           if(!validManualDocument(data,Number(documentRoute.exec(route)?.[2]),kind==="editableDocument"))return;
         }

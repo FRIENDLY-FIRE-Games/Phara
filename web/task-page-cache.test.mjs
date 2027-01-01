@@ -76,3 +76,19 @@ test("detached editor memory only accepts exact server-saved own manual draft, n
  c.prune(new Set());await c.read("actor1",path,take,receive(undefined));await c.read("actor2",path,take,receive(undefined));c.forgetSpace("1");
  const unpublished={...value(),version:0,published:null,draft:{...value().draft,baseVersion:0}};await c.read("actor2",path,take,receive(undefined,etag,unpublished));assert.equal((await c.read("actor2",path,take,e=>Promise.resolve(e.notModified(etag)))).version,0);
 });
+test("saved version preview uses a distinct bounded live scope; false 304 and document/version mismatch cannot hydrate",async()=>{
+ const {createDocumentVersionCache,versionPageRoute}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+ const c=createDocumentVersionCache(),route="/api/spaces/1/documents/7/versions/2",other="/api/spaces/1/documents/7/versions/3";
+ const tag='"phara-document-version-v1-'+"a".repeat(64)+'"',dto={version:2,title:"Published v2",author:"fixture",authorPerson:null,publishedAt:"2026-12-30T00:00:00Z",body:{type:"doc",content:[]}};
+ const put=(expected,value=dto,t=tag)=>e=>{assert.equal(e.kind,"version");assert.equal(e.tag,expected);e.full(t,value);return Promise.resolve(value);};
+ assert.equal(versionPageRoute(route),true);assert.equal(versionPageRoute(route+"?x=1"),false);assert.equal(versionPageRoute("/api/spaces/1/documents/7/versions"),false);
+ const first=await c.read("actor",route,take,put(undefined));first.title="mutated";
+ let complete;const pending=new Promise(r=>complete=r);let finished=false;const cached=c.read("actor",route,take,async e=>{assert.equal(e.tag,tag);await pending;return e.notModified(tag);}).then(v=>{finished=true;return v;});
+ await Promise.resolve();assert.equal(finished,false);complete();assert.equal((await cached).title,"Published v2");
+ await assert.rejects(c.read("actor",other,take,async e=>e.notModified(tag)),/validator/);
+ await c.read("actor",other,take,put(undefined));await c.read("actor",other,take,put(undefined,{...dto,version:3}));
+ await c.read("actor",route,take,put(tag,{...dto,secret:"unexpected"}));await c.read("actor",route,take,put(undefined));
+ let release;const delayed=new Promise(r=>release=r);const revoked=c.read("actor",route,take,async e=>{await delayed;return e.notModified(tag);});
+ c.forgetSpace("1");release();await assert.rejects(revoked,{name:"AbortError"});
+ await c.read("actor",route,take,put(undefined));await c.read("different account",route,take,put(undefined));
+});
