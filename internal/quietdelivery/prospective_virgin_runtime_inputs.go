@@ -26,9 +26,9 @@ func ReadVirginEpochRuntimeFile(name string)([]byte,error){
  default:return nil,errFenceWire
  }
  path:=filepath.Join("/run/secrets","phara_virgin_epoch_"+name)
- info,e:=os.Lstat(path);if e!=nil||!info.Mode().IsRegular()||info.Mode().Perm()!=0400&&info.Mode().Perm()!=0440||info.Size()<1||info.Size()>limit{return nil,errFenceWire}
+ info,e:=os.Lstat(path);if e!=nil||!info.Mode().IsRegular()||!virginRoleFileOwner(info)||info.Mode().Perm()!=0400&&info.Mode().Perm()!=0440||info.Size()<1||info.Size()>limit{return nil,errFenceWire}
  f,e:=os.Open(path);if e!=nil{return nil,errFenceWire};defer f.Close()
- actual,e:=f.Stat();if e!=nil||!os.SameFile(info,actual)||!actual.Mode().IsRegular()||actual.Mode().Perm()!=info.Mode().Perm(){return nil,errFenceWire}
+ actual,e:=f.Stat();if e!=nil||!os.SameFile(info,actual)||!actual.Mode().IsRegular()||!virginRoleFileOwner(actual)||actual.Mode().Perm()!=info.Mode().Perm(){return nil,errFenceWire}
  raw,e:=io.ReadAll(io.LimitReader(f,limit+1));if e!=nil||int64(len(raw))!=actual.Size()||int64(len(raw))>limit{return nil,errFenceWire};return raw,nil
 }
 func ReadVirginEpochRuntimeKey(name string)([32]byte,error){

@@ -14,14 +14,11 @@ export function parseVirginEpochCapability(raw:unknown,id:Identity|undefined):Ca
  return {version:1,accountId:id.accountId,scope:id.serverScope,incarnation:raw.incarnation,deliveryEpoch:raw.deliveryEpoch,writerInstance:raw.writerInstance,releaseDigest:raw.releaseDigest,pinDigest:raw.pinDigest};
 }
 export function parseVirginEpochSummary(raw:unknown,cap:Capability,action:"prepare"|"approve"|"resume",status:number,prior?:Summary,now=Date.now()):Summary|undefined{
- if(!obj(raw)||!exact(raw,raw.state==="committed"?["challenge","seedDigest","releaseDigest","targets","expires","state","seedJSON"]:["challenge","seedDigest","releaseDigest","targets","expires","state"])||!uuid(raw.challenge)||!digest(raw.seedDigest)||raw.releaseDigest!==cap.releaseDigest||!pos(raw.targets,1,4096)||typeof raw.expires!=="string")return;
+ if(!obj(raw)||!exact(raw,["challenge","seedDigest","releaseDigest","targets","expires","state"])||!uuid(raw.challenge)||!digest(raw.seedDigest)||raw.releaseDigest!==cap.releaseDigest||!pos(raw.targets,1,4096)||typeof raw.expires!=="string")return;
  const exp=Date.parse(raw.expires);if(!Number.isFinite(exp)||exp<=now||exp-now>125000)return;
  if(action==="prepare"){if(status!==200||raw.state!=="prepared"||prior)return;}
  else if(!prior||prior.challenge!==raw.challenge||prior.seedDigest!==raw.seedDigest||prior.targets!==raw.targets||prior.expires!==raw.expires||(status===202?raw.state!=="pending":status!==200||raw.state!=="committed"))return;
  if(raw.state!=="prepared"&&raw.state!=="pending"&&raw.state!=="committed")return;
- if(raw.state==="committed"&&(typeof raw.seedJSON!=="string"||raw.seedJSON.length<1||raw.seedJSON.length>1400000))return;
- // Deliberately discard the server seed field. This console displays only
- // authenticated operation status, not the underlying policy/key material.
  return {challenge:raw.challenge,seedDigest:raw.seedDigest,releaseDigest:cap.releaseDigest,targets:raw.targets,expires:raw.expires,state:raw.state};
 }
 export function setupVirginEpochOperator(parent:HTMLElement,identity:()=>Identity|undefined,visible:()=>boolean){
