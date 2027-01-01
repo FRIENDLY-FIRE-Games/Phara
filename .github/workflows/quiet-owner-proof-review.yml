@@ -1,0 +1,25 @@
+name: Quiet owner proof focused review
+on:
+  push:
+    branches:
+      - dev-check/quiet-owner-proof-69fb6dcb
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Verify the exact review product tree
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 69fb6dcb93e2f9c301dd1d0cbb39d6b25bf2ba078c07292c733a7799c495497f
+          test "$(git rev-parse HEAD^^{tree})" = 279a904ebd14392049fcee4bc5e633f80a55fe953080a402dc13da9e6f3d83d9
+      - name: Focused proof and ordinary-off tests (synthetic only)
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/src:ro" -w /src -e GOFLAGS=-mod=readonly -e GOTOOLCHAIN=local -e CGO_ENABLED=0             golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e             go test ./internal/quietdelivery ./internal/auth ./internal/messenger -run 'TestProspective|TestRingReceiverV2ProofBindings|TestOrdinaryPresenceDefaultOffAndDNDUnavailable|TestOrdinaryDirectPresenceDefaultOff' -count=1 -timeout 120s -v
