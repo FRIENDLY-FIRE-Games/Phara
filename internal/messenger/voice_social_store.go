@@ -200,21 +200,39 @@ func (s Store) deliverVoiceRing(ctx context.Context, recipient, sender, version 
 		if err != nil || !voiceRingPolicyMatches(p, sender, version) {
 			return err
 		}
+		// Use the DB clock for permit expiry, then conservatively translate its
+		// remaining duration to the local monotonic clock sampled before SELECT.
+		// The final websocket write may not outlive either bound.
+		sampled := time.Now()
 		var now time.Time
-		if err = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil || !expires.After(now) {
+		if err = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 			return err
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		deadline := time.Now().Add(500 * time.Millisecond)
-		if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
-			deadline = end
+		end, _ := ctx.Deadline()
+		deadline, valid := voiceRingWriteDeadline(sampled, now, expires, end)
+		if !valid || !time.Now().Before(deadline) {
+			return nil
 		}
 		writeErr = write(deadline)
 		return writeErr
 	})
 	return writeErr
+}
+
+// A local deadline derived from a trusted DB expiry and a local sample taken
+// before reading that clock. No wall-clock equality across services assumed.
+func voiceRingWriteDeadline(sampled, dbNow, expires, contextEnd time.Time) (time.Time, bool) {
+	if sampled.IsZero() || dbNow.IsZero() || expires.IsZero() || !expires.After(dbNow) || contextEnd.IsZero() {
+		return time.Time{}, false
+	}
+	end := sampled.Add(min(500*time.Millisecond, expires.Sub(dbNow)))
+	if contextEnd.Before(end) {
+		end = contextEnd
+	}
+	return end, end.After(sampled)
 }
 func (s Store) cleanupVoiceRings(ctx context.Context, now time.Time) error {
 	_, err := s.DB.Exec(ctx, `DELETE FROM messenger_voice_ring_requests WHERE ctid IN (SELECT ctid FROM messenger_voice_ring_requests WHERE created_at<$1 ORDER BY created_at LIMIT 1000)`, now.Add(-voiceRingRetention))

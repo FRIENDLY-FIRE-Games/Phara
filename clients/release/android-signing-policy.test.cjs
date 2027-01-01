@@ -61,3 +61,12 @@ test("VPS image build and credential-bearing deploy use independent hosted jobs"
   assert.match(protectedJob,/\.workflow_run\.head_sha == \$sha/);assert.match(protectedJob,/ARTIFACT_DIGEST  \$ARCHIVE/);
   assert.ok(protectedJob.indexOf("BACKUP_SHA  $RUNNER_TEMP")<protectedJob.indexOf("VPS_SSH_KEY:"));
 });
+
+test("optional post-deploy artifact retention is bounded and default cleanup stays enabled",()=>{
+  const deploy=readFileSync(path.join(root,".github/workflows/deploy-vps.yml"),"utf8");
+  const cleanup=deploy.slice(deploy.indexOf("\n  cleanup-deployment-artifact:\n"));
+  assert.match(cleanup,/if: \$\{\{ needs\.deploy\.result == 'success' && vars\.PHARA_RETAIN_DEPLOY_ARTIFACT != '1' \}\}/);
+  assert.match(deploy,/retention-days: 1\r?\n/);
+  assert.match(cleanup,/\.workflow_run\.head_sha == \$sha/);
+  assert.match(cleanup,/gh api --method DELETE/);
+});

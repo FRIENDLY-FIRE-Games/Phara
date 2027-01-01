@@ -10,12 +10,14 @@ export type ChannelEdit = Pick<Channel,"version"|"name"|"description"|"emoji">;
 // The gateway owns capability injection. Never forward a bearer or arbitrary route.
 export class MessengerAPI {
   private bound?:Session;private bindingGeneration=0;private historyGeneration=0;
+  private listGeneration=0;private listMemory?:{tag:string;raw:string};
   private historyMemory=new Map<string,{channel:Channel;tag:string;raw:string}>();
   private static readonly historyTag=/^"phara-history-v1-[a-f0-9]{64}"$/;
   private static readonly historyMaxBytes=2*1024*1024;
   private static readonly historyMaxPages=8;
   constructor(private readonly request:typeof fetch=(...args)=>fetch(...args)){}
-  clear(){this.bound=undefined;this.bindingGeneration++;this.invalidateHistory();}
+  clear(){this.bound=undefined;this.bindingGeneration++;this.invalidateHistory();this.invalidateChannelList();}
+  invalidateChannelList(){this.listGeneration++;this.listMemory=undefined;}
   invalidateHistory(channelId?:string){this.historyGeneration++;for(const [key,value] of this.historyMemory)if(!channelId||value.channel.id===channelId)this.historyMemory.delete(key);}
   pruneHistory(channels:readonly Channel[]){for(const value of [...this.historyMemory.values()]){const channel=channels.find(c=>c.id===value.channel.id);if(!channel||!sameChannelAuthority(channel,value.channel))this.invalidateHistory(value.channel.id);}}
   async history(channel:Channel,before?:number,signal?:AbortSignal):Promise<HistoryPage>{
@@ -80,19 +82,35 @@ export class MessengerAPI {
     accountId(s.accountId);
     if(typeof s.serverScope!=="string"||!s.serverScope)throw new MessengerError(401,"messenger-session");
     if(this.bound&&(this.bound.accountId!==s.accountId||this.bound.serverScope!==s.serverScope)){this.clear();throw new MessengerError(401,"messenger-session-changed");}
-    if(this.bound&&(this.bound.platformAdmin!==s.platformAdmin||JSON.stringify([...this.bound.capabilities].sort())!==JSON.stringify([...s.capabilities].sort())))this.invalidateHistory();
+    if(this.bound&&(this.bound.platformAdmin!==s.platformAdmin||JSON.stringify([...this.bound.capabilities].sort())!==JSON.stringify([...s.capabilities].sort()))){this.invalidateHistory();this.invalidateChannelList();}
     this.bound=s;return s;
   }
-  channels(signal?:AbortSignal){return this.requestJSON<{channels:Channel[]}>("/channels","GET",undefined,signal).then(r=>r.channels);}
+  async channels(signal?:AbortSignal):Promise<Channel[]>{
+    const bound=this.bound;if(!bound)throw new MessengerError(401,"messenger-session");
+    const generation=++this.listGeneration,binding=this.bindingGeneration,cached=this.listMemory;
+    const headers=new Headers({Accept:"application/json","X-Phara-Account":accountId(bound.accountId)});if(cached)headers.set("If-None-Match",cached.tag);
+    const live=()=>generation===this.listGeneration&&binding===this.bindingGeneration&&this.bound?.accountId===bound.accountId&&this.bound.serverScope===bound.serverScope;
+    const active=()=>!signal?.aborted&&live();
+    const current=()=>{if(!active())throw new DOMException("Aborted","AbortError");};
+    const parse=(raw:string)=>{const list=JSON.parse(raw)?.channels,ids=new Set<string>();if(!Array.isArray(list)||list.length>1000)throw Error("messenger-channel-list");for(const c of list){if(!c||!UUID.test(c.id)||ids.has(c.id)||typeof c.member!=="boolean"||!validChannelAuthority(c))throw Error("messenger-channel-list");ids.add(c.id);}return list as Channel[];};
+    try{
+      const r=await this.request(base+"/channels",{method:"GET",headers,credentials:"same-origin",cache:"no-store",redirect:"error",signal});current();
+      const tag=r.headers.get("ETag");
+      if(r.status===304){if(!cached||this.listMemory!==cached||tag!==cached.tag||r.headers.get("Cache-Control")!=="no-store")throw Error("invalid-channel-list-validator");const list=parse(cached.raw);current();return list;}
+      if(!r.ok){let code="request";try{const error=await r.json();if(typeof error?.error==="string")code=error.error;}catch{}current();throw new MessengerError(r.status,code);}
+      if(r.status!==200)throw Error("invalid-channel-list-status");const raw=await r.text();current();const list=parse(raw);this.listMemory=undefined;
+      if(tag&&/^"phara-member-list-v1-[a-f0-9]{64}"$/.test(tag)&&r.headers.get("Cache-Control")==="no-store"&&raw.length*2<=1024*1024&&list.every(c=>c.member))this.listMemory={tag,raw};return list;
+    }catch(error){if(live())this.invalidateChannelList();throw error;}
+  }
   directory(query:string,signal?:AbortSignal){return this.requestJSON<{channels:Channel[]}>("/channels?"+new URLSearchParams({directory:"public",q:query}),"GET",undefined,signal).then(r=>r.channels);}
-  create(body:ChannelInput){return this.requestJSON<Channel>("/channels","POST",body);}
-  join(id:string){return this.requestJSON<Channel>(`/channels/${safeId(id)}/join`,"POST",{});}
-  edit(id:string,body:ChannelEdit){return this.requestJSON<Channel>(`/channels/${safeId(id)}`,"PUT",body);}
+  create(body:ChannelInput){this.invalidateChannelList();return this.requestJSON<Channel>("/channels","POST",body);}
+  join(id:string){this.invalidateChannelList();return this.requestJSON<Channel>(`/channels/${safeId(id)}/join`,"POST",{});}
+  edit(id:string,body:ChannelEdit){this.invalidateChannelList();return this.requestJSON<Channel>(`/channels/${safeId(id)}`,"PUT",body);}
   members(id:string,signal?:AbortSignal){return this.requestJSON<{people:Person[]}>(`/channels/${safeId(id)}/members`,"GET",undefined,signal).then(r=>r.people);}
-  invite(id:string,person:number){return this.requestJSON<void>(`/channels/${safeId(id)}/members/${accountId(person)}`,"PUT",{});}
-  remove(id:string,person:number){return this.requestJSON<void>(`/channels/${safeId(id)}/members/${accountId(person)}`,"DELETE");}
+  invite(id:string,person:number){this.invalidateChannelList();return this.requestJSON<void>(`/channels/${safeId(id)}/members/${accountId(person)}`,"PUT",{});}
+  remove(id:string,person:number){this.invalidateChannelList();return this.requestJSON<void>(`/channels/${safeId(id)}/members/${accountId(person)}`,"DELETE");}
   people(q:string,signal?:AbortSignal){return this.requestJSON<{people:Person[]}>("/people?"+new URLSearchParams({q}),"GET",undefined,signal).then(r=>r.people);}
-  direct(id:number){return this.requestJSON<Channel>(`/direct/${accountId(id)}`,"POST",{});}
+  direct(id:number){this.invalidateChannelList();return this.requestJSON<Channel>(`/direct/${accountId(id)}`,"POST",{});}
   preferences(signal?:AbortSignal){return this.requestJSON<Preferences>("/navigation/preferences","GET",undefined,signal);}
   savePreferences(value:Preferences){return this.requestJSON<Preferences>("/navigation/preferences","PUT",value);}
 }
