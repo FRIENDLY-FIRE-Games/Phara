@@ -209,6 +209,20 @@ def migration_commands(stage,release,record,manifest):
 CONTROLLER_SHA='15612120b827f8cc47afd7b340e87f9e3eba1257b4875b2fb971b5b70bd930a9'
 BACKUP_ONLY_MODULE_SHA='df1638b6bddc67972e3869aa28396ce65c9a95b277d94359f95f259d626ae178'
 PROMOTION_MODULE_SHA='7100bb310386b6332b4663a577c4f0255bdff2c9c0d5b6609e2b465b55f4169a'
+# Exact grouped 5783b37f target, distinct from immutable installed predecessor.
+DISCUSSIONS_ENV='PHARA_MESSENGER_DISCUSSIONS_ENABLED'
+DISCUSSIONS_LINE=b'      PHARA_MESSENGER_DISCUSSIONS_ENABLED: ${PHARA_MESSENGER_DISCUSSIONS_ENABLED:-false}\n'
+COMPOSE_NAMES=('compose.yaml','compose.messenger.yaml')
+TARGET_MESSENGER_COMPOSE=('8f656af54bb226f0fe348a6355c4dc7fad091c0ccf9788aff9b2cf6bf365789d','6b333162dd723fc2822864d28e6e0932058fbb512725c9781ab71b7cdeeebda2')
+def target_compose_pair(pins,raw):
+    need(set(raw)==set(COMPOSE_NAMES) and raw['compose.messenger.yaml'].count(DISCUSSIONS_LINE)==1,'target-discussions-source')
+    actual={k:sha(raw[k]) for k in COMPOSE_NAMES}
+    predecessor={k:sha(raw[k].replace(DISCUSSIONS_LINE,b'') if k=='compose.messenger.yaml' else raw[k]) for k in COMPOSE_NAMES}
+    old_pairs=({k:pins['files'][k] for k in COMPOSE_NAMES},pins['renderedCompose'])
+    for i,old in enumerate(old_pairs):
+        target={**old,'compose.messenger.yaml':TARGET_MESSENGER_COMPOSE[i]}
+        if actual==target and predecessor==old:return bool(i),dict(old),target
+    raise Refused('exact-target-rendered-compose-pair')
 class LivePreflight:
     """Concrete read-only original host collector. No live execute entrypoint.
 
@@ -232,11 +246,10 @@ class LivePreflight:
     def verify_pins(self):
         p=self.stage/'deploy/schema-guards/paired-73-13-old-controller-pins.json';raw=self.read_source(p);need(sha(raw)==CONTROLLER_SHA,'old-controller-manifest')
         pins=json.loads(raw,object_pairs_hook=unique);need(set(pins)=={'files','renderedCompose'},'controller-pin-shape')
-        actual={k:sha(self.read_source(self.stage/k)) for k in ('compose.yaml','compose.messenger.yaml')}
-        unrendered={k:pins['files'][k] for k in actual}
-        need(actual in (unrendered,pins['renderedCompose']),'exact-rendered-compose-pair');self.rendered_workspace=actual==pins['renderedCompose']
+        raw_compose={k:self.read_source(self.stage/k) for k in COMPOSE_NAMES}
+        self.rendered_workspace,self.old_compose_pins,self.target_compose_pins=target_compose_pair(pins,raw_compose)
         for path,pin in pins['files'].items():
-            if path not in actual:need(sha(self.read_source(self.stage/path))==pin,'old-controller-source-pin')
+            if path not in COMPOSE_NAMES:need(sha(self.read_source(self.stage/path))==pin,'old-controller-source-pin')
         # The installed Caddy must be the single exact Phara gateway config, not
         # some shared or external ingress service. Never rewrite its config.
         for path in ('deploy/Caddyfile','deploy/Caddyfile.messenger'):
@@ -279,11 +292,13 @@ class LivePreflight:
     def prepare(self):
         h=self.host;h.lock();self.verify_pins();need(self.rendered_workspace==(self.runner.WORKSPACE_SERVICE=='workspace-postgres'),'rendered-topology-drift');old=h.inspect_current();target=h.target()
         need(old['schema']==OLD and target['schema']==OLD and old['release']!=target['release'] and old['image']!=target['image'],'old-current-artifact')
+        need({k:sha(self.read_source(ROOT/k)) for k in COMPOSE_NAMES}==self.old_compose_pins and {k:old['sources'][k] for k in COMPOSE_NAMES}==self.old_compose_pins and {k:target['sources'][k] for k in COMPOSE_NAMES}==self.target_compose_pins,'exact-old-target-compose-source-binding')
         # target.schema is the OLD controller's render pin, never successor
         # evidence. Exact target source pins/actual final checks establish 13.
         checks=self.exact('oldChecks',OLD,old['scope']);self.verify_backup_helpers('old');a=old['anchors']
         flags={**self.flag_env(a['app']['id'],OWNER_FLAGS),**self.flag_env(a['messenger']['id'],MESSENGER_FLAGS)}
         need(flags==self.contract.FLAGS,'old-active-flags')
+        need(self.flag_env(a['messenger']['id'],(DISCUSSIONS_ENV,))=={},'old-discussions-flag-present')
         caddy=[m for m in a['caddy']['mounts'] if m[3]=='/etc/caddy/Caddyfile'];need(caddy==[['bind','','/opt/phara/deploy/Caddyfile.messenger','/etc/caddy/Caddyfile',False]],'exact-dedicated-ingress')
         need(all(not a[k]['ports'] for k in ('app','platform','messenger','postgres','messenger-postgres')),'public-writer-port')
         raw_voice=h.read_voice();old_voice=h.t.strict(raw_voice);need(self.store.read(PRESENCE)==canonical(old) and self.store.read(VOICE)==raw_voice and self.store.read('.messenger.enabled')==b'text-v1\n','active-marker-bytes')

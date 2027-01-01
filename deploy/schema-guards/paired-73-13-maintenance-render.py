@@ -6,6 +6,7 @@ Rendered secrets stay in process and are never emitted or serialized.
 import copy,hashlib,json,pathlib,re,subprocess
 ROOT='/opt/phara';HEX=re.compile('[a-f0-9]{64}');VOICE_MOUNT='/run/phara-voice-regular-direct/runtime'
 VOICE_FLAGS={'PHARA_VOICE_ENABLED':'false','PHARA_VOICE_CANARY_REQUESTED':'false','PHARA_VOICE_SUPERVISED_DIRECT_REQUESTED':'false','PHARA_VOICE_REGULAR_DIRECT_REQUESTED':'true'}
+DISCUSSIONS_ENV='PHARA_MESSENGER_DISCUSSIONS_ENABLED'
 class Refused(ValueError):pass
 def need(ok,r):
     if not ok:raise Refused(r)
@@ -32,6 +33,11 @@ def check_flags(config,flags,active):
         if name in s:need(not s[name].get('ports'),'render-public-writer')
 def compare_active(old,target,oldrelease,newrelease):
     a,b=copy.deepcopy(old),copy.deepcopy(target);need(set(a['services'])==set(b['services']),'render-service-shape')
+    # Only the reviewed additive OFF setting is normalized; every other
+    # service/port/mount/env/net change must still fail the complete equality.
+    oldenv=a['services']['messenger']['environment'];newenv=b['services']['messenger']['environment']
+    need(DISCUSSIONS_ENV not in oldenv and newenv.get(DISCUSSIONS_ENV)=='false','render-discussions-off-delta')
+    del newenv[DISCUSSIONS_ENV]
     names=[]
     for k,item in a['services'].items():
         if item.get('image')=='phara:'+oldrelease:
@@ -39,6 +45,7 @@ def compare_active(old,target,oldrelease,newrelease):
     need(set(names)>={'app','messenger','platform','migrate','messenger-migrate'} and a==b,'render-unexpected-active-change')
 def compare_baseline(active,baseline):
     a,b=copy.deepcopy(active),copy.deepcopy(baseline);s=a['services'];m=s['messenger'];n=b['services']['messenger'];need(set(s)-set(b['services'])=={'livekit'},'baseline-service-delta');s.pop('livekit')
+    need(m['environment'].get(DISCUSSIONS_ENV)=='false' and n['environment'].get(DISCUSSIONS_ENV)=='false','baseline-discussions-off')
     for k in ('voice-regular-control','voice-regular-media'):need(k in a['networks'] and k not in b['networks'],'baseline-voice-network');a['networks'].pop(k)
     need(m['networks'].pop('voice-regular-control') in ({},None),'baseline-messenger-network')
     for k,v in VOICE_FLAGS.items():need(m['environment'].pop(k)==v and k not in n['environment'],'baseline-voice-flag')
@@ -58,6 +65,7 @@ class Render:
         # Explicitly carry the approved true ChannelInfo bit. No environment
         # file edits and no generic shell path, argv or subprocess caller.
         env=dict(self.h.v.DIRECT);env['PHARA_IMAGE']='phara:'+release;env['PHARA_MESSENGER_CHANNEL_INFO_ENABLED']=flags['PHARA_MESSENGER_CHANNEL_INFO_ENABLED']
+        if stage!=ROOT:env[DISCUSSIONS_ENV]='false'
         p=subprocess.run(render_command(stage,active),cwd=ROOT,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=60)
         need(p.returncode==0 and 0<len(p.stdout)<=2097152,'render-failed');return json.loads(p.stdout,object_pairs_hook=self.h.t.unique)
     def preflight(self,approval):

@@ -1,5 +1,5 @@
 """Pure journal/fault-injection tests; no Docker, root host, or real markers."""
-import copy,importlib.util,os,pathlib,sys,types,unittest
+import copy,importlib.util,json,os,pathlib,sys,types,unittest
 HERE=pathlib.Path(__file__).resolve().parent;ROOT=HERE.parents[1]
 if os.name=='nt':sys.modules.setdefault('fcntl',types.ModuleType('fcntl'))
 def load(name,p):
@@ -18,6 +18,28 @@ class MemoryStore:
     def remove(self,k,expected):self.maybe('remove',k);assert self.files[k]==expected;del self.files[k]
     def verify_ready_for_drain(self,approval):return True
     def verify_promoted(self,r):return self.promoted
+class ComposeTargetPinsTest(unittest.TestCase):
+    def test_exact_native_and_rendered_target_source_only(self):
+        pins=json.loads((HERE/'paired-73-13-old-controller-pins.json').read_bytes())
+        self.assertEqual(m.sha((HERE/'paired-73-13-old-controller-pins.json').read_bytes()),m.CONTROLLER_SHA)
+        topology=load('target_compose_topology',ROOT/'deploy/workspace-postgres-topology.py')
+        old={k:(ROOT/k).read_bytes() for k in m.COMPOSE_NAMES};messenger=old['compose.messenger.yaml'];line=m.DISCUSSIONS_LINE
+        # This test runs on both the independent old-adapter review checkout
+        # and the later integrated target checkout; assert exact byte hashes.
+        if line in messenger:old['compose.messenger.yaml']=messenger.replace(line,b'')
+        anchor=b'      PHARA_MESSENGER_CHANNEL_INFO_ENABLED: ${PHARA_MESSENGER_CHANNEL_INFO_ENABLED:-false}\n'
+        self.assertEqual(old['compose.messenger.yaml'].count(anchor),1)
+        new={**old,'compose.messenger.yaml':old['compose.messenger.yaml'].replace(anchor,anchor+line)}
+        old_render=dict(zip(m.COMPOSE_NAMES,topology.render(*old.values())));new_render=dict(zip(m.COMPOSE_NAMES,topology.render(*new.values())))
+        for rendered,prior,target in ((False,old,new),(True,old_render,new_render)):
+            self.assertEqual(m.target_compose_pair(pins,target),(rendered,{k:m.sha(v) for k,v in prior.items()},{k:m.sha(v) for k,v in target.items()}))
+            with self.assertRaises(m.Refused):m.target_compose_pair(pins,prior)
+            for k,raw in target.items():
+                drift={**target,k:raw+b'\n# drift\n'}
+                with self.assertRaises(m.Refused):m.target_compose_pair(pins,drift)
+            for wrong in (line.replace(b':-false',b':-true'),line+line,b''):
+                with self.assertRaises(m.Refused):m.target_compose_pair(pins,{**target,'compose.messenger.yaml':target['compose.messenger.yaml'].replace(line,wrong)})
+        with self.assertRaises(m.Refused):m.target_compose_pair(pins,{**new,'compose.yaml':new_render['compose.yaml']})
 class AdapterTest(unittest.TestCase):
     def setUp(self):
         old=fixtures.record();rawvoice=fixtures.voice(old);self.old=old;self.voice=m.strict(rawvoice);self.store=MemoryStore(old,rawvoice);self.j=m.CombinedJournal(self.store);self.manifest=contract.load_source(ROOT)
