@@ -5,7 +5,7 @@ const {_electron}=require("../../deploy/load/node_modules/playwright-core");
 const {contextFixture}=require("./context-menu-fixture.cjs");
 const origin=process.env.PHARA_MODE0_ORIGIN,token=process.env.PHARA_MODE0_TOKEN,account=Number(process.env.PHARA_MODE0_ACCOUNT),scope=process.env.PHARA_MODE0_SCOPE;
 assert.equal(process.env.GITHUB_ACTIONS,"true");assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");assert.equal(process.env.PHARA_BUNDLED_UI,"0");assert.equal(process.env.PHARA_MODE0_OLD_FIXTURE,"1");
-assert.equal(origin,"https://127.0.0.1:19443");assert.match(token,/^[A-Za-z0-9_-]{43}$/);assert.ok(Number.isSafeInteger(account)&&account>0);assert.match(scope,/^[a-f0-9-]{36}$/);
+assert.equal(origin,"https://localhost:19443");assert.match(token,/^[A-Za-z0-9_-]{43}$/);assert.ok(Number.isSafeInteger(account)&&account>0);assert.match(scope,/^[a-f0-9-]{36}$/);
 const assetDigests={"/app.js":process.env.PHARA_MODE0_APP_SHA256,"/messenger/app.js":process.env.PHARA_MODE0_MESSENGER_SHA256};for(const digest of Object.values(assetDigests))assert.match(digest,/^[a-f0-9]{64}$/);
 async function waitFor(fn,timeout=20000){const t=Date.now()+timeout;while(Date.now()<t){let value;try{value=await fn();}catch(e){if(!/destroyed|execution context|navigation|Cannot read properties of null/i.test(String(e.message)))throw e;}if(value)return value;await new Promise(r=>setTimeout(r,100));}throw Error("old remote shell timeout");}
 async function run(){

@@ -19,7 +19,7 @@ assert s.count(cut)==1
 s=s.split(cut)[0]
 old='PHARA_SITE=http://127.0.0.1 PHARA_BASE_URL=http://127.0.0.1:19081'
 assert s.count(old)==1
-s=s.replace(old,'PHARA_SITE=https://127.0.0.1 PHARA_BASE_URL=https://127.0.0.1:19443')
+s=s.replace(old,'PHARA_SITE=https://localhost PHARA_BASE_URL=https://localhost:19443')
 s+=r'''
 workspace_owner_fixture_db
 owner(){ "${base[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara -d phara -c "$1"; }
@@ -41,22 +41,42 @@ for _ in $(seq 1 30);do
   sleep 1
 done
 test -s "$extra/ca.pem"
-origin=https://127.0.0.1:19443
+origin=https://localhost:19443
+# Use explicit loopback localhost SNI (IP literals omit SNI in several TLS clients).
+# Never bypass chain or hostname verification. Report only anonymous discovery
+# status/content-type/verification and public fixture TLS diagnostic on failure.
+echo "MODE0_HTTPS_STAGE exact old services healthy; waiting for certified localhost discovery"
+remote=(curl --noproxy '*' --resolve localhost:19443:127.0.0.1 --cacert "$extra/ca.pem" --connect-timeout 2 --max-time 5)
+ready=0
 for _ in $(seq 1 30);do
- if curl --silent --fail --cacert "$extra/ca.pem" "$origin/api/client-info" >/dev/null;then break;fi
- sleep 1
+  if result=$("${remote[@]}" --silent --show-error --output "$extra/discovery.json" --write-out '%{http_code} %{content_type} %{ssl_verify_result}' "$origin/api/client-info" 2>"$extra/curl-error");then
+    if [[ "$result" =~ ^200[[:space:]]application/json.*[[:space:]]0$ ]] && test -s "$extra/discovery.json";then ready=1;break;fi
+  fi
+  sleep 1
 done
-curl --silent --fail --cacert "$extra/ca.pem" "$origin/api/client-info" | python3 -c 'import json,sys;r=json.load(sys.stdin);assert r["product"]=="phara" and r["protocolVersion"]==1'
-[[ $(curl -s -o /dev/null -w '%{http_code}' --cacert "$extra/ca.pem" "$origin/api/messenger/session") == 401 ]]
-[[ $(curl -s -o /dev/null -w '%{http_code}' --cacert "$extra/ca.pem" -b "__Host-phara_session=$token" "$origin/api/messenger/session") == 200 ]]
+if [[ "$ready" != 1 ]];then
+  echo "MODE0_HTTPS_DISCOVERY_FAILED status/type/verify: ${result:-unavailable}" >&2
+  cat "$extra/curl-error" >&2
+  timeout 8s openssl s_client -connect 127.0.0.1:19443 -servername localhost -verify_hostname localhost -verify_return_error -CAfile "$extra/ca.pem" -brief </dev/null >&2 || true
+  "${overlay[@]}" logs --tail 30 caddy >&2 || true
+  exit 1
+fi
+echo "MODE0_HTTPS_STAGE verified anonymous discovery $result"
+python3 - "$extra/discovery.json" <<'JSONCHECK'
+import json,sys
+with open(sys.argv[1]) as f:r=json.load(f)
+assert r["product"]=="phara" and r["protocolVersion"]==1
+JSONCHECK
+[[ $("${remote[@]}" -s -o /dev/null -w '%{http_code}' "$origin/api/messenger/session") == 401 ]]
+[[ $("${remote[@]}" -s -o /dev/null -w '%{http_code}' -b "__Host-phara_session=$token" "$origin/api/messenger/session") == 200 ]]
 export PHARA_MODE0_ORIGIN="$origin" PHARA_MODE0_ACCOUNT="$account" PHARA_MODE0_TOKEN="$token" PHARA_MODE0_SCOPE="$PHARA_PLATFORM_SCOPE"
-export PHARA_MODE0_APP_SHA256=$(curl -fsS --cacert "$extra/ca.pem" "$origin/app.js" | sha256sum | cut -d' ' -f1)
-export PHARA_MODE0_MESSENGER_SHA256=$(curl -fsS --cacert "$extra/ca.pem" "$origin/messenger/app.js" | sha256sum | cut -d' ' -f1)
+export PHARA_MODE0_APP_SHA256=$("${remote[@]}" -fsS "$origin/app.js" | sha256sum | cut -d' ' -f1)
+export PHARA_MODE0_MESSENGER_SHA256=$("${remote[@]}" -fsS "$origin/messenger/app.js" | sha256sum | cut -d' ' -f1)
 # Chromium's local NSS trust store and Node standard CA path only, per synthetic fixture.
 mkdir -m 700 "$extra/home";mkdir -p "$extra/home/.pki/nssdb"
 certutil -N -d "sql:$extra/home/.pki/nssdb" --empty-password
 certutil -A -d "sql:$extra/home/.pki/nssdb" -n phara-disposable-old-fixture -t 'C,,' -i "$extra/ca.pem"
-HOME="$extra/home" NODE_EXTRA_CA_CERTS="$extra/ca.pem" timeout --signal=TERM --kill-after=5s 160s xvfb-run -a node "$PHARA_MODE0_NEW_ROOT/clients/desktop/remote-mode0-old-server-review.cjs"
+HOME="$extra/home" NODE_EXTRA_CA_CERTS="$extra/ca.pem" NODE_OPTIONS=--dns-result-order=ipv4first NO_PROXY=localhost,127.0.0.1 timeout --signal=TERM --kill-after=5s 160s xvfb-run -a node "$PHARA_MODE0_NEW_ROOT/clients/desktop/remote-mode0-old-server-review.cjs"
 owner "DELETE FROM phara_web_sessions WHERE token_hash=decode('$digest','hex')" >/dev/null
 unset PHARA_MODE0_TOKEN
 # Cleanup only the known temporary fixture materials; the outer exact compose cleanup handles volumes.
