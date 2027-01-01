@@ -14,6 +14,7 @@ const {nativeTaskPageEnabled,preparePrivateTaskPageRoot,registerTaskPageRead}=re
 const Dock=require("./dock-layout.cjs");
 const TabDrag=require("./native-tab-drag.cjs");
 const {createNativeTabOverlay}=require("./native-tab-overlay.cjs");
+const {createContextMenu}=require("./native-context-menu.cjs");
 const {UnreadBadges,badgeKey,serviceOf,fetchUnread}=require("./unread-badges.cjs");
 const NativeUI=require("./native-ui.cjs");
 let bundledUI=null,taskPageControl=false;
@@ -22,12 +23,12 @@ const {createDesktopCaptureBroker}=require("./voice-capture.cjs");
 
 app.setAppUserModelId("games.friendlyfire.phara");
 app.enableSandbox();
-protocol.registerSchemesAsPrivileged([{scheme:"phara-shell",privileges:{standard:true,secure:true}}]);
+protocol.registerSchemesAsPrivileged([{scheme:"phara-shell",privileges:{standard:true,secure:true}},{scheme:"phara-context",privileges:{standard:true,secure:true}}]);
 const currentVersion=app.getVersion(), currentBuild=Number(currentVersion.split(".").at(-1));
 const HEADER=46, LEAVE_TIMEOUT=60000;
 const OVERLAY={dark:{color:"#17191d",symbolColor:"#f4f1ed",height:HEADER},light:{color:"#f7f6f3",symbolColor:"#292621",height:HEADER}};
 const profiles=new Map(), entries=new Map(), guestIds=new Map(), validated=new Set(), checkingRegistered=new Map(), epochs=new Map();
-let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, dragScope=null, liveResize=null, liveTab=null, shellTheme="dark", tabOverlay=null;
+let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, dragScope=null, liveResize=null, liveTab=null, shellTheme="dark", tabOverlay=null, contextMenu=null;
 
 function activeServer(){return registry?.get(registry.state.activeServerId);}
 function activeModel(){const server=activeServer();return {server,tab:registry?.tab(server,server?.activeTabId)};}
@@ -63,7 +64,7 @@ function badgeFor(server,entry){
 }
 function state(){
   const current=activeServer();
-  return {activeServerId:registry.state.activeServerId,preferredTopTabWidth:preferredTopTabWidth(),busy,prepareFocus,dragging,dragToken,theme:activeEntry()?.theme||"dark",error:errorCode,update:updater?.progress||null,
+  return {activeServerId:registry.state.activeServerId,contextMenus:process.platform==="win32"||process.env.PHARA_CONTEXT_MENU_FIXTURE==="1",preferredTopTabWidth:preferredTopTabWidth(),busy,prepareFocus,dragging,dragToken,theme:activeEntry()?.theme||"dark",error:errorCode,update:updater?.progress||null,
     servers:registry.state.servers.map(server=>{
       const geometry=server===current?geometryFor(server):null;
       if(geometry)for(const pane of geometry.panes){const entry=entries.get(pane.activeTabId);pane.loaded=Boolean(entry&&!entry.error);pane.error=entry?.error||"";}
@@ -72,8 +73,10 @@ function state(){
         tabs:server.tabs.map(tab=>{const entry=entries.get(tab.id),context=entry?.context;return {id:tab.id,spaceId:tab.spaceId,title:tab.title,emoji:tab.emoji,unread:badgeFor(server,entry),...(context?.signedIn&&context.spaceId===tab.spaceId&&context.emojiPNG?{emojiPNG:context.emojiPNG}:{})};})};
     })};
 }
+function contextScope(){const s=activeServer(),e=activeEntry();return s&&e&&!e.error?JSON.stringify([s.id,s.activeTabId,epoch(s),e.documentGeneration,e.context?.accountId||null,e.context?.signedIn||false]):null;}
 function notify(){
   if(!window||window.isDestroyed()||!registry)return;
+  if(contextMenu?.opened&&(busy||closing||panelOpen||dragging||contextMenu.scope!==contextScope()))contextMenu.hide();
   badgePoller.sync(badgeScopes());
   const next=state();
   if(next.theme!==shellTheme){shellTheme=next.theme;
@@ -89,9 +92,10 @@ function persistContext(){void persist().catch(()=>setError("registry-write-fail
 const nativeMediaSpike=process.env.PHARA_NATIVE_MEDIA_SPIKE==="true";
 const desktopCaptureSpike=process.env.PHARA_DESKTOP_CAPTURE_SPIKE==="true";
 const voiceAllowed=entry=>entryAllowed(entry,activeEntry(),validated,closing||busy||panelOpen||dragging||Boolean(entry?.error));
+const voiceAdmissionAllowed=entry=>voiceAllowed(entry)&&!contextMenu?.opened;
 const voiceVerify=(entry,input,kind)=>verifyVoiceProof({entry,input,source:kind==="microphone"?"microphone":undefined,assertEntry:item=>{if(!voiceAllowed(item))throw Error("voice-untrusted-entry");},getCookie:item=>getSessionCookie(profile(item.server),item.server.origin)});
-const voiceGate=createPermissionGate({allowed:voiceAllowed,verify:voiceVerify,confirm:async(entry,kind)=>{const device=kind==="microphone"?"микрофон":"камеру";const reply=await dialog.showMessageBox(window,{type:"question",title:"Разрешение голосового канала",message:`Разрешить использовать ${device}?`,detail:`Сервер: ${entry.server.label}. Только для текущего голосового сеанса.`,buttons:["Разрешить","Отмена"],defaultId:1,cancelId:1});return reply.response===0;}});
-const captureBroker=createDesktopCaptureBroker({BrowserWindow,desktopCapturer,session,ipcMain,root:__dirname,enabled:desktopCaptureSpike,allowed:voiceAllowed,verify:voiceVerify,sendGuest:sendTo,parent:()=>window});
+const voiceGate=createPermissionGate({allowed:voiceAdmissionAllowed,verify:voiceVerify,confirm:async(entry,kind)=>{const device=kind==="microphone"?"микрофон":"камеру";const reply=await dialog.showMessageBox(window,{type:"question",title:"Разрешение голосового канала",message:`Разрешить использовать ${device}?`,detail:`Сервер: ${entry.server.label}. Только для текущего голосового сеанса.`,buttons:["Разрешить","Отмена"],defaultId:1,cancelId:1});return reply.response===0;}});
+const captureBroker=createDesktopCaptureBroker({BrowserWindow,desktopCapturer,session,ipcMain,root:__dirname,enabled:desktopCaptureSpike,allowed:voiceAllowed,admit:voiceAdmissionAllowed,verify:voiceVerify,sendGuest:sendTo,parent:()=>window});
 function revokeNativeVoice(entry){entry.voiceEpoch=(entry.voiceEpoch||0)+1;voiceGate.clear(entry);captureBroker.invalidate(entry);sendTo(entry,"phara:voice-revoked");}
 function configurePermissions(ses,server){
   ses.setPermissionRequestHandler(async(contents,permission,callback,details)=>{
@@ -104,7 +108,7 @@ function configurePermissions(ses,server){
     const kind=permissionKind(details);if(kind!=="microphone"&&!(nativeMediaSpike&&kind==="camera"))return callback(false);
     const entry=guestIds.get(contents?.id);if(!entry||entry.server!==server)return callback(false);
     const p=voiceGate.consume(entry,permission,details);if(!p)return callback(false);
-    const generation=entry.documentGeneration,voiceEpoch=entry.voiceEpoch;let approved=false;try{await voiceVerify(entry,p,kind);approved=voiceAllowed(entry)&&entry.documentGeneration===generation&&entry.voiceEpoch===voiceEpoch;}catch{}callback(approved);
+    const generation=entry.documentGeneration,voiceEpoch=entry.voiceEpoch;let approved=false;try{await voiceVerify(entry,p,kind);approved=voiceAdmissionAllowed(entry)&&entry.documentGeneration===generation&&entry.voiceEpoch===voiceEpoch;}catch{}callback(approved);
   });
   ses.setPermissionCheckHandler(()=>false);
   ses.setDevicePermissionHandler?.(()=>false);
@@ -125,7 +129,7 @@ function profile(server){
     ses.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>callback({cancel:!(bundledUI?NativeUI.allowRequest(details.url,server.origin,details.resourceType,bundledUI):requestAllowed(details.url,server.origin,details.resourceType))}));
     if(bundledUI)ses.protocol.handle("https",NativeUI.nativeHandler(ses,server.origin,bundledUI));
     profiles.set(key,ses);
-    ses.cookies.on("changed",(_event,cookie)=>{if(cookie.name==="__Host-phara_session"){clearTabWidth(server);if(server.id===activeServer()?.id){badgePoller.invalidate();notify();}}});
+    ses.cookies.on("changed",(_event,cookie)=>{if(cookie.name==="__Host-phara_session"){clearTabWidth(server);if(server.id===activeServer()?.id){contextMenu?.hide();badgePoller.invalidate();notify();}}});
   }
   return ses;
 }
@@ -235,6 +239,7 @@ function routeDockMouse(entry,event,mouse){
 }
 function openView(server,tab){
   if(entries.has(tab.id))return entries.get(tab.id);
+  contextMenu?.hide();
   if(entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
   const view=new WebContentsView({webPreferences:{
     preload:path.join(__dirname,"preload.cjs"),additionalArguments:[`--phara-guest-origin=${server.origin}`,`--phara-native-media-spike=${nativeMediaSpike?1:0}`,`--phara-desktop-capture-spike=${desktopCaptureSpike?1:0}`,...(taskPageControl?["--phara-task-page-cache=1"]:[])],session:profile(server),
@@ -279,13 +284,13 @@ async function activate(server,tab){
 }
 function focusGuest(entry){
   const {server,tab}=entry;
-  if(busy||closing||panelOpen||dragging||activeServer()!==server||server.activeTabId===tab.id||entry.error)return;
+  if(busy||closing||panelOpen||contextMenu?.opened||dragging||activeServer()!==server||server.activeTabId===tab.id||entry.error)return;
   if(!geometryFor(server)?.panes.some(pane=>pane.activeTabId===tab.id))return;
   const previous=activeEntry();if(previous&&previous!==entry){cancelTaskPage(previous);revokeNativeVoice(previous);}
   registry.activate(server,tab);errorCode="";persistContext();layout();notify();
 }
 function currentFocus(){const {server,tab}=activeModel();return server&&tab?{server,tab}:null;}
-function reveal(entry){stopDrag();const previous=activeEntry();if(previous&&previous!==entry){cancelTaskPage(previous);revokeNativeVoice(previous);}registry.activate(entry.server,entry.tab);panelOpen=false;prepareFocus=true;errorCode="";layout();notify();entry.view.webContents.focus();}
+function reveal(entry){contextMenu?.hide(false);stopDrag();const previous=activeEntry();if(previous&&previous!==entry){cancelTaskPage(previous);revokeNativeVoice(previous);}registry.activate(entry.server,entry.tab);panelOpen=false;prepareFocus=true;errorCode="";layout();notify();entry.view.webContents.focus();}
 async function prepareLeave(entry){
   if(!entry||entry.view.webContents.isDestroyed()||entry.crashed)return true;
   if(!entry.ready){
@@ -324,7 +329,25 @@ async function runExclusive(action,keepDrag=false){
   catch(error){setError(error);throw error;}
   finally{if(keepDrag)stopDrag();busy=false;prepareFocus=false;layout();notify();}
 }
-function shellHandler(channel,handler){ipcMain.handle(`phara-shell:${channel}`,async(event,...args)=>{verifyShell(event,window?.webContents);return handler(...args);});}
+const shellActions=new Map();
+function shellHandler(channel,handler){shellActions.set(channel,handler);ipcMain.handle(`phara-shell:${channel}`,async(event,...args)=>{verifyShell(event,window?.webContents);if(contextMenu?.opened&&!["state","context-open","context-dismiss"].includes(channel))throw Error("context-menu-open");return handler(...args);});}
+const menuActions={app:new Set(["reload","updates","restore-cache","about","select-tab","move-tab"]),servers:new Set(["select-server","remove","add-form","rename-form"])};
+shellHandler("context-open",async(kind,anchor)=>{
+  const scope=contextScope();if(process.platform!=="win32"&&process.env.PHARA_CONTEXT_MENU_FIXTURE!=="1"||!contextMenu||!scope||busy||closing||panelOpen||prepareFocus||dragging||contextMenu.opened||window.webContents.getZoomFactor()!==1)throw Error("context-menu-unavailable");
+  voiceGate.clearAll();await contextMenu.open(kind,anchor,state(),scope,()=>contextScope()===scope&&!busy&&!closing&&!panelOpen&&!dragging&&!prepareFocus&&!window.isMinimized());
+});
+shellHandler("context-dismiss",()=>{contextMenu?.hide();});
+ipcMain.handle("phara-context:dismiss",(event,token)=>{contextMenu?.verify(event,token);if(!contextMenu?.opened)throw Error("untrusted-context-menu");contextMenu.hide();});
+ipcMain.handle("phara-context:action",async(event,token,action,...args)=>{
+ const kind=contextMenu?.verify(event,token);if(!kind||!menuActions[kind]?.has(action)||contextMenu.scope!==contextScope()||busy||closing||panelOpen||dragging)throw Error("untrusted-context-menu");
+ const s=activeServer();if(["reload","updates","restore-cache","about","add-form"].includes(action)&&args.length!==0)throw Error("invalid-context-action");
+ if(["select-server","remove","rename-form"].includes(action)&&(args.length!==1||!uuid(args[0])||!registry.get(args[0])))throw Error("invalid-context-action");
+ if(action==="select-tab"&&(args.length!==2||args[0]!==s.id||!uuid(args[1])||!registry.tab(s,args[1])))throw Error("invalid-context-action");
+ if(action==="move-tab"&&(args.length!==5||args[0]!==s.id||args[1]!==s.activeTabId||!uuid(args[2])||!geometryFor(s)?.groups.some(g=>g.id===args[2])||!["left","right","top","bottom","center"].includes(args[3])||!Number.isSafeInteger(args[4])||args[4]<0||args[4]>s.tabs.length+1))throw Error("invalid-context-action");
+ contextMenu.hide(false);
+ if(action==="add-form"||action==="rename-form"){window.webContents.focus();window.webContents.send("phara-shell:context-form",action,args[0]);return;}
+ try{return await shellActions.get(action)(...args);}catch(error){setError(error);throw error;}
+});
 
 shellHandler("state",()=>state());
 shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");if(prepareFocus&&open)return;if(open){cancelTaskPage();stopDrag();}panelOpen=open;layout();});
@@ -576,7 +599,7 @@ ipcMain.handle("phara:install",async(event,version,requestId)=>{
 
 async function closeWindow(event){
   if(closeAllowed){for(const entry of [...entries.values()])void destroyEntry(entry);return;}
-  event.preventDefault();if(closing||busy)return;stopDrag();
+  event.preventDefault();contextMenu?.hide(false);if(closing||busy)return;stopDrag();
   if(updater){setError("busy");return;}
   cancelTaskPage();closing=true;busy=true;notify();
   try{
@@ -614,12 +637,13 @@ async function createWindow(){
   Menu.setApplicationMenu(null);configureNavigation(window.webContents,url=>url===SHELL_URL);
   const badgeTimer=setInterval(()=>{notify();void badgePoller.poll();},15000);badgeTimer.unref();
   window.on("focus",()=>{badgePoller.sync(badgeScopes());void badgePoller.poll();});window.once("closed",()=>{clearInterval(badgeTimer);clearTimeout(badgeWake);badgeWake=null;badgePoller.sync([]);});
-  const suspendTaskPage=()=>{cancelTaskPage();cancelDrag();};powerMonitor.on("suspend",suspendTaskPage);window.once("closed",()=>powerMonitor.removeListener("suspend",suspendTaskPage));
-  window.on("minimize",()=>{cancelTaskPage();cancelDrag();tabOverlay?.hide();});
-  window.on("blur",()=>{cancelTaskPage();if(liveTab)cancelDrag();else tabOverlay?.hide();});window.on("move",()=>{if(liveTab)cancelDrag();else tabOverlay?.hide();});
-  window.on("resize",()=>{if(liveTab)cancelDrag();if(!busy&&!dragging&&!panelOpen)hydrateVisible(activeServer());layout();notify();});window.on("close",event=>void closeWindow(event));
+  const suspendTaskPage=()=>{contextMenu?.hide(false);cancelTaskPage();cancelDrag();};powerMonitor.on("suspend",suspendTaskPage);window.once("closed",()=>powerMonitor.removeListener("suspend",suspendTaskPage));
+  window.on("minimize",()=>{contextMenu?.hide(false);cancelTaskPage();cancelDrag();tabOverlay?.hide();});
+  window.on("blur",()=>{contextMenu?.hide(false);cancelTaskPage();if(liveTab)cancelDrag();else tabOverlay?.hide();});window.on("move",()=>{contextMenu?.hide();if(liveTab)cancelDrag();else tabOverlay?.hide();});
+  window.on("resize",()=>{contextMenu?.hide();if(liveTab)cancelDrag();if(!busy&&!dragging&&!panelOpen)hydrateVisible(activeServer());layout();notify();});window.on("close",event=>void closeWindow(event));
   await window.loadURL(SHELL_URL);
-  window.once("closed",()=>{tabOverlay?.destroy();tabOverlay=null;});
+  if(process.platform==="win32"||process.env.PHARA_CONTEXT_MENU_FIXTURE==="1")try{contextMenu=createContextMenu({WebContentsView,session,parent:window,root:__dirname,header:HEADER,onDismiss:(kind,restore)=>{if(window&&!window.isDestroyed()){if(restore&&window.isFocused())window.webContents.focus();window.webContents.send("phara-shell:context-dismissed",kind,restore);}},onFailure:()=>setError("context-menu-unavailable")});}catch{setError("context-menu-unavailable");}
+  window.once("closed",()=>{contextMenu?.destroy();contextMenu=null;tabOverlay?.destroy();tabOverlay=null;});
   const {server,tab}=activeModel();
   if(server&&tab)await runExclusive(()=>activate(server,tab)).catch(()=>{});else{panelOpen=true;notify();}
   if(registry.recoveryError){errorCode="registry-recovered";notify();}

@@ -1,0 +1,29 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phara</title><link rel="stylesheet" href="shell.css"><link rel="stylesheet" href="context-menu.css"><script src="context-menu.js" defer></script></head><body><main id="context-popup" role="dialog" aria-modal="true" aria-label="Меню Phara" hidden>
+    <section id="app-panel" class="panel" hidden>
+      <div class="panel-heading"><h2>Приложение</h2><button class="quiet dismiss-panel" aria-label="Закрыть меню" type="button">×</button></div>
+      <button id="layout-menu" type="button" aria-controls="layout-panel" aria-expanded="false" disabled>Расположение вкладок <span aria-hidden="true">→</span></button>
+      <button id="reload" type="button">Обновить активную вкладку</button>
+      <button id="check-updates" type="button">Проверить обновления приложения</button>
+      <button id="restore-cache" type="button">Восстановить кеш из установщика</button>
+      <button id="about" type="button">О приложении</button>
+    </section>
+    <section id="server-panel" class="panel" hidden>
+      <div class="panel-heading"><h1>Выберите сервер</h1><button class="quiet dismiss-panel" type="button" aria-label="Закрыть список серверов">×</button></div>
+      <p class="muted">Аккаунты и сессии изолированы по серверам.</p>
+      <div id="server-list"></div>
+      <button id="show-add" type="button" class="primary">＋ Добавить сервер</button>
+    </section>
+    <section id="layout-panel" class="panel" hidden>
+      <div class="panel-heading"><h2>Расположение вкладок</h2><button class="quiet dismiss-panel" aria-label="Закрыть расположение вкладок" type="button">×</button></div>
+      <p class="muted">Перетаскивайте вкладки за ручку. Размер меняется разделителем.</p>
+      <div id="layout-groups"></div>
+      <p id="layout-current" class="muted"></p>
+      <label for="layout-target">Целевая область</label><select id="layout-target"></select>
+      <div class="layout-actions">
+        <button type="button" data-dock-placement="left">← Слева</button><button type="button" data-dock-placement="right">Справа →</button>
+        <button type="button" data-dock-placement="top">↑ Сверху</button><button type="button" data-dock-placement="bottom">Снизу ↓</button>
+        <button type="button" data-dock-placement="center">В центр (объединить)</button><button id="layout-undock" type="button">↖ В верхние вкладки</button>
+        <button id="layout-earlier" type="button">На одну влево</button><button id="layout-later" type="button">На одну вправо</button>
+      </div>
+    </section>
+<p id="context-error" role="alert" hidden></p></main></body></html>
