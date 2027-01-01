@@ -57,7 +57,7 @@ for package in games.friendlyfire.phara games.friendlyfire.phara.test;do
   if adb -s "$serial" shell pm path "$package" | grep -q '^package:';then exit 1;fi
 done
 adb -s "$serial" install "$apk"
-adb -s "$serial" install "$TEST_APK"
+adb -s "$serial" install -t "$TEST_APK"
 for package in games.friendlyfire.phara games.friendlyfire.phara.test;do
   installed=$(adb -s "$serial" shell pm path "$package" | tr -d '\r')
   [[ "$installed" =~ ^package:/data/app/[^[:space:]]+/base\.apk$ ]]
