@@ -14,7 +14,7 @@ async function run(){
   const profile=path.join(tmp,"profile");await fs.mkdir(profile);const harness=path.join(tmp,"main.cjs");
   await fs.writeFile(harness,"const {app}=require('electron');app.setPath('userData',"+JSON.stringify(profile)+");app.setPath('sessionData',"+JSON.stringify(profile)+");require("+JSON.stringify(path.join(__dirname,"main.cjs"))+");");
   // No certificate-error handler, ignore-certificate-errors, or webSecurity override.
-  app=await _electron.launch({executablePath:require("electron"),args:[harness],env:{...process.env,PHARA_BUNDLED_UI:"0"},timeout:30000});
+  app=await _electron.launch({executablePath:require("electron"),args:[harness],chromiumSandbox:true,env:{...process.env,PHARA_BUNDLED_UI:"0"},timeout:30000});
   const shell=await app.firstWindow({timeout:20000});shell.setDefaultTimeout(15000);
   const state=()=>shell.evaluate(()=>window.pharaDesktop.getState());const menu=contextFixture(app,shell,waitFor);
   const guestList=()=>app.evaluate(({webContents},o)=>webContents.getAllWebContents().filter(c=>c.getURL().startsWith(o+"/")).map(c=>({id:c.id,url:c.getURL()})),origin);
