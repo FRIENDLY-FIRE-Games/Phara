@@ -214,3 +214,57 @@ credentials. Actual current protected adapter implementation, marker conversion,
 artifact/bind mounts, ingress barrier and writer sequencing remain blockers;
 this inert contract must not be substituted for an executor. The currently
 registered 72/11 release remains unchanged pending exact integrated review.
+
+### New actual hosted disposable choreography candidate
+
+Run **only** on an isolated GitHub-hosted Linux runner, exact clean revision,
+contents-read, checkout full history, no deployment secrets or credentials:
+
+```
+PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE=1 PHARA_QUIET_SCHEMA_SYNTHETIC=1 \
+PHARA_PAIRED_MAINTENANCE_SYNTHETIC=1 \
+bash deploy/load/schema-paired-normal-m072-review/prepare-maintenance-hosted-review.sh <exact-fixture-commit>
+```
+
+This explicit fixture entrypoint uses the same verified pinned PostgreSQL17.12,
+Go and backup archive identity path as earlier M013. No production workflow is
+added. `run-maintenance-paired-hosted-review.py` builds old exact ffe4 and current
+normal migrators, plus synthetic `go test` overlay probes from the two `.go.txt`
+source files; overlays do not change either clean checkout. They run only in
+labelled synthetic internal networks with no host ports or default route. A
+separate exact private internal network is kept unchanged across source restart;
+only actual app and Messenger probe containers join it. DB identities, roles,
+source scope, open incarnation and actual fixture TLS keys are preserved. Fresh
+synthetic Ed25519 CA/peer material is generated locally in the isolated hosted
+scratch directory and never printed; per-side read-only mounts expose only each
+side's material. The authenticated owner real private handler is exercised by
+actual Messenger constructor and direct/member signed HMAC challenges over mTLS,
+including wrong-incarnation and valid-MAC foreign ledger rejection; no mocked
+ready booleans. Actual owner self Presence and Board read/comments/live-authority
+constructors, actual membership-checked Channel Info and ordinary voice
+preference reads run on both actual ledgers; no SFU/media call is claimed. The
+ordinary Discussions route remains absent and new DND/follow storage starts
+empty. Board startup claims the ordinary runtime authority as designed, before
+old prepoint and after target postpoint; schema migration comparison preserves
+all existing rows, excluding only migration ledgers/new tables.
+
+The fixture's FD lock and exact fsync compare/replace sticky marker are **test-only**;
+quiescence is actual Docker removal of private probe processes and zero other
+client backends, no public ingress exists. Capture+independent encrypted restore
+of exact old pair after barrier, then real separately approved target CLI
+migration, missing pin refusal, actual partial 73/11 and denied old/target
+probe attempt before Messenger commit. Verify original-row fingerprints and
+old/final exact source checks. Capture independently restored new 73/13 pair
+while quiescent, stop independently restored copies before proceeding, then
+actual current 73/13 private mTLS/Board/Info/voice preference probes with unchanged
+DB/network/key bindings. The runner reports only opaque authenticated pair and
+restore receipt digests. Source pin checks include the fixture sources. The
+old and new independent backup stores and data volume remain in the isolated
+fixture until exact labelled cleanup; no original live data or key read.
+
+The complete hosted result is still **pending actual execution**. Local Python
+AST/source-pin and pure contract tests are not claimed as actual execution.
+Production atomic combined marker conversion, a real public ingress barrier,
+full ordinary Voice SFU/media lifecycle and actual combined product artifact
+startup remain separately unimplemented/untested here. Do not equate this
+private-component rehearsal with production activation or a call media proof.

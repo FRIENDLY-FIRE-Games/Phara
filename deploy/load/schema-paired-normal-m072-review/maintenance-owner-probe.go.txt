@@ -1,0 +1,47 @@
+//go:build phara_paired_maintenance_fixture
+
+package auth
+
+import (
+ "context"
+ "crypto/ed25519"
+ "encoding/hex"
+ "fmt"
+ "net"
+ "os"
+ "strconv"
+ "testing"
+ "time"
+ "github.com/jackc/pgx/v5/pgxpool"
+ "phara/internal/platform"
+ "phara/internal/presence"
+)
+
+func TestPairedMaintenanceOwnerProbe(t *testing.T){
+ if os.Getenv("PHARA_PAIRED_MAINTENANCE_PROBE")!="1"||os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"{t.Skip("isolated hosted probe")}
+ ctx,cancel:=context.WithTimeout(t.Context(),90*time.Second);defer cancel()
+ cfg,e:=pgxpool.ParseConfig(os.Getenv("DATABASE_URL"));if e!=nil||cfg.ConnConfig.Host!="postgres"||cfg.ConnConfig.User!="phara"||cfg.ConnConfig.Database!="phara"||len(cfg.ConnConfig.Fallbacks)!=0{t.Fatal("fixture DSN")}
+ db,e:=pgxpool.NewWithConfig(ctx,cfg);if e!=nil{t.Fatal(e)};defer db.Close()
+ scope,inc,marker:=os.Getenv("PHARA_TEST_SCOPE"),os.Getenv("PHARA_TEST_INC"),os.Getenv("PHARA_TEST_DB_MARKER")
+ if !platform.ValidID(scope)||!platform.ValidID(inc)||len(marker)!=36{t.Fatal("fixture binding")}
+ version,e:=strconv.Atoi(os.Getenv("PHARA_TEST_WORKSPACE_SCHEMA"));if e!=nil||version!=presence.DirectOwnerReleaseSchema{t.Fatal("exact schema")}
+ var ok bool
+ if e=db.QueryRow(ctx,`SELECT current_database()='phara' AND current_user='phara' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')=$1) AND (SELECT max(version) FROM phara_schema_migrations)=$2 AND EXISTS(SELECT 1 FROM phara_platform_config WHERE singleton AND server_scope=$3::uuid) AND EXISTS(SELECT 1 FROM phara_presence_review_epoch WHERE singleton AND phase='open' AND incarnation=$4::uuid)`,marker,version,scope,inc).Scan(&ok);e!=nil||!ok{t.Fatal("not marked exact owner fixture",e)}
+ s:=&Service{db:db,now:time.Now,origin:"https://fixture.invalid"}
+ if e=s.ConfigureOrdinaryPresence(ctx,"1");e!=nil||!s.ordinaryPresenceCurrent(ctx){t.Fatal("actual owner self Presence",e)}
+ if e=s.EnableVisualBoardRead(ctx);e!=nil{t.Fatal("actual board read startup",e)}
+ if e=s.EnableVisualBoardComments(ctx);e!=nil{t.Fatal("actual board comments startup",e)}
+ if e=s.EnableVisualBoardLive(ctx);e!=nil||s.visualBoardLiveHandler==nil{t.Fatal("actual board live authority startup",e)}
+ read:=func(name string)[]byte{t.Helper();b,e:=os.ReadFile("/probe-keys/"+name);if e!=nil{t.Fatal("fixture material")};return b}
+ pinRaw,e:=hex.DecodeString(string(read("direct.spki")));if e!=nil||len(pinRaw)!=32{t.Fatal("fixture peer pin")};var pin [32]byte;copy(pin[:],pinRaw)
+ pub:=read("ticket-public");if len(pub)!=ed25519.PublicKeySize{t.Fatal("fixture ticket public")}
+ keys:=presence.DirectKeys{Request:read("direct-request"),Response:read("direct-response")}
+ srv,e:=s.PrepareOrdinaryPresencePrivateServer(ctx,OrdinaryPresencePrivateConfig{Direct:&OrdinaryDirectPresenceConfig{Host:"app:8443",Incarnation:inc,PeerSPKI:pin,Keys:keys,Verifier:platform.Verifier{Scope:scope,Audience:"messenger",Keys:map[string]ed25519.PublicKey{"maintenance-fixture":pub}},Members:true},TLS:platform.PrivateMTLSServerConfigReview{ClientRootsPEM:read("ca.pem"),ServerCertPEM:read("app.pem"),ServerKeyPEM:read("app.key")}});if e!=nil{t.Fatal("actual private owner server",e)}
+ ip:=net.ParseIP(os.Getenv("PHARA_TEST_CONTROL_IP"));if ip==nil||!ip.IsPrivate()||ip.IsLoopback(){t.Fatal("private control fixture IP")}
+ ln,e:=net.Listen("tcp",net.JoinHostPort(ip.String(),"8443"));if e!=nil{t.Fatal("private listener",e)};defer ln.Close()
+ done:=make(chan error,1);go func(){done<-srv.ServeTLS(ln,"","")}();defer srv.Close()
+ fmt.Println("PAIRED_OWNER_PROBE_LISTENING")
+ // Keep this private-only fixture alive until orchestration stops it; the
+ // messenger probe performs actual signed direct/member challenges.
+ select{case e:=<-done:t.Fatal("private listener ended",e);case <-ctx.Done():t.Fatal("probe timed out")}
+}
