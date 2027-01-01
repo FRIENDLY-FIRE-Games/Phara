@@ -136,3 +136,26 @@ if [[ "${PHARA_QUIET_WRITER_PG_FIXTURE:-}" == 1 ]]; then
   rm -f -- "$work/quiet-writer-fixture.test"
   "${overlay[@]}" exec -T -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted -e PHARA_QUIET_WRITER_PG_FIXTURE=1 -e PHARA_QUIET_WRITER_SCOPE="$PHARA_PLATFORM_SCOPE" -e PGPASSWORD="$PHARA_MESSENGER_DB_PASSWORD" messenger-postgres /tmp/quiet-writer-fixture.test -test.run '^TestProspectiveRingAttemptActualPostgres$' -test.v -test.timeout=90s
 fi
+
+# Exact isolated paired owner + writer fixture; never ordinary runtime.
+if [[ "${PHARA_QUIET_PAIR_FIXTURE:-}" == 1 ]]; then
+  workspace_owner_fixture_db
+  dbid=$("${overlay[@]}" ps -q messenger-postgres)
+  [[ "$dbid" =~ ^[a-f0-9]{64}$ ]]
+  [[ $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}:{{index .Config.Labels "com.docker.compose.service"}}:{{len .HostConfig.PortBindings}}' "$dbid") == "$project:messenger-postgres:0" ]]
+  [[ $(owner -c "SELECT max(version) FROM phara_schema_migrations") == 72 ]]
+  [[ $(writer -c "SELECT max(version) FROM messenger_schema_migrations") == 11 ]]
+  [[ $(owner -c "SELECT count(*) FROM phara_accounts") == 0 ]]
+  { printf 'BEGIN;\n'; cat docs/proposed-073-quiet-prospective-owner.sql; printf '\nCREATE TABLE public.quiet_owner_synthetic_fixture (singleton boolean PRIMARY KEY CHECK(singleton));\nINSERT INTO public.quiet_owner_synthetic_fixture VALUES(true);\nINSERT INTO public.phara_schema_migrations(version) VALUES(73);\nCOMMIT;\n'; } | owner
+  { printf 'BEGIN;\n'; cat docs/proposed-012-quiet-prospective-messenger.sql; printf '\nCREATE TABLE public.quiet_writer_synthetic_fixture (singleton boolean PRIMARY KEY CHECK(singleton));\nINSERT INTO public.quiet_writer_synthetic_fixture VALUES(true);\nINSERT INTO public.messenger_schema_migrations(version) VALUES(12);\nCOMMIT;\n'; } | writer
+  for network in phara_default phara_messenger-data; do
+    [[ $(docker network inspect -f '{{index .Labels "com.docker.compose.project"}}' "$network") == phara ]]
+  done
+  pair=$(docker create --label phara.quiet.fixture=pair --network phara_default --add-host app:127.0.0.1 --entrypoint /usr/local/bin/quiet-pair-fixture.test -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted -e PHARA_QUIET_PAIR_FIXTURE=1 -e PHARA_QUIET_WRITER_SCOPE="$PHARA_PLATFORM_SCOPE" -e PHARA_PAIR_OWNER_PASSWORD="$POSTGRES_PASSWORD" -e PHARA_PAIR_WRITER_PASSWORD="$PHARA_MESSENGER_DB_PASSWORD" "$fixture_image_id" -test.run '^TestProspectiveRingActualPairedRuntime$' -test.v -test.timeout=90s)
+  [[ "$pair" =~ ^[a-f0-9]{64}$ ]]
+  [[ $(docker inspect -f '{{index .Config.Labels "phara.quiet.fixture"}}' "$pair") == pair ]]
+  docker network connect phara_messenger-data "$pair"
+  if docker start -a "$pair"; then code=0; else code=$?; fi
+  docker rm "$pair" >/dev/null
+  [[ "$code" == 0 ]]
+fi
