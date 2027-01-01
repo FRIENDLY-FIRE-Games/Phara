@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/auth"
 	"phara/internal/platform"
-	"phara/internal/quietdelivery"
 	"phara/internal/schema73"
 )
 func TestProspectiveEpochActualVirginClosurePair(t *testing.T){
