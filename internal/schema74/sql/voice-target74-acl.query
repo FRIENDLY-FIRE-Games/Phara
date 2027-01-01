@@ -1,0 +1,12 @@
+-- Read-only canonical voice owner ACL admission. Exact tables, owner and
+-- default/column/effective role ACL, no grants or catalog mutation.
+WITH owner AS (SELECT oid FROM pg_roles WHERE rolname=current_user),
+ rel AS (SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='public' AND c.relname IN ('phara_draft_voice_canary_owner_actions','phara_draft_voice_supervised_device_diagnostics','phara_draft_voice_runtime_bindings'))
+SELECT current_schema()='public' AND current_user=session_user AND
+ (SELECT count(*) FROM owner)=1 AND EXISTS(SELECT 1 FROM pg_database d,owner o WHERE d.datname=current_database() AND d.datdba=o.oid) AND
+ (SELECT array_agg(version ORDER BY version) FROM public.phara_schema_migrations)=ARRAY(SELECT generate_series(1,74)) AND
+ (SELECT count(*) FROM rel)=3 AND
+ (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relname LIKE 'phara_draft_voice_%')=3 AND
+ NOT EXISTS(SELECT 1 FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a,owner o WHERE d.defaclrole=o.oid AND d.defaclobjtype='r' AND d.defaclnamespace IN(0,(SELECT oid FROM pg_namespace WHERE nspname='public')) AND (a.grantee<>o.oid OR a.grantor<>o.oid)) AND
+ NOT EXISTS(SELECT 1 FROM rel r,owner o WHERE r.relkind<>'r' OR r.relpersistence<>'p' OR r.relowner<>o.oid OR r.relrowsecurity OR r.relforcerowsecurity OR r.relispartition OR EXISTS(SELECT 1 FROM pg_inherits h WHERE h.inhrelid=r.oid OR h.inhparent=r.oid) OR EXISTS(SELECT 1 FROM aclexplode(coalesce(r.relacl,acldefault('r',r.relowner))) a WHERE a.grantee<>o.oid OR a.grantor<>o.oid) OR EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL) OR EXISTS(SELECT 1 FROM pg_roles u WHERE u.rolcanlogin AND NOT u.rolsuper AND u.oid<>o.oid AND (pg_has_role(u.oid,o.oid,'MEMBER') OR has_table_privilege(u.oid,r.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(u.oid,r.oid,'SELECT,INSERT,UPDATE,REFERENCES'))) OR EXISTS(SELECT 1 FROM pg_trigger t WHERE t.tgrelid=r.oid AND (NOT t.tgisinternal OR t.tgenabled<>'O')));

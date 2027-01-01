@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"phara/internal/platform"
-	"phara/internal/schema73"
+	"phara/internal/schema74"
 	"phara/internal/schema13"
 )
 
@@ -49,17 +49,22 @@ func TestDirectReadyExactCurrentProof(t *testing.T) {
 // to the preceding ledger. Require both the reviewed constants and signed
 // request shape; a correctly signed old or future schema is still denied.
 func TestDirectReadyMatchesRegisteredSchemas(t *testing.T) {
-	if DirectOwnerReleaseSchema != schema73.OwnerVersion || DirectMessengerReleaseSchema != schema13.MessengerVersion {
+	if DirectOwnerReleaseSchema != schema74.OwnerVersion || DirectMessengerReleaseSchema != schema13.MessengerVersion {
 		t.Fatal("private readiness schema pin differs from registered current release")
 	}
 	now := time.Now()
 	keys := DirectKeys{Request: bytes.Repeat([]byte{9}, 32), Response: bytes.Repeat([]byte{10}, 32)}
 	q, raw, mac, err := SignDirectReadyRequest(keys, now, platform.RandomID(), platform.RandomID())
-	if err != nil || q.OwnerSchema != 73 || q.MessengerSchema != 13 {
+	if err != nil || q.OwnerSchema != 74 || q.MessengerSchema != 13 {
 		t.Fatal("current schema readiness", err)
 	}
 	if _, err := VerifyDirectReadyRequest(keys, now, raw, mac); err != nil {
 		t.Fatal(err)
+	}
+	for _, owner := range []int{72, 73, 75} {
+		bad := q; bad.OwnerSchema = owner
+		b, err := json.Marshal(bad); if err != nil {t.Fatal(err)}
+		if _, err = VerifyDirectReadyRequest(keys, now, b, directMAC(keys.Request, "direct-ready-request-v1", b)); err == nil {t.Fatal("signed foreign owner ledger accepted", owner)}
 	}
 	for _, schema := range []int{10, 11, 12, 14} {
 		bad := q

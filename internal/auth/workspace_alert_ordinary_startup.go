@@ -13,7 +13,7 @@ import (
 	"phara/internal/platform"
 	"phara/internal/presence"
 	"phara/internal/quietdelivery"
-	"phara/internal/schema73"
+	"phara/internal/schema74"
 )
 
 const ordinaryWorkspaceAlertRoute="/api/auth/personal/workspace-alert-review/ws"
@@ -64,7 +64,7 @@ func(s *Service) configureOrdinaryWorkspaceAlerts(parent context.Context,flag st
 	b:=config.Fence.Seed.Binding
 	if s.presenceReview.Scope!=b.Scope||s.presenceIncarnation!=b.Incarnation{return nil,errOrdinaryWorkspaceAlertStartup}
 	ctx,cancel:=context.WithTimeout(parent,3*time.Second);defer cancel()
-	if e=schema73.CheckOwner(ctx,s.db);e!=nil{return nil,errOrdinaryWorkspaceAlertStartup}
+	if e=schema74.CheckOwner(ctx,s.db);e!=nil{return nil,errOrdinaryWorkspaceAlertStartup}
 	e=pgx.BeginFunc(ctx,s.db,func(tx pgx.Tx)error{
 		// Exact committed seed and current global map (and prior closure).
 		// Individual recipient policy/identity is always rechecked before

@@ -81,6 +81,11 @@ const domains = document.querySelector<HTMLFormElement>("#registration-domains")
 const domainsInput = domains.querySelector<HTMLTextAreaElement>("textarea")!;
 const sessionSettings = document.querySelector<HTMLFormElement>("#session-settings")!;
 const rememberDays = sessionSettings.querySelector<HTMLInputElement>("input[name=rememberDays]")!;
+const passwordPolicySettings = document.querySelector<HTMLFormElement>("#password-policy-settings")!;
+const passwordMinimum = passwordPolicySettings.querySelector<HTMLInputElement>("input[name=minimumLength]")!;
+const passwordPolicySubmit = passwordPolicySettings.querySelector<HTMLButtonElement>("button[type=submit]")!;
+const passwordPolicyWarning = document.querySelector<HTMLElement>("#password-policy-warning")!;
+const passwordPolicyStatus = document.querySelector<HTMLElement>("#password-policy-status")!;
 const invite = document.querySelector<HTMLFormElement>("#invite")!;
 const openRegistration = document.querySelector<HTMLButtonElement>("#open-registration")!;
 const resetRequest = document.querySelector<HTMLFormElement>("#password-reset-request")!;
@@ -206,7 +211,7 @@ class APIError extends Error {
 
 async function api<T>(route: string, body?: Record<string, unknown>, method = body === undefined ? "GET" : "POST", signal?:AbortSignal, scopedPage?:ScopedPageExchange<T>): Promise<T> {
   const sessionCheck = route === "session" || route === "/api/auth/session";
-  const publicRoute = sessionCheck || ["registration", "login", "totp", "activation", "activate", "register", "password-reset", "password-reset/complete", "totp-recovery/prepare", "totp-recovery/complete"].includes(route);
+  const publicRoute = sessionCheck || ["registration", "login", "totp", "activation", "activate", "register", "password-reset", "password-reset/complete", "password-policy", "totp-recovery/prepare", "totp-recovery/complete"].includes(route);
   const epoch = sessionEpoch;
   if (!publicRoute && !verifiedSession) throw new APIError(401,"auth",null);
   if(scopedPage&&(method!=="GET"||body!==undefined||!(scopedPage.kind==="task"?taskPageRoute(route):scopedPage.kind==="folder"?folderPageRoute(route):(scopedPage.kind==="document"||scopedPage.kind==="editableDocument")&&documentPageRoute(route))))throw new Error("scoped-page-route");
@@ -591,11 +596,38 @@ window.setInterval(() => { if (!document.hidden) { rememberWorkspace(); } }, 150
 window.setInterval(() => { if (!document.hidden) void revalidateSession(); }, 60000);
 document.querySelector<HTMLButtonElement>("#boot-retry-button")!.addEventListener("click", () => void start());
 
+function validPasswordMinimum(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 8 && value <= 256;
+}
+
+function passwordPolicyHint(minimum: number) {
+  const hint = `Минимальная длина: ${minimum} символов. Максимум — 1024 байта.`;
+  document.querySelectorAll<HTMLElement>("[data-password-policy-hint]").forEach(node => node.textContent = hint);
+}
+
+async function refreshPasswordPolicyHint() {
+  document.querySelectorAll<HTMLElement>("[data-password-policy-hint]").forEach(node => node.textContent = "Требования к длине пароля задаёт администратор.");
+  try {
+    const policy = await api<{minimumLength:number}>("password-policy");
+    if (validPasswordMinimum(policy.minimumLength)) passwordPolicyHint(policy.minimumLength);
+  } catch { /* The server always validates against current policy. */ }
+}
+
 function showError(error: unknown, fallback: string) {
+  if (error instanceof APIError && error.code === "password") {
+    const minimum = (error.payload as {minimumLength?:unknown}|null)?.minimumLength;
+    if (validPasswordMinimum(minimum)) {
+      passwordPolicyHint(minimum);
+      message.textContent = `Выберите пароль длиной не менее ${minimum} символов и не длиннее 1024 байт.`;
+      return;
+    }
+  }
   if (error instanceof APIError) {
     const text: Record<string, string> = {
       activation: "Ссылка недействительна или больше не действует. Запросите новое письмо у оператора.",
-      password: "Выберите пароль не короче 15 символов и не длиннее 1024 байт.",
+      password: "Пароль не соответствует требованиям сервера.",
+      "password-minimum": "Укажите целое число от 8 до 256.",
+      "password-policy-unavailable": "Настройка требований пока недоступна на сервере.",
       totp: "Код не подошёл. Проверьте настройку аутентификатора.",
       rate: "Слишком много одновременных попыток. Повторите немного позже.",
       origin: "Откройте Phara по настроенному адресу сервиса.",
@@ -709,6 +741,7 @@ cliAccess.showAccount(session.admin);
   if (verifiedAdmin) {
     void loadDomains();
     void loadSessionSettings();
+    void loadPasswordPolicySettings();
   }
   const spaces: SpaceView = { ...session, request: 0 };
   spaceView = spaces;
@@ -1132,6 +1165,51 @@ async function loadSessionSettings() {
   }
 }
 
+function updatePasswordPolicyWarning() {
+  passwordPolicyWarning.hidden = !validPasswordMinimum(passwordMinimum.valueAsNumber) || passwordMinimum.valueAsNumber >= 15;
+}
+passwordMinimum.addEventListener("input", updatePasswordPolicyWarning);
+
+function setPasswordPolicyForm(result: {minimumLength:number; configurable:boolean}) {
+  if (!validPasswordMinimum(result.minimumLength)) throw new Error("password-policy");
+  passwordMinimum.value = String(result.minimumLength);
+  passwordMinimum.disabled = passwordPolicySubmit.disabled = !result.configurable;
+  passwordPolicyStatus.textContent = result.configurable ? "" : "Настройка пока недоступна: требуется обновление сервера.";
+  updatePasswordPolicyWarning();
+}
+
+async function loadPasswordPolicySettings() {
+  passwordMinimum.disabled = passwordPolicySubmit.disabled = true;
+  passwordMinimum.value = "";
+  passwordPolicyStatus.textContent = "";
+  updatePasswordPolicyWarning();
+  try {
+    setPasswordPolicyForm(await api<{minimumLength:number;configurable:boolean}>("admin/password-policy"));
+  } catch {
+    passwordPolicyStatus.textContent = "Не удалось загрузить требования к паролю.";
+  }
+}
+
+passwordPolicySettings.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (passwordPolicySubmit.disabled || passwordMinimum.disabled || !verifiedAdmin) return;
+  const epoch = sessionEpoch, minimumLength = passwordMinimum.valueAsNumber;
+  if (!validPasswordMinimum(minimumLength)) return;
+  passwordPolicySubmit.disabled = passwordMinimum.disabled = true;
+  try {
+    setPasswordPolicyForm(await api<{minimumLength:number;configurable:boolean}>("admin/password-policy", {minimumLength}, "PUT"));
+    passwordPolicyStatus.textContent = "Требования к паролю сохранены.";
+  } catch (error) {
+    if (epoch !== sessionEpoch) return;
+    if (error instanceof APIError && [401,403,409].includes(error.status)) {
+      passwordPolicyStatus.textContent = "Изменение требований к паролю недоступно.";
+      return;
+    }
+    passwordPolicyStatus.textContent = "Не удалось сохранить требования к паролю.";
+    passwordPolicySubmit.disabled = passwordMinimum.disabled = false;
+  }
+});
+
 async function loadDomains() {
   const submit = domains.querySelector<HTMLButtonElement>("button[type=submit]")!;
   submit.disabled = true;
@@ -1296,6 +1374,7 @@ function beginRecovery(kind: "password-recovery" | "totp-recovery", token: strin
   recoveryToken = token;
   message.textContent = "";
   show(kind === "password-recovery" ? passwordRecovery : totpRecovery);
+  if (kind === "password-recovery") void refreshPasswordPolicyHint();
 }
 
 nativeAccountLink.addEventListener("submit", event => {
@@ -1337,6 +1416,7 @@ async function start() {
       document.querySelector<HTMLElement>("#activation-totp")!.hidden = !activationRequiresTOTP;
       activation.querySelector<HTMLInputElement>("input[name=code]")!.required = activationRequiresTOTP;
       show(activation);
+      void refreshPasswordPolicyHint();
     } catch (error) {
       if (token !== activationToken) return;
       activationToken = "";

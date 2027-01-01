@@ -14,7 +14,7 @@ import (
     "phara/internal/platform"
     "phara/internal/presence"
     "phara/internal/quietdelivery"
-    "phara/internal/schema73"
+    "phara/internal/schema74"
 )
 func validMentionOwner(c prospectiveRingReceiverOwnerConfig,key ed25519.PrivateKey,w quietdelivery.RingReceiverV2OwnerProof,ws []byte)bool{
     if len(c.SigningKey)!=ed25519.PrivateKeySize||len(key)!=ed25519.PrivateKeySize||!bytes.Equal(key,ed25519.NewKeyFromSeed(key.Seed()))||bytes.Equal(key,c.SigningKey)||c.Tickets.Scope!=c.Scope||c.Tickets.Audience!="messenger"||w.Scope!=c.Scope||w.Incarnation!=c.Incarnation||w.DeliveryEpoch!=c.DeliveryEpoch||!quietdelivery.VerifyRingReceiverV2Signature(c.SigningKey.Public().(ed25519.PublicKey),w,ws){return false}
@@ -37,7 +37,7 @@ func(s *Service) issueProspectiveMentionPermitReview(parent context.Context,c pr
     ctx,cancel:=context.WithTimeout(parent,quietdelivery.ProspectiveInAppPermitTTL);defer cancel()
     var p quietdelivery.ProspectiveMentionPermit;var sig []byte
     e:=pgx.BeginFunc(ctx,s.db,func(tx pgx.Tx)error{
-        if e:=schema73.CheckOwnerTx(ctx,tx);e!=nil{return e}
+        if e:=schema74.CheckOwnerTx(ctx,tx);e!=nil{return e}
         policy,until,e:=lockProspectiveRingPermitCurrent(ctx,tx,c,ticket,w);if e!=nil{return e}
         now:=policy.ObservedAt
         if !source.ValidAt(now)||(source.Reasons & presence.MentionReasonHere!=0&&policy.Recipient.Mode!="available"){return errProspectivePolicy}
@@ -61,7 +61,7 @@ func(s *Service) revalidateProspectiveMentionPermitReview(parent context.Context
     ctx,cancel:=context.WithTimeout(parent,quietdelivery.ProspectiveInAppPermitTTL);defer cancel()
     var out quietdelivery.ProspectiveMentionRevalidation;var sig []byte
     e:=pgx.BeginFunc(ctx,s.db,func(tx pgx.Tx)error{
-        if e:=schema73.CheckOwnerTx(ctx,tx);e!=nil{return e}
+        if e:=schema74.CheckOwnerTx(ctx,tx);e!=nil{return e}
         policy,until,e:=lockProspectiveRingPermitCurrent(ctx,tx,c,ticket,w);if e!=nil{return e};now:=policy.ObservedAt;a:=p.Authority
         if (p.Source.Reasons & presence.MentionReasonHere!=0&&policy.Recipient.Mode!="available")||!quietdelivery.VerifyProspectiveMentionPermit(key.Public().(ed25519.PublicKey),now,p,ps,w,p.Source)||a.GlobalGeneration!=policy.GlobalGeneration||a.RecipientGeneration!=policy.RecipientGeneration||a.GlobalDigest!=hex.EncodeToString(policy.GlobalDigest[:])||a.RecipientDigest!=hex.EncodeToString(policy.RecipientDigest[:]){return errProspectivePolicy}
         digest,e:=quietdelivery.ProspectiveMentionPermitDigest(p);if e!=nil{return e}

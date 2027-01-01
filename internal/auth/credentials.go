@@ -55,9 +55,21 @@ func hashToken(raw string) []byte {
 
 func validToken(raw string) bool { return len(raw) == base64.RawURLEncoding.EncodedLen(32) }
 
+const defaultPasswordMinimum = 15
+const lowestPasswordMinimum = 8
+const highestPasswordMinimum = 256
+
+func validPasswordMinimum(minimum int) bool {
+	return minimum >= lowestPasswordMinimum && minimum <= highestPasswordMinimum
+}
+
 func newPassword(password string) ([]byte, error) {
-	if len(password) > maxPasswordBytes || utf8.RuneCountInString(password) < 15 {
-		return nil, errors.New("password must contain at least 15 characters and at most 1024 bytes")
+	return newPasswordWithMinimum(password, defaultPasswordMinimum)
+}
+
+func newPasswordWithMinimum(password string, minimum int) ([]byte, error) {
+	if !validPasswordMinimum(minimum) || len(password) > maxPasswordBytes || utf8.RuneCountInString(password) < minimum {
+		return nil, errPasswordPolicy
 	}
 	salt := make([]byte, 16)
 	_, _ = rand.Read(salt)

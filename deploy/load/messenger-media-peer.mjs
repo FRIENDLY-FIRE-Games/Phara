@@ -42,12 +42,30 @@ async function beat(muted){if(!grant)return;try{await api.requestJSON("/voice/"+
 async function prepareJoin(channel){
  joinDiagnostic={phase:"join-request",signalConnected:false};
  grant=await api.requestJSON("/channels/"+channel+"/voice/join","POST",{clientId});joinDiagnostic.phase="grant-validation";
+ // Fixed boolean evidence only. No raw bearer, session/participant/channel
+ // identifiers, URL, query value, or user information in diagnostics.
+ joinDiagnostic.grantShape={channelMatch:grant?.session?.channelId===channel,accountMatch:grant?.session?.accountId===session.accountId,muted:grant?.session?.muted===true,tokenString:typeof grant?.token==="string",ordinaryAudioPolicy:grant?.mediaPolicy==="direct-audio-only"};
  check(grant.session.channelId===channel&&grant.session.accountId===session.accountId&&grant.session.muted===true&&typeof grant.token==="string","invalid-voice-grant");
  joinDiagnostic.phase="signal-origin";
- const signal=new URL(grant.signalUrl),here=new URL(location.origin);check(signal.protocol==="ws:"&&here.protocol==="http:"&&signal.host===here.host&&signal.pathname==="/api/messenger/v1/voice/signal"&&!signal.username&&!signal.password&&!signal.hash&&!signal.search,"unexpected-signal-origin");
+ const signal=new URL(grant.signalUrl),here=new URL(location.origin);joinDiagnostic.signalShape={expectedProtocol:(signal.protocol==="ws:"&&here.origin==="http://127.0.0.1:19081")||(signal.protocol==="wss:"&&here.origin==="https://127.0.0.1:19443"),hostMatch:signal.host===here.host,pathMatch:signal.pathname==="/api/messenger/v1/voice/signal",noUserInfo:!signal.username&&!signal.password,noFragment:!signal.hash,noQuery:!signal.search};
+ check(((signal.protocol==="ws:"&&here.origin==="http://127.0.0.1:19081")||(signal.protocol==="wss:"&&here.origin==="https://127.0.0.1:19443"))&&signal.host===here.host&&signal.pathname==="/api/messenger/v1/voice/signal"&&!signal.username&&!signal.password&&!signal.hash&&!signal.search,"unexpected-signal-origin");
  signal.searchParams.set("phara_client_id",clientId);joinDiagnostic.phase="sdk-connect";
  return signal;
 }
+// The ordinary HTTPS fixture isolates both browsers inside the SFU namespace
+// and must never contact server-advertised external discovery endpoints.
+// LiveKit SDK v2.26.3 RoomConnectOptions.rtcConfig overrides the JoinResponse
+// ICE server list when explicitly supplied. Use only direct literal host
+// candidates in this fixture; the existing ICE guard remains strict and
+// rejects any non-loopback candidate or unexpected discovery server.
+function fixtureConnectOptions(){
+ if(location.origin==="https://127.0.0.1:19443"){
+  check(grant?.mediaPolicy==="direct-audio-only","ordinary-media-policy");
+  return{autoSubscribe:true,rtcConfig:{iceServers:[],iceTransportPolicy:"all"}};
+ }
+ return{autoSubscribe:true}; // unchanged legacy HTTP synthetic media fixture
+}
+
 async function sampleTransport(){
  const summary={pairs:0,succeeded:0,requests:0,responses:0,selected:0};let open=false;
  for(const pc of rtc){if(pc.connectionState==="closed")continue;try{
@@ -65,7 +83,7 @@ async function join(channel){
  try{
   const signal=await prepareJoin(channel);
   timer=setInterval(()=>{if(!sampling){sampling=true;void sampleTransport().finally(()=>{sampling=false;});}},750);
-  const at=performance.now();await room.connect(signal.toString(),grant.token,{autoSubscribe:true});const joinMs=performance.now()-at;
+  const at=performance.now();await room.connect(signal.toString(),grant.token,fixtureConnectOptions());const joinMs=performance.now()-at;
   joinDiagnostic.phase="initial-heartbeat";disconnected=false;heartbeatTimer=setInterval(()=>void beat(!localTracks.has("microphone")),10000);await beat(true);
   joinDiagnostic.phase="joined";return {joinMs,participantId:grant.session.participantId,accountId:session.accountId};
  }catch(error){joinDiagnostic.failure=failure(error);throw Error("fixture-join-failed");}
@@ -76,7 +94,7 @@ async function join(channel){
 async function captureProbeURL(channel){
  let signal;try{signal=await prepareJoin(channel);}catch(error){joinDiagnostic.failure=failure(error);throw Error("fixture-raw-probe-grant-failed");}
  const capture=installProbeCapture(window);
- const outcome=room.connect(signal.toString(),grant.token,{autoSubscribe:true}).then(()=>({connected:true}),error=>({connected:false,...failure(error)}));
+ const outcome=room.connect(signal.toString(),grant.token,fixtureConnectOptions()).then(()=>({connected:true}),error=>({connected:false,...failure(error)}));
  const result=await Promise.race([Promise.all([capture.captured,outcome]),sleep(10000).then(()=>null)]);
  const [url,status]=result||[];joinDiagnostic.failure=status;
  check(typeof url==="string"&&expectedProbeOutcome(status,capture.state,room.state==="disconnected"),"fixture-raw-probe-unexpected-outcome");
@@ -106,7 +124,7 @@ function remoteState(){return Array.from(remote.values()).map(x=>({participant:x
 async function presence(channel){return api.requestJSON("/channels/"+channel+"/voice/presence");}
 async function stopSource(kind,sendHeartbeat=true){const item=localTracks.get(kind);if(!item)return;try{await room.localParticipant.unpublishTrack(item.track,true);}finally{item.track.stop();localTracks.delete(kind);}if(kind==="microphone"&&sendHeartbeat)await beat(true);}
 async function moderate(channel,account,muted){try{await api.requestJSON("/channels/"+channel+"/voice/members/"+account+"/moderation","PUT",{muted});return 204;}catch(e){return e.status||0;}}
-async function validateWithNonce(nonce){check(grant,"missing-grant");let u=new URL(grant.signalUrl);u.protocol="http:";u.pathname+="/rtc/validate";u.searchParams.set("access_token",grant.token);u.searchParams.set("phara_client_id",nonce);const r=await fetch(u,{credentials:"same-origin",cache:"no-store",redirect:"error"});return r.status;}
+async function validateWithNonce(nonce){check(grant,"missing-grant");let u=new URL(grant.signalUrl);u.protocol=location.protocol;u.pathname+="/rtc/validate";u.searchParams.set("access_token",grant.token);u.searchParams.set("phara_client_id",nonce);const r=await fetch(u,{credentials:"same-origin",cache:"no-store",redirect:"error"});return r.status;}
 async function rogueMicrophone(){let p;const context=await audioContext(),osc=context.createOscillator(),gain=context.createGain(),dest=context.createMediaStreamDestination();gain.gain.value=.03;osc.connect(gain);gain.connect(dest);osc.start();const track=dest.stream.getAudioTracks()[0];syntheticTracks.add(track);
  try{p=await room.localParticipant.publishTrack(track,{source:Track.Source.Microphone,dtx:false});return {published:!!p?.track,denied:false};}catch(error){const denied=typedMicDenial(error,PublishTrackError);return {published:false,denied,...(denied?{sdkCode:15,sdkStatus:403}:{}),failure:failure(error)};}finally{try{if(p)await room.localParticipant.unpublishTrack(track,true);}catch{}track.stop();osc.stop();}}
 async function stats(){

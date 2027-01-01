@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"phara/internal/quietdelivery"
-	"phara/internal/schema73"
+	"phara/internal/schema74"
 )
 const ownerVirginLocks="LOCK TABLE public.phara_draft_quiet_durable_permits, public.phara_draft_quiet_fence_context, public.phara_draft_quiet_fence_outbox, public.phara_draft_quiet_fence_receipt_nonces, public.phara_draft_quiet_fence_recipient, public.phara_presence_review_app_presentations, public.phara_presence_review_effective_global, public.phara_presence_review_effective_permits, public.phara_presence_review_effective_recipient, public.phara_presence_review_fences, public.phara_presence_review_notification_permits, public.phara_presence_review_notification_policy, public.phara_presence_review_notification_pref_fences, public.phara_quiet_prospective_epochs, public.phara_quiet_prospective_fence_events, public.phara_quiet_prospective_permit_epochs, public.phara_quiet_prospective_policy_fences IN SHARE ROW EXCLUSIVE MODE"
 const ownerVirginNoOtherAuthority="SELECT NOT EXISTS(SELECT 1 FROM public.phara_draft_quiet_durable_permits) AND NOT EXISTS(SELECT 1 FROM public.phara_draft_quiet_fence_receipt_nonces) AND NOT EXISTS(SELECT 1 FROM public.phara_draft_quiet_fence_recipient) AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_app_presentations) AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_effective_global) AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_effective_permits) AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_effective_recipient) AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_fences) AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_notification_permits) AND NOT EXISTS(SELECT 1 FROM public.phara_presence_review_notification_pref_fences) AND (SELECT count(*)=1 AND bool_and(singleton AND version=0 AND NOT initialized AND mandatory='{}'::jsonb) FROM public.phara_presence_review_notification_policy) AND NOT EXISTS(SELECT 1 FROM public.phara_quiet_prospective_policy_fences) AND NOT EXISTS(SELECT 1 FROM public.phara_quiet_prospective_fence_events) AND NOT EXISTS(SELECT 1 FROM public.phara_quiet_prospective_permit_epochs)"
@@ -19,7 +19,7 @@ const ownerVirginNoOtherAuthority="SELECT NOT EXISTS(SELECT 1 FROM public.phara_
 func lockProspectiveVirginOwner(ctx context.Context,tx pgx.Tx,c prospectiveEpochOwnerConfig,p quietdelivery.ProspectiveVirginClosureProof,psig []byte,pending bool)(quietdelivery.ProspectiveFenceSeed,[32]byte,error){
 	var empty quietdelivery.ProspectiveFenceSeed;var zero [32]byte
 	seed,e:=c.seedSkeleton(p.Binding);if e!=nil||p.ReleaseDigest!=c.ReleaseDigest{return empty,zero,errProspectivePolicy}
-	if e=schema73.CheckOwnerTx(ctx,tx);e!=nil{return empty,zero,e}
+	if e=schema74.CheckOwnerTx(ctx,tx);e!=nil{return empty,zero,e}
 	b:=p.Binding
 	if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(hashtextextended('phara:prospective-epoch:'||$1::text,0))",b.Scope);e!=nil{return empty,zero,e}
 	if _,e=tx.Exec(ctx,ownerVirginLocks);e!=nil{return empty,zero,e}

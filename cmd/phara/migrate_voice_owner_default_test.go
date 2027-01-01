@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"testing"
 	"phara/internal/schema73"
+	"phara/internal/schema74"
 )
 
 type voiceM069Row struct{ exists bool }
@@ -19,13 +20,14 @@ type voiceM069FreshReader struct{}
 
 func (voiceM069FreshReader) QueryRow(context.Context, string, ...any) pgx.Row { return voiceM069Row{} }
 func TestVoiceM069OrdinaryExactMigrationInterlock(t *testing.T) {
-	if schemaVersion != schema73.OwnerVersion {
-		t.Fatal("ordinary schema not exactly73")
+	if schemaVersion != schema74.OwnerVersion {
+		t.Fatal("ordinary schema not exactly74")
 	}
 	sum := sha256.Sum256([]byte(migration069VoiceOwner))
 	if hex.EncodeToString(sum[:]) != "52fc5d4d27361fa38c2892c3e8c6ba5c748233866d8f59c8399844ea18fbc42f" {
 		t.Fatal("exact reviewed migration bytes changed")
 	}
+	t.Setenv("PHARA_WORKSPACE_M074_APPROVAL", schema74.MigrationPin)
 	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", "")
 	t.Setenv("PHARA_WORKSPACE_M073_APPROVAL", schema73.OwnerPin)
 	if e := requireVoiceM069MigrationApproval(t.Context(), voiceM069FreshReader{}); e == nil {
@@ -54,6 +56,11 @@ func TestVoiceM069OrdinaryExactMigrationInterlock(t *testing.T) {
 		t.Fatal("generic M073 flag admitted")
 	}
 	t.Setenv("PHARA_WORKSPACE_M073_APPROVAL", schema73.OwnerPin)
+	for _, pin := range []string{"", "true", schema73.OwnerPin} {
+		t.Setenv("PHARA_WORKSPACE_M074_APPROVAL", pin)
+		if e := requireVoiceM069MigrationApproval(t.Context(), voiceM069FreshReader{}); e == nil {t.Fatal("unapproved M074 admitted")}
+	}
+	t.Setenv("PHARA_WORKSPACE_M074_APPROVAL", schema74.MigrationPin)
 	if e := requireVoiceM069MigrationApproval(t.Context(), voiceM069FreshReader{}); e != nil {
 		t.Fatal("exact grouped maintenance pins refused", e)
 	}
