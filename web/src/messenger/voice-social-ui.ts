@@ -35,10 +35,10 @@ export function setupVoiceSocialUI(options:Options){
  const observer=new MutationObserver(paintTiles);observer.observe(tileHost,{childList:true,subtree:true});
  function clearRing(){window.clearTimeout(ringTimer);ringTimer=0;ring=undefined;tone.stop();noticeHost.replaceChildren();noticeHost.hidden=true;}
  function showRing(event:VoiceRing){
-  if(disposed||event.expiresAt<=Date.now()||scope?.channelId!==event.channelId||client.preferences()?.version!==event.policyVersion||!permitsRing(client.preferences(),event.accountId))return;clearRing();ring=event;
+  if(disposed||event.expiresAt<=Date.now()||scope?.channelId!==event.channelId||client.preferences()?.version!==event.policyVersion||!permitsRing(client.preferences(),event.accountId))return false;clearRing();ring=event;
   const text=document.createElement("span");text.textContent=`${options.label(event.accountId)} зовёт вас в голосовом канале`;const dismiss=button("×",clearRing);dismiss.setAttribute("aria-label","Закрыть вызов");noticeHost.append(text,dismiss);noticeHost.hidden=false;
   if(!options.deafened()&&document.visibilityState==="visible"&&document.hasFocus()&&tone.enabled())tone.play();
-  ringTimer=window.setTimeout(()=>{if(ring===event)clearRing();},Math.max(0,event.expiresAt-Date.now()));
+  ringTimer=window.setTimeout(()=>{if(ring===event)clearRing();},Math.max(0,event.expiresAt-Date.now()));return true;
  }
  function closeSettings(restore=false){dialogGeneration++;const d=dialog,anchor=dialogAnchor;dialog=undefined;dialogAnchor=undefined;if(d){if(d.open)d.close();d.remove();}if(restore&&anchor?.isConnected)anchor.focus();}
  async function openPreferences(anchor?:HTMLElement){
