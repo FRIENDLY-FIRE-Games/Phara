@@ -70,7 +70,11 @@ jobs:
           source=source.replace('PHARA_QUIET_PAIR_FIXTURE','PHARA_QUIET_FENCE_PAIR_FIXTURE').replace('TestProspectiveRingActualPairedRuntime','TestProspectiveFenceActualPairedReceipt')
           old=r'CREATE TABLE public.quiet_writer_synthetic_fixture (singleton boolean PRIMARY KEY CHECK(singleton));\nINSERT INTO public.quiet_writer_synthetic_fixture VALUES(true);'
           assert old in source
-          source=source.replace(old,r'COMMENT ON DATABASE messenger IS $$phara-signed-fence-synthetic-fixture$$;')
+          source=source.replace(old,'')
+          anchor='  pair=$(docker create --label phara.quiet.fixture=pair'
+          assert source.count(anchor)==1
+          mark='  "${overlay[@]}" exec -T -e PGPASSWORD="$PHARA_MESSENGER_BOOTSTRAP_PASSWORD" messenger-postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara_messenger_bootstrap -d messenger -c "COMMENT ON DATABASE messenger IS \'phara-signed-fence-synthetic-fixture\'"\n'
+          source=source.replace(anchor,mark+anchor)
           Path(sys.argv[1]).write_text(source)
           PY
           bash "$script"
