@@ -50,3 +50,17 @@ func VerifyProspectiveRingPermit(key ed25519.PublicKey,now time.Time,p Prospecti
     body,e:=ProspectiveRingPermitBytes(p)
     return e==nil&&ed25519.Verify(key,body,sig)
 }
+
+type ProspectiveRingRevalidation struct {
+    Nonce,PermitDigest string
+    ObservedAt,ExpiresAt int64
+}
+func ProspectiveRingRevalidationBytes(r ProspectiveRingRevalidation)([]byte,error){
+    raw,e:=json.Marshal(r);if e!=nil{return nil,e}
+    return append([]byte("phara-prospective-incoming-ring-revalidate-v1\x00"),raw...),nil
+}
+func VerifyProspectiveRingRevalidation(key ed25519.PublicKey,now time.Time,p ProspectiveRingPermit,nonce string,r ProspectiveRingRevalidation,sig []byte)bool{
+    d,e:=ProspectiveRingPermitDigest(p)
+    if e!=nil||len(key)!=ed25519.PublicKeySize||len(sig)!=ed25519.SignatureSize||!p.validAt(now)||!platform.ValidID(nonce)||nonce==p.DispatchID||r.Nonce!=nonce||r.PermitDigest!=hex.EncodeToString(d[:])||r.ObservedAt<p.ObservedAt||r.ObservedAt>now.UnixMilli()||r.ExpiresAt<=now.UnixMilli()||r.ExpiresAt>p.ExpiresAt||r.ExpiresAt-r.ObservedAt>250{return false}
+    raw,e:=ProspectiveRingRevalidationBytes(r);return e==nil&&ed25519.Verify(key,raw,sig)
+}

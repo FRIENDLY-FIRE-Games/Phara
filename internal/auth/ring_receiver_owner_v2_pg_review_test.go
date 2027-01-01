@@ -131,16 +131,24 @@ func TestProspectiveRingReceiverOwnerActualPostgres(t *testing.T) {
     permit,permitSig,e:=s.issueProspectiveRingPermitReview(ctx,c,permitKey,ticket,dispatch,witness,witnessSig)
     if e!=nil||!quietdelivery.VerifyProspectiveRingPermit(permitPub,time.Now(),permit,permitSig,witness,dispatch){t.Fatal("actual signed permit missing",e)}
     if quietdelivery.VerifyProspectiveRingPermit(permitPub,time.Now(),permit,permitSig,witness,platform.RandomID()){t.Fatal("wrong dispatch accepted")}
+    nonce:=platform.RandomID()
+    confirmation,confirmationSig,e:=s.revalidateProspectiveRingPermitReview(ctx,c,permitKey,ticket,nonce,witness,witnessSig,permit,permitSig)
+    if e!=nil||!quietdelivery.VerifyProspectiveRingRevalidation(permitPub,time.Now(),permit,nonce,confirmation,confirmationSig){t.Fatal("actual final owner confirmation missing",e)}
+    if quietdelivery.VerifyProspectiveRingRevalidation(permitPub,time.Now(),permit,platform.RandomID(),confirmation,confirmationSig){t.Fatal("wrong confirmation nonce accepted")}
+
     if _,sig,e:=s.issueProspectiveRingPermitReview(ctx,c,permitKey,ticket,dispatch,witness,witnessSig);e==nil||len(sig)!=0{t.Fatal("duplicate permit authorized")}
     altered:=witness;altered.Recipient=foreign
     if _,sig,e:=s.issueProspectiveRingPermitReview(ctx,c,permitKey,ticket,platform.RandomID(),altered,witnessSig);e==nil||len(sig)!=0{t.Fatal("altered witness authorized")}
     // New policy invalidates previous map and cannot issue a new permit.
     exec(`UPDATE phara_presence_review_choices SET mode='dnd',version=version+1,availability_revision=availability_revision+1 WHERE account_id=$1`,member)
+
+    if _,sig,e:=s.revalidateProspectiveRingPermitReview(ctx,c,permitKey,ticket,platform.RandomID(),witness,witnessSig,permit,permitSig);e==nil||len(sig)!=0{t.Fatal("stale policy revalidated existing permit")}
+
     ticket,witness,witnessSig=freshWitness()
     if _,sig,e:=s.issueProspectiveRingPermitReview(ctx,c,permitKey,ticket,platform.RandomID(),witness,witnessSig);e==nil||len(sig)!=0{t.Fatal("stale policy authorized")}
     var burned int
     if e=db.QueryRow(ctx,`SELECT count(*) FROM phara_quiet_prospective_permit_epochs`).Scan(&burned);e!=nil||burned!=1{t.Fatal("exactly one distinct durable burn expected",e)}
-    t.Log("PASS actual signed one-use owner permit, stale policy/forged witness/reused dispatch rejected, durable exact burn")
+    t.Log("PASS actual signed one-use owner permit and final confirmation; stale policy/forged witness/reused dispatch rejected, durable exact burn")
 
     exec(`UPDATE phara_quiet_prospective_epochs SET retired_at=clock_timestamp() WHERE delivery_epoch=$1`,epoch)
     call(member,session,1,handle,false)
