@@ -76,5 +76,42 @@ def serve_review(sock,session):
     except Exception:pass
     return
 
+class Client:
+ """Fixed post-approval RPC only. Never retries or supplies authorization to root."""
+ def __init__(self,sock,authorization,explicit_operator_digest):
+  need(type(authorization)is dict and digest(authorization)==explicit_operator_digest and valid(authorization.get('preparedSHA256')),'root-client-authorization');self.sock=sock;self.sock.settimeout(45);self.stream=sock.makefile('rwb',buffering=0);self.h=explicit_operator_digest;self.a=authorization;self.seq=0;self.failed=False;self.closed=False
+ def scope(self,a,h):need(a==self.a and h==self.h,'root-client-scope')
+ def combined(self,h,c):need(h==self.h and c==self.a['preparedSHA256'],'root-client-combined-scope')
+ def call(self,op,args={}):
+  need(not self.failed and not self.closed and op in OPS,'root-client-sticky-refusal');self.seq+=1
+  try:
+   write(self.stream,{'seq':self.seq,'op':op,'authorizationSHA256':self.h,'args':args});q=read(self.stream);need(set(q)=={'seq','ok','result'} and type(q['seq'])is int and q['seq']==self.seq and q['ok'] is True,'root-client-refused');v=q['result']
+   if op in ('preflight','keys','apply','readback'):need(valid(v),'root-client-digest-result')
+   elif op=='prepare_resources':exact_resources(v,self.a,self.h)
+   elif op=='observe_recovery_hold':need(type(v)is dict and set(v)=={'authorizationSHA256','combinedApprovalSHA256','state','identitySHA256','nativeObservationSHA256'} and v['authorizationSHA256']==self.h and v['combinedApprovalSHA256']==self.a['preparedSHA256'] and v['identitySHA256']==args['identity'] and valid(v['nativeObservationSHA256']) and v['state']==('exact-held' if args['identity'] is not None else 'confirmed-absent-before-hold'),'root-client-recovery-observation')
+   else:need(v is True,'root-client-bool-result')
+   return v
+  except Exception:self.failed=True;raise
+ def preflight(self):return self.call('preflight')
+ def keys(self):return self.call('keys')
+ def prepare_approved_resources(self,a,h):self.scope(a,h);return self.call('prepare_resources')
+ def prepare_stores(self):return self.call('prepare_stores')
+ def apply(self):return self.call('apply')
+ def readback(self):return self.call('readback')
+ def delete_exact(self,i):need(valid(i),'root-client-hold-id');self.call('delete_exact',{'identity':i})
+ def absent_exact(self,i):need(valid(i),'root-client-hold-id');return self.call('absent_exact',{'identity':i})
+ def observe_recovery_hold(self,h,c,i):self.combined(h,c);need(i is None or valid(i),'root-client-hold-id');return self.call('observe_recovery_hold',{'identity':i})
+ def delete_recovery_hold(self,h,c,i):self.combined(h,c);need(valid(i),'root-client-hold-id');return self.call('delete_recovery_hold',{'identity':i})
+ def verify_recovery_hold_absent(self,h,c):self.combined(h,c);return self.call('verify_recovery_hold_absent')
+ def restore_resources_after_verified_health(self,h,r):need(h==self.h,'root-client-resource-scope');exact_result(r,h);return self.call('restore_resources',{'receipt':r})
+ def abort_before_outage_resources(self,a,h,resources):self.scope(a,h);return self.call('abort_before_outage_resources')
+ def close(self):
+  try:
+   if not self.failed and not self.closed:self.call('finish')
+  finally:self.closed=True;self.stream.close();self.sock.close()
+class KeyWitness:
+ def __init__(self,client):self.client=client
+ def readback(self):return self.client.keys()
+
 def serve_production(*unused):
  need(valid(REVIEWED_ROOT_SESSION_SHA256),'production-root-broker-admission-closed');raise Refused('actual-root-coordinator-not-implemented')

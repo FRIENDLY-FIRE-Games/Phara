@@ -34,4 +34,8 @@ class Review(unittest.TestCase):
   a,h,c,s=self.fixture();child,thread=self.socket(s)
   with child,child.makefile('rwb',buffering=0) as stream:self.assertTrue(self.request(stream,1,h,'prepare_resources')['ok']);self.assertFalse(self.request(stream,2,h,'prepare_resources')['ok'])
   thread.join(2);self.assertEqual(c.calls,['prepare_resources']);self.assertRaises(b.Refused,b.serve_production)
+ def test_typed_client_exact_scope_and_fixed_timeout(self):
+  a,h,c,s=self.fixture();child,thread=self.socket(s);client=b.Client(child,a,h);self.assertEqual(child.gettimeout(),45);self.assertEqual(client.preflight(),A);self.assertEqual(b.KeyWitness(client).readback(),B);self.assertEqual(client.prepare_approved_resources(a,h)['authorizationSHA256'],h);self.assertTrue(client.prepare_stores());self.assertEqual(client.apply(),D);self.assertEqual(client.readback(),D);self.assertRaises(b.Refused,client.observe_recovery_hold,h,D,D);self.assertEqual(client.observe_recovery_hold(h,a['preparedSHA256'],D)['identitySHA256'],D);self.assertTrue(client.restore_resources_after_verified_health(h,{'status':'target-ready-markers-cleared','schema':b.TARGET}));client.close();thread.join(2);self.assertFalse(thread.is_alive());self.assertIn('restore',c.calls)
+ def test_client_no_retry_after_root_refusal(self):
+  a,h,c,s=self.fixture();child,thread=self.socket(s);client=b.Client(child,a,h);self.assertRaises(b.Refused,client.apply);self.assertTrue(client.failed);self.assertRaises(b.Refused,client.preflight);client.close();thread.join(2);self.assertEqual(c.calls,[])
 if __name__=='__main__':unittest.main()
