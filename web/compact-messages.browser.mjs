@@ -49,6 +49,22 @@ try{
   assert.ok(g.reactions.bottom<=g.thread.y+1&&g.stamp.right<=g.footer.right+1&&g.stamp.bottom>=g.thread.bottom-1);
   assert.equal(g.avatarCount,3);assert.ok(g.groupHeight<=36,"grouped compact row has no extra footer line");
  }
+ // Appearance compact mode must be an additional reduction from the shared
+ // compact-looking default, while touch/narrow and reset preserve normal spacing.
+ const spacing=()=>page.evaluate(()=>{const row=window.fixture.row,line=row.querySelector('.messenger-message-line');return{row:parseFloat(getComputedStyle(row).paddingBlockStart),line:parseFloat(getComputedStyle(line).paddingBlockStart),height:row.getBoundingClientRect().height};});
+ await page.setViewportSize({width:1080,height:700});
+ const normal=await spacing();
+ await page.evaluate(()=>document.documentElement.dataset.listDensity='compact');
+ const compact=await spacing();
+ assert.ok(compact.row<normal.row&&compact.line<normal.line&&compact.height<normal.height,'desktop compact preference removes additional vertical whitespace');
+ await page.setViewportSize({width:390,height:700});
+ const mobileCompact=await spacing();
+ await page.evaluate(()=>delete document.documentElement.dataset.listDensity);
+ const mobileNormal=await spacing();
+ assert.deepEqual(mobileCompact,mobileNormal,'narrow layout ignores desktop compact preference');
+ await page.setViewportSize({width:1080,height:700});
+ assert.deepEqual(await spacing(),normal,'reset restores normal desktop spacing');
+ console.log('appearance density geometry',JSON.stringify({normal,compact,mobile:mobileNormal}));
  assert.match(await page.locator(".messenger-thread-count").getAttribute("title"),/30\.12\.2026/);
  await page.locator(".messenger-thread-count").click();
  assert.equal(await page.evaluate(()=>window.fixture.opened()),"10000000-0000-4000-8000-000000000001");
