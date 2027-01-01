@@ -2,7 +2,7 @@
 No CLI, no generic subprocess or shell dispatch, no live execution on import.
 Only fixed nft table creation/read/delete after sticky journal observation.
 """
-import fcntl,hashlib,ipaddress,json,os,pathlib,re,stat,subprocess
+import hashlib,ipaddress,json,os,pathlib,re,stat,subprocess
 ROOT=pathlib.Path('/opt/phara');HEX=re.compile('[a-f0-9]{64}');JOURNAL='.schema-maintenance.transition';PT='.presence-private.transition';VT='.voice-regular.transition'
 KEYS=tuple('/etc/phara/presence-control/'+role+'/phara_presence_'+name for role,names in (('owner',('direct-request','direct-response','direct-peer-spki','peer-ca.pem','app-cert.pem','app-key.pem')),('messenger',('direct-request','direct-response','owner-spki','owner-ca.pem','direct-client-cert.pem','direct-client-key.pem'))) for name in names)+('/etc/phara/voice-regular-direct/livekit.yaml','/etc/phara/voice-regular-direct/keys.yaml','/etc/phara/voice-regular-direct/runtime/settings.json','/etc/phara/voice-regular-direct/runtime/sfu.key','/etc/phara/voice-regular-direct/runtime/sfu.secret')
 class Refused(ValueError):pass
@@ -24,6 +24,7 @@ class Transport:
     def __init__(self,hold_module,owner,approval):
         need(os.geteuid()==0 and ROOT.resolve(strict=True)==ROOT and type(owner) is int and owner>0 and ROOT.stat().st_uid==owner and HEX.fullmatch(approval),'root-hold-boundary');self.m=hold_module;self.owner=owner;self.approval=approval;self.identity=None;self.candidate=None;self.deleted=False;self.lock()
     def lock(self):
+        import fcntl
         p=ROOT/'.deploy.lock';s=p.lstat();a=os.fstat(9);need(p.resolve(strict=True)==p and stat.S_ISREG(s.st_mode) and s.st_uid==self.owner and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o600 and (s.st_dev,s.st_ino)==(a.st_dev,a.st_ino),'root-original-fd9');fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)
     def record(self):
         self.lock();raw=read_fixed(ROOT/JOURNAL,{self.owner},0o600);r=json_read(raw);need(canonical(r)==raw and r['approvalSHA256']==self.approval and sha(canonical(r['approved']))==self.approval,'root-journal-approval')
