@@ -1,4 +1,5 @@
 import {renderEmoji} from "../emoji-picker.js";
+import {messageAvatar} from "./message-chrome.js";
 import {MessengerError} from "./api.js";
 import {channelName,personName,type Channel,type Person,type Session} from "./model.js";
 import {UUID,sequence,type Message} from "./message-model.js";
@@ -7,7 +8,7 @@ import {validAttachments,attachmentSummary,type MessageAttachment} from "./attac
 export type QuoteRange={start:number;end:number};
 export type MessageReferenceInput={kind:"reply"|"quote"|"forward";channelId:string;messageId:string;version:number;quote?:QuoteRange};
 export type SourceReference={unavailable:true}|{kind:"reply"|"quote"|"forward";messageId:string;channelId:string;channelName:string;authorId:number;version:number;text:string};
-export type MessageContext={messageId:string;reference?:SourceReference;threadCount:number;threadLastAt?:string};
+export type MessageContext={messageId:string;reference?:SourceReference;threadCount:number;threadLastAt?:string;threadParticipantIds?:number[]};
 export type ActionMessage=Message & {threadRootId?:string};
 type Pin={id:string;channelId:string;plainText:string;pinnedAt:string;attachments?:MessageAttachment[]};
 type Mutation="pin"|"hide"|"delete";
@@ -46,7 +47,8 @@ export function normalizeContext(raw:unknown,requested:ReadonlySet<string>):Mess
  const value=raw as Record<string,unknown>;
  if(!id(value.messageId)||!requested.has(value.messageId)||!sequence(value.threadCount))return;
  const context:MessageContext={messageId:value.messageId,threadCount:value.threadCount};
- if(typeof value.threadLastAt==="string"&&Number.isFinite(Date.parse(value.threadLastAt)))context.threadLastAt=value.threadLastAt;
+ if(context.threadCount>0&&typeof value.threadLastAt==="string"&&Number.isFinite(Date.parse(value.threadLastAt)))context.threadLastAt=value.threadLastAt;
+ if(context.threadCount>0&&Array.isArray(value.threadParticipantIds)&&value.threadParticipantIds.length<=Math.min(3,context.threadCount)&&value.threadParticipantIds.every(x=>sequence(x,1))&&new Set(value.threadParticipantIds).size===value.threadParticipantIds.length)context.threadParticipantIds=[...value.threadParticipantIds];
  if(value.reference!==undefined){
   if(!value.reference||typeof value.reference!=="object")return;
   const r=value.reference as Record<string,unknown>;
@@ -109,7 +111,14 @@ export function setupMessageActions(options:MessageActionOptions){
     }
   }
   slot.thread.replaceChildren();slot.thread.hidden=!!slot.message.threadRootId||!c?.threadCount;
-  if(!slot.thread.hidden&&c){const count=c.threadCount;slot.thread.append(btn(`Обсуждение (${count})`,()=>options.onThread(slot.message.id),"messenger-thread-count"));}
+  if(!slot.thread.hidden&&c){
+   const count=c.threadCount,button=btn("",()=>options.onThread(slot.message.id),"messenger-thread-count");
+   const avatars=el("span","messenger-thread-avatars");
+   for(const account of c.threadParticipantIds??[]){const person=options.people().get(account);if(!person)continue;const avatar=messageAvatar(person,personName(person),"messenger-thread-avatar");avatar.title=personName(person);avatars.append(avatar);}
+   const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("fill","none");icon.setAttribute("stroke","currentColor");icon.setAttribute("stroke-width","1.7");icon.setAttribute("stroke-linecap","round");icon.setAttribute("stroke-linejoin","round");icon.setAttribute("aria-hidden","true");const path=document.createElementNS("http://www.w3.org/2000/svg","path");path.setAttribute("d","M9 10V4L3 11l6 7v-6h5a6 6 0 0 1 6 6");icon.append(path);
+   const label="Обсуждение ("+count+")";button.setAttribute("aria-label",label);button.append(avatars,icon,document.createTextNode(label));if(c.threadLastAt){const last="Последнее сообщение: "+new Date(c.threadLastAt).toLocaleString("ru-RU");button.title=last;button.setAttribute("aria-description",last);}
+   slot.thread.append(button);
+  }
  }
  function paintRows(){for(const slot of rows)paintReference(slot);}
  function closePinPanel(entry=pinPanel){if(!entry||pinPanel!==entry)return;pinPanel=undefined;entry.host.replaceChildren();}
@@ -306,7 +315,7 @@ export function setupMessageActions(options:MessageActionOptions){
   // syncVisible prunes detached rows and bounds the fetch set.
   const ref=el("div","messenger-message-reference"),thread=el("div","messenger-thread-action");
   row.setAttribute("aria-haspopup","menu");row.setAttribute("aria-expanded","false");
-  const slot:RowSlot={row,message,body:bodyEl,reference:ref,thread,menu:row};rows.add(slot);row.classList.add("messenger-action-row");ref.hidden=thread.hidden=true;bodyEl.before(ref);bodyEl.after(thread);paintReference(slot);
+  const slot:RowSlot={row,message,body:bodyEl,reference:ref,thread,menu:row};rows.add(slot);row.classList.add("messenger-action-row");ref.hidden=thread.hidden=true;bodyEl.before(ref);const activity=row.querySelector(".messenger-message-activity");if(activity)activity.append(thread);else bodyEl.after(thread);paintReference(slot);
   row.addEventListener("contextmenu",e=>{if(blocked(e.target))return;e.preventDefault();stop();if(menuAnchor===row&&!selection(message,bodyEl))return;openMenu(slot,{x:e.clientX,y:e.clientY});});
   row.addEventListener("keydown",e=>{if(e.key==="ContextMenu"||e.shiftKey&&e.key==="F10"){e.preventDefault();openMenu(slot);}});
   let hold=0,origin: {x:number;y:number}|undefined;
