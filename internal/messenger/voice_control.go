@@ -107,6 +107,10 @@ type VoiceController struct {
 	sessions                  map[string]*voiceSession
 	blocked                   map[string]voiceRevocation
 	wake                      chan struct{}
+	ddnsFence *voiceDDNSLocalFence // local review only, no route
+	ddnsJoinRPC,ddnsSignalRPC int
+	ddnsSignedThrough time.Time
+	ddnsUpgradeAdmitted bool
 }
 
 func NewVoiceController(scope, key string, secret []byte, authorize VoiceAuthorization, transport VoiceRoomTransport, maxRooms, maxParticipants int) (*VoiceController, error) {
@@ -177,6 +181,7 @@ func sameVoiceSources(a, b []string) bool {
 	return true
 }
 func (v *VoiceController) issue(s *voiceSession) (VoiceJoinResult, error) {
+	if v.ddnsFence!=nil{return VoiceJoinResult{},errVoiceUnavailable}
 	if v.regularAudioOnly() && v.regular.closed.Load() { return VoiceJoinResult{}, errVoiceDenied }
 	now := v.now()
 	expiry := now.Add(voiceTokenTTL)
@@ -201,6 +206,7 @@ func (v *VoiceController) issue(s *voiceSession) (VoiceJoinResult, error) {
 	if err != nil {
 		return VoiceJoinResult{}, errVoiceUnavailable
 	}
+	if expiry.After(v.ddnsSignedThrough){v.ddnsSignedThrough=expiry}
 	s.tokenID = id
 	policy:="";if v.regularAudioOnly(){policy=regularVoiceMediaPolicy}else if v.canary!=nil&&v.canary.direct!=nil{policy="supervised-direct-audio-only"}
 	return VoiceJoinResult{Session: s.view, Token: token, TokenExpiresAt: expiry,MediaPolicy:policy}, nil
@@ -263,7 +269,7 @@ func (v *VoiceController) Join(ctx context.Context, cap platform.Capability, tic
 	room := v.room(channel)
 	// Block new admission if a previous revoked participant could not yet be
 	// removed from the SFU. Retry revocation independently, never claim success.
-	if len(v.blocked) > 0 {
+	if v.ddnsFence!=nil || len(v.blocked) > 0 {
 		v.mu.Unlock()
 		return VoiceJoinResult{}, errVoiceUnavailable
 	}
@@ -305,7 +311,9 @@ func (v *VoiceController) Join(ctx context.Context, cap platform.Capability, tic
 	}
 	s := &voiceSession{view: VoiceSessionView{ID: id, ChannelID: channel, AccountID: cap.Subject, ParticipantID: "p-" + participant, Muted: true, AdminMuted: adminMuted}, cap: cap, ticket: ticket, room: room, clientID: clientID, expires: v.now().Add(voiceHeartbeatTTL)}
 	v.sessions[id] = s
+	v.ddnsJoinRPC++
 	v.mu.Unlock()
+	defer func(){v.mu.Lock();v.ddnsJoinRPC--;v.mu.Unlock()}()
 	if err := v.transport.EnsureRoom(ctx, room, v.maxParticipants); err != nil {
 		v.discard(id)
 		return VoiceJoinResult{}, errVoiceUnavailable
@@ -316,7 +324,7 @@ func (v *VoiceController) Join(ctx context.Context, cap platform.Capability, tic
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.sessions[id] != s {
+	if v.ddnsFence!=nil || v.sessions[id] != s {
 		return VoiceJoinResult{}, errVoiceDenied
 	}
 	s.ready = true
@@ -544,7 +552,7 @@ func (v *VoiceController) AuthorizeSignal(ctx context.Context, cap platform.Capa
 			break
 		}
 	}
-	if s == nil || !s.ready || !sameVoicePrincipal(s.cap, cap) || s.clientID != clientID || s.view.ParticipantID != claims.Sub || s.tokenID != claims.JTI || s.room != claims.Video.Room || !s.expires.After(v.now()) {
+	if v.ddnsFence!=nil || s == nil || !s.ready || !sameVoicePrincipal(s.cap, cap) || s.clientID != clientID || s.view.ParticipantID != claims.Sub || s.tokenID != claims.JTI || s.room != claims.Video.Room || !s.expires.After(v.now()) {
 		v.mu.Unlock()
 		return nil, nil, errVoiceDenied
 	}
@@ -560,13 +568,13 @@ func (v *VoiceController) AuthorizeSignal(ctx context.Context, cap platform.Capa
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.sessions[id] != s || s.tokenID != claims.JTI || !s.expires.After(v.now()) || s.view.AdminMuted != adminMuted || !v.canaryAllowed(cap, channel) {
+	if v.ddnsFence!=nil || v.sessions[id] != s || s.tokenID != claims.JTI || !s.expires.After(v.now()) || s.view.AdminMuted != adminMuted || !v.canaryAllowed(cap, channel) {
 		return nil, nil, errVoiceDenied
 	}
 	s.cap = cap
 	s.ticket = ticket
 	if !upgrade {
-		return ctx, func() {}, nil
+		return ctx, v.trackVoiceDDNSSignalLocked(false,nil), nil
 	}
 	if s.signalCancel != nil {
 		return nil, nil, errVoiceConflict
@@ -575,14 +583,12 @@ func (v *VoiceController) AuthorizeSignal(ctx context.Context, cap platform.Capa
 	s.signalCancel = cancel
 	s.signalVersion++
 	version := s.signalVersion
-	return child, func() {
+	return child, v.trackVoiceDDNSSignalLocked(true,func(){
 		cancel()
-		v.mu.Lock()
 		if v.sessions[id] == s && s.signalVersion == version {
 			s.signalCancel = nil
 		}
-		v.mu.Unlock()
-	}, nil
+	}), nil
 }
 func (v *VoiceController) Presence(ctx context.Context, cap platform.Capability, ticket, channel string) ([]VoicePresenceView, error) {
 	if err := v.check(ctx, cap, ticket, channel); err != nil {
