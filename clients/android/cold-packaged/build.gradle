@@ -1,0 +1,26 @@
+plugins { id 'com.android.application' version '8.13.2' }
+if (System.getenv('PHARA_CACHE_FIXTURE_ACCEPTANCE') != 'true' || System.getenv('RUNNER_ENVIRONMENT') != 'github-hosted') throw new GradleException('Hosted fixture only')
+def sourceStage = layout.buildDirectory.dir('generated/exactFixtureSources')
+tasks.register('stageExactFixtureSources', Sync) {
+    into sourceStage
+    from('../app/src/main/java/games/friendlyfire/phara') { include 'AndroidUIRestorationStore.java', 'ServerAddress.java'; into 'games/friendlyfire/phara' }
+    from('../app/src/androidTest/java/games/friendlyfire/phara') { include 'AndroidPrivateTaskPayloadFixture.java'; into 'games/friendlyfire/phara' }
+}
+android {
+    namespace 'games.friendlyfire.phara'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+    defaultConfig { applicationId 'games.friendlyfire.phara.coldpackagedfixture'; minSdk 28; targetSdk 36; versionCode 1; versionName '1' }
+    sourceSets.main.java.srcDir sourceStage
+    signingConfigs {
+        rehearsal {
+            storeFile file(System.getenv('PHARA_COLD_SIGNING_FILE'))
+            storePassword System.getenv('PHARA_COLD_SIGNING_PASSWORD')
+            keyAlias 'rehearsal'
+            keyPassword System.getenv('PHARA_COLD_SIGNING_PASSWORD')
+        }
+    }
+    buildTypes { debug { signingConfig signingConfigs.rehearsal } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+tasks.named('preBuild').configure { dependsOn tasks.named('stageExactFixtureSources') }

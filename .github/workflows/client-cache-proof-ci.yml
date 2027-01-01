@@ -1,0 +1,101 @@
+name: Workspace UI restoration proof fixture
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/client-cache-proof-ci.yml'
+      - 'deploy/load/client-cache-proof-fixture.sh'
+      - 'deploy/load/*client-cache-recovery*fixture.py'
+      - 'deploy/load/*client-cache-recovery*fixture.cjs'
+      - 'internal/messenger/cache_recovery_pg_fixture_test.go'
+      - 'deploy/load/client-cache-live-private-provider.ps1'
+      - 'deploy/load/client-cache-live-private-pipe.ps1'
+      - 'clients/desktop/client-cache-*.cjs'
+      - 'web/src/client-cache-domain.ts'
+      - 'internal/auth/workspace_restoration*.go'
+      - 'internal/auth/private_task_snapshot*.go'
+      - 'internal/auth/private_document_snapshot*.go'
+      - 'internal/messenger/private_message*.go'
+      - 'internal/auth/testdata/private_document_snapshot_receipt_fixture.sql'
+      - 'internal/auth/private_task_live_provider_fixture_test.go'
+      - 'internal/auth/testdata/private_task_snapshot_receipt_fixture.sql'
+      - 'internal/auth/testdata/workspace_restoration_authority_draft.sql'
+      - 'cmd/phara/migrations/**'
+      - 'go.mod'
+      - 'go.sum'
+permissions:
+  contents: read
+concurrency:
+  group: phara-cache-proof-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  workspace-proof-pg-tls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Separate-process independent witness protocol and rollback negative control
+        shell: bash
+        run: node --test deploy/load/test-client-cache-recovery-independent-witness-fixture.cjs
+      - name: Real isolated PostgreSQL and HTTPS host adapter proof
+        shell: bash
+        env:
+          PHARA_TEST_MESSAGE_LIVE_IDENTITY: '1'
+          PHARA_TEST_CACHE_RECOVERY_PG: '1'
+        run: bash deploy/load/client-cache-proof-fixture.sh
+  windows-schema2-dpapi:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Require actual hosted Windows, no personal PC fallback
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') { throw 'Hosted Windows fixture required' }
+      - name: Prepare exact locked Electron and codec
+        shell: pwsh
+        run: |
+          npm --prefix clients/desktop ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop dependencies failed' }
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Codec dependencies failed' }
+          node -e "if(!require('node:fs').existsSync(require('./clients/desktop/node_modules/electron')))throw Error('Electron binary unavailable')"
+          if ($LASTEXITCODE -ne 0) { throw 'Electron unavailable' }
+      - name: Verify native schema2 encrypted vault across processes and broker denial
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $proofOutput = @(node clients/desktop/client-cache-safe-storage-smoke.cjs 2>&1)
+          $proofExit = $LASTEXITCODE
+          $proofOutput | Write-Output
+          if ($proofExit -ne 0) { throw 'Actual hosted DPAPI proof failed' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-task-dpapi=PASS-write (synthetic authority)' })) { throw 'Private task DPAPI write proof missing' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-task-dpapi=PASS-read (synthetic authority; tamper and purge)' })) { throw 'Private task DPAPI read proof missing' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-cold-host-dpapi=PASS-write (actual native provider, synthetic witness)' })) { throw 'Cold host DPAPI write proof missing' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'private-cold-host-dpapi=PASS-read (actual native provider, synthetic witness; gate before unwrap and postcheck purge)' })) { throw 'Cold host DPAPI read proof missing' }
+      - name: Verify exact cold fixture NSIS install with actual DPAPI and synthetic witness
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $proofOutput = @(node clients/desktop/client-cache-cold-packaged-run.cjs 2>&1)
+          $proofExit = $LASTEXITCODE
+          $proofOutput | Write-Output
+          if ($proofExit -ne 0) { throw 'Installed cold cache fixture failed' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'cold-packaged-fixture=PASS-integrity (ephemeral signed installer, EXE, ASAR and exact runtime tree; not Authenticode)' })) { throw 'Exact installed fixture integrity marker missing' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'cold-packaged-fixture=PASS-write (actual installed binary, DPAPI, actual file-origin guest denied, synthetic authority)' })) { throw 'Installed fixture write marker missing' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'cold-packaged-fixture=PASS-read (actual installed binary, DPAPI, actual file-origin guest denied, synthetic authority)' })) { throw 'Installed fixture read marker missing' }
+          if (-not ($proofOutput | Where-Object { [string]$_ -ceq 'cold-packaged-fixture=PASS (distinct installed processes; actual DPAPI and file-origin guest denial; synthetic witness only)' })) { throw 'Installed fixture restart marker missing' }
+      - name: Verify actual live PostgreSQL private receipt and hosted DPAPI in same job
+        shell: pwsh
+        timeout-minutes: 9
+        run: pwsh -NoLogo -NoProfile -NonInteractive -File deploy/load/client-cache-live-private-provider.ps1

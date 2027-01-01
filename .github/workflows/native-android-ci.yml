@@ -69,6 +69,8 @@ jobs:
           apk=clients/android/app/build/outputs/apk/release/app-release.apk
           phase=apk-signature
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          phase=apk-fixture-exclusion
+          python3 -B clients/android/cold-packaged/check-apk.py "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" "$apk" ordinary
           phase=apk-badging
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='1' versionName='1.0.1'"
           cmp <(unzip -p "$apk" assets/native-ui/manifest.json) clients/android/app/build/generated/pharaNativeAssets/native-ui/manifest.json
