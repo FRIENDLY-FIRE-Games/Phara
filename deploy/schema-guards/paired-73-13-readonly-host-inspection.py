@@ -33,7 +33,14 @@ def meta(name,hash_it=False):
         return result
     except FileNotFoundError:return {'present':False}
     except OSError:return {'present':True,'unreadable':True}
-def dc(*a):return run('/usr/bin/docker',*a)
+def dc(*a):
+    if a[0]=='context':return run('/usr/bin/docker',*a)
+    # Never use a remote context/socket from caller environment.
+    if os.getenv('DOCKER_HOST') or os.getenv('DOCKER_CONTEXT'):return None
+    try:
+        if not stat.S_ISSOCK(pathlib.Path('/var/run/docker.sock').stat().st_mode):return None
+    except OSError:return None
+    return run('/usr/bin/docker','--host','unix:///var/run/docker.sock',*a)
 def view(kind,i,fmt):return parse(dc(kind,'inspect','--format','{{json '+fmt+'}}',i))
 def main():
     if sys.platform!='linux' or not ROOT.is_dir():print('{"status":"wrong-host"}');return
@@ -48,7 +55,12 @@ def main():
     b=out['backup'];b['availableBytes']=shutil.disk_usage(ROOT).free
     p=ROOT/'.messenger-backup.env'
     try:
-        s=p.lstat();b['messengerLocalBackend']=stat.S_ISREG(s.st_mode) and not p.is_symlink() and p.resolve(strict=True)==p and s.st_size in (len(b'PHARA_MESSENGER_BACKUP_BACKEND=local'),len(b'PHARA_MESSENGER_BACKUP_BACKEND=local\n')) and p.read_bytes() in (b'PHARA_MESSENGER_BACKUP_BACKEND=local',b'PHARA_MESSENGER_BACKUP_BACKEND=local\n')
+        s=p.lstat();b['messengerLocalBackend']=False
+        if stat.S_ISREG(s.st_mode) and not p.is_symlink() and p.resolve(strict=True)==p and s.st_size in (len(b'PHARA_MESSENGER_BACKUP_BACKEND=local'),len(b'PHARA_MESSENGER_BACKUP_BACKEND=local\n')):
+            fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
+            try:
+                a=os.fstat(fd);b['messengerLocalBackend']=(a.st_dev,a.st_ino,a.st_size)==(s.st_dev,s.st_ino,s.st_size) and os.read(fd,s.st_size+1) in (b'PHARA_MESSENGER_BACKUP_BACKEND=local',b'PHARA_MESSENGER_BACKUP_BACKEND=local\n')
+            finally:os.close(fd)
     except OSError:b['messengerLocalBackend']=None
     d=out['docker'];context=dc('context','show');d['defaultContext']=context==b'default\n';endpoint=dc('context','inspect','default','--format','{{.Endpoints.docker.Host}}');d['localSocket']=endpoint==b'unix:///var/run/docker.sock\n' and not os.getenv('DOCKER_HOST') and not os.getenv('DOCKER_CONTEXT')
     sec=parse(dc('info','--format','{{json .SecurityOptions}}'));d['rootful']=isinstance(sec,list) and not any('rootless' in str(v).lower() for v in sec) if sec is not None else None
