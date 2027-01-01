@@ -73,28 +73,33 @@ class Rehearsal(prior.M073):
         self.key_pin=sha(canonical(pins))
     def key_unchanged(self):
         actual={k+'/'+n.name:sha(n.read_bytes()) for k,p in self.keydirs.items() for n in p.iterdir()};need(sha(canonical(actual))==self.key_pin,'maintenance-synthetic-key-drift')
-    def source_compile(self,phase,root,vol,command,*extra):
+    def source_compile(self,phase,root,vol,user,command,*extra):
         # Only exact read-only source, public Go module cache and output volume
         # are mounted. This is executed before ANY database/key setup. On
         # failure publish bounded source-compiler diagnostics, never command,
         # environment, container inspect or runtime/SQL/credential output.
         self.phase=phase
-        args=self.common(user=self.build_user(vol),memory='2g')+['--read-only','--tmpfs','/tmp:rw,exec,nosuid,nodev,size=1073741824','-e','HOME=/tmp','-e','GOTOOLCHAIN=local','-e','GOPROXY=off','-e','GOSUMDB=off','-e','GOFLAGS=-mod=readonly','-e','GOMODCACHE=/go/pkg/mod','-e','GOCACHE=/local-cache','-e','GOMAXPROCS=2',*self.bind(root,'/src'),*self.bind(self.cache/'go-mod','/go/pkg/mod',False),*self.bind(self.cache/'go-build','/local-cache',False),*self.volmount(vol,'/out'),*extra,'-w','/src','--entrypoint','sh',base.GO,'-ec',command]
-        p=self.d(*args,timeout=600,check=False)
+        args=self.common(user=user,memory='2g')+['--read-only','--tmpfs','/tmp:rw,exec,nosuid,nodev,size=1073741824','-e','HOME=/tmp','-e','GOTOOLCHAIN=local','-e','GOPROXY=off','-e','GOSUMDB=off','-e','GOFLAGS=-mod=readonly','-e','GOMODCACHE=/go/pkg/mod','-e','GOCACHE=/local-cache','-e','GOMAXPROCS=2','-e','CGO_ENABLED=0',*self.bind(root,'/src'),*self.bind(self.cache/'go-mod','/go/pkg/mod',False),*self.bind(self.cache/'go-build','/local-cache',False),*self.volmount(vol,'/out'),*extra,'-w','/src','--entrypoint','sh',base.GO,'-ec',command]
+        p=base.invoke(['docker',*args],timeout=600,check=False)
         if p.returncode!=0:
             raw=(p.stdout+p.stderr)[-8192:].decode('utf-8','replace')
             lines=[''.join(c if c.isprintable() or c=='\t' else '?' for c in line)[:400] for line in raw.splitlines()[-40:]]
             print('Source-only compiler diagnostics ('+phase+') exit='+str(p.returncode)+'\n'+'\n'.join(lines),flush=True)
             raise base.Refused('source-compile-failed')
     def compile_all(self,root,vol,kind):
-        self.source_compile('maintenance-compile-'+kind+'-owner-migrator',root,vol,'umask 022; go build -trimpath -buildvcs=false -o /out/phara ./cmd/phara')
-        self.source_compile('maintenance-compile-'+kind+'-messenger-migrator',root,vol,'umask 022; go build -trimpath -buildvcs=false -o /out/phara-messenger ./cmd/phara-messenger')
+        # Hosted build_user initializes ownership. After chown the root helper
+        # has no FOWNER and cannot chmod it a second time. Initialize once per
+        # newly created fixture volume, not once per compilation phase.
+        self.phase='maintenance-compile-'+kind+'-volume-init'
+        user=self.build_user(vol)
+        self.source_compile('maintenance-compile-'+kind+'-owner-migrator',root,vol,user,'umask 022; go build -trimpath -buildvcs=false -o /out/phara ./cmd/phara')
+        self.source_compile('maintenance-compile-'+kind+'-messenger-migrator',root,vol,user,'umask 022; go build -trimpath -buildvcs=false -o /out/phara-messenger ./cmd/phara-messenger')
         # Copy checked-in source into disposable private tmpfs and add only one
         # exact test file. Do not rely on Go overlay directory/file extension
         # discovery; original clean source trees and caches are unchanged.
         for role,pkg in [('owner','auth'),('messenger','messenger')]:
             command='umask 022; mkdir /tmp/probe-src; cp -R /src/. /tmp/probe-src/; cd /tmp/probe-src; cp /probes/maintenance-'+role+'-probe.go.txt internal/'+pkg+'/paired_maintenance_probe_test.go; go test -c -buildvcs=false -vet=off -tags phara_paired_maintenance_fixture -o /out/'+role+'-probe ./internal/'+pkg
-            self.source_compile('maintenance-compile-'+kind+'-'+role+'-probe',root,vol,command,*self.bind(HERE,'/probes'))
+            self.source_compile('maintenance-compile-'+kind+'-'+role+'-probe',root,vol,user,command,*self.bind(HERE,'/probes'))
     def probe_container(self,db,vol,schemas,inc,phase):
         k=db['kind'];name=self.prefix+'-'+phase+'-'+k;binary='owner-probe' if k=='workspace' else 'messenger-probe';test='TestPairedMaintenanceOwnerProbe' if k=='workspace' else 'TestPairedMaintenanceMessengerProbe'
         args=['create','--name',name,'--label',self.label,'--network',db['net'],'--user','10001:10001','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','512m','--memory-swap','512m','--cpus','2','--read-only','--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=16777216',*self.volmount(vol,'/bin-fixture',True),*self.bind(self.keydirs[k],'/probe-keys'),'-e','GITHUB_ACTIONS=true','-e','RUNNER_ENVIRONMENT=github-hosted','-e','PHARA_PAIRED_MAINTENANCE_PROBE=1','-e','PHARA_TEST_DB_MARKER='+self.fixture_marker,'-e','PHARA_TEST_SCOPE='+SCOPE,'-e','PHARA_TEST_INC='+inc,'-e','PHARA_TEST_WORKSPACE_SCHEMA='+str(schemas['workspace']),'-e','PHARA_TEST_MESSENGER_SCHEMA='+str(schemas['messenger']),'-e','PHARA_TEST_CONTROL_IP='+self.control_ip,'-e',f"DATABASE_URL=postgres://{db['role']}:{self.password}@{db['alias']}:5432/{db['db']}?sslmode=disable",'--entrypoint','sh',base.GO,'-ec',"awk '$2==\"00000000\"{bad=1} END{exit bad}' /proc/net/route || exit 90; exec /bin-fixture/$1 -test.run ^$2$ -test.v -test.timeout=100s",'fixture',binary,test]
