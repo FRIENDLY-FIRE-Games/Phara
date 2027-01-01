@@ -1,0 +1,175 @@
+name: Isolated integrated native context review
+on:
+  push:
+    branches: [dev-check/native-context-a06d1e05]
+permissions:
+  contents: read
+jobs:
+  windows-context:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact reviewed product and hosted-only branch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -ne 'FRIENDLY-FIRE-Games/Phara' -or $env:GITHUB_REF -ne 'refs/heads/dev-check/native-context-a06d1e05' -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'not exact hosted review' }
+          $product = 'a06d1e059005ba19babde8dd8a54283b70a9523ca56d6a95a11eb15a1332cf32'
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA -or (git rev-parse HEAD^) -ne $product -or (git rev-parse "$product^{tree}") -ne '8a7aa1c1db7b669310472737cc9e947838ca6a3f5d08319406b08b9e052d990f') { throw 'wrong source/tree' }
+          if ((git diff --name-only $product HEAD) -ne '.github/workflows/native-context-hosted-review.yml' -or (git status --porcelain --untracked-files=all)) { throw 'non-review source changed' }
+          if ($env:PHARA_RELEASE_PUBLIC_KEY -or $env:PHARA_ANDROID_KEYSTORE -or $env:CSC_LINK -or $env:CSC_KEY_PASSWORD -or $env:GH_TOKEN -or $env:SSH_AUTH_SOCK) { throw 'unexpected credential input' }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Pinned desktop and Playwright dependencies
+        shell: pwsh
+        run: |
+          npm --prefix clients/desktop ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+          node -e "const fs=require('node:fs'); if(!fs.existsSync(require('./clients/desktop/node_modules/electron'))) throw Error('Electron binary unavailable')"
+          if ($LASTEXITCODE -ne 0) { throw 'Electron install failed' }
+          npm --prefix deploy/load ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
+      - name: Full desktop package/unit tests including context admission
+        shell: pwsh
+        run: |
+          npm --prefix clients/desktop test
+          if ($LASTEXITCODE -ne 0) { throw 'desktop unit/package test failed' }
+      - name: Actual Edge native toolbar and context renderer geometry
+        shell: pwsh
+        run: |
+          $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
+          if (!(Test-Path -LiteralPath $edge -PathType Leaf)) { throw 'hosted Edge unavailable' }
+          $env:PHARA_LOAD_BROWSER = $edge
+          $env:PHARA_CONTEXT_EDGE_PATH = $edge
+          node deploy/load/native-toolbar-icons-local-smoke.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'native icon/badge geometry failed' }
+          node clients/desktop/context-menu.browser.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'context renderer geometry failed' }
+      - name: Actual Electron two-HTTPS-fixture context, native outside click, live guests and updater
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $proof = Join-Path $env:RUNNER_TEMP 'native-context-smoke.log'
+          node clients/desktop/desktop-smoke.cjs | Tee-Object -FilePath $proof
+          if ($LASTEXITCODE -ne 0) { throw 'desktop smoke failed' }
+          if (!(Select-String -LiteralPath $proof -SimpleMatch 'Using actual Win32 mouse input') -or !(Select-String -LiteralPath $proof -SimpleMatch 'PASS native trusted context overlay: live guest unchanged, Escape/focus, no click-through on actual hosted input') -or !(Select-String -LiteralPath $proof -SimpleMatch 'PASS real Electron chooser')) { throw 'actual hosted context proof absent' }
+          node clients/desktop/desktop-update-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'desktop updater smoke failed' }
+      - name: Build exact local UI and verify isolated bundled Electron runtime
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'web dependency install failed' }
+          npm --prefix web run build
+          if ($LASTEXITCODE -ne 0) { throw 'web build failed' }
+          node web/stage-native-ui.mjs desktop
+          if ($LASTEXITCODE -ne 0) { throw 'local UI staging failed' }
+          node clients/desktop/api-only-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'bundled workspace and messenger smoke failed' }
+          node clients/desktop/desktop-native-ui-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'bundled transport smoke failed' }
+      - name: Assemble test-only Windows installer, no publishing
+        shell: pwsh
+        run: |
+          $env:PHARA_BUNDLED_UI = '1'
+          $env:PHARA_RELEASE_PUBLIC_KEY = node -e "process.stdout.write(require('node:crypto').generateKeyPairSync('rsa',{modulusLength:2048}).publicKey.export({format:'der',type:'spki'}).toString('base64'))"
+          npm --prefix clients/desktop run package
+          if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
+          $installer = Get-Item clients/desktop/dist/Phara-Setup.exe
+          if ($installer.Length -lt 1000000) { throw 'invalid installer size' }
+          $app = Get-Item clients/desktop/dist/win-unpacked/Phara.exe
+          if ($app.VersionInfo.ProductName -ne 'Phara') { throw 'wrong product name' }
+          $archive = 'clients/desktop/dist/win-unpacked/resources/app.asar'
+          node clients/desktop/verify-native-ui-package.cjs $archive
+          if ($LASTEXITCODE -ne 0) { throw 'packaged native UI verification failed' }
+          node -e "const a=require('./clients/desktop/node_modules/@electron/asar');const f='clients/desktop/dist/win-unpacked/resources/app.asar';for(const n of ['native-context-menu.cjs','context-menu-preload.cjs','context-menu.html','context-menu.css','context-menu.js'])if(!a.extractFile(f,n).length)throw Error('missing trusted context asset '+n)"
+          if ($LASTEXITCODE -ne 0) { throw 'packaged context assets missing' }
+          Get-FileHash $installer.FullName -Algorithm SHA256
+      - name: Actual packaged Windows DPAPI review
+        timeout-minutes: 3
+        run: node clients/desktop/task-page-cache-native-smoke.cjs
+  android-context:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact reviewed product and hosted-only branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$GITHUB_REF" = refs/heads/dev-check/native-context-a06d1e05
+          test "$GITHUB_ACTIONS" = true && test "$RUNNER_ENVIRONMENT" = github-hosted && test "$RUNNER_OS" = Linux
+          product=a06d1e059005ba19babde8dd8a54283b70a9523ca56d6a95a11eb15a1332cf32
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 8a7aa1c1db7b669310472737cc9e947838ca6a3f5d08319406b08b9e052d990f
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/native-context-hosted-review.yml
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test -z "${PHARA_RELEASE_PUBLIC_KEY:-}${PHARA_ANDROID_KEYSTORE:-}${PHARA_ANDROID_KEYSTORE_B64:-}${PHARA_ANDROID_STORE_PASSWORD:-}${GH_TOKEN:-}${SSH_AUTH_SOCK:-}"
+          test ! -e /opt/phara
+      - name: Install pinned Gradle and build SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Build exact local UI for Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix web run build
+          node web/stage-native-ui.mjs android
+      - name: Android JUnit and test-only APK, ephemeral signing only
+        shell: bash
+        run: |
+          set -euo pipefail
+          phase=java-environment
+          trap 'rc=$?; echo "::error title=Android APK phase::${phase} failed (exit ${rc})"; exit "$rc"' ERR
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export PHARA_BUILD_NUMBER=1
+          export PHARA_BUNDLED_UI=1
+          phase=test-public-key
+          export PHARA_RELEASE_PUBLIC_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | openssl pkey -pubout -outform DER | base64 -w0)"
+          export PHARA_ANDROID_KEYSTORE="$RUNNER_TEMP/phara-test.p12"
+          export PHARA_ANDROID_STORE_PASSWORD=test-only-pass
+          export PHARA_ANDROID_KEY_ALIAS=phara-test
+          export PHARA_ANDROID_KEY_PASSWORD="$PHARA_ANDROID_STORE_PASSWORD"
+          phase=test-keystore
+          keytool -genkeypair -storetype PKCS12 -keystore "$PHARA_ANDROID_KEYSTORE" -storepass:env PHARA_ANDROID_STORE_PASSWORD -keypass:env PHARA_ANDROID_KEY_PASSWORD -alias "$PHARA_ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Phara test only"
+          phase=gradle-build
+          command -v gradle >/dev/null
+          gradle --no-daemon -p clients/android testReleaseUnitTest assembleRelease
+          phase=actual-junit-no-skip
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          root=pathlib.Path('clients/android/app/build/test-results/testReleaseUnitTest')
+          for name in ('TopBarContextPolicyTest','TopTabWidthTest'):
+              file=root/('TEST-games.friendlyfire.phara.'+name+'.xml')
+              suite=ET.parse(file).getroot()
+              assert int(suite.attrib['tests'])>0 and all(int(suite.attrib[key])==0 for key in ('failures','errors','skipped'))
+              print('PASS actual Android JUnit',name,suite.attrib['tests'],'zero skipped')
+          PY
+          apk=clients/android/app/build/outputs/apk/release/app-release.apk
+          phase=apk-signature
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          phase=apk-badging
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='1' versionName='1.0.1'"
+          cmp <(unzip -p "$apk" assets/native-ui/manifest.json) clients/android/app/build/generated/pharaNativeAssets/native-ui/manifest.json
