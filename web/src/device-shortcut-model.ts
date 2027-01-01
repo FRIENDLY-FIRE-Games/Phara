@@ -14,8 +14,13 @@ export function validateShortcuts(value:unknown):ShortcutError|undefined{
  const seen=new Set<string>();
  for(const def of shortcutDefinitions){const binding=value[def.id];if(typeof binding!=="string"||!def.choices.includes(binding))return "invalid";const key=def.context+"\0"+binding;if(seen.has(key))return "conflict";seen.add(key);}
 }
+// The old workspace default was persisted alongside other customized commands.
+// Move only that obsolete search chord; preserve all other valid bindings.
+export function upgradeSearchShortcut(value:unknown):unknown{
+ return object(value)&&value["shortcuts.workspace.search"]==="Mod+K"?{...value,"shortcuts.workspace.search":"Mod+F"}:value;
+}
 export function parseStoredShortcuts(raw:string|null):ShortcutAssignments{
- if(raw&&raw.length<=2048)try{const data:unknown=JSON.parse(raw);if(object(data)&&Object.keys(data).length===2&&data.version===1&&!validateShortcuts(data.values))return {...data.values as ShortcutAssignments};}catch{}
+ if(raw&&raw.length<=2048)try{const data:unknown=JSON.parse(raw);if(object(data)&&Object.keys(data).length===2&&data.version===1){const values=upgradeSearchShortcut(data.values);if(!validateShortcuts(values))return {...values as ShortcutAssignments};}}catch{}
  return defaultShortcuts();
 }
 export function shortcutDisplay(binding:string,mac=false):string{return binding.replace(/^Mod\+/,mac?"⌘+":"Ctrl+");}

@@ -5,7 +5,7 @@ async function module(entry){const result=await build({entryPoints:[entry],bundl
 const model=await module("src/device-shortcut-model.ts");
 const workspace="shortcuts.workspace.search",messenger="shortcuts.messenger.search",link="shortcuts.document.link",child="shortcuts.document.child-page";
 test("typed local choices reject unknown keys, reserved shortcuts and same-editor conflicts",()=>{
- const defaults=model.defaultShortcuts();assert.equal(defaults[workspace],"Mod+K");assert.equal(defaults[messenger],"Mod+F");assert.equal(defaults[link],"Mod+K");assert.equal(defaults[child],"Mod+Alt+N");
+ const defaults=model.defaultShortcuts();assert.equal(defaults[workspace],"Mod+F");assert.equal(defaults[messenger],"Mod+F");assert.equal(defaults[link],"Mod+K");assert.equal(defaults[child],"Mod+Alt+N");
  assert.equal(model.validateShortcuts(defaults),undefined,"same chord allowed in separate contexts");
  assert.equal(model.validateShortcuts({...defaults,[child]:"Mod+K"}),"conflict");
  for(const bad of ["Mod+W","Mod+R","Mod+Alt+C","Mod+Shift+8","Mod+B","Alt+F4","javascript:evil"])assert.equal(model.validateShortcuts({...defaults,[link]:bad}),"invalid");
@@ -13,6 +13,9 @@ test("typed local choices reject unknown keys, reserved shortcuts and same-edito
  assert.deepEqual(model.parseStoredShortcuts(JSON.stringify({version:1,values:{...defaults,[child]:"Mod+K"}})),defaults);
  assert.deepEqual(model.parseStoredShortcuts("bad JSON"),defaults);assert.deepEqual(model.parseStoredShortcuts("x".repeat(2049)),defaults);
  assert.notEqual(model.shortcutStorageKey(7),model.shortcutStorageKey(8));assert.equal(model.shortcutStorageKey("7"),undefined);
+});
+test("old stored search default migrates without discarding custom bindings",()=>{
+ const defaults=model.defaultShortcuts(),custom={...defaults,[link]:"Mod+Alt+M",[messenger]:"Mod+Alt+H"};assert.deepEqual(model.parseStoredShortcuts(JSON.stringify({version:1,values:{...custom,[workspace]:"Mod+K"}})),custom);assert.equal(model.validateShortcuts({...defaults,[workspace]:"Mod+K"}),"invalid");
 });
 test("match exact modifiers, keyboard layouts, and never capture repeat/composition/AltGr",()=>{
  const event={key:"k",code:"KeyK",ctrlKey:true,metaKey:false,altKey:false,shiftKey:false};
