@@ -1,0 +1,53 @@
+name: Quiet actual paired runtime fixture
+on:
+  push:
+    branches:
+      - dev-check/quiet-pair-runtime-2224ea59
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the exact review product tree
+        run: |
+          set -euo pipefail
+          product=2224ea594d1e74945c12a8d8a66708cccea105b55413ed32bab22d29dfad7c17
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = e9c7024d3e7e225bddff45e803ae2edad60dc05f54737dbcf9dad3d39ebb10d2
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/quiet-pair-runtime-review.yml
+      - name: Build only exact Go migration executables (no web or native build)
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse HEAD)
+          work=$(mktemp -d)
+          cid=
+          cleanup(){ if [[ -n "$cid" ]]; then docker rm "$cid" >/dev/null || true; fi; rm -rf -- "$work"; }
+          trap cleanup EXIT
+          docker build --target go-build --platform linux/amd64 --tag phara-quiet-go:ci .
+          cid=$(docker create phara-quiet-go:ci bash -c 'CGO_ENABLED=0 go test -tags phara_quiet_pair_fixture -c -o /build/quiet-pair-fixture.test ./internal/messenger')
+          docker start -a "$cid"
+          for file in phara phara-platform phara-messenger quiet-pair-fixture.test; do
+            docker cp "$cid:/build/$file" "$work/$file"
+            test -x "$work/$file"
+          done
+          cat >"$work/Dockerfile" <<'DOCKER'
+          FROM scratch
+          COPY phara phara-platform phara-messenger quiet-pair-fixture.test /usr/local/bin/
+          USER 10001:10001
+          ENTRYPOINT ["/usr/local/bin/phara"]
+          CMD ["migrate"]
+          DOCKER
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$revision" --tag phara:ci "$work"
+      - name: Measure exact draft tables on ordinary disposable M072/M011 PostgreSQL, rollback
+        env:
+          PHARA_PLATFORM_COMPOSE_FIXTURE: '1'
+          PHARA_QUIET_MEASUREMENT_FIXTURE: '1'
+          PHARA_QUIET_PAIR_FIXTURE: '1'
+        run: bash deploy/load/quiet-prospective-measurement.sh
