@@ -169,6 +169,9 @@ logging:
             marker=json.loads(self.f.marker.read_bytes());need(self.f.marker.read_bytes()==self.f.last_marker and marker.get('phase')=='postpoint-verified' and marker.get('sqlStarted') is True and marker.get('targetVerified') is True,'integrated-target-postpoint-marker')
             need(self.actual_key_digest()==self.fixed_key_digest and self.old_anchor==sha(canonical({'sfu':self.anchor(self.sfu),'caddy':self.anchor(self.caddy),'keys':self.fixed_key_digest})),'integrated-media-anchor-drift')
         image=os.environ['PHARA_INTEGRATED_'+phase.upper()+'_IMAGE'];need(IMAGE.fullmatch(image),'integrated-product-image');meta=self.f.inspect('image',image);revision=self.base.git(self.f.old if phase=='old' else self.root,'rev-parse','HEAD');need(meta['Id']==image and meta['Config']['User']=='10001:10001' and meta['Config']['Labels']['org.opencontainers.image.revision']==revision and meta['Os']=='linux' and meta['Architecture']=='amd64','integrated-product-source-identity')
+        # Durable synthetic journal claim before first runtime dispatch;
+        # after SQL start only the verified target may ever enter this phase.
+        self.f.state(phase+'-media-start-dispatched',ingress=sha(canonical({'sfu':self.anchor(self.sfu),'caddy':self.anchor(self.caddy)})))
         self.start(self.sfu)
         # Actual private SFU HTTP readiness with the pinned product utility.
         for _ in range(30):
@@ -186,6 +189,7 @@ logging:
         for i in (self.caddy,messenger,self.sfu):
             logs=self.base.invoke(['docker','logs',i],timeout=30,check=False);need(logs.returncode==0,'integrated-service-log-proof');raw=logs.stdout+logs.stderr
             need(re.search(rb'access_token=|phara_client_id=|join_request=|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+',raw) is None and all(x.encode('ascii') not in raw for x in (*self.tokens,self.sfu_secret,self.secret['gateway'])),'integrated-log-credential-absence')
+        self.f.state(phase+'-media-drain-dispatched',ingress=sha(canonical({'sfu':self.anchor(self.sfu),'caddy':self.anchor(self.caddy)})))
         for i,remove in ((self.caddy,False),(messenger,True),(self.sfu,False),(app,True),(platform,True)):self.stop(i,remove)
         self.f.barrier(pair)
         if phase=='old':self.old_anchor=sha(canonical({'sfu':self.anchor(self.sfu),'caddy':self.anchor(self.caddy),'keys':self.fixed_key_digest}))

@@ -115,7 +115,7 @@ not live backup evidence. Never attach credentials or raw state to this record.
    adapter needs a public ingress barrier while starting application, that
    specific maintenance route must first be reviewed and measured.
 4. Capture exact old paired encrypted recovery points **after** quiescent
-   barrier, same scope, ≤30-minute capture window, entire ciphertext/auth
+   barrier, same scope, в‰¤30-minute capture window, entire ciphertext/auth
    marker digest, exact helper stack, actual independently isolated restore
    with separate project IDs, attachments and scope/catalog/ACL checks.
    Verify target restore cleanup before proceeding; retain authenticated old
@@ -200,7 +200,7 @@ Actual isolated recovery fixture already exists at
 `deploy/load/schema-paired-normal-m072-review/run-m013-paired-hosted-review.py`
 using original M073 paired fixture infrastructure. Root verifies the immutable
 hosted actual 73/13 capture, independent restore and scope-sensitive follow/read,
-old quiet retirement, catalog and ACL. Ordinary 12→13 and exact current
+old quiet retirement, catalog and ACL. Ordinary 12в†’13 and exact current
 readiness tests are in the registry candidate. New synthetic rehearsal must
 exercise this **whole maintenance sequence** on actual disposable equivalent
 72/11 active topology (real mTLS signed readiness and ordinary Voice/Data),
@@ -328,7 +328,7 @@ restore, and never fabricates `isolatedRestoreVerified`. The real receipt
 must match the point returned by the immediately preceding capture, exact
 scope, schema, PG17, helper stack and authenticated ciphertext and marker
 hash; capture timestamps must be after the actual barrier and pair window
-≤30 minutes. Directory inode identity is checked before/after. Existing
+в‰¤30 minutes. Directory inode identity is checked before/after. Existing
 restore receipts and cleanup proof are still required by the journal; if one
 capture fails, retain both stores and explicit review rather than retry.
 
@@ -421,7 +421,7 @@ Hosted ordinary media run 53106045453 reached healthy app/platform/Messenger/Cad
 
 Independent actual proofs completed: paired registry/encrypted recovery/private mTLS/Board/ChannelInfo/voice preferences run 53107536698 (exact fixture source `9b9caa6d`), and ordinary media matrix run 53112536815 (`df658a9d`), old actual decoded samples [240480,240000], target [240480,240480], three tone onsets, zero device captures, genuine HTTPS/cookie/nonce and outsider checks on each. They did not individually prove the same deployment pair's media before and after the numbered transition.
 
-This review imports exact 9b9caa6d proven fixture files into df658a9d successful media tree (import commit `78a8c331`) and adds `run-maintenance-media-hosted-review.py` subclass rather than changing the inherited exact recovery/registry checks. It runs the unmodified old/target private readiness probes, then genuine ordinary app/platform/Messenger plus pinned SFU and Caddy on those **same source DB IDs**. Real old generated audio completes before old independent encrypted capture/restore; target real audio starts only after actual exact 73/13 and independently restored target postpoint. The original source row/catalogue/ACL fingerprints, old/target approved migration steps, partial-schema refusal, unchanged database anchor checks remain mandatory. Generated synthetic platform reader password, HTTPS sessions, exact private Presence/Voice root-owned mounted key files, active Board/Presence/ChannelInfo flags remain unchanged across the transition. Same SFU and Caddy container/image/mount/network IDs preserved, Caddy started last, stopped first, then Messenger/SFU/app/platform stopped and source DB writer barrier checked. Exact new application container identities must differ. Browser verifies actual secure cookie, signed tickets, owner/peer audio RTP/decode and tone, outsider/wrong nonce rejection, no real device access, no external discovery, and no credentials logged. The two isolation networks in SFU namespace have no default route and no published host ports. This is a staged synthetic media restart, not uninterrupted old calls or public Internet ICE. Same original sticky fixture marker blocks old startup after SQL; separate existing pure combined journal tests still cover actual intended atomic marker ordering and fault cases. **Real production marker/source conversion and public ingress control remain unimplemented/unapproved**; do not activate or run live from this candidate. This integrated actual hosted run is not yet verified.
+This review imports exact 9b9caa6d proven fixture files into df658a9d successful media tree (import commit `78a8c331`) and adds `run-maintenance-media-hosted-review.py` subclass rather than changing the inherited exact recovery/registry checks. It runs the unmodified old/target private readiness probes, then genuine ordinary app/platform/Messenger plus pinned SFU and Caddy on those **same source DB IDs**. Real old generated audio completes before old independent encrypted capture/restore; target real audio starts only after actual exact 73/13 and independently restored target postpoint. The original source row/catalogue/ACL fingerprints, old/target approved migration steps, partial-schema refusal, unchanged database anchor checks remain mandatory. Generated synthetic platform reader password, HTTPS sessions, exact private Presence/Voice root-owned mounted key files, active Board/Presence/ChannelInfo flags remain unchanged across the transition. Same SFU and Caddy container/image/mount/network IDs preserved, Caddy started last, stopped first, then Messenger/SFU/app/platform stopped and source DB writer barrier checked. Exact new application container identities must differ. Browser verifies actual secure cookie, signed tickets, owner/peer audio RTP/decode and tone, outsider/wrong nonce rejection, no real device access, no external discovery, and no credentials logged. The two isolation networks in SFU namespace have no default route and no published host ports. This is a staged synthetic media restart, not uninterrupted old calls or public Internet ICE. Same original sticky fixture marker records media startup/drain claims before actual dispatch and blocks old startup after SQL; separate existing pure combined journal tests still cover actual intended atomic marker ordering and fault cases. **Real production marker/source conversion and public ingress control remain unimplemented/unapproved**; do not activate or run live from this candidate. This integrated actual hosted run is not yet verified.
 
 Run only on clean GitHub-hosted fixture engine with locked Chromium/npm dependencies, no production secrets, and flags `PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE=1 PHARA_QUIET_SCHEMA_SYNTHETIC=1 PHARA_PAIRED_MAINTENANCE_SYNTHETIC=1 PHARA_PAIRED_MAINTENANCE_MEDIA_SYNTHETIC=1`:
 
@@ -431,7 +431,7 @@ bash deploy/load/schema-paired-normal-m072-review/prepare-maintenance-media-host
 
 Reviewed hashes:
 - `deploy/load/schema-paired-normal-m072-review/source.maintenance.sha256`: `d2ec5375c56e3175d4c9fd4c05ebf4c9a33dbc5f16e81b48a88eb73646eb2118`
-- `deploy/load/schema-paired-normal-m072-review/source.integrated-media.sha256`: `466c9e22d0193350b0eaa8b7fc7c7073ea30bf7fd25e911de2d0d9f8d59f5a90`
+- `deploy/load/schema-paired-normal-m072-review/source.integrated-media.sha256`: `e485be07710387fa5e2b69c1ad95851baa7e813c411ba43ffeb164037c2549b0`
 - `deploy/load/messenger-ordinary-media-browser.mjs`: `a917de210990c1be083b05432745d5744c80d2dc2ee6eecd5d3cce4cb2906cae`
 - `deploy/load/messenger-media-peer.mjs`: `abb4a0ce18b18203a9d63555816471ca1d5b17c7e55ff7c7332f68412453ee56`
 - `deploy/load/messenger-ordinary-sfu-image.py`: `d64f70b54f888d45f8cb042e7255f240a7672b7d42d9f257f63aec5f37bb49ff`
