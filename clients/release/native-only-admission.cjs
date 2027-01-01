@@ -1,10 +1,18 @@
 "use strict";
 const {execFileSync}=require("node:child_process"),{createHash,createPublicKey,verify}=require("node:crypto");
 const {REPO,REPO_ID,SHA,sameRepo,exactJob}=require("./deployment-gate.cjs"),R=require("./native-only-release-review.cjs");
-// No actual old-server/remote-mode compatibility run exists at this revision.
+// Windows exact composite acceptance: shared sandboxed Electron old-server HTTPS
+// plus actual Windows mode0 installer; prior Win32 context proof below is
+// independently required. Android remains closed after failed popup acceptance.
 // This source pin is intentionally not an input, variable, user approval, or
 // caller-supplied receipt. Populate only after separately reviewed real jobs.
-const COMPATIBILITY_PINS=Object.freeze({windows:null,android:null});
+const COMPATIBILITY_PINS=Object.freeze({windows:Object.freeze({
+  run:53146291245,server:R.LIVE,reviewed:R.REVIEWED,platform:"windows",mode:"0",
+  evidence:[
+    {run:53146291245,attempt:1,head:"bf52e7e37ef94c7de47cfbce51d9a5ce132b1d739030e39dd6245eb5754f7e50",tree:"d2e4b02897e2aa1105cabe4954a1c94f7124122eaf62dc818f5143ffdc9f8be2",path:".github/workflows/native-mode0-old-server-context-a06d1e05.yml",branch:"dev-check/native-mode0-old-server-context-a06d1e05",jobs:[{name:"exact-old-server",steps:["Require exact isolated fixture and unchanged native source","Build exact old actual backend and old remote web assets","Exact locked Electron dependencies and fixture-only trusted CA tooling","Actual old72/11 app/platform/Messenger HTTPS, normal remote mode0 shell"]}]},
+    {run:53144074959,attempt:1,head:"7600ec85d36e52c3f132b6f290a1a21d576b2d3ffff07f0fe0424c42aed64b77",tree:"4586d16ad422793492544cd9a60c3765dad3110851d579d5a4903bda7ae3497f",path:".github/workflows/native-mode0-old-server-a06d1e05.yml",branch:"dev-check/native-mode0-old-server-a06d1e05",jobs:[{name:"windows-mode0-package",steps:["Exact source and test-only mode0 Windows installer"]}]}
+  ]
+}),android:null});
 const HEX=/^[a-f0-9]{64}$/,REQUIRED=["checks","windows-installer","android-apk","dependencies","containerd-image-identity","workspace-restore-acl","rehearsal","voice (direct-audio)","voice (relay-audio)","voice (eight-peer-av)","test-catalog"];
 function need(v,m){if(!v)throw Error(`Native-only admission refused: ${m}`);}
 function protectedMerge(i,io){const prs=io.prs(i.source).filter(p=>p.merged_at&&p.merge_commit_sha===i.source&&p.base?.ref==="main"&&sameRepo(p.base.repo)&&sameRepo(p.head?.repo));need(prs.length===1,"exact protected merged PR absent");const p=prs[0],parents=io.parents(i.source);need(SHA.test(p.head.sha)&&parents.length===2&&parents[1]===p.head.sha,"main merge ancestry differs");const checks=io.checks(p.head.sha);need(Array.isArray(checks)&&REQUIRED.every(n=>{const hits=checks.filter(c=>c.name===n&&c.head_sha===p.head.sha&&c.app?.slug==="github-actions");return hits.length===1&&hits[0].status==="completed"&&hits[0].conclusion==="success";}),"required protected checks incomplete");return p.number;}
