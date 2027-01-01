@@ -137,9 +137,16 @@ func(p *workspaceAlertPendingReview) receive(conn *websocket.Conn)(workspaceAler
 // Private one-shot broker composition. The factory is deliberately never
 // registered in ordinary startup. Slot is reserved before upgrading and
 // armed only after independently authenticated admission.
+type workspaceAlertDispatchReview func(context.Context,prospectiveWorkspaceAlertConfig,workspaceAlertAdmissionReview,workspaceAlertSourceReview,workspaceAlertWriteReview)error
 func(s *Service) workspaceAlertSocketHandlerReview(c prospectiveWorkspaceAlertConfig,broker *workspaceAlertBrokerReview,verified func(workspaceAlertSocketAckReview))http.Handler{
+	return s.workspaceAlertSocketHandlerWithDispatchReview(c,broker,verified,s.dispatchWorkspaceCommentAlertReview)
+}
+// Private fixture composition may insert actual state mutations between the
+// two existing authority boundaries. Ordinary review factory always uses
+// the exact real dispatch above, no request-selectable override.
+func(s *Service) workspaceAlertSocketHandlerWithDispatchReview(c prospectiveWorkspaceAlertConfig,broker *workspaceAlertBrokerReview,verified func(workspaceAlertSocketAckReview),dispatch workspaceAlertDispatchReview)http.Handler{
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
-		if s==nil||s.db==nil||!c.valid()||broker==nil||broker!=s.workspaceAlertReviewBroker||r.Method!=http.MethodGet||r.URL.RawQuery!=""||r.URL.ForceQuery||len(r.Header.Values("Origin"))!=1||r.Header.Get("Origin")!=s.origin{
+		if s==nil||s.db==nil||!c.valid()||broker==nil||broker!=s.workspaceAlertReviewBroker||dispatch==nil||r.Method!=http.MethodGet||r.URL.RawQuery!=""||r.URL.ForceQuery||len(r.Header.Values("Origin"))!=1||r.Header.Get("Origin")!=s.origin{
 			http.Error(w,"unavailable",http.StatusForbidden);return
 		}
 		account,ok:=s.requireAccount(w,r);if !ok{return}
@@ -173,7 +180,7 @@ func(s *Service) workspaceAlertSocketHandlerReview(c prospectiveWorkspaceAlertCo
 		}()
 		event,e:=broker.take(ctx,slot);if e!=nil||event.AccountID!=account.ID{return}
 		var pending *workspaceAlertPendingReview
-		e=s.dispatchWorkspaceCommentAlertReview(ctx,c,admission,event,func(writeCtx context.Context,env workspaceAlertReviewEnvelope)error{
+		e=dispatch(ctx,c,admission,event,func(writeCtx context.Context,env workspaceAlertReviewEnvelope)error{
 			frame,p,e:=workspaceAlertSocketAttemptFrameReview(c.AlertKey,challenge,admission.Receiver,proof.ExpiresAt,env);if e!=nil||pending!=nil||p.ExpiresAt>proof.ExpiresAt{return errProspectivePolicy}
 			// Burn one pending attempt before write; uncertain writes do not retry.
 			pending=&workspaceAlertPendingReview{Proof:p,ConnectionID:admission.Receiver.ConnectionID}

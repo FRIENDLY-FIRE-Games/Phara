@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -76,12 +77,31 @@ func(s *Service) lockWorkspaceCommentAlertSourceReview(ctx context.Context,tx pg
 // Success means only that this transport returned from its write, not receipt.
 type workspaceAlertWriteReview func(context.Context,workspaceAlertReviewEnvelope)error
 
-func(s *Service) dispatchWorkspaceCommentAlertReview(parent context.Context,c prospectiveWorkspaceAlertConfig,a workspaceAlertAdmissionReview,event workspaceAlertSourceReview,write workspaceAlertWriteReview)error{
-	if s==nil||s.db==nil||!c.valid()||write==nil||event.Source!="task"||event.AccountID!=a.Receiver.Recipient||!bytes.Equal(a.PublicKey,c.AlertKey.Public().(ed25519.PublicKey)){return errProspectivePolicy}
-	// Durable one-shot owner reservation precedes any possible transport write.
-	// An uncertain commit or later denial drops the optional alert, no retry.
+// Reservation and final write are deliberately separate private boundaries;
+// a fixture can mutate real DB state between them without replacing either
+// authority check. The in-memory reservation capability is also one-use.
+type workspaceAlertReservedReview struct{
+	permit quietdelivery.ProspectiveInAppPermit
+	receiver quietdelivery.ProspectiveInAppReceiver
+	signature []byte
+	consumed atomic.Bool
+}
+func(s *Service) reserveWorkspaceCommentDispatchReview(parent context.Context,c prospectiveWorkspaceAlertConfig,a workspaceAlertAdmissionReview,event workspaceAlertSourceReview)(*workspaceAlertReservedReview,error){
+	if s==nil||s.db==nil||!c.valid()||event.Source!="task"||event.AccountID!=a.Receiver.Recipient||!bytes.Equal(a.PublicKey,c.AlertKey.Public().(ed25519.PublicKey)){return nil,errProspectivePolicy}
 	p,receiver,sig,e:=s.reserveProspectiveWorkspaceAlertReview(parent,c,event.AccountID,a.sessionHash[:],a.connectionHash[:],event.Source,event.NotificationID)
-	if e!=nil||receiver!=a.Receiver||p.Event.CreatedAtMicros!=event.CreatedAt.UnixMicro(){return errProspectivePolicy}
+	if e!=nil||receiver!=a.Receiver||p.Event.CreatedAtMicros!=event.CreatedAt.UnixMicro(){return nil,errProspectivePolicy}
+	return &workspaceAlertReservedReview{permit:p,receiver:receiver,signature:bytes.Clone(sig)},nil
+}
+func(s *Service) dispatchWorkspaceCommentAlertReview(parent context.Context,c prospectiveWorkspaceAlertConfig,a workspaceAlertAdmissionReview,event workspaceAlertSourceReview,write workspaceAlertWriteReview)error{
+	if write==nil{return errProspectivePolicy}
+	// Durable committed reservation precedes any possible write.
+	reserved,e:=s.reserveWorkspaceCommentDispatchReview(parent,c,a,event);if e!=nil{return e}
+	return s.finishWorkspaceCommentDispatchReview(parent,c,a,event,reserved,write)
+}
+func(s *Service) finishWorkspaceCommentDispatchReview(parent context.Context,c prospectiveWorkspaceAlertConfig,a workspaceAlertAdmissionReview,event workspaceAlertSourceReview,reserved *workspaceAlertReservedReview,write workspaceAlertWriteReview)error{
+	if reserved==nil||!reserved.consumed.CompareAndSwap(false,true)||s==nil||s.db==nil||!c.valid()||write==nil||event.Source!="task"||event.AccountID!=a.Receiver.Recipient||!bytes.Equal(a.PublicKey,c.AlertKey.Public().(ed25519.PublicKey)){return errProspectivePolicy}
+	p,receiver,sig:=reserved.permit,reserved.receiver,reserved.signature
+	if receiver!=a.Receiver||p.Event.CreatedAtMicros!=event.CreatedAt.UnixMicro()||p.Event.NotificationID!=event.NotificationID||p.Event.Recipient!=event.AccountID||p.Event.Source!=event.Source{return errProspectivePolicy}
 	digest,e:=quietdelivery.ProspectiveInAppPermitDigest(p);if e!=nil{return e}
 	raw,e:=quietdelivery.ProspectiveInAppPermitBytes(p);if e!=nil{return e}
 	env:=workspaceAlertEnvelopeReview(raw,sig)
