@@ -1,0 +1,69 @@
+name: Paired 74/13 immutable root controller boundary (isolated review)
+on:
+  push:
+    branches:
+      - dev-check/paired-74-root-controller-boundary
+permissions:
+  contents: read
+jobs:
+  root-controller-boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact reviewed source and disposable hosted boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_ACTIONS" = true
+          test ! -e /opt/phara
+          test -z "${DOCKER_HOST:-}" && test -z "${DOCKER_CONTEXT:-}" && test -z "${SSH_AUTH_SOCK:-}" && test -z "${GH_TOKEN:-}"
+          product=a01e36aa184d9f7a786c7cbf5eb3c3154a244b5a6a9fcd66ca440316ef6e3696
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = dce8e6d3ad1d971bb6e8b513f901fb8b8d94d77be09082558d51dadc5c859d71
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/paired-74-root-controller-boundary-review.yml
+          test -z "$(git status --porcelain --untracked-files=all)"
+          umask 077
+          receipt="$RUNNER_TEMP/paired-74-public-receipt.py"
+          test ! -e "$receipt"
+          git show c5d693a358b6bb33d6e3a6de71f78bc106147a8c91c770c4a1755544d0770505:deploy/schema-backup-receipt.py > "$receipt"
+          printf '%s  %s\n' f075bb7d6a867146293646635fb9d86e628c4abcbaf033b228e26ab56a09c92f "$receipt" | sha256sum --strict -c
+      - name: Exact source and synthetic closed controller fault wiring (no app or database)
+        shell: bash
+        run: |
+          set -euo pipefail
+          g=deploy/schema-guards
+          for test in \
+            test-paired-74-13-streamlined-capacity-review.py \
+            test-paired-74-13-streamlined-state-review.py \
+            test-paired-74-13-streamlined-machine-receipts-review.py \
+            test-paired-74-13-streamlined-root-broker-review.py \
+            test-paired-74-13-streamlined-root-coordinator-review.py \
+            test-paired-74-13-streamlined-swap-review.py \
+            test-paired-74-13-maintenance-adapter-review.py \
+            test-paired-74-13-current-target-helper-map-review.py; do
+            python3 -IB "$g/$test" -v 2>&1 | tee "$RUNNER_TEMP/$test.log"
+            ! grep -E 'skipped=|\.\.\. skipped' "$RUNNER_TEMP/$test.log"
+          done
+      - name: Actual isolated POSIX root bundle, owner drop, FD9 and cipher store
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e /opt/phara
+          test -z "${DOCKER_HOST:-}" && test -z "${SSH_AUTH_SOCK:-}" && test -z "${GH_TOKEN:-}"
+          g=deploy/schema-guards
+          receipt="$RUNNER_TEMP/paired-74-public-receipt.py"
+          for test in \
+            test-paired-74-13-streamlined-root-bundle-review.py \
+            test-paired-74-13-streamlined-root-session-review.py \
+            test-paired-74-13-operator-root-hold-review.py; do
+            sudo -n env PHARA_ROOT_BUNDLE_FIXTURE=1 PHARA_ROOT_BUNDLE_RECEIPT="$receipt" /usr/bin/python3 -IB "$g/$test" -v 2>&1 | tee "$RUNNER_TEMP/$test.log"
+            ! grep -E 'skipped=|\.\.\. skipped' "$RUNNER_TEMP/$test.log"
+          done
+          test ! -e /opt/phara
+          printf '%s\n' 'PASS actual isolated root-owned immutable copy/load, exact role bytes, original FD9 and owner drop, bounded typed socket, cipher-store descriptor and collision refusal; synthetic failure wiring only, no production admission'
