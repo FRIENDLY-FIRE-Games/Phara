@@ -5,8 +5,8 @@ source. It never imports deploy-owned stage code as root. The exact limited
 root module bundle is copied as verified bytes into a fresh root-only directory
 before any root-side execution; child imports only after actual UID/GID drop.
 """
-import argparse,hashlib,json,os,pathlib,re,stat,sys,types
-ROOT=pathlib.Path('/opt/phara');TRUST_PARENT=pathlib.Path('/root');HEX=re.compile('[0-9a-f]{64}');ROOT_PREFIX='phara-paired-73-13-';OUTER_REVISION='deployenv1';P='deploy/schema-guards/paired-73-13-';BIND=P+'operator-binding.py';CLOSED=b'REVIEWED_ACCEPTANCE_SHA256=None';MAX=1<<20;ARCHIVE_MAX=1<<30
+import argparse,hashlib,json,os,pathlib,re,select,stat,sys,time,types
+ROOT=pathlib.Path('/opt/phara');TRUST_PARENT=pathlib.Path('/root');HEX=re.compile('[0-9a-f]{64}');ROOT_PREFIX='phara-paired-73-13-';OUTER_REVISION='approvalwait1';P='deploy/schema-guards/paired-73-13-';BIND=P+'operator-binding.py';CLOSED=b'REVIEWED_ACCEPTANCE_SHA256=None';MAX=1<<20;ARCHIVE_MAX=1<<30
 MAIN='715d5dff181c740ecda84d293f66adeda2c9697ca86329f542118f49dfdfc8bb';TREE='624d58ca86bc987b7cfb4c7b08e2fe138f2e792e27a17394aa977fcb77e7a8e9';DRIVER='915242025ce57dcea8309a8bb9c9d4914da4a5f80c714e5a577768f9b4f1c440';DRIVER_TREE='3262ce7bfaf97b353b4f6eb3c2c4caff8c85b6cee86561ee50246e9faf89d8a8';ORIGIN='https://phara.friendlyfire.games'
 REVIEWED_ROOT_ACCEPTANCE_SHA256=None
 REVIEWED_STAGE_MANIFEST_SHA256=None
@@ -124,13 +124,42 @@ def prompt_value(label,v):
  if label=='exact-paired-maintenance-and-interruption':
   p=v['plan'];need(v['ingressInterruption'] is True and v['voiceInterruption'] is True and p['targetRelease']==MAIN and valid(p['oldRelease']) and valid(v['artifactSHA256']),'outer-prompt-scope');return {'oldRelease':p['oldRelease'],'targetRelease':p['targetRelease'],'sourceSchema':'72/11','targetSchema':'73/13','artifactSHA256':v['artifactSHA256'],'websiteAndVoiceInterruption':True,'existingBoardPresenceChannelInfoVoicePreserved':True,'additionalDeliveryEnabled':False}
  need(set(v)==set(PROMPT_KEYS[label]),'outer-prompt-keys');return public_value({k:v[k] for k in PROMPT_KEYS[label]})
+INITIAL_APPROVAL_SECONDS=1800
+BROKER_RPC_SECONDS=45
+INITIAL_TTY_MARGIN_SECONDS=5
+class InitialApprovalBroker:
+ # Narrow facade for the immutable launch initial handshake only. No command
+ # dispatch or RPC changes; restore pinned 45s before constructing original
+ # Client. Each side may use only the socket commissioned by original channel.
+ def __init__(self,broker):self._broker=broker;self._parent_fd=None;self._child_fd=None;self._client_created=False
+ def channel(self):
+  need(self._parent_fd is None and self._child_fd is None,'outer-initial-channel-once');parent,child=self._broker.channel()
+  try:
+   need(parent.gettimeout() is None and child.gettimeout()==BROKER_RPC_SECONDS,'outer-original-broker-timeout');self._parent_fd=parent.fileno();self._child_fd=child.fileno();child.settimeout(INITIAL_APPROVAL_SECONDS);need(child.gettimeout()==INITIAL_APPROVAL_SECONDS and parent.gettimeout() is None,'outer-initial-handshake-timeout');return parent,child
+  except Exception:parent.close();child.close();raise
+ def Client(self,sock):
+  need(not self._client_created and sock.fileno()==self._child_fd and sock.gettimeout()==INITIAL_APPROVAL_SECONDS,'outer-initial-approved-socket');sock.settimeout(BROKER_RPC_SECONDS);need(sock.gettimeout()==BROKER_RPC_SECONDS,'outer-original-rpc-timeout-restored');self._client_created=True;return self._broker.Client(sock)
+ def serve(self,sock,transport):
+  need(sock.fileno()==self._parent_fd and sock.gettimeout() is None,'outer-original-root-broker-socket');return self._broker.serve(sock,transport)
+def initial_terminal_seconds(v):
+ expires=v['plan']['expiresAt'];need(type(expires)is int,'outer-initial-plan-expiry');remaining=expires-time.time();need(0<remaining<=3600,'outer-initial-plan-expired-or-future');seconds=min(INITIAL_APPROVAL_SECONDS-INITIAL_TTY_MARGIN_SECONDS,remaining-INITIAL_TTY_MARGIN_SECONDS);need(seconds>0,'outer-initial-plan-time-insufficient');return seconds
+def bounded_terminal_line(fd,seconds):
+ # Canonical tty normally releases a line at once. Monotonic deadline and
+ # select/read also bound partial input on a noncanonical terminal. No input
+ # bytes are included in diagnostics, and at most 128 are ever accepted.
+ need(seconds>0 and seconds<INITIAL_APPROVAL_SECONDS,'outer-initial-terminal-budget');deadline=time.monotonic()+seconds;buf=b''
+ while len(buf)<128:
+  remain=deadline-time.monotonic();need(remain>0,'outer-initial-terminal-timeout');ready,_,_=select.select([fd],[],[],remain);need(bool(ready) and time.monotonic()<deadline,'outer-initial-terminal-timeout');chunk=os.read(fd,128-len(buf));need(bool(chunk),'outer-initial-terminal-eof');buf+=chunk
+  if b'\n' in buf:
+   need(buf.endswith(b'\n') and buf.count(b'\n')==1,'outer-initial-terminal-line');return buf.decode('ascii').strip()
+ raise Refused('outer-initial-terminal-line')
 class Console:
  def confirm_exact(self,label,v,digest):
   need(valid(digest) and sha(canon(v))==digest,'outer-prompt-digest');display=prompt_value(label,v);raw=canon(display);need(len(raw)<=8192,'outer-prompt-bound')
   # Only bounded digest metadata from fixed reviewed fields, no private keys,
   # credentials, DSN, unstructured exception, raw health or configuration.
   with open('/dev/tty','w',encoding='utf-8',buffering=1) as tty_out, open('/dev/tty','r',encoding='utf-8') as tty_in:
-   tty_out.write('\n'+label+'\n'+raw.decode('ascii')+'\nConfirm exact SHA256 '+digest+' (paste digest, other input refuses):\n');tty_out.flush();answer=tty_in.readline(128).strip()
+   tty_out.write('\n'+label+'\n'+raw.decode('ascii')+'\nConfirm exact SHA256 '+digest+' (paste digest, other input refuses):\n');tty_out.flush();answer=bounded_terminal_line(tty_in.fileno(),initial_terminal_seconds(v)) if label=='exact-paired-maintenance-and-interruption' else tty_in.readline(128).strip()
   need(answer==digest,'outer-operator-refused');return digest
 
 def normalize_child_environment(owner):
@@ -175,7 +204,7 @@ def launch(stage,acceptance_input,manifest_input):
  # official receipt, installed identity declarations and exact evidence.
  before=read_file(trusted/'binding.closed.py',0);proof=mods['stage_binding'].verify_acceptance(acceptance,before,read_stage,read_stage('phara-deploy-identities.json'));need(proof['acceptanceSHA256']==REVIEWED_ROOT_ACCEPTANCE_SHA256,'outer-stage-binding-proof');mods['binding'].acceptance_gate(acceptance)
  mods['launch'].root_lock(owner);verify_stage(stage,owner,entries);prepare,run,confirm=assemble(stage,acceptance,entries,owner,mods)
- result=mods['launch'].launch(mods['binding'],mods['broker'],mods['root_hold'],mods['hold'],acceptance,owner,prepare,run,confirm);need(result=={'status':'target-ready-markers-cleared'},'outer-result');return result
+ result=mods['launch'].launch(mods['binding'],InitialApprovalBroker(mods['broker']),mods['root_hold'],mods['hold'],acceptance,owner,prepare,run,confirm);need(result=={'status':'target-ready-markers-cleared'},'outer-result');return result
 
 def main():
  try:
