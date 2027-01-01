@@ -70,3 +70,29 @@ func(c *RingReceiverV2ClientReview) Fetch(ctx context.Context,ticket string,q Ri
     if e!=nil||!bytes.Equal(body,canonical)||!q.ValidAt(now)||p.Scope!=q.Scope||p.Incarnation!=q.Incarnation||p.DeliveryEpoch!=q.DeliveryEpoch||p.Connection!=q.Connection||p.Challenge!=q.Challenge||p.TicketDigest!=hex.EncodeToString(digest[:])||p.Recipient<=0||!platform.ValidID(p.SessionID)||p.SessionEpoch<=0||!platform.ValidID(p.DeviceLease)||p.ObservedAt<q.EchoObservedAt||p.ObservedAt>now.UnixMilli()||p.ExpiresAt<=now.UnixMilli()||p.ExpiresAt>q.ChallengeExpiresAt||p.ExpiresAt-p.ObservedAt>RingReceiverV2ProofTTL.Milliseconds()||!VerifyRingReceiverV2Signature(c.proofKey,p,sig){return deny()}
     return p,sig,nil
 }
+
+func(c *RingReceiverV2ClientReview) permitCall(ctx context.Context,ticket,path string,q RingPermitWireRequest)(RingPermitWireResponse,error){
+    var zero RingPermitWireResponse
+    if c==nil||c.client==nil||len(ticket)==0||len(ticket)>2048||(path!=RingPermitIssuePath&&path!=RingPermitRevalidatePath)||!VerifyRingReceiverV2Signature(c.proofKey,q.Witness,q.WitnessSignature){return zero,ErrRingReceiverProof}
+    u,e:=url.Parse(c.endpoint);if e!=nil||u.Hostname()!="app"||u.Scheme!="https"||u.Path!=RingReceiverV2Path{return zero,ErrRingReceiverProof}
+    u.Path=path;raw,e:=json.Marshal(q);if e!=nil||len(raw)>4096{return zero,ErrRingReceiverProof}
+    req,e:=http.NewRequestWithContext(ctx,http.MethodPost,u.String(),bytes.NewReader(raw));if e!=nil{return zero,ErrRingReceiverProof}
+    req.Header.Set("Content-Type","application/json");req.Header.Set("Cache-Control","no-store");req.Header.Set("X-Phara-Capability",ticket)
+    res,e:=c.client.Do(req);if e!=nil{return zero,ErrRingReceiverProof};defer res.Body.Close()
+    if res.StatusCode!=http.StatusOK||len(res.Header.Values("Cache-Control"))!=1||res.Header.Get("Cache-Control")!="no-store"||len(res.Header.Values("Content-Type"))!=1||res.Header.Get("Content-Type")!="application/json"||len(res.Header.Values("Content-Encoding"))!=0{return zero,ErrRingReceiverProof}
+    b,e:=io.ReadAll(io.LimitReader(res.Body,4097));var out RingPermitWireResponse
+    if e!=nil||len(b)==0||len(b)>4096||!platform.DecodeStrictJSON(b,&out)||len(out.Signature)!=ed25519.SignatureSize{return zero,ErrRingReceiverProof}
+    canonical,e:=json.Marshal(out);if e!=nil||!bytes.Equal(canonical,b){return zero,ErrRingReceiverProof}
+    return out,nil
+}
+func(c *RingReceiverV2ClientReview) IssuePermit(ctx context.Context,key ed25519.PublicKey,ticket,dispatch string,w RingReceiverV2OwnerProof,ws []byte)(ProspectiveRingPermit,[]byte,error){
+    out,e:=c.permitCall(ctx,ticket,RingPermitIssuePath,RingPermitWireRequest{DispatchID:dispatch,Witness:w,WitnessSignature:ws})
+    if e!=nil||out.Confirmation!=(ProspectiveRingRevalidation{})||!VerifyProspectiveRingPermit(key,time.Now(),out.Permit,out.Signature,w,dispatch){return ProspectiveRingPermit{},nil,ErrRingReceiverProof}
+    return out.Permit,out.Signature,nil
+}
+func(c *RingReceiverV2ClientReview) RevalidatePermit(ctx context.Context,key ed25519.PublicKey,ticket,nonce string,w RingReceiverV2OwnerProof,ws []byte,p ProspectiveRingPermit,ps []byte)(ProspectiveRingRevalidation,[]byte,error){
+    if !VerifyProspectiveRingPermit(key,time.Now(),p,ps,w,p.DispatchID){return ProspectiveRingRevalidation{},nil,ErrRingReceiverProof}
+    out,e:=c.permitCall(ctx,ticket,RingPermitRevalidatePath,RingPermitWireRequest{DispatchID:p.DispatchID,Nonce:nonce,Witness:w,WitnessSignature:ws,Permit:p,PermitSignature:ps})
+    if e!=nil||out.Permit!=(ProspectiveRingPermit{})||!VerifyProspectiveRingRevalidation(key,time.Now(),p,nonce,out.Confirmation,out.Signature){return ProspectiveRingRevalidation{},nil,ErrRingReceiverProof}
+    return out.Confirmation,out.Signature,nil
+}

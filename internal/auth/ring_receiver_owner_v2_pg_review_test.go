@@ -66,7 +66,9 @@ func TestProspectiveRingReceiverOwnerActualPostgres(t *testing.T) {
     _,port,err:=net.SplitHostPort(listener.Addr().String());if err!=nil{t.Fatal(err)}
     c := prospectiveRingReceiverOwnerConfig{Host:"app:"+port,Scope:scope,Incarnation:inc,DeliveryEpoch:epoch,PeerSPKI:clientPin,Tickets:platform.Verifier{Scope:scope,Audience:"messenger",Keys:map[string]ed25519.PublicKey{"fixture":ticketPub}},SigningKey:proofKey}
     s := &Service{db:db}
-    server:=&http.Server{Handler:s.prospectiveRingReceiverOwnerHandlerReview(c),TLSConfig:&tls.Config{MinVersion:tls.VersionTLS13,MaxVersion:tls.VersionTLS13,ClientAuth:tls.RequireAndVerifyClientCert,ClientCAs:roots,Certificates:[]tls.Certificate{serverCert}},ReadHeaderTimeout:2*time.Second,ReadTimeout:2*time.Second,WriteTimeout:2*time.Second}
+    permitPub,permitKey,err:=ed25519.GenerateKey(nil);if err!=nil{t.Fatal(err)}
+    mux:=http.NewServeMux();mux.Handle(quietdelivery.RingReceiverV2Path,s.prospectiveRingReceiverOwnerHandlerReview(c));permitHandler:=s.prospectiveRingPermitHandlerReview(c,permitKey);mux.Handle(quietdelivery.RingPermitIssuePath,permitHandler);mux.Handle(quietdelivery.RingPermitRevalidatePath,permitHandler)
+    server:=&http.Server{Handler:mux,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS13,MaxVersion:tls.VersionTLS13,ClientAuth:tls.RequireAndVerifyClientCert,ClientCAs:roots,Certificates:[]tls.Certificate{serverCert}},ReadHeaderTimeout:2*time.Second,ReadTimeout:2*time.Second,WriteTimeout:2*time.Second}
     done:=make(chan error,1)
     go func(){done<-server.ServeTLS(listener,"","")}()
     defer func(){server.Close();<-done}()
@@ -117,7 +119,7 @@ func TestProspectiveRingReceiverOwnerActualPostgres(t *testing.T) {
     call(member,session,1,handle,false)
     exec(`INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,platform_session_id,platform_session_epoch) VALUES($1,$2,clock_timestamp()+interval '5 minutes',$3,1)`,sessionHash,member,session)
     checkProspectiveActualPolicyFixture(t,db,scope,inc,epoch,member)
-    permitPub,permitKey,e:=ed25519.GenerateKey(nil);if e!=nil{t.Fatal(e)}
+
     freshWitness:=func()(string,quietdelivery.RingReceiverV2OwnerProof,[]byte){
         t.Helper()
         now:=time.Now()
@@ -128,27 +130,27 @@ func TestProspectiveRingReceiverOwnerActualPostgres(t *testing.T) {
     }
     ticket,witness,witnessSig:=freshWitness()
     dispatch:=platform.RandomID()
-    permit,permitSig,e:=s.issueProspectiveRingPermitReview(ctx,c,permitKey,ticket,dispatch,witness,witnessSig)
+    permit,permitSig,e:=client.IssuePermit(ctx,permitPub,ticket,dispatch,witness,witnessSig)
     if e!=nil||!quietdelivery.VerifyProspectiveRingPermit(permitPub,time.Now(),permit,permitSig,witness,dispatch){t.Fatal("actual signed permit missing",e)}
     if quietdelivery.VerifyProspectiveRingPermit(permitPub,time.Now(),permit,permitSig,witness,platform.RandomID()){t.Fatal("wrong dispatch accepted")}
     nonce:=platform.RandomID()
-    confirmation,confirmationSig,e:=s.revalidateProspectiveRingPermitReview(ctx,c,permitKey,ticket,nonce,witness,witnessSig,permit,permitSig)
+    confirmation,confirmationSig,e:=client.RevalidatePermit(ctx,permitPub,ticket,nonce,witness,witnessSig,permit,permitSig)
     if e!=nil||!quietdelivery.VerifyProspectiveRingRevalidation(permitPub,time.Now(),permit,nonce,confirmation,confirmationSig){t.Fatal("actual final owner confirmation missing",e)}
     if quietdelivery.VerifyProspectiveRingRevalidation(permitPub,time.Now(),permit,platform.RandomID(),confirmation,confirmationSig){t.Fatal("wrong confirmation nonce accepted")}
 
-    if _,sig,e:=s.issueProspectiveRingPermitReview(ctx,c,permitKey,ticket,dispatch,witness,witnessSig);e==nil||len(sig)!=0{t.Fatal("duplicate permit authorized")}
+    if _,sig,e:=client.IssuePermit(ctx,permitPub,ticket,dispatch,witness,witnessSig);e==nil||len(sig)!=0{t.Fatal("duplicate permit authorized")}
     altered:=witness;altered.Recipient=foreign
     if _,sig,e:=s.issueProspectiveRingPermitReview(ctx,c,permitKey,ticket,platform.RandomID(),altered,witnessSig);e==nil||len(sig)!=0{t.Fatal("altered witness authorized")}
     // New policy invalidates previous map and cannot issue a new permit.
     exec(`UPDATE phara_presence_review_choices SET mode='dnd',version=version+1,availability_revision=availability_revision+1 WHERE account_id=$1`,member)
 
-    if _,sig,e:=s.revalidateProspectiveRingPermitReview(ctx,c,permitKey,ticket,platform.RandomID(),witness,witnessSig,permit,permitSig);e==nil||len(sig)!=0{t.Fatal("stale policy revalidated existing permit")}
+    if _,sig,e:=client.RevalidatePermit(ctx,permitPub,ticket,platform.RandomID(),witness,witnessSig,permit,permitSig);e==nil||len(sig)!=0{t.Fatal("stale policy revalidated existing permit")}
 
     ticket,witness,witnessSig=freshWitness()
     if _,sig,e:=s.issueProspectiveRingPermitReview(ctx,c,permitKey,ticket,platform.RandomID(),witness,witnessSig);e==nil||len(sig)!=0{t.Fatal("stale policy authorized")}
     var burned int
     if e=db.QueryRow(ctx,`SELECT count(*) FROM phara_quiet_prospective_permit_epochs`).Scan(&burned);e!=nil||burned!=1{t.Fatal("exactly one distinct durable burn expected",e)}
-    t.Log("PASS actual signed one-use owner permit and final confirmation; stale policy/forged witness/reused dispatch rejected, durable exact burn")
+    t.Log("PASS actual pinned-mTLS signed one-use owner permit and final confirmation; stale policy/forged witness/reused dispatch rejected, durable exact burn")
 
     exec(`UPDATE phara_quiet_prospective_epochs SET retired_at=clock_timestamp() WHERE delivery_epoch=$1`,epoch)
     call(member,session,1,handle,false)

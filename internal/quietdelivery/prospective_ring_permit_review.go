@@ -64,3 +64,18 @@ func VerifyProspectiveRingRevalidation(key ed25519.PublicKey,now time.Time,p Pro
     if e!=nil||len(key)!=ed25519.PublicKeySize||len(sig)!=ed25519.SignatureSize||!p.validAt(now)||!platform.ValidID(nonce)||nonce==p.DispatchID||r.Nonce!=nonce||r.PermitDigest!=hex.EncodeToString(d[:])||r.ObservedAt<p.ObservedAt||r.ObservedAt>now.UnixMilli()||r.ExpiresAt<=now.UnixMilli()||r.ExpiresAt>p.ExpiresAt||r.ExpiresAt-r.ObservedAt>250{return false}
     raw,e:=ProspectiveRingRevalidationBytes(r);return e==nil&&ed25519.Verify(key,raw,sig)
 }
+
+type RingPermitWireRequest struct{
+    DispatchID,Nonce string
+    Witness RingReceiverV2OwnerProof
+    WitnessSignature []byte
+    Permit ProspectiveRingPermit
+    PermitSignature []byte
+}
+type RingPermitWireResponse struct {
+    Permit ProspectiveRingPermit
+    Confirmation ProspectiveRingRevalidation
+    Signature []byte
+}
+const RingPermitIssuePath="/internal/quiet-review/v2/ring-permit"
+const RingPermitRevalidatePath="/internal/quiet-review/v2/ring-revalidate"
