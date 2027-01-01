@@ -31,6 +31,33 @@ def verify_hold(candidate,observed):
     need(type(candidate) is dict and candidate.get('dispatchAllowed') is False and sha(canonical(candidate.get('desired')))==candidate.get('desiredSHA256'),'hold-plan-drift')
     need(type(observed) is dict and observed==candidate['desired'],'hold-readback-mismatch')
     return candidate['desiredSHA256']
+def nft_readback(candidate,document):
+    """Strictly project native `nft -j list table inet ...` readback.
+    No command execution. Fail closed on unfamiliar output/backend, any
+    extra object/expression/metadata, duplicate handle or foreign table.
+    Counters may change; their exact identity/order and integer bounds remain.
+    """
+    desired=candidate['desired'];need(type(document) is dict and set(document)=={'nftables'} and type(document['nftables']) is list and len(document['nftables'])==5,'nft-exact-object-count')
+    rows=document['nftables'];need(all(type(x) is dict and len(x)==1 for x in rows),'nft-object-shape')
+    kinds=[next(iter(x)) for x in rows];need(kinds==['metainfo','table','chain','rule','rule'],'nft-exact-object-order')
+    meta=rows[0]['metainfo'];need(type(meta) is dict and set(meta)=={'version','release_name','json_schema_version'} and type(meta['version']) is str and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',meta['version']) and type(meta['release_name']) is str and 0<len(meta['release_name'])<=100 and meta['json_schema_version']==1,'nft-json-schema')
+    table=rows[1]['table'];chain=rows[2]['chain'];family=desired['family'];name=desired['table'];ch=desired['chain']
+    def fixed(obj,expected):
+        need(type(obj) is dict and set(obj)==set(expected)|{'handle'} and all(obj[k]==v for k,v in expected.items()) and type(obj['handle']) is int and obj['handle']>0,'nft-fixed-identity');return obj['handle']
+    table_handle=fixed(table,{'family':family,'name':name});chain_handle=fixed(chain,{'family':family,'table':name,'name':ch,'type':desired['type'],'hook':desired['hook'],'prio':desired['priority'],'policy':desired['policy']})
+    handles=[];result=[]
+    for row,wanted in zip(rows[3:],desired['rules']):
+        rule=row['rule'];need(type(rule) is dict and set(rule)=={'family','table','chain','handle','expr'} and rule['family']==family and rule['table']==name and rule['chain']==ch and type(rule['handle']) is int and rule['handle']>0,'nft-rule-identity')
+        expr=rule['expr'];need(type(expr) is list and len(expr)==4,'nft-exact-expression-count')
+        match=lambda proto,field,value:{'match':{'op':'==','left':{'payload':{'protocol':proto,'field':field}},'right':value}}
+        need(expr[0]==match('ip','daddr',wanted['destination']) and expr[1]==match(wanted['protocol'],'dport',wanted['destinationPort']) and expr[3]=={'drop':None},'nft-rule-expression')
+        c=expr[2];need(type(c) is dict and set(c)=={'counter'} and type(c['counter']) is dict and set(c['counter'])=={'packets','bytes'} and all(type(v) is int and 0<=v<2**64 for v in c['counter'].values()),'nft-rule-counter')
+        handles.append(rule['handle']);result.append(wanted)
+    need(len(set(handles))==2,'nft-duplicate-rule-handle')
+    observed={**desired,'rules':result};pin=verify_hold(candidate,observed)
+    identity={'tableHandle':table_handle,'chainHandle':chain_handle,'ruleHandles':handles,'holdSHA256':pin}
+    return {'observed':observed,'identity':identity,'identitySHA256':sha(canonical(identity))}
+
 def release_plan(candidate,observed,journal,target):
     pin=verify_hold(candidate,observed)
     need(type(journal) is dict and journal=={'phase':'target-markers-committed-held','approvalSHA256':candidate['approvalSHA256'],'holdSHA256':pin,'sqlStarted':True,'targetVerified':True,'commonMarkerHeld':True,'bothComponentMarkersHeld':True,'prepointVerified':True,'postpointVerified':True,'promotedControllerVerified':True},'sticky-marker-required')
