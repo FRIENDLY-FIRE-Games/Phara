@@ -4,6 +4,7 @@
   --ink: #f4f1ed;
   --muted: #aaa5a2;
   --canvas: #17191d;
+  --service-header: #101216;
   --sidebar: #111317;
   --surface: #202328;
   --raised: #2a2e35;
@@ -22,6 +23,7 @@
   --ink: #292621;
   --muted: #625e59;
   --canvas: #f7f6f3;
+  --service-header: #e8e5e0;
   --sidebar: #eeece8;
   --surface: #fff;
   --raised: #e9e6e1;
@@ -174,7 +176,7 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
   flex: 1 1 auto; min-block-size: 0; min-inline-size: 0; overflow: auto;
   display: flex; flex-direction: column; gap: .45rem; scrollbar-width: thin;
 }
-.rail-brand { padding: .15rem .35rem .45rem; }
+.rail-brand { padding: .15rem .35rem .45rem; background:var(--service-header); }
 .space-switcher { min-inline-size: 0; position: relative; }
 #space-switcher-toggle {
   display: grid; grid-template-columns: minmax(0, 1fr) .65rem; align-items: center;
@@ -252,7 +254,7 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
   gap: .6rem;
   padding: 0 clamp(.85rem, 2vw, 1.75rem);
   border-block-end: 1px solid var(--edge);
-  background: var(--canvas);
+  background: var(--service-header);
 }
 .breadcrumb { display: flex; align-items: center; min-inline-size: 0; gap: .6rem; font-size: .83rem; color: var(--muted); }
 .breadcrumb strong { color: var(--ink); font-weight: 650; }
@@ -279,7 +281,7 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
 .header-icon { inline-size: 1.25rem; block-size: 1.25rem; flex: none; }
 .task-notification-count {
   position: absolute; inset: -.12rem -.15rem auto auto; min-inline-size: 1.1rem; padding: .05rem .25rem;
-  border: 1px solid var(--canvas); border-radius: 1rem; background: var(--accent); color: var(--action-ink);
+  border: 1px solid var(--service-header); border-radius: 1rem; background: var(--accent); color: var(--action-ink);
   text-align: center; font-size: .65rem; line-height: 1.1; font-weight: 750;
 }
 .header-profile { position: relative; }
@@ -1859,7 +1861,7 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 .personal-settings-overlay{position:fixed;inset:0;margin:0;padding:0;width:100%;height:100%;max-width:none;max-height:none;box-sizing:border-box;border:0;border-radius:0;background:var(--surface);color:var(--ink);overflow:hidden;}
 .personal-settings-overlay[open]{display:flex;flex-direction:column;}
 .personal-settings-overlay::backdrop{background:var(--surface);}
-.personal-settings-header{flex:none;display:flex;align-items:center;gap:1rem;height:var(--header-height,60px);padding:.5rem 1rem;border-block-end:1px solid var(--edge);background:var(--sidebar);}
+.personal-settings-header{flex:none;display:flex;align-items:center;gap:1rem;height:var(--header-height,60px);padding:.5rem 1rem;border-block-end:1px solid var(--edge);background:var(--service-header);}
 .personal-settings-header h1{margin:0;font-size:1.04rem;line-height:1.25;}
 .personal-settings-back{min-block-size:2.4rem;flex:none;}
 .personal-settings-layout{display:grid;grid-template-columns:minmax(14rem,18rem) minmax(0,1fr);flex:1;min-height:0;min-width:0;}
@@ -2151,37 +2153,26 @@ html[data-universal-dragging] * { user-select: none !important; cursor: grabbing
   }
 }
 
-/* A desktop right rail occupies the whole service, including its toolbar row.
-   The common header stays on the top layer; its actions are aligned at the
-   far right, over the rail's toolbar area, while rail content scrolls below. */
-.app-header {
-  background: var(--service-header-background, var(--canvas));
-}
+/* The task detail rail and the main toolbar occupy neighboring top areas. */
 @media (min-width:80rem) {
   #account[data-active-view="tasks"]:has(#task-area[data-card-open]:not([hidden]) #task-card:not([hidden])) {
     --service-right-panel-width: clamp(24rem,34vw,35rem);
-    --service-right-panel-surface: var(--surface);
-    --service-header-background: linear-gradient(to left,var(--service-right-panel-surface) 0 calc(var(--service-right-panel-width) - 1px),var(--edge) calc(var(--service-right-panel-width) - 1px) var(--service-right-panel-width),var(--canvas) var(--service-right-panel-width) 100%);
+  }
+  #account[data-active-view="tasks"]:has(#task-area[data-card-open]:not([hidden]) #task-card:not([hidden])) .app-header {
+    margin-inline-end: var(--service-right-panel-width);
   }
   #account[data-active-view="tasks"]:has(#task-area[data-card-open]:not([hidden]) #task-card:not([hidden])) #app-feedback {
-    inline-size: auto; margin-inline: 1rem calc(var(--service-right-panel-width) + 1rem);
+    inline-size:auto; margin-inline:1rem calc(var(--service-right-panel-width) + 1rem);
   }
   #tasks-view.standalone-view:has(#task-area[data-card-open]:not([hidden]) #task-card:not([hidden])) {
-    padding-inline-end: calc(var(--service-right-panel-width) + clamp(1rem,2.2vw,2.25rem));
+    padding-inline-end:calc(var(--service-right-panel-width) + clamp(1rem,2.2vw,2.25rem));
   }
-  #task-area[data-card-open]:has(#task-card:not([hidden])) {
-    grid-template-columns: minmax(0,1fr);
-  }
+  #task-area[data-card-open]:has(#task-card:not([hidden])) {grid-template-columns:minmax(0,1fr);}
   #task-area[data-card-open] #task-card:not([hidden]) {
-    position: fixed;
-    inset: 0 0 0 auto;
-    z-index: 4;
-    inline-size: var(--service-right-panel-width);
-    max-block-size: none;
-    border-radius: 0;
-    border-inline-start: 1px solid var(--edge);
-    border-block-start: var(--header-height) solid var(--service-right-panel-surface);
-    overflow-y: auto;
+    position:fixed;inset:0 0 0 auto;z-index:4;inline-size:var(--service-right-panel-width);max-block-size:none;
+    border-radius:0;border-inline-start:1px solid var(--edge);border-block-start:0;overflow-y:auto;padding-block-start:0;
   }
-  #task-area[data-card-open] #task-card .task-card-header { inset-block-start: 0; }
+  #task-area[data-card-open] #task-card .task-card-header {
+    inset-block-start:0;min-block-size:var(--header-height);margin-inline:-.95rem;padding:0 .95rem;background:var(--service-header);
+  }
 }
