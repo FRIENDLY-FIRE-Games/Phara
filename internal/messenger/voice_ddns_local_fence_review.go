@@ -14,6 +14,7 @@ const voiceDDNSLocalLifetime=2*time.Minute
 type voiceDDNSLocalFence struct {
  scope,nonce string
  acquired,deadline time.Time
+ durable bool
 }
 type voiceDDNSLocalSnapshot struct {
  // High water of every successfully signed app token in this process,
@@ -49,7 +50,7 @@ func(v *VoiceController) inspectVoiceDDNSLocalFence(f *voiceDDNSLocalFence)(voic
 func(v *VoiceController) abortVoiceDDNSLocalFence(f *voiceDDNSLocalFence)error{
  if v==nil||f==nil{return errVoiceUnavailable}
  v.mu.Lock();defer v.mu.Unlock()
- if v.ddnsFence!=f||f.scope!=v.scope{return errVoiceUnavailable}
+ if v.ddnsFence!=f||f.scope!=v.scope||f.durable{return errVoiceUnavailable}
  v.ddnsFence=nil;return nil
 }
 func(v *VoiceController) trackVoiceDDNSSignalLocked(upgrade bool,cleanup func())func(){
