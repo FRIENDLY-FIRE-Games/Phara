@@ -1,0 +1,34 @@
+name: Workspace optional alert socket review
+on:
+  push:
+    branches:
+      - dev-check/workspace-alert-socket-5afb3289
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the exact review product
+        run: |
+          set -euo pipefail
+          product=5afb3289a078c01c144734d189641777d709e62ddd553c913e98d95fc4b931c8
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = 3732c43b9fc02fc8040e2d4df751cfcc675ca11029c51e68d1e4f5720a1044bd
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/workspace-alert-socket-review.yml
+      - name: Real TCP socket challenge and prior receiver tests
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e sh -ec 'go test -p 2 ./internal/auth -run "^(TestWorkspaceAlertSocketExactPendingAckReview|TestWorkspaceAlertSocketActualChallengeAckReview|TestWorkspaceAlertSourceAfterCommitReview|TestWorkspaceAlertRequiresUnreadCurrentInboxVisibility)$" -v -count=1 && go test -p 2 ./internal/quietdelivery -run "^TestProspectiveInApp" -v -count=1 && go test -p 2 -tags phara_voice_m069_review ./cmd/phara ./internal/auth -run "^$"' | tee "$log"
+          for test in TestWorkspaceAlertSocketExactPendingAckReview TestWorkspaceAlertSocketActualChallengeAckReview TestWorkspaceAlertSourceAfterCommitReview TestWorkspaceAlertRequiresUnreadCurrentInboxVisibility TestProspectiveInAppPermitExactFreshEventAndReceiver TestProspectiveInAppDispatchStableAcrossEpochAndTab; do
+            grep -F -- "--- PASS: $test (" "$log"
+            if grep -F -- "--- SKIP: $test (" "$log"; then exit 1; fi
+          done
