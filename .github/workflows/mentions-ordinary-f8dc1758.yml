@@ -1,0 +1,104 @@
+name: Dev check - exact ordinary private mention startup and actual browser M073/M013
+on:
+  push:
+    branches: [dev-check/mentions-ordinary-f8dc1758]
+permissions:
+  contents: read
+concurrency:
+  group: phara-mentions-ordinary-f8dc1758-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  paired:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/mentions-ordinary-f8dc1758'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require exact isolated review product and build actual registered migration executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          product=f8dc1758484a3d6b2baaa10949bebc984506624d5b6ef1842501b7cf0cab9881
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = d1720967349a63587298fbe9f2b8a76e0de0f521be4ba5cebbac45459eaecf6e
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/mentions-ordinary-f8dc1758.yml
+          test "$(git hash-object deploy/load/mention-browser-pair-hosted.sh)" = 436041bc89fb5544f0248a71d9b38b42f42d5dca62d7fcc582391a5777d0ffa5
+          test "$(git hash-object deploy/load/mention-composer-review.mjs)" = 6fe6cde26cf2e8018761f84ad99a0286bd7cccdc02a92374b7f61a5ed64c32e4
+          test "$(git hash-object deploy/load/mention-receiver-review.mjs)" = eb0c7b7452806560e7f1ee18a6abbf2856022c08d984241d25ab1b670b9e49f2
+          test "$(git hash-object internal/messenger/quiet_mention_pair_tagged_test.go)" = 5327c54956ab7719efa79c55da50fb78760aeb8372045e541480eb45fc819e2d
+          postgres=postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+          docker pull "$postgres"
+          docker tag "$postgres" postgres:17.12
+          test "$(docker image inspect --format '{{.Id}}' "$postgres")" = "$(docker image inspect --format '{{.Id}}' postgres:17.12)"
+          docker build --target go-build --platform linux/amd64 --tag phara-quiet-candidate:ci .
+          work=$(mktemp -d)
+          cid=
+          cleanup(){ if [[ -n "$cid" ]]; then docker rm "$cid" >/dev/null || true; fi; rm -rf -- "$work"; }
+          trap cleanup EXIT
+          cid=$(docker create phara-quiet-candidate:ci bash -c 'CGO_ENABLED=0 go test -tags phara_quiet_pair_fixture -c -o /build/quiet-pair-fixture.test ./internal/messenger')
+          docker start -a "$cid"
+          for file in phara phara-platform phara-messenger quiet-pair-fixture.test; do docker cp "$cid:/build/$file" "$work/$file"; test -x "$work/$file"; done
+          cat >"$work/Dockerfile" <<'DOCKER'
+          FROM scratch
+          COPY phara phara-platform phara-messenger quiet-pair-fixture.test /usr/local/bin/
+          USER 10001:10001
+          ENTRYPOINT ["/usr/local/bin/phara"]
+          CMD ["migrate"]
+          DOCKER
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag phara:ci "$work"
+      - name: Focused exact source, permit, socket ACK and inert startup tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          docker run --rm --network none phara-quiet-candidate:ci bash -ec 'CGO_ENABLED=0 go test -p 2 ./internal/messenger ./internal/quietdelivery ./internal/auth -run "^(TestMentionBrokerNoHistoryBoundedOneShot|TestOrdinaryMentionReviewRuntimeDefaultOff|TestMentionReviewClaimFreshness|TestMentionReviewCurrentAudienceMayOnlyNarrow|TestMentionReviewSignedOwnerAndRecipientExpansion|TestMentionReceiverExactSameSocketAck|TestChannelMentionReviewParserDormant|TestCombinedOrdinaryMentionStartupDefaultOff|TestProspectiveMentionPermitBindsExactNarrowedSourceAndReceiver|TestOrdinaryMentionOwnerStartupDefaultOff|TestOrdinaryMentionCapabilityAndLiteralHistory)$" -v -count=1 && CGO_ENABLED=0 go test -p 2 -tags phara_voice_m069_review ./cmd/phara ./internal/auth -run "^$"' | tee "$log"
+          for test in TestMentionBrokerNoHistoryBoundedOneShot TestOrdinaryMentionReviewRuntimeDefaultOff TestMentionReviewClaimFreshness TestMentionReviewCurrentAudienceMayOnlyNarrow TestMentionReviewSignedOwnerAndRecipientExpansion TestMentionReceiverExactSameSocketAck TestChannelMentionReviewParserDormant TestCombinedOrdinaryMentionStartupDefaultOff TestProspectiveMentionPermitBindsExactNarrowedSourceAndReceiver TestOrdinaryMentionOwnerStartupDefaultOff TestOrdinaryMentionCapabilityAndLiteralHistory; do
+            grep -F -- "--- PASS: $test (" "$log"
+            if grep -F -- "--- SKIP: $test (" "$log"; then exit 1; fi
+          done
+      - name: Locked client compile and isolated real browser DOM receiver proof
+        run: |
+          set -euo pipefail
+          npm ci --prefix web
+          npm ci --prefix deploy/load
+          npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+          (cd web && ./node_modules/.bin/tsc --noEmit)
+          unset PHARA_LOAD_BROWSER
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          (cd web && node --test --test-reporter=tap messenger-mention-ordinary-review.test.mjs messenger-model.test.mjs) | tee "$log"
+          grep -Fx '# pass 14' "$log"
+          grep -Fx '# skipped 0' "$log"
+          node deploy/load/mention-composer-review.mjs | tee "$log"
+          grep -F 'PASS actual normal composer explicit @all/@here typed selection, off/direct/literal remain plain and no auto promotion' "$log"
+          node deploy/load/mention-receiver-review.mjs | tee "$log"
+          grep -F 'PASS actual browser admitted receiver same connection fresh second challenge and one exact DOM ACK' "$log"
+          grep -F 'PASS actual browser mention DOM insertion before exact same-connection ACK, stale/foreign/invalid/replay denied, unread unchanged' "$log"
+      - name: Actual fresh 73/13 normal sender HTTP and real browser admitted mention socket
+        shell: bash
+        env:
+          PHARA_PLATFORM_COMPOSE_FIXTURE: '1'
+          PHARA_QUIET_MEASUREMENT_FIXTURE: '1'
+          PHARA_QUIET_VIRGIN_PAIR_FIXTURE: '1'
+          PHARA_QUIET_MENTION_PAIR_FIXTURE: '1'
+          PHARA_QUIET_MENTION_TRANSPORT_FIXTURE: '1'
+          PHARA_QUIET_MENTION_BROWSER_FIXTURE: '1'
+          PHARA_QUIET_MENTION_ORDINARY_STARTUP_FIXTURE: '1'
+          PHARA_QUIET_FENCE_RUNTIME_FIXTURE: '1'
+        run: |
+          set -euo pipefail
+          unset PHARA_LOAD_BROWSER
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          bash deploy/load/mention-browser-pair-hosted.sh | tee "$log"
+          grep -F 'PASS actual browser normal owner lease, admitted same connection, normal postcommit mention source, real DOM ACK and exact paired digest, unread unchanged' "$log"
+          grep -F 'PASS actual normal committed @here HTTP source, current browser owner lease, bounded postcommit broker, real same-socket DOM ACK and exact paired digest, duplicate send no repeat, unread unchanged' "$log"
+          grep -F 'PASS actual ordinary private mention owner startup, real current writer receipt worker and normal browser capability' "$log"
+          grep -F -- '--- PASS: TestProspectiveMentionActualOrdinaryStartupBrowserPair (' "$log"
+          if grep -F -- '--- SKIP: TestProspectiveMentionActualOrdinaryStartupBrowserPair (' "$log"; then exit 1; fi
