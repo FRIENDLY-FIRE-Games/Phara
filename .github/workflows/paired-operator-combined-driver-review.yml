@@ -1,0 +1,46 @@
+name: Exact combined operator driver and root/deploy FD9 boundary review
+on:
+  push:
+    branches:
+      - dev-check/operator-combined-driver-73-13
+permissions:
+  contents: read
+jobs:
+  operator-driver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact reviewed source and hosted-only boundary
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_ACTIONS" = true
+          test ! -e /opt/phara
+          test -z "${DOCKER_HOST:-}" && test -z "${DOCKER_CONTEXT:-}" && test -z "${SSH_AUTH_SOCK:-}"
+          product=915242025ce57dcea8309a8bb9c9d4914da4a5f80c714e5a577768f9b4f1c440
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = 3262ce7bfaf97b353b4f6eb3c2c4caff8c85b6cee86561ee50246e9faf89d8a8
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/paired-operator-combined-driver-review.yml
+          test -z "$(git status --porcelain --untracked-files=all)"
+          grep -Fx 'REVIEWED_ACCEPTANCE_SHA256=None' deploy/schema-guards/paired-73-13-operator-binding.py
+      - name: All grouped exact synthetic guard and end-to-end binding tests (74 no skip)
+        run: |
+          set -euo pipefail
+          for test in maintenance-review maintenance-adapter backup-controller maintenance-render ingress operator-compose-promotion operator-runtime operator-marker-driver operator-receipts operator-recipient operator-isolated-restore operator-capture operator-root-hold operator-root-broker operator-binding operator-launch operator-binding-end-to-end operator-helper-promotion operator-stage-binding operator-release-state operator-hold-review; do
+            python3 -IB "deploy/schema-guards/test-paired-73-13-$test.py"
+          done 2>&1 | tee "$RUNNER_TEMP/phara-combined-driver-pure.log"
+          test "$(grep -c '^OK$' "$RUNNER_TEMP/phara-combined-driver-pure.log")" = 21
+          test "$(awk '/^Ran [0-9]+ tests? in /{sum+=$2} END{print sum}' "$RUNNER_TEMP/phara-combined-driver-pure.log")" = 74
+          ! grep -qi 'skip' "$RUNNER_TEMP/phara-combined-driver-pure.log"
+      - name: Actual isolated root/deploy UID drop inherited FD9 private socketpair boundary
+        run: |
+          set -euo pipefail
+          export PHARA_BROKER_FD9_SYNTHETIC=1 PHARA_BROKER_FIXTURE_UID=$(id -u)
+          test "$PHARA_BROKER_FIXTURE_UID" -gt 0
+          sudo -n --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,PHARA_BROKER_FD9_SYNTHETIC,PHARA_BROKER_FIXTURE_UID /usr/bin/python3 -IB "$GITHUB_WORKSPACE/deploy/schema-guards/test-paired-73-13-operator-broker-fd9-hosted.py" | tee "$RUNNER_TEMP/phara-broker-fd9.log"
+          grep -Fx 'PASS actual isolated root/deploy UID drop, inherited original FD9, independent lock refused, private typed socketpair, production admission closed' "$RUNNER_TEMP/phara-broker-fd9.log"
