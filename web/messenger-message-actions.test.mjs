@@ -35,3 +35,12 @@ test("pin list only reports empty for a complete authorized empty response",()=>
  assert.deepEqual(decodePinList([],id(2)),[]);assert.equal(decodePinList([pin],id(2))?.length,1);
  for(const malformed of [undefined,null,{},[pin,pin],[{...pin,message:{...pin.message,channelId:id(3)}}],[{...pin,pinnedAt:"bad"}],Array(101).fill(pin)])assert.equal(decodePinList(malformed,id(2)),undefined);
 });
+
+test("thread participant metadata accepts only bounded distinct authorized IDs and real latest timestamp",()=>{
+ const requested=new Set([m.id]),base={messageId:m.id,threadCount:4,threadLastAt:"2026-01-01T10:00:00Z"};
+ assert.deepEqual(normalizeContext({...base,threadParticipantIds:[2,1,4]},requested),{...base,threadParticipantIds:[2,1,4]});
+ for(const value of [[2,2],[0],[1,2,3,4],["2"],[NaN],{id:2},[Number.MAX_SAFE_INTEGER+1]])assert.equal(normalizeContext({...base,threadParticipantIds:value},requested)?.threadParticipantIds,undefined);
+ assert.equal(normalizeContext({...base,threadCount:1,threadParticipantIds:[1,2]},requested)?.threadParticipantIds,undefined);
+ assert.equal(normalizeContext({...base,threadCount:0,threadParticipantIds:[1]},requested)?.threadLastAt,undefined);
+ assert.equal(normalizeContext({...base,threadLastAt:"not-a-date"},requested)?.threadLastAt,undefined);
+});
