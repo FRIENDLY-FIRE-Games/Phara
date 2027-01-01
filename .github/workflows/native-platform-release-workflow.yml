@@ -1,0 +1,531 @@
+name: Phara independent native platform release
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Independently release exactly one native platform
+        type: choice
+        options: [windows, android]
+        required: true
+      build:
+        description: Explicit monotonically increasing platform build (>15601); owner creates exact platform tag
+        type: string
+        required: true
+concurrency:
+  group: phara-native-platform-${{ inputs.platform }}
+  queue: max
+permissions:
+  contents: read
+jobs:
+  prepare:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      checks: read
+    outputs:
+      sha: ${{ steps.prepare.outputs.sha }}
+      platform: ${{ steps.prepare.outputs.platform }}
+      build: ${{ steps.prepare.outputs.build }}
+      build_attempt: ${{ steps.prepare.outputs.build_attempt }}
+      version: ${{ steps.prepare.outputs.version }}
+      bundled_ui: '0'
+      release_public_key: ${{ steps.prepare.outputs.release_public_key }}
+      expected_cert: ${{ steps.prepare.outputs.expected_cert }}
+      proof: ${{ steps.prepare.outputs.proof }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test release and selected platform contracts
+        run: node --test clients/release/manifest.test.cjs clients/release/platform-release.test.cjs clients/release/platform-mirror-assets.test.cjs clients/release/deployment-gate.test.cjs clients/release/native-only-release-review.test.cjs clients/release/change-gate.test.cjs clients/release/mirror-assets.test.cjs clients/release/native-only-admission.test.cjs clients/release/native-platform-workflow.test.cjs && python3 -B clients/release/publish-platform.test.py && python3 -B clients/release/test-platform-producer-proof.py
+      - id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.sha }}
+          PHARA_PLATFORM: ${{ inputs.platform }}
+          PHARA_BUILD_NUMBER: ${{ inputs.build }}
+          PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
+          EXPECTED_CERT: ${{ vars.PHARA_ANDROID_CERT_PUBLIC_SHA256 }}
+          BUNDLED_UI: ${{ vars.PHARA_BUNDLED_UI_RELEASE || '0' }}
+          NATIVE_ONLY: 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PHARA_PLATFORM" == windows || "$PHARA_PLATFORM" == android ]]
+          [[ "$PHARA_BUILD_NUMBER" =~ ^[1-9][0-9]{0,9}$ && "$BUNDLED_UI" == 0 && "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ && "$PHARA_RELEASE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/=]+$ ]]
+          test "$GITHUB_RUN_ATTEMPT" -lt 100
+          tag=$(node clients/release/platform-release.cjs next)
+          proof=$(node clients/release/native-only-admission.cjs)
+          printf 'sha=%s\nplatform=%s\nbuild=%s\nbuild_attempt=%s\nversion=1.0.%s\nrelease_public_key=%s\nexpected_cert=%s\nproof=%s\n' "$RELEASE_SHA" "$PHARA_PLATFORM" "$PHARA_BUILD_NUMBER" "$GITHUB_RUN_ATTEMPT" "$PHARA_BUILD_NUMBER" "$PHARA_RELEASE_PUBLIC_KEY" "$EXPECTED_CERT" "$proof" >> "$GITHUB_OUTPUT"
+          printf 'Owner must create exact lightweight tag `%s` at `%s`; this workflow never creates, moves or deletes tags.\n' "$tag" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+  windows:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.platform == 'windows' }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      installer_sha: ${{ steps.installer.outputs.installer_sha }}
+      build_attempt: ${{ steps.installer.outputs.build_attempt }}
+      artifact_name: phara-windows-${{ github.run_attempt }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      PHARA_VERSION: ${{ needs.prepare.outputs.version }}
+      PREPARE_ATTEMPT: ${{ needs.prepare.outputs.build_attempt }}
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+      PHARA_BUNDLED_UI: ${{ needs.prepare.outputs.bundled_ui }}
+      PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - id: installer
+        shell: pwsh
+        run: |
+          if ($env:PREPARE_ATTEMPT -ne $env:GITHUB_RUN_ATTEMPT -or (git rev-parse HEAD) -ne $env:RELEASE_SHA) { throw 'Build requires original prepare attempt and exact checkout; rerun all producer jobs' }
+          if ($env:PHARA_BUNDLED_UI -eq '1') {
+            npm --prefix web ci --ignore-scripts --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw 'web dependency install failed' }
+            npm --prefix web run build
+            if ($LASTEXITCODE -ne 0) { throw 'web build failed' }
+          }
+          npm --prefix clients/desktop version $env:PHARA_VERSION --no-git-tag-version --allow-same-version
+          if ($LASTEXITCODE -ne 0) { throw 'version failed' }
+          npm --prefix clients/desktop ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+          if ($env:RUNNER_ENVIRONMENT -eq 'self-hosted') {
+            pwsh -NoLogo -NoProfile -NonInteractive -File clients/desktop/self-hosted-windows.ps1 -Action prepare-electron
+            if ($LASTEXITCODE -ne 0) { throw 'Verified Electron preparation failed' }
+          }
+          npm --prefix clients/desktop test
+          if ($LASTEXITCODE -ne 0) { throw 'signature tests failed' }
+          if ($env:RUNNER_ENVIRONMENT -eq 'self-hosted') {
+            pwsh -NoLogo -NoProfile -NonInteractive -File clients/desktop/self-hosted-windows.ps1 -Action package
+          } else {
+            npm --prefix clients/desktop run package
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
+          node clients/desktop/verify-native-ui-package.cjs clients/desktop/dist/win-unpacked/resources/app.asar
+          if ($LASTEXITCODE -ne 0) { throw 'packaged native UI verification failed' }
+          $installer = Get-Item -LiteralPath clients/desktop/dist/Phara-Setup.exe
+          if ($installer.LinkType -or $installer.Length -le 0 -or $installer.Length -gt 536870912) { throw 'Invalid installer file' }
+          "installer_sha=$((Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "build_attempt=$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-windows-${{ github.run_attempt }}
+          path: clients/desktop/dist/Phara-Setup.exe
+          if-no-files-found: error
+          retention-days: 7
+  android-build:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.platform == 'android' }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      artifact_name: phara-android-unsigned-${{ github.run_attempt }}
+      apk_sha: ${{ steps.unsigned.outputs.apk_sha }}
+      build_attempt: ${{ steps.unsigned.outputs.build_attempt }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+      PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
+      PHARA_ANDROID_UNSIGNED: '1'
+      PREPARE_ATTEMPT: ${{ needs.prepare.outputs.build_attempt }}
+      PHARA_BUNDLED_UI: ${{ needs.prepare.outputs.bundled_ui }}
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Prepare pinned Android toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        if: needs.prepare.outputs.bundled_ui == '1'
+        with:
+          node-version: '24'
+      - name: Build exact local UI before unsigned Android build
+        if: needs.prepare.outputs.bundled_ui == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix web run build
+          node web/stage-native-ui.mjs android
+      - id: unsigned
+        name: Test and assemble unsigned APK (no production secrets)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$RUNNER_TEMP/gradle-8.13/bin/gradle" --no-daemon -p clients/android testReleaseUnitTest assembleRelease
+          apk=clients/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk"
+          test ! -L "$apk"
+          test "$(stat -c '%s' "$apk")" -gt 0
+          test "$(stat -c '%s' "$apk")" -le 536870912
+          if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk" >/dev/null 2>&1; then echo 'Expected unsigned APK.' >&2; exit 1; fi
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
+          test "$PHARA_BUNDLED_UI" = 0
+          if unzip -Z1 "$apk" | grep -q "^assets/native-ui/"; then echo "Remote mode package contains bundled UI" >&2; exit 1; fi
+          install -m 0600 "$apk" "$RUNNER_TEMP/Phara-unsigned.apk"
+          printf 'apk_sha=%s\nbuild_attempt=%s\n' "$(sha256sum "$RUNNER_TEMP/Phara-unsigned.apk" | cut -d' ' -f1)" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-android-unsigned-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/Phara-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+  native-observe:
+    needs: [prepare, windows, android-build]
+    if: ${{ always() && !cancelled() && needs.prepare.result == 'success' && ((needs.prepare.outputs.platform == 'windows' && needs.windows.result == 'success' && needs.android-build.result == 'skipped') || (needs.prepare.outputs.platform == 'android' && needs.android-build.result == 'success' && needs.windows.result == 'skipped')) }}
+    environment: production-release-publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      anchors: ${{ steps.observe.outputs.anchors }}
+      observed_at: ${{ steps.observe.outputs.observed_at }}
+      receipt_sha: ${{ steps.observe.outputs.receipt_sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - id: observe
+        name: Authenticate native-only compatible server before signing
+        env:
+          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+          PHARA_PLATFORM: ${{ needs.prepare.outputs.platform }}
+          PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+          NATIVE_ONLY_PROOF: ${{ needs.prepare.outputs.proof }}
+          PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
+          VPS_HOST: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER || secrets.VPS_USER }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: node clients/release/native-only-observe.cjs observe
+  android-sign:
+    environment: production-android-signing
+    needs: [prepare, android-build, native-observe]
+    if: ${{ needs.prepare.outputs.platform == 'android' && needs.native-observe.result == 'success' }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      artifact_name: phara-android-${{ github.run_attempt }}
+      apk_sha: ${{ steps.signed.outputs.apk_sha }}
+      cert_sha: ${{ steps.signed.outputs.cert_sha }}
+      build_attempt: ${{ steps.signer.outputs.build_attempt }}
+      unsigned_sha: ${{ steps.signer.outputs.unsigned_sha }}
+      unsigned_id: ${{ steps.signer.outputs.unsigned_id }}
+      unsigned_digest: ${{ steps.signer.outputs.unsigned_digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    env:
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+      PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+      ANDROID_CERT_SHA256: ${{ vars.PHARA_ANDROID_CERT_SHA256 }}
+      EXPECTED_CERT: ${{ needs.prepare.outputs.expected_cert }}
+      REHEARSAL: 'false'
+    steps:
+      # No source checkout, build tool dependency execution, or cache restoration
+      # in the production signer. Install the official pinned SDK before keys exist.
+      - name: Require fresh compatible server observation before protected signing
+        env:
+          OBSERVED_AT: ${{ needs.native-observe.outputs.observed_at }}
+          RECEIPT_SHA: ${{ needs.native-observe.outputs.receipt_sha }}
+        run: node -e 'const t=Number(process.env.OBSERVED_AT);if(!Number.isSafeInteger(t)||Date.now()-t>120000||t>Date.now()+5000||!/^([a-f0-9]{64})$/.test(process.env.RECEIPT_SHA||""))throw Error("native-only observation expired before signing")'
+      - id: signer
+        name: Prepare signer and verify exact unsigned artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.build_attempt }}
+          UNSIGNED_ATTEMPT: ${{ needs.android-build.outputs.build_attempt }}
+          ARTIFACT_ID: ${{ needs.android-build.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.android-build.outputs.artifact_digest }}
+          ARTIFACT_NAME: ${{ needs.android-build.outputs.artifact_name }}
+          APK_SHA: ${{ needs.android-build.outputs.apk_sha }}
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ && "$APK_SHA" =~ ^[a-f0-9]{64}$ ]]
+          if [[ "$REHEARSAL" != true ]]; then
+            [[ "$ANDROID_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+            if [[ -n "$EXPECTED_CERT" ]]; then test "$EXPECTED_CERT" = "$ANDROID_CERT_SHA256"; fi
+          else
+            test -z "$EXPECTED_CERT"
+          fi
+          test "$PREPARE_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+          test "$UNSIGNED_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+          test "$ARTIFACT_NAME" = "phara-android-unsigned-$GITHUB_RUN_ATTEMPT"
+          test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg name "$ARTIFACT_NAME" --arg digest "sha256:$ARTIFACT_DIGEST" --arg sha "$RELEASE_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" '.name == $name and .digest == $digest and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 536870912 and .workflow_run.id == $run and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "main" and .workflow_run.head_sha == $sha' >/dev/null
+          umask 077
+          archive="$RUNNER_TEMP/phara-unsigned.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$archive"
+          echo "$ARTIFACT_DIGEST  $archive" | sha256sum --check
+          export ARCHIVE="$archive" APK="$RUNNER_TEMP/Phara-unsigned.apk"
+          # Avoid archive path traversal, links, duplicate entries and oversized extraction.
+          python3 - <<'PY'
+          import os, stat, shutil, zipfile
+          with zipfile.ZipFile(os.environ['ARCHIVE']) as z:
+              entries=z.infolist()
+              if len(entries)!=1 or entries[0].filename!='Phara-unsigned.apk' or not 0<entries[0].file_size<=536870912 or stat.S_ISLNK(entries[0].external_attr>>16):
+                  raise SystemExit('unexpected unsigned artifact contents')
+              with z.open(entries[0]) as src, open(os.environ['APK'],'xb') as dst:
+                  shutil.copyfileobj(src,dst)
+          with zipfile.ZipFile(os.environ['APK']) as apk:
+              names=[entry.filename for entry in apk.infolist()]
+              if apk.start_dir>=16:
+                  with open(os.environ['APK'],'rb') as raw:
+                      raw.seek(apk.start_dir-16)
+                      if raw.read(16)==b'APK Sig Block 42':
+                          raise SystemExit('unexpected APK signing block')
+              if len(names)!=len(set(names)) or any(name.upper().startswith('META-INF/') and (name.upper().endswith(('.RSA','.DSA','.EC','.SF')) or name.upper().split('/')[-1].startswith('SIG-')) for name in names):
+                  raise SystemExit('unexpected signed or ambiguous APK')
+          PY
+          echo "$APK_SHA  $APK" | sha256sum --check
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if "$tools/apksigner" verify "$APK" >/dev/null 2>&1; then echo 'Expected unsigned APK.' >&2; exit 1; fi
+          "$tools/aapt" dump badging "$APK" | grep -F "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
+          "$tools/zipalign" -c -P 16 4 "$APK"
+          test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA"
+          printf 'build_attempt=%s\nunsigned_sha=%s\nunsigned_id=%s\nunsigned_digest=%s\n' "$GITHUB_RUN_ATTEMPT" "$APK_SHA" "$ARTIFACT_ID" "$ARTIFACT_DIGEST" >> "$GITHUB_OUTPUT"
+      - id: signed
+        name: Sign verified APK using stable protected identity
+        shell: bash
+        env:
+          PHARA_ANDROID_STORE_PASSWORD: ${{ secrets.PHARA_ANDROID_STORE_PASSWORD }}
+          PHARA_ANDROID_KEYSTORE_B64: ${{ secrets.PHARA_ANDROID_KEYSTORE_B64 }}
+          APK_SHA: ${{ needs.android-build.outputs.apk_sha }}
+        run: |
+          set -euo pipefail
+          : "${PHARA_ANDROID_STORE_PASSWORD:?Configure Android signing secret}" "${PHARA_ANDROID_KEYSTORE_B64:?Configure Android keystore}"
+          [[ "$APK_SHA" =~ ^[a-f0-9]{64}$ && "$ANDROID_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          umask 077
+          keydir=$(mktemp -d "$RUNNER_TEMP/phara-signing.XXXXXXXX")
+          trap 'rm -f -- "$keydir/key.p12"; rmdir -- "$keydir"' EXIT
+          printf '%s' "$PHARA_ANDROID_KEYSTORE_B64" | base64 -d > "$keydir/key.p12"
+          unset PHARA_ANDROID_KEYSTORE_B64
+          input="$RUNNER_TEMP/Phara-unsigned.apk"
+          output="$RUNNER_TEMP/Phara.apk"
+          echo "$APK_SHA  $input" | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          # Check the stable public fingerprint before signing. Password is an
+          # environment reference, never a command-line value or printed bytes.
+          cert=$(keytool -exportcert -storetype PKCS12 -keystore "$keydir/key.p12" -storepass:env PHARA_ANDROID_STORE_PASSWORD -alias phara | sha256sum | cut -d' ' -f1)
+          test "$cert" = "$ANDROID_CERT_SHA256"
+          "$tools/apksigner" sign --ks "$keydir/key.p12" --ks-type PKCS12 --ks-key-alias phara --ks-pass env:PHARA_ANDROID_STORE_PASSWORD --key-pass env:PHARA_ANDROID_STORE_PASSWORD --out "$output" "$input"
+          rm -f -- "$keydir/key.p12"
+          unset PHARA_ANDROID_STORE_PASSWORD
+          verification=$("$tools/apksigner" verify --verbose --print-certs "$output")
+          test "$(grep -Ec '^Signer #[0-9]+ certificate SHA-256 digest:' <<< "$verification")" = 1
+          test "$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$verification")" = "$ANDROID_CERT_SHA256"
+          grep -Eq '^Verified using v[23] scheme.*: true$' <<< "$verification"
+          "$tools/aapt" dump badging "$output" | grep -F "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
+          "$tools/zipalign" -c -P 16 4 "$output"
+          test "$(stat -c '%s' "$output")" -gt 0
+          test "$(stat -c '%s' "$output")" -le 536870912
+          printf 'apk_sha=%s\ncert_sha=%s\n' "$(sha256sum "$output" | cut -d' ' -f1)" "$ANDROID_CERT_SHA256" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-android-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/Phara.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+  publish:
+    needs: [prepare, windows, android-build, android-sign, native-observe]
+    if: ${{ always() && !cancelled() && needs.prepare.result == 'success' && needs.native-observe.result == 'success' && ((needs.prepare.outputs.platform == 'windows' && needs.windows.result == 'success' && needs.android-build.result == 'skipped' && needs.android-sign.result == 'skipped') || (needs.prepare.outputs.platform == 'android' && needs.android-build.result == 'success' && needs.android-sign.result == 'success' && needs.windows.result == 'skipped')) }}
+    environment: production-release-publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      observation: ${{ steps.publish.outputs.receipt_sha }}
+      anchors: ${{ steps.publish.outputs.anchors }}
+    env:
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+      PHARA_PLATFORM: ${{ needs.prepare.outputs.platform }}
+      PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+      PHARA_VERSION: ${{ needs.prepare.outputs.version }}
+      PHARA_BUNDLED_UI_RELEASE: '0'
+      PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
+      PHARA_ANDROID_CERT_SHA256: ${{ needs.prepare.outputs.expected_cert }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Authenticate exact selected original producer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.build_attempt }}
+          ARTIFACT_ID: ${{ needs.windows.outputs.artifact_id || needs.android-sign.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.windows.outputs.artifact_digest || needs.android-sign.outputs.artifact_digest }}
+          ARTIFACT_NAME: ${{ needs.windows.outputs.artifact_name || needs.android-sign.outputs.artifact_name }}
+          ARTIFACT_ATTEMPT: ${{ needs.windows.outputs.build_attempt || needs.android-sign.outputs.build_attempt }}
+          ARTIFACT_SHA: ${{ needs.windows.outputs.installer_sha || needs.android-sign.outputs.apk_sha }}
+          UNSIGNED_ID: ${{ needs.android-build.outputs.artifact_id }}
+          UNSIGNED_DIGEST: ${{ needs.android-build.outputs.artifact_digest }}
+          UNSIGNED_NAME: ${{ needs.android-build.outputs.artifact_name }}
+          UNSIGNED_ATTEMPT: ${{ needs.android-build.outputs.build_attempt }}
+          UNSIGNED_SHA: ${{ needs.android-build.outputs.apk_sha }}
+          SIGNED_UNSIGNED_ID: ${{ needs.android-sign.outputs.unsigned_id }}
+          SIGNED_UNSIGNED_DIGEST: ${{ needs.android-sign.outputs.unsigned_digest }}
+          SIGNED_UNSIGNED_SHA: ${{ needs.android-sign.outputs.unsigned_sha }}
+          EXPECTED_CERT: ${{ needs.prepare.outputs.expected_cert }}
+          ANDROID_CERT_SHA: ${{ needs.android-sign.outputs.cert_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          umask 077
+          proof=$(mktemp -d)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$PREPARE_ATTEMPT" > "$proof/run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$PREPARE_ATTEMPT/jobs?per_page=100" > "$proof/jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" > "$proof/main.json"
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$PHARA_PLATFORM-v$PHARA_VERSION" > "$proof/tag.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > "$proof/artifact.json"
+          if [[ "$PHARA_PLATFORM" == android ]]; then [[ "$UNSIGNED_ID" =~ ^[1-9][0-9]*$ ]]; gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$UNSIGNED_ID" > "$proof/unsigned.json"; fi
+          python3 -B clients/release/platform-producer-proof.py "$proof" --verify-metadata
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$proof/artifact.zip"
+          python3 -B clients/release/platform-producer-proof.py "$proof" release
+      - name: Sign exact platform v1 manifest only
+        env:
+          PHARA_RELEASE_SIGNING_KEY: ${{ secrets.PHARA_RELEASE_SIGNING_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node clients/release/manifest.cjs release "$PHARA_BUILD_NUMBER" "$PHARA_PLATFORM"
+          (cd release && sha256sum -c SHA256SUMS)
+      - id: publish
+        name: Publish protected platform release under server lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE_ONLY_PROOF: ${{ needs.prepare.outputs.proof }}
+          EXPECTED_NATIVE_ANCHORS: ${{ needs.native-observe.outputs.anchors }}
+          VPS_HOST: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER || secrets.VPS_USER }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: node clients/release/native-only-observe.cjs publish
+  mirror:
+    needs: [prepare, publish]
+    if: ${{ needs.publish.result == 'success' }}
+    environment: production-release-publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+      PHARA_PLATFORM: ${{ needs.prepare.outputs.platform }}
+      PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+      PHARA_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Authenticate exact immutable platform release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARE_ATTEMPT: ${{ needs.prepare.outputs.build_attempt }}
+          NATIVE_ONLY_PROOF: ${{ needs.prepare.outputs.proof }}
+          NATIVE_OBSERVATION_SHA: ${{ needs.publish.outputs.observation }}
+          PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
+          PHARA_ANDROID_CERT_SHA256: ${{ needs.prepare.outputs.expected_cert }}
+        run: node clients/release/platform-mirror-assets.cjs
+      - name: Atomic independent platform pointer over strict existing VPS SSH
+        env:
+          EXPECTED_NATIVE_ANCHORS: ${{ needs.publish.outputs.anchors }}
+          VPS_HOST: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER || secrets.VPS_USER }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${VPS_HOST:?}" "${VPS_USER:?}" "${VPS_SSH_KEY:?}" "${VPS_KNOWN_HOSTS:?}"
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{64}$ && "$EXPECTED_NATIVE_ANCHORS" =~ ^[a-f0-9]{64}$ && "$PHARA_VERSION" =~ ^1[.]0[.][1-9][0-9]{0,9}$ ]]
+          case "$PHARA_PLATFORM" in windows) asset=Phara-Setup.exe;; android) asset=Phara.apk;; *) exit 1;; esac
+          nonce=$(openssl rand -hex 32)
+          expected=$(sha256sum "release/$asset" | cut -d' ' -f1)
+          umask 077
+          credentials=$(mktemp -d)
+          trap 'rm -rf -- "$credentials"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$credentials/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$credentials/known_hosts"
+          cp deploy/publish-client-platform-release.sh clients/release/native-only-host-observe.py release/
+          remote=$(cat <<'REMOTE'
+          set -eu
+          cd /opt/phara
+          test -f .deploy.lock && test ! -L .deploy.lock && test "$(stat -c '%u:%a:%h:%s' -- .deploy.lock)" = "$(id -u):600:1:0"
+          exec 8<.deploy.lock
+          flock -n 8
+          stage=$(mktemp -d /opt/phara/.client-release.XXXXXXXX)
+          trap 'rm -rf -- "$stage"' EXIT
+          tar -xf - -C "$stage"
+          observation=$(python3 -I "$stage/native-only-host-observe.py" "$source" "$nonce" inherited)
+          printf '%s' "$observation" | python3 -I -c 'import json,sys;r=json.load(sys.stdin);assert r["anchors"]==sys.argv[1] and r["nonce"]==sys.argv[2] and r["source"]==sys.argv[3]' "$anchors" "$nonce" "$source"
+          bash "$stage/publish-client-platform-release.sh" "$stage" "$platform" "$version" /opt/phara/client-releases
+          python3 -I - "$stage/latest.json" /opt/phara/client-releases/latest.json "$platform" <<'PY'
+          import json,sys
+          a,b=map(lambda p:json.load(open(p)),sys.argv[1:3]);assert set(a)=={sys.argv[3]} and set(b)=={'windows','android'} and a[sys.argv[3]]==b[sys.argv[3]]
+          PY
+          sha256sum "/opt/phara/client-releases/builds/$version/$asset" | cut -d' ' -f1
+          REMOTE
+          )
+          actual=$(tar -C release -cf - "$asset" latest.json SHA256SUMS publish-client-platform-release.sh native-only-host-observe.py |
+            ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$credentials/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$credentials/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -- "$VPS_HOST" "source='$RELEASE_SHA'
+          nonce='$nonce'
+          anchors='$EXPECTED_NATIVE_ANCHORS'
+          platform='$PHARA_PLATFORM'
+          version='$PHARA_VERSION'
+          asset='$asset'
+          $remote" | tail -n 1)
+          test "$actual" = "$expected"

@@ -21,9 +21,15 @@ button.icon:hover:not(:disabled),button.icon[aria-expanded="true"] { color:var(-
 /* The blank titlebar is a native non-client drag region only at rest. During a tab/split drag it must receive ordinary captured pointer events, not window-move hit tests. */
 body:is(.dock-dragging,.dock-resizing) #title-drag-space { -webkit-app-region:no-drag;app-region:no-drag; }
 #server-menu { display:flex;align-items:center;text-align:left;gap:7px;min-width:0;max-width:180px;flex:0 1 auto;height:34px;padding:2px 7px;background:transparent;border-color:transparent;color:var(--muted); }
+/* Native titlebar icons are vector geometry, independent of font baselines. */
+#app-menu { padding:0;line-height:1; }
+.toolbar-icon { display:block;flex:none;width:18px;height:18px;pointer-events:none; }
+.toolbar-more-icon { fill:currentColor; }
+#server-menu .toolbar-server-icon { width:17px;height:17px; }
+#server-menu .toolbar-chevron { width:13px;height:13px; }
 #server-menu:hover,#server-menu[aria-expanded="true"] { background:var(--raised);color:var(--ink);border-color:var(--edge); }
 #server-name { display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
-#server-name { color:var(--ink);font-weight:550;font-size:.85rem; min-width:0; }
+#server-name { color:var(--ink);font-weight:550;font-size:.85rem; min-width:0;flex:0 1 auto; }
 #top-tabs { display:flex;align-items:center;gap:3px;flex:0 1 auto;min-width:60px;max-width:100%;width:var(--top-tabs-desired,60px); }
 #tab-strip { display:flex;align-items:center;gap:3px;flex:0 1 auto;min-width:0;width:var(--top-tabs-viewport,28px);max-width:100%;overflow-x:auto;scrollbar-width:thin; }
 #tab-strip>.tab { flex:0 0 var(--top-tab-width,120px);width:var(--top-tab-width,120px);min-width:0;max-width:none; }
@@ -108,7 +114,7 @@ body.dock-resizing[data-resize-axis="y"] { cursor:row-resize;user-select:none; }
 .native-tab-unread { flex:none; min-width:17px; padding:2px 4px; background:#b12542; color:#fff; border-radius:9px; font-size:10px; line-height:1.15; font-weight:700; text-align:center; }
 .native-tab-unread[hidden] { display:none; }
 
-/* Top-level unread slot never changes width when a count appears or clears. */
+/* Visible unread always has the same width and position; empty slots return space to the title. Tab and close control widths never change. */
 .native-tab-unread-slot { flex:0 0 29px; width:29px; display:flex; align-items:center; justify-content:center; pointer-events:none; }
 .native-tab-unread-slot>.native-tab-unread { max-width:100%; padding-inline:3px; white-space:nowrap; }
 

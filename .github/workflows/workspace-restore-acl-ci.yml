@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/workspace-restore-acl-ci.yml'
+      - '.github/workflows/native-platform-release-workflow.yml'
+      - 'clients/release/native-only-admission.cjs'
+      - 'clients/release/native-only-release-review.cjs'
       - 'deploy/workspace-local-backup.py'
       - 'deploy/test-workspace-local-backup.py'
       - 'deploy/load/workspace-restore-m066-acl.sh'

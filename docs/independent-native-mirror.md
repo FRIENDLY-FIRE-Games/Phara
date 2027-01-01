@@ -1,0 +1,21 @@
+# Independent native version streams: mirror contract
+
+The native wire/API contract stays version 1. Windows and Android each retain a strictly monotonically advancing integer build with canonical version 1.0.<build>, bounded by 2,100,000,000. The legacy starting point is 1.0.15601. The first independent release of either platform must advance that platform beyond its actual published build; another platform may advance to a different or the same numeric build. A server release has no effect on a native build.
+
+The existing authenticated GET /api/client-releases/{platform} and /{platform}/{version}/download already select one independent platform record from the shared latest.json. The signed payload includes platform, version, build, size and digest; old clients use the same schema and own installed build to reject rollback. Existing Windows app.getVersion() and Android versionCode/versionName need no new syntax. Range and session authorization are unchanged. GitHub platform-specific tags are outside this wire format.
+
+## Protected mirror invocation
+
+After exact immutable source/tag provenance, authenticated per-platform GitHub acquisition, RSA verification of the signed v1 manifest (and Windows delta RSA verification), checksum/size/digest validation and existing SSH host authentication:
+
+    bash deploy/publish-client-platform-release.sh <stage> <windows|android> <1.0.build> <root>
+
+The stage provides one-entry latest.json and the matching binary (Phara-Setup.exe or Phara.apk). SHA256SUMS verification belongs to the protected acquisition. The remote mirror already requires a valid complete dual-platform latest.json, as on the currently deployed legacy mirror. The new publisher validates the actual two active package identities/hashes and optional Windows block digests before mutating anything. It serializes with the old .publish.lock, rejects rollback and differing same-version metadata, commits selected immutable metadata before creating the asset, then atomically replaces the dual-platform pointer. The sibling entry is semantically identical; no new signature is generated. A version directory may contain both platform files with independent metadata sidecars windows.json/android.json, with the original legacy paired directory left untouched.
+
+The already-installed live server reads only the two active records and canonical file paths; sidecars and marker are private storage details. New version directories and files are readable by the separate server UID (0755/0644). The caller must compare the selected root/latest.json record semantically to stage/latest.json and verify the corresponding binary digest, not cmp the whole root pointer to a one-entry stage. No additional public route or DB migration is required.
+
+A permanent .independent-client-streams marker refuses invocation of the updated legacy paired publisher under the same lock, even if versions later coincide. Historical script copies predate this interlock: the workflow transition must prevent all legacy paired publication/mirror/retention jobs from running after the first split. Do not mix old and new publisher sources.
+
+No deletion is performed by the new publisher: retain active sibling, old legacy packages, and unknown/incomplete files. Separate independently reviewed per-platform retention may later reclaim exact obsolete packages (never delete a directory while either active entry references it). Until then monitor actual free disk capacity before each release.
+
+The filesystem fixture is synthetic: it uses the real legacy and split publishers and checks two independently advancing versions from 15601, equal numeric versions with different platform artifacts, rollback, altered metadata/package, malformed stage, current sibling corruption, incomplete identity, symlink rejection, concurrent serialized pointer updates, legacy interlock, and separate-reader modes. RSA authenticity remains the protected upstream acquisition responsibility, not established by synthetic signature placeholders. The existing authenticated Go integration test also advances Windows first and Android second, checks mixed catalog, exact platform routing, authorization and Range responses.

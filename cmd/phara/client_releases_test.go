@@ -124,4 +124,66 @@ func verifyClientReleaseDelivery(t *testing.T, ctx context.Context, app *auth.Se
 	if got := request(route+"android", token, "").Code; got != 404 {
 		t.Fatalf("truncated release exposed: %d", got)
 	}
+
+	// The production reader must accept the same legacy wire format when
+	// the release mirror moves either platform independently.
+	windowsNext := []byte("independent Windows release 15602")
+	androidNext := []byte("independent Android release 15603")
+	for _, fixture := range []struct {
+		platform, filename, version string
+		build                       int
+		data                        []byte
+	}{
+		{"windows", "Phara-Setup.exe", "1.0.15602", 15602, windowsNext},
+		{"android", "Phara.apk", "1.0.15603", 15603, androidNext},
+	} {
+		dir := filepath.Join(root, "builds", fixture.version)
+		if err := os.MkdirAll(dir, 0750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, fixture.filename), fixture.data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		meta := manifest(fixture.platform, fixture.data)
+		meta["version"], meta["build"] = fixture.version, fixture.build
+		if fixture.platform == "windows" {
+			windowsMeta = meta
+			// Restore the old Android file: a Windows-only update must keep
+			// the original signed Android metadata and download path usable.
+			if err := os.WriteFile(filepath.Join(build, "Phara.apk"), android, 0600); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			androidMeta = meta
+		}
+		mixed, err := json.Marshal(map[string]any{"windows": windowsMeta, "android": androidMeta})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "latest.json"), mixed, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for platform, expected := range map[string]map[string]any{"windows": windowsMeta, "android": androidMeta} {
+			rec := request(route+platform, token, "")
+			var received map[string]any
+			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &received) != nil ||
+				received["version"] != expected["version"] || received["sha256"] != expected["sha256"] ||
+				received["downloadPath"] != route+platform+"/"+expected["version"].(string)+"/download" {
+				t.Fatalf("split metadata %s: %d %q", platform, rec.Code, rec.Body.String())
+			}
+			url := received["downloadPath"].(string)
+			rec = request(url, token, "bytes=0-3")
+			if rec.Code != 206 || rec.Body.Len() != 4 {
+				t.Fatalf("split range %s: %d", platform, rec.Code)
+			}
+			if got := request(url, "", "").Code; got != 401 {
+				t.Fatalf("split anonymous download %s: %d", platform, got)
+			}
+		}
+	}
+	for _, path := range []string{"windows/1.0.15603/download", "android/1.0.15602/download", "windows/1.0.7/download", "android/1.0.7/download"} {
+		if got := request(route+path, token, "").Code; got != 404 {
+			t.Fatalf("split wrong or superseded path %s: %d", path, got)
+		}
+	}
 }

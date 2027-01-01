@@ -48,8 +48,9 @@ async function run(){
     const state=await readState(),current=state.servers.find(s=>s.id===serverId);
     return !state.busy&&!state.dragging&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&current?.ready&&state.activeServerId===serverId&&current.activeTabId===tabId?state:null;
   });
+  let menu=require("./context-menu-fixture.cjs").contextFixture(app,shell,waitFor);
   async function add(origin){
-    if(!await shell.locator("#server-panel").isVisible())await shell.locator("#server-menu").click();
+    if(!await shell.locator("#server-panel").isVisible()){await shell.locator("#server-menu").click();if(await menu.native()){await menu.click("#show-add");await shell.locator("#server-panel:not([hidden])").waitFor();}}
     await shell.locator("#show-add").click();await shell.locator("#address").fill(origin);await shell.locator("#probe").click();
     await shell.locator("#confirm-form:not([hidden])").waitFor();assert.equal(await shell.locator("#confirmed-origin").textContent(),origin);
     await shell.locator("#confirm").click();await waitFor(async()=>{const state=await readState();return !state.busy&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&state.servers.find(s=>s.origin===origin&&s.id===state.activeServerId&&s.ready&&s.tabs[0].title.endsWith(" Space"));});
@@ -88,11 +89,11 @@ async function run(){
   await waitFor(async()=>{const tabs=(await readState()).servers.find(s=>s.origin===a).tabs;return tabs[0].unread===3&&tabs[1].unread===122;});
   await guestEval(second.id,"location.assign('/')");
   await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs.every(t=>t.unread===3));
-  const slotsBefore=await shell.locator("#tab-strip .native-tab-unread-slot").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width));
+  const badgeGeometry=()=>shell.locator("#tab-strip>.tab").evaluateAll(rows=>rows.map(row=>({width:row.getBoundingClientRect().width,close:row.querySelector(".tab-close").getBoundingClientRect().x,title:row.querySelector(".top-tab-title").getBoundingClientRect().width,slot:row.querySelector(".native-tab-unread-slot").getBoundingClientRect().width})));const slotsBefore=await badgeGeometry();assert.ok(slotsBefore.every(r=>r.slot===29));
   counts.Alpha.workspace=0;await guestEval(second.id,"window.pharaShell.refreshUnread()");
   await waitFor(async()=> (await readState()).servers.find(s=>s.origin===a).tabs.every(t=>t.unread===0));
   await shell.waitForFunction(()=>[...document.querySelectorAll("#tab-strip .native-tab-unread")].every(node=>node.hidden));
-  assert.equal(await shell.locator(".native-tab-unread:visible").count(),0);assert.deepEqual(await shell.locator("#tab-strip .native-tab-unread-slot").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().width)),slotsBefore);
+  assert.equal(await shell.locator(".native-tab-unread:visible").count(),0);const slotsAfter=await badgeGeometry();assert.deepEqual(slotsAfter,slotsBefore.map(r=>({...r,title:r.title+29,slot:0})));
   console.log("PASS native scoped workspace/messenger badges, read wake, fixed service routes and shared workspace total");
   console.log("Adding Beta");await add(b);console.log("Beta opened");const beta=(await guestFor(b,1))[0];assert.equal(await guestEval(beta.id,"localStorage.getItem('canary')"),"Beta");
   assert.equal(await shell.locator("#tab-strip .tab").count(),1,"foreign tabs are not mixed into current server");
@@ -102,7 +103,7 @@ async function run(){
   assert.ok(traffic.filter(r=>r.name==="Alpha").every(r=>!r.cookie.includes(tokenB)));assert.ok(traffic.filter(r=>r.name==="Beta").every(r=>!r.cookie.includes(tokenA)));
   const blocked=await guestEval(beta.id,`fetch(${JSON.stringify(a+"/?cross=1")}).then(()=>false,()=>true)`);assert.equal(blocked,true);
   const alphaState=(await readState()).servers.find(s=>s.origin===a),[firstTab,secondTab]=alphaState.tabs;
-  await shell.locator("#server-menu").click();assert.ok(await shell.locator(".server-select").filter({hasText:"Alpha"}).locator("small").filter({hasText:a}).isVisible());await shell.locator(".server-select").filter({hasText:"Alpha"}).click();
+  await shell.locator("#server-menu").click();await waitFor(()=>menu.visible(".server-select small",a));await menu.click(".server-select","Alpha");
   await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#tab-strip .tab").count(),2);
   // Drive the real exact-frame IPC with a synthetic user activation, but intercept
   // the OS browser handoff/confirmation in the isolated test harness only.
@@ -145,9 +146,9 @@ async function run(){
   console.log("PASS compact native titlebar, server name only, Phara theme and plus adjacent to tabs");
   if(screenshotDir){
     await shell.locator("#app-menu").click();
-    await shell.locator("#app-panel").waitFor();
-    await shell.screenshot({path:path.join(screenshotDir,"compact-native-header-menu.png")});
-    await shell.locator("#app-menu").click();
+    await waitFor(()=>menu.visible("#app-panel"));
+    await menu.screenshot(path.join(screenshotDir,"compact-native-header-menu.png"));
+    await menu.escape();
   }
   console.log("Docking, reordering and resizing live views");
   // A hosted Windows runner may have a much smaller display than a developer's PC.
@@ -159,6 +160,20 @@ async function run(){
   console.log("Native viewport",fullSize,await shell.evaluate(()=>[innerWidth,innerHeight]));
   await waitFor(()=>shell.evaluate(([width,height])=>Math.abs(innerWidth-width)<=2&&Math.abs(innerHeight-height)<=2,fullSize));
   fixtureMouse=await createFixtureMouse(app,profile,electronPath);const mouse=fixtureMouse||shell.mouse;
+  if(await menu.native()){
+    const initialState=await readState(),activeBefore=initialState.servers.find(s=>s.id===initialState.activeServerId);
+    const liveBefore=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/shell.html").contentView.children.filter(v=>v.getVisible()&&v.webContents?.getURL().startsWith("https://")).map(v=>({id:v.webContents.id,bounds:v.getBounds()})));
+    assert.ok(liveBefore.length>0);await guestEval(liveBefore[0].id,"window.__contextLive=0;window.__contextClicks=0;addEventListener('click',()=>window.__contextClicks++);window.__contextTimer=setInterval(()=>window.__contextLive++,30);true");
+    await shell.locator("#app-menu").click();await waitFor(()=>menu.visible("#app-panel"));
+    const liveDuring=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/shell.html").contentView.children.filter(v=>v.getVisible()&&v.webContents?.getURL().startsWith("https://")).map(v=>({id:v.webContents.id,bounds:v.getBounds()})));
+    assert.deepEqual(liveDuring,liveBefore,"context overlay retains live guests and exact bounds");await waitFor(()=>guestEval(liveBefore[0].id,"window.__contextLive>2"));assert.equal(await shell.locator("#app-panel").isVisible(),false);
+    const p=await menu.inspect("#app-panel");assert.ok(p&&p.bounds.y===46&&p.bounds.width===fullSize[0],"context covers guest area, not caption");
+    if(fixtureMouse){await mouse.move(fullSize[0]-15,fullSize[1]-15);await mouse.down();await mouse.up();await waitFor(async()=>!await menu.visible("#app-panel"));assert.equal(await guestEval(liveBefore[0].id,"window.__contextClicks"),0,"outside native click dismisses without guest click-through");}
+    else await menu.escape();
+    await waitFor(()=>shell.evaluate(()=>document.activeElement?.id==="app-menu"));assert.equal((await readState()).activeServerId,activeBefore.id);
+    await shell.locator("#server-menu").click();await waitFor(()=>menu.visible("#server-panel"));await menu.escape();await waitFor(()=>shell.evaluate(()=>document.activeElement?.id==="server-menu"));
+    await guestEval(liveBefore[0].id,"clearInterval(window.__contextTimer)");console.log("PASS native trusted context overlay: live guest unchanged, Escape/focus, no click-through on actual hosted input");
+  }
   const waitGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return !state.busy&&!state.dragging&&await shell.evaluate(()=>document.body.dataset.shellBusy!=="true")&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
   const waitLiveGeometry=predicate=>waitFor(async()=>{const state=await readState(),server=state.servers.find(s=>s.id===alphaState.id);return state.dragging&&!state.busy&&state.activeServerId===alphaState.id&&server?.geometry&&predicate(server.geometry)?server.geometry:null;});
   async function overlayProof(kind,screenPixels=false){
@@ -336,7 +351,7 @@ async function run(){
   }catch(error){console.error("Ambiguous release failure",JSON.stringify(await pointerDiagnostics()));throw error;}finally{await ambiguousOrigin.dispose();}
   await cdp.detach();
   // A normal click still opens the layout menu, without moving or closing a tab.
-  await topGrip(secondTab.id).click();await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#layout-panel").isVisible(),false);await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator("#layout-panel:not([hidden])").waitFor();await shell.keyboard.press("Escape");
+  await topGrip(secondTab.id).click();await waitActive(alphaState.id,secondTab.id);assert.equal(await shell.locator("#layout-panel").isVisible(),false);await shell.locator("#app-menu").click();await menu.click("#layout-menu");await waitFor(()=>menu.visible("#layout-panel"));await menu.escape();
   await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
   console.log("PASS native queued unheld startup recovery/timeout and normal grip click");
   // Escape cancels a real held gesture and restores guests/window movement.
@@ -358,7 +373,7 @@ async function run(){
   await drag(topGrip(secondTab.id),firstBox.x+2,firstBox.y+firstBox.height/2,async()=>{const live=await waitLiveGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));await assertBounds(live);await overlayProof("insert");assert.ok(await shell.locator("#drop-preview.insert").isVisible());});
   await waitGeometry(g=>orderIs(g,[secondTab.id,firstTab.id]));
   // The keyboard/menu reorder path is equally real and must preserve both live pages.
-  await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator("#layout-later").click();await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
+  await shell.locator("#app-menu").click();await menu.click("#layout-menu");await menu.click("#layout-later");await waitGeometry(g=>orderIs(g,[firstTab.id,secondTab.id]));
   async function assertBounds(geometry,pairs=[[firstTab,first],[secondTab,second]]){
     const viewData=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/shell.html").contentView.children.filter(v=>v.webContents).map(v=>({id:v.webContents.id,bounds:v.getBounds(),visible:v.getVisible()})));
     for(const [tab,guest] of pairs){const pane=geometry.panes.find(item=>item.activeTabId===tab.id);const view=viewData.find(item=>item.id===guest.id);assert.ok(view,"existing guest view retained");if(pane){assert.deepEqual(view.bounds,pane.content);assert.equal(view.visible,true);}else assert.equal(view.visible,false);}
@@ -435,9 +450,9 @@ async function run(){
   // explicitly exercises the native child-view release route too.
   await dockEdge("left",secondTab.id,undefined,true);
   await shell.locator(`.dock-pane [data-tab-id="${secondTab.id}"] .tab-undock`).click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
-  await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator('[data-dock-placement="right"]').click();
+  await shell.locator("#app-menu").click();await menu.click("#layout-menu");await menu.click('[data-dock-placement="right"]');
   const keyboardDock=await waitGeometry(g=>g.groups.length===2&&g.splitters[0]?.axis==="x");await assertBounds(keyboardDock);
-  await shell.locator("#app-menu").click();await shell.locator("#layout-menu").click();await shell.locator("#layout-undock").click();await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
+  await shell.locator("#app-menu").click();await menu.click("#layout-menu");await menu.click("#layout-undock");await waitGeometry(g=>g.groups.length===1&&orderIs(g,[firstTab.id,secondTab.id]));
   assert.deepEqual((await guestFor(a,2)).map(g=>g.id).sort(),[first.id,second.id].sort(),"all docking operations keep original WebContents alive");
   console.log("PASS native drag reorder, four docking edges, real view bounds, min-size resize, keyboard resize, undock, merge and responsive restoration");
 
@@ -452,7 +467,7 @@ async function run(){
   assert.equal(await guestEval(second.id,"window.pharaShell.prepareSessionEnd()"),true);
   assert.equal(await guestEval(first.id,"window.__prepared"),prepared+2,"clean peer must actually be checked");
   await guestEval(second.id,"window.pharaShell.sessionEnded()");await waitFor(()=>guestEval(first.id,"window.__invalidated===1"));assert.equal(await guestEval(beta.id,"window.__invalidated"),0);
-  await shell.locator("#app-menu").click();await shell.locator("#check-updates").click();await waitFor(()=>guestEval(second.id,"window.__checked===1"));
+  await shell.locator("#app-menu").click();await menu.click("#check-updates");await waitFor(()=>guestEval(second.id,"window.__checked===1"));
   // Refused close must retain two tabs. Afterwards close clean tab.
   await guestEval(first.id,"window.__dirty=true");await shell.locator("#tab-strip .tab-close").first().click();const refused=await waitActive(alphaState.id,firstTab.id);
   assert.equal(refused.error,"leave-denied");assert.equal(await shell.locator("#tab-strip .tab").count(),2);await guestEval(first.id,"window.__dirty=false");
@@ -462,15 +477,15 @@ async function run(){
   await shell.locator("#add-tab").click();const withThird=await waitGeometry(g=>g.groups.length===1&&topOrder(g).length===2);const thirdTab=topOrder(withThird)[1];
   const third=(await guestFor(a,2)).find(g=>g.id!==second.id);await waitFor(()=>guestEval(third.id,"window.__bridge"));
   const retainedLayout=await dockEdge("bottom",thirdTab,[[secondTab,second],[{id:thirdTab},third]]);assert.equal(retainedLayout.groups.length,2);
-  const betaState=(await readState()).servers.find(s=>s.origin===b);await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Beta"}).click();await waitActive(betaState.id,betaState.activeTabId);
+  const betaState=(await readState()).servers.find(s=>s.origin===b);await shell.locator("#server-menu").click();await menu.click(".server-select","Beta");await waitActive(betaState.id,betaState.activeTabId);
   // Restart using only safe workspace routes and retained independent profiles.
-  console.log("Restarting isolated Electron");await app.close();app=await launch();shell=await app.firstWindow({timeout:15000});shell.setDefaultTimeout(8000);await waitFor(async()=>await shell.locator("#server-name").textContent()==="Beta");const restoredBeta=(await guestFor(b,1))[0];await waitFor(()=>guestEval(restoredBeta.id,"window.__bridge"));const restored=await readState();assert.equal(restored.servers.length,2);assert.equal(restored.servers.find(s=>s.origin===a).tabs.length,2);
-  await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Alpha"}).click();
+  console.log("Restarting isolated Electron");await app.close();app=await launch();shell=await app.firstWindow({timeout:15000});shell.setDefaultTimeout(8000);menu=require("./context-menu-fixture.cjs").contextFixture(app,shell,waitFor);await waitFor(async()=>await shell.locator("#server-name").textContent()==="Beta");const restoredBeta=(await guestFor(b,1))[0];await waitFor(()=>guestEval(restoredBeta.id,"window.__bridge"));const restored=await readState();assert.equal(restored.servers.length,2);assert.equal(restored.servers.find(s=>s.origin===a).tabs.length,2);
+  await shell.locator("#server-menu").click();await menu.click(".server-select","Alpha");
   const restoredLayout=await waitGeometry(g=>g.groups.length===2&&g.panes.length===2&&g.panes.every(p=>p.loaded));
   assert.equal(restoredLayout.splitters[0].axis,"y");assert.equal(restoredLayout.splitters[0].ratio,.5);assert.equal(restoredLayout.primaryGroupId,retainedLayout.primaryGroupId);
   const restoredAlpha=await guestFor(a,2);for(const g of restoredAlpha)await waitFor(()=>guestEval(g.id,"window.__bridge"));
-  await shell.locator("#server-menu").click();await shell.locator(".server-select").filter({hasText:"Beta"}).click();await waitActive(betaState.id,betaState.activeTabId);
-  await shell.locator("#server-menu").click();await shell.locator('button[aria-label="Удалить Alpha"]').click();
+  await shell.locator("#server-menu").click();await menu.click(".server-select","Beta");await waitActive(betaState.id,betaState.activeTabId);
+  await shell.locator("#server-menu").click();await menu.click('button[aria-label="Удалить Alpha"]');
   // Registry removal/tombstone precede asynchronous native closure and profile cleanup.
   // Do not mistake this transient state for completion of the exclusive remove request.
   const removed=await waitFor(async()=>{
