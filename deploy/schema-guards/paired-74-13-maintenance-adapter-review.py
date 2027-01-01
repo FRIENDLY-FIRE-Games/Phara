@@ -167,7 +167,7 @@ class CombinedJournal:
         self.exact(r);need(r['phase']=='workspace-sql-dispatched' and actual=={'schema':{'workspace':74,'messenger':11},'exactCatalogue':True,'scopeVerified':True,'barrier':True},'partial-catalogue-not-exact')
         return self.update(r,'workspace-verified')
     def claim_messenger(self,r,stage,manifest):
-        self.exact(r);need(r['phase']=='workspace-verified' and r['sqlStarted'],'messenger-dispatch-once')
+        self.exact(r);need(r['phase']=='workspace-verified' and r['sqlStarted'],'messenger-dispatch-once');need(valid(r.get('workspacePartialMachineReceiptSHA256')) and r.get('machineReceipts',{}).get('workspacePartial',{}).get('receiptSHA256')==r['workspacePartialMachineReceiptSHA256'] and r['machineReceipts']['workspacePartial'].get('authorizationSHA256')==r.get('singleOperatorApprovalSHA256'),'messenger-partial-machine-receipt-required')
         # Pure planner only; actual journal must match workspace-verified now.
         plan=migration_commands(stage,r['approved']['plan']['targetRelease'],{**r,'phase':'migration-started'},manifest)
         n=self.update(r,'messenger-sql-dispatched');return n,{'env':plan['env'],'argv':plan['commands'][1]}
