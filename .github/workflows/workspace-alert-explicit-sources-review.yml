@@ -1,0 +1,102 @@
+name: Workspace explicit optional alert sources review
+on:
+  push:
+    branches:
+      - dev-check/workspace-alert-explicit-sources-243f2412
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the exact review product
+        run: |
+          set -euo pipefail
+          product=243f24124f673fb10a4be0b5cec6ea2378cecc8a478e084d859c0b4f4096f5ed
+          baseline=8d00a1a740784563efc8a30af994332e20beb2fd4a901bb8f3792022c5baaf5d
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = fb916e355fee46c55e26436bb3b1cb4d6494f6c1adf76f830cf0e56a9b8ca534
+          test "$(git rev-parse "$baseline^{tree}")" = 76435190620fd69e16d80565844eee4e1aa926d77d1263b3af42c8a73e133c64
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/workspace-alert-explicit-sources-review.yml
+      - name: Build exact predecessor executables and candidate tests
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse HEAD)
+          baseline=8d00a1a740784563efc8a30af994332e20beb2fd4a901bb8f3792022c5baaf5d
+          work=$(mktemp -d)
+          basecid=
+          nextcid=
+          cleanup(){ if [[ -n "$basecid" ]]; then docker rm "$basecid" >/dev/null || true; fi; if [[ -n "$nextcid" ]]; then docker rm "$nextcid" >/dev/null || true; fi; rm -rf -- "$work"; }
+          trap cleanup EXIT
+          mkdir "$work/source" "$work/image"
+          git archive "$baseline" | tar -x -C "$work/source"
+          docker build --target go-build --platform linux/amd64 --tag phara-quiet-predecessor:ci "$work/source"
+          docker build --target go-build --platform linux/amd64 --tag phara-quiet-candidate:ci .
+          basecid=$(docker create phara-quiet-predecessor:ci)
+          for file in phara phara-platform phara-messenger; do docker cp "$basecid:/build/$file" "$work/image/$file"; test -x "$work/image/$file"; done
+          nextcid=$(docker create phara-quiet-candidate:ci bash -c 'CGO_ENABLED=0 go test -c -o /build/quiet-owner-fixture.test ./internal/auth')
+          docker start -a "$nextcid"
+          docker cp "$nextcid:/build/quiet-owner-fixture.test" "$work/image/quiet-owner-fixture.test"
+          docker cp "$nextcid:/build/phara" "$work/image/phara-next"
+          test -x "$work/image/quiet-owner-fixture.test" && test -x "$work/image/phara-next"
+          cat >"$work/image/Dockerfile" <<'DOCKER'
+          FROM scratch
+          COPY phara phara-platform phara-messenger phara-next quiet-owner-fixture.test /usr/local/bin/
+          USER 10001:10001
+          ENTRYPOINT ["/usr/local/bin/phara"]
+          CMD ["migrate"]
+          DOCKER
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$revision" --tag phara:ci "$work/image"
+      - name: Actual explicit task/document source on isolated exact owner 73
+        env:
+          PHARA_PLATFORM_COMPOSE_FIXTURE: '1'
+          PHARA_QUIET_MEASUREMENT_FIXTURE: '1'
+          PHARA_WORKSPACE_ALERT_EXPLICIT_SOURCES_PG_FIXTURE: '1'
+        run: |
+          set -euo pipefail
+          script=$(mktemp)
+          log=$(mktemp)
+          trap 'rm -f -- "$script" "$log"' EXIT
+          python3 - "$script" <<'PY'
+          import sys
+          from pathlib import Path
+          source=Path('deploy/load/quiet-prospective-measurement.sh').read_text()
+          assert source.count('PHARA_QUIET_OWNER_PG_FIXTURE')==2
+          assert source.count('TestProspectiveRingReceiverOwnerActualPostgres')==1
+          source=source.replace('PHARA_QUIET_OWNER_PG_FIXTURE','PHARA_WORKSPACE_ALERT_EXPLICIT_SOURCES_PG_FIXTURE').replace('TestProspectiveRingReceiverOwnerActualPostgres','TestWorkspaceAlertExplicitMentionSourcesActualPostgresReview')
+          # Replace ONLY old synthetic owner-only migration, not the paired or
+          # historical fixture. Measure/rollback predecessor as before, then
+          # actually run the current ordinary registry with exact approval.
+          lines=source.splitlines()
+          marker="CREATE TABLE public.quiet_owner_synthetic_fixture"
+          candidates=[i for i,line in enumerate(lines) if marker in line and "VALUES (true);" in line and "VALUES(73)" in line and line.endswith("| owner")]
+          assert len(candidates)==1
+          i=candidates[0]
+          assert "PHARA_WORKSPACE_ALERT_EXPLICIT_SOURCES_PG_FIXTURE" in "\n".join(lines[i-8:i])
+          lines[i:i+1]=[
+            '  "${base[@]}" run --rm --no-deps --entrypoint /usr/local/bin/phara-next -e PHARA_WORKSPACE_M073_APPROVAL=be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78 migrate migrate',
+            '  [[ $(owner -c "SELECT max(version) FROM phara_schema_migrations") == 73 ]]',
+            '  owner -c "COMMENT ON DATABASE phara IS \'phara-workspace-alert-explicit-sources-synthetic-fixture\'"',
+            '  [[ $(owner -c "SELECT count(*) FROM phara_accounts") == 0 ]]',
+          ]
+          Path(sys.argv[1]).write_text('\n'.join(lines)+'\n')
+          PY
+          bash "$script" | tee "$log"
+          grep -F -- "--- PASS: TestWorkspaceAlertExplicitMentionSourcesActualPostgresReview (" "$log"
+          if grep -F -- "--- SKIP: TestWorkspaceAlertExplicitMentionSourcesActualPostgresReview (" "$log"; then exit 1; fi
+      - name: Focused source and permit unit tests and historical tagged compilation
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          docker run --rm phara-quiet-candidate:ci bash -ec 'go test ./internal/auth -run "^(TestWorkspaceAlertSourceAfterCommitReview|TestWorkspaceAlertRequiresUnreadCurrentInboxVisibility|TestWorkspaceAlertExplicitSourceKindsReview|TestWorkspaceAlertBrokerBoundedSourceReview|TestWorkspaceAlertBrokerReleaseCancelsWaitReview|TestWorkspaceAlertSocketExactPendingAckReview|TestWorkspaceAlertSocketActualChallengeAckReview)$" -v -count=1 && go test ./internal/quietdelivery -run "^TestProspectiveInApp" -v -count=1 && go test -tags phara_voice_m069_review ./cmd/phara ./internal/auth -run "^$"' | tee "$log"
+          for test in TestWorkspaceAlertExplicitSourceKindsReview TestWorkspaceAlertSourceAfterCommitReview TestWorkspaceAlertRequiresUnreadCurrentInboxVisibility TestWorkspaceAlertBrokerBoundedSourceReview TestWorkspaceAlertBrokerReleaseCancelsWaitReview TestWorkspaceAlertSocketExactPendingAckReview TestWorkspaceAlertSocketActualChallengeAckReview TestProspectiveInAppPermitExactFreshEventAndReceiver TestProspectiveInAppDispatchStableAcrossEpochAndTab; do
+            grep -F -- "--- PASS: $test (" "$log"
+            if grep -F -- "--- SKIP: $test (" "$log"; then exit 1; fi
+          done
