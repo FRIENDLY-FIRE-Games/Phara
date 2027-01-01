@@ -184,7 +184,7 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
         query.assert_not_called()
     def test_grouped_capture_schema_guard_precedes_dump_and_rechecks_snapshot(self):
         query_sql='SELECT max(version) FROM phara_schema_migrations'
-        for schema in ('48','70','73',''):
+        for schema in ('48','70','74',''):
             with self.subTest(schema=schema),patch.object(w.shared,'query',return_value=schema) as query,patch.object(w.common,'dump_snapshot') as legacy,patch.object(w.common,'process') as target,self.assertRaises(E):
                 w.m071_dump_snapshot(Path('unused'))
             query.assert_called_once_with(query_sql)

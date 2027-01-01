@@ -99,19 +99,20 @@ class BackupTest(unittest.TestCase):
         point='20261226T120000Z-0123456789ab';store=Store()
         base={'format':m.FORMAT,'service':m.SERVICE,'serverScope':SCOPE,'point':point,
               'postgresMajor':17,'size':16,'sha256':'a'*64}
-        for schema in (7,8,9,10,11):
+        for schema in (7,8,9,10,11,12):
             record={**base,'schema':schema};record['authTag']=m.marker_tag(record,KEY)
             store.objects[store.uri(point,m.common.MARKER_SUFFIX)]=m.common.json_bytes(record)
             with patch.dict(os.environ,{m.STORAGE_BACKEND_ENV:'local'},clear=True):self.assertEqual(m.marker_record(store,point,SCOPE,KEY),record)
-            if schema in (10,11):
+            if schema in (10,11,12):
                 with patch.dict(os.environ,{m.STORAGE_BACKEND_ENV:'s3'},clear=True),self.assertRaises(E):m.marker_record(store,point,SCOPE,KEY)
             value={**info(), 'schema':schema}
             if schema>=8:value['counts'].update({t:0 for t in m.ATTACHMENT_COUNTS})
             if schema>=9:value['counts'].update({t:0 for t in m.IMAGE_COUNTS})
-            if schema==11:value['counts'].update({t:0 for t in m.M011_DURABLE})
+            if schema>=11:value['counts'].update({t:0 for t in m.M011_DURABLE})
+            if schema==12:value['counts'].update({t:0 for t in m.M012_DURABLE})
             self.assertEqual(m.metadata(value,SCOPE),value)
             self.assertTrue(m.meta_expression(schema))
-        for schema in (6,12,999,True):
+        for schema in (6,13,999,True):
             record={**base,'schema':schema};record['authTag']=m.marker_tag(record,KEY)
             store.objects[store.uri(point,m.common.MARKER_SUFFIX)]=m.common.json_bytes(record)
             with patch.dict(os.environ,{'PHARA_MESSENGER_RESTORE_PROJECT':'phara-messenger-restore-abcdef'},clear=True),patch.object(m,'query') as query,patch.object(m.subprocess,'run') as command,patch.object(m.common,'process') as child,self.assertRaises(E):
