@@ -52,6 +52,20 @@ async function prepareJoin(channel){
  signal.searchParams.set("phara_client_id",clientId);joinDiagnostic.phase="sdk-connect";
  return signal;
 }
+// The ordinary HTTPS fixture isolates both browsers inside the SFU namespace
+// and must never contact server-advertised external discovery endpoints.
+// LiveKit SDK v2.26.3 RoomConnectOptions.rtcConfig overrides the JoinResponse
+// ICE server list when explicitly supplied. Use only direct literal host
+// candidates in this fixture; the existing ICE guard remains strict and
+// rejects any non-loopback candidate or unexpected discovery server.
+function fixtureConnectOptions(){
+ if(location.origin==="https://127.0.0.1:19443"){
+  check(grant?.mediaPolicy==="direct-audio-only","ordinary-media-policy");
+  return{autoSubscribe:true,rtcConfig:{iceServers:[],iceTransportPolicy:"all"}};
+ }
+ return{autoSubscribe:true}; // unchanged legacy HTTP synthetic media fixture
+}
+
 async function sampleTransport(){
  const summary={pairs:0,succeeded:0,requests:0,responses:0,selected:0};let open=false;
  for(const pc of rtc){if(pc.connectionState==="closed")continue;try{
@@ -69,7 +83,7 @@ async function join(channel){
  try{
   const signal=await prepareJoin(channel);
   timer=setInterval(()=>{if(!sampling){sampling=true;void sampleTransport().finally(()=>{sampling=false;});}},750);
-  const at=performance.now();await room.connect(signal.toString(),grant.token,{autoSubscribe:true});const joinMs=performance.now()-at;
+  const at=performance.now();await room.connect(signal.toString(),grant.token,fixtureConnectOptions());const joinMs=performance.now()-at;
   joinDiagnostic.phase="initial-heartbeat";disconnected=false;heartbeatTimer=setInterval(()=>void beat(!localTracks.has("microphone")),10000);await beat(true);
   joinDiagnostic.phase="joined";return {joinMs,participantId:grant.session.participantId,accountId:session.accountId};
  }catch(error){joinDiagnostic.failure=failure(error);throw Error("fixture-join-failed");}
@@ -80,7 +94,7 @@ async function join(channel){
 async function captureProbeURL(channel){
  let signal;try{signal=await prepareJoin(channel);}catch(error){joinDiagnostic.failure=failure(error);throw Error("fixture-raw-probe-grant-failed");}
  const capture=installProbeCapture(window);
- const outcome=room.connect(signal.toString(),grant.token,{autoSubscribe:true}).then(()=>({connected:true}),error=>({connected:false,...failure(error)}));
+ const outcome=room.connect(signal.toString(),grant.token,fixtureConnectOptions()).then(()=>({connected:true}),error=>({connected:false,...failure(error)}));
  const result=await Promise.race([Promise.all([capture.captured,outcome]),sleep(10000).then(()=>null)]);
  const [url,status]=result||[];joinDiagnostic.failure=status;
  check(typeof url==="string"&&expectedProbeOutcome(status,capture.state,room.state==="disconnected"),"fixture-raw-probe-unexpected-outcome");
