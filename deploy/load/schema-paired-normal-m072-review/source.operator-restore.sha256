@@ -1,4 +1,4 @@
-06f1c4b4cc9511326c0b4d388bc9f64cd193b22a2eb4d043ddc26a6dd1fb90c2  run-operator-restore-hosted-review.py
+cba9cac593781318e579c681fd586708fe969e8091dd0c9f1f19a1705ba12f8b  run-operator-restore-hosted-review.py
 6248959c5d42caa971c370c546c91371733defc801019b44bb213eb8741713ec  prepare-operator-restore-hosted-review.sh
 7310ec2c12433f304ef853e99162dd1c9c845f8f32865a24a6a97fa5a33c7a65  ../../schema-guards/paired-73-13-operator-capture.py
 0b01c58de0ebb6b52fa78c137e8ef095dc3c2d0e301fcbec557bbf58b30abed7  ../../schema-guards/paired-73-13-operator-hold-review.py

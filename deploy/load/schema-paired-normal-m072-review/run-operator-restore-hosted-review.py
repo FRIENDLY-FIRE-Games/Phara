@@ -3,7 +3,7 @@
 additional independent new operator restore using real recipient/cipher binds.
 All identities synthetic. Never runs at /opt/phara or with live credentials.
 """
-import importlib.util,json,os,pathlib,re,secrets,shutil,signal,subprocess,sys,time
+import importlib.util,json,os,pathlib,re,secrets,shutil,signal,subprocess,sys,time,traceback
 HERE=pathlib.Path(__file__).resolve().parent;ROOT=HERE.parents[2];GUARDS=ROOT/'deploy/schema-guards'
 def load(name,p):
  s=importlib.util.spec_from_file_location(name,p);m=importlib.util.module_from_spec(s);sys.modules[name]=m;s.loader.exec_module(m);return m
@@ -30,15 +30,16 @@ class Operator(r.Rehearsal):
  def record(self,pair,w,resources,phase):
   return {'approvalSHA256':self.opapproval,'phase':phase,'sqlStarted':w=='target','targetVerified':w=='target','recipientApprovalSHA256':self.oprec.get('recipientApprovalSHA256') if self.oprec else None,'approved':{'plan':{'oldRelease':base.git(self.old,'rev-parse','HEAD'),'targetRelease':base.git(ROOT,'rev-parse','HEAD'),'scopeSHA256':sha(r.SCOPE.encode())},'oldPresence':{'scope':r.SCOPE,'anchors':{'postgres':{'image':base.PG},'messenger-postgres':{'image':base.PG},'app':{'mounts':[['volume',resources['workspace']['data'],'fixture','/var/lib/phara',True]]}}}}}
  def setup_recipient(self,pair,resources,root,helpers):
-  self.oproot=self.tmp/'operator-review-root';self.oproot.mkdir(mode=0o700);(self.oproot/'deploy').mkdir(mode=0o755);self.backup_tag='phara-backup:'+base.git(ROOT,'rev-parse','HEAD');self.opapproval=secrets.token_hex(32);record=self.record(pair,'old',resources,'approved-drain');parent=self.oproot/'.schema-maintenance'/('paired-'+self.opapproval);parent.mkdir(parents=True,mode=0o700);(self.oproot/'.schema-maintenance').chmod(0o700);(parent/'age-material').mkdir(mode=0o700)
-  raw=self.d(*self.common(), '--read-only',*self.volmount(resources['workspace']['recipients'],'/recipients',True),'--entrypoint','cat',base.BACKUP,'/recipients/recipients.txt').stdout;need(raw.endswith(b'\n') and len(raw)<4096,'operator-fixture-original-recipients');self.original_recipients=raw;orig=self.oproot/'.backup.recipients';orig.write_bytes(raw);orig.chmod(0o600)
+  self.phase='operator-recipient-root-and-record';self.oproot=self.tmp/'operator-review-root';self.oproot.mkdir(mode=0o700);(self.oproot/'deploy').mkdir(mode=0o755);self.backup_tag='phara-backup:'+base.git(ROOT,'rev-parse','HEAD');self.opapproval=secrets.token_hex(32);record=self.record(pair,'old',resources,'approved-drain');parent=self.oproot/'.schema-maintenance'/('paired-'+self.opapproval);parent.mkdir(parents=True,mode=0o700);(self.oproot/'.schema-maintenance').chmod(0o700);(parent/'age-material').mkdir(mode=0o700)
+  self.phase='operator-recipient-original-copy';raw=self.d(*self.common(), '--read-only',*self.volmount(resources['workspace']['recipients'],'/recipients',True),'--entrypoint','cat',base.BACKUP,'/recipients/recipients.txt').stdout;need(raw.endswith(b'\n') and len(raw)<4096,'operator-fixture-original-recipients');self.original_recipients=raw;orig=self.oproot/'.backup.recipients';orig.write_bytes(raw);orig.chmod(0o600)
   recipient.ROOT=self.oproot;restore.ROOT=self.oproot;adapter=Adapter(self,pair,'old',root,helpers);journal=Journal(self,record);cwd=pathlib.Path.cwd();os.chdir(self.oproot)
   try:
-   obj=recipient.Recipient(adapter,journal,record);proof=obj.generate(record,{'tag':self.backup_tag,'image':base.BACKUP});pin=sha(canonical(proof));copy,_,_=obj.verify(record,{'tag':self.backup_tag,'image':base.BACKUP},pin);self.oprec={'recipientApprovalSHA256':pin,'copy':copy,'proof':proof}
+   self.phase='operator-recipient-generated-identity';obj=recipient.Recipient(adapter,journal,record);proof=obj.generate(record,{'tag':self.backup_tag,'image':base.BACKUP});pin=sha(canonical(proof));copy,_,_=obj.verify(record,{'tag':self.backup_tag,'image':base.BACKUP},pin);self.oprec={'recipientApprovalSHA256':pin,'copy':copy,'proof':proof}
   finally:os.chdir(cwd)
-  need(orig.read_bytes()==raw,'operator-fixture-original-recipients-mutated');self.opvol=self.vol('operator-maintenance-recipients');self.init_vol(self.opvol,'chmod 700 /setup; chown 10001:10001 /setup');self.d(*self.common(),'--read-only',*self.bind(copy,'/copy'),*self.volmount(self.opvol,'/recipients'),'--entrypoint','sh',base.BACKUP,'-ec','umask 077; cat /copy > /recipients/recipients.txt')
+  self.phase='operator-recipient-volume-copy';need(orig.read_bytes()==raw,'operator-fixture-original-recipients-mutated');self.opvol=self.vol('operator-maintenance-recipients');self.init_vol(self.opvol,'chmod 700 /setup; chown 10001:10001 /setup');self.d(*self.common(),'--read-only',*self.bind(copy,'/copy'),*self.volmount(self.opvol,'/recipients'),'--entrypoint','sh',base.BACKUP,'-ec','umask 077; cat /copy > /recipients/recipients.txt')
   # Actual Compose merger: only exact recipients target is replaced for the
   # service in each separately pinned overlay. No live Compose file or daemon.
+  self.phase='operator-recipient-compose-render'
   for k,svc in [('workspace','workspace-backup'),('messenger','messenger-local-backup')]:
    source=self.oproot/(k+'-fixture.compose.yaml');source.write_text('services:\n  '+svc+':\n    image: '+self.backup_tag+'\n    volumes:\n      - type: bind\n        source: '+str(orig)+'\n        target: /run/phara-backup/recipients.txt\n        read_only: true\n');name,digest=capture.PINS[k];over=GUARDS/name;need(sha(over.read_bytes())==digest,'operator-fixture-overlay-pin');env={**os.environ,'PHARA_PAIRED_RECIPIENT_COPY':str(copy)};p=subprocess.run(['docker','compose','--project-name','phara-operator-render','--file',str(source),'--file',str(over),'config','--format','json'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30);need(p.returncode==0,'operator-fixture-compose-render');d=json.loads(p.stdout);mount=d['services'][svc]['volumes'];need(len(mount)==1 and mount[0]['source']==str(copy) and mount[0]['target']=='/run/phara-backup/recipients.txt' and mount[0]['read_only'] is True and mount[0]['bind']['create_host_path'] is False,'operator-fixture-capture-copy-mount')
   print('PASS dedicated generated age recipient and exact Compose copy overlays; original recipients unchanged',flush=True)
@@ -77,9 +78,16 @@ class Operator(r.Rehearsal):
      need(path.is_relative_to(self.oproot) and path.resolve(strict=True)==path,'operator-fixture-cleanup-path');self.d(*self.common(),'--read-only',*self.bind(path,'/paired',False),'--entrypoint','sh',base.BACKUP,'-ec','find /paired -mindepth 1 -depth -delete');p=subprocess.run(['/usr/bin/sudo','-n','/usr/bin/rmdir','--',str(path)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15);need(p.returncode==0,'operator-fixture-cipher-cleanup')
     shutil.rmtree(self.oproot)
   finally:super().cleanup()
+def safe_diagnostic(e):
+ # Only source-owned filenames/functions and numeric line numbers; no locals,
+ # exception strings, generated paths, key material, subprocess output.
+ allowed={'run-operator-restore-hosted-review.py','paired-73-13-operator-recipient.py','paired-73-13-operator-isolated-restore.py','paired-73-13-operator-receipts.py','paired-73-13-operator-capture.py'}
+ frames=[pathlib.Path(x.filename).name+':'+x.name+':'+str(x.lineno) for x in traceback.extract_tb(e.__traceback__) if pathlib.Path(x.filename).name in allowed and re.fullmatch('[A-Za-z0-9_<>]+',x.name)]
+ key=e.args[0] if isinstance(e,KeyError) and len(e.args)==1 and type(e.args[0]) is str and e.args[0] in {'workspace','messenger','data','recipients','bind','create_host_path','services','volumes','read_only','source','target','tag','image','approvalSHA256','plan','oldRelease','targetRelease','backupStacks','files','point','scopeSHA256'} else 'none'
+ print('Operator fixture safe diagnostic key='+key+' frames='+','.join(frames[-8:]),flush=True)
 if __name__=='__main__':
  need(os.environ.get('PHARA_OPERATOR_RESTORE_SYNTHETIC')=='1','operator-fixture-explicit');r.Rehearsal=Operator
  def interrupted(*_):raise KeyboardInterrupt
  signal.signal(signal.SIGTERM,interrupted)
  try:r.main()
- except Exception as e:sys.exit('Operator isolated restore fixture refused/incomplete: '+base.failure_code(e))
+ except Exception as e:safe_diagnostic(e);sys.exit('Operator isolated restore fixture refused/incomplete: '+base.failure_code(e))
