@@ -1,0 +1,86 @@
+name: Final official 74/13 root-owned receipt transport (isolated review)
+on:
+  push:
+    branches:
+      - dev-check/receipt-transport-final-74
+permissions:
+  contents: read
+  actions: read
+jobs:
+  final-receipt-transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact reviewed fixture and isolated hosted boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_ACTIONS" = true
+          test ! -e /opt/phara
+          test -z "${DOCKER_HOST:-}" && test -z "${DOCKER_CONTEXT:-}" && test -z "${SSH_AUTH_SOCK:-}"
+          test "$(docker context show)" = default
+          test "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
+          test -z "$(docker ps -q)"
+          product=138744ebe554f629452cdbb4f6f44d9bfb0ea38115f60216ea29b9327cd77df5
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = 12e5c068f250514d79588822c066cece7d76cbc435bce58491cdbd82e27aed8d
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/final-74-receipt-transport-hosted-review.yml
+          test -z "$(git status --porcelain --untracked-files=all)"
+          printf '%s\n' '3ab7093f1f822e45a93a2eb898183d4109ed9d0d671dde916e5fe192e3aa7652  deploy/load/schema-paired-normal-m072-review/acquire-final-official-74-artifact.sh' | sha256sum --strict -c
+          test "$(git show c5d693a358b6bb33d6e3a6de71f78bc106147a8c91c770c4a1755544d0770505:deploy/schema-backup-receipt.py | sha256sum | cut -d' ' -f1)" = f075bb7d6a867146293646635fb9d86e628c4abcbaf033b228e26ab56a09c92f
+      - name: Closed exact source and transport regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -IB deploy/schema-guards/test-paired-74-13-final-integration-review.py
+          python3 -IB deploy/schema-guards/test-paired-73-13-receipt-transport.py
+          bash -n deploy/load/schema-paired-normal-m072-review/acquire-final-official-74-artifact.sh
+      - name: Acquire exact official final build-only artifacts and independently rederive receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash deploy/load/schema-paired-normal-m072-review/acquire-final-official-74-artifact.sh
+      - name: Actual disposable bind regression with source-built old and official c5 backup images
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test -z "${GH_TOKEN:-}" && test -z "${DOCKER_HOST:-}" && test -z "${DOCKER_CONTEXT:-}" && test -z "${SSH_AUTH_SOCK:-}"
+          test ! -e /opt/phara && test -z "$(docker ps -q)"
+          old=e18d3d6276430d857f4da5ea544a117c699c8311bf9115a0125b35cc63cd0e06
+          target=c5d693a358b6bb33d6e3a6de71f78bc106147a8c91c770c4a1755544d0770505
+          stage="$RUNNER_TEMP/official-final-74"
+          printf '%s\n' "d208b3948ad26cad411aa0ad6f7e63196f164197814e9a83b20da7ed73b01e24  $stage/verify-deploy-images.py" "c867bd2ccc6a39f4506d52e1105f16d68d6bffa9f73f37e6b3c606ea4693ddcd  $stage/phara-deploy-identities.json" | sha256sum --strict -c
+          python3 -IB "$stage/verify-deploy-images.py" ensure "$stage" "$target"
+          python3 -IB "$stage/verify-deploy-images.py" verify-present "$stage" "$target"
+          target_image=$(docker image inspect --format '{{.Id}}' "phara-backup:$target")
+          test "$target_image" = sha256:ead7ce1e76fa66a71eab376b5a3aabf196e15d670ce2dad1518ad9d6335d1686
+          scratch="$RUNNER_TEMP/final74-receipt-old-source"
+          test ! -e "$scratch"
+          git worktree add --detach "$scratch" "$old"
+          test "$(git -C "$scratch" rev-parse HEAD)" = "$old"
+          test -z "$(git -C "$scratch" status --porcelain --untracked-files=all)"
+          pg=postgres@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+          docker pull --platform linux/amd64 "$pg"
+          test "$(docker image inspect --format '{{.Id}}' "$pg")" = sha256:4b444e65387d720c34e85ca9a6ae6b1c232d0d02d23f874dbaf8779a34c35359
+          docker tag "$pg" postgres:17.12
+          docker build --platform linux/amd64 --pull=false --file "$scratch/deploy/backup.Dockerfile" --label "org.opencontainers.image.revision=$old" --tag "phara-backup:$old" "$scratch"
+          old_image=$(docker image inspect --format '{{.Id}}' "phara-backup:$old")
+          test "$old_image" != "$target_image"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}:{{.Config.User}}' "phara-backup:$old")" = "$old:10001:10001"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}:{{.Config.User}}' "phara-backup:$target")" = "$target:10001:10001"
+          test -z "$(docker ps -q)"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          sudo -n env -i PATH=/usr/bin:/bin HOME=/root GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted PHARA_RECEIPT_TRANSPORT_SYNTHETIC=1 /usr/bin/python3 -IB deploy/schema-guards/test-paired-74-13-final-receipt-transport-hosted.py --old-image "$old_image" --target-image "$target_image" | tee "$RUNNER_TEMP/final74-receipt-transport.log"
+          grep -Fx 'PASS old UID1001:1001 0600 receipt bind denied to UID10001 in both exact backup images' "$RUNNER_TEMP/final74-receipt-transport.log"
+          grep -Fx 'PASS root-owned 0444 exact read-only bind read/hash/compile by UID10001 in both pinned images; actual UID1001 witness recheck' "$RUNNER_TEMP/final74-receipt-transport.log"
+          grep -Fx 'PASS exact collision, writable copy, hardlink refusal; original 0600 staged inode and bytes unchanged' "$RUNNER_TEMP/final74-receipt-transport.log"
+          grep -Fx 'PASS disposable receipt transport fixture cleanup; no production action' "$RUNNER_TEMP/final74-receipt-transport.log"
+          test -z "$(docker ps -q)"
+          echo 'PASS final official c5 backup image exact receipt transport, no application or database runtime'
