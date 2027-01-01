@@ -159,3 +159,37 @@ if [[ "${PHARA_QUIET_PAIR_FIXTURE:-}" == 1 ]]; then
   docker rm "$pair" >/dev/null
   [[ "$code" == 0 ]]
 fi
+
+# Full prospective admission measurement, never ordinary schema registration.
+# Existing historical and quiet checks are retained, only exact ledger/table
+# inventory changes. Run DDL and synthetic ledger in transaction then rollback.
+if [[ "${PHARA_QUIET_FULL_CATALOG_FIXTURE:-}" == 1 ]]; then
+  qdir=internal/schema73/sql
+  body(){ sed '/^BEGIN READ ONLY;$/d;/^COMMIT;$/d' "$1"; }
+  owner_full=$(
+    { printf 'BEGIN;\n'; cat docs/proposed-073-quiet-prospective-owner.sql; printf '\nINSERT INTO public.phara_schema_migrations(version) VALUES(73);\nSET LOCAL search_path=public,pg_catalog;\n';
+      body "$qdir/prior-voice-m069-catalog.query"
+      body "$qdir/voice-target73-acl.query"
+      body "$qdir/historical-target73-acl.query"
+      body "$qdir/prior-board-target-catalog.query"
+      body "$qdir/board-target73-acl.query"
+      body "$qdir/owner-catalog73.query"
+      printf '\nROLLBACK;\n'; } | owner
+  )
+  writer_full=$(
+    { printf 'BEGIN;\n'; cat docs/proposed-012-quiet-prospective-messenger.sql; printf '\nINSERT INTO public.messenger_schema_migrations(version) VALUES(12);\n';
+      body "$qdir/messenger-catalog12.query"
+      body "$qdir/messenger-quiet-catalog12.query"
+      body "$qdir/messenger-acl12.query"
+      printf '\nROLLBACK;\n'; } | writer
+  )
+  printf 'OWNER_FULL_CATALOG_RESULTS=%s\nMESSENGER_FULL_CATALOG_RESULTS=%s\n' "$owner_full" "$writer_full"
+  mapfile -t own <<< "$owner_full"
+  mapfile -t msg <<< "$writer_full"
+  [[ ${#own[@]} == 6 && "${own[0]}" == 205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 && "${own[1]}" == t && "${own[2]}" == t && "${own[3]}" == 41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 && "${own[4]}" == t && "${own[5]}" =~ ^[a-f0-9]{64}$ ]]
+  [[ ${#msg[@]} == 3 && "${msg[0]}" =~ ^[a-f0-9]{64}$ && "${msg[1]}" == 548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec && "${msg[2]}" == t ]]
+  [[ $(owner -c "SELECT max(version) FROM phara_schema_migrations") == 72 && $(writer -c "SELECT max(version) FROM messenger_schema_migrations") == 11 ]]
+  [[ $(owner -c "SELECT to_regclass('public.phara_quiet_prospective_epochs') IS NULL") == t && $(writer -c "SELECT to_regclass('public.messenger_quiet_prospective_epochs') IS NULL") == t ]]
+  printf 'OWNER_FULL_73=%s\nMESSENGER_FULL_12=%s\n' "${own[5]}" "${msg[0]}"
+  echo 'PASS exact full prospective catalogue and historical ACL checks; rolled back both'
+fi
