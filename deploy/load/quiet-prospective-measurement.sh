@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Synthetic CI only. No live server credentials, DNS, production volumes or ports.
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${PHARA_PLATFORM_COMPOSE_FIXTURE:-}" == 1 && "${PHARA_QUIET_MEASUREMENT_FIXTURE:-}" == 1 ]]
+# The exact production project/volume names are used only on an isolated
+# disposable hosted runner, after collision checks and without live data.
+[[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Linux ]]
+[[ -z "${DOCKER_HOST:-}" || "$DOCKER_HOST" == unix:///var/run/docker.sock ]]
+[[ -z "${DOCKER_CONTEXT:-}" || "$DOCKER_CONTEXT" == default ]]
+[[ "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" == unix:///var/run/docker.sock ]]
+project=phara
+[[ -z "$(docker container ls --all --filter label=com.docker.compose.project=phara --format '{{.ID}}')" && -z "$(docker volume ls -q --filter label=com.docker.compose.project=phara)" && -z "$(docker network ls -q --filter label=com.docker.compose.project=phara)" ]]
+for name in postgres-data app-data caddy-data caddy-config messenger-postgres-data messenger-attachment-space-probe; do if docker volume inspect "phara_$name" >/dev/null 2>&1; then exit 2;fi;done
+for name in default messenger-control messenger-data; do if docker network inspect "phara_$name" >/dev/null 2>&1; then exit 2;fi;done
+revision=$(git rev-parse HEAD)
+[[ "$revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+fixture_image="phara:$revision"
+fixture_image_id=$(docker image inspect --format '{{.Id}}' phara:ci)
+[[ "$fixture_image_id" =~ ^sha256:[0-9a-f]{64}$ && "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$fixture_image_id")" == "$revision" ]]
+if docker image inspect "$fixture_image" >/dev/null 2>&1; then exit 2;fi
+work="$(mktemp -d)"
+chmod 700 "$work"
+source deploy/load/workspace-owner-fixture.sh
+workspace_owner_fixture_config
+base=(docker compose --project-name "$project" -f compose.yaml -f "$work/workspace-owner.fixture.yaml")
+overlay=(docker compose --project-name "$project" -f compose.yaml -f compose.messenger.yaml -f "$work/workspace-owner.fixture.yaml")
+cleanup(){
+  code=$?
+  if [[ "$code" != 0 ]]; then
+    "${overlay[@]}" logs --tail 40 platform messenger >&2 || true
+  fi
+  "${overlay[@]}" down -v --remove-orphans >/dev/null 2>&1 || "${base[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  if [[ "$(docker image inspect --format '{{.Id}}' "$fixture_image" 2>/dev/null || true)" == "$fixture_image_id" ]]; then docker image rm "$fixture_image" >/dev/null || code=1; fi
+  if declare -F presence_fixture_cleanup >/dev/null; then presence_fixture_cleanup || code=1; fi
+  rm -f -- "$work/ed25519.pem" "$work/workspace-owner.fixture.yaml"
+  rmdir -- "$work" || true
+  exit "$code"
+}
+trap cleanup EXIT
+unset PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_ID PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY PHARA_PLATFORM_PREVIOUS_PUBLIC_KEY_UNTIL
+unset PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_UNTIL
+docker image tag "$fixture_image_id" "$fixture_image"
+export PHARA_IMAGE="$fixture_image" PHARA_SITE=http://127.0.0.1 PHARA_BASE_URL=http://127.0.0.1:19081
+export PHARA_HTTP_PORT=19081 PHARA_HTTPS_PORT=19443 PHARA_BIND=127.0.0.1 PHARA_TASKS_ENABLED=1
+export POSTGRES_PASSWORD="$(openssl rand -hex 32)" PHARA_AUTH_KEY="$(openssl rand -base64 32)"
+export PHARA_PLATFORM_DB_PASSWORD="$(openssl rand -hex 32)"
+export PHARA_MESSENGER_BOOTSTRAP_PASSWORD="$(openssl rand -hex 32)" PHARA_MESSENGER_DB_PASSWORD="$(openssl rand -hex 32)"
+export PHARA_GATEWAY_KEY="$(openssl rand -base64 32)" PHARA_PLATFORM_SERVICE_KEY="$(openssl rand -base64 32)"
+export PHARA_IDENTITY_WEBHOOK_KEY="$(openssl rand -base64 32)" PHARA_IDENTITY_WEBHOOK_KEY_ID=fixture-hook-v1
+openssl genpkey -algorithm ED25519 -out "$work/ed25519.pem" >/dev/null 2>&1
+export PHARA_PLATFORM_SIGNING_KEY_ID=fixture-ticket-v1
+export PHARA_PLATFORM_SIGNING_SEED="$(openssl pkey -in "$work/ed25519.pem" -outform DER | tail -c 32 | base64 | tr -d '\n')"
+export PHARA_PLATFORM_PUBLIC_KEY="$(openssl pkey -in "$work/ed25519.pem" -pubout -outform DER | tail -c 32 | base64 | tr -d '\n')"
+# Explicit disposable-only exact grouped approval; no live Compose change.
+"${base[@]}" up -d --wait --wait-timeout 90 postgres
+workspace_owner_fixture_bootstrap
+"${base[@]}" run --rm --no-deps -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 -e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02 migrate
+workspace_owner_fixture_provision_platform
+"${base[@]}" up -d postgres migrate
+# 'scope' runs using the fixture migrate service's login, not a production role.
+# The exact already-completed idempotent migrate can exit before Compose
+# enumerates running containers. Include stopped containers, then wait on
+# the single actual owned service ID and require its recorded success.
+migrate_container=$("${base[@]}" ps --all -q migrate)
+[[ "$migrate_container" =~ ^[a-f0-9]{64}$ ]]
+[[ "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}:{{index .Config.Labels "com.docker.compose.service"}}' "$migrate_container")" == "$project:migrate" ]]
+[[ "$(timeout --signal=TERM --kill-after=5s 45s docker wait "$migrate_container")" == 0 ]]
+[[ "$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$migrate_container")" == exited:0 ]]
+export PHARA_PLATFORM_SCOPE="$("${base[@]}" run --rm --no-deps --entrypoint /usr/local/bin/phara-platform migrate scope | tail -1 | tr -d '\r')"
+[[ "$PHARA_PLATFORM_SCOPE" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+"${overlay[@]}" config -q
+# Explicit once-only migration in this newly provisioned disposable project.
+"${overlay[@]}" up -d --wait --wait-timeout 90 messenger-postgres
+"${overlay[@]}" run --rm --no-deps -e PHARA_MESSENGER_M010_APPROVAL=548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec -e PHARA_MESSENGER_M011_APPROVAL=7ec3c13c692eea579dc85d47ed715b7b79893502ced8cbfde7efe5c1ee640882 messenger-migrate
+
+# No services beyond migrations are started. Draft DDL is applied in a
+# transaction using the exact ordinary roles and rolled back after measurement.
+query=deploy/load/quiet-prospective-catalogue-review.sql
+owner(){
+  "${overlay[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara -d phara "$@"
+}
+writer(){
+  "${overlay[@]}" exec -T -e PGPASSWORD="$PHARA_MESSENGER_DB_PASSWORD" messenger-postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara_messenger -d messenger "$@"
+}
+[[ "$(owner -c "SELECT max(version) FROM phara_schema_migrations")" == 72 ]]
+[[ "$(writer -c "SELECT max(version) FROM messenger_schema_migrations")" == 11 ]]
+[[ "$(owner -c "SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace AND left(relname,length('phara_quiet_prospective_'))='phara_quiet_prospective_'")" == 0 ]]
+[[ "$(writer -c "SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace AND left(relname,length('messenger_quiet_prospective_'))='messenger_quiet_prospective_'")" == 0 ]]
+# Build the SQL stream directly, rather than evaluating any SQL as shell code.
+owner_result=$(
+  { printf 'BEGIN;\n'; cat docs/proposed-073-quiet-prospective-owner.sql "$query"; printf '\nROLLBACK;\n'; } |
+  owner -v prefix=phara_quiet_prospective_ -v table_names=epochs,fence_events,permit_epochs,policy_fences
+)
+writer_result=$(
+  { printf 'BEGIN;\n'; cat docs/proposed-012-quiet-prospective-messenger.sql "$query"; printf '\nROLLBACK;\n'; } |
+  writer -v prefix=messenger_quiet_prospective_ -v table_names=attempts,epochs,fence_events,policy_fences
+)
+[[ "$owner_result" =~ ^[a-f0-9]{64}\|[a-f0-9]{64}$ && "$writer_result" =~ ^[a-f0-9]{64}\|[a-f0-9]{64}$ ]]
+[[ "$(owner -c "SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace AND left(relname,length('phara_quiet_prospective_'))='phara_quiet_prospective_'")" == 0 ]]
+[[ "$(writer -c "SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace AND left(relname,length('messenger_quiet_prospective_'))='messenger_quiet_prospective_'")" == 0 ]]
+[[ "$(owner -c "SELECT max(version) FROM phara_schema_migrations")" == 72 ]]
+[[ "$(writer -c "SELECT max(version) FROM messenger_schema_migrations")" == 11 ]]
+printf 'OWNER_PROSPECTIVE_CATALOG_ACL=%s\nMESSENGER_PROSPECTIVE_CATALOG_ACL=%s\n' "$owner_result" "$writer_result"
+echo 'PASS isolated actual prospective draft DDL measured and rolled back; no migration registration or activation'
