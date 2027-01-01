@@ -112,7 +112,10 @@ def safe_diagnostic(e):
  allowed={'run-operator-restore-hosted-review.py','paired-73-13-operator-recipient.py','paired-73-13-operator-isolated-restore.py','paired-73-13-operator-receipts.py','paired-73-13-operator-capture.py'}
  frames=[pathlib.Path(x.filename).name+':'+x.name+':'+str(x.lineno) for x in traceback.extract_tb(e.__traceback__) if pathlib.Path(x.filename).name in allowed and re.fullmatch('[A-Za-z0-9_<>]+',x.name)]
  key=e.args[0] if isinstance(e,KeyError) and len(e.args)==1 and type(e.args[0]) is str and e.args[0] in {'workspace','messenger','data','recipients','bind','create_host_path','services','volumes','read_only','source','target','tag','image','approvalSHA256','plan','oldRelease','targetRelease','backupStacks','files','point','scopeSHA256'} else 'none'
- print('Operator fixture safe diagnostic key='+key+' frames='+','.join(frames[-8:]),flush=True)
+ # Source-owned restore refusals use fixed labels, never raw subprocess
+ # output. Emit only known pattern from this exact custom exception type.
+ label=str(e) if isinstance(e,restore.Refused) and re.fullmatch('restore-[a-z0-9-]{1,70}',str(e)) else 'none'
+ print('Operator fixture safe diagnostic key='+key+' check='+label+' frames='+','.join(frames[-8:]),flush=True)
 if __name__=='__main__':
  need(os.environ.get('PHARA_OPERATOR_RESTORE_SYNTHETIC')=='1','operator-fixture-explicit');r.Rehearsal=Operator
  def interrupted(*_):raise KeyboardInterrupt
