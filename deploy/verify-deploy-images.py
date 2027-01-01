@@ -5,11 +5,14 @@ only exact content-addressed daemon images. No archive member is extracted.
 import argparse
 import hashlib
 import json
+import os
+import selectors
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
 import tarfile
+import time
 
 CHUNK = 1 << 20
 MAX_ARCHIVE = 1 << 30
@@ -41,6 +44,9 @@ INSPECT = ('{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architec
 
 class Invalid(Exception):
     pass
+
+class RebuildMismatch(Exception):
+    """Only bounded local output demonstrably different from the archive bytes."""
 
 
 def require(ok, message):
@@ -265,7 +271,7 @@ def derive(stage, commit, app_sha, backup_sha, run, attempt, artifact, digest):
         output.write((json.dumps(record, sort_keys=True, separators=(',', ':')) + '\n').encode())
 
 
-def verified_receipt(stage, commit):
+def receipt_records(stage, commit):
     require(SHA.fullmatch(commit), 'invalid release source SHA')
     raw = regular(stage / RECEIPT, MAX_METADATA).read_bytes()
     receipt = read_json(raw)
@@ -291,12 +297,17 @@ def verified_receipt(stage, commit):
         if record['manifest'] is not None:
             require(record['manifest'] == descriptor(record['manifest'], MANIFEST_TYPES) and
                     record['manifest']['digest'] != identity['id'], 'invalid receipt manifest identity')
-        # Verify the original transported archive bytes on VPS; no decompression
-        # and no Docker load are needed when the content-addressed image matches.
-        require(archive_hash(stage / ARCHIVES[kind]) == (record['archiveSha256'], record['archiveBytes']),
-                'transported image archive differs from verified artifact')
     require(sum(v['archiveBytes'] for v in receipt['images'].values()) <= MAX_ARCHIVE, 'image pair exceeds archive limit')
     return receipt['images']
+
+
+def verified_receipt(stage, commit):
+    records = receipt_records(stage, commit)
+    for kind, record in records.items():
+        # Exact original bytes remain mandatory, including for current retries.
+        require(archive_hash(stage / ARCHIVES[kind]) == (record['archiveSha256'], record['archiveBytes']),
+                'transported image archive differs from verified artifact')
+    return records
 
 
 def inspect_image(tag, runner=subprocess.run):
@@ -367,13 +378,86 @@ def verify_present(stage, commit, runner=subprocess.run):
         require(actual is not None and matches_identity(record, actual, runner), 'current deployment image identity mismatch')
 
 
+def _local_save(tag, path, expected, deadline, popen=subprocess.Popen):
+    """Bound the original full-mode docker-save | gzip stream, no import.
+
+    Use the original producer compression command. Differing serialization is
+    common across daemon versions; exact size AND hash, not similar layers,
+    are the only acceptance criteria. Abort immediately at the byte ceiling.
+    """
+    source = compressed = None
+    count = 0
+    try:
+        source = popen(['docker', 'image', 'save', tag], stdout=subprocess.PIPE,
+                       stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        compressed = popen(['gzip'], stdin=source.stdout, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL)
+        source.stdout.close()
+        with path.open('xb') as output, selectors.DefaultSelector() as selector:
+            selector.register(compressed.stdout, selectors.EVENT_READ)
+            digest = hashlib.sha256()
+            while True:
+                left = deadline - time.monotonic()
+                require(left > 0 and selector.select(left), 'local archive reconstruction timed out')
+                data = os.read(compressed.stdout.fileno(), CHUNK)
+                if not data:
+                    break
+                count += len(data)
+                if count > expected['archiveBytes']:
+                    raise RebuildMismatch('local serialization exceeded exact archive bytes')
+                digest.update(data)
+                output.write(data)
+            for process in (compressed, source):
+                left = deadline - time.monotonic()
+                require(left > 0 and process.wait(timeout=left) == 0, 'local archive reconstruction failed')
+            if (digest.hexdigest(), count) != (expected['archiveSha256'], expected['archiveBytes']):
+                raise RebuildMismatch('local archive is not the original artifact bytes')
+    finally:
+        # Explicitly reap both children before any controlled fallback, even on
+        # timeout, a byte-ceiling refusal, or another error. No background save.
+        for process in (compressed, source):
+            if process is not None and process.poll() is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+        for process in (compressed, source):
+            if process is not None:
+                process.wait(timeout=5)
+                if process.stdout is not None:
+                    process.stdout.close()
+
+
+def rebuild_present(stage, commit, receipt_pin, runner=subprocess.run, save=_local_save):
+    """Current retry staging only. Caller holds the original release mutex.
+
+    Do not infer identity from tags or relabel an old image. Prove the whole
+    exact installed pair before either save. Then recreate the original
+    authenticated archive bytes; ordinary verification is still mandatory.
+    """
+    require(HEX.fullmatch(receipt_pin) and hashlib.sha256(regular(stage / RECEIPT, MAX_METADATA).read_bytes()).hexdigest() == receipt_pin,
+            'local reconstruction receipt digest mismatch')
+    records = receipt_records(stage, commit)
+    for kind, record in records.items():
+        require(not os.path.lexists(stage / ARCHIVES[kind]), 'local reconstruction archive path already exists')
+        actual = inspect_image(record['tag'], runner)
+        require(actual is not None and matches_identity(record, actual, runner), 'current deployment image identity mismatch')
+    deadline = time.monotonic() + 90
+    for kind, record in records.items():
+        save(record['tag'], stage / ARCHIVES[kind], record, deadline)
+        if archive_hash(stage / ARCHIVES[kind]) != (record['archiveSha256'], record['archiveBytes']):
+            raise RebuildMismatch('local archive is not the original artifact bytes')
+    verify_present(stage, commit, runner)
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest='operation', required=True)
-    for action in ('derive', 'ensure', 'verify-present'):
+    for action in ('derive', 'ensure', 'verify-present', 'rebuild-present'):
         command = sub.add_parser(action)
         command.add_argument('stage', type=Path)
         command.add_argument('commit')
+        if action == 'rebuild-present':
+            command.add_argument('receipt_pin')
         if action == 'derive':
             for key in ('app_sha', 'backup_sha', 'run', 'attempt', 'artifact', 'digest'):
                 command.add_argument(key)
@@ -383,8 +467,14 @@ def main():
             derive(args.stage, args.commit, args.app_sha, args.backup_sha, args.run, args.attempt, args.artifact, args.digest)
         elif args.operation == 'ensure':
             ensure(args.stage, args.commit)
+        elif args.operation == 'rebuild-present':
+            rebuild_present(args.stage, args.commit, args.receipt_pin)
         else:
             verify_present(args.stage, args.commit)
+    except RebuildMismatch:
+        # Only exact local serialization mismatch can request a full upload.
+        print("Local bytes differ; original archive transfer required.", file=sys.stderr)
+        return 10
     except (Invalid, OSError, ValueError, TypeError, KeyError, tarfile.TarError, EOFError, subprocess.SubprocessError) as error:
         # Fixed diagnostics only; never print Docker output, archive JSON or paths.
         print('Deployment image identity refused: ' + (str(error) if isinstance(error, Invalid) else 'invalid or unavailable input'), file=sys.stderr)

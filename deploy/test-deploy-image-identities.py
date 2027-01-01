@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Synthetic archives and fake Docker API only; no Docker daemon or network."""
+import gzip
 import hashlib
 import importlib.util
 import io
 import json
+import os
+import shutil
+import subprocess
+import sys
+import time
 from pathlib import Path
 import tarfile
 import tempfile
@@ -92,6 +98,100 @@ class ImageTests(unittest.TestCase):
             with self.assertRaisesRegex(m.Invalid,'current deployment image identity mismatch'):m.verify_present(self.stage,COMMIT,docker)
             self.assertEqual(docker.loads(),[]);docker.images[row['tag']]=row['identity']
 
+    def test_current_rebuild_preserves_exact_archive_proof(self):
+        records=self.derive();docker=FakeDocker(records);docker.images={v['tag']:v['identity'] for v in records.values()}
+        original={kind:(self.stage/name).read_bytes() for kind,name in m.ARCHIVES.items()}
+        pin=hashlib.sha256((self.stage/m.RECEIPT).read_bytes()).hexdigest()
+        for name in m.ARCHIVES.values():(self.stage/name).unlink()
+        # Ordinary verification still rejects a receipt without its exact archives.
+        with self.assertRaises(m.Invalid):m.verify_present(self.stage,COMMIT,docker)
+        called=[]
+        def save(tag,path,expect,deadline):
+            kind=next(k for k,v in records.items() if v['tag']==tag)
+            called.append(kind);self.assertEqual(expect,records[kind]);path.write_bytes(original[kind])
+        m.rebuild_present(self.stage,COMMIT,pin,docker,save)
+        self.assertEqual(called,['app','backup']);self.assertEqual(docker.loads(),[])
+        m.verify_present(self.stage,COMMIT,docker)
+        with self.assertRaisesRegex(m.Invalid,'path already exists'):m.rebuild_present(self.stage,COMMIT,pin,docker,save)
+        self.assertEqual(called,['app','backup'])
+
+    def test_current_rebuild_rejects_pair_and_pin_before_saving(self):
+        records=self.derive();docker=FakeDocker(records);docker.images={v['tag']:v['identity'] for v in records.values()}
+        pin=hashlib.sha256((self.stage/m.RECEIPT).read_bytes()).hexdigest()
+        for name in m.ARCHIVES.values():(self.stage/name).unlink()
+        def forbidden(*args):self.fail('save prohibited')
+        with self.assertRaisesRegex(m.Invalid,'receipt digest mismatch'):m.rebuild_present(self.stage,COMMIT,'f'*64,docker,forbidden)
+        self.assertFalse(docker.calls)
+        row=records['backup'];tag=row['tag'];docker.images[tag]={**row['identity'],'id':'sha256:'+'f'*64}
+        with self.assertRaisesRegex(m.Invalid,'current deployment image identity mismatch'):m.rebuild_present(self.stage,COMMIT,pin,docker,forbidden)
+        del docker.images[tag]
+        with self.assertRaises(m.Invalid):m.rebuild_present(self.stage,COMMIT,pin,docker,forbidden)
+        self.assertEqual(docker.loads(),[])
+
+    def test_current_rebuild_different_serialization_is_not_verification(self):
+        records=self.derive();docker=FakeDocker(records);docker.images={v['tag']:v['identity'] for v in records.values()}
+        pin=hashlib.sha256((self.stage/m.RECEIPT).read_bytes()).hexdigest()
+        original=(self.stage/m.ARCHIVES['app']).read_bytes()
+        for name in m.ARCHIVES.values():(self.stage/name).unlink()
+        called=[]
+        def other_bytes(tag,path,expect,deadline):
+            called.append(tag);path.write_bytes(original[:-1]+bytes([original[-1]^1]))
+        with self.assertRaises(m.RebuildMismatch):m.rebuild_present(self.stage,COMMIT,pin,docker,other_bytes)
+        self.assertEqual(called,[records['app']['tag']]);self.assertEqual(docker.loads(),[])
+        with self.assertRaises(m.Invalid):m.verify_present(self.stage,COMMIT,docker)
+    @unittest.skipUnless(os.name=='posix' and shutil.which('gzip'),'real POSIX stream and gzip required')
+    def test_real_bounded_local_save_stream(self):
+        tag='phara:'+COMMIT
+        payload=gzip.decompress((self.stage/m.ARCHIVES['app']).read_bytes())
+        reference=subprocess.run(['gzip'],input=payload,stdout=subprocess.PIPE,check=True).stdout
+        expected={'archiveBytes':len(reference),'archiveSha256':hashlib.sha256(reference).hexdigest()}
+        children=[]
+        def fixture_popen(argv,**kwargs):
+            if argv==['docker','image','save',tag]:
+                # No daemon: substitute only the archive producer, retaining
+                # actual subprocess, pipes/selectors, gzip, byte limit and reap.
+                argv=[sys.executable,'-c','import sys;sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))',payload.hex()]
+            else:self.assertEqual(argv,['gzip'])
+            p=subprocess.Popen(argv,**kwargs);children.append(p);return p
+        path=self.stage/'reconstructed.tar.gz'
+        m._local_save(tag,path,expected,time.monotonic()+10,fixture_popen)
+        self.assertEqual(path.read_bytes(),reference);self.assertTrue(all(c.poll()==0 for c in children))
+        for name,record in [('wrong-digest',{**expected,'archiveSha256':'f'*64}),('byte-ceiling',{**expected,'archiveBytes':1})]:
+            children.clear()
+            with self.subTest(case=name),self.assertRaises(m.RebuildMismatch):
+                m._local_save(tag,self.stage/name,record,time.monotonic()+10,fixture_popen)
+            self.assertTrue(all(c.poll() is not None for c in children))
+
+    @unittest.skipUnless(os.name=='posix' and shutil.which('bash'),'actual Bash retry decision required')
+    def test_retry_workflow_acks_exact_success_or_safe_fallback_only(self):
+        workflow=(Path(__file__).parent.parent/'.github/workflows/deploy-vps.yml').read_text()
+        piece=workflow.split('          # A failed-job retry reuses',1)[1].split('          tar -cf - "${release_paths[@]}" -C "$RUNNER_TEMP" phara-image.tar.gz',1)[0]
+        # YAML strips exactly ten spaces; heredoc lines must remain valid Bash.
+        script='\n'.join(line[10:] for line in piece.splitlines()[1:] if line.strip())+'\nprintf "FULL_TRANSFER\\n"\n'
+        fixture='''set -euo pipefail
+GITHUB_SHA=fixture-main; GITHUB_REPOSITORY=FRIENDLY-FIRE-Games/Phara
+receipt_sha=fixture-receipt; VPS_HOST=fixture-host; release_paths=(fixture-source); ssh_args=()
+PHARA_ARCHIVE_MODE=full; PHARA_ARCHIVE_DELTA_ENABLED=0; BUILD_ATTEMPT=1; GITHUB_RUN_ATTEMPT="$ATTEMPT"
+tar(){ printf 'source+receipt'; return "$TAR_RC"; }
+ssh(){ cat >/dev/null; printf '%s\\n' "$MOCK_OUTPUT"; return "$SSH_RC"; }
+gh(){ printf '%s\\n' "$CURRENT_MAIN"; }
+'''
+        ok='Current official release verified; no deployment changes performed.\nPHARA_CURRENT_REBUILD_STAGE_CLEANED'
+        fallback='PHARA_CURRENT_REBUILD_SAFE_FALLBACK\nPHARA_CURRENT_REBUILD_STAGE_CLEANED'
+        cases=[('exact-success',2,0,0,ok,'fixture-main',0,False),
+               ('exact-fallback',2,0,10,fallback,'fixture-main',0,True),
+               ('uncertain-ssh',2,0,255,fallback,'fixture-main',1,False),
+               ('unknown-exit10',2,0,10,'PHARA_CURRENT_REBUILD_STAGE_CLEANED','fixture-main',1,False),
+               ('missing-cleanup',2,0,10,'PHARA_CURRENT_REBUILD_SAFE_FALLBACK','fixture-main',1,False),
+               ('tar-failed',2,1,10,fallback,'fixture-main',1,False),
+               ('superseded',2,0,10,fallback,'other-main',1,False),
+               ('first-attempt',1,0,255,'','fixture-main',0,True)]
+        for name,attempt,tar,ssh,output,main,code,full in cases:
+            env={**os.environ,'RUNNER_TEMP':str(self.stage),'ATTEMPT':str(attempt),'TAR_RC':str(tar),'SSH_RC':str(ssh),'MOCK_OUTPUT':output,'CURRENT_MAIN':main}
+            r=subprocess.run(['bash','-ec',fixture+script],env=env,capture_output=True,timeout=10)
+            with self.subTest(case=name):
+                self.assertEqual(r.returncode,code,r.stderr)
+                self.assertEqual(b'FULL_TRANSFER' in r.stdout,full,r.stdout)
     def test_exact_pair_reused_without_load(self):
         records=self.derive();docker=FakeDocker(records);docker.images={v['tag']:v['identity'] for v in records.values()}
         m.ensure(self.stage,COMMIT,docker);self.assertEqual(docker.loads(),[])

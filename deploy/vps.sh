@@ -5,7 +5,9 @@ umask 077
 stage=${1:?Missing release directory}
 commit=${2:?Missing commit hash}
 receipt_sha=${3:-}
-[[ $# == 2 || $# == 3 ]]
+retry_only=false
+[[ $# == 2 || $# == 3 || ( $# == 4 && $4 == verify-current-rebuild ) ]]
+if [[ $# == 4 ]]; then retry_only=true; fi
 [[ "$commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
 [[ $# == 2 || "$receipt_sha" =~ ^[0-9a-f]{64}$ ]]
 if [[ $(uname -m) != x86_64 ]]; then
@@ -75,6 +77,11 @@ else
 fi
 [[ -f .deploy.lock && ! -L .deploy.lock && $(stat -c '%u:%a:%h:%s' -- .deploy.lock) == "$(id -u):600:1:0" && $(stat -Lc '%d:%i' "/proc/$$/fd/9") == "$(stat -c '%d:%i' -- .deploy.lock)" ]] || { echo 'Deployment mutex identity changed.' >&2; exit 1; }
 # END exact archive-delta transition guard
+if [[ "$retry_only" == true ]]; then
+  # Only the existing ordinary full-upload mktemp stage can request this
+  # verification shortcut. Never use an inherited delta transition or cache.
+  [[ "$PWD" == /opt/phara && "$stage" =~ ^/opt/phara/\.release\.[A-Za-z0-9]{8}$ && -d "$stage" && ! -L "$stage" && $(realpath -e -- "$stage") == "$stage" && $(stat -c '%u:%a' -- "$stage") == "$(id -u):700" && ! -e "$archive_delta_marker" && ! -L "$archive_delta_marker" ]] || { echo 'Invalid current retry stage.' >&2; exit 1; }
+fi
 source "$stage/deploy/messenger-vps.sh"
 managed_presence=false
 if [[ -e .presence-private.enabled || -L .presence-private.enabled || -e .presence-private.transition || -L .presence-private.transition || -e .presence-private.rollback || -L .presence-private.rollback ]]; then
@@ -156,6 +163,18 @@ if [[ "$managed_regular_voice" == true && -f .messenger.release && ! -L .messeng
     [[ -f "$file" && ! -L "$file" && -f "$stage/$staged" && ! -L "$stage/$staged" ]] && cmp -s -- "$file" "$stage/$staged" || messenger_fail 'Current recovery helper differs from verified artifact.'
   done
   [[ $(grep -Ec '^[[:space:]]*(export[[:space:]]+)?PHARA_MESSENGER_BACKUP_IMAGE[[:space:]]*[:=]' .env) == 1 ]] && grep -Fxq "PHARA_MESSENGER_BACKUP_IMAGE=phara-backup:$commit" .env || messenger_fail 'Current backup image setting differs.'
+  if [[ "$retry_only" == true ]]; then
+    # The helper reads only exact already-present tags and reconstructs both
+    # archive files. The ordinary verifier and independent Presence check
+    # below STILL hash both original archive bytes on the VPS.
+    rebuild_rc=0
+    python3 -B -I "$stage/deploy/verify-deploy-images.py" rebuild-present "$stage" "$commit" "$receipt_sha" || rebuild_rc=$?
+    case "$rebuild_rc" in
+      0) echo 'Exact current original archive bytes reconstructed locally.' ;;
+      10) echo PHARA_CURRENT_REBUILD_SAFE_FALLBACK; exit 10 ;; # no import or service operation occurred
+      *) messenger_fail 'Current release local archive reconstruction refused.' ;;
+    esac
+  fi
   python3 -B -I "$stage/deploy/verify-deploy-images.py" verify-present "$stage" "$commit" || messenger_fail 'Current release image identity verification failed.'
   messenger_compose_setup
   messenger_mount_check deploy/Caddyfile.messenger "${messenger_active[@]}"
@@ -164,6 +183,9 @@ if [[ "$managed_regular_voice" == true && -f .messenger.release && ! -L .messeng
   echo 'Current official release verified; no deployment changes performed.'
   exit 0
 fi
+# The source-only retry must never enter an ordinary deployment, even after
+# an intervening release. This exact prewrite outcome permits full transfer.
+if [[ "$retry_only" == true ]]; then echo PHARA_CURRENT_REBUILD_SAFE_FALLBACK; exit 10; fi
 if [[ "$managed_regular_voice" == true ]]; then
   if [[ "$managed_presence" == true ]]; then presence_op inspect-current; else managed_voice_op check; fi
 fi

@@ -135,6 +135,7 @@ jobs:
           VPS_PORT: ${{ vars.VPS_PORT || '22' }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          BUILD_ATTEMPT: ${{ needs.build.outputs.build_attempt }}
           PHARA_ARCHIVE_DELTA_ENABLED: ${{ vars.PHARA_ARCHIVE_DELTA_ENABLED || '0' }}
           PHARA_ARCHIVE_MODE: ${{ needs.build.outputs.archive_mode }}
         run: |
@@ -187,18 +188,63 @@ jobs:
           schema_path_text=$(python3 -B -I deploy/schema-maintenance-registry.py --archive-paths)
           schema_paths=()
           if [[ -n "$schema_path_text" ]]; then mapfile -t schema_paths <<< "$schema_path_text"; fi
-          tar -cf - compose.yaml deploy/Caddyfile deploy/vps.sh deploy/prune-phara-images.py deploy/verify-deploy-images.py \
+          release_paths=(compose.yaml deploy/Caddyfile deploy/vps.sh deploy/prune-phara-images.py deploy/verify-deploy-images.py \
             compose.messenger.yaml deploy/workspace-postgres-topology.py deploy/Caddyfile.messenger deploy/provision-platform.sh deploy/verify-platform.sh deploy/provision-messenger.sh deploy/messenger-vps.sh deploy/voice-pilot-guard.sh compose.voice-regular-direct.yaml compose.presence-private.review.yaml deploy/presence-private-managed-contract.py deploy/presence-private-managed-transition.py deploy/presence-private-managed-adapter.py deploy/voice-regular-managed-executor.py deploy/voice-regular-managed-contract.py deploy/voice-regular-ddns-runtime.py deploy/release-schema-gate.py deploy/schema-backup-receipt.py deploy/schema-maintenance-registry.py deploy/schema-maintenance-source.py deploy/schema-maintenance-runner.py deploy/release-schema-transition-review.py .env.messenger.example \
             deploy/backup.py deploy/messenger-backup.py deploy/messenger-backup.compose.yaml deploy/messenger-backup.env.example deploy/workspace-local-backup.py deploy/workspace-local-backup.compose.yaml \
             deploy/systemd/phara-messenger-backup.service deploy/systemd/phara-messenger-backup.timer deploy/systemd/phara-messenger-backup-status.service deploy/systemd/phara-messenger-backup-status.timer \
-            "${schema_paths[@]}" \
-            -C "$RUNNER_TEMP" phara-image.tar.gz phara-backup-image.tar.gz phara-deploy-identities.json |
-            ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$credentials/key" \
+            "${schema_paths[@]}")
+          ssh_args=(-T -p "$VPS_PORT" -l "$VPS_USER" -i "$credentials/key" \
               -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$credentials/known_hosts" -o GlobalKnownHostsFile=/dev/null \
               -o ConnectTimeout=15 \
               -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
-              -- "$VPS_HOST" "$remote_command '$GITHUB_SHA' '$receipt_sha'"
+              )
+
+          # A failed-job retry reuses the already proven successful build.
+          # Send only source files and the pinned receipt, then try local
+          # reconstruction of the ORIGINAL full-mode archive bytes. No new
+          # path for a first deployment or delta-mode artifact.
+          [[ "$BUILD_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ && "$BUILD_ATTEMPT" -le "$GITHUB_RUN_ATTEMPT" ]]
+          if [[ "$GITHUB_RUN_ATTEMPT" -gt "$BUILD_ATTEMPT" && "$PHARA_ARCHIVE_MODE" == full && "$PHARA_ARCHIVE_DELTA_ENABLED" == 0 ]]; then
+            retry_remote=$(cat <<'REMOTE'
+          set -eu
+          umask 077
+          stage=$(mktemp -d /opt/phara/.release.XXXXXXXX)
+          trap 'rm -rf -- "$stage"' EXIT
+          tar -xf - -C "$stage"
+          rc=0
+          bash "$stage/deploy/vps.sh" "$stage" "$release_sha" "$receipt_sha" verify-current-rebuild || rc=$?
+          rm -rf -- "$stage"
+          test ! -e "$stage"
+          test ! -L "$stage"
+          trap - EXIT
+          printf '%s\n' PHARA_CURRENT_REBUILD_STAGE_CLEANED
+          exit "$rc"
+          REMOTE
+            )
+            retry_log=$(mktemp "$RUNNER_TEMP/phara-current-retry.XXXXXXXX")
+            set +e
+            tar -cf - "${release_paths[@]}" -C "$RUNNER_TEMP" phara-deploy-identities.json |
+              ssh "${ssh_args[@]}" -- "$VPS_HOST" "release_sha='$GITHUB_SHA'; receipt_sha='$receipt_sha'; $retry_remote" > "$retry_log"
+            retry_status=("${PIPESTATUS[@]}")
+            set -e
+            cat -- "$retry_log"
+            if [[ "${retry_status[0]}" == 0 && "${retry_status[1]}" == 0 && $(grep -Fxc 'Current official release verified; no deployment changes performed.' "$retry_log") == 1 && $(grep -Fxc PHARA_CURRENT_REBUILD_STAGE_CLEANED "$retry_log") == 1 ]]; then
+              rm -f -- "$retry_log"
+              exit 0
+            fi
+            if [[ "${retry_status[0]}" != 0 || "${retry_status[1]}" != 10 || $(grep -Fxc PHARA_CURRENT_REBUILD_SAFE_FALLBACK "$retry_log") != 1 || $(grep -Fxc PHARA_CURRENT_REBUILD_STAGE_CLEANED "$retry_log") != 1 ]]; then
+              rm -f -- "$retry_log"
+              echo 'Current retry was not acknowledged; no automatic full upload.' >&2
+              exit 1
+            fi
+            rm -f -- "$retry_log"
+            echo 'Current retry safely requires the original verified archive upload.'
+            test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA" || { echo "Deployment SHA is no longer current main." >&2; exit 1; }
+          fi
+
+          tar -cf - "${release_paths[@]}" -C "$RUNNER_TEMP" phara-image.tar.gz phara-backup-image.tar.gz phara-deploy-identities.json |
+            ssh "${ssh_args[@]}" -- "$VPS_HOST" "$remote_command '$GITHUB_SHA' '$receipt_sha'"
 
       - name: Check public HTTPS
         shell: bash
