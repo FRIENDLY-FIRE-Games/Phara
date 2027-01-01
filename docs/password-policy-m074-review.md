@@ -16,14 +16,21 @@ The exact proposed migration and successor owner check are in internal/schema74.
 The successor copies the previously admitted queries with only their M074 ledger
 expectations changed, retaining previous catalogue pins, and adds a bounded
 column/ACL/default check. The migration pin identifies reviewed bytes, not
-authorization. The guarded forward function is not called by current ordinary
-startup, migration registry, backups, or deployment. M074 must be separately
-measured and incorporated into ordinary registry/backup/restore/Board/presence
-admission before production; current paired 73/13 release is independent.
-No live database operation is authorized by this source.
+authorization. The separate successor runtime registers only exact 74/13 admission, with a
+separate M074 approval pin and exact owner-schema transaction. Board and rank,
+ordinary Presence startup and signed inter-service readiness bind 74/13.
+The backup helper retains M073 and adds M074 catalogue, durable settings and
+encrypted restore checks. A 73/13 server must finish its separately reviewed
+maintenance first; M074 cannot be appended to that authorized transition.
+These source changes do not authorize any live operation.
 
-The dedicated hosted test requires fresh isolated original M073 Workspace,
-normal phara owner, random disposable credential and exact catalogue. It exercises
-the actual registered HTTP routes and guarded migration; no real mail is sent.
-This candidate also includes focused Go boundary tests. Local TypeScript and
-console-model tests passed; the hosted PostgreSQL proof is pending.
+The first focused M074 hosted review (run 53119135606) passed both boundary and
+real isolated PostgreSQL application tests with zero skips, including existing
+password login after policy change. The new separate current runtime review
+additionally requires exact ordinary migration, actual Board/rank/Presence
+admission and private readiness. The complete independent paired recovery and
+actual ordinary voice fixture reuses the exact prior hosted fixture source;
+it must verify both old and target authenticated independent restores, the
+new configured minimum and prior password hash, and real decoded audio before
+and after with unchanged original ingress and keys. These successor runtime
+and recovery proofs must pass before separate M074 maintenance is prepared.
