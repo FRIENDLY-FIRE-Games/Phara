@@ -21,8 +21,8 @@ def read_fixed(path,owner,mode=None,limit=262144):
     finally:os.close(fd)
 def json_read(raw):return json.loads(raw,object_pairs_hook=unique)
 class Transport:
-    def __init__(self,hold_module,owner,approval):
-        need(os.geteuid()==0 and ROOT.resolve(strict=True)==ROOT and type(owner) is int and owner>0 and ROOT.stat().st_uid==owner and HEX.fullmatch(approval),'root-hold-boundary');self.m=hold_module;self.owner=owner;self.approval=approval;self.identity=None;self.candidate=None;self.deleted=False;self.lock()
+    def __init__(self,hold_module,owner,approval,prepared):
+        need(os.geteuid()==0 and ROOT.resolve(strict=True)==ROOT and type(owner) is int and owner>0 and ROOT.stat().st_uid==owner and HEX.fullmatch(approval),'root-hold-boundary');self.m=hold_module;self.owner=owner;self.approval=approval;need(type(prepared) is dict and sha(canonical(prepared))==approval and prepared['oldPresence']['schema']=={'workspace':72,'messenger':11} and prepared['ingressInterruption'] is True and prepared['voiceInterruption'] is True,'root-prepared-approval');self.prepared=prepared;self.initial=None;self.identity=None;self.candidate=None;self.deleted=False;self.lock()
     def lock(self):
         import fcntl
         p=ROOT/'.deploy.lock';s=p.lstat();a=os.fstat(9);need(p.resolve(strict=True)==p and stat.S_ISREG(s.st_mode) and s.st_uid==self.owner and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o600 and (s.st_dev,s.st_ino)==(a.st_dev,a.st_ino),'root-original-fd9');fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -57,8 +57,20 @@ class Transport:
         for name in KEYS:
             path=pathlib.Path(name);raw=read_fixed(path,{0,10001},limit=65536);v[name]=sha(raw)
         return sha(canonical(v))
+    def preflight(self):
+        self.lock();need(self.identity is None and not self.deleted,'root-preflight-closed');candidate=self.actual_backend({'approved':self.prepared});key=self.keys();proof={'approvalSHA256':self.approval,'holdDesiredSHA256':candidate['desiredSHA256'],'privateKeysSHA256':key};digest=sha(canonical(proof));need(self.initial is None or self.initial==digest,'root-preflight-drift');self.initial=digest;return digest
+    def prepare_stores(self):
+        r=self.record();need(r['phase']=='approved-drain' and not r['sqlStarted'] and self.initial is not None and r.get('rootPreflightSHA256')==self.initial,'root-store-preparation-phase');base=ROOT/'.schema-maintenance'/('paired-'+self.approval)
+        for p in (ROOT/'.schema-maintenance',base):
+            s=p.lstat();need(p.resolve(strict=True)==p and stat.S_ISDIR(s.st_mode) and s.st_uid==self.owner and stat.S_IMODE(s.st_mode)==0o700,'root-store-owner-parent')
+        for name in ('old-workspace','old-messenger','target-workspace','target-messenger'):
+            path=base/name;need(not os.path.lexists(path),'root-store-collision');os.mkdir(path,0o700);os.chown(path,10001,10001);s=path.lstat();need(path.resolve(strict=True)==path and stat.S_ISDIR(s.st_mode) and s.st_uid==s.st_gid==10001 and stat.S_IMODE(s.st_mode)==0o700,'root-store-metadata')
+        fd=os.open(base,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+        return True
     def apply(self):
-        r=self.record();need(r['phase']=='hold-dispatched' and not r['sqlStarted'] and self.identity is None and r['approved']['ingressInterruption'] is True and r['approved']['voiceInterruption'] is True,'root-hold-dispatch-phase');need(r.get('privateKeysSHA256')==self.keys(),'root-private-keys-before-hold');self.candidate=self.actual_backend(r);self.run(['/usr/sbin/nft','-f','-'],self.candidate['transaction'].encode('ascii'));proof=self.observe();self.identity=proof['identitySHA256'];return self.identity
+        r=self.record();need(r['phase']=='hold-dispatched' and not r['sqlStarted'] and self.identity is None and r['approved']['ingressInterruption'] is True and r['approved']['voiceInterruption'] is True,'root-hold-dispatch-phase');need(r.get('privateKeysSHA256')==self.keys() and r.get('rootPreflightSHA256')==self.initial and self.preflight()==self.initial,'root-private-keys-before-hold');self.candidate=self.actual_backend(r);self.run(['/usr/sbin/nft','-f','-'],self.candidate['transaction'].encode('ascii'));proof=self.observe();self.identity=proof['identitySHA256'];return self.identity
     def observe(self):
         need(self.candidate is not None,'root-hold-not-initialized');name=self.candidate['desired']['table'];return self.m.nft_readback(self.candidate,json_read(self.run(['/usr/sbin/nft','-j','-a','list','table','inet',name])))
     def readback(self):

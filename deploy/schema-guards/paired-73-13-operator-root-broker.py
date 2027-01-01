@@ -24,16 +24,18 @@ def serve(sock,transport):
     with sock, sock.makefile('rwb',buffering=0) as stream:
         while True:
             try:
-                request=read(stream);seq+=1;need(type(request.get('seq')) is int and request['seq']==seq,'broker-sequence');op=request.get('op');need(type(op) is str and op in ('keys','apply','readback','delete_exact','absent_exact','finish'),'broker-operation')
+                request=read(stream);seq+=1;need(type(request.get('seq')) is int and request['seq']==seq,'broker-sequence');op=request.get('op');need(type(op) is str and op in ('preflight','prepare_stores','keys','apply','readback','delete_exact','absent_exact','finish'),'broker-operation')
                 identity=request.get('identity');needs_identity=op in ('delete_exact','absent_exact');need(set(request)==({'seq','op','identity'} if needs_identity else {'seq','op'}) and (not needs_identity or type(identity) is str and HEX.fullmatch(identity)),'broker-request-shape')
                 if op=='finish':write(stream,{'seq':seq,'ok':True,'result':True});return
                 # Explicit immutable dispatch map. No getattr or caller argv.
-                if op=='keys':result=transport.keys()
+                if op=='preflight':result=transport.preflight()
+                elif op=='prepare_stores':result=transport.prepare_stores()
+                elif op=='keys':result=transport.keys()
                 elif op=='apply':result=transport.apply()
                 elif op=='readback':result=transport.readback()
                 elif op=='delete_exact':transport.delete_exact(identity);result=True
                 else:result=transport.absent_exact(identity)
-                need((type(result) is str and HEX.fullmatch(result)) if op in ('keys','apply','readback') else type(result) is bool,'broker-result-shape');write(stream,{'seq':seq,'ok':True,'result':result})
+                need((type(result) is str and HEX.fullmatch(result)) if op in ('preflight','keys','apply','readback') else type(result) is bool,'broker-result-shape');write(stream,{'seq':seq,'ok':True,'result':result})
             except Exception:
                 # No raw exception or root command output crosses boundary.
                 try:write(stream,{'seq':seq,'ok':False,'result':'root-transport-refused'})
@@ -45,8 +47,10 @@ class Client:
         need(not self.failed,'broker-sticky-refusal');self.seq+=1;q={'seq':self.seq,'op':op}
         if identity is not None:q['identity']=identity
         try:
-            write(self.stream,q);r=read(self.stream);need(set(r)=={'seq','ok','result'} and type(r['seq']) is int and r['seq']==self.seq and r['ok'] is True,'broker-root-refused');v=r['result'];need((type(v) is str and HEX.fullmatch(v)) if op in ('keys','apply','readback') else type(v) is bool,'broker-result-shape');return v
+            write(self.stream,q);r=read(self.stream);need(set(r)=={'seq','ok','result'} and type(r['seq']) is int and r['seq']==self.seq and r['ok'] is True,'broker-root-refused');v=r['result'];need((type(v) is str and HEX.fullmatch(v)) if op in ('preflight','keys','apply','readback') else type(v) is bool,'broker-result-shape');return v
         except Exception:self.failed=True;raise
+    def preflight(self):return self._call('preflight')
+    def prepare_stores(self):return self._call('prepare_stores')
     def keys(self):return self._call('keys')
     def apply(self):return self._call('apply')
     def readback(self):return self._call('readback')
