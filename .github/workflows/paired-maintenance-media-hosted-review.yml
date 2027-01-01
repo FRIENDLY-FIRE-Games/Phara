@@ -23,12 +23,12 @@ jobs:
           test "$(docker context show)" = default
           test "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
           test -z "$(docker ps -q)"
-          product=88cec9ca17c7a6df233dae590c79fc81a667f306debd2b5fef323f1355470f09
+          product=a45ecfd91f709314e8666c68af86fa4a09d30db72842b21e86b50337db6dea12
           git merge-base --is-ancestor "$product" HEAD
-          test "$(git rev-parse "$product^{tree}")" = d91bfb0845d7e6904bb710e65b95258929103507d63d42e05a6b38200a332a34
+          test "$(git rev-parse "$product^{tree}")" = 28d453bf1065cf4f6f26328015bf331dff01b9bf1eafa46490e8aa71c47be968
           test "$(git diff --name-only "$product" HEAD)" = .github/workflows/paired-maintenance-media-hosted-review.yml
           test -z "$(git status --porcelain --untracked-files=all)"
-          printf '%s\n' 'd2ec5375c56e3175d4c9fd4c05ebf4c9a33dbc5f16e81b48a88eb73646eb2118  deploy/load/schema-paired-normal-m072-review/source.maintenance.sha256' 'e485be07710387fa5e2b69c1ad95851baa7e813c411ba43ffeb164037c2549b0  deploy/load/schema-paired-normal-m072-review/source.integrated-media.sha256' 'a917de210990c1be083b05432745d5744c80d2dc2ee6eecd5d3cce4cb2906cae  deploy/load/messenger-ordinary-media-browser.mjs' 'abb4a0ce18b18203a9d63555816471ca1d5b17c7e55ff7c7332f68412453ee56  deploy/load/messenger-media-peer.mjs' 'd64f70b54f888d45f8cb042e7255f240a7672b7d42d9f257f63aec5f37bb49ff  deploy/load/messenger-ordinary-sfu-image.py' | sha256sum --strict -c
+          printf '%s\n' 'd2ec5375c56e3175d4c9fd4c05ebf4c9a33dbc5f16e81b48a88eb73646eb2118  deploy/load/schema-paired-normal-m072-review/source.maintenance.sha256' '81cfa3cf301123e3c72f410698fb2f306467632df4b82115f32e92a9462ba411  deploy/load/schema-paired-normal-m072-review/source.integrated-media.sha256' 'a917de210990c1be083b05432745d5744c80d2dc2ee6eecd5d3cce4cb2906cae  deploy/load/messenger-ordinary-media-browser.mjs' 'abb4a0ce18b18203a9d63555816471ca1d5b17c7e55ff7c7332f68412453ee56  deploy/load/messenger-media-peer.mjs' 'd64f70b54f888d45f8cb042e7255f240a7672b7d42d9f257f63aec5f37bb49ff  deploy/load/messenger-ordinary-sfu-image.py' | sha256sum --strict -c
           node -e 'const p=require("./web/package-lock.json");if(p.packages["node_modules/livekit-client"].version!=="2.26.3")process.exit(1);const q=require("./deploy/load/package-lock.json");if(q.packages["node_modules/playwright-core"].version!=="1.65.2")process.exit(1)'
       - name: Existing guarded marker conversion and integrity fault tests
         run: |
@@ -38,6 +38,7 @@ jobs:
           python3 -B deploy/schema-guards/test-paired-73-13-backup-controller.py
           python3 -B deploy/schema-guards/test-paired-73-13-ingress.py
           python3 -B deploy/schema-guards/test-paired-73-13-maintenance-render.py
+          python3 -B deploy/load/schema-paired-normal-m072-review/maintenance-media-anchor-test.py
           python3 -B deploy/load/messenger-ordinary-sfu-image-test.py
           node --test deploy/load/messenger-media-diagnostics.test.mjs deploy/load/messenger-media-ice-policy.test.mjs
       - name: Install only locked synthetic browser dependencies
