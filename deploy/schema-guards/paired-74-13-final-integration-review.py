@@ -3,7 +3,7 @@ No CLI, root capability, marker mutation, migration, service operation or
 production admission. The controller copies are staged review bytes only.
 """
 import hashlib,json,pathlib,re,ast
-HEX=re.compile('[a-f0-9]{64}');MANIFEST_SHA='0c0839f8356ed84937e674d8ddf500f2674ca80909e337c8b21e734805936b93';OLD={'workspace':72,'messenger':11};PARTIAL={'workspace':74,'messenger':11};TARGET={'workspace':74,'messenger':13};FINAL_OFFICIAL_REHEARSAL_SHA256=None;FINAL_ROOT_CONTROLLER_REHEARSAL_SHA256=None;FINAL_ROOT_CAPABILITY_SHA256=None
+HEX=re.compile('[a-f0-9]{64}');MANIFEST_SHA='0c0839f8356ed84937e674d8ddf500f2674ca80909e337c8b21e734805936b93';OLD={'workspace':72,'messenger':11};PARTIAL={'workspace':74,'messenger':11};TARGET={'workspace':74,'messenger':13};FINAL_OFFICIAL_REHEARSAL_SHA256='67c9e4621a4bbe4ea39f20a927e9197d5af3f55ab2f68125899cd6ce195ed40a';FINAL_RECEIPT_TRANSPORT_SHA256='0bf12a4ada1e2ae1599c8a59fad38791bdd18caa2d8cde27a7159cb344480b66';FINAL_ROOT_CONTROLLER_REHEARSAL_SHA256=None;FINAL_ROOT_CAPABILITY_SHA256=None
 FILES={'deploy/release-schema-gate.py','deploy/presence-private-managed-transition.py','deploy/voice-regular-managed-executor.py','deploy/messenger-vps.sh'}
 class Refused(ValueError):pass
 def need(ok,r):
@@ -34,3 +34,13 @@ def exact_phase_plan(m):
 
 def production_admission(*unused):
  need(all(valid(x) for x in (FINAL_OFFICIAL_REHEARSAL_SHA256,FINAL_ROOT_CONTROLLER_REHEARSAL_SHA256,FINAL_ROOT_CAPABILITY_SHA256)),'production-admission-closed');raise Refused('actual-operator-admission-not-implemented')
+
+# Separately witnessed actual isolated receipts. Exact scope, not a live/host
+# acceptance. The source manifest stays immutable and closed; these external
+# evidence pins are deliberately distinct from root capability/admission.
+OFFICIAL_FIXTURE={'runId':53157551642,'attempt':1,'jobId':164610487925,'ciSourceSHA256':'2d109e71b2319f12e4cd9911e8b2a0d8557e78c3561fc4097427d19ba2539818','terminalSHA256':FINAL_OFFICIAL_REHEARSAL_SHA256,'terminalBytes':1215}
+TRANSPORT_FIXTURE={'runId':53158569908,'attempt':1,'jobId':164613667965,'ciSourceSHA256':'5dbfd11ed5ab357943639fa6f48434359dd5b18be398a1d4000d04b2d6931ae7','terminalSHA256':FINAL_RECEIPT_TRANSPORT_SHA256,'terminalLines':10,'receiptAdapterSHA256':'f075bb7d6a867146293646635fb9d86e628c4abcbaf033b228e26ab56a09c92f'}
+def official_fixture_receipt(raw,m):
+ need(type(raw)is bytes and len(raw)==OFFICIAL_FIXTURE['terminalBytes'] and sha(raw)==FINAL_OFFICIAL_REHEARSAL_SHA256,'exact-final-official-fixture-bytes');r=json.loads(raw,object_pairs_hook=unique);need(r['fixtureOnly'] is True and r['officialSource']==m['targetRelease'] and r['officialApp']==m['targetImages']['app']['configID'] and r['officialBackup']==m['targetImages']['backup']['configID'] and r['schema']==TARGET and r['sameIngressIdentityAndKeys'] is True and r['oldPairSHA256']!=r['targetPairSHA256'] and r['oldRestoreSHA256']!=r['targetRestoreSHA256'],'official-fixture-scope');return {'evidence':OFFICIAL_FIXTURE,'result':r,'controllerAccepted':False,'productionAdmission':False}
+def transport_fixture_receipt(raw,m):
+ need(type(raw)is bytes and sha(raw)==FINAL_RECEIPT_TRANSPORT_SHA256 and len(raw.splitlines())==TRANSPORT_FIXTURE['terminalLines'] and m['targetHelperFileSHA256']['schema-backup-receipt.py']==TRANSPORT_FIXTURE['receiptAdapterSHA256'],'exact-final-transport-fixture-bytes');return {'evidence':TRANSPORT_FIXTURE,'controllerAccepted':False,'productionAdmission':False}
