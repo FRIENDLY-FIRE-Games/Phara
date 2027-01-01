@@ -141,5 +141,7 @@ func FixedMessenger(t *testing.T, ctx context.Context, admin *pgxpool.Pool, cfg 
 	}
 	t.Setenv("PHARA_MESSENGER_M010_APPROVAL", "548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec")
 	t.Setenv("PHARA_MESSENGER_M011_APPROVAL", "7ec3c13c692eea579dc85d47ed715b7b79893502ced8cbfde7efe5c1ee640882")
+	t.Setenv("PHARA_MESSENGER_M012_APPROVAL", "3ed7f0cb1394091b119568eeb7d6512fd94fc56a6960c55b3c2e325e7e714f85")
+	t.Setenv("PHARA_MESSENGER_M013_APPROVAL", "247bf7cf436f70b45f22f029f5a27ae59af1c4e3c0222213aefc6070ada714dd")
 	return db, cleanup
 }

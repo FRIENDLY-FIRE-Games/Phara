@@ -1,0 +1,130 @@
+package messenger
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"phara/internal/platform"
+	"phara/internal/schema11"
+	"phara/internal/schema13"
+	"phara/internal/schema72"
+	"phara/internal/schema73"
+	"phara/internal/testfixture"
+)
+
+func TestDiscussionReviewOrdinaryRouteAbsent(t *testing.T) {
+	s := Server{}
+	for _, route := range []struct{method,path string}{
+		{http.MethodGet,"/api/messenger/v1/discussions?unread=0&offset=0"},
+		{http.MethodPut,"/api/messenger/v1/channels/10000000-0000-4000-8000-000000000001/threads/10000000-0000-4000-8000-000000000002/follow"},
+	} {
+		w:=httptest.NewRecorder()
+		s.Handler().ServeHTTP(w,httptest.NewRequest(route.method,route.path,nil))
+		if w.Code!=http.StatusNotFound{t.Fatalf("ordinary discussion route enabled: %s %d",route.path,w.Code)}
+	}
+}
+
+func TestDiscussionReviewFollowReceiptsAndMembershipPostgres(t *testing.T) {
+	dsn:=os.Getenv("PHARA_TEST_MESSENGER_DATABASE_URL")
+	if dsn==""{t.Skip("requires disposable local messenger fixture")}
+	cfg,err:=pgxpool.ParseConfig(dsn)
+	if err!=nil||cfg.ConnConfig.Host!="127.0.0.1"||cfg.ConnConfig.Database!="phara_messenger_fixture"{t.Fatal("expected disposable loopback messenger fixture")}
+	ctx,cancel:=context.WithTimeout(t.Context(),30*time.Second);defer cancel()
+	admin,err:=pgxpool.NewWithConfig(ctx,cfg);if err!=nil{t.Fatal(err)};defer admin.Close()
+	db,cleanup:=testfixture.FixedMessenger(t,ctx,admin,cfg,"discussionreview");defer cleanup()
+	store:=Store{DB:db,Scope:platform.RandomID()}
+	// Explicit synthetic migration admission only after FixedMessenger's exact
+	// local loopback cluster, roles and nonce checks. Historical target remains private.
+	t.Setenv("PHARA_MESSENGER_M010_APPROVAL",schema72.MessengerPin)
+	t.Setenv("PHARA_MESSENGER_M011_APPROVAL",schema11.CatalogPin)
+	t.Setenv("PHARA_MESSENGER_M012_APPROVAL",schema73.MessengerPin)
+	if err=store.migrate(ctx,schema73.MessengerVersion);err!=nil{t.Fatal(err)}
+	if err=schema73.CheckMessenger(ctx,db,store.Scope);err!=nil{t.Fatal("exact M012 predecessor",err)}
+	if store.Ready(ctx)==nil{t.Fatal("current readiness admitted M012")}
+	var absent bool
+	if err=db.QueryRow(ctx,`SELECT to_regclass('messenger_discussion_follows') IS NULL AND (SELECT max(version) FROM messenger_schema_migrations)=12`).Scan(&absent);err!=nil||!absent{t.Fatal("historical migration added discussions storage",err)}
+	if e:=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{return schema13.MigrateTx(ctx,tx,store.Scope,"")});e==nil{t.Fatal("unapproved M013 accepted")}
+	// M013 may not borrow older approvals; the current ordinary registry must
+	// refuse wrong pins and preserve the exact M012 ledger and catalogue.
+	t.Setenv("PHARA_MESSENGER_M012_APPROVAL","")
+	for _,bad:=range []string{"","true",schema73.MessengerPin,schema73.OwnerPin}{
+		t.Setenv("PHARA_MESSENGER_M013_APPROVAL",bad)
+		if store.Migrate(ctx)==nil{t.Fatal("unapproved ordinary M013 admitted")}
+		if e:=schema73.CheckMessenger(ctx,db,store.Scope);e!=nil{t.Fatal("refusal mutated M012",e)}
+	}
+	t.Setenv("PHARA_MESSENGER_M013_APPROVAL",schema13.CatalogPin)
+	if err=store.Migrate(ctx);err!=nil{t.Fatal("actual ordinary 12 -> 13 migration",err)}
+	t.Setenv("PHARA_MESSENGER_M013_APPROVAL","")
+	if err=store.Migrate(ctx);err!=nil{t.Fatal("current idempotent rerun unexpectedly requires approval",err)}
+	if store.discussionsReview{t.Fatal("migration automatically enabled discussions")}
+	var measured schema13.Measurement
+	if err=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{
+		var e error;measured,e=schema13.MeasureSuccessorTx(ctx,tx,store.Scope);return e
+	});err!=nil{t.Fatal("actual M013 measurement",err)}
+	t.Logf("MESSENGER_FULL_13=%s PREDECESSOR=%s QUIET=%s",measured.Successor,measured.Predecessor,measured.Quiet)
+	if err=store.Ready(ctx);err!=nil{t.Fatal("ordinary M013 readiness refused",err)}
+	if (Store{DB:db,Scope:platform.RandomID()}).Ready(ctx)==nil{t.Fatal("foreign ordinary M013 admitted")}
+	if err=schema73.CheckMessenger(ctx,db,store.Scope);err==nil{t.Fatal("older exact M012 guard accepted M013")}
+	if e:=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{_,e:=schema13.MeasureSuccessorTx(ctx,tx,platform.RandomID());return e});e==nil{t.Fatal("wrong M013 scope accepted")}
+	if err=schema13.Check(ctx,db,store.Scope);err!=nil{t.Fatal("exact reviewed M013 admission",err)}
+	for _,bad:=range []string{
+		"GRANT SELECT ON public.messenger_discussion_follows TO PUBLIC",
+		"ALTER TABLE public.messenger_quiet_prospective_policy_fences ADD COLUMN unexpected integer",
+		"ALTER TABLE public.messenger_discussion_follows ADD COLUMN unexpected integer",
+	}{
+		tx,e:=db.Begin(ctx);if e!=nil{t.Fatal(e)}
+		if _,e=tx.Exec(ctx,bad);e!=nil{tx.Rollback(ctx);t.Fatal("synthetic tamper",e)}
+		got,e:=schema13.MeasureSuccessorTx(ctx,tx,store.Scope)
+		if e==nil&&got.Successor==measured.Successor{tx.Rollback(ctx);t.Fatal("tampered M013 catalogue or ACL kept measured digest")}
+		if store.ready(ctx,tx)==nil{tx.Rollback(ctx);t.Fatal("tampered M013 admitted")}
+		if e=tx.Rollback(ctx);e!=nil{t.Fatal(e)}
+	}
+	store.discussionsReview=true
+	room,err:=store.CreateChannel(ctx,1,channelInput{Kind:"text",Visibility:"private",Name:"Discussion fixture"});if err!=nil{t.Fatal(err)}
+	for _,account:=range []int64{2,3}{if err=store.ChangeMember(ctx,1,room.ID,account,true);err!=nil{t.Fatal(err)}}
+	capFor:=func(account int64)platform.Capability{return platform.Capability{ServerScope:store.Scope,Subject:account,SessionID:platform.RandomID(),SessionEpoch:1,ExpiresAt:time.Now().Add(time.Hour).Unix(),Permissions:[]string{"messenger:access"}}}
+	owner,member,other,outsider:=capFor(1),capFor(2),capFor(3),capFor(99)
+	identity:=channelFilesCheck(func(context.Context,string)(bool,error){return true,nil})
+	input:=func(root string)MessageInput{return MessageInput{ClientMessageID:platform.RandomID(),SchemaVersion:1,ThreadRootID:root,Body:[]byte(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"fixture"}]}]}`)}}
+	send:=func(cap platform.Capability,in MessageInput)Message{t.Helper();result,e:=store.SendMessage(ctx,cap,"fixture",room.ID,in,nil,identity);if e!=nil{t.Fatal("send",e)};return result.Message}
+	root:=send(owner,input(""))
+	if err=store.setDiscussionFollow(ctx,owner,room.ID,root.ID,true);err!=nil{t.Fatal(err)}
+	firstInput:=input(root.ID)
+	first:=send(member,firstInput)
+	second:=send(other,input(root.ID))
+	check:=func(cap platform.Capability,unreadOnly bool,wantRows,wantUnread int){t.Helper();page,e:=store.discussionPage(ctx,cap,unreadOnly,0);if e!=nil||len(page.Rows)!=wantRows{t.Fatal("discussion list",page,e)};if wantRows>0&&(page.Rows[0].RootID!=root.ID||page.Rows[0].Unread!=int64(wantUnread)){t.Fatal("discussion row",page.Rows[0])}}
+	check(owner,false,1,2);check(member,false,1,1);check(other,false,1,1);check(outsider,false,0,0)
+	if err=store.setDiscussionFollow(ctx,outsider,room.ID,root.ID,true);err==nil{t.Fatal("outsider followed private root")}
+	if err=store.setDiscussionFollow(ctx,member,room.ID,first.ID,true);err==nil{t.Fatal("reply accepted as root")}
+	if err=store.setDiscussionFollow(ctx,member,room.ID,root.ID,false);err!=nil{t.Fatal(err)}
+	retry:=send(member,firstInput);if retry.ID!=first.ID{t.Fatal("retry changed message")}
+	check(member,false,0,0)
+	if err=store.setDiscussionFollow(ctx,member,room.ID,root.ID,true);err!=nil{t.Fatal(err)}
+	contexts,e:=store.MessageContexts(ctx,member.Subject,room.ID,[]string{root.ID})
+	if e!=nil||len(contexts)!=1||contexts[0].ThreadFollowed==nil||!*contexts[0].ThreadFollowed{t.Fatal("context follow state",contexts,e)}
+	var membership int64
+	if err=db.QueryRow(ctx,`SELECT id FROM messenger_channel_members WHERE channel_id=$1::uuid AND account_id=1 AND left_at IS NULL`,room.ID).Scan(&membership);err!=nil{t.Fatal(err)}
+	key:=bytes.Repeat([]byte{7},32)
+	proof:=ReceiptProof{MessageID:second.ID,Token:receiptToken(key,owner,membership,room.ID,second.ID,second.Seq)}
+	if _,e=store.RecordReceipts(ctx,owner,key,room.ID,[]ReceiptProof{proof},true);e!=nil{t.Fatal(e)}
+	check(owner,true,1,1)
+	if _,e=db.Exec(ctx,`INSERT INTO messenger_message_hides(message_id,account_id) VALUES($1::uuid,1)`,first.ID);e!=nil{t.Fatal(e)}
+	check(owner,true,0,0)
+	check(owner,false,1,0)
+	if e=store.ChangeMember(ctx,1,room.ID,2,false);e!=nil{t.Fatal(e)}
+	check(member,false,0,0)
+	if e=store.ChangeMember(ctx,1,room.ID,2,true);e!=nil{t.Fatal(e)}
+	check(member,false,0,0)
+	if _,e=db.Exec(ctx,`UPDATE messenger_messages SET deleted_at=clock_timestamp(),deleted_by=1 WHERE id=$1::uuid`,root.ID);e!=nil{t.Fatal(e)}
+	page,e:=store.discussionPage(ctx,owner,false,0)
+	if e!=nil||len(page.Rows)!=1||!page.Rows[0].RootDeleted||page.Rows[0].AuthorID!=0||page.Rows[0].RootAt!=nil||page.Rows[0].Text!=""{t.Fatal("deleted root leaked identity/body",page,e)}
+	if _,e=db.Exec(ctx,`INSERT INTO messenger_message_hides(message_id,account_id) VALUES($1::uuid,1)`,root.ID);e!=nil{t.Fatal(e)}
+	check(owner,false,0,0)
+}

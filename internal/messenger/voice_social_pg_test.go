@@ -215,7 +215,7 @@ func TestM007VoiceSocialHTTPAndWebSocket(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if e = conn.WriteJSON(voiceSocialSubscribe{"subscribe", 1, a.view.ID, a.client, a.cap.Subject}); e != nil {
+		if e = conn.WriteJSON(voiceSocialSubscribe{Type:"subscribe",Version:1,SessionID:a.view.ID,ClientID:a.client,AccountID:a.cap.Subject}); e != nil {
 			t.Fatal(e)
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))

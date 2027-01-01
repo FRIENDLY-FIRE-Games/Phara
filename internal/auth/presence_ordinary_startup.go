@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"phara/internal/platform"
 	"phara/internal/presence"
-	"phara/internal/schema72"
+	"phara/internal/schema73"
 )
 
 type presenceReviewCapability struct {
@@ -41,7 +41,7 @@ func (s *Service) ConfigureOrdinaryPresence(parent context.Context, flag string)
 	}
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
-	if err := schema72.CheckOwner(ctx, s.db); err != nil {
+	if err := schema73.CheckOwner(ctx, s.db); err != nil {
 		return errOrdinaryPresenceStartup
 	}
 	var min, max, count, distinct int

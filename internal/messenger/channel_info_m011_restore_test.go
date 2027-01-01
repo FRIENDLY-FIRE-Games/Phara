@@ -96,23 +96,26 @@ func TestChannelInfoM011RegisteredRestorePostgres(t *testing.T) {
 	x(db, `INSERT INTO messenger_draft_quiet_fence_nonces VALUES('fixture',$1,$2,decode(repeat('11',32),'hex'),clock_timestamp()+interval '1 hour')`, nonce, event)
 	x(db, `INSERT INTO messenger_draft_quiet_receiver_leases VALUES($1,$2,7,$3,1,$4,clock_timestamp()+interval '1 hour',1,0,'active')`, platform.RandomID(), platform.RandomID(), platform.RandomID(), lease)
 	t.Setenv("PHARA_MESSENGER_M011_APPROVAL", "")
-	if s.Migrate(ctx) == nil {
+	if s.migrate(ctx, schema11.MessengerVersion) == nil {
 		t.Fatal("unapproved migration admitted")
 	}
 	check(db, `SELECT (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations)=ARRAY(SELECT generate_series(1,10)) AND to_regclass('public.messenger_channel_personal_preferences') IS NULL AND to_regclass('public.messenger_channel_info_metadata') IS NULL AND EXISTS(SELECT 1 FROM messenger_channels WHERE id=$1 AND name='Synthetic original')`, channel)
 	t.Setenv("PHARA_MESSENGER_M011_APPROVAL", schema11.CatalogPin)
-	if e = s.Migrate(ctx); e != nil {
+	if e = s.migrate(ctx, schema11.MessengerVersion); e != nil {
 		t.Fatal("actual registered migration", e)
 	}
 	t.Setenv("PHARA_MESSENGER_M011_APPROVAL", "")
-	if e = s.Migrate(ctx); e != nil {
+	if e = s.migrate(ctx, schema11.MessengerVersion); e != nil {
 		t.Fatal("actual idempotent admission", e)
 	}
 	if schema72.CheckMessenger(ctx, db, scope) == nil {
 		t.Fatal("old admission accepted M011")
 	}
-	if e = s.Ready(ctx); e != nil {
-		t.Fatal("actual ready", e)
+		if e = schema11.Check(ctx, db, scope); e != nil {
+		t.Fatal("exact historical ready", e)
+	}
+	if e = s.Ready(ctx); e == nil {
+		t.Fatal("ordinary readiness admitted historical M011")
 	}
 	if schema11.Check(ctx, db, platform.RandomID()) == nil {
 		t.Fatal("foreign scope admitted")
@@ -195,7 +198,7 @@ func TestChannelInfoM011RegisteredRestorePostgres(t *testing.T) {
 	check(target, `SELECT EXISTS(SELECT 1 FROM messenger_channel_info_metadata WHERE channel_id=$1 AND version=4 AND header='Synthetic header' AND handle='synthetic_handle' AND public_handle='synthetic_handle') AND EXISTS(SELECT 1 FROM messenger_channel_personal_preferences p JOIN messenger_channel_members m ON m.id=p.membership_id WHERE m.channel_id=$1 AND m.account_id=7 AND p.version=3 AND p.favorite AND NOT p.mute_requested) AND EXISTS(SELECT 1 FROM messenger_channels WHERE id=$1 AND name='Synthetic original' AND description='Synthetic purpose') AND EXISTS(SELECT 1 FROM messenger_draft_quiet_fence_context WHERE server_scope=$2 AND incarnation<>$3 AND phase='unknown') AND EXISTS(SELECT 1 FROM messenger_draft_quiet_fence_recipient WHERE recipient_id=7 AND phase='unknown') AND EXISTS(SELECT 1 FROM messenger_draft_quiet_fence_inbox WHERE event_id=$4 AND drain_state='unconfirmed' AND terminal_at IS NOT NULL) AND EXISTS(SELECT 1 FROM messenger_draft_quiet_fence_nonces WHERE nonce=$5 AND event_id=$4) AND EXISTS(SELECT 1 FROM messenger_draft_quiet_receiver_leases WHERE lease_id=$6 AND state='closed')`, channel, scope, epoch, event, nonce, lease)
 	restored := Store{DB: target, Scope: scope}
 	t.Setenv("PHARA_MESSENGER_M011_APPROVAL", "")
-	if e = restored.Migrate(ctx); e != nil {
+	if e = restored.migrate(ctx, schema11.MessengerVersion); e != nil {
 		t.Fatal("restored normal exact startup", e)
 	}
 	t.Log("M011 normal migration, exact ACL/catalog/foreign/future denial, old boundary refusal, independent custom dump/restore, durable rows and exact quiet retirement passed")

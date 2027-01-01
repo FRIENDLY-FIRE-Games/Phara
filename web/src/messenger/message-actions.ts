@@ -1,5 +1,6 @@
 import {renderEmoji} from "../emoji-picker.js";
 import {messageAvatar} from "./message-chrome.js";
+import {DISCUSSIONS_CAPABILITY,discussionIcon} from "./discussions.js";
 import {MessengerError} from "./api.js";
 import {channelName,personName,type Channel,type Person,type Session} from "./model.js";
 import {UUID,sequence,type Message} from "./message-model.js";
@@ -8,7 +9,7 @@ import {validAttachments,attachmentSummary,type MessageAttachment} from "./attac
 export type QuoteRange={start:number;end:number};
 export type MessageReferenceInput={kind:"reply"|"quote"|"forward";channelId:string;messageId:string;version:number;quote?:QuoteRange};
 export type SourceReference={unavailable:true}|{kind:"reply"|"quote"|"forward";messageId:string;channelId:string;channelName:string;authorId:number;version:number;text:string};
-export type MessageContext={messageId:string;reference?:SourceReference;threadCount:number;threadLastAt?:string;threadParticipantIds?:number[]};
+export type MessageContext={messageId:string;reference?:SourceReference;threadCount:number;threadLastAt?:string;threadParticipantIds?:number[];threadFollowed?:boolean};
 export type ActionMessage=Message & {threadRootId?:string};
 type Pin={id:string;channelId:string;plainText:string;pinnedAt:string;attachments?:MessageAttachment[]};
 type Mutation="pin"|"hide"|"delete";
@@ -25,7 +26,7 @@ export type MessageActionOptions={
   onThread:(rootId:string)=>void;
   onJump:(channelId:string,messageId:string)=>void;
   onMutation:(ids:string[],action:Mutation)=>void;
-  onContextInvalidated?:()=>void;
+  onContextInvalidated?:()=>void;onDiscussionChanged?:()=>void;
   onVisiblePinCount?:(receipt:VisiblePinCount|undefined)=>void;
   onReaction?:(message:ActionMessage,anchor:HTMLElement)=>void;
   canReact?:(message:ActionMessage)=>boolean;recentReactions?:()=>Promise<string[]>;onQuickReaction?:(message:ActionMessage,value:string)=>void;mountDetails?:(message:ActionMessage,host:HTMLDetailsElement)=>()=>void;
@@ -46,7 +47,7 @@ export function normalizeContext(raw:unknown,requested:ReadonlySet<string>):Mess
  if(!raw||typeof raw!=="object")return;
  const value=raw as Record<string,unknown>;
  if(!id(value.messageId)||!requested.has(value.messageId)||!sequence(value.threadCount))return;
- const context:MessageContext={messageId:value.messageId,threadCount:value.threadCount};
+ const context:MessageContext={messageId:value.messageId,threadCount:value.threadCount};if(typeof value.threadFollowed==='boolean')context.threadFollowed=value.threadFollowed;
  if(context.threadCount>0&&typeof value.threadLastAt==="string"&&Number.isFinite(Date.parse(value.threadLastAt)))context.threadLastAt=value.threadLastAt;
  if(context.threadCount>0&&Array.isArray(value.threadParticipantIds)&&value.threadParticipantIds.length<=Math.min(3,context.threadCount)&&value.threadParticipantIds.every(x=>sequence(x,1))&&new Set(value.threadParticipantIds).size===value.threadParticipantIds.length)context.threadParticipantIds=[...value.threadParticipantIds];
  if(value.reference!==undefined){
@@ -87,14 +88,14 @@ export function setupMessageActions(options:MessageActionOptions){
  let fetchAbort:AbortController|undefined,pinAbort:AbortController|undefined,mutationAbort=new AbortController(),timer=0,pins:Pin[]=[],pinsLoaded=false,pinsBusy=false;
  let menuCleanup:(()=>void)|undefined,activeSlot:RowSlot|undefined;let menu:HTMLElement|undefined,menuAnchor:HTMLElement|undefined,dialog:HTMLDialogElement|undefined,dialogAnchor:HTMLElement|undefined;
  let pinPanel:PinPanelEntry|undefined;
- const rows=new Set<RowSlot>();const mutating=new Set<string>();
+ const rows=new Set<RowSlot>();const mutating=new Set<string>(),following=new Set<string>();
  const channel=()=>options.channel()&&options.channel()!.member?options.channel():undefined;
  const key=()=>{const c=channel(),s=options.session();return c&&s&&id(c.id)&&id(s.serverScope)&&sequence(s.accountId,1)?s.serverScope+":"+s.accountId+":"+c.id:"";};
  const live=(g:number)=>g===generation&&scope!==""&&scope===key();
  function closeMenu(restore=false){const anchor=menuAnchor;menuCleanup?.();menuCleanup=undefined;menu?.remove();menu=undefined;menuAnchor=undefined;activeSlot=undefined;anchor?.setAttribute("aria-expanded","false");if(restore&&anchor?.isConnected)anchor.focus();}
  function closeDialog(restore=false){const anchor=dialogAnchor,d=dialog;dialog=undefined;dialogAnchor=undefined;if(d){if(d.open)d.close();d.remove();}if(restore&&anchor?.isConnected)anchor.focus();}
  function clearFetch(){fetchGeneration++;window.clearTimeout(timer);timer=0;fetchAbort?.abort();fetchAbort=undefined;pinAbort?.abort();pinAbort=undefined;pinsBusy=false;contexts.clear();pins=[];pinsLoaded=false;paintRows();paintPins();}
- function clear(){closePinPanel();generation++;scope="";connected=false;visible=[];rev=undefined;closeMenu();closeDialog();clearFetch();mutationAbort.abort();mutationAbort=new AbortController();mutating.clear();rows.clear();options.onContextInvalidated?.();}
+ function clear(){closePinPanel();generation++;scope="";connected=false;visible=[];rev=undefined;closeMenu();closeDialog();clearFetch();mutationAbort.abort();mutationAbort=new AbortController();mutating.clear();following.clear();rows.clear();options.onContextInvalidated?.();}
  function ensure(){const next=key();if(next!==scope){clear();scope=next;}return !!scope;}
  function failure(e:unknown){if(e instanceof MessengerError&&e.status===401&&options.onError(e))return;options.note(e instanceof MessengerError&&[403,404].includes(e.status)?"Сообщение или действие недоступно.":e instanceof MessengerError&&e.status===409?"Сообщение изменилось. Обновите список.":"Не удалось выполнить действие. Попробуйте ещё раз.");}
  function paintReference(slot:RowSlot){
@@ -118,9 +119,17 @@ export function setupMessageActions(options:MessageActionOptions){
    const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("fill","none");icon.setAttribute("stroke","currentColor");icon.setAttribute("stroke-width","1.7");icon.setAttribute("stroke-linecap","round");icon.setAttribute("stroke-linejoin","round");icon.setAttribute("aria-hidden","true");const path=document.createElementNS("http://www.w3.org/2000/svg","path");path.setAttribute("d","M9 10V4L3 11l6 7v-6h5a6 6 0 0 1 6 6");icon.append(path);
    const label="Обсуждение ("+count+")";button.setAttribute("aria-label",label);button.append(avatars,icon,document.createTextNode(label));if(c.threadLastAt){const last="Последнее сообщение: "+new Date(c.threadLastAt).toLocaleString("ru-RU");button.title=last;button.setAttribute("aria-description",last);}
    slot.thread.append(button);
+   if(typeof c.threadFollowed==='boolean'&&options.session()?.capabilities.includes(DISCUSSIONS_CAPABILITY)){const follow=btn('',()=>void changeDiscussionFollow(slot,c,follow),'messenger-thread-follow');follow.append(discussionIcon(),document.createTextNode(c.threadFollowed?'Отслеживается':'Отслеживать'));follow.setAttribute('aria-pressed',String(c.threadFollowed));follow.disabled=following.has(slot.message.id);slot.thread.append(follow);}
   }
  }
  function paintRows(){for(const slot of rows)paintReference(slot);}
+ async function changeDiscussionFollow(slot:RowSlot,current:MessageContext,anchor:HTMLButtonElement){
+  const c=channel(),root=slot.message.id;if(!c||!ensure()||!connected||slot.message.threadRootId||typeof current.threadFollowed!=="boolean"||contexts.get(root)!==current||following.has(root)||!options.session()?.capabilities.includes(DISCUSSIONS_CAPABILITY))return;
+  const g=generation,desired=!current.threadFollowed,restoreFocus=document.activeElement===anchor;following.add(root);anchor.disabled=true;
+  try{const response=await options.request<{followed:boolean}>(`/channels/${c.id}/threads/${root}/follow`,desired?"PUT":"DELETE",undefined,mutationAbort.signal);if(!live(g)||!connected)return;if(response?.followed!==desired)throw Error("discussion-follow");options.onDiscussionChanged?.();if(contexts.get(root)===current){fetchGeneration++;fetchAbort?.abort();fetchAbort=undefined;contexts.set(root,{...current,threadFollowed:desired});paintRows();stashRefresh();}else refreshContext([root]);}
+  catch(e){if(live(g)){failure(e);refreshContext([root]);}}
+  finally{if(live(g)){following.delete(root);for(const r of rows)if(r.message.id===root){r.painted=undefined;paintReference(r);}if(restoreFocus&&slot.row.isConnected)slot.thread.querySelector<HTMLButtonElement>('.messenger-thread-follow')?.focus({preventScroll:true});}}
+ }
  function closePinPanel(entry=pinPanel){if(!entry||pinPanel!==entry)return;pinPanel=undefined;entry.host.replaceChildren();}
  function paintPinPanel(){
    const entry=pinPanel;if(!entry)return;if(!entry.current()||!entry.host.isConnected){closePinPanel(entry);return;}

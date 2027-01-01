@@ -44,14 +44,14 @@ export type TimerPort={now:()=>number;set:(fn:()=>void,delay:number)=>unknown;cl
 /** One current overlay per participant. No replay or persisted state. Separate room/private sequences. */
 export class VoiceSocialProjection{
   private lastReaction=0;private lastRing=0;private ringIDs=new Set<string>();private active=new Map<string,{event:VoiceReaction;timer:unknown}>();
-  constructor(private readonly clock:TimerPort,private readonly changed:(participantId:string,event?:VoiceReaction)=>void,private readonly onRing:(event:VoiceRing)=>void){}
+  constructor(private readonly clock:TimerPort,private readonly changed:(participantId:string,event?:VoiceReaction)=>void,private readonly onRing:(event:VoiceRing)=>boolean|void){}
   get(participantId:string){const v=this.active.get(participantId)?.event;return v&&v.expiresAt>this.clock.now()?v:undefined;}
   resetStream(){this.lastReaction=this.lastRing=0;this.clearReactions();}
   resetScope(){this.resetStream();this.ringIDs.clear();}
-  accept(event:VoiceSocialEvent){
+  accept(event:VoiceSocialEvent,requireUIAck=false){
     const now=this.clock.now();if(event.expiresAt<=now)return false;
     if(event.type==="voice.ring"){
-      if(event.sequence<=this.lastRing||this.ringIDs.has(event.ringId))return false;this.lastRing=event.sequence;this.ringIDs.add(event.ringId);while(this.ringIDs.size>100)this.ringIDs.delete(this.ringIDs.values().next().value!);this.onRing(event);return true;
+      if(event.sequence<=this.lastRing||this.ringIDs.has(event.ringId))return false;this.lastRing=event.sequence;this.ringIDs.add(event.ringId);while(this.ringIDs.size>100)this.ringIDs.delete(this.ringIDs.values().next().value!);const accepted=this.onRing(event);return requireUIAck?accepted===true:true;
     }
     if(event.sequence<=this.lastReaction)return false;this.lastReaction=event.sequence;
     const before=this.active.get(event.participantId);if(before)this.clock.clear(before.timer);

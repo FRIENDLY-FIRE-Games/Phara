@@ -158,6 +158,7 @@ type MessageContext struct {
 	ThreadCount          int64             `json:"threadCount"`
 	ThreadLastAt         *time.Time        `json:"threadLastAt,omitempty"`
 	ThreadParticipantIDs []int64           `json:"threadParticipantIds,omitempty"`
+	ThreadFollowed       *bool             `json:"threadFollowed,omitempty"`
 }
 
 // Context snapshots are intentionally separate from persisted content and
@@ -179,10 +180,14 @@ func (s Store) MessageContexts(ctx context.Context, account int64, channel strin
 		if err != nil {
 			return err
 		}
+		followColumn := "NULL::bool"
+		if s.discussionsReview {
+			followColumn = "EXISTS(SELECT 1 FROM messenger_discussion_follows f JOIN messenger_channel_members cm ON cm.id=f.membership_id AND cm.channel_id=f.channel_id AND cm.account_id=f.account_id AND cm.left_at IS NULL WHERE f.account_id=$5 AND f.channel_id=m.channel_id AND f.root_id=m.id)"
+		}
 		rows, err := tx.Query(ctx, `SELECT m.id::text,COALESCE(ref.kind,''),COALESCE(s.id::text,''),COALESCE(s.channel_id::text,''),COALESCE(sc.name,''),COALESCE(s.author_id,0),COALESCE(s.version,0),COALESCE(s.plain_text,''),ref.quote_start,ref.quote_end,
   (SELECT count(*) FROM messenger_messages t WHERE t.channel_id=m.channel_id AND t.thread_root_id=m.id AND t.deleted_at IS NULL AND (NOT $3::boolean OR t.created_at >= $4) AND NOT EXISTS(SELECT 1 FROM messenger_message_hides h WHERE h.message_id=t.id AND h.account_id=$5)),
   (SELECT max(t.created_at) FROM messenger_messages t WHERE t.channel_id=m.channel_id AND t.thread_root_id=m.id AND t.deleted_at IS NULL AND (NOT $3::boolean OR t.created_at >= $4) AND NOT EXISTS(SELECT 1 FROM messenger_message_hides h WHERE h.message_id=t.id AND h.account_id=$5)),
-  ARRAY(SELECT t.author_id FROM messenger_messages t WHERE t.channel_id=m.channel_id AND t.thread_root_id=m.id AND t.deleted_at IS NULL AND (NOT $3::boolean OR t.created_at >= $4) AND NOT EXISTS(SELECT 1 FROM messenger_message_hides h WHERE h.message_id=t.id AND h.account_id=$5) GROUP BY t.author_id ORDER BY min(t.message_seq),t.author_id LIMIT 3)
+  ARRAY(SELECT t.author_id FROM messenger_messages t WHERE t.channel_id=m.channel_id AND t.thread_root_id=m.id AND t.deleted_at IS NULL AND (NOT $3::boolean OR t.created_at >= $4) AND NOT EXISTS(SELECT 1 FROM messenger_message_hides h WHERE h.message_id=t.id AND h.account_id=$5) GROUP BY t.author_id ORDER BY min(t.message_seq),t.author_id LIMIT 3),`+followColumn+`
   FROM messenger_messages m LEFT JOIN messenger_message_refs ref ON ref.message_id=m.id
   LEFT JOIN messenger_messages s ON s.id=ref.source_message_id AND s.deleted_at IS NULL AND s.version=ref.source_version
   AND NOT EXISTS(SELECT 1 FROM messenger_message_hides h WHERE h.message_id=s.id AND h.account_id=$5)
@@ -204,7 +209,7 @@ func (s Store) MessageContexts(ctx context.Context, account int64, channel strin
 			var item MessageContext
 			var ref MessageReference
 			var start, end *int
-			if err = rows.Scan(&item.MessageID, &ref.Kind, &ref.MessageID, &ref.ChannelID, &ref.ChannelName, &ref.AuthorID, &ref.Version, &ref.Text, &start, &end, &item.ThreadCount, &item.ThreadLastAt, &item.ThreadParticipantIDs); err != nil {
+			if err = rows.Scan(&item.MessageID, &ref.Kind, &ref.MessageID, &ref.ChannelID, &ref.ChannelName, &ref.AuthorID, &ref.Version, &ref.Text, &start, &end, &item.ThreadCount, &item.ThreadLastAt, &item.ThreadParticipantIDs, &item.ThreadFollowed); err != nil {
 				return err
 			}
 			if ref.Kind != "" {

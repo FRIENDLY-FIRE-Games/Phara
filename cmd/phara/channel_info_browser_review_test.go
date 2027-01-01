@@ -90,7 +90,7 @@ func TestChannelInfoMetadataReviewBrowserServer(t *testing.T) {
 	}
 	var scope string
 	var ledger bool
-	if e = identityDB.QueryRow(ctx, `SELECT server_scope::text,(SELECT array_agg(version ORDER BY version) FROM phara_schema_migrations)=ARRAY(SELECT generate_series(1,72)) FROM phara_platform_config WHERE singleton`).Scan(&scope, &ledger); e != nil || !ledger || !platform.ValidID(scope) {
+	if e = identityDB.QueryRow(ctx, `SELECT server_scope::text,(SELECT array_agg(version ORDER BY version) FROM phara_schema_migrations)=ARRAY(SELECT generate_series(1,73)) FROM phara_platform_config WHERE singleton`).Scan(&scope, &ledger); e != nil || !ledger || !platform.ValidID(scope) {
 		t.Fatal("exact current Workspace72", e)
 	}
 	const rolePassword = "synthetic-channel-info-fixture-role-password"
@@ -234,7 +234,7 @@ func TestChannelInfoMetadataReviewBrowserServer(t *testing.T) {
 			w.WriteHeader(409)
 			return
 		}
-		tag, e := messengerDB.Exec(r.Context(), `DELETE FROM public.messenger_schema_migrations WHERE version=11`)
+		tag, e := messengerDB.Exec(r.Context(), `DELETE FROM public.messenger_schema_migrations WHERE version=13`)
 		if e != nil || tag.RowsAffected() != 1 || store.Ready(r.Context()) == nil {
 			t.Error("exact synthetic schema-off transition failed")
 			w.WriteHeader(500)
@@ -247,7 +247,7 @@ func TestChannelInfoMetadataReviewBrowserServer(t *testing.T) {
 			w.WriteHeader(409)
 			return
 		}
-		tag, e := messengerDB.Exec(r.Context(), `INSERT INTO public.messenger_schema_migrations(version) VALUES(11)`)
+		tag, e := messengerDB.Exec(r.Context(), `INSERT INTO public.messenger_schema_migrations(version) VALUES(13)`)
 		if e != nil || tag.RowsAffected() != 1 || store.Ready(r.Context()) != nil {
 			t.Error("exact synthetic schema-on transition failed")
 			w.WriteHeader(500)

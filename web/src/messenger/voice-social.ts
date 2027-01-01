@@ -1,10 +1,11 @@
+import {createRingReceiverV2,validRingReceiverHandle} from "./voice-ring-receiver-v2.js";
 import {MessengerError} from "./api.js";
 import type {VoiceAPI} from "./voice-client.js";
 import {VoiceSocialProjection,identityKey,scopeKey,normalizePreferences,readySequence,decodeEvent,validVoiceEmoji,permitsRing,MAX_SEQUENCE,type VoiceSocialIdentity,type VoiceSocialScope,type VoiceSocialParticipant,type VoiceSocialPreferences,type VoiceReaction,type VoiceRing,type TimerPort} from "./voice-social-model.js";
 type Socket=Pick<WebSocket,"readyState"|"onopen"|"onmessage"|"onclose"|"onerror"|"send"|"close">;
 export type VoiceSocialOptions={
  api:VoiceAPI;origin:string;participants:()=>ReadonlyMap<string,VoiceSocialParticipant>;
- onReaction:(participantId:string,event?:VoiceReaction)=>void;onRing:(event:VoiceRing)=>void;
+ onReaction:(participantId:string,event?:VoiceReaction)=>void;onRing:(event:VoiceRing)=>boolean|void; receiverV2Handle?:()=>string|undefined;
  onReady?:(ready:boolean)=>void;onPreferences?:(value?:VoiceSocialPreferences)=>void;onAuthLost:()=>void;note:(message:string)=>void;
  clock?:TimerPort;socket?: (url:string)=>Socket;randomID?:()=>string;online?:()=>boolean;
 };
@@ -16,7 +17,7 @@ export class VoiceSocialClient{
  private readonly clock:TimerPort;private readonly createSocket:(url:string)=>Socket;private readonly randomID:()=>string;private readonly isOnline:()=>boolean;private readonly projection:VoiceSocialProjection;private readonly ringsPending=new Set<string>();
  constructor(private readonly options:VoiceSocialOptions){
   this.clock=options.clock??defaultClock;this.createSocket=options.socket??(url=>new WebSocket(url));this.randomID=options.randomID??(()=>crypto.randomUUID());this.isOnline=options.online??(()=>navigator.onLine);
-  this.projection=new VoiceSocialProjection(this.clock,options.onReaction,event=>{if(this.prefs?.version!==event.policyVersion){this.refreshPreferences();return;}if(permitsRing(this.prefs,event.accountId))options.onRing(event);});
+  this.projection=new VoiceSocialProjection(this.clock,options.onReaction,event=>{if(this.prefs?.version!==event.policyVersion){this.refreshPreferences();return;}if(permitsRing(this.prefs,event.accountId))return options.onRing(event);});
  }
  get ready(){return this.onlineReady;}
  currentScope(){return this.scope?{...this.scope}:undefined;}
@@ -36,17 +37,19 @@ export class VoiceSocialClient{
  syncParticipants(){this.projection.prune(this.options.participants(),this.scope);}
  private live(g:number){return g===this.generation&&!!this.scope&&sameIdentity(this.scope,this.identity);}
  private connect(){
-  const scope=this.scope;if(!scope||this.blocked||this.ws||!this.isOnline())return;this.clearTimer("reconnectTimer");const g=this.generation;let ws:Socket;
+  const scope=this.scope;if(!scope||this.blocked||this.ws||!this.isOnline())return;this.clearTimer("reconnectTimer");const g=this.generation;let ws:Socket;const handle=this.options.receiverV2Handle?.();
   try{ws=this.createSocket(socketURL(this.options.origin));this.ws=ws;}catch{this.scheduleReconnect();return;}
   this.handshakeTimer=this.clock.set(()=>{if(this.ws===ws&&!this.onlineReady){try{ws.close(4000,"timeout");}catch{this.closeSocket();this.scheduleReconnect();}}},8000);
-  ws.onopen=()=>{if(!this.live(g)||this.ws!==ws)return;try{ws.send(JSON.stringify({type:"subscribe",version:1,sessionId:scope.sessionId,clientId:scope.clientId,accountId:scope.accountId}));}catch{this.closeSocket();this.scheduleReconnect();}};
+  const receiver=validRingReceiverHandle(handle)?createRingReceiverV2(handle,()=>this.clock.now(),()=>this.options.receiverV2Handle?.(),frame=>ws.send(JSON.stringify(frame)),(raw,dispatch)=>{if(!this.live(g)||this.ws!==ws)return false;const decoded=decodeEvent(raw,scope,this.options.participants(),this.clock.now());return decoded?.type==="voice.ring"&&decoded.ringId===dispatch&&this.projection.accept(decoded,true);}):undefined;
+  ws.onopen=()=>{if(!this.live(g)||this.ws!==ws)return;try{ws.send(JSON.stringify({type:"subscribe",version:receiver?2:1,sessionId:scope.sessionId,clientId:scope.clientId,accountId:scope.accountId,...(receiver?{presenceHandle:handle}:{})}));}catch{this.closeSocket();this.scheduleReconnect();}};
   ws.onmessage=event=>{
    if(!this.live(g)||this.ws!==ws)return;let frame:unknown;try{if(typeof event.data!=="string"||event.data.length>8192)throw Error();frame=JSON.parse(event.data);}catch{try{ws.close(4000,"invalid");}catch{this.closeSocket();this.scheduleReconnect();}return;}
    if(!this.onlineReady){const next=readySequence(frame,scope);if(next===undefined){try{ws.close(4000,"invalid");}catch{this.closeSocket();this.scheduleReconnect();}return;}this.clearTimer("handshakeTimer");this.projection.resetStream();this.nextClientSequence=Math.max(this.nextClientSequence,next);this.retries=0;this.setReady(true);if(!this.preferenceAbort)void this.loadPreferences();return;}
-   const decoded=decodeEvent(frame,scope,this.options.participants(),this.clock.now());if(decoded)this.projection.accept(decoded);
+   const kind=(frame as {type?:string}|null)?.type;if(kind==="ring.receiver.challenge.v2"||kind==="ring.receiver.delivery.v2"){if(!receiver||!receiver.receive(frame)){receiver?.close();try{ws.close(4000,"invalid");}catch{this.closeSocket();this.scheduleReconnect();}}return;}
+   const decoded=decodeEvent(frame,scope,this.options.participants(),this.clock.now());if(decoded&&(!receiver||decoded.type!=="voice.ring"))this.projection.accept(decoded);
   };
   ws.onerror=()=>{if(this.ws===ws)try{ws.close();}catch{this.closeSocket();this.scheduleReconnect();}};
-  ws.onclose=event=>{if(!this.live(g)||this.ws!==ws)return;this.closeSocket();if(event.code===4003){this.blocked=true;this.options.onAuthLost();return;}if(event.code===4004||event.code===1008){this.blocked=true;return;}this.scheduleReconnect(event.code===4001?100:undefined);};
+  ws.onclose=event=>{receiver?.close();if(!this.live(g)||this.ws!==ws)return;this.closeSocket();if(event.code===4003){this.blocked=true;this.options.onAuthLost();return;}if(event.code===4004||event.code===1008){this.blocked=true;return;}this.scheduleReconnect(event.code===4001?100:undefined);};
  }
  private scheduleReconnect(delay?:number){if(this.reconnectTimer!==undefined||this.blocked||!this.scope||!this.isOnline())return;const g=this.generation;this.reconnectTimer=this.clock.set(()=>{this.reconnectTimer=undefined;if(this.live(g))this.connect();},delay??Math.min(15000,600*2**Math.min(this.retries++,5)));}
  networkOffline(){this.clearTimer("reconnectTimer");this.closeSocket();}

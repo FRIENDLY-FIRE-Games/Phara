@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"errors"
 	"github.com/jackc/pgx/v5"
+	"phara/internal/schema73"
 	"strings"
 )
 
@@ -27,8 +28,11 @@ func rankGuardForCurrentSchema(ctx context.Context, tx pgx.Tx) (string, error) {
 	if err := tx.QueryRow(ctx, `SELECT max(version) FROM public.phara_schema_migrations`).Scan(&version); err != nil {
 		return "", errors.New("rank review ledger unavailable")
 	}
-	if version != 72 {
+	if version != schema73.OwnerVersion {
 		return "", errors.New("rank review exact ledger unavailable")
+	}
+	if e := schema73.CheckOwnerTx(ctx, tx); e != nil {
+		return "", errors.New("rank review measured schema unavailable")
 	}
 	var hash string
 	if err := tx.QueryRow(ctx, rankVoiceM069CatalogQuery).Scan(&hash); err != nil || hash != rankVoiceM069CatalogPin {
@@ -38,11 +42,11 @@ func rankGuardForCurrentSchema(ctx context.Context, tx pgx.Tx) (string, error) {
 		return "", errors.New("rank review voice ACL source drift")
 	}
 	var acl bool
-	if e := tx.QueryRow(ctx, strings.Replace(rankVoiceM069OwnerACLQuery, "generate_series(1,69)", "generate_series(1,72)", 1)).Scan(&acl); e != nil || !acl {
+	if e := tx.QueryRow(ctx, strings.Replace(rankVoiceM069OwnerACLQuery, "generate_series(1,69)", "generate_series(1,73)", 1)).Scan(&acl); e != nil || !acl {
 		return "", errors.New("rank review owner ACL mismatch")
 	}
 	out := rankSchemaGuard
-	for _, p := range [][2]string{{"(SELECT count(*) FROM public.phara_schema_migrations)<>68", "(SELECT count(*) FROM public.phara_schema_migrations)<>72"}, {"(SELECT max(version) FROM public.phara_schema_migrations)<>68", "(SELECT max(version) FROM public.phara_schema_migrations)<>72"}, {"generate_series(1,68)", "generate_series(1,72)"}} {
+	for _, p := range [][2]string{{"(SELECT count(*) FROM public.phara_schema_migrations)<>68", "(SELECT count(*) FROM public.phara_schema_migrations)<>73"}, {"(SELECT max(version) FROM public.phara_schema_migrations)<>68", "(SELECT max(version) FROM public.phara_schema_migrations)<>73"}, {"generate_series(1,68)", "generate_series(1,73)"}} {
 		if strings.Count(out, p[0]) != 1 {
 			return "", errors.New("rank review guard source drift")
 		}

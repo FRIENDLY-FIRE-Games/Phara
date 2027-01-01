@@ -8,7 +8,7 @@ import {VoiceGainPreferences} from "./voice-audio.js";
 import {setupVoiceSocialUI} from "./voice-social-ui.js";
 import type {EmojiAPI} from "../emoji-picker.js";
 
-type Options={api:VoiceAPI;session:()=>Session|undefined;channel:(id:string)=>Channel|undefined;open:(id:string)=>void;returnToText:()=>void;onChatOpened:()=>void;onAuthLost:()=>void;onNote:(message:string)=>void;audioHost:HTMLElement;voiceHost:HTMLElement;body:HTMLElement;chatToggle:HTMLButtonElement;activeHost:HTMLElement;emojiAPI:EmojiAPI;socialNoticeHost:HTMLElement};
+type Options={api:VoiceAPI;session:()=>Session|undefined;channel:(id:string)=>Channel|undefined;open:(id:string)=>void;returnToText:()=>void;onChatOpened:()=>void;onAuthLost:()=>void;onNote:(message:string)=>void;audioHost:HTMLElement;voiceHost:HTMLElement;body:HTMLElement;chatToggle:HTMLButtonElement;activeHost:HTMLElement;emojiAPI:EmojiAPI;socialNoticeHost:HTMLElement;receiverV2Handle?:()=>string|undefined};
 const button=(text:string,fn:()=>void,label?:string)=>{const b=document.createElement("button");b.type="button";b.textContent=text;if(label)b.setAttribute("aria-label",label);b.onclick=fn;return b;};
 const keyOf=(s?:Session)=>s?s.serverScope+":"+s.accountId:"";
 export function setupVoiceShell(options:Options){
@@ -60,7 +60,7 @@ export function setupVoiceShell(options:Options){
   }
   function ensureSocial(identity:Session,current:VoiceClient){
     const enabled=identity.capabilities.includes("voice-social-v1");if(!enabled){social?.dispose();social=undefined;return;}if(social||!boundVoiceAPI)return;
-    social=setupVoiceSocialUI({api:boundVoiceAPI,origin:location.origin,emojiAPI:options.emojiAPI,tileHost:voiceHost,noticeHost:options.socialNoticeHost,label:account=>personName(people.get(account),"Участник"),participants:()=>new Map(current.snapshot().participants.map(p=>[p.participantId,p])),deafened:()=>current.snapshot().deafened,onAuthLost:options.onAuthLost,note:options.onNote,onReady:ready=>{
+    social=setupVoiceSocialUI({receiverV2Handle:options.receiverV2Handle,api:boundVoiceAPI,origin:location.origin,emojiAPI:options.emojiAPI,tileHost:voiceHost,noticeHost:options.socialNoticeHost,label:account=>personName(people.get(account),"Участник"),participants:()=>new Map(current.snapshot().participants.map(p=>[p.participantId,p])),deafened:()=>current.snapshot().deafened,onAuthLost:options.onAuthLost,note:options.onNote,onReady:ready=>{
       for(const b of voiceHost.querySelectorAll<HTMLButtonElement>(".messenger-voice-social-action"))b.disabled=!ready||b.dataset.eligible!=="true";
     }});social.setIdentity({serverScope:identity.serverScope,accountId:identity.accountId});syncSocial(current);
   }

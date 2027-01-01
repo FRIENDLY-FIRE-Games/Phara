@@ -92,7 +92,7 @@ func channelPreferenceReviewChange(current channelPreferenceReviewValue, in chan
 // Read and write are independent of category/order preferences, receipts, and
 // message history. Membership row identity changes on leave/rejoin. Retain the
 // versioned row even when both flags revert to false (no version-zero ABA).
-// Ordinary mounting always requires exact schema11 in this transaction.
+// Ordinary mounting always requires exact schema12 in this transaction.
 func (s Store) channelPreferenceReviewWithSchema(ctx context.Context, key []byte, cap platform.Capability, channel string, in *channelPreferenceReviewInput, exactSchema bool) (channelPreferenceReviewValue, error) {
 	var out channelPreferenceReviewValue
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {

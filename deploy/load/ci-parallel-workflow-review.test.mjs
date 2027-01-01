@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {spawnSync} from "node:child_process";
-import {baseline,partition,generate} from "./ci-parallel-workflow-review.mjs";
+import {baseline,partition,generate,currentRecoveryPrefix} from "./ci-parallel-workflow-review.mjs";
 const raw=baseline(),plan=partition(raw),actual=readFileSync(new URL("../../.github/workflows/ci.yml",import.meta.url),"utf8"),generated=generate(raw);
 const bash=process.env.PHARA_REVIEW_BASH||(process.platform!=="win32"?"bash":undefined);
 const between=(text,start,end)=>text.slice(text.indexOf(start),text.indexOf(end,text.indexOf(start)+start.length));
@@ -19,7 +19,7 @@ test("workflow exactly reconstructs reviewed baseline without disappearing scena
  assert.ok(foundation.includes(plan.foundation.trimEnd()));assert.ok(tasks.includes(plan.tasks.trimEnd()));
  assert.ok(accounts.includes(plan.oldAccount.slice(plan.oldAccount.indexOf("          source deploy/load/workspace-fixed-ci.sh\n"))));
  for(const body of [core,foundation,tasks,accounts]){assert.ok(body.includes(plan.services));assert.ok(body.includes(plan.buildStep));assert.ok(body.includes(plan.markers));assert.match(body,/\[\[ "\$\(git rev-parse HEAD\)" == "\$GITHUB_SHA" \]\]/);assert.match(body,/RUNNER_ENVIRONMENT:-.*github-hosted/);assert.match(body,/persist-credentials: false/);}
- assert.ok(foundation.includes(plan.prefix.slice(plan.prefix.indexOf('          fixture_dir='))));assert.ok(tasks.includes(plan.prefix.slice(plan.prefix.indexOf('          fixture_dir='))));
+ assert.ok(foundation.includes(currentRecoveryPrefix(plan.prefix).slice(plan.prefix.indexOf('          fixture_dir='))));assert.ok(tasks.includes(currentRecoveryPrefix(plan.prefix).slice(plan.prefix.indexOf('          fixture_dir='))));
  for(const name of [...plan.inventory.foundation,...plan.inventory.tasks]){const [command,file]=name.startsWith("node ")?["node",name.slice(5)]:["python3 -B",name.slice(11)];assert.equal(occurrences(actual,`${command} deploy/load/${file}`),1,name);}
  assert.equal(occurrences(actual,"python3 -B deploy/load/accounts.py"),1);assert.equal(occurrences(actual,"bash deploy/load/messenger-attachment-recovery.sh"),2);assert.equal(occurrences(actual,"go test -p 1 ./... && go vet ./..."),1);
 });

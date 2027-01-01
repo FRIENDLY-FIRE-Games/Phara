@@ -360,7 +360,7 @@ jobs:
           python3 -c 'import time; print(time.monotonic())' > "$fixture_dir/upgrade-start.txt"
           docker rm -f phara-legacy-ci >/dev/null
           # Exact disposable restored database only; ordinary live migration remains separately approved.
-          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 -e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02 phara:ci migrate
+          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 -e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02 -e PHARA_WORKSPACE_M073_APPROVAL=be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78 phara:ci migrate
           docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate
           PGPORT=55432 PGDATABASE=phara "${rehearsal[@]}" verify-db /fixture
           PGPORT=5432 PGDATABASE=phara_load_source "${rehearsal[@]}" verify-source /fixture
@@ -652,7 +652,7 @@ jobs:
           python3 -c 'import time; print(time.monotonic())' > "$fixture_dir/upgrade-start.txt"
           docker rm -f phara-legacy-ci >/dev/null
           # Exact disposable restored database only; ordinary live migration remains separately approved.
-          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 -e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02 phara:ci migrate
+          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 -e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02 -e PHARA_WORKSPACE_M073_APPROVAL=be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78 phara:ci migrate
           docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate
           PGPORT=55432 PGDATABASE=phara "${rehearsal[@]}" verify-db /fixture
           PGPORT=5432 PGDATABASE=phara_load_source "${rehearsal[@]}" verify-source /fixture

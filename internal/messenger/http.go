@@ -77,6 +77,7 @@ type Server struct {
 	Now          func() time.Time
 	ordinaryDirectPresence *ordinaryDirectPresenceRuntime
 	ordinaryChannelInfo *ordinaryChannelInfoRuntime
+    prospectiveRing *prospectiveRingRuntime // intentionally nil in ordinary startup
 }
 
 func (s Server) now() time.Time {
@@ -126,6 +127,7 @@ func (s Server) Handler() http.Handler {
 	}
 	s.registerMessages(mux)
 	s.registerMessageActions(mux)
+	s.registerDiscussionReview(mux)
 	s.registerInteractions(mux)
 	s.registerVoice(mux)
 	s.registerVoiceSocial(mux)
@@ -186,6 +188,9 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	capabilities := []string{"platform-session-v1", "webhook-v1", "channels-v1", "durable-chat-v1", "receipts-v1", "message-actions-v1", channelFilesCapability}
+	if s.Store.discussionsReview {
+		capabilities = append(capabilities, discussionsReviewCapability)
+	}
 	if s.ordinaryChannelInfoReady(r.Context()) {
 		capabilities = append(capabilities, "channel-favorites-v1", "channel-info-metadata-v1")
 	}
@@ -198,7 +203,7 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.voiceAvailableFor(r.Context(),capability,r.Header.Get("X-Phara-Capability")) {
 		capabilities = append(capabilities, "voice-v1")
-		if !s.voiceSocialDisabled() { capabilities = append(capabilities, "voice-social-v1") }
+		if !s.voiceSocialDisabled() { capabilities = append(capabilities, "voice-social-v1"); if s.prospectiveRing != nil && s.prospectiveRing.owner != nil { capabilities=append(capabilities,"voice-ring-dnd-v2") } }
 	}
 	response(w, http.StatusOK, struct {
 		AccountID    int64    `json:"accountId"`
