@@ -14,9 +14,11 @@ async function run(){
   const profile=path.join(tmp,"profile");await fs.mkdir(profile);const harness=path.join(tmp,"main.cjs");
   await fs.writeFile(harness,"const {app}=require('electron');app.setPath('userData',"+JSON.stringify(profile)+");app.setPath('sessionData',"+JSON.stringify(profile)+");require("+JSON.stringify(path.join(__dirname,"main.cjs"))+");");
   // No certificate-error handler, ignore-certificate-errors, or webSecurity override.
-  app=await _electron.launch({executablePath:require("electron"),args:[harness],chromiumSandbox:true,env:{...process.env,PHARA_BUNDLED_UI:"0"},timeout:30000});
+  app=await _electron.launch({executablePath:require("electron"),args:[harness],chromiumSandbox:true,env:{...process.env,PHARA_BUNDLED_UI:"0",PHARA_CONTEXT_MENU_FIXTURE:"1"},timeout:30000});
   const shell=await app.firstWindow({timeout:20000});shell.setDefaultTimeout(15000);
   const state=()=>shell.evaluate(()=>window.pharaDesktop.getState());const menu=contextFixture(app,shell,waitFor);
+  assert.equal(await menu.native(),true,"exact existing native context fixture is enabled on shared Linux implementation");
+  console.log("MODE0_REMOTE_STAGE real sandboxed shell and native context fixture ready");
   const guestList=()=>app.evaluate(({webContents},o)=>webContents.getAllWebContents().filter(c=>c.getURL().startsWith(o+"/")).map(c=>({id:c.id,url:c.getURL()})),origin);
   const guest=(id,code)=>app.evaluate(({webContents},{id,code})=>webContents.fromId(id).executeJavaScript(code),{id,code});
   const guestVisible=id=>app.evaluate(({BrowserWindow},id)=>Boolean(BrowserWindow.getAllWindows().find(w=>w.webContents.getURL()==="phara-shell://app/shell.html")?.contentView.children.find(v=>v.webContents?.id===id)?.getVisible()),id);
@@ -24,9 +26,10 @@ async function run(){
   await shell.locator("#show-add").click();await shell.locator("#address").fill(origin);await shell.locator("#probe").click();
   await shell.locator("#confirm-form:not([hidden])").waitFor();assert.equal(await shell.locator("#confirmed-origin").textContent(),origin);
   await shell.locator("#confirm").click();
-  const first=(await waitFor(async()=>{const s=await state(),g=await guestList();return s.servers.length===1&&s.servers[0].origin===origin&&s.servers[0].ready&&g.length===1?g[0]:null;}));
+  const first=(await waitFor(async()=>{const s=await state(),g=await guestList();return !s.busy&&!s.prepareFocus&&s.servers.length===1&&s.servers[0].origin===origin&&s.servers[0].ready&&g.length===1&&await guestVisible(g[0].id)?g[0]:null;}));
   await waitFor(()=>guest(first.id,"document.readyState==='complete'&&Boolean(window.pharaShell&&window.pharaNative)"));
-  assert.equal(await guest(first.id,"typeof window.pharaDesktop"),"undefined");assert.equal(await guestVisible(first.id),true);
+  assert.equal(await guest(first.id,"typeof window.pharaDesktop"),"undefined");assert.equal(await guestVisible(first.id),true,"added authorized guest actually visible");
+  console.log("MODE0_REMOTE_STAGE added real remote guest and private bridge");
   assert.equal(await guest(first.id,"fetch('/api/auth/session').then(r=>r.status)"),401);
   // Only the synthetic database-owned session, inserted through actual current
   // profile cookie jar. Old production code serves and authorizes everything.
@@ -37,11 +40,12 @@ async function run(){
    assert.equal(report.status,200);assert.equal(report.identity.accountId,account);assert.equal(report.identity.serverScope,scope);assert.equal(report.asset,200);assert.equal(report.digest,assetDigests[route]);assert.ok(report.scripts.includes(route));assert.ok(report.bridge&&report.httpOnly);assert.equal(report.private,"undefined");
   }
   await check(first.id,"/app.js","/api/auth/session");
+  console.log("MODE0_REMOTE_STAGE exact old Workspace session and asset bytes proved");
   const marker=await guest(first.id,"window.__remoteMode0Marker=crypto.randomUUID()");
   for(const [button,panel] of [["#app-menu","#app-panel"],["#server-menu","#server-panel"]]){
    await shell.locator(button).click();await waitFor(()=>menu.visible(panel));
-   assert.equal(await guestVisible(first.id),true);assert.equal(await guest(first.id,"window.__remoteMode0Marker"),marker);
-   await menu.escape();assert.equal(await guestVisible(first.id),true);
+   assert.equal(await guestVisible(first.id),true,"native context leaves actual guest visible "+button);assert.equal(await guest(first.id,"window.__remoteMode0Marker"),marker,"native context does not reload actual guest "+button);
+   await menu.escape();assert.equal(await guestVisible(first.id),true,"dismissed native context leaves guest visible "+button);
    assert.equal(await guest(first.id,"window.__remoteMode0Marker"),marker);
   }
   console.log("PASS actual old72 Workspace remote asset bytes, real native topbar contexts retain guest, actual secure session and private bridge boundary");
@@ -68,4 +72,4 @@ async function run(){
   console.log("PASS actual old72/11 logout revokes both remote guest sessions");
  }finally{if(app)await app.close();await fs.rm(tmp,{recursive:true,force:true});}
 }
-run().catch(e=>{console.error(e.message);process.exitCode=1;});
+run().catch(e=>{console.error(e.stack||e.message);process.exitCode=1;});
