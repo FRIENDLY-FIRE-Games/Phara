@@ -1,0 +1,11 @@
+import importlib.util,pathlib,sys,unittest,copy
+HERE=pathlib.Path(__file__).parent
+s=importlib.util.spec_from_file_location('launcher74',HERE/'paired-74-13-streamlined-final-launcher-review.py');m=importlib.util.module_from_spec(s);sys.modules[s.name]=m;s.loader.exec_module(m);A='a'*64;B='b'*64
+class Tests(unittest.TestCase):
+ def fixture(self):
+  entries={path:{'sha256':A,'bytes':1,'mode':'0600','origin':'driver'} for path in m.CHILD.values()};entries.update({n:{'sha256':A,'bytes':1,'mode':'0600','origin':'official-payload'} for n in m.PAYLOAD});entries.update({'deploy/fixture'+str(i)+'.py':{'sha256':A,'bytes':1,'mode':'0600','origin':'product'} for i in range(20)});a={'targetProductCommit':A,'targetProductTree':B,'targetImageReceiptSHA256':A};full={'format':1,'stagePath':'/opt/phara/.release.reviewfixture','targetRelease':A,'targetTree':B,'targetImageReceiptSHA256':A,'entries':entries};pr={'stagePath':full['stagePath'],'entries':{'deploy/fixture0.py':{'sha256':A,'bytes':1}},'fullStageManifestSHA256':m.digest(full)};return a,full,pr
+ def test_closed_and_exact_full_stage_root_projection(self):
+  a,f,p=self.fixture();self.assertEqual(m.stage_manifest(m.canon(f),p,a),f);self.assertRaises(m.Refused,m.launch);bad=copy.deepcopy(f);bad['targetRelease']=B;self.assertRaises(m.Refused,m.stage_manifest,m.canon(bad),{**p,'fullStageManifestSHA256':m.digest(bad)},a);bad=copy.deepcopy(f);bad['stagePath']='/opt/phara/.release.'+A[:32];self.assertRaises(m.Refused,m.stage_manifest,m.canon(bad),{**p,'stagePath':bad['stagePath'],'fullStageManifestSHA256':m.digest(bad)},a);self.assertRaises(m.Refused,m.stage_manifest,m.canon(f),{**p,'entries':{'deploy/fixture0.py':{'sha256':B,'bytes':1}}},a)
+ def test_no_arbitrary_stage_path_or_child_module_origin(self):
+  a,f,p=self.fixture();bad=copy.deepcopy(f);bad['entries']['../outside']=bad['entries']['deploy/fixture0.py'];self.assertRaises(m.Refused,m.stage_manifest,m.canon(bad),{**p,'fullStageManifestSHA256':m.digest(bad)},a);bad=copy.deepcopy(f);bad['entries'][next(iter(m.CHILD.values()))]['origin']='product';self.assertRaises(m.Refused,m.stage_manifest,m.canon(bad),{**p,'fullStageManifestSHA256':m.digest(bad)},a)
+if __name__=='__main__':unittest.main()

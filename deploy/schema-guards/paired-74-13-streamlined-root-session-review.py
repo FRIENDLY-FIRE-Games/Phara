@@ -52,12 +52,12 @@ def bounded_terminal_line(fd,seconds):
  raise Refused('session-terminal-line')
 class TerminalApproval:
  def __init__(self):self.used=False
- def request(self,authorization,now):
+ def request(self,authorization,now,max_seconds=INITIAL-5):
   # This is user input only, never a default/automatic answer. Root caller
   # must already have independently verified all immutable and live pins.
-  need(not self.used and os.geteuid()==0 and sys.platform=='linux','session-terminal-existing-root');self.used=True;remaining=authorization['expiresAt']-now;need(type(remaining)is int and 5<remaining<=3600,'session-approval-expiry');h=digest(authorization);need(authorization['oldSchema']=={'workspace':72,'messenger':11} and authorization['targetSchema']=={'workspace':74,'messenger':13} and all(valid(authorization[k]) for k in ('oldRelease','targetRelease','artifactSHA256','targetSourceSHA256')),'session-terminal-exact-scope');scope={'oldRelease':authorization['oldRelease'],'targetRelease':authorization['targetRelease'],'oldSchema':authorization['oldSchema'],'targetSchema':authorization['targetSchema'],'artifactSHA256':authorization['artifactSHA256'],'maxPlannedOutageSeconds':authorization['maxPlannedOutageSeconds'],'existingFlagsPreserved':True,'additionalDeliveryEnabled':False,'websiteAndVoiceInterruption':True};fd=os.open('/dev/tty',os.O_RDWR|os.O_NOCTTY|os.O_NOFOLLOW)
+  need(not self.used and os.geteuid()==0 and sys.platform=='linux','session-terminal-existing-root');self.used=True;remaining=authorization['expiresAt']-now;need(type(remaining)is int and 5<remaining<=3600 and isinstance(max_seconds,(int,float)) and 0<max_seconds<INITIAL,'session-approval-expiry');h=digest(authorization);need(authorization['oldSchema']=={'workspace':72,'messenger':11} and authorization['targetSchema']=={'workspace':74,'messenger':13} and all(valid(authorization[k]) for k in ('oldRelease','targetRelease','artifactSHA256','targetSourceSHA256')),'session-terminal-exact-scope');scope={'oldRelease':authorization['oldRelease'],'targetRelease':authorization['targetRelease'],'oldSchema':authorization['oldSchema'],'targetSchema':authorization['targetSchema'],'artifactSHA256':authorization['artifactSHA256'],'maxPlannedOutageSeconds':authorization['maxPlannedOutageSeconds'],'existingFlagsPreserved':True,'additionalDeliveryEnabled':False,'websiteAndVoiceInterruption':True};fd=os.open('/dev/tty',os.O_RDWR|os.O_NOCTTY|os.O_NOFOLLOW)
   try:
-   need(os.isatty(fd),'session-terminal-required');out=b'Exact prepared update: '+canon(scope)+b'\nOne approval for this exact digest only. No service changes yet.\nType APPROVE '+h.encode('ascii')+b' to continue, or close terminal to cancel.\n';need(os.write(fd,out)==len(out),'session-terminal-prompt-write');line=bounded_terminal_line(fd,min(INITIAL-5,remaining-5));need(line==b'APPROVE '+h.encode('ascii'),'session-terminal-not-approved');return h
+   need(os.isatty(fd),'session-terminal-required');out=b'Exact prepared update: '+canon(scope)+b'\nOne approval for this exact digest only. No service changes yet.\nType APPROVE '+h.encode('ascii')+b' to continue, or close terminal to cancel.\n';need(os.write(fd,out)==len(out),'session-terminal-prompt-write');line=bounded_terminal_line(fd,min(max_seconds,INITIAL-5,remaining-5));need(line==b'APPROVE '+h.encode('ascii'),'session-terminal-not-approved');return h
   finally:os.close(fd)
 
 def exact_accepted_product(acceptance,prepared,observed):
@@ -76,6 +76,6 @@ def serve_approved_review(parent,modules,prepared,authorization,explicit_operato
  # Review-only composition: caller tests supply synthetic authorization, actual
  # parent launcher remains closed. Both root coordinator and RootSession verify
  # exact original digest independently before using the bounded private socket.
- coord=modules.coordinator.Coordinator(modules,prepared,authorization,explicit_operator_digest,owner,receipt_raw,now);session=modules.broker.RootSession(modules.state,coord,authorization,explicit_operator_digest,now);send_approved(parent,modules.state,authorization,explicit_operator_digest,now);return modules.broker.serve_review(parent,session)
+ coord=modules.coordinator.Coordinator(modules,prepared,authorization,explicit_operator_digest,owner,receipt_raw,now);session=modules.broker.RootSession(modules.state,coord,authorization,explicit_operator_digest,now);send_approved(parent,modules.state,authorization,explicit_operator_digest,now);modules.broker.serve_review(parent,session);return coord,session
 
 def production(*unused):need(valid(REVIEWED_ROOT_LAUNCHER_SHA256),'session-production-admission-closed');raise Refused('actual-protected-terminal-and-root-assembly-not-admitted')
