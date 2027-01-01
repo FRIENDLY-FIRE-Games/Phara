@@ -226,6 +226,7 @@ jobs:
           PHARA_PLATFORM: ${{ needs.prepare.outputs.platform }}
           PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
           NATIVE_ONLY_PROOF: ${{ needs.prepare.outputs.proof }}
+          PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
           VPS_HOST: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
           VPS_USER: ${{ vars.VPS_USER || secrets.VPS_USER }}
           VPS_PORT: ${{ vars.VPS_PORT || '22' }}

@@ -53,7 +53,11 @@ def observe(source,nonce,hold=False,inherited=False):
         need((lock.stat().st_dev,lock.stat().st_ino)==(s.st_dev,s.st_ino) and marker('.presence-private.enabled')==presence and marker('.voice-regular.enabled')==voice)
         catalog=json.loads(small('client-releases/latest.json'),object_pairs_hook=unique);need(set(catalog)=={'windows','android'})
         builds={k:catalog[k]['build'] for k in ('windows','android')};need(all(type(v) is int and 15601<=v<=2100000000 and catalog[k]['platform']==k and catalog[k]['version']==f'1.0.{v}' for k,v in builds.items()))
-        print(json.dumps({'format':1,'release':LIVE,'source':source,'nonce':nonce,'schema':PAIR,'anchors':hashlib.sha256(canonical(anchors)).hexdigest(),'builds':builds,'observedAt':int(time.time()*1000)},sort_keys=True,separators=(',',':')),flush=True)
+        # Only the existing public signed records, not optional large delta maps
+        # or any private credential; receiver verifies stable installed key.
+        fields=('platform','version','build','size','sha256','signature');records={k:{f:v[f] for f in fields} for k,v in catalog.items()}
+        need(all(type(r['size']) is int and 0<r['size']<=536870912 and HEX.fullmatch(r['sha256']) and type(r['signature']) is str and len(r['signature'])<=684 for r in records.values()))
+        print(json.dumps({'format':1,'release':LIVE,'source':source,'nonce':nonce,'schema':PAIR,'anchors':hashlib.sha256(canonical(anchors)).hexdigest(),'builds':builds,'catalog':records,'observedAt':int(time.time()*1000)},sort_keys=True,separators=(',',':')),flush=True)
         if hold:
             # Keep the existing deployment mutex held across protected GitHub
             # publication; the authenticated caller must return the exact nonce.
