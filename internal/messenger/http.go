@@ -77,6 +77,7 @@ type Server struct {
 	Now          func() time.Time
 	ordinaryDirectPresence *ordinaryDirectPresenceRuntime
 	ordinaryChannelInfo *ordinaryChannelInfoRuntime
+    prospectiveRing *prospectiveRingRuntime // intentionally nil in ordinary startup
 }
 
 func (s Server) now() time.Time {
@@ -198,7 +199,7 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.voiceAvailableFor(r.Context(),capability,r.Header.Get("X-Phara-Capability")) {
 		capabilities = append(capabilities, "voice-v1")
-		if !s.voiceSocialDisabled() { capabilities = append(capabilities, "voice-social-v1") }
+		if !s.voiceSocialDisabled() { capabilities = append(capabilities, "voice-social-v1"); if s.prospectiveRing != nil && s.prospectiveRing.owner != nil { capabilities=append(capabilities,"voice-ring-dnd-v2") } }
 	}
 	response(w, http.StatusOK, struct {
 		AccountID    int64    `json:"accountId"`

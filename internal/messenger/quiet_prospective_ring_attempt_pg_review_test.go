@@ -8,6 +8,7 @@ import (
     "crypto/ed25519"
     "encoding/base64"
     "encoding/hex"
+    "encoding/json"
     "os"
     "testing"
     "time"
@@ -54,14 +55,18 @@ func TestProspectiveRingAttemptActualPostgres(t *testing.T){
         pb,e:=quietdelivery.ProspectiveRingPermitBytes(p);if e!=nil{t.Fatal(e)}
         return ticket,w,ed25519.Sign(witnessKey,wb),p,ed25519.Sign(permitKey,pb)
     }
-    call:=func(dispatch string,version int64,want bool){
+    call:=func(dispatch string,version int64,want bool)quietdelivery.ProspectiveRingPermit{
         t.Helper()
         ticket,w,ws,p,ps:=makePermit(dispatch)
         e:=store.burnProspectiveRingAttempt(ctx,c,ticket,dispatch,sender,version,w,ws,p,ps)
-        if (e==nil)!=want{t.Fatalf("actual writer attempt expected=%t err=%v",want,e)}
+        if (e==nil)!=want{t.Fatalf("actual writer attempt expected=%t err=%v",want,e)};return p
     }
     first:=platform.RandomID()
-    call(first,0,true)
+    p:=call(first,0,true)
+    frame:=ringReceiverDeliveryV2{Type:"ring.receiver.delivery.v2",Connection:platform.RandomID(),Challenge:platform.RandomID(),Dispatch:first,Nonce:platform.RandomID()}
+    ack:=ringReceiverAckV2{Type:"ring.receiver.ack.v2",Connection:frame.Connection,Challenge:frame.Challenge,Dispatch:first,Nonce:platform.RandomID()}
+    raw,_:=json.Marshal(ack);if store.recordProspectiveRingAck(ctx,p,frame,raw){t.Fatal("wrong ACK nonce accepted")}
+    ack.Nonce=frame.Nonce;raw,_=json.Marshal(ack);if !store.recordProspectiveRingAck(ctx,p,frame,raw)||store.recordProspectiveRingAck(ctx,p,frame,raw){t.Fatal("exact ACK CAS not one-use")}
     call(first,0,false)
     exec(`UPDATE messenger_quiet_prospective_policy_fences SET phase='unknown' WHERE delivery_epoch=$1 AND recipient_id=$2`,epoch,recipient)
     call(platform.RandomID(),0,false)
@@ -72,13 +77,13 @@ func TestProspectiveRingAttemptActualPostgres(t *testing.T){
     call(platform.RandomID(),1,false)
     exec(`UPDATE messenger_voice_social_preferences SET version=2,do_not_disturb=false WHERE account_id=$1`,recipient)
     call(platform.RandomID(),1,false)
-    call(platform.RandomID(),2,true)
+    p2:=call(platform.RandomID(),2,true);store.markProspectiveRingUnconfirmed(p2)
     exec(`INSERT INTO messenger_session_revocations(session_id,account_id,session_epoch) VALUES($1,$2,1)`,session,recipient)
     call(platform.RandomID(),2,false)
     exec(`DELETE FROM messenger_session_revocations WHERE session_id=$1`,session)
     exec(`UPDATE messenger_quiet_prospective_epochs SET retired_at=clock_timestamp() WHERE delivery_epoch=$1`,epoch)
     call(platform.RandomID(),2,false)
-    var burns,acks int
-    if e=db.QueryRow(ctx,`SELECT count(*),count(acknowledged_at) FROM messenger_quiet_prospective_attempts`).Scan(&burns,&acks);e!=nil||burns!=2||acks!=0{t.Fatal("unexpected durable attempts/ACK",burns,acks,e)}
-    t.Log("PASS real writer pre-write durable attempts; replay, unknown/stale projection, local DND/version, revoked session and retired epoch rejected; zero ACK")
+    var burns,acks,unknown int
+    if e=db.QueryRow(ctx,`SELECT count(*),count(acknowledged_at),count(unconfirmed_at) FROM messenger_quiet_prospective_attempts`).Scan(&burns,&acks,&unknown);e!=nil||burns!=2||acks!=1||unknown!=1{t.Fatal("unexpected durable attempts/ACK",burns,acks,e)}
+    t.Log("PASS real writer pre-write durable attempts; replay, unknown/stale projection, local DND/version, revoked session and retired epoch rejected; exact synthetic ACK CAS and unconfirmed state")
 }

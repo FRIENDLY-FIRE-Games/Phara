@@ -6,13 +6,13 @@ const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Ar
 const exact=(v:Record<string,unknown>,keys:string[])=>Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 export const validRingReceiverHandle=(h:unknown):h is string=>typeof h==="string"&&/^[A-Za-z0-9_-]{43}$/.test(h);
 export function createRingReceiverV2(handle:string,now:()=>number,currentHandle:()=>string|undefined,send:(frame:Record<string,unknown>)=>void,accept:(event:unknown,dispatch:string)=>boolean){
- let connection:string|undefined,pending:{connection:string;challenge:string;expiresAt:number}|undefined,dead=false;
+ let connection:string|undefined,lastChallenge:string|undefined,pending:{connection:string;challenge:string;expiresAt:number}|undefined,dead=false;
  function fail(){dead=true;pending=undefined;return false;}
  function receive(raw:unknown):boolean{
   if(dead||!validRingReceiverHandle(handle)||currentHandle()!==handle||!obj(raw))return fail();
   if(raw.type==="ring.receiver.challenge.v2"){
-   if(!exact(raw,["type","connection","challenge","expiresAt"])||!uuid(raw.connection)||!uuid(raw.challenge)||raw.connection===raw.challenge||!Number.isSafeInteger(raw.expiresAt)||typeof raw.expiresAt!=="number"||raw.expiresAt<=now()||raw.expiresAt-now()>2000||connection!==undefined&&connection!==raw.connection||pending&&pending.expiresAt>now())return fail();
-   connection=raw.connection;pending={connection,challenge:raw.challenge,expiresAt:raw.expiresAt};
+   if(!exact(raw,["type","connection","challenge","expiresAt"])||!uuid(raw.connection)||!uuid(raw.challenge)||raw.connection===raw.challenge||!Number.isSafeInteger(raw.expiresAt)||typeof raw.expiresAt!=="number"||raw.expiresAt<=now()||raw.expiresAt-now()>2000||connection!==undefined&&connection!==raw.connection||lastChallenge===raw.challenge)return fail();
+   connection=raw.connection;lastChallenge=raw.challenge;pending={connection,challenge:raw.challenge,expiresAt:raw.expiresAt};
    try{send({type:"ring.receiver.echo.v2",connection,challenge:pending.challenge});return true;}catch{return fail();}
   }
   if(raw.type==="ring.receiver.delivery.v2"){

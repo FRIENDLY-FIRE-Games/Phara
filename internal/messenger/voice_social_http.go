@@ -169,6 +169,7 @@ type voiceSocialSubscribe struct {
 	SessionID string `json:"sessionId"`
 	ClientID  string `json:"clientId"`
 	AccountID int64  `json:"accountId"`
+    PresenceHandle string `json:"presenceHandle,omitempty"`
 }
 
 func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
@@ -200,7 +201,7 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	kind, raw, err := conn.ReadMessage()
 	var in voiceSocialSubscribe
-	if err != nil || kind != websocket.TextMessage || !platform.DecodeStrictJSON(raw, &in) || in.Type != "subscribe" || in.Version != 1 || in.AccountID != cap.Subject || !validVoiceClientID(in.SessionID) || !validVoiceClientID(in.ClientID) {
+	if err != nil || kind != websocket.TextMessage || !platform.DecodeStrictJSON(raw, &in) || in.Type != "subscribe" || (in.Version != 1 && in.Version != 2 || in.Version == 1 && in.PresenceHandle != "" || in.Version == 2 && (s.prospectiveRing == nil || !validRingPresenceHandle(in.PresenceHandle))) || in.AccountID != cap.Subject || !validVoiceClientID(in.SessionID) || !validVoiceClientID(in.ClientID) {
 		closeSocket(conn, websocket.ClosePolicyViolation, "subscribe")
 		return
 	}
@@ -224,9 +225,19 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(35 * time.Second))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(35 * time.Second)) })
-	readDone := make(chan struct{})
-	go func() { defer close(readDone); _, _, _ = conn.ReadMessage() }() // no client commands after subscribe; ping/pong handled by reader
-	poll := time.NewTicker(2 * time.Second)
+	var readDone <-chan struct{}
+    var inbox ringReceiverSocketInbox
+    connection := ""
+    if in.Version == 2 {
+        inbox = startRingReceiverSocketReader(conn)
+        readDone = inbox.done
+        connection = platform.RandomID()
+    } else {
+        done:=make(chan struct{})
+        readDone=done
+        go func(){defer close(done);_,_,_=conn.ReadMessage()}()
+    }
+    poll := time.NewTicker(2 * time.Second)
 	defer poll.Stop()
 	ping := time.NewTicker(15 * time.Second)
 	defer ping.Stop()
@@ -240,7 +251,9 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-readDone:
+		case <-inbox.frames:
+            return // unexpected application frame outside pending v2 exchange
+        case <-readDone:
 			return
 		case <-sub.done:
 			closeSocket(conn, wsMembership, "voice session")
@@ -273,6 +286,10 @@ func (x voiceSocialServer) socket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if envelope.event.Type == "voice.ring" {
+                if s.prospectiveRing!=nil {
+                    if in.Version==2 && !s.prospectiveRing.deliver(ctx,s,x.hub,sub,cap,ticket,in.ClientID,in.PresenceHandle,connection,envelope,conn,inbox){return}
+                    continue // no v1 ring fallback after prospective cutover
+                }
 				if envelope.event.PolicyVersion == nil {
 					continue
 				}
