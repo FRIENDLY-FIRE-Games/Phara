@@ -57,7 +57,7 @@ class Transport:
             path=pathlib.Path(name);raw=read_fixed(path,{0,10001},limit=65536);v[name]=sha(raw)
         return sha(canonical(v))
     def apply(self):
-        r=self.record();need(r['phase']=='hold-dispatched' and not r['sqlStarted'] and self.identity is None and r['approved']['ingressInterruption'] is True and r['approved']['voiceInterruption'] is True,'root-hold-dispatch-phase');self.candidate=self.actual_backend(r);self.run(['/usr/sbin/nft','-f','-'],self.candidate['transaction'].encode('ascii'));proof=self.observe();self.identity=proof['identitySHA256'];return self.identity
+        r=self.record();need(r['phase']=='hold-dispatched' and not r['sqlStarted'] and self.identity is None and r['approved']['ingressInterruption'] is True and r['approved']['voiceInterruption'] is True,'root-hold-dispatch-phase');need(r.get('privateKeysSHA256')==self.keys(),'root-private-keys-before-hold');self.candidate=self.actual_backend(r);self.run(['/usr/sbin/nft','-f','-'],self.candidate['transaction'].encode('ascii'));proof=self.observe();self.identity=proof['identitySHA256'];return self.identity
     def observe(self):
         need(self.candidate is not None,'root-hold-not-initialized');name=self.candidate['desired']['table'];return self.m.nft_readback(self.candidate,json_read(self.run(['/usr/sbin/nft','-j','-a','list','table','inet',name])))
     def readback(self):
@@ -65,7 +65,9 @@ class Transport:
     def delete_exact(self,identity):
         r=self.record();need(r['phase']=='hold-delete-dispatched' and r['sqlStarted'] is True and r['targetVerified'] is True and r['prepoint'] and r['postpoint'] and identity==self.identity==r['holdIdentitySHA256'] and self.readback()==identity,'root-hold-delete-phase')
         for path,k in (('.voice-regular.enabled','voice'),('.presence-private.enabled','presence')):need(read_fixed(ROOT/path,{self.owner},0o600)==canonical(r['targetMarkers'][k]),'root-target-marker-drift')
-        for name,pin in r['targetMarkers']['presence']['sources'].items():need(name in {'compose.yaml','compose.messenger.yaml','compose.voice-regular-direct.yaml','compose.presence-private.review.yaml','deploy/presence-private-managed-contract.py','deploy/presence-private-managed-transition.py','deploy/voice-regular-managed-executor.py','deploy/release-schema-gate.py','deploy/vps.sh','deploy/messenger-vps.sh','deploy/voice-pilot-guard.sh','deploy/presence-private-managed-adapter.py'} and sha(read_fixed(ROOT/name,{self.owner},limit=1024*1024))==pin,'root-promoted-source-drift')
+        target=r['targetMarkers']['presence'];v=r['targetMarkers']['voice'];sources=target['sources'];expected={'compose.yaml','compose.messenger.yaml','compose.voice-regular-direct.yaml','compose.presence-private.review.yaml','deploy/presence-private-managed-contract.py','deploy/presence-private-managed-transition.py','deploy/voice-regular-managed-executor.py','deploy/release-schema-gate.py','deploy/vps.sh','deploy/messenger-vps.sh','deploy/voice-pilot-guard.sh','deploy/presence-private-managed-adapter.py'}
+        need(target['schema']==v['schema']=={'workspace':73,'messenger':13} and target['release']==v['release']==r['approved']['plan']['targetRelease'] and target['image']==v['image']==r['approved']['plan']['targetImage'] and set(sources)==expected and sha(canonical(sources))==r['approved']['targetSourceSHA256'] and r['privateKeysSHA256']==self.keys(),'root-target-source-and-keys')
+        for name,pin in sources.items():need(sha(read_fixed(ROOT/name,{self.owner},limit=1024*1024))==pin,'root-promoted-source-drift')
         name=self.candidate['desired']['table'];self.run(['/usr/sbin/nft','delete','table','inet',name]);need(('inet',name) not in self.table_names(),'root-hold-delete-unconfirmed');self.deleted=True
     def absent_exact(self,identity):
         self.record();return self.deleted and identity==self.identity and ('inet',self.candidate['desired']['table']) not in self.table_names()
