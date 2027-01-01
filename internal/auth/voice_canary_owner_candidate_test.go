@@ -22,13 +22,14 @@ func TestVoiceCanaryOwnerReviewExactBinding(t *testing.T) {
 	if !p.matches(a,now) { t.Fatal("valid prepared binding rejected") }
 	if label, ok := freshOwnerVoiceCanary.auditAction(); !ok || label != "messenger.voice-canary-approve" { t.Fatal("unapproved audit purpose") }
 	// Presence catalogue deliberately registered a third distinct typed purpose.
-	// Verify the entire uint8 namespace: all three exact labels, no unknowns.
+	// Verify the entire uint8 namespace: all four exact labels, no unknowns.
 	known := map[freshOwnerPurpose]string{
 		freshOwnerMandatoryQuiet: "settings.notification-quiet-hours-mandatory",
 		freshOwnerVoiceCanary: "messenger.voice-canary-approve",
 		freshOwnerPresenceCatalogue: "settings.presence-catalogue",
+		freshOwnerProspectiveQuietEpoch: "settings.notification-quiet-prospective-epoch",
 	}
-	if len(known) != 3 { t.Fatal("owner purpose collision") }
+	if len(known) != 4 { t.Fatal("owner purpose collision") }
 	for n := 0; n <= 255; n++ {
 		purpose := freshOwnerPurpose(n)
 		want, allowed := known[purpose]
