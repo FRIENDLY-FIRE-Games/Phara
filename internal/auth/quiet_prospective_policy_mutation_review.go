@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"phara/internal/platform"
 	"phara/internal/presence"
+	"phara/internal/quietdelivery"
 	"phara/internal/schema73"
 )
 
@@ -30,21 +31,11 @@ type prospectiveGlobalExpectation struct {
 
 // Immutable outbox body, distinct from the policy digest and from any future
 // signed transport envelope/receipt. DB time is normalized to UTC microseconds.
-type prospectivePolicyFenceEvent struct {
-	Scope, Incarnation, DeliveryEpoch, EventID string
-	Recipient, Generation int64
-	PolicyDigest [32]byte
-	OccurredAt time.Time
-}
+type prospectivePolicyFenceEvent = quietdelivery.ProspectivePolicyFenceEvent
 
-func prospectiveFenceEventDigest(e prospectivePolicyFenceEvent) ([32]byte, error) {
-	if !platform.ValidID(e.Scope) || !platform.ValidID(e.Incarnation) || !platform.ValidID(e.DeliveryEpoch) || !platform.ValidID(e.EventID) || e.DeliveryEpoch == e.Incarnation || e.EventID == e.DeliveryEpoch || e.Recipient < 0 || e.Generation <= 1 || e.PolicyDigest == ([32]byte{}) || e.OccurredAt.IsZero() {
-		return [32]byte{}, errProspectivePolicy
-	}
-	e.OccurredAt = e.OccurredAt.UTC().Truncate(time.Microsecond)
-	return prospectivePolicyDigest("phara-prospective-quiet-fence-event-v1", e)
+func prospectiveFenceEventDigest(e prospectivePolicyFenceEvent) ([32]byte,error) {
+	return quietdelivery.ProspectivePolicyFenceDigest(e)
 }
-
 // Verify the current target, including its latest immutable event when the
 // map has already advanced. A separately approved initial mapping starts at
 // generation 1 and has no event. No map is created here. Caller holds the
