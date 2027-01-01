@@ -70,10 +70,26 @@ func TestPasswordPolicyM074HostedReview(t *testing.T) {
 	checkPolicy(activate(token(1),"12345678901234",400),15,nil)
 	oldPassword:="123456789012345";activate(token(1),oldPassword,200)
 	exec(`INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES($1,$2,now()+interval '1 hour',false)`,hash(memberToken),member)
-	migrate:=func(pin string)error{return pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{return schema74.MigrateOwnerTx(ctx,tx,pin)})}
-	if migrate("")==nil || migrate("true")==nil {t.Fatal("unapproved migration succeeded")}
-	if err=schema73.CheckOwner(ctx,db);err!=nil{t.Fatal(err)}
-	if err=migrate(schema74.MigrationPin);err!=nil{t.Fatal("guarded M074 migration",err)}
+	if checkSchema(ctx,db)==nil {t.Fatal("new runtime admitted M073")}
+	for _,bad:=range []string{"","true",schema73.OwnerPin} {
+		t.Setenv("PHARA_WORKSPACE_M074_APPROVAL",bad)
+		if requireVoiceM069MigrationApproval(ctx,db)==nil || migrate(ctx,db)==nil {t.Fatal("unapproved migration succeeded")}
+		if err=schema73.CheckOwner(ctx,db);err!=nil{t.Fatal(err)}
+	}
+	t.Setenv("PHARA_WORKSPACE_M074_APPROVAL",schema74.MigrationPin)
+	if err=requireVoiceM069MigrationApproval(ctx,db);err!=nil{t.Fatal("guarded M074 preflight",err)}
+	if err=migrate(ctx,db);err!=nil{t.Fatal("guarded ordinary M074 migration",err)}
+	t.Setenv("PHARA_WORKSPACE_M074_APPROVAL","")
+	if err=requireVoiceM069MigrationApproval(ctx,db);err!=nil{t.Fatal("idempotent M074 preflight",err)}
+	if err=migrate(ctx,db);err!=nil{t.Fatal("idempotent M074 migrate",err)}
+	if err=checkSchema(ctx,db);err!=nil{t.Fatal("ordinary current readiness",err)}
+	if schema73.CheckOwner(ctx,db)==nil{t.Fatal("old exact readiness accepted M074")}
+	if err=auth.CheckRankedSchema(ctx,db);err!=nil{t.Fatal("rank current readiness",err)}
+	if err=app.EnableVisualBoardRead(ctx);err!=nil{t.Fatal("Board read",err)}
+	if err=app.EnableVisualBoardComments(ctx);err!=nil{t.Fatal("Board comments",err)}
+	if err=app.EnableVisualBoardLive(ctx);err!=nil{t.Fatal("Board live",err)}
+	if err=app.ConfigureOrdinaryPresence(ctx,"1");err!=nil{t.Fatal("Presence current readiness",err)}
+
 	check:=func()error{return pgx.BeginTxFunc(ctx,db,pgx.TxOptions{AccessMode:pgx.ReadOnly},func(tx pgx.Tx)error{return schema74.CheckOwnerTx(ctx,tx)})}
 	if err=check();err!=nil{t.Fatal(err)}
 	checkPolicy(request("GET",settings,"",adminToken,origin,200),15,&on)
@@ -116,5 +132,5 @@ func TestPasswordPolicyM074HostedReview(t *testing.T) {
 	var auditCount int
 	if err=db.QueryRow(ctx,`SELECT count(*) FROM phara_audit_events WHERE action='settings.password-minimum' AND actor_id=$1`,admin).Scan(&auditCount);err!=nil||auditCount!=3 {t.Fatal("audit count",auditCount,err)}
 	if err=check();err!=nil{t.Fatal(err)}
-	t.Log("PASS M073 compatibility, exact M074 migration, admin authorization, origin, boundaries, invite/self-registration activation, password reset, unchanged login, DB persistence and audit")
+	t.Log("PASS M073 compatibility, exact M074 ordinary migration, Board rank Presence readiness, admin authorization, origin, boundaries, invite/self-registration activation, password reset, unchanged login, DB persistence and audit")
 }

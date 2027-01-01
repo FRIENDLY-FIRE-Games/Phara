@@ -90,7 +90,7 @@ func TestChannelInfoMetadataReviewBrowserServer(t *testing.T) {
 	}
 	var scope string
 	var ledger bool
-	if e = identityDB.QueryRow(ctx, `SELECT server_scope::text,(SELECT array_agg(version ORDER BY version) FROM phara_schema_migrations)=ARRAY(SELECT generate_series(1,73)) FROM phara_platform_config WHERE singleton`).Scan(&scope, &ledger); e != nil || !ledger || !platform.ValidID(scope) {
+	if e = identityDB.QueryRow(ctx, `SELECT server_scope::text,(SELECT array_agg(version ORDER BY version) FROM phara_schema_migrations)=ARRAY(SELECT generate_series(1,74)) FROM phara_platform_config WHERE singleton`).Scan(&scope, &ledger); e != nil || !ledger || !platform.ValidID(scope) {
 		t.Fatal("exact current Workspace72", e)
 	}
 	const rolePassword = "synthetic-channel-info-fixture-role-password"

@@ -65,6 +65,15 @@ func CheckOwnerTx(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
+type beginner interface {
+	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+}
+
+func CheckOwner(ctx context.Context, db beginner) error {
+	if db == nil { return fmt.Errorf("schema74 owner DB unavailable") }
+	return pgx.BeginTxFunc(ctx, db, pgx.TxOptions{AccessMode:pgx.ReadOnly,IsoLevel:pgx.RepeatableRead},func(tx pgx.Tx)error{return CheckOwnerTx(ctx,tx)})
+}
+
 func MigrateOwnerTx(ctx context.Context,tx pgx.Tx,approval string) error {
 	if tx==nil || approval!=MigrationPin {return fmt.Errorf("M074 requires separately reviewed maintenance approval")}
 	if _,err:=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(719780326240143)");err!=nil{return err}
