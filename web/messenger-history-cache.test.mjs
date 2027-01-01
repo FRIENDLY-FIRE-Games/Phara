@@ -58,3 +58,41 @@ test("whole-account invalidation still rejects all unsettled channel histories",
  await Promise.all(checks);
  await assert.rejects(f.api.history(channel),e=>e.status===401);
 });
+
+test("clear inactive history exposes only same-session counts and preserves active cache and requests",async()=>{
+ const f=fixture(),other={...channel,id:id(3)};await f.api.session();
+ f.answers.push(response(page(channel),tag(1)),response(page(other),tag(2)));
+ await f.api.history(channel);await f.api.history(other);
+ assert.equal(f.api.inactiveHistoryCount(session,channel.id),1);
+ assert.equal(f.api.inactiveHistoryCount({...session,accountId:8},channel.id),undefined);
+ assert.equal(f.api.clearInactiveHistory({...session,platformAdmin:true},channel.id),undefined);
+ assert.equal(f.api.inactiveHistoryCount(session,channel.id),1);
+ const a=deferred(),b=deferred();f.answers.push(a.promise,b.promise);
+ const pendingA=f.api.history(channel),pendingB=f.api.history(other);
+ const rejectedB=assert.rejects(pendingB,e=>e.name==="AbortError");
+ await tick();assert.equal(f.api.clearInactiveHistory(session,channel.id),1);
+ assert.equal(f.api.inactiveHistoryCount(session,channel.id),0);
+ a.resolve(response(undefined,tag(1),304));b.resolve(response(page(other,2),tag(3)));
+ assert.equal((await pendingA).messages[0].channelId,channel.id);await rejectedB;
+ f.answers.push(response(page(other,3),tag(4)));await f.api.history(other);
+ assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);
+ assert.equal(f.api.clearInactiveHistory(session),2);
+ f.api.clear();assert.equal(f.api.inactiveHistoryCount(session),undefined);
+});
+test("shared cache settings show specific message-history wording and only invoke the authorized controller",async()=>{
+ const compiledPanel=await build({entryPoints:["src/navigation-cache-settings.ts"],bundle:true,format:"esm",platform:"node",write:false});
+ const {setupNavigationCacheSettings}=await import("data:text/javascript;base64,"+Buffer.from(compiledPanel.outputFiles[0].text).toString("base64"));
+ const ids=["actions","count","clear","refresh","unavailable","status","title","description","label"],values=new Map(ids.map(id=>["#navigation-cache-"+id,{textContent:"",hidden:true,disabled:true,dataset:{}}]));
+ const host={querySelector:key=>values.get(key)};let count=2,cleared=0,available=true;
+ const cache={count:()=>available?count:undefined,clearInactive:()=>{if(!available)return undefined;cleared++;const previous=count;count=0;return previous;}};
+ const settings=setupNavigationCacheSettings(host,cache,"messenger-history");
+ const get=id=>values.get("#navigation-cache-"+id);
+ assert.equal(get("title").textContent,"Кэш истории сообщений");
+ assert.match(get("description").textContent,/сервер подтверждает доступ/);
+ assert.equal(get("clear").textContent,"Очистить кэш других каналов");
+ get("clear").onclick();assert.equal(cleared,0);
+ settings.open();assert.equal(get("count").textContent,"2");assert.equal(get("clear").disabled,false);
+ get("clear").onclick();assert.equal(cleared,1);assert.equal(get("count").textContent,"0");assert.equal(get("clear").disabled,true);assert.match(get("status").textContent,/Страницы истории очищены: 2/);
+ available=false;get("refresh").onclick();assert.equal(get("clear").disabled,true);
+ settings.clear();assert.equal(get("actions").hidden,true);assert.equal(get("count").textContent,"");
+});
