@@ -1,0 +1,77 @@
+name: Quiet actual signed fence receipt review
+on:
+  push:
+    branches:
+      - dev-check/quiet-fence-pair-e62280ac
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the exact review product
+        run: |
+          set -euo pipefail
+          product=e62280acc02554c6ce83a37515bddb8e18485e14727096a000fdbf310edc22fd
+          baseline=8d00a1a740784563efc8a30af994332e20beb2fd4a901bb8f3792022c5baaf5d
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = 660cacbb5af1e846a2349d3cb7b28d17d85db190da25b139c65a93b4e454efe4
+          test "$(git rev-parse "$baseline^{tree}")" = 76435190620fd69e16d80565844eee4e1aa926d77d1263b3af42c8a73e133c64
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/quiet-fence-pair-review.yml
+      - name: Build exact predecessor executables and candidate tests
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse HEAD)
+          baseline=8d00a1a740784563efc8a30af994332e20beb2fd4a901bb8f3792022c5baaf5d
+          work=$(mktemp -d)
+          basecid=
+          nextcid=
+          cleanup(){ if [[ -n "$basecid" ]]; then docker rm "$basecid" >/dev/null || true; fi; if [[ -n "$nextcid" ]]; then docker rm "$nextcid" >/dev/null || true; fi; rm -rf -- "$work"; }
+          trap cleanup EXIT
+          mkdir "$work/source" "$work/image"
+          git archive "$baseline" | tar -x -C "$work/source"
+          docker build --target go-build --platform linux/amd64 --tag phara-quiet-predecessor:ci "$work/source"
+          docker build --target go-build --platform linux/amd64 --tag phara-quiet-candidate:ci .
+          basecid=$(docker create phara-quiet-predecessor:ci)
+          for file in phara phara-platform phara-messenger; do docker cp "$basecid:/build/$file" "$work/image/$file"; test -x "$work/image/$file"; done
+          nextcid=$(docker create phara-quiet-candidate:ci bash -c 'CGO_ENABLED=0 go test -tags phara_quiet_pair_fixture -c -o /build/quiet-pair-fixture.test ./internal/messenger')
+          docker start -a "$nextcid"
+          docker cp "$nextcid:/build/quiet-pair-fixture.test" "$work/image/quiet-pair-fixture.test"
+          test -x "$work/image/quiet-pair-fixture.test"
+          cat >"$work/image/Dockerfile" <<'DOCKER'
+          FROM scratch
+          COPY phara phara-platform phara-messenger quiet-pair-fixture.test /usr/local/bin/
+          USER 10001:10001
+          ENTRYPOINT ["/usr/local/bin/phara"]
+          CMD ["migrate"]
+          DOCKER
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$revision" --tag phara:ci "$work/image"
+      - name: Actual signed owner-to-writer fence event and receipt on separate databases
+        env:
+          PHARA_PLATFORM_COMPOSE_FIXTURE: '1'
+          PHARA_QUIET_MEASUREMENT_FIXTURE: '1'
+          PHARA_QUIET_FENCE_PAIR_FIXTURE: '1'
+        run: |
+          set -euo pipefail
+          script=$(mktemp)
+          trap 'rm -f -- "$script"' EXIT
+          python3 - "$script" <<'PY'
+          import sys
+          from pathlib import Path
+          source=Path('deploy/load/quiet-prospective-measurement.sh').read_text()
+          assert source.count('PHARA_QUIET_PAIR_FIXTURE')==2
+          assert source.count('TestProspectiveRingActualPairedRuntime')==1
+          source=source.replace('PHARA_QUIET_PAIR_FIXTURE','PHARA_QUIET_FENCE_PAIR_FIXTURE').replace('TestProspectiveRingActualPairedRuntime','TestProspectiveFenceActualPairedReceipt')
+          Path(sys.argv[1]).write_text(source)
+          PY
+          bash "$script"
+      - name: Canonical signed directional fence and owner digest unit tests
+        run: |
+          set -euo pipefail
+          docker run --rm phara-quiet-candidate:ci bash -ec 'go test ./internal/quietdelivery -run "^TestProspectiveFenceDirectionalWireBindings$" -count=1 && go test ./internal/auth -run "^TestProspectivePolicyFenceEventDigestBindsExactHistory$" -count=1'
