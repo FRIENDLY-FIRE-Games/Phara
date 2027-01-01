@@ -1,0 +1,59 @@
+name: Dev check - DDNS local voice admission barrier only
+on:
+  push:
+    branches: [dev-check/voice-ddns-local-fence-next]
+permissions:
+  contents: read
+concurrency:
+  group: phara-ddns-local-fence-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/voice-ddns-local-fence-next'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Require exact review source with no registered admission route
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]]
+          product=b8c40aad0ec5d5e3e216f65258a01f621fbd3debd26a860842fb882513f0864e
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 3ad1bb8ab2fc835acf1e3d1dc2ba99575008e4787e52747b5ea683f7d0a86976
+          test "$(git rev-parse HEAD^^)" = c5d693a358b6bb33d6e3a6de71f78bc106147a8c91c770c4a1755544d0770505
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/voice-ddns-local-fence-next.yml
+          test "$(git hash-object internal/messenger/voice_ddns_local_fence_review.go)" = ca2436e4e070e22d22f32a07f7706354411ca2041325dedaba5a23739a0ff2a0
+          test "$(git hash-object internal/messenger/voice_ddns_local_fence_review_test.go)" = f05312fc28be00160f8caae9b7557a7e5fa50bbbf9aa2cb2901ba868b3f12bee
+          test "$(git hash-object internal/messenger/voice_control.go)" = 7a6cb2790750f0f63e11bd68811281278a1e2fb296a067af4ab6125951495924
+          test "$(git grep -l 'acquireVoiceDDNSLocalFence(' -- '*.go' ':!*_test.go')" = internal/messenger/voice_ddns_local_fence_review.go
+          git diff --exit-code HEAD^^ HEAD -- deploy cmd
+          echo 'PASS exact source review only, no registered route or deployment changes'
+      - name: Build exact focused Go fixture on pinned repository Go image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --tag phara-ddns-local-fence:ci -f - . <<'DOCKER'
+          FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+          WORKDIR /build
+          COPY go.mod go.sum ./
+          RUN go mod download && go mod verify
+          COPY internal/ ./internal/
+          COPY cmd/ ./cmd/
+          DOCKER
+      - name: Four actual focused controller unit tests, no network or SFU
+        shell: bash
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          docker run --rm --network none phara-ddns-local-fence:ci bash -ec 'CGO_ENABLED=0 go test -p 2 ./internal/messenger -run "^TestVoiceDDNSLocalFence" -count=1 -v' | tee "$log"
+          for test in TestVoiceDDNSLocalFenceHolderExpiryAndAdmission TestVoiceDDNSLocalFenceUnusedAndReplacedTokenHighWater TestVoiceDDNSLocalFenceSignalProxyLifetime TestVoiceDDNSLocalFenceReservationInvalidatedBeforeRoomRPCReturns;do
+            grep -F -- "--- PASS: $test (" "$log"
+            if grep -F -- "--- SKIP: $test (" "$log";then exit 1;fi
+          done
+          echo 'PASS four exact local controller tests only; NOT SFU idle/refresh expiry, NOT durable restart fence, NOT DDNS activation'
