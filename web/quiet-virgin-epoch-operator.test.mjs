@@ -11,9 +11,9 @@ test("virgin operator capability is exact current owner account/scope and releas
 test("only explicit same challenge may progress; pending cannot masquerade as committed or expose seed",()=>{
  assert.deepEqual(parseVirginEpochSummary(prepared,cap,"prepare",200,undefined,now),prepared);
  const pending={...prepared,state:"pending"};assert.deepEqual(parseVirginEpochSummary(pending,cap,"approve",202,prepared,now),pending);
- const committed={...pending,state:"committed",seedJSON:"opaque-server-field"};const out=parseVirginEpochSummary(committed,cap,"resume",200,pending,now);
+ const committed={...pending,state:"committed"};const out=parseVirginEpochSummary(committed,cap,"resume",200,pending,now);
  assert.equal(out.state,"committed");assert.equal(Object.hasOwn(out,"seedJSON"),false);
- for(const bad of [{...committed,seedDigest:"4".repeat(64)},{...committed,challenge:cap.scope},{...committed,releaseDigest:"4".repeat(64)},{...committed,expires:new Date(now-1).toISOString()},{...committed,seedJSON:undefined}])assert.equal(parseVirginEpochSummary(bad,cap,"resume",200,pending,now),undefined);
+ for(const bad of [{...committed,seedDigest:"4".repeat(64)},{...committed,challenge:cap.scope},{...committed,releaseDigest:"4".repeat(64)},{...committed,expires:new Date(now-1).toISOString()},{...committed,seedJSON:undefined},{...committed,seedJSON:"opaque-server-field"}])assert.equal(parseVirginEpochSummary(bad,cap,"resume",200,pending,now),undefined);
  assert.equal(parseVirginEpochSummary(committed,cap,"approve",202,prepared,now),undefined);
  assert.equal(parseVirginEpochSummary(pending,cap,"resume",200,prepared,now),undefined);
 });

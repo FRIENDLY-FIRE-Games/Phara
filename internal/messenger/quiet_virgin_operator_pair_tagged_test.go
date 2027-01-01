@@ -6,7 +6,7 @@ import (
  "bytes"
  "context"
  "crypto/ed25519"
- "encoding/json"
+ "encoding/hex"
  "net"
  "os"
  "testing"
@@ -49,23 +49,33 @@ func TestProspectiveVirginOperatorActualHTTPSPair(t *testing.T){
  if got,e:=fixture.Capability(ctx,pin,false);e!=nil||!got{t.Fatal("actual owner console capability",e)}
  if got,e:=fixture.Capability(ctx,pin,true);e!=nil||got{t.Fatal("foreign console capability exposed",e)}
  t.Log("PASS actual authenticated current owner console capability and foreign denial")
- req:=func(action,challenge string,foreign,wrongOrigin bool)(int,string,[]byte){t.Helper();status,c,seed,e:=fixture.Request(ctx,action,challenge,foreign,wrongOrigin);if e!=nil{t.Fatal(e)};return status,c,seed}
+ req:=func(action,challenge string,foreign,wrongOrigin bool)(int,string,string){t.Helper();status,c,seed,e:=fixture.Request(ctx,action,challenge,foreign,wrongOrigin);if e!=nil{t.Fatal(e)};return status,c,seed}
  if code,_,_:=req("prepare","",true,false);code!=403{t.Fatalf("foreign prepare %d",code)}
  if code,_,_:=req("prepare","",false,true);code!=403{t.Fatalf("wrong origin prepare %d",code)}
- code,challenge,seed:=req("prepare","",false,false);if code!=200||!platform.ValidID(challenge)||len(seed)!=0{t.Fatal("prepare",code)}
+ code,challenge,seed:=req("prepare","",false,false);if code!=200||!platform.ValidID(challenge)||len(seed)!=64{t.Fatal("prepare",code)}
  var clean bool
  if e=od.QueryRow(ctx,"SELECT NOT EXISTS(SELECT 1 FROM phara_quiet_prospective_epochs) AND NOT EXISTS(SELECT 1 FROM phara_draft_quiet_fence_context)").Scan(&clean);e!=nil||!clean{t.Fatal("prepare fabricated owner epoch",e)}
  if code,_,_:=req("approve",platform.RandomID(),false,false);code!=403{t.Fatal("wrong challenge",code)}
  if code,_,_:=req("resume",challenge,false,false);code!=403{t.Fatal("resume before approval",code)}
- code,_,raw:=req("approve",challenge,false,false);if code!=200||len(raw)==0{t.Fatal("real approval/writer result",code)}
- var exact quietdelivery.ProspectiveFenceSeed
- if e=json.Unmarshal(raw,&exact);e!=nil||exact.Binding!=pin.Binding||len(exact.Targets)!=3{t.Fatal("exact stored seed",e)}
- d,e:=exact.Digest();if e!=nil{t.Fatal(e)}
+ code,_,raw:=req("approve",challenge,false,false);if code!=200||raw!=seed{t.Fatal("real approval/writer result",code)}
+ var d [32]byte
+ if h,e:=hex.DecodeString(raw);e!=nil||len(h)!=32{t.Fatal("summary digest")}else{copy(d[:],h)}
+ exact,e:=fixture.ReadProvisioningSeed(ctx,pin,d);if e!=nil||exact.Binding!=pin.Binding||len(exact.Targets)!=3{t.Fatal("local owner exact seed",e)}
+ writerExact,e:=store.ReadCommittedVirginWriterSeed(ctx,pin,d);if e!=nil||writerExact.Binding!=pin.Binding||len(writerExact.Targets)!=3{t.Fatal("local writer exact seed",e)}
+ if h,e:=exact.Digest();e!=nil||h!=d{t.Fatal("owner reconstructed digest",e)}
+ if h,e:=writerExact.Digest();e!=nil||h!=d{t.Fatal("writer reconstructed digest",e)}
+ wrong:=d;wrong[0]^=1
+ if _,e=fixture.ReadProvisioningSeed(ctx,pin,wrong);e==nil{t.Fatal("owner accepted wrong digest")}
+ if _,e=store.ReadCommittedVirginWriterSeed(ctx,pin,wrong);e==nil{t.Fatal("writer accepted wrong digest")}
+ badPin:=pin;badPin.ReleaseDigest[0]^=1
+ if _,e=fixture.ReadProvisioningSeed(ctx,badPin,d);e==nil{t.Fatal("owner accepted wrong release")}
+ if _,e=store.ReadCommittedVirginWriterSeed(ctx,badPin,d);e==nil{t.Fatal("writer accepted wrong release")}
+ t.Log("PASS actual summary-only owner HTTPS response, protected local owner/writer exact committed seed recomputation, wrong digest and release denied, no export")
  var ownerDigest,writerDigest []byte
  if e=od.QueryRow(ctx,"SELECT policy_snapshot_sha256 FROM phara_quiet_prospective_epochs WHERE delivery_epoch=$1::uuid AND committed_at IS NOT NULL AND writer_receipt_sha256 IS NOT NULL AND retired_at IS NULL",epoch).Scan(&ownerDigest);e!=nil{t.Fatal(e)}
  if e=md.QueryRow(ctx,"SELECT policy_snapshot_sha256 FROM messenger_quiet_prospective_epochs WHERE delivery_epoch=$1::uuid AND committed_at IS NOT NULL AND owner_commit_sha256 IS NOT NULL AND retired_at IS NULL",epoch).Scan(&writerDigest);e!=nil||!bytes.Equal(ownerDigest,d[:])||!bytes.Equal(writerDigest,d[:]){t.Fatal("paired durable seed mismatch",e)}
  if code,_,_:=req("approve",challenge,false,false);code!=403{t.Fatal("approval replay",code)}
- code,_,again:=req("resume",challenge,false,false);if code!=200||!bytes.Equal(raw,again){t.Fatal("exact resume",code)}
+ code,_,again:=req("resume",challenge,false,false);if code!=200||raw!=again{t.Fatal("exact resume",code)}
  if e=od.QueryRow(ctx,"SELECT NOT EXISTS(SELECT 1 FROM phara_quiet_prospective_fence_events) AND NOT EXISTS(SELECT 1 FROM phara_quiet_prospective_permit_epochs)").Scan(&clean);e!=nil||!clean{t.Fatal("unexpected owner delivery authority",e)}
  if e=md.QueryRow(ctx,"SELECT NOT EXISTS(SELECT 1 FROM messenger_quiet_prospective_attempts) AND NOT EXISTS(SELECT 1 FROM messenger_quiet_prospective_fence_events)").Scan(&clean);e!=nil||!clean{t.Fatal("unexpected writer delivery authority",e)}
  if _,e=od.Exec(ctx,"DELETE FROM phara_web_sessions WHERE account_id=$1",f.Actor);e!=nil{t.Fatal(e)}

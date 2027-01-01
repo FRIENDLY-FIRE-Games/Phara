@@ -43,22 +43,22 @@ func(f QuietEpochAdmissionFixture) NewVirginOperatorFixture(ctx context.Context,
  return &VirginOperatorFixture{owner:f,server:server,peer:peer,peerToken:token,stop:stop},nil
 }
 func(f *VirginOperatorFixture) Close(){f.server.Close();f.stop()}
-func(f *VirginOperatorFixture) Request(ctx context.Context,action,challenge string,foreign,wrongOrigin bool)(int,string,[]byte,error){
- if f==nil||f.server==nil{return 0,"",nil,errProspectivePolicy}
+func(f *VirginOperatorFixture) Request(ctx context.Context,action,challenge string,foreign,wrongOrigin bool)(int,string,string,error){
+ if f==nil||f.server==nil{return 0,"","",errProspectivePolicy}
  body:=map[string]string{}
  if action!="prepare"{body["challenge"]=challenge}
  if action=="approve"{body["password"]=f.owner.password;body["code"]=totpCode(f.owner.secret,f.owner.s.now().Unix()/30)}
- raw,e:=json.Marshal(body);if e!=nil{return 0,"",nil,e}
- req,e:=http.NewRequestWithContext(ctx,"POST",f.server.URL+ordinaryVirginEpochRoute+action,bytes.NewReader(raw));if e!=nil{return 0,"",nil,e}
+ raw,e:=json.Marshal(body);if e!=nil{return 0,"","",e}
+ req,e:=http.NewRequestWithContext(ctx,"POST",f.server.URL+ordinaryVirginEpochRoute+action,bytes.NewReader(raw));if e!=nil{return 0,"","",e}
  origin:=f.server.URL;if wrongOrigin{origin="https://wrong.example.invalid"}
  actor,token:=f.owner.Actor,f.owner.sessionToken;if foreign{actor,token=f.peer,f.peerToken}
  req.Header.Set("Origin",origin);req.Header.Set("Content-Type","application/json");req.Header.Set("X-Phara-Account",fmt.Sprint(actor));req.Header.Set("X-Phara-Presence-Scope",f.owner.Scope);req.AddCookie(&http.Cookie{Name:"__Host-phara_session",Value:token})
  client:=f.server.Client();client.Timeout=15*time.Second
- res,e:=client.Do(req);if e!=nil{return 0,"",nil,e};defer res.Body.Close()
- payload,e:=io.ReadAll(io.LimitReader(res.Body,2<<20));if e!=nil{return 0,"",nil,e}
+ res,e:=client.Do(req);if e!=nil{return 0,"","",e};defer res.Body.Close()
+ payload,e:=io.ReadAll(io.LimitReader(res.Body,2<<20));if e!=nil{return 0,"","",e}
  var summary virginOperatorSummary
- if res.StatusCode==200||res.StatusCode==202{if json.Unmarshal(payload,&summary)!=nil{return 0,"",nil,errProspectivePolicy}}
- return res.StatusCode,summary.Challenge,summary.SeedJSON,nil
+ if res.StatusCode==200||res.StatusCode==202{if !platform.DecodeStrictJSON(payload,&summary){return 0,"","",errProspectivePolicy}}
+ return res.StatusCode,summary.Challenge,summary.SeedDigest,nil
 }
 func(f *VirginOperatorFixture) Capability(ctx context.Context,pin quietdelivery.VirginEpochPin,foreign bool)(bool,error){
  if f==nil||f.server==nil{return false,errProspectivePolicy}
@@ -73,3 +73,5 @@ func(f *VirginOperatorFixture) Capability(ctx context.Context,pin quietdelivery.
  p:=session.Virgin;b:=pin.Binding;d,e:=pin.Digest()
  if e!=nil||p.Version!=1||p.Account!=actor||p.Scope!=b.Scope||p.Incarnation!=b.Incarnation||p.DeliveryEpoch!=b.DeliveryEpoch||p.WriterInstance!=b.WriterInstance||p.ReleaseDigest!=fmt.Sprintf("%x",pin.ReleaseDigest)||p.PinDigest!=fmt.Sprintf("%x",d){return false,errProspectivePolicy};return true,nil
 }
+
+func(f *VirginOperatorFixture) ReadProvisioningSeed(ctx context.Context,pin quietdelivery.VirginEpochPin,expected [32]byte)(quietdelivery.ProspectiveFenceSeed,error){return f.owner.s.ReadCommittedVirginOwnerSeed(ctx,pin,expected)}

@@ -115,12 +115,10 @@ type virginOperatorSummary struct{
  Targets int `json:"targets"`
  Expires time.Time `json:"expires"`
  State string `json:"state"`
- SeedJSON []byte `json:"seedJSON,omitempty"`
 }
 func virginSummary(p *virginOwnerPending,state string)virginOperatorSummary{
  i:=p.prepared.Intent
  out:=virginOperatorSummary{Challenge:i.Challenge,SeedDigest:hex.EncodeToString(i.SeedDigest[:]),ReleaseDigest:hex.EncodeToString(i.ReleaseDigest[:]),Targets:len(p.prepared.Seed.Targets),Expires:i.ExpiresAt,State:state}
- if state=="committed"&&p.confirmed!=nil{out.SeedJSON,_=json.Marshal(p.prepared.Seed)}
  return out
 }
 func(s *Service) virginOperatorContinue(ctx context.Context,op *ordinaryVirginEpochOperator,p *virginOwnerPending)error{
