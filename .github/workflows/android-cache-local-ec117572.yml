@@ -1,0 +1,78 @@
+name: Dev check - actual Android local strict cookie proof and encrypted KeyStore lifecycle
+on:
+  push:
+    branches: [dev-check/android-cache-local-ec117572]
+permissions:
+  contents: read
+concurrency:
+  group: phara-native-mode0-old-server-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android-mode0:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/android-cache-local-ec117572'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      PHARA_BUNDLED_UI: '0'
+      PHARA_MODE0_ANDROID_FIXTURE: '1'
+      PHARA_BUILD_NUMBER: '1'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - name: Exact SDK36 and pinned Gradle
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD^)" = ec1175728c30d1aaf1e0105ea03aa2d28208a617597c33cda337a57257d81b5a
+          test "$(git rev-parse HEAD^^{tree})" = 172c1702382ed1be9fafbb3baaa2416596e3e6704da1b23ce20e4467fb4b680f
+          test "$(git rev-parse HEAD^^^)" = a220b84447f4e917ddacbc0e465a638242e025031ec6c1672b1e5dc68a91ba2e
+          test "$(git rev-parse HEAD^^^^{tree})" = 2e65b4fb56374f83cc1fbaf43b8d8e1443f4694c929162836ca9aa3e7d3e9b8a
+          test "$(git rev-parse HEAD^^^^^)" = 790ee2582a1f969a79aa6d0b9d7ce2dfdab35f2eef42a57e58a88e8831b03974
+          git diff --exit-code HEAD^^^ HEAD -- clients/android
+          curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - name: Actual signed mode0 app and separate signature-matching instrumentation only
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          export PHARA_RELEASE_PUBLIC_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | openssl pkey -pubout -outform DER | base64 -w0)"
+          export PHARA_ANDROID_KEYSTORE="$RUNNER_TEMP/phara-mode0-test.p12"
+          export PHARA_ANDROID_STORE_PASSWORD=test-only-pass
+          export PHARA_ANDROID_KEY_ALIAS=phara-test PHARA_ANDROID_KEY_PASSWORD="$PHARA_ANDROID_STORE_PASSWORD"
+          keytool -genkeypair -storetype PKCS12 -keystore "$PHARA_ANDROID_KEYSTORE" -storepass:env PHARA_ANDROID_STORE_PASSWORD -keypass:env PHARA_ANDROID_KEY_PASSWORD -alias "$PHARA_ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Phara test only"
+          python3 - <<'PY'
+          from pathlib import Path
+          file=Path('clients/android/app/build.gradle')
+          text=file.read_text()
+          assert text.count('    defaultConfig {')==1 and text.count('    compileSdk 36')==1
+          text=text.replace('    compileSdk 36','    testBuildType "release"\n    compileSdk 36').replace('    defaultConfig {','    defaultConfig {\n        testInstrumentationRunner "games.friendlyfire.phara.TaskPageProviderStoreProbe"')
+          file.write_text(text)
+          target=Path('clients/android/app/src/androidTest/java/games/friendlyfire/phara/TaskPageProviderStoreProbe.java')
+          assert not target.exists()
+          target.parent.mkdir(parents=True,exist_ok=True)
+          target.write_bytes(Path('deploy/load/AndroidTaskPageProviderStoreProbe.java').read_bytes())
+          PY
+          gradle --no-daemon -p clients/android assembleRelease assembleReleaseAndroidTest
+          apk=clients/android/app/build/outputs/apk/release/app-release.apk
+          testapk=clients/android/app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/phara-app-cert.txt"
+          "$signer" verify --print-certs "$testapk" > "$RUNNER_TEMP/phara-test-cert.txt"
+          grep -F 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/phara-app-cert.txt" > "$RUNNER_TEMP/app-digest.txt"
+          grep -F 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/phara-test-cert.txt" > "$RUNNER_TEMP/test-digest.txt"
+          cmp "$RUNNER_TEMP/app-digest.txt" "$RUNNER_TEMP/test-digest.txt"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='1' versionName='1.0.1'"
+          grep -R -F 'BUNDLED_UI = false;' clients/android/app/build/generated/source/buildConfig/release
+          if unzip -Z1 "$apk" | grep -E '^assets/native-ui(/|$)';then exit 1;fi
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$testapk" | grep "package: name='games.friendlyfire.phara.test'"
+          echo 'PASS signed exact mode0 release, separate signature-matching test APK; no topbar test repeated'
+      - name: Official API36 strict cookie and KeyStore process restart proof, no remote or activation
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          bash deploy/load/native-mode0-android-cache-local-hosted.sh clients/android/app/build/outputs/apk/release/app-release.apk clients/android/app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
