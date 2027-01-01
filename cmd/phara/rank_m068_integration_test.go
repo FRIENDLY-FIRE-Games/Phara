@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/auth"
+	"phara/internal/schema71"
 )
 
 // Real historical schema67 -> exact M068 -> approved M069 -> ordinary run() rank OFF/ON.
@@ -138,7 +139,7 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	if e = db.QueryRow(ctx, `SELECT max(version) FROM phara_schema_migrations`).Scan(&historical); e != nil || historical != 68 {
 		t.Fatal("unapproved M069 altered ledger", historical, e)
 	}
-	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", voiceM069CatalogPin)
+	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", schema71.VoicePin)
 	if schemaVersion >= 71 {
 		t.Setenv("PHARA_WORKSPACE_M070_APPROVAL", "86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675")
 		t.Setenv("PHARA_WORKSPACE_M071_APPROVAL", "41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01")
@@ -146,7 +147,7 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	if schemaVersion >= 72 {
 		t.Setenv("PHARA_WORKSPACE_M072_APPROVAL", "31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02")
 	}
-		if schemaVersion >= 73 {
+	if schemaVersion >= 73 {
 		t.Setenv("PHARA_WORKSPACE_M073_APPROVAL", "be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78")
 	}
 	if e = run(ctx, []string{"migrate"}); e != nil {
