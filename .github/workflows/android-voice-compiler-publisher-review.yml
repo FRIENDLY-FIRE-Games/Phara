@@ -1,0 +1,67 @@
+name: Isolated Android voice Kotlin publisher evidence
+on:
+  push:
+    branches:
+      - review/android-voice-compiler-proof-current
+permissions:
+  contents: read
+jobs:
+  exact-compiler-publisher:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Static exact publisher scope and rejection tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$GITHUB_REF" = refs/heads/review/android-voice-compiler-proof-current
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          root=clients/android/voice-experimental/provenance
+          python3 -B "$root/test-verify-publisher-signatures.py"
+          python3 -B "$root/test-verify-sdk-publisher-subset.py"
+          python3 -B "$root/verify-sdk-publisher-subset.py" --validate-only
+      - name: Verify only previously blocked exact compiler row via newly reviewed official publisher asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B -I - <<'PY'
+          import hashlib,importlib.util,json,os,pathlib,sys,tempfile
+          root=pathlib.Path('clients/android/voice-experimental/provenance')
+          spec=importlib.util.spec_from_file_location('sdkproof',root/'verify-sdk-publisher-subset.py')
+          m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+          try:
+              m.require_compiler_hosted()
+              manifest=m.load_manifest()
+              index=m.COMPILER_INDEX
+              m.require(index==25,'unexpected reviewed compiler index')
+              row=manifest['artifacts'][index];key=manifest['keys'][row['key']]
+              with tempfile.TemporaryDirectory(prefix='phara-compiler-proof.',dir=os.environ['RUNNER_TEMP']) as d:
+                  work=pathlib.Path(d)
+                  directory,narrow=m.source.keyring('kotlin',key,work)
+                  home=directory/'verify-home';home.mkdir(mode=0o700)
+                  artifact=work/'compiler.jar';signature=work/'compiler.asc'
+                  m.reviewed_fetch(row,index,'artifact',lambda:m.fetch_compiler_asset(row,index,artifact))
+                  m.reviewed_fetch(row,index,'signature',lambda:m.source.fetch(row['url']+'.asc',signature,row['signatureSha256'],size=row['signatureSize'],cap=row['signatureSize']))
+                  result=m.source.command(['gpgv','--homedir',str(home),'--keyring',str(narrow),'--status-fd','1',str(signature),str(artifact)],binary=True)
+                  evidence={**row,**m.source.validate_status(result,key,row),'verified':True,'publisherReleaseID':283076216,'publisherAssetID':598692328,'candidateMetadataSha256':manifest['candidateMetadataSha256']}
+              output=pathlib.Path(os.environ['RUNNER_TEMP'])/'phara-compiler-evidence.json'
+              with output.open('x') as out:
+                  json.dump(evidence,out,sort_keys=True,indent=2);out.write('\n')
+              print('PHARA_ANDROID_KOTLIN_COMPILER_EXACT_PUBLISHER_BYTES_AND_SIGNATURE_PASS')
+          except Exception:
+              print('Exact compiler publisher proof refused; no dependency acceptance or continuation.',file=sys.stderr)
+              sys.exit(1)
+          PY
+      - name: Upload public evidence JSON only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-android-voice-compiler-evidence
+          path: ${{ runner.temp }}/phara-compiler-evidence.json
+          if-no-files-found: error
+          retention-days: 7
