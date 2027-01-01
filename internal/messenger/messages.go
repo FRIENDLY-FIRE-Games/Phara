@@ -231,6 +231,13 @@ func (s Store) SendMessage(ctx context.Context, cap platform.Capability, ticket,
 	return s.sendMessageWithAttachments(ctx, cap, ticket, channel, input, identity, recheck, nil, nil, nil)
 }
 func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capability, ticket, channel string, input MessageInput, identity ChannelIdentity, recheck Introspector, files []attachmentUpload, space AttachmentSpace, admitted *messageAccess) (MessageResult, error) {
+	return s.sendMessageWithAttachmentsReview(ctx, cap, ticket, channel, input, identity, recheck, files, space, admitted, nil)
+}
+
+// Ordinary all call sites explicitly pass nil: no registered config, route,
+// capability, provider or migration. The isolated review caller may exercise
+// the actual send transaction without a separate synthetic SQL writer.
+func (s Store) sendMessageWithAttachmentsReview(ctx context.Context, cap platform.Capability, ticket, channel string, input MessageInput, identity ChannelIdentity, recheck Introspector, files []attachmentUpload, space AttachmentSpace, admitted *messageAccess, mentionReview *mentionReviewSendComposition) (MessageResult, error) {
 	var result MessageResult
 	if cap.ExpiresAt <= time.Now().Unix() {
 		return result, errIdentityDenied
@@ -254,6 +261,12 @@ func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capa
 		}
 	}
 	body, err := NormalizeMessageBody(input.Body, s.Scope)
+	if err != nil && mentionReview.valid() {
+		reviewBody, reviewErr := normalizeChannelMentionReviewBody(input.Body, s.Scope)
+		if reviewErr == nil && len(reviewBody.ChannelMentions) > 0 {
+			body, err = reviewBody, nil
+		}
+	}
 	if err != nil && (len(files) > 0 || input.Reference != nil && input.Reference.Kind == "forward") && emptyForwardBody(input.Body) {
 		body = MessageBody{JSON: json.RawMessage(`{"type":"doc","content":[{"type":"paragraph"}]}`)}
 		err = nil
@@ -286,11 +299,23 @@ func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capa
 		}
 	}
 	ids := mentionIDs(body)
+	special := len(body.ChannelMentions) > 0
+	var mentionBinding mentionReviewAudienceBinding
+	var mentionProof mentionReviewSignedOwner
 	var found bool
 	if recheck == nil {
 		return result, errors.New("identity facade unavailable")
 	}
-	if len(ids) > 0 || len(body.EmojiIDs) > 0 || input.Reference != nil {
+	if special {
+		allowed, e := recheck.Check(ctx, ticket)
+		if e != nil {
+			return result, e
+		}
+		if !allowed || cap.ExpiresAt <= time.Now().Unix() {
+			return result, errIdentityDenied
+		}
+	}
+	if len(ids) > 0 || len(body.EmojiIDs) > 0 || input.Reference != nil || special {
 		// Resolve an idempotent retry before any mention/emoji network lookups.
 		// Authorization is required even for the retry.
 		err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
@@ -308,7 +333,14 @@ func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capa
 			if err != nil || found {
 				return err
 			}
-			return validateMemberIDs(ctx, tx, channel, ids)
+			if err = validateMemberIDs(ctx, tx, channel, ids); err != nil {
+				return err
+			}
+			if special {
+				mentionBinding, err = mentionReview.snapshot(ctx, tx, s, cap, channel, input, body, access)
+				return err
+			}
+			return nil
 		})
 		if err != nil || found {
 			return result, err
@@ -320,6 +352,23 @@ func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capa
 		allowed, err := recheck.Check(ctx, ticket)
 		if err != nil {
 			return result, err
+		}
+		if !allowed || cap.ExpiresAt <= time.Now().Unix() {
+			return result, errIdentityDenied
+		}
+	}
+	if special {
+		// Network I/O is outside the transaction; exact complete member
+		// snapshot and proof are rechecked under the final write lock.
+		proofCtx, cancel := context.WithTimeout(ctx, mentionReviewAudienceLifetime)
+		mentionProof, err = mentionReview.audience(proofCtx, ticket, mentionBinding)
+		cancel()
+		if err != nil {
+			return result, errMentionReviewUnavailable
+		}
+		allowed, e := recheck.Check(ctx, ticket)
+		if e != nil {
+			return result, e
 		}
 		if !allowed || cap.ExpiresAt <= time.Now().Unix() {
 			return result, errIdentityDenied
@@ -404,6 +453,11 @@ func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capa
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO messenger_channel_event_log(channel_id,event_seq,event_type,message_id) VALUES($1::uuid,$2,'message.created',$3::uuid)`, channel, event, result.Message.ID); err != nil {
 			return err
+		}
+		if special {
+			if err = s.commitChannelMentionReview(ctx, tx, cap, result.Message, body, true, mentionBinding, mentionProof, mentionReview.audienceKeys); err != nil {
+				return err
+			}
 		}
 		// Notification is an id-only hint delivered by Postgres after commit.
 		// channel_event_log is the durable replay/outbox, never an in-memory queue.
