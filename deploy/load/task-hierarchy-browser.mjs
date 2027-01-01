@@ -88,11 +88,55 @@ try {
   await a.page.locator("#task-child-progress").filter({ hasText: "Завершено 0 из 1" }).waitFor();
   console.log("PASS actual epic, child and subtask creation, linked ancestry and initial progress");
 
+  // Real authenticated gateway and real compiled browser, using this existing
+  // fixture's author/reader and card instead of another CI job.
+  const detailURL = base + "/" + child.id;
+  const header = "X-Phara-Task-Detail-Cache";
+  const first = await a.page.request.get(detailURL, {headers:{[header]:"1"}});
+  assert.equal(first.status(),200);
+  const tag=first.headers().etag;
+  assert.match(tag,/^"phara-task-detail-v1-[0-9a-f]{64}"$/);
+  assert.equal(first.headers()["cache-control"],"no-store");
+  const same=await a.page.request.get(detailURL,{headers:{[header]:"1","If-None-Match":tag}});
+  assert.equal(same.status(),304);
+  assert.equal((await same.body()).length,0);
+  assert.equal(same.headers().etag,tag);
+  const readRole=await r.page.request.get(detailURL,{headers:{[header]:"1","If-None-Match":tag}});
+  assert.equal(readRole.status(),200);
+  assert.notEqual(readRole.headers().etag,tag);
+  const unsigned=await browser.newContext();
+  try {
+    const denied=await unsigned.request.get(detailURL,{headers:{[header]:"1","If-None-Match":tag}});
+    assert.equal(denied.status(),401);
+    assert.equal(denied.headers().etag,undefined);
+  } finally {await unsigned.close();}
+  const opened=()=>a.page.waitForResponse(res=>res.url()===detailURL&&res.request().method()==="GET"&&res.request().headers()[header.toLowerCase()]==="1");
+  const p1=opened();await open(a.page,child);const open1=await p1;
+  assert.ok(open1.status()===200||open1.status()===304);
+  const p2=opened();await open(a.page,child);const open2=await p2;
+  assert.equal(open2.status(),304);
+  assert.equal(open2.request().headers()["if-none-match"],open2.headers().etag);
+  await a.page.locator("#task-title").filter({hasText:child.title}).waitFor();
+  console.log("PASS actual authorized task-detail empty 304, role/session isolation and repeated compiled detached card open");
+
   const blocker = await create(a.page, "CI hierarchy blocker");
   await open(a.page, child);
+  const oldDetail=await a.page.request.get(detailURL,{headers:{[header]:"1"}});
+  assert.equal(oldDetail.status(),200);
+  const oldDetailTag=oldDetail.headers().etag;
+  assert.match(oldDetailTag,/^"phara-task-detail-v1-[0-9a-f]{64}"$/);
   await dependency(a.page, blocker);
   await a.page.locator("#task-blocker-warning").filter({ hasText: blocker.number }).waitFor();
   await a.page.locator("#task-blockers li").filter({ hasText: blocker.number }).waitFor();
+  const changed=await a.page.request.get(detailURL,{headers:{[header]:"1","If-None-Match":oldDetailTag}});
+  assert.equal(changed.status(),200);
+  assert.notEqual(changed.headers().etag,oldDetailTag);
+  assert.ok((await changed.json()).blockers.some(x=>x.id===blocker.id));
+  const reopened=opened();await open(a.page,child);const afterMutation=await reopened;
+  assert.equal(afterMutation.status(),200);
+  assert.equal(afterMutation.request().headers()["if-none-match"],undefined);
+  await a.page.locator("#task-blockers li").filter({hasText:blocker.number}).waitFor();
+  console.log("PASS actual mutation changes task-detail representation and drops remembered validator before detached reopen");
   await a.page.locator("#task-edit-open").click();
   await a.page.locator('#task-edit select[name="status"]').selectOption({ label: "Готова" });
   await a.page.locator("#task-edit button[type=submit]").click();

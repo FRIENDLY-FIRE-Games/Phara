@@ -149,7 +149,7 @@ const errors: Record<string, string> = {
   "library-read-only": "Для этого действия недостаточно прав.",
 };
 
-export function setupTaskView(api: Request, showDocument: (id: number) => void, openRelatedTask: (card: TaskCopyReference) => void, readTaskPage: <T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal)) {
+export function setupTaskView(api: Request, showDocument: (id: number) => void, openRelatedTask: (card: TaskCopyReference) => void, readTaskPage: <T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal), readTaskDetail:<T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal)) {
   const discussion = setupTaskDiscussion(api);
   const area = document.querySelector<HTMLElement>("#task-area")!;
   const message = document.querySelector<HTMLElement>("#task-message")!;
@@ -1061,7 +1061,7 @@ export function setupTaskView(api: Request, showDocument: (id: number) => void, 
 
   async function openCard(scope: SpaceTasks, id: number, commentId?: number) {
     settingsOpen = false;
-    const card = await api<Detail>(`${scope.route}/${id}`);
+    const card = await (scope.card?.id===id?api<Detail>(`${scope.route}/${id}`):readTaskDetail<Detail>(`${scope.route}/${id}`));
     if (state !== scope) return;
     const status = scope.page?.workflow?.statuses.find(status => status.id === card.statusId);
     if (scope.page?.workflow && (!status || status.name !== card.status || status.completed !== card.completed)) {

@@ -3,11 +3,12 @@ import {validFolderContents} from "./library-list.js";
 // Live renderer memory only. A detached task page is never a display grant:
 // an exact new authenticated conditional GET must return its own validator.
 export type ScopedPageExchange<T> = {
-  kind:"task"|"folder"|"document"|"editableDocument"|"version";
+  kind:"task"|"folder"|"document"|"editableDocument"|"version"|"taskDetail";
   tag?: string;
   notModified(tag: string | null): T;
   full(tag: string | null, data: T): void;
 };
+const taskDetailTag = /^"phara-task-detail-v1-[0-9a-f]{64}"$/;
 const taskTag = /^"phara-task-page-v1-[0-9a-f]{64}"$/;
 const folderTag = /^"phara-folder-page-v1-[0-9a-f]{64}"$/;
 const documentTag = /^"phara-document-page-v1-[0-9a-f]{64}"$/;
@@ -18,6 +19,8 @@ const folderRoute = /^\/api\/spaces\/([1-9][0-9]*)\/library(?:\?folder=([1-9][0-
 const documentRoute = /^\/api\/spaces\/([1-9][0-9]*)\/documents\/([1-9][0-9]*)$/;
 const versionRoute = /^\/api\/spaces\/([1-9][0-9]*)\/documents\/([1-9][0-9]*)\/versions\/([1-9][0-9]*)$/;
 export const versionPageRoute = (route:string) => route.length<=160&&versionRoute.test(route);
+const taskDetailRoute = /^\/api\/spaces\/([1-9][0-9]*)\/tasks\/([1-9][0-9]*)$/;
+export const taskDetailPageRoute = (route:string) => route.length<=128&&taskDetailRoute.test(route);
 export const taskPageRoute = (route: string) => route.length <= 8192 && taskRoute.test(route);
 export const folderPageRoute = (route:string) => route.length<=128&&folderRoute.test(route);
 export const documentPageRoute = (route:string) => route.length<=128&&documentRoute.test(route);
@@ -56,9 +59,26 @@ function validSavedVersion(value:unknown,expected:number){
   }
   return !Object.keys(v).some(k=>!["version","title","author","authorPerson","publishedAt","restoredFrom","agentJobId","body"].includes(k));
 }
-function createScopedPageCache(kind:"task"|"folder"|"document"|"editableDocument"|"version") {
-  const routePattern=kind==="task"?taskRoute:kind==="folder"?folderRoute:kind==="version"?versionRoute:documentRoute,tagPattern=kind==="task"?taskTag:kind==="folder"?folderTag:kind==="editableDocument"?editableDocumentTag:kind==="version"?versionTag:documentTag;
-  const validRoute=kind==="task"?taskPageRoute:kind==="folder"?folderPageRoute:kind==="version"?versionPageRoute:documentPageRoute;
+export function createTaskDetailCache(){return createScopedPageCache("taskDetail");}
+// A full ordinary DTO, not a local edited model. Keep the known top-level
+// fields and exact selected identity. Attachment metadata never includes bytes.
+function validTaskDetail(value:unknown,expected:number){
+  if(!value||typeof value!=="object"||Array.isArray(value))return false;
+  const d=value as Record<string,unknown>,positive=(x:unknown)=>typeof x==="number"&&Number.isSafeInteger(x)&&x>0;
+  const text=["number","title","status","description"],flags=["completed","archived","assignedToMe","createdByMe","watching","watchingManually","overdue","notificationsMuted"];
+  const arrays=["documents","children","blockers","dependents","dateValues","textValues","numberValues","checkboxValues","listValues","employeeValues","statuses","history","assignees","attachments","descriptionMentions"];
+  const fields=["id","statusId","version","kind","assigneeId","assigneeEmail","parentId","dueDate","assigneePerson","parent","descriptionBody","descriptionPeople","descriptionTasks","attachmentMaxBytes",...text,...flags,...arrays];
+  if(!positive(expected)||d.id!==expected||!positive(d.version)||!positive(d.statusId)||(typeof d.kind!=="string"||!["task","epic","subtask"].includes(d.kind))||!text.every(k=>typeof d[k]==="string")||!flags.every(k=>typeof d[k]==="boolean")||Object.keys(d).some(k=>!fields.includes(k)))return false;
+  if(!arrays.every(k=>Array.isArray(d[k])||d[k]===null))return false;
+  if(![d.assigneeId,d.parentId].every(v=>v===null||positive(v))||![d.assigneeEmail,d.dueDate].every(v=>v===null||typeof v==="string"))return false;
+  if(d.descriptionBody!==undefined&&d.descriptionBody!==null&&(typeof d.descriptionBody!=="object"||Array.isArray(d.descriptionBody)||(d.descriptionBody as {type?:unknown}).type!=="doc"))return false;
+  if(d.attachmentMaxBytes!==undefined&&!positive(d.attachmentMaxBytes))return false;
+  if(Array.isArray(d.attachments)&&!d.attachments.every(a=>a&&typeof a==="object"&&!Array.isArray(a)&&positive(a.id)&&typeof a.name==="string"&&positive(a.size)&&typeof a.preview==="boolean"&&Object.keys(a).every(k=>["id","name","size","preview"].includes(k))))return false;
+  return true;
+}
+function createScopedPageCache(kind:"task"|"folder"|"document"|"editableDocument"|"version"|"taskDetail") {
+  const routePattern=kind==="task"?taskRoute:kind==="folder"?folderRoute:kind==="version"?versionRoute:kind==="taskDetail"?taskDetailRoute:documentRoute,tagPattern=kind==="task"?taskTag:kind==="folder"?folderTag:kind==="editableDocument"?editableDocumentTag:kind==="version"?versionTag:kind==="taskDetail"?taskDetailTag:documentTag;
+  const validRoute=kind==="task"?taskPageRoute:kind==="folder"?folderPageRoute:kind==="version"?versionPageRoute:kind==="taskDetail"?taskDetailPageRoute:documentPageRoute;
   let scope: string | undefined, bytes = 0;
   const entries = new Map<string, Entry>(), pending = new Map<string, object>();
   const drop = (route: string) => {const e=entries.get(route);if(e){bytes-=e.bytes;entries.delete(route);}};
@@ -98,6 +118,8 @@ function createScopedPageCache(kind:"task"|"folder"|"document"|"editableDocument
         }else if(kind==="folder"){
           const id=folderRoute.exec(route)?.[2];
           if(!validFolderContents(data,id?Number(id):null))return;
+        }else if(kind==="taskDetail"){
+          if(!validTaskDetail(data,Number(taskDetailRoute.exec(route)?.[2])))return;
         }else if(kind==="version"){
           if(!validSavedVersion(data,Number(versionRoute.exec(route)?.[3])))return;
         }else{

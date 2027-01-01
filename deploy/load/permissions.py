@@ -69,6 +69,20 @@ def web(token, path, status=200, method="GET", body=None, origin=ORIGIN):
         return json.load(response)
 
 
+def task_detail_conditional(token, tag=None):
+    """Fixed existing disposable task; never print receipts or private body."""
+    headers = {"Cookie": "phara_session=" + token, "X-Phara-Task-Detail-Cache": "1"}
+    if tag is not None:
+        headers["If-None-Match"] = tag
+    req = urllib.request.Request(ORIGIN + "/api/spaces/1/tasks/2", headers=headers)
+    try:
+        response = urllib.request.urlopen(req, timeout=15)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        return response.code, response.headers.get("ETag"), response.headers.get("Cache-Control"), response.read()
+
+
 def verify_http_security(editor_web, editor_id):
     """Exercise the actual release boundary, never the deployed service."""
     path = "/api/spaces/1/documents/2"
@@ -361,13 +375,24 @@ def run(fixture_file):
     print("PASS explicit service grant, read-only restriction and revocation without client logout")
 
     # The editor is a member of both teams. Revoking the editor team leaves only read access.
+    status, original_task_tag, control, raw = task_detail_conditional(editor_web)
+    assert status == 200 and re.fullmatch(r'"phara-task-detail-v1-[a-f0-9]{64}"', original_task_tag or "")
+    assert control == "no-store" and json.loads(raw)["id"] == 2
+    assert task_detail_conditional(editor_web, original_task_tag) == (304, original_task_tag, "no-store", b"")
     web(owner_web, "/api/spaces/1/teams/1", method="DELETE")
     assert not web(editor_web, path)["canEdit"]
+    status, reader_task_tag, control, raw = task_detail_conditional(editor_web, original_task_tag)
+    assert status == 200 and reader_task_tag != original_task_tag and re.fullmatch(r'"phara-task-detail-v1-[a-f0-9]{64}"', reader_task_tag or "")
+    assert control == "no-store" and json.loads(raw)["id"] == 2 and json.loads(raw)["assignees"] == []
+    assert task_detail_conditional(editor_web, reader_task_tag) == (304, reader_task_tag, "no-store", b"")
     assert cli(editor_cli, "doc", "get", "2", "--json")["id"] == 2
     cli(editor_cli, "doc", "save", "2", "--draft", "--version", revision,
         "--file", "-", "--json", input_data=changed, status=4)
     web(owner_web, "/api/spaces/1/teams/2", method="DELETE")
     web(editor_web, path, status=404)
+    status, revoked_tag, control, raw = task_detail_conditional(editor_web, reader_task_tag)
+    assert status == 404 and revoked_tag is None and json.loads(raw) == {"error": "library-access"}
+    print("PASS actual task-detail 304, same-account role downgrade revalidation, and prior-tag refusal after revoke")
     cli(editor_cli, "doc", "get", "2", "--json", status=4)
     assert web(owner_web, "/api/spaces/1")["canManage"]
     print("PASS access downgrade and full revocation in already authenticated clients")

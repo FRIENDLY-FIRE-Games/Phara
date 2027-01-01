@@ -73,6 +73,17 @@ func respondAuthorizedDocumentVersion(w http.ResponseWriter, r *http.Request, ac
 	respondAuthorizedScopedPage(w, r, accountID, spaceID, role, page, "X-Phara-Document-Version-Cache", "phara-document-version-v1")
 }
 
+// A detached task card must revalidate the exact full current representation,
+// including related objects, history, field values, attachment metadata and ACL.
+func respondAuthorizedTaskDetail(w http.ResponseWriter, r *http.Request, accountID, spaceID, taskID int64, role string, page any) {
+	expected := fmt.Sprintf("/api/spaces/%d/tasks/%d", spaceID, taskID)
+	if taskID < 1 || r.URL.EscapedPath() != expected || r.URL.RawQuery != "" {
+		respond(w, http.StatusOK, page)
+		return
+	}
+	respondAuthorizedScopedPage(w, r, accountID, spaceID, role, page, "X-Phara-Task-Detail-Cache", "phara-task-detail-v1")
+}
+
 // Only the fixed authorized page handlers above may use this writer.
 func respondAuthorizedScopedPage(w http.ResponseWriter, r *http.Request, accountID, spaceID int64, role string, page any, header, namespace string) {
 	if r.Method != http.MethodGet || len(r.Header.Values(header)) != 1 || r.Header.Get(header) != "1" || accountID < 1 || spaceID < 1 || role != "reader" && role != "editor" {
