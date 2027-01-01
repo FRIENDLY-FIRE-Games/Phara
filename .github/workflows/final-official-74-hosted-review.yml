@@ -1,0 +1,71 @@
+name: Final official image grouped 74/13 recovery and ordinary media rehearsal
+on:
+  push:
+    branches:
+      - dev-check/final-official-74-13
+permissions:
+  contents: read
+  actions: read
+jobs:
+  integrated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact final product and fixture boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -z "${DOCKER_HOST:-}" && test -z "${DOCKER_CONTEXT:-}" && test -z "${SSH_AUTH_SOCK:-}"
+          test ! -e /opt/phara
+          test "$(docker context show)" = default
+          test "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
+          test -z "$(docker ps -q)"
+          product=c5d693a358b6bb33d6e3a6de71f78bc106147a8c91c770c4a1755544d0770505
+          fixture=aece3d0d8eced8a51da8f7e66884122215f2c90c0c24a6d0efbbf705877ba684
+          git merge-base --is-ancestor "$fixture" HEAD
+          test "$(git rev-parse "$fixture^")" = "$product"
+          test "$(git rev-parse "$fixture^{tree}")" = 8744feca07a0c1c0d686ecf8ab358a3fb9e9019bcba28fd46b936aefdf5357ae
+          test "$(git diff --name-only "$fixture" HEAD)" = .github/workflows/final-official-74-hosted-review.yml
+          test -z "$(git status --porcelain --untracked-files=all)"
+          printf '%s\n' '3ab7093f1f822e45a93a2eb898183d4109ed9d0d671dde916e5fe192e3aa7652  deploy/load/schema-paired-normal-m072-review/acquire-final-official-74-artifact.sh' '4a5e074211805fe4124ff407a86dadcc91324fc7a5fd6aeb6bc5e56cad9d76fd  deploy/load/schema-paired-normal-m072-review/prepare-final-official-74-hosted-review.sh' 'cae1d5d3431aee955368707b66084c02abe9184ad6a4698f707613e9ab8ef4d1  deploy/load/schema-paired-normal-m072-review/run-final-official-74-hosted-review.py' | sha256sum --strict -c
+          bash -n deploy/load/schema-paired-normal-m072-review/acquire-final-official-74-artifact.sh
+          bash -n deploy/load/schema-paired-normal-m072-review/prepare-final-official-74-hosted-review.sh
+          python3 -B -c "import ast; ast.parse(open('deploy/load/schema-paired-normal-m072-review/run-final-official-74-hosted-review.py',encoding='utf-8').read())"
+          node -e 'const p=require("./web/package-lock.json");if(p.packages["node_modules/livekit-client"].version!=="2.26.3")process.exit(1);const q=require("./deploy/load/package-lock.json");if(q.packages["node_modules/playwright-core"].version!=="1.65.2")process.exit(1)'
+      - name: Authenticate exact official build-only images and independent receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash deploy/load/schema-paired-normal-m072-review/acquire-final-official-74-artifact.sh | tee "$RUNNER_TEMP/official-final-acquire.log"
+          grep -Fx 'PASS exact official build-only artifact ZIPs and independently derived receipt; no production action' "$RUNNER_TEMP/official-final-acquire.log"
+      - name: Actual official migration restore and ordinary audio pre/post
+        shell: bash
+        env:
+          PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE: '1'
+          PHARA_QUIET_SCHEMA_SYNTHETIC: '1'
+          PHARA_PAIRED_MAINTENANCE_SYNTHETIC: '1'
+          PHARA_PAIRED_MAINTENANCE_MEDIA_SYNTHETIC: '1'
+          PHARA_FINAL_OFFICIAL_74_SYNTHETIC: '1'
+        run: |
+          set -euo pipefail
+          test -z "${GH_TOKEN:-}" && test -z "${GITHUB_TOKEN:-}" && test -z "${SSH_AUTH_SOCK:-}"
+          unset PHARA_LOAD_BROWSER
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/phara-integrated-chromium"
+          if ! command -v certutil >/dev/null; then
+            sudo -n apt-get update
+            sudo -n apt-get install -y --no-install-recommends libnss3-tools
+          fi
+          command -v certutil >/dev/null
+          bash deploy/load/schema-paired-normal-m072-review/prepare-final-official-74-hosted-review.sh "$(git rev-parse HEAD)" | tee "$RUNNER_TEMP/final-official-74.log"
+          grep -Fx 'PASS exact official target app and backup image identities, isolated engine boundary' "$RUNNER_TEMP/final-official-74.log"
+          grep -F 'PASS integrated old actual ordinary audio, scoped private readiness' "$RUNNER_TEMP/final-official-74.log"
+          grep -F 'PASS integrated target actual ordinary audio, scoped private readiness' "$RUNNER_TEMP/final-official-74.log"
+          grep -F 'PASS official c5 actual 72/11 -> 74/13 grouped owner and messenger migrations, approvals and partial startup refused, existing data and ACL unchanged, authenticated independent old and target recovery, policy and old password hash restored, Board Presence Messenger and actual ordinary audio continuity' "$RUNNER_TEMP/final-official-74.log"
