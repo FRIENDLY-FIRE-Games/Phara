@@ -20,3 +20,41 @@ test("revocation, hide/delete invalidation, failed request and foreign/forged 30
 test("in-flight old page cannot repopulate after scope clear, invalidation or aborted channel selection",async()=>{const f=fixture();await f.api.session();f.answers.push(response(page()));await f.api.history(channel);for(const invalidate of [()=>f.api.invalidateHistory(channel.id),()=>f.api.clear()]){const slow=deferred();f.answers.push(slow.promise);const pending=f.api.history(channel);await tick();invalidate();slow.resolve(response(undefined,tag(1),304));await assert.rejects(pending,e=>e.name==="AbortError");await f.api.session();f.answers.push(response(page()));await f.api.history(channel);assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);}
  const controller=new AbortController(),slow=deferred();f.answers.push(slow.promise);const pending=f.api.history(channel,undefined,controller.signal);await tick();controller.abort();slow.resolve(response(page(channel,2),tag(2)));await assert.rejects(pending,e=>e.name==="AbortError");f.answers.push(response(undefined,tag(1),304));assert.equal((await f.api.history(channel)).messages[0].messageSeq,1);});
 test("bounded memory evicts oldest pages; old server ordinary 200 is not retained",async()=>{const f=fixture();await f.api.session();for(let n=10;n<20;n++){f.answers.push(response(page(),tag(n)));await f.api.history(channel,n);}f.answers.push(response(page(),null));await f.api.history(channel,10);assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);f.answers.push(response(page(),null));await f.api.history(channel,10);assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);});
+
+
+test("invalidation in one channel never aborts an independently authorized in-flight history",async()=>{
+ const f=fixture(),other={...channel,id:id(3)};await f.api.session();
+ f.answers.push(response(page(channel),tag(1)),response(page(other),tag(2)));
+ await f.api.history(channel);await f.api.history(other);
+ const a=deferred(),b=deferred();f.answers.push(a.promise,b.promise);
+ const pendingA=f.api.history(channel),pendingB=f.api.history(other);
+ const rejectedB=assert.rejects(pendingB,e=>e.name==="AbortError");
+ await tick();f.api.invalidateHistory(other.id);
+ b.resolve(response(page(other,2),tag(3)));a.resolve(response(undefined,tag(1),304));
+ assert.equal((await pendingA).messages[0].channelId,channel.id);await rejectedB;
+ f.answers.push(response(undefined,tag(1),304),response(page(other,3),tag(4)));
+ await f.api.history(channel);await f.api.history(other);
+ assert.equal(f.calls.at(-2).init.headers.get("If-None-Match"),tag(1));
+ assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);
+});
+test("membership pruning invalidates cold in-flight history before it can populate memory",async()=>{
+ const f=fixture(),other={...channel,id:id(3)};await f.api.session();
+ const a=deferred(),b=deferred();f.answers.push(a.promise,b.promise);
+ const pendingA=f.api.history(channel),pendingB=f.api.history(other);
+ const rejectedB=assert.rejects(pendingB,e=>e.name==="AbortError");
+ await tick();f.api.pruneHistory([channel]);b.resolve(response(page(other),tag(2)));a.resolve(response(page(channel),tag(1)));
+ assert.equal((await pendingA).messages[0].channelId,channel.id);await rejectedB;
+ f.answers.push(response(undefined,tag(1),304),response({error:"channel"},null,403));
+ await f.api.history(channel);await assert.rejects(f.api.history(other),e=>e.status===403);
+ assert.equal(f.calls.at(-2).init.headers.get("If-None-Match"),tag(1));
+ assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);
+});
+test("whole-account invalidation still rejects all unsettled channel histories",async()=>{
+ const f=fixture(),other={...channel,id:id(3)};await f.api.session();
+ const a=deferred(),b=deferred();f.answers.push(a.promise,b.promise);
+ const pendingA=f.api.history(channel),pendingB=f.api.history(other);
+ const checks=[assert.rejects(pendingA,e=>e.name==="AbortError"),assert.rejects(pendingB,e=>e.name==="AbortError")];
+ await tick();f.api.clear();a.resolve(response(page(channel),tag(1)));b.resolve(response(page(other),tag(2)));
+ await Promise.all(checks);
+ await assert.rejects(f.api.history(channel),e=>e.status===401);
+});
