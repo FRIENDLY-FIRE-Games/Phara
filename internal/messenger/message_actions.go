@@ -182,7 +182,7 @@ func (s Store) MessageContexts(ctx context.Context, account int64, channel strin
 		}
 		followColumn := "NULL::bool"
 		if s.discussionsReview {
-			followColumn = "EXISTS(SELECT 1 FROM messenger_draft_discussion_follows f JOIN messenger_channel_members cm ON cm.id=f.membership_id AND cm.channel_id=f.channel_id AND cm.account_id=f.account_id AND cm.left_at IS NULL WHERE f.account_id=$5 AND f.channel_id=m.channel_id AND f.root_id=m.id)"
+			followColumn = "EXISTS(SELECT 1 FROM messenger_discussion_follows f JOIN messenger_channel_members cm ON cm.id=f.membership_id AND cm.channel_id=f.channel_id AND cm.account_id=f.account_id AND cm.left_at IS NULL WHERE f.account_id=$5 AND f.channel_id=m.channel_id AND f.root_id=m.id)"
 		}
 		rows, err := tx.Query(ctx, `SELECT m.id::text,COALESCE(ref.kind,''),COALESCE(s.id::text,''),COALESCE(s.channel_id::text,''),COALESCE(sc.name,''),COALESCE(s.author_id,0),COALESCE(s.version,0),COALESCE(s.plain_text,''),ref.quote_start,ref.quote_end,
   (SELECT count(*) FROM messenger_messages t WHERE t.channel_id=m.channel_id AND t.thread_root_id=m.id AND t.deleted_at IS NULL AND (NOT $3::boolean OR t.created_at >= $4) AND NOT EXISTS(SELECT 1 FROM messenger_message_hides h WHERE h.message_id=t.id AND h.account_id=$5)),

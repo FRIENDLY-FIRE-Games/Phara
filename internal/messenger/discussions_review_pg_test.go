@@ -3,20 +3,21 @@ package messenger
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/platform"
+	"phara/internal/schema11"
+	"phara/internal/schema13"
+	"phara/internal/schema72"
+	"phara/internal/schema73"
 	"phara/internal/testfixture"
 )
-
-//go:embed migrations/review_discussions.sql
-var discussionReviewSQL string
 
 func TestDiscussionReviewOrdinaryRouteAbsent(t *testing.T) {
 	s := Server{}
@@ -39,10 +40,39 @@ func TestDiscussionReviewFollowReceiptsAndMembershipPostgres(t *testing.T) {
 	admin,err:=pgxpool.NewWithConfig(ctx,cfg);if err!=nil{t.Fatal(err)};defer admin.Close()
 	db,cleanup:=testfixture.FixedMessenger(t,ctx,admin,cfg,"discussionreview");defer cleanup()
 	store:=Store{DB:db,Scope:platform.RandomID()}
+	// Explicit synthetic migration admission only after FixedMessenger's exact
+	// local loopback cluster, roles and nonce checks. Ordinary registry stays M012.
+	t.Setenv("PHARA_MESSENGER_M010_APPROVAL",schema72.MessengerPin)
+	t.Setenv("PHARA_MESSENGER_M011_APPROVAL",schema11.CatalogPin)
+	t.Setenv("PHARA_MESSENGER_M012_APPROVAL",schema73.MessengerPin)
 	if err=store.Migrate(ctx);err!=nil{t.Fatal(err)}
+	if err=store.Ready(ctx);err!=nil{t.Fatal("exact M012 predecessor",err)}
 	var absent bool
-	if err=db.QueryRow(ctx,`SELECT to_regclass('messenger_draft_discussion_follows') IS NULL`).Scan(&absent);err!=nil||!absent{t.Fatal("ordinary migration added discussion storage",err)}
-	if _,err=db.Exec(ctx,discussionReviewSQL);err!=nil{t.Fatal(err)}
+	if err=db.QueryRow(ctx,`SELECT to_regclass('messenger_discussion_follows') IS NULL AND (SELECT max(version) FROM messenger_schema_migrations)=12`).Scan(&absent);err!=nil||!absent{t.Fatal("ordinary migration added discussions storage",err)}
+	if e:=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{return schema13.MigrateTx(ctx,tx,store.Scope,"")});e==nil{t.Fatal("unapproved M013 accepted")}
+	var measured schema13.Measurement
+	if err=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{
+		// Exercise the exact measured, unregistered M013 migration function.
+		if e:=schema13.MigrateTx(ctx,tx,store.Scope,schema13.CatalogPin);e!=nil{return e}
+		var e error;measured,e=schema13.MeasureSuccessorTx(ctx,tx,store.Scope);return e
+	});err!=nil{t.Fatal("actual M012 -> M013 review migration",err)}
+	t.Logf("MESSENGER_FULL_13=%s PREDECESSOR=%s QUIET=%s",measured.Successor,measured.Predecessor,measured.Quiet)
+	if err=store.Ready(ctx);err==nil{t.Fatal("ordinary M012 admission accepted M013")}
+	if err=schema73.CheckMessenger(ctx,db,store.Scope);err==nil{t.Fatal("older exact M012 guard accepted M013")}
+	if e:=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{_,e:=schema13.MeasureSuccessorTx(ctx,tx,platform.RandomID());return e});e==nil{t.Fatal("wrong M013 scope accepted")}
+	if err=schema13.Check(ctx,db,store.Scope);err!=nil{t.Fatal("exact reviewed M013 admission",err)}
+	for _,bad:=range []string{
+		"GRANT SELECT ON public.messenger_discussion_follows TO PUBLIC",
+		"ALTER TABLE public.messenger_quiet_prospective_policy_fences ADD COLUMN unexpected integer",
+		"ALTER TABLE public.messenger_discussion_follows ADD COLUMN unexpected integer",
+	}{
+		tx,e:=db.Begin(ctx);if e!=nil{t.Fatal(e)}
+		if _,e=tx.Exec(ctx,bad);e!=nil{tx.Rollback(ctx);t.Fatal("synthetic tamper",e)}
+		got,e:=schema13.MeasureSuccessorTx(ctx,tx,store.Scope)
+		if e==nil&&got.Successor==measured.Successor{tx.Rollback(ctx);t.Fatal("tampered M013 catalogue or ACL kept measured digest")}
+		if schema13.CheckTx(ctx,tx,store.Scope)==nil{tx.Rollback(ctx);t.Fatal("tampered M013 admitted")}
+		if e=tx.Rollback(ctx);e!=nil{t.Fatal(e)}
+	}
 	store.discussionsReview=true
 	room,err:=store.CreateChannel(ctx,1,channelInput{Kind:"text",Visibility:"private",Name:"Discussion fixture"});if err!=nil{t.Fatal(err)}
 	for _,account:=range []int64{2,3}{if err=store.ChangeMember(ctx,1,room.ID,account,true);err!=nil{t.Fatal(err)}}

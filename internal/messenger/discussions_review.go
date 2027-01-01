@@ -40,10 +40,10 @@ type DiscussionPage struct {
 
 func discussionFollowTx(ctx context.Context, tx pgx.Tx, access messageAccess, account int64, channel, root string, follow bool) error {
 	if follow {
-		_, err := tx.Exec(ctx, `INSERT INTO messenger_draft_discussion_follows(membership_id,channel_id,account_id,root_id) VALUES($1,$2::uuid,$3,$4::uuid) ON CONFLICT(membership_id,root_id) DO NOTHING`, access.MembershipID, channel, account, root)
+		_, err := tx.Exec(ctx, `INSERT INTO messenger_discussion_follows(membership_id,channel_id,account_id,root_id) VALUES($1,$2::uuid,$3,$4::uuid) ON CONFLICT(membership_id,root_id) DO NOTHING`, access.MembershipID, channel, account, root)
 		return err
 	}
-	_, err := tx.Exec(ctx, `DELETE FROM messenger_draft_discussion_follows WHERE membership_id=$1 AND channel_id=$2::uuid AND account_id=$3 AND root_id=$4::uuid`, access.MembershipID, channel, account, root)
+	_, err := tx.Exec(ctx, `DELETE FROM messenger_discussion_follows WHERE membership_id=$1 AND channel_id=$2::uuid AND account_id=$3 AND root_id=$4::uuid`, access.MembershipID, channel, account, root)
 	return err
 }
 
@@ -73,7 +73,7 @@ func (s Store) discussionPage(ctx context.Context, cap platform.Capability, unre
 		// All currently followed channel memberships stay stable through this snapshot.
 		// Order channel locks deterministically, identical channel lock discipline as history.
 		locks, err := tx.Query(ctx, `SELECT c.id::text FROM messenger_channels c WHERE c.archived_at IS NULL AND EXISTS(
- SELECT 1 FROM messenger_draft_discussion_follows f JOIN messenger_channel_members cm ON cm.id=f.membership_id AND cm.channel_id=f.channel_id AND cm.account_id=f.account_id AND cm.left_at IS NULL WHERE f.account_id=$1 AND f.channel_id=c.id) ORDER BY c.id FOR SHARE`, cap.Subject)
+ SELECT 1 FROM messenger_discussion_follows f JOIN messenger_channel_members cm ON cm.id=f.membership_id AND cm.channel_id=f.channel_id AND cm.account_id=f.account_id AND cm.left_at IS NULL WHERE f.account_id=$1 AND f.channel_id=c.id) ORDER BY c.id FOR SHARE`, cap.Subject)
 		if err != nil { return err }
 		channels:=[]string{}
 		for locks.Next() { var channel string; if err = locks.Scan(&channel); err != nil { locks.Close(); return err }; channels=append(channels,channel) }
@@ -83,7 +83,7 @@ func (s Store) discussionPage(ctx context.Context, cap platform.Capability, unre
  CASE WHEN root.deleted_at IS NULL THEN root.created_at END,
  CASE WHEN root.deleted_at IS NULL THEN left(root.plain_text,240) ELSE '' END,
  stats.reply_count,stats.last_at,stats.participants,stats.unread,c.version,cm.id
- FROM messenger_draft_discussion_follows f
+ FROM messenger_discussion_follows f
  JOIN messenger_channel_members cm ON cm.id=f.membership_id AND cm.channel_id=f.channel_id AND cm.account_id=f.account_id AND cm.left_at IS NULL
  JOIN messenger_channels c ON c.id=f.channel_id AND c.archived_at IS NULL
  JOIN messenger_messages root ON root.channel_id=f.channel_id AND root.id=f.root_id AND root.thread_root_id IS NULL
