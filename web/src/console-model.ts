@@ -14,6 +14,7 @@ const entries:readonly ConsoleSearchEntry[]=[
  {section:"teams",title:"Команда",description:"Выбрать команду для просмотра участников",target:"#team-select"},
  {section:"teams",title:"Почта сотрудника",description:"Добавить участника в выбранную команду",target:"#add-team-member input[name=email]"},
  {section:"sessions",title:"Вход и сеансы",description:"Настройки срока сохранения входа"},
+ {section:"sessions",title:"Минимальная длина пароля",description:"Требования при создании и изменении пароля",target:"#password-policy-settings input[name=minimumLength]"},
  {section:"sessions",title:"Срок «Запомнить меня» (дни)",description:"Длительность входа с отмеченной галочкой; обычный вход действует 12 часов",target:"#session-settings input[name=rememberDays]"},
  {section:"domains",title:"Домены регистрации",description:"Разрешённые домены электронной почты, по одному на строку",target:"#registration-domains textarea[name=domains]"},
  {section:"service-accounts",title:"Служебные записи",description:"Управление служебными записями и токенами"},
