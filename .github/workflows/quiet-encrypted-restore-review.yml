@@ -1,0 +1,34 @@
+name: Quiet encrypted paired recovery rehearsal
+on:
+  push:
+    branches:
+      - dev-check/quiet-encrypted-restore-8d00a1a7
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the exact review product
+        run: |
+          set -euo pipefail
+          product=8d00a1a740784563efc8a30af994332e20beb2fd4a901bb8f3792022c5baaf5d
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = 76435190620fd69e16d80565844eee4e1aa926d77d1263b3af42c8a73e133c64
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/quiet-encrypted-restore-review.yml
+      - name: Focused backup unit tests
+        run: |
+          python3 -B deploy/test-workspace-local-backup.py
+          python3 -B deploy/test-messenger-backup.py
+      - name: Actual independently encrypted paired recovery
+        env:
+          PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE: '1'
+          PHARA_QUIET_SCHEMA_SYNTHETIC: '1'
+          PHARA_M073_PAIR_SYNTHETIC: '1'
+        run: bash deploy/load/schema-paired-normal-m072-review/prepare-m073-hosted-review.sh "$(git rev-parse HEAD)"
