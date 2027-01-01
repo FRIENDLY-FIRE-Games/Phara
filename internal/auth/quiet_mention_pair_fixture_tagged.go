@@ -75,3 +75,16 @@ func(f QuietMentionPairFixture) fenceConfig()prospectiveFenceOwnerConfig{return 
 func(f QuietMentionPairFixture) configPermitPublic()ed25519.PublicKey{return f.permitKey.Public().(ed25519.PublicKey)}
 func(f QuietMentionPairFixture) SignFence(ctx context.Context,recipient,generation int64)(quietdelivery.ProspectiveFenceEnvelope,[]byte,error){return f.Epoch.s.signProspectiveFenceDeliveryReview(ctx,f.fenceConfig(),recipient,generation)}
 func(f QuietMentionPairFixture) AttachFence(ctx context.Context,e quietdelivery.ProspectiveFenceEnvelope,osig []byte,r quietdelivery.ProspectiveFenceReceipt,wsig []byte)error{return f.Epoch.s.attachProspectiveFenceReceiptReview(ctx,f.fenceConfig(),e,osig,r,wsig)}
+
+// Private real transport fixture only. Unlike old direct helper, every sender
+// audience and recipient permit/revalidation request crosses actual TLS.
+func(f QuietMentionPairFixture) PrivateTransportHandler(ctx context.Context)(http.Handler,error){
+ if os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_MENTION_PAIR_FIXTURE")!="1"||os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"{return nil,errProspectivePolicy}
+ s:=f.Epoch.s
+ if e:=s.ConfigureOrdinaryPresence(ctx,"1");e!=nil{return nil,e}
+ audience,e:=s.OrdinaryMentionAudienceHandler(ctx,OrdinaryMentionAudienceConfig{Host:f.ring.Host,Scope:f.ring.Scope,Incarnation:f.ring.Incarnation,PeerSPKI:f.ring.PeerSPKI,Request:f.audienceRequest,Signer:f.audienceSigner,Verifier:f.ring.Tickets})
+ if e!=nil{return nil,e}
+ mux:=http.NewServeMux();mux.Handle(quietdelivery.RingReceiverV2Path,s.prospectiveRingReceiverOwnerHandlerReview(f.ring));mux.Handle(quietdelivery.MentionAudiencePath,audience)
+ permit:=s.prospectiveMentionPermitHandlerReview(f.ring,f.permitKey);mux.Handle(quietdelivery.MentionPermitIssuePath,permit);mux.Handle(quietdelivery.MentionPermitRevalidatePath,permit)
+ return mux,nil
+}
