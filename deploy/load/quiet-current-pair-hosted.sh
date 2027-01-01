@@ -3,7 +3,7 @@
 set -euo pipefail
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted && "$PHARA_PLATFORM_COMPOSE_FIXTURE" == 1 && "$PHARA_QUIET_MEASUREMENT_FIXTURE" == 1 && "$PHARA_QUIET_CURRENT_PAIR_FIXTURE" == 1 ]]
 case "${PHARA_QUIET_CURRENT_PAIR_TEST:-}" in
- TestProspectiveEpochActualFreshOwnerPairedAdmission|TestProspectiveEpochActualVirginClosurePair|TestProspectiveFenceActualPairedReceipt|TestProspectiveRingActualPairedRuntime|TestProspectiveFenceRuntimeActualPairedReview|TestWorkspaceQuietControlActualPairedReview|TestProspectiveMentionActualPrivateTransportPair|TestProspectiveMentionActualPrivateSocketPair) ;;
+ TestProspectiveEpochActualFreshOwnerPairedAdmission|TestProspectiveEpochActualVirginClosurePair|TestProspectiveFenceActualPairedReceipt|TestProspectiveRingActualPairedRuntime|TestProspectiveFenceRuntimeActualPairedReview|TestWorkspaceQuietControlActualPairedReview|TestProspectiveMentionActualPrivateTransportPair|TestProspectiveMentionActualPrivateSocketPair|TestProspectiveVirginOperatorActualHTTPSPair) ;;
  *) exit 2;;
 esac
 script=$(mktemp)
@@ -21,6 +21,7 @@ flags={
 "TestWorkspaceQuietControlActualPairedReview":["PHARA_WORKSPACE_QUIET_CONTROL_FIXTURE","PHARA_QUIET_FENCE_RUNTIME_FIXTURE","PHARA_QUIET_VIRGIN_PAIR_FIXTURE"],
 "TestProspectiveMentionActualPrivateTransportPair":["PHARA_QUIET_VIRGIN_PAIR_FIXTURE","PHARA_QUIET_MENTION_PAIR_FIXTURE","PHARA_QUIET_MENTION_TRANSPORT_FIXTURE"],
 "TestProspectiveMentionActualPrivateSocketPair":["PHARA_QUIET_VIRGIN_PAIR_FIXTURE","PHARA_QUIET_MENTION_PAIR_FIXTURE","PHARA_QUIET_MENTION_TRANSPORT_FIXTURE","PHARA_QUIET_MENTION_SOCKET_FIXTURE"],
+"TestProspectiveVirginOperatorActualHTTPSPair":["PHARA_QUIET_VIRGIN_PAIR_FIXTURE","PHARA_QUIET_VIRGIN_OPERATOR_FIXTURE"],
 }[name]
 original=Path('deploy/load/quiet-prospective-measurement.sh').read_text()
 split='# No services beyond migrations are started.'
@@ -48,7 +49,7 @@ owner -c "COMMENT ON DATABASE phara IS 'phara-signed-fence-synthetic-fixture'"
 for network in phara_default phara_messenger-data;do
  [[ $(docker network inspect -f '{{index .Labels "com.docker.compose.project"}}' "$network") == phara ]]
 done
-pair=$(docker create --label phara.quiet.fixture=pair --network phara_default --add-host app:127.0.0.1 --entrypoint /usr/local/bin/quiet-pair-fixture.test -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted @@FLAGS@@ -e PHARA_QUIET_WRITER_SCOPE="$PHARA_PLATFORM_SCOPE" -e PHARA_PAIR_OWNER_PASSWORD="$POSTGRES_PASSWORD" -e PHARA_PAIR_WRITER_PASSWORD="$PHARA_MESSENGER_DB_PASSWORD" "$fixture_image_id" -test.run '^@@NAME@@$' -test.v -test.timeout=90s)
+pair=$(docker create --label phara.quiet.fixture=pair --network phara_default --add-host app:127.0.0.1 --add-host messenger:127.0.0.1 --entrypoint /usr/local/bin/quiet-pair-fixture.test -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted @@FLAGS@@ -e PHARA_QUIET_WRITER_SCOPE="$PHARA_PLATFORM_SCOPE" -e PHARA_PAIR_OWNER_PASSWORD="$POSTGRES_PASSWORD" -e PHARA_PAIR_WRITER_PASSWORD="$PHARA_MESSENGER_DB_PASSWORD" "$fixture_image_id" -test.run '^@@NAME@@$' -test.v -test.timeout=90s)
 [[ "$pair" =~ ^[a-f0-9]{64}$ ]]
 [[ $(docker inspect -f '{{index .Config.Labels "phara.quiet.fixture"}}' "$pair") == pair ]]
 docker network connect phara_messenger-data "$pair"
