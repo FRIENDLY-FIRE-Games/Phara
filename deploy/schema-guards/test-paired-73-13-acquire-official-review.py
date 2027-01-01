@@ -33,4 +33,6 @@ class Tests(unittest.TestCase):
   # Exact production worktree source using the product blob, not actual run.
   raw=b"jobs:\n  build:\n    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main'\n      retention-days: 3\n      maintenance-receipt-upload\n      retention-days: 3\n  deploy:\n    if: ${{ false }}\n  cleanup-deployment-artifact:\n    if: ${{ false }}\n";m.workflow_hold(raw)
   self.assertRaises(m.Refused,m.workflow_hold,raw.replace(b'${{ false }}',b'${{ vars.FLAG }}'))
+ def test_explicit_project_release_boundary(self):
+  p=pathlib.PureWindowsPath('D:/Phara');self.assertEqual(m.local_quarantine_parent(p,True),p/'.release');self.assertEqual(m.local_quarantine_parent(p,False),p/'.maintenance-artifact-quarantine');self.assertRaises(m.Refused,m.local_quarantine_parent,pathlib.PureWindowsPath('D:/'),True);self.assertRaises(m.Refused,m.local_quarantine_parent,pathlib.PureWindowsPath('C:/Phara'),True);self.assertRaises(m.Refused,m.local_quarantine_parent,p/'.worktrees'/'other',True)
 if __name__=='__main__':unittest.main()
