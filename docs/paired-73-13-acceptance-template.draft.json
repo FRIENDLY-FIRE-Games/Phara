@@ -60,7 +60,7 @@
       "source": "c05bbf856e4a1915b027592d0b47140d11c6e44b69b8de50f1a262c3c9d79a48"
     },
     "productGate": {
-      "resultSHA256": null,
+      "resultSHA256": "cedcce7899f99a0b323509fef8625128a293ec4e91c524546ef49c7cd1cc5994",
       "run": 53123007683,
       "source": "11c16a558f3dc5abe88549ccfb23a20ea90f0a8bb2aff30b2e1a8d8344ac1fb5",
       "tree": "624d58ca86bc987b7cfb4c7b08e2fe138f2e792e27a17394aa977fcb77e7a8e9"
@@ -79,7 +79,7 @@
       "configID": null
     }
   },
-  "targetProductCommit": null,
+  "targetProductCommit": "715d5dff181c740ecda84d293f66adeda2c9697ca86329f542118f49dfdfc8bb",
   "targetProductTree": "624d58ca86bc987b7cfb4c7b08e2fe138f2e792e27a17394aa977fcb77e7a8e9",
   "targetReceiptSHA256": null
 }
