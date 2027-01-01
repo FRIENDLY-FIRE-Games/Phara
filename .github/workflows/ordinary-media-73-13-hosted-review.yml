@@ -14,8 +14,6 @@ jobs:
       matrix:
         side: [old, target]
     name: ordinary direct audio (${{ matrix.side }})
-    env:
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/phara-ordinary-chromium
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -45,6 +43,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/phara-ordinary-chromium"
+          printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
           source deploy/load/self-hosted-go-cache.sh
           phara_npm_ci deploy/load
           phara_npm_ci web
