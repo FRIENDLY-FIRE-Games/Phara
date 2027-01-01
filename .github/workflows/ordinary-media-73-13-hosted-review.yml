@@ -30,15 +30,15 @@ jobs:
           test "$(docker context show)" = default
           test "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
           test -z "$(docker ps -q)"
-          product=5fddcf142fbe2ea0d14beb58d0495d346349f5ce9cd643b119340db4d1e7d807
+          product=f39edaf06283dc5226efb4b635df21f2c026c9e8d1d2eb5a52f192f40284aa41
           old=ffe4c61b93ba5744c28b17e692ccf68de8f1c4f29acad4e97c3134e35990dc4c
           git merge-base --is-ancestor "$product" HEAD
-          test "$(git rev-parse "$product^{tree}")" = 904a0315a9ed23f4dd4ae7a83c59e8b1f8c5cd734929d6f3b474d4fbe14e1a4e
+          test "$(git rev-parse "$product^{tree}")" = 7eed5299f9a67fc88033de5dfb080bb8a8a693cea88bc6612ee2d6bb872f7e4e
           test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ordinary-media-73-13-hosted-review.yml
           test "$(git cat-file -t "$old")" = commit
           test -z "$(git status --porcelain --untracked-files=all)"
           node -e 'const p=require("./web/package-lock.json");if(p.packages["node_modules/livekit-client"].version!=="2.26.3")process.exit(1);const q=require("./deploy/load/package-lock.json");if(q.packages["node_modules/playwright-core"].version!=="1.65.2")process.exit(1)'
-          printf '%s\n' 'f4a5afa9d5cdea4a8b2559e50c7fd3ef11575c16d38308ff27a9f9844eb96f6a  deploy/schema-guards/paired-73-13-maintenance-render.py' '0c49d1ec19d294763b10cb65882075aac428c5ee221b038071b3aa83ab0ccd66  deploy/load/messenger-ordinary-media-review.sh' '268bf0a96f61140bda60d86bedc91ff615bd2f1c6bdaedda6c117ffc17873f82  deploy/load/messenger-ordinary-media-browser.mjs' '9754d2c0c6fda47aec5eecfb755739b00fc2c88534c33babac103614c62f9568  deploy/load/messenger-media-peer.mjs' 'd64f70b54f888d45f8cb042e7255f240a7672b7d42d9f257f63aec5f37bb49ff  deploy/load/messenger-ordinary-sfu-image.py' '4e4082b43a99c0d294200891a4848adfee30bbcb42d5e4267cda7f15c588ba15  deploy/load/messenger-ordinary-sfu-image-test.py' | sha256sum --strict -c
+          printf '%s\n' 'f4a5afa9d5cdea4a8b2559e50c7fd3ef11575c16d38308ff27a9f9844eb96f6a  deploy/schema-guards/paired-73-13-maintenance-render.py' '3e880eb50404d36f61636ee3b3e967d10a2812d9d85d9085f5817137151163ab  deploy/load/messenger-ordinary-media-review.sh' 'df78a10dca90ae45a122eebce26d7ef07145b7f12f8d33a9b42e9855e6040af9  deploy/load/messenger-ordinary-media-browser.mjs' '9754d2c0c6fda47aec5eecfb755739b00fc2c88534c33babac103614c62f9568  deploy/load/messenger-media-peer.mjs' 'd64f70b54f888d45f8cb042e7255f240a7672b7d42d9f257f63aec5f37bb49ff  deploy/load/messenger-ordinary-sfu-image.py' '4e4082b43a99c0d294200891a4848adfee30bbcb42d5e4267cda7f15c588ba15  deploy/load/messenger-ordinary-sfu-image-test.py' | sha256sum --strict -c
       - name: Install only locked synthetic browser dependencies
         shell: bash
         run: |
