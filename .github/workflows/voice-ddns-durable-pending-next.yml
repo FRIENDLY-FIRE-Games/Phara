@@ -1,0 +1,66 @@
+name: Dev check - DDNS durable pending local fixture only
+on:
+  push:
+    branches: [dev-check/voice-ddns-durable-pending-next]
+permissions:
+  contents: read
+concurrency:
+  group: phara-ddns-durable-pending-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/voice-ddns-durable-pending-next'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - name: Require exact durable pending review without startup or deployment wiring
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]]
+          product=266eaa98bf63e13cb5d3b72d84a5ade2526a430a945e6b99b47dfde2005b9da0
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 571c55630b797998c012629e16413792069ccbc78bd6afcde14f608925309e70
+          test "$(git rev-parse HEAD^^)" = b8c40aad0ec5d5e3e216f65258a01f621fbd3debd26a860842fb882513f0864e
+          test "$(git rev-parse HEAD^^^)" = c5d693a358b6bb33d6e3a6de71f78bc106147a8c91c770c4a1755544d0770505
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/voice-ddns-durable-pending-next.yml
+          test "$(git hash-object internal/messenger/voice_ddns_durable_pending_review.go)" = b7e58b31fd1db6b21333e896d0dc6a03dd01568e8a531cc1ac9f25db0720147e
+          test "$(git hash-object internal/messenger/voice_ddns_durable_pending_linux_review.go)" = a40316d41b2fc24bf1290366a621577c6d78326cc07e2d70db12a5e911a2db4f
+          test "$(git hash-object internal/messenger/voice_ddns_durable_pending_linux_review_test.go)" = b1108e092f67580ecab2e895babe6457e0408a28f0ae068405ecda979e1355c1
+          test "$(git hash-object internal/messenger/voice_ddns_local_fence_review.go)" = c50303187b790ea9af8c54c93bdad4f6359fc1c48c058b463e680940fcd15502
+          test "$(git hash-object internal/messenger/voice_control.go)" = 7a6cb2790750f0f63e11bd68811281278a1e2fb296a067af4ab6125951495924
+          test "$(git hash-object internal/messenger/voice_ddns_local_fence_review_test.go)" = f05312fc28be00160f8caae9b7557a7e5fa50bbbf9aa2cb2901ba868b3f12bee
+          git diff --exit-code HEAD^^ HEAD -- internal/messenger/voice_control.go internal/messenger/voice_ddns_local_fence_review_test.go
+          test "$(git grep -l 'restoreVoiceDDNSPersistedHold(' -- '*.go' ':!*_test.go')" = internal/messenger/voice_ddns_durable_pending_review.go
+          test "$(git grep -l 'readVoiceDDNSPendingInstalled(' -- '*.go' ':!*_test.go')" = internal/messenger/voice_ddns_durable_pending_linux_review.go
+          test "$(git grep -l 'persistVoiceDDNSPendingAt(' -- '*.go' ':!*_test.go')" = internal/messenger/voice_ddns_durable_pending_linux_review.go
+          git diff --exit-code HEAD^^^ HEAD -- deploy cmd
+          echo 'PASS exact source review only, previous controller and four tested fixtures unchanged, no startup/deployment wiring'
+      - name: Build exact disposable fixture with pinned repository Go image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --tag phara-ddns-durable-pending:ci -f - . <<'DOCKER'
+          FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
+          WORKDIR /build
+          COPY go.mod go.sum ./
+          RUN go mod download && go mod verify
+          COPY internal/ ./internal/
+          COPY cmd/ ./cmd/
+          DOCKER
+      - name: Two actual disposable Linux root-owned scratch tests, no network host mounts or SFU
+        shell: bash
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          docker run --rm --network none --user 0:0 --cap-drop ALL --security-opt no-new-privileges phara-ddns-durable-pending:ci bash -ec 'test "$(id -u)" = 0 && CGO_ENABLED=0 go test -p 2 ./internal/messenger -run "^TestVoiceDDNSDurablePending(ExclusivePersistRestart|TamperPinAndFileDenial)$" -count=1 -v' | tee "$log"
+          for test in TestVoiceDDNSDurablePendingExclusivePersistRestart TestVoiceDDNSDurablePendingTamperPinAndFileDenial;do
+            grep -F -- "--- PASS: $test (" "$log"
+            if grep -F -- "--- SKIP: $test (" "$log";then exit 1;fi
+          done
+          echo 'PASS two exact durable file/controller reconstruction tests only; NOT real service restart or installed mount, NOT SFU idle/refresh expiry, NOT DDNS activation'
