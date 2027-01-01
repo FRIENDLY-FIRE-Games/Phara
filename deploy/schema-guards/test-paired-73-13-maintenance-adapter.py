@@ -64,7 +64,7 @@ class AdapterTest(unittest.TestCase):
         r=self.migration();r,_=self.j.claim_workspace(r,'/opt/phara/.release.fixture',self.manifest);r=self.j.workspace_verified(r,{'schema':{'workspace':73,'messenger':11},'exactCatalogue':True,'scopeVerified':True,'barrier':True});r,_=self.j.claim_messenger(r,'/opt/phara/.release.fixture',self.manifest)
         r=self.j.target_verified(r,{'schema':m.TARGET,'exactCatalogue':True,'scopeVerified':True,'barrier':True,'at':NOW+100});s,t=self.receipts('target');return self.j.bind_postpoint(r,contract,self.manifest,s,t,NOW+150,True,True)
     def conversion(self):
-        r=self.j.update(self.postpoint(),'controller-promoted');target=fixtures.target(self.old);target['schema']=m.TARGET
+        r=self.j.update(self.postpoint(),'target-runtime-verified',renderReceiptSHA256=h(91),baselineObservation={'fixture':True});target=fixtures.target(self.old);target['schema']=m.TARGET
         n=fixtures.transform(self.old,True,1500,target);voice=m.strict(fixtures.voice(n));voice['messenger']=h(1510);raw=m.canonical(voice);n['voiceSHA']=m.sha(raw)
         health={'schema':m.TARGET,'scope':n['scope'],'incarnation':n['incarnation'],'baselineMessenger':h(1510),'directMembers':True,'board':True,'channelInfo':True,'voice':True,'additionalDeliveryDisabled':True}
         return self.j.prepare_conversion(r,m.canonical(n),raw,n['sources'],fixtures.m,health),health

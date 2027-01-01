@@ -83,7 +83,7 @@ class Ingress:
         SFU start exposes LAN direct media ports before control readies; an
         independent explicit ingress/SFU barrier design is still required.
         """
-        self.j.exact(r);need(r['phase']=='controller-promoted' and r['sqlStarted'] is True and r['targetVerified'] is True and r['postpoint'] and r['prepoint'],'target-postpoint-promotion-required')
+        self.j.exact(r);need(r['phase']=='compose-promoted' and r.get('renderReceiptSHA256') and r['sqlStarted'] is True and r['targetVerified'] is True and r['postpoint'] and r['prepoint'],'target-postpoint-promotion-required')
         p=r['approved']['plan'];old=r['approved']['oldPresence']['anchors'];stage=r['approved']['stage']
         self.isolated(old);self.p.exact('targetChecks',TARGET,r['approved']['oldPresence']['scope']);self.p.verify_backup_helpers('target')
         plan=transition._compose_recreate_plan(p['targetRelease'],stage,True);base=tuple(plan['commands'][0][:-1]);need(base[-10:]==('up','-d','--wait','--wait-timeout','90','--no-deps','--force-recreate','--no-build','--pull','never'),'fixed-no-deps-plan')

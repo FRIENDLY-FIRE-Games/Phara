@@ -33,7 +33,7 @@ def verify_promoted_observation(preflight,journal,record,hold):
         i=ids[k];need(v.view('container',i,'.Image')==target['image'] and v.view('container',i,'.Config.Image')=='phara:'+target['release'],'target-runtime-image-drift');v.docker('exec',i,'/usr/local/bin/phara','check','http://127.0.0.1:8080/readyz')
     flags={**preflight.flag_env(ids['app'],OWNER_FLAGS),**preflight.flag_env(ids['messenger'],MESSENGER_FLAGS)};need(flags==preflight.contract.FLAGS,'target-active-feature-flag-drift')
     # Do not silently enable Discussions or new quiet delivery after schema.
-    discussion=preflight.flag_env(ids['messenger'],('PHARA_MESSENGER_DISCUSSIONS_ENABLED',));need(discussion in ({},{'PHARA_MESSENGER_DISCUSSIONS_ENABLED':'false'}),'target-discussions-not-disabled')
+    discussion=preflight.flag_env(ids['messenger'],('PHARA_MESSENGER_DISCUSSIONS_ENABLED',));need(discussion=={'PHARA_MESSENGER_DISCUSSIONS_ENABLED':'false'},'target-discussions-not-disabled')
     for role,k in (('owner','app'),('messenger','messenger')):v.docker('exec',ids[k],'/usr/local/bin/phara','presence-private-file-metadata',role)
     v.docker('exec',ids['messenger'],'/usr/local/bin/phara','presence-private-local-state','enabled');need(h.net(ids['app'],ids['messenger'],True,target['network'])==target['network'] and sha(h.raw_env())==target['envSHA'],'target-private-network-env-drift')
     _,cfg=v.config(h.origin);need(v.sfu_check(cfg)==ids['livekit'],'target-sfu-identity');v.private_config(ids['messenger'],ids['livekit'],cfg);v.local_health(ids['messenger'],cfg['PHARA_REGULAR_VOICE_CONTROL_IP'])
