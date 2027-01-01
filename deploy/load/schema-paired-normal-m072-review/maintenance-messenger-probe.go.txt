@@ -5,12 +5,14 @@ package messenger
 import (
  "bytes"
  "context"
+ "errors"
  "crypto/ed25519"
  "crypto/hmac"
  "crypto/sha256"
  "encoding/base64"
  "encoding/hex"
  "encoding/json"
+ "fmt"
  "net/http"
  "net/http/httptest"
  "os"
@@ -18,46 +20,55 @@ import (
  "testing"
  "time"
  "github.com/jackc/pgx/v5/pgxpool"
+ "github.com/jackc/pgx/v5/pgconn"
  "phara/internal/platform"
  "phara/internal/presence"
 )
 
 type maintenanceDeniedIdentity struct{}
 func (maintenanceDeniedIdentity) Check(context.Context,string)(bool,error){return false,nil}
+func maintenanceProbeErrorCategory(e error)string{
+ if e==nil{return "false"};if errors.Is(e,context.DeadlineExceeded){return "deadline"};if errors.Is(e,context.Canceled){return "canceled"}
+ var pg *pgconn.PgError;if errors.As(e,&pg){switch pg.Code{case "28P01","28000","42501","42P01","42703","3D000","08006","08001","57014","23505","23514":return "sqlstate-"+pg.Code;default:return "database-error"}}
+ return "refused"
+}
 func TestPairedMaintenanceMessengerProbe(t *testing.T){
  if os.Getenv("PHARA_PAIRED_MAINTENANCE_PROBE")!="1"||os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"{t.Skip("isolated hosted probe")}
  ctx,cancel:=context.WithTimeout(t.Context(),30*time.Second);defer cancel()
- cfg,e:=pgxpool.ParseConfig(os.Getenv("DATABASE_URL"));if e!=nil||cfg.ConnConfig.Host!="messenger-postgres"||cfg.ConnConfig.User!="phara_messenger"||cfg.ConnConfig.Database!="messenger"||len(cfg.ConnConfig.Fallbacks)!=0{t.Fatal("fixture DSN")}
- db,e:=pgxpool.NewWithConfig(ctx,cfg);if e!=nil{t.Fatal(e)};defer db.Close()
- scope,inc,marker:=os.Getenv("PHARA_TEST_SCOPE"),os.Getenv("PHARA_TEST_INC"),os.Getenv("PHARA_TEST_DB_MARKER")
- if !platform.ValidID(scope)||!platform.ValidID(inc)||len(marker)!=36{t.Fatal("fixture binding")}
- version,e:=strconv.Atoi(os.Getenv("PHARA_TEST_MESSENGER_SCHEMA"));if e!=nil||version!=presence.DirectMessengerReleaseSchema{t.Fatal("exact schema")}
- var ok bool
- if e=db.QueryRow(ctx,`SELECT current_database()='messenger' AND current_user='phara_messenger' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')=$1) AND (SELECT max(version) FROM messenger_schema_migrations)=$2 AND EXISTS(SELECT 1 FROM messenger_platform_config WHERE singleton AND server_scope=$3::uuid)`,marker,version,scope).Scan(&ok);e!=nil||!ok{t.Fatal("not marked exact messenger fixture",e)}
- store:=Store{DB:db,Scope:scope};if e=store.Ready(ctx);e!=nil{t.Fatal("actual messenger readiness",e)}
- if (Store{DB:db,Scope:platform.RandomID()}).Ready(ctx)==nil{t.Fatal("foreign scope admitted")}
- read:=func(name string)[]byte{t.Helper();b,e:=os.ReadFile("/probe-keys/"+name);if e!=nil{t.Fatal("fixture material")};return b}
- pinRaw,e:=hex.DecodeString(string(read("app.spki")));if e!=nil||len(pinRaw)!=32{t.Fatal("fixture peer pin")};var pin [32]byte;copy(pin[:],pinRaw)
- pub:=read("ticket-public");if len(pub)!=ed25519.PublicKeySize{t.Fatal("fixture ticket public")}
+ stage:=func(name string){fmt.Println("PAIRED_MESSENGER_PROBE_STAGE:"+name)}
+ fail:=func(name string,e error){t.Helper();fmt.Println("PAIRED_MESSENGER_PROBE_FAIL:"+name+":"+maintenanceProbeErrorCategory(e));t.FailNow()}
+ stage("start")
+ stage("dsn");cfg,e:=pgxpool.ParseConfig(os.Getenv("DATABASE_URL"));if e!=nil||cfg.ConnConfig.Host!="messenger-postgres"||cfg.ConnConfig.User!="phara_messenger"||cfg.ConnConfig.Database!="messenger"||len(cfg.ConnConfig.Fallbacks)!=0{fail("dsn",nil)}
+ stage("db-connect");db,e:=pgxpool.NewWithConfig(ctx,cfg);if e!=nil{fail("db-connect",e)};defer db.Close();if e=db.Ping(ctx);e!=nil{fail("db-connect",e)}
+ stage("binding");scope,inc,marker:=os.Getenv("PHARA_TEST_SCOPE"),os.Getenv("PHARA_TEST_INC"),os.Getenv("PHARA_TEST_DB_MARKER")
+ if !platform.ValidID(scope)||!platform.ValidID(inc)||len(marker)!=36{fail("binding",nil)}
+ stage("schema-version");version,e:=strconv.Atoi(os.Getenv("PHARA_TEST_MESSENGER_SCHEMA"));if e!=nil||version!=presence.DirectMessengerReleaseSchema{fail("schema-version",nil)}
+ stage("db-marker");var ok bool
+ if e=db.QueryRow(ctx,`SELECT current_database()='messenger' AND current_user='phara_messenger' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')=$1) AND (SELECT max(version) FROM messenger_schema_migrations)=$2 AND EXISTS(SELECT 1 FROM messenger_platform_config WHERE singleton AND server_scope=$3::uuid)`,marker,version,scope).Scan(&ok);e!=nil||!ok{fail("db-marker",e)}
+ stage("messenger-ready");store:=Store{DB:db,Scope:scope};if e=store.Ready(ctx);e!=nil{fail("messenger-ready",e)}
+ if (Store{DB:db,Scope:platform.RandomID()}).Ready(ctx)==nil{fail("foreign-scope",nil)}
+ stage("keys");read:=func(name string)[]byte{t.Helper();b,e:=os.ReadFile("/probe-keys/"+name);if e!=nil{fail("key-read",nil)};return b}
+ pinRaw,e:=hex.DecodeString(string(read("app.spki")));if e!=nil||len(pinRaw)!=32{fail("peer-pin",nil)};var pin [32]byte;copy(pin[:],pinRaw)
+ pub:=read("ticket-public");if len(pub)!=ed25519.PublicKeySize{fail("ticket-public",nil)}
  keys:=presence.DirectKeys{Request:read("direct-request"),Response:read("direct-response")}
  tls:=platform.PrivateMTLSConfigReview{OwnerRootPEM:read("ca.pem"),ClientCertPEM:read("direct.pem"),ClientKeyPEM:read("direct.key"),OwnerSPKI:pin}
  s:=Server{Store:store,Identity:maintenanceDeniedIdentity{},Tickets:platform.Verifier{Scope:scope,Audience:"messenger",Keys:map[string]ed25519.PublicKey{"maintenance-fixture":pub}}}
  config:=OrdinaryDirectPresenceConfig{OwnerOrigin:"https://app:8443",Scope:scope,Incarnation:inc,TLS:tls,Keys:keys,Members:true}
- bad:=config;bad.Incarnation=platform.RandomID();if s.ConfigureOrdinaryDirectPresence(ctx,"1",bad)==nil{t.Fatal("wrong incarnation admitted by live mTLS")}
- if e=s.ConfigureOrdinaryDirectPresence(ctx,"1",config);e!=nil||!s.ordinaryDirectPresenceReady(ctx)||!s.ordinaryMembersPresenceReady(ctx){t.Fatal("actual signed direct/member readiness",e)}
- if e=s.ConfigureOrdinaryChannelInfo(ctx,bytes.Repeat([]byte{7},32),"true");e!=nil||!s.ordinaryChannelInfoReady(ctx){t.Fatal("actual channel info startup",e)}
- var channelVersion int64;channel:="00000000-0000-4000-8000-000000000201"
- if e=db.QueryRow(ctx,`SELECT version FROM messenger_channels WHERE id=$1::uuid`,channel).Scan(&channelVersion);e!=nil{t.Fatal(e)}
+ stage("wrong-incarnation");bad:=config;bad.Incarnation=platform.RandomID();if s.ConfigureOrdinaryDirectPresence(ctx,"1",bad)==nil{fail("wrong-incarnation",nil)}
+ stage("signed-readiness");if e=s.ConfigureOrdinaryDirectPresence(ctx,"1",config);e!=nil{fail("signed-readiness",e)};if !s.ordinaryDirectPresenceReady(ctx){fail("direct-current",nil)};if !s.ordinaryMembersPresenceReady(ctx){fail("members-current",nil)}
+ stage("channel-info");if e=s.ConfigureOrdinaryChannelInfo(ctx,bytes.Repeat([]byte{7},32),"true");e!=nil||!s.ordinaryChannelInfoReady(ctx){fail("channel-info",e)}
+ stage("channel-info-read");var channelVersion int64;channel:="00000000-0000-4000-8000-000000000201"
+ if e=db.QueryRow(ctx,`SELECT version FROM messenger_channels WHERE id=$1::uuid`,channel).Scan(&channelVersion);e!=nil{fail("unexpected-operation",e)}
  cap:=platform.Capability{ServerScope:scope,Subject:1,SessionID:platform.RandomID(),SessionEpoch:1,ExpiresAt:time.Now().Add(time.Hour).Unix()}
- info,e:=store.channelInfoMetadataReviewWithSchema(ctx,s.ordinaryChannelInfo.metadata,cap,channel,channelVersion,nil,true);if e!=nil||info.Header!="Synthetic M011 header"||info.Version!=4{t.Fatal("actual membership-scoped channel info read",e)}
- cap.Subject=99;if _,e=store.channelInfoMetadataReviewWithSchema(ctx,s.ordinaryChannelInfo.metadata,cap,channel,channelVersion,nil,true);e==nil{t.Fatal("foreign member access")}
- voice,e:=store.VoiceSocialPreferences(ctx,1);if e!=nil||voice.Version!=3||!voice.RingEnabled||voice.DoNotDisturb{t.Fatal("actual preserved ordinary voice preferences",e)}
+ info,e:=store.channelInfoMetadataReviewWithSchema(ctx,s.ordinaryChannelInfo.metadata,cap,channel,channelVersion,nil,true);if e!=nil||info.Header!="Synthetic M011 header"||info.Version!=4{fail("channel-info-read",e)}
+ cap.Subject=99;if _,e=store.channelInfoMetadataReviewWithSchema(ctx,s.ordinaryChannelInfo.metadata,cap,channel,channelVersion,nil,true);e==nil{fail("foreign-member",nil)}
+ stage("voice-preferences");voice,e:=store.VoiceSocialPreferences(ctx,1);if e!=nil||voice.Version!=3||!voice.RingEnabled||voice.DoNotDisturb{fail("voice-preferences",e)}
  // Correctly signed old/new foreign ledger request over real mTLS must fail.
- q,_,_,e:=presence.SignDirectReadyRequest(keys,time.Now(),scope,inc);if e!=nil{t.Fatal(e)}
+ stage("foreign-ledger");q,_,_,e:=presence.SignDirectReadyRequest(keys,time.Now(),scope,inc);if e!=nil{fail("unexpected-operation",e)}
  if version==13{q.OwnerSchema=72;q.MessengerSchema=11}else{q.OwnerSchema=73;q.MessengerSchema=13}
- raw,e:=json.Marshal(q);if e!=nil{t.Fatal(e)};mac:=hmac.New(sha256.New,keys.Request);mac.Write([]byte("phara-presence-direct-v1:direct-ready-request-v1\x00"));mac.Write(raw)
- req,e:=http.NewRequestWithContext(ctx,"POST","https://app:8443/internal/presence-review/v1/direct-ready",bytes.NewReader(raw));if e!=nil{t.Fatal(e)};req.Header.Set("Content-Type","application/json");req.Header.Set("X-Phara-Direct-Readiness-MAC",base64.RawStdEncoding.EncodeToString(mac.Sum(nil)))
- resp,e:=s.ordinaryDirectPresence.transport.client.Do(req);if e!=nil{t.Fatal("foreign readiness transport",e)};resp.Body.Close();if resp.StatusCode==http.StatusOK{t.Fatal("foreign ledger readiness accepted")}
- w:=httptest.NewRecorder();s.Handler().ServeHTTP(w,httptest.NewRequest("GET","/api/messenger/v1/discussions?unread=0&offset=0",nil));if w.Code!=http.StatusNotFound{t.Fatal("ordinary Discussions route exposed")}
+ raw,e:=json.Marshal(q);if e!=nil{fail("unexpected-operation",e)};mac:=hmac.New(sha256.New,keys.Request);mac.Write([]byte("phara-presence-direct-v1:direct-ready-request-v1\x00"));mac.Write(raw)
+ req,e:=http.NewRequestWithContext(ctx,"POST","https://app:8443/internal/presence-review/v1/direct-ready",bytes.NewReader(raw));if e!=nil{fail("unexpected-operation",e)};req.Header.Set("Content-Type","application/json");req.Header.Set("X-Phara-Direct-Readiness-MAC",base64.RawStdEncoding.EncodeToString(mac.Sum(nil)))
+ resp,e:=s.ordinaryDirectPresence.transport.client.Do(req);if e!=nil{fail("foreign-transport",e)};resp.Body.Close();if resp.StatusCode==http.StatusOK{fail("foreign-ledger",nil)}
+ stage("discussion-route");w:=httptest.NewRecorder();s.Handler().ServeHTTP(w,httptest.NewRequest("GET","/api/messenger/v1/discussions?unread=0&offset=0",nil));if w.Code!=http.StatusNotFound{fail("discussion-route",nil)}
  t.Log("PAIRED_MESSENGER_PROBE_PASS")
 }

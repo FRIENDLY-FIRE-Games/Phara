@@ -67,11 +67,16 @@ class Rehearsal(prior.M073):
         for name in ('direct-request','direct-response'):(ca/name).write_bytes(secrets.token_bytes(32))
         self.keydirs={};pins={}
         for role,names in [('workspace',('ca.pem','app.pem','app.key','direct.spki','ticket-public','direct-request','direct-response')),('messenger',('ca.pem','direct.pem','direct.key','app.spki','ticket-public','direct-request','direct-response'))]:
-            path=p/role;path.mkdir(mode=0o755);self.keydirs[role]=path
+            # Parent stays 0700. The mounted leaf must be readable by the
+            # synthetic container UID10001; mkdir(mode) honors inherited
+            # umask077 and silently creates 0700 without explicit chmod.
+            path=p/role;path.mkdir(mode=0o755);path.chmod(0o755)
+            need((p.stat().st_mode&0o777)==0o700 and (path.stat().st_mode&0o777)==0o755,'synthetic-key-bind-permissions');self.keydirs[role]=path
             for name in names:
                 dest=path/name;dest.write_bytes((ca/name).read_bytes());dest.chmod(0o444);pins[role+'/'+name]=sha(dest.read_bytes())
         self.key_pin=sha(canonical(pins))
     def key_unchanged(self):
+        need(all((p.parent.stat().st_mode&0o777)==0o700 and (p.stat().st_mode&0o777)==0o755 and all((n.stat().st_mode&0o777)==0o444 for n in p.iterdir()) for p in self.keydirs.values()),'synthetic-key-bind-permissions')
         actual={k+'/'+n.name:sha(n.read_bytes()) for k,p in self.keydirs.items() for n in p.iterdir()};need(sha(canonical(actual))==self.key_pin,'maintenance-synthetic-key-drift')
     def source_compile(self,phase,root,vol,user,command,*extra):
         # Only exact read-only source, public Go module cache and output volume
@@ -130,9 +135,28 @@ class Rehearsal(prior.M073):
         self.networks.append(name);n=self.inspect('network',name)
         need(n['Id']==ident and n['Internal'] is True and not n['EnableIPv6'] and n['Labels']['phara.local.paired.schema']==self.nonce and n['IPAM']['Config']==[{'Subnet':str(sub),'Gateway':str(sub.network_address+1)}],'maintenance-explicit-private-network')
         return name
+    def probe_diagnostic(self,role,logs,state):
+        # Never output actual Go text, SQL, DSN, stack, cert, or raw inspect.
+        # Select fixed allowlisted stage/failure markers only, bounded input.
+        need(role in ('owner','messenger'),'maintenance-probe-role')
+        stages={'start','dsn','db-connect','binding','schema-version','db-marker','self-presence','board-read','board-comments','board-live','keys','private-server','control-ip','listener','messenger-ready','wrong-incarnation','signed-readiness','channel-info','channel-info-read','voice-preferences','foreign-ledger','discussion-route'}
+        failures=stages|{'self-presence-current','key-read','peer-pin','ticket-public','listener-ended','probe-timeout','unexpected-operation','foreign-scope','direct-current','members-current','foreign-member','foreign-transport','default-route','binary-missing'}
+        categories={'false','deadline','canceled','database-error','refused','sqlstate-28P01','sqlstate-28000','sqlstate-42501','sqlstate-42P01','sqlstate-42703','sqlstate-3D000','sqlstate-08006','sqlstate-08001','sqlstate-57014','sqlstate-23505','sqlstate-23514'}
+        stage='no-source-stage';failure='no-source-failure';category='none'
+        prefix='PAIRED_'+role.upper()+'_PROBE_'
+        for line in logs[-65536:].decode('utf-8','replace').splitlines():
+            if line.startswith(prefix+'STAGE:') and line[len(prefix+'STAGE:'):] in stages:stage=line[len(prefix+'STAGE:'):]
+            if line.startswith(prefix+'FAIL:'):
+                fields=line[len(prefix+'FAIL:'):].split(':')
+                if len(fields)==2 and fields[0] in failures and fields[1] in categories:failure,category=fields
+            if line in ('PAIRED_PROBE_SHELL_FAIL:default-route','PAIRED_PROBE_SHELL_FAIL:binary-missing'):failure=line.rsplit(':',1)[1];category='refused'
+        rc=state.get('ExitCode');rc=rc if type(rc) is int and 0<=rc<=255 else -1
+        print('Synthetic '+role+' probe stage='+stage+' failure='+failure+' category='+category+' exit='+str(rc)+' oom='+str(state.get('OOMKilled') is True).lower(),flush=True)
+    def probe_logs(self,container):
+        p=base.invoke(['docker','logs','--tail','100',container],timeout=30,check=False);need(p.returncode==0,'maintenance-probe-logs');return p.stdout+p.stderr
     def probe_container(self,db,vol,schemas,inc,phase):
         k=db['kind'];name=self.prefix+'-'+phase+'-'+k;binary='owner-probe' if k=='workspace' else 'messenger-probe';test='TestPairedMaintenanceOwnerProbe' if k=='workspace' else 'TestPairedMaintenanceMessengerProbe'
-        args=['create','--name',name,'--label',self.label,'--network',db['net'],'--user','10001:10001','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','512m','--memory-swap','512m','--cpus','2','--read-only','--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=16777216',*self.volmount(vol,'/bin-fixture',True),*self.bind(self.keydirs[k],'/probe-keys'),'-e','GITHUB_ACTIONS=true','-e','RUNNER_ENVIRONMENT=github-hosted','-e','PHARA_PAIRED_MAINTENANCE_PROBE=1','-e','PHARA_TEST_DB_MARKER='+self.fixture_marker,'-e','PHARA_TEST_SCOPE='+SCOPE,'-e','PHARA_TEST_INC='+inc,'-e','PHARA_TEST_WORKSPACE_SCHEMA='+str(schemas['workspace']),'-e','PHARA_TEST_MESSENGER_SCHEMA='+str(schemas['messenger']),'-e','PHARA_TEST_CONTROL_IP='+self.control_ip,'-e',f"DATABASE_URL=postgres://{db['role']}:{self.password}@{db['alias']}:5432/{db['db']}?sslmode=disable",'--entrypoint','sh',base.GO,'-ec',"awk '$2==\"00000000\"{bad=1} END{exit bad}' /proc/net/route || exit 90; exec /bin-fixture/$1 -test.run ^$2$ -test.v -test.timeout=100s",'fixture',binary,test]
+        args=['create','--name',name,'--label',self.label,'--network',db['net'],'--user','10001:10001','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','512m','--memory-swap','512m','--cpus','2','--read-only','--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=16777216',*self.volmount(vol,'/bin-fixture',True),*self.bind(self.keydirs[k],'/probe-keys'),'-e','GITHUB_ACTIONS=true','-e','RUNNER_ENVIRONMENT=github-hosted','-e','PHARA_PAIRED_MAINTENANCE_PROBE=1','-e','PHARA_TEST_DB_MARKER='+self.fixture_marker,'-e','PHARA_TEST_SCOPE='+SCOPE,'-e','PHARA_TEST_INC='+inc,'-e','PHARA_TEST_WORKSPACE_SCHEMA='+str(schemas['workspace']),'-e','PHARA_TEST_MESSENGER_SCHEMA='+str(schemas['messenger']),'-e','PHARA_TEST_CONTROL_IP='+self.control_ip,'-e',f"DATABASE_URL=postgres://{db['role']}:{self.password}@{db['alias']}:5432/{db['db']}?sslmode=disable",'--entrypoint','sh',base.GO,'-ec',"awk '$2==\"00000000\"{bad=1} END{exit bad}' /proc/net/route || { echo PAIRED_PROBE_SHELL_FAIL:default-route; exit 90; }; test -x /bin-fixture/$1 || { echo PAIRED_PROBE_SHELL_FAIL:binary-missing; exit 91; }; exec /bin-fixture/$1 -test.run ^$2$ -test.v -test.timeout=100s",'fixture',binary,test]
         i=self.out(*args);self.containers.append(i)
         attach=['network','connect']+(['--ip',self.control_ip,'--alias','app'] if k=='workspace' else [])+[self.control,i]
         self.network_action('connect',*attach[2:]);v=self.inspect('container',i);need(v['Config']['Labels']['phara.local.paired.schema']==self.nonce and not v['HostConfig']['PortBindings'],'maintenance-probe-boundary');return i
@@ -147,13 +171,18 @@ class Rehearsal(prior.M073):
         self.d('start',owner)
         try:
             for _ in range(60):
-                if 'PAIRED_OWNER_PROBE_LISTENING' in self.out('logs',owner):break
-                need(self.inspect('container',owner)['State']['Running'],'maintenance-owner-probe-failed');time.sleep(.5)
-            else:raise base.Refused('maintenance-owner-listener-timeout')
+                logs=self.probe_logs(owner);state=self.inspect('container',owner)['State']
+                if b'PAIRED_OWNER_PROBE_LISTENING' in logs.splitlines() and state['Running']:break
+                if not state['Running']:
+                    self.probe_diagnostic('owner',self.probe_logs(owner),state);raise base.Refused('maintenance-owner-probe-failed')
+                time.sleep(.5)
+            else:
+                self.probe_diagnostic('owner',self.probe_logs(owner),self.inspect('container',owner)['State']);raise base.Refused('maintenance-owner-listener-timeout')
             writer=self.probe_container(pair['messenger'],vol,schemas,inc,phase)
             try:
                 p=self.d('start','-a',writer,timeout=70,check=False)
-                need(p.returncode==0 and b'PAIRED_MESSENGER_PROBE_PASS' in p.stdout+p.stderr,'maintenance-messenger-probe-failed')
+                if p.returncode!=0 or b'PAIRED_MESSENGER_PROBE_PASS' not in p.stdout+p.stderr:
+                    self.probe_diagnostic('messenger',self.probe_logs(writer),self.inspect('container',writer)['State']);raise base.Refused('maintenance-messenger-probe-failed')
             finally:self.remove_probe(writer)
         finally:self.remove_probe(owner)
         self.barrier(pair)
