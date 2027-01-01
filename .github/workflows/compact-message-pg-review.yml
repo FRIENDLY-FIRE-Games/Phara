@@ -1,0 +1,53 @@
+name: Compact message thread context review
+on:
+  push:
+    branches:
+      - dev-check/compact-message-pg-b22b94ab
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      messenger-fixed:
+        image: postgres:17.12
+        env:
+          POSTGRES_DB: phara_messenger_fixture
+          POSTGRES_USER: phara_messenger_bootstrap
+          POSTGRES_PASSWORD: fixture-admin
+        ports:
+          - 127.0.0.1:55433:5432
+        options: >-
+          --health-cmd "pg_isready -U phara_messenger_bootstrap -d phara_messenger_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact candidate
+        run: |
+          set -euo pipefail
+          product=b22b94ab9b7f09642df5f2188a574cb688fe209f7340b39c1ec4cde00f7f23e0
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = f918070e96fed0f78e11df97a45dd383624b2d8bf7324bffc1dbd7e1989d6763
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/compact-message-pg-review.yml
+      - name: Current membership and reply ACL on disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          export PHARA_FIXED_MESSENGER_FIXTURE_NONCE=$(openssl rand -hex 32)
+          [[ "$PHARA_FIXED_MESSENGER_FIXTURE_NONCE" =~ ^[a-f0-9]{64}$ ]]
+          docker run --rm -i --network host -e PGPASSWORD=fixture-admin -e PHARA_FIXED_MESSENGER_FIXTURE_NONCE postgres:17.12 psql -Xq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55433 -U phara_messenger_bootstrap -d phara_messenger_fixture <<'SQL'
+          BEGIN;
+          DO $$ BEGIN IF current_database()<>'phara_messenger_fixture' OR current_user<>'phara_messenger_bootstrap' OR EXISTS(SELECT 1 FROM pg_roles WHERE rolname='phara_messenger') OR EXISTS(SELECT 1 FROM pg_database WHERE datname='messenger') THEN RAISE EXCEPTION 'fixed synthetic Messenger cluster not fresh'; END IF; END $$;
+          CREATE ROLE phara_messenger LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'fixture';
+          CREATE TABLE public.phara_fixed_messenger_fixture_marker(singleton boolean PRIMARY KEY CHECK(singleton),nonce text NOT NULL CHECK(nonce ~ '^[a-f0-9]{64}$'));
+          \getenv fixture_nonce PHARA_FIXED_MESSENGER_FIXTURE_NONCE
+          INSERT INTO public.phara_fixed_messenger_fixture_marker VALUES(true, :'fixture_nonce');
+          COMMIT;
+          SQL
+          docker run --rm --network host -v "$GITHUB_WORKSPACE:/src" -w /src -e PHARA_FIXED_MESSENGER_FIXTURE_NONCE -e PHARA_TEST_MESSENGER_DATABASE_URL=postgres://phara_messenger_bootstrap:fixture-admin@127.0.0.1:55433/phara_messenger_fixture?sslmode=disable golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e go test ./internal/messenger -run '^TestMessageContextsVisibleThreadAuthors$' -count=1 -v
