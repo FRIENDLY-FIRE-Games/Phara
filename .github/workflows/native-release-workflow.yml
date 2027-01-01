@@ -44,7 +44,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs clients/release/deployment-gate.test.cjs clients/release/native-only-release-review.test.cjs clients/release/platform-release.test.cjs clients/release/native-rehearsal-policy.test.cjs clients/release/mirror-assets.test.cjs clients/desktop/fixture-windows-trust.test.cjs && bash clients/release/publish.test.sh && python3 -B clients/release/test-native-publish-provenance.py
+      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs clients/release/deployment-gate.test.cjs clients/release/native-only-release-review.test.cjs clients/release/platform-release.test.cjs clients/release/platform-mirror-assets.test.cjs clients/release/native-only-admission.test.cjs clients/release/native-platform-workflow.test.cjs clients/release/native-rehearsal-policy.test.cjs clients/release/mirror-assets.test.cjs clients/desktop/fixture-windows-trust.test.cjs && bash clients/release/publish.test.sh && python3 -B clients/release/test-native-publish-provenance.py && python3 -B clients/release/test-platform-producer-proof.py && python3 -B clients/release/publish-platform.test.py
   prepare:
     if: >-
       github.repository == 'FRIENDLY-FIRE-Games/Phara' && (
