@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Independently run exact ordinary OLD or TARGET schema and actual audio.
 # GitHub-hosted disposable daemon only; no production host/credentials or ports.
-set -euo pipefail
+set -Eeuo pipefail
+# Fixed stage labels only. Never echo Bash command, Docker output, credentials,
+# DSN, tokens or runtime logs when a shell assertion fails.
+stage=hosted-boundary
+trap 'rc=$?; printf "Ordinary synthetic fixture refused stage=%s exit=%s\n" "$stage" "$rc" >&2' ERR
 umask 077
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${PHARA_ORDINARY_MEDIA_SYNTHETIC:-} == 1 && $(uname -s) == Linux ]]
 [[ -z ${DOCKER_HOST:-} && -z ${DOCKER_CONTEXT:-} && -z ${SSH_AUTH_SOCK:-} && $(docker context show) == default && $(docker context inspect default --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock && -z $(docker ps -q) ]]
@@ -17,12 +21,14 @@ work=$(mktemp -d /tmp/phara-ordinary-media.XXXXXXXX); chmod 700 "$work"; project
 export PHARA_MEDIA_COMPOSE_FIXTURE=1 PHARA_IMAGE=phara-ordinary-media:$revision
 # Exact ordinary Dockerfile untagged executable, built only from its selected
 # clean source and labeled with exact revision. No mounted replacement binary.
+stage=ordinary-image-build
 docker build --label "org.opencontainers.image.revision=$revision" --tag "$PHARA_IMAGE" "$source" >/dev/null
 [[ $(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}:{{.Config.User}}' "$PHARA_IMAGE") == "$revision:10001:10001" ]]
 expected_image=$(docker image inspect -f '{{.Id}}' "$PHARA_IMAGE")
 # Public immutable registry metadata only, before any fixture credentials.
 # Older Docker engines omit container.ImageManifestDescriptor; independently
 # verify exact pinned index -> linux/amd64 child -> config digest instead.
+stage=immutable-sfu-registry
 sfu_ref=livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
 sfu_child=livekit/livekit-server@sha256:c706987d9ce8f8259cf715c26d1ae079e9b381546a1fb3b012d363bd44ec0e8f
 docker buildx imagetools inspect --raw "$sfu_ref" > "$work/sfu-index.json"
@@ -32,6 +38,7 @@ sfu_meta='{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architectu
 docker image inspect -f "$sfu_meta" "$sfu_ref" > "$work/sfu-image.json"
 sfu_id=$(python3 -IB "$review/deploy/load/messenger-ordinary-sfu-image.py" "$work/sfu-index.json" "$work/sfu-child.json" "$work/sfu-image.json")
 [[ $sfu_id =~ ^sha256:[a-f0-9]{64}$ ]]
+stage=fixture-setup
 cd "$source"
 : > "$work/empty.env"; mkdir -m 700 "$work/empty-releases" "$work/browser-home" "$work/browser-home/.pki" "$work/browser-home/.pki/nssdb"
 export PHARA_ORDINARY_MEDIA_HOME="$work/browser-home" PHARA_ORDINARY_MEDIA_WORK="$work"
@@ -148,6 +155,7 @@ networks:
     internal: true
 YAML
 # Exact ordinary role + registry. Both pairs built/started independently.
+stage=ordinary-schema-registry
 "${base[@]}" up -d --wait --wait-timeout 90 postgres >/dev/null
 workspace_owner_fixture_bootstrap
 wa=(-e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 -e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02)
@@ -159,6 +167,7 @@ export PHARA_PLATFORM_SCOPE=$("${base[@]}" run --rm --no-deps --entrypoint /usr/
 [[ $PHARA_PLATFORM_SCOPE =~ ^[0-9a-f-]{36}$ ]]
 "${overlay[@]}" up -d --wait --wait-timeout 90 messenger-postgres >/dev/null
 "${overlay[@]}" run --rm --no-deps "${ma[@]}" messenger-migrate >/dev/null
+stage=ordinary-sfu-start
 "${overlay[@]}" up -d --no-deps --wait --wait-timeout 90 livekit >/dev/null
 # A bounded private control readiness check using existing phara binary in a
 # one-shot container attached to the exact project's internal voice network.
@@ -166,9 +175,11 @@ for attempt in $(seq 1 30); do
  if docker run --rm --pull never --network "${project}_voice-control" --cap-drop ALL --security-opt no-new-privileges --entrypoint /usr/local/bin/phara "$PHARA_IMAGE" check http://10.77.89.2:7880/ >/dev/null 2>&1; then break; fi
  [[ $attempt != 30 ]];sleep 1
 done
+stage=ordinary-service-start
 "${overlay[@]}" up -d --no-deps --wait --wait-timeout 90 platform app >/dev/null
 "${overlay[@]}" up -d --no-deps --wait --wait-timeout 90 messenger >/dev/null
 "${overlay[@]}" up -d --no-deps --wait --wait-timeout 90 caddy >/dev/null
+stage=running-sfu-image
 sfu=$("${overlay[@]}" ps -q livekit); gateway=$("${overlay[@]}" ps -q caddy); messenger=$("${overlay[@]}" ps -q messenger)
 for id in "$sfu" "$gateway" "$messenger";do [[ $id =~ ^[a-f0-9]{64}$ ]];done
 [[ $(docker inspect -f '{{.Image}}:{{json .Config.Entrypoint}}:{{len .HostConfig.PortBindings}}' "$messenger") == "$expected_image:[\"/usr/local/bin/phara-messenger\"]:0" ]]
@@ -179,28 +190,55 @@ docker image inspect -f "$sfu_meta" "$sfu_id" > "$work/sfu-image-running.json"
 [[ $(python3 -IB "$review/deploy/load/messenger-ordinary-sfu-image.py" "$work/sfu-index.json" "$work/sfu-child.json" "$work/sfu-image-running.json") == "$sfu_id" ]]
 printf 'PASS exact registry index, amd64 child, and running SFU config ID\n'
 # Startup authorization is real ordinary installed-provider, not legacy.
-flags=$(docker inspect -f '{{range .Config.Env}}{{if or (eq (index (split . "=") 0) "PHARA_VOICE_ENABLED") (eq (index (split . "=") 0) "PHARA_VOICE_CANARY_REQUESTED") (eq (index (split . "=") 0) "PHARA_VOICE_SUPERVISED_DIRECT_REQUESTED") (eq (index (split . "=") 0) "PHARA_VOICE_REGULAR_DIRECT_REQUESTED")}}{{println .}}{{end}}{{end}}' "$messenger" | sort)
+stage=ordinary-flags
+flags=$(docker inspect -f '{{range .Config.Env}}{{if or (eq (index (split . "=") 0) "PHARA_VOICE_ENABLED") (eq (index (split . "=") 0) "PHARA_VOICE_CANARY_REQUESTED") (eq (index (split . "=") 0) "PHARA_VOICE_SUPERVISED_DIRECT_REQUESTED") (eq (index (split . "=") 0) "PHARA_VOICE_REGULAR_DIRECT_REQUESTED")}}{{println .}}{{end}}{{end}}' "$messenger" | sed '/^$/d' | LC_ALL=C sort)
 [[ $flags == $'PHARA_VOICE_CANARY_REQUESTED=false\nPHARA_VOICE_ENABLED=false\nPHARA_VOICE_REGULAR_DIRECT_REQUESTED=true\nPHARA_VOICE_SUPERVISED_DIRECT_REQUESTED=false' ]]
+printf 'PASS exact ordinary voice flags\n'
+stage=ordinary-runtime-mount
 [[ $(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/run/phara-voice-regular-direct/runtime"}}{{.Source}}:{{.RW}}:{{.Type}}{{end}}{{end}}' "$messenger") == "$work/runtime:false:bind" ]]
-docker logs "$messenger" > "$work/messenger.log" 2>&1; ! grep -Eq 'voice disabled:|synthetic-fixture-ready' "$work/messenger.log"
+printf 'PASS exact readonly ordinary runtime mount\n'
+stage=ordinary-startup-log
+docker logs "$messenger" > "$work/messenger.log" 2>&1
+if grep -Eq 'voice disabled:|synthetic-fixture-ready' "$work/messenger.log"; then
+  reason=unexpected-voice-mode
+  for known in regular-direct-unavailable regular-direct-validation-failed configuration-invalid legacy-voice-disabled; do
+    if grep -Fq -- "voice disabled: $known" "$work/messenger.log"; then reason=$known;break;fi
+  done
+  printf 'Ordinary synthetic startup refused: %s\n' "$reason" >&2;exit 1
+else
+  rc=$?;[[ $rc == 1 ]]
+fi
+printf 'PASS no ordinary startup refusal\n'
+stage=private-topology
 container_view='{"id":{{json .Id}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"running":{{json .State.Running}},"pid":{{json .State.Pid}},"privileged":{{json .HostConfig.Privileged}},"networkMode":{{json .HostConfig.NetworkMode}},"portBindings":{{json .HostConfig.PortBindings}},"ports":{{json .NetworkSettings.Ports}},"networks":{{json .NetworkSettings.Networks}}}'
 network_view='{"name":{{json .Name}},"project":{{json (index .Labels "com.docker.compose.project")}},"network":{{json (index .Labels "com.docker.compose.network")}},"internal":{{json .Internal}},"driver":{{json .Driver}},"subnets":{{json .IPAM.Config}},"containers":{{json .Containers}}}'
 verified=$( { docker inspect -f "$container_view" "$sfu" "$gateway" "$messenger";docker network inspect -f "$network_view" "${project}_voice-control" "${project}_voice-media"; } | node "$review/deploy/load/messenger-media-topology.mjs" "$project")
 read -r sfu_pid PHARA_MEDIA_CADDY_IP sfu_ip_a sfu_ip_b extra <<< "$verified"; [[ -z ${extra:-} && $sfu_pid =~ ^[1-9][0-9]+$ ]]
-export PHARA_MEDIA_CADDY_IP PHARA_MEDIA_HOST_NETNS=$(readlink /proc/self/ns/net) PHARA_MEDIA_EXPECTED_NETNS=$(sudo -n /usr/bin/readlink "/proc/$sfu_pid/ns/net") PHARA_MEDIA_NETNS_IPS="$sfu_ip_a $sfu_ip_b" PHARA_MEDIA_NETNS_UID=$(id -u) PHARA_MEDIA_NETNS_GID=$(id -g)
-[[ $PHARA_MEDIA_HOST_NETNS != "$PHARA_MEDIA_EXPECTED_NETNS" ]]
+printf 'PASS exact isolated SFU topology\n'
+stage=network-namespace
+PHARA_MEDIA_HOST_NETNS=$(readlink /proc/self/ns/net);PHARA_MEDIA_EXPECTED_NETNS=$(sudo -n /usr/bin/readlink "/proc/$sfu_pid/ns/net");PHARA_MEDIA_NETNS_UID=$(id -u);PHARA_MEDIA_NETNS_GID=$(id -g)
+[[ $PHARA_MEDIA_HOST_NETNS =~ ^net:\[[0-9]+\]$ && $PHARA_MEDIA_EXPECTED_NETNS =~ ^net:\[[0-9]+\]$ && $PHARA_MEDIA_HOST_NETNS != "$PHARA_MEDIA_EXPECTED_NETNS" && $PHARA_MEDIA_NETNS_UID =~ ^[1-9][0-9]*$ && $PHARA_MEDIA_NETNS_GID =~ ^[1-9][0-9]*$ ]]
+export PHARA_MEDIA_CADDY_IP PHARA_MEDIA_HOST_NETNS PHARA_MEDIA_EXPECTED_NETNS PHARA_MEDIA_NETNS_UID PHARA_MEDIA_NETNS_GID PHARA_MEDIA_NETNS_IPS="$sfu_ip_a $sfu_ip_b"
+stage=exact-ledgers
 sql(){ "${overlay[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara -d phara -c "$1"; }
 ws=72;ms=11;[[ $side == old ]] || { ws=73;ms=13; }
 [[ $(sql "SELECT array_agg(version::integer order by version)=ARRAY(SELECT generate_series(1,$ws)) FROM phara_schema_migrations") == t ]]
 [[ $("${overlay[@]}" exec -T messenger-postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara_messenger -d messenger -c "SELECT array_agg(version::integer order by version)=ARRAY(SELECT generate_series(1,$ms)) FROM messenger_schema_migrations") == t ]]
+printf 'PASS exact ordinary owner/Messenger ledgers\n'
+stage=synthetic-sessions
 tokens=();for i in 1 2 3;do account=$(sql "INSERT INTO phara_accounts(email,totp_secret,activated_at) VALUES('ordinary-fixture-$i@example.invalid',decode('aa','hex'),clock_timestamp()) RETURNING id"); [[ $account =~ ^[0-9]+$ ]];token=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n');digest=$(printf %s "$token" | openssl dgst -sha256 -r | cut -d' ' -f1);sql "INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES(decode('$digest','hex'),$account,clock_timestamp()+interval '1 hour',false)" >/dev/null;tokens+=("$token");done
 export PHARA_MEDIA_TOKENS_JSON=$(printf '%s\n' "${tokens[@]}" | node --input-type=module -e 'let s="";for await(const c of process.stdin)s+=c;process.stdout.write(JSON.stringify(s.trim().split("\n")))')
+stage=isolated-browser-exec
 node_bin=$(command -v node);[[ $node_bin == /* ]]
 for bin in /usr/bin/nsenter /usr/bin/setpriv /usr/bin/sudo;do [[ $(stat -c %u "$bin") == 0 && $(stat -c %a "$bin") =~ ^[0-7]*[0145][0145]$ ]];done
 timeout --signal=TERM --kill-after=15s 5m /usr/bin/sudo -n --preserve-env=HOME,GITHUB_ACTIONS,RUNNER_ENVIRONMENT,PHARA_ORDINARY_MEDIA_SYNTHETIC,PHARA_ORDINARY_MEDIA_HOME,PHARA_MEDIA_TOKENS_JSON,PHARA_MEDIA_CADDY_IP,PHARA_MEDIA_HOST_NETNS,PHARA_MEDIA_EXPECTED_NETNS,PHARA_MEDIA_NETNS_UID,PHARA_MEDIA_NETNS_GID,PHARA_MEDIA_NETNS_IPS,PLAYWRIGHT_BROWSERS_PATH,PHARA_LOAD_BROWSER /usr/bin/nsenter --target "$sfu_pid" --net -- /usr/bin/setpriv --reuid "$PHARA_MEDIA_NETNS_UID" --regid "$PHARA_MEDIA_NETNS_GID" --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs -- "$node_bin" "$review/deploy/load/messenger-ordinary-media-browser.mjs"
 unset PHARA_MEDIA_TOKENS_JSON
+stage=credential-log-absence
 # Actual logs never printed; fail on session/signalling/fixture credential leak.
 "${overlay[@]}" logs --no-color caddy messenger livekit > "$work/all.log"
-! grep -Eq 'access_token=|phara_client_id=|join_request=|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' "$work/all.log"
-for secret in "${tokens[@]}" "$sfu_secret" "$PHARA_GATEWAY_KEY";do ! grep -Fq -- "$secret" "$work/all.log";done
+require_absent(){
+  if grep "$@"; then printf 'Ordinary synthetic log credential absence refused\n' >&2;return 1;else local rc=$?;[[ $rc == 1 ]];fi
+}
+require_absent -Eq 'access_token=|phara_client_id=|join_request=|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' "$work/all.log"
+for secret in "${tokens[@]}" "$sfu_secret" "$PHARA_GATEWAY_KEY";do require_absent -Fq -- "$secret" "$work/all.log";done
 printf 'PASS actual ordinary media schema %s/%s exact side %s\n' "$ws" "$ms" "$side"
