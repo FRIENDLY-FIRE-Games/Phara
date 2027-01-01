@@ -1,0 +1,37 @@
+name: Server release metadata ledger independent POSIX review
+on:
+  push:
+    branches:
+      - dev-check/server-release-ledger-next
+permissions:
+  contents: read
+jobs:
+  ledger:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact source and run disposable source-only ledger tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test ! -e /opt/phara
+          test -z "${SSH_AUTH_SOCK:-}" && test -z "${GH_TOKEN:-}" && test -z "${GITHUB_TOKEN:-}"
+          product=d1b099db421e9a9c740c6ce04a67aa6c009aff216b131b726d49a5ff6af88907
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = b2f3431d0ffd3fd59feacb59f52fb9c0156bf45ac57c5cdf1ea255a647daf39f
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/server-release-ledger-hosted-review.yml
+          test -z "$(git status --porcelain --untracked-files=all)"
+          python3 -B deploy/test-server-release-plan-review.py 2>&1 | tee "$RUNNER_TEMP/server-release-plan.log"
+          grep -E '^Ran 2 tests? in ' "$RUNNER_TEMP/server-release-plan.log"
+          grep -Fx 'OK' "$RUNNER_TEMP/server-release-plan.log"
+          python3 -B deploy/test-server-release-ledger-review.py 2>&1 | tee "$RUNNER_TEMP/server-release-ledger.log"
+          grep -E '^Ran 6 tests? in ' "$RUNNER_TEMP/server-release-ledger.log"
+          grep -Fx 'OK' "$RUNNER_TEMP/server-release-ledger.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo 'PASS independent server metadata ledger, real POSIX atomic pointer and refusal tests, no production action'
