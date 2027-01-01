@@ -1,0 +1,74 @@
+name: Dev check - exact M013 scoped mention source
+
+on:
+  push:
+    branches: [dev-check/mentions-source-979db3a3]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phara-mentions-source-979db3a3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mentions-source:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/mentions-source-979db3a3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      messenger-fixed:
+        image: postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+        env:
+          POSTGRES_DB: phara_messenger_fixture
+          POSTGRES_USER: phara_messenger_bootstrap
+          POSTGRES_PASSWORD: fixture-admin
+        ports:
+          - 127.0.0.1:55433:5432
+        options: >-
+          --health-cmd "pg_isready -U phara_messenger_bootstrap -d phara_messenger_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require exact isolated source and fresh synthetic fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 979db3a3d55f9b2d59a06687c226524ce77923f3d4bf256aa283e3701a3b11a3
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/mentions-source-979db3a3.yml
+          export PHARA_FIXED_MESSENGER_FIXTURE_NONCE=$(openssl rand -hex 32)
+          [[ "$PHARA_FIXED_MESSENGER_FIXTURE_NONCE" =~ ^[a-f0-9]{64}$ ]]
+          docker run --rm -i --network host -e PGPASSWORD=fixture-admin -e PHARA_FIXED_MESSENGER_FIXTURE_NONCE postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 psql -Xq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55433 -U phara_messenger_bootstrap -d phara_messenger_fixture <<'SQL'
+          BEGIN;
+          DO $$ BEGIN IF current_database()<>'phara_messenger_fixture' OR current_user<>'phara_messenger_bootstrap' OR EXISTS(SELECT 1 FROM pg_roles WHERE rolname='phara_messenger') OR EXISTS(SELECT 1 FROM pg_database WHERE datname='messenger') THEN RAISE EXCEPTION 'fixed synthetic Messenger cluster not fresh'; END IF; END $$;
+          CREATE ROLE phara_messenger LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'fixture';
+          CREATE TABLE public.phara_fixed_messenger_fixture_marker(singleton boolean PRIMARY KEY CHECK(singleton),nonce text NOT NULL CHECK(nonce ~ '^[a-f0-9]{64}$'));
+          \getenv fixture_nonce PHARA_FIXED_MESSENGER_FIXTURE_NONCE
+          INSERT INTO public.phara_fixed_messenger_fixture_marker VALUES(true, :'fixture_nonce');
+          COMMIT;
+          SQL
+          printf 'PHARA_FIXED_MESSENGER_FIXTURE_NONCE=%s\n' "$PHARA_FIXED_MESSENGER_FIXTURE_NONCE" >> "$GITHUB_ENV"
+      - name: Test dormant parser, signed owner and claim, exact migrated M013 message source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_run --rm --network host \
+            -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+            -e GITHUB_ACTIONS -e RUNNER_ENVIRONMENT \
+            -e PHARA_FIXED_MESSENGER_FIXTURE_NONCE \
+            -e PHARA_TEST_MESSENGER_DATABASE_URL=postgres://phara_messenger_bootstrap:fixture-admin@127.0.0.1:55433/phara_messenger_fixture?sslmode=disable \
+            -e PHARA_MENTION_SOURCE_PG_FIXTURE=1 \
+            golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e \
+            go test -p 1 -count=1 -v ./internal/messenger -run '^(TestChannelMentionReviewParserDormant|TestCombinedOrdinaryMentionStartupDefaultOff|TestMentionReview.*)$' | tee "$RUNNER_TEMP/mentions-source.log"
+          for test in TestChannelMentionReviewParserDormant TestCombinedOrdinaryMentionStartupDefaultOff TestMentionReviewClaimFreshness TestMentionReviewCurrentAudienceMayOnlyNarrow TestMentionReviewSignedOwnerAndRecipientExpansion TestMentionReviewActualM013SendPostgres; do
+            grep -F -- "--- PASS: $test (" "$RUNNER_TEMP/mentions-source.log"
+          done
