@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Review-only one-session outer root launcher. Initially closed; no production
+admission. Trusted wrapper itself must be separately root-owned, exact-pinned
+source. It never imports deploy-owned stage code as root. The exact limited
+root module bundle is copied as verified bytes into a fresh root-only directory
+before any root-side execution; child imports only after actual UID/GID drop.
+"""
+import argparse,hashlib,json,os,pathlib,re,stat,sys,types
+ROOT=pathlib.Path('/opt/phara');TRUST_PARENT=pathlib.Path('/root');HEX=re.compile('[0-9a-f]{64}');ROOT_PREFIX='phara-paired-73-13-';P='deploy/schema-guards/paired-73-13-';BIND=P+'operator-binding.py';CLOSED=b'REVIEWED_ACCEPTANCE_SHA256=None';MAX=1<<20;ARCHIVE_MAX=1<<30
+MAIN='715d5dff181c740ecda84d293f66adeda2c9697ca86329f542118f49dfdfc8bb';TREE='624d58ca86bc987b7cfb4c7b08e2fe138f2e792e27a17394aa977fcb77e7a8e9';DRIVER='915242025ce57dcea8309a8bb9c9d4914da4a5f80c714e5a577768f9b4f1c440';DRIVER_TREE='3262ce7bfaf97b353b4f6eb3c2c4caff8c85b6cee86561ee50246e9faf89d8a8';ORIGIN='https://phara.friendlyfire.games'
+REVIEWED_ROOT_ACCEPTANCE_SHA256=None
+REVIEWED_STAGE_MANIFEST_SHA256=None
+REVIEWED_ROOT_BUNDLE_SHA256=None
+ROOT_MODULES={'binding':'operator-binding','stage_binding':'operator-stage-binding','launch':'operator-launch','broker':'operator-root-broker','root_hold':'operator-root-hold','hold':'operator-hold-review'}
+CHILD_MODULES={'adapter':'maintenance-adapter','observation':'operator-observation','recipient':'operator-recipient','render':'maintenance-render','capture':'operator-capture','restore':'operator-isolated-restore','receipts':'operator-receipts','helper_promotion':'operator-helper-promotion','compose_promotion':'operator-compose-promotion','runtime':'operator-runtime','ingress':'ingress','broker':'operator-root-broker','marker':'operator-marker-driver','gateway':'operator-gateway','release_state':'operator-release-state'}
+PAYLOAD={'phara-image.tar.gz','phara-backup-image.tar.gz','phara-deploy-identities.json'}
+class Refused(ValueError):pass
+def need(ok,r):
+ if not ok:raise Refused(r)
+def sha(raw):return hashlib.sha256(raw).hexdigest()
+def canon(v):return json.dumps(v,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode('ascii')
+def unique(items):
+ d={}
+ for k,v in items:need(k not in d,'outer-duplicate-json');d[k]=v
+ return d
+def js(raw):need(type(raw)is bytes and 0<len(raw)<=MAX,'outer-json-size');return json.loads(raw,object_pairs_hook=unique)
+def valid(s):return type(s)is str and HEX.fullmatch(s) is not None
+def gates():need(all(valid(p) for p in (REVIEWED_ROOT_ACCEPTANCE_SHA256,REVIEWED_STAGE_MANIFEST_SHA256,REVIEWED_ROOT_BUNDLE_SHA256)),'outer-production-admission-closed')
+def safe(n):
+ return type(n)is str and 0<len(n)<=240 and (n=='.env.messenger.example' or re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*',n) is not None) and all(x not in ('','.','..') for x in n.split('/')) and not ('\\' in n or ':' in n)
+def exact_dir(p,owner,mode=0o700):
+ s=p.lstat();need(p.resolve(strict=True)==p and stat.S_ISDIR(s.st_mode) and not p.is_symlink() and s.st_uid==owner and stat.S_IMODE(s.st_mode)==mode,'outer-directory')
+def read_file(p,owner,limit=MAX,expected=None):
+ s=p.lstat();need(p.resolve(strict=True)==p and stat.S_ISREG(s.st_mode) and not p.is_symlink() and s.st_uid==owner and s.st_nlink==1 and not s.st_mode&0o022 and 0<s.st_size<=limit and (expected is None or s.st_size==expected),'outer-source-file');fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
+ try:
+  a=os.fstat(fd);need((a.st_dev,a.st_ino,a.st_size)==(s.st_dev,s.st_ino,s.st_size),'outer-source-race');chunks=[];count=0
+  while chunk:=os.read(fd,min(1<<20,limit+1-count)):
+   count+=len(chunk);need(count<=s.st_size,'outer-source-size');chunks.append(chunk)
+  need(count==s.st_size,'outer-source-size');return b''.join(chunks)
+ finally:os.close(fd)
+def filehash(p,owner,expected):
+ s=p.lstat();need(p.resolve(strict=True)==p and stat.S_ISREG(s.st_mode) and not p.is_symlink() and s.st_uid==owner and s.st_nlink==1 and not s.st_mode&0o022 and s.st_size==expected and 0<expected<=ARCHIVE_MAX,'outer-stage-file');fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW);h=hashlib.sha256();n=0
+ try:
+  a=os.fstat(fd);need((a.st_dev,a.st_ino,a.st_size)==(s.st_dev,s.st_ino,s.st_size),'outer-stage-race')
+  while chunk:=os.read(fd,1<<20):n+=len(chunk);need(n<=expected,'outer-stage-size');h.update(chunk)
+  need(n==expected,'outer-stage-size');return h.hexdigest()
+ finally:os.close(fd)
+def write_root(p,raw):
+ fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
+ try:
+  with os.fdopen(fd,'wb',closefd=False) as f:f.write(raw);f.flush();os.fsync(fd)
+ finally:os.close(fd)
+ s=p.lstat();need(s.st_uid==0 and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o400,'outer-root-copy-metadata')
+def syncdir(p):
+ fd=os.open(p,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+ try:os.fsync(fd)
+ finally:os.close(fd)
+def load_bytes(name,raw,where):
+ # Root callers supply only already pinned root-owned bytes. No sys.path or
+ # importlib loader from mutable stage. Child modules execute after UID drop.
+ m=types.ModuleType('paired_trusted_'+name);m.__file__=str(where);sys.modules[m.__name__]=m;exec(compile(raw,str(where),'exec'),m.__dict__);return m
+
+def acceptance_shape(raw):
+ a=js(raw);need(canon(a)==raw and sha(raw)==REVIEWED_ROOT_ACCEPTANCE_SHA256 and a['targetProductCommit']==MAIN and a['targetProductTree']==TREE and a['driverSourceCommit']==DRIVER and a['driverSourceTree']==DRIVER_TREE and valid(a['targetReceiptSHA256']) and len(a['driverFiles'])==34,'outer-acceptance-exact');return a
+
+def stage_shape(raw,stage,acceptance):
+ m=js(raw);need(canon(m)+b'\n'==raw and sha(raw)==REVIEWED_STAGE_MANIFEST_SHA256 and m['format']==1 and m['status']=='reviewed-inactive-stage' and m['stagePath']==str(stage) and m['targetProductCommit']==MAIN and m['targetProductTree']==TREE and m['driverSourceCommit']==DRIVER and m['driverSourceTree']==DRIVER_TREE and m['targetReceiptSHA256']==acceptance['targetReceiptSHA256'] and m['artifact']==acceptance['artifact'] and m['acceptancePin']==REVIEWED_ROOT_ACCEPTANCE_SHA256 and m['rootTrust']=='EXTERNAL_ROOT_BUNDLE_REQUIRED' and m['composeTopology'] in ('regular-exact','rendered-exact'),'outer-stage-manifest-exact');entries=m['entries'];need(type(entries)is dict and len(entries)==127 and set(PAYLOAD)<=set(entries) and sum(x['origin']=='driver-closed' for x in entries.values())==34 and set(acceptance['driverFiles'])=={n for n,x in entries.items() if x['origin']=='driver-closed'},'outer-stage-inventory')
+ for n,x in entries.items():
+  need(safe(n) and not n.endswith('.env') and type(x)is dict and set(x)=={'sha256','bytes','mode','origin','local'} and valid(x['sha256']) and type(x['bytes'])is int and 0<x['bytes']<=(ARCHIVE_MAX if n in PAYLOAD and n.endswith('.gz') else MAX) and x['mode'] in ('0600','0700') and x['origin'] in ('product','driver-closed','official-payload') and x['local']==('payload/' if n in PAYLOAD else 'source-stage/')+n and (x['origin']=='official-payload')==(n in PAYLOAD),'outer-stage-entry')
+ return m
+
+def verify_stage(stage,owner,entries):
+ exact_dir(stage,owner);seen=set()
+ for base,dirs,files in os.walk(stage,followlinks=False):
+  for n in dirs:
+   p=pathlib.Path(base)/n;s=p.lstat();need(p.resolve()==p and stat.S_ISDIR(s.st_mode) and not p.is_symlink() and s.st_uid==owner and not s.st_mode&0o022,'outer-stage-subdir')
+  for n in files:
+   p=pathlib.Path(base)/n;rel=p.relative_to(stage).as_posix();need(rel in entries and rel not in seen,'outer-stage-extra');x=entries[rel];need(stat.S_IMODE(p.lstat().st_mode)==int(x['mode'],8) and filehash(p,owner,x['bytes'])==x['sha256'],'outer-stage-entry-digest');seen.add(rel)
+ need(seen==set(entries),'outer-stage-missing');return True
+
+def root_bundle(acceptance,read_stage):
+ # The external acceptance and root-bundle hashes are compiled by independent
+ # reviewer. A deploy-owned stage is data only: never directly imported root.
+ pin=REVIEWED_ROOT_ACCEPTANCE_SHA256;members={};original=None
+ for role,name in ROOT_MODULES.items():
+  path=P+name+'.py';raw=read_stage(path);expected=acceptance['driverFiles'][path]
+  if role=='binding':
+   opened=b"REVIEWED_ACCEPTANCE_SHA256='"+pin.encode('ascii')+b"'";need(raw.count(opened)==1 and CLOSED not in raw,'outer-binding-pin-only');original=raw.replace(opened,CLOSED);need(sha(original)==expected,'outer-binding-predecessor');members['binding.closed.py']=original
+  else:need(sha(raw)==expected,'outer-root-module-pin')
+  members[name+'.py']=raw
+ index={'format':1,'acceptanceSHA256':pin,'stageManifestSHA256':REVIEWED_STAGE_MANIFEST_SHA256,'files':{n:sha(b) for n,b in members.items()}}
+ need(original is not None and sha(canon(index))==REVIEWED_ROOT_BUNDLE_SHA256,'outer-root-bundle-pin');return members,index
+
+def install_root_bundle(members,index,acceptance_raw,stage_raw):
+ # This copy routine is reachable only after all three reviewed gates and
+ # exact complete stage verification. Root owns destination, never overwrite.
+ exact_dir(TRUST_PARENT,0);dest=TRUST_PARENT/(ROOT_PREFIX+REVIEWED_ROOT_ACCEPTANCE_SHA256[:24]);need(not os.path.lexists(dest),'outer-root-bundle-collision');os.mkdir(dest,0o700);exact_dir(dest,0)
+ for n,b in {**members,'root-bundle.json':canon(index),'acceptance.json':acceptance_raw,'stage-manifest.json':stage_raw}.items():need(safe(n) and '/' not in n,'outer-root-copy-name');write_root(dest/n,b)
+ syncdir(dest);syncdir(TRUST_PARENT)
+ for n,h in index['files'].items():need(sha(read_file(dest/n,0))==h,'outer-root-copy-drift')
+ return dest
+
+PROMPT_KEYS={'exact-paired-maintenance-and-interruption':(), 'pre-interruption-exact-plan':('combinedApprovalSHA256','rootPreflightSHA256','privateKeysSHA256','backupImages','capacity','renderReceiptSHA256'), 'dedicated-retained-recovery-recipient':('combinedApprovalSHA256','oldRelease','targetRelease','originalRecipientsSHA256','maintenanceRecipientSHA256','isolatedRecipientsSHA256'), 'exact-independent-old-recovery-point':('combinedApprovalSHA256','pairSHA256','restoreSHA256'), 'exact-target-backup-helper-promotion':('combinedApprovalSHA256','targetRelease','artifactSHA256','oldStacks','targetStacks','prepointSHA256','preRestoreSHA256'), 'exact-target-controller-promotion':('combinedApprovalSHA256','promotionManifestSHA256','targetRelease','artifactSHA256','targetSourceSHA256','postpointSHA256','postrestoreSHA256')}
+def public_value(v,depth=0):
+ need(depth<=4,'outer-prompt-depth')
+ if type(v) is dict:
+  need(len(v)<=24 and all(type(k)is str and re.fullmatch('[A-Za-z][A-Za-z0-9]*',k) for k in v),'outer-prompt-field');return {k:public_value(x,depth+1) for k,x in v.items()}
+ if type(v) is int:need(0<=v<2**63,'outer-prompt-number');return v
+ if type(v) is bool:return v
+ need(type(v)is str and (valid(v) or re.fullmatch(r'(?:sha256:|phara-backup:)[a-f0-9]{64}',v)),'outer-prompt-value');return v
+def prompt_value(label,v):
+ need(label in PROMPT_KEYS and type(v)is dict,'outer-prompt-label')
+ if label=='exact-paired-maintenance-and-interruption':
+  p=v['plan'];need(v['ingressInterruption'] is True and v['voiceInterruption'] is True and p['targetRelease']==MAIN and valid(p['oldRelease']) and valid(v['artifactSHA256']),'outer-prompt-scope');return {'oldRelease':p['oldRelease'],'targetRelease':p['targetRelease'],'sourceSchema':'72/11','targetSchema':'73/13','artifactSHA256':v['artifactSHA256'],'websiteAndVoiceInterruption':True,'existingBoardPresenceChannelInfoVoicePreserved':True,'additionalDeliveryEnabled':False}
+ need(set(v)==set(PROMPT_KEYS[label]),'outer-prompt-keys');return public_value({k:v[k] for k in PROMPT_KEYS[label]})
+class Console:
+ def confirm_exact(self,label,v,digest):
+  need(valid(digest) and sha(canon(v))==digest,'outer-prompt-digest');display=prompt_value(label,v);raw=canon(display);need(len(raw)<=8192,'outer-prompt-bound')
+  # Only bounded digest metadata from fixed reviewed fields, no private keys,
+  # credentials, DSN, unstructured exception, raw health or configuration.
+  with open('/dev/tty','r+',encoding='utf-8',buffering=1) as tty:
+   tty.write('\n'+label+'\n'+raw.decode('ascii')+'\nConfirm exact SHA256 '+digest+' (paste digest, other input refuses):\n');tty.flush();answer=tty.readline(128).strip()
+  need(answer==digest,'outer-operator-refused');return digest
+
+def assemble(stage,acceptance,entries,owner,root_mods):
+ # Called in actual deploy UID/GID child only, under inherited original FD9.
+ state={};console=Console()
+ def prepare_child():
+  need(os.geteuid()==owner and owner>0 and pathlib.Path.cwd()==ROOT,'outer-child-owner');mods=types.SimpleNamespace()
+  for role,name in CHILD_MODULES.items():
+   n=P+name+'.py';raw=read_file(stage/n,owner,expected=entries[n]['bytes']);need(sha(raw)==entries[n]['sha256'],'outer-child-module-drift');setattr(mods,role,load_bytes(role,raw,stage/n))
+  preflight=mods.adapter.LivePreflight(stage,MAIN,ORIGIN,acceptance['targetReceiptSHA256']);prepared,_,_=preflight.prepare();state.update(preflight=preflight,modules=mods,prepared=prepared);return prepared
+ def run_child(prepared,digest,client):
+  need(os.geteuid()==owner and state.get('prepared')==prepared,'outer-child-prepared');return root_mods['binding'].Driver(state['preflight'],state['modules'],client,console,acceptance).run(prepared,digest)
+ return prepare_child,run_child,console.confirm_exact
+
+def launch(stage,acceptance_input,manifest_input):
+ gates();need(sys.platform=='linux' and os.geteuid()==0 and sys.flags.isolated,'outer-root-isolated');# This very wrapper must already be independently installed as root-owned trusted source.
+ wrapper=pathlib.Path(__file__).resolve(strict=True);need(pathlib.Path(__file__)==wrapper and wrapper.parent==TRUST_PARENT and wrapper.name=='phara-paired-73-13-outer.py','outer-wrapper-location');s=wrapper.lstat();need(stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_nlink==1 and not s.st_mode&0o022,'outer-wrapper-owner')
+ import pwd
+ owner=pwd.getpwnam('phara-deploy').pw_uid;need(owner>0 and stage.parent==ROOT and stage.resolve()==stage and re.fullmatch(r'\.release\.[A-Za-z0-9]+',stage.name),'outer-stage-path')
+ # Inputs are data files from deploy owner; exact externally compiled SHA pins,
+ # not file paths or caller approvals, authorize their bytes. No import.
+ acceptance_raw=read_file(acceptance_input,owner);stage_raw=read_file(manifest_input,owner);acceptance=acceptance_shape(acceptance_raw);manifest=stage_shape(stage_raw,stage,acceptance);entries=manifest['entries'];verify_stage(stage,owner,entries)
+ def read_stage(n):need(safe(n) and n in entries and entries[n]['bytes']<=MAX,'outer-stage-read');b=read_file(stage/n,owner,expected=entries[n]['bytes']);need(sha(b)==entries[n]['sha256'],'outer-stage-read-sha');return b
+ members,index=root_bundle(acceptance,read_stage);trusted=install_root_bundle(members,index,acceptance_raw,stage_raw);mods={}
+ for role,name in ROOT_MODULES.items():
+  n=name+'.py';b=read_file(trusted/n,0);need(sha(b)==index['files'][n],'outer-root-import-pin');mods[role]=load_bytes(role,b,trusted/n)
+ # The pure root-owned stage binder validates closed predecessor byte delta,
+ # official receipt, installed identity declarations and exact evidence.
+ before=read_file(trusted/'binding.closed.py',0);proof=mods['stage_binding'].verify_acceptance(acceptance,before,read_stage,read_stage('phara-deploy-identities.json'));need(proof['acceptanceSHA256']==REVIEWED_ROOT_ACCEPTANCE_SHA256,'outer-stage-binding-proof');mods['binding'].acceptance_gate(acceptance)
+ mods['launch'].root_lock(owner);verify_stage(stage,owner,entries);prepare,run,confirm=assemble(stage,acceptance,entries,owner,mods)
+ result=mods['launch'].launch(mods['binding'],mods['broker'],mods['root_hold'],mods['hold'],acceptance,owner,prepare,run,confirm);need(result=={'status':'target-ready-markers-cleared'},'outer-result');return result
+
+def main():
+ try:
+  gates();p=argparse.ArgumentParser(description=__doc__);p.add_argument('--stage',required=True);p.add_argument('--acceptance',required=True);p.add_argument('--manifest',required=True);a=p.parse_args();print(json.dumps(launch(pathlib.Path(a.stage),pathlib.Path(a.acceptance),pathlib.Path(a.manifest)),sort_keys=True))
+ except (Refused,OSError,ValueError,TypeError,KeyError) as e:sys.exit('OPERATOR_REFUSED '+str(e) if isinstance(e,Refused) else 'OPERATOR_REFUSED bounded-input-or-state-error')
+if __name__=='__main__':main()
