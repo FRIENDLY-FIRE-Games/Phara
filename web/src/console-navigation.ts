@@ -1,3 +1,4 @@
+import {matchesShortcut} from "./device-shortcut-model.js";
 import {aggregateKeys,parseConsoleAggregate,parseMessengerOverview,type MessengerOverview,consoleMetric,consolePreferenceKey,consoleSection,consoleServices,searchConsole,type AggregateKey,type ConsoleAggregate,type ConsoleMetric,type ConsoleSearchEntry,type ConsoleSection,type ServiceState} from "./console-model.js";
 export function setupConsoleNavigation(surface:HTMLElement,loadRegistry:()=>Promise<unknown>,loadAggregate:()=>Promise<unknown>,loadMessengerOverview:()=>Promise<unknown>,leaveAudit:()=>void){
  const nav=surface.querySelector<HTMLElement>("#console-nav")!,search=surface.querySelector<HTMLInputElement>("#console-search")!,results=surface.querySelector<HTMLElement>("#console-search-results")!,empty=surface.querySelector<HTMLElement>("#console-search-empty")!;
@@ -35,6 +36,7 @@ export function setupConsoleNavigation(surface:HTMLElement,loadRegistry:()=>Prom
   nav.hidden=true;results.hidden=!found.length;empty.hidden=!!found.length;search.setAttribute("aria-expanded",String(!!found.length));markResults();
  }
  search.addEventListener("input",renderSearch);
+ document.addEventListener("keydown",event=>{if(authorized&&opened&&!event.defaultPrevented&&!document.querySelector("dialog[open]")&&search.getClientRects().length&&!(event.target instanceof Element&&event.target.closest("[contenteditable=true]"))&&matchesShortcut("Mod+F",event)){event.preventDefault();search.focus();}});
  search.addEventListener("keydown",event=>{if(event.key==="Escape"&&search.value){event.preventDefault();clearSearch();return;}if(results.hidden)return;const rows=markResults();if(event.key==="ArrowDown"||event.key==="ArrowUp"){event.preventDefault();selected+=event.key==="ArrowDown"?1:-1;markResults()[selected]?.scrollIntoView({block:"nearest"});}else if(event.key==="Enter"&&rows[selected]){event.preventDefault();rows[selected].click();}});
  for(const tab of tabs)tab.addEventListener("click",()=>select(consoleSection(tab.dataset.consoleSection),true));
  function paintServices(value:unknown){

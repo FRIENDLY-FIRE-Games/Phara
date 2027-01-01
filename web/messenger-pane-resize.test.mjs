@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {build} from "esbuild";
 const result=await build({entryPoints:["src/messenger/pane-resize.ts"],bundle:true,format:"esm",platform:"node",write:false});const {widthKey,readWidths,paneLimits,rightLimit}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].text).toString("base64"));
 test("pane widths are account and server scoped, invalid storage clamped",()=>{let serverScope="00000000-0000-4000-8000-000000000001";assert.notEqual(widthKey({serverScope,accountId:7}),widthKey({serverScope,accountId:8}));assert.equal(widthKey({serverScope:"unknown",accountId:7}),undefined);assert.equal(widthKey(undefined),undefined);assert.equal(widthKey({serverScope,accountId:-1}),undefined);assert.deepEqual(readWidths("bad"),{left:240,right:360});assert.deepEqual(readWidths('{"left":9000,"right":-1}'),{left:460,right:220});});
@@ -23,4 +24,9 @@ test("panel import writes only exact authorized existing scope after preview; st
  store.values.set(workspaceKey,JSON.stringify({width:288,collapsed:false}));assert.equal(applyPanelLayout(store,"workspace",workspaceKey,workspaceKey,before,workspace),"stale");const fresh=readPanelLayout(store,"workspace",workspaceKey,workspaceKey);assert.equal(applyPanelLayout(store,"workspace",workspaceKey,workspaceKey,fresh,workspace),undefined);assert.deepEqual(store.writes,[[workspaceKey,JSON.stringify(workspace.values)]]);
  const m=readPanelLayout(store,"messenger",messengerKey,messengerKey);assert.equal(applyPanelLayout(store,"messenger",messengerKey,messengerKey,m,messenger),undefined);assert.deepEqual(store.writes.at(-1),[messengerKey,JSON.stringify(messenger.values)]);for(const key of [other,legacy,otherServer,voice])assert.equal(store.values.get(key),"untouched");
  const current=readPanelLayout(store,"messenger",messengerKey,messengerKey),refusing={...store,setItem(){throw Error("quota");}};assert.equal(applyPanelLayout(refusing,"messenger",messengerKey,messengerKey,current,{module:"messenger",values:{left:240,right:360}}),"storage");assert.equal(store.values.get(messengerKey),JSON.stringify(messenger.values));store.values.set(messengerKey,'{"left":240,"right":360,"message":"marker"}');assert.equal(readPanelLayout(store,"messenger",messengerKey,messengerKey),undefined);
+});
+
+test("only the visible desktop left split handle extends its active accent through the header",()=>{
+ const css=readFileSync(new URL("./src/messenger/messenger.css",import.meta.url),"utf8");
+ assert.match(css,/@media\(min-width:641px\)\{\.messenger-body:has\(\.messenger-pane-resize-left:not\(\[hidden\]\):is\(:hover,:focus-visible,\[data-resizing\]\)\) \.messenger-toolbar::before\{content:"";position:absolute;inset-block:0 -1px;inset-inline-start:-1px;inline-size:2px;background:var\(--accent\);pointer-events:none;\}\}/);
 });

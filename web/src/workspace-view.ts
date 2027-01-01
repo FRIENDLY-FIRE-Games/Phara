@@ -79,7 +79,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
   });
   document.addEventListener("keydown", event => {
     // Rich editor owns formatting shortcuts while focused; global search still
-    // opens with Ctrl+K outside the editor.
+    // opens with Ctrl+F outside the editor.
     if (event.defaultPrevented||document.querySelector("dialog[open]")||event.target instanceof Element&&event.target.closest(".tiptap,[contenteditable=true]")) return;
     if (account.hidden || account.dataset.activeView==="system-console" || account.dataset.activeView==="launcher" || !deviceShortcutMatches("shortcuts.workspace.search",event)) return;
     event.preventDefault();

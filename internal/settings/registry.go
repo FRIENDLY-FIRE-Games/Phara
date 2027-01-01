@@ -142,7 +142,7 @@ func registry() []Field {
 		enumField("region.language", "region", "Язык", "Доступная локализация интерфейса.", User, "ru", []string{"ru"}, true, true, Ordinary),
 		enumField("region.time-format", "region", "Формат времени", "24- или 12-часовой формат, либо язык системы.", User, "system", []string{"system", "24h", "12h"}, true, true, Ordinary),
 		enumField("region.date-format", "region", "Формат даты", "Локализованный порядок даты.", User, "system", []string{"system", "dmy", "mdy", "ymd"}, true, true, Ordinary),
-		shortcutField("shortcuts.workspace.search", "Поиск пространства", "workspace-outside-editor", "Mod+K"),
+		shortcutField("shortcuts.workspace.search", "Поиск пространства", "workspace-outside-editor", "Mod+F"),
 		shortcutField("shortcuts.messenger.search", "Поиск сообщений", "messenger", "Mod+F"),
 		shortcutField("shortcuts.document.link", "Вставить ссылку", "document-editor", "Mod+K"),
 		shortcutField("shortcuts.document.child-page", "Дочерняя страница", "document-editor", "Mod+Alt+N"),

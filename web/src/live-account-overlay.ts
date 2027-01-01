@@ -1,3 +1,4 @@
+import {matchesShortcut} from "./device-shortcut-model.js";
 import type {AccountPanel} from "./live-account-panels.js";
 const names:Record<AccountPanel,string>={devices:"Устройства звонка",chat:"Отправка сообщений",updates:"Приложения и обновления",security:"Подключения CLI",voice:"Уведомления",shortcuts:"Горячие клавиши",profile:"Профиль",appearance:"Внешний вид",cache:"Файлы и кэш"};
 const shapes:Record<AccountPanel,string>={devices:"M9 4a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 10v1a7 7 0 0 0 14 0v-1M12 18v4",chat:"M4 4h16v13H9l-5 4z M7 8h10 M7 12h7",updates:"M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",security:"M12 3 21 7v5c0 5-4 8-9 10-5-2-9-5-9-10V7z M8 12l3 3 5-6",voice:"M5 4h4l2 5-3 2c1 3 2 4 5 5l2-3 5 2v4c0 1-1 2-2 2C10 21 3 14 3 6c0-1 1-2 2-2z",shortcuts:"M3 5h18v14H3z M6 9h1 M10 9h1 M14 9h1 M18 9h1 M6 13h1 M10 13h1 M14 13h1 M18 13h1 M8 16h8",profile:"M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 20v-1a8 8 0 0 1 16 0v1",appearance:"M12 3a9 9 0 1 0 9 9c0-.7-.5-1.2-1.2-1.2H16a2 2 0 0 1 0-4h1.5A9 9 0 0 0 12 3M7 10h.1M9 6h.1M6 14h.1",cache:"M3 7h7l2 2h9v11H3z M7 14h10 M7 17h6"};
@@ -34,7 +35,7 @@ export function mountLiveAccountOverlay(options:{panels:Record<AccountPanel,HTML
  function close(focus=true){if(!dialog.open&&!origins.size)return;if(dialog.open)dialog.close();restore(focus);}
  dialog.addEventListener("cancel",event=>{event.preventDefault();goBack();});
  dialog.addEventListener("close",()=>{if(!dialog.open&&origins.size)restore();});
- dialog.addEventListener("keydown",event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="k"){event.preventDefault();event.stopPropagation();if(compact.matches&&dialog.dataset.mobileSection==="true")options.onLeaveSection?.(active);dialog.dataset.mobileSection="false";search.focus();}});
+ dialog.addEventListener("keydown",event=>{if(!event.defaultPrevented&&matchesShortcut("Mod+F",event)){event.preventDefault();event.stopPropagation();if(compact.matches&&dialog.dataset.mobileSection==="true")options.onLeaveSection?.(active);dialog.dataset.mobileSection="false";search.focus();}});
  function open(id:AccountPanel="profile",from?:HTMLElement){if(!options.allowed())return false;if(dialog.open){select(id);return true;}if(document.querySelector("dialog[open]"))return false;opener=from??(document.activeElement instanceof HTMLElement?document.activeElement:undefined);for(const key of ids){const panel=options.panels[key],marker=document.createComment("settings-"+key);panel.before(marker);origins.set(key,{marker,hidden:panel.hidden});content.append(panel);}select(id);dialog.showModal();back.focus();return true;}
  return {open,close,clear(){close(false);},isOpen:()=>dialog.open};
 }

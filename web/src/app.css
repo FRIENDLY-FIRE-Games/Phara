@@ -2150,3 +2150,38 @@ html[data-universal-dragging] * { user-select: none !important; cursor: grabbing
     }
   }
 }
+
+/* A desktop right rail occupies the whole service, including its toolbar row.
+   The common header stays on the top layer; its actions are aligned at the
+   far right, over the rail's toolbar area, while rail content scrolls below. */
+.app-header {
+  background: var(--service-header-background, var(--canvas));
+}
+@media (min-width:80rem) {
+  #account[data-active-view="tasks"]:has(#task-area[data-card-open]:not([hidden]) #task-card:not([hidden])) {
+    --service-right-panel-width: clamp(24rem,34vw,35rem);
+    --service-right-panel-surface: var(--surface);
+    --service-header-background: linear-gradient(to left,var(--service-right-panel-surface) 0 calc(var(--service-right-panel-width) - 1px),var(--edge) calc(var(--service-right-panel-width) - 1px) var(--service-right-panel-width),var(--canvas) var(--service-right-panel-width) 100%);
+  }
+  #account[data-active-view="tasks"]:has(#task-area[data-card-open]:not([hidden]) #task-card:not([hidden])) #app-feedback {
+    inline-size: auto; margin-inline: 1rem calc(var(--service-right-panel-width) + 1rem);
+  }
+  #tasks-view.standalone-view:has(#task-area[data-card-open]:not([hidden]) #task-card:not([hidden])) {
+    padding-inline-end: calc(var(--service-right-panel-width) + clamp(1rem,2.2vw,2.25rem));
+  }
+  #task-area[data-card-open]:has(#task-card:not([hidden])) {
+    grid-template-columns: minmax(0,1fr);
+  }
+  #task-area[data-card-open] #task-card:not([hidden]) {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 4;
+    inline-size: var(--service-right-panel-width);
+    max-block-size: none;
+    border-radius: 0;
+    border-inline-start: 1px solid var(--edge);
+    border-block-start: var(--header-height) solid var(--service-right-panel-surface);
+    overflow-y: auto;
+  }
+  #task-area[data-card-open] #task-card .task-card-header { inset-block-start: 0; }
+}
