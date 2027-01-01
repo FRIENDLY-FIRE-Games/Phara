@@ -1,0 +1,125 @@
+name: Dev check - grouped protected virgin startup M074/M013
+on:
+  push:
+    branches: [dev-check/grouped-virgin-startup-b9a8a8d6]
+permissions:
+  contents: read
+concurrency:
+  group: phara-grouped-virgin-startup-b9a8a8d6-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  paired:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/grouped-virgin-startup-b9a8a8d6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require exact isolated review product and build actual registered migration executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          product=b9a8a8d661e524afbd312e9e4a09bd1073fdd21c99865da552e157083dfc2015
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 2ad77f491254918c85f06e9a178a85d948d81b251e21ac8bf07a8cf32a099d91
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/grouped-virgin-startup-b9a8a8d6.yml
+          test "$(git hash-object deploy/load/quiet-current-pair-hosted.sh)" = f8212fda09d5ffef74313c99593f3bb54d17941a1a7206e3b90126480ee74aa5
+          test "$(git hash-object internal/auth/quiet_virgin_operator_fixture_tagged.go)" = e279445fc60184ec25d43c7dd99da3c4f4e9e17cf6333092cf135d95ed6a3420
+          test "$(git hash-object internal/messenger/quiet_virgin_operator_pair_tagged_test.go)" = 016ec3fb9a8b0a608d122599e0ab08e05ee7b7c1ea0ec4352185244c5981fc69
+          test "$(git hash-object internal/schema74/sql/074_password_policy.sql)" = 8c8a58170ac6fd492c49193f8208797dee469034b79a99fb4854c9622c0db08c
+          postgres=postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+          docker pull "$postgres"
+          docker tag "$postgres" postgres:17.12
+          test "$(docker image inspect --format '{{.Id}}' "$postgres")" = "$(docker image inspect --format '{{.Id}}' postgres:17.12)"
+          docker build --target go-build --platform linux/amd64 --tag phara-quiet-candidate:ci .
+          work=$(mktemp -d)
+          cid=
+          cleanup(){ if [[ -n "$cid" ]]; then docker rm "$cid" >/dev/null || true; fi; rm -rf -- "$work"; }
+          trap cleanup EXIT
+          cid=$(docker create phara-quiet-candidate:ci bash -c 'CGO_ENABLED=0 go test -tags phara_quiet_pair_fixture -c -o /build/quiet-pair-fixture.test ./internal/messenger && CGO_ENABLED=0 go test -c -o /build/quiet-protected.test ./internal/quietdelivery')
+          docker start -a "$cid"
+          for file in phara phara-platform phara-messenger quiet-pair-fixture.test quiet-protected.test; do docker cp "$cid:/build/$file" "$work/$file"; test -x "$work/$file"; done
+          cat >"$work/Dockerfile" <<'DOCKER'
+          FROM scratch
+          COPY phara phara-platform phara-messenger quiet-pair-fixture.test quiet-protected.test /usr/local/bin/
+          USER 10001:10001
+          ENTRYPOINT ["/usr/local/bin/phara"]
+          CMD ["migrate"]
+          DOCKER
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag phara:ci "$work"
+      - name: Exact source default-off and signed confirmation unit proofs
+        shell: bash
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          docker run --rm --network none phara-quiet-candidate:ci bash -ec 'CGO_ENABLED=0 go test -p 2 ./internal/messenger ./internal/auth ./internal/quietdelivery ./cmd/phara ./cmd/phara-messenger -run "^(TestVirginEpochOperatorWireConfirmation|TestVirginEpochOperatorDefaultOffAndStrictRequest|TestVirginEpochWriterDefaultOff|TestVirginEpochRuntimePinCanonical|TestVirginEpochOwnerProtectedStartupDefaultOff|TestVirginEpochWriterProtectedStartupDefaultOff)$" -v -count=1 && CGO_ENABLED=0 go test -p 2 -tags phara_voice_m069_review ./cmd/phara ./internal/auth -run "^$"' | tee "$log"
+          for test in TestVirginEpochOperatorWireConfirmation TestVirginEpochOperatorDefaultOffAndStrictRequest TestVirginEpochWriterDefaultOff TestVirginEpochRuntimePinCanonical TestVirginEpochOwnerProtectedStartupDefaultOff TestVirginEpochWriterProtectedStartupDefaultOff;do
+            grep -F -- "--- PASS: $test (" "$log"
+            if grep -F -- "--- SKIP: $test (" "$log";then exit 1;fi
+          done
+      - name: Fresh exact actual 74/13 owner HTTPS and real private writer mTLS operator
+        shell: bash
+        env:
+          PHARA_PLATFORM_COMPOSE_FIXTURE: '1'
+          PHARA_QUIET_MEASUREMENT_FIXTURE: '1'
+          PHARA_QUIET_CURRENT_PAIR_FIXTURE: '1'
+          PHARA_QUIET_CURRENT_PAIR_TEST: TestProspectiveVirginOperatorActualHTTPSPair
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          bash deploy/load/quiet-current-pair-hosted.sh | tee "$log"
+          grep -F 'PASS actual authenticated current owner console capability and foreign denial' "$log"
+          grep -F 'PASS actual summary-only owner HTTPS response, protected local owner/writer exact committed seed recomputation, wrong digest and release denied, no export' "$log"
+          grep -F 'PASS actual registered HTTPS owner fresh password/TOTP virgin admission, independently pinned private mTLS writer signed durable commit confirmation, exact seed and replay, denied foreign/origin/pin/challenge/revoked owner, no delivery' "$log"
+          grep -F -- '--- PASS: TestProspectiveVirginOperatorActualHTTPSPair (' "$log"
+          if grep -F -- '--- SKIP: TestProspectiveVirginOperatorActualHTTPSPair (' "$log";then exit 1;fi
+          grep -Fx 'PASS fresh exact current owner74/writer13 tagged pair TestProspectiveVirginOperatorActualHTTPSPair' "$log"
+
+      - name: Actual protected role mount with synthetic public identities only
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          trap 'sudo rm -rf -- "$work"' EXIT
+          mkdir "$work/secrets"
+          digest=$(python3 - "$work/secrets" <<'PY'
+          import base64, hashlib, json, pathlib, sys
+          path=pathlib.Path(sys.argv[1])
+          def vector(n): return [n]+[0]*31
+          pin={"Binding":{"Scope":"11111111-1111-1111-1111-111111111111","Incarnation":"22222222-2222-2222-2222-222222222222","DeliveryEpoch":"33333333-3333-3333-3333-333333333333","WriterInstance":"44444444-4444-4444-4444-444444444444"},"OwnerKey":vector(1),"WriterKey":vector(2),"ReleaseDigest":vector(3)}
+          raw=json.dumps(pin,separators=(",",":")).encode()
+          (path/"phara_virgin_epoch_pin.json").write_bytes(raw)
+          (path/"phara_virgin_epoch_ring-permit-public").write_bytes(base64.b64encode(bytes(vector(4))))
+          (path/"phara_virgin_epoch_owner-signing-seed").write_bytes(b"synthetic insecure dummy")
+          (path/"phara_virgin_epoch_ring-witness-public").write_bytes(b"synthetic wrong-owner dummy")
+          print(hashlib.sha256(b"phara-prospective-virgin-epoch-operator-config-v1\x00"+raw).hexdigest())
+          PY
+          )
+          chmod 0555 "$work/secrets"
+          chmod 0400 "$work/secrets/"*
+          sudo chown 10001:10001 "$work/secrets/phara_virgin_epoch_pin.json" "$work/secrets/phara_virgin_epoch_ring-permit-public" "$work/secrets/phara_virgin_epoch_owner-signing-seed"
+          sudo chmod 0644 "$work/secrets/phara_virgin_epoch_owner-signing-seed"
+          sudo chown 10002:10002 "$work/secrets/phara_virgin_epoch_ring-witness-public"
+          docker run --rm --network none --read-only --user 10001:10001 -v "$work/secrets:/run/secrets:ro" -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted -e PHARA_QUIET_VIRGIN_PROTECTED_FIXTURE=1 -e PHARA_TEST_PIN_SHA="$digest" --entrypoint /usr/local/bin/quiet-protected.test phara:ci -test.run '^TestVirginEpochProtectedRoleActualMount$' -test.v | tee "$work/mount.log"
+          grep -F -- '--- PASS: TestVirginEpochProtectedRoleActualMount (' "$work/mount.log"
+          grep -F 'PASS actual unprivileged protected role mounts, exact pin and public identity, wrong owner and mode denied' "$work/mount.log"
+          if grep -F -- '--- SKIP: TestVirginEpochProtectedRoleActualMount (' "$work/mount.log";then exit 1;fi
+      - name: Exact locked web console summary and quiet scope checks
+        shell: bash
+        working-directory: web
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/typescript/bin/tsc --noEmit
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          node --test --test-reporter=tap quiet-virgin-epoch-operator.test.mjs workspace-quiet-control.test.mjs console-model.test.mjs | tee "$log"
+          grep -Fx '# pass 10' "$log"
+          grep -Fx '# fail 0' "$log"
+          grep -Fx '# skipped 0' "$log"
