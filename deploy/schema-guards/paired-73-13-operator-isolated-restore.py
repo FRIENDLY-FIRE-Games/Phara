@@ -14,7 +14,7 @@ def canonical(v):return json.dumps(v,sort_keys=True,separators=(',',':'),ensure_
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 class Restore:
     def __init__(self,preflight,journal,recipient,recipient_approval,capacity):
-        self.p=preflight;self.j=journal;self.recipient=recipient;self.recipient_approval=recipient_approval;self.capacity=capacity;self.projects={};self.active={};self.completed=set();self.p.host.lock();need(os.geteuid()>0 and pathlib.Path.cwd()==ROOT and HEX.fullmatch(recipient_approval) and capacity['pgTmpfsBytes']==536870912 and capacity['scratchTmpfsBytes']==268435456 and capacity['attachmentTmpfsBytes']==268435456,'restore-host-capacity-boundary')
+        self.p=preflight;self.j=journal;self.recipient=recipient;self.recipient_approval=recipient_approval;self.capacity=capacity;self.projects={};self.active={};self.completed=set();self.p.host.lock();need(os.geteuid()>0 and pathlib.Path.cwd()==ROOT and HEX.fullmatch(recipient_approval) and capacity['pgTmpfsBytes']==536870912 and capacity['scratchTmpfsBytes']==268435456 and capacity['attachmentTmpfsBytes']==2147483648,'restore-host-capacity-boundary')
     def d(self,*args,**kw):self.p.host.lock();return self.p.runner.docker(*args,**kw)
     def out(self,*args,**kw):return self.d(*args,**kw).decode('ascii').strip()
     def view(self,k,i,expr):return self.p.runner.view(k,i,expr)
@@ -80,6 +80,13 @@ class Restore:
         auth=ROOT/('.workspace-backup.auth.env' if k=='workspace' else '.messenger-backup.auth.env');a=auth.lstat();need(auth.resolve(strict=True)==auth and a.st_uid==os.geteuid() and a.st_mode&0o777==0o600,'restore-auth-file-metadata');args+=['--env-file',str(auth),'-e','PGHOST='+alias,'-e','PGPORT=5432','-e','PGDATABASE='+record['db']['db'],'-e','PGUSER='+('phara' if k=='workspace' else 'phara_messenger'),'-e','PGPASSWORD='+password,'-e','PGSSLMODE=disable','-e','HOME=/run/phara-messenger-scratch','-e','TMPDIR=/run/phara-messenger-scratch']
         if k=='workspace':args+=['-e','PHARA_WORKSPACE_BACKUP_PROJECT='+project,*self.mount(data,'/var/lib/phara')]
         else:args+=['-e','PHARA_MESSENGER_RESTORE_PROJECT='+project,'-e','PHARA_MESSENGER_BACKUP_BACKEND=local','-e','PHARA_PLATFORM_SCOPE='+scope]
+        if k=='workspace':
+            # Both exact old and target Workspace restore helpers require a
+            # literal 1GiB free floor PLUS encrypted archive bytes on DATA.
+            # Keep DATA noswap tmpfs (capacity, not reserved physical RAM),
+            # and check its actual free-space geometry before invoking restore.
+            check="import pathlib,shutil; c=pathlib.Path('/cipher'); total=sum(p.stat().st_size for p in c.rglob('*') if p.is_file()); assert shutil.disk_usage('/data').free >= (1<<30)+total; print('attachment-floor-ok')"
+            proof=self.out('run','--rm','--pull','never','--network','none','--read-only','--user','10001:10001','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','64m','--memory-swap','64m',*self.mount(data,'/data',True),*self.bind(cpath,'/cipher'),'--entrypoint','python3',image['image'],'-I','-c',check);need(proof=='attachment-floor-ok','restore-attachment-free-floor')
         # Actual helper authenticates marker/ciphertext, verifies empty target,
         # exact historical/current schema & ACL and decrypts only stdin key.
         args+=['--entrypoint','sh',image['image'],'-ec','awk \'$2=="00000000"{bad=1} END{exit bad}\' /proc/net/route || exit 90; exec python3 -I "$@"','fixture','/opt/phara/schema-backup-receipt.py',k,'restore',stack,status['point']]
