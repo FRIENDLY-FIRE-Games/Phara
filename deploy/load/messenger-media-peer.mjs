@@ -42,9 +42,13 @@ async function beat(muted){if(!grant)return;try{await api.requestJSON("/voice/"+
 async function prepareJoin(channel){
  joinDiagnostic={phase:"join-request",signalConnected:false};
  grant=await api.requestJSON("/channels/"+channel+"/voice/join","POST",{clientId});joinDiagnostic.phase="grant-validation";
+ // Fixed boolean evidence only. No raw bearer, session/participant/channel
+ // identifiers, URL, query value, or user information in diagnostics.
+ joinDiagnostic.grantShape={channelMatch:grant?.session?.channelId===channel,accountMatch:grant?.session?.accountId===session.accountId,muted:grant?.session?.muted===true,tokenString:typeof grant?.token==="string",ordinaryAudioPolicy:grant?.mediaPolicy==="direct-audio-only"};
  check(grant.session.channelId===channel&&grant.session.accountId===session.accountId&&grant.session.muted===true&&typeof grant.token==="string","invalid-voice-grant");
  joinDiagnostic.phase="signal-origin";
- const signal=new URL(grant.signalUrl),here=new URL(location.origin);check(((signal.protocol==="ws:"&&here.origin==="http://127.0.0.1:19081")||(signal.protocol==="wss:"&&here.origin==="https://127.0.0.1:19443"))&&signal.host===here.host&&signal.pathname==="/api/messenger/v1/voice/signal"&&!signal.username&&!signal.password&&!signal.hash&&!signal.search,"unexpected-signal-origin");
+ const signal=new URL(grant.signalUrl),here=new URL(location.origin);joinDiagnostic.signalShape={expectedProtocol:(signal.protocol==="ws:"&&here.origin==="http://127.0.0.1:19081")||(signal.protocol==="wss:"&&here.origin==="https://127.0.0.1:19443"),hostMatch:signal.host===here.host,pathMatch:signal.pathname==="/api/messenger/v1/voice/signal",noUserInfo:!signal.username&&!signal.password,noFragment:!signal.hash,noQuery:!signal.search};
+ check(((signal.protocol==="ws:"&&here.origin==="http://127.0.0.1:19081")||(signal.protocol==="wss:"&&here.origin==="https://127.0.0.1:19443"))&&signal.host===here.host&&signal.pathname==="/api/messenger/v1/voice/signal"&&!signal.username&&!signal.password&&!signal.hash&&!signal.search,"unexpected-signal-origin");
  signal.searchParams.set("phara_client_id",clientId);joinDiagnostic.phase="sdk-connect";
  return signal;
 }
