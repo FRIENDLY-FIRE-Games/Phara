@@ -4,7 +4,7 @@ The independently proven 72/11 -> 73/13 fixture is imported from an exact, clean
 third worktree. Only fixture-level orchestration is adapted. Never invoke
 production migration, operator markers, or a live server.
 """
-import argparse,fcntl,hashlib,importlib.util,ipaddress,json,os,pathlib,re,signal,sys,tempfile,uuid
+import argparse,fcntl,hashlib,importlib.util,ipaddress,json,os,pathlib,re,signal,subprocess,sys,tempfile,uuid
 HERE=pathlib.Path(__file__).resolve().parent
 ROOT=HERE.parents[2]
 OLD_REV='3c6dee6db30c72996272d1d20c4725daf643110c5913cf9865ad54b3b72e6d31'
@@ -28,6 +28,15 @@ def main():
     old=pathlib.Path(a.old_source).resolve(strict=True);legacy=pathlib.Path(a.fixture_source).resolve(strict=True);cache=pathlib.Path(a.cache).resolve(strict=True)
     if not (ROOT==worktrees/'target' and old==worktrees/'old' and legacy==worktrees/'fixture' and cache==worktrees/'local-test-cache'):
         raise RuntimeError('fixture worktree boundary refused')
+    # Verify all external code identities before any library import. The
+    # previous source fixture is immutable and is never executed as a command.
+    for source,revision in ((ROOT,a.revision),(old,OLD_REV),(legacy,FIXTURE_REV)):
+        if not re.fullmatch('[a-f0-9]{64}',revision):
+            raise RuntimeError('invalid fixture revision')
+        def git(*args):
+            return subprocess.check_output(['git','-C',str(source),*args],stderr=subprocess.DEVNULL,timeout=10).decode('utf-8').strip()
+        if git('rev-parse','HEAD')!=revision or git('status','--porcelain','--untracked-files=all'):
+            raise RuntimeError('exact fixture source refused before import')
     # Import the exact previous tested fixture as a library; do not invoke its
     # historical migration entrypoint or alter its recorded source.
     legacy_here=legacy/'deploy/load/schema-paired-normal-m072-review'
