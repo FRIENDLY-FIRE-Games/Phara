@@ -84,3 +84,16 @@ provides a prospective admission boundary, not atomic cross-DB effects or
 instant guaranteed device silence on policy CAS. Do not mount or advertise
 this runtime until actual M073/12 measured migration, protected epoch approval,
 private owner provider and negotiated receiver readiness are all available.
+
+## First disposable draft catalogue measurement (2027-01-01)
+
+Exact review product 17f2114f4342f9344e42b17fd82dbd89d1eac5a4e44c6ebc080dd472c5105ddb,
+actual hosted run 53084873615, tested on ordinary Workspace72/Messenger11.
+The additive drafts had exactly four tables each; catalogue/ACL digests:
+
+- Workspace: 6e4c6592f2b210c380797990f40f9e864fe795d0fdfa14f234b1f0a4c7c998e0 / f4462eb5913c39aa6a6d5a3fef96d8295b45a8985f505726df3ea86dc67fd49c
+- Messenger: 2dac75ff2cbf27dc435857643a84b99889910b310697cd955638d7c2ba027934 / 052aa87e8163142ba8a9fcbbed5ba743cb1a12900d2493def96e0a5ab6043203
+
+Both draft transactions rolled back, exact predecessor ledgers remained 72/11.
+These are scoped additive catalogue/ACL measurements, not full registered
+migration manifests or independent paired restore evidence. No live change.

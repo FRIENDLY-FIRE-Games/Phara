@@ -102,3 +102,20 @@ writer_result=$(
 [[ "$(writer -c "SELECT max(version) FROM messenger_schema_migrations")" == 11 ]]
 printf 'OWNER_PROSPECTIVE_CATALOG_ACL=%s\nMESSENGER_PROSPECTIVE_CATALOG_ACL=%s\n' "$owner_result" "$writer_result"
 echo 'PASS isolated actual prospective draft DDL measured and rolled back; no migration registration or activation'
+# Optional additional fresh synthetic owner transaction, after predecessor rollback.
+# This intentionally fake ledger entry is confined to this exact disposable CI
+# project and is NOT a registered migration/approval. Never install on live data.
+if [[ "${PHARA_QUIET_OWNER_PG_FIXTURE:-}" == 1 ]]; then
+  workspace_owner_fixture_db
+  dbid=$("${base[@]}" ps -q postgres)
+  [[ $(owner -c "SELECT count(*) FROM phara_accounts") == 0 ]]
+  [[ $(owner -c "SELECT max(version) FROM phara_schema_migrations") == 72 ]]
+  [[ $(owner -c "SELECT to_regclass('public.quiet_owner_synthetic_fixture') IS NULL") == t ]]
+  { printf 'BEGIN;\n'; cat docs/proposed-073-quiet-prospective-owner.sql; printf '\nCREATE TABLE public.quiet_owner_synthetic_fixture (singleton boolean PRIMARY KEY CHECK(singleton));\nINSERT INTO public.quiet_owner_synthetic_fixture VALUES (true);\nINSERT INTO public.phara_schema_migrations(version) VALUES(73);\nCOMMIT;\n'; } | owner
+  test_container=$(docker create "$fixture_image_id")
+  docker cp "$test_container:/usr/local/bin/quiet-owner-fixture.test" "$work/quiet-owner-fixture.test" || { docker rm "$test_container" >/dev/null; exit 1; }
+  docker rm "$test_container" >/dev/null
+  docker cp "$work/quiet-owner-fixture.test" "$dbid:/tmp/quiet-owner-fixture.test"
+  rm -f -- "$work/quiet-owner-fixture.test"
+  "${base[@]}" exec -T -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted -e PHARA_QUIET_OWNER_PG_FIXTURE=1 postgres /tmp/quiet-owner-fixture.test -test.run '^TestProspectiveRingReceiverOwnerActualPostgres$' -test.v -test.timeout=90s
+fi
