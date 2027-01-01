@@ -1,0 +1,72 @@
+name: Dev check - exact task page board order and authorized conditional cache
+on:
+  push:
+    branches: [dev-check/task-cache-order-fd16e425]
+permissions:
+  contents: read
+concurrency:
+  group: phara-task-cache-order-fd16e425-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  task-cache-order:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/task-cache-order-fd16e425'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      workspace-fixed:
+        image: postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+        env:
+          POSTGRES_DB: phara_tasks_fixture
+          POSTGRES_USER: phara_cluster_admin
+          POSTGRES_PASSWORD: fixture-admin
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U phara_cluster_admin -d phara_tasks_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require exact candidate and fresh locked Workspace fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = fd16e4250520280779a7c98842b506d8043f22ad04e458a8f75b64dcdd7fe741
+          test "$(git rev-parse "HEAD^^{tree}")" = 97ed414a90c7273bcfd789340a3e2c0f3bfe95cabf8e61de7ec23ff347b94dce
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/task-cache-order-fd16e425.yml
+          export PHARA_FIXED_WORKSPACE_FIXTURE_NONCE=$(openssl rand -hex 32)
+          [[ "$PHARA_FIXED_WORKSPACE_FIXTURE_NONCE" =~ ^[a-f0-9]{64}$ ]]
+          docker run --rm -i --network host -e PGPASSWORD=fixture-admin -e PHARA_FIXED_WORKSPACE_FIXTURE_NONCE postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 psql -Xq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55432 -U phara_cluster_admin -d phara_tasks_fixture <<'SQL'
+          BEGIN;
+          DO $$ BEGIN IF current_database()<>'phara_tasks_fixture' OR current_user<>'phara_cluster_admin' OR EXISTS(SELECT 1 FROM pg_roles WHERE rolname='phara') OR EXISTS(SELECT 1 FROM pg_database WHERE datname='phara') THEN RAISE EXCEPTION 'fixed synthetic cluster not fresh'; END IF; END $$;
+          CREATE ROLE phara LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'fixture';
+          CREATE TABLE public.phara_fixed_fixture_marker(singleton boolean PRIMARY KEY CHECK(singleton),nonce text NOT NULL CHECK(nonce ~ '^[a-f0-9]{64}$'));
+          \getenv fixture_nonce PHARA_FIXED_WORKSPACE_FIXTURE_NONCE
+          INSERT INTO public.phara_fixed_fixture_marker VALUES(true, :'fixture_nonce');
+          COMMIT;
+          SQL
+          printf 'PHARA_FIXED_WORKSPACE_FIXTURE_NONCE=%s\n' "$PHARA_FIXED_WORKSPACE_FIXTURE_NONCE" >> "$GITHUB_ENV"
+      - name: Actual registered authorized task page and exact 304 under distinct query plans
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_run --rm --network host \
+            -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+            -e GITHUB_ACTIONS -e RUNNER_ENVIRONMENT \
+            -e PHARA_FIXED_WORKSPACE_FIXTURE_NONCE \
+            -e PHARA_TEST_TASKS_DATABASE_URL=postgres://phara_cluster_admin:fixture-admin@127.0.0.1:55432/phara_tasks_fixture?sslmode=disable \
+            golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e \
+            go test -p 1 -count=1 -v ./cmd/phara ./internal/auth -run '^(TestTaskPageConditionalActualPG|TestAuthorizedTaskPageConditionalExactRepresentation)$' | tee "$RUNNER_TEMP/task-cache-order.log"
+          for test in TestTaskPageConditionalActualPG TestAuthorizedTaskPageConditionalExactRepresentation; do
+            grep -F -- "--- PASS: $test (" "$RUNNER_TEMP/task-cache-order.log"
+            if grep -F -- "--- SKIP: $test (" "$RUNNER_TEMP/task-cache-order.log"; then exit 1; fi
+          done
+          grep -F 'actual registered task endpoint conditional match' "$RUNNER_TEMP/task-cache-order.log"
