@@ -420,9 +420,16 @@ button.messenger-attachment:disabled{opacity:.55;}
 .messenger-brand.rail-brand{justify-content:space-between;gap:.45rem;position:relative;grid-column:1;grid-row:1;}
 .messenger-toolbar.app-header{grid-column:2;grid-row:1;}
 .messenger-brand.rail-brand:has(#messenger-channel-add-menu:not([hidden])){z-index:6;}
-.messenger-header-add-button{display:grid;place-items:center;inline-size:2.2rem;block-size:2.2rem;min-inline-size:2.2rem;padding:0;border:1px solid var(--edge);border-radius:50%;background:var(--raised);color:var(--ink);}
-.messenger-header-add-button:hover,.messenger-header-add-button[aria-expanded="true"]{border-color:var(--accent);color:var(--accent);background:var(--accent-soft);}
-.messenger-header-add-button svg,.messenger-filter-button svg{inline-size:1.2rem;block-size:1.2rem;}
+/* The circle follows the visible logo art (77% of its 1.05em mark), not the header row.
+   Keep the larger transparent hit target, particularly on touch screens. */
+.messenger-brand.rail-brand{--messenger-logo-font-size:1.35rem;--messenger-add-diameter:calc(var(--messenger-logo-font-size) * .8085);}
+.messenger-brand .wordmark{font-size:var(--messenger-logo-font-size);}
+.messenger-header-add-button{display:grid;place-items:center;inline-size:2.2rem;block-size:2.2rem;min-inline-size:2.2rem;padding:0;border:0;border-radius:50%;background:transparent;color:var(--ink);}
+.messenger-header-add-button::before{content:"";grid-area:1/1;inline-size:var(--messenger-add-diameter);block-size:var(--messenger-add-diameter);border:1px solid var(--edge);border-radius:50%;background:var(--raised);pointer-events:none;}
+.messenger-header-add-button:hover,.messenger-header-add-button[aria-expanded="true"]{background:transparent;color:var(--accent);}
+.messenger-header-add-button:hover::before,.messenger-header-add-button[aria-expanded="true"]::before{border-color:var(--accent);background:var(--accent-soft);}
+.messenger-header-add-button svg{grid-area:1/1;z-index:1;inline-size:calc(var(--messenger-add-diameter) * .72);block-size:calc(var(--messenger-add-diameter) * .72);pointer-events:none;}
+.messenger-filter-button svg{inline-size:1.2rem;block-size:1.2rem;}
 #messenger-header-add[hidden],#messenger-sidebar-shortcuts:empty,.messenger-direct[hidden]{display:none;}
 #messenger-sidebar-shortcuts{flex:none;}
 #messenger-header-add{position:static;}

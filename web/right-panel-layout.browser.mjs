@@ -11,6 +11,9 @@ const read=name=>readFile(new URL(name,src),"utf8");
 const appCSS=await read("app.css"), messengerCSS=await read("messenger/messenger.css");
 const clean=markup=>markup.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,"").replace(/<link\b[^>]*>/gi,"");
 const near=(actual,expected,description)=>assert.ok(Math.abs(actual-expected)<=2,description+": "+actual+" != "+expected);
+const headerColors={dark:"rgb(7, 11, 20)",light:"rgb(221, 217, 210)"};
+const luminance=color=>color.match(/\d+/g).slice(0,3).map(n=>Number(n)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+[.2126,.7152,.0722][i]*v,0);
+const palette=({header,canvas,sidebar,ink,muted,theme})=>{assert.equal(header,headerColors[theme]);assert.ok(luminance(header)<luminance(canvas)&&luminance(header)<luminance(sidebar),"dedicated header darker than canvas and sidebar");for(const fg of [ink,muted])assert.ok((Math.max(luminance(header),luminance(fg))+.05)/(Math.min(luminance(header),luminance(fg))+.05)>=4.5,"text contrast on header");};
 try {
   const page=await browser.newPage({viewport:{width:1440,height:900}});
   await page.setContent(clean(await read("messenger/index.html")));
@@ -21,11 +24,14 @@ try {
     $("messenger-unavailable").hidden=true;
     $("messenger-shell").hidden=false;
     $("messenger-no-channel").hidden=true;
-    $("messenger-channel-detail").hidden=false;
+    $("messenger-channel-detail").hidden=false;$("messenger-header-add").hidden=false;
     for(const id of ["messenger-channel-info","messenger-channel-members","messenger-search","personal-settings-button","header-profile"])$(id).hidden=false;
     $("messenger-chat-host").innerHTML='<section class="messenger-chat-main"><header class="messenger-voice-chat-heading"><h2>Voice channel</h2><button class="header-icon-button" type="button">×</button></header>Messages</section><div class="messenger-pane-resize messenger-pane-resize-right" tabindex="0" hidden></div><aside class="messenger-thread-panel" hidden><header class="messenger-thread-header"><h2>Discussion</h2><button type="button">×</button></header></aside>';
     $("messenger-channel-panel").insertAdjacentHTML("beforebegin",'<div class="messenger-pane-resize messenger-pane-resize-right" tabindex="0" hidden></div>');
   });
+  const checkPalette=async(selector)=>palette(await page.evaluate(selector=>{const header=document.querySelector(selector);const probe=document.createElement("span");probe.style.background="var(--sidebar)";probe.style.color="var(--muted)";document.body.append(probe);const result={header:getComputedStyle(header).backgroundColor,canvas:getComputedStyle(document.body).backgroundColor,sidebar:getComputedStyle(probe).backgroundColor,ink:getComputedStyle(document.body).color,muted:getComputedStyle(probe).color,theme:document.documentElement.dataset.theme==="light"?"light":"dark"};probe.remove();return result;},selector));
+  const checkAdd=async(mobile)=>{const a=await page.evaluate(()=>{const btn=document.querySelector("#messenger-channel-add"),mark=document.querySelector("#messenger-home .brand-mark"),icon=btn.querySelector("svg"),b=btn.getBoundingClientRect(),m=mark.getBoundingClientRect(),i=icon.getBoundingClientRect(),circle=getComputedStyle(btn,"::before");return {mark:m.height,markCenter:m.top+m.height/2,buttonCenter:b.top+b.height/2,buttonWidth:b.width,buttonHeight:b.height,icon:i.width,iconX:i.left+i.width/2,iconY:i.top+i.height/2,buttonX:b.left+b.width/2,circleW:parseFloat(circle.width),circleH:parseFloat(circle.height),radius:circle.borderRadius};});near(a.circleW,a.mark*.77,"add circle matches visible logo art");near(a.circleH,a.circleW,"add circle diameter");near(a.buttonCenter,a.markCenter,"add/logo vertical alignment");near(a.iconX,a.buttonX,"plus centered horizontally");near(a.iconY,a.buttonCenter,"plus centered vertically");assert.ok(a.icon<a.circleW&&a.radius==="50%");assert.ok(a.buttonWidth>a.circleW&&a.buttonHeight>a.circleH);if(mobile)assert.ok(a.buttonWidth>=44&&a.buttonHeight>=44,"mobile hit target retained");};
+  await checkPalette(".messenger-toolbar");await checkAdd(false);
   const messenger=async(mode,width)=>{
     await page.evaluate(()=>{const $=id=>document.getElementById(id);$("messenger-channel-panel").hidden=true;$("messenger-channel-panel").previousElementSibling.hidden=true;$("messenger-chat-host").querySelector(".messenger-thread-panel").hidden=true;$("messenger-channel-body").dataset.voice="false";$("messenger-channel-body").dataset.voiceChat="false";$("messenger-voice-chat-resize").hidden=true;});
     const normal=await page.evaluate(()=>{const toolbar=document.querySelector(".messenger-toolbar"),actions=toolbar.querySelector(".header-actions");return {gap:getComputedStyle(actions).gap,padding:getComputedStyle(toolbar).paddingInlineEnd,button:document.querySelector("#personal-settings-button").getBoundingClientRect().width};});
@@ -61,10 +67,11 @@ try {
 
   };
   await messenger("info",360);await messenger("info",220);await messenger("thread",500);await messenger("voice",400);
-  await page.evaluate(()=>document.documentElement.dataset.theme="light");await messenger("info",360);await messenger("thread",500);await messenger("voice",400);await page.evaluate(()=>document.documentElement.removeAttribute("data-theme"));
+  await page.evaluate(()=>document.documentElement.dataset.theme="light");await messenger("info",360);await messenger("thread",500);await messenger("voice",400);await checkPalette(".messenger-toolbar");await checkAdd(false);await page.evaluate(()=>document.documentElement.removeAttribute("data-theme"));
   await page.setViewportSize({width:901,height:780});await messenger("info",220);await messenger("voice",280);
   await page.setViewportSize({width:781,height:780});await messenger("thread",220);
   await page.setViewportSize({width:390,height:780});
+  await checkAdd(true);
   await page.evaluate(()=>{const $=id=>document.getElementById(id);$("messenger-channel-body").dataset.voice="false";$("messenger-channel-body").dataset.voiceChat="false";$("messenger-channel-panel").hidden=false;$("messenger-shell").dataset.mobileChannel="true";});
   const compact=await page.locator("#messenger-channel-panel").boundingBox();near(compact.x,0,"mobile info left");near(compact.y,0,"mobile info top");near(compact.width,390,"mobile info fullscreen");near(compact.height,780,"mobile info height");assert.equal(await page.locator(".messenger-channel-workspace>.messenger-pane-resize-right").isVisible(),false);
   await page.evaluate(()=>{
@@ -98,7 +105,7 @@ try {
   });
   near(task.panel.top,0,"task top");near(task.panel.right,task.viewport,"task right");near(task.panel.bottom,task.height,"task bottom");near(task.header.right,task.panel.left,"task toolbar ends at rail boundary");near(task.heading.top,0,"task heading top");near(task.heading.bottom,task.header.bottom,"task heading aligned with toolbar");assert.ok(task.list.right<=task.panel.left&&task.profile.right<=task.panel.left&&task.actions.right<=task.panel.left);
 
-  for(const theme of ["dark","light"]){await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);const colors=await page.evaluate(()=>{const get=s=>getComputedStyle(document.querySelector(s)).backgroundColor;const settings=document.createElement("header");settings.className="personal-settings-header";document.body.append(settings);const settingsColor=getComputedStyle(settings).backgroundColor;settings.remove();return {main:get(".app-header"),logo:get(".rail-brand"),panel:get(".task-card-header"),body:get("body"),settings:settingsColor};});assert.equal(colors.main,colors.logo);assert.equal(colors.main,colors.panel);assert.equal(colors.main,colors.settings);assert.notEqual(colors.main,colors.body);}
+  for(const theme of ["dark","light"]){await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);const colors=await page.evaluate(()=>{const get=s=>getComputedStyle(document.querySelector(s)).backgroundColor;const settings=document.createElement("header");settings.className="personal-settings-header";document.body.append(settings);const settingsColor=getComputedStyle(settings).backgroundColor;settings.remove();return {main:get(".app-header"),logo:get(".rail-brand"),panel:get(".task-card-header"),body:get("body"),settings:settingsColor};});assert.equal(colors.main,colors.logo);assert.equal(colors.main,colors.panel);assert.equal(colors.main,colors.settings);assert.notEqual(colors.main,colors.body);await checkPalette(".app-header");}
   const titleTop=await page.locator("#task-card").evaluate(el=>{
     const filler=document.createElement("div");filler.style.height="1800px";el.append(filler);el.scrollTop=500;
     return el.querySelector(".task-card-header").getBoundingClientRect().top;
