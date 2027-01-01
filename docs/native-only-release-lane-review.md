@@ -1,3 +1,7 @@
+# Superseded paired-client proposal — historical review only
+
+Roman subsequently requested three independent release streams. See `independent-platform-release-review.md`: the same-workflow paired-native version plan below is not the selected architecture. Its real deployment evidence and compatibility boundary remain useful.
+
 # Review only: independent remote-UI native release lane
 
 ## Observed exact boundary, 2027-01-01

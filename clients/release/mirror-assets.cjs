@@ -41,15 +41,15 @@ function executionEvidence(job){
   }).sort((a,b)=>a[0]-b[0]);
   return {runner:job.runner_id,started,completed,status:job.status,conclusion:job.conclusion,steps};
 }
-function publishedAttempt(inputs,io,buildAttempt){
+function publishedAttempt(inputs,io,buildAttempt,policy=null){
   // The producer build is immutable, but the protected publish job may succeed
   // on a later failed-jobs rerun. Examine only this exact workflow run and the
   // bounded interval from its authenticated producer attempt to this attempt.
   const attempts=new Map(),executed=[];let event,successful=0,previousEnd=0;
-  const protectedSteps=["Authenticate exact original producer attempt and signed release bytes","Sign release manifest and publish GitHub Release"];
+  const protectedSteps=policy?.steps||["Authenticate exact original producer attempt and signed release bytes","Sign release manifest and publish GitHub Release"];
   for(let attempt=buildAttempt;attempt<=inputs.attempt;attempt++){
     const run=io.run(attempt),jobs=io.jobs(attempt);
-    requireThat(run?.id===inputs.run&&run.run_number===inputs.runNumber&&run.run_attempt===attempt&&run.head_sha===inputs.sha&&run.head_branch==="main"&&run.path===WORKFLOW&&run.head_repository?.id===REPO_ID&&run.head_repository?.full_name===REPO&&run.repository?.id===REPO_ID&&run.repository?.full_name===REPO&&["workflow_run","workflow_dispatch"].includes(run.event)&&(event===undefined||run.event===event),"Publication run identity differs");
+    requireThat(run?.id===inputs.run&&run.run_number===inputs.runNumber&&run.run_attempt===attempt&&run.head_sha===inputs.sha&&run.head_branch==="main"&&run.path===(policy?.workflow||WORKFLOW)&&run.head_repository?.id===REPO_ID&&run.head_repository?.full_name===REPO&&run.repository?.id===REPO_ID&&run.repository?.full_name===REPO&&(policy?run.event==="workflow_dispatch":["workflow_run","workflow_dispatch"].includes(run.event))&&(event===undefined||run.event===event),"Publication run identity differs");
     event=run.event;
     const runStart=timestamp(run.run_started_at),runUpdated=timestamp(run.updated_at);
     requireThat(runStart>=previousEnd&&runUpdated>=runStart&&(run.status==="completed"||(attempt===inputs.attempt&&run.status==="in_progress")),"Invalid protected publication attempt interval");

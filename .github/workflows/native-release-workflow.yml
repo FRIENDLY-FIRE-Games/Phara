@@ -44,7 +44,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs clients/release/deployment-gate.test.cjs clients/release/native-only-release-review.test.cjs clients/release/native-rehearsal-policy.test.cjs clients/release/mirror-assets.test.cjs clients/desktop/fixture-windows-trust.test.cjs && bash clients/release/publish.test.sh && python3 -B clients/release/test-native-publish-provenance.py
+      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs clients/release/deployment-gate.test.cjs clients/release/native-only-release-review.test.cjs clients/release/platform-release.test.cjs clients/release/native-rehearsal-policy.test.cjs clients/release/mirror-assets.test.cjs clients/desktop/fixture-windows-trust.test.cjs && bash clients/release/publish.test.sh && python3 -B clients/release/test-native-publish-provenance.py
   prepare:
     if: >-
       github.repository == 'FRIENDLY-FIRE-Games/Phara' && (
@@ -91,6 +91,7 @@ jobs:
           if [[ "$REHEARSAL" != true ]]; then
             test -n "$PHARA_RELEASE_PUBLIC_KEY" || { echo "Configure PHARA_RELEASE_PUBLIC_KEY before publishing." >&2; exit 1; }
             node clients/release/deployment-gate.cjs
+            node clients/release/platform-release.cjs legacy-allowed
           fi
           build=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
           test "$GITHUB_RUN_ATTEMPT" -lt 100
@@ -639,6 +640,7 @@ jobs:
           set -euo pipefail
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
           node clients/release/deployment-gate.cjs
+          node clients/release/platform-release.cjs legacy-allowed
           tag="v$PHARA_VERSION"
           # Only the owner can create release tags; CI must never create or move them.
           gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" | jq -e --arg sha "$RELEASE_SHA" '.object.type == "commit" and .object.sha == $sha' >/dev/null
