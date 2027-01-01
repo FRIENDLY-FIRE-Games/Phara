@@ -20,6 +20,18 @@ export PHARA_MEDIA_COMPOSE_FIXTURE=1 PHARA_IMAGE=phara-ordinary-media:$revision
 docker build --label "org.opencontainers.image.revision=$revision" --tag "$PHARA_IMAGE" "$source" >/dev/null
 [[ $(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}:{{.Config.User}}' "$PHARA_IMAGE") == "$revision:10001:10001" ]]
 expected_image=$(docker image inspect -f '{{.Id}}' "$PHARA_IMAGE")
+# Public immutable registry metadata only, before any fixture credentials.
+# Older Docker engines omit container.ImageManifestDescriptor; independently
+# verify exact pinned index -> linux/amd64 child -> config digest instead.
+sfu_ref=livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+sfu_child=livekit/livekit-server@sha256:c706987d9ce8f8259cf715c26d1ae079e9b381546a1fb3b012d363bd44ec0e8f
+docker buildx imagetools inspect --raw "$sfu_ref" > "$work/sfu-index.json"
+docker buildx imagetools inspect --raw "$sfu_child" > "$work/sfu-child.json"
+docker pull --platform linux/amd64 "$sfu_ref" >/dev/null
+sfu_meta='{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}},"repoDigests":{{json .RepoDigests}}}'
+docker image inspect -f "$sfu_meta" "$sfu_ref" > "$work/sfu-image.json"
+sfu_id=$(python3 -IB "$review/deploy/load/messenger-ordinary-sfu-image.py" "$work/sfu-index.json" "$work/sfu-child.json" "$work/sfu-image.json")
+[[ $sfu_id =~ ^sha256:[a-f0-9]{64}$ ]]
 cd "$source"
 : > "$work/empty.env"; mkdir -m 700 "$work/empty-releases" "$work/browser-home" "$work/browser-home/.pki" "$work/browser-home/.pki/nssdb"
 export PHARA_ORDINARY_MEDIA_HOME="$work/browser-home" PHARA_ORDINARY_MEDIA_WORK="$work"
@@ -112,6 +124,8 @@ services:
       - ${PHARA_ORDINARY_MEDIA_WORK}/tls.key:/fixture/tls.key:ro
   livekit:
     image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+    pull_policy: never
+    platform: linux/amd64
     command: ["--config", "/fixture/sfu.yaml"]
     user: "10001:10001"
     read_only: true
@@ -160,7 +174,10 @@ for id in "$sfu" "$gateway" "$messenger";do [[ $id =~ ^[a-f0-9]{64}$ ]];done
 [[ $(docker inspect -f '{{.Image}}:{{json .Config.Entrypoint}}:{{len .HostConfig.PortBindings}}' "$messenger") == "$expected_image:[\"/usr/local/bin/phara-messenger\"]:0" ]]
 [[ $(docker inspect -f '{{len .HostConfig.PortBindings}}' "$gateway") == 0 ]]
 [[ $(docker inspect -f '{{.Config.Image}}:{{.Config.User}}:{{.HostConfig.ReadonlyRootfs}}:{{len .HostConfig.PortBindings}}' "$sfu") == 'livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c:10001:10001:true:0' ]]
-[[ $(docker inspect -f '{{.ImageManifestDescriptor.digest}}' "$sfu") == sha256:c706987d9ce8f8259cf715c26d1ae079e9b381546a1fb3b012d363bd44ec0e8f ]]
+[[ $(docker inspect -f '{{.Image}}' "$sfu") == "$sfu_id" ]]
+docker image inspect -f "$sfu_meta" "$sfu_id" > "$work/sfu-image-running.json"
+[[ $(python3 -IB "$review/deploy/load/messenger-ordinary-sfu-image.py" "$work/sfu-index.json" "$work/sfu-child.json" "$work/sfu-image-running.json") == "$sfu_id" ]]
+printf 'PASS exact registry index, amd64 child, and running SFU config ID\n'
 # Startup authorization is real ordinary installed-provider, not legacy.
 flags=$(docker inspect -f '{{range .Config.Env}}{{if or (eq (index (split . "=") 0) "PHARA_VOICE_ENABLED") (eq (index (split . "=") 0) "PHARA_VOICE_CANARY_REQUESTED") (eq (index (split . "=") 0) "PHARA_VOICE_SUPERVISED_DIRECT_REQUESTED") (eq (index (split . "=") 0) "PHARA_VOICE_REGULAR_DIRECT_REQUESTED")}}{{println .}}{{end}}{{end}}' "$messenger" | sort)
 [[ $flags == $'PHARA_VOICE_CANARY_REQUESTED=false\nPHARA_VOICE_ENABLED=false\nPHARA_VOICE_REGULAR_DIRECT_REQUESTED=true\nPHARA_VOICE_SUPERVISED_DIRECT_REQUESTED=false' ]]

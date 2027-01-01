@@ -411,3 +411,8 @@ Source pins:
 - `deploy/load/messenger-ordinary-media-review.sh`: `321e45449ea441bf8a8b5bba99099d06ea94cf8ab4f945f095708d3d6abf8a37`
 - `deploy/load/messenger-ordinary-media-browser.mjs`: `268bf0a96f61140bda60d86bedc91ff615bd2f1c6bdaedda6c117ffc17873f82`
 - `deploy/load/messenger-media-peer.mjs`: `9754d2c0c6fda47aec5eecfb755739b00fc2c88534c33babac103614c62f9568`
+
+Hosted ordinary media run 53106045453 reached healthy app/platform/Messenger/Caddy on both old and target, but the hosted Docker version omitted `.ImageManifestDescriptor` from container inspect. The corrected synthetic image identity path obtains public raw pinned index and exact amd64 child before any fixture credentials, verifies SHA256 of each against the original immutable index and child pins, verifies descriptor size/media type/platform and child config digest, then matches local image ID/RepoDigests/OS/architecture and actual running container `.Image`. No optional field fallback, mutable tag acceptance or pin weakening. The local raw-manifest helper tests exact and newline-display bytes, rejects changed digest/config/repository/architecture and duplicate platform/incorrect descriptor size. Actual hosted retry still required; no production image guard changed. Superseding fixture source pins:
+- `deploy/load/messenger-ordinary-media-review.sh`: `699e902162a7e3ed97a3c7ecbd68801295d495ebcf7267428c64894a9349870e`
+- `deploy/load/messenger-ordinary-sfu-image.py`: `d64f70b54f888d45f8cb042e7255f240a7672b7d42d9f257f63aec5f37bb49ff`
+- `deploy/load/messenger-ordinary-sfu-image-test.py`: `4e4082b43a99c0d294200891a4848adfee30bbcb42d5e4267cda7f15c588ba15`
