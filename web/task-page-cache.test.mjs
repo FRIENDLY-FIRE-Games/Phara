@@ -116,3 +116,17 @@ test("detached task card cache isolates exact task, live full projection and rol
  let release;const delayed=new Promise(r=>release=r);const revoked=c.read("actor-reader",route,take,async e=>{await delayed;return e.notModified(tag);});c.forgetSpace("1");release();await assert.rejects(revoked,{name:"AbortError"});
  await c.read("actor-reader",route,take,put(undefined));await c.read("actor-editor",route,take,put(undefined));await c.read("other account",route,take,put(undefined));
 });
+
+test("exact no-store 304 accepts an empty Chromium stream, refuses bytes or open stream, and reads only once",async()=>{
+ const {assertEmptyScoped304}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+ const headers=new Headers({"Cache-Control":"no-store"}),empty=new ReadableStream({start(c){c.close();}});
+ await assertEmptyScoped304({status:304,headers,body:null});
+ await assertEmptyScoped304({status:304,headers,body:empty});
+ await assert.rejects(assertEmptyScoped304({status:200,headers,body:null}),/validator/);
+ await assert.rejects(assertEmptyScoped304({status:304,headers:new Headers(),body:null}),/validator/);
+ let reads=0,cancels=0,releases=0;
+ const body={getReader(){return {async read(){reads++;return {done:false,value:new Uint8Array([1])}},async cancel(){cancels++},releaseLock(){releases++}}}};
+ await assert.rejects(assertEmptyScoped304({status:304,headers,body}),/validator/);
+ assert.equal(reads,1);assert.equal(cancels,1);assert.equal(releases,1);
+ await assert.rejects(assertEmptyScoped304({status:304,headers,body:{getReader:()=>({read:async()=>({done:false,value:new Uint8Array(0)}),cancel:async()=>{},releaseLock(){}})}}),/validator/);
+});

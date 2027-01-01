@@ -25,6 +25,24 @@ export const taskPageRoute = (route: string) => route.length <= 8192 && taskRout
 export const folderPageRoute = (route:string) => route.length<=128&&folderRoute.test(route);
 export const documentPageRoute = (route:string) => route.length<=128&&documentRoute.test(route);
 const cancelled = () => new DOMException("Request cancelled", "AbortError");
+// Chromium may expose a non-null empty ReadableStream for an actual 304.
+// Never accept bytes, an open stream or an absent no-store header as proof.
+// Only one read is allowed; the originating fetch already has a deadline.
+export async function assertEmptyScoped304(response:Pick<Response,"status"|"headers"|"body">):Promise<void>{
+  if(response.status!==304||response.headers.get("Cache-Control")!=="no-store")throw Error("scoped-detail-validator");
+  if(response.body===null)return;
+  const reader=response.body.getReader();
+  let complete=false;
+  try{
+    const first=await reader.read();
+    complete=first.done;
+    if(!complete||first.value!==undefined&&first.value.byteLength!==0)throw Error("scoped-detail-validator");
+  }finally{
+    if(!complete)void reader.cancel().catch(()=>{});
+    reader.releaseLock();
+  }
+}
+
 type Entry = { tag: string; snapshot: string; bytes: number };
 // Exact manual document DTO, either published reader or server-saved
 // current actor's own draft in the separate detached editor lane. Never

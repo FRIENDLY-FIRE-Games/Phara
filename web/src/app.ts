@@ -32,7 +32,7 @@ import {isLiveAdmissionBusy} from "./visual-board/live-client.js";
 import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
-import {createTaskPageCache,createFolderPageCache,createDocumentPageCache,createEditableDocumentPageCache,createDocumentVersionCache,createTaskDetailCache,taskDetailPageRoute,versionPageRoute,taskPageRoute,folderPageRoute,documentPageRoute,type ScopedPageExchange} from "./task-page-cache.js";
+import {createTaskPageCache,createFolderPageCache,createDocumentPageCache,createEditableDocumentPageCache,createDocumentVersionCache,createTaskDetailCache,assertEmptyScoped304,taskDetailPageRoute,versionPageRoute,taskPageRoute,folderPageRoute,documentPageRoute,type ScopedPageExchange} from "./task-page-cache.js";
 import { setupTaskNotifications } from "./task-notifications.js";
 import {setupWorkspaceQuietControl} from "./workspace-quiet-control.js";
 import {setupVirginEpochOperator} from "./quiet-virgin-epoch-operator.js";
@@ -233,7 +233,11 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
   if(signal&&[403,404].includes(response.status))throw new APIError(response.status,"library-access",null);
   if(scopedPage&&response.status===304){
     if(!verifiedSession||epoch!==sessionEpoch)throw new APIError(401,"auth",null);
-    if((scopedPage.kind==="version"||scopedPage.kind==="taskDetail")&&(response.headers.get("Cache-Control")!=="no-store"||response.body))throw Error("scoped-detail-validator");
+    if(scopedPage.kind==="version"||scopedPage.kind==="taskDetail"){
+      await assertEmptyScoped304(response);
+      if(signal?.aborted)throw new DOMException("Request cancelled","AbortError");
+      if(!verifiedSession||epoch!==sessionEpoch)throw new APIError(401,"auth",null);
+    }
     return scopedPage.notModified(response.headers.get("ETag"));
   }
   const data = await response.json().catch(error => { if(response.ok) throw error; return {error:[401,403].includes(response.status)?"auth":"request-failed"}; });
