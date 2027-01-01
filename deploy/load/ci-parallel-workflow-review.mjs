@@ -33,12 +33,16 @@ const verifyImage=`          [[ "$(docker image inspect --format '{{.Id}}' phara
 const staticReview=`      - name: Verify exact original test inventory and aggregate gate\n        run: node --test deploy/load/ci-parallel-workflow-review.test.mjs\n\n`;
 function isolatedJob(plan,id){return `  ${id}:\n    if: github.event_name == 'pull_request'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n`+plan.services+plan.checkout+guard+plan.buildStep+provenance+`      - name: Create exact isolated fixture marker and role\n        shell: bash\n        run: |\n          set -euo pipefail\n`+plan.markers+"\n";}
 const aggregate=`  checks:\n    if: \${{ always() }}\n    needs: [core, browser-foundation, browser-tasks, accounts, containerd-image-identity]\n    runs-on: ubuntu-24.04\n    timeout-minutes: 3\n    steps:\n      - name: Require every original gate and both browser shards\n        shell: bash\n        env:\n          CORE: \${{ needs.core.result }}\n          FOUNDATION: \${{ needs.browser-foundation.result }}\n          TASKS: \${{ needs.browser-tasks.result }}\n          ACCOUNTS: \${{ needs.accounts.result }}\n          CONTAINERD: \${{ needs.containerd-image-identity.result }}\n        run: |\n          set -euo pipefail\n          test "$CORE" = success\n          test "$FOUNDATION" = success\n          test "$TASKS" = success\n          test "$ACCOUNTS" = success\n          test "$CONTAINERD" = success\n\n`;
+// Only the explicitly reviewed current synthetic migration pin changes. Historical source and all original tests remain exact.
+export function currentRecoveryPrefix(prefix){
+ const old="-e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02";one(prefix,old);return prefix.replace(old,"-e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02 -e PHARA_WORKSPACE_M073_APPROVAL=be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78");
+}
 export function generate(raw){
  const p=partition(raw);
  const core=p.oldCore.replace(oldChecks,"  core:\n").replace(before,guard+staticReview+before).replace(go,provenance+go);
  // Recovery commands and every shell/browser argument stay exactly as reviewed;
  // only the two independent jobs select different contiguous original tails.
- const shard=(id,tail)=>isolatedJob(p,id)+p.prefix.replace(recovery,`      - name: Encrypted recovery, migration and browser ${id}\n`).replace("          set -euo pipefail\n","          set -euo pipefail\n"+verifyImage)+tail.trimEnd()+"\n"+verifyImage+"\n";
+ const shard=(id,tail)=>isolatedJob(p,id)+currentRecoveryPrefix(p.prefix).replace(recovery,`      - name: Encrypted recovery, migration and browser ${id}\n`).replace("          set -euo pipefail\n","          set -euo pipefail\n"+verifyImage)+tail.trimEnd()+"\n"+verifyImage+"\n";
  const accounts=isolatedJob(p,"accounts")+`      - name: Install original browser dependencies for fresh account fixture\n        shell: bash\n        run: |\n          set -euo pipefail\n          source deploy/load/self-hosted-go-cache.sh\n`+p.deps+"\n"+p.oldAccount.replace("          set -euo pipefail\n","          set -euo pipefail\n"+verifyImage);
  return p.header+core+shard("browser-foundation",p.foundation)+shard("browser-tasks",p.tasks)+accounts+aggregate+p.oldContainerd;
 }

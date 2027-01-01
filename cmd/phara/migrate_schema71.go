@@ -10,6 +10,7 @@ import (
 	"os"
 	"phara/internal/schema71"
 	"phara/internal/schema72"
+	"phara/internal/schema73"
 )
 
 //go:embed migrations/070_presence_status.sql
@@ -20,6 +21,13 @@ var migration071Board string
 
 //go:embed migrations/072_quiet_authority.sql
 var migration072Quiet string
+
+func requireProspectiveApproval() error {
+	if os.Getenv("PHARA_WORKSPACE_M073_APPROVAL") != schema73.OwnerPin {
+		return fmt.Errorf("M073 migration requires separately reviewed paired maintenance approval")
+	}
+	return nil
+}
 
 func requireQuietApproval() error {
 	if os.Getenv("PHARA_WORKSPACE_M072_APPROVAL") != schema72.OwnerPin {
@@ -35,14 +43,20 @@ func requireGroupedApproval() error {
 	return nil
 }
 func migrateRegisteredSchema(ctx context.Context, tx pgx.Tx, version int) error {
+	if version == schema73.OwnerVersion {
+		return schema73.CheckOwnerTx(ctx, tx)
+	}
+	if err := requireProspectiveApproval(); err != nil {
+		return err
+	}
 	if version == schema72.OwnerVersion {
-		return schema72.CheckOwnerTx(ctx, tx)
+		return migrateProspective73(ctx, tx)
 	}
 	if err := requireQuietApproval(); err != nil {
 		return err
 	}
 	if version == schema71.Version {
-		return migrateQuiet72(ctx, tx)
+		return migrateQuietThenProspective(ctx, tx)
 	}
 	if version > 69 {
 		return fmt.Errorf("M070/M071 refuses partial or newer ledger")
@@ -59,7 +73,19 @@ func migrateRegisteredSchema(ctx context.Context, tx pgx.Tx, version int) error 
 	if _, err := tx.Exec(ctx, migration071Board); err != nil {
 		return fmt.Errorf("migration 071: %w", err)
 	}
-	return migrateQuiet72(ctx, tx)
+	return migrateQuietThenProspective(ctx, tx)
+}
+func migrateProspective73(ctx context.Context, tx pgx.Tx) error {
+	if err := requireProspectiveApproval(); err != nil {
+		return err
+	}
+	return schema73.MigrateOwnerTx(ctx, tx, os.Getenv("PHARA_WORKSPACE_M073_APPROVAL"))
+}
+func migrateQuietThenProspective(ctx context.Context, tx pgx.Tx) error {
+	if err := migrateQuiet72(ctx, tx); err != nil {
+		return err
+	}
+	return migrateProspective73(ctx, tx)
 }
 func migrateQuiet72(ctx context.Context, tx pgx.Tx) error {
 	if err := requireQuietApproval(); err != nil {
@@ -74,5 +100,13 @@ func migrateQuiet72(ctx context.Context, tx pgx.Tx) error {
 	return schema72.CheckOwnerTx(ctx, tx)
 }
 func checkRegisteredSchema(ctx context.Context, db schemaReader) error {
-	return schema72.CheckOwner(ctx, db)
+	if tx, ok := db.(pgx.Tx); ok {
+		return schema73.CheckOwnerTx(ctx, tx)
+	}
+	if conn, ok := db.(interface {
+		BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+	}); ok {
+		return schema73.CheckOwner(ctx, conn)
+	}
+	return fmt.Errorf("schema73 admission transaction unavailable")
 }

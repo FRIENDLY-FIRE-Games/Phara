@@ -161,11 +161,11 @@ def verify_source(work):
 
 def verify_migrated(work):
     fixed_target_guard()
-    assert sql("SELECT max(version) FROM phara_schema_migrations") == "72"
+    assert sql("SELECT max(version) FROM phara_schema_migrations") == "73"
     assert sql("SELECT count(*) FROM phara_account_profile_details") == "0"
     assert verify_legacy_rows() == json.loads((work / "legacy.json").read_text())
     assert sql("SELECT count(*) FROM phara_account_profiles") == sql("SELECT count(*) FROM phara_accounts WHERE activated_at IS NOT NULL AND id NOT IN (SELECT account_id FROM phara_service_accounts)")
-    print("PASS 049-to-072 migration preserves legacy documents, cards, history, fields, views, comments and inventory")
+    print("PASS 049-to-073 migration preserves legacy documents, cards, history, fields, views, comments and inventory")
 
 
 def verify_http(work, origin="http://127.0.0.1:8081"):

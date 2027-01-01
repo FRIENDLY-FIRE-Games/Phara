@@ -99,19 +99,21 @@ class BackupTest(unittest.TestCase):
         point='20261226T120000Z-0123456789ab';store=Store()
         base={'format':m.FORMAT,'service':m.SERVICE,'serverScope':SCOPE,'point':point,
               'postgresMajor':17,'size':16,'sha256':'a'*64}
-        for schema in (7,8,9,10,11):
+        for schema in (7,8,9,10,11,12,13):
             record={**base,'schema':schema};record['authTag']=m.marker_tag(record,KEY)
             store.objects[store.uri(point,m.common.MARKER_SUFFIX)]=m.common.json_bytes(record)
             with patch.dict(os.environ,{m.STORAGE_BACKEND_ENV:'local'},clear=True):self.assertEqual(m.marker_record(store,point,SCOPE,KEY),record)
-            if schema in (10,11):
+            if schema in (10,11,12,13):
                 with patch.dict(os.environ,{m.STORAGE_BACKEND_ENV:'s3'},clear=True),self.assertRaises(E):m.marker_record(store,point,SCOPE,KEY)
             value={**info(), 'schema':schema}
             if schema>=8:value['counts'].update({t:0 for t in m.ATTACHMENT_COUNTS})
             if schema>=9:value['counts'].update({t:0 for t in m.IMAGE_COUNTS})
-            if schema==11:value['counts'].update({t:0 for t in m.M011_DURABLE})
+            if schema>=11:value['counts'].update({t:0 for t in m.M011_DURABLE})
+            if schema>=12:value['counts'].update({t:0 for t in m.M012_DURABLE})
+            if schema==13:value['counts'].update({t:0 for t in m.M013_DURABLE})
             self.assertEqual(m.metadata(value,SCOPE),value)
             self.assertTrue(m.meta_expression(schema))
-        for schema in (6,12,999,True):
+        for schema in (6,14,999,True):
             record={**base,'schema':schema};record['authTag']=m.marker_tag(record,KEY)
             store.objects[store.uri(point,m.common.MARKER_SUFFIX)]=m.common.json_bytes(record)
             with patch.dict(os.environ,{'PHARA_MESSENGER_RESTORE_PROJECT':'phara-messenger-restore-abcdef'},clear=True),patch.object(m,'query') as query,patch.object(m.subprocess,'run') as command,patch.object(m.common,'process') as child,self.assertRaises(E):
@@ -167,6 +169,38 @@ class BackupTest(unittest.TestCase):
             m.restore_m011(SCOPE)
         self.assertEqual(events,['effective','transaction','effective','explicit'])
         self.assertNotIn('messenger_channel_info_metadata',m.M010_RETIRE)
+
+    def test_m013_exact_catalogue_inventory_and_retirement(self):
+        root=Path(__file__).parent.parent/'internal'/'schema13'/'sql'
+        self.assertEqual(m.M013_CATALOG,(root/'messenger-catalog13.query').read_text(encoding='utf-8'))
+        self.assertEqual(m.M013_ACL,(root/'messenger-acl13.query').read_text(encoding='utf-8'))
+        self.assertEqual(m.M010_CATALOG13,(root/'messenger-quiet-catalog13.query').read_text(encoding='utf-8'))
+        self.assertEqual(m.M013_RETIRE,m.M012_RETIRE.replace('generate_series(1,12)','generate_series(1,13)'))
+        name=m.M013_DURABLE[0]
+        self.assertIn(name,m.meta_expression(13));self.assertNotIn(name,m.meta_expression(12))
+        row={**info(),'schema':13};row['counts'].update({t:0 for t in m.ATTACHMENT_COUNTS+m.IMAGE_COUNTS+m.M011_DURABLE+m.M012_DURABLE})
+        with self.assertRaises(E):m.metadata(row,SCOPE)
+        row['counts'][name]=3;self.assertEqual(m.metadata(row,SCOPE),row)
+        toc=f'1; 1259 42 TABLE public {name} phara_messenger\n2; 0 42 TABLE DATA public {name} phara_messenger\n'
+        with patch.object(m,'verify_m012_dump_inventory') as prior,patch.object(m.subprocess,'check_output',return_value=toc):
+            m.verify_m013_dump_inventory(Path('synthetic'));prior.assert_called_once()
+        for bad in (toc*2,toc.splitlines()[0]+'\n',toc.splitlines()[1]+'\n',''):
+            with patch.object(m,'verify_m012_dump_inventory'),patch.object(m.subprocess,'check_output',return_value=bad),self.assertRaises(E):m.verify_m013_dump_inventory(Path('synthetic'))
+        both=m.M012_PIN+'|'+m.M013_PIN
+        with patch.dict(os.environ,{m.STORAGE_BACKEND_ENV:'local'},clear=True),patch.object(m,'m010_query',side_effect=['t',both,'t',m.M010_PIN]) as query:
+            m.verify_m013_catalog(SCOPE);self.assertEqual(query.call_count,4)
+        for bad in (['f'],['t','0'*64],['t',both,'f'],['t',both,'t','0'*64]):
+            with patch.dict(os.environ,{m.STORAGE_BACKEND_ENV:'local'},clear=True),patch.object(m,'m010_query',side_effect=bad),self.assertRaises(E):m.verify_m013_catalog(SCOPE)
+        with patch.object(m,'verify_m012_explicit_acl') as prior,patch.object(m,'m010_query',return_value='t') as query:
+            m.verify_m013_explicit_acl('synthetic');prior.assert_called_once_with('synthetic');query.assert_called_once_with(m.M013_EXPLICIT_ACL,'synthetic')
+        events=[]
+        with patch.object(m,'verify_m013_catalog',side_effect=lambda scope:events.append('effective')),patch.object(m,'verify_m013_explicit_acl',side_effect=lambda:events.append('explicit')),patch.object(m.subprocess,'run',side_effect=lambda *a,**kw:events.append('transaction')) as command:
+            m.restore_m013(SCOPE);self.assertIn('--single-transaction',command.call_args.args[0]);self.assertIn(m.M013_RETIRE.encode(),command.call_args.kwargs['input'])
+        self.assertEqual(events,['effective','transaction','effective','explicit'])
+        self.assertIn('LOCK TABLE public.'+name,m.M013_RESTORE_ACL)
+        for prohibited in ('INSERT INTO','DELETE FROM','UPDATE public.','ALTER TABLE','GRANT '):self.assertNotIn(prohibited,m.M013_RESTORE_ACL)
+        with patch.object(m,'verify_m013_catalog',side_effect=E('mismatch')),patch.object(m.subprocess,'run') as command,self.assertRaises(E):m.restore_m013(SCOPE)
+        command.assert_not_called()
 
     def test_unknown_snapshot_does_not_prepare_or_rotate_old_points(self):
         with tempfile.TemporaryDirectory() as name:

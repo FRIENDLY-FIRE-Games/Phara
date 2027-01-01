@@ -16,33 +16,75 @@ function validate(inputs){
   requireThat([build,run,runNumber,attempt].every(Number.isSafeInteger)&&build>0&&build<=2100000000&&run>0&&runNumber>0&&attempt>0&&attempt<100&&buildAttempt>0&&buildAttempt<=attempt&&Math.floor(build/100)===runNumber&&inputs.version===`1.0.${build}`,"Invalid exact published build/run inputs");
   return buildAttempt;
 }
+function timestamp(value){
+  requireThat(typeof value==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value),"Invalid protected job timestamp");
+  const parsed=Date.parse(value);
+  requireThat(Number.isFinite(parsed)&&new Date(parsed).toISOString()===value.replace("Z",".000Z"),"Invalid protected job timestamp");
+  return parsed;
+}
+function executionEvidence(job){
+  // GitHub may synthesize a NEW job and check-run ID when rerunning only a
+  // downstream job. Created-at and run_attempt then describe the new record,
+  // not the old execution. Canonicalize only complete execution evidence.
+  const started=timestamp(job.started_at),completed=timestamp(job.completed_at);
+  requireThat(Number.isSafeInteger(job.runner_id)&&job.runner_id>0&&started<=completed&&Array.isArray(job.steps)&&job.steps.length>0&&job.steps.length<=100,"Incomplete protected execution evidence");
+  const seen=new Set(),steps=job.steps.map(step=>{
+    requireThat(Number.isSafeInteger(step.number)&&step.number>0&&!seen.has(step.number)&&typeof step.name==="string"&&step.name.length>0&&step.status==="completed"&&typeof step.conclusion==="string"&&step.conclusion.length>0,"Invalid protected execution step");
+    seen.add(step.number);
+    let from=null,to=null;
+    if(step.started_at!==null||step.completed_at!==null){
+      from=timestamp(step.started_at);to=timestamp(step.completed_at);
+      requireThat(started<=from&&from<=to&&to<=completed,"Protected step outside job execution");
+    }
+    requireThat(step.conclusion!=="success"||from!==null,"Successful protected step without execution times");
+    return [step.number,step.name,step.status,step.conclusion,from,to];
+  }).sort((a,b)=>a[0]-b[0]);
+  return {runner:job.runner_id,started,completed,status:job.status,conclusion:job.conclusion,steps};
+}
 function publishedAttempt(inputs,io,buildAttempt){
   // The producer build is immutable, but the protected publish job may succeed
   // on a later failed-jobs rerun. Examine only this exact workflow run and the
   // bounded interval from its authenticated producer attempt to this attempt.
-  const attempts=new Map();let event,successful=0;
+  const attempts=new Map(),executed=[];let event,successful=0,previousEnd=0;
   const protectedSteps=["Authenticate exact original producer attempt and signed release bytes","Sign release manifest and publish GitHub Release"];
   for(let attempt=buildAttempt;attempt<=inputs.attempt;attempt++){
     const run=io.run(attempt),jobs=io.jobs(attempt);
     requireThat(run?.id===inputs.run&&run.run_number===inputs.runNumber&&run.run_attempt===attempt&&run.head_sha===inputs.sha&&run.head_branch==="main"&&run.path===WORKFLOW&&run.head_repository?.id===REPO_ID&&run.head_repository?.full_name===REPO&&run.repository?.id===REPO_ID&&run.repository?.full_name===REPO&&["workflow_run","workflow_dispatch"].includes(run.event)&&(event===undefined||run.event===event),"Publication run identity differs");
     event=run.event;
+    const runStart=timestamp(run.run_started_at),runUpdated=timestamp(run.updated_at);
+    requireThat(runStart>=previousEnd&&runUpdated>=runStart&&(run.status==="completed"||(attempt===inputs.attempt&&run.status==="in_progress")),"Invalid protected publication attempt interval");
+    const runEnd=run.status==="completed"?runUpdated:Date.now();
+    previousEnd=runEnd;
     requireThat(Array.isArray(jobs?.jobs)&&jobs.total_count===jobs.jobs.length,"Incomplete publication job list");
     const matching=jobs.jobs.filter(job=>job.name==="publish");
     requireThat(matching.length<=1,"Ambiguous protected publish job");
     if(!matching.length)continue;
     const job=matching[0],actual=job.run_attempt;
     requireThat(Number.isSafeInteger(job.id)&&job.id>0&&job.run_id===inputs.run&&job.head_sha===inputs.sha&&Number.isSafeInteger(actual)&&actual>=buildAttempt&&actual<=attempt&&job.status==="completed","Protected publish job identity differs");
-    const steps=protectedSteps.map(name=>(job.steps??[]).filter(s=>s.name===name));
-    const evidence={id:job.id,conclusion:job.conclusion,steps:steps.map(matches=>matches.map(s=>[s.status,s.conclusion]))};
+    const evidence=executionEvidence(job),created=timestamp(job.created_at);
+    const record={id:job.id,created,evidence};
     if(actual!==attempt){
-      // A later mirror-only retry can report the same earlier job. Accept only
-      // an identical record already verified in its own attempt, never a new
-      // candidate from the wrong attempt or a different outcome for that job.
-      requireThat(attempts.has(actual)&&JSON.stringify(attempts.get(actual))===JSON.stringify(evidence),"Reused protected publish job differs");
+      // An original record reported again with its old attempt must retain
+      // its exact ID, creation time and complete verified execution evidence.
+      requireThat(attempts.has(actual)&&JSON.stringify(attempts.get(actual))===JSON.stringify(record),"Reused protected publish job differs");
       continue;
     }
     requireThat(![...attempts.values()].some(old=>old.id===job.id),"Protected publish job ID reused across attempts");
-    attempts.set(actual,evidence);
+    requireThat(runStart<=created&&created<=runEnd,"Protected publication record outside attempt");
+    if(evidence.completed<runStart){
+      // A new record with an execution wholly before this attempt is only
+      // a copy if an earlier actual execution was already independently
+      // verified in its own time window, with the same runner, conclusion,
+      // job timestamps and ALL numbered step names/outcomes/timestamps.
+      const copies=executed.filter(old=>JSON.stringify(old)===JSON.stringify(evidence));
+      requireThat(copies.length===1,"Unverified copied protected publish execution");
+      attempts.set(actual,record);
+      continue;
+    }
+    requireThat(created<=evidence.started&&runStart<=evidence.started&&evidence.completed<=runEnd,"Protected execution outside its own attempt");
+    attempts.set(actual,record);
+    executed.push(evidence);
+    const steps=protectedSteps.map(name=>(job.steps??[]).filter(s=>s.name===name));
     const passed=matches=>matches.length===1&&matches[0].status==="completed"&&matches[0].conclusion==="success";
     if(job.conclusion==="success"){
       requireThat(steps.every(passed),"Protected publication authentication or release step not verified");

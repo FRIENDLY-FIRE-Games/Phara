@@ -20,3 +20,97 @@ test("revocation, hide/delete invalidation, failed request and foreign/forged 30
 test("in-flight old page cannot repopulate after scope clear, invalidation or aborted channel selection",async()=>{const f=fixture();await f.api.session();f.answers.push(response(page()));await f.api.history(channel);for(const invalidate of [()=>f.api.invalidateHistory(channel.id),()=>f.api.clear()]){const slow=deferred();f.answers.push(slow.promise);const pending=f.api.history(channel);await tick();invalidate();slow.resolve(response(undefined,tag(1),304));await assert.rejects(pending,e=>e.name==="AbortError");await f.api.session();f.answers.push(response(page()));await f.api.history(channel);assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);}
  const controller=new AbortController(),slow=deferred();f.answers.push(slow.promise);const pending=f.api.history(channel,undefined,controller.signal);await tick();controller.abort();slow.resolve(response(page(channel,2),tag(2)));await assert.rejects(pending,e=>e.name==="AbortError");f.answers.push(response(undefined,tag(1),304));assert.equal((await f.api.history(channel)).messages[0].messageSeq,1);});
 test("bounded memory evicts oldest pages; old server ordinary 200 is not retained",async()=>{const f=fixture();await f.api.session();for(let n=10;n<20;n++){f.answers.push(response(page(),tag(n)));await f.api.history(channel,n);}f.answers.push(response(page(),null));await f.api.history(channel,10);assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);f.answers.push(response(page(),null));await f.api.history(channel,10);assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);});
+
+
+test("invalidation in one channel never aborts an independently authorized in-flight history",async()=>{
+ const f=fixture(),other={...channel,id:id(3)};await f.api.session();
+ f.answers.push(response(page(channel),tag(1)),response(page(other),tag(2)));
+ await f.api.history(channel);await f.api.history(other);
+ const a=deferred(),b=deferred();f.answers.push(a.promise,b.promise);
+ const pendingA=f.api.history(channel),pendingB=f.api.history(other);
+ const rejectedB=assert.rejects(pendingB,e=>e.name==="AbortError");
+ await tick();f.api.invalidateHistory(other.id);
+ b.resolve(response(page(other,2),tag(3)));a.resolve(response(undefined,tag(1),304));
+ assert.equal((await pendingA).messages[0].channelId,channel.id);await rejectedB;
+ f.answers.push(response(undefined,tag(1),304),response(page(other,3),tag(4)));
+ await f.api.history(channel);await f.api.history(other);
+ assert.equal(f.calls.at(-2).init.headers.get("If-None-Match"),tag(1));
+ assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);
+});
+test("membership pruning invalidates cold in-flight history before it can populate memory",async()=>{
+ const f=fixture(),other={...channel,id:id(3)};await f.api.session();
+ const a=deferred(),b=deferred();f.answers.push(a.promise,b.promise);
+ const pendingA=f.api.history(channel),pendingB=f.api.history(other);
+ const rejectedB=assert.rejects(pendingB,e=>e.name==="AbortError");
+ await tick();f.api.pruneHistory([channel]);b.resolve(response(page(other),tag(2)));a.resolve(response(page(channel),tag(1)));
+ assert.equal((await pendingA).messages[0].channelId,channel.id);await rejectedB;
+ f.answers.push(response(undefined,tag(1),304),response({error:"channel"},null,403));
+ await f.api.history(channel);await assert.rejects(f.api.history(other),e=>e.status===403);
+ assert.equal(f.calls.at(-2).init.headers.get("If-None-Match"),tag(1));
+ assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);
+});
+test("whole-account invalidation still rejects all unsettled channel histories",async()=>{
+ const f=fixture(),other={...channel,id:id(3)};await f.api.session();
+ const a=deferred(),b=deferred();f.answers.push(a.promise,b.promise);
+ const pendingA=f.api.history(channel),pendingB=f.api.history(other);
+ const checks=[assert.rejects(pendingA,e=>e.name==="AbortError"),assert.rejects(pendingB,e=>e.name==="AbortError")];
+ await tick();f.api.clear();a.resolve(response(page(channel),tag(1)));b.resolve(response(page(other),tag(2)));
+ await Promise.all(checks);
+ await assert.rejects(f.api.history(channel),e=>e.status===401);
+});
+
+test("clear inactive history exposes only same-session counts and preserves active cache and requests",async()=>{
+ const f=fixture(),other={...channel,id:id(3)};await f.api.session();
+ f.answers.push(response(page(channel),tag(1)),response(page(other),tag(2)));
+ await f.api.history(channel);await f.api.history(other);
+ assert.equal(f.api.inactiveHistoryCount(session,channel.id),1);
+ assert.equal(f.api.inactiveHistoryCount({...session,accountId:8},channel.id),undefined);
+ assert.equal(f.api.clearInactiveHistory({...session,platformAdmin:true},channel.id),undefined);
+ assert.equal(f.api.inactiveHistoryCount(session,channel.id),1);
+ const a=deferred(),b=deferred();f.answers.push(a.promise,b.promise);
+ const pendingA=f.api.history(channel),pendingB=f.api.history(other);
+ const rejectedB=assert.rejects(pendingB,e=>e.name==="AbortError");
+ await tick();assert.equal(f.api.clearInactiveHistory(session,channel.id),1);
+ assert.equal(f.api.inactiveHistoryCount(session,channel.id),0);
+ a.resolve(response(undefined,tag(1),304));b.resolve(response(page(other,2),tag(3)));
+ assert.equal((await pendingA).messages[0].channelId,channel.id);await rejectedB;
+ f.answers.push(response(page(other,3),tag(4)));await f.api.history(other);
+ assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);
+ assert.equal(f.api.clearInactiveHistory(session),2);
+ f.api.clear();assert.equal(f.api.inactiveHistoryCount(session),undefined);
+});
+test("shared cache settings show specific message-history wording and only invoke the authorized controller",async()=>{
+ const compiledPanel=await build({entryPoints:["src/navigation-cache-settings.ts"],bundle:true,format:"esm",platform:"node",write:false});
+ const {setupNavigationCacheSettings}=await import("data:text/javascript;base64,"+Buffer.from(compiledPanel.outputFiles[0].text).toString("base64"));
+ const ids=["actions","count","clear","refresh","unavailable","status","title","description","label"],values=new Map(ids.map(id=>["#navigation-cache-"+id,{textContent:"",hidden:true,disabled:true,dataset:{}}]));
+ const host={querySelector:key=>values.get(key)};let count=2,cleared=0,available=true;
+ const cache={count:()=>available?count:undefined,clearInactive:()=>{if(!available)return undefined;cleared++;const previous=count;count=0;return previous;}};
+ const settings=setupNavigationCacheSettings(host,cache,"messenger-history");
+ const get=id=>values.get("#navigation-cache-"+id);
+ assert.equal(get("title").textContent,"Кэш истории сообщений");
+ assert.match(get("description").textContent,/сервер подтверждает доступ/);
+ assert.equal(get("clear").textContent,"Очистить кэш других каналов");
+ get("clear").onclick();assert.equal(cleared,0);
+ settings.open();assert.equal(get("count").textContent,"2");assert.equal(get("clear").disabled,false);
+ get("clear").onclick();assert.equal(cleared,1);assert.equal(get("count").textContent,"0");assert.equal(get("clear").disabled,true);assert.match(get("status").textContent,/Страницы истории очищены: 2/);
+ available=false;get("refresh").onclick();assert.equal(get("clear").disabled,true);
+ settings.clear();assert.equal(get("actions").hidden,true);assert.equal(get("count").textContent,"");
+});
+
+
+test("same-page replacement prevents late response from overwriting newer confirmed history",async()=>{
+ const f=fixture();await f.api.session();const slow=deferred();f.answers.push(slow.promise,response(page(channel,2,"newer"),tag(2)));
+ const previous=f.api.history(channel),rejected=assert.rejects(previous,e=>e.name==="AbortError");await tick();
+ assert.equal((await f.api.history(channel)).messages[0].plainText,"newer");slow.resolve(response(page(channel,1,"older"),tag(1)));await rejected;
+ f.answers.push(response(undefined,tag(2),304));assert.equal((await f.api.history(channel)).messages[0].plainText,"newer");
+ assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),tag(2));
+});
+test("channel authority changes retire all old pages and flights, but same-authority pages are independent",async()=>{
+ const f=fixture();await f.api.session();f.answers.push(response(page(),tag(1)));await f.api.history(channel,10);
+ const a=deferred(),b=deferred();f.answers.push(a.promise,b.promise);const older=f.api.history(channel,20),latest=f.api.history(channel);
+ a.resolve(response(page(channel,1),tag(2)));b.resolve(response(page(channel,2),tag(3)));await Promise.all([older,latest]);
+ const stale=deferred(),revised={...channel,version:2};f.answers.push(stale.promise,response(page(revised,3),tag(4)));const old=f.api.history(channel,20),rejected=assert.rejects(old,e=>e.name==="AbortError");await tick();
+ await f.api.history(revised);stale.resolve(response(page(channel,2),tag(5)));await rejected;
+ f.answers.push(response(page(revised,1),tag(6)));await f.api.history(revised,10);assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);
+ f.answers.push(response(undefined,tag(4),304));assert.equal((await f.api.history(revised)).messages[0].messageSeq,3);
+});

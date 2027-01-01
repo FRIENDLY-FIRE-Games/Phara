@@ -394,6 +394,12 @@ func (s Store) sendMessageWithAttachments(ctx context.Context, cap platform.Capa
 				return err
 			}
 		}
+		if s.discussionsReview && input.ThreadRootID != "" {
+			if err = s.ready(ctx, tx); err != nil { return err }
+			if err = discussionFollowTx(ctx, tx, access, cap.Subject, channel, input.ThreadRootID, true); err != nil {
+				return err
+			}
+		}
 		if err = insertMessageReference(ctx, tx, result.Message.ID, input.Reference); err != nil {
 			return err
 		}

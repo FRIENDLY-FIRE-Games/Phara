@@ -11,8 +11,8 @@ import (
 	"phara/internal/platform"
 )
 
-const DirectOwnerReleaseSchema = 72 // exact measured additive quiet owner storage; capability still separately gated
-const DirectMessengerReleaseSchema = 11 // exact registered Messenger M011; reject older or unreviewed newer ledgers
+const DirectOwnerReleaseSchema = 73 // exact measured owner storage; delivery still separately gated
+const DirectMessengerReleaseSchema = 13 // exact measured Messenger M013; reject older or unreviewed newer ledgers
 const DirectReadinessTTL = 2 * time.Second
 
 type DirectReadyRequest struct {

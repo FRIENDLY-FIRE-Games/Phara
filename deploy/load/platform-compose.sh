@@ -42,6 +42,7 @@ unset PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY
 docker image tag "$fixture_image_id" "$fixture_image"
 export PHARA_IMAGE="$fixture_image" PHARA_SITE=http://127.0.0.1 PHARA_BASE_URL=http://127.0.0.1:19081
 export PHARA_HTTP_PORT=19081 PHARA_HTTPS_PORT=19443 PHARA_BIND=127.0.0.1 PHARA_TASKS_ENABLED=1
+export PHARA_MESSENGER_DISCUSSIONS_ENABLED=false
 export POSTGRES_PASSWORD="$(openssl rand -hex 32)" PHARA_AUTH_KEY="$(openssl rand -base64 32)"
 export PHARA_PLATFORM_DB_PASSWORD="$(openssl rand -hex 32)"
 export PHARA_MESSENGER_BOOTSTRAP_PASSWORD="$(openssl rand -hex 32)" PHARA_MESSENGER_DB_PASSWORD="$(openssl rand -hex 32)"
@@ -54,7 +55,7 @@ export PHARA_PLATFORM_PUBLIC_KEY="$(openssl pkey -in "$work/ed25519.pem" -pubout
 # Explicit disposable-only exact grouped approval; no live Compose change.
 "${base[@]}" up -d --wait --wait-timeout 90 postgres
 workspace_owner_fixture_bootstrap
-"${base[@]}" run --rm --no-deps -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 -e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02 migrate
+"${base[@]}" run --rm --no-deps -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 -e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02 -e PHARA_WORKSPACE_M073_APPROVAL=be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78 migrate
 workspace_owner_fixture_provision_platform
 "${base[@]}" up -d postgres migrate
 # 'scope' runs using the fixture migrate service's login, not a production role.
@@ -71,7 +72,7 @@ export PHARA_PLATFORM_SCOPE="$("${base[@]}" run --rm --no-deps --entrypoint /usr
 "${overlay[@]}" config -q
 # Explicit once-only migration in this newly provisioned disposable project.
 "${overlay[@]}" up -d --wait --wait-timeout 90 messenger-postgres
-"${overlay[@]}" run --rm --no-deps -e PHARA_MESSENGER_M010_APPROVAL=548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec -e PHARA_MESSENGER_M011_APPROVAL=7ec3c13c692eea579dc85d47ed715b7b79893502ced8cbfde7efe5c1ee640882 messenger-migrate
+"${overlay[@]}" run --rm --no-deps -e PHARA_MESSENGER_M010_APPROVAL=548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec -e PHARA_MESSENGER_M011_APPROVAL=7ec3c13c692eea579dc85d47ed715b7b79893502ced8cbfde7efe5c1ee640882 -e PHARA_MESSENGER_M012_APPROVAL=3ed7f0cb1394091b119568eeb7d6512fd94fc56a6960c55b3c2e325e7e714f85 -e PHARA_MESSENGER_M013_APPROVAL=247bf7cf436f70b45f22f029f5a27ae59af1c4e3c0222213aefc6070ada714dd messenger-migrate
 "${overlay[@]}" up -d --wait --wait-timeout 90
 timeout --signal=TERM --kill-after=5s 45s bash deploy/load/messenger-attachment-volume-preflight.sh
 origin=http://127.0.0.1:19081
@@ -129,6 +130,18 @@ PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_ME
 PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" node deploy/load/messenger-chat-gateway.mjs
 PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" PHARA_MESSENGER_THIRD_TOKEN="$third_token" node deploy/load/messenger-receipts-gateway.mjs
 PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" node deploy/load/messenger-actions-gateway.mjs
+# Default route absent before explicit startup; no schema migration here.
+[[ $(curl -s -o /dev/null -w '%{http_code}' -b "$cookie" -H "X-Phara-Account: $account" "$origin/api/messenger/v1/discussions?unread=0&offset=0") == 404 ]]
+export PHARA_MESSENGER_DISCUSSIONS_ENABLED=true
+"${overlay[@]}" up -d --force-recreate --no-deps --wait --wait-timeout 90 messenger
+for i in $(seq 1 30); do if curl -fsS -b "$cookie" "$origin/api/messenger/session" | grep -q "discussions-review-v1"; then break; fi; sleep 1; done
+curl -fsS -b "$cookie" "$origin/api/messenger/session" | grep -q "discussions-review-v1"
+PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" PHARA_MESSENGER_THIRD_TOKEN="$third_token" node deploy/load/messenger-discussions-gateway.mjs
+[[ "$(msql 'SELECT max(version) FROM messenger_schema_migrations')" == 13 ]]
+export PHARA_MESSENGER_DISCUSSIONS_ENABLED=false
+"${overlay[@]}" up -d --force-recreate --no-deps --wait --wait-timeout 90 messenger
+for i in $(seq 1 30); do if curl -fsS -b "$cookie" "$origin/api/messenger/session" | grep -q "accountId"; then break; fi; sleep 1; done
+[[ $(curl -s -o /dev/null -w '%{http_code}' -b "$cookie" -H "X-Phara-Account: $account" "$origin/api/messenger/v1/discussions?unread=0&offset=0") == 404 ]]
 sql "DELETE FROM phara_web_sessions WHERE token_hash=decode('$digest','hex')" >/dev/null
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$cookie" "$origin/api/messenger/session")" == 401 ]]
 echo "PASS Compose isolated platform/messenger role/network/gateway, workspace outage, durable outbox and cookie revocation"

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/schema71"
 	"phara/internal/schema72"
+	"phara/internal/schema73"
 	"phara/internal/testfixture"
 )
 
@@ -119,7 +120,7 @@ func applyRankM068Fixture(t *testing.T, ctx context.Context, db *pgxpool.Pool) {
 	if e = schema71.Check(ctx, db); e != nil {
 		t.Fatal("exact grouped schema not admitted", e)
 	}
-	if rankFixtureSchemaVersion != schema72.OwnerVersion {
+	if rankFixtureSchemaVersion != schema73.OwnerVersion {
 		t.Fatal("unrecognized current rank fixture version")
 	}
 	if e = CheckRankedSchema(ctx, db); e == nil {
@@ -135,9 +136,18 @@ func applyRankM068Fixture(t *testing.T, ctx context.Context, db *pgxpool.Pool) {
 		t.Fatal("current fixture M072", e)
 	}
 	if e = schema72.CheckOwner(ctx, db); e != nil {
-		t.Fatal("exact current schema72 not admitted", e)
+		t.Fatal("exact historical schema72 not admitted", e)
+	}
+	if e = CheckRankedSchema(ctx, db); e == nil {
+		t.Fatal("ordinary current rank admitted old72")
+	}
+	if e = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error { return schema73.MigrateOwnerTx(ctx, tx, schema73.OwnerPin) }); e != nil {
+		t.Fatal("marker-bound exact M073 fixture", e)
+	}
+	if e = schema73.CheckOwner(ctx, db); e != nil {
+		t.Fatal("exact current schema73 not admitted", e)
 	}
 	if e = CheckRankedSchema(ctx, db); e != nil {
-		t.Fatal("exact rank catalog on M072 not admitted", e)
+		t.Fatal("exact rank catalog on M073 not admitted", e)
 	}
 }

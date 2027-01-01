@@ -49,11 +49,11 @@ test("publish depends on protected signer and verifies its exact APK before rele
 });
 
 test("VPS image build and credential-bearing deploy use independent hosted jobs",()=>{
-  const deploy=readFileSync(path.join(root,".github/workflows/deploy-vps.yml"),"utf8");
+  const deploy=readFileSync(path.join(root,".github/workflows/deploy-vps.yml"),"utf8").replace(/\r\n/g,"\n");
   const i=deploy.indexOf("\n  deploy:\n");assert.ok(i>0);
   const cleanup=deploy.indexOf("\n  cleanup-deployment-artifact:\n");assert.ok(cleanup>i);
   const build=deploy.slice(deploy.indexOf("\n  build:\n"),i),protectedJob=deploy.slice(i,cleanup);
-  assert.doesNotMatch(deploy.slice(cleanup),/environment:|secrets\./);assert.match(deploy.slice(cleanup),/needs\.deploy\.result == 'success'/);
+  assert.doesNotMatch(deploy.slice(cleanup),/environment:|secrets\./);assert.match(deploy.slice(cleanup),/needs: \[build, deploy\]/);
   assert.doesNotMatch(build,/environment:|secrets\.|VPS_SSH_KEY/);
   assert.match(build,/docker build/);assert.match(build,/artifact-digest/);
   assert.match(protectedJob,/needs: build/);assert.match(protectedJob,/environment: production-deploy/);
@@ -62,11 +62,44 @@ test("VPS image build and credential-bearing deploy use independent hosted jobs"
   assert.ok(protectedJob.indexOf("BACKUP_SHA  $RUNNER_TEMP")<protectedJob.indexOf("VPS_SSH_KEY:"));
 });
 
-test("optional post-deploy artifact retention is bounded and default cleanup stays enabled",()=>{
-  const deploy=readFileSync(path.join(root,".github/workflows/deploy-vps.yml"),"utf8");
-  const cleanup=deploy.slice(deploy.indexOf("\n  cleanup-deployment-artifact:\n"));
-  assert.match(cleanup,/if: \$\{\{ needs\.deploy\.result == 'success' && vars\.PHARA_RETAIN_DEPLOY_ARTIFACT != '1' \}\}/);
-  assert.match(deploy,/retention-days: 1\r?\n/);
+test("transitional 73/13 build-only hold cannot activate deploy or cleanup",()=>{
+  const deploy=readFileSync(path.join(root,".github/workflows/deploy-vps.yml"),"utf8").replace(/\r\n/g,"\n");
+  const b=deploy.indexOf("\n  build:\n"),d=deploy.indexOf("\n  deploy:\n"),c=deploy.indexOf("\n  cleanup-deployment-artifact:\n");
+  assert.ok(b>=0&&d>b&&c>d);
+  const build=deploy.slice(b,d),protectedJob=deploy.slice(d,c),cleanup=deploy.slice(c);
+  // Exactly one literal job condition in each held job, never a variable,
+  // workflow input, environment approval, success result, or rerun escape.
+  for(const held of [protectedJob,cleanup]){
+    assert.deepEqual(held.match(/^    if:.*$/gm),["    if: ${{ false }}"]);
+  }
+  assert.match(build,/^    if: github\.repository == 'FRIENDLY-FIRE-Games\/Phara' && github\.ref == 'refs\/heads\/main'$/m);
+  assert.deepEqual(deploy.slice(deploy.indexOf("\njobs:\n")).match(/^  [\w-]+:$/gm),["  build:","  deploy:","  cleanup-deployment-artifact:"]);
+  assert.deepEqual(build.match(/retention-days: \d+/g),["retention-days: 3","retention-days: 3"]);
   assert.match(cleanup,/\.workflow_run\.head_sha == \$sha/);
+  assert.match(cleanup,/\.digest == \$digest/);
   assert.match(cleanup,/gh api --method DELETE/);
+  assert.match(cleanup,/needs\.build\.outputs\.artifact_id/);
+  assert.match(cleanup,/actions: write/);
+});
+
+test("transitional main build preserves exact official image and receipt artifacts without credentials",()=>{
+  const deploy=readFileSync(path.join(root,".github/workflows/deploy-vps.yml"),"utf8").replace(/\r\n/g,"\n");
+  const build=deploy.slice(deploy.indexOf("\n  build:\n"),deploy.indexOf("\n  deploy:\n"));
+  const receipt=build.slice(build.indexOf("      - id: maintenance-receipt\n"),build.indexOf("      - id: maintenance-receipt-upload\n"));
+  assert.ok(receipt.length>0);
+  assert.doesNotMatch(build,/environment:|secrets\.|VPS_SSH_KEY|actions: write|gh api --method DELETE/);
+  assert.match(receipt,/steps\.upload\.outputs\.artifact-id/);
+  assert.match(receipt,/steps\.upload\.outputs\.artifact-digest/);
+  assert.match(receipt,/git\/ref\/heads\/main/);
+  assert.match(receipt,/\.workflow_run\.head_sha == \$sha/);
+  assert.match(receipt,/\.workflow_run\.head_branch == "main"/);
+  assert.match(receipt,/\.digest == \$digest/);
+  assert.match(receipt,/\.workflow_run\.id == \$run/);
+  assert.match(receipt,/APP_SHA  \$RUNNER_TEMP\/phara-image\.tar\.gz/);
+  assert.match(receipt,/BACKUP_SHA  \$RUNNER_TEMP\/phara-backup-image\.tar\.gz/);
+  assert.match(receipt,/verify-deploy-images\.py derive/);
+  assert.match(receipt,/sha256sum "\$RUNNER_TEMP\/phara-deploy-identities\.json"/);
+  assert.match(receipt,/BUILD ONLY/);
+  assert.match(build,/name: phara-maintenance-receipt-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(build,/path: \$\{\{ runner\.temp \}\}\/phara-deploy-identities\.json/);
 });
