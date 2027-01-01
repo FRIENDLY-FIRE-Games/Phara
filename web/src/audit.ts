@@ -35,6 +35,7 @@ export const actions: Record<string, string> = {
   "service.create": "Создание служебной записи",
   "service.credential.issue": "Выпуск служебного токена",
   "service.credential.revoke": "Отзыв служебного токена",
+  "settings.password-minimum": "Настройка минимальной длины пароля",
   "settings.remember-me": "Настройка срока сохранения входа",
   "registration.domains": "Настройка доменов регистрации",
   "team.create": "Создание команды",

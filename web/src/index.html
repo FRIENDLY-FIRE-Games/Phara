@@ -56,9 +56,10 @@
               <button type="button" data-back-from-recovery>Вернуться ко входу</button>
             </form>
             <form id="password-recovery" hidden>
+              <p class="muted" data-password-policy-hint></p>
               <h2>Новый пароль</h2>
-              <label>Пароль <input name="password" type="password" autocomplete="new-password" minlength="15" maxlength="1024" required></label>
-              <label>Повторите пароль <input name="confirmation" type="password" autocomplete="new-password" minlength="15" maxlength="1024" required></label>
+              <label>Пароль <input name="password" type="password" autocomplete="new-password" maxlength="1024" required></label>
+              <label>Повторите пароль <input name="confirmation" type="password" autocomplete="new-password" maxlength="1024" required></label>
               <button type="submit">Сохранить пароль</button>
               <button type="button" data-back-from-recovery>Вернуться ко входу</button>
             </form>
@@ -76,7 +77,8 @@
             <form id="activation" hidden>
               <h2 id="activation-title">Активация аккаунта</h2>
               <p id="activation-email"></p>
-              <label>Новый пароль <input name="password" type="password" autocomplete="new-password" minlength="15" maxlength="1024" required></label>
+              <p class="muted" data-password-policy-hint></p>
+              <label>Новый пароль <input name="password" type="password" autocomplete="new-password" maxlength="1024" required></label>
               <div id="activation-totp" hidden>
                 <p>Добавьте в аутентификатор учётную запись Phara. Выберите код по времени и введите ключ вручную.</p>
                 <p><code id="secret"></code></p>
@@ -922,6 +924,14 @@
                       <label>Срок «Запомнить меня» (дней) <input name="rememberDays" type="number" min="1" max="365" step="1" required></label>
                       <p class="muted">Для новых входов с отмеченной галочкой. Обычный вход действует 12 часов.</p>
                       <button type="submit" disabled>Сохранить срок</button>
+                    </form>
+                    <form id="password-policy-settings">
+                      <h2>Требования к паролю</h2>
+                      <label>Минимальная длина пароля <input name="minimumLength" type="number" min="8" max="256" step="1" required disabled aria-describedby="password-policy-description password-policy-warning"></label>
+                      <p id="password-policy-description" class="muted">От 8 до 256 символов. Применяется при создании и изменении пароля. Действующие пароли остаются действительными.</p>
+                      <p id="password-policy-warning" role="status" hidden>Пароли короче 15 символов менее надёжны. Рекомендуем не уменьшать значение без необходимости.</p>
+                      <p id="password-policy-status" class="muted" role="status"></p>
+                      <button type="submit" disabled>Сохранить требования</button>
                     </form>
                     </section>
                     <section class="surface console-panel" id="console-domains" data-console-panel="domains" aria-labelledby="console-domains-title" hidden>
