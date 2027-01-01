@@ -44,7 +44,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs clients/release/native-rehearsal-policy.test.cjs clients/release/mirror-assets.test.cjs clients/desktop/fixture-windows-trust.test.cjs && bash clients/release/publish.test.sh && python3 -B clients/release/test-native-publish-provenance.py
+      - run: node --test clients/release/manifest.test.cjs clients/release/retention.test.cjs clients/release/android-signing-policy.test.cjs clients/release/change-gate.test.cjs clients/release/deployment-gate.test.cjs clients/release/native-only-release-review.test.cjs clients/release/native-rehearsal-policy.test.cjs clients/release/mirror-assets.test.cjs clients/desktop/fixture-windows-trust.test.cjs && bash clients/release/publish.test.sh && python3 -B clients/release/test-native-publish-provenance.py
   prepare:
     if: >-
       github.repository == 'FRIENDLY-FIRE-Games/Phara' && (
@@ -76,6 +76,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          DEPLOY_RUN_ID: ${{ github.event.workflow_run.id || '' }}
           PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
           BUNDLED_UI: ${{ vars.PHARA_BUNDLED_UI_RELEASE || '0' }}
           REHEARSAL: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal == true }}
@@ -89,8 +90,7 @@ jobs:
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
           if [[ "$REHEARSAL" != true ]]; then
             test -n "$PHARA_RELEASE_PUBLIC_KEY" || { echo "Configure PHARA_RELEASE_PUBLIC_KEY before publishing." >&2; exit 1; }
-            deployed=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-vps.yml/runs" -f head_sha="$RELEASE_SHA" -f branch=main -f status=success --jq '.workflow_runs | length')
-            test "$deployed" -ge 1 || { echo "The website commit must have deployed successfully." >&2; exit 1; }
+            node clients/release/deployment-gate.cjs
           fi
           build=$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
           test "$GITHUB_RUN_ATTEMPT" -lt 100
@@ -629,6 +629,7 @@ jobs:
       - name: Sign release manifest and publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          DEPLOY_RUN_ID: ${{ github.event.workflow_run.id || '' }}
           PHARA_RELEASE_SIGNING_KEY: ${{ secrets.PHARA_RELEASE_SIGNING_KEY }}
           PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
           PHARA_BUNDLED_UI_RELEASE: ${{ needs.prepare.outputs.bundled_ui }}
@@ -637,6 +638,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$RELEASE_SHA" || { echo "Release SHA is no longer current main." >&2; exit 1; }
+          node clients/release/deployment-gate.cjs
           tag="v$PHARA_VERSION"
           # Only the owner can create release tags; CI must never create or move them.
           gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" | jq -e --arg sha "$RELEASE_SHA" '.object.type == "commit" and .object.sha == $sha' >/dev/null
