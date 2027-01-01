@@ -1,0 +1,49 @@
+name: Exact isolated operator ingress hold packet proof
+on:
+  push:
+    branches:
+      - dev-check/operator-hold-netns-73-13
+permissions:
+  contents: read
+jobs:
+  hold:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact reviewed source and hosted-only boundary
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_ACTIONS" = true
+          test ! -e /opt/phara
+          test -z "${DOCKER_HOST:-}" && test -z "${DOCKER_CONTEXT:-}" && test -z "${SSH_AUTH_SOCK:-}"
+          product=f8f6217092ce04eb2537bf9ae64ae7c511839dd0522d4c43156b015ed9a3278b
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = 0f2b38158844ac8d9001e441a675da314c6f70151ff900469a10758c9d090259
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/paired-operator-hold-netns-review.yml
+          test -z "$(git status --porcelain --untracked-files=all)"
+          printf '%s\n' '0b01c58de0ebb6b52fa78c137e8ef095dc3c2d0e301fcbec557bbf58b30abed7  deploy/schema-guards/paired-73-13-operator-hold-review.py' 'e484c7b84f7a386d88345be828b85d81aee82bdac34b958f99c6903a471a06a7  deploy/schema-guards/test-paired-73-13-operator-hold-review.py' '2c83927a3f59bbe4b9b62ac582cdadaffc1c06037a0913abd572c12241e20b93  deploy/schema-guards/test-paired-73-13-operator-hold-netns.py' | sha256sum --strict -c
+      - name: Four exact pure guard tests (no skip)
+        run: |
+          set -euo pipefail
+          python3 -IB deploy/schema-guards/test-paired-73-13-operator-hold-review.py 2>&1 | tee "$RUNNER_TEMP/phara-hold-pure.log"
+          grep -Fx 'Ran 4 tests in '"$(sed -n 's/^Ran 4 tests in //p' "$RUNNER_TEMP/phara-hold-pure.log")" "$RUNNER_TEMP/phara-hold-pure.log"
+          grep -Fx 'OK' "$RUNNER_TEMP/phara-hold-pure.log"
+          ! grep -qi 'skip' "$RUNNER_TEMP/phara-hold-pure.log"
+      - name: Actual isolated pre-DNAT TCP UDP hold with partial refusal and exact native rule identity
+        run: |
+          set -euo pipefail
+          if ! test -x /usr/sbin/nft; then
+            sudo -n apt-get update
+            sudo -n apt-get install -y --no-install-recommends nftables
+          fi
+          test -x /usr/sbin/nft && test -x /usr/sbin/ip && test -x /usr/bin/unshare && test -x /usr/bin/nsenter
+          export PHARA_HOLD_HOST_NETNS=$(readlink /proc/self/ns/net)
+          export PHARA_HOLD_NETNS_FIXTURE=1
+          sudo -n --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,PHARA_HOLD_HOST_NETNS,PHARA_HOLD_NETNS_FIXTURE /usr/bin/unshare --net -- /usr/bin/python3 -IB "$GITHUB_WORKSPACE/deploy/schema-guards/test-paired-73-13-operator-hold-netns.py" | tee "$RUNNER_TEMP/phara-hold-packet.log"
+          grep -Fx 'PASS isolated actual pre-DNAT TCP7881/UDP7882 hold, TCP7880 unchanged, exact native rule identity, partial-target refusal and scoped deletion' "$RUNNER_TEMP/phara-hold-packet.log"
