@@ -96,3 +96,21 @@ test("shared cache settings show specific message-history wording and only invok
  available=false;get("refresh").onclick();assert.equal(get("clear").disabled,true);
  settings.clear();assert.equal(get("actions").hidden,true);assert.equal(get("count").textContent,"");
 });
+
+
+test("same-page replacement prevents late response from overwriting newer confirmed history",async()=>{
+ const f=fixture();await f.api.session();const slow=deferred();f.answers.push(slow.promise,response(page(channel,2,"newer"),tag(2)));
+ const previous=f.api.history(channel),rejected=assert.rejects(previous,e=>e.name==="AbortError");await tick();
+ assert.equal((await f.api.history(channel)).messages[0].plainText,"newer");slow.resolve(response(page(channel,1,"older"),tag(1)));await rejected;
+ f.answers.push(response(undefined,tag(2),304));assert.equal((await f.api.history(channel)).messages[0].plainText,"newer");
+ assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),tag(2));
+});
+test("channel authority changes retire all old pages and flights, but same-authority pages are independent",async()=>{
+ const f=fixture();await f.api.session();f.answers.push(response(page(),tag(1)));await f.api.history(channel,10);
+ const a=deferred(),b=deferred();f.answers.push(a.promise,b.promise);const older=f.api.history(channel,20),latest=f.api.history(channel);
+ a.resolve(response(page(channel,1),tag(2)));b.resolve(response(page(channel,2),tag(3)));await Promise.all([older,latest]);
+ const stale=deferred(),revised={...channel,version:2};f.answers.push(stale.promise,response(page(revised,3),tag(4)));const old=f.api.history(channel,20),rejected=assert.rejects(old,e=>e.name==="AbortError");await tick();
+ await f.api.history(revised);stale.resolve(response(page(channel,2),tag(5)));await rejected;
+ f.answers.push(response(page(revised,1),tag(6)));await f.api.history(revised,10);assert.equal(f.calls.at(-1).init.headers.get("If-None-Match"),null);
+ f.answers.push(response(undefined,tag(4),304));assert.equal((await f.api.history(revised)).messages[0].messageSeq,3);
+});

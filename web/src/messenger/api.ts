@@ -9,7 +9,7 @@ export type ChannelInput = Pick<Channel,"kind"|"visibility"|"name"|"description"
 export type ChannelEdit = Pick<Channel,"version"|"name"|"description"|"emoji">;
 // The gateway owns capability injection. Never forward a bearer or arbitrary route.
 export class MessengerAPI {
-  private bound?:Session;private bindingGeneration=0;private readonly historyFlights=new Set<{channel:Channel;invalidated:boolean}>();
+  private bound?:Session;private bindingGeneration=0;private readonly historyFlights=new Set<{channel:Channel;key:string;invalidated:boolean}>();
   private listGeneration=0;private listMemory?:{tag:string;raw:string};
   private historyMemory=new Map<string,{channel:Channel;tag:string;raw:string}>();
   private static readonly historyTag=/^"phara-history-v1-[a-f0-9]{64}"$/;
@@ -27,7 +27,12 @@ export class MessengerAPI {
   async history(channel:Channel,before?:number,signal?:AbortSignal):Promise<HistoryPage>{
     const bound=this.bound;if(!bound)throw new MessengerError(401,"messenger-session");
     if(!UUID.test(channel.id)||!channel.member||!validChannelAuthority(channel)||before!==undefined&&!sequence(before,1))throw Error("invalid-history-request");
-    const binding=this.bindingGeneration,flight={channel:{...channel,peer:channel.peer?{...channel.peer}:undefined},invalidated:false},key=flight.channel.id+":"+(before??0),entry=this.historyMemory.get(key);
+    const binding=this.bindingGeneration,key=channel.id+":"+(before??0),flight={channel:{...channel,peer:channel.peer?{...channel.peer}:undefined},key,invalidated:false};
+    // A newer identical request wins over an older delayed response. Different pages
+    // remain independent, unless the observed channel authority has changed.
+    for(const previous of this.historyFlights)if(previous.channel.id===channel.id&&(previous.key===key||!sameChannelAuthority(previous.channel,flight.channel))){previous.invalidated=true;this.historyFlights.delete(previous);}
+    for(const [oldKey,value] of this.historyMemory)if(value.channel.id===channel.id&&!sameChannelAuthority(value.channel,flight.channel))this.historyMemory.delete(oldKey);
+    const entry=this.historyMemory.get(key);
     const cached=entry&&sameChannelAuthority(flight.channel,entry.channel)?entry:undefined;
     if(entry&&!cached)this.historyMemory.delete(key);
     const route=base+`/channels/${flight.channel.id}/messages?${before===undefined?"":`before=${before}&`}limit=50`;
