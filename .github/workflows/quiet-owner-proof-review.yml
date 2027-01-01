@@ -14,11 +14,14 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           persist-credentials: false
+          fetch-depth: 3
       - name: Verify the exact review product tree
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 69fb6dcb93e2f9c301dd1d0cbb39d6b25bf2ba078c07292c733a7799c495497f
-          test "$(git rev-parse HEAD^^{tree})" = 279a904ebd14392049fcee4bc5e633f80a55fe953080a402dc13da9e6f3d83d9
+          product=69fb6dcb93e2f9c301dd1d0cbb39d6b25bf2ba078c07292c733a7799c495497f
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = 279a904ebd14392049fcee4bc5e633f80a55fe953080a402dc13da9e6f3d83d9
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/quiet-owner-proof-review.yml
       - name: Focused proof and ordinary-off tests (synthetic only)
         run: |
           set -euo pipefail
