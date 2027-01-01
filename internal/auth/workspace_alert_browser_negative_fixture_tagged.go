@@ -140,7 +140,7 @@ func(f WorkspaceAlertBrowserFixture) ServeNegative(ctx context.Context,seed quie
 	waitSlot:=func(armed bool)error{
 		tick:=time.NewTicker(5*time.Millisecond);defer tick.Stop()
 		for{
-			b:=s.workspaceAlertReviewBroker;b.mu.Lock();slot:=b.slots[f.recipient];ok:=slot!=nil&&slot.armed;if !armed{ok=slot==nil};b.mu.Unlock()
+			b:=s.workspaceAlertReviewBroker;b.mu.Lock();slot:=b.slots[f.recipient];ok:=slot!=nil&&slot.armed&&slot.taking;if !armed{ok=slot==nil};b.mu.Unlock()
 			if ok{return nil};select{case<-ctx.Done():return ctx.Err();case<-tick.C:}
 		}
 	}
@@ -154,11 +154,15 @@ func(f WorkspaceAlertBrowserFixture) ServeNegative(ctx context.Context,seed quie
 		binding:=seed.Binding;var allowed bool
 		if e=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{p,e:=lockProspectivePolicyCurrent(ctx,tx,binding.Scope,binding.Incarnation,binding.DeliveryEpoch,f.recipient);if e!=nil{return e};allowed,e=p.permitsOptional(p.ObservedAt.Add(500*time.Millisecond));return e});e!=nil||allowed!=(phase!="dnd"&&phase!="quiet"){return fmt.Errorf("%s actual policy decision %t %v",phase,allowed,e)}
 		count:=new(workspaceNegativeCounters);counters.Store(count);state.Store(workspaceNegativeState{Phase:phase})
+		fmt.Printf("NEGATIVE_SERVER_STAGE %s policy verified; waiting for admitted taking slot\n",phase)
 		if e=waitSlot(true);e!=nil{return e}
+		fmt.Printf("NEGATIVE_SERVER_STAGE %s recipient slot armed and taking\n",phase)
 		idempotency:="alert-neg-"+phase
 		data,e:=json.Marshal(taskCommentInput{Body:"Alert fixture "+phase,RequestID:idempotency,MentionIDs:[]int64{f.recipient}});if e!=nil{return e}
 		if e=httpRequest(ctx,http.MethodPost,fmt.Sprintf("/api/spaces/%d/tasks/%d/comments",f.space,f.task),string(data),f.authorToken,f.author);e!=nil{return e}
+		fmt.Printf("NEGATIVE_SERVER_STAGE %s actual comment committed\n",phase)
 		if e=waitSlot(false);e!=nil{return e}
+		fmt.Printf("NEGATIVE_SERVER_STAGE %s socket slot released\n",phase)
 		var id int64;var created time.Time;var unread bool
 		if e=db.QueryRow(ctx,`SELECT n.id,n.created_at,n.read_at IS NULL FROM phara_task_notifications n JOIN phara_task_comments t ON t.id=n.comment_id WHERE n.account_id=$1 AND n.task_id=$2 AND t.request_id=$3`,f.recipient,f.task,idempotency).Scan(&id,&created,&unread);e!=nil{return e}
 		if unread!=(phase!="read"){return fmt.Errorf("%s unexpected inbox read state",phase)}

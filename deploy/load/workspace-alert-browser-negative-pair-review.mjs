@@ -81,14 +81,28 @@ try{
   window.negativeCounts=()=>({sent,lateAttempts,dom:document.querySelectorAll("[data-workspace-alert-dispatch]").length,text:document.querySelector("#host").textContent});
   window.negativeFinish=async(next)=>(await fetch("/fixture/finished",{method:"POST",headers:{"X-Phara-Fixture-Control":control,"X-Phara-Fixture-Phase":next},cache:"no-store"})).status;
  });
+ // Playwright waitForFunction predicates must be synchronous: an async
+ // predicate returns a truthy Promise before the server state is done.
+ // Await the actual response in Node and inspect exact phase and boolean.
+ async function waitPhase(phase,done){
+  const deadline=Date.now()+10000;let last;
+  while(Date.now()<deadline){
+   last=await page.evaluate(()=>window.negativeState());
+   if(last?.phase===phase&&last.done===done)return;
+   await new Promise(resolve=>setTimeout(resolve,25));
+  }
+  throw Error("NEGATIVE_BROWSER_STATE_TIMEOUT "+phase+" done="+done+" last="+JSON.stringify(last));
+ }
  for(const phase of ["dnd","quiet","read","revoke","replay","expired","session"]){
-  await page.waitForFunction(async p=>{const s=await window.negativeState();return s.phase===p&&!s.done;},phase,{timeout:10000});
+  await waitPhase(phase,false);
+  console.log("NEGATIVE_BROWSER_STAGE "+phase+" ready");
   await page.evaluate(p=>window.negativeStart(p),phase);
   if(phase==="replay"||phase==="expired"){
    await page.locator("[data-workspace-alert-dispatch]").waitFor({state:"visible",timeout:6000});
    assert.equal(await page.locator("[data-workspace-alert-dispatch]").innerText(),"Новое уведомление в задачах");
   }
-  await page.waitForFunction(async p=>{const s=await window.negativeState();return s.phase===p&&s.done;},phase,{timeout:10000});
+  await waitPhase(phase,true);
+  console.log("NEGATIVE_BROWSER_STAGE "+phase+" verified");
   if(phase==="expired")await page.waitForFunction(()=>window.negativeCounts().lateAttempts===1,undefined,{timeout:3000});
   const counts=await page.evaluate(()=>window.negativeCounts());
   if(phase==="replay")assert.deepEqual(counts,{sent:2,lateAttempts:0,dom:1,text:"Новое уведомление в задачах"});
