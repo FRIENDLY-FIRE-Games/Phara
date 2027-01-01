@@ -51,7 +51,7 @@ func(b *workspaceAlertBrokerReview) arm(s *workspaceAlertSlotReview,r quietdeliv
 }
 func(b *workspaceAlertBrokerReview) offer(event workspaceAlertSourceReview)bool{
 	// Never wait for broker contention on the ordinary HTTP commit path.
-	if b==nil||event.Source!="task"||event.AccountID<=0||event.NotificationID<=0||event.CreatedAt.IsZero()||!b.mu.TryLock(){return false}
+	if b==nil||!validWorkspaceAlertSourceReview(event)||!b.mu.TryLock(){return false}
 	defer b.mu.Unlock()
 	now:=time.Now()
 	s:=b.slots[event.AccountID]

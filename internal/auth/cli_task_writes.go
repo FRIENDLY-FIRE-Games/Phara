@@ -28,6 +28,8 @@ func requireCLITaskEditor(ctx context.Context, tx pgx.Tx, accountID, spaceID int
 
 func (s *Service) cliTaskCreate(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	alertBroker := s.workspaceAlertReviewBroker
+	ctx, alertSources := collectWorkspaceAlertSourcesReview(ctx, alertBroker != nil)
 	status := http.StatusCreated
 	var result cliTaskMutationResult
 	err := s.withCLI(r, func(tx pgx.Tx, accountID int64) error {
@@ -88,6 +90,7 @@ func (s *Service) cliTaskCreate(w http.ResponseWriter, r *http.Request) {
 			actor: accountID, space: spaceID, object: result.ID, kind: "task", action: "task.create", origin: "cli",
 		})
 	})
+	publishWorkspaceAlertSourcesToBrokerReview(err, alertSources, alertBroker)
 	respondCLITaskMutation(w, status, result, err)
 }
 
@@ -101,6 +104,8 @@ type cliTaskMutationResult struct {
 
 func (s *Service) cliTaskUpdate(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	alertBroker := s.workspaceAlertReviewBroker
+	ctx, alertSources := collectWorkspaceAlertSourcesReview(ctx, alertBroker != nil)
 	var result cliTaskMutationResult
 	err := s.withCLI(r, func(tx pgx.Tx, accountID int64) error {
 		id, err := positiveID(r.PathValue("task"))
@@ -195,6 +200,7 @@ func (s *Service) cliTaskUpdate(w http.ResponseWriter, r *http.Request) {
 			actor: accountID, space: spaceID, object: id, related: relationID, kind: "task", action: action, origin: "cli",
 		})
 	})
+	publishWorkspaceAlertSourcesToBrokerReview(err, alertSources, alertBroker)
 	respondCLITaskMutation(w, http.StatusOK, result, err)
 }
 

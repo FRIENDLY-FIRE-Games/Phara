@@ -486,12 +486,15 @@ func (s *Service) createTask(w http.ResponseWriter, r *http.Request, accountID, 
 		return
 	}
 	ctx := r.Context()
+	alertBroker := s.workspaceAlertReviewBroker
+	ctx, alertSources := collectWorkspaceAlertSourcesReview(ctx, alertBroker != nil)
 	var card taskCard
 	err := s.withLibraryRole(ctx, accountID, spaceID, true, func(tx pgx.Tx, _ string) error {
 		var err error
 		card, err = s.createTaskRecord(ctx, tx, accountID, spaceID, input)
 		return err
 	})
+	publishWorkspaceAlertSourcesToBrokerReview(err, alertSources, alertBroker)
 	if err != nil {
 		taskError(w, err)
 		return
@@ -744,12 +747,15 @@ func (s *Service) editTask(w http.ResponseWriter, r *http.Request, accountID, sp
 		return
 	}
 	ctx := r.Context()
+	alertBroker := s.workspaceAlertReviewBroker
+	ctx, alertSources := collectWorkspaceAlertSourcesReview(ctx, alertBroker != nil)
 	var card taskCard
 	err = s.withLibraryRole(ctx, accountID, spaceID, true, func(tx pgx.Tx, _ string) error {
 		var err error
 		card, err = s.updateTaskRecord(ctx, tx, accountID, spaceID, id, input)
 		return err
 	})
+	publishWorkspaceAlertSourcesToBrokerReview(err, alertSources, alertBroker)
 	if err != nil {
 		taskError(w, err)
 		return

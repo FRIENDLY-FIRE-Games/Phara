@@ -315,6 +315,8 @@ func (s *Service) publishDocument(w http.ResponseWriter, r *http.Request, accoun
 		return
 	}
 	ctx := r.Context()
+	alertBroker := s.workspaceAlertReviewBroker
+	ctx, alertSources := collectWorkspaceAlertSourcesReview(ctx, alertBroker != nil)
 	var result documentDetail
 	var review *publicationReview
 	err = s.withLibraryRole(ctx, accountID, spaceID, true, func(tx pgx.Tx, _ string) error {
@@ -335,6 +337,7 @@ func (s *Service) publishDocument(w http.ResponseWriter, r *http.Request, accoun
 		}
 		return auditDocument(ctx, tx, s.now(), accountID, spaceID, id, "document.publish", "web")
 	})
+	publishWorkspaceAlertSourcesToBrokerReview(err, alertSources, alertBroker)
 	if err != nil {
 		if errors.Is(err, errPublishConflict) && review != nil {
 			respond(w, http.StatusConflict, review)
