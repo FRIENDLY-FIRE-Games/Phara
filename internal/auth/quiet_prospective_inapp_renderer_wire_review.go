@@ -24,8 +24,9 @@ func (s *Service) reserveWorkspaceAlertEnvelopeReview(ctx context.Context, c pro
 	if err != nil {
 		return workspaceAlertReviewEnvelope{}, quietdelivery.ProspectiveInAppReceiver{}, err
 	}
-	return workspaceAlertReviewEnvelope{
-		Permit: base64.StdEncoding.EncodeToString(raw),
-		Signature: base64.StdEncoding.EncodeToString(sig),
-	}, receiver, nil
+	return workspaceAlertEnvelopeReview(raw,sig), receiver, nil
+}
+
+func workspaceAlertEnvelopeReview(raw,sig []byte)workspaceAlertReviewEnvelope{
+	return workspaceAlertReviewEnvelope{Permit:base64.StdEncoding.EncodeToString(raw),Signature:base64.StdEncoding.EncodeToString(sig)}
 }
