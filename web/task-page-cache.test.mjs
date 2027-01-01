@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {build} from "esbuild";
 const compiled=await build({entryPoints:["src/task-page-cache.ts"],bundle:true,format:"esm",platform:"node",write:false});
-const {createTaskPageCache,taskPageRoute,createFolderPageCache,folderPageRoute,createDocumentPageCache,documentPageRoute}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+const {createTaskPageCache,taskPageRoute,createFolderPageCache,folderPageRoute,createDocumentPageCache,createEditableDocumentPageCache,documentPageRoute}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
 const route="/api/spaces/1/tasks?board=1", other="/api/spaces/2/tasks?board=1", filter=route+"&query=x";
 const tag='"phara-task-page-v1-'+"a".repeat(64)+'"', newer='"phara-task-page-v1-'+"b".repeat(64)+'"';
 const data=()=>({role:"reader",tasks:[{id:1,title:"fixture"}]});
@@ -63,4 +63,16 @@ test("published manual reader detail only, exact document/version and current au
  await c.read("scope",other,take,receive(undefined));await c.read("scope",other,take,receive(undefined)); // mismatched id not retained
  await c.read("scope",path,take,receive(dtag,dnew,{...value(),version:2}));assert.equal((await c.read("scope",path,take,e=>Promise.resolve(e.notModified(dnew)))).version,2);
  c.forgetSpace("1");await c.read("scope",path,take,receive(undefined));await c.read("other-scope",path,take,receive(undefined));
+});
+
+test("detached editor memory only accepts exact server-saved own manual draft, not conflicting or mounted edits",async()=>{
+ const c=createEditableDocumentPageCache(),path="/api/spaces/1/documents/4",etag='"phara-editable-document-page-v1-'+"a".repeat(64)+'"',newer='"phara-editable-document-page-v1-'+"b".repeat(64)+'"';
+ const value=()=>({id:4,version:1,generation:1,folderId:null,mode:"manual",canEdit:true,published:{title:"Published",body:{type:"doc",content:[]}},draft:{title:"Own saved draft",body:{type:"doc",content:[]},baseVersion:1,revision:2}});
+ const receive=(expect,tagValue=etag,data=value())=>e=>{assert.equal(e.kind,"editableDocument");assert.equal(e.tag,expect);e.full(tagValue,data);return Promise.resolve(data);};
+ for(const invalid of [{...value(),canEdit:false},{...value(),mode:"collaborative"},{...value(),retainedDrafts:[1]},{...value(),draft:{...value().draft,baseVersion:0}},{...value(),draft:{...value().draft,revision:0}},{...value(),draft:{...value().draft,authorId:3}},{...value(),published:null},{...value(),id:5}])await c.read("actor1",path,take,receive(undefined,etag,invalid));
+ let page=await c.read("actor1",path,take,receive(undefined));page.draft.title="unsaved editor mutation";
+ let release;let done=false;const held=new Promise(r=>release=r);const waiting=c.read("actor1",path,take,async e=>{await held;return e.notModified(etag);}).then(v=>{done=true;return v;});await Promise.resolve();assert.equal(done,false);release();assert.equal((await waiting).draft.title,"Own saved draft");
+ await c.read("actor1",path,take,receive(etag,newer,{...value(),draft:{...value().draft,revision:3}}));assert.equal((await c.read("actor1",path,take,e=>Promise.resolve(e.notModified(newer)))).draft.revision,3);
+ c.prune(new Set());await c.read("actor1",path,take,receive(undefined));await c.read("actor2",path,take,receive(undefined));c.forgetSpace("1");
+ const unpublished={...value(),version:0,published:null,draft:{...value().draft,baseVersion:0}};await c.read("actor2",path,take,receive(undefined,etag,unpublished));assert.equal((await c.read("actor2",path,take,e=>Promise.resolve(e.notModified(etag)))).version,0);
 });

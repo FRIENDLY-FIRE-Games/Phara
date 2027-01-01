@@ -128,7 +128,7 @@ export class Library {
     private readonly showTask: (id: number) => void,
     private readonly tasksEnabled: () => boolean,
     private readonly readFolderPage: <T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal),
-    private readonly readDocumentPage: <T>(route:string,signal?:AbortSignal)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal),
+    private readonly readDocumentPage: <T>(route:string,signal?:AbortSignal,editable?:boolean)=>Promise<T> = (route,signal)=>api(route,undefined,"GET",signal),
   ) {
     this.history = new DocumentHistory(api,
       () => {
@@ -466,7 +466,10 @@ export class Library {
     try {
       if (!current() || !scope || !await this.canLeave() || !current() || this.scope !== scope || navigation !== this.navigation) return;
       const path = `${this.path(scope.id)}/documents/${id}`;
-      const detailRequest = scope.writable?this.api<DocumentDetails>(path):this.readDocumentPage<DocumentDetails>(path);
+            // Editable snapshots are used only for a detached explicit selection;
+      // never for an existing editor (including a dirty or conflicting draft),
+      // mounted refresh, or the published-only mention navigation.
+      const detailRequest = scope.writable?(this.current||mention?this.api<DocumentDetails>(path):this.readDocumentPage<DocumentDetails>(path,undefined,true)):this.readDocumentPage<DocumentDetails>(path);
       const mentions = this.requestMentions(path);
       const detail = await detailRequest;
       if (!current() || scope !== this.scope || navigation !== this.navigation || !await this.canLeave()) return;

@@ -53,6 +53,20 @@ class TestContract(unittest.TestCase):
             lambda b:b["services"]["postgres"]["volumes"][0].update(source="foreign"),
             lambda b:b["services"]["messenger"]["environment"].update(PHARA_PRESENCE_MEMBERS_ENABLED="0"),
         ):deny(f)
+    def test_implicit_default_app_attachment_rendering(self):
+        for on in (False,True):
+            a,b=pair(on)
+            b["services"]["app"]["networks"]["default"]={}
+            c.guard(a,b,SUB,IP,INC,on)
+            self.assertEqual(b["services"]["app"]["networks"]["default"],{})
+        for change in (None,{"aliases":["new-alias"]},{"ipv4_address":"172.20.0.99"}):
+            a,b=pair(True)
+            if change is None:del b["services"]["app"]["networks"]["default"]
+            else:b["services"]["app"]["networks"]["default"]=change
+            with self.assertRaises(c.Refused):c.guard(a,b,SUB,IP,INC,True)
+        a,b=pair(True)
+        b["services"]["messenger"]["networks"]["messenger-control"]={}
+        with self.assertRaises(c.Refused):c.guard(a,b,SUB,IP,INC,True)
     def test_bad_address_and_explicit_overlap(self):
         a,b=pair(True)
         for ip in ("0.0.0.0","172.29.244.1","172.29.244.7","172.29.245.2"):

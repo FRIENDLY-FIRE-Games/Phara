@@ -34,9 +34,18 @@ try{
  let taskPage=page.waitForResponse(taskPageResponse);await page.locator("#task-refresh").click();const exactPage=await taskPage;
  const validator=(await exactPage.allHeaders()).etag;assert.match(validator,/^"phara-task-page-v1-[0-9a-f]{64}"$/);
  await page.waitForFunction(()=>!document.querySelector("#task-refresh").disabled);
- taskPage=page.waitForResponse(r=>taskPageResponse(r)&&r.status()===304&&r.request().headers()["if-none-match"]===validator);
+ // Observe the actual next scoped task response before asserting its exact
+ // 304 instead of waiting only for a success predicate (which hides misses).
+ taskPage=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/spaces/1/tasks");
  await page.locator("#task-refresh").click();const matched=await taskPage;
- assert.equal((await matched.allHeaders()).etag,validator);assert.equal((await matched.allHeaders())["cache-control"],"no-store");
+ const matchedHeaders=await matched.allHeaders(),requestHeaders=matched.request().headers();
+ const sameQuery=new URL(matched.url()).search===new URL(exactPage.url()).search;
+ console.log(`task-page conditional observation first=${exactPage.status()} next=${matched.status()} sameQuery=${sameQuery} optIn=${requestHeaders["x-phara-task-page-cache"]==="1"} sentValidator=${Boolean(requestHeaders["if-none-match"])} sameRequestTag=${requestHeaders["if-none-match"]===validator} sameResponseTag=${matchedHeaders.etag===validator}`);
+ assert.equal(sameQuery,true,"manual task refresh changed query");
+ assert.equal(requestHeaders["x-phara-task-page-cache"],"1","manual task refresh omitted opt-in");
+ assert.equal(requestHeaders["if-none-match"],validator,"manual task refresh did not send exact live validator");
+ assert.equal(matched.status(),304,"manual task refresh did not return exact authorized 304");
+ assert.equal(matchedHeaders.etag,validator);assert.equal(matchedHeaders["cache-control"],"no-store");
  await page.waitForFunction(()=>!document.querySelector("#task-refresh").disabled);
  assert.equal(await page.locator("#task-board [data-task-id]").first().isVisible(),true);
  console.log("PASS actual scoped task list conditional validator/no-store, retained view");

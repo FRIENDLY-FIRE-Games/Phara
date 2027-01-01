@@ -78,6 +78,13 @@ def _guard(before, after, subnet, address, incarnation, enabled):
         need(NETWORK not in x["networks"] and NETWORK in y["networks"])
         v=y["networks"].pop(NETWORK)
         need(v==extra_network or side=="messenger" and v=={})
+        # Compose renders an implicit default app network as null, but the
+        # explicit additive overlay renders the same optionless attachment as {}.
+        # Only normalize this exact representation; missing networks, aliases,
+        # addresses and all other service/network properties still fail closed.
+        if side=="app" and "default" in x["networks"] and "default" in y["networks"]:
+            if x["networks"]["default"] is None and y["networks"]["default"]=={}:
+                y["networks"]["default"]=None
         e=x["environment"];f=y["environment"]
         put_back(e,f,"PHARA_PRESENCE_CONTROL_INCARNATION",incarnation)
         if side=="app":

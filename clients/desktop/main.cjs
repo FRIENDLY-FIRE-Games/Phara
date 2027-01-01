@@ -1,5 +1,5 @@
 const TabWidth=require("./tab-width.js");
-const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol,shell,desktopCapturer,powerMonitor}=require("electron");
+const {app,BrowserWindow,WebContentsView,Menu,dialog,ipcMain,session,protocol,shell,desktopCapturer,powerMonitor,safeStorage}=require("electron");
 const fs=require("node:fs/promises");
 const path=require("node:path");
 const {spawn}=require("node:child_process");
@@ -10,12 +10,13 @@ const {SHELL_URL,verifyShell,verifyGuest,tabContext,validEmojiPNG}=require("./ip
 const {validateRelease,jsonResponse}=require("./release.cjs");
 const {downloadWithDelta,restoreInstallerCache,readSeedCatalog,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
 const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
+const {nativeTaskPageEnabled,preparePrivateTaskPageRoot,registerTaskPageRead}=require("./task-page-cache-native.cjs");
 const Dock=require("./dock-layout.cjs");
 const TabDrag=require("./native-tab-drag.cjs");
 const {createNativeTabOverlay}=require("./native-tab-overlay.cjs");
 const {UnreadBadges,badgeKey,serviceOf,fetchUnread}=require("./unread-badges.cjs");
 const NativeUI=require("./native-ui.cjs");
-let bundledUI=null;
+let bundledUI=null,taskPageControl=false;
 const {entryAllowed,verifyVoiceProof,createPermissionGate,permissionKind}=require("./voice-native.cjs");
 const {createDesktopCaptureBroker}=require("./voice-capture.cjs");
 
@@ -32,6 +33,8 @@ function activeServer(){return registry?.get(registry.state.activeServerId);}
 function activeModel(){const server=activeServer();return {server,tab:registry?.tab(server,server?.activeTabId)};}
 function activeEntry(){return entries.get(activeModel().tab?.id);}
 function epoch(server){return epochs.get(server.id)||0;}
+function cancelTaskPage(entry){if(taskPageControl)taskPageControl.cancel(entry);}
+function purgeTaskPage(server){return !taskPageControl||taskPageControl.purge(server);}
 function setError(error){errorCode=typeof error==="string"?error:cleanText(error?.message,150)||"operation-failed";notify();}
 function geometryFor(server){
   if(!server||!window||window.isDestroyed())return null;
@@ -143,7 +146,7 @@ function recheckRegistered(server){
   if(checkingRegistered.has(server.id))return;
   const pending=probeRegistered(server).then(()=>{if(registry.get(server.id)===server){hydrateVisible(server);layout();notify();}}).catch(error=>{
     if(registry.get(server.id)!==server)return;
-    for(const entry of entries.values())if(entry.server===server)revokeNativeVoice(entry);
+    for(const entry of entries.values())if(entry.server===server){cancelTaskPage(entry);revokeNativeVoice(entry);}
     if(updater?.server===server)updater.controller.abort(new Error("session-expired"));
     if(error.message==="server-unreachable")return;
     for(const entry of [...entries.values()])if(entry.server===server)destroyEntry(entry);
@@ -182,7 +185,7 @@ function setDrag(value,token,splitId,tabId,animateReturn=false){
   stopDrag(!value&&animateReturn);
   if(value){
     tabOverlay?.hide();
-    dragging=true;dragToken=token;const active=activeServer();dragScope={server:active,epoch:epoch(active),account:activeEntry()?.context?.accountId,signedIn:activeEntry()?.context?.signedIn};
+    cancelTaskPage();dragging=true;dragToken=token;const active=activeServer();dragScope={server:active,epoch:epoch(active),account:activeEntry()?.context?.accountId,signedIn:activeEntry()?.context?.signedIn};
     if(splitId){const server=activeServer();if(!geometryFor(server).splitters.some(item=>item.id===splitId)){stopDrag();throw new Error("unknown-split");}liveResize={server,splitId,layout:structuredClone(server.layout)};}
     else {const server=activeServer();if(!Dock.groupForTab(server.layout,tabId)){stopDrag();throw new Error("unknown-tab");}liveTab={server,tabId,layoutKey:JSON.stringify(server.layout),size:window.getContentSize(),claimed:false};tabOverlay=TabDrag.requireOverlay(tabOverlay,()=>process.platform==="win32"?createNativeTabOverlay({BrowserWindow,session,parent:window,root:__dirname,onFailure:()=>{if(liveTab)cancelDrag();}}):null,()=>stopDrag());}
     dragTimer=setTimeout(()=>{if(dragToken===token){stopDrag();layout();notify();}},60000);
@@ -195,6 +198,7 @@ async function clearRetired(record){
     try{await ses.clearStorageData();await ses.clearCache();ses.flushStorageData();await ses.cookies.flushStore();}
     finally{profiles.delete(key);}
   }
+  if(!purgeTaskPage(record))throw Error('profile-cleanup-failed');
   registry.cleaned(record.profileId);await persist();
 }
 function serverFor(id){const server=registry.get(id);if(!server)throw new Error("unknown-server");return server;}
@@ -233,7 +237,7 @@ function openView(server,tab){
   if(entries.has(tab.id))return entries.get(tab.id);
   if(entries.size>=MAX_LIVE)throw new Error("live-tab-limit");
   const view=new WebContentsView({webPreferences:{
-    preload:path.join(__dirname,"preload.cjs"),additionalArguments:[`--phara-guest-origin=${server.origin}`,`--phara-native-media-spike=${nativeMediaSpike?1:0}`,`--phara-desktop-capture-spike=${desktopCaptureSpike?1:0}`],session:profile(server),
+    preload:path.join(__dirname,"preload.cjs"),additionalArguments:[`--phara-guest-origin=${server.origin}`,`--phara-native-media-spike=${nativeMediaSpike?1:0}`,`--phara-desktop-capture-spike=${desktopCaptureSpike?1:0}`,...(taskPageControl?["--phara-task-page-cache=1"]:[])],session:profile(server),
     contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,webSecurity:true,
     allowRunningInsecureContent:false,webviewTag:false,backgroundThrottling:true,
   }});
@@ -243,18 +247,20 @@ function openView(server,tab){
   view.setBackgroundColor("#111317");view.setVisible(false);
   configureNavigation(contents,url=>bundledUI?NativeUI.canNavigate(url,server.origin):sameOrigin(url,server.origin));
   contents.on("did-start-navigation",details=>{
+    if(details.isMainFrame)cancelTaskPage(entry);
     if(details.isMainFrame&&!details.isSameDocument){revokeNativeVoice(entry);entry.documentGeneration++;entry.ready=false;entry.context=undefined;entry.error="";cancelPending(entry);notify();}
   });
+  contents.on("did-navigate-in-page",(_event,_url,isMain)=>{if(isMain)cancelTaskPage(entry);});
   contents.on("dom-ready",()=>{entry.everLoaded=true;});
   contents.on("focus",()=>focusGuest(entry));
   contents.on("before-mouse-event",(event,mouse)=>routeDockMouse(entry,event,mouse));
   contents.on("did-fail-load",(_event,code,_description,_url,isMain)=>{
-    if(isMain&&code!==-3){entry.error="server-unreachable";if(activeEntry()===entry)errorCode=entry.error;layout();notify();}
+    if(isMain&&code!==-3){cancelTaskPage(entry);entry.error="server-unreachable";if(activeEntry()===entry)errorCode=entry.error;layout();notify();}
   });
-  contents.on("render-process-gone",()=>{revokeNativeVoice(entry);entry.error="tab-crashed";entry.crashed=true;entry.ready=false;cancelPending(entry);if(activeEntry()===entry)errorCode=entry.error;layout();notify();});
-  contents.on("destroyed",()=>{revokeNativeVoice(entry);cancelPending(entry);entries.delete(tab.id);guestIds.delete(entry.contentsId);layout();notify();});
+  contents.on("render-process-gone",()=>{cancelTaskPage(entry);revokeNativeVoice(entry);entry.error="tab-crashed";entry.crashed=true;entry.ready=false;cancelPending(entry);if(activeEntry()===entry)errorCode=entry.error;layout();notify();});
+  contents.on("destroyed",()=>{cancelTaskPage(entry);revokeNativeVoice(entry);cancelPending(entry);entries.delete(tab.id);guestIds.delete(entry.contentsId);layout();notify();});
   void contents.loadURL(restoreUrl(server,tab)).catch(()=>{
-    if(entries.get(tab.id)===entry){entry.error="server-unreachable";if(activeEntry()===entry)errorCode=entry.error;layout();notify();}
+    if(entries.get(tab.id)===entry){cancelTaskPage(entry);entry.error="server-unreachable";if(activeEntry()===entry)errorCode=entry.error;layout();notify();}
   });
   return entry;
 }
@@ -275,11 +281,11 @@ function focusGuest(entry){
   const {server,tab}=entry;
   if(busy||closing||panelOpen||dragging||activeServer()!==server||server.activeTabId===tab.id||entry.error)return;
   if(!geometryFor(server)?.panes.some(pane=>pane.activeTabId===tab.id))return;
-  const previous=activeEntry();if(previous&&previous!==entry)revokeNativeVoice(previous);
+  const previous=activeEntry();if(previous&&previous!==entry){cancelTaskPage(previous);revokeNativeVoice(previous);}
   registry.activate(server,tab);errorCode="";persistContext();layout();notify();
 }
 function currentFocus(){const {server,tab}=activeModel();return server&&tab?{server,tab}:null;}
-function reveal(entry){stopDrag();const previous=activeEntry();if(previous&&previous!==entry)revokeNativeVoice(previous);registry.activate(entry.server,entry.tab);panelOpen=false;prepareFocus=true;errorCode="";layout();notify();entry.view.webContents.focus();}
+function reveal(entry){stopDrag();const previous=activeEntry();if(previous&&previous!==entry){cancelTaskPage(previous);revokeNativeVoice(previous);}registry.activate(entry.server,entry.tab);panelOpen=false;prepareFocus=true;errorCode="";layout();notify();entry.view.webContents.focus();}
 async function prepareLeave(entry){
   if(!entry||entry.view.webContents.isDestroyed()||entry.crashed)return true;
   if(!entry.ready){
@@ -305,7 +311,7 @@ async function prepareEntries(list){
 }
 function invalidateServer(server,source){
   if(dragScope?.server===server)cancelDrag();if(activeServer()===server)tabOverlay?.hide();
-  epochs.set(server.id,epoch(server)+1);clearTabWidth(server);
+  epochs.set(server.id,epoch(server)+1);purgeTaskPage(server);clearTabWidth(server);
   if(updater?.server===server)updater.controller.abort(new Error("session-expired"));
   registry.clearServerDisplay(server);
   for(const item of entries.values())if(item.server===server){revokeNativeVoice(item);item.context={signedIn:false};if(item!==source)sendTo(item,"phara:session-invalidated");}
@@ -313,7 +319,7 @@ function invalidateServer(server,source){
 }
 async function runExclusive(action,keepDrag=false){
   if(busy||closing)throw new Error("busy");
-  if(!keepDrag){cancelDrag();tabOverlay?.hide();}busy=true;errorCode="";notify();
+  cancelTaskPage();if(!keepDrag){cancelDrag();tabOverlay?.hide();}busy=true;errorCode="";notify();
   try{return await action();}
   catch(error){setError(error);throw error;}
   finally{if(keepDrag)stopDrag();busy=false;prepareFocus=false;layout();notify();}
@@ -321,7 +327,7 @@ async function runExclusive(action,keepDrag=false){
 function shellHandler(channel,handler){ipcMain.handle(`phara-shell:${channel}`,async(event,...args)=>{verifyShell(event,window?.webContents);return handler(...args);});}
 
 shellHandler("state",()=>state());
-shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");if(prepareFocus&&open)return;if(open)stopDrag();panelOpen=open;layout();});
+shellHandler("panel",open=>{if(typeof open!=="boolean")throw new Error("invalid-panel");if(prepareFocus&&open)return;if(open){cancelTaskPage();stopDrag();}panelOpen=open;layout();});
 shellHandler("drag",(value,token,splitId,tabId,animateReturn=false)=>{if(typeof value!=="boolean"||!uuid(token)||typeof animateReturn!=="boolean"||value&&animateReturn||(splitId!==undefined&&!uuid(splitId))||(tabId!==undefined&&!uuid(tabId))||(value&&Boolean(splitId)===Boolean(tabId)))throw new Error("invalid-dock");if(value&&(dragging||busy||closing||panelOpen||!activeServer()))throw new Error("busy");setDrag(value,token,splitId,tabId,animateReturn);});
 shellHandler("preview-split",(token,ratio)=>{
   if(!liveResize||!dragValid(token)||liveResize.server!==activeServer()||busy||closing)return;
@@ -440,6 +446,8 @@ ipcMain.on("phara:tab-context",(event,input)=>{
   let context;try{context=tabContext(input,event.senderFrame.url);}catch{return;}
   const imageChanged=entry.context?.emojiPNG!==context.emojiPNG;
   const identityChanged=entry.context?.accountId!==context.accountId||entry.context?.signedIn!==context.signedIn;
+  if(identityChanged||entry.context?.spaceId!==context.spaceId||entry.context?.service!==context.service)cancelTaskPage(entry);
+  if(entry.context?.signedIn&&!context.signedIn)purgeTaskPage(entry.server);
   if(entry.context?.signedIn&&context.signedIn&&entry.context.accountId&&context.accountId&&entry.context.accountId!==context.accountId)invalidateServer(entry.server,entry);
   if(entry.context?.signedIn&&!context.signedIn&&entry.server===activeServer())badgePoller.invalidate(false);
   if(identityChanged&&entry===activeEntry()){cancelDrag();if(!context.signedIn||entry.context?.accountId!==context.accountId)clearTabWidth(entry.server);}
@@ -497,6 +505,7 @@ ipcMain.handle("phara:voice-arm",async(event,kind,input)=>{const entry=guest(eve
 ipcMain.handle("phara:screen-start",async(event,input)=>captureBroker.start(guest(event),input));
 ipcMain.handle("phara:screen-signal",(event,id,message)=>captureBroker.signal(guest(event),id,message));
 ipcMain.handle("phara:screen-stop",(event,id)=>captureBroker.stop(guest(event),id));
+
 ipcMain.handle("phara:info",event=>{guest(event);return {platform:"windows",version:currentVersion,build:currentBuild};});
 async function restoreCacheFor(entry){
  const server=entry?.server;if(!app.isPackaged||process.platform!=="win32"||!server||entry!==activeEntry()||entry.context?.signedIn!==true||!validated.has(server.id)||updater||busy||closing)return {status:"unavailable"};
@@ -569,7 +578,7 @@ async function closeWindow(event){
   if(closeAllowed){for(const entry of [...entries.values()])void destroyEntry(entry);return;}
   event.preventDefault();if(closing||busy)return;stopDrag();
   if(updater){setError("busy");return;}
-  closing=true;busy=true;notify();
+  cancelTaskPage();closing=true;busy=true;notify();
   try{
     if(!await prepareEntries([...entries.values()]))return;
     panelOpen=true;layout();window.webContents.focus();
@@ -582,6 +591,9 @@ async function createWindow(){
   const mode=app.isPackaged?JSON.parse(await fs.readFile(path.join(__dirname,"build/native-ui-mode.json"),"utf8")): {bundled:process.env.PHARA_BUNDLED_UI==="1"};
   if(typeof mode.bundled!=="boolean")throw Error("native-ui-mode");
   if(mode.bundled)bundledUI=await NativeUI.readBundle(path.join(__dirname,"build/native-ui"));
+  // Register only once after real app readiness, verified bundled assets and
+  // Windows encryption admission. The capability follows successful registration.
+  taskPageControl=registerTaskPageRead({enabled:nativeTaskPageEnabled({platform:process.platform,packaged:app.isPackaged,bundled:Boolean(bundledUI),safeStorage}),ipcMain,guest,activeEntry,profile,epoch,validated:server=>Boolean(bundledUI)&&validated.has(server.id)&&registry.get(server.id)===server,closing:()=>closing||busy||panelOpen||dragging||window?.isMinimized()===true,privateRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData")),existingRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData"),{create:false}),safeStorage});
   await cleanCacheStaging(path.join(app.getPath("userData"),"verified-installer-v1"));
   await cleanInstallerHandoff(app.getPath("temp"),app.getPath("userData"));
   registry=new Registry(app.getPath("userData"));await registry.load();
@@ -602,9 +614,9 @@ async function createWindow(){
   Menu.setApplicationMenu(null);configureNavigation(window.webContents,url=>url===SHELL_URL);
   const badgeTimer=setInterval(()=>{notify();void badgePoller.poll();},15000);badgeTimer.unref();
   window.on("focus",()=>{badgePoller.sync(badgeScopes());void badgePoller.poll();});window.once("closed",()=>{clearInterval(badgeTimer);clearTimeout(badgeWake);badgeWake=null;badgePoller.sync([]);});
-  powerMonitor.on("suspend",cancelDrag);window.once("closed",()=>powerMonitor.removeListener("suspend",cancelDrag));
-  window.on("minimize",()=>{cancelDrag();tabOverlay?.hide();});
-  window.on("blur",()=>{if(liveTab)cancelDrag();else tabOverlay?.hide();});window.on("move",()=>{if(liveTab)cancelDrag();else tabOverlay?.hide();});
+  const suspendTaskPage=()=>{cancelTaskPage();cancelDrag();};powerMonitor.on("suspend",suspendTaskPage);window.once("closed",()=>powerMonitor.removeListener("suspend",suspendTaskPage));
+  window.on("minimize",()=>{cancelTaskPage();cancelDrag();tabOverlay?.hide();});
+  window.on("blur",()=>{cancelTaskPage();if(liveTab)cancelDrag();else tabOverlay?.hide();});window.on("move",()=>{if(liveTab)cancelDrag();else tabOverlay?.hide();});
   window.on("resize",()=>{if(liveTab)cancelDrag();if(!busy&&!dragging&&!panelOpen)hydrateVisible(activeServer());layout();notify();});window.on("close",event=>void closeWindow(event));
   await window.loadURL(SHELL_URL);
   window.once("closed",()=>{tabOverlay?.destroy();tabOverlay=null;});
