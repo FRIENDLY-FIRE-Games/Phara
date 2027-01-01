@@ -14,7 +14,7 @@ def capacity(observed):
     # bytes and authenticated ciphertext size measured before outage; no
     # plaintext disk fallback. Actual helper checks decompression/headroom too.
     fields={'workspaceDBBytes','messengerDBBytes','workspaceAttachmentBytes','availableDiskBytes','availableMemoryBytes','swapActive','sourceCapBytes'};need(type(observed) is dict and set(observed)==fields and all(type(observed[k]) is int and observed[k]>=0 for k in fields-{'swapActive'}) and type(observed['swapActive']) is bool,'capacity-shape')
-    pg=536870912;scratch=268435456;attachment=268435456;reserve=134217728;need(not observed['swapActive'] and max(observed['workspaceDBBytes'],observed['messengerDBBytes'])<=pg//2 and observed['workspaceAttachmentBytes']<=attachment//2 and observed['sourceCapBytes']*2+reserve<=scratch,'restore-capacity-insufficient')
+    pg=536870912;scratch=268435456;attachment=2147483648;reserve=134217728;need(not observed['swapActive'] and max(observed['workspaceDBBytes'],observed['messengerDBBytes'])<=pg//2 and observed['workspaceAttachmentBytes']<=134217728 and observed['sourceCapBytes']*2+reserve<=scratch and observed['sourceCapBytes']+2**30<attachment,'restore-capacity-insufficient')
     # Two pre/post encrypted pairs retained plus safety headroom, one isolated
     # PG and helper at a time; leave 1GiB reserve for existing stopped services.
     need(observed['availableDiskBytes']>=max(2**30,4*observed['sourceCapBytes']+2**30) and observed['availableMemoryBytes']>=3*2**30,'restore-headroom-insufficient')

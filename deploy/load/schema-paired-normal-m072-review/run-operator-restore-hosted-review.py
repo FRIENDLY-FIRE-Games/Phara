@@ -63,7 +63,7 @@ class Operator(r.Rehearsal):
   record=self.record(pair,which,resources,'writers-stopped' if which=='old' else 'target-schema-verified');adapter=Adapter(self,pair,which,root,helpers);journal=Journal(self,record);stores={k:self.copy_bind(resources,which,k) for k in r.KINDS};capture_value={'which':which,'combinedApprovalSHA256':self.opapproval,'recipientApprovalSHA256':self.oprec['recipientApprovalSHA256'],'backupImages':{k:{'tag':self.backup_tag,'image':base.BACKUP} for k in r.KINDS},'status':self.opstatus,'cipherStores':stores,'captureWindow':{}};receipts.capture_binding(record,which,capture_value)
   cwd=pathlib.Path.cwd();os.chdir(self.oproot)
   try:
-   recipient_obj=recipient.Recipient(adapter,journal,record);driver=restore.Restore(adapter,journal,recipient_obj,self.oprec['recipientApprovalSHA256'],{'pgTmpfsBytes':536870912,'scratchTmpfsBytes':268435456,'attachmentTmpfsBytes':268435456});restored={}
+   recipient_obj=recipient.Recipient(adapter,journal,record);driver=restore.Restore(adapter,journal,recipient_obj,self.oprec['recipientApprovalSHA256'],{'pgTmpfsBytes':536870912,'scratchTmpfsBytes':268435456,'attachmentTmpfsBytes':2147483648});restored={}
    for k in r.KINDS:
     self.phase='operator-'+which+'-actual-'+k;restored[k]=receipts.observe_restore(adapter,journal,record,which,capture_value,k,driver);need((which,k) in driver.completed,'operator-fixture-cleanup');self.opcompleted.add((which,k))
    need(restored['workspace']['restoreProjectSHA256']!=restored['messenger']['restoreProjectSHA256'],'operator-fixture-independent-projects');print('PASS operator '+which+' actual isolated PG roles, dedicated age decrypt, cipher/auth bind, durable rows/catalogue/ACL/attachments and exact cleanup',flush=True)
