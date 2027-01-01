@@ -21,6 +21,8 @@ import (
 
 func TestDiscussionReviewOrdinaryRouteAbsent(t *testing.T) {
 	s := Server{}
+	for _, setting := range []string{"", "false"} { if err:=s.ConfigureOrdinaryDiscussions(context.Background(),setting);err!=nil{t.Fatal(err)} }
+	for _, setting := range []string{"1", "TRUE", " true", "true"} { if err:=s.ConfigureOrdinaryDiscussions(context.Background(),setting);err==nil{t.Fatal("unapproved or unavailable startup accepted",setting)} }
 	for _, route := range []struct{method,path string}{
 		{http.MethodGet,"/api/messenger/v1/discussions?unread=0&offset=0"},
 		{http.MethodPut,"/api/messenger/v1/channels/10000000-0000-4000-8000-000000000001/threads/10000000-0000-4000-8000-000000000002/follow"},
@@ -48,6 +50,9 @@ func TestDiscussionReviewFollowReceiptsAndMembershipPostgres(t *testing.T) {
 	if err=store.migrate(ctx,schema73.MessengerVersion);err!=nil{t.Fatal(err)}
 	if err=schema73.CheckMessenger(ctx,db,store.Scope);err!=nil{t.Fatal("exact M012 predecessor",err)}
 	if store.Ready(ctx)==nil{t.Fatal("current readiness admitted M012")}
+	remote,e:=NewRemoteIdentity("http://platform:8080",bytes.Repeat([]byte{9},32));if e!=nil{t.Fatal(e)}
+	runtime:=Server{Store:store,Identity:remote,Hub:NewMessageHub()}
+	if e=runtime.ConfigureOrdinaryDiscussions(ctx,"true");e==nil||runtime.Store.discussionsReview{t.Fatal("M012 activation admitted") }
 	var absent bool
 	if err=db.QueryRow(ctx,`SELECT to_regclass('messenger_discussion_follows') IS NULL AND (SELECT max(version) FROM messenger_schema_migrations)=12`).Scan(&absent);err!=nil||!absent{t.Fatal("historical migration added discussions storage",err)}
 	if e:=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{return schema13.MigrateTx(ctx,tx,store.Scope,"")});e==nil{t.Fatal("unapproved M013 accepted")}
@@ -86,7 +91,11 @@ func TestDiscussionReviewFollowReceiptsAndMembershipPostgres(t *testing.T) {
 		if store.ready(ctx,tx)==nil{tx.Rollback(ctx);t.Fatal("tampered M013 admitted")}
 		if e=tx.Rollback(ctx);e!=nil{t.Fatal(e)}
 	}
-	store.discussionsReview=true
+	runtime.Store=store
+	wrong:=runtime;wrong.Store.Scope=platform.RandomID();if e:=wrong.ConfigureOrdinaryDiscussions(ctx,"true");e==nil||wrong.Store.discussionsReview{t.Fatal("wrong scope activation admitted")}
+	if e:=runtime.ConfigureOrdinaryDiscussions(ctx,"true");e!=nil||!runtime.ordinaryDiscussionsReady(ctx){t.Fatal("exact ordinary activation refused",e)}
+	if e:=runtime.ConfigureOrdinaryDiscussions(ctx,"true");e==nil{t.Fatal("runtime reconfigured")}
+	store=runtime.Store
 	room,err:=store.CreateChannel(ctx,1,channelInput{Kind:"text",Visibility:"private",Name:"Discussion fixture"});if err!=nil{t.Fatal(err)}
 	for _,account:=range []int64{2,3}{if err=store.ChangeMember(ctx,1,room.ID,account,true);err!=nil{t.Fatal(err)}}
 	capFor:=func(account int64)platform.Capability{return platform.Capability{ServerScope:store.Scope,Subject:account,SessionID:platform.RandomID(),SessionEpoch:1,ExpiresAt:time.Now().Add(time.Hour).Unix(),Permissions:[]string{"messenger:access"}}}

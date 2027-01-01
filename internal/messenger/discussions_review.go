@@ -1,7 +1,7 @@
 package messenger
 
-// Review-only discussions runtime. The flag is private and no ordinary
-// constructor, schema ledger, startup or deployment path enables it.
+// Discussions runtime. Private flag is admitted exclusively by the explicit
+// default-off startup guard or exact isolated tests, never by migration.
 import (
 	"context"
 	"errors"
@@ -48,10 +48,11 @@ func discussionFollowTx(ctx context.Context, tx pgx.Tx, access messageAccess, ac
 }
 
 func (s Store) setDiscussionFollow(ctx context.Context, cap platform.Capability, channel, root string, follow bool) error {
-	if !s.discussionsReview || cap.ServerScope != s.Scope {
+	if !s.discussionsReview || !cap.Has("messenger:access") || cap.ServerScope != s.Scope {
 		return errChannelNotFound
 	}
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if err := s.ready(ctx, tx); err != nil { return err }
 		access, err := messageChannelAccess(ctx, tx, cap.Subject, channel, true)
 		if err != nil { return err }
 		if err = s.checkActionSession(ctx, tx, cap); err != nil { return err }
@@ -67,8 +68,9 @@ func (s Store) setDiscussionFollow(ctx context.Context, cap platform.Capability,
 // replies. A deleted root is a neutral marker (no body, author or root time).
 func (s Store) discussionPage(ctx context.Context, cap platform.Capability, unread bool, offset int) (DiscussionPage, error) {
 	out := DiscussionPage{Rows: []DiscussionPreview{}, People: []Person{}}
-	if !s.discussionsReview || cap.ServerScope != s.Scope || offset < 0 || offset > discussionMaxOffset { return out, errChannelInput }
+	if !s.discussionsReview || !cap.Has("messenger:access") || cap.ServerScope != s.Scope || offset < 0 || offset > discussionMaxOffset { return out, errChannelInput }
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if err := s.ready(ctx, tx); err != nil { return err }
 		if err := s.checkActionSession(ctx, tx, cap); err != nil { return err }
 		// All currently followed channel memberships stay stable through this snapshot.
 		// Order channel locks deterministically, identical channel lock discipline as history.

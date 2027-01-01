@@ -188,7 +188,7 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	capabilities := []string{"platform-session-v1", "webhook-v1", "channels-v1", "durable-chat-v1", "receipts-v1", "message-actions-v1", channelFilesCapability}
-	if s.Store.discussionsReview {
+	if s.ordinaryDiscussionsReady(r.Context()) {
 		capabilities = append(capabilities, discussionsReviewCapability)
 	}
 	if s.ordinaryChannelInfoReady(r.Context()) {

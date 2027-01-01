@@ -42,6 +42,7 @@ unset PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY_ID PHARA_IDENTITY_PREVIOUS_WEBHOOK_KEY
 docker image tag "$fixture_image_id" "$fixture_image"
 export PHARA_IMAGE="$fixture_image" PHARA_SITE=http://127.0.0.1 PHARA_BASE_URL=http://127.0.0.1:19081
 export PHARA_HTTP_PORT=19081 PHARA_HTTPS_PORT=19443 PHARA_BIND=127.0.0.1 PHARA_TASKS_ENABLED=1
+export PHARA_MESSENGER_DISCUSSIONS_ENABLED=false
 export POSTGRES_PASSWORD="$(openssl rand -hex 32)" PHARA_AUTH_KEY="$(openssl rand -base64 32)"
 export PHARA_PLATFORM_DB_PASSWORD="$(openssl rand -hex 32)"
 export PHARA_MESSENGER_BOOTSTRAP_PASSWORD="$(openssl rand -hex 32)" PHARA_MESSENGER_DB_PASSWORD="$(openssl rand -hex 32)"
@@ -129,6 +130,18 @@ PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_ME
 PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" node deploy/load/messenger-chat-gateway.mjs
 PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" PHARA_MESSENGER_THIRD_TOKEN="$third_token" node deploy/load/messenger-receipts-gateway.mjs
 PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" node deploy/load/messenger-actions-gateway.mjs
+# Default route absent before explicit startup; no schema migration here.
+[[ $(curl -s -o /dev/null -w '%{http_code}' -b "$cookie" -H "X-Phara-Account: $account" "$origin/api/messenger/v1/discussions?unread=0&offset=0") == 404 ]]
+export PHARA_MESSENGER_DISCUSSIONS_ENABLED=true
+"${overlay[@]}" up -d --force-recreate --no-deps --wait --wait-timeout 90 messenger
+for i in $(seq 1 30); do if curl -fsS -b "$cookie" "$origin/api/messenger/session" | grep -q "discussions-review-v1"; then break; fi; sleep 1; done
+curl -fsS -b "$cookie" "$origin/api/messenger/session" | grep -q "discussions-review-v1"
+PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_MESSENGER_PEER_TOKEN="$peer_token" PHARA_MESSENGER_THIRD_TOKEN="$third_token" node deploy/load/messenger-discussions-gateway.mjs
+[[ "$(msql 'SELECT max(version) FROM messenger_schema_migrations')" == 13 ]]
+export PHARA_MESSENGER_DISCUSSIONS_ENABLED=false
+"${overlay[@]}" up -d --force-recreate --no-deps --wait --wait-timeout 90 messenger
+for i in $(seq 1 30); do if curl -fsS -b "$cookie" "$origin/api/messenger/session" | grep -q "accountId"; then break; fi; sleep 1; done
+[[ $(curl -s -o /dev/null -w '%{http_code}' -b "$cookie" -H "X-Phara-Account: $account" "$origin/api/messenger/v1/discussions?unread=0&offset=0") == 404 ]]
 sql "DELETE FROM phara_web_sessions WHERE token_hash=decode('$digest','hex')" >/dev/null
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$cookie" "$origin/api/messenger/session")" == 401 ]]
 echo "PASS Compose isolated platform/messenger role/network/gateway, workspace outage, durable outbox and cookie revocation"
