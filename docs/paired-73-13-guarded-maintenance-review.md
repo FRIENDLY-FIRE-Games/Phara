@@ -1,0 +1,216 @@
+# Review-only paired maintenance: Workspace72/Messenger11 to Workspace73/Messenger13
+
+**Not an activation procedure or an executable live command.** The current
+ordinary release gate remains 72/11. This candidate is separate from ongoing
+same-schema UI releases. The old active stack is Presence (self/direct/members),
+Board (read/comments/live), Channel Info, and ordinary direct voice. Verify the
+actual current configuration against the exact allowlist; do not infer it from
+past messages. No DND delivery, special mention audience, Discussions route,
+private key rotation, role change, network change or data import is admitted.
+
+## Why a separate narrow adapter is needed
+
+The existing `schema-maintenance-runner.py` deliberately refuses the active
+`.presence-private.enabled` family and requires Channel Info off. Its old
+Voice continuation deals in text baselines. Do not remove those refusals or
+substitute a generic schema override. `schema-maintenance-source.py` only
+accepts single-digest final queries and demands each step's target pin in that
+final list. M012's exact 12 query deliberately refuses 13; M013's exact final
+catalogue returns **two columns** (`M012|M013`) and validates the historical
+quiet catalogue and owner ACL. Existing ordinary same-schema Presence/Voice
+adapter only admits exact 72/11, not 73/13. None of these active protected
+files, ordinary pins, Compose settings or workflows is changed here.
+
+`deploy/schema-guards/paired-73-13-maintenance-review.json` is a review-only
+source manifest, not an ordinary registered transition. It binds 33 exact LF
+source bytes, old/final/intermediate catalog and ACL checks, and three exact
+migration pins. The inert `paired-73-13-maintenance-review.py` models operator
+approval, writer barrier, validated independently restored old and target
+pairs, sticky first-SQL boundary and exact combined feature health. It has no
+execution entrypoint; evidence must come from an actual future trusted adapter,
+not caller-supplied booleans. It does not open SQL/network or write markers.
+
+### Exact pins and source checks
+
+| Check | Exact value |
+|---|---|
+| Old Workspace72 | `31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02` |
+| Old Messenger11 | `7ec3c13c692eea579dc85d47ed715b7b79893502ced8cbfde7efe5c1ee640882` |
+| Owner M073 approval/target | `be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78` |
+| Messenger M012 approval/intermediate | `3ed7f0cb1394091b119568eeb7d6512fd94fc56a6960c55b3c2e325e7e714f85` |
+| Messenger M013 approval/target | `247bf7cf436f70b45f22f029f5a27ae59af1c4e3c0222213aefc6070ada714dd` |
+| Historical Messenger quiet tables | `548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec` |
+| Historical owner Board | `41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01` |
+| Historical owner Voice | `205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3` |
+
+Old and target verify exact contiguous ledger and role/scope/schema; all
+separate historical ACL checks must pass. Old Workspace72 and target 73 owner
+queries execute under `phara`, the normalized ordinary database owner;
+Messenger11/12/13 queries execute under `phara_messenger`, the ordinary role
+with separately existing privileged bootstrap owning database `messenger`.
+No role is changed. Compare actual database scope from both databases. The
+M012 intermediate queries are verified independently in synthetic rehearsal.
+The ordinary target Messenger migrate command from 11 executes M012, checks
+its exact catalogue/ACL, then calls M013 whose predecessor check repeats exact
+M012 **within the same transaction**, so the live intermediate is intentionally
+not visible to another session. Final 13 verifier returns predecessor
+projection and new successor digest; both exact, no invented intermediate
+external receipt. The pure contract's intermediate map refers to reviewed
+actual rehearsal evidence, not an extra live query after 13.
+
+Exact current old helper stacks in previously registered 72/11 proof and both
+`ffe4c61b` and PR239-base `25e6e51c` source bytes:
+
+- Workspace old `33af3c2e9bedc8fc768dcf5986a71ad9276cdf0398c6f628b5e959bae3ba34a6`
+- Messenger old `909b17e376844fc9f5c40173ea13ad4152be757f92d07170e378ab682e81e5e9`
+- Workspace target `ab724b1fed2cbe258059cd8b801463aac45aeb26461d01abd438c2158c612127`
+- Messenger target `b447c0ca389db009ff6a93541dcda8ae2c0aeece02af792a5d39dbd5e82f2f29`
+
+The target hashes bind the exact current review candidate, not an unbuilt
+future release. Source manifest SHA256:
+`ed220910df2af4281730e94c041bcd82aa57bd1628809aecb18a123666ef7363`.
+Verify actual installed old helper stack through the original exact source
+and container bindings; no assumption that a current deployment used these
+bytes. Recompute target source pins when integration changes a pinned file,
+repeat only affected proof, and bind actual official staged image/backup image
+IDs and release digest separately before execution. Exact existing paired
+historical source and newly verified M013 synthetic recovery are prerequisites,
+not live backup evidence. Never attach credentials or raw state to this record.
+
+## Proposed guarded operator sequence (for future adapter review)
+
+1. Under original deployment FD9, read-only reverify current exact 72/11,
+   source and published target artifact identity, installed helper stack and
+   ordinary role/scope. Retain old/target images independently; no image prune,
+   DDNS, auto deployment or competing schema operation. No implicit migrate
+   on normal app startup: use explicit `migrate` and `messenger-migrate`
+   one-shot services only, existing runtime services only check readiness.
+   Verify current genuine signed 72/11 selected direct/member Presence, Board,
+   Channel Info and Voice. Bind exact current enabled markers, full current
+   active flags, immutable DB/Caddy/SFU/network/principal anchors, private
+   configuration **metadata/receipt hashes only** (never read key bytes to
+   make a plan) and current scope/incarnation. Preserve existing overlays and
+   their exact current network ID/routes/mounts. Validate role and no drift.
+   A stale/mixed 72/11 source/image or a missing current readiness is refusal.
+2. Obtain explicit owner-approved exact canonical plan digest. Persist an
+   exclusive mode0600 single-link combined maintenance marker under original
+   FD9, source and target identity, old marker receipts and phase; fsync file
+   and directory before any stop. The future adapter must interlock original
+   `.schema-maintenance.transition`, `.presence-private.*`, `.voice-regular.*`,
+   `.messenger.transition` and automatic deploy paths, not remove or bypass
+   markers. Exact compare and atomic replace are mandatory, not a generic
+   override. Scheduled backup, DDNS and deployment must not race this operation.
+   Validate actual enabled flags against allowlist in inert contract; if
+   current flags differ, refuse rather than silently enable or disable them.
+3. Drain existing voice calls (one planned service interruption; no promise
+   existing calls survive), halt exact identified Messenger, SFU, app and
+   platform according to old verified topology. Do not recreate DB/Caddy or
+   change HBA, grants, passwords, role ownership, storage, network IDs,
+   LiveKit configuration, TLS keys, Caddy routes or host firewall. Preserve
+   SFU container and exact image/config; only stop/start if confirmed same
+   endpoint identity. Verify writer barrier (both DBs have zero other client
+   backends), exact old ledger/catalog/ACL and stable scope/incarnation. All
+   public writes must remain unavailable until the pair is ready; old Caddy
+   may return unavailable but must not be reconfigured generically. If target
+   adapter needs a public ingress barrier while starting application, that
+   specific maintenance route must first be reviewed and measured.
+4. Capture exact old paired encrypted recovery points **after** quiescent
+   barrier, same scope, ≤30-minute capture window, entire ciphertext/auth
+   marker digest, exact helper stack, actual independently isolated restore
+   with separate project IDs, attachments and scope/catalog/ACL checks.
+   Verify target restore cleanup before proceeding; retain authenticated old
+   pair and old images. Existing backup receipt adapter must be used with
+   exact running helper image and status, not a copied mark or success field.
+   Bind pair + independent restore receipt into exact approved operation
+   (existing approval model binds actual receipt digests). A recent live
+   snapshot made before the writer stop is not a guaranteed zero-loss
+   final point. One maintenance session, but this exact final receipt gate
+   cannot be replaced with a blanket approval string; if approval expires
+   while still pre-SQL, stop and retain recoverable old state. No SQL yet.
+5. Recheck writer barrier/roles/old exact checks. Atomically persist and fsync
+   `sqlStarted=true` **before** dispatching any SQL. Invoke exact staged
+   owner migration service under verified target image, with only source-derived
+   `PHARA_WORKSPACE_M073_APPROVAL=<exact owner pin>` and no dependencies or
+   pull/build. Then exact Messenger migration service with
+   `PHARA_MESSENGER_M012_APPROVAL=<exact pin>` and
+   `PHARA_MESSENGER_M013_APPROVAL=<exact pin>` in the same one-shot command.
+   The existing ordinary Go registry performs exact predecessor 11, M012
+   verification, then M013 in one transaction. The target owner migration
+   and Messenger transaction are two separate databases, not atomic together:
+   a mixed 73/11 or ambiguous SQL result is sticky recovery-required, never
+   automatically accept it or start either previous/target product binary.
+   Verify entire 73/13 catalogs, both row shapes/digests, old ACLs and exact
+   current scope; cross-check stable existing row identities/configuration.
+6. Still quiescent, install only verified target recovery helper source under
+   existing protected staging/atomic source transaction. Independently capture
+   and restore a **new target 73/13 pair**, with same scope and separate isolated
+   restore projects, old data/attachments fingerprints, actual target ACL/ledger.
+   The restored *copy* intentionally retires old prospective quiet/presence
+   epochs as measured; never perform recovery retirement on original live DB.
+   Verify old live active configured incarnation remains current and open;
+   if changed or retired, refuse instead of inventing a new epoch or reopening
+   from backup. No feature or public write is resumed until this postpoint is
+   independently verified. Require cleanup proof and preserve both pairs.
+7. Under the same operation marker, start exact target platform/app then
+   Messenger with original active same-scope Presence and Board settings,
+   Channel Info, and original Voice overlay, existing SFU config/image/ID.
+   In current source Direct Presence request is signed for exactly **73/13**,
+   old 72/11 must be rejected; do not roll only one writer at a time with
+   public service exposed. Preserve root private files/identity, internal
+   network, fixed gateway IP and app/messenger membership exclusively. Verify
+   genuine fresh mTLS + directional HMAC signed two-sided 73/13 readiness,
+   exact same scope/incarnation, selected-DM+member reachability; prove actual
+   Board and Channel Info authenticated capability and harmless read, Voice
+   local health and stable anchor. Keep audience, new DND, Discussions dormant;
+   no permission changes. Do not infer positive health from container status.
+   If exact full private topology cannot be started together safely (current
+   source adapters are hard-pinned 72/11), hold before attempting this step.
+8. Re-verify target combined active markers, same durable anchor/config
+   receipts, exact target image/manifest and feature health. The future
+   adapter atomically commits a **new 73/13-aware** Presence/Voice marker pair
+   and corresponding ordinary deployment state, then clears maintenance only
+   when exact after-state and postpoint proven. Existing same-schema ordinary
+   deployment adapter must understand that target marker before next release;
+   separate promotion review, never just update `CURRENT` or `SCHEMA` early.
+
+### Failure and recovery boundaries
+
+Before first SQL and only if old exact 72/11 and old authenticated image,
+configuration, unchanged anchors are actually verified: explicit old combined
+recovery review permissible. Once first SQL might have happened, **never**
+start old application even if old ledger is reported; mixed/ambiguous state
+requires separate approved recovery investigation or paired restore. Target-only
+combined recovery is eligible only after exact entire 73/13 target was verified,
+with current re-verification. No automatic restore, deletion of old clusters,
+new credentials, broad grant/repin, new epoch, `--force` or reattempt. Preserve
+sticky markers and recovery pairs for actual operator decision. A failure
+of optional target Presence/Voice health may leave target services stopped;
+never claim enabled or fall back to old source with target DB. A normal
+same-schema release or automatic DDNS must refuse until resolved.
+
+## Rehearsal and remaining blockers
+
+Pure local test (fixture only):
+
+```
+python3 -B deploy/schema-guards/test-paired-73-13-maintenance-review.py
+```
+
+Actual isolated recovery fixture already exists at
+`deploy/load/schema-paired-normal-m072-review/run-m013-paired-hosted-review.py`
+using original M073 paired fixture infrastructure. Root verifies the immutable
+hosted actual 73/13 capture, independent restore and scope-sensitive follow/read,
+old quiet retirement, catalog and ACL. Ordinary 12→13 and exact current
+readiness tests are in the registry candidate. New synthetic rehearsal must
+exercise this **whole maintenance sequence** on actual disposable equivalent
+72/11 active topology (real mTLS signed readiness and ordinary Voice/Data),
+stop/barrier, old independent encrypted pair, explicit candidate migration
+services, target independent pair, actual target 73/13 current signed
+Presence/Voice/Board/Channel Info and fault injection before/after first SQL,
+after owner migration, after target verification, during target feature resume.
+Check absence of DND/Discussion capabilities and preserve exact historical
+read semantics. Use existing hosted fixture and source manifest, never live
+credentials. Actual current protected adapter implementation, marker conversion,
+artifact/bind mounts, ingress barrier and writer sequencing remain blockers;
+this inert contract must not be substituted for an executor. The currently
+registered 72/11 release remains unchanged pending exact integrated review.
