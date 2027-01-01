@@ -56,7 +56,7 @@ func(s *Service) admitWorkspaceAlertConnectionReview(parent context.Context,c pr
 // comment lock, respecting the ordinary comment mutation ordering.
 func(s *Service) lockWorkspaceCommentAlertSourceReview(ctx context.Context,tx pgx.Tx,scope string,event workspaceAlertSourceReview)(quietdelivery.ProspectiveInAppEvent,error){
 	var zero quietdelivery.ProspectiveInAppEvent
-	if event.Source!="task"||event.AccountID<=0||event.NotificationID<=0||event.CreatedAt.IsZero()||s.tasksDisabled{return zero,errProspectivePolicy}
+	if event.Source!="task"||event.Kind!=""||!validWorkspaceAlertSourceReview(event)||s.tasksDisabled{return zero,errProspectivePolicy}
 	var space,task,comment int64
 	if e:=tx.QueryRow(ctx,`SELECT t.space_id,n.task_id,n.comment_id FROM phara_task_notifications n JOIN phara_tasks t ON t.id=n.task_id WHERE n.id=$1 AND n.account_id=$2 AND n.read_at IS NULL AND n.comment_id IS NOT NULL`,event.NotificationID,event.AccountID).Scan(&space,&task,&comment);e!=nil{return zero,errProspectivePolicy}
 	if _,e:=lockLibraryPolicy(ctx,tx,space);e!=nil{return zero,errProspectivePolicy}
@@ -76,8 +76,8 @@ func(s *Service) lockWorkspaceCommentAlertSourceReview(ctx context.Context,tx pg
 // Success means only that this transport returned from its write, not receipt.
 type workspaceAlertWriteReview func(context.Context,workspaceAlertReviewEnvelope)error
 
-func(s *Service) dispatchWorkspaceCommentAlertReview(parent context.Context,c prospectiveWorkspaceAlertConfig,a workspaceAlertAdmissionReview,event workspaceAlertSourceReview,write workspaceAlertWriteReview)error{
-	if s==nil||s.db==nil||!c.valid()||write==nil||event.Source!="task"||event.AccountID!=a.Receiver.Recipient||!bytes.Equal(a.PublicKey,c.AlertKey.Public().(ed25519.PublicKey)){return errProspectivePolicy}
+func(s *Service) dispatchWorkspaceAlertReview(parent context.Context,c prospectiveWorkspaceAlertConfig,a workspaceAlertAdmissionReview,event workspaceAlertSourceReview,write workspaceAlertWriteReview)error{
+	if s==nil||s.db==nil||!c.valid()||write==nil||!validWorkspaceAlertSourceReview(event)||event.AccountID!=a.Receiver.Recipient||!bytes.Equal(a.PublicKey,c.AlertKey.Public().(ed25519.PublicKey)){return errProspectivePolicy}
 	// Durable one-shot owner reservation precedes any possible transport write.
 	// An uncertain commit or later denial drops the optional alert, no retry.
 	p,receiver,sig,e:=s.reserveProspectiveWorkspaceAlertReview(parent,c,event.AccountID,a.sessionHash[:],a.connectionHash[:],event.Source,event.NotificationID)
@@ -93,7 +93,7 @@ func(s *Service) dispatchWorkspaceCommentAlertReview(parent context.Context,c pr
 		if e!=nil||generation!=policy.RecipientGeneration||p.RecipientGeneration!=generation||p.GlobalGeneration!=policy.GlobalGeneration||p.GlobalDigest!=hex.EncodeToString(policy.GlobalDigest[:])||p.RecipientDigest!=hex.EncodeToString(policy.RecipientDigest[:]){return errProspectivePolicy}
 		actual,f,e:=lockWorkspaceAlertReceiverReview(ctx,tx,c,event.AccountID,a.sessionHash[:],a.connectionHash[:])
 		if e!=nil||actual!=receiver{return errProspectivePolicy}
-		actualEvent,e:=s.lockWorkspaceCommentAlertSourceReview(ctx,tx,b.Scope,event)
+		actualEvent,e:=s.lockWorkspaceAlertSourceReview(ctx,tx,b.Scope,event)
 		if e!=nil||actualEvent!=p.Event{return errProspectivePolicy}
 		var reservation []byte
 		if e=tx.QueryRow(ctx,`SELECT permit_binding_sha256 FROM public.phara_quiet_prospective_permit_epochs WHERE dispatch_id=$1::uuid AND server_scope=$2::uuid AND presence_incarnation=$3::uuid AND delivery_epoch=$4::uuid AND surface='in-app' AND issued_at=$5 AND expires_at=$6 FOR SHARE`,p.DispatchID,b.Scope,b.Incarnation,b.DeliveryEpoch,time.UnixMilli(p.ObservedAt),time.UnixMilli(p.ExpiresAt)).Scan(&reservation);e!=nil||!bytes.Equal(reservation,digest[:]){return errProspectivePolicy}

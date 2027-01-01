@@ -173,7 +173,7 @@ func indexDocumentPeople(ctx context.Context, tx pgx.Tx, id, version, previous, 
 	}
 	for _, recipient := range recipients {
 		if _, ok := people[recipient]; ok {
-			if _, err := tx.Exec(ctx, `INSERT INTO phara_document_person_notifications(document_id,account_id,publication_version,position) VALUES($1,$2,$3,$4) ON CONFLICT(document_id,account_id) DO NOTHING`, id, recipient, version, positions[recipient]); err != nil {
+			if err := captureWorkspaceAlertInsertReview(ctx,tx,"document",workspaceAlertDocumentKindReview,`INSERT INTO phara_document_person_notifications(document_id,account_id,publication_version,position) VALUES($1,$2,$3,$4) ON CONFLICT(document_id,account_id) DO NOTHING`, id, recipient, version, positions[recipient]); err != nil {
 				return err
 			}
 		}

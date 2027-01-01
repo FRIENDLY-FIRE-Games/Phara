@@ -173,7 +173,7 @@ func(s *Service) workspaceAlertSocketHandlerReview(c prospectiveWorkspaceAlertCo
 		}()
 		event,e:=broker.take(ctx,slot);if e!=nil||event.AccountID!=account.ID{return}
 		var pending *workspaceAlertPendingReview
-		e=s.dispatchWorkspaceCommentAlertReview(ctx,c,admission,event,func(writeCtx context.Context,env workspaceAlertReviewEnvelope)error{
+		e=s.dispatchWorkspaceAlertReview(ctx,c,admission,event,func(writeCtx context.Context,env workspaceAlertReviewEnvelope)error{
 			frame,p,e:=workspaceAlertSocketAttemptFrameReview(c.AlertKey,challenge,admission.Receiver,proof.ExpiresAt,env);if e!=nil||pending!=nil||p.ExpiresAt>proof.ExpiresAt{return errProspectivePolicy}
 			// Burn one pending attempt before write; uncertain writes do not retry.
 			pending=&workspaceAlertPendingReview{Proof:p,ConnectionID:admission.Receiver.ConnectionID}

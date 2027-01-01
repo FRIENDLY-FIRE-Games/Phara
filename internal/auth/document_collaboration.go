@@ -120,6 +120,8 @@ func (s *Service) writeCollaboration(slots chan struct{}) libraryHandler {
 			return
 		}
 		ctx := r.Context()
+		alertBroker := s.workspaceAlertReviewBroker
+		ctx, alertSources := collectWorkspaceAlertSourcesReview(ctx, alertBroker != nil)
 		var state collaborationState
 		err = s.withLibraryRole(ctx, accountID, spaceID, true, func(tx pgx.Tx, _ string) error {
 			if err := lockCollaboration(ctx, tx, id, spaceID, generation, true, &state); err != nil {
@@ -137,6 +139,7 @@ func (s *Service) writeCollaboration(slots chan struct{}) libraryHandler {
 			}
 			return s.commitCollaboration(ctx, tx, spaceID, id, accountID, update, &state)
 		})
+		publishWorkspaceAlertSourcesToBrokerReview(err, alertSources, alertBroker)
 		if err != nil {
 			libraryError(w, err)
 			return
