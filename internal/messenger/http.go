@@ -78,6 +78,7 @@ type Server struct {
 	ordinaryDirectPresence *ordinaryDirectPresenceRuntime
 	ordinaryChannelInfo *ordinaryChannelInfoRuntime
     prospectiveRing *prospectiveRingRuntime // intentionally nil in ordinary startup
+	mentionRuntime *ordinaryMentionRuntime
 }
 
 func (s Server) now() time.Time {
@@ -126,6 +127,7 @@ func (s Server) Handler() http.Handler {
         }
 	}
 	s.registerMessages(mux)
+	if s.mentionRuntime!=nil{mux.HandleFunc("GET "+ordinaryMentionReceiverPath,s.mentionReceiverReviewHTTP)}
 	s.registerMessageActions(mux)
 	s.registerDiscussionReview(mux)
 	s.registerInteractions(mux)

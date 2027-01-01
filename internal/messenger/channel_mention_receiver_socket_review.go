@@ -63,14 +63,14 @@ type prospectiveMentionSocketConfig struct{
 // Caller must hold the actual admitted authenticated socket, current
 // application connection and the original in-memory claim (not reconstructed
 // from persisted attempt). This method consumes one attempt, never retries.
-func(s Server) deliverProspectiveMentionOnSocket(ctx context.Context,c prospectiveMentionSocketConfig,cap platform.Capability,ticket,handle,senderTicket string,claim mentionReviewClaim,binding mentionReviewAudienceBinding,conn *websocket.Conn,in ringReceiverSocketInbox)bool{
+func(s Server) deliverProspectiveMentionOnSocket(ctx context.Context,c prospectiveMentionSocketConfig,cap platform.Capability,ticket,handle,connection,senderTicket string,claim mentionReviewClaim,binding mentionReviewAudienceBinding,conn *websocket.Conn,in ringReceiverSocketInbox)bool{
  k:=claim.Binding.Key;ring:=c.Ring
  if c.Owner==nil||conn==nil||!validRingPresenceHandle(handle)||cap.Subject!=k.Recipient||cap.ServerScope!=ring.Scope||binding.Viewer!=k.Sender||len(c.AudienceRequest)!=32||len(c.AudienceKeys)==0{return false}
  // Genuine current authenticated account and both actual ticket contexts.
  if _,e:=s.socketAuth(ctx,ticket,cap);e!=nil{return false}
  sender,e:=ring.Tickets.Verify(senderTicket,time.Now());if e!=nil||sender.Subject!=k.Sender||sender.SessionID!=binding.Session||sender.SessionEpoch!=binding.SessionEpoch{return false}
  if _,e=s.socketAuth(ctx,senderTicket,sender);e!=nil{return false}
- challenge,e:=exchangeRingReceiverV2(ctx,conn,in,platform.RandomID());if e!=nil{return false}
+ challenge,e:=exchangeRingReceiverV2(ctx,conn,in,connection);if e!=nil{return false}
  q:=quietdelivery.RingReceiverV2Request{Scope:ring.Scope,Incarnation:ring.Incarnation,DeliveryEpoch:ring.DeliveryEpoch,Connection:challenge.frame.Connection,Challenge:challenge.frame.Challenge,EchoObservedAt:challenge.echoed.UnixMilli(),ChallengeExpiresAt:challenge.frame.ExpiresAt,Handle:handle}
  w,ws,e:=c.Owner.Fetch(ctx,ticket,q);if e!=nil||!verifyRingReceiverV2OwnerProof(ring.WitnessKey,time.Now(),ring.Scope,ring.Incarnation,ring.DeliveryEpoch,ticket,cap,challenge,w,ws){return false}
  fresh:=func()(mentionReviewAudienceBinding,mentionReviewSignedOwner,error){b:=binding;b.Challenge=platform.RandomID();proof,e:=c.Owner.FetchMentionAudience(ctx,c.AudienceRequest,ring.Tickets,senderTicket,b);return b,proof,e}

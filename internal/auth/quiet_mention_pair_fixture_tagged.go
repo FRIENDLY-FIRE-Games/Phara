@@ -22,6 +22,7 @@ type QuietMentionPairFixture struct{
     SenderSession,RecipientSession,Handle string
     Recipient int64
     recipientHash []byte
+    recipientToken string
     ring prospectiveRingReceiverOwnerConfig
     seed quietdelivery.ProspectiveFenceSeed
     permitKey ed25519.PrivateKey
@@ -34,7 +35,7 @@ func(f QuietEpochAdmissionFixture) PrepareMentionActors(ctx context.Context,host
     out:=QuietMentionPairFixture{Epoch:f,ring:f.config.Ring,permitKey:permitKey,audienceSigner:audienceSigner,audienceRequest:request}
     if os.Getenv("PHARA_QUIET_MENTION_PAIR_FIXTURE")!="1"||os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"||f.s==nil||f.s.db==nil{return out,errProspectivePolicy}
     out.ring.Host,out.ring.PeerSPKI=host,pin
-    out.RecipientSession=platform.RandomID();var handleHash []byte;out.Handle,handleHash=newToken();_,out.recipientHash=newToken()
+    out.RecipientSession=platform.RandomID();var handleHash []byte;out.Handle,handleHash=newToken();out.recipientToken,out.recipientHash=newToken()
     e:=pgx.BeginFunc(ctx,f.s.db,func(tx pgx.Tx)error{
         if e:=tx.QueryRow(ctx,`SELECT platform_session_id::text FROM phara_web_sessions WHERE token_hash=$1 AND account_id=$2`,f.sessionHash,f.Actor).Scan(&out.SenderSession);e!=nil{return e}
         if e:=tx.QueryRow(ctx,`INSERT INTO phara_accounts(email,activated_at) VALUES('mention-recipient@example.test',clock_timestamp()) RETURNING id`).Scan(&out.Recipient);e!=nil{return e}
@@ -87,4 +88,12 @@ func(f QuietMentionPairFixture) PrivateTransportHandler(ctx context.Context)(htt
  mux:=http.NewServeMux();mux.Handle(quietdelivery.RingReceiverV2Path,s.prospectiveRingReceiverOwnerHandlerReview(f.ring));mux.Handle(quietdelivery.MentionAudiencePath,audience)
  permit:=s.prospectiveMentionPermitHandlerReview(f.ring,f.permitKey);mux.Handle(quietdelivery.MentionPermitIssuePath,permit);mux.Handle(quietdelivery.MentionPermitRevalidatePath,permit)
  return mux,nil
+}
+
+// Hosted browser pair only: actual ordinary owner session cookie and real
+// presence-connect route; no raw ticket or synthetic handle returned to browser.
+func(f QuietMentionPairFixture) BrowserAuthFixture()(http.Handler,string,error){
+ if os.Getenv("PHARA_QUIET_MENTION_BROWSER_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"||os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"||f.Epoch.s==nil||f.recipientToken==""{return nil,"",errProspectivePolicy}
+ f.Epoch.s.origin="http://127.0.0.1:19092"
+ mux:=http.NewServeMux();f.Epoch.s.Register(mux);return mux,f.recipientToken,nil
 }

@@ -35,5 +35,18 @@ try{
   assert.equal(await page.locator("[data-mention-dispatch]").count(),phase==="positive"?1:0,phase);
   await page.close();
  }
+ const page=await browser.newPage(),connection=randomUUID(),first=randomUUID(),second=randomUUID(),dispatch=randomUUID(),nonce=randomUUID(),channel=randomUUID(),message=randomUUID();
+ let subscribed=0,echoes=0,acks=0;
+ await page.routeWebSocket("**/mention-fixture",ws=>{ws.onMessage(raw=>{
+  const f=JSON.parse(raw);
+  if(f.type==="mention.subscribe.v2"){subscribed++;assert.equal(f.accountId,7);assert.equal(f.presenceHandle,"A".repeat(43));ws.send(JSON.stringify({type:"ring.receiver.challenge.v2",connection,challenge:first,expiresAt:Date.now()+1800}));}
+  else if(f.type==="ring.receiver.echo.v2"){echoes++;assert.equal(f.connection,connection);if(echoes===1){assert.equal(f.challenge,first);ws.send(JSON.stringify({type:"mention.receiver.ready.v2",connection}));ws.send(JSON.stringify({type:"ring.receiver.challenge.v2",connection,challenge:second,expiresAt:Date.now()+1800}));}else{assert.equal(f.challenge,second);ws.send(JSON.stringify({type:"mention.receiver.delivery.v2",connection,challenge:second,dispatch,nonce,channel,message,reasons:2}));}}
+  else if(f.type==="mention.receiver.ack.v2"){acks++;assert.deepEqual(f,{type:"mention.receiver.ack.v2",connection,challenge:second,dispatch,nonce});}
+ });});
+ await page.goto(origin);
+ await page.evaluate(async()=>{const {mountMentionReceiverReview}=await import("/fixture.js");const socket=new WebSocket(location.origin.replace("http","ws")+"/mention-fixture");mountMentionReceiverReview(socket,document.querySelector("#host"),()=>true,{accountId:7,presenceHandle:"A".repeat(43)});});
+ await page.locator("[data-mention-dispatch]").waitFor({state:"visible",timeout:3000});await page.waitForTimeout(100);
+ assert.equal(subscribed,1);assert.equal(echoes,2);assert.equal(acks,1);assert.equal(await page.locator("#unread").innerText(),"Unread 3");await page.close();
+ console.log("PASS actual browser admitted receiver same connection fresh second challenge and one exact DOM ACK");
  console.log("PASS actual browser mention DOM insertion before exact same-connection ACK, stale/foreign/invalid/replay denied, unread unchanged");
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

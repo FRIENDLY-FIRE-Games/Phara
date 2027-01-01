@@ -28,10 +28,11 @@ import (
     "phara/internal/schema13"
 )
 
-func TestProspectiveMentionActualPairedAuthority(t *testing.T){testProspectiveMentionActualPaired(t,false,false)}
-func TestProspectiveMentionActualPrivateTransportPair(t *testing.T){if os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"{t.Skip("explicit isolated private transport pair only")};testProspectiveMentionActualPaired(t,true,false)}
-func TestProspectiveMentionActualPrivateSocketPair(t *testing.T){if os.Getenv("PHARA_QUIET_MENTION_SOCKET_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"{t.Skip("isolated actual socket pair only")};testProspectiveMentionActualPaired(t,true,true)}
-func testProspectiveMentionActualPaired(t *testing.T,private,socketMode bool){
+func TestProspectiveMentionActualPairedAuthority(t *testing.T){testProspectiveMentionActualPaired(t,false,false,false)}
+func TestProspectiveMentionActualPrivateTransportPair(t *testing.T){if os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"{t.Skip("explicit isolated private transport pair only")};testProspectiveMentionActualPaired(t,true,false,false)}
+func TestProspectiveMentionActualPrivateSocketPair(t *testing.T){if os.Getenv("PHARA_QUIET_MENTION_SOCKET_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"{t.Skip("isolated actual socket pair only")};testProspectiveMentionActualPaired(t,true,true,false)}
+func TestProspectiveMentionActualBrowserPair(t *testing.T){if os.Getenv("PHARA_QUIET_MENTION_BROWSER_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"{t.Skip("isolated actual browser pair only")};testProspectiveMentionActualPaired(t,true,false,true)}
+func testProspectiveMentionActualPaired(t *testing.T,private,socketMode,browser bool){
     if os.Getenv("PHARA_QUIET_MENTION_PAIR_FIXTURE")!="1"{t.Skip("explicit isolated pair only")}
     if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"||os.Getenv("PHARA_QUIET_VIRGIN_PAIR_FIXTURE")!="1"{t.Fatal("not paired virgin hosted fixture")}
     ctx,cancel:=context.WithTimeout(t.Context(),60*time.Second);defer cancel()
@@ -74,6 +75,7 @@ func testProspectiveMentionActualPaired(t *testing.T,private,socketMode bool){
     issueTicket:=func(account int64,session string,admin bool)(string,platform.Capability){t.Helper();permissions:=[]string{"messenger:access"};if admin{permissions=append(permissions,"platform:admin")};now:=time.Now();ticket,e:=signer.Issue(platform.Capability{Subject:account,SessionID:session,SessionEpoch:1,Permissions:permissions},now,scope,now.Add(time.Minute));must(e);cap,e:=tickets.Verify(ticket,now);must(e);return ticket,cap}
     senderTicket,senderCap:=issueTicket(vf.Actor,f.SenderSession,true);recipientTicket,_:=issueTicket(f.Recipient,f.RecipientSession,false)
     keys:=map[string]ed25519.PublicKey{"audience-fixture":audiencePub}
+    if browser{d,e:=prepared.Seed.Digest();must(e);runActualMentionBrowserPairReview(t,ctx,store,od,md,f,prepared.Seed,OrdinaryMentionRuntimeConfig{Seed:prepared.Seed,ExpectedSeed:d,WitnessPublic:witnessPub,PermitPublic:permitPub,AudienceRequest:request,AudienceKeys:keys,TLS:mtls,OwnerOrigin:"https://app:"+port},tickets,senderTicket,recipientTicket);return}
     fetchAudience:=f.Audience;issue:=f.Issue;confirmPermit:=f.Confirm
     if private{fetchAudience=func(ctx context.Context,ticket string,b presence.ChannelMentionAudienceBinding)(presence.ChannelMentionAudienceProof,error){return client.FetchMentionAudience(ctx,request,tickets,ticket,b)};issue=func(ctx context.Context,ticket string,w quietdelivery.RingReceiverV2OwnerProof,ws []byte,source quietdelivery.ProspectiveMentionSource)(quietdelivery.ProspectiveMentionPermit,[]byte,error){return client.IssueMentionPermit(ctx,permitPub,ticket,w,ws,source)};confirmPermit=func(ctx context.Context,ticket,nonce string,w quietdelivery.RingReceiverV2OwnerProof,ws []byte,p quietdelivery.ProspectiveMentionPermit,ps []byte)(quietdelivery.ProspectiveMentionRevalidation,[]byte,error){return client.RevalidateMentionPermit(ctx,permitPub,ticket,nonce,w,ws,p,ps)}}
     var captured mentionReviewAudienceBinding
@@ -106,7 +108,7 @@ func testProspectiveMentionActualPaired(t *testing.T,private,socketMode bool){
             up:=websocket.Upgrader{CheckOrigin:func(req *http.Request)bool{return req.Header.Get("Origin")==app.PublicOrigin}}
             conn,e:=up.Upgrade(w,r,nil);if e!=nil{result<-false;return};defer conn.Close();conn.SetReadLimit(2048);_ =conn.SetReadDeadline(time.Now().Add(3*time.Second))
             in:=startRingReceiverSocketReader(conn)
-            result<-app.deliverProspectiveMentionOnSocket(r.Context(),socketConfig,cap,r.Header.Get("X-Phara-Capability"),f.Handle,senderTicket,x.claim,x.binding,conn,in)
+            result<-app.deliverProspectiveMentionOnSocket(r.Context(),socketConfig,cap,r.Header.Get("X-Phara-Capability"),f.Handle,platform.RandomID(),senderTicket,x.claim,x.binding,conn,in)
         }));defer srv.Close()
         h:=http.Header{"Origin":[]string{app.PublicOrigin},"X-Phara-Capability":[]string{recipientTicket},"X-Phara-Account":[]string{fmt.Sprint(f.Recipient)}}
         conn,_,e:=websocket.DefaultDialer.DialContext(ctx,"ws"+strings.TrimPrefix(srv.URL,"http"),h);must(e);defer conn.Close();_ =conn.SetReadDeadline(time.Now().Add(4*time.Second))

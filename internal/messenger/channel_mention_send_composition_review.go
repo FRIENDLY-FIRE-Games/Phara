@@ -18,6 +18,7 @@ type mentionReviewSendComposition struct {
 	// Internal service transport only. Ticket is exact sender capability;
 	// expected members come from a server transaction, never client input.
 	audience func(context.Context, string, mentionReviewAudienceBinding) (mentionReviewSignedOwner, error)
+	committed func(string,mentionReviewAudienceBinding,[]mentionCommittedTarget)
 }
 
 func (g *mentionReviewSendComposition) valid() bool {

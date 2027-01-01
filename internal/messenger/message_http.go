@@ -171,7 +171,9 @@ func (s Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, err := s.Store.sendMessageWithAttachments(r.Context(), cap, r.Header.Get("X-Phara-Capability"), r.PathValue("id"), input, s.channelIdentity(), s.Identity, files, s.Attachments, admitted)
+	var mentionReview *mentionReviewSendComposition
+	if s.mentionRuntime!=nil{mentionReview=s.mentionRuntime.send}
+	result, err := s.Store.sendMessageWithAttachmentsReview(r.Context(), cap, r.Header.Get("X-Phara-Capability"), r.PathValue("id"), input, s.channelIdentity(), s.Identity, files, s.Attachments, admitted,mentionReview)
 	if err != nil {
 		attachmentError(w, err)
 		return
