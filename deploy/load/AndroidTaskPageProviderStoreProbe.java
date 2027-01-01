@@ -105,12 +105,12 @@ public final class TaskPageProviderStoreProbe extends Instrumentation {
         same(store.read(a),a);same(store.read(b),b);
         require(store.read(scope(ORIGIN.replace("18443","18444"),P1,7,7))==null);
         require(store.read(scope(ORIGIN,P1,8,7))==null&&store.read(scope(ORIGIN,P1,7,8))==null);
-        Files.writeString(marker.toPath(),Integer.toString(Process.myPid()),StandardCharsets.US_ASCII);
+        Files.write(marker.toPath(),Integer.toString(Process.myPid()).getBytes(StandardCharsets.US_ASCII));
         android.util.Log.i("PharaCacheFixture","PASS actual AndroidKeyStore nonexportable AES-GCM, distinct nonce, opaque private noBackup record and profile/port/account/space scope");
     }
     private void restart(Context c)throws Exception{
         File marker=new File(c.getNoBackupFilesDir(),"fixture-process");
-        require(marker.isFile()&&Integer.parseInt(Files.readString(marker.toPath()).trim())!=Process.myPid());
+        require(marker.isFile()&&Integer.parseInt(new String(Files.readAllBytes(marker.toPath()),StandardCharsets.US_ASCII).trim())!=Process.myPid());
         TaskPageRepresentation.Scope a=scope(ORIGIN,P1,7,7),b=scope(ORIGIN,P2,7,7),stale=scope(ORIGIN,P1,7,9);
         AndroidTaskPageStore store=new AndroidTaskPageStore(c);
         same(store.read(a),a);same(store.read(b),b);
