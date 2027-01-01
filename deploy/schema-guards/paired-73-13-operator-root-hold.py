@@ -55,7 +55,7 @@ class Transport:
     def keys(self):
         self.lock();v={}
         for name in KEYS:
-            path=pathlib.Path(name);raw=read_fixed(path,{0,10001},limit=65536);v[name]=sha(raw)
+            path=pathlib.Path(name);mode=stat.S_IMODE(path.lstat().st_mode);secret=name.endswith(('keys.yaml','sfu.key','sfu.secret','direct-request','direct-response','app-key.pem','direct-client-key.pem'));need(not secret or not mode&0o007,'root-private-key-world-access');raw=read_fixed(path,{0,10001},limit=65536);v[name]=sha(raw)
         return sha(canonical(v))
     def preflight(self):
         self.lock();need(self.identity is None and not self.deleted,'root-preflight-closed');candidate=self.actual_backend({'approved':self.prepared});key=self.keys();proof={'approvalSHA256':self.approval,'holdDesiredSHA256':candidate['desiredSHA256'],'privateKeysSHA256':key};digest=sha(canonical(proof));need(self.initial is None or self.initial==digest,'root-preflight-drift');self.initial=digest;return digest

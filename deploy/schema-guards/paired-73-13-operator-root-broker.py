@@ -18,7 +18,7 @@ def write(stream,v):
     raw=canonical(v)+b'\n';need(len(raw)<=MAX,'broker-frame-bound');stream.write(raw);stream.flush()
 def channel():
     # Anonymous connected pair only. No path, network listener or other client.
-    a,b=socket.socketpair();a.settimeout(45);b.settimeout(45);return a,b
+    a,b=socket.socketpair();a.settimeout(None);b.settimeout(45);return a,b
 def serve(sock,transport):
     seq=0
     with sock, sock.makefile('rwb',buffering=0) as stream:
