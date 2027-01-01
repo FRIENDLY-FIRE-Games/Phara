@@ -1,4 +1,4 @@
-import importlib.util,pathlib,unittest
+import importlib.util,pathlib,unittest,io
 from unittest.mock import patch
 HERE=pathlib.Path(__file__).parent
 spec=importlib.util.spec_from_file_location('outer',HERE/'paired-73-13-outer-root-review.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
@@ -13,6 +13,15 @@ class Tests(unittest.TestCase):
  def test_bounded_error_does_not_report_exception_text(self):
   try:raise ValueError('PRIVATE_SECRET_DO_NOT_PRINT')
   except ValueError as e:self.assertNotIn('PRIVATE_SECRET',str(m.bounded_error('child-readonly-preflight',e)))
+ def test_later_confirmation_progress_does_not_change_exact_digest(self):
+  v={'combinedApprovalSHA256':A,'pairSHA256':B,'restoreSHA256':A};digest=m.sha(m.canon(v));console=m.Console();states=[]
+  class Progress:
+   def set(self,state):states.append(state)
+  console.progress=Progress()
+  with patch('builtins.open',side_effect=[io.StringIO(),io.StringIO(digest+'\n')]):self.assertEqual(console.confirm_exact('exact-independent-old-recovery-point',v,digest),digest)
+  self.assertEqual(states,['approval-wait','working']);states.clear()
+  with patch('builtins.open',side_effect=[io.StringIO(),io.StringIO('no\n')]):self.assertRaises(m.Refused,console.confirm_exact,'exact-independent-old-recovery-point',v,digest)
+  self.assertEqual(states,['approval-wait'])
  def test_root_bundle_exact_pin_only_and_no_arbitrary_import(self):
   raw={m.P+n+'.py':('source-'+n).encode() for n in m.ROOT_MODULES.values()};raw[m.BIND]=m.CLOSED;acceptance={'driverFiles':{n:m.sha(b) for n,b in raw.items()}};opened=dict(raw);opened[m.BIND]=m.CLOSED.replace(b'None',b"'"+A.encode()+b"'");members={n+'.py':opened[m.P+n+'.py'] for n in m.ROOT_MODULES.values()};members['binding.closed.py']=m.CLOSED
   index={'format':1,'acceptanceSHA256':A,'stageManifestSHA256':B,'files':{n:m.sha(b) for n,b in members.items()}}
