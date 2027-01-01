@@ -5,8 +5,8 @@ source. It never imports deploy-owned stage code as root. The exact limited
 root module bundle is copied as verified bytes into a fresh root-only directory
 before any root-side execution; child imports only after actual UID/GID drop.
 """
-import argparse,hashlib,json,os,pathlib,re,select,stat,sys,time,types
-ROOT=pathlib.Path('/opt/phara');TRUST_PARENT=pathlib.Path('/root');HEX=re.compile('[0-9a-f]{64}');ROOT_PREFIX='phara-paired-73-13-';OUTER_REVISION='swapready1';P='deploy/schema-guards/paired-73-13-';BIND=P+'operator-binding.py';CLOSED=b'REVIEWED_ACCEPTANCE_SHA256=None';MAX=1<<20;ARCHIVE_MAX=1<<30
+import argparse,hashlib,json,os,pathlib,re,select,stat,sys,threading,time,types
+ROOT=pathlib.Path('/opt/phara');TRUST_PARENT=pathlib.Path('/root');HEX=re.compile('[0-9a-f]{64}');ROOT_PREFIX='phara-paired-73-13-';OUTER_REVISION='progress1';P='deploy/schema-guards/paired-73-13-';BIND=P+'operator-binding.py';CLOSED=b'REVIEWED_ACCEPTANCE_SHA256=None';MAX=1<<20;ARCHIVE_MAX=1<<30
 MAIN='715d5dff181c740ecda84d293f66adeda2c9697ca86329f542118f49dfdfc8bb';TREE='624d58ca86bc987b7cfb4c7b08e2fe138f2e792e27a17394aa977fcb77e7a8e9';DRIVER='915242025ce57dcea8309a8bb9c9d4914da4a5f80c714e5a577768f9b4f1c440';DRIVER_TREE='3262ce7bfaf97b353b4f6eb3c2c4caff8c85b6cee86561ee50246e9faf89d8a8';ORIGIN='https://phara.friendlyfire.games'
 REVIEWED_ROOT_ACCEPTANCE_SHA256=None
 REVIEWED_STAGE_MANIFEST_SHA256=None
@@ -153,14 +153,57 @@ def bounded_terminal_line(fd,seconds):
   if b'\n' in buf:
    need(buf.endswith(b'\n') and buf.count(b'\n')==1,'outer-initial-terminal-line');return buf.decode('ascii').strip()
  raise Refused('outer-initial-terminal-line')
+PROGRESS_INTERVAL_SECONDS=10
+PROGRESS_TEXT={
+ 'stage-checks':'Checking exact staged files and trusted source. No service changes.',
+ 'readonly':'Read-only preflight in progress. No services stopped.',
+ 'initial-wait':'Waiting for your first exact approval. No services stopped.',
+ 'preinterrupt':'Initial approval received. Checking resources and render prerequisites before downtime; keep terminal open.',
+ 'approval-wait':'Waiting for your actual exact approval at the terminal. No automatic continuation.',
+ 'working':'Working toward the next checkpoint. Keep this terminal open.'}
+def emit_status(state,elapsed=None):
+ # Observational only: fixed public strings, bounded elapsed integer, no
+ # caller payload, journal, configuration, commands, secrets, or digest.
+ try:
+  text=PROGRESS_TEXT.get(state)
+  if text is None:return
+  if elapsed is not None:
+   if type(elapsed)is not int or elapsed<0:return
+   text='Still running (elapsed '+str(min(elapsed,864000))+' s): '+text
+  raw=('[Phara] '+text+'\n').encode('ascii')
+  # Never block the operation if stderr is unavailable/backpressured.
+  if select.select([],[2],[],0)[1]:os.write(2,raw)
+ except Exception:pass
+class Progress:
+ # Construct and start only inside actual post-fork child callbacks. Root has
+ # no active thread before launch/fork. No operation state is inferred.
+ def __init__(self,state):self.state=state;self.event=threading.Event();self.lock=threading.Lock();self.thread=None;self.started=time.monotonic()
+ def start(self):
+  emit_status(self.state);self.thread=threading.Thread(target=self._beat,name='phara-observational-progress',daemon=True);self.thread.start()
+ def _beat(self):
+  while not self.event.wait(PROGRESS_INTERVAL_SECONDS):
+   with self.lock:state=self.state
+   emit_status(state,int(time.monotonic()-self.started))
+ def set(self,state):
+  if state not in PROGRESS_TEXT:return
+  with self.lock:self.state=state
+  emit_status(state)
+ def stop(self):
+  self.event.set()
+  if self.thread is not None:self.thread.join(timeout=1)
+
 class Console:
+ def __init__(self):self.progress=None
  def confirm_exact(self,label,v,digest):
   need(valid(digest) and sha(canon(v))==digest,'outer-prompt-digest');display=prompt_value(label,v);raw=canon(display);need(len(raw)<=8192,'outer-prompt-bound')
   # Only bounded digest metadata from fixed reviewed fields, no private keys,
   # credentials, DSN, unstructured exception, raw health or configuration.
+  if self.progress is not None:self.progress.set('approval-wait')
   with open('/dev/tty','w',encoding='utf-8',buffering=1) as tty_out, open('/dev/tty','r',encoding='utf-8') as tty_in:
    tty_out.write('\n'+label+'\n'+raw.decode('ascii')+'\nConfirm exact SHA256 '+digest+' (paste digest, other input refuses):\n');tty_out.flush();answer=bounded_terminal_line(tty_in.fileno(),initial_terminal_seconds(v)) if label=='exact-paired-maintenance-and-interruption' else tty_in.readline(128).strip()
-  need(answer==digest,'outer-operator-refused');return digest
+  need(answer==digest,'outer-operator-refused')
+  if self.progress is not None:self.progress.set('working')
+  return digest
 
 def normalize_child_environment(owner):
  # sudo's root HOME may survive fork/setuid; Docker Compose then searches the
@@ -176,16 +219,23 @@ def assemble(stage,acceptance,entries,owner,root_mods):
  # Called in actual deploy UID/GID child only, under inherited original FD9.
  state={};console=Console()
  def prepare_child():
+  progress=None
   try:
-   need(os.geteuid()==owner and owner>0 and pathlib.Path.cwd()==ROOT,'outer-child-owner');normalize_child_environment(owner);mods=types.SimpleNamespace()
+   need(os.geteuid()==owner and owner>0 and pathlib.Path.cwd()==ROOT,'outer-child-owner');normalize_child_environment(owner);progress=Progress('readonly');progress.start();mods=types.SimpleNamespace()
    for role,name in CHILD_MODULES.items():
     n=P+name+'.py';raw=read_file(stage/n,owner,expected=entries[n]['bytes']);need(sha(raw)==entries[n]['sha256'],'outer-child-module-drift');setattr(mods,role,load_bytes(role,raw,stage/n))
-   preflight=mods.adapter.LivePreflight(stage,MAIN,ORIGIN,acceptance['targetReceiptSHA256']);prepared,_,_=preflight.prepare();need(prepared['plan']['targetImage']==acceptance['images']['app']['actualInstalledID'],'outer-actual-installed-app-id');images=root_mods['binding'].backup_images(preflight,prepared);need(images['target']['workspace']['image']==images['target']['messenger']['image']==acceptance['images']['backup']['actualInstalledID'],'outer-actual-installed-backup-id');state.update(preflight=preflight,modules=mods,prepared=prepared);return prepared
+   preflight=mods.adapter.LivePreflight(stage,MAIN,ORIGIN,acceptance['targetReceiptSHA256']);prepared,_,_=preflight.prepare();need(prepared['plan']['targetImage']==acceptance['images']['app']['actualInstalledID'],'outer-actual-installed-app-id');images=root_mods['binding'].backup_images(preflight,prepared);need(images['target']['workspace']['image']==images['target']['messenger']['image']==acceptance['images']['backup']['actualInstalledID'],'outer-actual-installed-backup-id');state.update(preflight=preflight,modules=mods,prepared=prepared);emit_status('initial-wait');return prepared
   except Exception as e:report_refusal('child-readonly-preflight',e);raise
+  finally:
+   if progress is not None:progress.stop()
  def run_child(prepared,digest,client):
+  progress=None
   try:
-   need(os.geteuid()==owner and state.get('prepared')==prepared,'outer-child-prepared');return root_mods['binding'].Driver(state['preflight'],state['modules'],client,console,acceptance).run(prepared,digest)
+   need(os.geteuid()==owner and state.get('prepared')==prepared,'outer-child-prepared');progress=Progress('preinterrupt');console.progress=progress;progress.start();return root_mods['binding'].Driver(state['preflight'],state['modules'],client,console,acceptance).run(prepared,digest)
   except Exception as e:report_refusal('child-driver',e);raise
+  finally:
+   console.progress=None
+   if progress is not None:progress.stop()
  return prepare_child,run_child,console.confirm_exact
 
 def launch(stage,acceptance_input,manifest_input):
@@ -195,7 +245,7 @@ def launch(stage,acceptance_input,manifest_input):
  owner=pwd.getpwnam('phara-deploy').pw_uid;need(owner>0 and stage.parent==ROOT and stage.resolve()==stage and ordinary_stage(stage.name),'outer-stage-path-or-reserved-archive-delta-name')
  # Inputs are data files from deploy owner; exact externally compiled SHA pins,
  # not file paths or caller approvals, authorize their bytes. No import.
- acceptance_raw=read_file(acceptance_input,owner);stage_raw=read_file(manifest_input,owner);acceptance=acceptance_shape(acceptance_raw);manifest=stage_shape(stage_raw,stage,acceptance);entries=manifest['entries'];verify_stage(stage,owner,entries)
+ emit_status('stage-checks');acceptance_raw=read_file(acceptance_input,owner);stage_raw=read_file(manifest_input,owner);acceptance=acceptance_shape(acceptance_raw);manifest=stage_shape(stage_raw,stage,acceptance);entries=manifest['entries'];verify_stage(stage,owner,entries)
  def read_stage(n):need(safe(n) and n in entries and entries[n]['bytes']<=MAX,'outer-stage-read');b=read_file(stage/n,owner,expected=entries[n]['bytes']);need(sha(b)==entries[n]['sha256'],'outer-stage-read-sha');return b
  members,index=root_bundle(acceptance,read_stage);trusted=install_root_bundle(members,index,acceptance_raw,stage_raw);mods={}
  for role,name in ROOT_MODULES.items():

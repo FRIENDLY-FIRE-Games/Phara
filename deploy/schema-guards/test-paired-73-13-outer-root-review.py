@@ -9,7 +9,7 @@ class Tests(unittest.TestCase):
  def test_relocated_stage_namespace_preserves_old_root_bundle(self):
   self.assertFalse(m.ordinary_stage('.release.'+'a'*32));self.assertTrue(m.ordinary_stage('.release.review'+'a'*32))
   with patch.object(m,'REVIEWED_ROOT_ACCEPTANCE_SHA256',A),patch.object(m,'REVIEWED_STAGE_MANIFEST_SHA256',B),patch.object(m,'REVIEWED_ROOT_BUNDLE_SHA256',A):
-   self.assertEqual(m.wrapper_name(),'phara-paired-73-13-outer-'+B[:24]+'-swapready1.py');self.assertEqual(m.scratch_name(),'phara-paired-73-13-'+A[:24]+'-'+B[:24]+'-swapready1');self.assertNotEqual(m.scratch_name(),'phara-paired-73-13-'+A[:24])
+   self.assertEqual(m.wrapper_name(),'phara-paired-73-13-outer-'+B[:24]+'-progress1.py');self.assertEqual(m.scratch_name(),'phara-paired-73-13-'+A[:24]+'-'+B[:24]+'-progress1');self.assertNotEqual(m.scratch_name(),'phara-paired-73-13-'+A[:24])
  def test_bounded_error_does_not_report_exception_text(self):
   try:raise ValueError('PRIVATE_SECRET_DO_NOT_PRINT')
   except ValueError as e:self.assertNotIn('PRIVATE_SECRET',str(m.bounded_error('child-readonly-preflight',e)))
