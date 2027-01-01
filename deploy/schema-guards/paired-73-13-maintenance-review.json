@@ -1,0 +1,128 @@
+{
+  "format": 1,
+  "oldSchema": {
+    "workspace": 72,
+    "messenger": 11
+  },
+  "targetSchema": {
+    "workspace": 73,
+    "messenger": 13
+  },
+  "steps": [
+    {
+      "kind": "workspace",
+      "version": 73,
+      "path": "internal/schema73/sql/073_quiet_prospective_owner.sql",
+      "approval": "be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78"
+    },
+    {
+      "kind": "messenger",
+      "version": 12,
+      "path": "internal/schema73/sql/012_quiet_prospective_messenger.sql",
+      "approval": "3ed7f0cb1394091b119568eeb7d6512fd94fc56a6960c55b3c2e325e7e714f85"
+    },
+    {
+      "kind": "messenger",
+      "version": 13,
+      "path": "internal/schema13/sql/013_discussions.sql",
+      "approval": "247bf7cf436f70b45f22f029f5a27ae59af1c4e3c0222213aefc6070ada714dd"
+    }
+  ],
+  "checks": {
+    "internal/schema72/sql/prior-voice-m069-catalog.query": "205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3",
+    "internal/schema72/sql/voice-target72-acl.query": "t",
+    "internal/schema72/sql/historical-target72-acl.query": "t",
+    "internal/schema72/sql/prior-board-target-catalog.query": "41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01",
+    "internal/schema72/sql/board-target72-acl.query": "t",
+    "internal/schema72/sql/owner-catalog.query": "31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02",
+    "internal/schema72/sql/owner-acl.query": "t",
+    "internal/schema11/sql/messenger-catalog11.query": "7ec3c13c692eea579dc85d47ed715b7b79893502ced8cbfde7efe5c1ee640882",
+    "internal/schema11/sql/messenger-acl11.query": "t",
+    "internal/schema11/sql/messenger-quiet-catalog11.query": "548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec",
+    "internal/schema73/sql/messenger-catalog12.query": "3ed7f0cb1394091b119568eeb7d6512fd94fc56a6960c55b3c2e325e7e714f85",
+    "internal/schema73/sql/messenger-acl12.query": "t",
+    "internal/schema73/sql/messenger-quiet-catalog12.query": "548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec",
+    "internal/schema73/sql/prior-voice-m069-catalog.query": "205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3",
+    "internal/schema73/sql/voice-target73-acl.query": "t",
+    "internal/schema73/sql/historical-target73-acl.query": "t",
+    "internal/schema73/sql/prior-board-target-catalog.query": "41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01",
+    "internal/schema73/sql/board-target73-acl.query": "t",
+    "internal/schema73/sql/owner-catalog73.query": "be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78",
+    "internal/schema13/sql/messenger-catalog13.query": "3ed7f0cb1394091b119568eeb7d6512fd94fc56a6960c55b3c2e325e7e714f85|247bf7cf436f70b45f22f029f5a27ae59af1c4e3c0222213aefc6070ada714dd",
+    "internal/schema13/sql/messenger-acl13.query": "t",
+    "internal/schema13/sql/messenger-quiet-catalog13.query": "548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec"
+  },
+  "oldChecks": [
+    "internal/schema72/sql/prior-voice-m069-catalog.query",
+    "internal/schema72/sql/voice-target72-acl.query",
+    "internal/schema72/sql/historical-target72-acl.query",
+    "internal/schema72/sql/prior-board-target-catalog.query",
+    "internal/schema72/sql/board-target72-acl.query",
+    "internal/schema72/sql/owner-catalog.query",
+    "internal/schema72/sql/owner-acl.query",
+    "internal/schema11/sql/messenger-catalog11.query",
+    "internal/schema11/sql/messenger-acl11.query",
+    "internal/schema11/sql/messenger-quiet-catalog11.query"
+  ],
+  "intermediateMessengerChecks": [
+    "internal/schema73/sql/messenger-catalog12.query",
+    "internal/schema73/sql/messenger-acl12.query",
+    "internal/schema73/sql/messenger-quiet-catalog12.query"
+  ],
+  "targetChecks": [
+    "internal/schema73/sql/prior-voice-m069-catalog.query",
+    "internal/schema73/sql/voice-target73-acl.query",
+    "internal/schema73/sql/historical-target73-acl.query",
+    "internal/schema73/sql/prior-board-target-catalog.query",
+    "internal/schema73/sql/board-target73-acl.query",
+    "internal/schema73/sql/owner-catalog73.query",
+    "internal/schema13/sql/messenger-catalog13.query",
+    "internal/schema13/sql/messenger-acl13.query",
+    "internal/schema13/sql/messenger-quiet-catalog13.query"
+  ],
+  "files": {
+    "internal/schema72/sql/prior-voice-m069-catalog.query": "77b2c27fb2fc02e3bbbc6da7f8a44c977b63986b63446fb819a43b5daacb1524",
+    "internal/schema72/sql/voice-target72-acl.query": "e2d226b58cfdd06cf46cd2a9e51d3ecdb2e386f7fdf19ab86547265debe6c041",
+    "internal/schema72/sql/historical-target72-acl.query": "17e530c7ce4a83d42a56b7013c9def8e20682f176e65737d1c6d09aaeafbd096",
+    "internal/schema72/sql/prior-board-target-catalog.query": "b216ed04d2782d9edc2f341825ab785295a48168ef9dafe8301aaa71a0b9444c",
+    "internal/schema72/sql/board-target72-acl.query": "ee3680be591befb07bb8c4483f76db9af34d572ef8048363e29028423d39800d",
+    "internal/schema72/sql/owner-catalog.query": "cd3995ce77192d368735ac4402c462a765218dc1b21b46ad09fe00b4d5cde64a",
+    "internal/schema72/sql/owner-acl.query": "812409d4ebeb7fc5767be964afadd9d99e18715754cce9018445425b570b0612",
+    "internal/schema11/sql/messenger-catalog11.query": "ecce931127ab3d30cf59b52d563fa6d5327c3945bbe4cf4a2ff9bc7805125dea",
+    "internal/schema11/sql/messenger-acl11.query": "454635c97a1447b4ccba7235eb524848c0f6e3be67c3d406a2b27fea78a7439a",
+    "internal/schema11/sql/messenger-quiet-catalog11.query": "22ace7c4baecd3c740c2ef81d6017e399f684ebef5887367f6a88d8c442399a2",
+    "internal/schema73/sql/messenger-catalog12.query": "9a45a195c3ba0084f4cebb761f7144fd24b1375c33470c6f697ad4b15ce000dd",
+    "internal/schema73/sql/messenger-acl12.query": "e45066a636febf5aa4948663f7cce79e6f6743845732e70cd0ca01b751d6fcd9",
+    "internal/schema73/sql/messenger-quiet-catalog12.query": "d159c90e681d96b7c188e2760173647df60e337346f48e7077ac8ad6c228f312",
+    "internal/schema73/sql/prior-voice-m069-catalog.query": "77b2c27fb2fc02e3bbbc6da7f8a44c977b63986b63446fb819a43b5daacb1524",
+    "internal/schema73/sql/voice-target73-acl.query": "175dfbbfef7dca2e1be904e72524a7098e53a1f9ef832c0020f7534c3255e835",
+    "internal/schema73/sql/historical-target73-acl.query": "064699f404a1b1b29b5247b00250129d8bfba6c0672628bc99ab5c9569fd4ca4",
+    "internal/schema73/sql/prior-board-target-catalog.query": "b216ed04d2782d9edc2f341825ab785295a48168ef9dafe8301aaa71a0b9444c",
+    "internal/schema73/sql/board-target73-acl.query": "5555dbb10734171df4479696855c919c49cc0853190bb3b272ed9aa7dd42a6e6",
+    "internal/schema73/sql/owner-catalog73.query": "59b1f48f11da0e370cfd674b8e90bc20c0b4c0ebe85fc294e585f135a8073bff",
+    "internal/schema13/sql/messenger-catalog13.query": "8cb0ff233b7ce5eaad9f809f732109456dff4bc89acad9529e663783b97836b4",
+    "internal/schema13/sql/messenger-acl13.query": "3738ee756222cc4c4107073680a450eb0f9ab3cadde2b601f2f5d29ad62a63f8",
+    "internal/schema13/sql/messenger-quiet-catalog13.query": "5a751d35b1e8590f6015263f35eb53e44c3ec2f3eaafa96bd301ea04f9fef008",
+    "internal/schema73/sql/073_quiet_prospective_owner.sql": "480262d7a4357bd7cf110f58c23568eef23a8d950ac7238d522a3feba5e22333",
+    "internal/schema73/sql/012_quiet_prospective_messenger.sql": "c0c2c4930df58e436a335c80be95ca589a5739092510f61f47cef5626a25e37f",
+    "internal/schema13/sql/013_discussions.sql": "31b3a0f8d15749b750d778664a6b5b6304e7c4dea1da34cd2325df6d99197453",
+    "deploy/backup.py": "e71d71cb71100e9990dcede8bab5f1bd8096b5cbcf1a0198882e5f56c0452072",
+    "deploy/messenger-backup.py": "9c6d47400743a121634a88591aacf90c2a6c33e41bfedf46ecf6d05a88fb3840",
+    "deploy/workspace-local-backup.py": "107a289c229697ecfd2100bed245b216c79042b792fdb7761e8825234a0b5088",
+    "deploy/schema-backup-receipt.py": "c5eebb14a1f8f350ec31f9d5a4dfb36e4bdd6c0fb654c8b2f971b87df5d15187",
+    "internal/schema73/schema.go": "75e8efe48356e8cb890605360cb48d163df27ee9d5f5d0b47c9d9573fbeda539",
+    "internal/schema13/queries.go": "1f87435429414d54552f4b0a36784c75864bbc951ed229866c88ed23ef2aa87f",
+    "internal/messenger/store.go": "b5ae06aa2e653a7ed30eb802eead3ff6a7043505593a98b6a1f4b65acd9d892e",
+    "internal/presence/direct_readiness.go": "769d2a866eb432188e57c0b792dbead2623e13a284d1551e7f73112b6e0fd60f"
+  },
+  "backupStacks": {
+    "old": {
+      "workspace": "33af3c2e9bedc8fc768dcf5986a71ad9276cdf0398c6f628b5e959bae3ba34a6",
+      "messenger": "909b17e376844fc9f5c40173ea13ad4152be757f92d07170e378ab682e81e5e9"
+    },
+    "target": {
+      "workspace": "ab724b1fed2cbe258059cd8b801463aac45aeb26461d01abd438c2158c612127",
+      "messenger": "b447c0ca389db009ff6a93541dcda8ae2c0aeece02af792a5d39dbd5e82f2f29"
+    }
+  }
+}
