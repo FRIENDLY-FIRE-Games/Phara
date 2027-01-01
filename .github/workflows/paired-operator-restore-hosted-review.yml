@@ -25,21 +25,21 @@ jobs:
           test "$(docker context show)" = default
           test "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
           test -z "$(docker ps -q)"
-          product=d5a9408d796b6d97cfb0f73318e210f3269d3e507c95a22d857d414a53146de0
+          product=5fcb3cac260fa36dd8ce6582669fa60c9e6a715977ff4c208cb757a151ba1147
           git merge-base --is-ancestor "$product" HEAD
-          test "$(git rev-parse "$product^{tree}")" = 3c4b5d4a0e379fd952840c9e581cc0d29a40ffe639ad5caa90979fcf033531c9
+          test "$(git rev-parse "$product^{tree}")" = 01074b0c75707bebb40b51b156893b6c44a37e9e3bbe92a468bb9715d0c1af7b
           test "$(git diff --name-only "$product" HEAD)" = .github/workflows/paired-operator-restore-hosted-review.yml
           test -z "$(git status --porcelain --untracked-files=all)"
-          printf '%s\n' '5d9102aadb63989b0623f549acd84528242a812103ef5713ef81b852e6d0c5a7  deploy/load/schema-paired-normal-m072-review/source.operator-restore.sha256' 'd2ec5375c56e3175d4c9fd4c05ebf4c9a33dbc5f16e81b48a88eb73646eb2118  deploy/load/schema-paired-normal-m072-review/source.maintenance.sha256' | sha256sum --strict -c
+          printf '%s\n' 'be02d8a7010c32881089374962d9540b8ec524b23701760643b757cf9979e187  deploy/load/schema-paired-normal-m072-review/source.operator-restore.sha256' 'd2ec5375c56e3175d4c9fd4c05ebf4c9a33dbc5f16e81b48a88eb73646eb2118  deploy/load/schema-paired-normal-m072-review/source.maintenance.sha256' | sha256sum --strict -c
           (cd deploy/load/schema-paired-normal-m072-review; sha256sum --strict -c source.operator-restore.sha256)
-      - name: All grouped exact operator guard tests (18 no skip)
+      - name: All grouped exact operator guard tests (19 no skip)
         run: |
           set -euo pipefail
           for test in hold-review marker-driver receipts recipient isolated-restore capture; do
             python3 -IB "deploy/schema-guards/test-paired-73-13-operator-$test.py"
           done 2>&1 | tee "$RUNNER_TEMP/phara-operator-pure.log"
           test "$(grep -c '^OK$' "$RUNNER_TEMP/phara-operator-pure.log")" = 6
-          test "$(awk '/^Ran [0-9]+ tests? in /{sum+=$2} END{print sum}' "$RUNNER_TEMP/phara-operator-pure.log")" = 18
+          test "$(awk '/^Ran [0-9]+ tests? in /{sum+=$2} END{print sum}' "$RUNNER_TEMP/phara-operator-pure.log")" = 19
           ! grep -qi 'skip' "$RUNNER_TEMP/phara-operator-pure.log"
       - name: Actual same-pair old/target isolated recipient and four new authenticated restore points
         env:
