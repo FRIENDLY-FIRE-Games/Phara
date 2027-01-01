@@ -11,6 +11,10 @@ on:
         description: Explicit monotonically increasing platform build (>15601); owner creates exact platform tag
         type: string
         required: true
+      recover_windows15603:
+        description: Mirror only the exact already-published Windows 15603 run; no build, signing or publication
+        type: boolean
+        default: false
 concurrency:
   group: phara-native-platform-${{ inputs.platform }}
   queue: max
@@ -18,7 +22,7 @@ permissions:
   contents: read
 jobs:
   prepare:
-    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && !inputs.recover_windows15603
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -453,7 +457,7 @@ jobs:
         run: node clients/release/native-only-observe.cjs publish
   mirror:
     needs: [prepare, publish]
-    if: ${{ needs.publish.result == 'success' }}
+    if: ${{ always() && !cancelled() && needs.prepare.result == 'success' && needs.publish.result == 'success' }}
     environment: production-release-publish
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -482,6 +486,123 @@ jobs:
       - name: Atomic independent platform pointer over strict existing VPS SSH
         env:
           EXPECTED_NATIVE_ANCHORS: ${{ needs.publish.outputs.anchors }}
+          VPS_HOST: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER || secrets.VPS_USER }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${VPS_HOST:?}" "${VPS_USER:?}" "${VPS_SSH_KEY:?}" "${VPS_KNOWN_HOSTS:?}"
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{64}$ && "$EXPECTED_NATIVE_ANCHORS" =~ ^[a-f0-9]{64}$ && "$PHARA_VERSION" =~ ^1[.]0[.][1-9][0-9]{0,9}$ ]]
+          case "$PHARA_PLATFORM" in windows) asset=Phara-Setup.exe;; android) asset=Phara.apk;; *) exit 1;; esac
+          nonce=$(openssl rand -hex 32)
+          expected=$(sha256sum "release/$asset" | cut -d' ' -f1)
+          umask 077
+          credentials=$(mktemp -d)
+          trap 'rm -rf -- "$credentials"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$credentials/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$credentials/known_hosts"
+          cp deploy/publish-client-platform-release.sh clients/release/native-only-host-observe.py release/
+          remote=$(cat <<'REMOTE'
+          set -eu
+          cd /opt/phara
+          test -f .deploy.lock && test ! -L .deploy.lock && test "$(stat -c '%u:%a:%h:%s' -- .deploy.lock)" = "$(id -u):600:1:0"
+          exec 8<.deploy.lock
+          flock -n 8
+          stage=$(mktemp -d /opt/phara/.client-release.XXXXXXXX)
+          trap 'rm -rf -- "$stage"' EXIT
+          tar -xf - -C "$stage"
+          observation=$(python3 -I "$stage/native-only-host-observe.py" "$source" "$nonce" inherited)
+          printf '%s' "$observation" | python3 -I -c 'import json,sys;r=json.load(sys.stdin);assert r["anchors"]==sys.argv[1] and r["nonce"]==sys.argv[2] and r["source"]==sys.argv[3]' "$anchors" "$nonce" "$source"
+          bash "$stage/publish-client-platform-release.sh" "$stage" "$platform" "$version" /opt/phara/client-releases
+          python3 -I - "$stage/latest.json" /opt/phara/client-releases/latest.json "$platform" <<'PY'
+          import json,sys
+          a,b=map(lambda p:json.load(open(p)),sys.argv[1:3]);assert set(a)=={sys.argv[3]} and set(b)=={'windows','android'} and a[sys.argv[3]]==b[sys.argv[3]]
+          PY
+          sha256sum "/opt/phara/client-releases/builds/$version/$asset" | cut -d' ' -f1
+          REMOTE
+          )
+          actual=$(tar -C release -cf - "$asset" latest.json SHA256SUMS publish-client-platform-release.sh native-only-host-observe.py |
+            ssh -T -p "$VPS_PORT" -l "$VPS_USER" -i "$credentials/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$credentials/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -- "$VPS_HOST" "source='$RELEASE_SHA'
+          nonce='$nonce'
+          anchors='$EXPECTED_NATIVE_ANCHORS'
+          platform='$PHARA_PLATFORM'
+          version='$PHARA_VERSION'
+          asset='$asset'
+          $remote" | tail -n 1)
+          test "$actual" = "$expected"
+
+  recover-windows15603:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.recover_windows15603
+    environment: production-release-publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      checks: read
+    env:
+      RELEASE_SHA: 47d6f728d77512f660c82523b525234486755707f6c47862f41372001db297a7
+      PHARA_PLATFORM: windows
+      PHARA_BUILD_NUMBER: '15603'
+      REQUESTED_PLATFORM: ${{ inputs.platform }}
+      REQUESTED_BUILD: ${{ inputs.build }}
+      PHARA_VERSION: '1.0.15603'
+      NATIVE_ONLY_PROOF: '{"format":1,"source":"47d6f728d77512f660c82523b525234486755707f6c47862f41372001db297a7","server":"e18d3d6276430d857f4da5ea544a117c699c8311bf9115a0125b35cc63cd0e06","mode":"0","platform":"windows","pr":243,"compatibilityRun":53146291245,"reviewDigest":"70ce03bf3689958469aca0dc29ee9737dfe62a053963925f53d61cbb43871c33"}'
+      NATIVE_OBSERVATION_SHA: 09d8bfd5d36551dfa8acf0c92ef81228acf739ee7a1ddba45977dcdc8e93574e
+      PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
+      PHARA_ANDROID_CERT_SHA256: ${{ vars.PHARA_ANDROID_CERT_PUBLIC_SHA256 }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require currently signed protected main and the exact skipped original mirror
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLED_UI: ${{ vars.PHARA_BUNDLED_UI_RELEASE || '0' }}
+          NATIVE_ONLY: 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true && "$BUNDLED_UI" == 0 && "$REQUESTED_PLATFORM" == windows && "$REQUESTED_BUILD" == 15603 ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          RELEASE_SHA="$GITHUB_SHA" node clients/release/native-only-admission.cjs >/dev/null
+          git merge-base --is-ancestor "$RELEASE_SHA" "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/$RELEASE_SHA" | jq -e --arg sha "$RELEASE_SHA" '.sha == $sha and .verification.verified == true and .verification.reason == "valid"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/53152063869" | jq -e --arg sha "$RELEASE_SHA" '.id == 53152063869 and .run_number == 2 and .run_attempt == 1 and .head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch" and .path == ".github/workflows/native-platform-release-workflow.yml" and .status == "completed" and .conclusion == "success" and .repository.id == 1480755663 and .head_repository.id == 1480755663' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/53152063869/attempts/1/jobs?per_page=100" | jq -e --arg sha "$RELEASE_SHA" '[.jobs[]|select(.name=="mirror")]|length==1 and .[0].id==164594414837 and .[0].run_attempt==1 and .[0].head_sha==$sha and .[0].status=="completed" and .[0].conclusion=="skipped" and (.[0].steps|length)==0' >/dev/null
+          git diff --exit-code "$RELEASE_SHA" "$GITHUB_SHA" -- clients/release/platform-mirror-assets.cjs clients/release/platform-release.cjs clients/release/manifest.cjs clients/release/mirror-assets.cjs clients/release/change-gate.cjs clients/desktop/delta-blockmap.cjs clients/release/native-only-host-observe.py deploy/publish-client-platform-release.sh
+          git checkout --detach "$RELEASE_SHA"
+      - name: Authenticate exact immutable originally published platform assets (no signing)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARE_ATTEMPT: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          env GITHUB_RUN_ID=53152063869 GITHUB_RUN_NUMBER=2 GITHUB_RUN_ATTEMPT=1 node clients/release/platform-mirror-assets.cjs
+          test "$(sha256sum release/Phara-Setup.exe | cut -d' ' -f1)" = 79e5a7bf9d413e16d35e4dd78ed0a70e1d4d8b405be1e4879e30c06682b84bb5
+      - name: Fresh authenticated compatible server observation for original release
+        env:
+          EXPECTED_NATIVE_ANCHORS: 3c1810145700778ede2c84a7d849da8f7fe98a8b8868283e78ab3d535b7cbc1d
+          VPS_HOST: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER || secrets.VPS_USER }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: node clients/release/native-only-observe.cjs observe
+      - name: Recheck current trusted main before the original atomic mirror
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Atomic independent platform pointer over strict existing VPS SSH
+        env:
+          EXPECTED_NATIVE_ANCHORS: 3c1810145700778ede2c84a7d849da8f7fe98a8b8868283e78ab3d535b7cbc1d
           VPS_HOST: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
           VPS_USER: ${{ vars.VPS_USER || secrets.VPS_USER }}
           VPS_PORT: ${{ vars.VPS_PORT || '22' }}
