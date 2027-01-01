@@ -4,7 +4,7 @@ No CLI/no real execution from import.
 """
 import hashlib,json,os,pathlib,secrets,stat
 ROOT=pathlib.Path('/opt/phara');TARGET={'workspace':73,'messenger':13}
-GROUPS={'workspace':{'backup.py':'workspace-backup-common.py','messenger-backup.py':'workspace-backup-storage.py','workspace-local-backup.py':'workspace-local-backup.py'},'messenger':{'backup.py':'messenger-backup-common.py','messenger-backup.py':'messenger-backup.py'}};FILES=tuple(sorted({n for names in GROUPS.values() for n in names.values()}))
+GROUPS={'workspace':{'backup.py':'workspace-backup-common.py','messenger-backup.py':'workspace-backup-storage.py','workspace-local-backup.py':'workspace-local-backup.py'},'messenger':{'backup.py':'messenger-backup-common.py','messenger-backup.py':'messenger-backup.py'}};FILES=tuple(sorted({n for names in GROUPS.values() for n in names.values()}));STAGE_NAMES={n:logical for names in GROUPS.values() for logical,n in names.items()}
 class Refused(ValueError):pass
 def need(ok,r):
     if not ok:raise Refused(r)
@@ -14,7 +14,7 @@ def stacks(files):need(set(files)==set(FILES),'helper-file-inventory');return {k
 class SecureIO:
     def __init__(self,preflight,approval):self.p=preflight;self.io=preflight.promotion.SecurePromotionIO(preflight,approval);self.owner=os.geteuid();self.p.host.lock()
     def current(self,n):need(n in FILES,'helper-fixed-name');return self.p.read_source(ROOT/'deploy'/n)
-    def source(self,n):need(n in FILES,'helper-fixed-name');return self.p.read_source(self.p.stage/'deploy'/n)
+    def source(self,n):need(n in FILES,'helper-fixed-name');return self.p.read_source(self.p.stage/'deploy'/STAGE_NAMES[n])
     def retain(self,n,raw):
         need(n in FILES,'helper-fixed-name');p=self.io.retained/(n+'-'+sha(raw));need(not os.path.lexists(p),'helper-retained-collision');self.io.write_new(p,raw,0o400);self.io.sync(self.io.retained)
     def replace(self,n,expected,raw):
