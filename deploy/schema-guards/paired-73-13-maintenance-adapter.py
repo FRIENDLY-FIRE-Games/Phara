@@ -81,12 +81,23 @@ class SecureStore:
     def verify_ready_for_drain(self,approval):
         # Do not open a real outage until the independently reviewed backup-only
         # capture/receipt adapter and target ordinary controller are available.
-        self.lock();raise Refused('backup-and-target-controller-review-required')
+        self.lock();raise Refused('actual-ingress-and-sfu-rehearsal-required')
     def verify_promoted(self,r):
         # Production promotion is deliberately not in this review. A new
         # 73/13-aware installed ordinary controller must be separately pinned
         # and reviewed before any active marker can be converted or cleared.
-        self.lock();raise Refused('target-controller-promotion-required')
+        self.lock();need(r.get('controllerManifestSHA256')=='9caeef6da908919e7548236d33fbab8211ac2768cb9c7c990516a567b3f8a7e8','target-controller-promotion-required')
+        expected=r['targetMarkers']['presence']['sources']
+        need(set(expected)=={'compose.yaml','compose.messenger.yaml','compose.voice-regular-direct.yaml','compose.presence-private.review.yaml','deploy/presence-private-managed-contract.py','deploy/presence-private-managed-transition.py','deploy/voice-regular-managed-executor.py','deploy/release-schema-gate.py','deploy/vps.sh','deploy/messenger-vps.sh','deploy/voice-pilot-guard.sh','deploy/presence-private-managed-adapter.py'} and sha(canonical(expected))==r['approved']['targetSourceSHA256'],'promoted-source-projection')
+        for name,pin in expected.items():
+            p=ROOT/name;need(p.resolve(strict=True)==p,'promoted-source-path');s=p.lstat();need(stat.S_ISREG(s.st_mode) and s.st_uid==self.owner and s.st_nlink==1 and not s.st_mode&0o022 and 0<s.st_size<=1024*1024,'promoted-source-file')
+            fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
+            try:
+                a=os.fstat(fd);need((a.st_dev,a.st_ino,a.st_size)==(s.st_dev,s.st_ino,s.st_size),'promoted-source-race');raw=os.read(fd,s.st_size+1);need(len(raw)==s.st_size and sha(raw)==pin,'promoted-source-drift')
+            finally:os.close(fd)
+        # Source promotion is implemented, but actual ingress/SFU continuity
+        # and final combined target runtime observation remain separate gates.
+        raise Refused('actual-ingress-and-sfu-rehearsal-required')
     def sync(self):
         fd=os.open(ROOT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         try:os.fsync(fd)
@@ -168,7 +179,7 @@ class CombinedJournal:
         need(p[0]!=r['prepoint']['pairSHA256'] and p[1]!=r['prepoint']['restoreSHA256'],'reused-prepoint')
         return self.update(r,'postpoint-verified',postpoint={'pairSHA256':p[0],'restoreSHA256':p[1]})
     def prepare_conversion(self,r,new,voice,source_hashes,transition,target_health):
-        self.exact(r);need(r['phase']=='postpoint-verified' and r['targetVerified'] and type(target_health) is dict and set(target_health)=={'schema','scope','incarnation','baselineMessenger','directMembers','board','channelInfo','voice','additionalDeliveryDisabled'} and target_health['schema']==TARGET and all(target_health[k] is True for k in ('directMembers','board','channelInfo','voice','additionalDeliveryDisabled')) and target_health['scope']==r['approved']['oldPresence']['scope'] and target_health['incarnation']==r['approved']['oldPresence']['incarnation'],'target-health')
+        self.exact(r);need(r['phase']=='controller-promoted' and r['targetVerified'] and type(target_health) is dict and set(target_health)=={'schema','scope','incarnation','baselineMessenger','directMembers','board','channelInfo','voice','additionalDeliveryDisabled'} and target_health['schema']==TARGET and all(target_health[k] is True for k in ('directMembers','board','channelInfo','voice','additionalDeliveryDisabled')) and target_health['scope']==r['approved']['oldPresence']['scope'] and target_health['incarnation']==r['approved']['oldPresence']['incarnation'],'target-health')
         need(sha(canonical(source_hashes))==r['approved']['targetSourceSHA256'],'unapproved-target-controller-source')
         n,v=check_target_markers(canonical(r['approved']['oldPresence']),canonical(r['approved']['oldVoice']),new,voice,r['approved']['plan'],source_hashes,transition,target_health['baselineMessenger'])
         return self.update(r,'conversion-prepared',targetMarkers={'presence':n,'voice':v},targetHealthSHA256=sha(canonical(target_health)))
@@ -196,6 +207,8 @@ def migration_commands(stage,release,record,manifest):
     return {'env':{'PHARA_IMAGE':'phara:'+release},'commands':(base+('-e','PHARA_WORKSPACE_M073_APPROVAL='+steps[0]['approval'],'migrate'),base+('-e','PHARA_MESSENGER_M012_APPROVAL='+steps[1]['approval'],'-e','PHARA_MESSENGER_M013_APPROVAL='+steps[2]['approval'],'messenger-migrate'))}
 
 CONTROLLER_SHA='15612120b827f8cc47afd7b340e87f9e3eba1257b4875b2fb971b5b70bd930a9'
+BACKUP_ONLY_MODULE_SHA='df1638b6bddc67972e3869aa28396ce65c9a95b277d94359f95f259d626ae178'
+PROMOTION_MODULE_SHA='7100bb310386b6332b4663a577c4f0255bdff2c9c0d5b6609e2b465b55f4169a'
 class LivePreflight:
     """Concrete read-only original host collector. No live execute entrypoint.
 
@@ -209,6 +222,8 @@ class LivePreflight:
         self.verify_pins()
         self.contract=load(self.stage/'deploy/schema-guards/paired-73-13-maintenance-review.py','paired_maintenance_contract')
         self.manifest=self.contract.load_source(self.stage)
+        promote_path=self.stage/'deploy/schema-guards/paired-73-13-controller-promotion.py';need(sha(self.read_source(promote_path))==PROMOTION_MODULE_SHA,'promotion-module-source');self.promotion=load(promote_path,'paired_controller_promotion');self.promotion_candidate=self.promotion.load_candidate(self.stage,self.read_source)
+        backup_path=self.stage/'deploy/schema-guards/paired-73-13-backup-only.py';need(sha(self.read_source(backup_path))==BACKUP_ONLY_MODULE_SHA,'backup-only-module-source');self.backup_only=load(backup_path,'paired_backup_only')
         mod=load(self.stage/'deploy/presence-private-managed-adapter.py','paired_old_presence_host');self.host=mod.Host(str(self.stage),release,origin,artifact_sha);self.hostmod=mod
         self.runner=load(self.stage/'deploy/schema-maintenance-runner.py','paired_exact_catalog_runner')
         self.runner.select_workspace(self.stage);self.runner.bind_workspace(self.host.v)
@@ -278,7 +293,7 @@ class LivePreflight:
         # old Go startup refuses if Board or ChannelInfo explicitly enabled but
         # unavailable. New prospective delivery remains dormant in this binary.
         obs={'release':old['release'],'image':old['image'],'schema':OLD,'scopeSHA256':plan['scopeSHA256'],'incarnationSHA256':plan['incarnationSHA256'],'immutableAnchorsSHA256':plan['immutableAnchorsSHA256'],'privateConfigurationSHA256':plan['privateConfigurationSHA256'],'flags':flags,'presenceReadySchema':OLD,'boardReady':True,'channelInfoReady':True,'voiceReady':True,'roleScopeVerified':True,'originalLockHeld':True,'additionalDeliveryDisabled':True}
-        approval={'plan':plan,'oldPresence':old,'oldVoice':old_voice,'oldMessengerEnabledSHA256':sha(self.store.read('.messenger.enabled')),'artifactSHA256':self.artifact_sha,'targetSourceSHA256':sha(canonical(target['sources'])),'controllerSHA256':CONTROLLER_SHA,'stage':str(self.stage),'ingressInterruption':True,'voiceInterruption':True}
+        approval={'plan':plan,'oldPresence':old,'oldVoice':old_voice,'oldMessengerEnabledSHA256':sha(self.store.read('.messenger.enabled')),'artifactSHA256':self.artifact_sha,'targetSourceSHA256':sha(canonical(self.promotion.projected_sources(target['sources'],self.promotion_candidate))),'controllerSHA256':CONTROLLER_SHA,'stage':str(self.stage),'ingressInterruption':True,'voiceInterruption':True}
         return approval,checks,obs
     def authorize_prepared(self,prepared,approved_sha,now):
         # Only the exact previously displayed/authorized operation is admitted;

@@ -1,0 +1,19 @@
+# Backup-only reviewed compose merge by existing ciphertext mount destination.
+# Never use the restore service inside the live project; existing isolated
+# restore project/DB checks remain required and unmodified.
+services:
+  messenger-local-backup:
+    volumes:
+      - type: bind
+        source: ${PHARA_PAIRED_BACKUP_STORE:?exact paired ciphertext store required}
+        target: /run/phara-messenger-backups
+        bind:
+          create_host_path: false
+  messenger-local-restore:
+    volumes:
+      - type: bind
+        source: ${PHARA_PAIRED_BACKUP_STORE:?exact paired ciphertext store required}
+        target: /run/phara-messenger-backups
+        read_only: true
+        bind:
+          create_host_path: false

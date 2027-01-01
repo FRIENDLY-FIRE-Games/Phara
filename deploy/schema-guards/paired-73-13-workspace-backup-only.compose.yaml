@@ -1,0 +1,18 @@
+# Backup-only reviewed compose merge by existing ciphertext mount destination.
+# The explicit maintenance-created directory is never a live backup directory.
+services:
+  workspace-backup:
+    volumes:
+      - type: bind
+        source: ${PHARA_PAIRED_BACKUP_STORE:?exact paired ciphertext store required}
+        target: /run/phara-workspace-backups
+        bind:
+          create_host_path: false
+  workspace-restore:
+    volumes:
+      - type: bind
+        source: ${PHARA_PAIRED_BACKUP_STORE:?exact paired ciphertext store required}
+        target: /run/phara-workspace-backups
+        read_only: true
+        bind:
+          create_host_path: false

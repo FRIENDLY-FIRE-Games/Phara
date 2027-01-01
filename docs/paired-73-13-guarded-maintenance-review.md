@@ -287,3 +287,96 @@ success only in the synthetic store, foreign health/source refusal. Actual
 Linux secure filesystem and original Host/controller orchestration remain to
 be exercised in a dedicated hosted disposable maintenance integration with the
 new backup-only/promotion path; do not run on the real server yet.
+
+## Concrete backup-only pathway and target controller promotion review
+
+`paired-73-13-backup-only.py` is the fixed actual quiescent capture/status
+adapter. It uses the original pinned local backup images, installed exact
+helper stacks and existing `schema-backup-receipt.py`, not a new archive or
+restore format. It requires the real sticky combined journal in
+`writers-stopped` (72/11) or `target-schema-verified` (73/13), exact stopped
+writer/ingress IDs, ordinary DB role/scope/catalogue, and zero writer backend
+barrier before, between and after captures and receipts. Both backup image
+IDs are explicitly bound to the exact approved operation and current old or
+target release. Only fixed `workspace-backup` and `messenger-local-backup`
+services may run with `--no-deps --pull never`; Compose environment contains
+no feature flag or secret override. `messenger_compose_setup` remains the
+ordinary runtime guard and is **never called** by this separate backup path.
+No Channel Info setting changed, no runtime service started.
+
+The Workspace one-time helper refuses non-empty storage and Messenger local
+capture can rotate existing points. Therefore four separately pre-created
+private ciphertext directories are required:
+
+```
+/opt/phara/.schema-maintenance/paired-<exact approved plan digest>/old-workspace
+/opt/phara/.schema-maintenance/paired-<exact approved plan digest>/old-messenger
+/opt/phara/.schema-maintenance/paired-<exact approved plan digest>/target-workspace
+/opt/phara/.schema-maintenance/paired-<exact approved plan digest>/target-messenger
+```
+
+Parent directories are owned deploy account mode0700; exactly the four
+ciphertext directories are uid/gid10001 mode0700. This source does not create
+or chown them; actual separately authorized operator provisioning remains a
+prerequisite. Check each initially empty in pinned helper image with no
+network, read-only mount, small bounded container and no credentials. Never
+reuse or delete existing `.workspace-backups`/`.messenger-backups`; dedicated
+Compose overlays replace only the ciphertext bind destination for the two
+backup/restore services. Read-only restore bind is available solely through
+existing independently isolated restore projects; the adapter does not invoke
+restore, and never fabricates `isolatedRestoreVerified`. The real receipt
+must match the point returned by the immediately preceding capture, exact
+scope, schema, PG17, helper stack and authenticated ciphertext and marker
+hash; capture timestamps must be after the actual barrier and pair window
+≤30 minutes. Directory inode identity is checked before/after. Existing
+restore receipts and cleanup proof are still required by the journal; if one
+capture fails, retain both stores and explicit review rather than retry.
+
+`paired-73-13-controller-promotion.py` and its exact manifest contain four
+separate candidate copies, **not replacements of currently active scripts**:
+ordinary schema gate `CURRENT=73/13`, scoped Presence transition `SCHEMA=73/13`,
+Voice ChannelInfo exact 73/13 ledger guard, Messenger shell exact M013 guard.
+The ordinary maintenance-marker refusal remains in both Voice/Messenger;
+old 72/11 ordinary path fails target admission. The old controller can still
+read and verify the source 72/11 active stack during maintenance, as its
+canonical source bytes are unchanged. The projected target controller source
+hash is in the actual approved preflight, not invented from target DB MAX().
+
+Promotion verifies actual postpoint and stopped target 73/13 catalogue and
+installed target backup helper stack. It requires the separate exact promotion
+approval digest for the staged manifest, target artifact/revision/source hash,
+and independent postpoint+restore receipt. Sticky `controller-promoting`
+precedes any file write, every old canonical file is retained mode0400 before
+any source replacement, each target replacement is compare-and-fsync atomic,
+and all four target hashes are reverified before `controller-promoted`.
+No automatic retry after partial promotion. The common and component markers
+remain until the separate actual target runtime/ingress/SFU and combined-marker
+review. The subsequent ordinary release source/artifact must include these
+four canonical promoted versions; do not allow an old source release to undo
+promotion. The actual production `SecureStore` currently still refuses real
+drain and final marker clearance because full ingress/SFU continuity is not
+yet reviewed; source promotion alone does not grant activation. The exact
+promotion wrapper is concrete but has no standalone entrypoint or automatic
+workflow. No DND/Discussion feature toggle is introduced.
+
+Tests (local pure):
+
+```
+python3 -B deploy/schema-guards/test-paired-73-13-backup-controller.py
+python3 -B deploy/schema-guards/test-paired-73-13-maintenance-adapter.py
+```
+
+Additional hosted disposable real Compose renderer (no containers or DB):
+
+```
+PHARA_PAIRED_BACKUP_RENDER_FIXTURE=1 bash deploy/schema-guards/test-paired-73-13-backup-compose.sh
+```
+
+Requires GitHub-hosted CI, no deployment secrets. Verifies both overlay merges
+change exactly one ciphertext bind source in each backup/restore service,
+restore readonly and no additional service/network/runtime changes. The
+controller candidate tests check actual exact 73/13 schema and marker admission,
+72/11 rejection, actual target ChannelInfo runtime guard still refusing common
+maintenance marker, and fault-injected source promotion retention/sticky state.
+The actual hosted renderer and subsequent full combined maintenance rehearsal
+with public ingress/SFU proof remain required before any production invocation.
