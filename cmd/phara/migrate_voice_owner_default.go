@@ -47,7 +47,13 @@ func requireVoiceM069MigrationApproval(ctx context.Context, db schemaReader) err
 		}
 		if e = requirePasswordPolicyApproval(); e != nil {return e}
 		if v == schema73.OwnerVersion {
-			return schema73.CheckOwner(ctx, db)
+			if tx, ok := db.(pgx.Tx); ok { return schema73.CheckOwnerTx(ctx, tx) }
+			if conn, ok := db.(interface {
+				BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+			}); ok {
+				return schema73.CheckOwner(ctx, conn)
+			}
+			return fmt.Errorf("M073 predecessor admission transaction unavailable")
 		}
 		if e = requireProspectiveApproval(); e != nil {
 			return e
