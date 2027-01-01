@@ -2,7 +2,7 @@
 Requires original FD9, exact staged artifacts and actual host/runner methods.
 No runtime restart, marker write, caller attestation or SecureStore override.
 """
-import hashlib,json,pathlib,re
+import hashlib,json,pathlib,re,importlib.util
 ROOT=pathlib.Path('/opt/phara');OLD_VERIFIER='fec7c11e5a2605120ac3e596c6c9706f31846f5fdd56e67ab740caa3dd8519ae';STAGED_VERIFIER='d208b3948ad26cad411aa0ad6f7e63196f164197814e9a83b20da7ed73b01e24'
 TARGET={'workspace':73,'messenger':13};PRESENCE='.presence-private.enabled';VOICE='.voice-regular.enabled'
 SERVICES=('app','platform','messenger','postgres','messenger-postgres','caddy','livekit')
@@ -25,7 +25,7 @@ def verify_promoted_observation(preflight,journal,record,hold):
     verify_original_verifier(preflight);artifact=h.target();preflight.verify_pins();candidate=preflight.promotion.load_candidate(preflight.stage,preflight.read_source);need(candidate==preflight.promotion_candidate,'promoted-candidate-drift')
     target=record['targetMarkers']['presence'];voice=record['targetMarkers']['voice'];expected=target['sources'];need(artifact['artifactVerified'] is True and artifact['release']==target['release']==record['approved']['plan']['targetRelease'] and artifact['image']==target['image']==record['approved']['plan']['targetImage'] and artifact['artifactSHA']==record['approved']['artifactSHA256'],'exact-target-artifact-drift');need(h.sources(ROOT)==expected and sha(canonical(expected))==record['approved']['targetSourceSHA256'],'promoted-installed-source-drift')
     need(all(sha(preflight.read_source(ROOT/n))==candidate['files'][n]['target'] for n in candidate['files']),'promoted-controller-drift')
-    preflight.exact('targetChecks',TARGET,target['scope']);preflight.verify_backup_helpers('target');need(h.identity()==(target['scope'],target['incarnation']),'target-owner-scope-incarnation')
+    state_path=preflight.stage/'deploy/schema-guards/paired-73-13-operator-release-state.py';spec=importlib.util.spec_from_file_location('paired_operator_release_state_observation',state_path);state=importlib.util.module_from_spec(spec);spec.loader.exec_module(state);need(state.observe(preflight,record) is True,'release-state-current-observation');preflight.exact('targetChecks',TARGET,target['scope']);preflight.verify_backup_helpers('target');need(h.identity()==(target['scope'],target['incarnation']),'target-owner-scope-incarnation')
     # Exact current app/platform/Messenger image/health and durable database /
     # ingress identities from actual Docker, not target-marker assertions.
     ids={k:v.ids(k) for k in SERVICES};anchors={k:h.anchor(ids[k],k,ready=(k!='caddy')) for k in SERVICES};need(anchors==target['anchors'],'target-runtime-anchor-drift')
