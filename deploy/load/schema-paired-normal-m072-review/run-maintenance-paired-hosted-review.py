@@ -100,12 +100,42 @@ class Rehearsal(prior.M073):
         for role,pkg in [('owner','auth'),('messenger','messenger')]:
             command='umask 022; mkdir /tmp/probe-src; cp -R /src/. /tmp/probe-src/; cd /tmp/probe-src; cp /probes/maintenance-'+role+'-probe.go.txt internal/'+pkg+'/paired_maintenance_probe_test.go; go test -c -buildvcs=false -vet=off -tags phara_paired_maintenance_fixture -o /out/'+role+'-probe ./internal/'+pkg
             self.source_compile('maintenance-compile-'+kind+'-'+role+'-probe',root,vol,user,command,*self.bind(HERE,'/probes'))
+    def network_action(self,action,*args):
+        # Only known synthetic private network create/connect commands. Never
+        # echo raw stderr, endpoint IDs, host addresses, or foreign metadata.
+        need(action in ('create','connect'),'maintenance-network-action')
+        p=base.invoke(['docker','network',action,*args],timeout=60,check=False)
+        if p.returncode!=0:
+            raw=(p.stdout+p.stderr)[-4096:].decode('utf-8','replace').lower()
+            categories=(('user specified ip address','explicit-subnet-required'),('user configured subnets','explicit-subnet-required'),('overlap','overlapping-pool'),('address already in use','address-in-use'),('already exists','existing-endpoint'),('already connected','existing-endpoint'),('no such','missing-network-or-container'),('is not in the subnet','address-outside-pool'),('permission denied','permission-denied'))
+            category=next((v for pattern,v in categories if pattern in raw),'network-command-failed')
+            print('Synthetic private network '+action+' refused: '+category+' exit='+str(p.returncode),flush=True)
+            raise base.Refused('maintenance-network-'+category)
+        return p.stdout.decode('ascii').strip()
+    def private_control(self):
+        # Docker refuses network connect --ip on automatically allocated IPAM.
+        # Explicit user subnet, collision checked against current local daemon
+        # network pools; unrelated networks are observed, never changed.
+        used=[]
+        for name in self.out('network','ls','--quiet','--no-trunc').splitlines():
+            need(re.fullmatch('[a-f0-9]{64}',name),'maintenance-local-network-id')
+            for item in self.inspect('network',name).get('IPAM',{}).get('Config') or []:
+                if item.get('Subnet'):
+                    n=ipaddress.ip_network(item['Subnet'],strict=True)
+                    if n.version==4:used.append(n)
+        candidates=(ipaddress.ip_network('10.251.'+str(i)+'.0/29') for i in range(256))
+        sub=next((n for n in candidates if not any(n.overlaps(prior) for prior in used)),None);need(sub is not None,'maintenance-private-subnet-unavailable')
+        name=self.prefix+'-private-control';need(self.d('network','inspect',name,check=False).returncode!=0,'maintenance-network-collision')
+        ident=self.network_action('create','--internal','--subnet',str(sub),'--gateway',str(sub.network_address+1),'--label',self.label,name)
+        self.networks.append(name);n=self.inspect('network',name)
+        need(n['Id']==ident and n['Internal'] is True and not n['EnableIPv6'] and n['Labels']['phara.local.paired.schema']==self.nonce and n['IPAM']['Config']==[{'Subnet':str(sub),'Gateway':str(sub.network_address+1)}],'maintenance-explicit-private-network')
+        return name
     def probe_container(self,db,vol,schemas,inc,phase):
         k=db['kind'];name=self.prefix+'-'+phase+'-'+k;binary='owner-probe' if k=='workspace' else 'messenger-probe';test='TestPairedMaintenanceOwnerProbe' if k=='workspace' else 'TestPairedMaintenanceMessengerProbe'
         args=['create','--name',name,'--label',self.label,'--network',db['net'],'--user','10001:10001','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','512m','--memory-swap','512m','--cpus','2','--read-only','--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=16777216',*self.volmount(vol,'/bin-fixture',True),*self.bind(self.keydirs[k],'/probe-keys'),'-e','GITHUB_ACTIONS=true','-e','RUNNER_ENVIRONMENT=github-hosted','-e','PHARA_PAIRED_MAINTENANCE_PROBE=1','-e','PHARA_TEST_DB_MARKER='+self.fixture_marker,'-e','PHARA_TEST_SCOPE='+SCOPE,'-e','PHARA_TEST_INC='+inc,'-e','PHARA_TEST_WORKSPACE_SCHEMA='+str(schemas['workspace']),'-e','PHARA_TEST_MESSENGER_SCHEMA='+str(schemas['messenger']),'-e','PHARA_TEST_CONTROL_IP='+self.control_ip,'-e',f"DATABASE_URL=postgres://{db['role']}:{self.password}@{db['alias']}:5432/{db['db']}?sslmode=disable",'--entrypoint','sh',base.GO,'-ec',"awk '$2==\"00000000\"{bad=1} END{exit bad}' /proc/net/route || exit 90; exec /bin-fixture/$1 -test.run ^$2$ -test.v -test.timeout=100s",'fixture',binary,test]
         i=self.out(*args);self.containers.append(i)
         attach=['network','connect']+(['--ip',self.control_ip,'--alias','app'] if k=='workspace' else [])+[self.control,i]
-        self.d(*attach);v=self.inspect('container',i);need(v['Config']['Labels']['phara.local.paired.schema']==self.nonce and not v['HostConfig']['PortBindings'],'maintenance-probe-boundary');return i
+        self.network_action('connect',*attach[2:]);v=self.inspect('container',i);need(v['Config']['Labels']['phara.local.paired.schema']==self.nonce and not v['HostConfig']['PortBindings'],'maintenance-probe-boundary');return i
     def remove_probe(self,i):
         v=self.inspect('container',i);need(v['Config']['Labels']['phara.local.paired.schema']==self.nonce,'maintenance-probe-stop-label')
         if v['State']['Running']:self.d('stop','-t','5',i)
@@ -165,7 +195,7 @@ class Rehearsal(prior.M073):
         for k in KINDS:self.d('exec',pair[k]['id'],'psql','-Xq','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres','-c',f"COMMENT ON DATABASE {pair[k]['db']} IS '{self.fixture_marker}';")
         inc=self.query(pair['workspace'],"SELECT incarnation::text FROM public.phara_presence_review_epoch WHERE singleton AND phase='open';");need(base.UUID.fullmatch(inc) if hasattr(base,'UUID') else re.fullmatch('[a-f0-9-]{36}',inc),'maintenance-open-incarnation')
         self.exact(pair,'oldChecks',OLD);anchor=self.stable_db(pair)
-        self.control=self.net('private-control');n=self.inspect('network',self.control);sub=ipaddress.ip_network(n['IPAM']['Config'][0]['Subnet']);need(sub.version==4 and sub.is_private and sub.num_addresses>=8,'maintenance-private-subnet');self.control_ip=str(sub.network_address+2);network_id=n['Id']
+        self.control=self.private_control();n=self.inspect('network',self.control);sub=ipaddress.ip_network(n['IPAM']['Config'][0]['Subnet']);need(sub.version==4 and sub.is_private and sub.num_addresses>=8,'maintenance-private-subnet');self.control_ip=str(sub.network_address+2);network_id=n['Id']
         self.phase='maintenance-old-active-probes';self.probe(pair,oldbin,OLD,inc,'old');self.state('writers-stopped',anchors=anchor,controlNetwork=network_id)
         resources={k:self.resources('prepoint-'+k,k,keys,recipients) for k in KINDS}
         self.d(*self.common(),'--read-only',*self.volmount(resources['workspace']['data'],'/fixture-data'),'--entrypoint','sh',base.BACKUP,'-ec','umask 077; test ! -e /fixture-data/attachments/$1; printf %s "$2" > /fixture-data/attachments/$1','fixture',m011.ATTACHMENT_ID,m011.ATTACHMENT_CONTENT.decode('ascii'))
