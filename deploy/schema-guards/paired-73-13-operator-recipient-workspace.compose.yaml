@@ -1,0 +1,10 @@
+# Review-only merge after exact backup-only overlay. No live recipient edit.
+services:
+  workspace-backup:
+    volumes:
+      - type: bind
+        source: ${PHARA_PAIRED_RECIPIENT_COPY:?exact isolated maintenance recipient copy required}
+        target: /run/phara-backup/recipients.txt
+        read_only: true
+        bind:
+          create_host_path: false
