@@ -76,11 +76,25 @@ openssl req -new -newkey rsa:2048 -nodes -subj /CN=127.0.0.1 -keyout "$work/tls.
 printf '%s\n' 'subjectAltName=IP:127.0.0.1' 'basicConstraints=critical,CA:FALSE' 'extendedKeyUsage=serverAuth' > "$work/tls.ext"
 openssl x509 -req -in "$work/tls.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -CAcreateserial -days 1 -extfile "$work/tls.ext" -out "$work/tls.crt" >/dev/null 2>&1
 openssl verify -CAfile "$work/ca.crt" -verify_ip 127.0.0.1 "$work/tls.crt" >/dev/null
-certutil -N --empty-password -d "sql:$work/browser-home/.pki/nssdb"; certutil -A -n phara-ordinary-fixture -t 'C,,' -i "$work/ca.crt" -d "sql:$work/browser-home/.pki/nssdb"
+# Chromium M146 defaults to the new NSS location; older engines and an
+# existing legacy database can select the former. Trust only this fixture CA
+# in both isolated paths, never the runner's shared or system trust store.
+mkdir -p -m 700 "$work/browser-home/.local/share/pki/nssdb"
+for nss in "$work/browser-home/.pki/nssdb" "$work/browser-home/.local/share/pki/nssdb";do
+  certutil -N --empty-password -d "sql:$nss"
+  certutil -A -n phara-ordinary-fixture -t 'C,,' -i "$work/ca.crt" -d "sql:$nss"
+  certutil -L -n phara-ordinary-fixture -a -d "sql:$nss" > "$work/nss-ca.pem"
+  [[ $(openssl x509 -in "$work/nss-ca.pem" -outform DER | sha256sum | cut -d' ' -f1) == $(openssl x509 -in "$work/ca.crt" -outform DER | sha256sum | cut -d' ' -f1) ]]
+done
+rm -f -- "$work/nss-ca.pem"
 rm -f "$work/ca.key" "$work/tls.csr" "$work/tls.ext" "$work/ca.srl"
 # Same exact gateway authentication/redactions, one fixture TLS certificate.
-awk '/^\{\$PHARA_SITE\} \{$/{print;print "    tls /fixture/tls.crt /fixture/tls.key";next}{print}' deploy/Caddyfile.messenger > "$work/Caddyfile"
-[[ $(grep -c 'tls /fixture/tls.crt /fixture/tls.key' "$work/Caddyfile") == 1 ]]
+# IP-literal HTTPS clients legitimately omit SNI. The TLS byte bridge
+# reaches Caddy via its isolated Docker address, not the public loopback
+# literal; select the fixture IP certificate for no-SNI ClientHello only.
+# Client certificate validation still requires exact loopback IP SAN.
+awk 'NR==1 && $0=="{"{print;print "    default_sni 127.0.0.1";next}/^\{\$PHARA_SITE\} \{$/{print;print "    tls /fixture/tls.crt /fixture/tls.key";next}{print}' deploy/Caddyfile.messenger > "$work/Caddyfile"
+[[ $(grep -c 'tls /fixture/tls.crt /fixture/tls.key' "$work/Caddyfile") == 1 && $(grep -c '^    default_sni 127.0.0.1$' "$work/Caddyfile") == 1 ]]
 cat > "$work/sfu.yaml" <<YAML
 port: 7880
 rtc:
