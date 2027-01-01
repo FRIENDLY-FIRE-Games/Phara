@@ -10,7 +10,7 @@ import(
 
 	"github.com/jackc/pgx/v5"
 	"phara/internal/quietdelivery"
-	"phara/internal/schema73"
+	"phara/internal/schema13"
 )
 type prospectiveEpochWriterConfig struct{
 	Ring prospectiveRingAttemptConfig
@@ -36,7 +36,7 @@ func(c prospectiveEpochWriterConfig) writerPublic()([32]byte,error){
 func lockProspectiveWriterClosure(ctx context.Context,tx pgx.Tx,c prospectiveEpochWriterConfig,priorInc,event string,generation int64,allowExactEpoch bool)([32]byte,error){
 	var hash [32]byte
 	b:=c.binding()
-	if e:=schema73.CheckMessengerTx(ctx,tx,b.Scope);e!=nil{return hash,e}
+	if e:=schema13.CheckTx(ctx,tx,b.Scope);e!=nil{return hash,e}
 	if _,e:=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(hashtextextended('messenger:prospective-epoch:'||$1::text,0))",b.Scope);e!=nil{return hash,e}
 	var raw []byte
 	if e:=tx.QueryRow(ctx,"SELECT p.body_hash FROM public.messenger_draft_quiet_fence_context c JOIN public.messenger_draft_quiet_fence_inbox p ON p.event_id=c.event_id AND p.server_scope=c.server_scope AND p.incarnation=c.incarnation AND p.generation=c.global_generation WHERE c.singleton AND c.server_scope=$1::uuid AND c.incarnation=$2::uuid AND c.global_generation=$3 AND c.phase='unknown' AND p.event_id=$4::uuid AND p.kind='global' AND p.recipient_id=0 AND p.drain_state='unconfirmed' AND p.terminal_at IS NOT NULL FOR SHARE OF c,p",b.Scope,priorInc,generation,event).Scan(&raw);e!=nil||len(raw)!=32{return hash,errProspectiveFenceDelivery}

@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"phara/internal/quietdelivery"
-	"phara/internal/schema73"
+	"phara/internal/schema13"
 )
 
 var errProspectiveFenceDelivery=errors.New("prospective writer fence unavailable")
@@ -29,7 +29,7 @@ func(c prospectiveFenceWriterConfig) valid()bool{
 }
 func lockProspectiveFenceWriterEpoch(ctx context.Context,tx pgx.Tx,c prospectiveFenceWriterConfig)error{
 	b:=c.Seed.Binding
-	if e:=schema73.CheckMessengerTx(ctx,tx,b.Scope);e!=nil{return errProspectiveFenceDelivery}
+	if e:=schema13.CheckTx(ctx,tx,b.Scope);e!=nil{return errProspectiveFenceDelivery}
 	h,e:=c.Seed.Digest();if e!=nil{return e}
 	var snapshot []byte
 	if e=tx.QueryRow(ctx,"SELECT e.policy_snapshot_sha256 FROM public.messenger_quiet_prospective_epochs e JOIN public.messenger_draft_quiet_fence_inbox p ON p.event_id=e.predecessor_event WHERE e.server_scope=$1::uuid AND e.presence_incarnation=$2::uuid AND e.delivery_epoch=$3::uuid AND e.writer_instance=$4::uuid AND e.retired_at IS NULL AND e.committed_at IS NOT NULL AND e.owner_commit_sha256<>decode(repeat('00',32),'hex') AND e.predecessor_disposition='unconfirmed' AND p.server_scope=e.server_scope AND p.drain_state='unconfirmed' AND p.terminal_at IS NOT NULL FOR SHARE OF e,p",b.Scope,b.Incarnation,b.DeliveryEpoch,b.WriterInstance).Scan(&snapshot);e!=nil||!bytes.Equal(snapshot,h[:]){return errProspectiveFenceDelivery}

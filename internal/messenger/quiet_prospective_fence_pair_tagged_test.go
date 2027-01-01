@@ -17,7 +17,7 @@ import (
 	"phara/internal/platform"
 	"phara/internal/presence"
 	"phara/internal/quietdelivery"
-	"phara/internal/schema73"
+	"phara/internal/schema13"
 )
 func TestProspectiveFenceActualPairedReceipt(t *testing.T){
 	if os.Getenv("PHARA_QUIET_FENCE_PAIR_FIXTURE")!="1"||os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"{t.Skip("exact separate hosted marked pair")}
@@ -32,7 +32,7 @@ func TestProspectiveFenceActualPairedReceipt(t *testing.T){
 	scope:=os.Getenv("PHARA_QUIET_WRITER_SCOPE");if !platform.ValidID(scope){t.Fatal("fixture scope")}
 	var ready bool
 	if e:=md.QueryRow(ctx,"SELECT current_user='phara_messenger' AND current_database()='messenger' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')='phara-signed-fence-synthetic-fixture') AND NOT EXISTS(SELECT 1 FROM messenger_quiet_prospective_epochs) AND NOT EXISTS(SELECT 1 FROM messenger_channels)").Scan(&ready);e!=nil||!ready{t.Fatal("fresh exact writer",e)}
-	if e:=schema73.CheckMessenger(ctx,md,scope);e!=nil{t.Fatal(e)}
+	if e:=schema13.Check(ctx,md,scope);e!=nil{t.Fatal(e)}
 	key:=func()(ed25519.PublicKey,ed25519.PrivateKey){t.Helper();p,k,e:=ed25519.GenerateKey(nil);if e!=nil{t.Fatal(e)};return p,k}
 	ticketPub,_:=key();witnessPub,witness:=key();permitPub,_:=key();_,ownerKey:=key();writerPub,writerKey:=key()
 	tickets:=platform.Verifier{Scope:scope,Audience:"messenger",Keys:map[string]ed25519.PublicKey{"fixture":ticketPub}}

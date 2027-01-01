@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"phara/internal/schema72"
 	"phara/internal/schema73"
+	"phara/internal/schema13"
 	"testing"
 )
 
@@ -35,5 +36,18 @@ func TestM012ExactPairedApproval(t *testing.T) {
 	t.Setenv("PHARA_MESSENGER_M012_APPROVAL", schema73.MessengerPin)
 	if requireM012Approval() != nil {
 		t.Fatal("exact M012 pin refused")
+	}
+}
+
+func TestM013ExactSeparateApproval(t *testing.T) {
+	for _, bad := range []string{"", "1", "true", schema73.MessengerPin, schema73.OwnerPin, schema72.MessengerPin} {
+		t.Setenv("PHARA_MESSENGER_M013_APPROVAL", bad)
+		if requireM013Approval() == nil {
+			t.Fatal("unapproved M013")
+		}
+	}
+	t.Setenv("PHARA_MESSENGER_M013_APPROVAL", schema13.CatalogPin)
+	if requireM013Approval() != nil {
+		t.Fatal("exact M013 pin refused")
 	}
 }

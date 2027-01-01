@@ -12,7 +12,7 @@ import (
 )
 
 const DirectOwnerReleaseSchema = 73 // exact measured owner storage; delivery still separately gated
-const DirectMessengerReleaseSchema = 12 // exact measured Messenger M012; reject older or unreviewed newer ledgers
+const DirectMessengerReleaseSchema = 13 // exact measured Messenger M013; reject older or unreviewed newer ledgers
 const DirectReadinessTTL = 2 * time.Second
 
 type DirectReadyRequest struct {

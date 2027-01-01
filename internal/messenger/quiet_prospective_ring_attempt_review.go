@@ -16,6 +16,7 @@ import (
     "github.com/jackc/pgx/v5"
     "phara/internal/platform"
     "phara/internal/quietdelivery"
+    "phara/internal/schema13"
 )
 
 var errProspectiveRingAttempt=errors.New("prospective ring attempt unavailable")
@@ -25,8 +26,7 @@ type prospectiveRingAttemptConfig struct{
     Tickets platform.Verifier
 }
 func lockProspectiveWriterFence(ctx context.Context,tx pgx.Tx,c prospectiveRingAttemptConfig,p quietdelivery.ProspectiveRingPermit)error{
-    var ready bool
-    if e:=tx.QueryRow(ctx,`SELECT current_database()='messenger' AND current_user='phara_messenger' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) AND EXISTS(SELECT 1 FROM pg_database d JOIN pg_roles r ON r.oid=d.datdba WHERE d.datname=current_database() AND r.rolname='phara_messenger_bootstrap') AND (SELECT array_agg(version ORDER BY version) FROM public.messenger_schema_migrations)=ARRAY(SELECT generate_series(1,12))`).Scan(&ready);e!=nil||!ready{return errProspectiveRingAttempt}
+    if e:=schema13.CheckTx(ctx,tx,c.Scope);e!=nil{return errProspectiveRingAttempt}
     var epoch string
     if e:=tx.QueryRow(ctx,`SELECT delivery_epoch::text FROM public.messenger_quiet_prospective_epochs WHERE server_scope=$1::uuid AND presence_incarnation=$2::uuid AND delivery_epoch=$3::uuid AND writer_instance=$4::uuid AND owner_commit_sha256 IS NOT NULL AND committed_at IS NOT NULL AND retired_at IS NULL FOR SHARE`,c.Scope,c.Incarnation,c.DeliveryEpoch,c.WriterInstance).Scan(&epoch);e!=nil||epoch!=c.DeliveryEpoch{return errProspectiveRingAttempt}
     for _,want:=range []struct{id,generation int64;digest string}{{0,p.GlobalGeneration,p.GlobalDigest},{p.Recipient,p.RecipientGeneration,p.RecipientDigest}}{

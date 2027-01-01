@@ -14,6 +14,7 @@ import (
 	"phara/internal/schema11"
 	"phara/internal/schema72"
 	"phara/internal/schema73"
+	"phara/internal/schema13"
 )
 
 // Separate invocation from schema73.TestProspectiveRegisteredMigrationPair:
@@ -85,6 +86,7 @@ func TestOrdinaryProspectiveRegistryPair(t *testing.T) {
 	}
 	t.Setenv("PHARA_WORKSPACE_M073_APPROVAL", schema73.OwnerPin)
 	t.Setenv("PHARA_MESSENGER_M012_APPROVAL", schema73.MessengerPin)
+	t.Setenv("PHARA_MESSENGER_M013_APPROVAL", schema13.CatalogPin)
 	if e := requireVoiceM069MigrationApproval(ctx, owner); e != nil {
 		t.Fatal("exact ordinary owner preflight", e)
 	}
@@ -96,6 +98,7 @@ func TestOrdinaryProspectiveRegistryPair(t *testing.T) {
 	}
 	t.Setenv("PHARA_WORKSPACE_M073_APPROVAL", "")
 	t.Setenv("PHARA_MESSENGER_M012_APPROVAL", "")
+	t.Setenv("PHARA_MESSENGER_M013_APPROVAL", "")
 	if e := requireVoiceM069MigrationApproval(ctx, owner); e != nil {
 		t.Fatal("exact current preflight without approval", e)
 	}
