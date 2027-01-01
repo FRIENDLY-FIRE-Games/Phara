@@ -212,7 +212,9 @@ jobs:
 
   cleanup-deployment-artifact:
     needs: [build, deploy]
-    if: ${{ needs.deploy.result == 'success' }}
+    # Operators can retain the exact verified archive for post-deploy activation.
+    # The producer's fixed one-day retention still applies; default is cleanup.
+    if: ${{ needs.deploy.result == 'success' && vars.PHARA_RETAIN_DEPLOY_ARTIFACT != '1' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
