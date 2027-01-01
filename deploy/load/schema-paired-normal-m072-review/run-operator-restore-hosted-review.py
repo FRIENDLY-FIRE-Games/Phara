@@ -16,6 +16,13 @@ class Adapter:
  def lock(self):self.f.guard_scope()
  def docker(self,*args,**kw):
   self.lock()
+  if any(type(x) is str and 'restore-attachment-root-missing' in x for x in args):
+   result=self.f.d(*args,check=False,**kw)
+   if result.returncode:
+    for line in result.stderr.decode('ascii','replace').splitlines():
+     if line in ('restore-attachment-root-missing','restore-attachment-file-shape'):print('OPERATOR_ATTACHMENT_DIAG '+line,flush=True)
+    raise base.Refused('operator-fixture-attachment-byte-proof-refused')
+   return result.stdout
   if '/opt/phara/schema-backup-receipt.py' not in args or 'restore' not in args:return self.f.d(*args,**kw).stdout
   # Only synthetic actual authenticated restore: execute the identical pinned
   # helper run() with its normal canonical output, merely add bounded failure
