@@ -1,0 +1,47 @@
+name: Isolated Android voice SDK legacy direct row diagnostics
+on:
+  push:
+    branches:
+      - review/android-voice-sdk-legacy-current
+permissions:
+  contents: read
+jobs:
+  exact-legacy-row:
+    strategy:
+      fail-fast: false
+      matrix:
+        row: [google-0, google-1, google-2, maven-0, maven-1]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Validate exact preserved signed coverage and redacted direct proof guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$GITHUB_REF" = refs/heads/review/android-voice-sdk-legacy-current
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          root=clients/android/voice-experimental/provenance
+          python3 -B "$root/test-verify-sdk-publisher-subset.py"
+          python3 -B "$root/test-verify-sdk-legacy-row.py"
+          python3 -B "$root/verify-sdk-legacy-row.py" --validate-only
+      - name: Verify only exact legacy row (no alternate route or relaxed checks)
+        shell: bash
+        env:
+          ROW: ${{ matrix.row }}
+        run: |
+          set -euo pipefail
+          umask 077
+          case "$ROW" in google-0|google-1|google-2|maven-0|maven-1) ;; *) exit 1 ;; esac
+          python3 -B clients/android/voice-experimental/provenance/verify-sdk-legacy-row.py "$RUNNER_TEMP/phara-sdk-$ROW-evidence.json" "$ROW"
+      - name: Upload this row's public evidence only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-android-sdk-legacy-${{ matrix.row }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/phara-sdk-${{ matrix.row }}-evidence.json
+          if-no-files-found: error
+          retention-days: 7
