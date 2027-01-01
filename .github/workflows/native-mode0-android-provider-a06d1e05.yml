@@ -1,0 +1,68 @@
+name: Dev check - official API36 mode0 provider popup isolated retry
+on:
+  push:
+    branches: [dev-check/native-mode0-android-provider-a06d1e05]
+permissions:
+  contents: read
+concurrency:
+  group: phara-native-mode0-old-server-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android-mode0:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-mode0-android-provider-a06d1e05'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      PHARA_BUNDLED_UI: '0'
+      PHARA_MODE0_ANDROID_FIXTURE: '1'
+      PHARA_BUILD_NUMBER: '1'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - name: Exact SDK36 and pinned Gradle
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD^)" = 57b9fa9ec9f92b02840ea529bbd7b1ee9d276a8ef0d739e7b2f06a1aac969945
+          test "$(git rev-parse HEAD^^^^)" = a06d1e059005ba19babde8dd8a54283b70a9523ca56d6a95a11eb15a1332cf32
+          curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - name: Actual signed mode0 APK and exact non-skipped topbar JUnit
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          export PHARA_RELEASE_PUBLIC_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | openssl pkey -pubout -outform DER | base64 -w0)"
+          export PHARA_ANDROID_KEYSTORE="$RUNNER_TEMP/phara-mode0-test.p12"
+          export PHARA_ANDROID_STORE_PASSWORD=test-only-pass
+          export PHARA_ANDROID_KEY_ALIAS=phara-test PHARA_ANDROID_KEY_PASSWORD="$PHARA_ANDROID_STORE_PASSWORD"
+          keytool -genkeypair -storetype PKCS12 -keystore "$PHARA_ANDROID_KEYSTORE" -storepass:env PHARA_ANDROID_STORE_PASSWORD -keypass:env PHARA_ANDROID_KEY_PASSWORD -alias "$PHARA_ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Phara test only"
+          gradle --no-daemon -p clients/android testReleaseUnitTest assembleRelease
+          apk=clients/android/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='1' versionName='1.0.1'"
+          grep -R -F 'BUNDLED_UI = false;' clients/android/app/build/generated/source/buildConfig/release
+          if unzip -Z1 "$apk" | grep -E '^assets/native-ui(/|$)';then exit 1;fi
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as ET
+          p=list(pathlib.Path('clients/android/app/build/test-results/testReleaseUnitTest').glob('TEST-*TopBarContextPolicyTest.xml'))
+          assert len(p)==1
+          e=ET.parse(p[0]).getroot()
+          assert e.get('tests')=='4' and all(e.get(k)=='0' for k in ('skipped','failures','errors'))
+          assert {x.get('name') for x in e.findall('testcase')}=={'menuScopeRejectsStaleServerTabAndGeneration','oneRowReservesMenuPlusAndBothTabTouchTargets','zeroUnreadUsesFullLabelAndClosePositionDoesNotShift','popupFitsActualWindowInsets'}
+          PY
+          echo 'PASS actual signed Android SDK36 mode0 APK no bundled UI, four exact topbar JUnit tests no skips'
+      - name: Official API36 real exact installed APK and provider startup popup (remote not proven)
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          bash deploy/load/native-mode0-android-provider-hosted.sh clients/android/app/build/outputs/apk/release/app-release.apk | tee "$log"
+          grep -F 'MODE0_PROVIDER_STAGE exact installed APK bytes and API36 emulator verified' "$log"
+          grep -F 'PASS official installed WebView provider observed and actual signed mode0 Android startup menu anchored/expand/collapse/Back' "$log"
+          grep -F 'REMOTE_ANDROID_WEBVIEW_NOT_PROVEN:' "$log"
