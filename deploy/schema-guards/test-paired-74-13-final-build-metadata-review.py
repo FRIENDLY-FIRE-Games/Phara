@@ -9,4 +9,7 @@ class Review(unittest.TestCase):
   for i,key,val in ((1,'treeSHA256',A),(1,'parents',[A,C]),(1,'buildJobs',{'build':'success','deploy':'success','cleanup-deployment-artifact':'skipped'}),(2,'contexts',{'checks':'success'}),(3,'targetReceiptSHA256',A),(6,'stream','android')):
    x=self.inputs();x[i][key]=val;self.assertRaises(m.Refused,m.build_review,*x)
   x=self.inputs();x[3]['images']['app']['actualInstalledID']='sha256:'+C;self.assertRaises(m.Refused,m.build_review,*x)
+  x=self.inputs();x[2]['contexts']['workspace-restore-acl']='skipped';self.assertRaises(m.Refused,m.build_review,*x)
+  x=self.inputs();x[2]['contexts']['publish']='skipped';self.assertFalse(m.build_review(*x)['productionAdmission'])
+  x=self.inputs();x[2]['contexts']['new-extra-guard']='failure';self.assertRaises(m.Refused,m.build_review,*x)
 if __name__=='__main__':unittest.main()
