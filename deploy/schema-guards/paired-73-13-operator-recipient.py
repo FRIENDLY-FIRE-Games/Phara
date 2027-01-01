@@ -23,7 +23,16 @@ def measure_capacity(preflight,record):
     preflight.host.lock();need(not record['sqlStarted'] and record['phase']=='approved-drain','capacity-before-outage')
     def amount(kind,sql,role):
         raw=preflight.runner.db_query(kind,sql,role);need(type(raw) is str and re.fullmatch('[0-9]{1,16}',raw),'capacity-query-output');return int(raw)
-    workspace=amount('workspace',b'SELECT pg_database_size(current_database());','phara');messenger=amount('messenger',b'SELECT pg_database_size(current_database());','phara_messenger');attachments=amount('workspace',b'SELECT coalesce(sum(size),0) FROM public.phara_task_attachment_files;','phara')
+    workspace=amount('workspace',b'SELECT pg_database_size(current_database());','phara');messenger=amount('messenger',b'SELECT pg_database_size(current_database());','phara_messenger')
+    # Match the actual backup helper's inventory relation, not only task files.
+    inventory=preflight.runner.db_query('workspace',b"SELECT to_regclass('phara_attachment_inventory') IS NOT NULL;",'phara');need(inventory in ('t','f'),'capacity-inventory-shape');relation='phara_attachment_inventory' if inventory=='t' else 'phara_document_images';attachments=amount('workspace',('SELECT coalesce(sum(size),0) FROM public.'+relation+';').encode('ascii'),'phara')
+    # Independent byte count from the exact live app attachment volume. The
+    # source is mounted read-only in a network-none verified backup helper;
+    # only a bounded integer is emitted. A concurrent drift refuses before
+    # interruption rather than underestimating restore capacity.
+    approved=record['approved'];mounts=approved['oldPresence']['anchors']['app']['mounts'];live=[x for x in mounts if x[0]=='volume' and x[3]=='/var/lib/phara'];need(len(live)==1 and re.fullmatch('[a-zA-Z0-9_.-]+',live[0][1]),'capacity-attachment-volume');release=approved['plan']['oldRelease'];tag='phara-backup:'+release;image=preflight.runner.view('image',tag,'.Id');need(type(image) is str and IMAGE.fullmatch(image),'capacity-backup-image');preflight.runner.image_pin(tag,image)
+    code="import pathlib,stat; root=pathlib.Path('/data/attachments'); assert root.is_dir() and not root.is_symlink(); files=list(root.iterdir()); assert all(stat.S_ISREG(p.lstat().st_mode) and not p.is_symlink() for p in files); print(sum(p.lstat().st_size for p in files))"
+    raw=preflight.runner.docker('run','--rm','--pull','never','--network','none','--read-only','--user','10001:10001','--cap-drop','ALL','--security-opt','no-new-privileges','--memory','64m','--memory-swap','64m','--pids-limit','32','--mount','type=volume,source='+live[0][1]+',target=/data,volume-nocopy,readonly','--entrypoint','python3',image,'-I','-c',code,timeout=60);need(type(raw) is bytes and re.fullmatch(rb'[0-9]{1,16}\n',raw) and int(raw)==attachments,'capacity-attachment-byte-drift')
     mem=re.search(r'^MemAvailable:\s+(\d+) kB$',pathlib.Path('/proc/meminfo').read_text(encoding='ascii'),re.M);need(mem is not None,'capacity-memory-observation');swaps=pathlib.Path('/proc/swaps').read_text(encoding='ascii').splitlines();need(swaps and swaps[0].startswith('Filename'),'capacity-swap-observation')
     # Conservative worst-case bound; host may refuse even when compressed
     # archive would be smaller. No outage is preferable to uncertain scratch.

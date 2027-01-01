@@ -22,7 +22,12 @@ def verify_prepared(value):
     need(type(value) is dict and set(value)=={'plan','oldPresence','oldVoice','oldMessengerEnabledSHA256','artifactSHA256','targetSourceSHA256','controllerSHA256','stage','ingressInterruption','voiceInterruption'} and value['oldPresence']['schema']==value['oldVoice']['schema']=={'workspace':72,'messenger':11} and value['ingressInterruption'] is True and value['voiceInterruption'] is True and re.fullmatch(r'/opt/phara/\.release\.[A-Za-z0-9]+',value['stage']),'launch-exact-prepared-shape');return sha(canonical(value))
 def root_lock(owner):
     import fcntl
-    need(os.geteuid()==0 and ROOT.resolve(strict=True)==ROOT and ROOT.stat().st_uid==owner and type(owner) is int and owner>0,'launch-root-host-owner');p=ROOT/'.deploy.lock';s=p.lstat();need(p.resolve(strict=True)==p and stat.S_ISREG(s.st_mode) and s.st_uid==owner and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o600,'launch-original-lock-file');fd=os.open(p,os.O_RDWR|os.O_NOFOLLOW)
+    need(os.geteuid()==0 and ROOT.resolve(strict=True)==ROOT and ROOT.stat().st_uid==owner and type(owner) is int and owner>0,'launch-root-host-owner');p=ROOT/'.deploy.lock';s=p.lstat();need(p.resolve(strict=True)==p and stat.S_ISREG(s.st_mode) and s.st_uid==owner and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o600,'launch-original-lock-file')
+    try:existing=os.fstat(9)
+    except OSError:existing=None
+    if existing is not None:
+        need((existing.st_dev,existing.st_ino)==(s.st_dev,s.st_ino),'launch-other-fd9-refused');fcntl.flock(9,fcntl.LOCK_EX|fcntl.LOCK_NB);os.set_inheritable(9,True);return
+    fd=os.open(p,os.O_RDWR|os.O_NOFOLLOW)
     try:
         a=os.fstat(fd);need((a.st_dev,a.st_ino)==(s.st_dev,s.st_ino),'launch-lock-inode');fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if fd!=9:os.dup2(fd,9,inheritable=True)

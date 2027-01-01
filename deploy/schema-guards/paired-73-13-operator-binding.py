@@ -37,7 +37,7 @@ def store_class(base,p,adapter,observation,recipient_module,render_module,root_c
     # Concrete read-only fresh observations; never a supplied readiness bool.
     class ReviewedStore(base):
         def verify_ready_for_drain(self,approval):
-            self.lock();acceptance_gate(acceptance);need(approval==prepared and root_client.preflight()==root_pin and root_client.keys()==key_pin,'operator-preflight-root-drift');observation.verify_original_verifier(p);p.verify_pins();p.exact('oldChecks',OLD,prepared['oldPresence']['scope']);p.verify_backup_helpers('old');need(backup_images(p,prepared)==images,'operator-backup-image-drift');need(render_module.Render(p,None).preflight(prepared)==render_receipt,'operator-render-drift');actual=recipient_module.measure_capacity(p,{'phase':'approved-drain','sqlStarted':False});need(actual==capacity,'operator-capacity-drift');return True
+            self.lock();acceptance_gate(acceptance);need(approval==prepared and root_client.preflight()==root_pin and root_client.keys()==key_pin,'operator-preflight-root-drift');observation.verify_original_verifier(p);p.verify_pins();p.exact('oldChecks',OLD,prepared['oldPresence']['scope']);p.verify_backup_helpers('old');need(backup_images(p,prepared)==images,'operator-backup-image-drift');need(render_module.Render(p,None).preflight(prepared)==render_receipt,'operator-render-drift');actual=recipient_module.measure_capacity(p,{'phase':'approved-drain','sqlStarted':False,'approved':prepared});need(actual==capacity,'operator-capacity-drift');return True
         def verify_promoted(self,r):
             self.lock();acceptance_gate(acceptance);return observation.verify_promoted_observation(p,adapter.CombinedJournal(self),r,root_client)
     return ReviewedStore
@@ -49,7 +49,7 @@ class Driver:
         # Do not let a caller pass synthetic restore receipt, target health,
         # arbitrary argv, or a flag to bypass the real admission. This remains
         # unreachable until separately reviewed acceptance source is pinned.
-        acceptance_gate(self.acceptance);p=self.p;m=self.m;p.host.lock();need(sha(canonical(prepared))==approved_sha,'operator-initial-approval');root_pin=self.root.preflight();key_pin=self.root.keys();images=backup_images(p,prepared);capacity=m.recipient.measure_capacity(p,{'phase':'approved-drain','sqlStarted':False});render_receipt=m.render.Render(p,None).preflight(prepared);need(all(type(x) is str and HEX.fullmatch(x) for x in (root_pin,key_pin)),'operator-root-preflight-digests')
+        acceptance_gate(self.acceptance);p=self.p;m=self.m;p.host.lock();need(sha(canonical(prepared))==approved_sha,'operator-initial-approval');root_pin=self.root.preflight();key_pin=self.root.keys();images=backup_images(p,prepared);capacity=m.recipient.measure_capacity(p,{'phase':'approved-drain','sqlStarted':False,'approved':prepared});render_receipt=m.render.Render(p,None).preflight(prepared);need(all(type(x) is str and HEX.fullmatch(x) for x in (root_pin,key_pin)),'operator-root-preflight-digests')
         # Exact pre-interruption user review covers root hold, images, bounded
         # storage, unchanged active features and planned outage. No root action.
         self.confirm('pre-interruption-exact-plan',{'combinedApprovalSHA256':approved_sha,'rootPreflightSHA256':root_pin,'privateKeysSHA256':key_pin,'backupImages':images,'capacity':capacity,'renderReceiptSHA256':sha(canonical(render_receipt))})
