@@ -191,10 +191,26 @@ class Rehearsal(prior.M073):
         if self.capture_receipts is not None and operation in ('status','restore'):
             self.capture_receipts[operation][db['kind']]=value
         return value
+    def attachment_check(self,resources):
+        # Same exact prior attachment byte proof, with bounded diagnostic
+        # categories and separate inherited source/restore ordinals. Never
+        # print paths or bytes. The volume is disposable and read-only.
+        self.attachment_ordinal+=1
+        need(self.attachment_ordinal in (1,2,3),'maintenance-attachment-proof-order')
+        self.phase=self.attachment_suffix+'-attachment-'+('source-before','source-after','restored')[self.attachment_ordinal-1]
+        v=resources['workspace']['data'];need(v in self.volumes and self.inspect('volume',v)['Labels']['phara.local.paired.schema']==self.nonce,'maintenance-attachment-volume')
+        command='test ! -L /fixture-data/attachments/$1 || exit 81; test -f /fixture-data/attachments/$1 || exit 82; test "$(find /fixture-data/attachments -mindepth 1 -maxdepth 1 | wc -l)" = 1 || exit 83; sha256sum /fixture-data/attachments/$1 | cut -d" " -f1'
+        args=self.common()+['--read-only',*self.volmount(v,'/fixture-data',True),'--entrypoint','sh',base.BACKUP,'-ec',command,'fixture',m011.ATTACHMENT_ID]
+        p=base.invoke(['docker',*args],timeout=60,check=False)
+        reasons={81:'symlink',82:'missing',83:'count'}
+        if p.returncode!=0:
+            print('Synthetic attachment '+self.phase+' refused: '+reasons.get(p.returncode,'helper-failure'),flush=True);raise base.Refused('maintenance-attachment-'+reasons.get(p.returncode,'helper-failure'))
+        need(p.stdout.decode('ascii').strip()==m011.ATTACHMENT_SHA,'maintenance-attachment-byte-mismatch')
     def verified_pair(self,pair,resources,root,helpers,suffix,schemas,catalogs,which):
-        self.barrier(pair);barrier=int(time.time());self.capture_receipts={'status':{},'restore':{}}
+        self.barrier(pair);barrier=int(time.time());self.capture_receipts={'status':{},'restore':{}};self.attachment_suffix=suffix;self.attachment_ordinal=0
         try:
             result=m011.M011.encrypted_pair(self,pair,resources,root,helpers,suffix,schemas,catalogs)
+            need(self.attachment_ordinal==3,'maintenance-all-attachments-proved')
             contract.pair(self.source_manifest,which,self.capture_receipts['status'],self.capture_receipts['restore'],sha(SCOPE.encode('ascii')),barrier,int(time.time()))
             return result
         finally:self.capture_receipts=None
@@ -225,9 +241,15 @@ class Rehearsal(prior.M073):
         inc=self.query(pair['workspace'],"SELECT incarnation::text FROM public.phara_presence_review_epoch WHERE singleton AND phase='open';");need(base.UUID.fullmatch(inc) if hasattr(base,'UUID') else re.fullmatch('[a-f0-9-]{36}',inc),'maintenance-open-incarnation')
         self.exact(pair,'oldChecks',OLD);anchor=self.stable_db(pair)
         self.control=self.private_control();n=self.inspect('network',self.control);sub=ipaddress.ip_network(n['IPAM']['Config'][0]['Subnet']);need(sub.version==4 and sub.is_private and sub.num_addresses>=8,'maintenance-private-subnet');self.control_ip=str(sub.network_address+2);network_id=n['Id']
-        self.phase='maintenance-old-active-probes';self.probe(pair,oldbin,OLD,inc,'old');self.state('writers-stopped',anchors=anchor,controlNetwork=network_id)
+        # Seed the exact already-proved M011 task attachment reference AND
+        # bytes before the old probe's quiescent barrier. A file without DB
+        # metadata is deliberately not restored by the backup helper.
+        self.phase='maintenance-old-attachment-seed'
+        self.query(pair['workspace'],"INSERT INTO phara_task_attachment_files(id,name,size,preview) VALUES('"+m011.ATTACHMENT_ID+"','Synthetic file',"+str(len(m011.ATTACHMENT_CONTENT))+",false); INSERT INTO phara_task_attachments(task_id,file_id) VALUES(1,'"+m011.ATTACHMENT_ID+"');",False)
+        need(self.query(pair['workspace'],"SELECT (SELECT count(*) FROM phara_task_attachment_files WHERE id='"+m011.ATTACHMENT_ID+"' AND size="+str(len(m011.ATTACHMENT_CONTENT))+" AND NOT preview)=1 AND (SELECT count(*) FROM phara_task_attachments WHERE task_id=1 AND file_id='"+m011.ATTACHMENT_ID+"')=1;")== 't','maintenance-attachment-owner-reference')
         resources={k:self.resources('prepoint-'+k,k,keys,recipients) for k in KINDS}
         self.d(*self.common(),'--read-only',*self.volmount(resources['workspace']['data'],'/fixture-data'),'--entrypoint','sh',base.BACKUP,'-ec','umask 077; test ! -e /fixture-data/attachments/$1; printf %s "$2" > /fixture-data/attachments/$1','fixture',m011.ATTACHMENT_ID,m011.ATTACHMENT_CONTENT.decode('ascii'))
+        self.phase='maintenance-old-active-probes';self.probe(pair,oldbin,OLD,inc,'old');self.state('writers-stopped',anchors=anchor,controlNetwork=network_id)
         self.phase='maintenance-prepoint';oldcopy,_,oldpair,oldrestore=self.verified_pair(pair,resources,self.old,self.old_helpers,'old-restore',OLD,OLD_CAT,'old')
         self.exact(oldcopy,'oldChecks',OLD);[self.remove_probe(oldcopy[k]['id']) for k in KINDS];self.barrier(pair);self.state('prepoint-verified',pair=oldpair,restore=oldrestore)
         # Real missing-approval refusals before any migration dispatch. The exact
