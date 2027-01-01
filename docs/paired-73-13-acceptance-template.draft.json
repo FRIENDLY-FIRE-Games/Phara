@@ -1,0 +1,85 @@
+{
+  "artifact": null,
+  "driverFiles": {
+    "deploy/schema-guards/paired-73-13-backup-only.py": "df1638b6bddc67972e3869aa28396ce65c9a95b277d94359f95f259d626ae178",
+    "deploy/schema-guards/paired-73-13-controller-promotion.json": "9caeef6da908919e7548236d33fbab8211ac2768cb9c7c990516a567b3f8a7e8",
+    "deploy/schema-guards/paired-73-13-controller-promotion.py": "7100bb310386b6332b4663a577c4f0255bdff2c9c0d5b6609e2b465b55f4169a",
+    "deploy/schema-guards/paired-73-13-ingress.py": "483f5e1a73483e043a2c1d9a84b3cdd4f9931b02aeede9041de41223e971c529",
+    "deploy/schema-guards/paired-73-13-maintenance-adapter.py": "12e2e5dbdfc29e60339b91755a59cf98cb2d16edd7d31c52bc34656b2c2fadc3",
+    "deploy/schema-guards/paired-73-13-maintenance-render.py": "7941a7ca27895458db88e2403824560e68215c7072a8cf18ecfc3e7bd6f7781a",
+    "deploy/schema-guards/paired-73-13-maintenance-review.json": "ed220910df2af4281730e94c041bcd82aa57bd1628809aecb18a123666ef7363",
+    "deploy/schema-guards/paired-73-13-maintenance-review.py": "53f1cc60fe5452671837af42b874d1418e713359bb8fc05f9a488fc7ded76447",
+    "deploy/schema-guards/paired-73-13-messenger-backup-only.compose.yaml": "028c613af9b3ed1cf2802ff99c1919ce9a172f37d113dffeaa2ca2e87329c47d",
+    "deploy/schema-guards/paired-73-13-old-controller-pins.json": "15612120b827f8cc47afd7b340e87f9e3eba1257b4875b2fb971b5b70bd930a9",
+    "deploy/schema-guards/paired-73-13-operator-binding.py": "9d0dde0880c6907b2b96f66e04a3c12cc0e7378a7d29988cb7b64764dec2a718",
+    "deploy/schema-guards/paired-73-13-operator-capture.py": "7310ec2c12433f304ef853e99162dd1c9c845f8f32865a24a6a97fa5a33c7a65",
+    "deploy/schema-guards/paired-73-13-operator-compose-promotion.py": "449e7868e580667ddd63e67bde83767f3dd2e07f7297ecc8e89f7e7ecf65a291",
+    "deploy/schema-guards/paired-73-13-operator-gateway.py": "61714b79fd6f09cc977c1b38c113af3206f1bcd5b9d348030d68f308d4f9149b",
+    "deploy/schema-guards/paired-73-13-operator-helper-promotion.py": "9efd564c36e6f256c6ca2a1aba6d896e1a4cfaa8a341355d16be6b6344258968",
+    "deploy/schema-guards/paired-73-13-operator-hold-review.py": "0b01c58de0ebb6b52fa78c137e8ef095dc3c2d0e301fcbec557bbf58b30abed7",
+    "deploy/schema-guards/paired-73-13-operator-isolated-restore.py": "ca6ad65912c773156b3c43b67bb456c34a40abdb70fbc97ceabbedab07a67418",
+    "deploy/schema-guards/paired-73-13-operator-launch.py": "e5f4b27764330bff476c9bdc66f238a340c9e423572f159f83b6204fefd8f2e2",
+    "deploy/schema-guards/paired-73-13-operator-marker-driver.py": "dc0ab749c96334bd41ec4c69fd0b20ddc8e51077ac193308875da9a48c966447",
+    "deploy/schema-guards/paired-73-13-operator-observation.py": "f133522824a43e9f09b0efe310c8f479019df93d2d25bcdaba8f4ee8308c463e",
+    "deploy/schema-guards/paired-73-13-operator-receipts.py": "ce0976313a693f6adc7696c3c9fe87ce2e11f0167174037e5e52c34b1026574f",
+    "deploy/schema-guards/paired-73-13-operator-recipient-messenger.compose.yaml": "8f0fd04420d17640ed9a6689a536fbe500360086645ed2eacc0de3d91803396b",
+    "deploy/schema-guards/paired-73-13-operator-recipient-workspace.compose.yaml": "442a83c9b9c674dc326db3b58f6ed4ab2da3b93badf6016cd46d4488c9596335",
+    "deploy/schema-guards/paired-73-13-operator-recipient.py": "85032831de13cf9512cffb08bbdeb33b31c229cf2d3d100bbc2924dd9b92b99d",
+    "deploy/schema-guards/paired-73-13-operator-release-state.py": "3661c8520ab9a19d157a1f80b68fd972332327835d88ddd1b0c8439aa35ab2f0",
+    "deploy/schema-guards/paired-73-13-operator-root-broker.py": "95abe4357489c7de141990f83827d35452a49f3f23305f22466bbc48b8b3b5e5",
+    "deploy/schema-guards/paired-73-13-operator-root-hold.py": "76b2d48ef5033c9172ee4109cdcb6a07d27bb68fcaa1e913a66aaeea2d2d898a",
+    "deploy/schema-guards/paired-73-13-operator-runtime.py": "8c17c6558810e859145e085f5fe441310eebf289eab5e6682ac3337a3a1e0991",
+    "deploy/schema-guards/paired-73-13-operator-stage-binding.py": "d8d49ea4e2c73302ec61cc55e1f4693885e37cb2e305619c582cb762e41f1aed",
+    "deploy/schema-guards/paired-73-13-promoted-controller/messenger-vps.sh": "82fca41da085d43eae6d17467c58a340a11c14318f676c9cde9c99100b881d83",
+    "deploy/schema-guards/paired-73-13-promoted-controller/presence-private-managed-transition.py": "9b3104139385ad3cebcb4056064206d004c9931d7d20462829d25844a73c8cb8",
+    "deploy/schema-guards/paired-73-13-promoted-controller/release-schema-gate.py": "304bd0f013bc2386d0ea838f599204f09b2e22550245ca792e56c58a2327e7e7",
+    "deploy/schema-guards/paired-73-13-promoted-controller/voice-regular-managed-executor.py": "f845dde20fdbb0d0a8d61bf6b63f863122ebe77acedd370236d235e0affb7687",
+    "deploy/schema-guards/paired-73-13-workspace-backup-only.compose.yaml": "263b697f289d63e8c419c067e0d448f88d182f67902479e58929a6d5c9418716"
+  },
+  "driverSourceCommit": "915242025ce57dcea8309a8bb9c9d4914da4a5f80c714e5a577768f9b4f1c440",
+  "driverSourceTree": "3262ce7bfaf97b353b4f6eb3c2c4caff8c85b6cee86561ee50246e9faf89d8a8",
+  "evidence": {
+    "combinedDriver": {
+      "resultSHA256": "56130408b9c409b4364d2a2c88f7501c600b1908dee07605d45cdde237946beb",
+      "run": 53123041480,
+      "source": "790f06b1729ce8a1f90188e2e6488ffea8069460362c111f2d08b560f8cc72d7"
+    },
+    "nativeHold": {
+      "resultSHA256": "4124c0e1a99207320c9d4f9f6e3c68989d23a9b7224cd87c8932104595f6e7c7",
+      "run": 53117466630,
+      "source": "6d2304552a44e19ec3f23f00358abd30f35b30504abc99855b4c6ef810d59eec"
+    },
+    "operatorRestore": {
+      "resultSHA256": null,
+      "run": 53122621840,
+      "source": "138da2a29daa0d5b9e277b0df4ab1d61c8de1e19ebfa0b848f9f9d973505cc15"
+    },
+    "pairedMedia": {
+      "resultSHA256": "b865ce85029b98071ecb7ef8b9dd2d1a9db86c9bd22ee768465f78c6dd3f819f",
+      "run": 53115848479,
+      "source": "c05bbf856e4a1915b027592d0b47140d11c6e44b69b8de50f1a262c3c9d79a48"
+    },
+    "productGate": {
+      "resultSHA256": null,
+      "run": 53123007683,
+      "source": "11c16a558f3dc5abe88549ccfb23a20ea90f0a8bb2aff30b2e1a8d8344ac1fb5",
+      "tree": "624d58ca86bc987b7cfb4c7b08e2fe138f2e792e27a17394aa977fcb77e7a8e9"
+    }
+  },
+  "format": 1,
+  "images": {
+    "app": {
+      "actualInstalledID": null,
+      "archiveSHA256": null,
+      "configID": null
+    },
+    "backup": {
+      "actualInstalledID": null,
+      "archiveSHA256": null,
+      "configID": null
+    }
+  },
+  "targetProductCommit": null,
+  "targetProductTree": "624d58ca86bc987b7cfb4c7b08e2fe138f2e792e27a17394aa977fcb77e7a8e9",
+  "targetReceiptSHA256": null
+}
