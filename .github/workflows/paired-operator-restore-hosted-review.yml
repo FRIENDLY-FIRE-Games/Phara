@@ -25,12 +25,12 @@ jobs:
           test "$(docker context show)" = default
           test "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
           test -z "$(docker ps -q)"
-          product=7fab07e0b5984f89d9c61cb172701ac9ae2e11c2f79a4798d56b82e6a5a18b67
+          product=f79fba482f7fa4e88fa64308c3e753b8d2941bf4ae02f9f3a3f2b90dfa692eb8
           git merge-base --is-ancestor "$product" HEAD
-          test "$(git rev-parse "$product^{tree}")" = dd83a18900420331acf28d05ba5bc1f79775eee1cf3ed5066e9d410f92b58fac
+          test "$(git rev-parse "$product^{tree}")" = 42b8ccf1365dc802c751dc1659c9bd8e61d2e80eaeb24a47fed382ca9fdc332b
           test "$(git diff --name-only "$product" HEAD)" = .github/workflows/paired-operator-restore-hosted-review.yml
           test -z "$(git status --porcelain --untracked-files=all)"
-          printf '%s\n' '6d27a687dce397190ef0fa2207c4bd0b5a0d515ffd905289eae680b826e1864d  deploy/load/schema-paired-normal-m072-review/source.operator-restore.sha256' 'd2ec5375c56e3175d4c9fd4c05ebf4c9a33dbc5f16e81b48a88eb73646eb2118  deploy/load/schema-paired-normal-m072-review/source.maintenance.sha256' | sha256sum --strict -c
+          printf '%s\n' '770234518b8677df3012eeb668f275fd9f200af87040d82beebf0de489681db9  deploy/load/schema-paired-normal-m072-review/source.operator-restore.sha256' 'd2ec5375c56e3175d4c9fd4c05ebf4c9a33dbc5f16e81b48a88eb73646eb2118  deploy/load/schema-paired-normal-m072-review/source.maintenance.sha256' | sha256sum --strict -c
           (cd deploy/load/schema-paired-normal-m072-review; sha256sum --strict -c source.operator-restore.sha256)
       - name: All grouped exact operator guard tests (18 no skip)
         run: |
