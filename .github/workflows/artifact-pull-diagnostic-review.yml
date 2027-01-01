@@ -1,0 +1,257 @@
+name: Isolated exact artifact HTTPS pull category review
+on:
+  push:
+    branches:
+      - dev-check/artifact-pull-diagnostic-6c1bed50
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-artifact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      app_sha: ${{ steps.fixture.outputs.app_sha }}
+      backup_sha: ${{ steps.fixture.outputs.backup_sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Synthetic exact archive tests
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$GITHUB_REF" = refs/heads/dev-check/artifact-pull-diagnostic-6c1bed50
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 6c1bed50eac65fe89d8d47bc7f2e13e43e502b53f1b73253063e2d258012c215
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = .github/workflows/artifact-pull-diagnostic-review.yml
+          python3 -B -I deploy/test-artifact-pull-review.py
+          python3 -B -I deploy/test-deploy-image-identities.py
+      - name: Build harmless synthetic archive pair
+        id: fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m700 "$RUNNER_TEMP/pull-fixture"
+          python3 -B -I - <<'PY'
+          import importlib.util, os
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('fixture',Path('deploy/test-deploy-image-identities.py'))
+          fixture=importlib.util.module_from_spec(spec); spec.loader.exec_module(fixture)
+          fixture.COMMIT=os.environ['GITHUB_SHA']
+          p=Path(os.environ['RUNNER_TEMP'])/'pull-fixture'
+          app=fixture.archive(p/'phara-image.tar.gz','app','oci')
+          backup=fixture.archive(p/'phara-backup-image.tar.gz','backup','legacy')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              output.write(f'app_sha={app}\nbackup_sha={backup}\n')
+          PY
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: isolated-pull-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/pull-fixture/phara-image.tar.gz
+            ${{ runner.temp }}/pull-fixture/phara-backup-image.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  exact-https-pull:
+    needs: synthetic-artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Independent official metadata and original ZIP receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.synthetic-artifact.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.synthetic-artifact.outputs.artifact_digest }}
+          APP_SHA: ${{ needs.synthetic-artifact.outputs.app_sha }}
+          BACKUP_SHA: ${{ needs.synthetic-artifact.outputs.backup_sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$GITHUB_REF" = refs/heads/dev-check/artifact-pull-diagnostic-6c1bed50
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 6c1bed50eac65fe89d8d47bc7f2e13e43e502b53f1b73253063e2d258012c215
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ && "$APP_SHA" =~ ^[a-f0-9]{64}$ && "$BACKUP_SHA" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          stage="$RUNNER_TEMP/pull-reference"
+          mkdir -m700 "$stage" "$RUNNER_TEMP/pull-target"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" 2>/dev/null | jq -e --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" '.id == $run and .run_attempt == $attempt and .path == ".github/workflows/artifact-pull-diagnostic-review.yml" and .repository.id == $repo and .head_repository.id == $repo and .head_branch == "dev-check/artifact-pull-diagnostic-6c1bed50" and .head_sha == $sha and .event == "push"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" 2>/dev/null | jq -e --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" '.total_count == (.jobs | length) and ([.jobs[] | select(.name == "synthetic-artifact" and .run_id == $run and .head_sha == $sha and .status == "completed" and .conclusion == "success")] | length) == 1 and ([.jobs[] | select(.name == "synthetic-artifact")] | length) == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" 2>/dev/null | jq -er --arg name "isolated-pull-$GITHUB_RUN_ATTEMPT" --arg digest "sha256:$ARTIFACT_DIGEST" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" --argjson artifact "$ARTIFACT_ID" 'select(.id == $artifact and .name == $name and .digest == $digest and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 1048576 and .workflow_run.id == $run and .workflow_run.repository_id == $repo and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "dev-check/artifact-pull-diagnostic-6c1bed50" and .workflow_run.head_sha == $sha) | .size_in_bytes' > "$stage/size"
+          [[ "$(cat "$stage/size")" =~ ^[1-9][0-9]{0,6}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$stage/original.zip" 2>/dev/null || { echo 'Original fixture download refused'; exit 1; }
+          test "$(stat -c '%s' "$stage/original.zip")" = "$(cat "$stage/size")"
+          echo "$ARTIFACT_DIGEST  $stage/original.zip" | sha256sum --check
+          python3 -B -I - <<'PY'
+          import os, stat, shutil, zipfile
+          from pathlib import Path
+          p=Path(os.environ['RUNNER_TEMP'])/'pull-reference'
+          names={'phara-image.tar.gz','phara-backup-image.tar.gz'}
+          with zipfile.ZipFile(p/'original.zip') as archive:
+              entries=archive.infolist()
+              assert len(entries)==2 and {e.filename for e in entries}==names
+              for e in entries:
+                  assert not e.is_dir() and stat.S_IFMT(e.external_attr>>16) in (0,stat.S_IFREG) and 0<e.file_size<=1048576
+                  with archive.open(e) as src,(p/e.filename).open('xb') as dst:
+                      shutil.copyfileobj(src,dst)
+          PY
+          echo "$APP_SHA  $stage/phara-image.tar.gz" | sha256sum --check
+          echo "$BACKUP_SHA  $stage/phara-backup-image.tar.gz" | sha256sum --check
+          python3 -B -I deploy/verify-deploy-images.py derive "$stage" "$GITHUB_SHA" "$APP_SHA" "$BACKUP_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
+          cp "$stage/phara-deploy-identities.json" "$RUNNER_TEMP/pull-target/"
+      - name: Actual short-lived direct HTTPS capability and exact original byte proof
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.synthetic-artifact.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stage="$RUNNER_TEMP/pull-reference"
+          target="$RUNNER_TEMP/pull-target"
+          receipt_sha="$(sha256sum "$stage/phara-deploy-identities.json" | cut -d' ' -f1)"
+          # URL/headers/token never printed, stored in output variables or placed in argv.
+          # The prepare process receives only the short-lived single-payload capability.
+          cat > "$stage/diagnostic-issuer.py" <<'PY'
+          import datetime, http.client, importlib.util, json, os, re, ssl, sys, time
+          from pathlib import Path
+          from urllib.parse import urlsplit, parse_qsl
+
+          spec=importlib.util.spec_from_file_location('pull', Path('deploy/artifact-pull-review.py'))
+          pull=importlib.util.module_from_spec(spec); spec.loader.exec_module(pull)
+          def classify(url, now):
+              if type(url) is not str or not 0<len(url)<=8192 or not url.isascii() or not all(32<ord(c)<127 for c in url):
+                  return ['URL_SHAPE_REFUSED']
+              try:
+                  a=urlsplit(url)
+                  host=a.hostname or ''
+                  if pull.HOST.fullmatch(host): provider='AZURE_BLOB_APPROVED_CLASS'
+                  elif host.endswith('.actions.githubusercontent.com') and host.isascii(): provider='GITHUB_ACTIONS_DOCUMENTED_CLASS_NOT_APPROVED'
+                  elif host.endswith('.blob.core.windows.net') and host.isascii(): provider='AZURE_BLOB_OTHER_ACCOUNT_SHAPE'
+                  else: provider='OTHER_PROVIDER_NOT_APPROVED'
+                  result=[provider,
+                          'HTTPS' if a.scheme=='https' else 'SCHEME_REFUSED',
+                          'AUTHORITY_EXACT' if a.netloc==host and not a.fragment else 'AUTHORITY_OR_FRAGMENT_REFUSED',
+                          'PATH_SHAPE_EXACT' if a.path.startswith('/') and not a.path.startswith('//') and chr(92) not in a.path and len(a.path.split('/'))>=3 else 'PATH_SHAPE_REFUSED']
+                  try:
+                      pairs=parse_qsl(a.query,keep_blank_values=True,strict_parsing=True,max_num_fields=40)
+                  except Exception:
+                      return result+['QUERY_PARSE_REFUSED']
+                  q=dict(pairs)
+                  result += ['UNIQUE_QUERY' if len(q)==len(pairs) else 'DUPLICATE_QUERY',
+                             'READ_ONLY' if q.get('sp')=='r' else 'READ_PERMISSION_REFUSED',
+                             'BLOB_RESOURCE' if q.get('sr')=='b' else 'RESOURCE_REFUSED',
+                             'HTTPS_RESTRICTED' if q.get('spr')=='https' else ('PROTOCOL_FIELD_ABSENT' if 'spr' not in q else 'PROTOCOL_REFUSED'),
+                             'SIGNATURE_PRESENT' if bool(q.get('sig')) else 'SIGNATURE_ABSENT']
+                  try:
+                      expiry=datetime.datetime.fromisoformat(q['se'].replace('Z','+00:00'))
+                      if expiry.tzinfo is None: result+=['EXPIRY_ZONE_ABSENT']
+                      else:
+                          ttl=expiry.timestamp()-now
+                          result += ['EXPIRY_EXPIRED' if ttl<=0 else 'EXPIRY_WITHIN_90S' if ttl<=90 else 'EXPIRY_OVER_90S']
+                  except Exception: result += ['EXPIRY_PARSE_REFUSED']
+                  return result
+              except Exception:
+                  return ['URL_PARSE_REFUSED']
+
+          def selftest():
+              now=1800000000
+              expiry=datetime.datetime.fromtimestamp(now+60,datetime.timezone.utc).isoformat().replace('+00:00','Z')
+              u='https://artifact001.blob.core.windows.net/c/a.zip?sp=r&sr=b&spr=https&sig=synthetic&se='+expiry
+              c=classify(u,now)
+              assert 'AZURE_BLOB_APPROVED_CLASS' in c and 'READ_ONLY' in c and 'EXPIRY_WITHIN_90S' in c
+              assert not any('synthetic' in x or 'artifact001' in x for x in c)
+              assert 'DUPLICATE_QUERY' in classify(u+'&sp=r',now)
+              assert 'READ_PERMISSION_REFUSED' in classify(u.replace('sp=r','sp=rw'),now)
+              assert 'PROTOCOL_FIELD_ABSENT' in classify(u.replace('spr=https&',''),now)
+              assert 'EXPIRY_OVER_90S' in classify(u,now-31)
+              assert 'OTHER_PROVIDER_NOT_APPROVED' in classify(u.replace('.windows.net','.windows.net.example.com'),now)
+
+          def get(host,path,headers):
+              try:
+                  connection,response=pull.direct_get(host,path,headers)
+              except ssl.SSLError:
+                  print('PULL_ISSUE_CATEGORY TLS_REFUSED',file=sys.stderr); raise
+              except (OSError,http.client.HTTPException):
+                  print('PULL_ISSUE_CATEGORY TRANSPORT_REFUSED',file=sys.stderr); raise
+              except Exception:
+                  print('PULL_ISSUE_CATEGORY REQUEST_REFUSED',file=sys.stderr); raise
+              if response.status!=302:
+                  status='HTTP_4XX' if 400<=response.status<500 else 'HTTP_5XX' if 500<=response.status<600 else 'HTTP_OTHER'
+                  print('PULL_ISSUE_CATEGORY '+status,file=sys.stderr)
+              else:
+                  locations=[value for key,value in response.getheaders() if key.lower()=='location']
+                  categories=classify(locations[0],time.time()) if len(locations)==1 else ['LOCATION_COUNT_REFUSED']
+                  print('PULL_ISSUE_CATEGORY HTTP_302 '+' '.join(categories),file=sys.stderr)
+              return connection,response
+
+          try:
+              selftest()
+              print('PULL_DIAGNOSTIC_SYNTHETIC_PASS',file=sys.stderr)
+              env=pull.issue(sys.argv[1],int(sys.argv[2]),os.environ['GH_TOKEN'],get)
+              print('PULL_ISSUE_STRICT_ACCEPTED',file=sys.stderr)
+              sys.stdout.write(json.dumps(env,separators=(',',':'),ensure_ascii=True))
+          except Exception:
+              print('PULL_ISSUE_STRICT_REFUSED; capability not forwarded',file=sys.stderr)
+              sys.exit(1)
+          PY
+          cat > "$stage/diagnostic-receiver.py" <<'PY'
+          import http.client, importlib.util, json, os, ssl, sys
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location('pull',Path('deploy/artifact-pull-review.py'))
+          pull=importlib.util.module_from_spec(spec);spec.loader.exec_module(pull)
+          def fetcher(envelope,archive,digest):
+              def get(host,path,headers):
+                  try:
+                      c,r=pull.direct_get(host,path,headers)
+                  except ssl.SSLError:
+                      print('PULL_FETCH_CATEGORY TLS_REFUSED',file=sys.stderr);raise
+                  except (OSError,http.client.HTTPException):
+                      print('PULL_FETCH_CATEGORY TRANSPORT_REFUSED',file=sys.stderr);raise
+                  except Exception:
+                      print('PULL_FETCH_CATEGORY REQUEST_REFUSED',file=sys.stderr);raise
+                  status='HTTP_200' if r.status==200 else 'HTTP_3XX' if 300<=r.status<400 else 'HTTP_4XX' if 400<=r.status<500 else 'HTTP_5XX' if 500<=r.status<600 else 'HTTP_OTHER'
+                  length='LENGTH_EXACT' if r.getheader('Content-Length')==str(envelope['size']) else 'LENGTH_REFUSED'
+                  coding='CODING_EXACT' if not r.getheader('Transfer-Encoding') and r.getheader('Content-Encoding') in (None,'identity') else 'CODING_REFUSED'
+                  print('PULL_FETCH_CATEGORY '+status+' '+length+' '+coding,file=sys.stderr)
+                  return c,r
+              pull.fetch(envelope,archive,digest,get)
+              print('PULL_FETCH_ORIGINAL_ZIP_EXACT',file=sys.stderr)
+          try:
+              os.umask(0o077)
+              assert 'GH_TOKEN' not in os.environ
+              data=sys.stdin.buffer.read(pull.WIRE_MAX+1)
+              pull.require(0<len(data)<=pull.WIRE_MAX)
+              envelope=json.loads(data)
+              print('PULL_RECEIVER_ENVELOPE_READ',file=sys.stderr)
+              pull.prepare(Path(sys.argv[1]),sys.argv[2],sys.argv[3],envelope,fetcher)
+              print('PHARA_ARTIFACT_PULL_PREPARED')
+          except Exception:
+              print('PULL_RECEIVER_STRICT_REFUSED; no continuation',file=sys.stderr)
+              sys.exit(1)
+          PY
+          python3 -B -I "$stage/diagnostic-issuer.py" "$ARTIFACT_ID" "$(cat "$stage/size")" |
+            env -u GH_TOKEN python3 -B -I "$stage/diagnostic-receiver.py" "$target" "$GITHUB_SHA" "$receipt_sha"
+          cmp "$stage/phara-image.tar.gz" "$target/phara-image.tar.gz"
+          cmp "$stage/phara-backup-image.tar.gz" "$target/phara-backup-image.tar.gz"
+          cmp "$stage/phara-deploy-identities.json" "$target/phara-deploy-identities.json"
+          test "$(find "$target" -mindepth 1 -maxdepth 1 -type f | wc -l)" = 3
+          test "$(find "$target" -mindepth 1 -maxdepth 1 -type d | wc -l)" = 0
+          echo 'PHARA_ARTIFACT_PULL_REAL_API_TLS_RECEIPT_PASS'
