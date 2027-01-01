@@ -6,7 +6,7 @@ root module bundle is copied as verified bytes into a fresh root-only directory
 before any root-side execution; child imports only after actual UID/GID drop.
 """
 import argparse,hashlib,json,os,pathlib,re,stat,sys,types
-ROOT=pathlib.Path('/opt/phara');TRUST_PARENT=pathlib.Path('/root');HEX=re.compile('[0-9a-f]{64}');ROOT_PREFIX='phara-paired-73-13-';P='deploy/schema-guards/paired-73-13-';BIND=P+'operator-binding.py';CLOSED=b'REVIEWED_ACCEPTANCE_SHA256=None';MAX=1<<20;ARCHIVE_MAX=1<<30
+ROOT=pathlib.Path('/opt/phara');TRUST_PARENT=pathlib.Path('/root');HEX=re.compile('[0-9a-f]{64}');ROOT_PREFIX='phara-paired-73-13-';OUTER_REVISION='deployenv1';P='deploy/schema-guards/paired-73-13-';BIND=P+'operator-binding.py';CLOSED=b'REVIEWED_ACCEPTANCE_SHA256=None';MAX=1<<20;ARCHIVE_MAX=1<<30
 MAIN='715d5dff181c740ecda84d293f66adeda2c9697ca86329f542118f49dfdfc8bb';TREE='624d58ca86bc987b7cfb4c7b08e2fe138f2e792e27a17394aa977fcb77e7a8e9';DRIVER='915242025ce57dcea8309a8bb9c9d4914da4a5f80c714e5a577768f9b4f1c440';DRIVER_TREE='3262ce7bfaf97b353b4f6eb3c2c4caff8c85b6cee86561ee50246e9faf89d8a8';ORIGIN='https://phara.friendlyfire.games'
 REVIEWED_ROOT_ACCEPTANCE_SHA256=None
 REVIEWED_STAGE_MANIFEST_SHA256=None
@@ -27,8 +27,8 @@ def js(raw):need(type(raw)is bytes and 0<len(raw)<=MAX,'outer-json-size');return
 def valid(s):return type(s)is str and HEX.fullmatch(s) is not None
 def gates():need(all(valid(p) for p in (REVIEWED_ROOT_ACCEPTANCE_SHA256,REVIEWED_STAGE_MANIFEST_SHA256,REVIEWED_ROOT_BUNDLE_SHA256)),'outer-production-admission-closed')
 def ordinary_stage(name):return type(name)is str and re.fullmatch(r'\.release\.[A-Za-z0-9]+',name) is not None and re.fullmatch(r'\.release\.[a-f0-9]{32}',name) is None
-def wrapper_name():gates();return 'phara-paired-73-13-outer-'+REVIEWED_STAGE_MANIFEST_SHA256[:24]+'.py'
-def scratch_name():gates();return ROOT_PREFIX+REVIEWED_ROOT_ACCEPTANCE_SHA256[:24]+'-'+REVIEWED_STAGE_MANIFEST_SHA256[:24]
+def wrapper_name():gates();return 'phara-paired-73-13-outer-'+REVIEWED_STAGE_MANIFEST_SHA256[:24]+'-'+OUTER_REVISION+'.py'
+def scratch_name():gates();return ROOT_PREFIX+REVIEWED_ROOT_ACCEPTANCE_SHA256[:24]+'-'+REVIEWED_STAGE_MANIFEST_SHA256[:24]+'-'+OUTER_REVISION
 def bounded_error(phase,e):
  frames=[];tb=e.__traceback__
  while tb:
@@ -133,12 +133,22 @@ class Console:
    tty_out.write('\n'+label+'\n'+raw.decode('ascii')+'\nConfirm exact SHA256 '+digest+' (paste digest, other input refuses):\n');tty_out.flush();answer=tty_in.readline(128).strip()
   need(answer==digest,'outer-operator-refused');return digest
 
+def normalize_child_environment(owner):
+ # sudo's root HOME may survive fork/setuid; Docker Compose then searches the
+ # inaccessible root CLI plugin/config directory. Only the exact post-drop
+ # deploy identity may reset its own process environment. Root parent, tty,
+ # inherited original FD9 and trusted root broker remain untouched.
+ import pwd
+ user=pwd.getpwuid(owner);need(owner>0 and user.pw_uid==owner and user.pw_name=='phara-deploy' and user.pw_gid>0 and os.getuid()==os.geteuid()==owner and os.getgid()==os.getegid()==user.pw_gid,'outer-child-pwd-identity')
+ home=pathlib.Path(user.pw_dir);need(home.is_absolute() and home.resolve(strict=True)==home,'outer-child-pwd-home-path');s=home.lstat();need(stat.S_ISDIR(s.st_mode) and not home.is_symlink() and s.st_uid==owner and not s.st_mode&0o022,'outer-child-pwd-home-owner')
+ env={'PATH':'/usr/bin:/bin','HOME':str(home),'USER':user.pw_name,'LOGNAME':user.pw_name,'LANG':'C','LC_ALL':'C','DOCKER_HOST':'unix:///var/run/docker.sock'}
+ os.environ.clear();os.environ.update(env);need(pathlib.Path.home()==home and dict(os.environ)==env,'outer-child-clean-environment');return True
 def assemble(stage,acceptance,entries,owner,root_mods):
  # Called in actual deploy UID/GID child only, under inherited original FD9.
  state={};console=Console()
  def prepare_child():
   try:
-   need(os.geteuid()==owner and owner>0 and pathlib.Path.cwd()==ROOT,'outer-child-owner');mods=types.SimpleNamespace()
+   need(os.geteuid()==owner and owner>0 and pathlib.Path.cwd()==ROOT,'outer-child-owner');normalize_child_environment(owner);mods=types.SimpleNamespace()
    for role,name in CHILD_MODULES.items():
     n=P+name+'.py';raw=read_file(stage/n,owner,expected=entries[n]['bytes']);need(sha(raw)==entries[n]['sha256'],'outer-child-module-drift');setattr(mods,role,load_bytes(role,raw,stage/n))
    preflight=mods.adapter.LivePreflight(stage,MAIN,ORIGIN,acceptance['targetReceiptSHA256']);prepared,_,_=preflight.prepare();need(prepared['plan']['targetImage']==acceptance['images']['app']['actualInstalledID'],'outer-actual-installed-app-id');images=root_mods['binding'].backup_images(preflight,prepared);need(images['target']['workspace']['image']==images['target']['messenger']['image']==acceptance['images']['backup']['actualInstalledID'],'outer-actual-installed-backup-id');state.update(preflight=preflight,modules=mods,prepared=prepared);return prepared
