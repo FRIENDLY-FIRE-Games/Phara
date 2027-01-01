@@ -285,7 +285,7 @@ func (s Store) commitChannelMentionReview(ctx context.Context, tx pgx.Tx, cap pl
 		return err
 	}
 	// Rate reservation and intent rows are deliberately in the same tx. Only
-	// disposable unnumbered review table; never ordinary schema.
+	// The durable review tables were registered by M010; ordinary callers never write them.
 	if err = reserveMentionReviewRate(ctx, tx, expected, now); err != nil {
 		return err
 	}
