@@ -179,7 +179,9 @@ class Progress:
  # no active thread before launch/fork. No operation state is inferred.
  def __init__(self,state):self.state=state;self.event=threading.Event();self.lock=threading.Lock();self.thread=None;self.started=time.monotonic()
  def start(self):
-  emit_status(self.state);self.thread=threading.Thread(target=self._beat,name='phara-observational-progress',daemon=True);self.thread.start()
+  emit_status(self.state)
+  try:self.thread=threading.Thread(target=self._beat,name='phara-observational-progress',daemon=True);self.thread.start()
+  except Exception:self.thread=None
  def _beat(self):
   while not self.event.wait(PROGRESS_INTERVAL_SECONDS):
    with self.lock:state=self.state
@@ -190,7 +192,9 @@ class Progress:
   emit_status(state)
  def stop(self):
   self.event.set()
-  if self.thread is not None:self.thread.join(timeout=1)
+  if self.thread is not None:
+   try:self.thread.join(timeout=1)
+   except Exception:pass
 
 class Console:
  def __init__(self):self.progress=None
@@ -224,7 +228,7 @@ def assemble(stage,acceptance,entries,owner,root_mods):
    need(os.geteuid()==owner and owner>0 and pathlib.Path.cwd()==ROOT,'outer-child-owner');normalize_child_environment(owner);progress=Progress('readonly');progress.start();mods=types.SimpleNamespace()
    for role,name in CHILD_MODULES.items():
     n=P+name+'.py';raw=read_file(stage/n,owner,expected=entries[n]['bytes']);need(sha(raw)==entries[n]['sha256'],'outer-child-module-drift');setattr(mods,role,load_bytes(role,raw,stage/n))
-   preflight=mods.adapter.LivePreflight(stage,MAIN,ORIGIN,acceptance['targetReceiptSHA256']);prepared,_,_=preflight.prepare();need(prepared['plan']['targetImage']==acceptance['images']['app']['actualInstalledID'],'outer-actual-installed-app-id');images=root_mods['binding'].backup_images(preflight,prepared);need(images['target']['workspace']['image']==images['target']['messenger']['image']==acceptance['images']['backup']['actualInstalledID'],'outer-actual-installed-backup-id');state.update(preflight=preflight,modules=mods,prepared=prepared);emit_status('initial-wait');return prepared
+   preflight=mods.adapter.LivePreflight(stage,MAIN,ORIGIN,acceptance['targetReceiptSHA256']);prepared,_,_=preflight.prepare();need(prepared['plan']['targetImage']==acceptance['images']['app']['actualInstalledID'],'outer-actual-installed-app-id');images=root_mods['binding'].backup_images(preflight,prepared);need(images['target']['workspace']['image']==images['target']['messenger']['image']==acceptance['images']['backup']['actualInstalledID'],'outer-actual-installed-backup-id');state.update(preflight=preflight,modules=mods,prepared=prepared);progress.stop();emit_status('initial-wait');return prepared
   except Exception as e:report_refusal('child-readonly-preflight',e);raise
   finally:
    if progress is not None:progress.stop()
