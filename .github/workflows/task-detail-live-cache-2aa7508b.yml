@@ -1,0 +1,124 @@
+name: Dev check - exact detached task detail live cache
+on:
+  push:
+    branches: [dev-check/task-detail-live-cache-2aa7508b]
+permissions:
+  contents: read
+concurrency:
+  group: phara-task-detail-live-cache-2aa7508b-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  task-detail-proof:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/task-detail-live-cache-2aa7508b'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      workspace-fixed:
+        image: postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+        env:
+          POSTGRES_DB: phara_tasks_fixture
+          POSTGRES_USER: phara_cluster_admin
+          POSTGRES_PASSWORD: fixture-admin
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U phara_cluster_admin -d phara_tasks_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Require exact candidate and dedicated fresh Workspace fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 2aa7508b36292759b348fc07a7f8bc17b921c2480b6c8ae66f29e3ba8ee34ec2
+          test "$(git rev-parse 'HEAD^^{tree}')" = 5dbac660b5132b3d13ce480c288393ff0cc37a82b0883cc2445bf790fc99dbc2
+          expected=$(printf '%s\n' .github/workflows/task-detail-live-cache-2aa7508b.yml cmd/phara/task_detail_browser_review_test.go deploy/load/task-hierarchy-browser.mjs | LC_ALL=C sort)
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = "$expected"
+          export PHARA_FIXED_WORKSPACE_FIXTURE_NONCE=$(openssl rand -hex 32)
+          [[ "$PHARA_FIXED_WORKSPACE_FIXTURE_NONCE" =~ ^[a-f0-9]{64}$ ]]
+          docker run --rm -i --network host -e PGPASSWORD=fixture-admin -e PHARA_FIXED_WORKSPACE_FIXTURE_NONCE postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 psql -Xq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55432 -U phara_cluster_admin -d phara_tasks_fixture <<'SQL'
+          BEGIN;
+          DO $$ BEGIN IF current_database()<>'phara_tasks_fixture' OR current_user<>'phara_cluster_admin' OR EXISTS(SELECT 1 FROM pg_roles WHERE rolname='phara') OR EXISTS(SELECT 1 FROM pg_database WHERE datname='phara') THEN RAISE EXCEPTION 'fixed synthetic cluster not fresh'; END IF; END $$;
+          CREATE ROLE phara LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'fixture';
+          CREATE TABLE public.phara_fixed_fixture_marker(singleton boolean PRIMARY KEY CHECK(singleton),nonce text NOT NULL CHECK(nonce ~ '^[a-f0-9]{64}$'));
+          \getenv fixture_nonce PHARA_FIXED_WORKSPACE_FIXTURE_NONCE
+          INSERT INTO public.phara_fixed_fixture_marker VALUES(true, :'fixture_nonce');
+          COMMIT;
+          SQL
+          printf 'PHARA_FIXED_WORKSPACE_FIXTURE_NONCE=%s\n' "$PHARA_FIXED_WORKSPACE_FIXTURE_NONCE" >> "$GITHUB_ENV"
+      - name: Compile exact web bundle and pinned browser fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          source deploy/load/self-hosted-go-cache.sh
+          phara_npm_ci web
+          phara_npm_ci deploy/load
+          npm run --prefix web build
+          browser="$(command -v google-chrome || command -v chromium || true)"
+          if [[ -z "$browser" ]]; then
+            npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+          else
+            printf 'PHARA_LOAD_BROWSER=%s\n' "$browser" >> "$GITHUB_ENV"
+          fi
+          (cd web && node --test --test-name-pattern='exact no-store 304' task-page-cache.test.mjs)
+      - name: Actual registered Go endpoint, PG, compiled browser and same-account permission transition
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          source deploy/load/self-hosted-go-cache.sh
+          umask 077
+          fixture="$RUNNER_TEMP/task-detail-fixture.json"
+          log="$RUNNER_TEMP/task-detail-go.log"
+          browserlog="$RUNNER_TEMP/task-detail-browser.log"
+          test -z "$(docker ps -a --filter 'name=^/phara-task-detail-proof$' --format '{{.ID}}')"
+          trap 'docker rm -f phara-task-detail-proof >/dev/null 2>&1 || true; rm -f -- "$fixture"' EXIT
+          phara_go_run --rm --name phara-task-detail-proof --network host \
+            -v "$GITHUB_WORKSPACE:/source:ro" -w /source \
+            -e GITHUB_ACTIONS -e RUNNER_ENVIRONMENT -e PHARA_FIXED_WORKSPACE_FIXTURE_NONCE \
+            -e PHARA_TEST_TASKS_DATABASE_URL=postgres://phara_cluster_admin:fixture-admin@127.0.0.1:55432/phara_tasks_fixture?sslmode=disable \
+            -e PHARA_TASK_DETAIL_WEB_DIR=/source/web/dist \
+            -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 \
+            -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 \
+            -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 \
+            -e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02 \
+            -e PHARA_WORKSPACE_M073_APPROVAL=be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78 \
+            -e PHARA_WORKSPACE_M074_APPROVAL=f99ed3ede4cff15890fb6576f29ca1abd47ea9ffb7f85c2e5620fc01e0fc3149 \
+            golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e \
+            go test -p 1 -count=1 -timeout=10m -v ./cmd/phara ./internal/auth -run '^(TestTaskDetailBrowserActualPG|TestAuthorizedTaskDetailConditional)$' >"$log" 2>&1 &
+          go_pid=$!
+          ready=false
+          for i in $(seq 1 360); do
+            if ! kill -0 "$go_pid" 2>/dev/null; then cat "$log"; wait "$go_pid" || true; exit 1; fi
+            if curl --max-time 2 -fsS http://127.0.0.1:8081/readyz >/dev/null 2>&1 && \
+              curl --max-time 2 -fsS -H "X-Phara-Fixture-Nonce: $PHARA_FIXED_WORKSPACE_FIXTURE_NONCE" http://127.0.0.1:19085/fixture >"$fixture" 2>/dev/null; then ready=true; break; fi
+            sleep 1
+          done
+          if [[ "$ready" != true ]]; then cat "$log"; exit 1; fi
+          PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture" PHARA_TASK_DETAIL_ONLY=1 \
+            timeout 175s node deploy/load/task-hierarchy-browser.mjs | tee "$browserlog"
+          grep -F 'PASS actual authorized task-detail empty 304, role/session isolation and repeated compiled detached card open' "$browserlog"
+          grep -F 'PASS actual mutation changes task-detail representation and drops remembered validator before detached reopen' "$browserlog"
+          grep -F 'PASS narrow actual task-detail gateway and browser fixture' "$browserlog"
+          curl --max-time 5 -fsS -X POST -H "X-Phara-Fixture-Nonce: $PHARA_FIXED_WORKSPACE_FIXTURE_NONCE" http://127.0.0.1:19085/done >/dev/null
+          set +e
+          wait "$go_pid"
+          rc=$?
+          set -e
+          cat "$log"
+          [[ "$rc" == 0 ]]
+          for test in TestTaskDetailBrowserActualPG TestAuthorizedTaskDetailConditional; do
+            grep -F -- "--- PASS: $test (" "$log"
+            if grep -F -- "--- SKIP: $test (" "$log"; then exit 1; fi
+          done
+          grep -F 'PASS actual task-detail same-account role downgrade and revoked prior-tag refusal' "$log"

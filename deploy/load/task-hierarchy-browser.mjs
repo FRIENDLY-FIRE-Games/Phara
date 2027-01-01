@@ -137,6 +137,9 @@ try {
   assert.equal(afterMutation.request().headers()["if-none-match"],undefined);
   await a.page.locator("#task-blockers li").filter({hasText:blocker.number}).waitFor();
   console.log("PASS actual mutation changes task-detail representation and drops remembered validator before detached reopen");
+  if(process.env.PHARA_TASK_DETAIL_ONLY==="1"){
+    console.log("PASS narrow actual task-detail gateway and browser fixture");
+  }else{
   await a.page.locator("#task-edit-open").click();
   await a.page.locator('#task-edit select[name="status"]').selectOption({ label: "Готова" });
   await a.page.locator("#task-edit button[type=submit]").click();
@@ -175,6 +178,7 @@ try {
   assert.equal((await detail(a.page, child)).parentId, epic.id);
   assert.equal((await detail(a.page, sub)).parentId, child.id);
   console.log("PASS archive and restore parent only, reader follows archived parent and children preserve relationships");
+  }
   await a.context.close();
   await r.context.close();
 } finally {
