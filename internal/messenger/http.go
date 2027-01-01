@@ -127,6 +127,7 @@ func (s Server) Handler() http.Handler {
 	}
 	s.registerMessages(mux)
 	s.registerMessageActions(mux)
+	s.registerDiscussionReview(mux)
 	s.registerInteractions(mux)
 	s.registerVoice(mux)
 	s.registerVoiceSocial(mux)
@@ -187,6 +188,9 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	capabilities := []string{"platform-session-v1", "webhook-v1", "channels-v1", "durable-chat-v1", "receipts-v1", "message-actions-v1", channelFilesCapability}
+	if s.Store.discussionsReview {
+		capabilities = append(capabilities, discussionsReviewCapability)
+	}
 	if s.ordinaryChannelInfoReady(r.Context()) {
 		capabilities = append(capabilities, "channel-favorites-v1", "channel-info-metadata-v1")
 	}
