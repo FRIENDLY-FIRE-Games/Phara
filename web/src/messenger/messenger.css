@@ -263,6 +263,8 @@ html[data-hide-notification-badges] .messenger-unread-badge{display:none;}
 .messenger-pane-resize:hover::after,.messenger-pane-resize:focus-visible::after,.messenger-pane-resize[data-resizing]::after{background:var(--accent);}
 .messenger-pane-resize:focus-visible{background:var(--accent-soft);}
 .messenger-pane-resize-left{grid-column:1;grid-row:1 / 3;justify-self:end;width:8px;margin-inline-end:-4px;}
+/* Continue the active left split line across the separately rendered header. */
+@media(min-width:641px){.messenger-body:has(.messenger-pane-resize-left:not([hidden]):is(:hover,:focus-visible,[data-resizing])) .messenger-toolbar::before{content:"";position:absolute;inset-block:0 -1px;inset-inline-start:-1px;inline-size:2px;background:var(--accent);pointer-events:none;}}
 .messenger-pane-resize[hidden]{display:none;}
 .messenger-body[data-pane-resizing],.messenger-body[data-pane-resizing] *{cursor:col-resize!important;user-select:none!important;}
 @media(min-width:901px){.messenger-channel-panel:not([hidden]){flex:0 0 var(--messenger-right-width,360px);}}
