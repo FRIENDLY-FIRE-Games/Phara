@@ -1,0 +1,48 @@
+name: Isolated Android voice SDK complement evidence
+on:
+  push:
+    branches:
+      - review/android-voice-sdk-complement-current
+permissions:
+  contents: read
+jobs:
+  exact-sdk-complement:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [first, middle, last, legacy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Validate exact preserved SDK inventory, prior compiler evidence and scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$GITHUB_REF" = refs/heads/review/android-voice-sdk-complement-current
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          root=clients/android/voice-experimental/provenance
+          python3 -B "$root/test-verify-publisher-signatures.py"
+          python3 -B "$root/test-verify-sdk-publisher-subset.py"
+          python3 -B "$root/test-verify-sdk-complement.py"
+          python3 -B "$root/verify-sdk-complement.py" --validate-only
+      - name: Verify only exact independent shard, never execute downloaded binaries
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          umask 077
+          case "$SHARD" in first|middle|last|legacy) ;; *) exit 1 ;; esac
+          python3 -B clients/android/voice-experimental/provenance/verify-sdk-complement.py "$RUNNER_TEMP/phara-sdk-$SHARD-evidence.json" "$SHARD"
+      - name: Upload this shard's public evidence only (independent retry)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-android-sdk-complement-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/phara-sdk-${{ matrix.shard }}-evidence.json
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,22 @@
+{
+  "candidateMetadataSha256": "5d4d1f3f92e74c9178db1997316045c9bb42ce98ba6f053c7a41029108d5580b",
+  "digestAlgorithm": 10,
+  "file": "kotlin-compiler-embeddable-2.3.10.jar",
+  "group": "org.jetbrains.kotlin",
+  "hashAlgorithm": 10,
+  "key": "kotlin",
+  "name": "kotlin-compiler-embeddable",
+  "primary": "2FBA29D08D2E25EE84C132C30729A0AFF8999A87",
+  "publisherAssetID": 598692328,
+  "publisherReleaseID": 283076216,
+  "sha256": "ac6a182785345380b5db5085dbeea3f5f0e925e2e100e54ab059b5787d4f6e40",
+  "sha512": "c1621a6ecdcb45286601378ee0724f462741e8dfc44236d6e52e1f0b2bc6696ad9276dd3835cbdcdc016b38be4b1bb72e83d11495f0f8cc8159e97db8f8181f0",
+  "signatureSha256": "9808db5867094bb17a7bd9094f55a94745155e39f461f7ecb98cc5011d48b37a",
+  "signatureSize": 689,
+  "signatureTimestamp": "1770204727",
+  "signer": "6F538074CCEBF35F28AF9B066A0975F8B1127B83",
+  "size": 57669938,
+  "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-compiler-embeddable/2.3.10/kotlin-compiler-embeddable-2.3.10.jar",
+  "verified": true,
+  "version": "2.3.10"
+}
