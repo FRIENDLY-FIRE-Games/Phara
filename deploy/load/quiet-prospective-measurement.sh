@@ -193,3 +193,23 @@ if [[ "${PHARA_QUIET_FULL_CATALOG_FIXTURE:-}" == 1 ]]; then
   printf 'OWNER_FULL_73=%s\nMESSENGER_FULL_12=%s\n' "${own[5]}" "${msg[0]}"
   echo 'PASS exact full prospective catalogue and historical ACL checks; rolled back both'
 fi
+
+# Registered migration function test only, no ordinary startup or live schema.
+if [[ "${PHARA_QUIET_REGISTRY_FIXTURE:-}" == 1 ]]; then
+  workspace_owner_fixture_db
+  dbid=$("${overlay[@]}" ps -q messenger-postgres)
+  [[ "$dbid" =~ ^[a-f0-9]{64}$ ]]
+  [[ $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}:{{index .Config.Labels "com.docker.compose.service"}}:{{len .HostConfig.PortBindings}}' "$dbid") == "$project:messenger-postgres:0" ]]
+  [[ $(owner -c "SELECT max(version) FROM phara_schema_migrations") == 72 ]]
+  [[ $(writer -c "SELECT max(version) FROM messenger_schema_migrations") == 11 ]]
+  for network in phara_default phara_messenger-data; do
+    [[ $(docker network inspect -f '{{index .Labels "com.docker.compose.project"}}' "$network") == phara ]]
+  done
+  pair=$(docker create --label phara.quiet.fixture=registry --network phara_default --entrypoint /usr/local/bin/quiet-registry-fixture.test -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted -e PHARA_QUIET_REGISTRY_FIXTURE=1 -e PHARA_QUIET_WRITER_SCOPE="$PHARA_PLATFORM_SCOPE" -e PHARA_PAIR_OWNER_PASSWORD="$POSTGRES_PASSWORD" -e PHARA_PAIR_WRITER_PASSWORD="$PHARA_MESSENGER_DB_PASSWORD" "$fixture_image_id" -test.run '^TestProspectiveRegisteredMigrationPair$' -test.v -test.timeout=90s)
+  [[ "$pair" =~ ^[a-f0-9]{64}$ ]]
+  [[ $(docker inspect -f '{{index .Config.Labels "phara.quiet.fixture"}}' "$pair") == registry ]]
+  docker network connect phara_messenger-data "$pair"
+  if docker start -a "$pair"; then code=0; else code=$?; fi
+  docker rm "$pair" >/dev/null
+  [[ "$code" == 0 ]]
+fi
