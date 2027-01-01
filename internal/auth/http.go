@@ -36,6 +36,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	s.registerOrdinaryPresence(mux)
 	s.registerOrdinaryWorkspaceAlerts(mux)
 	s.registerOrdinaryWorkspaceQuietControl(mux)
+	s.registerOrdinaryVirginEpochOperator(mux)
 	if s.profileDetailsEnabled {
 		s.registerProfileDetails(mux)
 	}

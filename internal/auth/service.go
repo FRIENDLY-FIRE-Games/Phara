@@ -64,6 +64,7 @@ type Service struct {
 	workspaceAlertReviewHandler http.Handler
 	quietFenceRuntimeActive atomic.Bool
 	workspaceQuietControlEnabled bool
+	virginEpochOperator *ordinaryVirginEpochOperator
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.
