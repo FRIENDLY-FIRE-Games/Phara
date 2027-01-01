@@ -43,9 +43,14 @@ func(s *Service) StartOrdinaryQuietFenceDelivery(parent context.Context,flag str
  c:=s.workspaceAlertReviewConfig.Fence
  if !c.valid(){return nil,errOrdinaryFenceRuntime}
  client,e:=quietdelivery.NewProspectiveFenceRuntimeClient(c.Seed,tlsConfig);if e!=nil{return nil,e}
+ return s.startOrdinaryQuietFenceRuntimeClient(parent,c,client)
+}
+func(s *Service) startOrdinaryQuietFenceRuntimeClient(parent context.Context,c prospectiveFenceOwnerConfig,client *quietdelivery.ProspectiveFenceRuntimeClient)(func(),error){
+ if s==nil||client==nil||!c.valid(){return nil,errOrdinaryFenceRuntime}
  ctx,cancel:=context.WithCancel(parent);done:=make(chan struct{})
+ if !s.quietFenceRuntimeActive.CompareAndSwap(false,true){cancel();client.Close();return nil,errOrdinaryFenceRuntime}
  go func(){
-  defer close(done);defer client.Close()
+  defer close(done);defer client.Close();defer s.quietFenceRuntimeActive.Store(false)
   // One bounded attempt per tick. No dropped/rewritten events, no successor
   // on missing receipt, no reset, bypass or inferred remote success.
   tick:=time.NewTicker(2*time.Second);defer tick.Stop()

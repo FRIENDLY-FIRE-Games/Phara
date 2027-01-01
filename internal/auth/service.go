@@ -62,6 +62,8 @@ type Service struct {
 	workspaceAlertReviewBroker *workspaceAlertBrokerReview
 	workspaceAlertReviewConfig *prospectiveWorkspaceAlertConfig
 	workspaceAlertReviewHandler http.Handler
+	quietFenceRuntimeActive atomic.Bool
+	workspaceQuietControlEnabled bool
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.
