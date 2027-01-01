@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/auth"
 	"phara/internal/schema71"
@@ -339,14 +341,26 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	}
 	exec(`ALTER FUNCTION public.phara_rank_tree_sync() SECURITY DEFINER`)
 	t.Setenv("PHARA_RANKED_ORDER_ENABLED", "1")
-	// Registered M073 checks the same historical rank ACL before ranked
-	// feature admission (even when rank is OFF). Preserve the independent
-	// M068 guard and require the precise earlier failure, not any error.
+	// Current registered M074 checks the same immutable historical rank ACL
+	// before feature admission (even when rank is OFF). It returns the exact
+	// SQL exception directly rather than M073's historical wrapper. Preserve
+	// the independent M068 guard, the precise typed registered refusal, and
+	// the startup wrapper: an unrelated database or listener error cannot pass.
 	if e = auth.CheckRankedSchema(ctx, db); e == nil {
 		t.Fatal("malformed catalog admitted by M068 guard")
 	}
-	if e = run(ctx, []string{"serve"}); e == nil || !strings.HasPrefix(e.Error(), "start Phara: schema73 historical ACL mismatch:") {
-		t.Fatal("malformed catalog did not fail at exact registered schema guard", e)
+	assertHistoricalRankRefusal := func(err error) {
+		t.Helper()
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "P0001" || pgErr.Message != "rank schema68 function metadata mismatch" {
+			t.Fatal("malformed catalog did not fail at exact registered M074 historical guard", err)
+		}
+	}
+	assertHistoricalRankRefusal(checkSchema(ctx, db))
+	e = run(ctx, []string{"serve"})
+	assertHistoricalRankRefusal(e)
+	if !strings.HasPrefix(e.Error(), "start Phara: ") {
+		t.Fatal("registered historical guard refusal was not the startup guard", e)
 	}
 	if c, e := net.DialTimeout("tcp", address, 200*time.Millisecond); e == nil {
 		c.Close()
