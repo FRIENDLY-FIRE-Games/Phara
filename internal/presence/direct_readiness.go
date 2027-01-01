@@ -12,7 +12,7 @@ import (
 )
 
 const DirectOwnerReleaseSchema = 72 // exact measured additive quiet owner storage; capability still separately gated
-const DirectMessengerReleaseSchema = 10
+const DirectMessengerReleaseSchema = 11 // exact registered Messenger M011; reject older or unreviewed newer ledgers
 const DirectReadinessTTL = 2 * time.Second
 
 type DirectReadyRequest struct {

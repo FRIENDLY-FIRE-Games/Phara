@@ -2,9 +2,13 @@ package presence
 
 import (
 	"bytes"
-	"phara/internal/platform"
+	"encoding/json"
 	"testing"
 	"time"
+
+	"phara/internal/platform"
+	"phara/internal/schema11"
+	"phara/internal/schema72"
 )
 
 func TestDirectReadyExactCurrentProof(t *testing.T) {
@@ -38,5 +42,34 @@ func TestDirectReadyExactCurrentProof(t *testing.T) {
 	}
 	if _, _, _, e = SignDirectReadyRequest(DirectKeys{Request: make([]byte, 32), Response: keys.Response}, now, scope, inc); e == nil {
 		t.Fatal("zero ready key")
+	}
+}
+
+// A real schema migration must not leave the private readiness protocol pinned
+// to the preceding ledger. Require both the reviewed constants and signed
+// request shape; a correctly signed old or future schema is still denied.
+func TestDirectReadyMatchesRegisteredSchemas(t *testing.T) {
+	if DirectOwnerReleaseSchema != schema72.OwnerVersion || DirectMessengerReleaseSchema != schema11.MessengerVersion {
+		t.Fatal("private readiness schema pin differs from registered current release")
+	}
+	now := time.Now()
+	keys := DirectKeys{Request: bytes.Repeat([]byte{9}, 32), Response: bytes.Repeat([]byte{10}, 32)}
+	q, raw, mac, err := SignDirectReadyRequest(keys, now, platform.RandomID(), platform.RandomID())
+	if err != nil || q.OwnerSchema != 72 || q.MessengerSchema != 11 {
+		t.Fatal("current schema readiness", err)
+	}
+	if _, err := VerifyDirectReadyRequest(keys, now, raw, mac); err != nil {
+		t.Fatal(err)
+	}
+	for _, schema := range []int{10, 12} {
+		bad := q
+		bad.MessengerSchema = schema
+		b, err := json.Marshal(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = VerifyDirectReadyRequest(keys, now, b, directMAC(keys.Request, "direct-ready-request-v1", b)); err == nil {
+			t.Fatal("signed foreign ledger accepted", schema)
+		}
 	}
 }

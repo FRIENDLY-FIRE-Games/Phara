@@ -31,6 +31,7 @@ cleanup(){
   fi
   "${overlay[@]}" down -v --remove-orphans >/dev/null 2>&1 || "${base[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
   if [[ "$(docker image inspect --format '{{.Id}}' "$fixture_image" 2>/dev/null || true)" == "$fixture_image_id" ]]; then docker image rm "$fixture_image" >/dev/null || code=1; fi
+  if declare -F presence_fixture_cleanup >/dev/null; then presence_fixture_cleanup || code=1; fi
   rm -f -- "$work/ed25519.pem" "$work/workspace-owner.fixture.yaml"
   rmdir -- "$work" || true
   exit "$code"
@@ -131,3 +132,6 @@ PHARA_MESSENGER_TEST_URL="$origin" PHARA_MESSENGER_OWNER_TOKEN="$token" PHARA_ME
 sql "DELETE FROM phara_web_sessions WHERE token_hash=decode('$digest','hex')" >/dev/null
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -b "$cookie" "$origin/api/messenger/session")" == 401 ]]
 echo "PASS Compose isolated platform/messenger role/network/gateway, workspace outage, durable outbox and cookie revocation"
+
+source deploy/load/presence-startup-fixture.sh
+presence_fixture_check
