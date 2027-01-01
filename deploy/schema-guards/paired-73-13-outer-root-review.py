@@ -6,7 +6,7 @@ root module bundle is copied as verified bytes into a fresh root-only directory
 before any root-side execution; child imports only after actual UID/GID drop.
 """
 import argparse,hashlib,json,os,pathlib,re,select,stat,sys,threading,time,types
-ROOT=pathlib.Path('/opt/phara');TRUST_PARENT=pathlib.Path('/root');HEX=re.compile('[0-9a-f]{64}');ROOT_PREFIX='phara-paired-73-13-';OUTER_REVISION='progress1';P='deploy/schema-guards/paired-73-13-';BIND=P+'operator-binding.py';CLOSED=b'REVIEWED_ACCEPTANCE_SHA256=None';MAX=1<<20;ARCHIVE_MAX=1<<30
+ROOT=pathlib.Path('/opt/phara');TRUST_PARENT=pathlib.Path('/root');HEX=re.compile('[0-9a-f]{64}');ROOT_PREFIX='phara-paired-73-13-';OUTER_REVISION='receipt1';P='deploy/schema-guards/paired-73-13-';BIND=P+'operator-binding.py';CLOSED=b'REVIEWED_ACCEPTANCE_SHA256=None';MAX=1<<20;ARCHIVE_MAX=1<<30
 MAIN='715d5dff181c740ecda84d293f66adeda2c9697ca86329f542118f49dfdfc8bb';TREE='624d58ca86bc987b7cfb4c7b08e2fe138f2e792e27a17394aa977fcb77e7a8e9';DRIVER='915242025ce57dcea8309a8bb9c9d4914da4a5f80c714e5a577768f9b4f1c440';DRIVER_TREE='3262ce7bfaf97b353b4f6eb3c2c4caff8c85b6cee86561ee50246e9faf89d8a8';ORIGIN='https://phara.friendlyfire.games'
 REVIEWED_ROOT_ACCEPTANCE_SHA256=None
 REVIEWED_STAGE_MANIFEST_SHA256=None
@@ -89,6 +89,40 @@ def verify_stage(stage,owner,entries):
    p=pathlib.Path(base)/n;rel=p.relative_to(stage).as_posix();need(rel in entries and rel not in seen,'outer-stage-extra');x=entries[rel];need(stat.S_IMODE(p.lstat().st_mode)==int(x['mode'],8) and filehash(p,owner,x['bytes'])==x['sha256'],'outer-stage-entry-digest');seen.add(rel)
  need(seen==set(entries),'outer-stage-missing');return True
 
+def install_receipt_transport(stage,entry,raw):
+ # Only the authenticated, nonsecret public receipt Python source is copied;
+ # no private bundle, stage chmod, credentials, or arbitrary path. /run is
+ # root-controlled and indexed by the exact stage and receipt source digest.
+ need(os.geteuid()==0 and sys.platform=='linux' and stage.parent==ROOT and ordinary_stage(stage.name),'outer-receipt-root-stage')
+ need(type(entry)is dict and type(raw)is bytes and 0<len(raw)<=MAX and type(entry['bytes'])is int and entry['bytes']==len(raw) and valid(entry['sha256']) and sha(raw)==entry['sha256'],'outer-receipt-exact-stage-source')
+ parent=pathlib.Path('/run');ps=parent.lstat();need(parent.resolve(strict=True)==parent and stat.S_ISDIR(ps.st_mode) and ps.st_uid==0 and ps.st_gid==0 and not ps.st_mode&0o022,'outer-receipt-parent')
+ name='phara-paired-receipt-'+sha(canon({'stage':str(stage),'sha256':entry['sha256']}));leaf='schema-backup-receipt.py';dest=parent/name
+ # New directory starts private, then root-only writes one ordinary file.
+ # Never reuse, remove, overwrite or broaden any pre-existing object.
+ fd=os.open(parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+ try:
+  actual=os.fstat(fd);need((actual.st_dev,actual.st_ino)==(ps.st_dev,ps.st_ino),'outer-receipt-parent-race')
+  need(not os.path.lexists(dest),'outer-receipt-collision');os.mkdir(name,0o700,dir_fd=fd)
+  child=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+  try:
+   ds=os.fstat(child);need(ds.st_uid==0 and ds.st_gid==0 and stat.S_IMODE(ds.st_mode)==0o700,'outer-receipt-new-directory')
+   file_fd=os.open(leaf,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=child)
+   try:
+    with os.fdopen(file_fd,'wb',closefd=False) as out:out.write(raw);out.flush();os.fsync(file_fd)
+    fs=os.fstat(file_fd);need(stat.S_ISREG(fs.st_mode) and fs.st_uid==0 and fs.st_gid==0 and fs.st_nlink==1 and fs.st_size==len(raw),'outer-receipt-new-file')
+    os.fchmod(file_fd,0o444);os.fsync(file_fd)
+   finally:os.close(file_fd)
+   # Search-only for the deployed child, no listing or mutation; the exact
+   # single file is public source and is rehashed before every child bind.
+   os.fchmod(child,0o711);os.fsync(child)
+  finally:os.close(child)
+  os.fsync(fd)
+ finally:os.close(fd)
+ ds=dest.lstat();p=dest/leaf;fs=p.lstat()
+ need(dest.resolve(strict=True)==dest and ds.st_uid==0 and ds.st_gid==0 and stat.S_IMODE(ds.st_mode)==0o711 and p.resolve(strict=True)==p and stat.S_ISREG(fs.st_mode) and fs.st_uid==0 and fs.st_gid==0 and fs.st_nlink==1 and stat.S_IMODE(fs.st_mode)==0o444 and fs.st_size==len(raw),'outer-receipt-copy-metadata')
+ need(sha(read_file(p,0,expected=len(raw)))==entry['sha256'],'outer-receipt-copy-bytes')
+ return True
+
 def root_bundle(acceptance,read_stage):
  # The external acceptance and root-bundle hashes are compiled by independent
  # reviewer. A deploy-owned stage is data only: never directly imported root.
@@ -111,7 +145,7 @@ def install_root_bundle(members,index,acceptance_raw,stage_raw):
  for n,h in index['files'].items():need(sha(read_file(dest/n,0))==h,'outer-root-copy-drift')
  return dest
 
-PROMPT_KEYS={'exact-paired-maintenance-and-interruption':(), 'pre-interruption-exact-plan':('combinedApprovalSHA256','rootPreflightSHA256','privateKeysSHA256','backupImages','capacity','renderReceiptSHA256'), 'dedicated-retained-recovery-recipient':('combinedApprovalSHA256','oldRelease','targetRelease','originalRecipientsSHA256','maintenanceRecipientSHA256','isolatedRecipientsSHA256'), 'exact-independent-old-recovery-point':('combinedApprovalSHA256','pairSHA256','restoreSHA256'), 'exact-target-backup-helper-promotion':('combinedApprovalSHA256','targetRelease','artifactSHA256','oldStacks','targetStacks','prepointSHA256','preRestoreSHA256'), 'exact-target-controller-promotion':('combinedApprovalSHA256','promotionManifestSHA256','targetRelease','artifactSHA256','targetSourceSHA256','postpointSHA256','postrestoreSHA256')}
+PROMPT_KEYS={'exact-paired-maintenance-and-interruption':(), 'pre-interruption-exact-plan':('combinedApprovalSHA256','rootPreflightSHA256','privateKeysSHA256','backupImages','capacity','renderReceiptSHA256','receiptTransportSHA256'), 'dedicated-retained-recovery-recipient':('combinedApprovalSHA256','oldRelease','targetRelease','originalRecipientsSHA256','maintenanceRecipientSHA256','isolatedRecipientsSHA256'), 'exact-independent-old-recovery-point':('combinedApprovalSHA256','pairSHA256','restoreSHA256'), 'exact-target-backup-helper-promotion':('combinedApprovalSHA256','targetRelease','artifactSHA256','oldStacks','targetStacks','prepointSHA256','preRestoreSHA256'), 'exact-target-controller-promotion':('combinedApprovalSHA256','promotionManifestSHA256','targetRelease','artifactSHA256','targetSourceSHA256','postpointSHA256','postrestoreSHA256')}
 def public_value(v,depth=0):
  need(depth<=4,'outer-prompt-depth')
  if type(v) is dict:
@@ -257,7 +291,7 @@ def launch(stage,acceptance_input,manifest_input):
  # The pure root-owned stage binder validates closed predecessor byte delta,
  # official receipt, installed identity declarations and exact evidence.
  before=read_file(trusted/'binding.closed.py',0);proof=mods['stage_binding'].verify_acceptance(acceptance,before,read_stage,read_stage('phara-deploy-identities.json'));need(proof['acceptanceSHA256']==REVIEWED_ROOT_ACCEPTANCE_SHA256,'outer-stage-binding-proof');mods['binding'].acceptance_gate(acceptance)
- mods['launch'].root_lock(owner);verify_stage(stage,owner,entries);prepare,run,confirm=assemble(stage,acceptance,entries,owner,mods)
+ mods['launch'].root_lock(owner);verify_stage(stage,owner,entries);receipt_name='deploy/schema-backup-receipt.py';need(install_receipt_transport(stage,entries[receipt_name],read_stage(receipt_name)),'outer-receipt-transport-install');prepare,run,confirm=assemble(stage,acceptance,entries,owner,mods)
  result=mods['launch'].launch(mods['binding'],InitialApprovalBroker(mods['broker']),mods['root_hold'],mods['hold'],acceptance,owner,prepare,run,confirm);need(result=={'status':'target-ready-markers-cleared'},'outer-result');return result
 
 def main():

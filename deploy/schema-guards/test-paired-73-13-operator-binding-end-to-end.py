@@ -15,7 +15,7 @@ class Environment:
  def preflight(self):
   e=self
   class Pre:
-   def __init__(self):self.host=self;self.runner=self;self.stage=pathlib.Path('/opt/phara/.release.fixture');self.manifest=e.case.manifest;self.backup_only=types.SimpleNamespace(QuiescentCapture=object);self.promotion_candidate={};self.promotion=types.SimpleNamespace(promotion_approval=lambda r,c:{'fixture':'controller','postpoint':r['postpoint']},promote_verified=lambda p,j,r,s:j.update(r,'controller-promoted'))
+   def __init__(self):self.host=self;self.runner=self;self.stage=pathlib.Path('/opt/phara/.release.fixture');self.manifest=e.case.manifest;self.backup_only=types.SimpleNamespace(QuiescentCapture=object,preflight_receipt_transport=lambda p,i:e.receipt_preflight(),verify_receipt_preflight=lambda p,i,q:e.receipt_verify(q));self.promotion_candidate={};self.promotion=types.SimpleNamespace(promotion_approval=lambda r,c:{'fixture':'controller','postpoint':r['postpoint']},promote_verified=lambda p,j,r,s:j.update(r,'controller-promoted'))
    def lock(self):pass
    def verify_pins(self):return True
    def exact(self,*_):return True
@@ -35,6 +35,14 @@ class Environment:
     if schemas==a.TARGET:result['at']=e.now-1
     return result
   return Pre()
+ def receipt_preflight(self):
+  self.events.append('receipt-uid10001-preflight')
+  if self.fail=='receipt-preflight':raise RuntimeError('synthetic receipt readability refusal')
+  return h(3012)
+ def receipt_verify(self,q):
+  self.events.append('receipt-witness')
+  if self.fail=='receipt-witness':raise RuntimeError('synthetic receipt identity drift')
+  return q==h(3012)
  def modules(self):
   e=self
   class Store(base.MemoryStore):
@@ -109,7 +117,15 @@ class Environment:
   finally:client.close();worker.join(2);assert not worker.is_alive()
 class Test(unittest.TestCase):
  def test_end_to_end_and_sticky_order(self):
-  e=Environment();self.assertEqual(e.run()['status'],'target-ready-markers-cleared');self.assertEqual([x for x in e.events if x.startswith('sql:')],['sql:migrate','sql:messenger-migrate']);self.assertLess(e.events.index('restore:old'),e.events.index('sql:migrate'));self.assertLess(e.events.index('restore:target'),e.events.index('active-runtime'));self.assertLess(e.events.index('active-runtime'),e.events.index('hold-delete'));self.assertLess(e.events.index('hold-delete'),e.events.index('gateway-start'));self.assertEqual(e.events[-3:],['remove:'+a.PT,'remove:'+a.VT,'remove:'+a.JOURNAL]);self.assertEqual(set(e.pre.store.files),{a.PRESENCE,a.VOICE,'.messenger.enabled'})
+  e=Environment();self.assertEqual(e.run()['status'],'target-ready-markers-cleared');self.assertLess(e.events.index('receipt-uid10001-preflight'),e.events.index('hold'));self.assertLess(e.events.index('receipt-witness'),e.events.index('drain'));self.assertEqual([x for x in e.events if x.startswith('sql:')],['sql:migrate','sql:messenger-migrate']);self.assertLess(e.events.index('restore:old'),e.events.index('sql:migrate'));self.assertLess(e.events.index('restore:target'),e.events.index('active-runtime'));self.assertLess(e.events.index('active-runtime'),e.events.index('hold-delete'));self.assertLess(e.events.index('hold-delete'),e.events.index('gateway-start'));self.assertEqual(e.events[-3:],['remove:'+a.PT,'remove:'+a.VT,'remove:'+a.JOURNAL]);self.assertEqual(set(e.pre.store.files),{a.PRESENCE,a.VOICE,'.messenger.enabled'})
+ def test_receipt_readability_failure_refuses_before_journal_and_hold(self):
+  e=Environment();e.fail='receipt-preflight';self.assertRaises(RuntimeError,e.run)
+  for event in ('hold','drain','capture:old','sql:migrate','stores'):self.assertNotIn(event,e.events)
+  self.assertFalse(hasattr(e.pre,'store'));self.assertEqual(e.events,['receipt-uid10001-preflight'])
+ def test_receipt_witness_drift_refuses_before_hold_after_recipient(self):
+  e=Environment();e.fail='receipt-witness';self.assertRaises(RuntimeError,e.run)
+  for event in ('hold','drain','capture:old','sql:migrate'):self.assertNotIn(event,e.events)
+  self.assertIn('receipt-uid10001-preflight',e.events);self.assertIn('receipt-witness',e.events)
  def test_second_sql_failure_never_reopens(self):
   e=Environment();e.fail='messenger-migrate';self.assertRaises(RuntimeError,e.run);self.assertEqual(a.strict(e.pre.store.read(a.JOURNAL))['phase'],'messenger-sql-dispatched');self.assertNotIn('hold-delete',e.events);self.assertFalse(e.gateway);self.assertIn(a.PT,e.pre.store.files)
  def test_ambiguous_hold_failure_stops_both_exact_fake_ingress(self):

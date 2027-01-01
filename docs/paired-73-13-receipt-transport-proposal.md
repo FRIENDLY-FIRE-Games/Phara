@@ -1,6 +1,6 @@
 # Separate review proposal: readable, immutable receipt adapter transport
 
-Status: **source-only design review, inactive**. This document does not grant
+Status: **source-only implementation candidate and review, inactive**. This document does not grant
 approval, run recovery, resume the interrupted journal, or alter the exact
 active stage, existing archives, backup image identities or production files.
 The immediate priority is the separately authorized recovery of the original
@@ -44,10 +44,11 @@ content-addressed root-controlled transient helper directory.
 
 Proposed location:
 
-    /run/phara-paired-receipt-<64 lowercase hex digest>/schema-backup-receipt.py
+    /run/phara-paired-receipt-<SHA256(canonical(stage-path, receipt-SHA256))>/schema-backup-receipt.py
 
-The path is derived from the exact digest in the independently authenticated
-manifest, not accepted from a caller. The root-owned /run parent must be an
+The path is derived from the exact authenticated stage path and digest in the
+independently authenticated manifest, never accepted from a caller. A separate
+stage gets a separate namespace without reusing a prior inode. The root-owned /run parent must be an
 actual directory, never a symlink, with no group/other write. The dedicated
 directory must be root:root, mode 0711 (search-only to unprivileged users; no
 listing or writes). A root-owned, ordinary single-link 0444 receipt file is
@@ -81,7 +82,7 @@ capability-drop, no-new-privileges and explicit tmpfs override for any image
 declared PostgreSQL data VOLUME; no anonymous disk volume. A mismatch or
 unreadable file must fail before writer stop.
 
-### Proposed wiring, not applied
+### Candidate source wiring, not applied to production
 
 1. Root wrapper: authenticate complete stage as today, bind the exact helper
    digest/length to independent acceptance, create the root-owned transport
@@ -140,4 +141,31 @@ identity proofs. The already approved historical image lacks this source.
   reused as permission for altered code. A distinct reviewed recovery or
   continuation must be authorized if ever needed.
 
-This is a future implementation proposal, not a production command sequence.
+The source-only candidate implements the transport in the existing backup-only,
+operator binding, isolated restore and outer root wrapper modules, leaving
+all existing acceptance pins unset. It includes a disposable hosted Docker
+fixture to reproduce the actual old-mode failure and verify the new mount in
+two UID10001 images, plus synthetic sequencing and fail-closed tests. These
+tests are not approval or a continuation mechanism for the recovered operation.
+
+## Separate simplification review
+
+Preserve the quick existing image-only deployment for exact unchanged schema.
+For a numbered migration, prepare a single exact requested maintenance plan
+including old/new release image and catalogue identities, immutable migration
+and helper pins, outage scope, validated pre/post encrypted recovery receipts,
+allowable target promotion, explicit pre-SQL old-runtime-only recovery and
+sticky post-SQL refusal. One informed plan approval can cover these
+deterministic conditional actions; only unexpected scope or failure warrants
+a new human decision. No previous approval covers changed source.
+
+Run independent non-disruptive capacity, backup image readability, Compose
+render, package/input integrity, current service checks and recent backup
+verification before interrupting writers. Preserve final quiescent old pair
+and its actual independent restore proof before the first SQL mutation, then
+target paired recovery, health and exact private readiness before reopening.
+Do not collapse independent recovery/authorization checks merely to save time.
+A new operator protocol can automate conditionally approved transitions rather
+than require repeated clicks during an outage.
+
+This is source-only candidate review, not a production command sequence.
