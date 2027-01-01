@@ -1,0 +1,159 @@
+name: Dev check - retry exact remote mode0 and Android provider setup
+on:
+  push:
+    branches: [dev-check/native-mode0-old-server-retry-a06d1e05]
+permissions:
+  contents: read
+concurrency:
+  group: phara-native-mode0-old-server-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  exact-old-server:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-mode0-old-server-retry-a06d1e05'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PHARA_BUNDLED_UI: '0'
+      PHARA_MODE0_OLD_FIXTURE: '1'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - name: Require exact isolated fixture and unchanged native source
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]]
+          test "$(git rev-parse HEAD^)" = 610cd58c8e121789a77eb5fdab601da1664775f8740da414f1acc94588316373
+          test "$(git rev-parse HEAD^^^)" = a06d1e059005ba19babde8dd8a54283b70a9523ca56d6a95a11eb15a1332cf32
+          test "$(git rev-parse HEAD^^{tree})" = c8fbf77bec10d27a7329e4cb35dda7b97c055fd6b1887c008a801ce5cbbc2d15
+          test "$(git rev-parse HEAD^^^^{tree})" = 8a7aa1c1db7b669310472737cc9e947838ca6a3f5d08319406b08b9e052d990f
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/native-mode0-old-server-retry-a06d1e05.yml
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: e18d3d6276430d857f4da5ea544a117c699c8311bf9115a0125b35cc63cd0e06
+          path: old-server
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Build exact old actual backend and old remote web assets
+        run: |
+          set -euo pipefail
+          old=e18d3d6276430d857f4da5ea544a117c699c8311bf9115a0125b35cc63cd0e06
+          test "$(git -C old-server rev-parse HEAD)" = "$old"
+          test "$(git -C old-server rev-parse HEAD^{tree})" = 97ed414a90c7273bcfd789340a3e2c0f3bfe95cabf8e61de7ec23ff347b94dce
+          postgres=postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+          docker pull "$postgres"
+          docker tag "$postgres" postgres:17.12
+          test "$(docker image inspect --format '{{.Id}}' "$postgres")" = "$(docker image inspect --format '{{.Id}}' postgres:17.12)"
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$old" --tag phara:ci old-server
+      - name: Exact locked Electron dependencies and fixture-only trusted CA tooling
+        run: |
+          set -euo pipefail
+          npm --prefix clients/desktop ci --no-audit --no-fund
+          npm --prefix deploy/load ci --no-audit --no-fund
+          node -e 'const fs=require("node:fs"),p=require("./clients/desktop/node_modules/electron");fs.writeFileSync(process.env.RUNNER_TEMP+"/electron-path",p);console.log("Pinned Electron path",p)'
+          electron=$(cat "$RUNNER_TEMP/electron-path")
+          if [[ ! -x "$electron" ]];then echo "Electron executable is absent or not executable";ls -la "$(dirname "$electron")";exit 1;fi
+          echo "Electron executable: $electron"
+          "$electron" --version
+          sandbox="$(dirname "$electron")/chrome-sandbox"
+          if [[ -f "$sandbox" ]];then
+            sudo chown root:root "$sandbox"
+            sudo chmod 4755 "$sandbox"
+            stat -c '%a %U:%G %n' "$sandbox"
+          else
+            echo "No bundled setuid helper; real Chromium sandbox launch must still succeed"
+            ls -la "$(dirname "$electron")"
+          fi
+          if ! command -v certutil >/dev/null || ! command -v xvfb-run >/dev/null;then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libnss3-tools xvfb xauth
+          fi
+      - name: Actual old72/11 app/platform/Messenger HTTPS, normal remote mode0 shell
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          bash deploy/load/native-mode0-old-server-hosted.sh | tee "$log"
+          grep -F 'PASS actual old72 Workspace remote asset bytes, real native topbar contexts retain guest, actual secure session and private bridge boundary' "$log"
+          grep -F 'PASS actual old11 Messenger gateway session and remote asset bytes, same profile new tab and live tab switch' "$log"
+          grep -F 'PASS actual old72/11 logout revokes both remote guest sessions' "$log"
+          grep -F 'PASS exact registered old72/11 actual app/platform/Messenger HTTPS remote mode0 compatibility' "$log"
+  android-mode0:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-mode0-old-server-retry-a06d1e05'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      PHARA_BUNDLED_UI: '0'
+      PHARA_MODE0_ANDROID_FIXTURE: '1'
+      PHARA_BUILD_NUMBER: '1'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - name: Exact SDK36 and pinned Gradle
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD^)" = 610cd58c8e121789a77eb5fdab601da1664775f8740da414f1acc94588316373
+          test "$(git rev-parse HEAD^^^)" = a06d1e059005ba19babde8dd8a54283b70a9523ca56d6a95a11eb15a1332cf32
+          curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - name: Actual signed mode0 APK and exact non-skipped topbar JUnit
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          export PHARA_RELEASE_PUBLIC_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | openssl pkey -pubout -outform DER | base64 -w0)"
+          export PHARA_ANDROID_KEYSTORE="$RUNNER_TEMP/phara-mode0-test.p12"
+          export PHARA_ANDROID_STORE_PASSWORD=test-only-pass
+          export PHARA_ANDROID_KEY_ALIAS=phara-test PHARA_ANDROID_KEY_PASSWORD="$PHARA_ANDROID_STORE_PASSWORD"
+          keytool -genkeypair -storetype PKCS12 -keystore "$PHARA_ANDROID_KEYSTORE" -storepass:env PHARA_ANDROID_STORE_PASSWORD -keypass:env PHARA_ANDROID_KEY_PASSWORD -alias "$PHARA_ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Phara test only"
+          gradle --no-daemon -p clients/android testReleaseUnitTest assembleRelease
+          apk=clients/android/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='1' versionName='1.0.1'"
+          grep -R -F 'BUNDLED_UI = false;' clients/android/app/build/generated/source/buildConfig/release
+          if unzip -Z1 "$apk" | grep -E '^assets/native-ui(/|$)';then exit 1;fi
+          python3 - <<'PY'
+          import pathlib,xml.etree.ElementTree as ET
+          p=list(pathlib.Path('clients/android/app/build/test-results/testReleaseUnitTest').glob('TEST-*TopBarContextPolicyTest.xml'))
+          assert len(p)==1
+          e=ET.parse(p[0]).getroot()
+          assert e.get('tests')=='4' and all(e.get(k)=='0' for k in ('skipped','failures','errors'))
+          assert {x.get('name') for x in e.findall('testcase')}=={'menuScopeRejectsStaleServerTabAndGeneration','oneRowReservesMenuPlusAndBothTabTouchTargets','zeroUnreadUsesFullLabelAndClosePositionDoesNotShift','popupFitsActualWindowInsets'}
+          PY
+          echo 'PASS actual signed Android SDK36 mode0 APK no bundled UI, four exact topbar JUnit tests no skips'
+      - name: Official API36 provider and actual signed APK native popup (not remote WebView)
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          adb version
+          test -e /dev/kvm
+          sudo chmod go+rw /dev/kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          avd="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          "$sdk" "emulator" "system-images;android-36;google_apis;x86_64"
+          echo no | "$avd" create avd --name phara_mode0_fixture --package 'system-images;android-36;google_apis;x86_64' --force
+          "$ANDROID_HOME/emulator/emulator" -avd phara_mode0_fixture -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim >"$RUNNER_TEMP/phara-mode0-emulator.log" 2>&1 &
+          emu=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true; kill "$emu" >/dev/null 2>&1 || true' EXIT
+          timeout 240s adb wait-for-device
+          for _ in $(seq 1 120);do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]];then break;fi
+            sleep 2
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell input keyevent 82
+          adb install clients/android/app/build/outputs/apk/release/app-release.apk
+          log=$(mktemp)
+          python3 deploy/load/native-mode0-android-provider-review.py | tee "$log"
+          grep -F 'PASS official installed WebView provider observed and actual signed mode0 Android startup menu anchored/expand/collapse/Back' "$log"
+          grep -F 'REMOTE_ANDROID_WEBVIEW_NOT_PROVEN:' "$log"
