@@ -1,0 +1,98 @@
+name: Workspace opt-in ordinary authenticated browser paired review
+on:
+  push:
+    branches:
+      - dev-check/workspace-alert-optin-294c638d
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the exact review product
+        run: |
+          set -euo pipefail
+          product=294c638d287212e69a88aea942900770bd480cc766304accec4a955fb6cea37c
+          baseline=8d00a1a740784563efc8a30af994332e20beb2fd4a901bb8f3792022c5baaf5d
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = 0b53bd9b8521b85d7be2bbc478ec4b15271e2fb6165deef9a1d4221c1a5c15b0
+          test "$(git rev-parse "$baseline^{tree}")" = 76435190620fd69e16d80565844eee4e1aa926d77d1263b3af42c8a73e133c64
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/workspace-alert-browser-optin-pair-review.yml
+      - name: Build exact predecessor and current migration executables with tagged pair test
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse HEAD)
+          baseline=8d00a1a740784563efc8a30af994332e20beb2fd4a901bb8f3792022c5baaf5d
+          work=$(mktemp -d)
+          basecid=
+          nextcid=
+          cleanup(){ if [[ -n "$basecid" ]]; then docker rm "$basecid" >/dev/null || true; fi; if [[ -n "$nextcid" ]]; then docker rm "$nextcid" >/dev/null || true; fi; rm -rf -- "$work"; }
+          trap cleanup EXIT
+          mkdir "$work/source" "$work/image"
+          git archive "$baseline" | tar -x -C "$work/source"
+          docker build --target go-build --platform linux/amd64 --tag phara-quiet-predecessor:ci "$work/source"
+          docker build --target go-build --platform linux/amd64 --tag phara-quiet-candidate:ci .
+          basecid=$(docker create phara-quiet-predecessor:ci)
+          for file in phara phara-platform phara-messenger; do docker cp "$basecid:/build/$file" "$work/image/$file"; test -x "$work/image/$file"; done
+          nextcid=$(docker create phara-quiet-candidate:ci bash -c 'CGO_ENABLED=0 go test -tags phara_quiet_pair_fixture -c -o /build/quiet-pair-fixture.test ./internal/messenger')
+          docker start -a "$nextcid"
+          docker cp "$nextcid:/build/quiet-pair-fixture.test" "$work/image/quiet-pair-fixture.test"
+          for file in phara phara-messenger; do docker cp "$nextcid:/build/$file" "$work/image/$file-next"; test -x "$work/image/$file-next"; done
+          test -x "$work/image/quiet-pair-fixture.test"
+          cat >"$work/image/Dockerfile" <<'DOCKER'
+          FROM scratch
+          COPY phara phara-platform phara-messenger phara-next phara-messenger-next quiet-pair-fixture.test /usr/local/bin/
+          USER 10001:10001
+          ENTRYPOINT ["/usr/local/bin/phara"]
+          CMD ["migrate"]
+          DOCKER
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$revision" --tag phara:ci "$work/image"
+      - name: Focused strict pins, default-off route, real TCP socket and receiver tests
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          docker run --rm --network none phara-quiet-candidate:ci bash -ec 'CGO_ENABLED=0 go test -p 2 ./internal/auth ./cmd/phara -run "^(TestOrdinaryWorkspaceAlertDefaultOff|TestOrdinaryWorkspaceAlertConfigPins|TestOrdinaryWorkspaceAlertStartupDefault|TestExactWorkspaceAlertKey|TestWorkspaceAlertBrokerBoundedSourceReview|TestWorkspaceAlertBrokerReleaseCancelsWaitReview|TestWorkspaceAlertSocketExactPendingAckReview|TestWorkspaceAlertSocketActualChallengeAckReview|TestWorkspaceAlertSourceAfterCommitReview|TestWorkspaceAlertRequiresUnreadCurrentInboxVisibility)$" -v -count=1 && CGO_ENABLED=0 go test -p 2 ./internal/quietdelivery -run "^TestProspectiveInApp" -v -count=1 && CGO_ENABLED=0 go test -p 2 -tags phara_voice_m069_review ./cmd/phara ./internal/auth -run "^$"' | tee "$log"
+          for test in TestOrdinaryWorkspaceAlertDefaultOff TestOrdinaryWorkspaceAlertConfigPins TestOrdinaryWorkspaceAlertStartupDefault TestExactWorkspaceAlertKey TestWorkspaceAlertBrokerBoundedSourceReview TestWorkspaceAlertBrokerReleaseCancelsWaitReview TestWorkspaceAlertSocketExactPendingAckReview TestWorkspaceAlertSocketActualChallengeAckReview TestWorkspaceAlertSourceAfterCommitReview TestWorkspaceAlertRequiresUnreadCurrentInboxVisibility TestProspectiveInAppPermitExactFreshEventAndReceiver TestProspectiveInAppDispatchStableAcrossEpochAndTab; do
+            grep -F -- "--- PASS: $test (" "$log"
+            if grep -F -- "--- SKIP: $test (" "$log"; then exit 1; fi
+          done
+      - name: Install exact lockfile dependencies and Playwright's pinned Chromium
+        run: |
+          set -euo pipefail
+          npm ci --prefix web
+          npm ci --prefix deploy/load
+          npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+      - name: Verify ordinary Workspace capability and all compiled client source
+        run: |
+          set -euo pipefail
+          cd web
+          ./node_modules/.bin/tsc --noEmit
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          node --test --test-reporter=tap workspace-alert-chrome.test.mjs presence-connection-review.test.mjs presence-composition-review.test.mjs | tee "$log"
+          grep -F 'ok ' "$log" | grep -F 'ordinary alert capability exact authenticated account and independent epoch/key'
+          grep -F '# skipped 0' "$log"
+      - name: Actual fresh exact 73/13 owner opt-in startup, Away mutation, authenticated capability and browser
+        env:
+          PHARA_PLATFORM_COMPOSE_FIXTURE: '1'
+          PHARA_QUIET_MEASUREMENT_FIXTURE: '1'
+          PHARA_WORKSPACE_ALERT_BROWSER_FIXTURE: '1'
+          PHARA_WORKSPACE_ALERT_OPTIN_FIXTURE: '1'
+        run: |
+          set -euo pipefail
+          unset PHARA_LOAD_BROWSER
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          bash deploy/load/workspace-alert-browser-optin-pair-hosted.sh | tee "$log"
+          grep -F 'PASS actual opt-in ordinary registered route and authenticated capability' "$log"
+          grep -F 'PASS actual opt-in authenticated session capability, ordinary mode projection, registered socket and real DOM transient ACK' "$log"
+          grep -F 'PASS actual paired signed fresh epoch, actual authenticated browser lease/DOM ACK, normal committed comment source, exact reservation and unread inbox unchanged; transient only' "$log"
+          grep -F -- '--- PASS: TestWorkspaceAlertActualAuthenticatedBrowserPairReview (' "$log"
+          if grep -F -- '--- SKIP: TestWorkspaceAlertActualAuthenticatedBrowserPairReview (' "$log"; then exit 1; fi
