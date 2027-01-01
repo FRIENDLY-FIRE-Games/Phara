@@ -10,9 +10,11 @@ import (
     "crypto/sha256"
     "crypto/tls"
     "crypto/x509"
-    "encoding/json"
+    "encoding/pem"
+    "crypto/rand"
+    "net"
+    "math/big"
     "net/http"
-    "net/http/httptest"
     "os"
     "testing"
     "time"
@@ -53,25 +55,48 @@ func TestProspectiveRingReceiverOwnerActualPostgres(t *testing.T) {
     ticketPub,ticketKey,err := ed25519.GenerateKey(nil); if err != nil { t.Fatal(err) }
     proofPub,proofKey,err := ed25519.GenerateKey(nil); if err != nil { t.Fatal(err) }
     signer := platform.Signer{KeyID:"fixture",Key:ticketKey}
-    leaf := &x509.Certificate{Raw:[]byte("synthetic-cert"),RawSubjectPublicKeyInfo:[]byte("synthetic-spki")}
-    c := prospectiveRingReceiverOwnerConfig{Host:"app:8444",Scope:scope,Incarnation:inc,DeliveryEpoch:epoch,PeerSPKI:sha256.Sum256(leaf.RawSubjectPublicKeyInfo),Tickets:platform.Verifier{Scope:scope,Audience:"messenger",Keys:map[string]ed25519.PublicKey{"fixture":ticketPub}},SigningKey:proofKey}
+
+    roots,serverCert,tlsConfig,clientPin,foreignTLS := quietOwnerFixtureCerts(t)
+    // The guarded disposable container has an explicit local app hostname.
+    // Verify that before listening; no external DNS or live app may be used.
+    addresses,err:=net.LookupHost("app")
+    if err!=nil||len(addresses)!=1||addresses[0]!="127.0.0.1"{t.Fatal("not exact isolated app hostname",err)}
+    listener,err:=net.Listen("tcp4","127.0.0.1:0");if err!=nil{t.Fatal(err)}
+    _,port,err:=net.SplitHostPort(listener.Addr().String());if err!=nil{t.Fatal(err)}
+    c := prospectiveRingReceiverOwnerConfig{Host:"app:"+port,Scope:scope,Incarnation:inc,DeliveryEpoch:epoch,PeerSPKI:clientPin,Tickets:platform.Verifier{Scope:scope,Audience:"messenger",Keys:map[string]ed25519.PublicKey{"fixture":ticketPub}},SigningKey:proofKey}
     s := &Service{db:db}
+    server:=&http.Server{Handler:s.prospectiveRingReceiverOwnerHandlerReview(c),TLSConfig:&tls.Config{MinVersion:tls.VersionTLS13,MaxVersion:tls.VersionTLS13,ClientAuth:tls.RequireAndVerifyClientCert,ClientCAs:roots,Certificates:[]tls.Certificate{serverCert}},ReadHeaderTimeout:2*time.Second,ReadTimeout:2*time.Second,WriteTimeout:2*time.Second}
+    done:=make(chan error,1)
+    go func(){done<-server.ServeTLS(listener,"","")}()
+    defer func(){server.Close();<-done}()
+    origin:="https://"+c.Host
+    client,err:=quietdelivery.NewRingReceiverV2ClientReview(origin,tlsConfig,proofPub);if err!=nil{t.Fatal(err)};defer client.Close()
+    foreignClient,err:=quietdelivery.NewRingReceiverV2ClientReview(origin,foreignTLS,proofPub);if err!=nil{t.Fatal(err)};defer foreignClient.Close()
+    wrongPin:=tlsConfig;wrongPin.OwnerSPKI=sha256.Sum256([]byte("unexpected pin"))
+    wrongServer,err:=quietdelivery.NewRingReceiverV2ClientReview(origin,wrongPin,proofPub);if err!=nil{t.Fatal(err)};defer wrongServer.Close()
+    wrongPub,_,err:=ed25519.GenerateKey(nil);if err!=nil{t.Fatal(err)}
+    wrongSignature,err:=quietdelivery.NewRingReceiverV2ClientReview(origin,tlsConfig,wrongPub);if err!=nil{t.Fatal(err)};defer wrongSignature.Close()
+
     call := func(subject int64, sid string, generation int64, opaque string, want bool) {
         t.Helper()
         now := time.Now()
         ticket,e := signer.Issue(platform.Capability{Subject:subject,SessionID:sid,SessionEpoch:generation,Permissions:[]string{"messenger:access"}},now,scope,now.Add(time.Minute))
         if e != nil { t.Fatal(e) }
         q := quietdelivery.RingReceiverV2Request{Scope:scope,Incarnation:inc,DeliveryEpoch:epoch,Connection:platform.RandomID(),Challenge:platform.RandomID(),EchoObservedAt:now.UnixMilli(),ChallengeExpiresAt:now.Add(quietdelivery.RingReceiverV2ProofTTL).UnixMilli(),Handle:opaque}
-        raw,_ := json.Marshal(q)
-        req := httptest.NewRequest(http.MethodPost,"https://app:8444"+prospectiveRingReceiverOwnerPath,bytes.NewReader(raw))
-        req.Header.Set("Content-Type","application/json")
-        req.Header.Set("X-Phara-Capability",ticket)
-        req.TLS = &tls.ConnectionState{HandshakeComplete:true,Version:tls.VersionTLS13,PeerCertificates:[]*x509.Certificate{leaf},VerifiedChains:[][]*x509.Certificate{{leaf}}}
-        p,sig,e := s.prospectiveRingReceiverOwnerReview(ctx,c,req)
+
+        p,sig,e := client.Fetch(ctx,ticket,q)
+
         if !want { if e == nil || len(sig) != 0 || p != (quietdelivery.RingReceiverV2OwnerProof{}) { t.Fatal("unexpected owner proof") }; return }
         if e != nil || !quietdelivery.VerifyRingReceiverV2Signature(proofPub,p,sig) || p.Recipient != member || p.SessionID != session || p.DeviceLease != lease || p.Connection != q.Connection || p.Challenge != q.Challenge || p.ExpiresAt > q.ChallengeExpiresAt { t.Fatal("actual owner witness missing or wrong",e) }
     }
     call(member,session,1,handle,true)
+    for _,bad:=range []*quietdelivery.RingReceiverV2ClientReview{foreignClient,wrongServer,wrongSignature}{
+        old:=client
+        client=bad
+        call(member,session,1,handle,false)
+        client=old
+    }
+
     call(foreign,otherSession,1,handle,false)
     call(member,session,2,handle,false)
     unknown,_ := newToken()
@@ -80,10 +105,40 @@ func TestProspectiveRingReceiverOwnerActualPostgres(t *testing.T) {
     call(member,session,1,handle,false)
     exec(`UPDATE phara_presence_review_leases SET expires_at=clock_timestamp()+interval '5 minutes' WHERE id=$1`,lease)
     call(member,session,1,handle,true)
+    for _,bad:=range []*quietdelivery.RingReceiverV2ClientReview{foreignClient,wrongServer,wrongSignature}{
+        old:=client
+        client=bad
+        call(member,session,1,handle,false)
+        client=old
+    }
+
     exec(`DELETE FROM phara_web_sessions WHERE platform_session_id=$1`,session)
     call(member,session,1,handle,false)
     exec(`INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,platform_session_id,platform_session_epoch) VALUES($1,$2,clock_timestamp()+interval '5 minutes',$3,1)`,sessionHash,member,session)
     exec(`UPDATE phara_quiet_prospective_epochs SET retired_at=clock_timestamp() WHERE delivery_epoch=$1`,epoch)
     call(member,session,1,handle,false)
-    t.Log("PASS actual owner DB fresh recipient witness; foreign, stale, unknown, expired, revoked and retired rejected; synthetic TLS state only")
+    t.Log("PASS actual owner DB fresh recipient witness; foreign, stale, unknown, expired, revoked and retired rejected; real pinned mutual TLS, wrong peer/server/signature rejected")
+}
+
+func quietOwnerFixtureCerts(t *testing.T)(*x509.CertPool,tls.Certificate,platform.PrivateMTLSConfigReview,[32]byte,platform.PrivateMTLSConfigReview){
+    t.Helper()
+    now:=time.Now()
+    caPub,caKey,e:=ed25519.GenerateKey(nil);if e!=nil{t.Fatal(e)}
+    ca:=&x509.Certificate{SerialNumber:big.NewInt(1),NotBefore:now.Add(-time.Hour),NotAfter:now.Add(time.Hour),IsCA:true,BasicConstraintsValid:true,KeyUsage:x509.KeyUsageCertSign}
+    caDER,e:=x509.CreateCertificate(rand.Reader,ca,ca,caPub,caKey);if e!=nil{t.Fatal(e)}
+    caCert,e:=x509.ParseCertificate(caDER);if e!=nil{t.Fatal(e)}
+    roots:=x509.NewCertPool();roots.AddCert(caCert)
+    caPEM:=pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:caDER})
+    leaf:=func(n int64,name string,usage x509.ExtKeyUsage)(tls.Certificate,[]byte,[]byte,[32]byte){
+        pub,key,e:=ed25519.GenerateKey(nil);if e!=nil{t.Fatal(e)}
+        cert:=&x509.Certificate{SerialNumber:big.NewInt(n),NotBefore:now.Add(-time.Hour),NotAfter:now.Add(time.Hour),DNSNames:[]string{name},KeyUsage:x509.KeyUsageDigitalSignature,ExtKeyUsage:[]x509.ExtKeyUsage{usage}}
+        der,e:=x509.CreateCertificate(rand.Reader,cert,caCert,pub,caKey);if e!=nil{t.Fatal(e)}
+        parsed,e:=x509.ParseCertificate(der);if e!=nil{t.Fatal(e)}
+        keyDER,e:=x509.MarshalPKCS8PrivateKey(key);if e!=nil{t.Fatal(e)}
+        return tls.Certificate{Certificate:[][]byte{der,caDER},PrivateKey:key},pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:der}),pem.EncodeToMemory(&pem.Block{Type:"PRIVATE KEY",Bytes:keyDER}),sha256.Sum256(parsed.RawSubjectPublicKeyInfo)
+    }
+    server,_,_,serverPin:=leaf(2,"app",x509.ExtKeyUsageServerAuth)
+    _,clientCert,clientKey,clientPin:=leaf(3,"messenger",x509.ExtKeyUsageClientAuth)
+    _,foreignCert,foreignKey,_:=leaf(4,"messenger",x509.ExtKeyUsageClientAuth)
+    return roots,server,platform.PrivateMTLSConfigReview{OwnerRootPEM:caPEM,ClientCertPEM:clientCert,ClientKeyPEM:clientKey,OwnerSPKI:serverPin},clientPin,platform.PrivateMTLSConfigReview{OwnerRootPEM:caPEM,ClientCertPEM:foreignCert,ClientKeyPEM:foreignKey,OwnerSPKI:serverPin}
 }

@@ -116,6 +116,7 @@ if [[ "${PHARA_QUIET_OWNER_PG_FIXTURE:-}" == 1 ]]; then
   docker cp "$test_container:/usr/local/bin/quiet-owner-fixture.test" "$work/quiet-owner-fixture.test" || { docker rm "$test_container" >/dev/null; exit 1; }
   docker rm "$test_container" >/dev/null
   docker cp "$work/quiet-owner-fixture.test" "$dbid:/tmp/quiet-owner-fixture.test"
+  docker exec --user 0 "$dbid" sh -c 'printf "127.0.0.1 app\n" >> /etc/hosts'
   rm -f -- "$work/quiet-owner-fixture.test"
   "${base[@]}" exec -T -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted -e PHARA_QUIET_OWNER_PG_FIXTURE=1 postgres /tmp/quiet-owner-fixture.test -test.run '^TestProspectiveRingReceiverOwnerActualPostgres$' -test.v -test.timeout=90s
 fi

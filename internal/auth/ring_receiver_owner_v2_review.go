@@ -20,7 +20,7 @@ import (
 	"phara/internal/quietdelivery"
 )
 
-const prospectiveRingReceiverOwnerPath = "/internal/quiet-review/v2/ring-receiver"
+const prospectiveRingReceiverOwnerPath = quietdelivery.RingReceiverV2Path
 const prospectiveRingReceiverOwnerSchema = 73
 
 type prospectiveRingReceiverOwnerConfig struct {
