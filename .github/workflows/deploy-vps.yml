@@ -18,6 +18,9 @@ jobs:
     if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
@@ -25,6 +28,9 @@ jobs:
       backup_sha: ${{ steps.images.outputs.backup_sha }}
       build_attempt: ${{ steps.images.outputs.build_attempt }}
       archive_mode: ${{ steps.images.outputs.archive_mode }}
+      maintenance_receipt_id: ${{ steps.maintenance-receipt-upload.outputs.artifact-id }}
+      maintenance_receipt_digest: ${{ steps.maintenance-receipt-upload.outputs.artifact-digest }}
+      maintenance_receipt_sha: ${{ steps.maintenance-receipt.outputs.receipt_sha }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -67,12 +73,53 @@ jobs:
             ${{ runner.temp }}/phara-backup-image.tar.gz
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          # Temporarily retain the official main image pair for reviewed
+          # numbered maintenance. No automated cleanup may remove it.
+          retention-days: 3
+      - id: maintenance-receipt
+        name: Build-only exact official artifact receipt (no deployment credentials)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+          APP_SHA: ${{ steps.images.outputs.app_sha }}
+          BACKUP_SHA: ${{ steps.images.outputs.backup_sha }}
+          BUILD_ATTEMPT: ${{ steps.images.outputs.build_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARTIFACT_DIGEST" =~ ^[a-f0-9]{64}$ && "$APP_SHA" =~ ^[a-f0-9]{64}$ && "$BACKUP_SHA" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$BUILD_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ && "$BUILD_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" | jq -e --arg name "phara-deploy-$BUILD_ATTEMPT" --arg digest "sha256:$ARTIFACT_DIGEST" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson repo "$GITHUB_REPOSITORY_ID" '.name == $name and .digest == $digest and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 1073741824 and .workflow_run.id == $run and .workflow_run.repository_id == $repo and .workflow_run.head_repository_id == $repo and .workflow_run.head_branch == "main" and .workflow_run.head_sha == $sha' >/dev/null
+          echo "$APP_SHA  $RUNNER_TEMP/phara-image.tar.gz" | sha256sum --check
+          echo "$BACKUP_SHA  $RUNNER_TEMP/phara-backup-image.tar.gz" | sha256sum --check
+          umask 077
+          python3 -I deploy/verify-deploy-images.py derive "$RUNNER_TEMP" "$GITHUB_SHA" "$APP_SHA" "$BACKUP_SHA" "$GITHUB_RUN_ID" "$BUILD_ATTEMPT" "$ARTIFACT_ID" "$ARTIFACT_DIGEST"
+          receipt_sha=$(sha256sum "$RUNNER_TEMP/phara-deploy-identities.json" | cut -d' ' -f1)
+          [[ "$receipt_sha" =~ ^[a-f0-9]{64}$ ]]
+          printf 'receipt_sha=%s\n' "$receipt_sha" >> "$GITHUB_OUTPUT"
+          printf 'Build-only numbered maintenance: ordinary production deployment and cleanup are disabled in source.\nOfficial main image artifact ID: %s\nImage artifact SHA-256: %s\nExact receipt SHA-256: %s\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST" "$receipt_sha" >> "$GITHUB_STEP_SUMMARY"
+          echo 'BUILD ONLY: ordinary production deploy and cleanup are held for separately reviewed 73/13 maintenance.'
+      - id: maintenance-receipt-upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-maintenance-receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/phara-deploy-identities.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
   deploy:
     needs: build
+    # Transitional product contains successor application schema but its
+    # staged ordinary controller still admits 72/11. Source-level unconditional
+    # hold: no variable, manual dispatch, retry, or environment setting can
+    # cause this transitional commit to begin SSH. Restore ordinary deployment
+    # only in a separately reviewed post-maintenance controller-source release.
+    if: ${{ false }}
     environment: production-deploy
-    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -212,9 +259,9 @@ jobs:
 
   cleanup-deployment-artifact:
     needs: [build, deploy]
-    # Operators can retain the exact verified archive for post-deploy activation.
-    # The producer's fixed one-day retention still applies; default is cleanup.
-    if: ${{ needs.deploy.result == 'success' && vars.PHARA_RETAIN_DEPLOY_ARTIFACT != '1' }}
+    # Unconditional transitional hold, independent of job result or variables.
+    # Official image/receipt artifacts remain available for the reviewed operator.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
