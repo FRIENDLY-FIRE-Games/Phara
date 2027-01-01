@@ -1,6 +1,10 @@
 const {contextBridge,ipcRenderer}=require("electron");
 if(process.isMainFrame&&location.href==="phara-shell://app/shell.html"){
   contextBridge.exposeInMainWorld("pharaDesktop",Object.freeze({
+    dismissContext:()=>ipcRenderer.invoke("phara-shell:context-dismiss"),
+    openContext:(kind,anchor)=>ipcRenderer.invoke("phara-shell:context-open",kind,anchor),
+    onContextDismissed:handler=>{if(typeof handler==="function")ipcRenderer.on("phara-shell:context-dismissed",(_e,kind,restore)=>handler(kind,restore));},
+    onContextForm:handler=>{if(typeof handler==="function")ipcRenderer.on("phara-shell:context-form",(_e,action,id)=>handler(action,id));},
     getState:()=>ipcRenderer.invoke("phara-shell:state"),
     onState:handler=>{if(typeof handler==="function")ipcRenderer.on("phara-shell:changed",(_event,state)=>handler(state));},
     onDragInput:handler=>{if(typeof handler==="function")ipcRenderer.on("phara-shell:drag-input",(_event,token,input)=>handler(token,input));},

@@ -2,7 +2,7 @@
 const api=window.pharaDesktop;
 const $=id=>document.getElementById(id);
 let state={servers:[],activeServerId:null}, panel=null, confirmToken=null, renameId=null, working=false, gesture=null, settling=null, suppressClickUntil=0, cancelledPointerId=null, headerKey=null, dockKey=null;
-let topGeometryKey="",topRenderRAF=0;
+let topGeometryKey="",topRenderRAF=0,contextOpen=null;
 const topWidths=globalThis.PharaTabWidth;
 const errors={
   "invalid-address":"Укажите HTTPS-адрес сервера без пути, логина, параметров или фрагмента.",
@@ -54,7 +54,7 @@ function renderTab(server,group,tab){
   const close=button("×","tab-close",async()=>{await choosePanel(null);await api.closeTab(server.id,tab.id);},`Закрыть ${caption}`);close.disabled=state.busy;
   const badge=document.createElement("span");badge.className="native-tab-unread";badge.setAttribute("aria-hidden","true");badge.hidden=true;
   row.append(select);
-  if(group.primary){const slot=document.createElement("span");slot.className="native-tab-unread-slot";slot.append(badge);row.append(slot);}else row.append(badge);
+  if(group.primary){const slot=document.createElement("span");slot.className="native-tab-unread-slot";slot.hidden=true;slot.append(badge);row.append(slot);}else row.append(badge);
   if(!group.primary){const back=button("↖","tab-undock",()=>moveBack(server,tab),`Вернуть ${caption} в верхние вкладки`);back.title="Вернуть в верхние вкладки";back.disabled=state.busy;row.append(back);}
   row.append(close);return row;
 }
@@ -67,6 +67,7 @@ function updateTabBadges(server){
     for(const button of row.querySelectorAll("button"))if(button.disabled!==Boolean(state.busy))button.disabled=Boolean(state.busy);
     const count=Number.isSafeInteger(tab.unread)&&tab.unread>0?tab.unread:0,text=count>99?"99+":String(count);
     if(badge.hidden!==!count)badge.hidden=!count;if(badge.textContent!==text)badge.textContent=text;
+    if(group.primary){const slot=row.querySelector(".native-tab-unread-slot"),title=control.querySelector(".top-tab-title");if(slot&&slot.hidden!==!count)slot.hidden=!count;if(title)title.toggleAttribute("data-clipped",title.scrollWidth>title.clientWidth+1);}
     const caption=tabCaption(tab),label=count?`${caption} · ${count} непрочитанных`:caption;
     if(control.getAttribute("aria-label")!==label)control.setAttribute("aria-label",label);if(control.title!==label)control.title=label;
   }
@@ -368,6 +369,7 @@ function render(){
   }
   $("server-name").textContent=server?.label||"Сервер";
   $("server-menu").title=server?.label||"Выберите сервер";
+  $("server-menu").setAttribute("aria-label",server?.label?`Выбрать сервер: ${server.label}`:"Выбрать сервер");
   $("app-menu").disabled=$("server-menu").disabled=Boolean(state.prepareFocus);
   $("layout-menu").disabled=!server||state.busy;
   $("add-tab").disabled=!server||state.busy;
@@ -420,8 +422,17 @@ api.onState(value=>{
   if(!gesture)render();
   else if(gesture.activated&&value.dragToken===gesture.token){if(gesture.kind==="split")renderDock(active());else updateTabBadges(active());}
 });
-$("app-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="app"?null:"app")));
-$("server-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="servers"&&active()?null:"servers")));
+async function openToolbarContext(kind,id){
+ if(!hasPage()||panel)return choosePanel(panel===kind&&active()?null:kind);
+ if(!state.contextMenus||!api.openContext)return choosePanel(kind); // non-Windows and existing static shell fixture
+ const control=$(id),r=control.getBoundingClientRect();contextOpen=kind;control.setAttribute("aria-expanded","true");
+ try{await api.openContext(kind,{left:r.left,right:r.right,top:r.top,bottom:r.bottom});}catch(error){contextOpen=null;control.setAttribute("aria-expanded","false");throw error;}
+}
+for(const type of ["pointerdown","pointerup","mousedown","mouseup","click"])document.addEventListener(type,event=>{if(!contextOpen)return;event.preventDefault();event.stopImmediatePropagation();if(type==="click")void api.dismissContext().catch(()=>{});},true);
+api.onContextDismissed?.((kind,restore)=>{contextOpen=null;const control=$(kind==="app"?"app-menu":"server-menu");control.setAttribute("aria-expanded","false");if(restore&&document.hasFocus())control.focus();});
+api.onContextForm?.((action,id)=>void run(async()=>{await choosePanel("servers");if(action==="add-form")$("show-add").click();else if(action==="rename-form"){const item=state.servers.find(s=>s.id===id);if(!item)return;renameId=id;$("rename-label").value=item.label;$("rename-form").hidden=false;$("rename-label").focus();}}));
+$("app-menu").addEventListener("click",()=>void run(()=>openToolbarContext("app","app-menu")));
+$("server-menu").addEventListener("click",()=>void run(()=>openToolbarContext("servers","server-menu")));
 $("layout-menu").addEventListener("click",()=>void run(()=>choosePanel(panel==="layout"?null:"layout")));
 for(const close of document.querySelectorAll(".dismiss-panel"))close.addEventListener("click",()=>void run(()=>choosePanel(active()?null:"servers")));
 $("open-chooser").addEventListener("click",()=>void run(()=>choosePanel("servers")));
@@ -436,7 +447,7 @@ $("address").addEventListener("input",()=>{confirmToken=null;$("confirm-form").h
 $("add-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{const result=await api.probe($("address").value);confirmToken=result.token;$("confirmed-name").textContent=result.name;$("confirmed-origin").textContent=result.origin;$("label").value=result.name;$("confirm-form").hidden=false;$("label").focus();});});
 $("confirm-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{if(!confirmToken)throw new Error("probe-expired");await api.addServer(confirmToken,$("label").value);await choosePanel(null);confirmToken=null;$("add-form").hidden=true;$("confirm-form").hidden=true;$("address").value="";});});
 $("rename-form").addEventListener("submit",event=>{event.preventDefault();void run(async()=>{await api.renameServer(renameId,$("rename-label").value);$("rename-form").hidden=true;renameId=null;});});
-window.addEventListener("keydown",event=>{if(event.key==="Escape"&&gesture){cancelGesture("escape");event.preventDefault();}else if(event.key==="Escape"&&panel&&active())void run(()=>choosePanel(null));});
+window.addEventListener("keydown",event=>{if(event.key==="Escape"&&contextOpen){event.preventDefault();void api.dismissContext().catch(()=>{});}else if(event.key==="Escape"&&gesture){cancelGesture("escape");event.preventDefault();}else if(event.key==="Escape"&&panel&&active())void run(()=>choosePanel(null));});
 // Electron's native overlay provides the actual usable title bar rectangle. The CSS
 // fallback conservatively reserves the standard Windows caption area until geometry arrives.
 function captionGeometry(){

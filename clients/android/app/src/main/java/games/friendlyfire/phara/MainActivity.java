@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.graphics.Canvas;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.BitmapDrawable;
@@ -19,6 +20,9 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ImageView;
+import android.widget.ImageButton;
+import android.widget.PopupWindow;
+import android.widget.ScrollView;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
@@ -81,9 +85,15 @@ public final class MainActivity extends Activity {
     private long selectionGeneration;
     private volatile boolean disposed;
     private FrameLayout content;
-    private LinearLayout toolbar,tabs,tabBar;
+    private LinearLayout tabs,tabBar;
     private HorizontalScrollView tabScroll;
-    private Button appMenu,serverMenu,plus;
+    private ImageButton appMenu;
+    private Button plus;
+    private PopupWindow contextPopup;
+    private TopBarContextPolicy.Scope popupScope;
+    private LiveTab popupLive;
+    private NativeRegistry.Server popupServer;
+    private boolean popupRestoreFocus;
     private NativeRegistry.Server renderedTabServer;
     private String widthScope="",widthCookie="",tabRevealKey="";private int preferredTabWidth=TopTabWidth.DEFAULT;
     private final HashMap<String,TabRow> tabRows=new HashMap<>();
@@ -147,21 +157,17 @@ public final class MainActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BACKGROUND);
         ViewCompat.setOnApplyWindowInsetsListener(root,(view,insets)-> {
             androidx.core.graphics.Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.ime());
-            view.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;
+            if(view.getPaddingLeft()!=bars.left||view.getPaddingTop()!=bars.top||view.getPaddingRight()!=bars.right||view.getPaddingBottom()!=bars.bottom)dismissContextPopup(false);view.setPadding(bars.left,bars.top,bars.right,bars.bottom);return insets;
         });
-        toolbar=new LinearLayout(this);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setBackgroundColor(BAR);toolbar.setPadding(dp(4),0,dp(4),0);
-        appMenu=button("⋮","Меню приложения");serverMenu=button("Сервер ▾","Выбрать сервер");plus=button("+","Новая вкладка");
-        toolbar.addView(appMenu,new LinearLayout.LayoutParams(dp(42),dp(44)));
-        serverMenu.setSingleLine(true);serverMenu.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        toolbar.addView(serverMenu,new LinearLayout.LayoutParams(0,dp(44),1));
-        root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(44)));
+        appMenu=new ImageButton(this);appMenu.setImageDrawable(new TopBarIcon(TopBarIcon.MENU,TEXT,dp(24)));appMenu.setScaleType(ImageView.ScaleType.CENTER);appMenu.setPadding(0,0,0,0);appMenu.setBackgroundColor(Color.TRANSPARENT);appMenu.setContentDescription("Меню приложения");appMenu.setTooltipText("Меню приложения");appMenu.setFocusableInTouchMode(true);
+        plus=button("+","Новая вкладка");
         tabs=new LinearLayout(this);tabs.setGravity(Gravity.CENTER_VERTICAL);tabs.setPadding(dp(4),0,dp(4),0);
         tabScroll=new HorizontalScrollView(this);tabScroll.setHorizontalScrollBarEnabled(false);tabScroll.setHorizontalFadingEdgeEnabled(true);tabScroll.setFadingEdgeLength(dp(10));tabScroll.setBackgroundColor(BAR);tabScroll.addView(tabs,new FrameLayout.LayoutParams(-2,-2));
-        tabBar=new LinearLayout(this);tabBar.setGravity(Gravity.CENTER_VERTICAL);tabBar.setBackgroundColor(BAR);tabBar.addView(tabScroll,new LinearLayout.LayoutParams(0,dp(44)));tabBar.addView(plus,new LinearLayout.LayoutParams(dp(44),dp(44)));
-        root.addView(tabBar,new LinearLayout.LayoutParams(-1,dp(44)));tabBar.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->{if(r-l!=oldR-oldL)layoutTopTabs();});
+        tabBar=new LinearLayout(this);tabBar.setGravity(Gravity.CENTER_VERTICAL);tabBar.setBackgroundColor(BAR);tabBar.addView(appMenu,new LinearLayout.LayoutParams(dp(44),dp(44)));tabBar.addView(tabScroll,new LinearLayout.LayoutParams(0,dp(44)));tabBar.addView(plus,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        root.addView(tabBar,new LinearLayout.LayoutParams(-1,dp(44)));tabBar.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->{if(l!=oldL||t!=oldT||r!=oldR||b!=oldB)dismissContextPopup(false);if(r-l!=oldR-oldL)layoutTopTabs();});
         View divider=new View(this);divider.setBackgroundColor(EDGE);root.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
         content=new FrameLayout(this);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
-        appMenu.setOnClickListener(v->showApplicationMenu());serverMenu.setOnClickListener(v->showServerMenu());plus.setOnClickListener(v->newTab());
+        appMenu.setOnClickListener(v->showApplicationMenu());plus.setOnClickListener(v->newTab());
         NativeRegistry.Server selected=registry.server(registry.active);
         if(selected==null)chooser();else selectServer(selected);
     }
@@ -170,7 +176,7 @@ public final class MainActivity extends Activity {
     private void toast(String message){if(!disposed)Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
     private void save(){if(!registry.save())toast("Не удалось записать список серверов.");}
     private boolean supported(NativeRegistry.Server server){return NativeProtocol.profileSupported(multiProfile,server.origin,server.profile);}
-    private void detachVisible(){if(visible!=null){cancelSave(visible);revokeVoice(visible);content.removeView(visible.view);visible.view.onPause();visible=null;}content.removeAllViews();}
+    private void detachVisible(){dismissContextPopup(false);if(visible!=null){cancelSave(visible);revokeVoice(visible);content.removeView(visible.view);visible.view.onPause();visible=null;}content.removeAllViews();}
     private void screen(String message,String label,Runnable retry){
         detachVisible();LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setGravity(Gravity.CENTER);box.setPadding(dp(24),dp(24),dp(24),dp(24));
         TextView text=new TextView(this);text.setTextColor(TEXT);text.setTextSize(18);text.setGravity(Gravity.CENTER);text.setText(message);box.addView(text,new LinearLayout.LayoutParams(-1,-2));
@@ -225,13 +231,13 @@ public final class MainActivity extends Activity {
         Bitmap icon;String title="",description="",badgeText="",closeDescription="";boolean selected;
         TabRow(NativeRegistry.Server server,NativeRegistry.Tab tab){
             this.tab=tab;row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setBackgroundColor(BAR);
-            label=button("","");label.setTextSize(13);label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setHorizontalFadingEdgeEnabled(true);label.setFadingEdgeLength(dp(9));
+            label=new TopTabTitle(MainActivity.this,dp(9));label.setContentDescription("");label.setAllCaps(false);label.setTextColor(TEXT);label.setBackgroundColor(Color.TRANSPARENT);label.setPadding(dp(7),0,dp(7),0);label.setMinWidth(0);label.setMinimumWidth(0);label.setTextSize(13);label.setSingleLine(true);label.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);label.setEllipsize(null);
             label.setOnClickListener(v->activate(server,tab));label.setOnTouchListener((v,event)->tabDragTouch(server,this,event));
             label.setAccessibilityDelegate(new View.AccessibilityDelegate(){@Override public void onInitializeAccessibilityNodeInfo(View host,AccessibilityNodeInfo info){super.onInitializeAccessibilityNodeInfo(host,info);if(!tabOrderAllowed(server))return;int index=server.tabs.indexOf(tab);if(index>0)info.addAction(new AccessibilityNodeInfo.AccessibilityAction(moveTabLeft,"Переместить вкладку влево"));if(index>=0&&index+1<server.tabs.size())info.addAction(new AccessibilityNodeInfo.AccessibilityAction(moveTabRight,"Переместить вкладку вправо"));}
                 @Override public boolean performAccessibilityAction(View host,int action,Bundle args){if(action!=moveTabLeft&&action!=moveTabRight)return super.performAccessibilityAction(host,action,args);if(!tabOrderAllowed(server)||tabDrag!=null||returningTabDrag!=null)return false;List<String> order=tabOrder(server);int index=order.indexOf(tab.id);if(index<0||action==moveTabLeft&&index==0||action==moveTabRight&&index+1>=order.size())return false;String before=action==moveTabLeft?order.get(index-1):index+2<order.size()?order.get(index+2):null;return commitTabOrder(server,order,tab.id,before);}});
             row.addView(label,new LinearLayout.LayoutParams(0,dp(44),1));
             badge=new TextView(MainActivity.this);badge.setTextSize(10);badge.setTextColor(Color.WHITE);badge.setGravity(Gravity.CENTER);badge.setPadding(dp(4),0,dp(4),0);badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            android.graphics.drawable.GradientDrawable pill=new android.graphics.drawable.GradientDrawable();pill.setCornerRadius(dp(9));pill.setColor(Color.rgb(177,37,66));badge.setBackground(pill);badge.setVisibility(View.INVISIBLE);
+            android.graphics.drawable.GradientDrawable pill=new android.graphics.drawable.GradientDrawable();pill.setCornerRadius(dp(9));pill.setColor(Color.rgb(177,37,66));badge.setBackground(pill);badge.setVisibility(View.GONE);
             row.addView(badge,new LinearLayout.LayoutParams(Math.max(dp(29),(int)Math.ceil(badge.getPaint().measureText("99+"))+dp(8)),dp(18)));
             close=button("×","");close.setTextSize(17);close.setOnClickListener(v->closeTab(server,tab));row.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));
         }
@@ -244,7 +250,7 @@ public final class MainActivity extends Activity {
             if(!title.equals(nextTitle)){title=nextTitle;label.setText(title);}
             if(icon!=nextIcon){icon=nextIcon;BitmapDrawable drawable=null;if(icon!=null){drawable=new BitmapDrawable(getResources(),icon);drawable.setBounds(0,0,dp(17),dp(17));}label.setCompoundDrawablesRelative(drawable,null,null,null);label.setCompoundDrawablePadding(icon==null?0:dp(5));}
             long unread=tabUnread(item);String nextBadge=UnreadBadges.caption(unread),nextDescription="Открыть "+tab.title+(unread>0?" · "+unread+" непрочитанных":""),nextClose="Закрыть "+tab.title;
-            if(!badgeText.equals(nextBadge)){badgeText=nextBadge;badge.setText(badgeText);badge.setVisibility(unread>0?View.VISIBLE:View.INVISIBLE);}
+            if(!badgeText.equals(nextBadge)){badgeText=nextBadge;badge.setText(badgeText);badge.setVisibility(unread>0?View.VISIBLE:View.GONE);}
             if(!description.equals(nextDescription)){description=nextDescription;label.setContentDescription(description);}
             if(!closeDescription.equals(nextClose)){closeDescription=nextClose;close.setContentDescription(closeDescription);}
         }
@@ -310,11 +316,12 @@ public final class MainActivity extends Activity {
         syncBadgeScope();
         NativeRegistry.Server server=registry.server(registry.active);
         if(tabDrag!=null&&!tabDrag.current())cancelTabDrag(false);if(returningTabDrag!=null&&!returningTabDrag.current())finishReturningTabDrag();
-        serverMenu.setText(server==null?"Сервер ▾":server.label+" ▾");
+        if(contextPopup!=null&&!popupCurrent())dismissContextPopup(false);
         plus.setEnabled(!preparing&&!probing&&!installGuard&&server!=null&&supported(server)&&server.tabs.size()<NativeRegistry.MAX_TABS);
-        appMenu.setEnabled(!preparing&&!probing&&!installGuard);serverMenu.setEnabled(!preparing&&!installGuard);
-        if(renderedTabServer!=server){tabs.removeAllViews();tabRows.clear();renderedTabServer=server;}
-        tabBar.setVisibility(server==null?View.GONE:View.VISIBLE);
+        appMenu.setEnabled(!preparing&&!probing&&!installGuard);appMenu.setAlpha(appMenu.isEnabled()?1f:.45f);plus.setAlpha(plus.isEnabled()?1f:.45f);
+        if(renderedTabServer!=server){tabs.removeAllViews();tabRows.clear();renderedTabServer=server;tabRevealKey="";}
+        tabScroll.setVisibility(server==null?View.GONE:View.VISIBLE);
+        plus.setVisibility(server==null?View.GONE:View.VISIBLE);
         if(server==null)return;
         HashSet<String> ids=new HashSet<>();int index=0;
         for(NativeRegistry.Tab tab:server.tabs){
@@ -330,8 +337,8 @@ public final class MainActivity extends Activity {
     private void syncPreferredTabWidth(){String scope=verifiedWidthScope(visible),cookie=scope.isEmpty()?null:badgeCookie(visible);if(cookie==null)scope="";if(!scope.equals(widthScope)||(!scope.isEmpty()&&!cookie.equals(widthCookie))){widthScope=scope;widthCookie=scope.isEmpty()?"":cookie;preferredTabWidth=TopTabWidth.DEFAULT;}}
     private void layoutTopTabs(){
         if(tabBar==null||registry==null)return;syncPreferredTabWidth();NativeRegistry.Server server=registry.server(registry.active);if(server==null||tabBar.getWidth()<=0)return;
-        int minimum=dp(110);for(TabRow item:tabRows.values())minimum=Math.max(minimum,item.badge.getLayoutParams().width+dp(81));
-        TopTabWidth.Layout layout=TopTabWidth.layout(server.tabs.size(),dp(preferredTabWidth),minimum,Math.max(0,tabBar.getWidth()-dp(44)),tabs.getPaddingLeft()+tabs.getPaddingRight());
+        int minimum=dp(110);for(TabRow item:tabRows.values())minimum=Math.max(minimum,TopBarContextPolicy.minimumTabWidth(item.badge.getLayoutParams().width,dp(44),dp(44)));
+        TopTabWidth.Layout layout=TopTabWidth.layout(server.tabs.size(),dp(preferredTabWidth),minimum,TopBarContextPolicy.available(tabBar.getWidth(),dp(44),dp(44)),tabs.getPaddingLeft()+tabs.getPaddingRight());
         boolean changed=tabScroll.getLayoutParams().width!=layout.strip;for(TabRow item:tabRows.values())changed|=item.row.getLayoutParams().width!=layout.width;if(changed){cancelTabDrag(false);finishReturningTabDrag();}else if((tabDrag!=null&&tabDrag.dragging)||returningTabDrag!=null)return;
         if(tabScroll.getLayoutParams().width!=layout.strip){tabScroll.getLayoutParams().width=layout.strip;tabScroll.requestLayout();}
         for(TabRow item:tabRows.values())if(item.row.getLayoutParams().width!=layout.width){item.row.getLayoutParams().width=layout.width;item.row.requestLayout();}
@@ -339,22 +346,66 @@ public final class MainActivity extends Activity {
         Runnable reveal=()->{if(!key.equals(tabRevealKey)||renderedTabServer!=server)return;TabRow active=tabRows.get(server.activeTab);if(active==null)return;int left=tabScroll.getScrollX(),right=left+tabScroll.getWidth();if(active.row.getLeft()<left)tabScroll.scrollTo(active.row.getLeft(),0);else if(active.row.getRight()>right)tabScroll.scrollTo(active.row.getRight()-tabScroll.getWidth(),0);};
         if(tabs.isLayoutRequested()||tabScroll.isLayoutRequested()){android.view.ViewTreeObserver observer=tabScroll.getViewTreeObserver();observer.addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener(){public void onGlobalLayout(){if(observer.isAlive())observer.removeOnGlobalLayoutListener(this);reveal.run();}});}else tabScroll.post(reveal);
     }
-    private void showApplicationMenu(){
-        String[] actions={"Обновить активную вкладку","Проверить обновления приложения","О приложении"};
-        new AlertDialog.Builder(this).setTitle("Phara").setItems(actions,(dialog,which)->{
-            if(which==2)new AlertDialog.Builder(this).setTitle("Phara").setMessage("Версия "+BuildConfig.VERSION_NAME).setPositiveButton("OK",null).show();
-            else if(visible==null)toast("Сначала откройте сервер.");
-            else if(which==1){if(!send(visible,newMessage("checkUpdates")))toast("Дождитесь загрузки страницы.");}
-            else {LiveTab tab=visible;prepareTabs(Collections.singletonList(tab),allowed->{if(allowed&&tab.alive){tab.failed=false;tab.view.reload();}else toast("Вкладка не готова к перезагрузке.");});}
-        }).show();
+    private TopBarContextPolicy.Scope currentPopupScope(){
+        NativeRegistry.Server server=registry==null?null:registry.server(registry.active);
+        return new TopBarContextPolicy.Scope(server==null?null:server.id,visible==null?null:visible.tab.id,visible==null?0:visible.generation,selectionGeneration);
     }
-    private void showServerMenu(){
-        ArrayList<String> labels=new ArrayList<>();ArrayList<NativeRegistry.Server> entries=new ArrayList<>(registry.servers);
-        for(NativeRegistry.Server server:entries)labels.add((server.id.equals(registry.active)?"✓ ":"")+server.label+"\n"+server.origin);
-        labels.add("+ Добавить сервер");if(registry.active!=null)labels.add("Удалить активный сервер");
-        new AlertDialog.Builder(this).setTitle("Серверы").setItems(labels.toArray(new String[0]),(dialog,which)->{
-            if(which<entries.size())selectServer(entries.get(which));else if(which==entries.size())promptServer();else removeServer(registry.server(registry.active));
-        }).show();
+    private boolean popupCurrent(){
+        return contextPopup!=null&&popupLive==visible&&popupServer==registry.server(registry.active)&&
+            TopBarContextPolicy.current(popupScope,currentPopupScope(),!disposed&&!preparing&&!probing&&!installGuard);
+    }
+    private void dismissContextPopup(boolean restore){
+        PopupWindow popup=contextPopup;if(popup==null)return;popupRestoreFocus=restore;popup.dismiss();
+    }
+    private Button contextButton(String text,String description){
+        Button b=button(text,description);b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);b.setTextSize(15);b.setPadding(dp(12),0,dp(12),0);b.setMinHeight(dp(44));b.setMinimumHeight(dp(44));
+        android.graphics.drawable.GradientDrawable shape=new android.graphics.drawable.GradientDrawable();shape.setColor(Color.TRANSPARENT);shape.setCornerRadius(dp(5));
+        b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(42,255,255,255)),null,shape));return b;
+    }
+    private void serverHeaderIcon(Button header,boolean expanded){
+        TopBarIcon stack=new TopBarIcon(TopBarIcon.SERVER,TEXT,dp(22));stack.setBounds(0,0,dp(22),dp(22));TopBarIcon chevron=new TopBarIcon(expanded?TopBarIcon.UP:TopBarIcon.DOWN,TEXT,dp(22));chevron.setBounds(0,0,dp(22),dp(22));header.setCompoundDrawablesRelative(stack,null,chevron,null);header.setCompoundDrawablePadding(dp(10));
+    }
+    private void addContextAction(LinearLayout list,String text,Runnable action,boolean enabled){
+        Button b=contextButton(text,text);b.setEnabled(enabled);b.setAlpha(enabled?1f:.45f);b.setOnClickListener(v->{if(!popupCurrent())return;dismissContextPopup(false);action.run();});list.addView(b,new LinearLayout.LayoutParams(-1,dp(44)));
+    }
+    private void showApplicationMenu(){
+        if(contextPopup!=null){dismissContextPopup(true);return;}if(disposed||preparing||probing||installGuard||!appMenu.isAttachedToWindow())return;
+        cancelTabDrag(false);finishReturningTabDrag();
+        Rect frame=new Rect();appMenu.getWindowVisibleDisplayFrame(frame);int[] location=new int[2];appMenu.getLocationOnScreen(location);
+        int width=TopBarContextPolicy.popupWidth(frame.width(),dp(8),dp(360)),heightLimit=TopBarContextPolicy.popupHeight(frame.bottom,location[1]+appMenu.getHeight(),dp(8),dp(480));
+        if(width<dp(44)||heightLimit<dp(44))return;
+        NativeRegistry.Server active=registry.server(registry.active);ArrayList<NativeRegistry.Server> entries=new ArrayList<>(registry.servers);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);ViewCompat.setAccessibilityPaneTitle(scroll,"Меню Phara");
+        LinearLayout menu=new LinearLayout(this);menu.setOrientation(LinearLayout.VERTICAL);menu.setPadding(dp(6),dp(6),dp(6),dp(6));scroll.addView(menu,new ScrollView.LayoutParams(-1,-2));
+        android.graphics.drawable.GradientDrawable background=new android.graphics.drawable.GradientDrawable();background.setColor(BAR);background.setCornerRadius(dp(9));background.setStroke(dp(1),EDGE);
+        PopupWindow popup=new PopupWindow(scroll,width,dp(44),true);popup.setBackgroundDrawable(background);popup.setElevation(dp(8));popup.setOutsideTouchable(true);popup.setTouchable(true);popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);if(android.os.Build.VERSION.SDK_INT>=29)popup.setTouchModal(true);
+        contextPopup=popup;popupServer=active;popupLive=visible;popupScope=currentPopupScope();popupRestoreFocus=true;
+        popup.setOnDismissListener(()->{if(contextPopup!=popup)return;boolean restore=popupRestoreFocus;contextPopup=null;popupServer=null;popupLive=null;popupScope=null;if(restore&&!disposed&&appMenu.isAttachedToWindow()&&appMenu.isEnabled())appMenu.requestFocus();});
+        String serverName=active==null?"Серверы":active.label;
+        Button serverHeader=contextButton(serverName,"Серверы: "+serverName+(active==null?"":" "+active.origin));serverHeader.setSingleLine(true);serverHeader.setEllipsize(android.text.TextUtils.TruncateAt.END);serverHeader.setTooltipText(serverName+(active==null?"":" — "+active.origin));
+        serverHeaderIcon(serverHeader,active==null);
+        menu.addView(serverHeader,new LinearLayout.LayoutParams(-1,dp(44)));
+        LinearLayout servers=new LinearLayout(this);servers.setOrientation(LinearLayout.VERTICAL);servers.setVisibility(active==null?View.VISIBLE:View.GONE);menu.addView(servers,new LinearLayout.LayoutParams(-1,-2));
+        for(NativeRegistry.Server server:entries){
+            boolean selected=server==active;Button item=contextButton((selected?"✓  ":"")+server.label+"\n"+server.origin,server.label+" "+server.origin+(selected?", выбран":""));item.setMaxLines(2);item.setEllipsize(android.text.TextUtils.TruncateAt.END);item.setSelected(selected);item.setTooltipText(server.label+" — "+server.origin);if(selected)item.setTextColor(ACCENT);
+            item.setOnClickListener(v->{if(!popupCurrent()||registry.server(server.id)!=server)return;dismissContextPopup(false);requestServerSwitch(server);});servers.addView(item,new LinearLayout.LayoutParams(-1,dp(64)));
+        }
+        addContextAction(servers,"+ Добавить сервер",this::promptServer,registry.servers.size()<NativeRegistry.MAX_SERVERS);
+        if(active!=null)addContextAction(servers,"Удалить активный сервер",()->{if(registry.server(active.id)==active)removeServer(active);},true);
+        View divider=new View(this);divider.setBackgroundColor(EDGE);menu.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
+        addContextAction(menu,"Перезагрузить активную вкладку",()->{LiveTab tab=visible;if(tab==null)return;prepareTabs(Collections.singletonList(tab),allowed->{if(allowed&&tab.alive){tab.failed=false;tab.view.reload();}else toast("Вкладка не готова к перезагрузке.");});},visible!=null);
+        addContextAction(menu,"Проверить обновления приложения",()->{if(visible==null||!send(visible,newMessage("checkUpdates")))toast("Дождитесь загрузки страницы.");},visible!=null);
+        TextView version=new TextView(this);version.setText("Phara  "+BuildConfig.VERSION_NAME);version.setTextColor(TEXT);version.setTextSize(13);version.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);version.setPadding(dp(12),0,dp(12),0);menu.addView(version,new LinearLayout.LayoutParams(-1,dp(44)));
+        Runnable resize=()->{if(contextPopup!=popup)return;menu.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));int height=Math.max(dp(44),Math.min(heightLimit,menu.getMeasuredHeight()));if(popup.isShowing())popup.update(width,height);else popup.setHeight(height);};
+        serverHeader.setOnClickListener(v->{if(!popupCurrent())return;boolean expanded=servers.getVisibility()==View.VISIBLE;servers.setVisibility(expanded?View.GONE:View.VISIBLE);serverHeaderIcon(serverHeader,!expanded);serverHeader.setContentDescription("Серверы: "+serverName+(active==null?"":" "+active.origin)+(expanded?", раскрыть":", свернуть"));resize.run();});
+        resize.run();
+        try{popup.showAsDropDown(appMenu,0,dp(2),Gravity.START);}catch(RuntimeException error){dismissContextPopup(false);contextPopup=null;popupScope=null;popupLive=null;popupServer=null;}
+    }
+    private void requestServerSwitch(NativeRegistry.Server server){
+        if(server==null||disposed||preparing||probing||installGuard||registry.server(server.id)!=server)return;
+        if(registry.server(registry.active)==server){if(visible==null)selectServer(server);return;}
+        LiveTab original=visible;if(original==null){selectServer(server);return;}
+        prepareTabs(Collections.singletonList(original),allowed->{if(allowed&&!disposed&&registry.server(server.id)==server)selectServer(server);else if(!disposed)toast("Смена сервера отменена.");});
     }
     private void promptServer(){
         if(preparing||probing||installGuard)return;
@@ -365,7 +416,7 @@ public final class MainActivity extends Activity {
         dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             final String origin;
             try{origin=ServerAddress.canonical(input.getText().toString());}catch(Exception error){input.setError("Нужен корректный HTTPS-адрес без пути");return;}
-            NativeRegistry.Server existing=registry.origin(origin);if(existing!=null){dialog.dismiss();selectServer(existing);return;}
+            NativeRegistry.Server existing=registry.origin(origin);if(existing!=null){dialog.dismiss();requestServerSwitch(existing);return;}
             if(!multiProfile&&registry.legacyClearPending){input.setError("Подождите завершения очистки старой сессии");return;}
             if(!multiProfile&&!ServerAddress.OFFICIAL.equals(origin)){input.setError("Обновите Android System WebView: изолированные профили не поддерживаются");return;}
             dialog.dismiss();probeNew(origin);
@@ -378,8 +429,8 @@ public final class MainActivity extends Activity {
             try{String label=ServerProbe.check(origin);runOnUiThread(()->{
                 if(disposed||request!=selectionGeneration)return;probing=false;renderToolbar();
                 new AlertDialog.Builder(this).setTitle("Подключиться к серверу?").setMessage(label+"\n"+origin+"\n\nПроверьте адрес перед вводом учётных данных.")
-                    .setPositiveButton("Подключиться",(d,w)->{NativeRegistry.Server server=registry.add(origin,label,!multiProfile);if(server==null){toast("Сервер уже добавлен или достигнут предел.");return;}validated.add(server.id);save();selectServer(server);})
-                    .setNegativeButton("Отмена",null).show();
+                    .setPositiveButton("Подключиться", (d,w)->{if(disposed||request!=selectionGeneration||preparing||probing||installGuard)return;LiveTab original=visible;Consumer<Boolean> add=allowed->{if(!allowed||disposed||request!=selectionGeneration)return;NativeRegistry.Server server=registry.add(origin,label,!multiProfile);if(server==null){toast("Сервер уже добавлен или достигнут предел.");return;}validated.add(server.id);save();selectServer(server);};if(original==null)add.accept(true);else prepareTabs(Collections.singletonList(original),add);})
+                     .setNegativeButton("Отмена",null).show();
             });}catch(Exception error){runOnUiThread(()->{if(!disposed&&request==selectionGeneration){probing=false;renderToolbar();toast("Не удалось подтвердить HTTPS-сервер Phara. Проверьте адрес и сеть.");}});}
         });
     }
@@ -692,8 +743,8 @@ public final class MainActivity extends Activity {
         ValueCallback<Uri[]> callback=chooseFiles;boolean valid=pickerTab!=null&&pickerTab.alive&&pickerTab.signedIn&&visible==pickerTab&&validated.contains(pickerTab.server.id)&&pickerGeneration==pickerTab.generation&&ServerAddress.sameOrigin(pickerTab.server.origin,pickerTab.view.getUrl());chooseFiles=null;pickerTab=null;
         if(callback!=null){Uri[] selected=null;try{if(valid){selected=WebChromeClient.FileChooserParams.parseResult(resultCode,data);if(selected!=null){if(selected.length>32)selected=null;else for(Uri uri:selected)if(uri==null||!NativeProtocol.pickerURI(uri.toString(),getPackageName()+".updates")||checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED){selected=null;break;}}}}catch(RuntimeException ignored){selected=null;}callback.onReceiveValue(selected);}
     }}
-    @Override protected void onPause(){cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){super.onPause();return;}if(pendingSave!=null&&!pendingSave.picking)cancelSave(null);badgePaused=true;handler.removeCallbacks(badgeTick);clearBadges();if(registry!=null&&tabs!=null)renderToolbar();flushProfiles();save();if(visible!=null){revokeVoice(visible);visible.view.onPause();}super.onPause();}
+    @Override protected void onPause(){dismissContextPopup(false);cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){super.onPause();return;}if(pendingSave!=null&&!pendingSave.picking)cancelSave(null);badgePaused=true;handler.removeCallbacks(badgeTick);clearBadges();if(registry!=null&&tabs!=null)renderToolbar();flushProfiles();save();if(visible!=null){revokeVoice(visible);visible.view.onPause();}super.onPause();}
     @Override protected void onResume(){super.onResume();badgePaused=false;if(visible!=null)visible.view.onResume();if(registry!=null)renderToolbar();}
-    @Override public void onBackPressed(){if(tabDrag!=null&&tabDrag.dragging){cancelTabDrag(true);return;}if(bundleFailed){finish();return;}if(preparing||probing||installGuard)return;LiveTab active=visible;if(active!=null&&active.view.canGoBack()){prepareTabs(Collections.singletonList(active),allowed->{if(allowed&&active.alive)active.view.goBack();});}else prepareTabs(new ArrayList<>(live.values()),allowed->{if(allowed)finish();else toast("Сначала сохраните изменения вкладок.");});}
-    @Override protected void onDestroy(){cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){saveExecutor.shutdownNow();disposed=true;discovery.shutdownNow();badgeExecutor.shutdownNow();super.onDestroy();return;}cancelSave(null);saveExecutor.shutdown();disposed=true;selectionGeneration++;handler.removeCallbacksAndMessages(null);save();discovery.shutdownNow();badgeExecutor.shutdownNow();updater.destroy();for(LiveTab tab:new ArrayList<>(live.values()))destroyView(tab);releaseInstallGuard();super.onDestroy();}
+    @Override public void onBackPressed(){if(contextPopup!=null){dismissContextPopup(true);return;}if(tabDrag!=null&&tabDrag.dragging){cancelTabDrag(true);return;}if(bundleFailed){finish();return;}if(preparing||probing||installGuard)return;LiveTab active=visible;if(active!=null&&active.view.canGoBack()){prepareTabs(Collections.singletonList(active),allowed->{if(allowed&&active.alive)active.view.goBack();});}else prepareTabs(new ArrayList<>(live.values()),allowed->{if(allowed)finish();else toast("Сначала сохраните изменения вкладок.");});}
+    @Override protected void onDestroy(){dismissContextPopup(false);cancelTabDrag(false);finishReturningTabDrag();if(bundleFailed){saveExecutor.shutdownNow();disposed=true;discovery.shutdownNow();badgeExecutor.shutdownNow();super.onDestroy();return;}cancelSave(null);saveExecutor.shutdown();disposed=true;selectionGeneration++;handler.removeCallbacksAndMessages(null);save();discovery.shutdownNow();badgeExecutor.shutdownNow();updater.destroy();for(LiveTab tab:new ArrayList<>(live.values()))destroyView(tab);releaseInstallGuard();super.onDestroy();}
 }
