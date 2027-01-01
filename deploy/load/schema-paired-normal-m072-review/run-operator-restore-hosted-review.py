@@ -14,7 +14,28 @@ class Journal:
 class Adapter:
  def __init__(self,f,pair,w,root,helpers):self.f=f;self.pair=pair;self.w=w;self.root=root;self.helpers=helpers;self.stage=ROOT;self.host=self;self.runner=self;self.manifest=f.source_manifest;self.contract=r.contract
  def lock(self):self.f.guard_scope()
- def docker(self,*args,**kw):self.lock();return self.f.d(*args,**kw).stdout
+ def docker(self,*args,**kw):
+  self.lock()
+  if '/opt/phara/schema-backup-receipt.py' not in args or 'restore' not in args:return self.f.d(*args,**kw).stdout
+  # Only synthetic actual authenticated restore: execute the identical pinned
+  # helper run() with its normal canonical output, merely add bounded failure
+  # frame labels. Never expose exception messages, command argv, DB/key paths.
+  a=list(args);i=a.index('/opt/phara/schema-backup-receipt.py');need(a[i-1]=='fixture' and a[i+2]=='restore' and len(a)==i+5 and a[i-3]=='-ec','operator-fixture-restore-command-shape')
+  wrapper="""import importlib.util,json,pathlib,re,sys,traceback
+p=sys.argv[1];s=importlib.util.spec_from_file_location('receipt',p);m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+try:sys.stdout.buffer.write(m.canonical(m.run(*sys.argv[2:]))+b'\\n')
+except Exception as e:
+ allowed={'schema-backup-receipt.py','workspace-local-backup.py','messenger-backup.py','backup.py'}
+ frames=[pathlib.Path(x.filename).name+':'+x.name+':'+str(x.lineno) for x in traceback.extract_tb(e.__traceback__) if pathlib.Path(x.filename).name in allowed and re.fullmatch('[A-Za-z0-9_<>]+',x.name)]
+ print('OPERATOR_RESTORE_DIAG frames='+','.join(frames[-8:]),file=sys.stderr,flush=True);sys.exit(1)
+"""
+  original=a[i-2];need(original.endswith('exec python3 -I "$@"'),'operator-fixture-restore-route-guard');a[i-2]=original[:-len('exec python3 -I "$@"')]+'exec python3 -I -c '+__import__('shlex').quote(wrapper)+' "$@"'
+  result=self.f.d(*a,check=False,**kw)
+  if result.returncode:
+   for line in result.stderr.decode('ascii','replace').splitlines():
+    if re.fullmatch(r'OPERATOR_RESTORE_DIAG frames=[A-Za-z0-9_.:<>,]{0,800}',line):print(line,flush=True)
+   raise base.Refused('operator-fixture-authenticated-restore-refused')
+  return result.stdout
  def view(self,k,i,expr):return json.loads(self.docker(k,'inspect','--format','{{json '+expr+'}}',i))
  def image_pin(self,tag,image):need(tag==self.f.backup_tag and image==base.BACKUP and self.view('image',tag,'.Id')==image,'operator-fixture-image-pin')
  def read_source(self,p):need(p.resolve(strict=True)==p and p.is_file() and not p.is_symlink() and (p.is_relative_to(self.f.oproot) or p.is_relative_to(ROOT)),'operator-fixture-source-boundary');return p.read_bytes()
