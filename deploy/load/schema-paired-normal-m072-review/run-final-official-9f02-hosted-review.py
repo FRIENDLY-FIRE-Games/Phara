@@ -91,7 +91,7 @@ def main():
             host=os.readlink('/proc/self/ns/net');ns=self.run('/usr/bin/sudo','-n','/usr/bin/readlink',f'/proc/{pid}/ns/net').decode().strip()
             need(re.fullmatch(r'net:\[[0-9]+\]',host) and re.fullmatch(r'net:\[[0-9]+\]',ns) and ns!=host,'readiness-namespace')
             command=['/usr/bin/sudo','-n','/usr/bin/nsenter','--target',str(pid),'--net','--','/usr/bin/setpriv','--reuid',str(os.geteuid()),'--regid',str(os.getegid()),'--clear-groups','--bounding-set=-all','--inh-caps=-all','--ambient-caps=-all','--no-new-privs','/usr/bin/curl','--noproxy','*','--proto','=https','--connect-to','127.0.0.1:19443:'+gateway+':19443','--cacert',str(self.work/'ca.crt'),'--silent','--show-error','--max-time','8','--max-filesize','1048576','--write-out','\n%{http_code}','--config','-']
-            def probe(path,cookie=None):
+            def probe(path,cookie=None,account=None):
                 allowed={'/readyz','/internal','/api/messenger/v1/session','/api/messenger/v1/voice/status'}
                 need(path in allowed,'readiness-fixed-route')
                 config=b''
@@ -99,6 +99,12 @@ def main():
                     key,token=cookie
                     need(key in ('phara_session','__Host-phara_session') and re.fullmatch('[A-Za-z0-9_-]{43}',token),'readiness-synthetic-cookie')
                     config=('header = "Cookie: '+key+'='+token+'"\n').encode('ascii')
+                # Match MessengerAPI: /session establishes the account; every
+                # subsequent voice request must send the bound X-Phara-Account.
+                if account is not None:
+                    need(path=='/api/messenger/v1/voice/status' and cookie is not None and type(account) is int and account>0,'readiness-bound-account')
+                    config+=('header = "X-Phara-Account: '+str(account)+'"\n').encode('ascii')
+                config+=b'header = "Accept: application/json"\n'
                 p=subprocess.run(command+[media.ORIGIN+path],input=config,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15,check=False)
                 if p.returncode!=0:return None,b''
                 raw=p.stdout.rsplit(b'\n',1);need(len(raw)==2 and re.fullmatch(rb'[0-9]{3}',raw[1]) and len(raw[0])<=1048576,'readiness-http-shape')
@@ -110,15 +116,21 @@ def main():
             else:raise media.IntegratedRefused('actual-https-readiness')
             need(probe('/internal')[0]==404,'readiness-internal-route-denied')
             need(probe('/api/messenger/v1/session')[0]==401 and probe('/api/messenger/v1/session',('phara_session',self.tokens[0]))[0]==401,'readiness-legacy-cookie-denied')
-            accounts=set()
+            accounts=set();actors=[]
             for token in self.tokens:
                 cookie=('__Host-phara_session',token)
                 code,raw=probe('/api/messenger/v1/session',cookie);need(code==200,'readiness-session')
                 row=json.loads(raw);account=row.get('accountId');need(type(account) is int and account>0,'readiness-account')
-                accounts.add(account)
-                code,raw=probe('/api/messenger/v1/voice/status',cookie);need(code==200 and json.loads(raw).get('enabled') is True,'readiness-voice-enabled')
+                accounts.add(account);actors.append((cookie,account))
+                need(probe('/api/messenger/v1/voice/status',cookie)[0]==401,'readiness-missing-account-denied')
+                code,raw=probe('/api/messenger/v1/voice/status',cookie,account)
+                need(code==200,'readiness-voice-http-'+str(code))
+                need(json.loads(raw).get('enabled') is True,'readiness-voice-disabled')
             need(len(accounts)==3,'readiness-distinct-accounts')
-            return {'https':True,'authenticatedDistinctAccounts':3,'legacyCookieDenied':True,'internalRouteDenied':True,'ordinaryVoiceEnabled':True,'decodedAudioNotRepeated':True}
+            for i,(cookie,account) in enumerate(actors):
+                foreign=actors[(i+1)%len(actors)][1];need(foreign!=account,'readiness-foreign-fixture')
+                need(probe('/api/messenger/v1/voice/status',cookie,foreign)[0]==401,'readiness-foreign-account-denied')
+            return {'https':True,'authenticatedDistinctAccounts':3,'legacyCookieDenied':True,'internalRouteDenied':True,'missingAccountDenied':True,'foreignAccountDenied':True,'ordinaryVoiceEnabled':True,'decodedAudioNotRepeated':True}
         def active(self,pair,phase,inc,app_data):
             need(phase in ('old','target') and phase not in self.summaries,'integrated-media-phase');need((phase=='old' and not self.f.sql_started) or (phase=='target' and self.f.sql_started and self.f.target_verified),'integrated-sticky-no-old-runtime')
             if phase=='old':
