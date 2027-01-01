@@ -93,12 +93,12 @@ func TestProspectiveRingActualPairedRuntime(t *testing.T){
     }
     challenge:=func(){
         t.Helper();var ch ringReceiverV2Frame;_ =conn.SetReadDeadline(time.Now().Add(3*time.Second));if e=conn.ReadJSON(&ch);e!=nil||ch.Type!="ring.receiver.challenge.v2"{t.Fatal("challenge",e)}
-        if e=conn.WriteJSON(ringReceiverV2Echo{Type:"ring.receiver.echo.v2",Connection:ch.Connection,Challenge:ch.Challenge});e!=nil{t.Fatal(e)}
+        raw,_:=json.Marshal(ringReceiverV2Echo{Type:"ring.receiver.echo.v2",Connection:ch.Connection,Challenge:ch.Challenge});if e=conn.WriteMessage(websocket.TextMessage,raw);e!=nil{t.Fatal(e)}
     }
     id:=ring(a);challenge()
     var delivery ringReceiverDeliveryV2
     if e=conn.ReadJSON(&delivery);e!=nil||delivery.Type!="ring.receiver.delivery.v2"||delivery.Dispatch!=id||delivery.Event.AccountID!=sender{t.Fatal("actual delivery frame",e)}
-    if e=conn.WriteJSON(ringReceiverAckV2{Type:"ring.receiver.ack.v2",Connection:delivery.Connection,Challenge:delivery.Challenge,Dispatch:delivery.Dispatch,Nonce:delivery.Nonce});e!=nil{t.Fatal(e)}
+    rawAck,_:=json.Marshal(ringReceiverAckV2{Type:"ring.receiver.ack.v2",Connection:delivery.Connection,Challenge:delivery.Challenge,Dispatch:delivery.Dispatch,Nonce:delivery.Nonce});if e=conn.WriteMessage(websocket.TextMessage,rawAck);e!=nil{t.Fatal(e)}
     acked:=false
     for end:=time.Now().Add(time.Second);time.Now().Before(end);time.Sleep(10*time.Millisecond){
         var ack bool;if e=md.QueryRow(ctx,`SELECT acknowledged_at IS NOT NULL FROM messenger_quiet_prospective_attempts WHERE dispatch_id=$1`,id).Scan(&ack);e==nil&&ack{acked=true;break}
