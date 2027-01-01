@@ -1,0 +1,18 @@
+{
+  "candidateMetadataSha256": "5d4d1f3f92e74c9178db1997316045c9bb42ce98ba6f053c7a41029108d5580b",
+  "evidence": {
+    "artifact": "dagger-2.46.jar",
+    "group": "com.google.dagger",
+    "name": "dagger",
+    "officialDirectBytesVerified": true,
+    "publisherSignatureVerified": false,
+    "reason": "expired-signature-not-accepted",
+    "sha256": "2250c583b1851e5fb0b9fac171a11bd0bf41c840cc0d4a9c1844c7977189a1e4",
+    "sha512": "94faed83fa9869908b2ff6008787e3eea7f90fa2ae6d59fd4b00fb29a72ccf624b35381ebe915fe8ce79d50af1af152ebbb4eb90b54e1b62f8011390d695b5be",
+    "size": 36930,
+    "url": "https://repo.maven.apache.org/maven2/com/google/dagger/dagger/2.46/dagger-2.46.jar",
+    "version": "2.46"
+  },
+  "row": "maven-0",
+  "schema": 1
+}

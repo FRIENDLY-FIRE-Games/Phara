@@ -1,0 +1,46 @@
+name: Isolated Android voice exact Google Gitiles evidence
+on:
+  push:
+    branches:
+      - review/android-voice-sdk-google-gitiles-current
+permissions:
+  contents: read
+jobs:
+  exact-google-gitiles:
+    strategy:
+      fail-fast: false
+      matrix:
+        row: ['0','1','2']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Validate exact preserved 55 signed and 2 direct rows, Gitiles guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$GITHUB_REF" = refs/heads/review/android-voice-sdk-google-gitiles-current
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          root=clients/android/voice-experimental/provenance
+          python3 -B "$root/test-verify-sdk-google-gitiles.py"
+          python3 -B "$root/verify-sdk-google-gitiles.py" --validate-only
+      - name: Test newly identified original Google archive route without relaxing byte proof
+        shell: bash
+        env:
+          ROW: ${{ matrix.row }}
+        run: |
+          set -euo pipefail
+          umask 077
+          case "$ROW" in 0|1|2) ;; *) exit 1 ;; esac
+          python3 -B clients/android/voice-experimental/provenance/verify-sdk-google-gitiles.py "$RUNNER_TEMP/phara-sdk-google-$ROW-gitiles.json" "$ROW"
+      - name: Upload this row's public evidence only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: phara-android-sdk-google-gitiles-${{ matrix.row }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/phara-sdk-google-${{ matrix.row }}-gitiles.json
+          if-no-files-found: error
+          retention-days: 7
