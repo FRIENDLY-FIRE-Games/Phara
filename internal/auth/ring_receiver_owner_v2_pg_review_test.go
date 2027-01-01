@@ -19,6 +19,7 @@ import (
     "testing"
     "time"
 
+    "github.com/jackc/pgx/v5"
     "github.com/jackc/pgx/v5/pgxpool"
     "phara/internal/platform"
     "phara/internal/quietdelivery"
@@ -115,6 +116,7 @@ func TestProspectiveRingReceiverOwnerActualPostgres(t *testing.T) {
     exec(`DELETE FROM phara_web_sessions WHERE platform_session_id=$1`,session)
     call(member,session,1,handle,false)
     exec(`INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,platform_session_id,platform_session_epoch) VALUES($1,$2,clock_timestamp()+interval '5 minutes',$3,1)`,sessionHash,member,session)
+    checkProspectiveActualPolicyFixture(t,db,scope,inc,epoch,member)
     exec(`UPDATE phara_quiet_prospective_epochs SET retired_at=clock_timestamp() WHERE delivery_epoch=$1`,epoch)
     call(member,session,1,handle,false)
     t.Log("PASS actual owner DB fresh recipient witness; foreign, stale, unknown, expired, revoked and retired rejected; real pinned mutual TLS, wrong peer/server/signature rejected")
@@ -141,4 +143,49 @@ func quietOwnerFixtureCerts(t *testing.T)(*x509.CertPool,tls.Certificate,platfor
     _,clientCert,clientKey,clientPin:=leaf(3,"messenger",x509.ExtKeyUsageClientAuth)
     _,foreignCert,foreignKey,_:=leaf(4,"messenger",x509.ExtKeyUsageClientAuth)
     return roots,server,platform.PrivateMTLSConfigReview{OwnerRootPEM:caPEM,ClientCertPEM:clientCert,ClientKeyPEM:clientKey,OwnerSPKI:serverPin},clientPin,platform.PrivateMTLSConfigReview{OwnerRootPEM:caPEM,ClientCertPEM:foreignCert,ClientKeyPEM:foreignKey,OwnerSPKI:serverPin}
+}
+
+func checkProspectiveActualPolicyFixture(t *testing.T,db *pgxpool.Pool,scope,inc,epoch string,member int64){
+    t.Helper()
+    ctx:=t.Context()
+    exec:=func(q string,args ...any){t.Helper();if _,e:=db.Exec(ctx,q,args...);e!=nil{t.Fatal(e)}}
+    exec(`INSERT INTO phara_presence_review_choices(account_id,mode) VALUES($1,'available')`,member)
+    project:=func(){
+        t.Helper()
+        if e:=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{
+            p,e:=lockProspectivePolicyActual(ctx,tx,scope,inc,epoch,member);if e!=nil{return e}
+            // Synthetic fixture only: mimic a previously committed current map.
+            // No actual policy mutation/epoch approval or signed fence yet.
+            for _,r:=range []struct{id int64;digest [32]byte}{{0,p.GlobalDigest},{member,p.RecipientDigest}}{
+                if _,e=tx.Exec(ctx,`INSERT INTO phara_quiet_prospective_policy_fences(delivery_epoch,recipient_id,generation,policy_binding_sha256,projected_at) VALUES($1,$2,1,$3,clock_timestamp()) ON CONFLICT(delivery_epoch,recipient_id) DO UPDATE SET generation=phara_quiet_prospective_policy_fences.generation+1,policy_binding_sha256=excluded.policy_binding_sha256,projected_at=excluded.projected_at`,epoch,r.id,r.digest[:]);e!=nil{return e}
+            };return nil
+        });e!=nil{t.Fatal(e)}
+    }
+    check:=func(want bool,unknown bool){
+        t.Helper()
+        var allowed bool
+        e:=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{
+            p,e:=lockProspectivePolicyCurrent(ctx,tx,scope,inc,epoch,member);if e!=nil{return e}
+            allowed,e=p.permitsOptional(p.ObservedAt.Add(500*time.Millisecond));return e
+        })
+        if unknown {if e==nil{t.Fatal("missing or stale policy projection accepted")};return}
+        if e!=nil||allowed!=want{t.Fatalf("actual policy result=%t want=%t err=%v",allowed,want,e)}
+    }
+    check(false,true)
+    project();check(true,false)
+    exec(`UPDATE phara_presence_review_choices SET mode='dnd',version=version+1,availability_revision=availability_revision+1 WHERE account_id=$1`,member)
+    check(false,true);project();check(false,false)
+    exec(`UPDATE phara_presence_review_choices SET mode='away',version=version+1,availability_revision=availability_revision+1 WHERE account_id=$1`,member)
+    check(false,true);project();check(true,false)
+    now:=time.Now().UTC();minute:=now.Hour()*60+now.Minute()
+    start,end:=(minute+1380)%1440,(minute+60)%1440
+    exec(`UPDATE phara_draft_notification_quiet_policy SET version=version+1,enabled=true,zone='UTC',start_minute=$1,end_minute=$2 WHERE singleton`,start,end)
+    check(false,true);project();check(false,false)
+    exec(`INSERT INTO phara_draft_notification_quiet_preferences(account_id,version,overridden,enabled,zone,start_minute,end_minute) VALUES($1,1,true,false,'UTC',0,0)`,member)
+    check(false,true);project();check(true,false)
+    exec(`UPDATE phara_draft_notification_quiet_policy SET version=version+1,mandatory=true WHERE singleton`)
+    check(false,true);project();check(false,false)
+    exec(`UPDATE phara_draft_notification_quiet_policy SET version=version+1,mandatory=false,enabled=false,zone='UTC',start_minute=0,end_minute=0 WHERE singleton`)
+    check(false,true);project();check(true,false)
+    t.Log("PASS actual current quiet policy: DND, inherited quiet hours, personal override, mandatory override, stale and missing projection deny")
 }
