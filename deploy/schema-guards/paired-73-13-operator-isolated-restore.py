@@ -69,6 +69,7 @@ class Restore:
             raise
     def _run_authenticated_restore(self,r,w,k,status,store,image):
         self.j.exact(r);need(w in SCHEMAS and k in SCHEMAS[w] and (w,k) not in self.projects and r['phase']==('writers-stopped' if w=='old' else 'target-schema-verified') and r['sqlStarted'] is (w=='target') and status['schema']==SCHEMAS[w][k] and POINT.fullmatch(status['point']) and store['point']==status['point'],'restore-phase-or-point')
+        transport=self.p.backup_only.verified_receipt(self.p)
         scope=r['approved']['oldPresence']['scope'];need(sha(scope.encode('ascii'))==status['scopeSHA256'],'restore-scope');self.p.runner.image_pin(image['tag'],image['image']);path,identity,pin=self.recipient.verify(r,image,self.recipient_approval)
         cpath=ROOT/'.schema-maintenance'/('paired-'+r['approvalSHA256'])/(w+'-'+k);cs=cpath.lstat();need(cpath.resolve(strict=True)==cpath and (cs.st_dev,cs.st_ino)==(store['device'],store['inode']) and cs.st_uid==10001,'restore-cipher-inode')
         stack=self.p.verify_backup_helpers(w)[k];need(stack==status['helperStackSHA256'],'restore-helper-stack');project='phara-'+k+'-restore-'+secrets.token_hex(12);self.check_empty(project);self.projects[(w,k)]=project;record={'project':project,'volumes':[],'network':None,'db':None,'attachmentKeeper':None,'sourceFull':self.source_fingerprint(k,True),'sourceDurable':self.source_fingerprint(k),'backupImage':image['image']};self.active[(w,k)]=record
@@ -96,7 +97,7 @@ class Restore:
         self.d('exec',i,'sh','-ec','i=0; until pg_isready -h 127.0.0.1 -U postgres -d postgres; do i=$((i+1)); test "$i" -lt 60; sleep 1; done',timeout=70);need(set(self.view('network',net,'.Containers'))=={i},'restore-network-membership');self.bootstrap(record['db'],password)
         args=base+list(self.mount(scratch,'/run/phara-messenger-scratch'))+list(self.bind(cpath,'/run/phara-'+('workspace' if k=='workspace' else 'messenger')+'-backups'))
         for logical,name in HELPERS[k].items():args+=self.bind(ROOT/'deploy'/name,'/opt/phara/'+logical)
-        adapter=self.p.stage/'deploy/schema-backup-receipt.py';need(sha(self.p.read_source(adapter))==self.p.manifest['files']['deploy/schema-backup-receipt.py'],'restore-receipt-adapter-pin');args+=self.bind(adapter,'/opt/phara/schema-backup-receipt.py')
+        need(self.p.backup_only.verified_receipt(self.p)==transport,'restore-receipt-adapter-drift');adapter=pathlib.Path(transport['path']);args+=self.bind(adapter,'/opt/phara/schema-backup-receipt.py')
         auth=ROOT/('.workspace-backup.auth.env' if k=='workspace' else '.messenger-backup.auth.env');a=auth.lstat();need(auth.resolve(strict=True)==auth and a.st_uid==os.geteuid() and a.st_mode&0o777==0o600,'restore-auth-file-metadata');args+=['--env-file',str(auth),'-e','PGHOST='+alias,'-e','PGPORT=5432','-e','PGDATABASE='+record['db']['db'],'-e','PGUSER='+('phara' if k=='workspace' else 'phara_messenger'),'-e','PGPASSWORD='+password,'-e','PGSSLMODE=disable','-e','HOME=/run/phara-messenger-scratch','-e','TMPDIR=/run/phara-messenger-scratch']
         if k=='workspace':args+=['-e','PHARA_WORKSPACE_BACKUP_PROJECT='+project,*self.mount(data,'/var/lib/phara')]
         else:args+=['-e','PHARA_MESSENGER_RESTORE_PROJECT='+project,'-e','PHARA_MESSENGER_BACKUP_BACKEND=local','-e','PHARA_PLATFORM_SCOPE='+scope]

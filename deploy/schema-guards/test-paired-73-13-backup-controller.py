@@ -20,14 +20,14 @@ class IO:
 class BackupTest(unittest.TestCase):
     def test_exact_backup_services_no_runtime_or_flag_override(self):
         for kind,service in [('workspace','workspace-backup'),('messenger','messenger-local-backup')]:
-            plan=b.commands('/opt/phara/.release.fixture',h(1),'old',kind,h(2),{'tag':'phara-backup:'+h(2),'image':'sha256:'+h(3)},h(4))
-            self.assertEqual(plan['capture'][-2:],(service,'create'));self.assertEqual(plan['status'][-6],service);self.assertEqual(plan['status'][-4:],('/opt/phara/schema-backup-receipt.py',kind,'status',h(4)))
+            plan=b.commands('/opt/phara/.release.fixture',h(1),'old',kind,h(2),{'tag':'phara-backup:'+h(2),'image':'sha256:'+h(3)},h(4),h(5))
+            self.assertIn(str(b.receipt_path('/opt/phara/.release.fixture',h(5)))+':/opt/phara/schema-backup-receipt.py:ro',plan['status']);self.assertNotIn('/opt/phara/.release.fixture/deploy/schema-backup-receipt.py:/opt/phara/schema-backup-receipt.py:ro',plan['status']);self.assertEqual(plan['capture'][-2:],(service,'create'));self.assertEqual(plan['status'][-6],service);self.assertEqual(plan['status'][-4:],('/opt/phara/schema-backup-receipt.py',kind,'status',h(4)))
             for name in ('capture','status'):
                 self.assertIn('--no-deps',plan[name]);self.assertIn('--pull',plan[name]);self.assertIn('never',plan[name]);self.assertNotIn('up',plan[name]);self.assertNotIn('app',plan[name]);self.assertNotIn('platform',plan[name])
             self.assertNotIn('PHARA_MESSENGER_CHANNEL_INFO_ENABLED',plan['env']);self.assertIn('/paired-'+h(1)+'/old-'+kind,plan['env']['PHARA_PAIRED_BACKUP_STORE'].replace('\\','/'))
             self.assertIn('--network',plan['empty']);self.assertIn('none',plan['empty']);self.assertIn('readonly',','.join(plan['empty']))
         for bad in ('app','messenger-migrate','restore'):
-            with self.assertRaises(b.Refused):b.commands('/opt/phara/.release.fixture',h(1),'old',bad,h(2),{'tag':'phara-backup:'+h(2),'image':'sha256:'+h(3)},h(4))
+            with self.assertRaises(b.Refused):b.commands('/opt/phara/.release.fixture',h(1),'old',bad,h(2),{'tag':'phara-backup:'+h(2),'image':'sha256:'+h(3)},h(4),h(5))
     def test_separate_store_and_isolated_restore_only(self):
         self.assertEqual(len({b.expected_directory(h(1),w,k) for w in b.SCHEMAS for k in b.SCHEMAS[w]}),4)
         with self.assertRaises(b.Refused):b.restore_store_binding(h(1),'old','messenger','phara')
@@ -50,9 +50,9 @@ class BackupTest(unittest.TestCase):
                 if argv[-1]=='create':return (point+'\n').encode()
                 kind=argv[-3];return b.canonical({'format':1,'service':kind,'point':point,'schema':b.SCHEMAS['old'][kind],'postgresMajor':17,'ciphertextSHA256':h(10),'authenticatedMarkerSHA256':h(11),'helperStackSHA256':stack,'scopeSHA256':scope})+b'\n'
         q=b.QuiescentCapture(types.SimpleNamespace(runner=Runner()),None)
-        def inputs(r,w,k,image):return stack,b.expected_directory(h(1),w,k),(1,2),b.commands('/opt/phara/.release.fixture',h(1),w,k,h(2),image,stack)
+        def inputs(r,w,k,image):return stack,b.expected_directory(h(1),w,k),(1,2),b.commands('/opt/phara/.release.fixture',h(1),w,k,h(2),image,stack,h(5))
         approval=b.sha(b.canonical({'combinedApprovalSHA256':h(1),'which':'old','backupImages':images}))
-        with patch.object(q,'phase') as barrier,patch.object(q,'directory',return_value=(1,2)),patch.object(q,'check_inputs',side_effect=inputs),patch.object(b.time,'time',return_value=stamp+60):
+        with patch.object(q,'phase') as barrier,patch.object(q,'directory',return_value=(1,2)),patch.object(q,'check_inputs',side_effect=inputs),patch.object(b,'verified_receipt',return_value={'path':str(b.receipt_path('/opt/phara/.release.fixture',h(5)))}),patch.object(b.time,'time',return_value=stamp+60):
             value=q.capture_pair(r,'old',images,approval)
         self.assertEqual(len(events),6);self.assertEqual([x[0] for x in events],['run','run','compose','compose','compose','compose']);self.assertGreaterEqual(barrier.call_count,7)
         self.assertEqual(set(value['status']),{'workspace','messenger'});self.assertNotIn('restored',value);self.assertNotIn('isolatedRestoreVerified',value['status']['workspace'])
