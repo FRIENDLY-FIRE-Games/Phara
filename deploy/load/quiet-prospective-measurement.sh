@@ -120,3 +120,19 @@ if [[ "${PHARA_QUIET_OWNER_PG_FIXTURE:-}" == 1 ]]; then
   rm -f -- "$work/quiet-owner-fixture.test"
   "${base[@]}" exec -T -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted -e PHARA_QUIET_OWNER_PG_FIXTURE=1 postgres /tmp/quiet-owner-fixture.test -test.run '^TestProspectiveRingReceiverOwnerActualPostgres$' -test.v -test.timeout=90s
 fi
+
+# Writer-only actual database test; synthetic signed receipt, no actual delivery.
+if [[ "${PHARA_QUIET_WRITER_PG_FIXTURE:-}" == 1 ]]; then
+  dbid=$("${overlay[@]}" ps -q messenger-postgres)
+  [[ "$dbid" =~ ^[a-f0-9]{64}$ ]]
+  [[ $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}:{{index .Config.Labels "com.docker.compose.service"}}:{{len .HostConfig.PortBindings}}' "$dbid") == "$project:messenger-postgres:0" ]]
+  [[ $(writer -c "SELECT max(version) FROM messenger_schema_migrations") == 11 ]]
+  [[ $(writer -c "SELECT to_regclass('public.quiet_writer_synthetic_fixture') IS NULL") == t ]]
+  { printf 'BEGIN;\n'; cat docs/proposed-012-quiet-prospective-messenger.sql; printf '\nCREATE TABLE public.quiet_writer_synthetic_fixture (singleton boolean PRIMARY KEY CHECK(singleton));\nINSERT INTO public.quiet_writer_synthetic_fixture VALUES (true);\nINSERT INTO public.messenger_schema_migrations(version) VALUES(12);\nCOMMIT;\n'; } | writer
+  test_container=$(docker create "$fixture_image_id")
+  docker cp "$test_container:/usr/local/bin/quiet-writer-fixture.test" "$work/quiet-writer-fixture.test" || { docker rm "$test_container" >/dev/null; exit 1; }
+  docker rm "$test_container" >/dev/null
+  docker cp "$work/quiet-writer-fixture.test" "$dbid:/tmp/quiet-writer-fixture.test"
+  rm -f -- "$work/quiet-writer-fixture.test"
+  "${overlay[@]}" exec -T -e GITHUB_ACTIONS=true -e RUNNER_ENVIRONMENT=github-hosted -e PHARA_QUIET_WRITER_PG_FIXTURE=1 -e PHARA_QUIET_WRITER_SCOPE="$PHARA_PLATFORM_SCOPE" -e PGPASSWORD="$PHARA_MESSENGER_DB_PASSWORD" messenger-postgres /tmp/quiet-writer-fixture.test -test.run '^TestProspectiveRingAttemptActualPostgres$' -test.v -test.timeout=90s
+fi
