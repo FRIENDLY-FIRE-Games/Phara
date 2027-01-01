@@ -176,6 +176,36 @@ try {
   assert.ok(audit.ok());
   assert.ok((await audit.json()).events.some(event => event.action === "document.restore" && event.objectId === id));
   console.log("PASS coauthor selectively recovers local changes after collaborative rollback; reader sees accepted fragment and owner audit records restore");
+
+  // Reuse the reader already mounted in this protected fixture. Both selected
+  // saved versions predate the current live generation, so current edits
+  // cannot modify their immutable saved body. No new browser or database.
+  const versionHeader="x-phara-document-version-cache";
+  if(!await r.page.locator("#document-actions-menu").evaluate(node=>node.open))await r.page.locator("#document-actions-menu > summary").click();
+  await r.page.locator("#document-history-open").click();
+  const pickSaved=async(version,expected,prior)=>{
+    const seen=r.page.waitForResponse(response=>response.url()===url+"/versions/"+version&&response.request().method()==="GET"&&response.request().headers()[versionHeader]==="1");
+    await r.page.locator("#document-history-list button").filter({hasText:new RegExp("^Версия "+version+" ·")}).click();
+    const response=await seen;
+    assert.equal(response.status(),expected);
+    assert.equal(response.request().headers()["if-none-match"],prior);
+    assert.equal(response.headers()["cache-control"],"no-store");
+    const tag=response.headers().etag;assert.match(tag,/^"phara-document-version-v1-[0-9a-f]{64}"$/);
+    await r.page.locator("#document-history-preview").waitFor();
+    await r.page.locator("#document-history-title").filter({hasText:new RegExp("^Версия "+version+" ·")}).waitFor();
+    return tag;
+  };
+  const initialTag=await pickSaved(initial.currentVersion,200,undefined);
+  assert.equal(await pickSaved(initial.currentVersion,304,initialTag),initialTag);
+  const groupedTag=await pickSaved(grouped.currentVersion,200,undefined);
+  assert.notEqual(groupedTag,initialTag);
+  const previewBody=r.page.locator("#document-history-editor .tiptap");
+  await previewBody.filter({hasText:"HistoryOwnerMarker"}).waitFor();
+  await previewBody.filter({hasText:"HistoryPeerMarker"}).waitFor();
+  assert.equal(await pickSaved(initial.currentVersion,304,initialTag),initialTag);
+  assert.ok(!(await previewBody.innerText()).includes("HistoryOwnerMarker"));
+  console.log("PASS protected compiled saved-version reader repeated empty 304 and exact version separation");
+
   await r.context.close();
   await b.context.close();
   await a.context.close();

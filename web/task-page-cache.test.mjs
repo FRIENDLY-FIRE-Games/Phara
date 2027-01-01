@@ -92,3 +92,41 @@ test("saved version preview uses a distinct bounded live scope; false 304 and do
  c.forgetSpace("1");release();await assert.rejects(revoked,{name:"AbortError"});
  await c.read("actor",route,take,put(undefined));await c.read("different account",route,take,put(undefined));
 });
+
+test("detached task card cache isolates exact task, live full projection and role/session; never stores attachment bytes",async()=>{
+ const {createTaskDetailCache,taskDetailPageRoute}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+ const c=createTaskDetailCache(),route="/api/spaces/1/tasks/7",other="/api/spaces/1/tasks/8";
+ const tag='"phara-task-detail-v1-'+"a".repeat(64)+'"',newTag='"phara-task-detail-v1-'+"b".repeat(64)+'"';
+ const detail={id:7,version:4,statusId:1,kind:"task",number:"T-7",title:"Fixture",status:"New",description:"body",descriptionBody:{type:"doc",content:[]},
+ completed:false,archived:false,assignedToMe:true,createdByMe:false,watching:true,watchingManually:false,overdue:false,notificationsMuted:false,
+ assigneeId:null,assigneeEmail:null,assigneePerson:null,parentId:null,parent:null,dueDate:null,
+ documents:[],children:[],blockers:[],dependents:[],dateValues:[],textValues:[],numberValues:[],checkboxValues:[],listValues:[],employeeValues:[],statuses:[],history:[],assignees:[],descriptionMentions:null,attachments:[{id:2,name:"fixture.txt",size:5,preview:false}],attachmentMaxBytes:1024};
+ const put=(expected,value=detail,t=tag)=>e=>{assert.equal(e.kind,"taskDetail");assert.equal(e.tag,expected);e.full(t,value);return Promise.resolve(value);};
+ assert.equal(taskDetailPageRoute(route),true);assert.equal(taskDetailPageRoute(route+"?board=1"),false);assert.equal(taskDetailPageRoute(route+"/attachments"),false);
+ const first=await c.read("actor-reader",route,take,put(undefined));first.title="mutated";
+ let complete;const pending=new Promise(r=>complete=r);let finished=false;
+ const cached=c.read("actor-reader",route,take,async e=>{assert.equal(e.tag,tag);await pending;return e.notModified(tag);}).then(v=>{finished=true;return v;});
+ await Promise.resolve();assert.equal(finished,false);complete();assert.equal((await cached).title,"Fixture");
+ await assert.rejects(c.read("actor-reader",other,take,async e=>e.notModified(tag)),/validator/);
+ await c.read("actor-reader",other,take,put(undefined));await c.read("actor-reader",other,take,put(undefined,{...detail,id:8}));
+ // A same version with different current user projection receives a new tag.
+ await c.read("actor-reader",route,take,put(tag,{...detail,notificationsMuted:true},newTag));
+ assert.equal((await c.read("actor-reader",route,take,async e=>e.notModified(newTag))).notificationsMuted,true);
+ await c.read("actor-reader",route,take,put(newTag,{...detail,attachments:[{...detail.attachments[0],bytes:"forbidden"}]}));await c.read("actor-reader",route,take,put(undefined));
+ let release;const delayed=new Promise(r=>release=r);const revoked=c.read("actor-reader",route,take,async e=>{await delayed;return e.notModified(tag);});c.forgetSpace("1");release();await assert.rejects(revoked,{name:"AbortError"});
+ await c.read("actor-reader",route,take,put(undefined));await c.read("actor-editor",route,take,put(undefined));await c.read("other account",route,take,put(undefined));
+});
+
+test("exact no-store 304 accepts an empty Chromium stream, refuses bytes or open stream, and reads only once",async()=>{
+ const {assertEmptyScoped304}=await import("data:text/javascript;base64,"+Buffer.from(compiled.outputFiles[0].text).toString("base64"));
+ const headers=new Headers({"Cache-Control":"no-store"}),empty=new ReadableStream({start(c){c.close();}});
+ await assertEmptyScoped304({status:304,headers,body:null});
+ await assertEmptyScoped304({status:304,headers,body:empty});
+ await assert.rejects(assertEmptyScoped304({status:200,headers,body:null}),/validator/);
+ await assert.rejects(assertEmptyScoped304({status:304,headers:new Headers(),body:null}),/validator/);
+ let reads=0,cancels=0,releases=0;
+ const body={getReader(){return {async read(){reads++;return {done:false,value:new Uint8Array([1])}},async cancel(){cancels++},releaseLock(){releases++}}}};
+ await assert.rejects(assertEmptyScoped304({status:304,headers,body}),/validator/);
+ assert.equal(reads,1);assert.equal(cancels,1);assert.equal(releases,1);
+ await assert.rejects(assertEmptyScoped304({status:304,headers,body:{getReader:()=>({read:async()=>({done:false,value:new Uint8Array(0)}),cancel:async()=>{},releaseLock(){}})}}),/validator/);
+});

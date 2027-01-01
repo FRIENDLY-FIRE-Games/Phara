@@ -633,7 +633,9 @@ func (s *Service) readTask(w http.ResponseWriter, r *http.Request, accountID, sp
 	}
 	var result taskDetail
 	ctx := r.Context()
+	var admittedRole string
 	err = s.withLibraryRole(ctx, accountID, spaceID, false, func(tx pgx.Tx, role string) error {
+		admittedRole = role
 		result, err = loadTaskDetail(ctx, tx, accountID, spaceID, id, role)
 		result.AttachmentMaxBytes = s.taskAttachmentLimit
 		return err
@@ -642,7 +644,9 @@ func (s *Service) readTask(w http.ResponseWriter, r *http.Request, accountID, sp
 		taskError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, result)
+	// The complete current role- and actor-specific task representation must
+	// succeed before any conditional reuse. No shortcut on task version alone.
+	respondAuthorizedTaskDetail(w, r, accountID, spaceID, id, admittedRole, result)
 }
 
 func loadTaskDetail(ctx context.Context, tx pgx.Tx, accountID, spaceID, id int64, role string) (taskDetail, error) {
