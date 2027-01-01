@@ -15,7 +15,6 @@ import (
 
 	"phara/internal/auth"
 	"phara/internal/platform"
-	"phara/internal/quietdelivery"
 )
 
 var errWorkspaceAlertInputs=errors.New("protected Workspace optional alert startup inputs unavailable")
