@@ -1,3 +1,4 @@
+import {refreshMessengerUI} from "./messenger-add-menu-fixture.mjs";
 // Real loopback Caddy -> actual platform ticket -> actual Messenger HTTP/PG.
 // This review driver does not fulfill/intercept API responses or fake state.
 import assert from "node:assert/strict";
@@ -29,7 +30,7 @@ try{
  const peer=await open(fixture.peer);await peer.button.waitFor();assert.equal(await peer.button.getAttribute("aria-pressed"),"false");assert.equal((await get(peer)).version,0);assert.equal((await peer.ctx.request.get(url,{headers:headers(owner)})).status(),401);
  const outsider=await browser.newContext({serviceWorkers:"block"});contexts.push(outsider);await outsider.addCookies([{name:"phara_session",value:fixture.outsider.token,url:origin,httpOnly:true,sameSite:"Strict"}]);assert.equal((await outsider.request.get(url,{headers:{"X-Phara-Account":String(fixture.outsider.accountId)}})).status(),404);
  const forged=await browser.newContext({serviceWorkers:"block"});contexts.push(forged);assert.equal((await forged.request.get(url,{headers:{"X-Phara-Capability":"forged","X-Phara-Account":String(fixture.owner.accountId)}})).status(),401);assert.equal((await owner.ctx.request.get(origin+"/internal/platform/ticket")).status(),404);
- await owner.ctx.addCookies([{name:"phara_session",value:fixture.peer.token,url:origin,httpOnly:true,sameSite:"Strict"}]);assert.equal((await owner.ctx.request.get(url,{headers:headers(owner)})).status(),401);await owner.page.locator("#messenger-refresh").click();await owner.page.locator("#messenger-signin:not([hidden])").waitFor();assert.equal(await owner.button.isVisible(),false);assert.equal(await owner.page.locator("[data-channel-id]").count(),0);assert.deepEqual(errors,[]);
+ await owner.ctx.addCookies([{name:"phara_session",value:fixture.peer.token,url:origin,httpOnly:true,sameSite:"Strict"}]);assert.equal((await owner.ctx.request.get(url,{headers:headers(owner)})).status(),401);await refreshMessengerUI(owner.page);await owner.page.locator("#messenger-signin:not([hidden])").waitFor();assert.equal(await owner.button.isVisible(),false);assert.equal(await owner.page.locator("[data-channel-id]").count(),0);assert.deepEqual(errors,[]);
  console.log("PASS actual compiled favorite OFF/ON via live disposable Caddy+auth+signed Messenger HTTP+PG: real held ACK, no optimism, stale CAS refetch, reload, independent peer, denied outsider/forged gateway and switched account clear");
 }finally{await browser.close();}
 assert.equal((await ctrl("/done","POST")).status,204);

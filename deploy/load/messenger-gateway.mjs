@@ -1,3 +1,4 @@
+import {refreshMessengerUI} from "./messenger-add-menu-fixture.mjs";
 // Actual optional Compose gateway: no mocked network/API, scoped fixture cookies.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
@@ -46,7 +47,7 @@ async function create(actor,name,visibility,kind="text",emoji){
  if(emoji){await page.locator("#messenger-emoji-pick").click();const picker=page.locator(".phara-emoji-picker");await picker.locator(".emoji-search").fill("rocket");await picker.locator('[data-emoji-value="🚀"]').click();}
  await form.getByRole("button",{name:"Сохранить"}).click();await page.locator("#messenger-channel-name").filter({hasText:name}).waitFor();await page.locator("#messenger-shell:not([aria-busy])").waitFor();const c=await channelByName(actor,name);assert.ok(c);assert.equal(c.visibility,visibility);assert.equal(c.kind,kind);assert.equal(c.emoji,emoji||"");return c;
 }
-async function refresh(actor,id){const p=actor.page;await p.locator("#messenger-refresh").click();if(id)await row(p,id).waitFor();await p.locator("#messenger-shell:not([aria-busy])").waitFor();}
+async function refresh(actor,id){const p=actor.page;await refreshMessengerUI(p);if(id)await row(p,id).waitFor();await p.locator("#messenger-shell:not([aria-busy])").waitFor();}
 try{
  const owner=await open(tokens[0],undefined,true),peer=await open(tokens[1]),third=await open(tokens[2]);assert.equal(new Set([owner.session.accountId,peer.session.accountId,third.session.accountId]).size,3);
  const pub=await create(owner,"Gateway public","public","text","🚀");const voice=await create(owner,"Gateway voice","public","voice");const secret=await create(owner,"Gateway private","private");await owner.page.locator("#messenger-lookup-dialog[open]").waitFor();
@@ -74,8 +75,8 @@ try{
  await peer.page.waitForFunction(({a,b})=>{const ids=[...document.querySelectorAll("#messenger-categories [data-channel-id]")].map(x=>x.dataset.channelId);return ids.indexOf(a)<ids.indexOf(b);},{a:secret.id,b:pub.id});await peer.page.locator("#messenger-shell:not([aria-busy])").waitFor();assert.ok((await get(peer,"/navigation/preferences")).categories.find(c=>c.id==="default-text").channelIds.indexOf(secret.id)<(await get(peer,"/navigation/preferences")).categories.find(c=>c.id==="default-text").channelIds.indexOf(pub.id));await cdp.detach();
  // Revoke peer from private channel, then refresh visible UI. A stale browser
  // cannot preserve the channel, membership list, or read its member endpoint.
- assert.equal((await api(owner,`/channels/${secret.id}/members/${peer.session.accountId}`,"DELETE")).status(),204);await peer.page.locator("#messenger-refresh").click();await row(peer.page,secret.id).waitFor({state:"detached"});assert.equal((await api(peer,`/channels/${secret.id}/members`)).status(),404);
+ assert.equal((await api(owner,`/channels/${secret.id}/members/${peer.session.accountId}`,"DELETE")).status(),204);await refreshMessengerUI(peer.page);await row(peer.page,secret.id).waitFor({state:"detached"});assert.equal((await api(peer,`/channels/${secret.id}/members`)).status(),404);
  // Swapping the cookie in another tab cannot issue mutations as a new actor.
- await owner.ctx.addCookies([{name:"phara_session",value:tokens[1],url:origin,httpOnly:true,sameSite:"Strict"}]);assert.equal((await api(owner,"/channels")).status(),401);await owner.page.locator("#messenger-refresh").click();await owner.page.locator("#messenger-signin:not([hidden])").waitFor();assert.equal(await owner.page.locator("[data-channel-id]").count(),0);assert.deepEqual(errors,[]);
+ await owner.ctx.addCookies([{name:"phara_session",value:tokens[1],url:origin,httpOnly:true,sameSite:"Strict"}]);assert.equal((await api(owner,"/channels")).status(),401);await refreshMessengerUI(owner.page);await owner.page.locator("#messenger-signin:not([hidden])").waitFor();assert.equal(await owner.page.locator("[data-channel-id]").count(),0);assert.deepEqual(errors,[]);
  console.log("PASS real Compose gateway + identity/provisioned database: public join, private ACL/invite/revoke, emoji, categories persistence, stable DM, mobile and account swap");
 }finally{await browser.close();}

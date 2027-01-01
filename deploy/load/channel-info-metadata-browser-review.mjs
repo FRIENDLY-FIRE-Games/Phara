@@ -1,3 +1,4 @@
+import {refreshMessengerUI} from "./messenger-add-menu-fixture.mjs";
 // Actual compiled current browser -> exact Caddy -> real auth -> signed ordinary
 // Messenger11 routes/PG. No API interception/fulfill or mocked data.
 import assert from "node:assert/strict";
@@ -42,7 +43,7 @@ try{
  assert.equal((await owner.ctx.request.put(metadata,{headers:headers(owner.who),data:{membershipProof:beforeSchema.membershipProof,channelVersion:version,version:beforeSchema.version,header:"must-not-write"}})).status(),503);
  assert.equal((await owner.ctx.request.put(favorite,{headers:headers(owner.who),data:{membershipProof:savedFavorite.membershipProof,version:savedFavorite.version,favorite:false}})).status(),503);
  assert.equal((await ctrl("/schema-on","POST")).status,204);assert.deepEqual(await read(owner),beforeSchema);const favoriteAfterSchema=await owner.ctx.request.get(favorite,{headers:headers(owner.who)});assert.equal(favoriteAfterSchema.status(),200);assert.deepEqual(await favoriteAfterSchema.json(),savedFavorite);
- await owner.ctx.addCookies([{name:"phara_session",value:f.peer.token,url:origin,httpOnly:true,sameSite:"Strict"}]);assert.equal((await owner.ctx.request.get(readURL,{headers:headers(f.owner)})).status(),401);await owner.page.locator("#messenger-refresh").click();await owner.page.locator("#messenger-signin:not([hidden])").waitFor();assert.equal(await owner.edit.isVisible(),false);assert.equal(await owner.details.isVisible(),false);assert.equal(await owner.fav.isVisible(),false);assert.deepEqual(errors,[]);
+ await owner.ctx.addCookies([{name:"phara_session",value:f.peer.token,url:origin,httpOnly:true,sameSite:"Strict"}]);assert.equal((await owner.ctx.request.get(readURL,{headers:headers(f.owner)})).status(),401);await refreshMessengerUI(owner.page);await owner.page.locator("#messenger-signin:not([hidden])").waitFor();assert.equal(await owner.edit.isVisible(),false);assert.equal(await owner.details.isVisible(),false);assert.equal(await owner.fav.isVisible(),false);assert.deepEqual(errors,[]);
  console.log("PASS actual current compiled ChannelInfo desktop/mobile OFF/ON via signed Caddy+Workspace72/Messenger11: durable header/handle/favorite, held HTTP ACK, stale CAS, membership/DM, draft and account scope");
 }finally{await browser.close();}
 assert.equal((await ctrl("/done","POST")).status,204);
