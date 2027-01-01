@@ -50,7 +50,7 @@
       "source": "6d2304552a44e19ec3f23f00358abd30f35b30504abc99855b4c6ef810d59eec"
     },
     "operatorRestore": {
-      "resultSHA256": null,
+      "resultSHA256": "336be0dd7edfe1fe46532c535e085055ee02189506cfb21d9e8916bc0fbdf1cf",
       "run": 53122621840,
       "source": "138da2a29daa0d5b9e277b0df4ab1d61c8de1e19ebfa0b848f9f9d973505cc15"
     },
