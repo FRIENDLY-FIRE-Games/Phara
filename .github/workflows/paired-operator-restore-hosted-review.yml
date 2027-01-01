@@ -1,0 +1,57 @@
+name: Exact operator isolated restore and retained recipient rehearsal
+on:
+  push:
+    branches:
+      - dev-check/operator-restore-73-13
+permissions:
+  contents: read
+jobs:
+  operator-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact reviewed source and hosted-only boundary
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_ACTIONS" = true
+          test ! -e /opt/phara
+          test -z "${DOCKER_HOST:-}" && test -z "${DOCKER_CONTEXT:-}" && test -z "${SSH_AUTH_SOCK:-}"
+          test "$(docker context show)" = default
+          test "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
+          test -z "$(docker ps -q)"
+          product=7fab07e0b5984f89d9c61cb172701ac9ae2e11c2f79a4798d56b82e6a5a18b67
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = dd83a18900420331acf28d05ba5bc1f79775eee1cf3ed5066e9d410f92b58fac
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/paired-operator-restore-hosted-review.yml
+          test -z "$(git status --porcelain --untracked-files=all)"
+          printf '%s\n' '6d27a687dce397190ef0fa2207c4bd0b5a0d515ffd905289eae680b826e1864d  deploy/load/schema-paired-normal-m072-review/source.operator-restore.sha256' 'd2ec5375c56e3175d4c9fd4c05ebf4c9a33dbc5f16e81b48a88eb73646eb2118  deploy/load/schema-paired-normal-m072-review/source.maintenance.sha256' | sha256sum --strict -c
+          (cd deploy/load/schema-paired-normal-m072-review; sha256sum --strict -c source.operator-restore.sha256)
+      - name: All grouped exact operator guard tests (18 no skip)
+        run: |
+          set -euo pipefail
+          for test in hold-review marker-driver receipts recipient isolated-restore capture; do
+            python3 -IB "deploy/schema-guards/test-paired-73-13-operator-$test.py"
+          done 2>&1 | tee "$RUNNER_TEMP/phara-operator-pure.log"
+          test "$(grep -c '^OK$' "$RUNNER_TEMP/phara-operator-pure.log")" = 6
+          test "$(awk '/^Ran [0-9]+ tests? in /{sum+=$2} END{print sum}' "$RUNNER_TEMP/phara-operator-pure.log")" = 18
+          ! grep -qi 'skip' "$RUNNER_TEMP/phara-operator-pure.log"
+      - name: Actual same-pair old/target isolated recipient and four new authenticated restore points
+        env:
+          PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE: '1'
+          PHARA_QUIET_SCHEMA_SYNTHETIC: '1'
+          PHARA_PAIRED_MAINTENANCE_SYNTHETIC: '1'
+          PHARA_OPERATOR_RESTORE_SYNTHETIC: '1'
+        run: |
+          set -euo pipefail
+          bash -n deploy/load/schema-paired-normal-m072-review/prepare-operator-restore-hosted-review.sh
+          bash deploy/load/schema-paired-normal-m072-review/prepare-operator-restore-hosted-review.sh "$(git rev-parse HEAD)" | tee "$RUNNER_TEMP/phara-operator-actual.log"
+          grep -Fx 'PASS dedicated generated age recipient and exact Compose copy overlays; original recipients unchanged' "$RUNNER_TEMP/phara-operator-actual.log"
+          grep -Fx 'PASS operator old actual isolated PG roles, dedicated age decrypt, cipher/auth bind, durable rows/catalogue/ACL/attachments and exact cleanup' "$RUNNER_TEMP/phara-operator-actual.log"
+          grep -Fx 'PASS operator target actual isolated PG roles, dedicated age decrypt, cipher/auth bind, durable rows/catalogue/ACL/attachments and exact cleanup' "$RUNNER_TEMP/phara-operator-actual.log"
+          grep -F '"operatorActualRestores":4' "$RUNNER_TEMP/phara-operator-actual.log"
