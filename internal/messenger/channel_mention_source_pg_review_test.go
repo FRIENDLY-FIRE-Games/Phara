@@ -75,5 +75,6 @@ func TestMentionReviewActualM013SendPostgres(t *testing.T){
     all:=typed("all","");allResult,e:=s.sendMessageWithAttachmentsReview(ctx,cap,ticket,allRoom.ID,all,nil,auth,nil,nil,nil,composition);if e!=nil{t.Fatal(e)}
     read(allResult.Message.ID);if len(ids)!=4||ids[0]!=2||ids[1]!=3||ids[2]!=4||ids[3]!=5{t.Fatalf("all wrong recipients %v",ids)};for _,mask:=range masks{if mask!=mentionReviewAll{t.Fatal("wrong all mask",masks)}}
     if e=db.QueryRow(ctx,`SELECT count(*) FROM messenger_channel_mention_review_dispatch WHERE acknowledged_at IS NOT NULL OR permit_digest IS NOT NULL OR state IN ('consumed','app-accepted')`).Scan(&count);e!=nil||count!=0{t.Fatal("source test fabricated delivery",e,count)}
+    if os.Getenv("PHARA_MENTION_PERMIT_PG_FIXTURE")=="1"{testMentionProspectiveAttempt(t,ctx,s,allResult.Message.ID,captured,proofFor,composition.audienceKeys)}
     if e=schema13.Check(ctx,db,s.Scope);e!=nil{t.Fatal("source changed registered M013 catalogue",e)}
 }

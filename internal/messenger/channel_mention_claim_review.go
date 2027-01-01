@@ -97,13 +97,17 @@ func (s Store) claimMentionReviewDispatch(ctx context.Context, tx pgx.Tx, dispat
 // A trusted owner oracle and authenticated final recipient ACK are still
 // mandatory before adding any positive consumed/app-accepted transition.
 func (s Store) recheckMentionReviewClaim(ctx context.Context, tx pgx.Tx, claim mentionReviewClaim, currentIncarnation string) (time.Time, error) {
+    return s.recheckMentionReviewClaimState(ctx,tx,claim,currentIncarnation,"pending",nil)
+}
+func (s Store) recheckMentionReviewClaimState(ctx context.Context, tx pgx.Tx, claim mentionReviewClaim, currentIncarnation,state string,digest []byte) (time.Time, error) {
+    if (state!="pending"||digest!=nil)&&(state!="consumed"||len(digest)!=32){return time.Time{},errMentionReviewUnavailable}
 	d, created, now, e := s.readMentionReviewDispatchBinding(ctx, tx, claim.Binding.DispatchID, claim.Binding.Surface, currentIncarnation)
 	if e != nil || !mentionReviewClaimCurrent(claim, d, now) || !mentionReviewFreshIntent(created, now) {
 		return time.Time{}, errMentionReviewUnavailable
 	}
 	var lease string
 	var until time.Time
-	if e = tx.QueryRow(ctx, "SELECT lease_id::text,lease_until FROM messenger_channel_mention_review_dispatch WHERE dispatch_id=$1::uuid AND surface=$2 AND state='pending' AND lease_id=$3::uuid AND lease_until>clock_timestamp() FOR UPDATE", d.DispatchID, d.Surface, claim.LeaseID).Scan(&lease, &until); e != nil || lease != claim.LeaseID || !until.Equal(claim.LeaseUntil) {
+	if e = tx.QueryRow(ctx, "SELECT lease_id::text,lease_until FROM messenger_channel_mention_review_dispatch WHERE dispatch_id=$1::uuid AND surface=$2 AND state=$4 AND permit_digest IS NOT DISTINCT FROM $5::bytea AND lease_id=$3::uuid AND lease_until>clock_timestamp() FOR UPDATE", d.DispatchID, d.Surface, claim.LeaseID,state,digest).Scan(&lease, &until); e != nil || lease != claim.LeaseID || !until.Equal(claim.LeaseUntil) {
 		return time.Time{}, errMentionReviewUnavailable
 	}
 	if e = s.validateMentionReviewDispatchVisibility(ctx, tx, d.Key, currentIncarnation); e != nil {
@@ -166,7 +170,10 @@ func mentionReviewCurrentReasons(d mentionReviewDispatchBinding, event MessageBo
 // If reason mask narrows, either bind that reduced mask into a separately
 // authenticated permit or suppress; never acknowledge the original stale mask.
 func(s Store) recheckMentionReviewClaimWithAudience(ctx context.Context,tx pgx.Tx,claim mentionReviewClaim,currentIncarnation string,expected mentionReviewAudienceBinding,proof mentionReviewSignedOwner,keys map[string]ed25519.PublicKey)(int16,error){
-    if _,e:=s.recheckMentionReviewClaim(ctx,tx,claim,currentIncarnation);e!=nil{return 0,e}
+    return s.recheckMentionReviewClaimAudienceState(ctx,tx,claim,currentIncarnation,expected,proof,keys,"pending",nil)
+}
+func(s Store) recheckMentionReviewClaimAudienceState(ctx context.Context,tx pgx.Tx,claim mentionReviewClaim,currentIncarnation string,expected mentionReviewAudienceBinding,proof mentionReviewSignedOwner,keys map[string]ed25519.PublicKey,state string,digest []byte)(int16,error){
+    if _,e:=s.recheckMentionReviewClaimState(ctx,tx,claim,currentIncarnation,state,digest);e!=nil{return 0,e}
     d:=claim.Binding;k:=d.Key
     access,e:=messageChannelAccess(ctx,tx,k.Sender,k.Channel,false);if e!=nil{return 0,errMentionReviewUnavailable}
     c,e:=memberChannel(ctx,tx,k.Sender,k.Channel);if e!=nil||c.Version!=access.ChannelVersion{return 0,errMentionReviewUnavailable}
@@ -181,7 +188,7 @@ func(s Store) recheckMentionReviewClaimWithAudience(ctx context.Context,tx pgx.T
     reasons,e:=mentionReviewCurrentReasons(d,body,owner);if e!=nil{return 0,e}
     // Do not renew a claim, replay a message, or return eligibility after the
     // original immutable lease expires while repeating the actual ACL check.
-    checked,e:=s.recheckMentionReviewClaim(ctx,tx,claim,currentIncarnation);if e!=nil{return 0,e}
+    checked,e:=s.recheckMentionReviewClaimState(ctx,tx,claim,currentIncarnation,state,digest);if e!=nil{return 0,e}
     if _,e=verifyMentionReviewOwner(expected,proof,keys,checked,here);e!=nil{return 0,e}
     return reasons,nil
 }
