@@ -15,13 +15,13 @@ func TestMentionReviewSignedOwnerAndRecipientExpansion(t *testing.T) {
 	b := mentionReviewAudienceBinding{
 		Scope: platform.RandomID(), Incarnation: platform.RandomID(), Channel: platform.RandomID(), Session: platform.RandomID(),
 		Challenge: platform.RandomID(), ClientMessageID: platform.RandomID(), ChannelVersion: 4, Viewer: 1, SessionEpoch: 2, Kinds: 3,
-		Members: []mentionReviewMember{{1, 11}, {2, 12}, {3, 13}, {4, 14}, {5, 15}, {6, 16}},
+		Members: []mentionReviewMember{{Account: 1, Membership: 11}, {Account: 2, Membership: 12}, {Account: 3, Membership: 13}, {Account: 4, Membership: 14}, {Account: 5, Membership: 15}, {Account: 6, Membership: 16}},
 	}
 	p := mentionReviewOwnerPayload{
 		Domain: "phara-channel-mention-audience-review-v1", KeyID: "fixture", Scope: b.Scope, Incarnation: b.Incarnation,
 		Channel: b.Channel, ChannelVersion: b.ChannelVersion, Viewer: b.Viewer, Session: b.Session, SessionEpoch: b.SessionEpoch,
 		Challenge: b.Challenge, ClientMessageID: b.ClientMessageID, Kinds: b.Kinds, IssuedAtMs: now.Add(-500 * time.Millisecond).UnixMilli(), ExpiresAtMs: now.Add(500 * time.Millisecond).UnixMilli(),
-		Entries: []mentionReviewOwnerEntry{{1, 11, true, "online"}, {2, 12, true, "online"}, {3, 13, true, "away"}, {4, 14, true, "dnd"}, {5, 15, false, "offline"}, {6, 16, true, "offline"}},
+		Entries: []mentionReviewOwnerEntry{{Account: 1, Membership: 11, ActiveHuman: true, Status: "online"}, {Account: 2, Membership: 12, ActiveHuman: true, Status: "online"}, {Account: 3, Membership: 13, ActiveHuman: true, Status: "away"}, {Account: 4, Membership: 14, ActiveHuman: true, Status: "dnd"}, {Account: 5, Membership: 15, ActiveHuman: false, Status: "offline"}, {Account: 6, Membership: 16, ActiveHuman: true, Status: "offline"}},
 	}
 	pub, key, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {
@@ -33,7 +33,7 @@ func TestMentionReviewSignedOwnerAndRecipientExpansion(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		return mentionReviewSignedOwner{raw, ed25519.Sign(key, raw)}
+		return mentionReviewSignedOwner{Body: raw, Signature: ed25519.Sign(key, raw)}
 	}
 	proof := sign(p)
 	owner, e := verifyMentionReviewOwner(b, proof, keys, now, true)
@@ -75,7 +75,7 @@ func TestMentionReviewSignedOwnerAndRecipientExpansion(t *testing.T) {
 	}
 	badSig := append([]byte(nil), proof.Signature...)
 	badSig[0] ^= 1
-	if _, e = verifyMentionReviewOwner(b, mentionReviewSignedOwner{proof.Body, badSig}, keys, now, true); e == nil {
+	if _, e = verifyMentionReviewOwner(b, mentionReviewSignedOwner{Body: proof.Body, Signature: badSig}, keys, now, true); e == nil {
 		t.Fatal("bad signature accepted")
 	}
 	wrong := p
@@ -85,7 +85,7 @@ func TestMentionReviewSignedOwnerAndRecipientExpansion(t *testing.T) {
 		t.Fatal("untrusted signing key accepted")
 	}
 	noncanonical := append([]byte(" "), proof.Body...)
-	if _, e = verifyMentionReviewOwner(b, mentionReviewSignedOwner{noncanonical, ed25519.Sign(key, noncanonical)}, keys, now, true); e == nil {
+	if _, e = verifyMentionReviewOwner(b, mentionReviewSignedOwner{Body: noncanonical, Signature: ed25519.Sign(key, noncanonical)}, keys, now, true); e == nil {
 		t.Fatal("noncanonical signed proof accepted")
 	}
 	reordered := p
@@ -97,7 +97,7 @@ func TestMentionReviewSignedOwnerAndRecipientExpansion(t *testing.T) {
 	if _, e = verifyMentionReviewOwner(b, sign(wrong), keys, now, true); e == nil {
 		t.Fatal("unknown @here accepted")
 	}
-	if _, e = buildMentionReviewIntents(body, owner, message, []mentionReviewMember{{2, 999}}); e == nil {
+	if _, e = buildMentionReviewIntents(body, owner, message, []mentionReviewMember{{Account: 2, Membership: 999}}); e == nil {
 		t.Fatal("rejoined recipient accepted")
 	}
 	// @here alone admits only exact Online, even when away/dnd currently connected.
