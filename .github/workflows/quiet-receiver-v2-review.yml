@@ -1,0 +1,30 @@
+name: Quiet receiver actual WebSocket and client types
+on:
+  push:
+    branches:
+      - dev-check/quiet-receiver-v2-febb9dbd
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the exact review product
+        run: |
+          set -euo pipefail
+          product=febb9dbdb2afa0501bb6501a473d7c9071b4defb36bf6c1072aee1b47c7a193f
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = 8cc59aee0623d1cc792907f7e3092f479c746dd6619180bb5bdbffd5452772e1
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/quiet-receiver-v2-review.yml
+      - name: Actual focused loopback WebSocket framing
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e go test ./internal/messenger -run '^TestActualRingReceiverV2SocketExchange$' -v -count=1
+      - name: Typecheck exact web source with pinned lockfile
+        run: |
+          docker run --rm -v "$PWD/web:/app:ro" node:24-bookworm-slim sh -ec 'mkdir /tmp/web; cp -a /app/. /tmp/web/; cd /tmp/web; npm ci --ignore-scripts --no-audit --no-fund; ./node_modules/.bin/tsc --noEmit'
