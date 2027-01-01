@@ -1,0 +1,34 @@
+name: Workspace optional alert broker review
+on:
+  push:
+    branches:
+      - dev-check/workspace-alert-broker-18985c7a
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the exact review product
+        run: |
+          set -euo pipefail
+          product=18985c7a9c4e0066e90ab337a636b0309e73528f32ac2ff8b76e109b5748279c
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = b93c6a5dda4d5f657574eeca893ca19c925338e7895ca86e096fdd37c1b74835
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/workspace-alert-broker-review.yml
+      - name: Bounded account broker, real TCP socket challenge and prior receiver tests
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e sh -ec 'go test -p 2 ./internal/auth -run "^(TestWorkspaceAlertBrokerBoundedSourceReview|TestWorkspaceAlertBrokerReleaseCancelsWaitReview|TestWorkspaceAlertSocketExactPendingAckReview|TestWorkspaceAlertSocketActualChallengeAckReview|TestWorkspaceAlertSourceAfterCommitReview|TestWorkspaceAlertRequiresUnreadCurrentInboxVisibility)$" -v -count=1 && go test -p 2 ./internal/quietdelivery -run "^TestProspectiveInApp" -v -count=1 && go test -p 2 -tags phara_voice_m069_review ./cmd/phara ./internal/auth -run "^$"' | tee "$log"
+          for test in TestWorkspaceAlertBrokerBoundedSourceReview TestWorkspaceAlertBrokerReleaseCancelsWaitReview TestWorkspaceAlertSocketExactPendingAckReview TestWorkspaceAlertSocketActualChallengeAckReview TestWorkspaceAlertSourceAfterCommitReview TestWorkspaceAlertRequiresUnreadCurrentInboxVisibility TestProspectiveInAppPermitExactFreshEventAndReceiver TestProspectiveInAppDispatchStableAcrossEpochAndTab; do
+            grep -F -- "--- PASS: $test (" "$log"
+            if grep -F -- "--- SKIP: $test (" "$log"; then exit 1; fi
+          done
