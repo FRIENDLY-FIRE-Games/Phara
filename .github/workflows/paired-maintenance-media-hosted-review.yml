@@ -1,0 +1,68 @@
+name: Exact integrated paired encrypted recovery and ordinary media rehearsal
+on:
+  push:
+    branches:
+      - dev-check/integrated-media-73-13
+permissions:
+  contents: read
+jobs:
+  integrated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact integrated review source and isolated boundary
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test -z "${DOCKER_HOST:-}" && test -z "${DOCKER_CONTEXT:-}" && test -z "${SSH_AUTH_SOCK:-}"
+          test "$(docker context show)" = default
+          test "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
+          test -z "$(docker ps -q)"
+          product=88cec9ca17c7a6df233dae590c79fc81a667f306debd2b5fef323f1355470f09
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^{tree}")" = d91bfb0845d7e6904bb710e65b95258929103507d63d42e05a6b38200a332a34
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/paired-maintenance-media-hosted-review.yml
+          test -z "$(git status --porcelain --untracked-files=all)"
+          printf '%s\n' 'd2ec5375c56e3175d4c9fd4c05ebf4c9a33dbc5f16e81b48a88eb73646eb2118  deploy/load/schema-paired-normal-m072-review/source.maintenance.sha256' 'e485be07710387fa5e2b69c1ad95851baa7e813c411ba43ffeb164037c2549b0  deploy/load/schema-paired-normal-m072-review/source.integrated-media.sha256' 'a917de210990c1be083b05432745d5744c80d2dc2ee6eecd5d3cce4cb2906cae  deploy/load/messenger-ordinary-media-browser.mjs' 'abb4a0ce18b18203a9d63555816471ca1d5b17c7e55ff7c7332f68412453ee56  deploy/load/messenger-media-peer.mjs' 'd64f70b54f888d45f8cb042e7255f240a7672b7d42d9f257f63aec5f37bb49ff  deploy/load/messenger-ordinary-sfu-image.py' | sha256sum --strict -c
+          node -e 'const p=require("./web/package-lock.json");if(p.packages["node_modules/livekit-client"].version!=="2.26.3")process.exit(1);const q=require("./deploy/load/package-lock.json");if(q.packages["node_modules/playwright-core"].version!=="1.65.2")process.exit(1)'
+      - name: Existing guarded marker conversion and integrity fault tests
+        run: |
+          set -euo pipefail
+          python3 -B deploy/schema-guards/test-paired-73-13-maintenance-review.py
+          python3 -B deploy/schema-guards/test-paired-73-13-maintenance-adapter.py
+          python3 -B deploy/schema-guards/test-paired-73-13-backup-controller.py
+          python3 -B deploy/schema-guards/test-paired-73-13-ingress.py
+          python3 -B deploy/schema-guards/test-paired-73-13-maintenance-render.py
+          python3 -B deploy/load/messenger-ordinary-sfu-image-test.py
+          node --test deploy/load/messenger-media-diagnostics.test.mjs deploy/load/messenger-media-ice-policy.test.mjs
+      - name: Install only locked synthetic browser dependencies
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/phara-integrated-chromium"
+          printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
+          source deploy/load/self-hosted-go-cache.sh
+          phara_npm_ci deploy/load
+          phara_npm_ci web
+          npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+          if ! command -v certutil >/dev/null; then
+            sudo -n apt-get update
+            sudo -n apt-get install -y --no-install-recommends libnss3-tools
+          fi
+          command -v certutil >/dev/null
+      - name: Actual same-pair recovery and original ingress ordinary audio pre/post
+        env:
+          PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE: '1'
+          PHARA_QUIET_SCHEMA_SYNTHETIC: '1'
+          PHARA_PAIRED_MAINTENANCE_SYNTHETIC: '1'
+          PHARA_PAIRED_MAINTENANCE_MEDIA_SYNTHETIC: '1'
+        run: |
+          set -euo pipefail
+          unset PHARA_LOAD_BROWSER
+          bash -n deploy/load/schema-paired-normal-m072-review/prepare-maintenance-media-hosted-review.sh
+          node --check deploy/load/messenger-ordinary-media-browser.mjs
+          bash deploy/load/schema-paired-normal-m072-review/prepare-maintenance-media-hosted-review.sh "$(git rev-parse HEAD)"
