@@ -6,7 +6,7 @@ root module bundle is copied as verified bytes into a fresh root-only directory
 before any root-side execution; child imports only after actual UID/GID drop.
 """
 import argparse,hashlib,json,os,pathlib,re,select,stat,sys,time,types
-ROOT=pathlib.Path('/opt/phara');TRUST_PARENT=pathlib.Path('/root');HEX=re.compile('[0-9a-f]{64}');ROOT_PREFIX='phara-paired-73-13-';OUTER_REVISION='approvalwait1';P='deploy/schema-guards/paired-73-13-';BIND=P+'operator-binding.py';CLOSED=b'REVIEWED_ACCEPTANCE_SHA256=None';MAX=1<<20;ARCHIVE_MAX=1<<30
+ROOT=pathlib.Path('/opt/phara');TRUST_PARENT=pathlib.Path('/root');HEX=re.compile('[0-9a-f]{64}');ROOT_PREFIX='phara-paired-73-13-';OUTER_REVISION='swapready1';P='deploy/schema-guards/paired-73-13-';BIND=P+'operator-binding.py';CLOSED=b'REVIEWED_ACCEPTANCE_SHA256=None';MAX=1<<20;ARCHIVE_MAX=1<<30
 MAIN='715d5dff181c740ecda84d293f66adeda2c9697ca86329f542118f49dfdfc8bb';TREE='624d58ca86bc987b7cfb4c7b08e2fe138f2e792e27a17394aa977fcb77e7a8e9';DRIVER='915242025ce57dcea8309a8bb9c9d4914da4a5f80c714e5a577768f9b4f1c440';DRIVER_TREE='3262ce7bfaf97b353b4f6eb3c2c4caff8c85b6cee86561ee50246e9faf89d8a8';ORIGIN='https://phara.friendlyfire.games'
 REVIEWED_ROOT_ACCEPTANCE_SHA256=None
 REVIEWED_STAGE_MANIFEST_SHA256=None
