@@ -1,7 +1,7 @@
 /* Standalone service, with the same header/rail chrome and color tokens as Phara. */
 .messenger-body {--messenger-rail-width:15rem;min-height:100svh;height:100dvh;display:flex;flex-direction:column;overflow-x:hidden;}
 .messenger-header {display:grid;grid-template-columns:var(--messenger-rail-width) minmax(0,1fr);flex:0 0 var(--header-height);min-width:0;}
-.messenger-brand.rail-brand {display:flex;align-items:center;margin:0;padding:0 1.05rem;min-width:0;min-height:var(--header-height);background:var(--sidebar);border-block-end:1px solid var(--edge);border-inline-end:1px solid var(--edge);}
+.messenger-brand.rail-brand {display:flex;align-items:center;margin:0;padding:0 1.05rem;min-width:0;min-height:var(--header-height);background:var(--service-header);border-block-end:1px solid var(--edge);border-inline-end:1px solid var(--edge);}
 .messenger-toolbar.app-header {position:relative;min-width:0;overflow:visible;}
 .messenger-channel-heading {flex:1;min-width:0;gap:.45rem;}
 #messenger-channel-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -41,7 +41,7 @@ button.messenger-quiet:hover{background:var(--raised);}
 .messenger-channel-workspace{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden;}
 .messenger-channel-panel{display:flex;flex-direction:column;flex:0 0 min(20rem,42%);min-width:0;min-height:0;border-inline-start:1px solid var(--edge);background:var(--sidebar);overflow:auto;}
 .messenger-channel-panel[hidden]{display:none;}
-.messenger-channel-panel-heading{display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.65rem .75rem;border-block-end:1px solid var(--edge);}
+.messenger-channel-panel-heading{display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.65rem .75rem;border-block-end:1px solid var(--edge);background:var(--service-header);}
 .messenger-channel-panel-heading h2{font-size:.98rem;}
 .messenger-channel-panel-identity{flex:1;min-width:0;display:grid;gap:.12rem;}
 .messenger-channel-panel-identity :is(h2,p){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
@@ -80,7 +80,7 @@ button.messenger-participant-row:is(:hover,:focus-visible){background:var(--rais
 .messenger-participant-identity :is(strong,small){display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25;}
 .messenger-participant-identity small{font-size:.77rem;color:var(--muted);}
 #messenger-info-content button,#messenger-participants-content button{width:100%;text-align:start;}
-@media(max-width:900px){.messenger-channel-panel:not([hidden]){position:fixed;inset:0;z-index:6;border:0;overscroll-behavior:contain;}.messenger-channel-panel-heading{position:sticky;top:0;z-index:1;background:var(--sidebar);}}
+@media(max-width:900px){.messenger-channel-panel:not([hidden]){position:fixed;inset:0;z-index:6;border:0;overscroll-behavior:contain;}.messenger-channel-panel-heading{position:sticky;top:0;z-index:1;background:var(--service-header);}}
 .messenger-channel-placeholder{flex:1;}
 .messenger-back.header-icon-button{display:none;flex:none;}
 .messenger-feedback:not(:empty){position:fixed;inset:auto 1rem 1rem auto;max-width:min(28rem,calc(100vw - 2rem));background:var(--raised);color:var(--ink);padding:.65rem .85rem;border-radius:.5rem;z-index:7;box-shadow:0 .2rem .8rem #0005;}
@@ -190,7 +190,7 @@ html[data-hide-notification-badges] .messenger-unread-badge{display:none;}
 .messenger-chat-main{flex:1}
 .messenger-thread-panel{flex:0 0 min(44%,420px);border-inline-start:1px solid var(--edge);background:var(--surface);padding:.25rem}
 .messenger-thread-panel[hidden]{display:none}
-.messenger-thread-header{display:flex;align-items:center;justify-content:space-between;padding:.45rem .7rem}
+.messenger-thread-header{display:flex;align-items:center;justify-content:space-between;padding:.45rem .7rem;background:var(--service-header)}
 .messenger-thread-header h2{margin:0;font-size:1rem}
 .messenger-thread-root{flex:none;max-height:24vh;overflow:auto;border-bottom:1px solid var(--edge)}
 .messenger-thread-status{margin:.4rem .8rem;font-size:.8rem;color:var(--muted)}
@@ -333,71 +333,109 @@ button.messenger-attachment:disabled{opacity:.55;}
 .messenger-member-presence-accessible{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.messenger-member-presence-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.messenger-members-presence-refresh{flex:none}
 .messenger-info-extra-metadata:not([hidden]){display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.messenger-info-extra-metadata p{margin:0}.messenger-info-metadata-form:not([hidden]){display:grid;gap:8px;min-width:0}.messenger-info-metadata-form label{display:grid;gap:4px;min-width:0}.messenger-info-metadata-form input{width:100%;min-width:0;box-sizing:border-box}.messenger-info-metadata-form>div{display:flex;flex-wrap:wrap;gap:8px}
 
-/* Full-height desktop right rails: info/members/files/pins, discussion and
-   the call's chat. Keep their existing mobile fullscreen presentations.
-   Reserve the original rail width in flow, but put the panel itself at the
-   service's top edge. Its content begins under the shared toolbar. */
+/* Desktop right rails are peers of the service toolbar, not containers for
+   its controls. Their own heading occupies the same top row. */
+.messenger-voice-chat-heading{display:none;}
 @media(min-width:781px){
+  .messenger-toolbar.app-header{container-type:inline-size;container-name:messenger-toolbar;margin-inline-end:var(--service-right-panel-width,0px);}
+  .messenger-channel-heading{overflow:hidden;}
   .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) .messenger-channel-body:not([data-voice="true"]) .messenger-thread-panel:not([hidden])){
     --service-right-panel-width:var(--messenger-right-width,360px);
-    --service-right-panel-surface:var(--surface);
-    --service-header-background:linear-gradient(to left,var(--service-right-panel-surface) 0 calc(var(--service-right-panel-width) - 1px),var(--edge) calc(var(--service-right-panel-width) - 1px) var(--service-right-panel-width),var(--canvas) var(--service-right-panel-width) 100%);
   }
-  .messenger-channel-body:not([data-voice="true"]) .messenger-chat-host:has(.messenger-thread-panel:not([hidden])){
-    padding-inline-end:var(--service-right-panel-width);
-  }
+  .messenger-channel-body:not([data-voice="true"]) .messenger-chat-host:has(.messenger-thread-panel:not([hidden])){padding-inline-end:var(--service-right-panel-width);}
   .messenger-channel-body:not([data-voice="true"]) .messenger-thread-panel:not([hidden]){
-    position:fixed;inset:0 0 0 auto;z-index:4;
-    inline-size:var(--service-right-panel-width);
-    border-block-start:var(--header-height) solid var(--service-right-panel-surface);
+    position:fixed;inset:0 0 0 auto;z-index:4;inline-size:var(--service-right-panel-width);padding-block-start:0;
+  }
+  .messenger-channel-body:not([data-voice="true"]) .messenger-thread-panel:not([hidden])>.messenger-thread-header{margin-inline:-.25rem;flex:0 0 var(--header-height);border-block-end:1px solid var(--edge);}
+  .messenger-channel-body:not([data-voice="true"]) .messenger-chat-host:has(.messenger-thread-panel:not([hidden]))>.messenger-pane-resize-right:not([hidden]){
+    position:fixed;inset-block:0;inset-inline-end:calc(var(--service-right-panel-width) - 4px);inline-size:8px;z-index:6;
   }
 }
 @media(min-width:901px){
   .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) .messenger-channel-body[data-voice="true"][data-voice-chat="true"]){
     --service-right-panel-width:min(var(--voice-chat-width,400px),calc((100vw - var(--messenger-rail-width)) * .55));
-    --service-right-panel-surface:var(--canvas);
-    --service-header-background:linear-gradient(to left,var(--service-right-panel-surface) 0 calc(var(--service-right-panel-width) - 1px),var(--edge) calc(var(--service-right-panel-width) - 1px) var(--service-right-panel-width),var(--canvas) var(--service-right-panel-width) 100%);
   }
   .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) .messenger-channel-panel:not([hidden])){
     --service-right-panel-width:var(--messenger-right-width,360px);
-    --service-right-panel-surface:var(--sidebar);
-    --service-header-background:linear-gradient(to left,var(--service-right-panel-surface) 0 calc(var(--service-right-panel-width) - 1px),var(--edge) calc(var(--service-right-panel-width) - 1px) var(--service-right-panel-width),var(--canvas) var(--service-right-panel-width) 100%);
   }
   .messenger-channel-workspace:has(.messenger-channel-panel:not([hidden])),
-  .messenger-channel-body[data-voice="true"][data-voice-chat="true"]{
-    padding-inline-end:var(--service-right-panel-width);
-  }
+  .messenger-channel-body[data-voice="true"][data-voice-chat="true"]{padding-inline-end:var(--service-right-panel-width);}
   .messenger-channel-panel:not([hidden]),
   .messenger-channel-body[data-voice="true"][data-voice-chat="true"]>.messenger-chat-host{
-    position:fixed;inset:0 0 0 auto;z-index:4;
-    inline-size:var(--service-right-panel-width);
-    border-block-start:var(--header-height) solid var(--service-right-panel-surface);
+    position:fixed;inset:0 0 0 auto;z-index:4;inline-size:var(--service-right-panel-width);
   }
-  .messenger-channel-panel-heading{position:sticky;top:0;z-index:1;background:var(--sidebar);}
-}
-@media(min-width:781px){
-  .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) .messenger-channel-body:not([data-voice="true"]) .messenger-thread-panel:not([hidden])) .messenger-toolbar .search-shortcut{
-    inline-size:2.25rem;justify-content:center;padding:0;
+  .messenger-channel-panel-heading{position:sticky;top:0;z-index:1;background:var(--service-header);flex:0 0 var(--header-height);padding:0 .75rem;}
+  .messenger-channel-body[data-voice="true"][data-voice-chat="true"] .messenger-voice-chat-heading{
+    display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:0 .75rem;flex:0 0 var(--header-height);border-block-end:1px solid var(--edge);background:var(--service-header);
   }
-  .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) .messenger-channel-body:not([data-voice="true"]) .messenger-thread-panel:not([hidden])) .messenger-toolbar .search-shortcut :is(kbd,.header-search-label){display:none;}
-}
-@media(min-width:901px){
-  .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) :is(.messenger-channel-panel:not([hidden]),.messenger-channel-body[data-voice="true"][data-voice-chat="true"])) .messenger-toolbar .search-shortcut{
-    inline-size:2.25rem;justify-content:center;padding:0;
+  .messenger-voice-chat-heading h2{flex:1;min-width:0;font-size:.98rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .messenger-voice-chat-heading .header-icon-button{flex:none;min-inline-size:44px;min-block-size:44px;}
+  .messenger-channel-body[data-voice="true"][data-voice-chat="true"] .messenger-thread-panel:not([hidden]){padding-block-start:0;}
+  .messenger-channel-body[data-voice="true"][data-voice-chat="true"] .messenger-thread-panel:not([hidden])>.messenger-thread-header{margin-inline:-.25rem;flex:0 0 var(--header-height);border-block-end:1px solid var(--edge);}
+  .messenger-channel-workspace:has(.messenger-channel-panel:not([hidden]))>.messenger-pane-resize-right:not([hidden]),
+  .messenger-channel-body[data-voice="true"][data-voice-chat="true"]>.messenger-voice-chat-resize:not([hidden]){
+    position:fixed;inset-block:0;inset-inline-end:calc(var(--service-right-panel-width) - 4px);inline-size:8px;z-index:6;
   }
-  .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) :is(.messenger-channel-panel:not([hidden]),.messenger-channel-body[data-voice="true"][data-voice-chat="true"])) .messenger-toolbar .search-shortcut :is(kbd,.header-search-label){display:none;}
+  .messenger-voice-chat-resize{border:0;outline:0;}
+  .messenger-voice-chat-resize:is(:hover,:focus-visible,[data-resizing]){background:transparent;outline:0;}
+  .messenger-voice-chat-resize::after{content:"";position:absolute;inset:0 auto 0 50%;width:2px;transform:translateX(-50%);background:transparent;}
+  .messenger-voice-chat-resize:is(:hover,:focus-visible,[data-resizing])::after{background:var(--accent);}
 }
-/* The small right rail still has room for all toolbar controls. The desktop
-   buttons retain their block size and their accessible labels. */
-@media(min-width:781px){
-  .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) .messenger-channel-body:not([data-voice="true"]) .messenger-thread-panel:not([hidden])) .messenger-toolbar{
-    padding-inline-end:.5rem;
-  }
-  .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) .messenger-channel-body:not([data-voice="true"]) .messenger-thread-panel:not([hidden])) .header-actions{gap:.15rem;}
-  .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) .messenger-channel-body:not([data-voice="true"]) .messenger-thread-panel:not([hidden])) .header-actions :is(.header-icon-button,.search-shortcut){inline-size:2rem;min-inline-size:2rem;}
+/* Compact search only when the actual remaining toolbar is narrow, even
+   without a right rail. Normal button sizes and spacing are never reduced. */
+@container messenger-toolbar (max-width:420px){
+  .messenger-toolbar .search-shortcut{inline-size:2.25rem;justify-content:center;padding:0;}
+  .messenger-toolbar .search-shortcut :is(kbd,.header-search-label){display:none;}
 }
-@media(min-width:901px){
-  .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) :is(.messenger-channel-panel:not([hidden]),.messenger-channel-body[data-voice="true"][data-voice-chat="true"])) .messenger-toolbar{padding-inline-end:.5rem;}
-  .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) :is(.messenger-channel-panel:not([hidden]),.messenger-channel-body[data-voice="true"][data-voice-chat="true"])) .header-actions{gap:.15rem;}
-  .messenger-body:has(.messenger-shell:not([hidden]) #messenger-channel-detail:not([hidden]) :is(.messenger-channel-panel:not([hidden]),.messenger-channel-body[data-voice="true"][data-voice-chat="true"])) .header-actions :is(.header-icon-button,.search-shortcut){inline-size:2rem;min-inline-size:2rem;}
-}
+/* Compact message chrome shared by the timeline and discussion. Normal
+   density is already tighter; desktop compact appearance removes additional
+   whitespace in app.css. Narrow/touch keeps this default. */
+.messenger-message-row{padding:.11rem 0;}
+.messenger-message-line{gap:.55rem;padding:.15rem .25rem;}
+.messenger-message-avatar{position:relative;flex-basis:2rem;width:2rem;height:2rem;margin-top:.14rem;}
+.messenger-avatar-image{display:grid;place-items:center;inline-size:100%;block-size:100%;border-radius:inherit;overflow:hidden;}
+.messenger-avatar-image img{inline-size:100%;block-size:100%;object-fit:cover;}
+.messenger-message-presence{inset-inline-end:-1px;inset-block-end:-1px;pointer-events:none;}
+.messenger-message-meta{gap:.4rem;min-height:1.15rem;align-items:center;}
+.messenger-message-meta time{font-size:.72rem;font-weight:400;}
+.messenger-message-custom-status{display:inline-flex;align-items:center;flex:none;}
+.messenger-message-custom-status img{inline-size:1em;block-size:1em;object-fit:contain;}
+.messenger-message-body{line-height:1.35;}
+.messenger-message-grouped{height:0;min-height:0;}
+.messenger-message-grouped time{position:absolute;inset-inline-end:calc(100% + .35rem);inset-block-start:.2rem;white-space:nowrap;visibility:hidden;}
+.messenger-message-row:is(:hover,:focus-within) .messenger-message-grouped time{visibility:visible;}
+.messenger-message-line:has(.messenger-avatar-placeholder) .messenger-avatar-placeholder{height:0;margin:0;}
+.messenger-message-footer{align-items:flex-end;justify-content:space-between;gap:.45rem;margin-top:0;}
+.messenger-message-footer:not(:has(.messenger-reactions,.messenger-thread-action:not([hidden]),.messenger-message-stamp>*)){display:none;}
+.messenger-message-activity{display:grid;justify-items:start;gap:.12rem;flex:1;min-width:0;}
+.messenger-message-stamp{flex:none;align-self:flex-end;}
+.messenger-message-stamp:empty{display:none;}
+.messenger-reaction-chip{min-height:1.4rem;padding:.12rem .32rem;}
+@media(max-width:640px){.messenger-message-avatar{flex-basis:1.55rem;width:1.55rem;height:1.55rem;}.messenger-message-line{gap:.4rem;}.messenger-message-grouped time{font-size:.6rem;inset-inline-end:calc(100% + .15rem);}}
+/* A confirmed lone check mark sits on the final body line, not in an extra
+   blank row; pending/error text and activity retain their own space. */
+.messenger-message-row:not([data-pending]) .messenger-message-content:has(.messenger-message-stamp:not(:empty)):not(:has(.messenger-reactions,.messenger-thread-action:not([hidden]))){padding-inline-end:1.75rem;}
+.messenger-message-row:not([data-pending]) .messenger-message-content:has(.messenger-message-stamp:not(:empty)):not(:has(.messenger-reactions,.messenger-thread-action:not([hidden])))>.messenger-message-footer{position:absolute;inset:auto 0 0 auto;}
+/* Permanent sidebar navigation controls; categories and direct messages remain scrollable. */
+.messenger-brand.rail-brand{justify-content:space-between;gap:.45rem;position:relative;grid-column:1;grid-row:1;}
+.messenger-toolbar.app-header{grid-column:2;grid-row:1;}
+.messenger-brand.rail-brand:has(#messenger-channel-add-menu:not([hidden])){z-index:6;}
+.messenger-header-add-button{display:grid;place-items:center;inline-size:2.2rem;block-size:2.2rem;min-inline-size:2.2rem;padding:0;border:1px solid var(--edge);border-radius:50%;background:var(--raised);color:var(--ink);}
+.messenger-header-add-button:hover,.messenger-header-add-button[aria-expanded="true"]{border-color:var(--accent);color:var(--accent);background:var(--accent-soft);}
+.messenger-header-add-button svg,.messenger-filter-button svg{inline-size:1.2rem;block-size:1.2rem;}
+#messenger-header-add[hidden],#messenger-sidebar-shortcuts:empty,.messenger-direct[hidden]{display:none;}
+#messenger-sidebar-shortcuts{flex:none;}
+#messenger-header-add{position:static;}
+#messenger-header-add .messenger-add-menu{inset-inline-start:.35rem;inset-inline-end:auto;min-inline-size:11rem;}
+.messenger-sidebar-controls{display:flex;align-items:center;gap:.38rem;padding:.1rem .15rem .4rem;flex:none;min-inline-size:0;}
+.messenger-filter-button{display:grid;place-items:center;inline-size:2.25rem;block-size:2.25rem;flex:none;padding:0;border:1px solid var(--edge);border-radius:.45rem;background:var(--surface);color:var(--muted);}
+.messenger-filter-button:hover,.messenger-filter-button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--accent-soft);}
+.messenger-filter-button[aria-pressed="true"] svg{fill:currentColor;}
+.messenger-sidebar-search{position:relative;display:flex;align-items:center;min-inline-size:0;flex:1;}
+.messenger-sidebar-search svg{position:absolute;inset-inline-start:.5rem;inline-size:1rem;block-size:1rem;color:var(--muted);pointer-events:none;}
+.messenger-sidebar-search input{inline-size:100%;min-inline-size:0;block-size:2.25rem;padding:.35rem .45rem .35rem 1.8rem;border:1px solid var(--edge);border-radius:.45rem;background:var(--surface);color:var(--ink);font:inherit;font-size:.84rem;}
+.messenger-sidebar-search input:focus-visible,.messenger-filter-button:focus-visible,.messenger-header-add-button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;}
+.messenger-sidebar-results{padding:.1rem .4rem .3rem;font-size:.75rem;flex:none;}
+.messenger-sidebar-results[hidden]{display:none;}
+.messenger-category-toggle:disabled{opacity:1;cursor:default;}
+@media(max-width:640px){.messenger-header[data-mobile-channel="true"] .messenger-toolbar.app-header{grid-column:1;}.messenger-brand.rail-brand{gap:.15rem;}.messenger-header-add-button{inline-size:2.75rem;block-size:2.75rem;min-inline-size:2.75rem;}.messenger-filter-button,.messenger-sidebar-search input{block-size:2.75rem;}.messenger-filter-button{inline-size:2.75rem;}}

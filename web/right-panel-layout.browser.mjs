@@ -23,10 +23,12 @@ try {
     $("messenger-no-channel").hidden=true;
     $("messenger-channel-detail").hidden=false;
     for(const id of ["messenger-channel-info","messenger-channel-members","messenger-search","personal-settings-button","header-profile"])$(id).hidden=false;
-    $("messenger-chat-host").innerHTML='<section class="messenger-chat-main">Messages</section><div class="messenger-pane-resize messenger-pane-resize-right" hidden></div><aside class="messenger-thread-panel" hidden><header class="messenger-thread-header">Discussion</header></aside>';
-    $("messenger-channel-panel").insertAdjacentHTML("beforebegin",'<div class="messenger-pane-resize messenger-pane-resize-right" hidden></div>');
+    $("messenger-chat-host").innerHTML='<section class="messenger-chat-main"><header class="messenger-voice-chat-heading"><h2>Voice channel</h2><button class="header-icon-button" type="button">×</button></header>Messages</section><div class="messenger-pane-resize messenger-pane-resize-right" tabindex="0" hidden></div><aside class="messenger-thread-panel" hidden><header class="messenger-thread-header"><h2>Discussion</h2><button type="button">×</button></header></aside>';
+    $("messenger-channel-panel").insertAdjacentHTML("beforebegin",'<div class="messenger-pane-resize messenger-pane-resize-right" tabindex="0" hidden></div>');
   });
   const messenger=async(mode,width)=>{
+    await page.evaluate(()=>{const $=id=>document.getElementById(id);$("messenger-channel-panel").hidden=true;$("messenger-channel-panel").previousElementSibling.hidden=true;$("messenger-chat-host").querySelector(".messenger-thread-panel").hidden=true;$("messenger-channel-body").dataset.voice="false";$("messenger-channel-body").dataset.voiceChat="false";$("messenger-voice-chat-resize").hidden=true;});
+    const normal=await page.evaluate(()=>{const toolbar=document.querySelector(".messenger-toolbar"),actions=toolbar.querySelector(".header-actions");return {gap:getComputedStyle(actions).gap,padding:getComputedStyle(toolbar).paddingInlineEnd,button:document.querySelector("#personal-settings-button").getBoundingClientRect().width};});
     await page.evaluate(({mode,width})=>{
       const $=id=>document.getElementById(id);
       document.body.style.setProperty("--messenger-right-width",width+"px");
@@ -46,21 +48,25 @@ try {
       const selectors={info:"#messenger-channel-panel",thread:".messenger-thread-panel",voice:"#messenger-chat-host"};
       const panel=document.querySelector(selectors[mode]);
       const rect=box(selectors[mode]),style=getComputedStyle(panel);
-      return {panel:rect, header:box(".messenger-toolbar"), actions:box(".messenger-toolbar .header-actions"), main:box(mode==="voice"?"#messenger-voice-host":".messenger-chat-main"), topBorder:parseFloat(style.borderTopWidth), viewport:document.documentElement.clientWidth, height:innerHeight, profile:box("#profile-toggle"), headerBackground:getComputedStyle(document.querySelector(".messenger-toolbar")).backgroundImage};
+      const heading={info:".messenger-channel-panel-heading",thread:".messenger-thread-header",voice:".messenger-voice-chat-heading"}[mode],handle={info:".messenger-channel-workspace>.messenger-pane-resize-right",thread:".messenger-chat-host>.messenger-pane-resize-right",voice:"#messenger-voice-chat-resize"}[mode];const grip=document.querySelector(handle);grip.dataset.resizing="true";const line=getComputedStyle(grip,"::after");const lineColor=line.backgroundColor,lineWidth=parseFloat(line.width);delete grip.dataset.resizing;const inactive=getComputedStyle(grip,"::after").backgroundColor;const toolbar=document.querySelector(".messenger-toolbar"),actions=toolbar.querySelector(".header-actions");return {panel:rect, header:box(".messenger-toolbar"), actions:box(".messenger-toolbar .header-actions"), main:box(mode==="voice"?"#messenger-voice-host":".messenger-chat-main"), heading:box(heading),handle:box(handle),lineColor,lineWidth,inactive,viewport:document.documentElement.clientWidth,height:innerHeight,profile:box("#profile-toggle"),gap:getComputedStyle(actions).gap,padding:getComputedStyle(toolbar).paddingInlineEnd,button:box("#personal-settings-button").width,accent:(()=>{const probe=document.createElement("span");probe.style.color="var(--accent)";document.body.append(probe);const value=getComputedStyle(probe).color;probe.remove();return value;})(),headerColor:getComputedStyle(toolbar).backgroundColor,brandColor:getComputedStyle(document.querySelector(".messenger-brand")).backgroundColor,headingColor:getComputedStyle(document.querySelector(heading)).backgroundColor,canvas:getComputedStyle(document.body).backgroundColor,searchLabel:getComputedStyle(document.querySelector(".messenger-toolbar .header-search-label")).display};
     },mode);
     near(result.panel.top,0,mode+" top");near(result.panel.right,result.viewport,mode+" right");
     near(result.panel.bottom,result.height,mode+" bottom");near(result.panel.width,width,mode+" width");
-    near(result.topBorder,result.header.bottom,mode+" content starts below toolbar");
+    near(result.header.right,result.panel.left,mode+" toolbar ends at rail boundary");near(result.heading.top,0,mode+" heading top");near(result.heading.bottom,result.header.bottom,mode+" heading aligned with toolbar row");
     assert.ok(result.main.right<=result.panel.left,mode+" main content does not overlap");
-    assert.ok(result.actions.right<=result.panel.right&&result.actions.left>=result.panel.left,mode+" toolbar controls stay on right rail");
-    assert.match(result.headerBackground,/linear-gradient/);
+    assert.ok(result.actions.right<=result.panel.left&&result.actions.left>=result.header.left,mode+" toolbar controls stay in main region");assert.equal(result.gap,normal.gap);assert.equal(result.padding,normal.padding);near(result.button,normal.button,mode+" normal button width");near((result.handle.left+result.handle.right)/2,result.panel.left,mode+" right divider exact boundary");near(result.handle.top,0,mode+" full divider top");near(result.handle.bottom,result.height,mode+" full divider bottom");near(result.lineWidth,2,mode+" active divider thickness");assert.equal(result.lineColor,result.accent);assert.equal(result.headerColor,result.brandColor);assert.equal(result.headerColor,result.headingColor);assert.notEqual(result.headerColor,result.canvas);assert.equal(result.inactive,"rgba(0, 0, 0, 0)");if(result.header.width>600)assert.notEqual(result.searchLabel,"none");
+    const grip=page.locator({info:".messenger-channel-workspace>.messenger-pane-resize-right",thread:".messenger-chat-host>.messenger-pane-resize-right",voice:"#messenger-voice-chat-resize"}[mode]);
+    await page.mouse.move(result.panel.left,result.header.bottom/2);assert.equal(await grip.evaluate(el=>getComputedStyle(el,"::after").backgroundColor),result.accent,mode+" hover at top edge");await page.mouse.move(10,result.height-10);
+    await grip.focus();await page.keyboard.press("ArrowLeft");assert.equal(await grip.evaluate(el=>getComputedStyle(el,"::after").backgroundColor),result.accent,mode+" keyboard focus");await grip.evaluate(el=>el.blur());
+
   };
   await messenger("info",360);await messenger("info",220);await messenger("thread",500);await messenger("voice",400);
+  await page.evaluate(()=>document.documentElement.dataset.theme="light");await messenger("info",360);await messenger("thread",500);await messenger("voice",400);await page.evaluate(()=>document.documentElement.removeAttribute("data-theme"));
   await page.setViewportSize({width:901,height:780});await messenger("info",220);await messenger("voice",280);
   await page.setViewportSize({width:781,height:780});await messenger("thread",220);
   await page.setViewportSize({width:390,height:780});
   await page.evaluate(()=>{const $=id=>document.getElementById(id);$("messenger-channel-body").dataset.voice="false";$("messenger-channel-body").dataset.voiceChat="false";$("messenger-channel-panel").hidden=false;$("messenger-shell").dataset.mobileChannel="true";});
-  const compact=await page.locator("#messenger-channel-panel").boundingBox();near(compact.x,0,"mobile info left");near(compact.y,0,"mobile info top");near(compact.width,390,"mobile info fullscreen");near(compact.height,780,"mobile info height");
+  const compact=await page.locator("#messenger-channel-panel").boundingBox();near(compact.x,0,"mobile info left");near(compact.y,0,"mobile info top");near(compact.width,390,"mobile info fullscreen");near(compact.height,780,"mobile info height");assert.equal(await page.locator(".messenger-channel-workspace>.messenger-pane-resize-right").isVisible(),false);
   await page.evaluate(()=>{
     const $=id=>document.getElementById(id);
     $("messenger-channel-panel").hidden=true;
@@ -68,7 +74,7 @@ try {
     thread.hidden=false;chat.dataset.threadOpen="true";
   });
   assert.equal(await page.locator(".messenger-chat-main").isVisible(),false);
-  assert.notEqual(await page.locator(".messenger-thread-panel").evaluate(el=>getComputedStyle(el).position),"fixed");
+  assert.notEqual(await page.locator(".messenger-thread-panel").evaluate(el=>getComputedStyle(el).position),"fixed");assert.equal(await page.locator(".messenger-chat-host>.messenger-pane-resize-right").isVisible(),false);
   await page.evaluate(()=>{
     const $=id=>document.getElementById(id);
     $("messenger-channel-body").dataset.voice="true";$("messenger-channel-body").dataset.voiceChat="true";
@@ -76,10 +82,10 @@ try {
     $("messenger-voice-host").hidden=false;
   });
   assert.equal(await page.locator("#messenger-voice-host").isVisible(),false);
-  assert.notEqual(await page.locator("#messenger-chat-host").evaluate(el=>getComputedStyle(el).position),"fixed");
+  assert.notEqual(await page.locator("#messenger-chat-host").evaluate(el=>getComputedStyle(el).position),"fixed");assert.equal(await page.locator(".messenger-voice-chat-heading").isVisible(),false);assert.equal(await page.locator("#messenger-voice-chat-resize").isVisible(),false);
   await page.setViewportSize({width:1440,height:900});
-  await page.evaluate(()=>document.getElementById("messenger-channel-body").dataset.voiceChat="false");
-  assert.equal(await page.locator(".messenger-toolbar").evaluate(el=>getComputedStyle(el).backgroundImage),"none");
+  await page.evaluate(()=>{document.getElementById("messenger-channel-body").dataset.voiceChat="false";document.getElementById("messenger-voice-chat-resize").hidden=true;});assert.equal(await page.locator("#messenger-voice-chat-resize").isVisible(),false);
+  assert.equal(await page.locator(".messenger-toolbar").evaluate(el=>getComputedStyle(el).marginInlineEnd),"0px");
   await page.setContent(clean(await read("index.html")));
   await page.addStyleTag({content:appCSS});
   await page.evaluate(()=>{
@@ -88,17 +94,18 @@ try {
   });
   const task=await page.evaluate(()=>{
     const box=s=>{const r=document.querySelector(s).getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width};};
-    return {panel:box("#task-card"),list:box("#task-list-panel"),header:box(".app-header"),profile:box("#profile-toggle"),headerBackground:getComputedStyle(document.querySelector(".app-header")).backgroundImage,topBorder:parseFloat(getComputedStyle(document.querySelector("#task-card")).borderTopWidth),viewport:document.documentElement.clientWidth,height:innerHeight};
+    return {panel:box("#task-card"),list:box("#task-list-panel"),header:box(".app-header"),profile:box("#profile-toggle"),heading:box(".task-card-header"),actions:box(".app-header .header-actions"),viewport:document.documentElement.clientWidth,height:innerHeight};
   });
-  near(task.panel.top,0,"task top");near(task.panel.right,task.viewport,"task right");near(task.panel.bottom,task.height,"task bottom");near(task.topBorder,task.header.bottom,"task content starts below toolbar");assert.ok(task.list.right<=task.panel.left&&task.profile.left>=task.panel.left);
-  assert.match(task.headerBackground,/linear-gradient/);
+  near(task.panel.top,0,"task top");near(task.panel.right,task.viewport,"task right");near(task.panel.bottom,task.height,"task bottom");near(task.header.right,task.panel.left,"task toolbar ends at rail boundary");near(task.heading.top,0,"task heading top");near(task.heading.bottom,task.header.bottom,"task heading aligned with toolbar");assert.ok(task.list.right<=task.panel.left&&task.profile.right<=task.panel.left&&task.actions.right<=task.panel.left);
+
+  for(const theme of ["dark","light"]){await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);const colors=await page.evaluate(()=>{const get=s=>getComputedStyle(document.querySelector(s)).backgroundColor;const settings=document.createElement("header");settings.className="personal-settings-header";document.body.append(settings);const settingsColor=getComputedStyle(settings).backgroundColor;settings.remove();return {main:get(".app-header"),logo:get(".rail-brand"),panel:get(".task-card-header"),body:get("body"),settings:settingsColor};});assert.equal(colors.main,colors.logo);assert.equal(colors.main,colors.panel);assert.equal(colors.main,colors.settings);assert.notEqual(colors.main,colors.body);}
   const titleTop=await page.locator("#task-card").evaluate(el=>{
     const filler=document.createElement("div");filler.style.height="1800px";el.append(filler);el.scrollTop=500;
     return el.querySelector(".task-card-header").getBoundingClientRect().top;
   });
-  assert.ok(titleTop>=task.header.bottom-2,"task title remains reachable while panel scrolls");
+  near(titleTop,0,"task header remains reachable at top while panel scrolls");
   await page.setViewportSize({width:390,height:780});
   assert.equal(await page.locator("#task-list-panel").isVisible(),false);
   assert.notEqual(await page.locator("#task-card").evaluate(el=>getComputedStyle(el).position),"fixed");
-  console.log("right panel geometry: desktop info (360/220), thread, voice, task; mobile info, discussion, voice and task passed");
+  console.log("right panel geometry: desktop info (360/220), thread, voice, task; full-height divider hover/focus/active, normal toolbar, dark/light and mobile passed");
 } finally { await browser.close(); }
