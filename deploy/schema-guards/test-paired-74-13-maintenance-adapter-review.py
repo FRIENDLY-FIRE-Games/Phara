@@ -1,0 +1,8 @@
+import importlib.util,pathlib,unittest,json,types
+HERE=pathlib.Path(__file__).parent;s=importlib.util.spec_from_file_location('adapter74',HERE/'paired-74-13-maintenance-adapter-review.py');m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+class Review(unittest.TestCase):
+ def test_fixed_four_pins_two_commands(self):
+  manifest=json.loads((HERE/'paired-74-13-maintenance-review.json').read_bytes());release='a'*64;stage='/opt/phara/.release.reviewfixture';r={'phase':'migration-started','sqlStarted':True,'approved':{'stage':stage,'plan':{'targetRelease':release}}};plan=m.migration_commands(stage,release,r,manifest);w,mes=plan['commands'];self.assertIn('PHARA_WORKSPACE_M073_APPROVAL='+manifest['steps'][0]['approval'],w);self.assertIn('PHARA_WORKSPACE_M074_APPROVAL='+manifest['steps'][1]['approval'],w);self.assertIn('PHARA_MESSENGER_M012_APPROVAL='+manifest['steps'][2]['approval'],mes);self.assertIn('PHARA_MESSENGER_M013_APPROVAL='+manifest['steps'][3]['approval'],mes);self.assertEqual((w[-1],mes[-1]),('migrate','messenger-migrate'));self.assertEqual(plan['env'],{'PHARA_IMAGE':'phara:'+release});self.assertRaises(m.Refused,m.migration_commands,stage,release,{**r,'sqlStarted':False},manifest);reserved='/opt/phara/.release.'+'a'*32;self.assertRaises(m.Refused,m.migration_commands,reserved,release,{**r,'approved':{'stage':reserved,'plan':{'targetRelease':release}}},manifest)
+ def test_preflight_store_still_refuses_drain(self):
+  s=m.SecureStore.__new__(m.SecureStore);s.lock=lambda:None;self.assertRaises(m.Refused,s.verify_ready_for_drain,{})
+if __name__=='__main__':unittest.main()
