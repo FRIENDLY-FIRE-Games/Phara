@@ -2191,3 +2191,8 @@ html[data-universal-dragging] * { user-select: none !important; cursor: grabbing
 /* Optional authenticated Messenger mention popup, separate from unread/inbox. */
 .messenger-optional-mention-alert { position: fixed; top: calc(var(--header-height) + 1rem); right: 1rem; z-index: 80; display: grid; pointer-events: none; max-width: min(24rem, calc(100vw - 2rem)); }
 .messenger-optional-mention-alert > [data-mention-dispatch] { background:var(--raised); color:var(--ink); border:1px solid var(--edge); border-left:3px solid var(--accent); border-radius:.5rem; padding:.65rem .9rem; box-shadow:0 .4rem 1.2rem #0005; overflow-wrap:anywhere; }
+
+/* Explicit maintenance console only; hidden state retains normal semantics. */
+#console-sessions .quiet-virgin-epoch-operator:not([hidden]) { display:grid; gap:.7rem; margin-block-start:1rem; padding:1rem; border:1px solid var(--edge); border-radius:.5rem; }
+.quiet-virgin-epoch-operator > h2,.quiet-virgin-epoch-operator > p { margin:0; overflow-wrap:anywhere; }
+.quiet-virgin-epoch-operator form:not([hidden]) { display:grid; gap:.55rem; }

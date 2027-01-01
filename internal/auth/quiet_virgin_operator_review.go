@@ -10,6 +10,7 @@ import (
  "encoding/hex"
  "encoding/json"
  "net/http"
+ "sync/atomic"
  "time"
 
  "github.com/jackc/pgx/v5"
@@ -41,7 +42,7 @@ type ordinaryVirginEpochOperator struct{
  writer *quietdelivery.VirginEpochClient
  slot chan struct{}
  pending *virginOwnerPending
- closed bool
+ closed atomic.Bool
 }
 func(c OrdinaryVirginEpochOwnerConfig) compile()(prospectiveEpochOwnerConfig,error){
  deny:=func()(prospectiveEpochOwnerConfig,error){return prospectiveEpochOwnerConfig{},errProspectivePolicy}
@@ -74,7 +75,7 @@ func(s *Service) ConfigureOrdinaryVirginEpochOperator(parent context.Context,fla
  writer,e:=quietdelivery.NewVirginEpochClient(input.Pin,input.WriterTLS);if e!=nil{return nil,e}
  op:=&ordinaryVirginEpochOperator{pin:input.Pin,config:c,writer:writer,slot:make(chan struct{},1)}
  s.virginEpochOperator=op
- return func(){op.slot<-struct{}{};defer func(){<-op.slot}();op.closed=true;op.writer.Close();clear(op.config.OwnerKey);clear(op.config.Ring.SigningKey);op.pending=nil},nil
+ return func(){op.slot<-struct{}{};defer func(){<-op.slot}();op.closed.Store(true);op.writer.Close();clear(op.config.OwnerKey);clear(op.config.Ring.SigningKey);op.pending=nil},nil
 }
 func(s *Service) registerOrdinaryVirginEpochOperator(mux *http.ServeMux){
  if s.virginEpochOperator!=nil{for _,action:=range []string{"prepare","approve","resume"}{mux.HandleFunc("POST "+ordinaryVirginEpochRoute+action,s.ordinaryVirginEpochOperatorHTTP)}}
@@ -88,6 +89,24 @@ func(s *Service) virginOperatorAuthority(parent context.Context,op *ordinaryVirg
   if p!=nil{i:=p.prepared.Intent;if i.Actor!=actor||i.SessionHash!=f.authority.sessionDigest||i.SessionEpoch!=f.authority.epoch||i.AuthorityRevision!=f.authority.revision||!s.now().UTC().Before(i.ExpiresAt){return errProspectivePolicy}}
   return nil
  })
+}
+type virginEpochCapability struct{
+ Version int `json:"version"`
+ Account int64 `json:"accountId"`
+ Scope string `json:"scope"`
+ Incarnation string `json:"incarnation"`
+ DeliveryEpoch string `json:"deliveryEpoch"`
+ WriterInstance string `json:"writerInstance"`
+ ReleaseDigest string `json:"releaseDigest"`
+ PinDigest string `json:"pinDigest"`
+}
+func(s *Service) currentVirginEpochCapability(r *http.Request,account browserSession)*virginEpochCapability{
+ op:=s.virginEpochOperator
+ if op==nil||op.closed.Load()||!account.Admin||!account.MFA||s.workspaceAlertReviewConfig!=nil||s.quietFenceRuntimeActive.Load(){return nil}
+ hash:=hashToken(s.cookieToken(r,"phara_session"));defer clear(hash)
+ if e:=s.virginOperatorAuthority(r.Context(),op,account.ID,hash,nil);e!=nil{return nil}
+ d,e:=op.pin.Digest();if e!=nil{return nil};b:=op.pin.Binding
+ return &virginEpochCapability{Version:1,Account:account.ID,Scope:b.Scope,Incarnation:b.Incarnation,DeliveryEpoch:b.DeliveryEpoch,WriterInstance:b.WriterInstance,ReleaseDigest:hex.EncodeToString(op.pin.ReleaseDigest[:]),PinDigest:hex.EncodeToString(d[:])}
 }
 type virginOperatorSummary struct{
  Challenge string `json:"challenge"`
@@ -129,7 +148,7 @@ func(s *Service) ordinaryVirginEpochOperatorHTTP(w http.ResponseWriter,r *http.R
  a,ok:=s.requireAccount(w,r);if !ok{return};if a.ID!=actor{invalidCredentials(w);return}
  hash:=hashToken(s.cookieToken(r,"phara_session"));defer clear(hash)
  select{case op.slot<-struct{}{}:defer func(){<-op.slot}();default:respond(w,409,map[string]string{"error":"epoch-busy"});return}
- if op.closed{http.NotFound(w,r);return}
+ if op.closed.Load(){http.NotFound(w,r);return}
  deny:=func(){respond(w,403,map[string]string{"error":"epoch-unavailable"})}
  ctx,cancel:=context.WithTimeout(r.Context(),12*time.Second);defer cancel()
  var raw json.RawMessage;if !readJSON(w,r,&raw,4096){return};defer clear(raw)

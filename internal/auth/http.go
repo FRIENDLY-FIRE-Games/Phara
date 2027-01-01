@@ -516,7 +516,8 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 			PresenceReview *presenceReviewCapability `json:"presenceReview,omitempty"`
 			WorkspaceAlertReview *ordinaryWorkspaceAlertCapability `json:"workspaceAlertReview,omitempty"`
 			WorkspaceQuietControl *ordinaryWorkspaceQuietCapability `json:"workspaceQuietControl,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, serverScope, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, leaf.ChildCreate, leaf.Reparent, leaf.Group, leaf.Ungroup, leaf.Inverse, s.visualBoardReadEnabled, s.currentOrdinaryPresenceCapability(r, account.ID), alertCap, s.currentWorkspaceQuietCapability(alertCap)})
+			VirginEpochOperator *virginEpochCapability `json:"virginEpochOperator,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity, serverScope, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, leaf.ChildCreate, leaf.Reparent, leaf.Group, leaf.Ungroup, leaf.Inverse, s.visualBoardReadEnabled, s.currentOrdinaryPresenceCapability(r, account.ID), alertCap, s.currentWorkspaceQuietCapability(alertCap), s.currentVirginEpochCapability(r,account)})
 	}
 }
 

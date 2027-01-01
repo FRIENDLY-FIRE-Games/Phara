@@ -60,3 +60,16 @@ func(f *VirginOperatorFixture) Request(ctx context.Context,action,challenge stri
  if res.StatusCode==200||res.StatusCode==202{if json.Unmarshal(payload,&summary)!=nil{return 0,"",nil,errProspectivePolicy}}
  return res.StatusCode,summary.Challenge,summary.SeedJSON,nil
 }
+func(f *VirginOperatorFixture) Capability(ctx context.Context,pin quietdelivery.VirginEpochPin,foreign bool)(bool,error){
+ if f==nil||f.server==nil{return false,errProspectivePolicy}
+ req,e:=http.NewRequestWithContext(ctx,"GET",f.server.URL+"/api/auth/session",nil);if e!=nil{return false,e}
+ actor,token:=f.owner.Actor,f.owner.sessionToken;if foreign{actor,token=f.peer,f.peerToken}
+ req.Header.Set("X-Phara-Account",fmt.Sprint(actor));req.AddCookie(&http.Cookie{Name:"__Host-phara_session",Value:token})
+ res,e:=f.server.Client().Do(req);if e!=nil{return false,e};defer res.Body.Close()
+ if res.StatusCode!=200{return false,errProspectivePolicy}
+ var session struct{Virgin *virginEpochCapability `json:"virginEpochOperator"`}
+ if e=json.NewDecoder(io.LimitReader(res.Body,65536)).Decode(&session);e!=nil{return false,e}
+ if session.Virgin==nil{return false,nil}
+ p:=session.Virgin;b:=pin.Binding;d,e:=pin.Digest()
+ if e!=nil||p.Version!=1||p.Account!=actor||p.Scope!=b.Scope||p.Incarnation!=b.Incarnation||p.DeliveryEpoch!=b.DeliveryEpoch||p.WriterInstance!=b.WriterInstance||p.ReleaseDigest!=fmt.Sprintf("%x",pin.ReleaseDigest)||p.PinDigest!=fmt.Sprintf("%x",d){return false,errProspectivePolicy};return true,nil
+}

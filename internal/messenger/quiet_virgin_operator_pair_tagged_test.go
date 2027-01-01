@@ -46,6 +46,9 @@ func TestProspectiveVirginOperatorActualHTTPSPair(t *testing.T){
  bad,e:=quietdelivery.NewVirginEpochClient(pin,badTLS);if e!=nil{t.Fatal(e)};defer bad.Close()
  if _,e=bad.Absence(ctx);e==nil{t.Fatal("wrong TLS accepted")}
  fixture,e:=f.NewVirginOperatorFixture(ctx,pin,clientTLS);if e!=nil{t.Fatal(e)};defer fixture.Close()
+ if got,e:=fixture.Capability(ctx,pin,false);e!=nil||!got{t.Fatal("actual owner console capability",e)}
+ if got,e:=fixture.Capability(ctx,pin,true);e!=nil||got{t.Fatal("foreign console capability exposed",e)}
+ t.Log("PASS actual authenticated current owner console capability and foreign denial")
  req:=func(action,challenge string,foreign,wrongOrigin bool)(int,string,[]byte){t.Helper();status,c,seed,e:=fixture.Request(ctx,action,challenge,foreign,wrongOrigin);if e!=nil{t.Fatal(e)};return status,c,seed}
  if code,_,_:=req("prepare","",true,false);code!=403{t.Fatalf("foreign prepare %d",code)}
  if code,_,_:=req("prepare","",false,true);code!=403{t.Fatalf("wrong origin prepare %d",code)}
