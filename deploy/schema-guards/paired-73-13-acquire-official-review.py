@@ -2,7 +2,7 @@
 """Local-only official GitHub build artifact acquisition. No SSH, Docker,
 production upload, source promotion, acceptance pin or service actions.
 Requires independently reviewed exact main/tree/run/attempt/artifact IDs and
-receipt SHA. Uses only current authenticated GitHub CLI and exact pinned
+receipt SHA OR separately witnessed exact immutable SHA256s of both official ZIPs. Uses only current authenticated GitHub CLI and exact pinned
 release verifier source. Outputs a local quarantine, not a deployment stage.
 """
 import argparse,hashlib,io,json,os,pathlib,re,shutil,stat,subprocess,sys,tempfile,threading,zipfile
@@ -61,22 +61,29 @@ def workflow_hold(raw):
 def receipt_metadata(value,commit,run,attempt,image_id,image_digest):
  need(type(value) is dict and set(value)=={'format','sourceSha','artifact','images'} and value['format']==2 and value['sourceSha']==commit and value['artifact']=={'run':str(run),'buildAttempt':str(attempt),'id':str(image_id),'sha256':image_digest} and set(value['images'])=={'app','backup'},'receipt-provenance')
  for v in value['images'].values():need(type(v.get('archiveSha256')) is str and HEX.fullmatch(v['archiveSha256']),'receipt-archive-sha')
+def receipt_anchor(expected,known_image,known_receipt,image_digest,receipt_digest):
+    # Either the independently observed summary hash or exact separately
+    # witnessed immutable artifact ZIP pair; never caller-supplied raw JSON.
+    need(expected is None or HEX.fullmatch(expected),'summary-receipt-sha');need((known_image is None)==(known_receipt is None),'zip-pair-incomplete')
+    if known_image is not None:need(HEX.fullmatch(known_image) and HEX.fullmatch(known_receipt) and known_image==image_digest and known_receipt==receipt_digest,'witnessed-zip-pair-drift')
+    need(expected is not None or known_image is not None,'no-independent-receipt-anchor')
+    return 'summary-sha' if expected is not None else 'authenticated-zip-pair-and-independent-rederive'
 def acquire(a):
- need(all(HEX.fullmatch(x) for x in (a.commit,a.tree,a.receipt_sha)) and all(id_ok(x) for x in (a.run,a.attempt,a.image_id,a.receipt_id)) and a.image_id!=a.receipt_id,'arguments');root=pathlib.Path(a.project).resolve(strict=True);need(root.is_dir(),'project-boundary');need(git_bytes(root,'rev-parse','--show-toplevel').decode().strip().replace('\\','/').lower()==root.as_posix().lower(),'project-not-checkout');need(git_bytes(root,'rev-parse',a.commit+'^{tree}').decode().strip()==a.tree,'product-tree');workflow_hold(git_bytes(root,'show',a.commit+':'+WORKFLOW));verifier=git_bytes(root,'show',a.commit+':'+VERIFIER);need(sha(verifier)==VERIFIER_SHA,'verifier-source-pin')
+ need(all(HEX.fullmatch(x) for x in (a.commit,a.tree)) and all(id_ok(x) for x in (a.run,a.attempt,a.image_id,a.receipt_id)) and a.image_id!=a.receipt_id,'arguments');root=pathlib.Path(a.project).resolve(strict=True);need(root.is_dir(),'project-boundary');need(git_bytes(root,'rev-parse','--show-toplevel').decode().strip().replace('\\','/').lower()==root.as_posix().lower(),'project-not-checkout');need(git_bytes(root,'rev-parse',a.commit+'^{tree}').decode().strip()==a.tree,'product-tree');workflow_hold(git_bytes(root,'show',a.commit+':'+WORKFLOW));verifier=git_bytes(root,'show',a.commit+':'+VERIFIER);need(sha(verifier)==VERIFIER_SHA,'verifier-source-pin')
  repo=api('repos/'+REPO);repo_id=repo['id'];need(id_ok(repo_id) and repo['full_name']==REPO,'repo-provenance');prefix='repos/'+REPO;need(api(prefix+'/git/ref/heads/main')['object']['sha']==a.commit,'main-changed');path=prefix+'/actions/runs/'+str(a.run)+'/attempts/'+str(a.attempt);exact_record(api(path),a.commit,a.run,repo_id,a.attempt);jobs_ok(api(path+'/jobs?per_page=100'),a.run,a.commit)
  def art(id,name,limit):return artifact_ok(api(prefix+'/actions/artifacts/'+str(id)),id,name,a.run,repo_id,a.commit,limit)
- image_digest=art(a.image_id,'phara-deploy-'+str(a.attempt),MAX);receipt_digest=art(a.receipt_id,'phara-maintenance-receipt-'+str(a.attempt),META)
+ image_digest=art(a.image_id,'phara-deploy-'+str(a.attempt),MAX);receipt_digest=art(a.receipt_id,'phara-maintenance-receipt-'+str(a.attempt),META);anchor=receipt_anchor(a.receipt_sha,a.image_zip_sha,a.receipt_zip_sha,image_digest,receipt_digest)
  # Fresh project-local quarantine, never a production /opt/phara path.
  parent=root/'.maintenance-artifact-quarantine';parent.mkdir(mode=0o700,exist_ok=True);need(parent.resolve()==parent and not parent.is_symlink() and parent.is_dir(),'quarantine-root');dest=pathlib.Path(tempfile.mkdtemp(prefix='official-',dir=parent));need(dest.parent==parent and shutil.disk_usage(dest).free>=3*MAX,'quarantine-capacity');payload=dest/'payload';payload.mkdir(mode=0o700);print('LOCAL_QUARANTINE',dest.name,flush=True)
- dl(prefix+'/actions/artifacts/'+str(a.image_id)+'/zip',dest/'images.zip',MAX,image_digest);dl(prefix+'/actions/artifacts/'+str(a.receipt_id)+'/zip',dest/'receipt.zip',META,receipt_digest);extract(dest/'images.zip',FILES,payload,MAX);extract(dest/'receipt.zip',{RECEIPT},dest,META)
- raw=(dest/RECEIPT).read_bytes();need(sha(raw)==a.receipt_sha,'receipt-log-sha');receipt=read_json(raw);receipt_metadata(receipt,a.commit,a.run,a.attempt,a.image_id,image_digest);v=dest/'verify-deploy-images.py';v.write_bytes(verifier);need(sha(v.read_bytes())==VERIFIER_SHA,'verifier-local-pin')
+ dl(prefix+'/actions/artifacts/'+str(a.receipt_id)+'/zip',dest/'receipt.zip',META,receipt_digest);extract(dest/'receipt.zip',{RECEIPT},dest,META)
+ raw=(dest/RECEIPT).read_bytes();actual_receipt_sha=sha(raw);need(a.receipt_sha is None or actual_receipt_sha==a.receipt_sha,'receipt-log-sha');receipt=read_json(raw);receipt_metadata(receipt,a.commit,a.run,a.attempt,a.image_id,image_digest);dl(prefix+'/actions/artifacts/'+str(a.image_id)+'/zip',dest/'images.zip',MAX,image_digest);extract(dest/'images.zip',FILES,payload,MAX);v=dest/'verify-deploy-images.py';v.write_bytes(verifier);need(sha(v.read_bytes())==VERIFIER_SHA,'verifier-local-pin')
  cmd=[sys.executable,'-I','-B',str(v),'derive',str(payload),a.commit,receipt['images']['app']['archiveSha256'],receipt['images']['backup']['archiveSha256'],str(a.run),str(a.attempt),str(a.image_id),image_digest];result=subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=900);need(result.returncode==0 and (payload/RECEIPT).read_bytes()==raw,'independent-rederive');need(api(prefix+'/git/ref/heads/main')['object']['sha']==a.commit,'main-changed-after-acquisition')
- out={'status':'local-only-verified-no-production','targetProductCommit':a.commit,'targetProductTree':a.tree,'targetReceiptSHA256':a.receipt_sha,'artifact':receipt['artifact'],'receiptArtifact':{'id':a.receipt_id,'sha256':receipt_digest},'images':{k:{'archiveSHA256':v['archiveSha256'],'configID':v['identity']['id'],'actualInstalledID':None,'manifest':v['manifest']} for k,v in receipt['images'].items()}}
+ out={'status':'local-only-verified-no-production','targetProductCommit':a.commit,'targetProductTree':a.tree,'targetReceiptSHA256':actual_receipt_sha,'receiptAnchor':anchor,'artifact':receipt['artifact'],'receiptArtifact':{'id':a.receipt_id,'sha256':receipt_digest},'images':{k:{'archiveSHA256':v['archiveSha256'],'configID':v['identity']['id'],'actualInstalledID':None,'manifest':v['manifest']} for k,v in receipt['images'].items()}}
  with (dest/'acquisition.json').open('x',encoding='ascii',newline='\n') as f:json.dump(out,f,sort_keys=True,separators=(',',':'));f.write('\n');f.flush();os.fsync(f.fileno())
  print(json.dumps(out,sort_keys=True,separators=(',',':')))
  return out
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--project',required=True);p.add_argument('--commit',required=True);p.add_argument('--tree',required=True);p.add_argument('--run',type=int,required=True);p.add_argument('--attempt',type=int,required=True);p.add_argument('--image-id',type=int,required=True);p.add_argument('--receipt-id',type=int,required=True);p.add_argument('--receipt-sha',required=True);a=p.parse_args()
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--project',required=True);p.add_argument('--commit',required=True);p.add_argument('--tree',required=True);p.add_argument('--run',type=int,required=True);p.add_argument('--attempt',type=int,required=True);p.add_argument('--image-id',type=int,required=True);p.add_argument('--receipt-id',type=int,required=True);p.add_argument('--receipt-sha');p.add_argument('--image-zip-sha');p.add_argument('--receipt-zip-sha');a=p.parse_args()
  try:acquire(a)
  except (Refused,OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError,zipfile.BadZipFile) as e:sys.exit('OFFICIAL_ACQUISITION_REFUSED '+str(e) if isinstance(e,Refused) else 'OFFICIAL_ACQUISITION_REFUSED bounded-input-or-tool-error')
 if __name__=='__main__':main()

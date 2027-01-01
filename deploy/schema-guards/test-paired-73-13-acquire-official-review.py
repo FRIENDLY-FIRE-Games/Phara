@@ -12,6 +12,11 @@ class Tests(unittest.TestCase):
   a=dict(id=ART,name='phara-deploy-1',expired=False,size_in_bytes=10,digest='sha256:'+DIG,workflow_run=dict(id=RUN,repository_id=REPOID,head_repository_id=REPOID,head_branch='main',head_sha=SHA));self.assertEqual(m.artifact_ok(a,ART,'phara-deploy-1',RUN,REPOID,SHA,100),DIG)
   for key,val in [('expired',True),('digest','bad'),('name','other'),('size_in_bytes',101),('id',ART+1)]:
    x=dict(a,**{key:val});self.assertRaises(m.Refused,m.artifact_ok,x,ART,'phara-deploy-1',RUN,REPOID,SHA,100)
+ def test_no_summary_requires_both_exact_independent_zip_pins(self):
+  x='c'*64;y='d'*64
+  self.assertEqual(m.receipt_anchor(None,x,y,x,y),'authenticated-zip-pair-and-independent-rederive')
+  self.assertEqual(m.receipt_anchor(SHA,None,None,x,y),'summary-sha')
+  for args in [(None,None,None,x,y),(None,x,None,x,y),(None,None,y,x,y),(None,DIG,y,x,y),(None,x,DIG,x,y),(SHA,x,DIG,x,y)]:self.assertRaises(m.Refused,m.receipt_anchor,*args)
  def test_receipt_string_ids_and_exact_origin(self):
   val=dict(format=2,sourceSha=SHA,artifact={'run':str(RUN),'buildAttempt':str(ATTEMPT),'id':str(ART),'sha256':DIG},images={k:{'archiveSha256':SHA} for k in ('app','backup')});m.receipt_metadata(val,SHA,RUN,ATTEMPT,ART,DIG)
   val['artifact']['id']=ART;self.assertRaises(m.Refused,m.receipt_metadata,val,SHA,RUN,ATTEMPT,ART,DIG)
