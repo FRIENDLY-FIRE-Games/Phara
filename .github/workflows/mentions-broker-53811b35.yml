@@ -1,0 +1,92 @@
+name: Dev check - exact normal mention source and actual browser recipient M073/M013
+on:
+  push:
+    branches: [dev-check/mentions-broker-53811b35]
+permissions:
+  contents: read
+concurrency:
+  group: phara-mentions-broker-53811b35-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  paired:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/mentions-broker-53811b35'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require exact isolated review product and build actual registered migration executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          product=53811b352a1b1ba228b30de910e4f782967492da42370b69a3388d46f23a3c25
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 52e61419c25b5b79bce9c3ef7fff7d363ae3ff2dcdc77686ab5c8d60941ac881
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/mentions-broker-53811b35.yml
+          postgres=postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+          docker pull "$postgres"
+          docker tag "$postgres" postgres:17.12
+          test "$(docker image inspect --format '{{.Id}}' "$postgres")" = "$(docker image inspect --format '{{.Id}}' postgres:17.12)"
+          docker build --target go-build --platform linux/amd64 --tag phara-quiet-candidate:ci .
+          work=$(mktemp -d)
+          cid=
+          cleanup(){ if [[ -n "$cid" ]]; then docker rm "$cid" >/dev/null || true; fi; rm -rf -- "$work"; }
+          trap cleanup EXIT
+          cid=$(docker create phara-quiet-candidate:ci bash -c 'CGO_ENABLED=0 go test -tags phara_quiet_pair_fixture -c -o /build/quiet-pair-fixture.test ./internal/messenger')
+          docker start -a "$cid"
+          for file in phara phara-platform phara-messenger quiet-pair-fixture.test; do docker cp "$cid:/build/$file" "$work/$file"; test -x "$work/$file"; done
+          cat >"$work/Dockerfile" <<'DOCKER'
+          FROM scratch
+          COPY phara phara-platform phara-messenger quiet-pair-fixture.test /usr/local/bin/
+          USER 10001:10001
+          ENTRYPOINT ["/usr/local/bin/phara"]
+          CMD ["migrate"]
+          DOCKER
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag phara:ci "$work"
+      - name: Focused exact source, permit, socket ACK and inert startup tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          docker run --rm --network none phara-quiet-candidate:ci bash -ec 'CGO_ENABLED=0 go test -p 2 ./internal/messenger ./internal/quietdelivery -run "^(TestMentionBrokerNoHistoryBoundedOneShot|TestOrdinaryMentionReviewRuntimeDefaultOff|TestMentionReviewClaimFreshness|TestMentionReviewCurrentAudienceMayOnlyNarrow|TestMentionReviewSignedOwnerAndRecipientExpansion|TestMentionReceiverExactSameSocketAck|TestChannelMentionReviewParserDormant|TestCombinedOrdinaryMentionStartupDefaultOff|TestProspectiveMentionPermitBindsExactNarrowedSourceAndReceiver)$" -v -count=1 && CGO_ENABLED=0 go test -p 2 -tags phara_voice_m069_review ./cmd/phara ./internal/auth -run "^$"' | tee "$log"
+          for test in TestMentionBrokerNoHistoryBoundedOneShot TestOrdinaryMentionReviewRuntimeDefaultOff TestMentionReviewClaimFreshness TestMentionReviewCurrentAudienceMayOnlyNarrow TestMentionReviewSignedOwnerAndRecipientExpansion TestMentionReceiverExactSameSocketAck TestChannelMentionReviewParserDormant TestCombinedOrdinaryMentionStartupDefaultOff TestProspectiveMentionPermitBindsExactNarrowedSourceAndReceiver; do
+            grep -F -- "--- PASS: $test (" "$log"
+            if grep -F -- "--- SKIP: $test (" "$log"; then exit 1; fi
+          done
+      - name: Locked client compile and isolated real browser DOM receiver proof
+        run: |
+          set -euo pipefail
+          npm ci --prefix web
+          npm ci --prefix deploy/load
+          npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+          (cd web && ./node_modules/.bin/tsc --noEmit)
+          unset PHARA_LOAD_BROWSER
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          node deploy/load/mention-receiver-review.mjs | tee "$log"
+          grep -F 'PASS actual browser admitted receiver same connection fresh second challenge and one exact DOM ACK' "$log"
+          grep -F 'PASS actual browser mention DOM insertion before exact same-connection ACK, stale/foreign/invalid/replay denied, unread unchanged' "$log"
+      - name: Actual fresh 73/13 normal sender HTTP and real browser admitted mention socket
+        shell: bash
+        env:
+          PHARA_PLATFORM_COMPOSE_FIXTURE: '1'
+          PHARA_QUIET_MEASUREMENT_FIXTURE: '1'
+          PHARA_QUIET_VIRGIN_PAIR_FIXTURE: '1'
+          PHARA_QUIET_MENTION_PAIR_FIXTURE: '1'
+          PHARA_QUIET_MENTION_TRANSPORT_FIXTURE: '1'
+          PHARA_QUIET_MENTION_BROWSER_FIXTURE: '1'
+        run: |
+          set -euo pipefail
+          unset PHARA_LOAD_BROWSER
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          bash deploy/load/mention-browser-pair-hosted.sh | tee "$log"
+          grep -F 'PASS actual browser normal owner lease, admitted same connection, normal postcommit mention source, real DOM ACK and exact paired digest, unread unchanged' "$log"
+          grep -F 'PASS actual normal committed @here HTTP source, current browser owner lease, bounded postcommit broker, real same-socket DOM ACK and exact paired digest, duplicate send no repeat, unread unchanged' "$log"
+          grep -F -- '--- PASS: TestProspectiveMentionActualBrowserPair (' "$log"
+          if grep -F -- '--- SKIP: TestProspectiveMentionActualBrowserPair (' "$log"; then exit 1; fi
