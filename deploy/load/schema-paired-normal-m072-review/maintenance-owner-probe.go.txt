@@ -1,0 +1,57 @@
+//go:build phara_paired_maintenance_fixture
+
+package auth
+
+import (
+ "context"
+ "errors"
+ "crypto/ed25519"
+ "encoding/hex"
+ "fmt"
+ "net"
+ "os"
+ "strconv"
+ "testing"
+ "time"
+ "github.com/jackc/pgx/v5/pgxpool"
+ "github.com/jackc/pgx/v5/pgconn"
+ "phara/internal/platform"
+ "phara/internal/presence"
+)
+
+func maintenanceProbeErrorCategory(e error)string{
+ if e==nil{return "false"};if errors.Is(e,context.DeadlineExceeded){return "deadline"};if errors.Is(e,context.Canceled){return "canceled"}
+ var pg *pgconn.PgError;if errors.As(e,&pg){switch pg.Code{case "28P01","28000","42501","42P01","42703","3D000","08006","08001","57014","23505","23514":return "sqlstate-"+pg.Code;default:return "database-error"}}
+ return "refused"
+}
+func TestPairedMaintenanceOwnerProbe(t *testing.T){
+ if os.Getenv("PHARA_PAIRED_MAINTENANCE_PROBE")!="1"||os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"{t.Skip("isolated hosted probe")}
+ ctx,cancel:=context.WithTimeout(t.Context(),90*time.Second);defer cancel()
+ stage:=func(name string){fmt.Println("PAIRED_OWNER_PROBE_STAGE:"+name)}
+ fail:=func(name string,e error){t.Helper();fmt.Println("PAIRED_OWNER_PROBE_FAIL:"+name+":"+maintenanceProbeErrorCategory(e));t.FailNow()}
+ stage("start")
+ stage("dsn");cfg,e:=pgxpool.ParseConfig(os.Getenv("DATABASE_URL"));if e!=nil||cfg.ConnConfig.Host!="postgres"||cfg.ConnConfig.User!="phara"||cfg.ConnConfig.Database!="phara"||len(cfg.ConnConfig.Fallbacks)!=0{fail("dsn",nil)}
+ stage("db-connect");db,e:=pgxpool.NewWithConfig(ctx,cfg);if e!=nil{fail("db-connect",e)};defer db.Close();if e=db.Ping(ctx);e!=nil{fail("db-connect",e)}
+ stage("binding");scope,inc,marker:=os.Getenv("PHARA_TEST_SCOPE"),os.Getenv("PHARA_TEST_INC"),os.Getenv("PHARA_TEST_DB_MARKER")
+ if !platform.ValidID(scope)||!platform.ValidID(inc)||len(marker)!=36{fail("binding",nil)}
+ stage("schema-version");version,e:=strconv.Atoi(os.Getenv("PHARA_TEST_WORKSPACE_SCHEMA"));if e!=nil||version!=presence.DirectOwnerReleaseSchema{fail("schema-version",nil)}
+ stage("db-marker");var ok bool
+ if e=db.QueryRow(ctx,`SELECT current_database()='phara' AND current_user='phara' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')=$1) AND (SELECT max(version) FROM phara_schema_migrations)=$2 AND EXISTS(SELECT 1 FROM phara_platform_config WHERE singleton AND server_scope=$3::uuid) AND EXISTS(SELECT 1 FROM phara_presence_review_epoch WHERE singleton AND phase='open' AND incarnation=$4::uuid)`,marker,version,scope,inc).Scan(&ok);e!=nil||!ok{fail("db-marker",e)}
+ s:=&Service{db:db,now:time.Now,origin:"https://fixture.invalid"}
+ stage("self-presence");if e=s.ConfigureOrdinaryPresence(ctx,"1");e!=nil{fail("self-presence",e)};if !s.ordinaryPresenceCurrent(ctx){fail("self-presence-current",nil)}
+ stage("board-read");if e=s.EnableVisualBoardRead(ctx);e!=nil{fail("board-read",e)}
+ stage("board-comments");if e=s.EnableVisualBoardComments(ctx);e!=nil{fail("board-comments",e)}
+ stage("board-live");if e=s.EnableVisualBoardLive(ctx);e!=nil||s.visualBoardLiveHandler==nil{fail("board-live",e)}
+ stage("keys");read:=func(name string)[]byte{t.Helper();b,e:=os.ReadFile("/probe-keys/"+name);if e!=nil{fail("key-read",nil)};return b}
+ pinRaw,e:=hex.DecodeString(string(read("direct.spki")));if e!=nil||len(pinRaw)!=32{fail("peer-pin",nil)};var pin [32]byte;copy(pin[:],pinRaw)
+ pub:=read("ticket-public");if len(pub)!=ed25519.PublicKeySize{fail("ticket-public",nil)}
+ keys:=presence.DirectKeys{Request:read("direct-request"),Response:read("direct-response")}
+ stage("private-server");srv,e:=s.PrepareOrdinaryPresencePrivateServer(ctx,OrdinaryPresencePrivateConfig{Direct:&OrdinaryDirectPresenceConfig{Host:"app:8443",Incarnation:inc,PeerSPKI:pin,Keys:keys,Verifier:platform.Verifier{Scope:scope,Audience:"messenger",Keys:map[string]ed25519.PublicKey{"maintenance-fixture":pub}},Members:true},TLS:platform.PrivateMTLSServerConfigReview{ClientRootsPEM:read("ca.pem"),ServerCertPEM:read("app.pem"),ServerKeyPEM:read("app.key")}});if e!=nil{fail("private-server",e)}
+ stage("control-ip");ip:=net.ParseIP(os.Getenv("PHARA_TEST_CONTROL_IP"));if ip==nil||!ip.IsPrivate()||ip.IsLoopback(){fail("control-ip",nil)}
+ stage("listener");ln,e:=net.Listen("tcp",net.JoinHostPort(ip.String(),"8443"));if e!=nil{fail("listener",e)};defer ln.Close()
+ done:=make(chan error,1);go func(){done<-srv.ServeTLS(ln,"","")}();defer srv.Close()
+ fmt.Println("PAIRED_OWNER_PROBE_LISTENING")
+ // Keep this private-only fixture alive until orchestration stops it; the
+ // messenger probe performs actual signed direct/member challenges.
+ select{case e:=<-done:fail("listener-ended",e);case <-ctx.Done():fail("probe-timeout",nil)}
+}
