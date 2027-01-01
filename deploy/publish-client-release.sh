@@ -9,6 +9,8 @@ root=${3:?missing release directory}
 [[ ! -e "$root/.publish.lock" || -f "$root/.publish.lock" ]]
 exec 9>>"$root/.publish.lock"
 flock -x 9
+# A split mirror must never be republished or pruned by the paired publisher.
+[[ ! -e "$root/.independent-client-streams" && ! -L "$root/.independent-client-streams" ]]
 # Authenticate the content of both platform packages and the latest pointer before publication.
 python3 -I - "$stage" "$version" "$root" <<'PYTHON'
 import base64, hashlib, json, os, pathlib, stat, sys
