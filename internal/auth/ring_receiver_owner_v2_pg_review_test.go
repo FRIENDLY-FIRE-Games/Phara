@@ -117,6 +117,31 @@ func TestProspectiveRingReceiverOwnerActualPostgres(t *testing.T) {
     call(member,session,1,handle,false)
     exec(`INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,platform_session_id,platform_session_epoch) VALUES($1,$2,clock_timestamp()+interval '5 minutes',$3,1)`,sessionHash,member,session)
     checkProspectiveActualPolicyFixture(t,db,scope,inc,epoch,member)
+    permitPub,permitKey,e:=ed25519.GenerateKey(nil);if e!=nil{t.Fatal(e)}
+    freshWitness:=func()(string,quietdelivery.RingReceiverV2OwnerProof,[]byte){
+        t.Helper()
+        now:=time.Now()
+        ticket,e:=signer.Issue(platform.Capability{Subject:member,SessionID:session,SessionEpoch:1,Permissions:[]string{"messenger:access"}},now,scope,now.Add(time.Minute));if e!=nil{t.Fatal(e)}
+        q:=quietdelivery.RingReceiverV2Request{Scope:scope,Incarnation:inc,DeliveryEpoch:epoch,Connection:platform.RandomID(),Challenge:platform.RandomID(),EchoObservedAt:now.UnixMilli(),ChallengeExpiresAt:now.Add(quietdelivery.RingReceiverV2ProofTTL).UnixMilli(),Handle:handle}
+        proof,sig,e:=client.Fetch(ctx,ticket,q);if e!=nil{t.Fatal(e)}
+        return ticket,proof,sig
+    }
+    ticket,witness,witnessSig:=freshWitness()
+    dispatch:=platform.RandomID()
+    permit,permitSig,e:=s.issueProspectiveRingPermitReview(ctx,c,permitKey,ticket,dispatch,witness,witnessSig)
+    if e!=nil||!quietdelivery.VerifyProspectiveRingPermit(permitPub,time.Now(),permit,permitSig,witness,dispatch){t.Fatal("actual signed permit missing",e)}
+    if quietdelivery.VerifyProspectiveRingPermit(permitPub,time.Now(),permit,permitSig,witness,platform.RandomID()){t.Fatal("wrong dispatch accepted")}
+    if _,sig,e:=s.issueProspectiveRingPermitReview(ctx,c,permitKey,ticket,dispatch,witness,witnessSig);e==nil||len(sig)!=0{t.Fatal("duplicate permit authorized")}
+    altered:=witness;altered.Recipient=foreign
+    if _,sig,e:=s.issueProspectiveRingPermitReview(ctx,c,permitKey,ticket,platform.RandomID(),altered,witnessSig);e==nil||len(sig)!=0{t.Fatal("altered witness authorized")}
+    // New policy invalidates previous map and cannot issue a new permit.
+    exec(`UPDATE phara_presence_review_choices SET mode='dnd',version=version+1,availability_revision=availability_revision+1 WHERE account_id=$1`,member)
+    ticket,witness,witnessSig=freshWitness()
+    if _,sig,e:=s.issueProspectiveRingPermitReview(ctx,c,permitKey,ticket,platform.RandomID(),witness,witnessSig);e==nil||len(sig)!=0{t.Fatal("stale policy authorized")}
+    var burned int
+    if e=db.QueryRow(ctx,`SELECT count(*) FROM phara_quiet_prospective_permit_epochs`).Scan(&burned);e!=nil||burned!=1{t.Fatal("exactly one distinct durable burn expected",e)}
+    t.Log("PASS actual signed one-use owner permit, stale policy/forged witness/reused dispatch rejected, durable exact burn")
+
     exec(`UPDATE phara_quiet_prospective_epochs SET retired_at=clock_timestamp() WHERE delivery_epoch=$1`,epoch)
     call(member,session,1,handle,false)
     t.Log("PASS actual owner DB fresh recipient witness; foreign, stale, unknown, expired, revoked and retired rejected; real pinned mutual TLS, wrong peer/server/signature rejected")
