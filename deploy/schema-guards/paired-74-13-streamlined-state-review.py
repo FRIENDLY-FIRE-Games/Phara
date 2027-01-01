@@ -18,7 +18,7 @@ def pins(v,names):return type(v)is dict and set(v)==set(names) and all(valid(x) 
 def swap_plan(v):
  need(type(v)is dict and v.get('mode') in ('none','temporary-exact-file'),'swap-plan')
  if v['mode']=='none':need(set(v)=={'mode'},'swap-none-shape');return
- need(set(v)=={'mode','path','bytes','usedBytes','priority','availableMemoryBytes','resourceProjectionSHA256'} and v['path']=='/swap.img' and type(v['bytes'])is int and v['bytes']>0 and type(v['usedBytes'])is int and 0<=v['usedBytes']<=v['bytes'] and type(v['priority'])is int and type(v['availableMemoryBytes'])is int and v['availableMemoryBytes']>v['usedBytes'] and valid(v['resourceProjectionSHA256']),'swap-exact-projection')
+ need(set(v)=={'mode','path','bytes','usedBytes','priority','availableMemoryBytes','resourceProjectionSHA256'} and v['path']=='/swap.img' and type(v['bytes'])is int and v['bytes']>0 and type(v['usedBytes'])is int and 0<=v['usedBytes']<=v['bytes'] and type(v['priority'])is int and (v['priority']==-2 or 0<=v['priority']<=32767) and type(v['availableMemoryBytes'])is int and v['availableMemoryBytes']-v['usedBytes']>=3*2**30 and valid(v['resourceProjectionSHA256']),'swap-exact-projection')
 def image_plan(v,plan):
  need(type(v)is dict and set(v)=={'old','target'},'backup-image-sides')
  for w in ('old','target'):
