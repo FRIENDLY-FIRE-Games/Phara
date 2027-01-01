@@ -214,3 +214,76 @@ credentials. Actual current protected adapter implementation, marker conversion,
 artifact/bind mounts, ingress barrier and writer sequencing remain blockers;
 this inert contract must not be substituted for an executor. The currently
 registered 72/11 release remains unchanged pending exact integrated review.
+
+## Concrete production-side bounded adapter (inactive source review)
+
+`deploy/schema-guards/paired-73-13-maintenance-adapter.py` now contains actual
+old-controller preflight (`LivePreflight`), anchored exact stopped-writer and
+old/partial/target catalogue evidence collectors, verified installed old/target
+backup source-stack checks, secure Linux inherited-FD9 file primitive, and the
+concrete combined marker journal. It imports the existing pinned original
+`Host.inspect_current`, artifact `target()` and fixed runner read-only SQL
+helpers for the **old** 72/11 admitted path only. No old controller pin was
+modified or reinterpreted as 73/13. The exact controller inventory manifest
+also binds the deterministic normalized Workspace cluster Compose pair, never
+arbitrary patched Compose. Combined a439d7eb reproduces all 33 earlier schema
+contract source pins.
+
+The proposed ingress boundary is now precise: stop the exact dedicated Phara
+Caddy container **first** (explicit approval for one ingress interruption),
+then exact Messenger, SFU, app and platform under the common marker. Caddy is
+not recreated or reconfigured; exact one-site Caddyfile, read-only bind and no
+other product/DB published ports must pass preflight. Existing voice interruption
+is explicit in the approved digest. The writer barrier and exact stopped IDs,
+old/target durable anchors, network ID and both databases' exact current
+catalogues are read independently. The intended future driver may restart the
+same Caddy only after the new postpoint and target private/runtime readiness.
+This avoids any unreviewed alternate public ingress rewrite.
+
+The journal creates `.schema-maintenance.transition` durably **first**, then
+incompatible, scoped `.presence-private.transition` and `.voice-regular.transition`
+markers, retaining both original canonical enabled records. It binds exact
+staged artifact/target source digests and explicit approval (including Caddy
+and voice interruption). Only after each separately validated receipt can it
+claim one fixed owner migration command; sticky `workspace-sql-dispatched`
+precedes dispatch, exact actual partial 73/11 is independently checked, then
+sticky `messenger-sql-dispatched` precedes the one combined M012+M013 migration.
+No automatic reissue is provided. Old images are not a recovery command. The
+immutable journal compare-and-replace uses secure O_NOFOLLOW/owner/single-link
+mode0600 file checks, fsync of new file and directory. A crash during either
+marker write leaves common+component interlocks; after final conversion common
+is removed **last**, after exact both target records. Target Voice baseline ID
+must come from a fresh actual target baseline, never the old historical ID or
+fabricated active Messenger identity. Source hashes and target fresh signed
+readiness/feature observations must bind both new records.
+
+**Intentional live execution refusal remains:** the current real
+`messenger_compose_setup` and `voice-regular-managed-executor.channel_info_setting`
+refuse active Channel Info while `.schema-maintenance.transition` is present.
+Do not unset or turn off that feature to evade the guard. The independent
+backup-only status/capture driver and target helper installer under this exact
+combined phase still require a separately pinned operational adapter/rehearsal.
+The ordinary target `release-schema-gate`, Presence transition schema and
+Channel Info controller must be promoted/reviewed together, including actual
+fresh baseline/combined startup and ordinary future deploy compatibility.
+Therefore the real `SecureStore.verify_ready_for_drain` and `verify_promoted`
+explicitly refuse in this source; no journal write, stop, migration dispatch,
+public restart or marker clear is admitted in production. Fixture in-memory
+store tests exercise the actual journal and fault paths, not a bypass flag.
+No CLI or deployment workflow was added. This is the concrete bounded adapter
+and controller pin set, not permission to run it.
+
+Local memory-only fault tests:
+
+```
+python3 -B deploy/schema-guards/test-paired-73-13-maintenance-adapter.py
+```
+
+Coverage: unapproved entry, crash before first component marker, exact fixed
+stop order and IDs, prepoint binding, sticky single dispatch and actual partial
+73/11-only evidence shape, rejection of unpromoted target controller, mid-commit
+mixed marker crash retaining all blockers, common marker-last crash, exact
+success only in the synthetic store, foreign health/source refusal. Actual
+Linux secure filesystem and original Host/controller orchestration remain to
+be exercised in a dedicated hosted disposable maintenance integration with the
+new backup-only/promotion path; do not run on the real server yet.
