@@ -234,7 +234,7 @@ func TestChannelInfoMetadataReviewBrowserServer(t *testing.T) {
 			w.WriteHeader(409)
 			return
 		}
-		tag, e := messengerDB.Exec(r.Context(), `DELETE FROM public.messenger_schema_migrations WHERE version=12`)
+		tag, e := messengerDB.Exec(r.Context(), `DELETE FROM public.messenger_schema_migrations WHERE version=13`)
 		if e != nil || tag.RowsAffected() != 1 || store.Ready(r.Context()) == nil {
 			t.Error("exact synthetic schema-off transition failed")
 			w.WriteHeader(500)
@@ -247,7 +247,7 @@ func TestChannelInfoMetadataReviewBrowserServer(t *testing.T) {
 			w.WriteHeader(409)
 			return
 		}
-		tag, e := messengerDB.Exec(r.Context(), `INSERT INTO public.messenger_schema_migrations(version) VALUES(12)`)
+		tag, e := messengerDB.Exec(r.Context(), `INSERT INTO public.messenger_schema_migrations(version) VALUES(13)`)
 		if e != nil || tag.RowsAffected() != 1 || store.Ready(r.Context()) != nil {
 			t.Error("exact synthetic schema-on transition failed")
 			w.WriteHeader(500)

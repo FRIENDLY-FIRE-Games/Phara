@@ -41,23 +41,36 @@ func TestDiscussionReviewFollowReceiptsAndMembershipPostgres(t *testing.T) {
 	db,cleanup:=testfixture.FixedMessenger(t,ctx,admin,cfg,"discussionreview");defer cleanup()
 	store:=Store{DB:db,Scope:platform.RandomID()}
 	// Explicit synthetic migration admission only after FixedMessenger's exact
-	// local loopback cluster, roles and nonce checks. Ordinary registry stays M012.
+	// local loopback cluster, roles and nonce checks. Historical target remains private.
 	t.Setenv("PHARA_MESSENGER_M010_APPROVAL",schema72.MessengerPin)
 	t.Setenv("PHARA_MESSENGER_M011_APPROVAL",schema11.CatalogPin)
 	t.Setenv("PHARA_MESSENGER_M012_APPROVAL",schema73.MessengerPin)
-	if err=store.Migrate(ctx);err!=nil{t.Fatal(err)}
-	if err=store.Ready(ctx);err!=nil{t.Fatal("exact M012 predecessor",err)}
+	if err=store.migrate(ctx,schema73.MessengerVersion);err!=nil{t.Fatal(err)}
+	if err=schema73.CheckMessenger(ctx,db,store.Scope);err!=nil{t.Fatal("exact M012 predecessor",err)}
+	if store.Ready(ctx)==nil{t.Fatal("current readiness admitted M012")}
 	var absent bool
-	if err=db.QueryRow(ctx,`SELECT to_regclass('messenger_discussion_follows') IS NULL AND (SELECT max(version) FROM messenger_schema_migrations)=12`).Scan(&absent);err!=nil||!absent{t.Fatal("ordinary migration added discussions storage",err)}
+	if err=db.QueryRow(ctx,`SELECT to_regclass('messenger_discussion_follows') IS NULL AND (SELECT max(version) FROM messenger_schema_migrations)=12`).Scan(&absent);err!=nil||!absent{t.Fatal("historical migration added discussions storage",err)}
 	if e:=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{return schema13.MigrateTx(ctx,tx,store.Scope,"")});e==nil{t.Fatal("unapproved M013 accepted")}
+	// M013 may not borrow older approvals; the current ordinary registry must
+	// refuse wrong pins and preserve the exact M012 ledger and catalogue.
+	t.Setenv("PHARA_MESSENGER_M012_APPROVAL","")
+	for _,bad:=range []string{"","true",schema73.MessengerPin,schema73.OwnerPin}{
+		t.Setenv("PHARA_MESSENGER_M013_APPROVAL",bad)
+		if store.Migrate(ctx)==nil{t.Fatal("unapproved ordinary M013 admitted")}
+		if e:=schema73.CheckMessenger(ctx,db,store.Scope);e!=nil{t.Fatal("refusal mutated M012",e)}
+	}
+	t.Setenv("PHARA_MESSENGER_M013_APPROVAL",schema13.CatalogPin)
+	if err=store.Migrate(ctx);err!=nil{t.Fatal("actual ordinary 12 -> 13 migration",err)}
+	t.Setenv("PHARA_MESSENGER_M013_APPROVAL","")
+	if err=store.Migrate(ctx);err!=nil{t.Fatal("current idempotent rerun unexpectedly requires approval",err)}
+	if store.discussionsReview{t.Fatal("migration automatically enabled discussions")}
 	var measured schema13.Measurement
 	if err=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{
-		// Exercise the exact measured, unregistered M013 migration function.
-		if e:=schema13.MigrateTx(ctx,tx,store.Scope,schema13.CatalogPin);e!=nil{return e}
 		var e error;measured,e=schema13.MeasureSuccessorTx(ctx,tx,store.Scope);return e
-	});err!=nil{t.Fatal("actual M012 -> M013 review migration",err)}
+	});err!=nil{t.Fatal("actual M013 measurement",err)}
 	t.Logf("MESSENGER_FULL_13=%s PREDECESSOR=%s QUIET=%s",measured.Successor,measured.Predecessor,measured.Quiet)
-	if err=store.Ready(ctx);err==nil{t.Fatal("ordinary M012 admission accepted M013")}
+	if err=store.Ready(ctx);err!=nil{t.Fatal("ordinary M013 readiness refused",err)}
+	if (Store{DB:db,Scope:platform.RandomID()}).Ready(ctx)==nil{t.Fatal("foreign ordinary M013 admitted")}
 	if err=schema73.CheckMessenger(ctx,db,store.Scope);err==nil{t.Fatal("older exact M012 guard accepted M013")}
 	if e:=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{_,e:=schema13.MeasureSuccessorTx(ctx,tx,platform.RandomID());return e});e==nil{t.Fatal("wrong M013 scope accepted")}
 	if err=schema13.Check(ctx,db,store.Scope);err!=nil{t.Fatal("exact reviewed M013 admission",err)}
@@ -70,7 +83,7 @@ func TestDiscussionReviewFollowReceiptsAndMembershipPostgres(t *testing.T) {
 		if _,e=tx.Exec(ctx,bad);e!=nil{tx.Rollback(ctx);t.Fatal("synthetic tamper",e)}
 		got,e:=schema13.MeasureSuccessorTx(ctx,tx,store.Scope)
 		if e==nil&&got.Successor==measured.Successor{tx.Rollback(ctx);t.Fatal("tampered M013 catalogue or ACL kept measured digest")}
-		if schema13.CheckTx(ctx,tx,store.Scope)==nil{tx.Rollback(ctx);t.Fatal("tampered M013 admitted")}
+		if store.ready(ctx,tx)==nil{tx.Rollback(ctx);t.Fatal("tampered M013 admitted")}
 		if e=tx.Rollback(ctx);e!=nil{t.Fatal(e)}
 	}
 	store.discussionsReview=true

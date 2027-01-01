@@ -26,7 +26,7 @@ func TestProspectiveRingAttemptActualPostgres(t *testing.T){
     if e!=nil||cfg.ConnConfig.Host!="/var/run/postgresql"||cfg.ConnConfig.User!="phara_messenger"||cfg.ConnConfig.Database!="messenger"||len(cfg.ConnConfig.Fallbacks)!=0{t.Fatal("not exact fixture connection",e)}
     db,e:=pgxpool.NewWithConfig(ctx,cfg);if e!=nil{t.Fatal(e)};defer db.Close()
     var ready bool
-    if e=db.QueryRow(ctx,`SELECT current_user='phara_messenger' AND current_database()='messenger' AND current_user=session_user AND inet_client_addr() IS NULL AND (SELECT max(version) FROM messenger_schema_migrations)=12 AND to_regclass('public.quiet_writer_synthetic_fixture') IS NOT NULL AND NOT EXISTS(SELECT 1 FROM messenger_quiet_prospective_attempts) AND NOT EXISTS(SELECT 1 FROM messenger_voice_social_preferences)`).Scan(&ready);e!=nil||!ready{t.Fatal("not fresh marked synthetic fixture",e)}
+    if e=db.QueryRow(ctx,`SELECT current_user='phara_messenger' AND current_database()='messenger' AND current_user=session_user AND inet_client_addr() IS NULL AND (SELECT max(version) FROM messenger_schema_migrations)=13 AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')='phara-signed-fence-synthetic-fixture') AND NOT EXISTS(SELECT 1 FROM messenger_quiet_prospective_attempts) AND NOT EXISTS(SELECT 1 FROM messenger_voice_social_preferences)`).Scan(&ready);e!=nil||!ready{t.Fatal("not fresh marked synthetic fixture",e)}
     scope:=os.Getenv("PHARA_QUIET_WRITER_SCOPE");if !platform.ValidID(scope){t.Fatal("fixture scope missing")}
     inc,epoch,instance,event:=platform.RandomID(),platform.RandomID(),platform.RandomID(),platform.RandomID()
     store:=Store{DB:db,Scope:scope}

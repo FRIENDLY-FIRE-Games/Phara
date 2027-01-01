@@ -13,17 +13,25 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/platform"
 	"phara/internal/schema11"
+	"phara/internal/schema13"
 	"phara/internal/schema72"
 	"phara/internal/schema73"
 )
 
-const schemaVersion = schema73.MessengerVersion
+const schemaVersion = schema13.MessengerVersion
 
 //go:embed migrations/010_quiet_authority.sql
 var migration010Quiet string
 
 //go:embed migrations/011_channel_info.sql
 var migration011ChannelInfo string
+
+func requireM013Approval() error {
+	if len(schema13.CatalogPin) != 64 || os.Getenv("PHARA_MESSENGER_M013_APPROVAL") != schema13.CatalogPin {
+		return errors.New("M013 migration requires separately reviewed paired maintenance approval")
+	}
+	return nil
+}
 
 func requireM012Approval() error {
 	if os.Getenv("PHARA_MESSENGER_M012_APPROVAL") != schema73.MessengerPin {
@@ -81,10 +89,10 @@ type Store struct {
 
 func (s Store) Migrate(ctx context.Context) error { return s.migrate(ctx, schemaVersion) }
 
-// Internal historical targets only for exact synthetic regressions of schema10 and schema11.
+// Internal historical targets only for exact synthetic regressions of schema10, schema11 and schema12.
 // No ordinary startup or exported caller can choose an older target.
 func (s Store) migrate(ctx context.Context, target int) error {
-	if target != schema72.MessengerVersion && target != schema11.MessengerVersion && target != schemaVersion {
+	if target != schema72.MessengerVersion && target != schema11.MessengerVersion && target != schema73.MessengerVersion && target != schemaVersion {
 		return errors.New("unsupported private migration target")
 	}
 	if !platform.ValidID(s.Scope) {
@@ -100,6 +108,11 @@ func (s Store) migrate(ctx context.Context, target int) error {
 		}
 		if !exists {
 			if target == schemaVersion {
+				if err := requireM013Approval(); err != nil {
+					return err
+				}
+			}
+			if target >= schema73.MessengerVersion {
 				if err := requireM012Approval(); err != nil {
 					return err
 				}
@@ -130,6 +143,8 @@ func (s Store) migrate(ctx context.Context, target int) error {
 		if version == target {
 			switch target {
 			case schemaVersion:
+				return schema13.CheckTx(ctx, tx, s.Scope)
+			case schema73.MessengerVersion:
 				return schema73.CheckMessengerTx(ctx, tx, s.Scope)
 			case schema11.MessengerVersion:
 				return schema11.CheckTx(ctx, tx, s.Scope)
@@ -138,6 +153,11 @@ func (s Store) migrate(ctx context.Context, target int) error {
 			}
 		}
 		if target == schemaVersion {
+			if err := requireM013Approval(); err != nil {
+				return err
+			}
+		}
+		if target >= schema73.MessengerVersion && version < schema73.MessengerVersion {
 			if err := requireM012Approval(); err != nil {
 				return err
 			}
@@ -147,8 +167,11 @@ func (s Store) migrate(ctx context.Context, target int) error {
 				return err
 			}
 		}
+		if version == schema73.MessengerVersion {
+			return schema13.MigrateTx(ctx, tx, s.Scope, os.Getenv("PHARA_MESSENGER_M013_APPROVAL"))
+		}
 		if version == schema11.MessengerVersion {
-			return schema73.MigrateMessengerTx(ctx, tx, s.Scope, os.Getenv("PHARA_MESSENGER_M012_APPROVAL"))
+			return s.migrateAfter11(ctx, tx, target)
 		}
 		if version < schema72.MessengerVersion {
 			if err := requireM010Approval(); err != nil {
@@ -216,8 +239,20 @@ func (s Store) migrate(ctx context.Context, target int) error {
 		if target == schema11.MessengerVersion {
 			return nil
 		}
-		return schema73.MigrateMessengerTx(ctx, tx, s.Scope, os.Getenv("PHARA_MESSENGER_M012_APPROVAL"))
+		return s.migrateAfter11(ctx, tx, target)
 	})
+}
+
+// Historical fixture targets stop at their own exact catalogue. Only an explicit
+// M013 approval enables admission of the new ledger; no capability is toggled.
+func (s Store) migrateAfter11(ctx context.Context, tx pgx.Tx, target int) error {
+	if err := schema73.MigrateMessengerTx(ctx, tx, s.Scope, os.Getenv("PHARA_MESSENGER_M012_APPROVAL")); err != nil {
+		return err
+	}
+	if target == schema73.MessengerVersion {
+		return nil
+	}
+	return schema13.MigrateTx(ctx, tx, s.Scope, os.Getenv("PHARA_MESSENGER_M013_APPROVAL"))
 }
 
 type queryer interface {
@@ -225,10 +260,10 @@ type queryer interface {
 }
 
 func (s Store) ready(ctx context.Context, tx pgx.Tx) error {
-	return schema73.CheckMessengerTx(ctx, tx, s.Scope)
+	return schema13.CheckTx(ctx, tx, s.Scope)
 }
 func (s Store) Ready(ctx context.Context) error {
-	return schema73.CheckMessenger(ctx, s.DB, s.Scope)
+	return schema13.Check(ctx, s.DB, s.Scope)
 }
 
 type Receipt struct {

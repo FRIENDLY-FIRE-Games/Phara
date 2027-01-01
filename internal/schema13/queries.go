@@ -1,7 +1,5 @@
-// Package schema13 is a review-only exact Messenger M013 admission candidate.
-// Ordinary startup, schemaVersion, registry, deploy and capabilities are NOT
-// switched by this package. The pin must be measured from an isolated actual PG
-// successor before any separately reviewed migration is possible.
+// Package schema13 defines exact Messenger M013 admission.
+// The measured catalogue pin is necessary but does not enable any capability.
 package schema13
 
 import (
@@ -19,7 +17,7 @@ import (
 const MessengerVersion = 13
 // Independently measured in a disposable PostgreSQL 17.12 loopback cluster:
 // exact M012 predecessor and historical quiet pins reproduced before M013;
-// successor digest/ACL and rollback confirmed. No registry/activation switch.
+// successor digest/ACL and rollback confirmed.
 const CatalogPin = "247bf7cf436f70b45f22f029f5a27ae59af1c4e3c0222213aefc6070ada714dd"
 
 //go:embed sql/*.query sql/*.sql
@@ -78,8 +76,8 @@ func Check(ctx context.Context,db beginner,expected string)error{
 	return pgx.BeginTxFunc(ctx,db,pgx.TxOptions{AccessMode:pgx.ReadOnly,IsoLevel:pgx.RepeatableRead},func(tx pgx.Tx)error{return CheckTx(ctx,tx,expected)})
 }
 
-// MigrateTx remains unregistered; refuses missing/wrong measured approval.
-// Future ordinary callers must separately bind protected paired
+// MigrateTx refuses missing/wrong measured approval.
+// Ordinary callers must separately bind protected paired
 // maintenance/backup-restore proof; pin alone never authorizes activation.
 func MigrateTx(ctx context.Context,tx pgx.Tx,expected,approval string)error{
 	if tx==nil||!validPin(CatalogPin)||approval!=CatalogPin{return fmt.Errorf("M013 requires independently measured pin and separately reviewed maintenance approval")}
