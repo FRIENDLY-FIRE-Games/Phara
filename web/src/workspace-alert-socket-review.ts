@@ -60,7 +60,7 @@ export function mountWorkspaceAlertSocketReview(o:SocketOptions){
   if(!receiver){
    if(!exact(v,["type","proof","signature"])||v.type!=="workspace.alert.admitted.v1")throw Error("admission");
    const p=await signed(v,"phara-workspace-alert-socket-admission-v1\0");
-   if(!current()||!exact(p,["SocketID","Challenge","Receiver","ExpiresAt"])||p.SocketID!==challenge.socketId||p.Challenge!==challenge.challenge||!pos(p.ExpiresAt)||p.ExpiresAt>challenge.expiresAt||p.ExpiresAt<=Date.now()||!object(p.Receiver))throw Error("admission");
+   if(!current()||!exact(p,["SocketID","Challenge","Receiver","ExpiresAt"])||p.SocketID!==challenge.socketId||p.Challenge!==challenge.challenge||!pos(p.ExpiresAt)||challenge.expiresAt<=Date.now()||p.ExpiresAt>Date.now()+15000||p.ExpiresAt<=Date.now()||!object(p.Receiver))throw Error("admission");
    const r=p.Receiver;
    if(!exact(r,["Scope","Incarnation","DeliveryEpoch","Recipient","SessionID","SessionEpoch","LeaseID","ConnectionID","ExpiresAt"])||r.Scope!==o.scope||r.Recipient!==o.accountId||![r.Incarnation,r.DeliveryEpoch,r.SessionID,r.LeaseID,r.ConnectionID].every(uuid)||r.Incarnation===r.DeliveryEpoch||!pos(r.SessionEpoch)||!pos(r.ExpiresAt)||r.ExpiresAt<p.ExpiresAt)throw Error("receiver");
    receiver=r as unknown as WorkspaceAlertReceiver;admissionExpiry=p.ExpiresAt;

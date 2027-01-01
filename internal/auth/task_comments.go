@@ -125,7 +125,8 @@ func (s *Service) taskComments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	ctx, alertSources := collectWorkspaceAlertSourcesReview(ctx, write && s.workspaceAlertReviewEvents != nil)
+	alertBroker := s.workspaceAlertReviewBroker
+	ctx, alertSources := collectWorkspaceAlertSourcesReview(ctx, write && alertBroker != nil)
 	var page taskCommentPage
 	var comment taskComment
 	err := pgx.BeginTxFunc(ctx, s.db, options, func(tx pgx.Tx) error {
@@ -158,7 +159,7 @@ func (s *Service) taskComments(w http.ResponseWriter, r *http.Request) {
 		comment, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[taskComment])
 		return err
 	})
-	publishWorkspaceAlertSourcesReview(err, alertSources, s.workspaceAlertReviewEvents)
+	publishWorkspaceAlertSourcesToBrokerReview(err, alertSources, alertBroker)
 	switch {
 	case errors.Is(err, errCommentMentionsConflict):
 		respond(w, http.StatusConflict, map[string]string{"error": "comment-mentions-conflict"})

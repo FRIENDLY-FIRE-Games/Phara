@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -21,7 +22,8 @@ import (
 
 const workspaceAlertAdmissionDomainReview = "phara-workspace-alert-socket-admission-v1\x00"
 const workspaceAlertAttemptDomainReview = "phara-workspace-alert-socket-attempt-v1\x00"
-const workspaceAlertSocketTTLReview = 2*time.Second
+const workspaceAlertSocketTTLReview = 2*time.Second // challenge/echo/signing deadline
+const workspaceAlertAdmittedTTLReview = 15*time.Second // one foreground admitted slot
 
 type workspaceAlertSocketChallengeReview struct{
 	Type string `json:"type"`
@@ -97,15 +99,15 @@ func workspaceAlertSocketChallengeStartReview(conn *websocket.Conn,deadline time
 
 // The signed frame binds the immutable permit bytes and actual receiver proof
 // to this socket's independent server challenge and fresh one-use nonce.
-func workspaceAlertSocketAttemptFrameReview(key ed25519.PrivateKey,c workspaceAlertSocketChallengeReview,r quietdelivery.ProspectiveInAppReceiver,env workspaceAlertReviewEnvelope)(workspaceAlertSocketAttemptReview,workspaceAlertSocketAttemptProofReview,error){
+func workspaceAlertSocketAttemptFrameReview(key ed25519.PrivateKey,c workspaceAlertSocketChallengeReview,r quietdelivery.ProspectiveInAppReceiver,admittedUntil int64,env workspaceAlertReviewEnvelope)(workspaceAlertSocketAttemptReview,workspaceAlertSocketAttemptProofReview,error){
 	var p quietdelivery.ProspectiveInAppPermit
 	var zero workspaceAlertSocketAttemptReview;var z workspaceAlertSocketAttemptProofReview
-	if len(key)!=ed25519.PrivateKeySize||!platform.ValidID(c.SocketID)||!platform.ValidID(c.Challenge)||c.SocketID==c.Challenge||c.ExpiresAt<=time.Now().UnixMilli(){return zero,z,errProspectivePolicy}
+	if len(key)!=ed25519.PrivateKeySize||!platform.ValidID(c.SocketID)||!platform.ValidID(c.Challenge)||c.SocketID==c.Challenge||admittedUntil<=time.Now().UnixMilli()||admittedUntil>r.ExpiresAt{return zero,z,errProspectivePolicy}
 	raw,e:=base64.StdEncoding.Strict().DecodeString(env.Permit)
 	if e!=nil||base64.StdEncoding.EncodeToString(raw)!=env.Permit||!bytes.HasPrefix(raw,[]byte("phara-prospective-workspace-in-app-permit-v1\x00"))||!platform.DecodeStrictJSON(bytes.TrimPrefix(raw,[]byte("phara-prospective-workspace-in-app-permit-v1\x00")),&p){return zero,z,errProspectivePolicy}
 	canonical,e:=quietdelivery.ProspectiveInAppPermitBytes(p)
 	sig,se:=base64.StdEncoding.Strict().DecodeString(env.Signature)
-	if e!=nil||se!=nil||!bytes.Equal(raw,canonical)||!quietdelivery.VerifyProspectiveInAppPermit(key.Public().(ed25519.PublicKey),time.Now(),p,sig,p.Event,r)||p.ExpiresAt>c.ExpiresAt{return zero,z,errProspectivePolicy}
+	if e!=nil||se!=nil||!bytes.Equal(raw,canonical)||!quietdelivery.VerifyProspectiveInAppPermit(key.Public().(ed25519.PublicKey),time.Now(),p,sig,p.Event,r)||p.ExpiresAt>admittedUntil{return zero,z,errProspectivePolicy}
 	d:=sha256.Sum256(raw)
 	proof:=workspaceAlertSocketAttemptProofReview{SocketID:c.SocketID,Challenge:c.Challenge,Nonce:platform.RandomID(),DispatchID:p.DispatchID,PermitDigest:hex.EncodeToString(d[:]),ReceiverDigest:p.ReceiverDigest,ExpiresAt:p.ExpiresAt}
 	body,signature,e:=workspaceAlertSignedReview(key,workspaceAlertAttemptDomainReview,proof)
@@ -132,44 +134,61 @@ func(p *workspaceAlertPendingReview) receive(conn *websocket.Conn)(workspaceAler
 	return ack,nil
 }
 
-// Private composition dependency: a single account-bound post-commit source
-// selector. Must honor ctx and never accept source references from the socket.
-// The factory is deliberately never registered in ordinary startup.
-type workspaceAlertSocketSourceReview func(context.Context,int64)(workspaceAlertSourceReview,error)
-func(s *Service) workspaceAlertSocketHandlerReview(c prospectiveWorkspaceAlertConfig,next workspaceAlertSocketSourceReview,verified func(workspaceAlertSocketAckReview))http.Handler{
+// Private one-shot broker composition. The factory is deliberately never
+// registered in ordinary startup. Slot is reserved before upgrading and
+// armed only after independently authenticated admission.
+func(s *Service) workspaceAlertSocketHandlerReview(c prospectiveWorkspaceAlertConfig,broker *workspaceAlertBrokerReview,verified func(workspaceAlertSocketAckReview))http.Handler{
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
-		if s==nil||s.db==nil||!c.valid()||next==nil||r.Method!=http.MethodGet||r.URL.RawQuery!=""||r.URL.ForceQuery||len(r.Header.Values("Origin"))!=1||r.Header.Get("Origin")!=s.origin{
+		if s==nil||s.db==nil||!c.valid()||broker==nil||broker!=s.workspaceAlertReviewBroker||r.Method!=http.MethodGet||r.URL.RawQuery!=""||r.URL.ForceQuery||len(r.Header.Values("Origin"))!=1||r.Header.Get("Origin")!=s.origin{
 			http.Error(w,"unavailable",http.StatusForbidden);return
 		}
 		account,ok:=s.requireAccount(w,r);if !ok{return}
+		slot:=broker.reserve(account.ID);if slot==nil{http.Error(w,"unavailable",http.StatusTooManyRequests);return};defer broker.release(slot)
 		token:=s.cookieToken(r,"phara_session");if token==""{return}
 		upgrader:=websocket.Upgrader{HandshakeTimeout:time.Second,ReadBufferSize:2048,WriteBufferSize:4096,EnableCompression:false,CheckOrigin:func(req *http.Request)bool{return len(req.Header.Values("Origin"))==1&&req.Header.Get("Origin")==s.origin}}
 		conn,e:=upgrader.Upgrade(w,r,nil);if e!=nil{return};defer conn.Close();conn.SetReadLimit(4096)
-		ctx,cancel:=context.WithTimeout(r.Context(),workspaceAlertSocketTTLReview);defer cancel()
+		ctx,cancel:=context.WithTimeout(r.Context(),workspaceAlertAdmittedTTLReview);defer cancel()
+		stopSlot:=context.AfterFunc(slot.ctx,cancel);defer stopSlot()
 		deadline,_:=ctx.Deadline()
-		challenge,echo,e:=workspaceAlertSocketChallengeStartReview(conn,deadline,c.Fence.Seed.Binding.Scope,account.ID);if e!=nil{return}
-		admission,e:=s.admitWorkspaceAlertConnectionReview(ctx,c,account.ID,hashToken(token),hashToken(echo.Handle));if e!=nil{return}
+		handshake,stopHandshake:=context.WithTimeout(ctx,workspaceAlertSocketTTLReview);defer stopHandshake()
+		challengeDeadline,_:=handshake.Deadline()
+		challenge,echo,e:=workspaceAlertSocketChallengeStartReview(conn,challengeDeadline,c.Fence.Seed.Binding.Scope,account.ID);if e!=nil{return}
+		admission,e:=s.admitWorkspaceAlertConnectionReview(handshake,c,account.ID,hashToken(token),hashToken(echo.Handle));if e!=nil{return}
 		if admission.Receiver.Scope!=echo.Scope||admission.Receiver.Recipient!=echo.Account{return}
 		until:=minTimeProspective(deadline,time.UnixMilli(admission.Receiver.ExpiresAt))
 		proof:=workspaceAlertSocketAdmissionProofReview{SocketID:challenge.SocketID,Challenge:challenge.Challenge,Receiver:admission.Receiver,ExpiresAt:until.UnixMilli()}
 		body,sig,e:=workspaceAlertSignedReview(c.AlertKey,workspaceAlertAdmissionDomainReview,proof);if e!=nil{return}
-		if e=workspaceAlertSocketWriteReview(conn,until,workspaceAlertSignedFrameReview{Type:"workspace.alert.admitted.v1",Proof:body,Signature:sig});e!=nil{return}
-		// One exact actual post-commit event. No inbound source ID or account selection.
-		event,e:=next(ctx,account.ID);if e!=nil||event.AccountID!=account.ID{return}
+		if e=workspaceAlertSocketWriteReview(conn,minTimeProspective(until,challengeDeadline),workspaceAlertSignedFrameReview{Type:"workspace.alert.admitted.v1",Proof:body,Signature:sig});e!=nil{return}
+		// Only events produced after this actual admission may enter its slot.
+		stopHandshake()
+		if !broker.arm(slot,admission.Receiver,proof.ExpiresAt){return}
+		// One reader owns the connection after admission. Early input/close
+		// cancels the idle broker slot; any actual ACK has one bounded mailbox.
+		var writeArmed atomic.Bool
+		acks:=make(chan workspaceAlertSocketAckReview,1)
+		go func(){
+			var a workspaceAlertSocketAckReview
+			if workspaceAlertSocketReadReview(conn,until,&a)!=nil||!writeArmed.Load(){cancel();return}
+			acks<-a
+		}()
+		event,e:=broker.take(ctx,slot);if e!=nil||event.AccountID!=account.ID{return}
 		var pending *workspaceAlertPendingReview
 		e=s.dispatchWorkspaceCommentAlertReview(ctx,c,admission,event,func(writeCtx context.Context,env workspaceAlertReviewEnvelope)error{
-			frame,p,e:=workspaceAlertSocketAttemptFrameReview(c.AlertKey,challenge,admission.Receiver,env);if e!=nil||pending!=nil||p.ExpiresAt>proof.ExpiresAt{return errProspectivePolicy}
+			frame,p,e:=workspaceAlertSocketAttemptFrameReview(c.AlertKey,challenge,admission.Receiver,proof.ExpiresAt,env);if e!=nil||pending!=nil||p.ExpiresAt>proof.ExpiresAt{return errProspectivePolicy}
 			// Burn one pending attempt before write; uncertain writes do not retry.
 			pending=&workspaceAlertPendingReview{Proof:p,ConnectionID:admission.Receiver.ConnectionID}
 			d,ok:=writeCtx.Deadline();if !ok{return errProspectivePolicy}
+			writeArmed.Store(true)
 			return workspaceAlertSocketWriteReview(conn,d,frame)
 		})
 		if e!=nil||pending==nil{return}
-		ack,e:=pending.receive(conn);if e!=nil{return}
+		ackCtx,stop:=context.WithDeadline(ctx,time.UnixMilli(pending.Proof.ExpiresAt));defer stop()
+		var ack workspaceAlertSocketAckReview
+		select{case <-ackCtx.Done():return;case ack=<-acks:}
+		if ackCtx.Err()!=nil||!pending.consume(time.Now(),ack){return}
 		// ACK is a transient same-socket assertion only. If cookie/lease/epoch
 		// ceased to be current before acceptance, discard it. Never fabricate
 		// durable confirmation or label the reservation as delivered.
-		ackCtx,stop:=context.WithDeadline(ctx,time.UnixMilli(pending.Proof.ExpiresAt));defer stop()
 		current,e:=s.admitWorkspaceAlertConnectionReview(ackCtx,c,account.ID,admission.sessionHash[:],admission.connectionHash[:])
 		if e!=nil||current.Receiver!=admission.Receiver||ackCtx.Err()!=nil{return}
 		if verified!=nil{verified(ack)}

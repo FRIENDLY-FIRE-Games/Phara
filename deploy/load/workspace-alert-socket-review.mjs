@@ -21,7 +21,7 @@ function signed(domain,value,type){
 let browser;
 try{
  browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
- for(const mode of ["success","wrong-challenge","wrong-binding","bad-signature","hidden","foreign-admission"]){
+ for(const mode of ["success","late-valid","wrong-challenge","wrong-binding","bad-signature","hidden","foreign-admission"]){
   const page=await browser.newPage();const acks=[];let echoSeen=false,expected;
   await page.routeWebSocket("**/review",ws=>{
    const socketId=randomUUID(),challenge=randomUUID(),expiresAt=Date.now()+1900;
@@ -30,18 +30,20 @@ try{
     if(v.type==="workspace.alert.echo.v1"){
      assert.deepEqual(v,{type:"workspace.alert.echo.v1",socketId,challenge,scope,accountId,handle});echoSeen=true;
      const r={Scope:mode==="foreign-admission"?randomUUID():scope,Incarnation:randomUUID(),DeliveryEpoch:randomUUID(),Recipient:accountId,SessionID:randomUUID(),SessionEpoch:2,LeaseID:randomUUID(),ConnectionID:randomUUID(),ExpiresAt:Date.now()+5000};
-     ws.send(JSON.stringify(signed("phara-workspace-alert-socket-admission-v1",{SocketID:socketId,Challenge:challenge,Receiver:r,ExpiresAt:expiresAt},"workspace.alert.admitted.v1")));
-     const now=Date.now(),Event={Scope:scope,Recipient:accountId,Source:"task",NotificationID:4,CreatedAtMicros:now*1000};
+     const admittedExpiry=mode==="late-valid"?Date.now()+4500:expiresAt;
+     ws.send(JSON.stringify(signed("phara-workspace-alert-socket-admission-v1",{SocketID:socketId,Challenge:challenge,Receiver:r,ExpiresAt:admittedExpiry},"workspace.alert.admitted.v1")));
+     const deliver=()=>{const now=Date.now(),Event={Scope:scope,Recipient:accountId,Source:"task",NotificationID:4,CreatedAtMicros:now*1000};
      const rawId=createHash("sha256").update("phara-prospective-workspace-alert-dispatch-v1\0"+JSON.stringify({Scope:scope,Recipient:accountId,Source:"task",NotificationID:4})).digest();
      rawId[6]=(rawId[6]&15)|128;rawId[8]=(rawId[8]&63)|128;const h=rawId.subarray(0,16).toString("hex"),DispatchID=[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join("-");
-     const ReceiverDigest=hash("phara-prospective-workspace-alert-receiver-v1\0"+JSON.stringify(r)),d="a".repeat(64),until=Math.min(now+1000,expiresAt);
+     const ReceiverDigest=hash("phara-prospective-workspace-alert-receiver-v1\0"+JSON.stringify(r)),d="a".repeat(64),until=Math.min(now+1000,admittedExpiry);
      const permit={Event,DispatchID,Incarnation:r.Incarnation,DeliveryEpoch:r.DeliveryEpoch,SessionID:r.SessionID,SessionEpoch:r.SessionEpoch,ReceiverDigest,GlobalDigest:d,RecipientDigest:d,GlobalGeneration:1,RecipientGeneration:1,ObservedAt:now,ExpiresAt:until};
      const p=Buffer.from("phara-prospective-workspace-in-app-permit-v1\0"+JSON.stringify(permit)),PermitDigest=hash(p),Nonce=randomUUID();
      const attempt=signed("phara-workspace-alert-socket-attempt-v1",{SocketID:socketId,Challenge:mode==="wrong-challenge"?randomUUID():challenge,Nonce,DispatchID,PermitDigest:mode==="wrong-binding"?d:PermitDigest,ReceiverDigest,ExpiresAt:until},"workspace.alert.attempt.v1");
      if(mode==="bad-signature"){let bs=Buffer.from(attempt.signature,"base64");bs[0]^=1;attempt.signature=bs.toString("base64");}
      const frame={...attempt,envelope:{permit:p.toString("base64"),signature:sign(null,p,key.privateKey).toString("base64")}};
      expected={type:"workspace.alert.dom-inserted.v1",socketId,challenge,nonce:Nonce,dispatchId:DispatchID,permitDigest:PermitDigest,connectionId:r.ConnectionID};
-     ws.send(JSON.stringify(frame));
+     ws.send(JSON.stringify(frame));};
+     if(mode==="late-valid")setTimeout(deliver,2200);else deliver();
     }else{acks.push(v);ws.close();}
    });
    ws.send(JSON.stringify({type:"workspace.alert.challenge.v1",socketId,challenge,expiresAt}));
@@ -59,7 +61,7 @@ try{
   },{pub,scope,accountId,handle,mode});
   await page.waitForFunction(()=>window.testClosed,{timeout:4000});
   assert.equal(echoSeen,true,mode);
-  if(mode==="success"){
+  if(mode==="success"||mode==="late-valid"){
    assert.deepEqual(acks,[expected]);assert.equal(await page.locator("#host").innerText(),"Новое уведомление в задачах");
    await page.evaluate(()=>window.testAbort.abort());assert.equal(await page.locator("#host").innerText(),"");
   }else{assert.deepEqual(acks,[],mode);assert.equal(await page.locator("#host").innerText(),"",mode);}

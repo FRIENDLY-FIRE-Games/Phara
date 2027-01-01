@@ -58,8 +58,8 @@ type Service struct {
 	presenceIncarnation     string
 	presenceDirectPeerUntil atomic.Int64
 	presenceMembersPeerUntil atomic.Int64
-	// Review-only optional channel, nil in all ordinary constructors/startup.
-	workspaceAlertReviewEvents chan<- workspaceAlertSourceReview
+	// Review-only optional broker, nil in all ordinary constructors/startup.
+	workspaceAlertReviewBroker *workspaceAlertBrokerReview
 }
 
 // DisableTasks closes task entry points. Call before registering HTTP handlers.
