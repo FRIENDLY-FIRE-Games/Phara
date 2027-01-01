@@ -207,7 +207,7 @@ def migration_commands(stage,release,record,manifest):
     return {'env':{'PHARA_IMAGE':'phara:'+release},'commands':(base+('-e','PHARA_WORKSPACE_M073_APPROVAL='+steps[0]['approval'],'migrate'),base+('-e','PHARA_MESSENGER_M012_APPROVAL='+steps[1]['approval'],'-e','PHARA_MESSENGER_M013_APPROVAL='+steps[2]['approval'],'messenger-migrate'))}
 
 CONTROLLER_SHA='15612120b827f8cc47afd7b340e87f9e3eba1257b4875b2fb971b5b70bd930a9'
-BACKUP_ONLY_MODULE_SHA='df1638b6bddc67972e3869aa28396ce65c9a95b277d94359f95f259d626ae178'
+BACKUP_ONLY_MODULE_SHA='5cdbe1806ae48feed0b2b4edcfe24944b0b25f6bc28ef3450881013f3fbfaacf'
 PROMOTION_MODULE_SHA='7100bb310386b6332b4663a577c4f0255bdff2c9c0d5b6609e2b465b55f4169a'
 # Exact grouped 5783b37f target, distinct from immutable installed predecessor.
 DISCUSSIONS_ENV='PHARA_MESSENGER_DISCUSSIONS_ENABLED'
