@@ -64,18 +64,24 @@ func prospectivePolicyDigest(domain string, value any)([32]byte,error){
     return sha256.Sum256(append([]byte(domain+"\x00"),data...)),nil
 }
 
+func lockProspectiveEpochActual(ctx context.Context,tx pgx.Tx,scope,inc,epoch string)error{
+    if tx==nil||!platform.ValidID(scope)||!platform.ValidID(inc)||!platform.ValidID(epoch)||epoch==inc{return errProspectivePolicy}
+    var ledgerOK bool
+    if e:=tx.QueryRow(ctx,`SELECT current_database()='phara' AND current_user='phara' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND oid<>10 AND rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) AND NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE member=current_user::regrole OR roleid=current_user::regrole) AND (SELECT array_agg(version ORDER BY version) FROM public.phara_schema_migrations)=ARRAY(SELECT generate_series(1,73))`).Scan(&ledgerOK);e!=nil||!ledgerOK{return errProspectivePolicy}
+    var actualScope,actualInc,actualEpoch string
+    if e:=tx.QueryRow(ctx,`SELECT p.server_scope::text,e.incarnation::text FROM phara_platform_config p CROSS JOIN phara_presence_review_epoch e WHERE p.singleton AND e.singleton AND e.phase='open' FOR SHARE OF p,e`).Scan(&actualScope,&actualInc);e!=nil||actualScope!=scope||actualInc!=inc{return errProspectivePolicy}
+    if e:=tx.QueryRow(ctx,`SELECT delivery_epoch::text FROM public.phara_quiet_prospective_epochs WHERE server_scope=$1::uuid AND presence_incarnation=$2::uuid AND delivery_epoch=$3::uuid AND committed_at IS NOT NULL AND writer_receipt_sha256 IS NOT NULL AND retired_at IS NULL FOR SHARE`,scope,inc,epoch).Scan(&actualEpoch);e!=nil||actualEpoch!=epoch{return errProspectivePolicy}
+    return nil
+}
+
 // Actual immutable account choice and personal/global schedules are locked
 // before the current projections; callers must preserve this lock order.
 // Inheritance is explicit: mandatory global wins; otherwise a personal
 // override (including disabled) wins; otherwise global is inherited.
 func lockProspectivePolicyActual(ctx context.Context,tx pgx.Tx,scope,inc,epoch string,recipient int64)(prospectivePolicySnapshot,error){
     var out prospectivePolicySnapshot
-    if tx==nil||!platform.ValidID(scope)||!platform.ValidID(inc)||!platform.ValidID(epoch)||epoch==inc||recipient<=0{return out,errProspectivePolicy}
-    var ledgerOK bool
-    if e:=tx.QueryRow(ctx,`SELECT current_database()='phara' AND current_user='phara' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND oid<>10 AND rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) AND NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE member=current_user::regrole OR roleid=current_user::regrole) AND (SELECT array_agg(version ORDER BY version) FROM public.phara_schema_migrations)=ARRAY(SELECT generate_series(1,73))`).Scan(&ledgerOK);e!=nil||!ledgerOK{return out,errProspectivePolicy}
-    var actualScope,actualInc,actualEpoch string
-    if e:=tx.QueryRow(ctx,`SELECT p.server_scope::text,e.incarnation::text FROM phara_platform_config p CROSS JOIN phara_presence_review_epoch e WHERE p.singleton AND e.singleton AND e.phase='open' FOR SHARE OF p,e`).Scan(&actualScope,&actualInc);e!=nil||actualScope!=scope||actualInc!=inc{return out,errProspectivePolicy}
-    if e:=tx.QueryRow(ctx,`SELECT delivery_epoch::text FROM public.phara_quiet_prospective_epochs WHERE server_scope=$1::uuid AND presence_incarnation=$2::uuid AND delivery_epoch=$3::uuid AND committed_at IS NOT NULL AND writer_receipt_sha256 IS NOT NULL AND retired_at IS NULL FOR SHARE`,scope,inc,epoch).Scan(&actualEpoch);e!=nil||actualEpoch!=epoch{return out,errProspectivePolicy}
+    if recipient<=0{return out,errProspectivePolicy}
+    if e:=lockProspectiveEpochActual(ctx,tx,scope,inc,epoch);e!=nil{return out,e}
     var account int64
     // Exclusive account lock also serializes creation of a first personal row.
     if e:=tx.QueryRow(ctx,`SELECT a.id FROM phara_accounts a WHERE a.id=$1 AND a.activated_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM phara_service_accounts sa WHERE sa.account_id=a.id) FOR UPDATE OF a`,recipient).Scan(&account);e!=nil||account!=recipient{return out,errProspectivePolicy}

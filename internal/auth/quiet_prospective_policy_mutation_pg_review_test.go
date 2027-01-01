@@ -1,0 +1,144 @@
+package auth
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"phara/internal/platform"
+	"phara/internal/presence"
+	"phara/internal/schema73"
+)
+
+// New independent invocation on a fresh marked actual 73 owner fixture.
+// Do not run with the receiver fixture against the same database.
+func TestProspectivePolicyMutationActualPostgres(t *testing.T) {
+	if os.Getenv("PHARA_QUIET_POLICY_MUTATION_PG_FIXTURE")!="1" {t.Skip("isolated marked hosted fixture only")}
+	if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"{t.Fatal("not hosted fixture")}
+	ctx:=t.Context()
+	cfg,e:=pgxpool.ParseConfig("postgresql://phara@/phara?host=/var/run/postgresql&sslmode=disable")
+	if e!=nil||cfg.ConnConfig.Host!="/var/run/postgresql"||cfg.ConnConfig.Database!="phara"||cfg.ConnConfig.User!="phara"||len(cfg.ConnConfig.Fallbacks)!=0{t.Fatal("fixture config mismatch",e)}
+	db,e:=pgxpool.NewWithConfig(ctx,cfg);if e!=nil{t.Fatal(e)};defer db.Close()
+	var ready bool
+	if e=db.QueryRow(ctx,"SELECT current_user='phara' AND current_database()='phara' AND current_user=session_user AND inet_client_addr() IS NULL AND (SELECT max(version) FROM phara_schema_migrations)=73 AND NOT EXISTS(SELECT 1 FROM phara_accounts) AND NOT EXISTS(SELECT 1 FROM phara_platform_config WHERE capture_enabled) AND to_regclass('public.quiet_owner_synthetic_fixture') IS NOT NULL AND NOT EXISTS(SELECT 1 FROM phara_quiet_prospective_epochs)").Scan(&ready);e!=nil||!ready{t.Fatal("not empty marked synthetic fixture",e)}
+	if e=schema73.CheckOwner(ctx,db);e!=nil{t.Fatal("exact 73 catalogue required",e)}
+	exec:=func(sql string,args ...any){t.Helper();if _,e:=db.Exec(ctx,sql,args...);e!=nil{t.Fatal("fixture operation",e)}}
+	var b prospectiveMutationBinding
+	if e=db.QueryRow(ctx,"SELECT p.server_scope::text,e.incarnation::text FROM phara_platform_config p CROSS JOIN phara_presence_review_epoch e WHERE p.singleton AND e.singleton AND e.phase='open'").Scan(&b.Scope,&b.Incarnation);e!=nil{t.Fatal(e)}
+	b.DeliveryEpoch=platform.RandomID()
+	account:=func(email string,admin bool)(int64,[]byte){
+		t.Helper();var id int64
+		if e:=db.QueryRow(ctx,"INSERT INTO phara_accounts(email,activated_at,is_first_admin) VALUES($1,clock_timestamp(),$2) RETURNING id",email,admin).Scan(&id);e!=nil{t.Fatal(e)}
+		_,hash:=newToken()
+		exec("INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,platform_session_id,platform_session_epoch,mfa_verified) VALUES($1,$2,clock_timestamp()+interval '5 minutes',$3,1,$4)",hash,id,platform.RandomID(),admin)
+		return id,hash
+	}
+	member,memberHash:=account("mutation-member@example.test",false)
+	admin,adminHash:=account("mutation-admin@example.test",true)
+	oldEvent:=platform.RandomID()
+	exec("INSERT INTO phara_draft_quiet_fence_outbox(event_id,server_scope,incarnation,kind,recipient_id,generation,drain_state,drain_terminal_at) VALUES($1,$2,$3,'global',0,123,'unconfirmed',clock_timestamp())",oldEvent,b.Scope,b.Incarnation)
+	// Synthetic admitted epoch and initial projections only in the marker
+	// fixture. The review functions cannot create or approve these rows.
+	exec("INSERT INTO phara_quiet_prospective_epochs(delivery_epoch,server_scope,presence_incarnation,predecessor_event,predecessor_disposition,approval_nonce,actor_id,session_hash,session_epoch,authority_revision,challenge_hash,intent_hash,release_manifest_sha256,prior_writer_closure_sha256,policy_snapshot_sha256,approved_at,expires_at,writer_receipt_sha256,committed_at) VALUES($1,$2,$3,$4,'unconfirmed',$5,$6,$7,1,0,$8,$8,$8,$8,$8,clock_timestamp()-interval '5 seconds',clock_timestamp()+interval '1 minute',$9,clock_timestamp())",b.DeliveryEpoch,b.Scope,b.Incarnation,oldEvent,platform.RandomID(),admin,adminHash,bytes.Repeat([]byte{1},32),bytes.Repeat([]byte{2},32))
+	exec("INSERT INTO phara_presence_review_choices(account_id,mode) VALUES($1,'available')",member)
+	if e=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{
+		p,e:=lockProspectivePolicyActual(ctx,tx,b.Scope,b.Incarnation,b.DeliveryEpoch,member);if e!=nil{return e}
+		_,e=tx.Exec(ctx,"INSERT INTO phara_quiet_prospective_policy_fences(delivery_epoch,recipient_id,generation,policy_binding_sha256,projected_at) VALUES($1,0,1,$2,clock_timestamp()),($1,$3,1,$4,clock_timestamp())",b.DeliveryEpoch,p.GlobalDigest[:],member,p.RecipientDigest[:]);return e
+	});e!=nil{t.Fatal(e)}
+	s:=&Service{db:db}
+	snapshot:=func()prospectivePolicySnapshot{
+		t.Helper();var p prospectivePolicySnapshot
+		if e:=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{var e error;p,e=lockProspectivePolicyCurrent(ctx,tx,b.Scope,b.Incarnation,b.DeliveryEpoch,member);return e});e!=nil{t.Fatal("actual snapshot",e)}
+		return p
+	}
+	expect:=func(p prospectivePolicySnapshot)prospectiveRecipientExpectation{return prospectiveRecipientExpectation{GlobalGeneration:p.GlobalGeneration,RecipientGeneration:p.RecipientGeneration,GlobalVersion:p.Global.Version,PersonalVersion:p.Recipient.PersonalVersion,AvailabilityRevision:p.Recipient.AvailabilityRevision}}
+	checkEvents:=func(want int){
+		t.Helper();var n int;var noReceipt bool
+		if e:=db.QueryRow(ctx,"SELECT count(*),COALESCE(bool_and(writer_receipt_sha256 IS NULL AND received_at IS NULL),true) FROM phara_quiet_prospective_fence_events").Scan(&n,&noReceipt);e!=nil||n!=want||!noReceipt{t.Fatalf("events=%d want=%d receipts absent=%t %v",n,want,noReceipt,e)}
+	}
+	deny:=func(e error){t.Helper();if e==nil{t.Fatal("unexpected mutation success")}}
+	must:=func(e error){t.Helper();if e!=nil{t.Fatal("mutation failed",e)}}
+	allowed:=func(p prospectivePolicySnapshot,want bool){t.Helper();got,e:=p.permitsOptional(p.ObservedAt.Add(500*time.Millisecond));if e!=nil||got!=want{t.Fatalf("policy allowed=%t want=%t %v",got,want,e)}}
+	p:=snapshot();allowed(p,true)
+	stale:=expect(p)
+	must(s.selectProspectiveModeReview(ctx,b,member,memberHash,stale,1,presence.DoNotDisturb))
+	p=snapshot();if p.RecipientGeneration!=2||p.Recipient.AvailabilityRevision!=2||p.Recipient.Mode!="dnd"{t.Fatal("DND projection did not advance")};allowed(p,false);checkEvents(1)
+	deny(s.selectProspectiveModeReview(ctx,b,member,memberHash,stale,1,presence.ManualAway))
+	must(s.selectProspectiveModeReview(ctx,b,member,memberHash,expect(p),2,presence.DoNotDisturb));checkEvents(1)
+	must(s.selectProspectiveModeReview(ctx,b,member,memberHash,expect(p),2,presence.ManualAway))
+	p=snapshot();if p.RecipientGeneration!=3||p.Recipient.AvailabilityRevision!=3||p.Recipient.Mode!="away"{t.Fatal("DND exit projection did not advance")};allowed(p,true);checkEvents(2)
+	must(s.selectProspectiveModeReview(ctx,b,member,memberHash,expect(p),3,presence.Available))
+	p=snapshot();if p.RecipientGeneration!=4||p.Recipient.AvailabilityRevision!=3{t.Fatal("Available/Away binding or availability revision incorrect")};checkEvents(3)
+	// Real global wall-clock quiet schedule, global generation only.
+	now:=time.Now().UTC();minute:=now.Hour()*60+now.Minute()
+	quiet:=prospectiveSchedule{Enabled:true,Zone:"UTC",Start:(minute+1380)%1440,End:(minute+60)%1440}
+	disabled:=prospectiveSchedule{Zone:"UTC"}
+	global:=prospectiveGlobalExpectation{Generation:p.GlobalGeneration,Version:p.Global.Version}
+	deny(s.saveProspectiveGlobalDefaultReview(ctx,b,member,memberHash,global,quiet))
+	must(s.saveProspectiveGlobalDefaultReview(ctx,b,admin,adminHash,global,quiet))
+	p=snapshot();if p.GlobalGeneration!=2||p.RecipientGeneration!=4||p.Global.Version!=2{t.Fatal("global generation not isolated")};allowed(p,false);checkEvents(4)
+	var audited int
+	if e=db.QueryRow(ctx,"SELECT count(*) FROM phara_audit_events WHERE actor_id=$1 AND action='settings.notification-quiet-hours-default' AND outcome='success'",admin).Scan(&audited);e!=nil||audited!=1{t.Fatal("global change audit missing",e)}
+	deny(s.saveProspectiveGlobalDefaultReview(ctx,b,admin,adminHash,global,disabled))
+	deny(s.saveProspectiveRecipientPolicyReview(ctx,b,member,adminHash,expect(p),true,disabled))
+	must(s.saveProspectiveRecipientPolicyReview(ctx,b,member,memberHash,expect(p),true,disabled))
+	p=snapshot();if p.Recipient.PersonalVersion!=1||p.RecipientGeneration!=5||p.GlobalGeneration!=2{t.Fatal("personal projection not isolated")};allowed(p,true);checkEvents(5)
+	// Transaction rollback includes actual policy, generation and event.
+	forced:=errors.New("fixture outer rollback")
+	if e=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{if e:=mutateProspectiveRecipientPolicyTx(ctx,tx,b,member,memberHash,expect(p),false,disabled);e!=nil{return e};return forced});!errors.Is(e,forced){t.Fatal("did not reach outer failure",e)}
+	post:=snapshot();if post.Recipient!=p.Recipient||post.RecipientGeneration!=p.RecipientGeneration||post.RecipientDigest!=p.RecipientDigest{t.Fatal("policy or map escaped rollback")};checkEvents(5)
+	// Existing map or history tamper, missing map, stale/foreign epoch deny;
+	// no new projection or success can be fabricated by these requests.
+	foreign:=b;foreign.DeliveryEpoch=platform.RandomID()
+	deny(s.saveProspectiveRecipientPolicyReview(ctx,foreign,member,memberHash,expect(p),false,disabled))
+	foreign=b;foreign.Scope=platform.RandomID()
+	deny(s.saveProspectiveRecipientPolicyReview(ctx,foreign,member,memberHash,expect(p),false,disabled))
+	exec("UPDATE phara_quiet_prospective_policy_fences SET policy_binding_sha256=decode(repeat('44',32),'hex') WHERE delivery_epoch=$1 AND recipient_id=$2",b.DeliveryEpoch,member)
+	deny(s.saveProspectiveRecipientPolicyReview(ctx,b,member,memberHash,expect(p),false,disabled))
+	exec("UPDATE phara_quiet_prospective_policy_fences SET policy_binding_sha256=$3 WHERE delivery_epoch=$1 AND recipient_id=$2",b.DeliveryEpoch,member,p.RecipientDigest[:])
+	var original []byte
+	if e=db.QueryRow(ctx,"SELECT event_sha256 FROM phara_quiet_prospective_fence_events WHERE delivery_epoch=$1 AND recipient_id=$2 AND generation=$3",b.DeliveryEpoch,member,p.RecipientGeneration).Scan(&original);e!=nil{t.Fatal(e)}
+	exec("UPDATE phara_quiet_prospective_fence_events SET event_sha256=decode(repeat('55',32),'hex') WHERE delivery_epoch=$1 AND recipient_id=$2 AND generation=$3",b.DeliveryEpoch,member,p.RecipientGeneration)
+	deny(s.saveProspectiveRecipientPolicyReview(ctx,b,member,memberHash,expect(p),false,disabled))
+	exec("UPDATE phara_quiet_prospective_fence_events SET event_sha256=$4 WHERE delivery_epoch=$1 AND recipient_id=$2 AND generation=$3",b.DeliveryEpoch,member,p.RecipientGeneration,original)
+	var projectedAt time.Time
+	if e=db.QueryRow(ctx,"SELECT projected_at FROM phara_quiet_prospective_policy_fences WHERE delivery_epoch=$1 AND recipient_id=$2",b.DeliveryEpoch,member).Scan(&projectedAt);e!=nil{t.Fatal(e)}
+	exec("DELETE FROM phara_quiet_prospective_policy_fences WHERE delivery_epoch=$1 AND recipient_id=$2",b.DeliveryEpoch,member)
+	deny(s.saveProspectiveRecipientPolicyReview(ctx,b,member,memberHash,expect(p),false,disabled))
+	exec("INSERT INTO phara_quiet_prospective_policy_fences(delivery_epoch,recipient_id,generation,policy_binding_sha256,projected_at) VALUES($1,$2,$3,$4,$5)",b.DeliveryEpoch,member,p.RecipientGeneration,p.RecipientDigest[:],projectedAt)
+		checkEvents(5)
+	// Two concurrent same-expected writes: account lock and fence CAS allow
+	// exactly one winner, no duplicate generation/event, no unsafe retry.
+	race:=make(chan error,2)
+	w:=expect(p)
+	for i:=0;i<2;i++{go func(){race<-s.saveProspectiveRecipientPolicyReview(ctx,b,member,memberHash,w,false,disabled)}()}
+	aerr,berr:=<-race,<-race
+	if (aerr==nil)==(berr==nil){t.Fatalf("expected exactly one CAS winner: %v / %v",aerr,berr)}
+	p=snapshot();if p.RecipientGeneration!=6||p.Recipient.PersonalVersion!=2||p.Recipient.Overridden{t.Fatal("race generation or policy state")};checkEvents(6)
+	exec("UPDATE phara_quiet_prospective_epochs SET retired_at=clock_timestamp() WHERE delivery_epoch=$1",b.DeliveryEpoch)
+	deny(s.saveProspectiveRecipientPolicyReview(ctx,b,member,memberHash,expect(p),true,disabled))
+	checkEvents(6)
+	t.Log("PASS actual owner policy/mode CAS, distinct monotonic maps, immutable outbox, no receipt, stale/foreign/tampered/missing/retired refusal and atomic rollback")
+}
+
+func TestProspectivePolicyFenceEventDigestBindsExactHistory(t *testing.T) {
+	e:=prospectivePolicyFenceEvent{Scope:platform.RandomID(),Incarnation:platform.RandomID(),DeliveryEpoch:platform.RandomID(),EventID:platform.RandomID(),Recipient:7,Generation:2,PolicyDigest:[32]byte{1},OccurredAt:time.Now().UTC().Truncate(time.Microsecond)}
+	base,err:=prospectiveFenceEventDigest(e);if err!=nil{t.Fatal(err)}
+	for _,change:=range []func(*prospectivePolicyFenceEvent){
+		func(x *prospectivePolicyFenceEvent){x.Scope=platform.RandomID()},
+		func(x *prospectivePolicyFenceEvent){x.Incarnation=platform.RandomID()},
+		func(x *prospectivePolicyFenceEvent){x.DeliveryEpoch=platform.RandomID()},
+		func(x *prospectivePolicyFenceEvent){x.EventID=platform.RandomID()},
+		func(x *prospectivePolicyFenceEvent){x.Recipient++},
+		func(x *prospectivePolicyFenceEvent){x.Generation++},
+		func(x *prospectivePolicyFenceEvent){x.PolicyDigest=[32]byte{2}},
+		func(x *prospectivePolicyFenceEvent){x.OccurredAt=x.OccurredAt.Add(time.Microsecond)},
+	}{
+		x:=e;change(&x);other,err:=prospectiveFenceEventDigest(x);if err!=nil||other==base{t.Fatal("history field not bound",err)}
+	}
+	x:=e;x.Generation=1;if _,err=prospectiveFenceEventDigest(x);err==nil{t.Fatal("initial map fabricated as event")}
+}
