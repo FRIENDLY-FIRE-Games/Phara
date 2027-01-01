@@ -4,7 +4,8 @@
   --ink: #f4f1ed;
   --muted: #aaa5a2;
   --canvas: #17191d;
-  --service-header: #101216;
+  /* Independent chrome surface, deliberately darker and cooler than the sidebar. */
+  --service-header: #070b14;
   --sidebar: #111317;
   --surface: #202328;
   --raised: #2a2e35;
@@ -23,7 +24,7 @@
   --ink: #292621;
   --muted: #625e59;
   --canvas: #f7f6f3;
-  --service-header: #e8e5e0;
+  --service-header: #ddd9d2;
   --sidebar: #eeece8;
   --surface: #fff;
   --raised: #e9e6e1;

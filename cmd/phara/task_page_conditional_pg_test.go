@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,7 +67,7 @@ func TestTaskPageConditionalActualPG(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	app.Register(mux)
-	request := func(actor int, method, path, body, tag string, conditional bool) *httptest.ResponseRecorder {
+	requestWith := func(handler http.Handler, actor int, method, path, body, tag string, conditional bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(ctx, method, origin+path, strings.NewReader(body))
 		r.Header.Set("Origin", origin)
 		r.Header.Set("Content-Type", "application/json")
@@ -78,8 +80,11 @@ func TestTaskPageConditionalActualPG(t *testing.T) {
 			}
 		}
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, r)
+		handler.ServeHTTP(w, r)
 		return w
+	}
+	request := func(actor int, method, path, body, tag string, conditional bool) *httptest.ResponseRecorder {
+		return requestWith(mux, actor, method, path, body, tag, conditional)
 	}
 	exact := func(w *httptest.ResponseRecorder, want int) {
 		t.Helper()
@@ -125,6 +130,75 @@ func TestTaskPageConditionalActualPG(t *testing.T) {
 		t.Fatal("changed page retained old validator")
 	}
 	exact(request(2, http.MethodGet, path, "", fresh, true), 304)
+	// The actual task page is ordered by descending number. Board card metadata
+	// supplements these same IDs; physical row order must never alter its JSON
+	// or strong validator. Exercise independent connections with opposite
+	// PostgreSQL planner settings, not artificial client-side ETags.
+	checkOrder := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		var page struct {
+			Tasks []struct{ ID int64 } `json:"tasks"`
+			Board struct {
+				Cards []struct{ ID int64 } `json:"cards"`
+			} `json:"board"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		var taskIDs, boardIDs []int64
+		for _, row := range page.Tasks {
+			taskIDs = append(taskIDs, row.ID)
+		}
+		for _, row := range page.Board.Cards {
+			boardIDs = append(boardIDs, row.ID)
+		}
+		if len(taskIDs) != 2 || taskIDs[0] <= taskIDs[1] || !slices.Equal(taskIDs, boardIDs) {
+			t.Fatalf("board metadata order %v differs from ordered page %v", boardIDs, taskIDs)
+		}
+	}
+	checkOrder(changed)
+	for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
+		planCfg := db.Config()
+		planCfg.MaxConns = 1
+		planCfg.MinConns = 0
+		planCfg.ConnConfig.RuntimeParams["plan_cache_mode"] = mode
+		planCfg.ConnConfig.RuntimeParams["enable_bitmapscan"] = "off"
+		planCfg.ConnConfig.RuntimeParams["jit"] = "off"
+		if mode == "force_custom_plan" {
+			planCfg.ConnConfig.RuntimeParams["enable_seqscan"] = "on"
+			planCfg.ConnConfig.RuntimeParams["enable_indexscan"] = "off"
+		} else {
+			planCfg.ConnConfig.RuntimeParams["enable_seqscan"] = "off"
+			planCfg.ConnConfig.RuntimeParams["enable_indexscan"] = "on"
+		}
+		planDB, e := pgxpool.NewWithConfig(ctx, planCfg)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer planDB.Close()
+		var actualMode string
+		if e = planDB.QueryRow(ctx, "SHOW plan_cache_mode").Scan(&actualMode); e != nil || actualMode != mode {
+			t.Fatal("wrong isolated plan mode", actualMode, e)
+		}
+		planApp, e := auth.New(planDB, origin, base64.StdEncoding.EncodeToString(make([]byte, 32)))
+		if e != nil {
+			t.Fatal(e)
+		}
+		planMux := http.NewServeMux()
+		planApp.Register(planMux)
+		full := requestWith(planMux, 2, http.MethodGet, path, "", "", true)
+		exact(full, 200)
+		checkOrder(full)
+		if full.Header().Get("ETag") != fresh || full.Body.String() != changed.Body.String() {
+			t.Fatal("unchanged actual page differs by planner mode", mode)
+		}
+		match := requestWith(planMux, 2, http.MethodGet, path, "", fresh, true)
+		exact(match, 304)
+		if match.Body.Len() != 0 || match.Header().Get("ETag") != fresh || match.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("wrong exact planner-independent conditional response", mode)
+		}
+		planDB.Close()
+	}
 	if _, err = db.Exec(ctx, `DELETE FROM phara_team_members WHERE team_id=2 AND account_id=3`); err != nil {
 		t.Fatal(err)
 	}

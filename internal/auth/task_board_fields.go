@@ -201,6 +201,8 @@ func loadBoardCards(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, id
 		}
 	}
 	// Only selected field values are transmitted; no per-card HTTP calls or full histories.
+	// Preserve the already authorized task page order regardless of SQL plan.
+	// Unordered board metadata would change the exact JSON/ETag on a stable page.
 	const selectedWhere = " AND f.id=ANY($3::bigint[])"
 	query := `SELECT t.id,t.version,to_char(t.timeline_start,'YYYY-MM-DD'),CASE WHEN $4 THEN t.description ELSE '' END,
         (SELECT ` + relatedTaskJSON + relatedTaskTables + ` WHERE r.space_id=t.space_id AND r.id=t.parent_id),
@@ -218,7 +220,7 @@ func loadBoardCards(ctx context.Context, tx pgx.Tx, spaceID, accountID int64, id
 		taskChoiceValuesColumnWhere("list", selectedWhere) + taskChoiceValuesColumnWhere("employee", selectedWhere) +
 		`, CASE WHEN $4 THEN COALESCE((SELECT jsonb_agg(jsonb_build_object('start',dm.start_pos,'end',dm.end_pos,'accountId',dm.account_id,'handleSnapshot',dm.handle_snapshot) ORDER BY dm.start_pos) FROM phara_task_description_mentions dm WHERE dm.task_id=t.id AND dm.active),'[]'::jsonb) ELSE '[]'::jsonb END, CASE WHEN $4 THEN t.description_body END` +
 		` FROM phara_tasks t JOIN phara_task_spaces p ON p.space_id=t.space_id JOIN phara_accounts author ON author.id=t.author_id
-        WHERE t.space_id=$1 AND t.id=ANY($2::bigint[])`
+        WHERE t.space_id=$1 AND t.id=ANY($2::bigint[]) ORDER BY array_position($2::bigint[],t.id)`
 	rows, err := tx.Query(ctx, query, spaceID, ids, selected, hasDescription, accountID)
 	if err != nil {
 		return result, err
