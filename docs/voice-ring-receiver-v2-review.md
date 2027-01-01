@@ -37,3 +37,7 @@ regard legacy v1 as current-ready. Gate the actual private provider+receiver
 once in a real isolated dual PG/WS proof, after measured schema and protected
 current setup. Existing scoped DND, messages, unread and ongoing SFU remain
 untouched. No duplicated historical stop ACK test.
+
+## Reconciled current live M072/M011 — owner proof boundary (unregistered)
+
+The shared proof DTO/signing domain now lives in quietdelivery. The proposed owner adapter first validates the purpose-bound TLS1.3 peer SPKI and canonical exact private request, then the current signed Messenger ticket, current committed M073 delivery epoch, account, active web session and exact opaque owner-generated presence handle/lease under DB locks. The proof expiry is bounded by the challenge, owner lease, web session, ticket and two-second proof TTL. No raw handle or ticket is emitted in a proof. Exact ordinary role/ledger checks fail closed at the current M072 schema. No runtime registration or private listener/config key provisioning was added. This is connection witness only, not a notification decision, permit or delivery ACK. Future measured M073 catalogue/ACL, authenticated service request/response transport, live v2 serial reader and proof/ACK gate remain prerequisites. Pure tests target expiry, signature and request binding; they do not prove a running M073 provider.

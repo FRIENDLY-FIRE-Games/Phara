@@ -14,10 +14,11 @@ import (
 	"time"
 
 	"phara/internal/platform"
+	"phara/internal/quietdelivery"
 )
 
-const ringReceiverV2TTL = 2 * time.Second
-const ringReceiverV2ProofDomain = "phara-prospective-ring-receiver-v2\x00"
+const ringReceiverV2TTL = quietdelivery.RingReceiverV2ProofTTL
+const ringReceiverV2ProofDomain = quietdelivery.RingReceiverV2ProofDomain
 
 type ringReceiverV2Frame struct {
 	Type       string `json:"type"`
@@ -34,15 +35,7 @@ type ringReceiverV2Echo struct {
 // Only the private owner may issue this proof after checking the actual
 // authenticated opaque device lease; a client-supplied clientId is not this.
 // This is connection readiness, NOT recipient policy, delivery or app ACK.
-type ringReceiverV2OwnerProof struct {
-	Scope, Incarnation, DeliveryEpoch, Connection, Challenge string
-	Recipient                                                int64
-	SessionID                                                string
-	SessionEpoch                                             int64
-	TicketDigest                                             string
-	DeviceLease                                              string
-	ObservedAt, ExpiresAt                                    int64 // Unix milliseconds; independent 2s proof
-}
+type ringReceiverV2OwnerProof = quietdelivery.RingReceiverV2OwnerProof
 
 type ringReceiverV2Challenge struct {
 	frame                     ringReceiverV2Frame
@@ -82,8 +75,7 @@ func verifyRingReceiverV2OwnerProof(key ed25519.PublicKey, now time.Time, scope,
 	if proof.Scope != scope || proof.Incarnation != inc || proof.DeliveryEpoch != epoch || proof.Connection != challenge.frame.Connection || proof.Challenge != challenge.frame.Challenge || proof.Recipient != cap.Subject || proof.SessionID != cap.SessionID || proof.SessionEpoch != cap.SessionEpoch || proof.TicketDigest != hex.EncodeToString(ticketHash[:]) || !platform.ValidID(proof.DeviceLease) || challenge.echoed.IsZero() || proof.ObservedAt < challenge.echoed.UnixMilli() || proof.ObservedAt > now.UnixMilli() || proof.ExpiresAt <= now.UnixMilli() || proof.ExpiresAt <= proof.ObservedAt || proof.ExpiresAt-proof.ObservedAt > ringReceiverV2TTL.Milliseconds() {
 		return false
 	}
-	body, e := json.Marshal(proof)
-	return e == nil && ed25519.Verify(key, append([]byte(ringReceiverV2ProofDomain), body...), signature)
+	return quietdelivery.VerifyRingReceiverV2Signature(key, proof, signature)
 }
 
 // The current actual ordinary authorization is an independent conjunct, never
