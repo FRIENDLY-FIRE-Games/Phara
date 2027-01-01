@@ -1,3 +1,4 @@
+import {setupMentionReceiverChrome} from "./mention-receiver-chrome.js";
 import {createPresenceChromeReview} from "../presence-chrome-review.js";
 import {createDirectPresenceChromeReview} from "./direct-presence-chrome-review.js";
 import type {OwnPresenceSnapshot} from "../own-presence-menu-review.js";
@@ -79,7 +80,7 @@ const sidebarSearch=$<HTMLInputElement>("messenger-sidebar-search"),sidebarUnrea
 let sidebarFilter:SidebarFilter={query:"",unreadOnly:false};
 const filteredSidebar=()=>sidebarFilterActive(sidebarFilter);
 function resetSidebarFilter(){sidebarFilter={query:"",unreadOnly:false};sidebarSearch.value="";sidebarUnread.setAttribute("aria-pressed","false");sidebarResults.hidden=true;sidebarResults.textContent="";}
-const presenceChrome=createPresenceChromeReview(shell);let currentPresenceReview:unknown;const directPresenceChrome=createDirectPresenceChromeReview((selection,signal)=>api.requestJSON<unknown>(`/channels/${selection.channel}/presence-review`,"GET",undefined,signal));document.addEventListener("visibilitychange",directPresenceChrome.visibility);
+const presenceChrome=createPresenceChromeReview(shell);let currentPresenceReview:unknown;const mentionChrome=setupMentionReceiverChrome(shell,presenceChrome,()=>session?.capabilities.includes("mention-receiver-v2")&&currentPresenceReview&&!shell.hidden?{accountId:session.accountId,serverScope:session.serverScope,epoch}:undefined);const directPresenceChrome=createDirectPresenceChromeReview((selection,signal)=>api.requestJSON<unknown>(`/channels/${selection.channel}/presence-review`,"GET",undefined,signal));document.addEventListener("visibilitychange",directPresenceChrome.visibility);
 const membersPresenceChrome=createMembersPresenceChromeReview($("messenger-participants-list"),$("messenger-participants-search-wrap"),(selection,signal)=>api.requestJSON<unknown>(`/channels/${selection.channel}/members-presence-review`,"GET",undefined,signal));document.addEventListener("visibilitychange",membersPresenceChrome.visibility);
 const channelDialog=$<HTMLDialogElement>("messenger-channel-dialog"), channelForm=$<HTMLFormElement>("messenger-channel-form"), categoryDialog=$<HTMLDialogElement>("messenger-category-dialog"), categoryForm=$<HTMLFormElement>("messenger-category-form"), orderDialog=$<HTMLDialogElement>("messenger-order-dialog"), lookupDialog=$<HTMLDialogElement>("messenger-lookup-dialog");
 let session:Session|undefined,channels:Channel[]=[],prefs:Preferences=emptyPreferences(),selected:string|undefined,editingChannel:Channel|undefined,editingCategory:Category|undefined,emoji="",closeEmoji:(()=>void)|undefined;
@@ -125,7 +126,7 @@ function readMessageURL(){const id=new URLSearchParams(location.search).get("mes
 function writeChannelURL(id?:string){const url=new URL(location.href);url.searchParams.delete("message");if(id)url.searchParams.set("channel",id);else url.searchParams.delete("channel");if(url.href!==location.href)history.replaceState(null,"",url);}
 function resetView(message:string,login=false){
   discussions.close();
-presenceChrome.clear();directPresenceChrome.clear();membersPresenceChrome.clear();currentPresenceReview=undefined;
+mentionChrome.clear();presenceChrome.clear();directPresenceChrome.clear();membersPresenceChrome.clear();currentPresenceReview=undefined;
   navigationDrag.reset();resetSidebarFilter();$("messenger-header-add").hidden=true;
   closeAddMenu();liveSettings.clear();currentSessionSettings.clear();clientUpdates.setAccount();chatPreferences.clear();profileIdentity.clear();profileDetailsScope=undefined;profileDetails.clear();appearanceSettings.clear();nativeTabWidth.clear();motionSettings.clear();contentTextSettings.clear();accentSettings.clear();densitySettings.clear();appearancePortable.clear();shortcutSettings.clear();voicePreferences.clear();inboxPreference.clear();badgePreference.clear();personalCLI.clear();cliApproval.clear();paintAccountPanelDetails("",false);lastText=undefined;disabledVoiceID="";accountEmail="";paintAccountHeader("");$("personal-settings-button").hidden=true;accountMenu.close();$("header-profile").hidden=true;document.documentElement.removeAttribute("data-theme");closeChannelPanel();panelChannel=undefined;knownMembers=undefined;setMobileChannel(false);
   epoch++;voiceSelection++;delete $("messenger-voice-host").dataset.loadingChannel;voice?.clear();$("messenger-voice-host").replaceChildren();$("messenger-voice-host").hidden=true;$("messenger-channel-body").dataset.voice="false";$("messenger-channel-body").dataset.voiceChat="true";$("messenger-voice-chat-toggle").hidden=true;$("messenger-voice-chat-resize").hidden=true;nativeShell.setSignedIn(false);window.clearTimeout(unreadTimer);unreadTimer=0;reportedUnread=undefined;unreadAbort?.abort();unreadAbort=undefined;chat.clear();refreshAbort?.abort();lookupAbort?.abort();api.clear();session=undefined;preferencesFresh=false;paneResize.setScope();panelLayoutReset.clear();navigationCacheSettings.clear();channels=[];prefs=emptyPreferences();selected=undefined;editingChannel=undefined;editingCategory=undefined;closeEmoji?.();closeEmoji=undefined;pending=false;
@@ -154,7 +155,7 @@ function applyAuthorizedNavigation(value:AuthorizedNavigation<Awaited<ReturnType
   if(lookupMode==="members"&&lookupDialog.open&&!channel(memberChannel))lookupDialog.close();
   if(first)setMobileChannel(Boolean(selected)||discussions.active);else if(!selected&&!discussions.active)setMobileChannel(false);
   $("messenger-unavailable").hidden=true;shell.hidden=false;$("messenger-header-add").hidden=false;
-currentPresenceReview=verifiedProfileDetailsScope(platform?.serverScope)===identity.serverScope?platform?.presenceReview:undefined;presenceChrome.sync(currentPresenceReview,{accountId:identity.accountId,epoch,serverScope:identity.serverScope});syncDirectPresence(true);syncMembersPresence();
+currentPresenceReview=verifiedProfileDetailsScope(platform?.serverScope)===identity.serverScope?platform?.presenceReview:undefined;presenceChrome.sync(currentPresenceReview,{accountId:identity.accountId,epoch,serverScope:identity.serverScope});mentionChrome.sync();syncDirectPresence(true);syncMembersPresence();
   if(cliApproval.sync()&&liveSettings.open("security"))requestAnimationFrame(()=>{if(session&&accountEmail&&liveSettings.isOpen()&&!accountPanels.security.hidden)cliApproval.focusIfPending();});
   // Retain already mounted same-context chat/sidebar when authorized data did not change.
   // This is NOT a detached channel/history cache; render/prune still run for membership changes.
@@ -391,7 +392,7 @@ window.setInterval(()=>{if(session&&!document.hidden&&!pending)void refresh();},
 window.addEventListener("online",()=>void refresh());
 window.addEventListener("beforeunload",event=>{if(chat.hasUnsent()||voice?.hasActive()){ event.preventDefault();event.returnValue="";}});
 // No message or channel data is cached across a changed identity or BFCache navigation.
-window.addEventListener("pagehide",e=>{discussions.close();channelFavorite.clear();channelMetadata.clear();channelFiles.clear();presenceChrome.clear(true);directPresenceChrome.clear();membersPresenceChrome.clear();currentPresenceReview=undefined;navigationDrag.reset();profileDetails.clear();voiceSelection++;voice?.clear();if(e.persisted){shell.hidden=true;$("messenger-unavailable").hidden=false;}});
+window.addEventListener("pagehide",e=>{discussions.close();channelFavorite.clear();channelMetadata.clear();channelFiles.clear();mentionChrome.clear();presenceChrome.clear(true);directPresenceChrome.clear();membersPresenceChrome.clear();currentPresenceReview=undefined;navigationDrag.reset();profileDetails.clear();voiceSelection++;voice?.clear();if(e.persisted){shell.hidden=true;$("messenger-unavailable").hidden=false;}});
 window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
 window.addEventListener("popstate",()=>{if(session){const message=readMessageURL();choose(readChannelURL(),false,message);}});
 void refresh();

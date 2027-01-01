@@ -1,3 +1,4 @@
+import {channelMentionReviewLiteral} from "./channel-mention-review-contract.js";
 import type { JSONContent } from "@tiptap/core";
 import { emojiTokens,emojiImage } from "../emoji-picker.js";
 import { openExternalMedia } from "../editor-media.js";
@@ -26,6 +27,7 @@ export function renderMessageBody(body:JSONContent,people:ReadonlyMap<number,Per
       }return result;
     }
     if(node.type==="hardBreak"){const br=document.createElement("br");spans.set(br,{...advance("\n"),atomic:true});return br;}
+    if(node.type==="channelMention"){const value=channelMentionReviewLiteral(node.attrs,scope);if(!value)valid=false;const span=document.createElement("span");span.className="messenger-mention messenger-channel-mention";span.textContent=value??"[Invalid mention]";spans.set(span,{...advance(value??""),atomic:true});return span;}
     if(node.type==="userMention"){
       const person=node.attrs?.serverScope===scope&&sequence(node.attrs?.accountId,1)?people.get(node.attrs.accountId):undefined;const span=document.createElement("span");span.className="messenger-mention person-mention-chip";span.textContent=personName(person);span.title=person?`@${person.handle}`:"Пользователь недоступен";const handle=node.attrs?.handleSnapshot;if(typeof handle!=="string")valid=false;spans.set(span,{...advance("@"+(typeof handle==="string"?handle:"")),atomic:true});return span;
     }

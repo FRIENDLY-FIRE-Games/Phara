@@ -47,13 +47,19 @@ type MentionRef struct {
 	HandleSnapshot string
 	Scope          string
 }
+type ChannelMentionRef struct {
+	Kind  string
+	Scope string
+}
 type MessageBody struct {
-	JSON      json.RawMessage
-	PlainText string
-	Mentions  []MentionRef
-	EmojiIDs  []string
-	root      bodyNode
-	scope     string
+	JSON                 json.RawMessage
+	PlainText            string
+	Mentions             []MentionRef
+	ChannelMentions      []ChannelMentionRef
+	EmojiIDs             []string
+	root                 bodyNode
+	scope                string
+	channelMentionReview bool
 }
 
 func (b MessageBody) RequestHash() [32]byte {
@@ -97,11 +103,21 @@ func validMessageURL(value string) bool {
 	return err == nil && parsed.Hostname() != "" && parsed.User == nil && parsed.Opaque == "" && (parsed.Scheme == "http" || parsed.Scheme == "https")
 }
 func NormalizeMessageBody(raw json.RawMessage, scope string) (MessageBody, error) {
+	return normalizeMessageBody(raw, scope, false)
+}
+
+// normalizeChannelMentionReviewBody is intentionally unregistered. The ordinary
+// send parser above remains OFF until an actual owner/outbox authority exists.
+func normalizeChannelMentionReviewBody(raw json.RawMessage, scope string) (MessageBody, error) {
+	return normalizeMessageBody(raw, scope, true)
+}
+func normalizeMessageBody(raw json.RawMessage, scope string, channelMentionReview bool) (MessageBody, error) {
 	var result MessageBody
 	if !platform.ValidID(scope) || len(raw) == 0 || len(raw) > MaxMessageJSON || !utf8.Valid(raw) || !platform.DecodeStrictJSON(raw, &result.root) || result.root.Type != "doc" {
 		return result, ErrMessageBody
 	}
 	result.scope = scope
+	result.channelMentionReview = channelMentionReview
 	if !result.rebuild() {
 		return MessageBody{}, ErrMessageBody
 	}
@@ -111,10 +127,11 @@ func (b *MessageBody) rebuild() bool {
 	var text strings.Builder
 	blocks, nodes := 0, 0
 	b.Mentions = nil
+	b.ChannelMentions = nil
 	b.EmojiIDs = nil
 	emojiSeen := map[string]bool{}
-	var validate func(*bodyNode, int, bool) bool
-	validate = func(node *bodyNode, depth int, literal bool) bool {
+	var validate func(*bodyNode, int, bool, bool) bool
+	validate = func(node *bodyNode, depth int, literal, specialExcluded bool) bool {
 		nodes++
 		if depth > maxMessageDepth || nodes > maxMessageNodes || !safeText(node.Text) || (node.Type != "text" && node.Text != "") || (node.Type != "text" && node.Type != "hardBreak" && len(node.Marks) > 0) {
 			return false
@@ -180,10 +197,24 @@ func (b *MessageBody) rebuild() bool {
 				return false
 			}
 			b.Mentions = append(b.Mentions, MentionRef{AccountID: id, HandleSnapshot: handle, Scope: scope})
-			if len(b.Mentions) > maxMessageRefs {
+			if len(b.Mentions)+len(b.ChannelMentions) > maxMessageRefs {
 				return false
 			}
 			text.WriteString("@" + handle)
+		case "channelMention":
+			if !b.channelMentionReview || literal || specialExcluded || len(node.Content) != 0 || len(node.Attrs) != 2 {
+				return false
+			}
+			kind, kOK := node.Attrs["kind"].(string)
+			scope, sOK := node.Attrs["serverScope"].(string)
+			if !kOK || !sOK || scope != b.scope || (kind != "all" && kind != "here") {
+				return false
+			}
+			b.ChannelMentions = append(b.ChannelMentions, ChannelMentionRef{Kind: kind, Scope: scope})
+			if len(b.Mentions)+len(b.ChannelMentions) > maxMessageRefs {
+				return false
+			}
+			text.WriteString("@" + kind)
 		case "text", "hardBreak":
 			if len(node.Attrs) != 0 || len(node.Content) != 0 || node.Type == "text" && node.Text == "" {
 				return false
@@ -257,19 +288,19 @@ func (b *MessageBody) rebuild() bool {
 					allowed = child.Type == "paragraph"
 				}
 			case "paragraph":
-				allowed = child.Type == "text" || child.Type == "hardBreak" || child.Type == "userMention"
+				allowed = child.Type == "text" || child.Type == "hardBreak" || child.Type == "userMention" || child.Type == "channelMention" && b.channelMentionReview
 			case "codeBlock":
 				allowed = child.Type == "text" && len(child.Marks) == 0
 			case "bulletList", "orderedList":
 				allowed = child.Type == "listItem"
 			}
-			if !allowed || !validate(child, depth+1, literal) {
+			if !allowed || !validate(child, depth+1, literal, specialExcluded || node.Type == "blockquote") {
 				return false
 			}
 		}
 		return text.Len() <= MaxMessageJSON
 	}
-	if !validate(&b.root, 0, false) {
+	if !validate(&b.root, 0, false, false) {
 		return false
 	}
 	rawText := text.String()

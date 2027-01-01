@@ -130,6 +130,8 @@ func run(ctx context.Context, args []string) error {
 	go hub.Run(ctx, db)
 	server := messenger.Server{Store: store, Identity: identity, Hub: hub, ReceiptKey: messenger.ReceiptKey(secret), PublicOrigin: publicOrigin, Tickets: platform.Verifier{Scope: scope, Audience: "messenger", Keys: ticketKeys, KeyNotAfter: ticketLimits}, Webhooks: platform.WebhookVerifier{Scope: scope, Keys: webhookKeys, KeyNotAfter: webhookLimits}}
 	if err:=configureOrdinaryPresenceDirect(ctx,&server);err!=nil{return err}
+	stopFenceWriter,e:=startOrdinaryQuietFenceWriter(ctx,&server);if e!=nil{return e};defer stopFenceWriter()
+	stopMention,e:=startOrdinaryMentionRuntime(ctx,&server);if e!=nil{return e};defer stopMention()
 	if err := server.ConfigureOrdinaryChannelInfo(ctx, secret, os.Getenv("PHARA_MESSENGER_CHANNEL_INFO_ENABLED")); err != nil { return err }
 	if err := server.ConfigureOrdinaryDiscussions(ctx, os.Getenv("PHARA_MESSENGER_DISCUSSIONS_ENABLED")); err != nil { return err }
 	// Uploads are opt-in only after verified independent DB/probe volume disk
