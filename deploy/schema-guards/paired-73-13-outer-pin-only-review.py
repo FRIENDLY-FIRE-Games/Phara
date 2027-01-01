@@ -4,7 +4,7 @@ reviewed exact proposal JSON digest. Does not install, execute or upload the
 candidate, alter the closed source, or grant production admission.
 """
 import argparse,ast,hashlib,json,pathlib,re,stat,subprocess,sys
-HEX=re.compile('[0-9a-f]{64}');SOURCE_COMMIT='4e0e217cc77272fd60812853dd5f7e80f599eb00a5c9cce947cd1469fca2b7ca';SOURCE_PATH='deploy/schema-guards/paired-73-13-outer-root-review.py';SOURCE_SHA='a2ef8b7efe8f768f7a780ed15fb4f287395dd00602e99c284ce36e2cad1a068a';KEYS={'REVIEWED_ROOT_ACCEPTANCE_SHA256':'outerAcceptanceSHA256','REVIEWED_STAGE_MANIFEST_SHA256':'outerStageManifestSHA256','REVIEWED_ROOT_BUNDLE_SHA256':'outerRootBundleSHA256'}
+HEX=re.compile('[0-9a-f]{64}');SOURCE_COMMIT='062e1f7c09e8c672c19392e8fc1132a0da7615fa40c08b1770de2ec7363956f7';SOURCE_PATH='deploy/schema-guards/paired-73-13-outer-root-review.py';SOURCE_SHA='19ef81416bdcb5aa6c883d225a15d4105f854cfed477291e279b48c7fc960d26';KEYS={'REVIEWED_ROOT_ACCEPTANCE_SHA256':'outerAcceptanceSHA256','REVIEWED_STAGE_MANIFEST_SHA256':'outerStageManifestSHA256','REVIEWED_ROOT_BUNDLE_SHA256':'outerRootBundleSHA256'}
 class Refused(ValueError):pass
 def need(ok,r):
  if not ok:raise Refused(r)
@@ -32,7 +32,7 @@ def pin_only(source,p):
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--proposal',required=True);p.add_argument('--proposal-pins-sha',required=True);a=p.parse_args()
  try:
-  root=pathlib.Path(__file__).resolve().parents[2];q=pathlib.Path(a.proposal).resolve(strict=True);need(q.name=='final-proposal-relocated-NOT-ADMITTED' and q.parent.parent==root/'.maintenance-artifact-quarantine' and re.fullmatch(r'official-[A-Za-z0-9_]+',q.parent.name),'pin-project-local-boundary');proposal=verify_proposal(file(q/'external-pins.proposed.json'),file(q/'acceptance.proposed.json'),file(q/'stage-manifest.proposed.json'),file(q/'root-bundle.proposed.json'),a.proposal_pins_sha);source=subprocess.check_output(['git','-c','safe.directory='+root.as_posix(),'-C',str(root),'show',SOURCE_COMMIT+':'+SOURCE_PATH],stderr=subprocess.DEVNULL,timeout=30);out=pin_only(source,proposal);dest=q/'outer-pin-only.PROPOSED.py'
+  root=pathlib.Path(__file__).resolve().parents[2];q=pathlib.Path(a.proposal).resolve(strict=True);need(q.name=='final-proposal-relocated-NOT-ADMITTED' and q.parent.parent==root/'.maintenance-artifact-quarantine' and re.fullmatch(r'official-[A-Za-z0-9_]+',q.parent.name),'pin-project-local-boundary');proposal=verify_proposal(file(q/'external-pins.proposed.json'),file(q/'acceptance.proposed.json'),file(q/'stage-manifest.proposed.json'),file(q/'root-bundle.proposed.json'),a.proposal_pins_sha);source=subprocess.check_output(['git','-c','safe.directory='+root.as_posix(),'-C',str(root),'show',SOURCE_COMMIT+':'+SOURCE_PATH],stderr=subprocess.DEVNULL,timeout=30);out=pin_only(source,proposal);dest=q/'outer-pin-only.deployenv1.PROPOSED.py'
   with dest.open('xb') as f:f.write(out)
   print(canon({'status':'LOCAL_OUTER_CANDIDATE_NOT_INSTALLED_OR_EXECUTED','sourceCommit':SOURCE_COMMIT,'sourceSHA256':SOURCE_SHA,'candidateSHA256':sha(out),'candidateBytes':len(out),'exactReplacements':3}).decode('ascii'))
  except (Refused,OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError) as e:sys.exit('OUTER_PIN_PROPOSAL_REFUSED '+str(e) if isinstance(e,Refused) else 'OUTER_PIN_PROPOSAL_REFUSED bounded-input-or-state-error')
