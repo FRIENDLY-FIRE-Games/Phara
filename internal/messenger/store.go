@@ -74,8 +74,9 @@ INSERT INTO messenger_schema_migrations(version) VALUES(1);
 `
 
 type Store struct {
-	DB    *pgxpool.Pool
-	Scope string
+	DB                *pgxpool.Pool
+	Scope             string
+	discussionsReview bool
 }
 
 func (s Store) Migrate(ctx context.Context) error { return s.migrate(ctx, schemaVersion) }
