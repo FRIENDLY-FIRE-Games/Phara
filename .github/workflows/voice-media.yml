@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/voice-media.yml'
+      - '.github/workflows/native-platform-release-workflow.yml'
+      - 'clients/release/native-only-admission.cjs'
+      - 'clients/release/native-only-release-review.cjs'
       - 'compose*.yaml'
       - 'deploy/livekit-voice-spike.example.yaml'
       - 'deploy/load/messenger-media-*'

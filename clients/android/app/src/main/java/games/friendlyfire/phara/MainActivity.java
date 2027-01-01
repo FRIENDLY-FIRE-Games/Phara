@@ -167,6 +167,9 @@ public final class MainActivity extends Activity {
         root.addView(tabBar,new LinearLayout.LayoutParams(-1,dp(44)));tabBar.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->{if(l!=oldL||t!=oldT||r!=oldR||b!=oldB)dismissContextPopup(false);if(r-l!=oldR-oldL)layoutTopTabs();});
         View divider=new View(this);divider.setBackgroundColor(EDGE);root.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
         content=new FrameLayout(this);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+        // Taking touch-mode focus on ACTION_UP can consume the first Button click.
+        // Take it on DOWN instead; keep standard press/cancel/click and Back/keyboard anchor focus.
+        appMenu.setOnTouchListener((v,event)->{if(event.getActionMasked()==MotionEvent.ACTION_DOWN&&!v.hasFocus())v.requestFocus();return false;});
         appMenu.setOnClickListener(v->showApplicationMenu());plus.setOnClickListener(v->newTab());
         NativeRegistry.Server selected=registry.server(registry.active);
         if(selected==null)chooser();else selectServer(selected);

@@ -2,7 +2,7 @@ name: Phara Windows client CI
 on:
   pull_request:
     branches: [main]
-    paths: ['clients/desktop/**', 'web/**', '.github/workflows/native-windows-ci.yml']
+    paths: ['clients/desktop/**', 'web/**', '.github/workflows/native-windows-ci.yml', '.github/workflows/native-platform-release-workflow.yml', 'clients/release/native-only-admission.cjs', 'clients/release/native-only-release-review.cjs']
   workflow_dispatch:
 permissions:
   contents: read
