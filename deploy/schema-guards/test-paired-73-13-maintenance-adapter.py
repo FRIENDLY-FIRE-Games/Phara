@@ -47,7 +47,7 @@ class AdapterTest(unittest.TestCase):
         self.approved={'plan':plan,'oldPresence':old,'oldVoice':self.voice,'oldMessengerEnabledSHA256':m.sha(b'text-v1\n'),'artifactSHA256':h(910),'targetSourceSHA256':m.sha(m.canonical(fixtures.target(old)['sources'])),'controllerSHA256':m.CONTROLLER_SHA,'stage':'/opt/phara/.release.fixture','ingressInterruption':True,'voiceInterruption':True}
     def begin(self):return self.j.begin(copy.deepcopy(self.approved),m.sha(m.canonical(self.approved)))
     def stopped(self):
-        r=self.begin();actual={'stopped':{k:self.old['anchors'][k]['id'] for k in m.WRITERS},'oldCatalogue':True,'barrier':True,'immutableAnchorsSHA256':self.approved['plan']['immutableAnchorsSHA256'],'at':NOW+10}
+        r=self.j.update(self.begin(),'hold-verified',holdIdentitySHA256=h(92));actual={'stopped':{k:self.old['anchors'][k]['id'] for k in m.WRITERS},'oldCatalogue':True,'barrier':True,'immutableAnchorsSHA256':self.approved['plan']['immutableAnchorsSHA256'],'at':NOW+10}
         return self.j.writers_stopped(r,actual)
     def receipts(self,which):
         out={};restored={};schema=contract.OLD if which=='old' else contract.TARGET
@@ -74,7 +74,7 @@ class AdapterTest(unittest.TestCase):
         with self.assertRaises(OSError):self.begin()
         self.assertIn(m.JOURNAL,self.store.files);self.assertEqual(self.store.files[m.PRESENCE],m.canonical(self.old));self.assertIn(m.VOICE,self.store.files)
     def test_fixed_ingress_and_writer_commands_only(self):
-        r=self.begin();cmd=self.j.drain_commands(r,NOW)
+        r=self.j.update(self.begin(),'hold-verified',holdIdentitySHA256=h(92));cmd=self.j.drain_commands(r,NOW)
         self.assertEqual([x[-1] for x in cmd],[self.old['anchors'][k]['id'] for k in ('caddy','messenger','livekit','app','platform')]);self.assertTrue(all(x[:3]==('/usr/bin/docker','container','stop') for x in cmd))
         with self.assertRaises(m.Refused):self.j.drain_commands(r,NOW+3601)
     def test_sticky_sql_start_and_each_dispatch_once(self):

@@ -23,8 +23,8 @@ class Test(unittest.TestCase):
         h=types.SimpleNamespace(v=v,lock=lambda:None,anchor=lambda i,k,ready=False:a[k]);p=types.SimpleNamespace(host=h,runner=types.SimpleNamespace(writer_barrier=lambda:events.append('barrier')),stopped_evidence=lambda *x:{'barrier':True,'oldCatalogue':True,'at':11})
         def update(r,phase,**x):events.append(phase);return {**r,'phase':phase,**x}
         j=types.SimpleNamespace(exact=lambda r:None,update=update,drain_commands=lambda *x:tuple(('/usr/bin/docker','container','stop','--time','15',a[k]['id']) for k in M.SERVICE_ORDER))
-        c=M.Ingress(p,j);c.source_identity=lambda a:None
-        r={'phase':'approved-drain','sqlStarted':False,'approved':{'ingressInterruption':True,'voiceInterruption':True,'oldPresence':{'anchors':a},'plan':{'expiresAt':20}}}
+        c=M.Ingress(p,j,types.SimpleNamespace(readback=lambda:'a'*64));c.source_identity=lambda a:None
+        r={'phase':'hold-verified','holdIdentitySHA256':'a'*64,'sqlStarted':False,'approved':{'ingressInterruption':True,'voiceInterruption':True,'oldPresence':{'anchors':a},'plan':{'expiresAt':20}}}
         self.assertEqual(c.drain(r,10)['phase'],'writers-stopped');self.assertEqual(events,['ingress-drain-dispatched',*M.SERVICE_ORDER,'barrier','writers-stopped'])
         with self.assertRaisesRegex(M.Refused,'old-start-permanently'):c.no_rollback({'phase':'migration-started','sqlStarted':True})
     def test_unknown_project_writer_refused(self):

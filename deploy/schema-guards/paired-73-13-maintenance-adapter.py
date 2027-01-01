@@ -143,11 +143,11 @@ class CombinedJournal:
     def update(self,r,phase,**fields):
         self.exact(r);new={**r,'phase':phase,**fields};self.s.replace(JOURNAL,canonical(r),canonical(new));return new
     def drain_commands(self,r,now):
-        self.exact(r);need(r['phase']=='approved-drain' and now<r['approved']['plan']['expiresAt'],'drain-phase')
+        self.exact(r);need(r['phase']=='hold-verified' and type(r.get('holdIdentitySHA256')) is str and valid(r['holdIdentitySHA256']) and now<r['approved']['plan']['expiresAt'],'drain-phase')
         a=r['approved']['oldPresence']['anchors'];need(all(valid(a[k]['id']) for k in WRITERS),'writer-identity')
         return tuple(('/usr/bin/docker','container','stop','--time','15',a[k]['id']) for k in WRITERS)
     def writers_stopped(self,r,actual):
-        self.exact(r);need(r['phase']=='approved-drain' and type(actual) is dict and set(actual)=={'stopped','oldCatalogue','barrier','immutableAnchorsSHA256','at'} and actual['barrier'] is True and actual['oldCatalogue'] is True and actual['immutableAnchorsSHA256']==r['approved']['plan']['immutableAnchorsSHA256'] and type(actual['at']) is int and actual['at']<r['approved']['plan']['expiresAt'],'quiescent-evidence')
+        self.exact(r);need(r['phase']=='hold-verified' and valid(r.get('holdIdentitySHA256')) and type(actual) is dict and set(actual)=={'stopped','oldCatalogue','barrier','immutableAnchorsSHA256','at'} and actual['barrier'] is True and actual['oldCatalogue'] is True and actual['immutableAnchorsSHA256']==r['approved']['plan']['immutableAnchorsSHA256'] and type(actual['at']) is int and actual['at']<r['approved']['plan']['expiresAt'],'quiescent-evidence')
         need(actual['stopped']=={k:r['approved']['oldPresence']['anchors'][k]['id'] for k in WRITERS},'writer-stop-identity')
         return self.update(r,'writers-stopped',barrierAt=actual['at'])
     def bind_prepoint(self,r,contract,manifest,status,restored,now,approval_sha,cleanup_verified,barrier_verified):

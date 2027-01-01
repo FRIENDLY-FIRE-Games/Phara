@@ -31,7 +31,7 @@ def ingress_shape(a):
     return lan
 
 class Ingress:
-    def __init__(self,preflight,journal):self.p=preflight;self.j=journal;self.h=preflight.host;self.v=self.h.v
+    def __init__(self,preflight,journal,hold=None):self.p=preflight;self.j=journal;self.h=preflight.host;self.v=self.h.v;self.hold=hold
     def ids(self):
         # Only exact IDs, no env, command line, credentials, or runtime logs.
         raw=self.v.docker('container','ls','--quiet','--no-trunc','--filter','label=com.docker.compose.project=phara').stdout.decode('ascii').splitlines()
@@ -59,8 +59,8 @@ class Ingress:
         Only the exact existing approved journal can enter; current secure
         store deliberately cannot create it. No arbitrary command argv.
         """
-        self.j.exact(r);need(r['phase']=='approved-drain' and not r['sqlStarted'] and now<r['approved']['plan']['expiresAt'],'drain-phase')
-        approval=r['approved'];need(approval['ingressInterruption'] is True and approval['voiceInterruption'] is True,'explicit-call-interruption')
+        self.j.exact(r);need(r['phase']=='hold-verified' and not r['sqlStarted'] and now<r['approved']['plan']['expiresAt'],'drain-phase')
+        need(self.hold is not None and type(r.get('holdIdentitySHA256')) is str and HEX.fullmatch(r['holdIdentitySHA256']) and self.hold.readback()==r['holdIdentitySHA256'],'verified-hold-before-ingress-drain');approval=r['approved'];need(approval['ingressInterruption'] is True and approval['voiceInterruption'] is True,'explicit-call-interruption')
         old=approval['oldPresence']['anchors'];self.source_identity(old)
         need(self.ids()=={a['id'] for a in old.values()},'unexpected-project-process')
         for k in SERVICE_ORDER:self.id_state(k,old,True)
@@ -69,13 +69,13 @@ class Ingress:
         # stopped ID is exact, no old start branch once SQL was dispatched.
         n=self.j.update(r,'ingress-drain-dispatched')
         for k,cmd in zip(SERVICE_ORDER,cmds):
-            self.j.exact(n);need(cmd==('/usr/bin/docker','container','stop','--time','15',old[k]['id']),'fixed-drain-command');self.id_state(k,old,True)
+            self.j.exact(n);need(self.hold.readback()==n['holdIdentitySHA256'],'hold-drift-during-drain');need(cmd==('/usr/bin/docker','container','stop','--time','15',old[k]['id']),'fixed-drain-command');self.id_state(k,old,True)
             self.v.docker(*cmd[1:],timeout=30);self.id_state(k,old,False)
-        self.isolated(old);proof=self.p.stopped_evidence(n,'oldChecks',OLD)
+        need(self.hold.readback()==n['holdIdentitySHA256'],'hold-drift-after-drain');self.isolated(old);proof=self.p.stopped_evidence(n,'oldChecks',OLD)
         need(proof['barrier'] is True and proof['oldCatalogue'] is True and proof['at']<approval['plan']['expiresAt'],'stopped-catalogue')
         return self.j.update(n,'writers-stopped',barrierAt=proof['at'])
     def no_rollback(self,r):
-        self.j.exact(r);need(r['sqlStarted'] is False and r['phase'] in ('approved-drain','ingress-drain-dispatched','writers-stopped','prepoint-verified'),'old-start-permanently-refused-after-sql')
+        self.j.exact(r);need(r['sqlStarted'] is False and r['phase'] in ('approved-drain','hold-dispatched','hold-verified','ingress-drain-dispatched','writers-stopped','prepoint-verified'),'old-start-permanently-refused-after-sql')
         # Intentionally no old restart: reviewed full recovery path required.
         raise Refused('old-restart-not-implemented')
     def target_commands(self,r,transition):
