@@ -25,6 +25,7 @@ on:
       - 'clients/android/rehearsal-emulator.sh'
       - 'deploy/publish-client-release.sh'
       - '.github/workflows/native-release-workflow.yml'
+      - '.github/workflows/native-platform-release-workflow.yml'
 concurrency:
   group: phara-native-releases-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   queue: max
