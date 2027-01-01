@@ -2,7 +2,7 @@
 6248959c5d42caa971c370c546c91371733defc801019b44bb213eb8741713ec  prepare-operator-restore-hosted-review.sh
 7310ec2c12433f304ef853e99162dd1c9c845f8f32865a24a6a97fa5a33c7a65  ../../schema-guards/paired-73-13-operator-capture.py
 0b01c58de0ebb6b52fa78c137e8ef095dc3c2d0e301fcbec557bbf58b30abed7  ../../schema-guards/paired-73-13-operator-hold-review.py
-e329c8e8ce08b037bc50725e38482136b366d2da8663c18dc5ebee50a42a17c7  ../../schema-guards/paired-73-13-operator-isolated-restore.py
+9698e64a0c6e4a6bdf4b6356d2b53bc59a5e356be6837114d12d4749c6a262c7  ../../schema-guards/paired-73-13-operator-isolated-restore.py
 dc0ab749c96334bd41ec4c69fd0b20ddc8e51077ac193308875da9a48c966447  ../../schema-guards/paired-73-13-operator-marker-driver.py
 48bb1174d56245efe3599ed06b2f1314de6fed5730fc7d29bc32a34e0e559274  ../../schema-guards/paired-73-13-operator-observation.py
 ce0976313a693f6adc7696c3c9fe87ce2e11f0167174037e5e52c34b1026574f  ../../schema-guards/paired-73-13-operator-receipts.py
