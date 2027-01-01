@@ -27,6 +27,7 @@ import (
     "phara/internal/auth"
     "phara/internal/platform"
     "phara/internal/quietdelivery"
+    "phara/internal/schema13"
 )
 
 func TestProspectiveRingActualPairedRuntime(t *testing.T){
@@ -41,8 +42,9 @@ func TestProspectiveRingActualPairedRuntime(t *testing.T){
     od:=connect("postgres","phara","phara","PHARA_PAIR_OWNER_PASSWORD")
     md:=connect("messenger-postgres","messenger","phara_messenger","PHARA_PAIR_WRITER_PASSWORD")
     var ready bool
-    if e:=md.QueryRow(ctx,`SELECT current_user='phara_messenger' AND current_database()='messenger' AND current_user=session_user AND (SELECT max(version) FROM messenger_schema_migrations)=13 AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')='phara-signed-fence-synthetic-fixture') AND NOT EXISTS(SELECT 1 FROM messenger_quiet_prospective_attempts)`).Scan(&ready);e!=nil||!ready{t.Fatal("not exact empty fixture",e)}
+    if e:=md.QueryRow(ctx,`SELECT current_user='phara_messenger' AND current_database()='messenger' AND current_user=session_user AND (SELECT max(version) FROM messenger_schema_migrations)=13 AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')='phara-signed-fence-synthetic-fixture') AND NOT EXISTS(SELECT 1 FROM messenger_quiet_prospective_attempts) AND NOT EXISTS(SELECT 1 FROM messenger_quiet_prospective_epochs) AND NOT EXISTS(SELECT 1 FROM messenger_channels)`).Scan(&ready);e!=nil||!ready{t.Fatal("not exact empty fixture",e)}
     scope:=os.Getenv("PHARA_QUIET_WRITER_SCOPE");if !platform.ValidID(scope){t.Fatal("fixture scope")}
+    if e:=schema13.Check(ctx,md,scope);e!=nil{t.Fatal("exact M013 paired runtime fixture",e)}
     pub,priv,e:=ed25519.GenerateKey(nil);if e!=nil{t.Fatal(e)}
     witnessPub,witnessKey,e:=ed25519.GenerateKey(nil);if e!=nil{t.Fatal(e)}
     permitPub,permitKey,e:=ed25519.GenerateKey(nil);if e!=nil{t.Fatal(e)}

@@ -11,13 +11,13 @@ import(
 	"github.com/jackc/pgx/v5"
 	"phara/internal/platform"
 	"phara/internal/quietdelivery"
-	"phara/internal/schema73"
+	"phara/internal/schema13"
 )
 const writerVirginLocks="LOCK TABLE public.messenger_draft_quiet_fence_context, public.messenger_draft_quiet_fence_expected, public.messenger_draft_quiet_fence_inbox, public.messenger_draft_quiet_fence_nonces, public.messenger_draft_quiet_fence_recipient, public.messenger_draft_quiet_receiver_leases, public.messenger_draft_quiet_writer_claims, public.messenger_quiet_prospective_attempts, public.messenger_quiet_prospective_epochs, public.messenger_quiet_prospective_fence_events, public.messenger_quiet_prospective_policy_fences IN SHARE ROW EXCLUSIVE MODE"
 const writerVirginNoOtherAuthority="SELECT NOT EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_expected) AND NOT EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_nonces) AND NOT EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_recipient) AND NOT EXISTS(SELECT 1 FROM public.messenger_draft_quiet_receiver_leases) AND NOT EXISTS(SELECT 1 FROM public.messenger_draft_quiet_writer_claims)"
 const writerVirginEmpty="SELECT NOT EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_context) AND NOT EXISTS(SELECT 1 FROM public.messenger_draft_quiet_fence_inbox) AND NOT EXISTS(SELECT 1 FROM public.messenger_quiet_prospective_epochs) AND NOT EXISTS(SELECT 1 FROM public.messenger_quiet_prospective_policy_fences) AND NOT EXISTS(SELECT 1 FROM public.messenger_quiet_prospective_fence_events) AND NOT EXISTS(SELECT 1 FROM public.messenger_quiet_prospective_attempts)"
 func lockVirginWriterInventory(ctx context.Context,tx pgx.Tx,c prospectiveEpochWriterConfig)error{
-	if e:=schema73.CheckMessengerTx(ctx,tx,c.Ring.Scope);e!=nil{return e}
+	if e:=schema13.CheckTx(ctx,tx,c.Ring.Scope);e!=nil{return e}
 	if _,e:=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(hashtextextended('messenger:prospective-epoch:'||$1::text,0))",c.Ring.Scope);e!=nil{return e}
 	if _,e:=tx.Exec(ctx,writerVirginLocks);e!=nil{return e}
 	var clean bool
