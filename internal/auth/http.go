@@ -34,6 +34,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+ownCurrentSessionRoute, s.ownCurrentSessionMetadata)
 	s.registerProfiles(mux)
 	s.registerOrdinaryPresence(mux)
+	s.registerOrdinaryWorkspaceAlerts(mux)
 	if s.profileDetailsEnabled {
 		s.registerProfileDetails(mux)
 	}
@@ -497,7 +498,8 @@ func (s *Service) session(w http.ResponseWriter, r *http.Request) {
 			VisualBoardLeafInverseEnabled bool `json:"visualBoardLeafInverseEnabled,omitempty"`
 			VisualBoardHistoryEnabled bool `json:"visualBoardHistoryEnabled,omitempty"`
 			PresenceReview *presenceReviewCapability `json:"presenceReview,omitempty"`
-		}{account, !s.tasksDisabled, account.ID, identity, serverScope, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, leaf.ChildCreate, leaf.Reparent, leaf.Group, leaf.Ungroup, leaf.Inverse, s.visualBoardReadEnabled, s.currentOrdinaryPresenceCapability(r, account.ID)})
+			WorkspaceAlertReview *ordinaryWorkspaceAlertCapability `json:"workspaceAlertReview,omitempty"`
+		}{account, !s.tasksDisabled, account.ID, identity, serverScope, profileDetailsScope, s.visualBoardReadEnabled, s.visualBoardCommentsEnabled, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, s.visualBoardLiveHandler != nil, leaf.ChildCreate, leaf.Reparent, leaf.Group, leaf.Ungroup, leaf.Inverse, s.visualBoardReadEnabled, s.currentOrdinaryPresenceCapability(r, account.ID), s.currentOrdinaryWorkspaceAlertCapability(r, account.ID)})
 	}
 }
 

@@ -66,7 +66,12 @@ func NewWorkspaceAlertBrowserFixture(ctx context.Context,f QuietEpochAdmissionFi
 }
 
 // Serve exactly one real, synthetic-data-only source / actual browser attempt.
-func(f WorkspaceAlertBrowserFixture) Serve(ctx context.Context,seed quietdelivery.ProspectiveFenceSeed)error{
+func(f WorkspaceAlertBrowserFixture) Serve(ctx context.Context,seed quietdelivery.ProspectiveFenceSeed)error{return f.serve(ctx,seed,false)}
+func(f WorkspaceAlertBrowserFixture) ServeOptIn(ctx context.Context,seed quietdelivery.ProspectiveFenceSeed)error{
+	if os.Getenv("PHARA_WORKSPACE_ALERT_OPTIN_FIXTURE")!="1"{return errProspectivePolicy}
+	return f.serve(ctx,seed,true)
+}
+func(f WorkspaceAlertBrowserFixture) serve(ctx context.Context,seed quietdelivery.ProspectiveFenceSeed,optIn bool)error{
 	if !workspaceAlertBrowserFixtureGate()||f.owner.s==nil||f.author<=0||f.recipient<=0{return errProspectivePolicy}
 	db:=f.owner.s.db
 	d,e:=seed.Digest();if e!=nil{return e}
@@ -77,7 +82,13 @@ func(f WorkspaceAlertBrowserFixture) Serve(ctx context.Context,seed quietdeliver
 	s,e:=New(db,workspaceAlertBrowserFixtureOrigin,base64.StdEncoding.EncodeToString(make([]byte,32)));if e!=nil{return e}
 	c:=prospectiveWorkspaceAlertConfig{Fence:prospectiveFenceOwnerConfig{Ring:f.owner.config.Ring,PermitKey:f.owner.config.PermitKey,Seed:seed,EventKey:f.owner.config.OwnerKey},AlertKey:alertKey}
 	acks:=make(chan workspaceAlertSocketAckReview,1)
-	handler,shutdown,e:=s.prepareWorkspaceAlertBrokerReview(c,func(ack workspaceAlertSocketAckReview){select{case acks<-ack:default:}})
+	verifiedAck:=func(ack workspaceAlertSocketAckReview){select{case acks<-ack:default:}}
+	var handler http.Handler;var shutdown func()
+	if optIn{
+		if e=s.ConfigureOrdinaryPresence(ctx,"1");e!=nil{return e}
+		input:=OrdinaryWorkspaceAlertConfig{Seed:seed,ExpectedSeed:d,AlertKey:alertKey,ExpectedAlertPublic:alertKey.Public().(ed25519.PublicKey),OwnerEventKey:f.owner.config.OwnerKey,RingWitnessKey:f.owner.config.Ring.SigningKey,PermitPublic:f.owner.config.PermitKey,Tickets:f.owner.config.Ring.Tickets}
+		shutdown,e=s.configureOrdinaryWorkspaceAlerts(ctx,"1",input,verifiedAck)
+	}else{handler,shutdown,e=s.prepareWorkspaceAlertBrokerReview(c,verifiedAck)}
 	if e!=nil{return e};defer shutdown()
 	var boot atomic.Bool;var verified atomic.Bool
 	finished:=make(chan struct{},1)
@@ -88,6 +99,7 @@ func(f WorkspaceAlertBrowserFixture) Serve(ctx context.Context,seed quietdeliver
 		// Only synthetic browser cookie in private hosted fixture. Independently
 		// provision fixture alert key and expected scope, never from envelope.
 		s.setCookie(w,"phara_session",f.recipientToken,time.Minute)
+		if optIn{respond(w,http.StatusOK,map[string]any{"accountId":f.recipient,"scope":seed.Binding.Scope});return}
 		respond(w,http.StatusOK,map[string]any{"accountId":f.recipient,"scope":seed.Binding.Scope,"alertKey":base64.StdEncoding.EncodeToString(alertKey.Public().(ed25519.PublicKey))})
 	})
 	mux.HandleFunc("GET /fixture/state",func(w http.ResponseWriter,r *http.Request){a,ok:=s.requireAccount(w,r);if !ok{return};if a.ID!=f.recipient{http.Error(w,"unavailable",http.StatusForbidden);return};respond(w,http.StatusOK,map[string]bool{"verified":verified.Load()})})
@@ -98,9 +110,11 @@ func(f WorkspaceAlertBrowserFixture) Serve(ctx context.Context,seed quietdeliver
 		if e:=http.NewResponseController(w).Flush();e!=nil{return}
 		select{case finished<-struct{}{}:default:}
 	})
-	for _,path:=range []string{presenceConnectReviewRoute,presenceHeartbeatReviewRoute,presenceCloseReviewRoute}{mux.HandleFunc("POST "+path,s.presenceConnectionReview)}
-	mux.Handle("GET /api/auth/personal/workspace-alert-review/ws",handler)
-	mux.HandleFunc("POST /api/spaces/{space}/tasks/{task}/comments",s.sameOrigin(s.taskComments))
+	if optIn{s.Register(mux)}else{
+		for _,path:=range []string{presenceConnectReviewRoute,presenceHeartbeatReviewRoute,presenceCloseReviewRoute}{mux.HandleFunc("POST "+path,s.presenceConnectionReview)}
+		mux.Handle("GET /api/auth/personal/workspace-alert-review/ws",handler)
+		mux.HandleFunc("POST /api/spaces/{space}/tasks/{task}/comments",s.sameOrigin(s.taskComments))
+	}
 	// The hosting script must verify no published container ports and proxy
 	// only the exact disposable pair private IP onto host 127.0.0.1:19092.
 	// This listener never exists outside the hard-gated tagged fixture.
@@ -137,6 +151,10 @@ func(f WorkspaceAlertBrowserFixture) Serve(ctx context.Context,seed quietdeliver
 	if e=db.QueryRow(ctx,"SELECT permit_binding_sha256 FROM phara_quiet_prospective_permit_epochs WHERE dispatch_id=$1::uuid AND surface='in-app' AND delivery_epoch=$2::uuid",dispatch,seed.Binding.DeliveryEpoch).Scan(&digest);e!=nil||hex.EncodeToString(digest)!=ack.PermitDigest{return errProspectivePolicy}
 	var n int
 	if e=db.QueryRow(ctx,"SELECT count(*) FROM phara_quiet_prospective_permit_epochs WHERE surface='in-app'").Scan(&n);e!=nil||n!=1{return errProspectivePolicy}
+	if optIn{
+		var coherent bool
+		if e=db.QueryRow(ctx,`SELECT (SELECT mode='away' FROM phara_presence_review_choices WHERE account_id=$1) AND (SELECT generation=2 FROM phara_quiet_prospective_policy_fences WHERE delivery_epoch=$2::uuid AND recipient_id=$1) AND (SELECT count(*)=1 AND bool_and(generation=2 AND writer_receipt_sha256 IS NULL AND received_at IS NULL) FROM phara_quiet_prospective_fence_events WHERE delivery_epoch=$2::uuid AND recipient_id=$1)`,f.recipient,seed.Binding.DeliveryEpoch).Scan(&coherent);e!=nil||!coherent{return fmt.Errorf("opt-in ordinary mode projection mismatch %v",e)}
+	}
 	verified.Store(true)
 	// Separate fixture completion: browser checks actual DOM and reports
 	// test completion. This is not a delivery ACK or DB receipt.

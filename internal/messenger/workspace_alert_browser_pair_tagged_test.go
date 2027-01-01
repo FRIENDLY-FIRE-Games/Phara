@@ -48,6 +48,6 @@ func TestWorkspaceAlertActualAuthenticatedBrowserPairReview(t *testing.T){
 	r,rsig,e:=store.prepareProspectiveVirginWriterEpochReview(ctx,config,prepared.Seed,p,psig,a,asig);if e!=nil{t.Fatal(e)}
 	commit,commitSig,e:=f.CommitVirgin(ctx,p,psig,prepared,a,asig,r,rsig);if e!=nil{t.Fatal(e)}
 	if e=store.commitProspectiveVirginWriterEpochReview(ctx,config,prepared.Seed,p,psig,a,asig,r,rsig,commit,commitSig);e!=nil{t.Fatal(e)}
-	if e=browser.Serve(ctx,prepared.Seed);e!=nil{t.Fatal("actual browser pair",e)}
+	if os.Getenv("PHARA_WORKSPACE_ALERT_OPTIN_FIXTURE")=="1"{if e=browser.ServeOptIn(ctx,prepared.Seed);e!=nil{t.Fatal("actual opt-in browser pair",e)};t.Log("PASS actual opt-in ordinary registered route and authenticated capability") }else if e=browser.Serve(ctx,prepared.Seed);e!=nil{t.Fatal("actual browser pair",e)}
 	t.Log("PASS actual paired signed fresh epoch, actual authenticated browser lease/DOM ACK, normal committed comment source, exact reservation and unread inbox unchanged; transient only")
 }

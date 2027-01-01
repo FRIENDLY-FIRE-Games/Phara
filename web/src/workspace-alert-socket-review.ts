@@ -1,5 +1,5 @@
 /** Review-only browser side of the private one-shot Workspace alert socket.
- * No ordinary socket opening, route registration, unread poll or startup.
+ * Does not open sockets or poll inbox; the separately gated lifecycle owns startup.
  * The caller pins a reviewed owner public key and active account/scope and
  * passes its own private presence handle over the same-origin socket only. */
 import {mountWorkspaceAlertReceiverReview,type WorkspaceAlertReceiver} from "./workspace-alert-receiver-review.js";
@@ -21,13 +21,13 @@ function body(raw:Uint8Array,domain:string):Record<string,unknown>{
 }
 type SocketOptions={
  socket:WebSocket;host:HTMLElement;key:CryptoKey;scope:string;accountId:number;
- handle:string;signal:AbortSignal;current:()=>boolean;
+ handle:string;signal:AbortSignal;current:()=>boolean;incarnation?:string;deliveryEpoch?:string;
 };
 type Challenge={socketId:string;challenge:string;expiresAt:number};
 type Attempt={SocketID:string;Challenge:string;Nonce:string;DispatchID:string;PermitDigest:string;ReceiverDigest:string;ExpiresAt:number};
 export function mountWorkspaceAlertSocketReview(o:SocketOptions){
  const socket=o.socket,endpoint=new URL(socket.url),same=endpoint.origin.replace(/^ws/,"http")===location.origin;
- if(!same||endpoint.search||endpoint.hash||!uuid(o.scope)||!pos(o.accountId)||!/^[-_A-Za-z0-9]{43}$/.test(o.handle)||o.key.type!=="public"||o.key.algorithm.name!=="Ed25519"||!o.key.usages.includes("verify"))throw Error("admission");
+ if(!same||endpoint.search||endpoint.hash||!uuid(o.scope)||!pos(o.accountId)||!/^[-_A-Za-z0-9]{43}$/.test(o.handle)||o.key.type!=="public"||o.key.algorithm.name!=="Ed25519"||!o.key.usages.includes("verify")||(o.incarnation!==undefined||o.deliveryEpoch!==undefined)&&(!uuid(o.incarnation)||!uuid(o.deliveryEpoch)||o.incarnation===o.deliveryEpoch))throw Error("admission");
  let challenge:Challenge|undefined,receiver:WorkspaceAlertReceiver|undefined,attempt:Attempt|undefined,admissionExpiry=0;
  let renderer:ReturnType<typeof mountWorkspaceAlertReceiverReview>|undefined,done=false,successful=false,queue=Promise.resolve();
  const life=new AbortController();
@@ -62,7 +62,7 @@ export function mountWorkspaceAlertSocketReview(o:SocketOptions){
    const p=await signed(v,"phara-workspace-alert-socket-admission-v1\0");
    if(!current()||!exact(p,["SocketID","Challenge","Receiver","ExpiresAt"])||p.SocketID!==challenge.socketId||p.Challenge!==challenge.challenge||!pos(p.ExpiresAt)||challenge.expiresAt<=Date.now()||p.ExpiresAt>Date.now()+15000||p.ExpiresAt<=Date.now()||!object(p.Receiver))throw Error("admission");
    const r=p.Receiver;
-   if(!exact(r,["Scope","Incarnation","DeliveryEpoch","Recipient","SessionID","SessionEpoch","LeaseID","ConnectionID","ExpiresAt"])||r.Scope!==o.scope||r.Recipient!==o.accountId||![r.Incarnation,r.DeliveryEpoch,r.SessionID,r.LeaseID,r.ConnectionID].every(uuid)||r.Incarnation===r.DeliveryEpoch||!pos(r.SessionEpoch)||!pos(r.ExpiresAt)||r.ExpiresAt<p.ExpiresAt)throw Error("receiver");
+   if(!exact(r,["Scope","Incarnation","DeliveryEpoch","Recipient","SessionID","SessionEpoch","LeaseID","ConnectionID","ExpiresAt"])||r.Scope!==o.scope||r.Recipient!==o.accountId||![r.Incarnation,r.DeliveryEpoch,r.SessionID,r.LeaseID,r.ConnectionID].every(uuid)||r.Incarnation===r.DeliveryEpoch||o.incarnation!==undefined&&r.Incarnation!==o.incarnation||o.deliveryEpoch!==undefined&&r.DeliveryEpoch!==o.deliveryEpoch||!pos(r.SessionEpoch)||!pos(r.ExpiresAt)||r.ExpiresAt<p.ExpiresAt)throw Error("receiver");
    receiver=r as unknown as WorkspaceAlertReceiver;admissionExpiry=p.ExpiresAt;
    renderer=mountWorkspaceAlertReceiverReview(o.host,{receiver,key:o.key,signal:life.signal,current,acknowledge:receipt=>{
       const a=attempt,conn=receiver;

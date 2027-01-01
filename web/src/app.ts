@@ -1,5 +1,6 @@
 import {parsePresenceReviewCapabilities} from "./presence-composition-review.js";
 import {createPresenceChromeReview} from "./presence-chrome-review.js";
+import {createWorkspaceAlertChrome} from "./workspace-alert-chrome.js";
 import {createPresenceAdminReview} from "./presence-admin-review.js";
 import {setupNativeTabWidthSettings} from "./native-tab-width-settings.js";
 import {setupAdminDiagnostics} from "./admin-diagnostics.js";
@@ -71,6 +72,7 @@ const totp = document.querySelector<HTMLFormElement>("#totp")!;
 const activation = document.querySelector<HTMLFormElement>("#activation")!;
 const account = document.querySelector<HTMLElement>("#account")!;
 const presenceChrome=createPresenceChromeReview(account),presenceAdmin=createPresenceAdminReview();let currentPresenceReview:unknown;
+const workspaceAlerts=createWorkspaceAlertChrome(account,presenceChrome,()=>verifiedSession&&confirmedAccount&&notificationServerScope&&!account.hidden&&currentPresenceReview?{accountId:confirmedAccount,serverScope:notificationServerScope,epoch:sessionEpoch}:undefined);
 const accountPanels=installLiveAccountPanels();
 const logout = document.querySelector<HTMLButtonElement>("#logout")!;
 const switchAccount = document.querySelector<HTMLButtonElement>("#switch-account")!;
@@ -153,7 +155,7 @@ function show(view: HTMLElement) {
   clientUpdates.setAccount(view === account ? confirmedAccount : undefined);
   taskNotifications.setSignedIn(view === account);
   if (view !== account) {
-presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;
+workspaceAlerts.clear();presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;
     sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();documentPageCache.clear();editableDocumentPageCache.clear();
     spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
     mountedRefresh.cancel();
@@ -475,7 +477,7 @@ async function revalidateSession() {
   boardRead.pause(); // private Board pixels wait for fresh session/workspace proof
   const expected = confirmedAccount, epoch = sessionEpoch, state=spaceView;
   try {
-    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown;serverScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown;visualBoardConnectorReanchorEnabled?:unknown;visualBoardChildCreateEnabled?:unknown;visualBoardLeafReparentEnabled?:unknown;visualBoardLeafGroupEnabled?:unknown;visualBoardLeafUngroupEnabled?:unknown;visualBoardLeafInverseEnabled?:unknown;presenceReview?:unknown;visualBoardHistoryEnabled?:unknown}>("session",undefined,"GET",controller.signal);
+    const session = await api<{accountId: number;admin:boolean;tasksEnabled?:boolean;profileDetailsScope?:unknown;serverScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown;visualBoardConnectorReanchorEnabled?:unknown;visualBoardChildCreateEnabled?:unknown;visualBoardLeafReparentEnabled?:unknown;visualBoardLeafGroupEnabled?:unknown;visualBoardLeafUngroupEnabled?:unknown;visualBoardLeafInverseEnabled?:unknown;presenceReview?:unknown;workspaceAlertReview?:unknown;visualBoardHistoryEnabled?:unknown}>("session",undefined,"GET",controller.signal);
     if (controller.signal.aborted||epoch !== sessionEpoch || account.hidden) return;
     if(verifiedProfileDetailsScope(session.profileDetailsScope)!==profileDetailsScope||verifiedProfileDetailsScope(session.serverScope)!==notificationServerScope){profileDetails.clear();show(login);window.location.reload();return;}
     if((session.visualBoardReadEnabled===true)!==visualBoardReadEnabled||(session.visualBoardCommentsEnabled===true)!==visualBoardCommentsEnabled||(session.visualBoardLiveEnabled===true)!==visualBoardLiveEnabled||(session.visualBoardRootCreateEnabled===true)!==visualBoardRootCreateEnabled||(session.visualBoardRootLabelEnabled===true)!==visualBoardRootLabelEnabled||(session.visualBoardRootDeleteEnabled===true)!==visualBoardRootDeleteEnabled||(session.visualBoardConnectorCreateEnabled===true)!==visualBoardConnectorCreateEnabled||(session.visualBoardConnectorMutationEnabled===true)!==visualBoardConnectorMutationEnabled||(session.visualBoardConnectorReanchorEnabled===true)!==visualBoardConnectorReanchorEnabled||(session.visualBoardChildCreateEnabled===true)!==visualBoardChildCreateEnabled||(session.visualBoardLeafReparentEnabled===true)!==visualBoardLeafReparentEnabled||(session.visualBoardLeafGroupEnabled===true)!==visualBoardLeafGroupEnabled||(session.visualBoardLeafUngroupEnabled===true)!==visualBoardLeafUngroupEnabled||(session.visualBoardLeafInverseEnabled===true)!==visualBoardLeafInverseEnabled||(session.visualBoardHistoryEnabled===true)!==visualBoardHistoryEnabled){boardRead.clear();visualBoardReadEnabled=session.visualBoardReadEnabled===true;visualBoardCommentsEnabled=session.visualBoardCommentsEnabled===true;visualBoardLiveEnabled=session.visualBoardLiveEnabled===true;visualBoardRootCreateEnabled=session.visualBoardRootCreateEnabled===true;visualBoardRootLabelEnabled=session.visualBoardRootLabelEnabled===true;visualBoardRootDeleteEnabled=session.visualBoardRootDeleteEnabled===true;visualBoardConnectorCreateEnabled=session.visualBoardConnectorCreateEnabled===true;visualBoardConnectorMutationEnabled=session.visualBoardConnectorMutationEnabled===true;visualBoardConnectorReanchorEnabled=session.visualBoardConnectorReanchorEnabled===true;visualBoardChildCreateEnabled=session.visualBoardChildCreateEnabled===true;visualBoardLeafReparentEnabled=session.visualBoardLeafReparentEnabled===true;visualBoardLeafGroupEnabled=session.visualBoardLeafGroupEnabled===true;visualBoardLeafUngroupEnabled=session.visualBoardLeafUngroupEnabled===true;visualBoardLeafInverseEnabled=session.visualBoardLeafInverseEnabled===true;visualBoardHistoryEnabled=session.visualBoardHistoryEnabled===true;}
@@ -491,11 +493,11 @@ async function revalidateSession() {
     }
     nativeTabWidth.show(expected);
     if(!visualBoardReadEnabled)workspace.setBoardAvailable(false);
-currentPresenceReview=notificationServerScope&&parsePresenceReviewCapabilities(session.presenceReview,notificationServerScope)?session.presenceReview:undefined;presenceChrome.sync(currentPresenceReview,{accountId:confirmedAccount,epoch:sessionEpoch,serverScope:notificationServerScope});presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,account.dataset.activeView==="system-console");
+currentPresenceReview=notificationServerScope&&parsePresenceReviewCapabilities(session.presenceReview,notificationServerScope)?session.presenceReview:undefined;presenceChrome.sync(currentPresenceReview,{accountId:confirmedAccount,epoch:sessionEpoch,serverScope:notificationServerScope});void workspaceAlerts.sync(session.workspaceAlertReview);presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,account.dataset.activeView==="system-console");
     if(state&&spaceView===state&&!sessionChecks.pending(controller))void refreshMountedSpace(state);
   } catch (error) {
     if (error instanceof APIError && [401,403].includes(error.status) && epoch === sessionEpoch && !account.hidden) invalidateConfirmedSession();
-    if(epoch===sessionEpoch){presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;}
+    if(epoch===sessionEpoch){workspaceAlerts.clear();presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;}
 // Transport failures are not proof of revocation; retry on reconnect/focus.
   } finally { if(sessionChecks.finish(controller)&&epoch===sessionEpoch&&verifiedSession&&!account.hidden)void revalidateSession(); }
 }
@@ -575,7 +577,7 @@ window.addEventListener("focus", () => void revalidateSession());
 window.addEventListener("online", () => { if (!bootShell.hidden) void start(); else void revalidateSession(); });
 window.addEventListener("pagehide", event => {
   taskPageCache.clear();folderPageCache.clear();documentPageCache.clear();editableDocumentPageCache.clear();
-presenceChrome.clear(true);presenceAdmin.clear(true);currentPresenceReview=undefined;
+workspaceAlerts.clear();presenceChrome.clear(true);presenceAdmin.clear(true);currentPresenceReview=undefined;
   profileDetails.clear();navigationCacheSettings.clear();mountedRefresh.cancel();cancelSessionChecks();rememberWorkspace();spaceViewMemory.clear();displayedSpaceView=undefined;pendingSpaceDocumentRestore=undefined;
   // BFCache retains a live DOM. Never flash the prior user's private view on
   // a back/forward navigation before the cookie is validated again.
@@ -641,9 +643,9 @@ function onSubmit(form: HTMLFormElement, submit: (data: FormData) => Promise<voi
 }
 
 async function loadAccount() {
-  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;serverScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown;visualBoardConnectorReanchorEnabled?:unknown;visualBoardChildCreateEnabled?:unknown;visualBoardLeafReparentEnabled?:unknown;visualBoardLeafGroupEnabled?:unknown;visualBoardLeafUngroupEnabled?:unknown;visualBoardLeafInverseEnabled?:unknown;presenceReview?:unknown;visualBoardHistoryEnabled?:unknown }>("session");
+  const session = await api<{ email: string; admin: boolean; tasksEnabled?: boolean; accountId?: number; profile?: AccountProfile; profileDetailsScope?:unknown;serverScope?:unknown;visualBoardReadEnabled?:unknown;visualBoardCommentsEnabled?:unknown;visualBoardLiveEnabled?:unknown;visualBoardRootCreateEnabled?:unknown;visualBoardRootLabelEnabled?:unknown;visualBoardRootDeleteEnabled?:unknown;visualBoardConnectorCreateEnabled?:unknown;visualBoardConnectorMutationEnabled?:unknown;visualBoardConnectorReanchorEnabled?:unknown;visualBoardChildCreateEnabled?:unknown;visualBoardLeafReparentEnabled?:unknown;visualBoardLeafGroupEnabled?:unknown;visualBoardLeafUngroupEnabled?:unknown;visualBoardLeafInverseEnabled?:unknown;presenceReview?:unknown;workspaceAlertReview?:unknown;visualBoardHistoryEnabled?:unknown }>("session");
   if (recoveryToken || activationToken) return;
-presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;
+workspaceAlerts.clear();presenceChrome.clear();presenceAdmin.clear();currentPresenceReview=undefined;
 sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();documentPageCache.clear();editableDocumentPageCache.clear();
   mountedRefresh.cancel();cancelSessionChecks();
   serviceLauncher.clear();
@@ -686,7 +688,7 @@ sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();docum
   workspace.setAdmin(verifiedAdmin);
   if(consoleEntry&&!verifiedAdmin){const url=new URL(location.href);writeServiceRoute(url,"launcher");history.replaceState(null,"",url);nativeShell.setService("launcher");}
   show(account);
-currentPresenceReview=notificationServerScope&&parsePresenceReviewCapabilities(session.presenceReview,notificationServerScope)?session.presenceReview:undefined;presenceChrome.sync(currentPresenceReview,{accountId:confirmedAccount,epoch:sessionEpoch,serverScope:notificationServerScope});presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,account.dataset.activeView==="system-console");
+currentPresenceReview=notificationServerScope&&parsePresenceReviewCapabilities(session.presenceReview,notificationServerScope)?session.presenceReview:undefined;presenceChrome.sync(currentPresenceReview,{accountId:confirmedAccount,epoch:sessionEpoch,serverScope:notificationServerScope});void workspaceAlerts.sync(session.workspaceAlertReview);presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,account.dataset.activeView==="system-console");
 cliAccess.showAccount(session.admin);
   const explicitCLI=cliApproval.sync();
   if (documentLocation()) workspace.open("documents");
