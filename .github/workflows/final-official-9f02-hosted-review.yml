@@ -1,0 +1,70 @@
+name: Final official 9f02 image grouped 74/13 recovery and HTTPS readiness
+on:
+  push:
+    branches:
+      - dev-check/final-official-9f02-74-13
+permissions:
+  contents: read
+  actions: read
+jobs:
+  integrated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Confirm exact final product and fixture boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FRIENDLY-FIRE-Games/Phara
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -z "${DOCKER_HOST:-}" && test -z "${DOCKER_CONTEXT:-}" && test -z "${SSH_AUTH_SOCK:-}"
+          test ! -e /opt/phara
+          test "$(docker context show)" = default
+          test "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock
+          test -z "$(docker ps -q)"
+          product=9f02f3c09421794f0db4c64edd5fd5f4aa9243e61c6a6b5b7925576c4aab7f0c
+          fixture=e5f3985b603310fa6368e662d3347c2b73c7b0b5c3d046063fb57218f8f2324d
+          git merge-base --is-ancestor "$fixture" HEAD
+          test "$(git rev-parse "$fixture^")" = "$product"
+          test "$(git rev-parse "$fixture^{tree}")" = 2c3ca630af183b3ed1549516355ad6e34a0e51ad581a47738cc26bd42baa6cc2
+          test "$(git diff --name-only "$fixture" HEAD)" = .github/workflows/final-official-9f02-hosted-review.yml
+          test -z "$(git status --porcelain --untracked-files=all)"
+          printf '%s\n' '2ed0bf3eeb5af8b63e21591fe3412063b7fe0e2cd0e76bc173152403bff1a427  deploy/load/schema-paired-normal-m072-review/acquire-final-official-9f02-artifact.sh' '63a6aa90cf33b5a9a3fb73a242c118917172eb7ba4b0e6490b2174937dc87aab  deploy/load/schema-paired-normal-m072-review/prepare-final-official-9f02-hosted-review.sh' 'c42cbd9e1760bb5b989ae51e9420dafdef60adc70f3d51b788519a3b5a804a10  deploy/load/schema-paired-normal-m072-review/run-final-official-9f02-hosted-review.py' | sha256sum --strict -c
+          bash -n deploy/load/schema-paired-normal-m072-review/acquire-final-official-9f02-artifact.sh
+          bash -n deploy/load/schema-paired-normal-m072-review/prepare-final-official-9f02-hosted-review.sh
+          python3 -B -c "import ast; ast.parse(open('deploy/load/schema-paired-normal-m072-review/run-final-official-9f02-hosted-review.py',encoding='utf-8').read())"
+          test "$(git rev-parse "$product^{tree}")" = 447437cb5eb8c2c9c35f3ef5460ddd14a78dcc3322c266ffb10649422b7c9435
+      - name: Authenticate exact official build-only images and independent receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash deploy/load/schema-paired-normal-m072-review/acquire-final-official-9f02-artifact.sh | tee "$RUNNER_TEMP/official-final-acquire.log"
+          grep -Fx 'PASS exact official build-only artifact ZIPs and independently derived receipt; no production action' "$RUNNER_TEMP/official-final-acquire.log"
+      - name: Actual official migration restore and HTTPS authenticated readiness pre/post
+        shell: bash
+        env:
+          PHARA_SCHEMA_PAIRED_HOSTED_FIXTURE: '1'
+          PHARA_QUIET_SCHEMA_SYNTHETIC: '1'
+          PHARA_PAIRED_MAINTENANCE_SYNTHETIC: '1'
+          PHARA_PAIRED_MAINTENANCE_MEDIA_SYNTHETIC: '1'
+          PHARA_FINAL_9F02_74_SYNTHETIC: '1'
+        run: |
+          set -euo pipefail
+          test -z "${GH_TOKEN:-}" && test -z "${GITHUB_TOKEN:-}" && test -z "${SSH_AUTH_SOCK:-}"
+          unset PHARA_LOAD_BROWSER
+          if ! command -v certutil >/dev/null; then
+            sudo -n apt-get update
+            sudo -n apt-get install -y --no-install-recommends libnss3-tools
+          fi
+          command -v certutil >/dev/null
+          bash deploy/load/schema-paired-normal-m072-review/prepare-final-official-9f02-hosted-review.sh "$(git rev-parse HEAD)" | tee "$RUNNER_TEMP/final-official-9f02.log"
+          grep -Fx 'PASS exact official target app and backup image identities, isolated engine boundary' "$RUNNER_TEMP/final-official-9f02.log"
+          grep -F 'PASS integrated old actual HTTPS ordinary session/voice readiness, scoped private readiness' "$RUNNER_TEMP/final-official-9f02.log"
+          grep -F 'PASS integrated target actual HTTPS ordinary session/voice readiness, scoped private readiness' "$RUNNER_TEMP/final-official-9f02.log"
+          grep -F 'PASS official 9f02 actual 72/11 -> 74/13 grouped owner and messenger migrations, approvals and partial startup refused, existing data and ACL unchanged, authenticated independent old and target recovery, policy and old password hash restored, Board Presence Messenger and actual ordinary HTTPS readiness continuity' "$RUNNER_TEMP/final-official-9f02.log"
