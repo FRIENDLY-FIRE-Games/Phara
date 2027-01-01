@@ -1,4 +1,4 @@
-import importlib.util,pathlib,unittest,copy
+import importlib.util,pathlib,unittest,copy,subprocess
 spec=importlib.util.spec_from_file_location('build',pathlib.Path(__file__).with_name('paired-74-13-final-build-metadata-review.py'));m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);A='a'*64;B='b'*64;C='c'*64;D='d'*64;E='e'*64
 class Review(unittest.TestCase):
  def inputs(self):
@@ -12,4 +12,11 @@ class Review(unittest.TestCase):
   x=self.inputs();x[2]['contexts']['workspace-restore-acl']='skipped';self.assertRaises(m.Refused,m.build_review,*x)
   x=self.inputs();x[2]['contexts']['publish']='skipped';self.assertFalse(m.build_review(*x)['productionAdmission'])
   x=self.inputs();x[2]['contexts']['new-extra-guard']='failure';self.assertRaises(m.Refused,m.build_review,*x)
+ def test_exact_current_server_local_git_applicability(self):
+  # Actual local immutable Git objects, only synthetic future receipt/gate.
+  root=pathlib.Path(__file__).resolve().parents[2];cmd=['git','-c','safe.directory='+root.as_posix(),'-C',str(root)];p=m.CURRENT_SERVER_PR
+  paths=sorted(subprocess.check_output(cmd+['diff','--name-only','-z',p['predecessorMainSHA256'],p['candidateSHA256']]).decode().split('\0')[:-1]);base,candidate=(subprocess.check_output(cmd+['show',c+':.github/workflows/native-release-workflow.yml']) for c in (p['predecessorMainSHA256'],p['candidateSHA256']));self.assertEqual(subprocess.check_output(cmd+['rev-parse',p['candidateSHA256']+'^{tree}']).decode().strip(),p['treeSHA256'])
+  x=self.inputs();x[0].update({k:p[k] for k in ('candidateSHA256','treeSHA256','predecessorMainSHA256')});x[1].update(treeSHA256=p['treeSHA256'],parents=[p['predecessorMainSHA256'],p['candidateSHA256']]);x[2].update(headSHA256=p['candidateSHA256']);del x[2]['contexts']['test-catalog'];x[3].update(targetProductTree=p['treeSHA256']);proof={'changedPaths':paths,'baseCatalogWorkflow':base,'candidateCatalogWorkflow':candidate,'protectedRules':p['requiredStatusChecks']};w=m.reviewed_applicability(x[0],paths,base,candidate,p['requiredStatusChecks']);self.assertEqual(w['nonApplicableContexts'],['test-catalog']);self.assertEqual(len(w['requiredApplicableContexts']),15);self.assertIsNotNone(m.build_review(*x,applicability=proof)['checkApplicabilitySHA256']);self.assertRaises(m.Refused,m.build_review,*x)
+  for changed in ({**proof,'changedPaths':paths[:-1]},{**proof,'candidateCatalogWorkflow':candidate+b'\n'},{**proof,'protectedRules':{'strict':False}}):self.assertRaises(m.Refused,m.build_review,*x,applicability=changed)
+  del x[2]['contexts']['workspace-restore-acl'];self.assertRaises(m.Refused,m.build_review,*x,applicability=proof)
 if __name__=='__main__':unittest.main()
