@@ -680,7 +680,10 @@ jobs:
           PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
           PHARA_BUNDLED_UI_RELEASE: ${{ needs.prepare.outputs.bundled_ui }}
           PHARA_ANDROID_CERT_SHA256: ${{ needs.android-sign.outputs.cert_sha }}
-        run: node clients/release/mirror-assets.cjs release
+        run: |
+          set -euo pipefail
+          node clients/release/platform-release.cjs legacy-allowed
+          node clients/release/mirror-assets.cjs release
       - name: Publish authenticated update mirror over existing VPS SSH
         env:
           VPS_HOST: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
