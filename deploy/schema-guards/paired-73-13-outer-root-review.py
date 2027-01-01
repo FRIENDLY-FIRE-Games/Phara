@@ -26,6 +26,17 @@ def unique(items):
 def js(raw):need(type(raw)is bytes and 0<len(raw)<=MAX,'outer-json-size');return json.loads(raw,object_pairs_hook=unique)
 def valid(s):return type(s)is str and HEX.fullmatch(s) is not None
 def gates():need(all(valid(p) for p in (REVIEWED_ROOT_ACCEPTANCE_SHA256,REVIEWED_STAGE_MANIFEST_SHA256,REVIEWED_ROOT_BUNDLE_SHA256)),'outer-production-admission-closed')
+def ordinary_stage(name):return type(name)is str and re.fullmatch(r'\.release\.[A-Za-z0-9]+',name) is not None and re.fullmatch(r'\.release\.[a-f0-9]{32}',name) is None
+def wrapper_name():gates();return 'phara-paired-73-13-outer-'+REVIEWED_STAGE_MANIFEST_SHA256[:24]+'.py'
+def scratch_name():gates();return ROOT_PREFIX+REVIEWED_ROOT_ACCEPTANCE_SHA256[:24]+'-'+REVIEWED_STAGE_MANIFEST_SHA256[:24]
+def bounded_error(phase,e):
+ frames=[];tb=e.__traceback__
+ while tb:
+  f=tb.tb_frame;name=pathlib.Path(f.f_code.co_filename).name;func=f.f_code.co_name
+  if re.fullmatch(r'[A-Za-z0-9_.-]{1,120}',name) and re.fullmatch(r'[A-Za-z0-9_<>]{1,80}',func):frames.append({'file':name,'function':func,'line':tb.tb_lineno})
+  tb=tb.tb_next
+ kind=type(e).__name__;return {'phase':phase,'errorClass':kind if re.fullmatch(r'[A-Za-z0-9_]{1,80}',kind) else 'Other','frames':frames[-6:]}
+def report_refusal(phase,e):print('OPERATOR_REFUSED '+canon(bounded_error(phase,e)).decode('ascii'),file=sys.stderr,flush=True)
 def safe(n):
  return type(n)is str and 0<len(n)<=240 and (n=='.env.messenger.example' or re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*',n) is not None) and all(x not in ('','.','..') for x in n.split('/')) and not ('\\' in n or ':' in n)
 def exact_dir(p,owner,mode=0o700):
@@ -94,7 +105,7 @@ def root_bundle(acceptance,read_stage):
 def install_root_bundle(members,index,acceptance_raw,stage_raw):
  # This copy routine is reachable only after all three reviewed gates and
  # exact complete stage verification. Root owns destination, never overwrite.
- exact_dir(TRUST_PARENT,0);dest=TRUST_PARENT/(ROOT_PREFIX+REVIEWED_ROOT_ACCEPTANCE_SHA256[:24]);need(not os.path.lexists(dest),'outer-root-bundle-collision');os.mkdir(dest,0o700);exact_dir(dest,0)
+ exact_dir(TRUST_PARENT,0);dest=TRUST_PARENT/scratch_name();need(not os.path.lexists(dest),'outer-root-bundle-collision');os.mkdir(dest,0o700);exact_dir(dest,0)
  for n,b in {**members,'root-bundle.json':canon(index),'acceptance.json':acceptance_raw,'stage-manifest.json':stage_raw}.items():need(safe(n) and '/' not in n,'outer-root-copy-name');write_root(dest/n,b)
  syncdir(dest);syncdir(TRUST_PARENT)
  for n,h in index['files'].items():need(sha(read_file(dest/n,0))==h,'outer-root-copy-drift')
@@ -126,19 +137,23 @@ def assemble(stage,acceptance,entries,owner,root_mods):
  # Called in actual deploy UID/GID child only, under inherited original FD9.
  state={};console=Console()
  def prepare_child():
-  need(os.geteuid()==owner and owner>0 and pathlib.Path.cwd()==ROOT,'outer-child-owner');mods=types.SimpleNamespace()
-  for role,name in CHILD_MODULES.items():
-   n=P+name+'.py';raw=read_file(stage/n,owner,expected=entries[n]['bytes']);need(sha(raw)==entries[n]['sha256'],'outer-child-module-drift');setattr(mods,role,load_bytes(role,raw,stage/n))
-  preflight=mods.adapter.LivePreflight(stage,MAIN,ORIGIN,acceptance['targetReceiptSHA256']);prepared,_,_=preflight.prepare();need(prepared['plan']['targetImage']==acceptance['images']['app']['actualInstalledID'],'outer-actual-installed-app-id');images=root_mods['binding'].backup_images(preflight,prepared);need(images['target']['workspace']['image']==images['target']['messenger']['image']==acceptance['images']['backup']['actualInstalledID'],'outer-actual-installed-backup-id');state.update(preflight=preflight,modules=mods,prepared=prepared);return prepared
+  try:
+   need(os.geteuid()==owner and owner>0 and pathlib.Path.cwd()==ROOT,'outer-child-owner');mods=types.SimpleNamespace()
+   for role,name in CHILD_MODULES.items():
+    n=P+name+'.py';raw=read_file(stage/n,owner,expected=entries[n]['bytes']);need(sha(raw)==entries[n]['sha256'],'outer-child-module-drift');setattr(mods,role,load_bytes(role,raw,stage/n))
+   preflight=mods.adapter.LivePreflight(stage,MAIN,ORIGIN,acceptance['targetReceiptSHA256']);prepared,_,_=preflight.prepare();need(prepared['plan']['targetImage']==acceptance['images']['app']['actualInstalledID'],'outer-actual-installed-app-id');images=root_mods['binding'].backup_images(preflight,prepared);need(images['target']['workspace']['image']==images['target']['messenger']['image']==acceptance['images']['backup']['actualInstalledID'],'outer-actual-installed-backup-id');state.update(preflight=preflight,modules=mods,prepared=prepared);return prepared
+  except Exception as e:report_refusal('child-readonly-preflight',e);raise
  def run_child(prepared,digest,client):
-  need(os.geteuid()==owner and state.get('prepared')==prepared,'outer-child-prepared');return root_mods['binding'].Driver(state['preflight'],state['modules'],client,console,acceptance).run(prepared,digest)
+  try:
+   need(os.geteuid()==owner and state.get('prepared')==prepared,'outer-child-prepared');return root_mods['binding'].Driver(state['preflight'],state['modules'],client,console,acceptance).run(prepared,digest)
+  except Exception as e:report_refusal('child-driver',e);raise
  return prepare_child,run_child,console.confirm_exact
 
 def launch(stage,acceptance_input,manifest_input):
  gates();need(sys.platform=='linux' and os.geteuid()==0 and sys.flags.isolated,'outer-root-isolated');# This very wrapper must already be independently installed as root-owned trusted source.
- wrapper=pathlib.Path(__file__).resolve(strict=True);need(pathlib.Path(__file__)==wrapper and wrapper.parent==TRUST_PARENT and wrapper.name=='phara-paired-73-13-outer.py','outer-wrapper-location');s=wrapper.lstat();need(stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_nlink==1 and not s.st_mode&0o022,'outer-wrapper-owner')
+ wrapper=pathlib.Path(__file__).resolve(strict=True);need(pathlib.Path(__file__)==wrapper and wrapper.parent==TRUST_PARENT and wrapper.name==wrapper_name(),'outer-wrapper-location');s=wrapper.lstat();need(stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_nlink==1 and not s.st_mode&0o022,'outer-wrapper-owner')
  import pwd
- owner=pwd.getpwnam('phara-deploy').pw_uid;need(owner>0 and stage.parent==ROOT and stage.resolve()==stage and re.fullmatch(r'\.release\.[A-Za-z0-9]+',stage.name),'outer-stage-path')
+ owner=pwd.getpwnam('phara-deploy').pw_uid;need(owner>0 and stage.parent==ROOT and stage.resolve()==stage and ordinary_stage(stage.name),'outer-stage-path-or-reserved-archive-delta-name')
  # Inputs are data files from deploy owner; exact externally compiled SHA pins,
  # not file paths or caller approvals, authorize their bytes. No import.
  acceptance_raw=read_file(acceptance_input,owner);stage_raw=read_file(manifest_input,owner);acceptance=acceptance_shape(acceptance_raw);manifest=stage_shape(stage_raw,stage,acceptance);entries=manifest['entries'];verify_stage(stage,owner,entries)
@@ -155,5 +170,7 @@ def launch(stage,acceptance_input,manifest_input):
 def main():
  try:
   gates();p=argparse.ArgumentParser(description=__doc__);p.add_argument('--stage',required=True);p.add_argument('--acceptance',required=True);p.add_argument('--manifest',required=True);a=p.parse_args();print(json.dumps(launch(pathlib.Path(a.stage),pathlib.Path(a.acceptance),pathlib.Path(a.manifest)),sort_keys=True))
- except (Refused,OSError,ValueError,TypeError,KeyError) as e:sys.exit('OPERATOR_REFUSED '+str(e) if isinstance(e,Refused) else 'OPERATOR_REFUSED bounded-input-or-state-error')
+ except Exception as e:
+  if isinstance(e,Refused):print('OPERATOR_REFUSED '+str(e),file=sys.stderr,flush=True)
+  report_refusal('outer-root-or-launch',e);sys.exit(1)
 if __name__=='__main__':main()

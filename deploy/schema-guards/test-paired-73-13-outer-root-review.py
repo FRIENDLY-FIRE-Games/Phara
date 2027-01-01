@@ -6,6 +6,13 @@ A='a'*64;B='b'*64
 class Tests(unittest.TestCase):
  def test_initial_admission_closed(self):
   with self.assertRaisesRegex(m.Refused,'outer-production-admission-closed'):m.gates()
+ def test_relocated_stage_namespace_preserves_old_root_bundle(self):
+  self.assertFalse(m.ordinary_stage('.release.'+'a'*32));self.assertTrue(m.ordinary_stage('.release.review'+'a'*32))
+  with patch.object(m,'REVIEWED_ROOT_ACCEPTANCE_SHA256',A),patch.object(m,'REVIEWED_STAGE_MANIFEST_SHA256',B),patch.object(m,'REVIEWED_ROOT_BUNDLE_SHA256',A):
+   self.assertEqual(m.wrapper_name(),'phara-paired-73-13-outer-'+B[:24]+'.py');self.assertEqual(m.scratch_name(),'phara-paired-73-13-'+A[:24]+'-'+B[:24]);self.assertNotEqual(m.scratch_name(),'phara-paired-73-13-'+A[:24])
+ def test_bounded_error_does_not_report_exception_text(self):
+  try:raise ValueError('PRIVATE_SECRET_DO_NOT_PRINT')
+  except ValueError as e:self.assertNotIn('PRIVATE_SECRET',str(m.bounded_error('child-readonly-preflight',e)))
  def test_root_bundle_exact_pin_only_and_no_arbitrary_import(self):
   raw={m.P+n+'.py':('source-'+n).encode() for n in m.ROOT_MODULES.values()};raw[m.BIND]=m.CLOSED;acceptance={'driverFiles':{n:m.sha(b) for n,b in raw.items()}};opened=dict(raw);opened[m.BIND]=m.CLOSED.replace(b'None',b"'"+A.encode()+b"'");members={n+'.py':opened[m.P+n+'.py'] for n in m.ROOT_MODULES.values()};members['binding.closed.py']=m.CLOSED
   index={'format':1,'acceptanceSHA256':A,'stageManifestSHA256':B,'files':{n:m.sha(b) for n,b in members.items()}}
