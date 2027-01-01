@@ -1,0 +1,385 @@
+# INACTIVE BENCHMARK TEMPLATE. Existing checks workflow remains mandatory and unchanged.
+# Source inventory 13e2b923e916226a1c454d0a46f1c07f33a93279a07e3780ac5aef542249b714; same recovery setup in each disposable runner.
+name: Phara CI browser shard benchmark (non-required)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser-benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [foundation, tasks]
+    name: benchmark browser (${{ matrix.shard }})
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_DB: phara_tasks_fixture
+          POSTGRES_USER: phara
+          POSTGRES_PASSWORD: fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U phara -d phara_tasks_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+      workspace-fixed:
+        image: postgres:17.12
+        env:
+          POSTGRES_DB: phara_tasks_fixture
+          POSTGRES_USER: phara_cluster_admin
+          POSTGRES_PASSWORD: fixture-admin
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U phara_cluster_admin -d phara_tasks_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+      messenger-fixed:
+        image: postgres:17.12
+        env:
+          POSTGRES_DB: phara_messenger_fixture
+          POSTGRES_USER: phara_messenger_bootstrap
+          POSTGRES_PASSWORD: fixture-admin
+        ports:
+          - 127.0.0.1:55433:5432
+        options: >-
+          --health-cmd "pg_isready -U phara_messenger_bootstrap -d phara_messenger_fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require exact current candidate and disposable hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$(uname -s)" == Linux ]]
+          [[ -z "${DOCKER_HOST:-}" || "$DOCKER_HOST" == unix:///var/run/docker.sock ]]
+          [[ -z "${DOCKER_CONTEXT:-}" || "$DOCKER_CONTEXT" == default ]]
+          [[ "$(docker context inspect default --format '{{.Endpoints.docker.Host}}')" == unix:///var/run/docker.sock ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          printf '%s  %s\n' '13e2b923e916226a1c454d0a46f1c07f33a93279a07e3780ac5aef542249b714' .github/workflows/ci.yml | sha256sum --check --status
+      - name: Build release (includes TypeScript checks)
+        run: |
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_build . --platform linux/amd64 --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara:ci
+
+      - name: Verify locally built exact candidate image
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' phara:ci)" == "$GITHUB_SHA" ]]
+          image_id=$(docker image inspect --format '{{.Id}}' phara:ci)
+          [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'PHARA_BENCH_IMAGE_ID=%s\n' "$image_id" >> "$GITHUB_ENV"
+      - name: Create exact isolated fixture marker and role (no Go-test bypass in original CI)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network host -e PGPASSWORD=fixture postgres:17.12 createdb -h 127.0.0.1 -U phara phara_platform_fixture
+          # Dedicated loopback-only synthetic Messenger cluster; no production data or credentials.
+          export PHARA_FIXED_MESSENGER_FIXTURE_NONCE=$(openssl rand -hex 32)
+          [[ "$PHARA_FIXED_MESSENGER_FIXTURE_NONCE" =~ ^[a-f0-9]{64}$ ]]
+          docker run --rm -i --network host -e PGPASSWORD=fixture-admin -e PHARA_FIXED_MESSENGER_FIXTURE_NONCE postgres:17.12 psql -Xq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55433 -U phara_messenger_bootstrap -d phara_messenger_fixture <<'SQL'
+          BEGIN;
+          DO $$ BEGIN IF current_database()<>'phara_messenger_fixture' OR current_user<>'phara_messenger_bootstrap' OR EXISTS(SELECT 1 FROM pg_roles WHERE rolname='phara_messenger') OR EXISTS(SELECT 1 FROM pg_database WHERE datname='messenger') THEN RAISE EXCEPTION 'fixed synthetic Messenger cluster not fresh'; END IF; END $$;
+          CREATE ROLE phara_messenger LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'fixture';
+          CREATE TABLE public.phara_fixed_messenger_fixture_marker(singleton boolean PRIMARY KEY CHECK(singleton),nonce text NOT NULL CHECK(nonce ~ '^[a-f0-9]{64}$'));
+          \getenv fixture_nonce PHARA_FIXED_MESSENGER_FIXTURE_NONCE
+          INSERT INTO public.phara_fixed_messenger_fixture_marker VALUES(true, :'fixture_nonce');
+          COMMIT;
+          SQL
+          # Independent fixed-identity Workspace fixture, never the older shared
+          # privileged database. Every test checks this random cluster marker.
+          export PHARA_FIXED_WORKSPACE_FIXTURE_NONCE=$(openssl rand -hex 32)
+          [[ "$PHARA_FIXED_WORKSPACE_FIXTURE_NONCE" =~ ^[a-f0-9]{64}$ ]]
+          printf 'PHARA_FIXED_WORKSPACE_FIXTURE_NONCE=%s\n' "$PHARA_FIXED_WORKSPACE_FIXTURE_NONCE" >> "$GITHUB_ENV"
+          docker run --rm -i --network host -e PGPASSWORD=fixture-admin -e PHARA_FIXED_WORKSPACE_FIXTURE_NONCE postgres:17.12 psql -Xq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55432 -U phara_cluster_admin -d phara_tasks_fixture <<'SQL'
+          BEGIN;
+          DO $$ BEGIN IF current_database()<>'phara_tasks_fixture' OR current_user<>'phara_cluster_admin' OR EXISTS(SELECT 1 FROM pg_roles WHERE rolname='phara') OR EXISTS(SELECT 1 FROM pg_database WHERE datname='phara') THEN RAISE EXCEPTION 'fixed synthetic cluster not fresh'; END IF; END $$;
+          CREATE ROLE phara LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'fixture';
+          CREATE TABLE public.phara_fixed_fixture_marker(singleton boolean PRIMARY KEY CHECK(singleton),nonce text NOT NULL CHECK(nonce ~ '^[a-f0-9]{64}$'));
+          \getenv fixture_nonce PHARA_FIXED_WORKSPACE_FIXTURE_NONCE
+          INSERT INTO public.phara_fixed_fixture_marker VALUES(true, :'fixture_nonce');
+          COMMIT;
+          SQL
+      - name: Full recovery and migration plus assigned browser shard
+        env:
+          PHARA_BROWSER_SHARD: ${{ matrix.shard }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(docker image inspect --format '{{.Id}}' phara:ci)" == "$PHARA_BENCH_IMAGE_ID" ]]
+          fixture_dir="$RUNNER_TEMP/phara-workspace-fixture"
+          mkdir -m 700 -p "$fixture_dir"
+          source deploy/load/workspace-fixed-ci.sh
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if [ "$rc" -ne 0 ]; then
+              docker logs phara-workspace-ci 2>/dev/null || true
+            fi
+            docker rm -f phara-workspace-ci phara-legacy-ci phara-s3-ci >/dev/null 2>&1 || true
+            if [[ -n ${PHARA_FIXED_WORKSPACE_DB_OID:-} ]]; then fixed_workspace_drop recovery || rc=1; fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+
+          legacy_commit=51c725c9b5693cd9128b3261a17116b557a1108d601e88675399b8ea653915e7
+          legacy_dir="$RUNNER_TEMP/phara-legacy-source"
+          mkdir -m 700 -p "$legacy_dir"
+          git merge-base --is-ancestor "$legacy_commit" HEAD
+          git archive "$legacy_commit" | tar -x -C "$legacy_dir"
+          source deploy/load/self-hosted-go-cache.sh
+          phara_go_build "$legacy_dir" --platform linux/amd64 --tag phara:legacy
+          docker build --file deploy/backup.Dockerfile --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara-backup:ci .
+          timeout --signal=TERM --kill-after=15s 5m bash deploy/load/messenger-attachment-recovery.sh
+          # A disposable HTTP S3-compatible implementation exercises the real AWS CLI path.
+          docker run -d --name phara-s3-ci -p 127.0.0.1:19090:9090 \
+            adobe/s3mock@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+          export PHARA_BACKUP_ENDPOINT=http://127.0.0.1:19090
+          export PHARA_BACKUP_BUCKET=phara-ci-fixture PHARA_BACKUP_PREFIX=ci/recovery
+          export AWS_ACCESS_KEY_ID=fixture AWS_SECRET_ACCESS_KEY=fixture AWS_DEFAULT_REGION=us-east-1
+          export AWS_EC2_METADATA_DISABLED=true AWS_PAGER=""
+          s3=(docker run --rm --network host -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY
+              -e AWS_DEFAULT_REGION -e AWS_EC2_METADATA_DISABLED -e AWS_PAGER
+              --entrypoint aws phara-backup:ci --endpoint-url "$PHARA_BACKUP_ENDPOINT")
+          for i in $(seq 1 30); do
+            if "${s3[@]}" s3api list-buckets >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          "${s3[@]}" s3api create-bucket --bucket "$PHARA_BACKUP_BUCKET"
+          docker run --rm --network host -e PGPASSWORD=fixture \
+            postgres:17.12 createdb -h 127.0.0.1 -U phara phara_load_source
+          fixed_workspace_create recovery
+          # Rebuild the old schema from its original migration files, not current ones.
+          cat cmd/phara/migrations/0{01..49}_*.sql | docker run --rm -i --network host \
+            -e PGPASSWORD=fixture postgres:17.12 psql -h 127.0.0.1 -U phara -d phara_load_source \
+              -X --single-transaction --set=ON_ERROR_STOP=1 >/dev/null
+          export DATABASE_URL="postgres://phara:fixture@127.0.0.1:5432/phara_load_source?sslmode=disable"
+          export PHARA_AUTH_KEY
+          PHARA_AUTH_KEY="$(openssl rand -base64 32)"
+          phara_go_run --rm --network host -e DATABASE_URL \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$fixture_dir:/fixture" -w /src \
+            golang:1.27-bookworm go run ./cmd/phara-load-fixture -tasks -out /fixture/fixture.json
+          sudo chown "$(id -u):$(id -g)" "$fixture_dir/fixture.json"
+
+          rehearsal=(docker run --rm --network host --user "$(id -u):$(id -g)"
+            -e PGHOST=127.0.0.1 -e PGUSER=phara -e PGPASSWORD=fixture -e PGDATABASE -e PGPORT -e PHARA_FIXED_WORKSPACE_FIXTURE_NONCE -e PHARA_FIXED_WORKSPACE_DB_OID
+            -e PHARA_BACKUP_ENDPOINT -e PHARA_BACKUP_BUCKET -e PHARA_BACKUP_PREFIX
+            -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_DEFAULT_REGION -e AWS_EC2_METADATA_DISABLED -e AWS_PAGER
+            -e PYTHONDONTWRITEBYTECODE=1 -v "$GITHUB_WORKSPACE:/src:ro" -v "$fixture_dir:/fixture"
+            --entrypoint python3 phara-backup:ci /src/deploy/load/rehearse.py)
+          PGPORT=5432 PGDATABASE=phara_load_source "${rehearsal[@]}" restore /fixture
+          export DATABASE_URL="postgres://phara:fixture@127.0.0.1:55432/phara?sslmode=disable"
+          sudo chown -R 10001:10001 "$fixture_dir/restore-data"
+          # Run the actual historical release against the recovered schema-049 database.
+          docker run -d --name phara-legacy-ci --network host \
+            -v "$fixture_dir/restore-data:/var/lib/phara" \
+            -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TASKS_ENABLED=1 \
+            -e PHARA_ADDR=127.0.0.1:8082 -e PHARA_BASE_URL=http://127.0.0.1:8082 phara:legacy serve
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8082/readyz >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8082/readyz >/dev/null
+          python3 -B deploy/load/rehearse.py verify-legacy-http "$fixture_dir"
+          python3 -B deploy/load/rehearse.py save-legacy-draft "$fixture_dir"
+          # Time the interruption from stopping the old instance through the new
+          # release's verified read and publication, not just its readiness probe.
+          python3 -c 'import time; print(time.monotonic())' > "$fixture_dir/upgrade-start.txt"
+          docker rm -f phara-legacy-ci >/dev/null
+          # Exact disposable restored database only; ordinary live migration remains separately approved.
+          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_WORKSPACE_M069_APPROVAL=205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3 -e PHARA_WORKSPACE_M070_APPROVAL=86adf2faa62555a77d7671dc7d62b05257359ac11ce77529dd49b7be2ec24675 -e PHARA_WORKSPACE_M071_APPROVAL=41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01 -e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02 phara:ci migrate
+          docker run --rm --network host -e DATABASE_URL -e PHARA_AUTH_KEY phara:ci migrate
+          PGPORT=55432 PGDATABASE=phara "${rehearsal[@]}" verify-db /fixture
+          PGPORT=5432 PGDATABASE=phara_load_source "${rehearsal[@]}" verify-source /fixture
+          sudo chown -R 10001:10001 "$fixture_dir/restore-data"
+
+          docker run -d --name phara-workspace-ci --network host \
+            -v "$fixture_dir/restore-data:/var/lib/phara" \
+            -e DATABASE_URL -e PHARA_AUTH_KEY -e PHARA_TASKS_ENABLED=1 \
+            -e PHARA_PROFILE_DETAILS_ENABLED=1 -e PHARA_ADDR=127.0.0.1:8081 -e PHARA_BASE_URL=http://127.0.0.1:8081 phara:ci serve
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8081/readyz >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8081/readyz >/dev/null
+
+          python3 -B deploy/load/rehearse.py verify-http "$fixture_dir"
+          python3 -B deploy/load/rehearse.py verify-upgrade-write "$fixture_dir"
+
+          # Independently validate the unmodified pre-upgrade source on the old
+          # release again; this represents rollback to the preserved recovery data.
+          sudo chown -R 10001:10001 "$fixture_dir/source-data"
+          docker run -d --name phara-legacy-ci --network host \
+            -v "$fixture_dir/source-data:/var/lib/phara" \
+            -e DATABASE_URL=postgres://phara:fixture@127.0.0.1:5432/phara_load_source?sslmode=disable \
+            -e PHARA_AUTH_KEY -e PHARA_TASKS_ENABLED=1 \
+            -e PHARA_ADDR=127.0.0.1:8082 -e PHARA_BASE_URL=http://127.0.0.1:8082 phara:legacy serve
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8082/readyz >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8082/readyz >/dev/null
+          python3 -B deploy/load/rehearse.py verify-legacy-http "$fixture_dir"
+          docker rm -f phara-legacy-ci >/dev/null
+
+          phara_npm_ci deploy/load
+          # Component fixtures bundle the actual web source through esbuild.
+          phara_npm_ci web
+          browser="$(command -v google-chrome || command -v chromium || true)"
+          if [ -n "$browser" ]; then
+            export PHARA_LOAD_BROWSER="$browser"
+          elif [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            bash deploy/load/install-self-hosted-browser.sh
+          else
+            npm exec --prefix deploy/load -- playwright-core install --with-deps chromium
+          fi
+          case "$PHARA_BROWSER_SHARD" in
+            foundation)
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/run.mjs --smoke
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/client-updates.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/sidebar-navigation.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/workspace-remembered-space-view.mjs
+
+              PHARA_LOCAL_SYNTHETIC=1 PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                PHARA_UI_SCREENSHOTS="$RUNNER_TEMP/phara-ui-polish" node deploy/load/ui-polish.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/workspace-session.mjs
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/native-shell.mjs
+              mkdir -m 700 "$fixture_dir/launcher-dist"
+              docker cp phara-workspace-ci:/app/web/dist/. "$fixture_dir/launcher-dist"
+              PHARA_LOCAL_SYNTHETIC=1 PHARA_MESSENGER_STATIC_DIST="$fixture_dir/launcher-dist" node deploy/load/service-launcher.mjs
+              PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-navigation.mjs
+              PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-chat.mjs
+              PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-receipts.mjs
+              PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-actions.mjs
+              node deploy/load/messenger-actions-component.mjs
+              PHARA_LOAD_URL=http://127.0.0.1:8081 node deploy/load/messenger-voice-ui.mjs
+              PHARA_MESSENGER_STATIC_DIST="$fixture_dir/launcher-dist" node deploy/load/messenger-attachments-ui.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/collaboration.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/editor.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/shared-rich-editor.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/publication.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/document-person-mentions.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/document-folders-search.mjs
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/document-tree.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/editor-media-links.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/collaborative-history.mjs
+              ;;
+            tasks)
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/task-workflow.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/task-hierarchy-browser.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/task-description-mentions.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/task-rich-mentions.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/task-timeline.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/task-dock.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/task-copy-attachments.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/task-choice-fields.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/task-bulk-browser.mjs
+
+              # Use a private session bus and keyring, not a credential store on a real workstation.
+              if ! command -v gnome-keyring-daemon >/dev/null; then
+                sudo apt-get update -qq
+                sudo apt-get install -y --no-install-recommends gnome-keyring
+              fi
+              docker cp phara-workspace-ci:/usr/local/bin/phara "$fixture_dir/phara"
+              mkdir -m 700 "$fixture_dir/keyring-home" "$fixture_dir/keyring-runtime"
+              HOME="$fixture_dir/keyring-home" XDG_RUNTIME_DIR="$fixture_dir/keyring-runtime" \
+                PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                PHARA_CLI_BIN="$fixture_dir/phara" dbus-run-session -- bash -ec '
+                  printf "%s" "ephemeral-synthetic-keyring" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+                  node deploy/load/cli-login.mjs
+                '
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/task-fields-views.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/space-links.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/task-notifications-deadlines.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/collaboration-recovery.mjs
+
+              python3 -B deploy/load/permissions.py "$fixture_dir/fixture.json"
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/service-credentials.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/emoji-picker.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/profile-identity.mjs
+
+              PHARA_LOAD_URL=http://127.0.0.1:8081 PHARA_LOAD_FIXTURE="$fixture_dir/fixture.json" \
+                node deploy/load/profile-details.mjs
+              ;;
+            *) exit 2 ;;
+          esac
+          [[ "$(docker image inspect --format '{{.Id}}' phara:ci)" == "$PHARA_BENCH_IMAGE_ID" ]]
+  benchmark-complete:
+    runs-on: ubuntu-24.04
+    if: ${{ always() }}
+    needs: [browser-benchmark]
+    steps:
+      - name: Fail closed unless every matrix shard succeeds
+        env:
+          SHARDS: ${{ needs.browser-benchmark.result }}
+        run: test "$SHARDS" = success
