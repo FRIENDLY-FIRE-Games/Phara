@@ -154,6 +154,8 @@ func (s *Service) copyTask(w http.ResponseWriter, r *http.Request, accountID, sp
 	}
 	fingerprint := sha256.Sum256(body)
 	ctx := r.Context()
+	alertBroker := s.workspaceAlertReviewBroker
+	ctx, alertSources := collectWorkspaceAlertSourcesReview(ctx, alertBroker != nil)
 	var copy taskCard
 	status := http.StatusCreated
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -256,6 +258,7 @@ func (s *Service) copyTask(w http.ResponseWriter, r *http.Request, accountID, sp
 			VALUES ($1,$2,$3,$4,$5,$6)`, sourceID, source.Version, copy.ID, accountID, input.RequestKey, fingerprint[:])
 		return err
 	})
+	publishWorkspaceAlertSourcesToBrokerReview(err, alertSources, alertBroker)
 	if err != nil {
 		taskError(w, err)
 		return

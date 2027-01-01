@@ -1,6 +1,7 @@
 import type { Channel } from "./model.js";
 import type { JSONContent } from "@tiptap/core";
 import {validReceiptToken,validSummary,type ReceiptSummary} from "./receipt-model.js";
+import {channelMentionReviewAttrs} from "./channel-mention-review-contract.js";
 import {validAttachments,type MessageAttachment} from "./attachment-model.js";
 export type MessageReferenceInput={kind:"reply"|"quote"|"forward";channelId:string;messageId:string;version:number;quote?:{start:number;end:number}};
 export type Message = { id:string;channelId:string;messageSeq:number;authorId:number;clientMessageId?:string;createdAt:string;version:number;schemaVersion:1;body:JSONContent;plainText:string;receiptToken?:string;receiptSummary?:ReceiptSummary;threadRootId?:string;attachments?:MessageAttachment[] };
@@ -26,10 +27,13 @@ export function messageURL(raw:unknown):string|undefined{
   try{const parsed=new URL(raw);if(parsed.hostname&&!parsed.username&&!parsed.password&&["https:","http:"].includes(parsed.protocol))return parsed.href;}catch{}
 }
 // Canonicalize the exact server schema; never silently drop unsupported content.
-export function prepareMessage(body:JSONContent,scope:string):{body:JSONContent;text:string;length:number;valid:boolean;error?:string}{
+type PreparedMessage={body:JSONContent;text:string;length:number;valid:boolean;error?:string};
+export function prepareMessage(body:JSONContent,scope:string):PreparedMessage{return prepareMessageWithReview(body,scope,false);}
+export function prepareChannelMentionReviewMessage(body:JSONContent,scope:string):PreparedMessage{return prepareMessageWithReview(body,scope,true);}
+function prepareMessageWithReview(body:JSONContent,scope:string,channelMentionReview:boolean):PreparedMessage{
   let nodes=0,refs=0,paragraphs=0,text="";const emojis=new Set<string>();
   const fail=()=>{throw Error("Формат сообщения не поддерживается");};
-  function walk(node:JSONContent,depth:number,literal=false):JSONContent {
+  function walk(node:JSONContent,depth:number,literal=false,specialExcluded=false):JSONContent {
     if(depth>12||++nodes>512||!node||typeof node.type!=="string")return fail();
     const kind=node.type,out:JSONContent={type:kind};const children=node.content??[];
     if(kind==="text"||kind==="hardBreak"){
@@ -41,9 +45,10 @@ export function prepareMessage(body:JSONContent,scope:string):{body:JSONContent;
     }
     if(node.marks?.length||node.text)return fail();
     if(kind==="userMention"){
-      const a=node.attrs;if(literal||children.length||!a||Object.keys(a).length!==3||!sequence(a.accountId,1)||typeof a.handleSnapshot!=="string"||!handle.test(a.handleSnapshot)||a.serverScope!==scope||!UUID.test(scope)||++refs>50)return fail();
+      const a=node.attrs;if(literal||children.length||!a||Object.keys(a).length!==3||!sequence(a.accountId,1)||typeof a.handleSnapshot!=="string"||!handle.test(a.handleSnapshot)||channelMentionReview&&["all","everyone","here","channel","system","admin","phara"].includes(a.handleSnapshot)||a.serverScope!==scope||!UUID.test(scope)||++refs>50)return fail();
       text+="@"+a.handleSnapshot;out.attrs={accountId:a.accountId,handleSnapshot:a.handleSnapshot,serverScope:scope};return out;
     }
+    if(kind==="channelMention"){const a=channelMentionReviewAttrs(node.attrs,scope);if(!channelMentionReview||literal||specialExcluded||children.length||!a||Object.keys(node).some(k=>!["type","attrs","content","marks","text"].includes(k))||++refs>50)return fail();text+="@"+a.kind;out.attrs=a;return out;}
     if(kind==="doc"||kind==="blockquote"||kind==="bulletList"||kind==="listItem"){if(Object.keys(node.attrs??{}).length||!children.length)return fail();}
     else if(kind==="orderedList"){
       if(!children.length)return fail();const a=node.attrs??{};if(Object.keys(a).some(k=>k!=="start"&&k!=="type")||(a.start!==undefined&&(!sequence(a.start,1)||a.start>1_000_000))||(a.type!=null&&!["1","a","A","i","I"].includes(a.type)))return fail();if(Object.keys(a).length)out.attrs=a;
@@ -52,8 +57,8 @@ export function prepareMessage(body:JSONContent,scope:string):{body:JSONContent;
     else return fail();
     if(kind==="paragraph"||kind==="codeBlock"){if(paragraphs++)text+="\n";}
     if(children.length)out.content=children.map((child,index)=>{
-      const allowed=kind==="doc"||kind==="blockquote"||kind==="listItem"?blocks.has(child.type??"")&&(kind!=="listItem"||index!==0||child.type==="paragraph"):kind==="orderedList"||kind==="bulletList"?child.type==="listItem":kind==="paragraph"?["text","hardBreak","userMention"].includes(child.type??""):kind==="codeBlock"?child.type==="text":false;
-      if(!allowed)return fail();return walk(child,depth+1,literal);
+      const allowed=kind==="doc"||kind==="blockquote"||kind==="listItem"?blocks.has(child.type??"")&&(kind!=="listItem"||index!==0||child.type==="paragraph"):kind==="orderedList"||kind==="bulletList"?child.type==="listItem":kind==="paragraph"?(["text","hardBreak","userMention"].includes(child.type??"")||channelMentionReview&&child.type==="channelMention"):kind==="codeBlock"?child.type==="text":false;
+      if(!allowed)return fail();return walk(child,depth+1,literal,specialExcluded||kind==="blockquote");
     });return out;
   }
   try{

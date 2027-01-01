@@ -21,7 +21,7 @@ type QuietEpochAdmissionFixture struct{
 	s *Service
 	config prospectiveEpochOwnerConfig
 	sessionHash,secret []byte
-	password string
+	password,sessionToken string
 }
 func NewQuietEpochAdmissionFixture(ctx context.Context,db *pgxpool.Pool,tickets platform.Verifier,witness ed25519.PrivateKey,permit ed25519.PublicKey,owner ed25519.PrivateKey,writer [32]byte,release [32]byte,epoch string)(QuietEpochAdmissionFixture,error){
 	return newQuietEpochAdmissionFixture(ctx,db,tickets,witness,permit,owner,writer,release,epoch,false)
@@ -44,7 +44,7 @@ func newQuietEpochAdmissionFixture(ctx context.Context,db *pgxpool.Pool,tickets 
 	const email="epoch-owner@example.test"
 	sealed:=s.secrets.Seal(nil,nil,f.secret,[]byte(email));defer clear(sealed)
 	if e=db.QueryRow(ctx,"INSERT INTO phara_accounts(email,activated_at,totp_secret,password_hash,is_first_admin,last_totp_step) VALUES($1,clock_timestamp(),$2,$3,true,-1) RETURNING id",email,sealed,hash).Scan(&f.Actor);e!=nil{return f,e}
-	_,f.sessionHash=newToken();f.PriorIncarnation=platform.RandomID();f.Predecessor=platform.RandomID();f.Generation=9
+	f.sessionToken,f.sessionHash=newToken();f.PriorIncarnation=platform.RandomID();f.Predecessor=platform.RandomID();f.Generation=9
 	for index,q:=range []struct{sql string;args []any}{
 		{"INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,platform_session_id,platform_session_epoch,mfa_verified) VALUES($1,$2,clock_timestamp()+interval '5 minutes',$3,1,true)",[]any{f.sessionHash,f.Actor,platform.RandomID()}},
 		{"INSERT INTO phara_presence_review_choices(account_id,mode) VALUES($1,'available')",[]any{f.Actor}},

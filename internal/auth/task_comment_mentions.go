@@ -103,13 +103,27 @@ func replaceTaskCommentMentions(ctx context.Context, tx pgx.Tx, spaceID, taskID,
 		return false, err
 	}
 	// An address added to an older comment should appear with the newest unread notifications.
-	added, err := tx.Exec(ctx, `WITH added AS (
+	const insert = `WITH added AS (
 		INSERT INTO phara_task_comment_mentions (comment_id,account_id)
 		SELECT $1,id FROM unnest($2::bigint[]) AS selected(id) ON CONFLICT DO NOTHING RETURNING account_id
 	)
 	INSERT INTO phara_task_notifications (account_id,task_id,kind,comment_id,created_at)
 	SELECT account_id,$3,'mention',$1,$4 FROM added
 	ON CONFLICT (comment_id,account_id) WHERE comment_id IS NOT NULL DO UPDATE
-	SET id=DEFAULT, created_at=EXCLUDED.created_at, read_at=NULL`, commentID, recipients, taskID, now)
+	SET id=DEFAULT, created_at=EXCLUDED.created_at, read_at=NULL`
+	if sources, _ := ctx.Value(workspaceAlertSourceContextKey{}).(*workspaceAlertSourceCollector); sources != nil {
+		rows, err := tx.Query(ctx, insert+" RETURNING id,account_id,created_at", commentID, recipients, taskID, now)
+		if err != nil { return false, err }
+		defer rows.Close()
+		var count int64
+		for rows.Next() {
+			event := workspaceAlertSourceReview{Source: "task"}
+			if err := rows.Scan(&event.NotificationID, &event.AccountID, &event.CreatedAt); err != nil { return false, err }
+			sources.add(event)
+			count++
+		}
+		return removed.RowsAffected() > 0 || count > 0, rows.Err()
+	}
+	added, err := tx.Exec(ctx, insert, commentID, recipients, taskID, now)
 	return removed.RowsAffected() > 0 || added.RowsAffected() > 0, err
 }
