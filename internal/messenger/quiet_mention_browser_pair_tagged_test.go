@@ -36,6 +36,7 @@ func runActualMentionBrowserPairReview(t *testing.T,ctx context.Context,store St
  mux.HandleFunc("GET /fixture/state",func(w http.ResponseWriter,r *http.Request){if !current(r){http.Error(w,"unavailable",403);return};value,_:=dispatch.Load().(string);response(w,200,map[string]any{"verified":verified.Load(),"dispatch":value})})
  mux.HandleFunc("POST /fixture/finished",func(w http.ResponseWriter,r *http.Request){if r.Header.Get("Origin")!=origin||!current(r)||!verified.Load(){http.Error(w,"unavailable",403);return};w.WriteHeader(204);if e:=http.NewResponseController(w).Flush();e==nil{select{case finished<-struct{}{}:default:}}})
  for _,path:=range []string{"/api/auth/personal/presence-review/connect","/api/auth/personal/presence-review/heartbeat","/api/auth/personal/presence-review/close"}{mux.Handle(path,owner)}
+ mux.HandleFunc("GET /api/messenger/v1/session",func(w http.ResponseWriter,r *http.Request){if !current(r)||len(r.Header.Values("X-Phara-Capability"))!=0{http.Error(w,"unavailable",403);return};r.Header.Set("X-Phara-Capability",recipientTicket);normal.ServeHTTP(w,r)})
  mux.HandleFunc("GET "+ordinaryMentionReceiverPath,func(w http.ResponseWriter,r *http.Request){
   // Exact fixture recipient gateway injection only after actual owner session
   // cookie. Normal Messenger route then independently verifies capability and
@@ -53,7 +54,7 @@ func runActualMentionBrowserPairReview(t *testing.T,ctx context.Context,store St
  inputBody:=MessageInput{ClientMessageID:platform.RandomID(),SchemaVersion:MessageSchemaVersion,Body:json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"channelMention","attrs":{"kind":"here","serverScope":"`+seed.Binding.Scope+`"}}]}]}`)}
  raw,e:=json.Marshal(inputBody);if e!=nil{t.Fatal(e)}
  send:=func()(int,MessageResult){t.Helper();req,e:=http.NewRequestWithContext(ctx,"POST",origin+path,bytes.NewReader(raw));if e!=nil{t.Fatal(e)};req.Header.Set("Origin",origin);req.Header.Set("Content-Type","application/json");req.Header.Set("X-Phara-Capability",senderTicket);req.Header.Set("X-Phara-Account",fmt.Sprint(f.Epoch.Actor));client:=&http.Client{Timeout:3*time.Second,Transport:&http.Transport{Proxy:nil}};res,e:=client.Do(req);if e!=nil{t.Fatal(e)};defer res.Body.Close();var v MessageResult;if e=json.NewDecoder(res.Body).Decode(&v);e!=nil{t.Fatal(e)};return res.StatusCode,v}
- code,result:=send();if code!=201||result.Duplicate||!platform.ValidID(result.Message.ID){t.Fatal("actual normal send",code)}
+ code,result:=send();if code!=201||result.Duplicate||!platform.ValidID(result.Message.ID)||bytes.Contains(result.Message.Body,[]byte("\"channelMention\""))||result.Message.PlainText!="@here"{t.Fatal("actual normal send",code)}
  var id string
  if e=md.QueryRow(ctx,`SELECT dispatch_id::text FROM messenger_channel_mention_review_intent WHERE message_id=$1::uuid AND recipient_id=$2`,result.Message.ID,f.Recipient).Scan(&id);e!=nil{t.Fatal(e)}
  for{var state string;var ack bool;e=md.QueryRow(ctx,`SELECT d.state,a.acknowledged_at IS NOT NULL AND a.unconfirmed_at IS NULL FROM messenger_channel_mention_review_dispatch d JOIN messenger_quiet_prospective_attempts a USING(dispatch_id) WHERE d.dispatch_id=$1::uuid`,id).Scan(&state,&ack);if e==nil&&state=="app-accepted"&&ack{break};select{case <-ctx.Done():t.Fatal("actual DOM socket ACK absent",ctx.Err());case <-tick.C:}}

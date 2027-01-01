@@ -5,8 +5,10 @@ set -euo pipefail
 script=$(mktemp)
 trap 'rm -f -- "$script"' EXIT
 python3 - "$script" <<'PY'
-import sys
-name="TestProspectiveMentionActualBrowserPair"
+import sys,os
+ordinary=os.environ.get("PHARA_QUIET_MENTION_ORDINARY_STARTUP_FIXTURE")=="1"
+name="TestProspectiveMentionActualOrdinaryStartupBrowserPair" if ordinary else "TestProspectiveMentionActualBrowserPair"
+if ordinary: assert os.environ.get("PHARA_QUIET_FENCE_RUNTIME_FIXTURE")=="1"
 from pathlib import Path
 original=Path('deploy/load/quiet-prospective-measurement.sh').read_text()
 # Reuse the guarded fresh Compose setup/cleanup only, not historical draft DDL.
@@ -62,6 +64,10 @@ unset PHARA_MENTION_PAIR_IP
 [[ "$code" == 0 ]]
 '''
 # YAML removes ten spaces, then this generated shell heredoc remains exact.
+if ordinary:
+    assert source.count("-e PHARA_QUIET_MENTION_BROWSER_FIXTURE=1")==1
+    source=source.replace("-e PHARA_QUIET_MENTION_BROWSER_FIXTURE=1", "-e PHARA_QUIET_MENTION_BROWSER_FIXTURE=1 -e PHARA_QUIET_MENTION_ORDINARY_STARTUP_FIXTURE=1 -e PHARA_QUIET_FENCE_RUNTIME_FIXTURE=1")
+    source=source.replace("TestProspectiveMentionActualBrowserPair",name)
 assert source.count("TestProspectiveMentionActualPairedAuthority")==1
 source=source.replace("TestProspectiveMentionActualPairedAuthority",name)
 assert source.count("-e PHARA_QUIET_MENTION_TRANSPORT_FIXTURE=1")==1 and source.count("-e PHARA_QUIET_MENTION_BROWSER_FIXTURE=1")==1

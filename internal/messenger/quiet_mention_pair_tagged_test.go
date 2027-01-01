@@ -8,6 +8,8 @@ import (
     "crypto/ed25519"
     "crypto/rand"
     "crypto/tls"
+    "crypto/x509"
+    "encoding/pem"
     "encoding/json"
     "fmt"
     "strings"
@@ -28,11 +30,12 @@ import (
     "phara/internal/schema13"
 )
 
-func TestProspectiveMentionActualPairedAuthority(t *testing.T){testProspectiveMentionActualPaired(t,false,false,false)}
-func TestProspectiveMentionActualPrivateTransportPair(t *testing.T){if os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"{t.Skip("explicit isolated private transport pair only")};testProspectiveMentionActualPaired(t,true,false,false)}
-func TestProspectiveMentionActualPrivateSocketPair(t *testing.T){if os.Getenv("PHARA_QUIET_MENTION_SOCKET_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"{t.Skip("isolated actual socket pair only")};testProspectiveMentionActualPaired(t,true,true,false)}
-func TestProspectiveMentionActualBrowserPair(t *testing.T){if os.Getenv("PHARA_QUIET_MENTION_BROWSER_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"{t.Skip("isolated actual browser pair only")};testProspectiveMentionActualPaired(t,true,false,true)}
-func testProspectiveMentionActualPaired(t *testing.T,private,socketMode,browser bool){
+func TestProspectiveMentionActualPairedAuthority(t *testing.T){testProspectiveMentionActualPaired(t,false,false,false,false)}
+func TestProspectiveMentionActualPrivateTransportPair(t *testing.T){if os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"{t.Skip("explicit isolated private transport pair only")};testProspectiveMentionActualPaired(t,true,false,false,false)}
+func TestProspectiveMentionActualPrivateSocketPair(t *testing.T){if os.Getenv("PHARA_QUIET_MENTION_SOCKET_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"{t.Skip("isolated actual socket pair only")};testProspectiveMentionActualPaired(t,true,true,false,false)}
+func TestProspectiveMentionActualBrowserPair(t *testing.T){if os.Getenv("PHARA_QUIET_MENTION_BROWSER_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_MENTION_TRANSPORT_FIXTURE")!="1"{t.Skip("isolated actual browser pair only")};testProspectiveMentionActualPaired(t,true,false,true,false)}
+func TestProspectiveMentionActualOrdinaryStartupBrowserPair(t *testing.T){if os.Getenv("PHARA_QUIET_MENTION_ORDINARY_STARTUP_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_MENTION_BROWSER_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_FENCE_RUNTIME_FIXTURE")!="1"{t.Skip("isolated ordinary startup browser pair only")};testProspectiveMentionActualPaired(t,true,false,true,true)}
+func testProspectiveMentionActualPaired(t *testing.T,private,socketMode,browser,ordinary bool){
     if os.Getenv("PHARA_QUIET_MENTION_PAIR_FIXTURE")!="1"{t.Skip("explicit isolated pair only")}
     if os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"||os.Getenv("PHARA_QUIET_VIRGIN_PAIR_FIXTURE")!="1"{t.Fatal("not paired virgin hosted fixture")}
     ctx,cancel:=context.WithTimeout(t.Context(),60*time.Second);defer cancel()
@@ -52,7 +55,7 @@ func testProspectiveMentionActualPaired(t *testing.T,private,socketMode,browser 
     vf,e:=auth.NewQuietVirginEpochAdmissionFixture(ctx,od,tickets,witnessKey,permitPub,ownerKey,wp,release,epoch);must(e)
     roots,cert,mtls,pin:=quietPairTLS(t)
     addresses,e:=net.LookupHost("app");if e!=nil||len(addresses)!=1||addresses[0]!="127.0.0.1"{t.Fatal("fixture app alias",e)}
-    listener,e:=net.Listen("tcp4","127.0.0.1:0");must(e);defer listener.Close();_,port,e:=net.SplitHostPort(listener.Addr().String());must(e)
+    ownerAddress:="127.0.0.1:0";if ordinary{ownerAddress="127.0.0.1:8445"};listener,e:=net.Listen("tcp4",ownerAddress);must(e);defer listener.Close();_,port,e:=net.SplitHostPort(listener.Addr().String());must(e)
     request:=make([]byte,32);_,e=rand.Read(request);must(e)
     f,e:=vf.PrepareMentionActors(ctx,"app:"+port,pin,permitKey,platform.Signer{KeyID:"audience-fixture",Key:audienceKey},request);must(e)
     ring:=prospectiveRingAttemptConfig{Scope:scope,Incarnation:vf.Incarnation,DeliveryEpoch:epoch,WriterInstance:instance,WitnessKey:witnessPub,PermitKey:permitPub,Tickets:tickets}
@@ -67,15 +70,26 @@ func testProspectiveMentionActualPaired(t *testing.T,private,socketMode,browser 
     must(store.commitProspectiveVirginWriterEpochReview(ctx,config,prepared.Seed,closure,cls,a,as,receipt,rs,committed,cs))
     fence:=prospectiveFenceWriterConfig{Ring:ring,Seed:prepared.Seed,ReceiptKey:writerKey}
     publish:=func(recipient,generation int64){t.Helper();env,osig,e:=f.SignFence(ctx,recipient,generation);must(e);r,ws,e:=store.applyProspectiveFenceDeliveryReview(ctx,fence,env,osig);must(e);must(f.AttachFence(ctx,env,osig,r,ws))}
-    handler:=f.ReceiverHandler();if private{handler,e=f.PrivateTransportHandler(ctx);must(e)}
-    server:=&http.Server{Handler:handler,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS13,MaxVersion:tls.VersionTLS13,ClientAuth:tls.RequireAndVerifyClientCert,ClientCAs:roots,Certificates:[]tls.Certificate{cert}},ReadHeaderTimeout:2*time.Second,ReadTimeout:2*time.Second,WriteTimeout:2*time.Second}
+    var server *http.Server
+    if ordinary{
+        writerTLS,writerServerTLS,writerPin:=fenceRuntimePairTLS(t);seedDigest,e:=prepared.Seed.Digest();must(e)
+        writerServer,e:=store.PrepareOrdinaryQuietFenceWriter(ctx,"1",OrdinaryQuietFenceWriterConfig{Seed:prepared.Seed,ExpectedSeed:seedDigest,ReceiptKey:writerKey,WitnessPublic:witnessPub,PermitPublic:permitPub,Tickets:tickets,ClientSPKI:writerPin,TLS:writerServerTLS});must(e)
+        writerListener,e:=net.Listen("tcp4","127.0.0.1:0");must(e);writerDone:=make(chan error,1);go func(){writerDone<-writerServer.ServeTLS(writerListener,"","")}();defer func(){writerServer.Close();<-writerDone}()
+        writerClient,e:=quietdelivery.NewProspectiveFenceRuntimeClient(prepared.Seed,writerTLS);must(e);must(writerClient.BindLoopbackFixture(writerListener.Addr().String()))
+        sk,e:=x509.MarshalPKCS8PrivateKey(cert.PrivateKey);must(e)
+        ownerTLS:=platform.PrivateMTLSServerConfigReview{ClientRootsPEM:mtls.OwnerRootPEM,ServerCertPEM:pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:cert.Certificate[0]}),ServerKeyPEM:pem.EncodeToMemory(&pem.Block{Type:"PRIVATE KEY",Bytes:sk})}
+        var stop func();server,stop,e=f.PrepareOrdinaryMentionOwnerFixture(ctx,writerClient,ownerTLS);must(e);defer stop()
+    }else{
+        handler:=f.ReceiverHandler();if private{handler,e=f.PrivateTransportHandler(ctx);must(e)}
+        server=&http.Server{Handler:handler,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS13,MaxVersion:tls.VersionTLS13,ClientAuth:tls.RequireAndVerifyClientCert,ClientCAs:roots,Certificates:[]tls.Certificate{cert}},ReadHeaderTimeout:2*time.Second,ReadTimeout:2*time.Second,WriteTimeout:2*time.Second}
+    }
     done:=make(chan error,1);go func(){done<-server.ServeTLS(listener,"","")}();defer func(){server.Close();<-done}()
     client,e:=quietdelivery.NewRingReceiverV2ClientReview("https://app:"+port,mtls,witnessPub);must(e);defer client.Close()
     signer:=platform.Signer{KeyID:"fixture",Key:ticketKey}
     issueTicket:=func(account int64,session string,admin bool)(string,platform.Capability){t.Helper();permissions:=[]string{"messenger:access"};if admin{permissions=append(permissions,"platform:admin")};now:=time.Now();ticket,e:=signer.Issue(platform.Capability{Subject:account,SessionID:session,SessionEpoch:1,Permissions:permissions},now,scope,now.Add(time.Minute));must(e);cap,e:=tickets.Verify(ticket,now);must(e);return ticket,cap}
     senderTicket,senderCap:=issueTicket(vf.Actor,f.SenderSession,true);recipientTicket,_:=issueTicket(f.Recipient,f.RecipientSession,false)
     keys:=map[string]ed25519.PublicKey{"audience-fixture":audiencePub}
-    if browser{d,e:=prepared.Seed.Digest();must(e);runActualMentionBrowserPairReview(t,ctx,store,od,md,f,prepared.Seed,OrdinaryMentionRuntimeConfig{Seed:prepared.Seed,ExpectedSeed:d,WitnessPublic:witnessPub,PermitPublic:permitPub,AudienceRequest:request,AudienceKeys:keys,TLS:mtls,OwnerOrigin:"https://app:"+port},tickets,senderTicket,recipientTicket);return}
+    if browser{d,e:=prepared.Seed.Digest();must(e);runActualMentionBrowserPairReview(t,ctx,store,od,md,f,prepared.Seed,OrdinaryMentionRuntimeConfig{Seed:prepared.Seed,ExpectedSeed:d,WitnessPublic:witnessPub,PermitPublic:permitPub,AudienceRequest:request,AudienceKeys:keys,TLS:mtls,OwnerOrigin:"https://app:"+port},tickets,senderTicket,recipientTicket);if ordinary{t.Log("PASS actual ordinary private mention owner startup, real current writer receipt worker and normal browser capability")};return}
     fetchAudience:=f.Audience;issue:=f.Issue;confirmPermit:=f.Confirm
     if private{fetchAudience=func(ctx context.Context,ticket string,b presence.ChannelMentionAudienceBinding)(presence.ChannelMentionAudienceProof,error){return client.FetchMentionAudience(ctx,request,tickets,ticket,b)};issue=func(ctx context.Context,ticket string,w quietdelivery.RingReceiverV2OwnerProof,ws []byte,source quietdelivery.ProspectiveMentionSource)(quietdelivery.ProspectiveMentionPermit,[]byte,error){return client.IssueMentionPermit(ctx,permitPub,ticket,w,ws,source)};confirmPermit=func(ctx context.Context,ticket,nonce string,w quietdelivery.RingReceiverV2OwnerProof,ws []byte,p quietdelivery.ProspectiveMentionPermit,ps []byte)(quietdelivery.ProspectiveMentionRevalidation,[]byte,error){return client.RevalidateMentionPermit(ctx,permitPub,ticket,nonce,w,ws,p,ps)}}
     var captured mentionReviewAudienceBinding

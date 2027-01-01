@@ -299,6 +299,7 @@ func (s Server) decorateMessages(ctx context.Context, cap platform.Capability, c
 	}
 	for i := range messages {
 		m := &messages[i]
+		if err=projectChannelMentionRead(m,s.Store.Scope,false);err!=nil{return err}
 		summary := byID[m.ID]
 		m.ReceiptSummary = &summary
 		if m.AuthorID != cap.Subject {

@@ -97,3 +97,20 @@ func(f QuietMentionPairFixture) BrowserAuthFixture()(http.Handler,string,error){
  f.Epoch.s.origin="http://127.0.0.1:19092"
  mux:=http.NewServeMux();f.Epoch.s.Register(mux);return mux,f.recipientToken,nil
 }
+
+// Hosted exact startup pair only: real approved owner config, actual
+// configured signed fence worker and normal dedicated private mention server.
+func(f QuietMentionPairFixture) PrepareOrdinaryMentionOwnerFixture(ctx context.Context,writer *quietdelivery.ProspectiveFenceRuntimeClient,tlsConfig platform.PrivateMTLSServerConfigReview)(*http.Server,func(),error){
+ off:=func(){}
+ if os.Getenv("PHARA_QUIET_MENTION_ORDINARY_STARTUP_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_MENTION_BROWSER_FIXTURE")!="1"||os.Getenv("PHARA_QUIET_FENCE_RUNTIME_FIXTURE")!="1"||os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"||writer==nil{return nil,off,errProspectivePolicy}
+ s:=f.Epoch.s;d,e:=f.seed.Digest();if e!=nil{return nil,off,e}
+ _,alert,e:=ed25519.GenerateKey(nil);if e!=nil{return nil,off,e}
+ if e=s.ConfigureOrdinaryPresence(ctx,"1");e!=nil{return nil,off,e}
+ cfg:=OrdinaryWorkspaceAlertConfig{Seed:f.seed,ExpectedSeed:d,AlertKey:alert,ExpectedAlertPublic:alert.Public().(ed25519.PublicKey),OwnerEventKey:f.Epoch.config.OwnerKey,RingWitnessKey:f.ring.SigningKey,PermitPublic:f.configPermitPublic(),Tickets:f.ring.Tickets}
+ stopAlert,e:=s.ConfigureOrdinaryWorkspaceAlerts(ctx,"1",cfg);if e!=nil{return nil,off,e}
+ stopFence,e:=s.startOrdinaryQuietFenceRuntimeClient(ctx,s.workspaceAlertReviewConfig.Fence,writer);if e!=nil{stopAlert();return nil,off,e}
+ stop:=func(){stopFence();stopAlert()}
+ server,e:=s.PrepareOrdinaryMentionOwnerServer(ctx,"1",OrdinaryMentionOwnerConfig{PeerSPKI:f.ring.PeerSPKI,AudienceRequest:f.audienceRequest,AudienceSigner:f.audienceSigner,PermitKey:f.permitKey,TLS:tlsConfig})
+ if e!=nil{stop();return nil,off,e}
+ return server,stop,nil
+}

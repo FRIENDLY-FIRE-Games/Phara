@@ -9,7 +9,7 @@ const privateIP=x=>{if(!x||!isIPv4(x))return false;const [a,b]=x.split(".").map(
 if(!privateIP(target))throw Error("requires verified disposable pair private IP");
 const port=19092,origin="http://127.0.0.1:"+port,root=new URL("../../web/src/",import.meta.url).pathname;
 const code=(await build({stdin:{contents:'export {mountMentionReceiverReview} from "./messenger/mention-receiver-review.ts";export {createPresenceConnectionReview,presenceConnectionReviewTransport} from "./presence-connection-review.ts";',resolveDir:root},bundle:true,format:"esm",write:false})).outputFiles[0].text;
-const paths=new Set(["/fixture/bootstrap","/fixture/state","/fixture/finished","/api/auth/personal/presence-review/connect","/api/auth/personal/presence-review/heartbeat","/api/auth/personal/presence-review/close"]);
+const paths=new Set(["/fixture/bootstrap","/api/messenger/v1/session","/fixture/state","/fixture/finished","/api/auth/personal/presence-review/connect","/api/auth/personal/presence-review/heartbeat","/api/auth/personal/presence-review/close"]);
 const sockets=new Set();
 const server=createServer((req,res)=>{
  if(req.url==="/fixture.js"){res.setHeader("Content-Type","text/javascript");res.end(code);return;}
@@ -41,6 +41,7 @@ try{
   const {mountMentionReceiverReview,createPresenceConnectionReview,presenceConnectionReviewTransport}=await import("/fixture.js");
   const boot=await fetch("/fixture/bootstrap",{method:"POST",credentials:"same-origin",cache:"no-store"});if(!boot.ok)throw Error("actual fixture bootstrap");
   const binding=await boot.json(),identity={serverScope:binding.scope,accountId:binding.accountId,epoch:1};
+  const sessionResp=await fetch("/api/messenger/v1/session",{credentials:"same-origin",cache:"no-store"});if(!sessionResp.ok)throw Error("actual mention capability session");const session=await sessionResp.json();if(session.accountId!==identity.accountId||session.serverScope!==identity.serverScope||!["channel-mention-send-v1","channel-mention-here-v1","mention-receiver-v2"].every(c=>session.capabilities.includes(c)))throw Error("actual current mention capabilities missing");
   const bridge=createPresenceConnectionReview({identity:()=>identity,transport:presenceConnectionReviewTransport(),confirmed:()=>{}});
   if(!await bridge.start())throw Error("actual authenticated ordinary owner presence lease failed");
   const handle=bridge.currentHandle(identity);if(!handle)throw Error("missing actual lease handle");

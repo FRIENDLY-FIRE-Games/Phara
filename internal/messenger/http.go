@@ -200,6 +200,7 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 		capabilities = append(capabilities, ordinaryDirectReadCapability)
 	}
 	if s.ordinaryMembersPresenceReady(r.Context()) { capabilities=append(capabilities,ordinaryMembersReadCapability) }
+	capabilities=append(capabilities,s.ordinaryMentionCapabilities(r.Context(),capability.Subject)...)
 	if s.Attachments != nil {
 		capabilities = append(capabilities, "message-attachments-v1", "message-images-v1")
 	}
