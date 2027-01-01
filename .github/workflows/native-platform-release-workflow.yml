@@ -240,7 +240,7 @@ jobs:
   android-sign:
     environment: production-android-signing
     needs: [prepare, android-build, native-observe]
-    if: ${{ needs.prepare.outputs.platform == 'android' && needs.native-observe.result == 'success' }}
+    if: ${{ always() && !cancelled() && needs.prepare.result == 'success' && needs.android-build.result == 'success' && needs.prepare.outputs.platform == 'android' && needs.native-observe.result == 'success' }}
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
@@ -650,3 +650,33 @@ jobs:
           asset='$asset'
           $remote" | tail -n 1)
           test "$actual" = "$expected"
+
+  release-result:
+    needs: [prepare, windows, android-build, native-observe, android-sign, publish, mirror, recover-windows15603]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Require exact selected release or recovery result, no skipped success
+        env:
+          REQUESTED_PLATFORM: ${{ inputs.platform }}
+          REQUESTED_BUILD: ${{ inputs.build }}
+          REQUESTED_RECOVERY: ${{ inputs.recover_windows15603 }}
+          RELEASE_PREPARE: ${{ needs.prepare.result }}
+          RELEASE_WINDOWS: ${{ needs.windows.result }}
+          RELEASE_ANDROID_BUILD: ${{ needs.android-build.result }}
+          RELEASE_OBSERVE: ${{ needs.native-observe.result }}
+          RELEASE_ANDROID_SIGN: ${{ needs.android-sign.result }}
+          RELEASE_PUBLISH: ${{ needs.publish.result }}
+          RELEASE_MIRROR: ${{ needs.mirror.result }}
+          RELEASE_RECOVERY: ${{ needs.recover-windows15603.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node clients/release/native-platform-result.cjs

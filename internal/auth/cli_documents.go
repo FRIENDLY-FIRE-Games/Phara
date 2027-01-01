@@ -153,6 +153,8 @@ func (s *Service) cliMarkdown(draft bool) http.HandlerFunc {
 		writing := r.Method == http.MethodPut
 		var result cliDocument
 		ctx := r.Context()
+		alertBroker := s.workspaceAlertReviewBroker
+		ctx, alertSources := collectWorkspaceAlertSourcesReview(ctx, writing && !draft && alertBroker != nil)
 		err = s.withCLI(r, func(tx pgx.Tx, accountID int64) error {
 			var body json.RawMessage
 			var inputErr error
@@ -217,6 +219,7 @@ func (s *Service) cliMarkdown(draft bool) http.HandlerFunc {
 			result, _ = cliDocumentContent(spaceID, accountID, document, draft)
 			return auditDocument(ctx, tx, s.now(), accountID, spaceID, id, "document.save", "cli")
 		})
+		publishWorkspaceAlertSourcesToBrokerReview(err, alertSources, alertBroker)
 		if errors.Is(err, errCLIResponse) {
 			return
 		}
@@ -287,6 +290,8 @@ func (s *Service) cliPublish(w http.ResponseWriter, r *http.Request) {
 	var result cliDocument
 	var review *publicationReview
 	ctx := r.Context()
+	alertBroker := s.workspaceAlertReviewBroker
+	ctx, alertSources := collectWorkspaceAlertSourcesReview(ctx, alertBroker != nil)
 	err = s.withCLI(r, func(tx pgx.Tx, accountID int64) error {
 		var input struct {
 			ExpectedVersion *int64
@@ -320,6 +325,7 @@ func (s *Service) cliPublish(w http.ResponseWriter, r *http.Request) {
 		result, _ = cliDocumentContent(spaceID, accountID, updated, false)
 		return auditDocument(ctx, tx, s.now(), accountID, spaceID, id, "document.publish", "cli")
 	})
+	publishWorkspaceAlertSourcesToBrokerReview(err, alertSources, alertBroker)
 	if errors.Is(err, errCLIResponse) {
 		return
 	}

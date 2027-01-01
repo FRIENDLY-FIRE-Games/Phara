@@ -1,0 +1,84 @@
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+-- REVIEW ONLY. Exact Board R0 M071 catalog fingerprint; no row content.
+-- Run in managed read-only transaction with SET LOCAL search_path=pg_catalog.
+-- Expected hash MUST be obtained from exact real migrated isolated PG17.12;
+-- no empty/guessed pin may permit activation.
+WITH names(name) AS (VALUES
+ ('phara_board_policy'),('phara_visual_boards'),('phara_board_objects'),
+ ('phara_board_references'),('phara_board_operations'),('phara_board_operation_targets'),
+ ('phara_board_labels'),('phara_board_lines'),('phara_board_policy_history'),
+ ('phara_board_comment_state'),('phara_board_comment_threads'),('phara_board_comment_commands'),
+ ('phara_board_comment_messages'),('phara_board_runtime_authority')),
+ funcs(name) AS (VALUES
+ ('phara_board_claim_sequence'),('phara_board_require_receipt_targets'),
+ ('phara_board_presentation_guard'),('phara_board_policy_history_immutable'),
+ ('phara_board_runtime_epoch_monotonic'),('phara_board_require_runtime_authority')),
+ triggers(name,relation) AS (VALUES
+ ('phara_board_claim_sequence','phara_board_operations'),
+ ('phara_board_require_receipt_targets','phara_board_operations'),
+ ('phara_board_presentation_object_guard','phara_board_objects'),
+ ('phara_board_presentation_line_guard','phara_board_lines'),
+ ('phara_board_presentation_label_guard','phara_board_labels'),
+ ('phara_board_policy_history_immutable','phara_board_policy_history'),
+ ('phara_board_runtime_epoch_monotonic','phara_board_runtime_authority'),
+ ('phara_board_runtime_objects','phara_board_objects'),
+ ('phara_board_runtime_labels','phara_board_labels'),
+ ('phara_board_runtime_lines','phara_board_lines'),
+ ('phara_board_runtime_refs','phara_board_references'),
+ ('phara_board_runtime_receipts','phara_board_operations'),
+ ('phara_board_runtime_targets','phara_board_operation_targets'),
+ ('phara_board_runtime_revision','phara_visual_boards')),
+ rel AS (
+ SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='public' AND c.relname IN (SELECT name FROM names)
+ ),
+ domain_type AS (
+ SELECT t.* FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
+ WHERE n.nspname='public' AND t.typname='phara_board_uuid' AND t.typtype='d'
+ ),
+ fn AS (
+ SELECT p.* FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ WHERE n.nspname='public' AND p.proname IN (SELECT name FROM funcs)
+   AND p.pronargs=0 AND p.prokind='f' AND p.prorettype='pg_catalog.trigger'::regtype
+ ),
+ idx AS (SELECT i.* FROM pg_index i JOIN rel r ON r.oid=i.indrelid),
+ tg AS (SELECT t.*,r.relname FROM pg_trigger t JOIN rel r ON r.oid=t.tgrelid WHERE NOT t.tgisinternal),
+ entries AS (
+ SELECT 'table|'||relname||'|'||relkind::text||'|'||relpersistence::text||'|'||relrowsecurity||'|'||relforcerowsecurity||'|'||relispartition AS line FROM rel
+ UNION ALL SELECT 'domain|'||typname||'|'||format_type(typbasetype,typtypmod)||'|'||typnotnull||'|'||coalesce(typdefault,'') FROM domain_type
+ UNION ALL SELECT 'domain_constraint|'||d.typname||'|'||k.conname||'|'||k.convalidated||'|'||pg_get_constraintdef(k.oid,false)
+ FROM domain_type d JOIN pg_constraint k ON k.contypid=d.oid
+ UNION ALL SELECT 'column|'||r.relname||'|'||a.attnum||'|'||a.attname||'|'||format_type(a.atttypid,a.atttypmod)||'|'||a.attnotnull||'|'||a.attidentity::text||'|'||a.attgenerated::text||'|'||coalesce(n.nspname||'.'||co.collname,'')||'|'||coalesce(pg_get_expr(d.adbin,d.adrelid),'')
+ FROM rel r JOIN pg_attribute a ON a.attrelid=r.oid LEFT JOIN pg_attrdef d ON d.adrelid=r.oid AND d.adnum=a.attnum
+ LEFT JOIN pg_collation co ON co.oid=a.attcollation LEFT JOIN pg_namespace n ON n.oid=co.collnamespace
+ WHERE a.attnum>0 AND NOT a.attisdropped
+ UNION ALL SELECT 'constraint|'||r.relname||'|'||k.conname||'|'||k.convalidated||'|'||k.condeferrable||'|'||k.condeferred||'|'||k.connoinherit||'|'||pg_get_constraintdef(k.oid,false)
+ FROM rel r JOIN pg_constraint k ON k.conrelid=r.oid
+ UNION ALL SELECT 'index|'||r.relname||'|'||i.indisvalid||'|'||i.indisready||'|'||i.indislive||'|'||i.indisunique||'|'||i.indisprimary||'|'||i.indisexclusion||'|'||pg_get_indexdef(i.indexrelid)
+ FROM rel r JOIN idx i ON i.indrelid=r.oid
+ UNION ALL SELECT 'trigger|'||t.relname||'|'||t.tgname||'|'||t.tgenabled::text||'|'||pg_get_triggerdef(t.oid,false) FROM tg t
+ UNION ALL SELECT 'function|'||proname||'|'||provolatile::text||'|'||prosecdef||'|'||proparallel::text||'|'||coalesce(array_to_string(proconfig,','),'')||'|'||pg_get_functiondef(oid) FROM fn
+ UNION ALL SELECT 'policy|'||r.relname||'|'||p.polname FROM rel r JOIN pg_policy p ON p.polrelid=r.oid
+ ),
+ exact AS (
+ SELECT current_setting('search_path')='pg_catalog'
+  AND (SELECT count(*) FROM rel)=14 AND (SELECT count(*) FROM rel WHERE relkind='r' AND relpersistence='p')=14
+  AND (SELECT count(*) FROM fn)=6 AND (SELECT count(*) FROM domain_type)=1
+  AND (SELECT count(*) FROM pg_constraint k JOIN domain_type d ON k.contypid=d.oid)=1
+  AND (SELECT count(*) FROM tg)=14 AND NOT EXISTS(SELECT 1 FROM tg t
+     WHERE t.tgenabled<>'O' OR NOT EXISTS(SELECT 1 FROM triggers e WHERE e.name=t.tgname AND e.relation=t.relname))
+  AND NOT EXISTS(SELECT 1 FROM triggers e WHERE NOT EXISTS(SELECT 1 FROM tg t WHERE t.tgname=e.name AND t.relname=e.relation))
+  AND NOT EXISTS(SELECT 1 FROM pg_class c WHERE (left(c.relname,length('phara_board_'))='phara_board_' OR c.relname='phara_visual_boards' OR left(c.relname,length('phara_visual_boards_'))='phara_visual_boards_')
+    AND c.oid NOT IN(SELECT oid FROM rel) AND c.oid NOT IN(SELECT indexrelid FROM idx))
+  AND NOT EXISTS(SELECT 1 FROM pg_proc p WHERE left(p.proname,length('phara_board_'))='phara_board_' AND p.oid NOT IN(SELECT oid FROM fn))
+  AND NOT EXISTS(SELECT 1 FROM pg_type t WHERE (left(t.typname,length('phara_board_'))='phara_board_' OR t.typname='phara_visual_boards')
+    AND t.oid NOT IN(SELECT oid FROM domain_type) AND NOT(t.typtype='c' AND t.typrelid IN(SELECT oid FROM rel)))
+  AND NOT EXISTS(SELECT 1 FROM pg_trigger t WHERE left(t.tgname,length('phara_board_'))='phara_board_' AND t.oid NOT IN(SELECT oid FROM tg))
+  AND NOT EXISTS(SELECT 1 FROM pg_policy p JOIN rel r ON p.polrelid=r.oid)
+  AS ok
+ )
+SELECT CASE WHEN (SELECT ok FROM exact)
+ THEN encode(sha256(convert_to(string_agg(line,chr(10) ORDER BY line COLLATE "C"),'UTF8')),'hex')
+ ELSE NULL END FROM entries;
+COMMIT;

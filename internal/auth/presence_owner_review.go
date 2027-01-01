@@ -90,6 +90,7 @@ func (s *Service) selectPresenceReviewModeBound(parent context.Context, account 
 	defer cancel()
 	var result presence.Settings
 	e := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if config:=s.workspaceAlertReviewConfig;config!=nil{if _,found:=config.Fence.Seed.Initial(account);found{var e error;result,e=s.selectWorkspaceAlertOrdinaryModeReview(ctx,tx,account,sessionHash,scope,expected,mode);return e}}
 		f, e := lockPresenceReviewIdentity(ctx, tx, account, sessionHash)
 		if e != nil {
 			return e

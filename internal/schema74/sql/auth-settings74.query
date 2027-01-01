@@ -1,0 +1,19 @@
+SELECT EXISTS(
+ SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='public' AND c.relname='phara_auth_settings'
+ AND c.relkind='r' AND c.relowner=current_user::regrole AND c.relpersistence='p'
+ AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity AND NOT c.relispartition
+ AND NOT EXISTS(SELECT 1 FROM pg_trigger t WHERE t.tgrelid=c.oid AND NOT t.tgisinternal)
+ AND NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL)
+ AND NOT EXISTS(SELECT 1 FROM aclexplode(COALESCE(c.relacl,acldefault('r',c.relowner))) a WHERE a.grantee<>c.relowner OR a.grantor<>c.relowner)
+ AND (SELECT count(*) FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped)=3
+ AND EXISTS(SELECT 1 FROM pg_attribute a JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+   WHERE a.attrelid=c.oid AND a.attname='password_min_length' AND a.attnum=3 AND NOT a.attisdropped
+   AND a.atttypid='integer'::regtype AND a.attnotnull AND a.attidentity='' AND a.attgenerated=''
+   AND pg_get_expr(d.adbin,d.adrelid)='15')
+ AND EXISTS(SELECT 1 FROM pg_constraint k WHERE k.conrelid=c.oid AND k.conname='phara_auth_settings_password_min_length_check'
+    AND k.contype='c' AND k.convalidated AND NOT k.condeferrable
+    AND pg_get_constraintdef(k.oid,false)='CHECK (((password_min_length >= 8) AND (password_min_length <= 256)))')
+ AND (SELECT count(*) FROM public.phara_auth_settings)=1
+ AND EXISTS(SELECT 1 FROM public.phara_auth_settings WHERE singleton AND password_min_length BETWEEN 8 AND 256)
+);

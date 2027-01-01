@@ -90,34 +90,43 @@ function mentionQuery(view: EditorView): Query | undefined {
   if (!match) return;
   return { from: selection.from - match[1].length, to: selection.from, query: match[1].slice(1) };
 }
-function picker(directory: PeopleDirectory) {
+export type ReviewMentionOption={key:string;label:string;literal:string;node:PMNode};
+export type ReviewMentionOptions={options(view:EditorView):readonly ReviewMentionOption[]};
+type PickerResult={type:"person";person:PersonRef}|{type:"review";option:ReviewMentionOption};
+function picker(directory: PeopleDirectory,review?:ReviewMentionOptions) {
   const key = new PluginKey("pharaDocumentPeople");
   let popup: HTMLDivElement, ticket = 0, timer = 0, selected = 0, visible = false;
-  let current: Query | undefined, results: PersonRef[] = [];
+  let current: Query | undefined, results: PickerResult[] = [];
   const same = (a?: Query, b?: Query) => a?.from === b?.from && a?.to === b?.to && a?.query === b?.query;
   function close() { ticket++; clearTimeout(timer); visible = false; current = undefined; results = []; if (popup) { popup.hidden = true; popup.replaceChildren(); } }
   function highlight(index: number) { selected = index; [...popup.children].forEach((row, i) => row.setAttribute("aria-selected", String(i === index))); popup.children[index]?.scrollIntoView({block:"nearest"}); }
   function accept(view: EditorView, index: number) {
-    const person = results[index], range = current, scope = directory.scope;
-    if (!person || !scope || !range || !same(mentionQuery(view), range)) { close(); return; }
-    const attrs = personMentionAttrs({ accountId: person.id, handleSnapshot: person.handle, serverScope: scope });
-    if (!attrs) { close(); return; }
-    directory.remember(person);
-    const atom = view.state.schema.nodes.userMention.create(attrs);
+    const selected = results[index], range = current, scope = directory.scope;
+    if (!selected || !scope || !range || !same(mentionQuery(view), range)) { close(); return; }
+    let atom:PMNode;
+    if(selected.type==="review"){
+      const fresh=review?.options(view).find(option=>option.key===selected.option.key);
+      if(!fresh||fresh.literal!==selected.option.literal){close();return;}
+      atom=fresh.node;
+    }else{
+      const person=selected.person,attrs = personMentionAttrs({ accountId: person.id, handleSnapshot: person.handle, serverScope: scope });
+      if (!attrs) { close(); return; }
+      directory.remember(person);
+      atom = view.state.schema.nodes.userMention.create(attrs);
+    }
     close();
     view.dispatch(view.state.tr.replaceWith(range.from, range.to, [atom, view.state.schema.text(" ")]).scrollIntoView());
     view.focus();
   }
   function render(view: EditorView, data: PersonRef[]) {
     const layer=view.dom.closest("dialog[open]")??document.body;if(popup.parentElement!==layer)layer.append(popup);
-    results = data; popup.replaceChildren(...data.map((person, i) => {
+    results = [...data.map(person=>({type:"person",person} as const)),...(review?.options(view)??[]).map(option=>({type:"review",option} as const))]; popup.replaceChildren(...results.map((result, i) => {
       const row = document.createElement("button"); row.type = "button"; row.tabIndex = -1; row.setAttribute("role", "option");
       const label = document.createElement("span"), name = document.createElement("strong"), handle = document.createElement("small");
-      name.textContent = personLabel(person); handle.textContent = "@" + person.handle; label.append(name, handle);
-      row.append(personAvatar(person), label);
+      if(result.type==="review"){name.textContent=result.option.label;handle.textContent=result.option.literal;label.append(name,handle);row.append(label);}else{const person=result.person;name.textContent=personLabel(person);handle.textContent="@"+person.handle;label.append(name,handle);row.append(personAvatar(person),label);}
       row.addEventListener("pointerdown", event => event.preventDefault()); row.addEventListener("click", () => accept(view, i)); return row;
     }));
-    if (!data.length) return;
+    if (!results.length) return;
     const pos = view.coordsAtPos(current!.from);
     popup.hidden = false; visible = true;
     popup.style.left = `${Math.max(4, Math.min(pos.left, innerWidth - popup.offsetWidth - 8))}px`;
@@ -131,14 +140,14 @@ function picker(directory: PeopleDirectory) {
     close(); current = range; const sequence = ticket;
     timer = window.setTimeout(() => void directory.search(range.query).then(data => {
       if (ticket === sequence && same(mentionQuery(view), range) && view.hasFocus()) render(view, data);
-    }).catch(() => { if (ticket === sequence) close(); }), 150);
+    }).catch(() => { if (ticket === sequence) { if(review&&same(mentionQuery(view),range)&&view.hasFocus())render(view,[]);else close(); } }), 150);
   }
   return new Plugin({ key,
     props: { handleKeyDown(view, event) {
       if (!visible || !results.length) return false;
       if (event.key === "Escape") { close(); return true; }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") { highlight((selected + (event.key === "ArrowDown" ? 1 : results.length - 1)) % results.length); return true; }
-      if (event.key === "Enter" || event.key === "Tab") { accept(view, selected); return true; }
+      if (event.key === "Enter" || event.key === "Tab") { if(results[selected]?.type==="review"&&current?.query==="")return true; accept(view, selected); return true; }
       return false;
     } },
     appendTransaction(transactions, _old, state) {
@@ -155,7 +164,7 @@ function picker(directory: PeopleDirectory) {
   });
 }
 
-export function personMentionExtension(directory:PeopleDirectory,tasks?:TaskDirectory) {
+export function personMentionExtension(directory:PeopleDirectory,tasks?:TaskDirectory,review?:ReviewMentionOptions) {
   return TiptapNode.create({
     name: "userMention", priority: 1001, group: "inline", inline: true, atom: true, selectable: true, marks: "",
     addAttributes() { return { accountId: { default: null }, handleSnapshot: { default: null }, serverScope: { default: null } }; },
@@ -190,7 +199,7 @@ export function personMentionExtension(directory:PeopleDirectory,tasks?:TaskDire
         directory.remember(person);
         return view.state.schema.nodes.userMention.create({accountId:person.id,handleSnapshot:person.handle,serverScope:scope});
       },
-    }),picker(directory)]; },
+    }),picker(directory,review)]; },
     onDestroy() { directory.destroy(); },
   });
 }

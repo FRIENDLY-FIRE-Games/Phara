@@ -1,0 +1,7 @@
+# Virgin epoch summary and local provisioning boundary
+
+The console reports status and the independently approved seed digest, not a canonical policy inventory. There is no browser seed payload, download, CLI output, or file-write/export endpoint. Private signing keys are never returned.
+
+The separate server-local typed owner and writer readers reconstruct an already committed virgin seed only against an independently pinned binding, release, public identities and seed digest. They validate exact current 74/13 schemas, actual generation-one policy rows and the matching terminal virgin predecessor, no prospective events or attempts/permits, and committed durable receipts. The owner additionally recalculates the canonical current policy. A mismatch fails closed; these separate transactions do not establish cross-database atomicity. The helper is not wired to delivery startup, writes nothing, and does not create policy authority or activate delivery.
+
+Protected admission role inputs on Linux require the ordinary UID/GID 10001, role-owned regular files, exact restrictive mode and same inode after open; other platforms are unavailable. The synthetic mount fixture exercises actual reads with exact mode/owner under that role, and rejects insecure mode and wrong ownership. Production remains default off. No generated production keys or configuration are part of this diff. Incoming calls and background/native alerts remain out of scope.

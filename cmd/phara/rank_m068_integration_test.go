@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/auth"
 	"phara/internal/schema71"
@@ -146,6 +148,9 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	}
 	if schemaVersion >= 72 {
 		t.Setenv("PHARA_WORKSPACE_M072_APPROVAL", "31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02")
+	}
+	if schemaVersion >= 74 {
+		t.Setenv("PHARA_WORKSPACE_M074_APPROVAL", "f99ed3ede4cff15890fb6576f29ca1abd47ea9ffb7f85c2e5620fc01e0fc3149")
 	}
 	if schemaVersion >= 73 {
 		t.Setenv("PHARA_WORKSPACE_M073_APPROVAL", "be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78")
@@ -336,14 +341,26 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	}
 	exec(`ALTER FUNCTION public.phara_rank_tree_sync() SECURITY DEFINER`)
 	t.Setenv("PHARA_RANKED_ORDER_ENABLED", "1")
-	// Registered M073 checks the same historical rank ACL before ranked
-	// feature admission (even when rank is OFF). Preserve the independent
-	// M068 guard and require the precise earlier failure, not any error.
+	// Current registered M074 checks the same immutable historical rank ACL
+	// before feature admission (even when rank is OFF). It returns the exact
+	// SQL exception directly rather than M073's historical wrapper. Preserve
+	// the independent M068 guard, the precise typed registered refusal, and
+	// the startup wrapper: an unrelated database or listener error cannot pass.
 	if e = auth.CheckRankedSchema(ctx, db); e == nil {
 		t.Fatal("malformed catalog admitted by M068 guard")
 	}
-	if e = run(ctx, []string{"serve"}); e == nil || !strings.HasPrefix(e.Error(), "start Phara: schema73 historical ACL mismatch:") {
-		t.Fatal("malformed catalog did not fail at exact registered schema guard", e)
+	assertHistoricalRankRefusal := func(err error) {
+		t.Helper()
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "P0001" || pgErr.Message != "rank schema68 function metadata mismatch" {
+			t.Fatal("malformed catalog did not fail at exact registered M074 historical guard", err)
+		}
+	}
+	assertHistoricalRankRefusal(checkSchema(ctx, db))
+	e = run(ctx, []string{"serve"})
+	assertHistoricalRankRefusal(e)
+	if !strings.HasPrefix(e.Error(), "start Phara: ") {
+		t.Fatal("registered historical guard refusal was not the startup guard", e)
 	}
 	if c, e := net.DialTimeout("tcp", address, 200*time.Millisecond); e == nil {
 		c.Close()

@@ -11,9 +11,10 @@ import (
 	"phara/internal/schema71"
 	"phara/internal/schema72"
 	"phara/internal/schema73"
+	"phara/internal/schema74"
 )
 
-const schemaVersion = schema73.OwnerVersion
+const schemaVersion = schema74.OwnerVersion
 
 // Exact independently proved migration bytes, no ordinary voice activation.
 //
@@ -44,6 +45,16 @@ func requireVoiceM069MigrationApproval(ctx context.Context, db schemaReader) err
 		if v == schemaVersion {
 			return checkRegisteredSchema(ctx, db)
 		}
+		if e = requirePasswordPolicyApproval(); e != nil {return e}
+		if v == schema73.OwnerVersion {
+			if tx, ok := db.(pgx.Tx); ok { return schema73.CheckOwnerTx(ctx, tx) }
+			if conn, ok := db.(interface {
+				BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+			}); ok {
+				return schema73.CheckOwner(ctx, conn)
+			}
+			return fmt.Errorf("M073 predecessor admission transaction unavailable")
+		}
 		if e = requireProspectiveApproval(); e != nil {
 			return e
 		}
@@ -66,6 +77,7 @@ func requireVoiceM069MigrationApproval(ctx context.Context, db schemaReader) err
 			return requireGroupedApproval()
 		}
 	}
+	if e := requirePasswordPolicyApproval(); e != nil {return e}
 	if os.Getenv("PHARA_WORKSPACE_M069_APPROVAL") != voiceM069CatalogPin {
 		return fmt.Errorf("M069 migration requires separately reviewed maintenance approval")
 	}

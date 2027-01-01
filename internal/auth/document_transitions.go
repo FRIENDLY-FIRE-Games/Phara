@@ -134,6 +134,8 @@ func (s *Service) switchDocumentMode(w http.ResponseWriter, r *http.Request, acc
 	}
 
 	ctx := r.Context()
+	alertBroker := s.workspaceAlertReviewBroker
+	ctx, alertSources := collectWorkspaceAlertSourcesReview(ctx, alertBroker != nil)
 	var result documentDetail
 	err = s.withLibraryRole(ctx, accountID, spaceID, true, func(tx pgx.Tx, role string) error {
 		version, generation, mode, draft, err := lockDocument(ctx, tx, spaceID, id, accountID)
@@ -164,6 +166,7 @@ func (s *Service) switchDocumentMode(w http.ResponseWriter, r *http.Request, acc
 		}
 		return auditDocument(ctx, tx, s.now(), accountID, spaceID, id, "document.mode", "web")
 	})
+	publishWorkspaceAlertSourcesToBrokerReview(err, alertSources, alertBroker)
 	if err != nil {
 		libraryError(w, err)
 		return

@@ -175,12 +175,18 @@ func (s *Service) completePasswordReset(w http.ResponseWriter, r *http.Request) 
 	}
 	defer func() { <-s.passwordSlots }()
 	ctx := r.Context()
+	minimum := defaultPasswordMinimum
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		account, err := s.lockRecovery(ctx, tx, input.Token, "password")
 		if err != nil {
 			return err
 		}
-		password, err := newPassword(input.Password)
+		policy, err := readPasswordPolicy(ctx, tx, true)
+		if err != nil {
+			return err
+		}
+		minimum = policy.MinimumLength
+		password, err := newPasswordWithMinimum(input.Password, minimum)
 		if err != nil {
 			return errRecoveryPassword
 		}
@@ -194,7 +200,7 @@ func (s *Service) completePasswordReset(w http.ResponseWriter, r *http.Request) 
 	case errors.Is(err, pgx.ErrNoRows):
 		invalidRecovery(w)
 	case errors.Is(err, errRecoveryPassword):
-		respond(w, http.StatusBadRequest, map[string]string{"error": "password"})
+		writePasswordPolicyError(w, minimum)
 	case err != nil:
 		internalError(w, err)
 	default:

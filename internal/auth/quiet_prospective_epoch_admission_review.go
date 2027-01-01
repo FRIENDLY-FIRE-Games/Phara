@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"phara/internal/platform"
 	"phara/internal/quietdelivery"
-	"phara/internal/schema73"
+	"phara/internal/schema74"
 )
 type prospectiveEpochOwnerConfig struct{
 	Ring prospectiveRingReceiverOwnerConfig
@@ -41,7 +41,7 @@ func lockProspectiveOwnerOpening(ctx context.Context,tx pgx.Tx,c prospectiveEpoc
 func lockProspectiveOwnerOpeningState(ctx context.Context,tx pgx.Tx,c prospectiveEpochOwnerConfig,closure quietdelivery.ProspectiveEpochClosure,csig []byte,allowExactPending bool)(quietdelivery.ProspectiveFenceSeed,[32]byte,error){
 	var empty quietdelivery.ProspectiveFenceSeed;var zero [32]byte
 	seed,e:=c.seedSkeleton(closure.Binding);if e!=nil||closure.ReleaseDigest!=c.ReleaseDigest{return empty,zero,errProspectivePolicy}
-	if e=schema73.CheckOwnerTx(ctx,tx);e!=nil{return empty,zero,e}
+	if e=schema74.CheckOwnerTx(ctx,tx);e!=nil{return empty,zero,e}
 	b:=closure.Binding
 	if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(hashtextextended('phara:prospective-epoch:'||$1::text,0))",b.Scope);e!=nil{return empty,zero,e}
 	var scope,inc string
@@ -181,7 +181,7 @@ func(s *Service) commitProspectiveEpochPlan(parent context.Context,c prospective
 		if e:=tx.QueryRow(ctx,"SELECT session_hash FROM public.phara_quiet_prospective_epochs WHERE delivery_epoch=$1::uuid",approval.Binding.DeliveryEpoch).Scan(&sessionHash);e!=nil{return e}
 		f,e:=s.lockFreshOwnerIdentityForPurpose(ctx,tx,approval.Actor,sessionHash,false,plan.Purpose)
 		if e!=nil||f.authority.scope!=approval.Binding.Scope||f.authority.incarnation!=approval.Binding.Incarnation||f.authority.epoch!=approval.SessionEpoch||f.authority.revision!=approval.AuthorityRevision{return errProspectivePolicy}
-		if e=schema73.CheckOwnerTx(ctx,tx);e!=nil{return e}
+		if e=schema74.CheckOwnerTx(ctx,tx);e!=nil{return e}
 		if _,e=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(hashtextextended('phara:prospective-epoch:'||$1::text,0))",approval.Binding.Scope);e!=nil{return e}
 		if e=tx.QueryRow(ctx,"SELECT clock_timestamp()").Scan(&now);e!=nil{return e}
 		ah,e:=quietdelivery.VerifyProspectiveEpochApproval(seed,approval,asig,now);if e!=nil{return e}
