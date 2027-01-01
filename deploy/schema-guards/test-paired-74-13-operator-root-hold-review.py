@@ -1,4 +1,5 @@
-import importlib.util,pathlib,unittest
+import importlib.util,pathlib,unittest,os,sys,tempfile
+import unittest.mock as mock
 spec=importlib.util.spec_from_file_location('root_hold',pathlib.Path(__file__).with_name('paired-74-13-operator-root-hold-review.py'));m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 P='a'*64;K='b'*64
 class Test(unittest.TestCase):
@@ -14,4 +15,19 @@ class Test(unittest.TestCase):
   for k in ('app','platform','messenger'):anchors[k]['image']=target['image']
   self.r={'targetMarkers':{'presence':target},'approved':{'oldPresence':{'anchors':anchors}}};states={v['id']:{'.Image':v['image'],'.State.Running':k!='caddy','.State.Health.Status':'healthy'} for k,v in anchors.items()};self.t.docker_view=lambda i,k:states[i][k];self.t.run=lambda argv,data=None:(self.calls.append(argv) or b't\n');self.assertTrue(self.t.verify_target_runtime(self.r));self.assertIn('generate_series(1,74)',self.calls[0][-1]);self.assertIn('generate_series(1,13)',self.calls[1][-1]);self.assertFalse(any('nft' in a[0] for a in self.calls))
   target['schema']={'workspace':74,'messenger':11};self.assertRaises(m.Refused,self.t.verify_target_runtime,self.r);target['schema']={'workspace':74,'messenger':13};self.t.run=lambda argv,data=None:b'f\n';self.assertRaises(m.Refused,self.t.verify_target_runtime,self.r)
+class LinuxRootStoreFixture(unittest.TestCase):
+ def test_real_fixed_cipher_store_creation_and_symlink_refusal(self):
+  if os.environ.get('PHARA_ROOT_BUNDLE_FIXTURE')!='1':self.skipTest('explicit isolated Linux root fixture required')
+  self.assertEqual(os.geteuid(),0);self.assertEqual(sys.platform,'linux');self.assertFalse(pathlib.Path('/opt/phara').exists());owner=int(os.environ['SUDO_UID']);self.assertGreater(owner,0)
+  for collision in (False,True):
+   with tempfile.TemporaryDirectory(prefix='phara-root-cipher-store-fixture-') as d,tempfile.TemporaryDirectory(prefix='phara-unrelated-fixture-') as other:
+    root=pathlib.Path(d);base=root/'.schema-maintenance';dest=base/('paired-'+P);base.mkdir(mode=0o700);dest.mkdir(mode=0o700)
+    for x in (root,base,dest):os.chown(x,owner,owner);x.chmod(0o700)
+    unrelated=pathlib.Path(other);before=unrelated.stat();t=m.Transport.__new__(m.Transport);t.owner=owner;t.approval=P;t.initial=K;t.record=lambda:{'phase':'approved-drain','sqlStarted':False,'rootPreflightSHA256':K}
+    if collision:(dest/'old-workspace').symlink_to(unrelated,target_is_directory=True)
+    with mock.patch.object(m,'ROOT',root):
+     if collision:self.assertRaises(FileExistsError,t.prepare_stores);self.assertEqual({x.name for x in dest.iterdir()},{'old-workspace'})
+     else:
+      self.assertTrue(t.prepare_stores());self.assertEqual({x.name for x in dest.iterdir()},{'old-workspace','old-messenger','target-workspace','target-messenger'});self.assertTrue(all(x.stat().st_uid==x.stat().st_gid==10001 and x.stat().st_mode&0o777==0o700 for x in dest.iterdir()));self.assertRaises(FileExistsError,t.prepare_stores)
+    after=unrelated.stat();self.assertEqual((before.st_uid,before.st_gid,before.st_ino),(after.st_uid,after.st_gid,after.st_ino))
 if __name__=='__main__':unittest.main()

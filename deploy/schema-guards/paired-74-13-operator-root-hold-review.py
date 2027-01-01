@@ -61,13 +61,31 @@ class Transport:
         self.lock();need(self.identity is None and not self.deleted,'root-preflight-closed');candidate=self.actual_backend({'approved':self.prepared});key=self.keys();proof={'approvalSHA256':self.approval,'holdDesiredSHA256':candidate['desiredSHA256'],'privateKeysSHA256':key};digest=sha(canonical(proof));need(self.initial is None or self.initial==digest,'root-preflight-drift');self.initial=digest;return digest
     def prepare_stores(self):
         r=self.record();need(r['phase']=='approved-drain' and not r['sqlStarted'] and self.initial is not None and r.get('rootPreflightSHA256')==self.initial,'root-store-preparation-phase');base=ROOT/'.schema-maintenance'/('paired-'+self.approval)
-        for p in (ROOT/'.schema-maintenance',base):
-            s=p.lstat();need(p.resolve(strict=True)==p and stat.S_ISDIR(s.st_mode) and s.st_uid==self.owner and stat.S_IMODE(s.st_mode)==0o700,'root-store-owner-parent')
-        for name in ('old-workspace','old-messenger','target-workspace','target-messenger'):
-            path=base/name;need(not os.path.lexists(path),'root-store-collision');os.mkdir(path,0o700);os.chown(path,10001,10001);s=path.lstat();need(path.resolve(strict=True)==path and stat.S_ISDIR(s.st_mode) and s.st_uid==s.st_gid==10001 and stat.S_IMODE(s.st_mode)==0o700,'root-store-metadata')
-        fd=os.open(base,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
-        try:os.fsync(fd)
-        finally:os.close(fd)
+        # Never chown through a mutable deploy-owned path. Traverse fixed
+        # directories with O_NOFOLLOW and create/chown each new leaf by fd.
+        owner=self.owner;rootfd=os.open(ROOT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        def directory(parent,name):
+            child=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=parent)
+            try:
+                s=os.fstat(child);entry=os.stat(name,dir_fd=parent,follow_symlinks=False);need(stat.S_ISDIR(s.st_mode) and s.st_uid==owner and stat.S_IMODE(s.st_mode)==0o700 and (s.st_dev,s.st_ino)==(entry.st_dev,entry.st_ino),'root-store-owner-parent');return child
+            except BaseException:os.close(child);raise
+        try:
+            fs=os.fstat(rootfd);rs=ROOT.lstat();need(fs.st_uid==owner and (fs.st_dev,fs.st_ino)==(rs.st_dev,rs.st_ino),'root-store-base-boundary');parent=directory(rootfd,'.schema-maintenance')
+            try:
+                fd=directory(parent,'paired-'+self.approval)
+                try:
+                    for name in ('old-workspace','old-messenger','target-workspace','target-messenger'):
+                        # mkdirat refuses any predecessor/symlink; never remove
+                        # or reuse partial material after a refusal.
+                        os.mkdir(name,0o700,dir_fd=fd);leaf=os.open(name,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
+                        try:
+                            x=os.fstat(leaf);entry=os.stat(name,dir_fd=fd,follow_symlinks=False);need(x.st_uid==x.st_gid==0 and stat.S_IMODE(x.st_mode)==0o700 and (x.st_dev,x.st_ino)==(entry.st_dev,entry.st_ino),'root-store-new-leaf');os.fchown(leaf,10001,10001);os.fchmod(leaf,0o700);os.fsync(leaf);x=os.fstat(leaf);entry=os.stat(name,dir_fd=fd,follow_symlinks=False);need(x.st_uid==x.st_gid==10001 and stat.S_IMODE(x.st_mode)==0o700 and (x.st_dev,x.st_ino)==(entry.st_dev,entry.st_ino),'root-store-metadata')
+                        finally:os.close(leaf)
+                    x=os.fstat(fd);ps=base.lstat();need(base.resolve(strict=True)==base and (x.st_dev,x.st_ino)==(ps.st_dev,ps.st_ino),'root-store-parent-drift');os.fsync(fd)
+                finally:os.close(fd)
+                os.fsync(parent)
+            finally:os.close(parent)
+        finally:os.close(rootfd)
         return True
     def apply(self):
         r=self.record();need(r['phase']=='hold-dispatched' and not r['sqlStarted'] and self.identity is None and r['approved']['ingressInterruption'] is True and r['approved']['voiceInterruption'] is True,'root-hold-dispatch-phase');need(r.get('privateKeysSHA256')==self.keys() and r.get('rootPreflightSHA256')==self.initial and self.preflight()==self.initial,'root-private-keys-before-hold');self.candidate=self.actual_backend(r);self.run(['/usr/sbin/nft','-f','-'],self.candidate['transaction'].encode('ascii'));proof=self.observe();self.identity=proof['identitySHA256'];return self.identity
