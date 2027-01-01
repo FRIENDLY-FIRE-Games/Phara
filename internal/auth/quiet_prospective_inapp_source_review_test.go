@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"phara/internal/schema73"
+	"phara/internal/schema74"
 )
 
 func TestWorkspaceAlertSourceAfterCommitReview(t *testing.T){
@@ -43,8 +43,8 @@ func TestWorkspaceAlertCommentSourceActualPostgresReview(t *testing.T){
 	if e!=nil||cfg.ConnConfig.Host!="/var/run/postgresql"||cfg.ConnConfig.Database!="phara"||cfg.ConnConfig.User!="phara"||len(cfg.ConnConfig.Fallbacks)!=0{t.Fatal("fixture config mismatch",e)}
 	db,e:=pgxpool.NewWithConfig(ctx,cfg);if e!=nil{t.Fatal(e)};defer db.Close()
 	var ready bool
-	if e=db.QueryRow(ctx,`SELECT current_user='phara' AND current_database()='phara' AND current_user=session_user AND inet_client_addr() IS NULL AND (SELECT max(version) FROM phara_schema_migrations)=73 AND NOT EXISTS(SELECT 1 FROM phara_accounts) AND NOT EXISTS(SELECT 1 FROM phara_platform_config WHERE capture_enabled) AND NOT EXISTS(SELECT 1 FROM phara_quiet_prospective_epochs) AND COALESCE(shobj_description((SELECT oid FROM pg_database WHERE datname=current_database()),'pg_database'),'')='phara-workspace-alert-source-synthetic-fixture'`).Scan(&ready);e!=nil||!ready{t.Fatal("not empty marked synthetic fixture",e)}
-	if e=schema73.CheckOwner(ctx,db);e!=nil{t.Fatal("exact73 required",e)}
+	if e=db.QueryRow(ctx,`SELECT current_user='phara' AND current_database()='phara' AND current_user=session_user AND inet_client_addr() IS NULL AND (SELECT max(version) FROM phara_schema_migrations)=74 AND NOT EXISTS(SELECT 1 FROM phara_accounts) AND NOT EXISTS(SELECT 1 FROM phara_platform_config WHERE capture_enabled) AND NOT EXISTS(SELECT 1 FROM phara_quiet_prospective_epochs) AND COALESCE(shobj_description((SELECT oid FROM pg_database WHERE datname=current_database()),'pg_database'),'')='phara-workspace-alert-source-synthetic-fixture'`).Scan(&ready);e!=nil||!ready{t.Fatal("not empty marked synthetic fixture",e)}
+	if e=schema74.CheckOwner(ctx,db);e!=nil{t.Fatal("exact74 required",e)}
 	exec:=func(sql string,args ...any){t.Helper();if _,e:=db.Exec(ctx,sql,args...);e!=nil{t.Fatal(e)}}
 	exec(`INSERT INTO phara_accounts(email,activated_at) VALUES('editor@example.test',now()),('recipient@example.test',now());
 INSERT INTO phara_teams(name) VALUES('Editors'); INSERT INTO phara_team_members(team_id,account_id) VALUES(1,1),(1,2);

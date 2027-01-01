@@ -184,7 +184,7 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
         query.assert_not_called()
     def test_grouped_capture_schema_guard_precedes_dump_and_rechecks_snapshot(self):
         query_sql='SELECT max(version) FROM phara_schema_migrations'
-        for schema in ('48','70','74',''):
+        for schema in ('48','70','75',''):
             with self.subTest(schema=schema),patch.object(w.shared,'query',return_value=schema) as query,patch.object(w.common,'dump_snapshot') as legacy,patch.object(w.common,'process') as target,self.assertRaises(E):
                 w.m071_dump_snapshot(Path('unused'))
             query.assert_called_once_with(query_sql)
@@ -198,7 +198,7 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
         legacy.assert_called_once_with(Path('unused'))
         # Both registered target paths require the exported snapshot to match
         # the initial ledger observation exactly, before any catalog/dump.
-        for initial,captured in (('71',72),('72',71),('72',73),('72',70)):
+        for initial,captured in (('71',72),('72',71),('72',73),('72',70),('74',73),('73',74)):
             @contextmanager
             def process(*args,**kwargs):
                 yield types.SimpleNamespace(stdin=io.StringIO(),stdout=io.StringIO('{"schema":%d,"snapshot":"fixture"}\n'%captured))
@@ -223,6 +223,30 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
             with self.subTest(index=index),patch.object(w,'m071_query',side_effect=bad) as query,self.assertRaises(E):
                 w.verify_voice_m069_capture(71)
             self.assertEqual(query.call_count,index+1)
+
+    def test_m074_exact_capture_and_restore_contract(self):
+        pins=w.m071_pins()
+        expected=[w.M073_PIN,pins['voice'],pins['board'],'t','t','t','t','t']
+        for index in range(len(expected)):
+            bad=expected.copy();bad[index]='wrong'
+            with patch.object(w,'m071_query',side_effect=bad),self.assertRaises(E):
+                w.verify_m074_catalog()
+        with patch.object(w,'m071_query',side_effect=expected) as query:
+            w.verify_m074_catalog()
+            self.assertEqual(query.call_count,8)
+        with patch.object(w,'verify_m074_catalog') as verify,patch.object(w.subprocess,'run') as command:
+            w.restore_known_acl(74)
+            self.assertEqual(verify.call_args_list[0].kwargs,{'acl':False})
+            self.assertEqual(verify.call_args_list[1].kwargs,{})
+            args=command.call_args.args[0];sql=command.call_args.kwargs['input'].decode()
+            self.assertIn('--set=workspace_schema=74',args)
+            self.assertIn('generate_series(1,74)',sql)
+            self.assertIn('retired_at=GREATEST',sql)
+        with patch.object(w,'verify_m074_catalog',side_effect=E('catalog mismatch')),patch.object(w.subprocess,'run') as command,self.assertRaises(E):
+            w.restore_known_acl(74)
+        command.assert_not_called()
+        for name,value in [('owner-catalog74.query',w.M074_CATALOG),('historical-target74-acl.query',w.M074_RANK_ACL),('voice-target74-acl.query',w.M074_VOICE_ACL),('board-target74-acl.query',w.M074_BOARD_ACL),('auth-settings74.query',w.M074_PASSWORD_POLICY)]:
+            self.assertEqual((Path(__file__).resolve().parents[1]/'internal/schema74/sql'/name).read_text(encoding='utf-8'),value)
 
     def test_grouped_exact_restore_checks_before_and_after_transaction(self):
         with patch.object(w,'verify_m071_catalog') as verify,patch.object(w.subprocess,'run') as command:

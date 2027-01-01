@@ -21,7 +21,7 @@ type OrdinaryMentionOwnerConfig struct{
  TLS platform.PrivateMTLSServerConfigReview
 }
 // Independent private-only startup; explicit default off. Exact already
-// approved owner73 optional delivery config and receipt runtime are required.
+// approved owner74 optional delivery config and receipt runtime are required.
 // No ordinary public or direct presence listener composition.
 func(s *Service) PrepareOrdinaryMentionOwnerServer(parent context.Context,flag string,input OrdinaryMentionOwnerConfig)(*http.Server,error){
  if flag==""||flag=="0"{return nil,nil}

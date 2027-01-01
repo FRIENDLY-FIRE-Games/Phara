@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/platform"
 	"phara/internal/quietdelivery"
-	"phara/internal/schema73"
+	"phara/internal/schema74"
 )
 type QuietEpochAdmissionFixture struct{
 	Scope,Incarnation,PriorIncarnation,Predecessor string
@@ -35,7 +35,7 @@ func newQuietEpochAdmissionFixture(ctx context.Context,db *pgxpool.Pool,tickets 
 	if os.Getenv(gate)!="1"||os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"||db==nil{return f,errProspectivePolicy}
 	var ready bool
 	if e:=db.QueryRow(ctx,"SELECT current_user='phara' AND current_database()='phara' AND current_user=session_user AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')='phara-signed-fence-synthetic-fixture') AND to_regclass('public.quiet_owner_synthetic_fixture') IS NULL AND NOT EXISTS(SELECT 1 FROM phara_accounts) AND NOT EXISTS(SELECT 1 FROM phara_quiet_prospective_epochs) AND NOT EXISTS(SELECT 1 FROM phara_draft_quiet_fence_context) AND NOT EXISTS(SELECT 1 FROM phara_platform_config WHERE capture_enabled)").Scan(&ready);e!=nil||!ready{return f,errProspectivePolicy}
-	if e:=schema73.CheckOwner(ctx,db);e!=nil{return f,e}
+	if e:=schema74.CheckOwner(ctx,db);e!=nil{return f,e}
 	if e:=db.QueryRow(ctx,"SELECT p.server_scope::text,e.incarnation::text FROM phara_platform_config p CROSS JOIN phara_presence_review_epoch e WHERE p.singleton AND e.singleton AND e.phase='open'").Scan(&f.Scope,&f.Incarnation);e!=nil||f.Scope!=tickets.Scope{return f,errProspectivePolicy}
 	s,e:=New(db,"http://127.0.0.1:8080",base64.StdEncoding.EncodeToString(make([]byte,32)));if e!=nil{return f,e};f.s=s
 	f.password="Synthetic long epoch approval password!"

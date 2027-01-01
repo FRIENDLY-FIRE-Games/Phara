@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Separate hosted-only 73/13 -> 74/13 registry, encrypted pair, and real media.
+The independently proven 72/11 -> 73/13 fixture is imported from an exact, clean
+third worktree. Only fixture-level orchestration is adapted. Never invoke
+production migration, operator markers, or a live server.
+"""
+import argparse,fcntl,hashlib,importlib.util,ipaddress,json,os,pathlib,re,signal,subprocess,sys,tempfile,uuid
+HERE=pathlib.Path(__file__).resolve().parent
+ROOT=HERE.parents[2]
+OLD_REV='3c6dee6db30c72996272d1d20c4725daf643110c5913cf9865ad54b3b72e6d31'
+FIXTURE_REV='a45ecfd91f709314e8666c68af86fa4a09d30db72842b21e86b50337db6dea12'
+OLD={'workspace':73,'messenger':13}
+TARGET={'workspace':74,'messenger':13}
+M074='f99ed3ede4cff15890fb6576f29ca1abd47ea9ffb7f85c2e5620fc01e0fc3149'
+OWNER_PIN='be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78'
+WRITER_PIN='247bf7cf436f70b45f22f029f5a27ae59af1c4e3c0222213aefc6070ada714dd'
+def load(name,path):
+    spec=importlib.util.spec_from_file_location(name,path);mod=importlib.util.module_from_spec(spec);sys.modules[name]=mod;spec.loader.exec_module(mod);return mod
+
+def main():
+    if not (os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and os.environ.get('PHARA_PASSWORD_POLICY_PAIRED_SYNTHETIC')=='1' and sys.platform=='linux'):
+        raise RuntimeError('hosted M074 fixture only')
+    p=argparse.ArgumentParser()
+    for arg in ('revision','old-source','fixture-source','cache','backup-archive','backup-receipt','backup-receipt-sha'):p.add_argument('--'+arg,required=True)
+    a=p.parse_args()
+    runner=pathlib.Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+    worktrees=runner/'.worktrees'
+    old=pathlib.Path(a.old_source).resolve(strict=True);legacy=pathlib.Path(a.fixture_source).resolve(strict=True);cache=pathlib.Path(a.cache).resolve(strict=True)
+    if not (ROOT==worktrees/'target' and old==worktrees/'old' and legacy==worktrees/'fixture' and cache==worktrees/'local-test-cache'):
+        raise RuntimeError('fixture worktree boundary refused')
+    # Verify all external code identities before any library import. The
+    # previous source fixture is immutable and is never executed as a command.
+    for source,revision in ((ROOT,a.revision),(old,OLD_REV),(legacy,FIXTURE_REV)):
+        if not re.fullmatch('[a-f0-9]{64}',revision):
+            raise RuntimeError('invalid fixture revision')
+        def git(*args):
+            return subprocess.check_output(['git','-C',str(source),*args],stderr=subprocess.DEVNULL,timeout=10).decode('utf-8').strip()
+        if git('rev-parse','HEAD')!=revision or git('status','--porcelain','--untracked-files=all'):
+            raise RuntimeError('exact fixture source refused before import')
+    # Import the exact previous tested fixture as a library; do not invoke its
+    # historical migration entrypoint or alter its recorded source.
+    legacy_here=legacy/'deploy/load/schema-paired-normal-m072-review'
+    r=load('m074_legacy_rehearsal',legacy_here/'run-maintenance-paired-hosted-review.py')
+    media=load('m074_legacy_media',legacy_here/'maintenance-media-active.py')
+    base=r.base;m011=r.m011;quiet=r.quiet;need=base.need;sha=base.sha;canonical=base.canonical;KINDS=base.KINDS;scope=r.SCOPE
+    r.prior.identity.hosted()
+    for source,revision in ((ROOT,a.revision),(old,OLD_REV),(legacy,FIXTURE_REV)):
+        need(base.HEX.fullmatch(revision) and base.git(source,'rev-parse','HEAD')==revision and not base.git(source,'status','--porcelain','--untracked-files=all'),'m074-exact-source')
+    for manifest in ('source.sha256','source.m011.sha256','source.m013.sha256','source.maintenance.sha256','source.integrated-media.sha256'):
+        for line in (legacy_here/manifest).read_text(encoding='ascii').splitlines():
+            digest,name=line.split('  ');need(base.HEX.fullmatch(digest) and re.fullmatch('[a-zA-Z0-9_.-]+',name) and sha((legacy_here/name).read_bytes())==digest,'m074-legacy-fixture-source-pin')
+    for name in ('messenger-ordinary-media-browser.mjs','messenger-ordinary-sfu-image.py','messenger-media-peer.mjs','messenger-media-netns.mjs','messenger-media-topology.mjs','messenger-media-ice-policy.mjs','messenger-media-diagnostics.mjs','messenger-media-metrics.mjs'):
+        need((ROOT/'deploy/load'/name).read_bytes()==(legacy/'deploy/load'/name).read_bytes(),'m074-exact-media-fixture-source')
+    archive=pathlib.Path(a.backup_archive).resolve(strict=True);receipt=pathlib.Path(a.backup_receipt).resolve(strict=True)
+    need(archive.parent==runner and receipt.parent==runner and base.HEX.fullmatch(a.backup_receipt_sha),'m074-fixture-artifact-boundary')
+    need(sha((ROOT/'internal/schema74/sql/074_password_policy.sql').read_bytes())==M074,'m074-immutable-migration')
+    for folder in ('internal/schema73/sql','internal/schema13/sql'):
+        found=sorted(x.name for x in (ROOT/folder).iterdir())
+        need(found==sorted(x.name for x in (old/folder).iterdir()) and all((ROOT/folder/name).read_bytes()==(old/folder/name).read_bytes() for name in found),'m074-preserved-paired-predecessor-sql')
+    # Bind the original fixture's target image guard and class constructor to
+    # the exact current source. OLD/TARGET are only synthetic probe expectations.
+    r.OLD=OLD;r.TARGET=TARGET;r.prior.ROOT=ROOT;r.prior.hosted.ROOT=ROOT
+    m011.OLD_SCHEMA=OLD
+    old_catalog={'workspace':OWNER_PIN,'messenger':WRITER_PIN}
+    target_catalog={'workspace':sha(canonical({'previousCatalogue':OWNER_PIN,'migration':M074,'passwordSettingsCheck':sha((ROOT/'internal/schema74/sql/auth-settings74.query').read_bytes())})),'messenger':WRITER_PIN}
+    class Successor(r.Rehearsal):
+        def __init__(self,scratch):
+            # Do not consume the old 72/11 ->73/13 operator source manifest.
+            r.prior.M073.__init__(self,cache,scratch,old,archive,receipt,a.backup_receipt_sha)
+            self.old_helpers={n:{'path':'deploy/'+n,'sha256':sha((old/'deploy'/n).read_bytes())} for n in self.target_helpers}
+            for n in self.old_helpers:base.source(old,self.old_helpers[n])
+            def stack(k):
+                names=('backup.py','messenger-backup.py','workspace-local-backup.py') if k=='workspace' else ('backup.py','messenger-backup.py')
+                return sha(canonical({n:self.old_helpers[n]['sha256'] for n in names}))
+            self.entry['backupStacks']['old']={k:stack(k) for k in KINDS}
+            self.fixture_marker=str(uuid.uuid4());self.sql_started=False;self.target_verified=False;self.marker=self.tmp/'maintenance.json';self.control=None;self.last_marker=None;self.capture_receipts=None;self.actual_media=None
+        def exact(self,pair,schemas):
+            qdir=(ROOT/'internal/schema74/sql') if schemas==TARGET else (old/'internal/schema73/sql')
+            v=schemas['workspace']
+            for k in KINDS:need(self.ledger(pair[k])==list(range(1,schemas[k]+1)),'m074-exact-ledger')
+            db=pair['workspace'];checks=[(f'owner-catalog{v}.query',OWNER_PIN), (f'historical-target{v}-acl.query','t'),(f'board-target{v}-acl.query','t'),('prior-board-target-catalog.query','41b8456c2aae0b83e1e65890efe65ad17fa8ef192039af5d8bb1cafce3621b01')]
+            if v==74:checks.append(('auth-settings74.query','t'))
+            for name,value in checks:need(self.query(db,(qdir/name).read_bytes())==value,'m074-exact-owner-catalog')
+            for name,value in [('prior-voice-m069-catalog.query','205c8fad7f4e5b34cd9db15911d817f8f464af6f990500f408a7233488b9cfd3'),(f'voice-target{v}-acl.query','t')]:
+                need(self.query(db,b'SET search_path=public,pg_catalog;\n'+(qdir/name).read_bytes())==value,'m074-exact-voice-acl')
+            for name,value in [('messenger-catalog13.query',r.prev.P12+'|'+WRITER_PIN),('messenger-quiet-catalog13.query','548dd9d324a8488550ebe447ea35180020fbc6faf33693fe03f89af3040cefec'),('messenger-acl13.query','t')]:
+                need(self.query(pair['messenger'],(ROOT/'internal/schema13/sql'/name).read_bytes())==value,'m074-exact-writer-catalog')
+            for k,table in [('workspace','phara_platform_config'),('messenger','messenger_platform_config')]:
+                need(self.query(pair[k],f"SELECT (SELECT count(*) FROM public.{table})=1 AND EXISTS(SELECT 1 FROM public.{table} WHERE singleton AND server_scope='{scope}'::uuid);")=='t','m074-exact-scope')
+        def attachment_check(self,resources):
+            m011.M011.attachment_check(self,resources)
+        def pair_restore(self,pair,resources,root,helpers,suffix,schemas,catalogs):
+            self.barrier(pair)
+            restored,res,marker,receipt=m011.M011.encrypted_pair(self,pair,resources,root,helpers,suffix,schemas,catalogs)
+            self.exact(restored,schemas)
+            need(self.query(restored['workspace'],"SELECT phase='retired' FROM public.phara_presence_review_epoch WHERE singleton;")=='t','m074-restored-presence-retired')
+            return restored,res,marker,receipt
+        def run(self):
+            self.guard_engine();self.phase='m074-compile-exact-old-target';oldbin=self.vol('old-bin');targetbin=self.vol('target-bin')
+            self.compile_all(old,oldbin,'old');self.compile_all(ROOT,targetbin,'target')
+            self.phase='m074-key-setup';self.keys()
+            keys=self.vol('keys');recipients=self.vol('recipients')
+            for v in (keys,recipients):self.init_vol(v,'chmod 700 /setup; chown 10001:10001 /setup')
+            self.d(*self.common(),'--read-only',*self.volmount(keys,'/keys'),*self.volmount(recipients,'/recipients'),'--entrypoint','sh',base.BACKUP,'-ec','umask 077; age-keygen -o /keys/identity >/dev/null 2>&1; age-keygen -y /keys/identity > /recipients/recipients.txt')
+            pair={k:self.pg(k,'source-'+k,'postgres' if k=='workspace' else 'messenger-postgres') for k in KINDS}
+            self.phase='m074-old-normal-registry'
+            self.binary(pair['workspace'],oldbin,'migrate',m011.OLD_APPROVALS['workspace']+('-e','PHARA_WORKSPACE_M073_APPROVAL='+OWNER_PIN))
+            self.query(pair['workspace'],"UPDATE public.phara_platform_config SET server_scope='"+scope+"' WHERE singleton AND NOT capture_enabled;",False)
+            self.binary(pair['messenger'],oldbin,'migrate',m011.OLD_APPROVALS['messenger']+m011.TARGET_APPROVALS+('-e','PHARA_MESSENGER_M012_APPROVAL='+r.prev.P12,'-e','PHARA_MESSENGER_M013_APPROVAL='+WRITER_PIN))
+            self.platform_reader(pair['workspace'],True)
+            self.query(pair['workspace'],(legacy_here/'baseline-workspace-seed.sql').read_bytes(),False)
+            self.query(pair['messenger'],(legacy_here/'baseline-messenger-seed.sql').read_bytes(),False)
+            for name in ('baseline-presence-seed.sql','baseline-board-seed.sql'):
+                raw=(legacy_here/name).read_bytes();need(raw.count(b'generate_series(1,71)')==1,'m074-seed-predecessor')
+                self.query(pair['workspace'],raw.replace(b'generate_series(1,71)',b'generate_series(1,73)'),False)
+            self.platform_reader(pair['workspace'])
+            self.query(pair['workspace'],"UPDATE public.phara_auth_settings SET remember_days=45 WHERE singleton; UPDATE public.phara_accounts SET password_hash=decode(repeat('24',48),'hex') WHERE id=1;",False)
+            self.query(pair['messenger'],"INSERT INTO public.messenger_channel_personal_preferences(membership_id,version,favorite,mute_requested) SELECT id,3,true,false FROM public.messenger_channel_members WHERE channel_id='00000000-0000-4000-8000-000000000201' AND account_id=1 AND left_at IS NULL; INSERT INTO public.messenger_channel_info_metadata(channel_id,kind,visibility,version,header,handle) VALUES('00000000-0000-4000-8000-000000000201','text','private',4,'Synthetic M011 header','synthetic_handle'); INSERT INTO public.messenger_voice_social_preferences(account_id,version,ring_enabled,do_not_disturb,ignored_account_ids) VALUES(1,3,true,false,'{}');",False)
+            for k in KINDS:self.d('exec',pair[k]['id'],'psql','-Xq','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres','-c',f"COMMENT ON DATABASE {pair[k]['db']} IS '{self.fixture_marker}';")
+            inc=self.query(pair['workspace'],"SELECT incarnation::text FROM public.phara_presence_review_epoch WHERE singleton AND phase='open';")
+            need(re.fullmatch('[a-f0-9-]{36}',inc),'m074-open-incarnation')
+            self.exact(pair,OLD);anchor=self.stable_db(pair)
+            self.control=self.private_control();n=self.inspect('network',self.control);sub=ipaddress.ip_network(n['IPAM']['Config'][0]['Subnet']);need(sub.version==4 and sub.is_private and sub.num_addresses>=8,'m074-control-network')
+            self.control_ip=str(sub.network_address+2);network_id=n['Id']
+            self.query(pair['workspace'],"INSERT INTO phara_task_attachment_files(id,name,size,preview) VALUES('"+m011.ATTACHMENT_ID+"','Synthetic file',"+str(len(m011.ATTACHMENT_CONTENT))+",false); INSERT INTO phara_task_attachments(task_id,file_id) VALUES(1,'"+m011.ATTACHMENT_ID+"');",False)
+            resources={k:self.resources('prepoint-'+k,k,keys,recipients) for k in KINDS}
+            self.d(*self.common(),'--read-only',*self.volmount(resources['workspace']['data'],'/fixture-data'),'--entrypoint','sh',base.BACKUP,'-ec','umask 077; test ! -e /fixture-data/attachments/$1; printf %s "$2" > /fixture-data/attachments/$1','fixture',m011.ATTACHMENT_ID,m011.ATTACHMENT_CONTENT.decode('ascii'))
+            self.phase='m074-old-active';self.probe(pair,oldbin,OLD,inc,'old')
+            self.actual_media=media.Media(self,base);self.actual_media.active(pair,'old',inc,resources['workspace']['data'])
+            self.state('writers-stopped',anchors=anchor,controlNetwork=network_id)
+            self.phase='m074-prepoint';oldcopy,_,oldpair,oldrestore=self.pair_restore(pair,resources,old,self.old_helpers,'old-restore',OLD,old_catalog)
+            need(self.query(oldcopy['workspace'],"SELECT remember_days=45 FROM public.phara_auth_settings WHERE singleton;")=='t','m074-old-settings-recovered')
+            [self.remove_probe(oldcopy[k]['id']) for k in KINDS];self.barrier(pair);self.state('prepoint-verified',pair=oldpair,restore=oldrestore)
+            self.phase='m074-refusal-before-write';self.binary(pair['workspace'],targetbin,'migrate',assert_refusal=True);self.exact(pair,OLD)
+            exclude=['phara_schema_migrations','phara_auth_settings']
+            old_owner=self.fingerprints(pair['workspace'],exclude);old_writer=self.fingerprints(pair['messenger'])
+            self.barrier(pair);self.sql_started=True;self.state('migration-started',prepoint=oldpair)
+            self.phase='m074-owner-upgrade';self.binary(pair['workspace'],targetbin,'migrate',('-e','PHARA_WORKSPACE_M074_APPROVAL='+M074))
+            self.binary(pair['workspace'],oldbin,'migrate',assert_refusal=True);self.binary(pair['workspace'],targetbin,'migrate');self.binary(pair['messenger'],targetbin,'migrate')
+            self.exact(pair,TARGET)
+            need(self.fingerprints(pair['workspace'],exclude)[1:]==old_owner[1:] and self.fingerprints(pair['messenger'])==old_writer,'m074-unchanged-existing-data-and-acl')
+            need(self.query(pair['workspace'],"SELECT remember_days=45 AND password_min_length=15 FROM public.phara_auth_settings WHERE singleton;")=='t','m074-default-and-old-settings')
+            self.query(pair['workspace'],"UPDATE public.phara_auth_settings SET password_min_length=24 WHERE singleton;",False)
+            self.target_verified=True;self.state('target-schema-verified')
+            need(self.stable_db(pair)==anchor and self.inspect('network',self.control)['Id']==network_id,'m074-anchor-drift')
+            self.barrier(pair)
+            self.phase='m074-postpoint';targetres={k:self.resources('postpoint-'+k,k,keys,recipients) for k in KINDS};targetres['workspace']['data']=resources['workspace']['data']
+            newcopy,_,newpair,newrestore=self.pair_restore(pair,targetres,ROOT,self.target_helpers,'target-restore',TARGET,target_catalog)
+            need(self.query(newcopy['workspace'],"SELECT remember_days=45 AND password_min_length=24 FROM public.phara_auth_settings WHERE singleton;")=='t','m074-configured-policy-recovered')
+            need(self.query(newcopy['workspace'],"SELECT password_hash=decode(repeat('24',48),'hex') FROM public.phara_accounts WHERE id=1;")=='t','m074-existing-hash-recovered')
+            [self.remove_probe(newcopy[k]['id']) for k in KINDS];need(newpair!=oldpair and newrestore!=oldrestore,'m074-independent-pair')
+            self.barrier(pair);self.state('postpoint-verified',pair=newpair,restore=newrestore)
+            self.phase='m074-target-active';self.probe(pair,targetbin,TARGET,inc,'target')
+            self.actual_media.active(pair,'target',inc,resources['workspace']['data'])
+            need(self.stable_db(pair)==anchor and self.inspect('network',self.control)['Id']==network_id,'m074-final-anchor')
+            self.key_unchanged();self.exact(pair,TARGET);self.state('fixture-complete')
+            need(set(self.actual_media.summaries)=={'old','target'} and self.actual_media.old_anchor is not None,'m074-real-media-both-sides')
+            print('PASS actual 73/13 -> 74/13 separate owner migration, existing data and ACL unchanged, authenticated independent old and target recovery, policy and old password hash restored, Board Presence Messenger and actual ordinary audio continuity',flush=True)
+            return {'fixtureOnly':True,'schema':TARGET,'oldPairSHA256':oldpair,'oldRestoreSHA256':oldrestore,'targetPairSHA256':newpair,'targetRestoreSHA256':newrestore,'actualMedia':self.actual_media.summaries,'sameIngressIdentityAndKeys':True}
+        def cleanup(self):
+            try:super().cleanup()
+            finally:
+                if self.actual_media is not None:self.actual_media.cleanup()
+    with tempfile.TemporaryDirectory(prefix='.m074-paired-fixture-',dir=worktrees) as tmp:
+        scratch=pathlib.Path(tmp)
+        with open(scratch/'fixture.lock','xb') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);fixture=Successor(scratch)
+            try:result=fixture.run()
+            except BaseException as e:quiet.report_phase_failure(fixture,e);raise
+            finally:fixture.cleanup()
+            print(canonical(result).decode('ascii'))
+
+if __name__=='__main__':
+    def interrupted(*_):raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM,interrupted)
+    try:main()
+    except Exception:sys.exit('Hosted M074 successor fixture refused/incomplete; no production action')
