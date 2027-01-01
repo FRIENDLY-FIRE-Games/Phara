@@ -146,11 +146,15 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	if schemaVersion >= 72 {
 		t.Setenv("PHARA_WORKSPACE_M072_APPROVAL", "31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02")
 	}
+		if schemaVersion >= 73 {
+		t.Setenv("PHARA_WORKSPACE_M073_APPROVAL", "be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78")
+	}
 	if e = run(ctx, []string{"migrate"}); e != nil {
-		t.Fatal("approved ordinary 68 -> 69", e)
+		t.Fatal("approved ordinary migration from 68", e)
 	}
 	t.Setenv("PHARA_WORKSPACE_M069_APPROVAL", "")
 	t.Setenv("PHARA_WORKSPACE_M072_APPROVAL", "")
+	t.Setenv("PHARA_WORKSPACE_M073_APPROVAL", "")
 	if e = run(ctx, []string{"migrate"}); e != nil {
 		t.Fatal("idempotent exact M069 without approval pin", e)
 	}
@@ -331,13 +335,13 @@ func TestRankedOrderM068NormalStartup(t *testing.T) {
 	}
 	exec(`ALTER FUNCTION public.phara_rank_tree_sync() SECURITY DEFINER`)
 	t.Setenv("PHARA_RANKED_ORDER_ENABLED", "1")
-	// Registered M072 checks the same historical rank ACL before ranked
+	// Registered M073 checks the same historical rank ACL before ranked
 	// feature admission (even when rank is OFF). Preserve the independent
 	// M068 guard and require the precise earlier failure, not any error.
 	if e = auth.CheckRankedSchema(ctx, db); e == nil {
 		t.Fatal("malformed catalog admitted by M068 guard")
 	}
-	if e = run(ctx, []string{"serve"}); e == nil || e.Error() != "start Phara: schema72 historical ACL mismatch" {
+	if e = run(ctx, []string{"serve"}); e == nil || !strings.HasPrefix(e.Error(), "start Phara: schema73 historical ACL mismatch:") {
 		t.Fatal("malformed catalog did not fail at exact registered schema guard", e)
 	}
 	if c, e := net.DialTimeout("tcp", address, 200*time.Millisecond); e == nil {

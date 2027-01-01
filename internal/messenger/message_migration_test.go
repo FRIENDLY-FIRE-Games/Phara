@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"phara/internal/platform"
+	"phara/internal/schema11"
+	"phara/internal/schema73"
 	"phara/internal/testfixture"
 )
 
@@ -50,15 +52,37 @@ func TestM003UpgradeWithExistingChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := Store{DB: db, Scope: scope}
-	if err = store.Migrate(ctx); err != nil {
+	// Historical target is private to this marker-bound synthetic fixture.
+	if err = store.migrate(ctx, schema11.MessengerVersion); err != nil {
 		t.Fatal(err)
 	}
+	if err = store.Ready(ctx); err == nil {
+		t.Fatal("ordinary current readiness admitted predecessor")
+	}
+	t.Setenv("PHARA_MESSENGER_M011_APPROVAL", "")
+	for _, bad := range []string{"", "true", schema73.OwnerPin} {
+		t.Setenv("PHARA_MESSENGER_M012_APPROVAL", bad)
+		if err = store.Migrate(ctx); err == nil {
+			t.Fatal("unapproved successor admitted")
+		}
+		if err = schema11.Check(ctx, db, scope); err != nil {
+			t.Fatal("refusal changed predecessor", err)
+		}
+	}
+	t.Setenv("PHARA_MESSENGER_M012_APPROVAL", schema73.MessengerPin)
 	if err = store.Migrate(ctx); err != nil {
-		t.Fatal("no-op rerun", err)
+		t.Fatal("exact ordinary successor migration", err)
+	}
+	t.Setenv("PHARA_MESSENGER_M012_APPROVAL", "")
+	if err = store.Migrate(ctx); err != nil {
+		t.Fatal("no-op rerun without approval", err)
+	}
+	if err = store.Ready(ctx); err != nil {
+		t.Fatal("exact ordinary successor readiness", err)
 	}
 	var versions string
 	var rows int
-	if err = db.QueryRow(ctx, `SELECT string_agg(version::text,',' ORDER BY version) FROM messenger_schema_migrations`).Scan(&versions); err != nil || versions != "1,2,3,4,5,6,7,8,9,10,11" {
+	if err = db.QueryRow(ctx, `SELECT string_agg(version::text,',' ORDER BY version) FROM messenger_schema_migrations`).Scan(&versions); err != nil || versions != "1,2,3,4,5,6,7,8,9,10,11,12" {
 		t.Fatal("migration order", versions, err)
 	}
 	if err = db.QueryRow(ctx, `SELECT count(*) FROM messenger_channels c JOIN messenger_channel_members m ON c.id=m.channel_id WHERE c.id=$1::uuid AND c.name='Seeded M002' AND m.account_id=42`, channel).Scan(&rows); err != nil || rows != 1 {

@@ -25,7 +25,7 @@ func (s Server) channelFavoriteHTTP(key []byte, enabled, exactSchema bool) http.
 			return
 		}
 		// Historical tagged fixtures use their independent disposable tables.
-		// Ordinary routes always require exact schema11 inside the data transaction.
+		// Ordinary routes always require exact schema12 inside the data transaction.
 		if !exactSchema {
 			var available bool
 			if err := s.Store.DB.QueryRow(r.Context(), `SELECT to_regclass('messenger_channel_personal_preferences') IS NOT NULL`).Scan(&available); err != nil || !available {

@@ -9,9 +9,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"os"
 	"phara/internal/schema71"
+	"phara/internal/schema72"
+	"phara/internal/schema73"
 )
 
-const schemaVersion = 72
+const schemaVersion = schema73.OwnerVersion
 
 // Exact independently proved migration bytes, no ordinary voice activation.
 //
@@ -42,6 +44,12 @@ func requireVoiceM069MigrationApproval(ctx context.Context, db schemaReader) err
 		if v == schemaVersion {
 			return checkRegisteredSchema(ctx, db)
 		}
+		if e = requireProspectiveApproval(); e != nil {
+			return e
+		}
+		if v == schema72.OwnerVersion {
+			return schema72.CheckOwner(ctx, db)
+		}
 		if e = requireQuietApproval(); e != nil {
 			return e
 		}
@@ -60,6 +68,9 @@ func requireVoiceM069MigrationApproval(ctx context.Context, db schemaReader) err
 	}
 	if os.Getenv("PHARA_WORKSPACE_M069_APPROVAL") != voiceM069CatalogPin {
 		return fmt.Errorf("M069 migration requires separately reviewed maintenance approval")
+	}
+	if e := requireProspectiveApproval(); e != nil {
+		return e
 	}
 	if e := requireQuietApproval(); e != nil {
 		return e
