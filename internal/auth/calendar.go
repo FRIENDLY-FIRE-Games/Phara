@@ -39,6 +39,10 @@ func (s *Service) registerCalendar(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/calendar/categories", s.sameOrigin(s.createCalendarCategory))
 	mux.HandleFunc("PUT /api/calendar/categories/{category}", s.sameOrigin(s.editCalendarCategory))
 	mux.HandleFunc("DELETE /api/calendar/categories/{category}", s.sameOrigin(s.deleteCalendarCategory))
+	mux.HandleFunc("POST /api/calendar/items", s.sameOrigin(s.createCalendarItem))
+	mux.HandleFunc("PUT /api/calendar/items/{item}", s.sameOrigin(s.editCalendarItem))
+	mux.HandleFunc("DELETE /api/calendar/items/{item}", s.sameOrigin(s.deleteCalendarItem))
+	mux.HandleFunc("PUT /api/calendar/items/{item}/completion", s.sameOrigin(s.completeCalendarItem))
 }
 
 // calendarSaved carries no content, so replaying a stored result discloses nothing.

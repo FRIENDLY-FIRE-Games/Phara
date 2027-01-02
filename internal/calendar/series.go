@@ -1,6 +1,9 @@
 package calendar
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // DaysBetween counts whole days between two dates from ParseDate.
 func DaysBetween(from, to time.Time) int {
@@ -37,6 +40,23 @@ func (r Rule) Shifted(days int) Rule {
 		weekdays[i] = time.Weekday(((int(day)+days)%7 + 7) % 7)
 	}
 	r.Weekdays = weekdays
+	return r
+}
+
+// Same reports whether two rules repeat identically.
+func (r Rule) Same(other Rule) bool {
+	a, b := slices.Clone(r.Weekdays), slices.Clone(other.Weekdays)
+	slices.Sort(a)
+	slices.Sort(b)
+	return r.Frequency == other.Frequency && r.Interval == other.Interval && r.Until == other.Until && r.Count == other.Count && slices.Equal(a, b)
+}
+
+// Moved is the rule of a series moved by whole days.
+func (r Rule) Moved(days int) Rule {
+	r = r.Shifted(days)
+	if until, err := ParseDate(r.Until); err == nil {
+		r.Until = until.AddDate(0, 0, days).Format(dateLayout)
+	}
 	return r
 }
 

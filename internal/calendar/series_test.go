@@ -35,6 +35,18 @@ func TestShiftedWeekdays(t *testing.T) {
 	}
 }
 
+func TestMovedRule(t *testing.T) {
+	rule := Rule{Frequency: Weekly, Interval: 1, Weekdays: []time.Weekday{time.Friday, time.Monday}, Until: "2027-02-01"}
+	reordered := rule
+	reordered.Weekdays = []time.Weekday{time.Monday, time.Friday}
+	if !rule.Same(reordered) || rule.Same(rule.Moved(1)) {
+		t.Fatal("rule comparison")
+	}
+	if got := rule.Moved(2); got.Until != "2027-02-03" || !slices.Equal(got.Weekdays, []time.Weekday{time.Sunday, time.Wednesday}) {
+		t.Fatal(got)
+	}
+}
+
 func TestScheduleAt(t *testing.T) {
 	start := time.Date(2027, 3, 27, 8, 0, 0, 0, time.UTC)
 	end := start.Add(time.Hour)
