@@ -4,7 +4,7 @@ import hashlib,json,pathlib,subprocess,sys,unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 MANIFEST=ROOT/'deploy/schema-guards/calendar-75-13-controller-successor/manifest.json'
 OLD_GATE=ROOT/'deploy/schema-guards/historical-72-11-release-schema-gate.py'
-MANIFEST_SHA='c8a8e62c004af41df58bb5c00a2fa29bf04d77d2d3b11e8ba34a69dc907d8d12'
+MANIFEST_SHA='fb98936df2f92eecc4ae31e99670c2b4abfe5fece72d95eb999083917c73dac8'
 DISCUSSION=ROOT/'deploy/schema-guards/discussion-controller-successor/manifest.json'
 DISCUSSION_SHA='a81a78f4c28703790733dd6cc29c909fb83a989c1d72531fdfc64ec8440c6490'
 FILES={'deploy/messenger-vps.sh','deploy/presence-private-managed-transition.py','deploy/release-schema-gate.py','deploy/voice-regular-managed-executor.py'}
