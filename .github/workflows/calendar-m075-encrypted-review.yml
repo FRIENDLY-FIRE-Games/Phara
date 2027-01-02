@@ -1,0 +1,53 @@
+name: Calendar M075 encrypted recovery review
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'internal/schema75/**'
+      - 'deploy/workspace-local-backup.py'
+      - 'deploy/schema-backup-receipt.py'
+      - 'deploy/load/calendar-m075-encrypted-review.sh'
+      - '.github/workflows/calendar-m075-encrypted-review.yml'
+permissions:
+  contents: read
+concurrency:
+  group: calendar-m075-encrypted-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  calendar-m075-encrypted-review:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Review exact isolated fixture and build candidate images
+        shell: bash
+        env:
+          PHARA_REVIEW_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -Eeuo pipefail
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+          [[ "$PHARA_REVIEW_HEAD" =~ ^[a-f0-9]{64}$ && "$(git rev-parse HEAD)" == "$PHARA_REVIEW_HEAD" ]]
+          bash -n deploy/load/calendar-m075-encrypted-review.sh
+          python3 -B deploy/test-workspace-local-backup.py
+          docker pull postgres:17.12@sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934
+          docker tag postgres:17.12@sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934 postgres:17.12
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara-calendar:ci .
+          docker build --file deploy/backup.Dockerfile --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag phara-calendar-backup:ci .
+      - name: Build exact deployed M074 predecessor source for synthetic fixture
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+          old=d989e0e113542c5d21bbdda0e2f3a493c2dbea39a7c3e96c28eef56921b1274d
+          exact=$(mktemp -d "${RUNNER_TEMP:?}/calendar-m075-old.XXXXXXXX")
+          git cat-file -e "$old^{commit}"
+          git archive "$old" | tar -x -C "$exact"
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$old" --tag phara-calendar-old:ci "$exact"
+      - name: Actual nonempty Calendar encrypted M075 recovery, sequence state and isolated insertion
+        shell: bash
+        run: timeout --signal=TERM --kill-after=15s 12m bash deploy/load/calendar-m075-encrypted-review.sh

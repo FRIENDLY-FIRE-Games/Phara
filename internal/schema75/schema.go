@@ -106,6 +106,9 @@ func CheckOwnerTx(ctx context.Context, tx pgx.Tx) error {
 	if err = digest(ctx, tx, "calendar-catalog75.query", CatalogPin); err != nil {
 		return err
 	}
+	if err = acl(ctx, tx, "calendar-sequences75.query"); err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, "SET LOCAL search_path=public,pg_catalog")
 	return err
 }

@@ -50,6 +50,17 @@ class Source(unittest.TestCase):
             self.assertEqual(status['workspace']['scopeSHA256'],status['messenger']['scopeSHA256']);self.assertEqual(len(m.verify_pair(status,restored,schema,stacks,now,window)),2)
             status['workspace']['scopeSHA256']='e'*64;restored['workspace']['scopeSHA256']='e'*64
             with self.assertRaises(m.Refused):m.verify_pair(status,restored,schema,stacks,now,window)
+    def test_m075_workspace_receipt_requires_same_scope_metadata(self):
+        scope='11111111-2222-4333-8444-555555555555'
+        record={'point':'20261230T000000Z-'+'a'*12,'schema':75,'postgresMajor':17,'sha256':'b'*64,'authTag':'c'*64}
+        result=receipt.receipt('workspace',record,'d'*64,scope)
+        old=receipt.receipt('workspace',dict(record,schema=74),'d'*64,scope)
+        self.assertEqual(result['schema'],75)
+        self.assertEqual(result['scopeSHA256'],old['scopeSHA256'])
+        self.assertNotIn('serverScope',result);self.assertNotIn('authTag',result)
+        for missing in (None,'','00000000-0000-0000-0000-000000000000'):
+            with self.assertRaises(receipt.Refused):
+                receipt.receipt('workspace',record,'d'*64,missing)
     def test_exact_pending_normal_manifest_is_structural_only(self):
         import json
         root=pathlib.Path(__file__).resolve().parents[1]

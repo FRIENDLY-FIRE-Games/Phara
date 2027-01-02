@@ -1353,8 +1353,58 @@ M075_CALENDAR_CATALOG=r"""WITH rel AS (
 )
 SELECT encode(sha256(convert_to(string_agg(line,chr(10) ORDER BY line COLLATE "C"),'UTF8')),'hex') FROM lines"""
 
+M075_SEQUENCE_CATALOG=r"""-- Explicit semantic pin from GENERATED ALWAYS AS IDENTITY bigint in 075.
+-- Current last_value/is_called is durable data, deliberately not a schema pin.
+WITH expected_tables(name) AS (
+    VALUES ('phara_calendar_categories'),('phara_calendar_editors'),('phara_calendar_items'),
+           ('phara_calendar_skips'),('phara_calendar_blocks'),('phara_calendar_priorities'),
+           ('phara_calendar_operations')
+), expected_sequences(table_name,sequence_name) AS (
+    VALUES ('phara_calendar_categories','phara_calendar_categories_id_seq'),
+           ('phara_calendar_items','phara_calendar_items_id_seq'),
+           ('phara_calendar_blocks','phara_calendar_blocks_id_seq')
+), tables AS (
+    SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND starts_with(c.relname,'phara_calendar_') AND c.relkind='r'
+), sequences AS (
+    SELECT c.*,q.seqtypid,q.seqstart,q.seqincrement,q.seqmax,q.seqmin,q.seqcache,q.seqcycle
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_sequence q ON q.seqrelid=c.oid
+    WHERE n.nspname='public' AND starts_with(c.relname,'phara_calendar_') AND c.relkind='S'
+), identities AS (
+    SELECT e.table_name,e.sequence_name,s.oid AS sequence_oid,t.oid AS table_oid,a.attnum AS column_num
+    FROM expected_sequences e JOIN sequences s ON s.relname=e.sequence_name
+    JOIN tables t ON t.relname=e.table_name
+    JOIN pg_depend d ON d.classid='pg_class'::regclass AND d.objid=s.oid AND d.objsubid=0
+        AND d.refclassid='pg_class'::regclass AND d.refobjid=t.oid AND d.deptype='i'
+    JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=d.refobjsubid
+        AND a.attname='id' AND a.attidentity='a' AND a.atttypid='int8'::regtype
+        AND a.attnotnull AND NOT a.attisdropped
+)
+SELECT current_database()='phara' AND current_user='phara' AND session_user='phara'
+    AND (SELECT array_agg(version ORDER BY version) FROM public.phara_schema_migrations)
+        =ARRAY(SELECT generate_series(1,75))
+    AND (SELECT count(*) FROM tables)=7
+    AND NOT EXISTS(SELECT 1 FROM expected_tables e WHERE NOT EXISTS(SELECT 1 FROM tables t WHERE t.relname=e.name))
+    AND NOT EXISTS(SELECT 1 FROM tables WHERE relowner<>current_user::regrole OR relpersistence<>'p'
+        OR relrowsecurity OR relforcerowsecurity OR relispartition OR relacl IS NOT NULL)
+    AND NOT EXISTS(SELECT 1 FROM tables t JOIN pg_attribute a ON a.attrelid=t.oid
+        WHERE a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL)
+    AND (SELECT count(*) FROM sequences)=3
+    AND NOT EXISTS(SELECT 1 FROM sequences WHERE relowner<>current_user::regrole OR relpersistence<>'p'
+        OR relacl IS NOT NULL OR seqtypid<>'int8'::regtype OR seqstart<>1 OR seqincrement<>1
+        OR seqmin<>1 OR seqmax<>9223372036854775807::bigint OR seqcache<>1 OR seqcycle)
+    AND (SELECT count(*) FROM identities)=3
+    AND (SELECT count(DISTINCT sequence_oid) FROM identities)=3
+    AND (SELECT count(DISTINCT table_oid) FROM identities)=3
+    AND NOT EXISTS(SELECT 1 FROM sequences s JOIN pg_depend d ON d.classid='pg_class'::regclass
+        AND d.objid=s.oid AND d.objsubid=0 AND d.refclassid='pg_class'::regclass AND d.deptype IN ('a','i')
+        WHERE NOT EXISTS(SELECT 1 FROM identities i WHERE i.sequence_oid=s.oid AND i.table_oid=d.refobjid
+            AND i.column_num=d.refobjsubid AND d.deptype='i'))"""
+M075_SEQUENCES=('phara_calendar_categories_id_seq','phara_calendar_items_id_seq','phara_calendar_blocks_id_seq')
+
 def verify_m075_catalog(snapshot=None,acl=True):
     require(M075_CALENDAR_PIN and m071_query(M075_CALENDAR_CATALOG,snapshot)==M075_CALENDAR_PIN,'M075 calendar catalogue is unreviewed or mismatched')
+    require(m071_query(M075_SEQUENCE_CATALOG,snapshot)=='t','M075 calendar identity sequence configuration or dependency mismatch')
     require(m071_query(M075_CATALOG,snapshot)==M073_PIN,'M075 exact inherited owner catalogue or private ACL mismatch')
     pins=m071_pins()
     require(m071_query(VOICE_M069_CATALOG_QUERY,snapshot,public=True)==pins['voice'] and m071_query(M071_BOARD_CATALOG,snapshot)==pins['board'],'M075 historical catalogue mismatch')
@@ -1368,6 +1418,9 @@ def verify_m075_dump_inventory(path):
     tables=re.findall(r'^\d+; \d+ \d+ TABLE public ([a-z0-9_]+) [^\r\n]+$',raw,re.M)
     data=re.findall(r'^\d+; \d+ \d+ TABLE DATA public ([a-z0-9_]+) [^\r\n]+$',raw,re.M)
     require(all(tables.count(t)==1 and data.count(t)==1 for t in M075_TABLES),'M075 durable calendar archive missing')
+    sequences=re.findall(r'^\d+; \d+ \d+ SEQUENCE public ([a-z0-9_]+) [^\r\n]+$',raw,re.M)
+    sequence_data=re.findall(r'^\d+; \d+ \d+ SEQUENCE SET public ([a-z0-9_]+) [^\r\n]+$',raw,re.M)
+    require(all(sequences.count(s)==1 and sequence_data.count(s)==1 for s in M075_SEQUENCES),'M075 calendar identity sequence archive or state missing')
 
 def restore_m075_acl():
     verify_m075_catalog(acl=False);sql=VOICE_M069_RESTORE

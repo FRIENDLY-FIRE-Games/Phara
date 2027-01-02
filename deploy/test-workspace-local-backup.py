@@ -253,7 +253,7 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
         with patch.object(w,'M075_CALENDAR_PIN',''),patch.object(w,'m071_query',return_value='') as query,self.assertRaises(E):
             w.verify_m075_catalog()
         query.assert_not_called()
-        expected=[pin,w.M073_PIN,pins['voice'],pins['board'],'t','t','t','t','t']
+        expected=[pin,'t',w.M073_PIN,pins['voice'],pins['board'],'t','t','t','t','t']
         with patch.object(w,'M075_CALENDAR_PIN',pin):
             for index in range(len(expected)):
                 bad=expected.copy();bad[index]='wrong'
@@ -269,13 +269,27 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
         self.assertIn('--set=workspace_schema=75',command.call_args.args[0])
         self.assertIn('generate_series(1,75)',sql);self.assertNotIn('generate_series(1,74)',sql)
         root=Path(__file__).resolve().parents[1]/'internal/schema75'
-        for name,value in [('owner-catalog75.query',w.M075_CATALOG),('historical-target75-acl.query',w.M075_RANK_ACL),('voice-target75-acl.query',w.M075_VOICE_ACL),('board-target75-acl.query',w.M075_BOARD_ACL),('auth-settings75.query',w.M074_PASSWORD_POLICY),('calendar-catalog75.query',w.M075_CALENDAR_CATALOG)]:
+        for name,value in [('owner-catalog75.query',w.M075_CATALOG),('historical-target75-acl.query',w.M075_RANK_ACL),('voice-target75-acl.query',w.M075_VOICE_ACL),('board-target75-acl.query',w.M075_BOARD_ACL),('auth-settings75.query',w.M074_PASSWORD_POLICY),('calendar-catalog75.query',w.M075_CALENDAR_CATALOG),('calendar-sequences75.query',w.M075_SEQUENCE_CATALOG)]:
             self.assertEqual((root/'sql'/name).read_text(encoding='utf-8').strip(),value.strip())
         self.assertIn('const CatalogPin = "'+w.M075_CALENDAR_PIN+'"',(root/'schema.go').read_text(encoding='utf-8'))
         migration=(root/'sql/075_calendar.sql').read_text(encoding='utf-8')
         created=[line.split()[2].removeprefix('public.') for line in migration.splitlines() if line.startswith('CREATE TABLE ')]
         self.assertEqual(sorted(created),sorted(w.M075_TABLES))
 
+    def test_m075_dump_requires_identity_sequence_and_state(self):
+        tables=[f'{i+1}; 1259 {i+1} TABLE public {name} phara' for i,name in enumerate(w.M075_TABLES)]
+        data=[f'{i+20}; 0 {i+1} TABLE DATA public {name} phara' for i,name in enumerate(w.M075_TABLES)]
+        seq=[f'{i+40}; 1259 {i+40} SEQUENCE public {name} phara' for i,name in enumerate(w.M075_SEQUENCES)]
+        state=[f'{i+50}; 0 0 SEQUENCE SET public {name} phara' for i,name in enumerate(w.M075_SEQUENCES)]
+        entries=tables+data+seq+state
+        with patch.object(w,'verify_m074_dump_inventory'):
+            with patch.object(w.subprocess,'check_output',return_value='\n'.join(entries)):
+                w.verify_m075_dump_inventory(Path('synthetic'))
+            for line in seq+state:
+                with patch.object(w.subprocess,'check_output',return_value='\n'.join(x for x in entries if x!=line)),self.assertRaises(E):
+                    w.verify_m075_dump_inventory(Path('synthetic'))
+                with patch.object(w.subprocess,'check_output',return_value='\n'.join(entries+[line])),self.assertRaises(E):
+                    w.verify_m075_dump_inventory(Path('synthetic'))
     def test_grouped_exact_restore_checks_before_and_after_transaction(self):
         with patch.object(w,'verify_m071_catalog') as verify,patch.object(w.subprocess,'run') as command:
             w.restore_known_acl(71)
