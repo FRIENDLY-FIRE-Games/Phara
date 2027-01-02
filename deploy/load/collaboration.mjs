@@ -49,18 +49,18 @@ try {
   const probe = await probeContext.newPage();
   const detailURL = origin + "/api/spaces/1/documents/5";
   let releaseDetail;
-  let detailIntercepted = false;
+  const detailStarted = probe.waitForRequest(request => request.url() === detailURL, {timeout: 15000});
   const gate = new Promise(resolve => { releaseDetail = resolve; });
   await probe.route(detailURL, async route => {
-    detailIntercepted = true;
     await gate;
     await route.continue();
   });
   const mentionStarted = probe.waitForRequest(request => request.url() === detailURL + "/mentions", {timeout: 15000});
   const navigation = probe.goto(documentURL);
   try {
-    await mentionStarted;
-    assert.ok(detailIntercepted, "detail request must be in flight while mentions start");
+    // Either request can start first (the persistent detail cache lookup is asynchronous).
+    // Both must start while the detail response is withheld.
+    await Promise.all([mentionStarted, detailStarted]);
   } finally {
     releaseDetail();
   }
