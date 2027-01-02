@@ -114,6 +114,7 @@ func(s *Service) currentOrdinaryWorkspaceAlertCapability(r *http.Request,account
 // approved seed continue ordinary presence without optional alert authority.
 func(s *Service) selectWorkspaceAlertOrdinaryModeReview(ctx context.Context,tx pgx.Tx,account int64,sessionHash []byte,scope string,expected int64,mode presence.Mode)(presence.Settings,error){
 	var out presence.Settings
+    if mode==presence.DoNotDisturb&&!s.ordinaryPresenceDNDEntryAllowed(){return out,presence.ErrInvalid}
 	c:=s.workspaceAlertReviewConfig;if c==nil{return out,errProspectivePolicy}
 	b:=c.Fence.Seed.Binding
 	if scope!=""&&scope!=b.Scope{return out,presence.ErrDenied}

@@ -35,3 +35,27 @@ func TestOrdinaryPresenceDefaultOffAndDNDUnavailable(t *testing.T) {
 		t.Fatal("DND without actual consumers", e)
 	}
 }
+
+func TestOrdinaryDNDEntryGateDefaultsOff(t *testing.T) {
+	ctx := context.Background()
+	s := &Service{}
+	for _, cfg := range [][2]string{{"0", "1"}, {"1", "bogus"}, {"0", "bogus"}} {
+		if e := s.ConfigureOrdinaryPresenceWithDND(ctx, cfg[0], cfg[1]); !errors.Is(e, errOrdinaryPresenceStartup) {
+			t.Fatal("invalid flag admitted", cfg, e)
+		}
+	}
+	s.presenceReview = &presenceReviewCapability{Self: true}
+	if s.ordinaryPresenceDNDEntryAllowed() {
+		t.Fatal("ordinary default advertised DND entry")
+	}
+	if _, e := s.selectWorkspaceAlertOrdinaryModeReview(ctx, nil, 1, nil, "", 1, presence.DoNotDisturb); !errors.Is(e, presence.ErrInvalid) {
+		t.Fatal("optional DND entry bypassed disabled gate", e)
+	}
+	s.presenceDNDEntryEnabled = true
+	if !s.ordinaryPresenceDNDEntryAllowed() {
+		t.Fatal("explicit in-service state lost")
+	}
+	if e := s.ConfigureOrdinaryPresence(ctx, "0"); e != nil || s.ordinaryPresenceDNDEntryAllowed() {
+		t.Fatal("OFF failed to reset", e)
+	}
+}

@@ -3,6 +3,10 @@ package auth
 import (
 	"bytes"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
 	"os"
 	"testing"
 	"time"
@@ -30,10 +34,12 @@ func TestProspectivePolicyMutationActualPostgres(t *testing.T) {
 	var b prospectiveMutationBinding
 	if e=db.QueryRow(ctx,"SELECT p.server_scope::text,e.incarnation::text FROM phara_platform_config p CROSS JOIN phara_presence_review_epoch e WHERE p.singleton AND e.singleton AND e.phase='open'").Scan(&b.Scope,&b.Incarnation);e!=nil{t.Fatal(e)}
 	b.DeliveryEpoch=platform.RandomID()
+	rawTokens:=map[int64]string{}
 	account:=func(email string,admin bool)(int64,[]byte){
 		t.Helper();var id int64
 		if e:=db.QueryRow(ctx,"INSERT INTO phara_accounts(email,activated_at,is_first_admin) VALUES($1,clock_timestamp(),$2) RETURNING id",email,admin).Scan(&id);e!=nil{t.Fatal(e)}
-		_,hash:=newToken()
+		raw,hash:=newToken()
+		rawTokens[id]=raw
 		exec("INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,platform_session_id,platform_session_epoch,mfa_verified) VALUES($1,$2,clock_timestamp()+interval '5 minutes',$3,1,$4)",hash,id,platform.RandomID(),admin)
 		return id,hash
 	}
@@ -41,16 +47,39 @@ func TestProspectivePolicyMutationActualPostgres(t *testing.T) {
 	// Reconstruct the Service and re-authenticate after actual session revoke;
 	// a manual choice survives, while Offline remains real lease-derived.
 	ordinary,ordinaryHash:=account("ordinary-dnd@example.test",false)
-	ordinaryService:=&Service{db:db}
-	if e=ordinaryService.ConfigureOrdinaryPresence(ctx,"1");e!=nil{t.Fatal("ordinary startup",e)}
+	ordinaryService:=&Service{db:db,origin:"http://127.0.0.1:8080",now:time.Now}
+	    if e=ordinaryService.ConfigureOrdinaryPresence(ctx,"1");e!=nil{t.Fatal("ordinary startup",e)}
+    requestOwn:=func(service *Service,method,body,token string,want int,wantHeader string) {
+      t.Helper()
+      mux:=http.NewServeMux();service.registerOrdinaryPresence(mux)
+      req:=httptest.NewRequestWithContext(ctx,method,"http://127.0.0.1:8080"+ownPresenceReviewRoute,strings.NewReader(body))
+      req.Header.Set("X-Phara-Account",strconv.FormatInt(ordinary,10))
+      req.Header.Set("X-Phara-Presence-Scope",b.Scope)
+      req.Header.Set("Origin","http://127.0.0.1:8080")
+      req.Header.Set("Content-Type","application/json")
+      req.AddCookie(&http.Cookie{Name:"phara_session",Value:token})
+      w:=httptest.NewRecorder();mux.ServeHTTP(w,req)
+      if w.Code!=want||w.Header().Get("X-Phara-Presence-DND")!=wantHeader {t.Fatalf("actual self route response=%d header=%q want=%d %q",w.Code,w.Header().Get("X-Phara-Presence-DND"),want,wantHeader)}
+    }
+    oldBinaryAccepts:=func(want bool) {
+      t.Helper();var ok bool
+      if e=db.QueryRow(ctx,"SELECT NOT EXISTS(SELECT 1 FROM phara_presence_review_choices WHERE mode NOT IN ('available','away'))").Scan(&ok);e!=nil||ok!=want{t.Fatal("old binary startup data invariant",ok,want,e)}
+    }
+    requestOwn(ordinaryService,"GET","",rawTokens[ordinary],200,"")
+    requestOwn(ordinaryService,"PUT",`{"kind":"mode","expectedVersion":1,"mode":"dnd"}`,rawTokens[ordinary],400,"")
+    oldBinaryAccepts(true)
+    if e=ordinaryService.ConfigureOrdinaryPresenceWithDND(ctx,"1","1");e!=nil{t.Fatal("explicit successor entry",e)}
+    requestOwn(ordinaryService,"GET","",rawTokens[ordinary],200,"1")
 	chosen,e:=ordinaryService.selectPresenceReviewModeBound(ctx,ordinary,ordinaryHash,b.Scope,1,presence.DoNotDisturb)
 	if e!=nil||chosen.Mode!=presence.DoNotDisturb||chosen.Version!=2||chosen.AvailabilityRevision!=2{t.Fatal("ordinary DND selection",chosen,e)}
+    oldBinaryAccepts(false)
 	lease,e:=ordinaryService.registerPresenceReviewLeaseBound(ctx,ordinary,ordinaryHash,b.Scope,bytes.Repeat([]byte{7},32),true)
 	if e!=nil||!platform.ValidID(lease.ID){t.Fatal("actual DND lease",e)}
-	restarted:=&Service{db:db}
+	restarted:=&Service{db:db,origin:"http://127.0.0.1:8080",now:time.Now}
 	if e=restarted.ConfigureOrdinaryPresence(ctx,"1");e!=nil{t.Fatal("persisted DND restart",e)}
 	own,e:=restarted.readPresenceMenuReview(ctx,ordinary,ordinaryHash,b.Scope)
 	if e!=nil||own.Mode!=presence.DoNotDisturb||own.Status!=presence.DND{t.Fatal("persisted DND and actual current lease",own,e)}
+    requestOwn(restarted,"GET","",rawTokens[ordinary],200,"")
 	if _,e=restarted.selectPresenceReviewModeBound(ctx,ordinary,ordinaryHash,b.Scope,1,presence.Available);!errors.Is(e,presence.ErrConflict){t.Fatal("stale DND clearing accepted",e)}
 	exec("DELETE FROM phara_web_sessions WHERE token_hash=$1",ordinaryHash)
 	if _,e=restarted.selectPresenceReviewModeBound(ctx,ordinary,ordinaryHash,b.Scope,2,presence.Available);e==nil{t.Fatal("revoked session cleared DND")}
@@ -61,6 +90,8 @@ func TestProspectivePolicyMutationActualPostgres(t *testing.T) {
 	if e!=nil||own.Mode!=presence.DoNotDisturb||own.Status!=presence.Offline{t.Fatal("DND persisted but revoked lease offline",own,e)}
 	chosen,e=restarted.selectPresenceReviewModeBound(ctx,ordinary,freshHash,b.Scope,2,presence.ManualAway)
 	if e!=nil||chosen.Mode!=presence.ManualAway||chosen.AvailabilityRevision!=3||chosen.Version!=3{t.Fatal("authorized DND clear to manual Away",chosen,e)}
+    oldBinaryAccepts(true)
+    if _,e=restarted.selectPresenceReviewModeBound(ctx,ordinary,freshHash,b.Scope,3,presence.DoNotDisturb);!errors.Is(e,presence.ErrInvalid){t.Fatal("bridge allowed re-entry",e)}
 	restartedAgain:=&Service{db:db}
 	if e=restartedAgain.ConfigureOrdinaryPresence(ctx,"1");e!=nil{t.Fatal("manual Away restart",e)}
 	own,e=restartedAgain.readPresenceMenuReview(ctx,ordinary,freshHash,b.Scope)
@@ -68,7 +99,7 @@ func TestProspectivePolicyMutationActualPostgres(t *testing.T) {
 	if _,e=restartedAgain.registerPresenceReviewLeaseBound(ctx,ordinary,freshHash,b.Scope,bytes.Repeat([]byte{8},32),true);e!=nil{t.Fatal("actual fresh Away lease",e)}
 	own,e=restartedAgain.readPresenceMenuReview(ctx,ordinary,freshHash,b.Scope)
 	if e!=nil||own.Mode!=presence.ManualAway||own.Status!=presence.Away{t.Fatal("manual Away survives actual interaction",own,e)}
-	t.Log("PASS ordinary M074 persisted manual DND/Away, current lease, offline after revoke, restart and stale CAS")
+	t.Log("PASS DND bridge default OFF header/entry, old binary invariant, explicit successor opt-in, bridge restart/read/exit, manual Away, current lease, revoke and stale CAS")
 	member,memberHash:=account("mutation-member@example.test",false)
 	admin,adminHash:=account("mutation-admin@example.test",true)
 	oldEvent:=platform.RandomID()
@@ -83,7 +114,7 @@ func TestProspectivePolicyMutationActualPostgres(t *testing.T) {
 	});e!=nil{t.Fatal(e)}
     // Runtime disabled while an enrolled committed map exists: ordinary
     // mutation cannot bypass the signed owner generation.
-    if _,e=restartedAgain.selectPresenceReviewModeBound(ctx,member,memberHash,b.Scope,1,presence.DoNotDisturb);e==nil{t.Fatal("enrolled account bypassed signed mutation")}
+    if _,e=restartedAgain.selectPresenceReviewModeBound(ctx,member,memberHash,b.Scope,1,presence.ManualAway);e==nil{t.Fatal("enrolled account bypassed signed mutation")}
     s:=&Service{db:db}
 	snapshot:=func()prospectivePolicySnapshot{
 		t.Helper();var p prospectivePolicySnapshot

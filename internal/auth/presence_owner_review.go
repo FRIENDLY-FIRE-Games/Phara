@@ -81,6 +81,9 @@ func (s *Service) selectPresenceReviewMode(parent context.Context, account int64
 }
 func (s *Service) selectPresenceReviewModeBound(parent context.Context, account int64, sessionHash []byte, scope string, expected int64, mode presence.Mode) (presence.Settings, error) {
 	// The separate voice-only preference is not changed by this account choice.
+	if mode == presence.DoNotDisturb && !s.ordinaryPresenceDNDEntryAllowed() {
+		return presence.Settings{}, presence.ErrInvalid
+	}
 	if s == nil || s.db == nil || s.presenceReview == nil || (mode != presence.Available && mode != presence.ManualAway && mode != presence.DoNotDisturb) {
 		return presence.Settings{}, presence.ErrInvalid
 	}

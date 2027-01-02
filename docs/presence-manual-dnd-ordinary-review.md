@@ -1,5 +1,7 @@
 # Ordinary manual DND and persistent status (M074 source review)
 
+Rollout amendment: see presence-dnd-rollback-bridge.md. New DND entry and the self control header are OFF by default; the first DND-aware server is a rollback bridge. Existing DND is still read and can be exited.
+
 M072 already widened the durable owner choice constraint to available, away,
 dnd. M074 retains that table, version, availability revision and account
 foreign key. This feature therefore needs no new migration, data conversion,

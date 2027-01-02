@@ -158,7 +158,7 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	if err := accounts.ConfigureOrdinaryPresence(ctx, envOr("PHARA_PRESENCE_ENABLED", "0")); err != nil { return err }
+	if err := accounts.ConfigureOrdinaryPresenceWithDND(ctx, envOr("PHARA_PRESENCE_ENABLED", "0"), envOr("PHARA_PRESENCE_DND_ENABLED", "0")); err != nil { return err }
 	stopVirginEpoch,e:=startOrdinaryVirginEpochOwner(ctx,accounts);if e!=nil{return e};defer stopVirginEpoch()
 	stopWorkspaceAlerts,e:=configureOrdinaryWorkspaceAlerts(ctx,accounts);if e!=nil{return e};defer stopWorkspaceAlerts()
 	stopFenceDelivery,e:=startOrdinaryQuietFenceDelivery(ctx,accounts);if e!=nil{return e};defer stopFenceDelivery()

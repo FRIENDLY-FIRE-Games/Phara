@@ -221,7 +221,7 @@ func (s *Service) ownPresenceMenuReview(w http.ResponseWriter, r *http.Request) 
 		presenceMenuReviewError(w, e)
 		return
 	}
-	if s.presenceReview != nil {
+	if s.ordinaryPresenceDNDEntryAllowed() {
 		w.Header().Set("X-Phara-Presence-DND", "1")
 	}
 	respond(w, http.StatusOK, v)
