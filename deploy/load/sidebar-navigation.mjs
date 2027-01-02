@@ -65,21 +65,16 @@ try {
   // changing the current space or losing access to its menus and configurable modules.
   const rail=page.locator("#app-rail"), collapse=page.locator("#sidebar-collapse-toggle"), divider=page.locator("#sidebar-resize");
   const width=async()=>Math.round((await rail.boundingBox()).width);
-  async function checkIntersection() {
-    const [railBounds, headerBounds, toggleBounds]=await Promise.all([rail.boundingBox(),page.locator(".app-header").boundingBox(),collapse.boundingBox()]);
-    assert.ok(railBounds&&headerBounds&&toggleBounds);
-    assert.ok(Math.abs(toggleBounds.x+toggleBounds.width/2-(railBounds.x+railBounds.width-.5))<=1,"toggle center must lie on the vertical rail divider");
-    assert.ok(Math.abs(toggleBounds.y+toggleBounds.height/2-(headerBounds.y+headerBounds.height-.5))<=1,"toggle center must lie on the actual horizontal header divider");
-    const brand=await page.locator(".rail-brand").boundingBox();
-    assert.ok(brand&&Math.abs(brand.y+brand.height-headerBounds.y-headerBounds.height)<=1,"logo line continues the real header divider");
-    assert.ok(Math.abs(brand.x-railBounds.x)<=1&&Math.abs(brand.width-(railBounds.width-1))<=1,"logo divider spans the complete rail");
-    const logoLine=await page.locator(".rail-brand").evaluate(brand=>getComputedStyle(brand).borderBottom);
-    const headerLine=await page.locator(".app-header").evaluate(header=>getComputedStyle(header).borderBottom);
-    assert.equal(logoLine,headerLine,"divider uses the same palette and thickness");
-    const emoji=await page.locator("#current-space-emoji").boundingBox();
-    assert.ok(emoji&&(toggleBounds.x>=emoji.x+emoji.width || toggleBounds.y+toggleBounds.height<=emoji.y || toggleBounds.y>=emoji.y+emoji.height),"the toggle must not overlap the current space icon");
+  async function checkRail() {
+    const [railBounds, headerBounds, toggleBounds, brand, emoji, settings]=await Promise.all([rail,page.locator(".app-header"),collapse,page.locator(".rail-brand"),page.locator("#current-space-emoji"),config].map(item=>item.boundingBox()));
+    assert.ok(railBounds&&headerBounds&&toggleBounds&&brand&&emoji&&settings);
+    const gap=headerBounds.x-railBounds.x-railBounds.width;
+    assert.ok(gap>=1&&gap<=16,"the rail and the main panel are separate panels with one gap between them");
+    assert.ok(toggleBounds.x>=railBounds.x&&toggleBounds.x+toggleBounds.width<=railBounds.x+railBounds.width+1,"the toggle stays inside the rail");
+    assert.ok(toggleBounds.y>=emoji.y+emoji.height&&brand.y+brand.height<=emoji.y,"logo, space and toggle follow each other without overlap");
+    assert.ok(toggleBounds.y+toggleBounds.height<=settings.y||settings.y+settings.height<=toggleBounds.y||toggleBounds.x+toggleBounds.width<=settings.x||settings.x+settings.width<=toggleBounds.x,"the toggle does not overlap sidebar settings");
   }
-  await checkIntersection();
+  await checkRail();
   assert.equal(await width(),240);
   assert.equal(await rail.locator(".rail-brand p").count(),0,"team label must not duplicate the server name");
   assert.equal(await page.locator(".app-nav [data-sidebar-tab]").count(),3);
@@ -110,11 +105,11 @@ try {
   await page.mouse.move(minimumGrip.x+minimumGrip.width/2+preferred-Number(await divider.getAttribute("aria-valuemin")),300,{steps:10});
   await page.mouse.up();
   assert.equal(await width(),preferred);
-  await checkIntersection();
+  await checkRail();
   await collapse.focus();
   await page.keyboard.press("Enter");
   assert.ok(await width()<=64);
-  await checkIntersection();
+  await checkRail();
   assert.equal(await collapse.getAttribute("aria-expanded"),"false");
   assert.equal(await divider.isVisible(),false);
   assert.equal(await page.locator('#space-switcher-toggle #current-space-label').isVisible(),false);
@@ -136,7 +131,7 @@ try {
   assert.ok(await width()<=64);
   await collapse.click();
   assert.equal(await width(),preferred,"expanding restores the previous custom size after reload");
-  await checkIntersection();
+  await checkRail();
   await page.setViewportSize({width:760,height:850});
   await page.waitForFunction(()=>document.querySelector("#app-rail").getBoundingClientRect().width<=280);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),"narrow desktop/split window must fit");

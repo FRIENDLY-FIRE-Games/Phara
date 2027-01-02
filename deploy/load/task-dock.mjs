@@ -40,25 +40,25 @@ try{
   await page.setViewportSize({width:1500,height:980});assert.equal(await row.locator(".task-summary-cell").evaluate(el=>parseFloat(getComputedStyle(el).paddingBlockStart)),defaultSpacing.padding);await selectedNode.dispose();
   const original=await page.locator("#task-table").evaluate(el=>({width:el.getBoundingClientRect().width,rows:el.querySelectorAll("tbody tr").length}));
   assert.ok(original.rows>0);
-  // Drag links to the right of the list. Both panes must be usable and visible.
-  const dragSource=await page.locator(tab("links")+' button[data-task-layout]').boundingBox(),dragTarget=await page.locator(canvas+" .task-dock-group").boundingBox();
+  // Drag the board to the right of the list. Both panes must be usable and visible.
+  const dragSource=await page.locator(tab("board")+' button[data-task-layout]').boundingBox(),dragTarget=await page.locator(canvas+" .task-dock-group").boundingBox();
   await page.mouse.move(dragSource.x+dragSource.width/2,dragSource.y+dragSource.height/2);
   await page.mouse.down();await page.mouse.move(dragTarget.x+dragTarget.width-12,dragTarget.y+100,{steps:10});
   await page.locator('[data-drag-indicator="container"]').waitFor();await page.mouse.up();
-  await page.locator("#task-table").waitFor();await page.locator("#task-links").waitFor();await page.locator(canvas+'[data-split="true"]').waitFor();
+  await page.locator("#task-table").waitFor();await page.locator("#task-board").waitFor();await page.locator(canvas+'[data-split="true"]').waitFor();
   assert.equal(await page.locator(canvas+" .task-dock-group").count(),2);
   let split=page.locator(canvas+' [role="separator"]');assert.equal(await split.count(),1);
   // Keep the real pointer down. Inspect real view DOM, layout, and selection before up.
-  await page.evaluate(()=>{window.__dockNodes={table:document.querySelector("#task-table"),links:document.querySelector("#task-links"),row:document.querySelector("#task-list tr"),split:document.querySelector("#task-dock-canvas [role=separator]")};});
-  const widths=async()=>await page.evaluate(()=>({table:document.querySelector('[data-task-view-pane="table"]').getBoundingClientRect().width,links:document.querySelector('[data-task-view-pane="links"]').getBoundingClientRect().width}));
+  await page.evaluate(()=>{window.__dockNodes={table:document.querySelector("#task-table"),board:document.querySelector("#task-board"),row:document.querySelector("#task-list tr"),split:document.querySelector("#task-dock-canvas [role=separator]")};});
+  const widths=async()=>await page.evaluate(()=>({table:document.querySelector('[data-task-view-pane="table"]').getBoundingClientRect().width,board:document.querySelector('[data-task-view-pane="board"]').getBoundingClientRect().width}));
   const before=await widths(),box=await split.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
   await page.mouse.move(x,y);await page.mouse.down();
   try{
     await page.mouse.move(x+110,y,{steps:10});
     await page.waitForFunction(initial=>document.querySelector('[data-task-view-pane="table"]').getBoundingClientRect().width>initial+50,before.table);
-    const live=await widths();assert.ok(live.links<before.links-50);
-    assert.ok(await page.locator("#task-table").isVisible()&&await page.locator("#task-links").isVisible());
-    assert.ok(await page.evaluate(()=>{const n=window.__dockNodes;return n.table===document.querySelector("#task-table")&&n.links===document.querySelector("#task-links")&&n.row===document.querySelector("#task-list tr")&&n.split===document.querySelector("#task-dock-canvas [role=separator]")&&document.documentElement.dataset.taskDockResizing==="x";}),"no remount or hide during pointerdown");
+    const live=await widths();assert.ok(live.board<before.board-50);
+    assert.ok(await page.locator("#task-table").isVisible()&&await page.locator("#task-board").isVisible());
+    assert.ok(await page.evaluate(()=>{const n=window.__dockNodes;return n.table===document.querySelector("#task-table")&&n.board===document.querySelector("#task-board")&&n.row===document.querySelector("#task-list tr")&&n.split===document.querySelector("#task-dock-canvas [role=separator]")&&document.documentElement.dataset.taskDockResizing==="x";}),"no remount or hide during pointerdown");
     if(process.env.PHARA_TASK_DOCK_SCREENSHOT)await page.screenshot({path:process.env.PHARA_TASK_DOCK_SCREENSHOT});
   }finally{await page.mouse.up();}
   assert.ok((await widths()).table>before.table+50);
@@ -72,16 +72,16 @@ try{
   }finally{await page.mouse.up();}
   await split.focus();await page.keyboard.press("ArrowLeft");
   const saved=await widths();
-  await page.reload();await page.locator(canvas+'[data-split="true"]').waitFor();await page.locator("#task-table").waitFor();await page.locator("#task-links").waitFor();
+  await page.reload();await page.locator(canvas+'[data-split="true"]').waitFor();await page.locator("#task-table").waitFor();await page.locator("#task-board").waitFor();
   assert.ok(Math.abs((await widths()).table-saved.table)<3,"persist resize and split arrangement");
   // Compact fallback displays one view, but preserves split, opens either view and restores desktop layout.
   await page.setViewportSize({width:470,height:820});await page.locator(canvas+'[data-collapsed="true"]').waitFor();
   await page.locator('[data-task-layout="table"]').click();await page.locator("#task-table").waitFor();
-  assert.equal(await page.locator("#task-links").isVisible(),false);
-  await page.locator('[data-task-layout="links"]').click();await page.locator("#task-links").waitFor();
+  assert.equal(await page.locator("#task-board").isVisible(),false);
+  await page.locator('[data-task-layout="board"]').click();await page.locator("#task-board").waitFor();
   await page.setViewportSize({width:1500,height:980});await page.locator(canvas+'[data-split="true"]').waitFor();await page.locator("#task-table").waitFor();
-  // Undock links and reopen from plus menu. Nested docking across both axes.
-  await page.locator(tab("links")+" .task-tab-undock").click();await page.locator(canvas+'[data-split="false"]').waitFor();
+  // Undock the board and reopen from plus menu. Nested docking across both axes.
+  await page.locator(tab("board")+" .task-tab-undock").click();await page.locator(canvas+'[data-split="false"]').waitFor();
   await page.locator('[data-task-layout="table"]').click();
   await page.locator("#task-tab-add").click();await page.locator('.task-tab-option:has-text("Таймлайн") [data-task-dock-placement="bottom"]').click();
   await page.locator("#task-timeline").waitFor();await page.locator("#task-table").waitFor();
@@ -92,8 +92,8 @@ try{
   // Restore a split and sign into a different fixture account in the SAME profile;
   // localStorage must not leak the first account's arrangement.
   await page.locator('[data-task-layout="table"]').click();
-  await page.locator("#task-tab-add").click();await page.locator('.task-tab-option:has-text("Ссылки") [data-task-dock-placement="left"]').click();
-  await page.locator(canvas+'[data-split="true"]').waitFor();await page.locator("#task-links").waitFor();
+  await page.locator("#task-tab-add").click();await page.locator('.task-tab-option:has-text("Доска") [data-task-dock-placement="left"]').click();
+  await page.locator(canvas+'[data-split="true"]').waitFor();await page.locator("#task-board").waitFor();
   await context.addCookies([{url:origin,name:"phara_session",value:users[1].token,httpOnly:true,sameSite:"Strict"}]);
   await page.goto(origin+"/?space=2");await page.locator("#account:not([hidden])").waitFor();
   await page.locator("#account-email").filter({hasText:users[1].email}).waitFor({state:"attached"});
@@ -103,6 +103,6 @@ try{
   await page.goto(origin+"/?space=2");await page.locator("#account:not([hidden])").waitFor();
   await page.locator("#account-email").filter({hasText:users[0].email}).waitFor({state:"attached"});
   await page.locator('button[data-view="tasks"]').click();await page.locator(canvas+'[data-split="true"]').waitFor();
-  await page.locator("#task-links").waitFor();await context.close();
+  await page.locator("#task-board").waitFor();await context.close();
   console.log("PASS task docking drag + keyboard menu, simultaneous views, live resize before mouseup with stable DOM, persisted ratio, mobile collapse/restore, undock/close/reopen, user isolation");
 }finally{await browser.close();}

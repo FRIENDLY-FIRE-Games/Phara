@@ -125,7 +125,7 @@ const panelMarkup = `<section id="profile-view" class="standalone-view personal-
   </section>
   <section class="surface" aria-label="Счётчики непрочитанных">
     <h2>Счётчики непрочитанных</h2>
-    <label data-settings-search-description="Числовые бейджи уведомлений пространства и каналов мессенджера"><input id="notification-badges-visible" type="checkbox" checked disabled> Показывать числовые счётчики</label>
+    <label data-settings-search-description="Числовые бейджи уведомлений пространства и каналов мессенджера. Скрываются, не отмечая уведомления и сообщения прочитанными."><input id="notification-badges-visible" type="checkbox" checked disabled> Показывать числовые счётчики</label>
     <p class="muted">Скрывает числа на этом устройстве. Уведомления и сообщения остаются непрочитанными.</p>
     <p id="notification-badges-status" role="status" class="muted"></p><button id="notification-badges-reset" type="button" class="button-quiet" disabled>Сбросить отображение счётчиков</button>
   </section>

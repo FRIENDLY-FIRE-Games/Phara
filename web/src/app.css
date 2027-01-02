@@ -581,7 +581,7 @@ html:has(#profile-menu[open][data-keep-gutter]) { scrollbar-gutter: stable; }
 #task-bulk-preview ul:empty { display: none; }
 .task-table-scroll button { text-align: start; }
 .task-table-scroll td > small { display: block; padding-inline: .5rem; }
-.task-table-scroll tr[data-selected], .task-board-card:has(button[aria-current="true"]) { background: var(--accent-soft); }
+.task-table-scroll tr[data-selected] { background: var(--raised); }
 #task-board {
   display: grid;
   grid-auto-flow: column;
@@ -724,6 +724,7 @@ mark { background: #61371f; border-radius: .16rem; padding: 0 .08em; color: var(
   .search-shortcut { inline-size: 2rem; min-block-size: 2rem; justify-content: center; padding: 0; }
   .search-shortcut :is(kbd, .header-search-label) { display: none; }
   .breadcrumb { gap: .3rem; font-size: .75rem; }
+  .breadcrumb strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .app-nav { grid-column: 1 / -1; grid-row: 3; display: flex; flex-wrap: wrap; gap: .18rem; padding-block: .3rem 0; }
   .app-nav button { inline-size: auto; flex: 1 0 auto; justify-content: center; gap: .4rem; padding-inline: .45rem; font-size: .81rem; }
   .workspace-sidebar { grid-column: 1 / -1; grid-row: 4; margin: 0; padding: .4rem .25rem .1rem; }
@@ -1026,8 +1027,8 @@ code {
 .task-workspace-tab:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); }
 .task-workspace-tab[data-active] { background: var(--raised); }
 :is(#task-tab-row,.task-dock-tab-strip) button { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; border: 0; border-radius: var(--radius-m); background: transparent; color: var(--muted); white-space: nowrap; padding: .3rem .6rem; min-block-size: 2rem; font-size: .84rem; }
-.task-workspace-tab > button[data-task-layout] { flex: 1 1 auto; min-inline-size: 0; justify-content: flex-start; padding-inline-start: .75rem; }
-.task-workspace-tab > button[data-task-layout] > .icon { flex: none; }
+:is(#task-tab-row,.task-dock-tab-strip) .task-workspace-tab > button[data-task-layout] { flex: 1 1 auto; min-inline-size: 0; justify-content: flex-start; padding-inline-start: .75rem; }
+:is(#task-tab-row,.task-dock-tab-strip) .task-workspace-tab > button[data-task-layout] > .icon { flex: none; }
 .task-tab-label { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 :is(#task-tab-row,.task-dock-tab-strip) button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
 :is(#task-tab-row,.task-dock-tab-strip) button[aria-pressed="true"] > .icon { color: var(--accent); }
@@ -1036,14 +1037,14 @@ code {
 :is(#task-tab-row,.task-dock-tab-strip) button:is(.task-tab-close,.task-tab-undock) {
   position: absolute; inset: 0 .3rem 0 auto; margin-block: auto; inline-size: 1.4rem; min-block-size: 1.4rem; block-size: 1.4rem; padding: 0; border-radius: var(--radius-s); background: var(--raised); opacity: 0;
 }
-.task-workspace-tab > .task-tab-undock.task-tab-undock { inset-inline-end: 1.8rem; }
-.task-workspace-tab > button:is(.task-tab-close,.task-tab-undock) > .icon { inline-size: .85rem; block-size: .85rem; }
-.task-workspace-tab:is(:hover,:focus-within) > button:is(.task-tab-close,.task-tab-undock) { opacity: 1; }
-.task-workspace-tab > button:is(.task-tab-close,.task-tab-undock):hover:not(:disabled) { background: var(--hover); }
+:is(#task-tab-row,.task-dock-tab-strip) .task-workspace-tab > .task-tab-undock { inset-inline-end: 1.8rem; }
+:is(#task-tab-row,.task-dock-tab-strip) .task-workspace-tab > button:is(.task-tab-close,.task-tab-undock) > .icon { inline-size: .85rem; block-size: .85rem; }
+:is(#task-tab-row,.task-dock-tab-strip) .task-workspace-tab:is(:hover,:focus-within) > button:is(.task-tab-close,.task-tab-undock) { opacity: 1; }
+:is(#task-tab-row,.task-dock-tab-strip) .task-workspace-tab > button:is(.task-tab-close,.task-tab-undock):hover:not(:disabled) { background: var(--hover); }
 @container (max-width: 5.25rem) {
-  .task-workspace-tab > button[data-task-layout] { justify-content: center; padding-inline: 0; }
-  .task-workspace-tab .task-tab-label, .task-workspace-tab > .task-tab-undock { display: none; }
-  .task-workspace-tab > .task-tab-close.task-tab-close { position: absolute; inset: 0 0 auto auto; inline-size: 1.05rem; block-size: 1.05rem; min-block-size: 0; margin: 0; background: var(--raised); }
+  :is(#task-tab-row,.task-dock-tab-strip) .task-workspace-tab > button[data-task-layout] { justify-content: center; padding-inline: 0; }
+  :is(#task-tab-row,.task-dock-tab-strip) .task-workspace-tab .task-tab-label, :is(#task-tab-row,.task-dock-tab-strip) .task-workspace-tab > .task-tab-undock { display: none; }
+  :is(#task-tab-row,.task-dock-tab-strip) .task-workspace-tab > .task-tab-close { position: absolute; inset: 0 0 auto auto; inline-size: 1.05rem; block-size: 1.05rem; min-block-size: 0; margin: 0; background: var(--raised); }
 }
 :is(#task-tab-row,.task-dock-tab-strip) button.task-tab-close:disabled { visibility: hidden; }
 #task-tab-row > :is(#task-tab-add, #task-admin-tab) { flex: none; inline-size: 2rem; padding: 0; }
@@ -1101,7 +1102,7 @@ code {
 .task-due { color: var(--muted); font-size: .8rem; }
 .task-due.task-overdue { color: var(--danger); }
 #task-table .task-status-badge { display: inline-flex; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-inline-size: 10rem; }
-#task-table tr[data-selected] { background: var(--accent-soft); }
+#task-table tr[data-selected] { background: var(--raised); }
 
 #task-table .task-number { inline-size: 7rem; font-weight: 500; font-size: .8rem; color: var(--muted); }
 #task-table .task-number .task-type-icon { margin-inline-end: .42rem; vertical-align: middle; }
@@ -1151,6 +1152,7 @@ code {
 .task-board-card { border: 1px solid transparent; border-radius: var(--radius-m); padding: .35rem; box-shadow: none; background: var(--surface); }
 .task-board-card:hover { border-color: var(--edge); background: color-mix(in srgb, var(--raised) 45%, var(--surface)); }
 :root[data-theme="light"] .task-board-card { border-color: var(--edge); }
+#task-board .task-board-card:has(button[aria-current="true"]) { border-color: var(--accent); background: var(--raised); }
 .task-board-card > button { padding: .3rem .4rem; min-block-size: 0; background: transparent; border: 0; gap: .4rem; }
 .task-board-card > button:hover { color: var(--accent-hover); background: transparent; }
 .task-board-title { font-size: .87rem; line-height: 1.4; font-weight: 500; }
@@ -1257,7 +1259,7 @@ code {
   #tasks-view:has(#task-card:not([hidden])) { padding-block-end: calc(var(--service-bottom-panel-height) + 2 * var(--gap)) !important; }
   #task-area[data-card-open] #task-list-panel { display: block; }
   #task-card:not([hidden]) {
-    position: fixed; inset: auto var(--gap) var(--gap); z-index: 6; inline-size: auto; max-inline-size: none; block-size: var(--service-bottom-panel-height);
+    position: fixed; inset: auto var(--gap) var(--gap); z-index: 6; justify-self: stretch; inline-size: auto; max-inline-size: none; block-size: var(--service-bottom-panel-height);
     border: 0; border-radius: var(--radius-panel); background: var(--canvas); outline: var(--gap) solid var(--chrome); overflow-y: auto; overscroll-behavior: contain; padding: 0 .75rem .75rem;
   }
   .task-card-header { inset-block-start: 0; min-block-size: 2.9rem; margin-inline: -.75rem; padding: 0 .4rem; background: var(--service-header); }
@@ -1292,6 +1294,7 @@ code {
 .profile-card-identity { display: flex; align-items: center; gap: 1rem; min-inline-size: 0; overflow-wrap: anywhere; }
 .profile-avatar { inline-size: 4.25rem; block-size: 4.25rem; font-size: 1.8rem; }
 .profile-details { border-block-start: 1px solid var(--edge); margin: 1rem 0; }
+.profile-details > div:last-child { border: 0; }
 .profile-details > div { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); align-items: baseline; padding-block: .65rem; gap: .85rem; border-block-end: 1px solid var(--edge); }
 .profile-details dt { color: var(--muted); font-size: .86rem; }
 .profile-details dd { margin: 0; overflow-wrap: anywhere; }
@@ -1956,7 +1959,7 @@ html[data-task-dock-resizing="y"] * { cursor:row-resize!important; }
 .personal-settings-overlay[open]{display:grid;grid-template-columns:16rem minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);column-gap:var(--gap);}
 .personal-settings-overlay::backdrop{background:var(--chrome);}
 .personal-settings-header{display:flex;align-items:center;gap:.35rem;min-width:0;padding:.6rem .6rem .35rem;border-radius:var(--radius-panel) var(--radius-panel) 0 0;background:var(--sidebar);}
-.personal-settings-header h1{margin:0;font-size:1rem;line-height:1.25;letter-spacing:-.01em;}
+.personal-settings-header h1{margin:0;font-size:.95rem;white-space:nowrap;line-height:1.25;letter-spacing:-.01em;}
 .personal-settings-back{flex:none;color:var(--muted);}
 .personal-settings-layout{display:contents;}
 .personal-settings-nav{grid-area:2 / 1;min-height:0;min-width:0;padding:.35rem .6rem .8rem;border-radius:0 0 var(--radius-panel) var(--radius-panel);background:var(--sidebar);overflow:auto;scrollbar-width:thin;}
@@ -2215,11 +2218,11 @@ html[data-universal-dragging] * { user-select: none !important; cursor: grabbing
 #account[data-active-view="calendar"]:has(.calendar-view:not([data-panel-closed])) { --service-right-panel-width: var(--calendar-side, 18rem); --service-bottom-panel-height: var(--calendar-side-height, 34svh); }
 #account .calendar-view:not([data-panel-closed]) .calendar-side { position: fixed; z-index: 4; inset: var(--gap) var(--gap) var(--gap) auto; border-radius: var(--radius-panel); }
 @media (min-width: 721px) {
-  #account[data-active-view="calendar"]:has(.calendar-view:not([data-panel-closed])) .app-body { margin-inline-end: calc(var(--service-right-panel-width) + 2 * var(--gap)); }
+  #account[data-active-view="calendar"]:has(.calendar-view:not([data-panel-closed])) .app-body { margin-inline-end: calc(var(--service-right-panel-width) + var(--gap)); }
 }
 @media (max-width: 720px) {
   #account .calendar-view:not([data-panel-closed]) .calendar-side { inset: auto var(--gap) var(--gap); }
-  #account[data-active-view="calendar"]:has(.calendar-view:not([data-panel-closed])) .app-body { margin-block-end: calc(var(--service-bottom-panel-height) + 2 * var(--gap)); }
+  #account[data-active-view="calendar"]:has(.calendar-view:not([data-panel-closed])) .app-body { margin-block-end: calc(var(--service-bottom-panel-height) + var(--gap)); }
 }
 
 /* The calendar fills the window, and only its hours scroll. */
@@ -2236,7 +2239,9 @@ body:has(> .calendar-offline) :is(.boot-shell, #boot-retry) { display: none; }
 }
 @media (max-width: 720px) {
   #account[data-active-view="calendar"] { display: flex; flex-direction: column; align-items: stretch; block-size: 100svh; }
-  #account[data-active-view="calendar"] .app-rail { flex: none; }
+  /* Only the logo is left of the rail, so it sits in the header row. */
+  #account[data-active-view="calendar"] .app-rail { position: absolute; z-index: 8; inset: calc(var(--gap) + .55rem) auto auto calc(var(--gap) + .35rem); inline-size: auto; padding: 0; background: none; }
+  #account[data-active-view="calendar"] .app-header { padding-inline-start: 6rem; }
   #account[data-active-view="calendar"] :is(.app-nav, #space-switcher-toggle, #sidebar-settings-toggle) { display: none; }
   #account[data-active-view="calendar"] .app-body { flex: 1; display: flex; flex-direction: column; min-block-size: 0; overflow: clip; }
 }

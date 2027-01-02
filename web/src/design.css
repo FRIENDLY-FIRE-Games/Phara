@@ -7,6 +7,8 @@
 /* Scrollbars follow the active theme instead of the system default. */
 * { scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
 
+:where(p, span, small, dd, td, li, label).muted { color: var(--muted); }
+
 /* Checkboxes and radios. System colors keep the native controls. */
 @media (forced-colors: none) {
   input:is([type="checkbox"], [type="radio"]) {

@@ -108,10 +108,23 @@ button.messenger-participant-row:is(:hover,:focus-visible){background:var(--rais
 .messenger-lookup-row > div{flex:1;min-width:0;overflow-wrap:anywhere;}
 .messenger-lookup-row small{display:block;color:var(--muted);}
 .messenger-lookup-row button{flex:0 0 auto;}
-.messenger-order-actions{display:grid;gap:.15rem;}
+#messenger-order-dialog{inline-size:16rem;max-inline-size:calc(100vw - 2 * var(--gap));padding:.35rem;border:1px solid var(--edge);border-radius:var(--radius-m);}
+#messenger-order-dialog::backdrop{background:transparent;}
+#messenger-order-dialog[style*="inset"]{margin:0;}
+#messenger-order-dialog section{padding:0;}
+#messenger-order-dialog .messenger-dialog-heading{margin:0;padding:.3rem .25rem .3rem .6rem;}
+#messenger-order-dialog .messenger-dialog-heading h2{min-inline-size:0;margin:0;overflow:hidden;color:var(--muted);font-size:.8rem;font-weight:600;text-overflow:ellipsis;white-space:nowrap;}
+@media(hover:hover) and (min-width:641px){#messenger-order-dialog [data-cancel]:not(:focus-visible){opacity:0;inline-size:1px;block-size:1px;padding:0;overflow:hidden;}}
+@media(max-width:640px){
+  #messenger-order-dialog{inset:auto var(--gap) var(--gap);inline-size:auto;margin:0;border-radius:var(--radius-panel);}
+  #messenger-order-dialog::backdrop{background:rgb(0 0 0 / .45);}
+  #messenger-order-dialog .messenger-order-actions button{padding:.75rem .6rem;}
+}
+.messenger-order-actions{display:grid;gap:.1rem;}
 .messenger-order-actions button{justify-self:stretch;padding:.5rem .6rem;border:0;background:transparent;font-weight:500;text-align:start;}
 .messenger-order-actions button:hover:not(:disabled){background:var(--hover);}
-.messenger-order-actions :is(label,select){margin-block:.3rem;}
+.messenger-order-actions label{margin:.3rem 0;padding:.45rem .6rem .5rem;border-block:1px solid var(--edge);color:var(--muted);font-size:.8rem;}
+.messenger-order-actions select{margin-block:.3rem 0;}
 .messenger-order-actions select{width:100%;}
 @media (max-width:640px){.messenger-shell:not([hidden]){grid-template-columns:minmax(0,1fr);}.messenger-shell:not([data-mobile-channel="true"]) .messenger-content{display:none;}.messenger-shell[data-mobile-channel="true"] #messenger-sidebar{display:none;}.messenger-header[data-mobile-channel="true"] .messenger-back.header-icon-button{display:inline-flex;}.messenger-row-actions{opacity:1;}.messenger-row-select,.messenger-category-toggle{min-height:2.75rem;}.messenger-row-actions{min-width:2.4rem;min-height:2.75rem;}.messenger-direct{max-height:44%;}}
 @media (prefers-reduced-motion: reduce){.messenger-body *{scroll-behavior:auto!important;}}
@@ -383,7 +396,7 @@ button.messenger-attachment:disabled{opacity:.55;}
   .messenger-channel-body:not([data-voice="true"]) .messenger-thread-panel:not([hidden]){
     position:fixed;inset:var(--gap) var(--gap) var(--gap) auto;z-index:4;inline-size:var(--service-right-panel-width);padding-block-start:0;border:0;border-radius:var(--radius-panel);background:var(--canvas);
   }
-  .messenger-channel-body:not([data-voice="true"]) .messenger-thread-panel:not([hidden])>.messenger-thread-header{margin-inline:-.25rem;flex:0 0 var(--header-height);border-block-end:1px solid var(--edge);}
+  .messenger-channel-body:not([data-voice="true"]) .messenger-thread-panel:not([hidden])>.messenger-thread-header{margin-inline:-.25rem;padding-block:0;flex:0 0 var(--header-height);border-block-end:1px solid var(--edge);}
   .messenger-channel-body:not([data-voice="true"]) .messenger-chat-host:has(.messenger-thread-panel:not([hidden]))>.messenger-pane-resize-right:not([hidden]){
     position:fixed;inset-block:var(--gap);inset-inline-end:calc(var(--service-right-panel-width) + 1.5 * var(--gap) - 6px);inline-size:12px;z-index:6;
   }
@@ -406,7 +419,7 @@ button.messenger-attachment:disabled{opacity:.55;}
   .messenger-voice-chat-heading h2{flex:1;min-width:0;font-size:.98rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .messenger-voice-chat-heading .header-icon-button{flex:none;min-inline-size:44px;min-block-size:44px;}
   .messenger-channel-body[data-voice="true"][data-voice-chat="true"] .messenger-thread-panel:not([hidden]){padding-block-start:0;}
-  .messenger-channel-body[data-voice="true"][data-voice-chat="true"] .messenger-thread-panel:not([hidden])>.messenger-thread-header{margin-inline:-.25rem;flex:0 0 var(--header-height);border-block-end:1px solid var(--edge);}
+  .messenger-channel-body[data-voice="true"][data-voice-chat="true"] .messenger-thread-panel:not([hidden])>.messenger-thread-header{margin-inline:-.25rem;padding-block:0;flex:0 0 var(--header-height);border-block-end:1px solid var(--edge);}
   .messenger-channel-workspace:has(.messenger-channel-panel:not([hidden]))>.messenger-pane-resize-right:not([hidden]),
   .messenger-channel-body[data-voice="true"][data-voice-chat="true"]>.messenger-voice-chat-resize:not([hidden]){
     position:fixed;inset-block:var(--gap);inset-inline-end:calc(var(--service-right-panel-width) + 1.5 * var(--gap) - 6px);inline-size:12px;z-index:6;
@@ -484,4 +497,6 @@ button.messenger-attachment:disabled{opacity:.55;}
 .messenger-mention-rows{display:grid;gap:.3rem;max-height:min(65vh,36rem);overflow:auto;}
 .messenger-mention-rows .messenger-discussion-preview{text-align:start;width:100%;}
 .messenger-mention-rows time{font-size:.78rem;}
-:root[data-message-width="readable"] :is(.messenger-message-row, .messenger-message-group-header) { max-width: 54rem; }
+:root[data-message-width="readable"] .messenger-message-row { max-width: 54rem; }
+/* The smallest phones keep the name and status readable; settings stay one step back, in the channel list. */
+@media(max-width:380px){.messenger-toolbar:has(.direct-presence-review-identity) :is(#messenger-channel-icon,#personal-settings-button){display:none;}}

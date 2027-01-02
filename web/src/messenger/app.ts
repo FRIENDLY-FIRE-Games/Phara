@@ -191,14 +191,14 @@ function renderChannel(c:Channel,group:string){
   const row=document.createElement("div");row.className="messenger-row";row.dataset.channelId=c.id;row.dataset.group=group;row.dataset.selected=String(!discussions.active&&selected===c.id);
   const control=button("",()=>choose(c.id,true));control.className="messenger-row-select";control.dataset.focusKey=`channel:${c.id}`;if(!discussions.active&&selected===c.id)control.setAttribute("aria-current","page");
   const label=document.createElement("span");label.className="messenger-row-label";label.textContent=channelName(c);control.title=channelName(c);control.append(icon(c),label);if(Number.isSafeInteger(c.unread)&&c.unread!>0){const badge=document.createElement("span");badge.className="messenger-unread-badge";badge.textContent=c.unread!>99?"99+":String(c.unread);badge.setAttribute("aria-hidden","true");control.setAttribute("aria-label",`${channelName(c)}, непрочитанных: ${c.unread}`);control.append(badge);}
-  const action=()=>openChannelActions(c.id,group);const more=quiet("…",action,`Действия: ${channelName(c)}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`channel-actions:${c.id}`;
-  if(!filteredSidebar())control.dataset.dragHandle="";row.addEventListener("dragstart",e=>e.preventDefault());row.append(control,more);row.addEventListener("contextmenu",e=>{e.preventDefault();if(!navigationDrag.active())action();});return row;
+  const action=()=>openChannelActions(c.id,group);const more=quiet("…",()=>{rowMenuPoint(more);action();},`Действия: ${channelName(c)}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`channel-actions:${c.id}`;
+  if(!filteredSidebar())control.dataset.dragHandle="";row.addEventListener("dragstart",e=>e.preventDefault());row.append(control,more);row.addEventListener("contextmenu",e=>{e.preventDefault();if(!navigationDrag.active()){menuPoint={x:e.clientX,y:e.clientY};action();}});return row;
 }
 function renderCategory(cat:Category,visibleIds=cat.channelIds,filtering=false){
   const wrap=document.createElement("section");wrap.className="messenger-category";wrap.dataset.categoryId=cat.id;
   const head=document.createElement("div");head.className="messenger-category-heading";head.dataset.categoryHead=cat.id;
   const toggle=button("",()=>{if(!filtering)void savePrefs({...prefs,categories:prefs.categories.map(c=>c.id===cat.id?{...c,collapsed:!c.collapsed}:c)});});toggle.className="messenger-category-toggle";toggle.dataset.focusKey=`category:${cat.id}`;toggle.setAttribute("aria-expanded",String(filtering||!cat.collapsed));toggle.disabled=filtering;const chevron=uiIcon(filtering||!cat.collapsed?"chevron-down":"chevron-right");const name=document.createElement("strong");name.textContent=cat.name;toggle.append(chevron,name);
-  const action=()=>openCategoryActions(cat.id);const more=quiet("…",action,`Действия категории ${cat.name}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`category-actions:${cat.id}`;if(!filtering)toggle.dataset.dragHandle="";head.addEventListener("dragstart",e=>e.preventDefault());head.append(toggle,more);wrap.append(head);
+  const action=()=>openCategoryActions(cat.id);const more=quiet("…",()=>{rowMenuPoint(more);action();},`Действия категории ${cat.name}`);more.classList.add("messenger-row-actions");more.dataset.focusKey=`category-actions:${cat.id}`;if(!filtering)toggle.dataset.dragHandle="";head.addEventListener("dragstart",e=>e.preventDefault());head.append(toggle,more);wrap.append(head);
   if(filtering||!cat.collapsed)for(const id of visibleIds){const c=channel(id);if(c)wrap.append(renderChannel(c,cat.id));}return wrap;
 }
 let panelMode:ChannelPanel|undefined,panelChannel:Channel|undefined,knownMembers:readonly Person[]|undefined,panelOpener:ChannelPanel|undefined;
@@ -318,9 +318,20 @@ channelForm.addEventListener("submit",e=>{
 function showCategoryForm(c?:Category){editingCategory=c;categoryForm.reset();field(categoryForm,"name").value=c?.name??"";$("messenger-category-dialog-title").textContent=c?"Переименовать категорию":"Новая категория";showDialog(categoryDialog);field(categoryForm,"name").focus();}
 categoryForm.addEventListener("submit",e=>{e.preventDefault();const name=field(categoryForm,"name").value.trim();if(!name)return;const cat=editingCategory;const next={...prefs,categories:cat?prefs.categories.map(c=>c.id===cat.id?{...c,name}:c):[...prefs.categories,{id:crypto.randomUUID(),name,collapsed:false,channelIds:[]}]};categoryDialog.close();void savePrefs(next);});
 function item(text:string,action:()=>void,disabled=false){const b=button(text,()=>{orderDialog.close();action();});b.disabled=disabled;return b;}
+// The row menu opens at the pointer; on a phone it is a sheet at the bottom.
+let menuPoint:{x:number;y:number}|undefined;
+function showRowMenu(){
+  showDialog(orderDialog);if(!orderDialog.open)return;
+  const at=menuPoint;menuPoint=undefined;orderDialog.style.removeProperty("inset");
+  if(!at||innerWidth<=640)return;
+  const box=orderDialog.getBoundingClientRect(),edge=8;
+  orderDialog.style.inset=`${Math.max(edge,Math.min(at.y,innerHeight-box.height-edge))}px auto auto ${Math.max(edge,Math.min(at.x,innerWidth-box.width-edge))}px`;
+}
+function rowMenuPoint(more:HTMLElement){const box=more.getBoundingClientRect();menuPoint={x:box.left,y:box.bottom+4};}
+orderDialog.addEventListener("click",e=>{if(e.target===orderDialog)orderDialog.close();});
 function orderDialogContent(title:string){$("messenger-order-title").textContent=title;const host=$("messenger-order-actions");host.replaceChildren();return host;}
 function openCategoryActions(id:string){const c=prefs.categories.find(cat=>cat.id===id);if(!c||pending)return;const host=orderDialogContent(c.name),ids=prefs.categories.filter(cat=>!isUngrouped(cat)).map(cat=>cat.id);for(const direction of [-1,1] as const){const before=shiftBefore(ids,id,direction);host.append(item(direction===-1?"Переместить выше":"Переместить ниже",()=>{if(before!==null)void savePrefs(moveCategory(prefs,id,before));},before===null));}
-  host.append(item("Переименовать",()=>showCategoryForm(c)));if(!defaultCategories().some(cat=>cat.id===id))host.append(item("Удалить категорию (каналы сохранятся)",()=>void savePrefs(deleteCategory(prefs,id,channels))));showDialog(orderDialog);}
+  host.append(item("Переименовать",()=>showCategoryForm(c)));if(!defaultCategories().some(cat=>cat.id===id))host.append(item("Удалить категорию (каналы сохранятся)",()=>void savePrefs(deleteCategory(prefs,id,channels))));showRowMenu();}
 function openChannelActions(id:string,group:string){const c=channel(id);if(!c||pending)return;const host=orderDialogContent(channelName(c)),source=prefs.categories.find(cat=>cat.id===group),flat=source&&isUngrouped(source)?prefs.categories.filter(isUngrouped).flatMap(cat=>cat.channelIds.map(id=>({id,group:cat.id}))):undefined,ids=flat?flat.map(item=>item.id):group==="direct"?prefs.directOrder:source?.channelIds??[];for(const direction of [-1,1] as const){const before=shiftBefore(ids,id,direction),neighbor=flat?.[ids.indexOf(id)+direction];host.append(item(direction===-1?"Переместить выше":"Переместить ниже",()=>{if(before===null)return;if(neighbor){const target=prefs.categories.find(cat=>cat.id===neighbor.group)!.channelIds;void savePrefs(moveChannel(prefs,id,neighbor.group,direction<0?neighbor.id:target[target.indexOf(neighbor.id)+1]));}else void savePrefs(moveChannel(prefs,id,group,before));},before===null));}
   if(c.kind!=="direct"){
     const label=document.createElement("label"),select=document.createElement("select");label.textContent="Переместить в категорию";select.append(new Option("Выберите категорию",""),...prefs.categories.filter(cat=>cat.id!==group&&!isUngrouped(cat)).map(cat=>new Option(cat.name,cat.id)));const ungrouped=ungroupedDestination(prefs,c.kind);if(ungrouped&&ungrouped!==group&&!prefs.categories.find(cat=>cat.id===group&&isUngrouped(cat)))select.append(new Option("Без категории",ungrouped));select.addEventListener("change",()=>{if(select.value){orderDialog.close();void savePrefs(moveChannel(prefs,id,select.value));}});label.append(select);host.append(label);
@@ -329,7 +340,7 @@ function openChannelActions(id:string,group:string){const c=channel(id);if(!c||p
       if(!session||!confirm(`Покинуть ${c.name}?`))return;const account=session.accountId;
       void mutation(()=>api.remove(c.id,account),async()=>{channels=channels.filter(item=>item.id!==c.id);prefs=reconcile(prefs,channels);if(selected===c.id)choose();else render();await refresh();});
     }));
-  }showDialog(orderDialog);
+  }showRowMenu();
 }
 type LookupMode="directory"|"direct"|"members";
 let lookupMode:LookupMode="directory",memberChannel:string|undefined,memberRows:Person[]=[],lookupTimer=0;

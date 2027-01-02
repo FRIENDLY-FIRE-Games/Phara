@@ -18,15 +18,15 @@ const data = {today:"2026-12-27", writable:true, next:null, edges:[], tasks:Arra
 const timeline=setupTaskTimeline(async()=>data,()=>{},async()=>{});
 let active="timeline";
 const tabs=setupTaskWorkspaceTabs(id=>{active=id;render()},()=>render(),()=>true);
-tabs.register({id:"links",label:"Links",icon:"icon-links"});
+tabs.register({id:"files",label:"Files",icon:"icon-links"});
 tabs.register({id:"timeline",label:"Timeline",icon:"icon-list"});
 function render(){
  tabs.render({scopeKey:"fixture",activeId:active,visible:true,disabled:false,ready:true});
- for(const id of ["table","board","links"]) document.querySelector("#task-"+id).hidden=!tabs.shown().includes(id);
+ for(const id of ["table","board","files"]) document.querySelector("#task-"+id).hidden=!tabs.shown().includes(id);
  timeline.render(tabs.shown().includes("timeline")?{route:"/fixture",search:"",revision:"1"}:undefined);
 }
 render();`, resolveDir: fileURLToPath(new URL("../../web/src/", import.meta.url)), sourcefile:"overlay-fixture.ts", loader:"ts" }, bundle:true, format:"iife", write:false, platform:"browser" });
-const html=`<!doctype html><meta charset="utf-8"><style>${css}</style><main><section id="tasks-view" class="standalone-view"><h1>Tasks</h1><div id="task-area" class="task-layout"><section id="task-list-panel" class="surface"><div id="task-layout-field" class="task-layout-tabs"><div id="task-tab-row"><div id="task-tab-strip"></div><button id="task-tab-add" aria-expanded="false">+</button></div><div id="task-tab-menu" class="task-tab-menu" hidden></div></div><div id="task-table">List</div><div id="task-board">Board</div><div id="task-links">Links</div><div id="task-timeline"></div><div id="task-more" hidden></div></section></div></section></main><script src="/fixture.js"></script>`;
+const html=`<!doctype html><meta charset="utf-8"><style>${css}</style><main><section id="tasks-view" class="standalone-view"><h1>Tasks</h1><div id="task-area" class="task-layout"><section id="task-list-panel" class="surface"><div id="task-layout-field" class="task-layout-tabs"><div id="task-tab-row"><div id="task-tab-strip"></div><button id="task-tab-add" aria-expanded="false">+</button></div><div id="task-tab-menu" class="task-tab-menu" hidden></div></div><div id="task-table">List</div><div id="task-board">Board</div><div id="task-files">Files</div><div id="task-timeline"></div><div id="task-more" hidden></div></section></div></section></main><script src="/fixture.js"></script>`;
 const browser=await chromium.launch({executablePath:process.env.PHARA_LOAD_BROWSER,headless:true});
 try {
  const context=await browser.newContext({viewport:{width:1250,height:840},serviceWorkers:"block"});
@@ -55,9 +55,9 @@ try {
  await page.locator(".timeline-viewport").evaluate(el=>{el.scrollTop=180;el.scrollLeft=320});
  assert.ok(await grid.evaluate(header=>{const viewport=header.closest(".timeline-viewport"),label=header.firstElementChild;return viewport.scrollTop>0&&viewport.scrollLeft>0&&Math.abs(header.getBoundingClientRect().top-viewport.getBoundingClientRect().top)<3&&Math.abs(label.getBoundingClientRect().left-viewport.getBoundingClientRect().left)<3}),"timeline header and left label remain sticky after scrolling");
  await openAndCheck("scrolled timeline",true);
- for(const id of ["table","board","links"]){await page.locator(`[data-task-layout="${id}"]`).click();await openAndCheck(id)}
+ for(const id of ["table","board","files"]){await page.locator(`[data-task-layout="${id}"]`).click();await openAndCheck(id)}
  await page.locator('[data-task-layout="timeline"]').click();
- await add.click();await menu.locator('.task-tab-option:has-text("Links") [data-task-dock-placement="right"]').click();
+ await add.click();await menu.locator('.task-tab-option:has-text("Доска") [data-task-dock-placement="right"]').click();
  await page.locator('#task-dock-canvas[data-split="true"]').waitFor();await grid.waitFor();
  await openAndCheck("docked timeline",true);
  await page.setViewportSize({width:390,height:844});await page.locator('#task-dock-canvas[data-collapsed="true"]').waitFor();
