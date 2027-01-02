@@ -347,6 +347,38 @@ public final class AndroidActualBackendProbe extends Instrumentation {
         need(!new File(c.getNoBackupFilesDir(),"calendar-v1").exists());
         calendarProof="PASS actual installed Android Calendar online phase="+phase+"; exact account projection, foreign hidden, no offline bridge\n";
     }
+    // Calendar emits no selected-space context. A ready document at the return URL
+    // is not enough: the ordinary authenticated space selection must reach the native
+    // registry before the next process start. Observe only, never restore it ourselves.
+    private boolean savedWorkspaceRoot(Context c,String profile,long space)throws Exception{
+        String raw=c.getSharedPreferences("native-servers",Context.MODE_PRIVATE).getString("registry",null);
+        if(raw==null)return false;
+        JSONObject root=new JSONObject(raw);if(root.optInt("schemaVersion")!=1)return false;
+        JSONArray servers=root.getJSONArray("servers");
+        for(int i=0;i<servers.length();i++){
+            JSONObject row=servers.getJSONObject(i);
+            if(!ORIGIN.equals(row.optString("origin"))||!profile.equals(row.optString("profile"))||!row.getString("id").equals(root.optString("active"))||!WTAB.equals(row.optString("activeTab")))continue;
+            JSONArray tabs=row.getJSONArray("tabs");
+            for(int j=0;j<tabs.length();j++){
+                JSONObject tab=tabs.getJSONObject(j);
+                if(WTAB.equals(tab.optString("id")))return space==tab.optLong("spaceId")&&"workspace".equals(tab.optString("service"))&&!tab.optBoolean("directory");
+            }
+        }
+        return false;
+    }
+    private void returnWorkspaceRoot(Context c,String profile,String token,long space)throws Exception{
+        stage="calendar-return-workspace-root";detail="ordinary-navigation";
+        String url=ORIGIN+"/?space="+space+"&nativeInstance="+WTAB;
+        ui(()->{view.loadUrl(url);return null;});
+        String js="(()=>{const a=document.querySelector('#account:not([hidden])'),s=document.querySelector('#space-select'),v=document.querySelector('#calendar-view');return location.href==="+JSONObject.quote(url)+"&&document.readyState==='complete'&&!!a&&a.getClientRects().length>0&&!!s&&s.value==="+JSONObject.quote(Long.toString(space))+"&&!!v&&v.hidden})()";
+        boolean page=false,saved=false;
+        for(int i=0;i<200;i++){
+            page=Boolean.TRUE.equals(eval(js));saved=savedWorkspaceRoot(c,profile,space);
+            if(page&&saved){detail="current-profile";checkProfile(profile,token);need(ui(()->search(activity.getWindow().getDecorView())==view));detail="none";return;}
+            detail=!page&&!saved?"page-and-registry-pending":!page?"page-pending":"registry-pending";pause();
+        }
+        need(page&&saved);
+    }
     private void calendarRevoked(Context c,String token)throws Exception{
         stage="selected-calendar-session-revoked";detail="actual-backend-denial";
         HttpsURLConnection cn=(HttpsURLConnection)new URL(ORIGIN+"/api/calendar/categories").openConnection();cn.setConnectTimeout(5000);cn.setReadTimeout(5000);cn.setInstanceFollowRedirects(false);cn.setRequestProperty("Cookie","__Host-phara_session="+token);try{need(cn.getResponseCode()==401);}finally{cn.disconnect();}
@@ -396,7 +428,7 @@ public final class AndroidActualBackendProbe extends Instrumentation {
                 selectedDiscussions(c,phase,server.profile,serverScope,account,channel,discussionRoot,discussionOther,discussionPrior);
             }
         }else{
-            waitPage(expected);checkProfile(server.profile,token);
+            detail="selected-url";waitPage(expected);detail="current-profile";checkProfile(server.profile,token);detail="none";
             boolean restart=phase.endsWith("restart"),changed=phase.endsWith("changed");
             if(phase.startsWith("editor")){
                 String base=ORIGIN+"/?space="+space+"&nativeInstance="+WTAB,route="/api/spaces/"+space;
@@ -446,7 +478,7 @@ public final class AndroidActualBackendProbe extends Instrumentation {
             calendarCurrent(c,phase,server.profile,token,phase.startsWith("editor"));
             // Return to the ordinary workspace root; subsequent existing phases
             // retain the same prior selected route and encrypted cache proof.
-            navigate(ORIGIN+"/?space="+space+"&nativeInstance="+WTAB);
+            returnWorkspaceRoot(c,server.profile,token,space);
         }
         stage="finish";ui(()->{activity.finish();return null;});
         for(int i=0;i<60&&!ui(()->activity.isDestroyed());i++)pause();need(ui(()->activity.isDestroyed()));
