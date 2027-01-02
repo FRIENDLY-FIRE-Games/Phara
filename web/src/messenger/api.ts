@@ -1,4 +1,6 @@
 import {androidMemberListPort,readAndroidMemberList} from "./android-member-list-cache.js";
+import {androidDiscussionPagePort,readAndroidDiscussionPage} from "./android-discussion-page-cache.js";
+import {DISCUSSIONS_CAPABILITY,decodeDiscussionPage,type DiscussionPage} from "./discussion-model.js";
 import {androidHistoryPort,readAndroidHistory,readAndroidOlderHistory} from "./android-history-cache.js";
 import {sameChannelAuthority,validChannelAuthority,type Channel,type Person,type Preferences,type Session} from "./model.js";
 import {historyPage,sequence,UUID,type HistoryPage} from "./message-model.js";
@@ -148,6 +150,21 @@ export class MessengerAPI {
       if(r.status!==200)throw Error("invalid-channel-list-status");const raw=await r.text();current();const list=parse(raw);this.listMemory=undefined;
       if(tag&&/^"phara-member-list-v1-[a-f0-9]{64}"$/.test(tag)&&r.headers.get("Cache-Control")==="no-store"&&raw.length*2<=1024*1024&&list.every(c=>c.member))this.listMemory={tag,raw};return list;
     }catch(error){if(live())this.invalidateChannelList();throw error;}
+  }
+  async discussions(unreadOnly:boolean,offset:number,signal?:AbortSignal):Promise<DiscussionPage>{
+    const bound=this.bound;if(!bound||!bound.capabilities.includes(DISCUSSIONS_CAPABILITY))throw new MessengerError(401,"messenger-session");
+    if(typeof unreadOnly!=="boolean"||!Number.isSafeInteger(offset)||offset<0||offset>5000)throw Error("discussion-page-request");
+    const generation=this.bindingGeneration,current=()=>{if(signal?.aborted||generation!==this.bindingGeneration||this.bound?.accountId!==bound.accountId||this.bound.serverScope!==bound.serverScope||!this.bound.capabilities.includes(DISCUSSIONS_CAPABILITY))throw new DOMException("Aborted","AbortError");};
+    const route="/discussions?unread="+Number(unreadOnly)+"&offset="+offset;
+    if(offset===0&&typeof window!=="undefined"){
+      const native=(window as Window&{pharaMessengerDiscussionCache?:{read:(unreadOnly:boolean)=>Promise<unknown>}}).pharaMessengerDiscussionCache,android=androidDiscussionPagePort();
+      if(native&&typeof native.read==="function"||android){let result:unknown;try{result=await (native&&typeof native.read==="function"?native.read(unreadOnly):readAndroidDiscussionPage(android!,unreadOnly,signal));}catch{/* only ordinary current authorized request may follow */}current();
+        if(result&&typeof result==="object"){const r=result as {page?:unknown;source?:unknown;accountId?:unknown;serverScope?:unknown;unreadOnly?:unknown};
+          if(r.accountId===bound.accountId&&r.serverScope===bound.serverScope&&r.unreadOnly===unreadOnly&&(r.source==="live-200"||r.source==="live-304")){const page=decodeDiscussionPage(r.page);if(page&&(!unreadOnly||page.rows.every(row=>row.unread>0))){current();return page;}}
+        }
+      }
+    }
+    const raw=await this.requestJSON<unknown>(route,"GET",undefined,signal);current();const page=decodeDiscussionPage(raw);if(!page||unreadOnly&&page.rows.some(row=>row.unread===0))throw Error("discussion-page");return page;
   }
   directory(query:string,signal?:AbortSignal){return this.requestJSON<{channels:Channel[]}>("/channels?"+new URLSearchParams({directory:"public",q:query}),"GET",undefined,signal).then(r=>r.channels);}
   create(body:ChannelInput){this.invalidateChannelList();return this.requestJSON<Channel>("/channels","POST",body);}

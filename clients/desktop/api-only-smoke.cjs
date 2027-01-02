@@ -17,11 +17,11 @@ async function run(){
   const certBytes=await fs.readFile(cert),keyBytes=await fs.readFile(key),certificate=new X509Certificate(certBytes),fingerprint=certificate.fingerprint256.replaceAll(':','').toLowerCase();
   const rootPath=generated?.root,rootCertificate=rootPath?new X509Certificate(await fs.readFile(rootPath)):undefined;
   const bodyBytes=Buffer.alloc(2*1024*1024,0x71);
-  let otherOrigin='',cachePhase=false,cacheDenied=false,historyPhase=false,historyDenied=false,historyRestarted=false,libraryDenied=false,listDenied=false,personalDenied=false;
+  let otherOrigin='',cachePhase=false,cacheDenied=false,historyPhase=false,historyDenied=false,historyRestarted=false,libraryDenied=false,listDenied=false,personalDenied=false,discussionDenied=false,discussionChanged=false;
   const peerID='00000000-0000-4000-8000-000000000025',newPeerID='00000000-0000-4000-8000-000000000026',membershipProof='M'.repeat(43),receiptBefore='T'.repeat(43),receiptAfter='U'.repeat(43);
   const peerMessage=(id,seq,text)=>({id,channelId:channelID,messageSeq:seq,authorId:99,createdAt:'2026-01-01T00:00:00Z',version:1,schemaVersion:1,body:{type:'doc',content:[{type:'paragraph',content:[{type:'text',text}]}]},plainText:text});
   const peer=peerMessage(peerID,2,'Synthetic cached peer message'),newPeer=peerMessage(newPeerID,3,'Synthetic new delta message');
-  const {cacheSpace,cachePage,cacheRoute,cacheTag,cacheDetail,detailRoute,detailTag,libraryFolder,libraryTree,libraryDoc,libraryPages,personalNavigation,personalInbox,personalPages}=require('./api-only-smoke-cache-fixture.cjs');
+  const {cacheSpace,cachePage,cacheRoute,cacheTag,cacheDetail,detailRoute,detailTag,libraryFolder,libraryTree,libraryDoc,libraryPages,personalNavigation,personalInbox,personalPages,discussionFixture}=require('./api-only-smoke-cache-fixture.cjs');const discussionPage=discussionFixture(channelID,peerID);
   async function fixture(name,token,accountId){
    let origin='',message;const email=name.toLowerCase()+'@fixture.example.test';const server=https.createServer({key:keyBytes,cert:certBytes},async(req,res)=>{
     const requestURL=new URL(req.url,origin),p=requestURL.pathname;const record={name,path:p,query:requestURL.search,method:req.method,origin:req.headers.origin??'',cookie:req.headers.cookie??''};records.push(record);
@@ -43,8 +43,12 @@ async function run(){
     if(p==='/api/fixture/target'){json({unexpected:true});return;}
     if(p.startsWith('/api/messenger/v1/')){
      if(!authenticated){json({error:'auth'},401);return;}
-     if(p==='/api/messenger/v1/session'){json({accountId,serverScope:scopeID,platformAdmin:false,capabilities:[]});return;}
+     if(p==='/api/messenger/v1/session'){json({accountId,serverScope:scopeID,platformAdmin:false,capabilities:historyPhase&&name==='Alpha'?['discussions-review-v1']:[]});return;}
      if(req.headers['x-phara-account']!==String(accountId)){json({error:'account'},403);return;}
+     if(historyPhase&&name==='Alpha'&&p==='/api/messenger/v1/discussions'&&['?unread=0&offset=0','?unread=1&offset=0'].includes(requestURL.search)){
+      if(discussionDenied){json({error:'discussion-forbidden'},403);return;}const value=discussionChanged?{rows:[],people:[],more:false}:discussionPage;
+      if(req.headers['x-phara-discussion-page-cache']==='1'){const tag='"phara-discussion-page-v1-'+createHash('sha256').update(requestURL.search+JSON.stringify(value)).digest('hex')+'"',headers={'Content-Type':'application/json','Cache-Control':'no-store',ETag:tag};record.discussionResponse=req.headers['if-none-match']===tag?304:200;res.writeHead(record.discussionResponse,headers).end(record.discussionResponse===304?undefined:JSON.stringify(value)+'\n');return;}json(value);return;
+     }
      if(p==='/api/messenger/v1/channels'){
       const value={channels:[{id:channelID,kind:'text',visibility:'public',name:'Fixture channel',description:'Synthetic',emoji:'',creatorId:accountId,version:1,canManage:true,member:true,unread:0}]};
       if(historyPhase&&name==='Alpha'){
@@ -239,6 +243,9 @@ async function run(){
    fixtureDecipher.setAAD(Buffer.from('phara-messenger-history-v1\n'+JSON.stringify([1,a,scopeID,fixtureProfile,7,channelID])+'\n'+membershipProof));fixtureDecipher.setAuthTag(historyDisk.subarray(18+wrappedLen,34+wrappedLen));
    const fixturePlain=Buffer.concat([fixtureDecipher.update(historyDisk.subarray(34+wrappedLen)),fixtureDecipher.final()]);
    try{const parsed=JSON.parse(fixturePlain.toString('utf8'));assert.deepEqual(parsed.messages.map(m=>m.id),[messageID,peerID]);assert.ok(parsed.messages.every(m=>!Object.hasOwn(m,'receiptToken')&&!Object.hasOwn(m,'receiptSummary')));assert.ok(!fixturePlain.includes(Buffer.from(receiptBefore))&&!fixturePlain.includes(Buffer.from(membershipProof)));}finally{fixtureKey.fill(0);fixturePlain.fill(0);}
+   const discussionDir=path.join(profile,'task-page-private-v1','messenger-discussion-page-v1'),readDiscussion=(id,filter)=>evalGuest(id,'window.pharaMessengerDiscussionCache.read('+filter+')');
+   for(const filter of [false,true]){const first=await waitFor(()=>readDiscussion(aid,filter),'actual packaged discussion page '+filter);assert.deepEqual(first,{page:discussionPage,accountId:7,serverScope:scopeID,unreadOnly:filter,source:'live-200'});}
+   const discussionNames=await fs.readdir(discussionDir);assert.equal(discussionNames.length,2);for(const n of discussionNames){const bytes=await fs.readFile(path.join(discussionDir,n));for(const word of ['Synthetic followed discussion','Synthetic participant','A'.repeat(43),a])assert.equal(bytes.includes(Buffer.from(word)),false);}
    // Persist an idle launcher route across the process restart so no Messenger
    // broker runs before the exact new process's Node CA fixture is admitted.
    await evalGuest(aid,`location.assign('/?service=launcher');true`);
@@ -258,6 +265,10 @@ async function run(){
    assert.ok(replayRecords.some(r=>r.path===historyEndpoint+'/cache-access'&&r.query.includes(peerID)&&r.query.includes(newPeerID)),'fresh membership-bound receipt metadata');
    const historyRead=await evalGuest(aid,'window.pharaMessengerHistoryCache.read()');assert.equal(historyRead.source,'replay');assert.deepEqual(historyRead.page.messages.map(m=>m.id),[peerID,newPeerID]);assert.ok(historyRead.page.messages.every(m=>m.receiptToken===receiptAfter));
    const listAfter=await waitFor(()=>evalGuest(aid,'window.pharaMessengerMemberListCache.read()'),'actual member list cache after restart');assert.equal(listAfter.source,'live-304');assert.equal(records.filter(r=>r.listResponse===200).length,1);
+   for(const filter of [false,true]){const again=await waitFor(()=>readDiscussion(aid,filter),'actual packaged discussion restart '+filter);assert.deepEqual(again,{page:discussionPage,accountId:7,serverScope:scopeID,unreadOnly:filter,source:'live-304'});}
+   assert.equal(records.filter(r=>r.discussionResponse===200).length,2,'unchanged tracked/unread discussion first pages are not redownloaded after actual restart');
+   discussionChanged=true;assert.deepEqual((await readDiscussion(aid,false)).page,{rows:[],people:[],more:false});discussionDenied=true;assert.equal(await readDiscussion(aid,true),undefined);assert.deepEqual(await fs.readdir(discussionDir),[]);discussionDenied=false;
+   console.log('PASS ordinary packaged main+preload authorized tracked and unread discussion encrypted restart 304, current changed projection and revoke purge');
    historyDenied=true;assert.equal(await evalGuest(aid,'window.pharaMessengerHistoryCache.read()'),undefined);assert.deepEqual(await fs.readdir(historyDir),[]);historyDenied=false;
    listDenied=true;assert.equal(await evalGuest(aid,'window.pharaMessengerMemberListCache.read()'),undefined);assert.deepEqual(await fs.readdir(listDir),[]);listDenied=false;historyPhase=false;
    console.log('PASS ordinary packaged main+preload local encrypted Messenger history, actual restart delta-only, deletion, fresh receipt tokens and membership revocation purge');

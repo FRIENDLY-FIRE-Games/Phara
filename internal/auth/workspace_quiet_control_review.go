@@ -90,7 +90,7 @@ func(s *Service) lockWorkspaceQuietSnapshot(ctx context.Context,tx pgx.Tx,c pros
  if _,e:=lockProspectiveOwnerDeliveryMap(ctx,tx,c,account);e!=nil{return out,e}
  p,e:=lockProspectivePolicyCurrent(ctx,tx,b.Scope,b.Incarnation,b.DeliveryEpoch,account);if e!=nil{return out,e}
  f,e:=lockPresenceReviewIdentity(ctx,tx,account,sessionHash);if e!=nil||f.proof.Binding.Scope!=b.Scope||f.proof.Binding.Incarnation!=b.Incarnation{return out,presence.ErrDenied}
- if p.Recipient.Mode=="dnd"{return out,presence.ErrDenied} // global DND deliberately not a scoped schedule.
+ // Manual DND and persisted quiet schedule are independent; DND precedence is evaluated in the permit decision.
  g,e:=workspaceQuietReceiptPending(ctx,tx,c,0,p.GlobalGeneration,p.GlobalDigest);if e!=nil{return out,e}
  r,e:=workspaceQuietReceiptPending(ctx,tx,c,account,p.RecipientGeneration,p.RecipientDigest);if e!=nil{return out,e}
  const max=9007199254740991

@@ -8,7 +8,9 @@ import (
  "crypto/ed25519"
  "encoding/json"
  "io"
+ "net"
  "net/http"
+ "net/netip"
  "time"
 
  "phara/internal/platform"
@@ -94,6 +96,24 @@ func NewVirginEpochClient(pin VirginEpochPin,tls platform.PrivateMTLSConfigRevie
  if !pin.Valid(){return nil,errFenceWire}
  c,e:=platform.NewPrivateMTLSClientReview(tls,"messenger",2*time.Second);if e!=nil{return nil,e}
  return &VirginEpochClient{pin,c},nil
+}
+// A real Compose app shares more than one network with Messenger. Only the
+// dedicated admission interface serves 8446. Pin its numeric dial address
+// without changing URL/Host, TLS hostname, chain verification or SPKI.
+func pinnedVirginEpochDialAddress(writerIP,network,addr string)(string,error){
+ ip,e:=netip.ParseAddr(writerIP);if e!=nil||!ip.Is4()||!ip.IsPrivate()||ip.String()!=writerIP||network!="tcp"||addr!=VirginEpochHost{return "",errFenceWire}
+ return net.JoinHostPort(ip.String(),"8446"),nil
+}
+func NewPinnedVirginEpochClient(pin VirginEpochPin,tls platform.PrivateMTLSConfigReview,writerIP string)(*VirginEpochClient,error){
+ if _,e:=pinnedVirginEpochDialAddress(writerIP,"tcp",VirginEpochHost);e!=nil{return nil,e}
+ c,e:=NewVirginEpochClient(pin,tls);if e!=nil{return nil,e}
+ transport,ok:=c.http.Transport.(*http.Transport);if !ok{return nil,errFenceWire}
+ dialer:=&net.Dialer{Timeout:2*time.Second}
+ transport.DialContext=func(ctx context.Context,network,addr string)(net.Conn,error){
+  target,e:=pinnedVirginEpochDialAddress(writerIP,network,addr);if e!=nil{return nil,e}
+  return dialer.DialContext(ctx,"tcp4",target)
+ }
+ return c,nil
 }
 func(c *VirginEpochClient) Close(){if c!=nil&&c.http!=nil{c.http.CloseIdleConnections()}}
 func(c *VirginEpochClient) call(ctx context.Context,path string,in,out any)error{

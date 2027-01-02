@@ -1,6 +1,6 @@
 import {renderEmoji} from "../emoji-picker.js";
 import {messageAvatar} from "./message-chrome.js";
-import {DISCUSSIONS_CAPABILITY,discussionIcon} from "./discussions.js";
+import {DISCUSSIONS_CAPABILITY,discussionIcon,discussionReplyCount} from "./discussions.js";
 import {MessengerError} from "./api.js";
 import {channelName,personName,type Channel,type Person,type Session} from "./model.js";
 import {UUID,sequence,type Message} from "./message-model.js";
@@ -117,7 +117,7 @@ export function setupMessageActions(options:MessageActionOptions){
    const avatars=el("span","messenger-thread-avatars");
    for(const account of c.threadParticipantIds??[]){const person=options.people().get(account);if(!person)continue;const avatar=messageAvatar(person,personName(person),"messenger-thread-avatar");avatar.title=personName(person);avatars.append(avatar);}
    const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("fill","none");icon.setAttribute("stroke","currentColor");icon.setAttribute("stroke-width","1.7");icon.setAttribute("stroke-linecap","round");icon.setAttribute("stroke-linejoin","round");icon.setAttribute("aria-hidden","true");const path=document.createElementNS("http://www.w3.org/2000/svg","path");path.setAttribute("d","M9 10V4L3 11l6 7v-6h5a6 6 0 0 1 6 6");icon.append(path);
-   const label="Обсуждение ("+count+")";button.setAttribute("aria-label",label);button.append(avatars,icon,document.createTextNode(label));if(c.threadLastAt){const last="Последнее сообщение: "+new Date(c.threadLastAt).toLocaleString("ru-RU");button.title=last;button.setAttribute("aria-description",last);}
+   const label=discussionReplyCount(count);button.setAttribute("aria-label","Открыть обсуждение: "+label);button.append(avatars,icon,document.createTextNode(label));if(c.threadLastAt){const last="Последнее сообщение: "+new Date(c.threadLastAt).toLocaleString("ru-RU");button.title=last;button.setAttribute("aria-description",last);}
    slot.thread.append(button);
    if(typeof c.threadFollowed==='boolean'&&options.session()?.capabilities.includes(DISCUSSIONS_CAPABILITY)){const follow=btn('',()=>void changeDiscussionFollow(slot,c,follow),'messenger-thread-follow');follow.append(discussionIcon(),document.createTextNode(c.threadFollowed?'Отслеживается':'Отслеживать'));follow.setAttribute('aria-pressed',String(c.threadFollowed));follow.disabled=following.has(slot.message.id);slot.thread.append(follow);}
   }

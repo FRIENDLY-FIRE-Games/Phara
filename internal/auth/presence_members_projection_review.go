@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-// Unknown is absent, never painted offline. The current ordinary M072 owner
-// choice admits Available/Away only; DND remains a separate future authority.
+// Unknown is absent, never painted offline. A valid manual choice is projected
+// only with current authorized lease evidence, including DND.
 func ordinaryObservedPresence(mode presence.Mode, bound, unbound, active bool, checkpoint *time.Time) presence.BaseStatus {
-	if unbound || (mode != presence.Available && mode != presence.ManualAway) {
+	if unbound || (mode != presence.Available && mode != presence.ManualAway && mode != presence.DoNotDisturb) {
 		return ""
 	}
 	if !bound {

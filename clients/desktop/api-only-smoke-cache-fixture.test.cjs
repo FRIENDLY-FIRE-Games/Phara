@@ -1,6 +1,8 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {parse:parseDiscussion}=require('./messenger-discussion-page-cache-broker.cjs');
 const F=require('./api-only-smoke-cache-fixture.cjs'),{createTaskPageCacheBroker}=require('./task-page-cache-broker.cjs'),{createLibraryPageCacheBroker}=require('./library-page-cache-broker.cjs'),{createPersonalPageBroker}=require('./workspace-personal-page-cache-broker.cjs');
+test('synthetic discussion preview satisfies both exact authorized cache filters',()=>{const p=F.discussionFixture("00000000-0000-4000-8000-000000000022","00000000-0000-4000-8000-000000000025");for(const filter of [false,true])assert.deepEqual(parseDiscussion(Buffer.from(JSON.stringify(p)+"\n"),filter),p);});
 test('synthetic ordinary package fixtures satisfy the exact task/detail, library/tree/document and personal broker wire contracts',async t=>{
  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(__dirname,'smoke-cache-contract-')));t.after(()=>{assert.equal(path.dirname(root),__dirname);fs.rmSync(root,{recursive:true});});
  const key=crypto.randomBytes(32),safeStorage={isEncryptionAvailable:()=>true,encryptString(text){const n=crypto.randomBytes(12),c=crypto.createCipheriv('aes-256-gcm',key,n);return Buffer.concat([n,c.update(text),c.final(),c.getAuthTag()]);},decryptString(b){const d=crypto.createDecipheriv('aes-256-gcm',key,b.subarray(0,12));d.setAuthTag(b.subarray(-16));return Buffer.concat([d.update(b.subarray(12,-16)),d.final()]).toString();}};t.after(()=>key.fill(0));

@@ -37,6 +37,38 @@ func TestProspectivePolicyMutationActualPostgres(t *testing.T) {
 		exec("INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,platform_session_id,platform_session_epoch,mfa_verified) VALUES($1,$2,clock_timestamp()+interval '5 minutes',$3,1,$4)",hash,id,platform.RandomID(),admin)
 		return id,hash
 	}
+	// Existing M074 durable ordinary mode, without optional runtime or epoch.
+	// Reconstruct the Service and re-authenticate after actual session revoke;
+	// a manual choice survives, while Offline remains real lease-derived.
+	ordinary,ordinaryHash:=account("ordinary-dnd@example.test",false)
+	ordinaryService:=&Service{db:db}
+	if e=ordinaryService.ConfigureOrdinaryPresence(ctx,"1");e!=nil{t.Fatal("ordinary startup",e)}
+	chosen,e:=ordinaryService.selectPresenceReviewModeBound(ctx,ordinary,ordinaryHash,b.Scope,1,presence.DoNotDisturb)
+	if e!=nil||chosen.Mode!=presence.DoNotDisturb||chosen.Version!=2||chosen.AvailabilityRevision!=2{t.Fatal("ordinary DND selection",chosen,e)}
+	lease,e:=ordinaryService.registerPresenceReviewLeaseBound(ctx,ordinary,ordinaryHash,b.Scope,bytes.Repeat([]byte{7},32),true)
+	if e!=nil||!platform.ValidID(lease.ID){t.Fatal("actual DND lease",e)}
+	restarted:=&Service{db:db}
+	if e=restarted.ConfigureOrdinaryPresence(ctx,"1");e!=nil{t.Fatal("persisted DND restart",e)}
+	own,e:=restarted.readPresenceMenuReview(ctx,ordinary,ordinaryHash,b.Scope)
+	if e!=nil||own.Mode!=presence.DoNotDisturb||own.Status!=presence.DND{t.Fatal("persisted DND and actual current lease",own,e)}
+	if _,e=restarted.selectPresenceReviewModeBound(ctx,ordinary,ordinaryHash,b.Scope,1,presence.Available);!errors.Is(e,presence.ErrConflict){t.Fatal("stale DND clearing accepted",e)}
+	exec("DELETE FROM phara_web_sessions WHERE token_hash=$1",ordinaryHash)
+	if _,e=restarted.selectPresenceReviewModeBound(ctx,ordinary,ordinaryHash,b.Scope,2,presence.Available);e==nil{t.Fatal("revoked session cleared DND")}
+	_,freshHash:=newToken()
+	exec("INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,platform_session_id,platform_session_epoch,mfa_verified) VALUES($1,$2,clock_timestamp()+interval '5 minutes',$3,1,false)",freshHash,ordinary,platform.RandomID())
+	if _,e=restarted.heartbeatPresenceReviewLeaseBound(ctx,ordinary,ordinaryHash,b.Scope,lease,1,true);e==nil{t.Fatal("revoked lease heartbeat succeeded")}
+	own,e=restarted.readPresenceMenuReview(ctx,ordinary,freshHash,b.Scope)
+	if e!=nil||own.Mode!=presence.DoNotDisturb||own.Status!=presence.Offline{t.Fatal("DND persisted but revoked lease offline",own,e)}
+	chosen,e=restarted.selectPresenceReviewModeBound(ctx,ordinary,freshHash,b.Scope,2,presence.ManualAway)
+	if e!=nil||chosen.Mode!=presence.ManualAway||chosen.AvailabilityRevision!=3||chosen.Version!=3{t.Fatal("authorized DND clear to manual Away",chosen,e)}
+	restartedAgain:=&Service{db:db}
+	if e=restartedAgain.ConfigureOrdinaryPresence(ctx,"1");e!=nil{t.Fatal("manual Away restart",e)}
+	own,e=restartedAgain.readPresenceMenuReview(ctx,ordinary,freshHash,b.Scope)
+	if e!=nil||own.Mode!=presence.ManualAway||own.Status!=presence.Offline{t.Fatal("manual Away persistence",own,e)}
+	if _,e=restartedAgain.registerPresenceReviewLeaseBound(ctx,ordinary,freshHash,b.Scope,bytes.Repeat([]byte{8},32),true);e!=nil{t.Fatal("actual fresh Away lease",e)}
+	own,e=restartedAgain.readPresenceMenuReview(ctx,ordinary,freshHash,b.Scope)
+	if e!=nil||own.Mode!=presence.ManualAway||own.Status!=presence.Away{t.Fatal("manual Away survives actual interaction",own,e)}
+	t.Log("PASS ordinary M074 persisted manual DND/Away, current lease, offline after revoke, restart and stale CAS")
 	member,memberHash:=account("mutation-member@example.test",false)
 	admin,adminHash:=account("mutation-admin@example.test",true)
 	oldEvent:=platform.RandomID()
@@ -49,7 +81,10 @@ func TestProspectivePolicyMutationActualPostgres(t *testing.T) {
 		p,e:=lockProspectivePolicyActual(ctx,tx,b.Scope,b.Incarnation,b.DeliveryEpoch,member);if e!=nil{return e}
 		_,e=tx.Exec(ctx,"INSERT INTO phara_quiet_prospective_policy_fences(delivery_epoch,recipient_id,generation,policy_binding_sha256,projected_at) VALUES($1,0,1,$2,clock_timestamp()),($1,$3,1,$4,clock_timestamp())",b.DeliveryEpoch,p.GlobalDigest[:],member,p.RecipientDigest[:]);return e
 	});e!=nil{t.Fatal(e)}
-	s:=&Service{db:db}
+    // Runtime disabled while an enrolled committed map exists: ordinary
+    // mutation cannot bypass the signed owner generation.
+    if _,e=restartedAgain.selectPresenceReviewModeBound(ctx,member,memberHash,b.Scope,1,presence.DoNotDisturb);e==nil{t.Fatal("enrolled account bypassed signed mutation")}
+    s:=&Service{db:db}
 	snapshot:=func()prospectivePolicySnapshot{
 		t.Helper();var p prospectivePolicySnapshot
 		if e:=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{var e error;p,e=lockProspectivePolicyCurrent(ctx,tx,b.Scope,b.Incarnation,b.DeliveryEpoch,member);return e});e!=nil{t.Fatal("actual snapshot",e)}

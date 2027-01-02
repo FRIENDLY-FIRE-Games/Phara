@@ -27,7 +27,7 @@ const proposedPresenceSchema = presence.DirectOwnerReleaseSchema
 // Ordinary stage one is a real self/menu/catalogue route, only on the exact
 // reviewed additive schema after explicit deployment selection. M069 cannot
 // enable; migration proposal is intentionally outside the embedded ledger.
-// Global DND and direct read remain unavailable in this stage.
+// Durable manual DND uses the existing M074 owner choice; optional delivery remains separately gated.
 func (s *Service) ConfigureOrdinaryPresence(parent context.Context, flag string) error {
 	if flag == "" || flag == "0" {
 		s.presenceReview = nil
@@ -65,7 +65,7 @@ func (s *Service) ConfigureOrdinaryPresence(parent context.Context, flag string)
 		}
 	}
 	var allowed bool
-	if e := s.db.QueryRow(ctx, "SELECT NOT EXISTS(SELECT 1 FROM phara_presence_review_choices WHERE mode NOT IN ('available','away'))").Scan(&allowed); e != nil || !allowed {
+	if e := s.db.QueryRow(ctx, "SELECT NOT EXISTS(SELECT 1 FROM phara_presence_review_choices WHERE mode NOT IN ('available','away','dnd'))").Scan(&allowed); e != nil || !allowed {
 		return errOrdinaryPresenceStartup
 	}
 	s.presenceIncarnation = inc

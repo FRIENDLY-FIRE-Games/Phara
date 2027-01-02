@@ -191,7 +191,11 @@ html[data-hide-notification-badges] .messenger-unread-badge{display:none;}
 .messenger-thread-panel{flex:0 0 min(44%,420px);border-inline-start:1px solid var(--edge);background:var(--surface);padding:.25rem}
 .messenger-thread-panel[hidden]{display:none}
 .messenger-thread-header{display:flex;align-items:center;justify-content:space-between;padding:.45rem .7rem;background:var(--service-header)}
-.messenger-thread-header h2{margin:0;font-size:1rem}
+.messenger-thread-header h2{margin:0;font-size:1rem;flex:none}
+.messenger-thread-heading{display:flex;align-items:center;gap:.55rem;flex:1;min-width:0;overflow:hidden}
+.messenger-thread-channel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-inline-start:1px solid var(--edge);padding-inline-start:.55rem;color:var(--muted);font-size:.78rem}
+.messenger-thread-channel[hidden]{display:none}
+.messenger-thread-header>button{flex:none}
 .messenger-thread-root{flex:none;max-height:24vh;overflow:auto;border-bottom:1px solid var(--edge)}
 .messenger-thread-status{margin:.4rem .8rem;font-size:.8rem;color:var(--muted)}
 .messenger-compose-reference{display:flex;align-items:center;gap:.45rem;padding:.4rem .6rem;background:var(--raised);border-radius:.3rem;min-width:0}
@@ -328,7 +332,29 @@ button.messenger-attachment:disabled{opacity:.55;}
 
 [data-messenger-drag-category] > .messenger-row { visibility:hidden !important; }
 :is(.messenger-row-select,.messenger-category-toggle)[data-drag-handle] { user-select:none; -webkit-touch-callout:none; }
-.direct-presence-review-description{font-size:.72rem;color:var(--muted);max-inline-size:min(12rem,35vw);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.direct-presence-review-description[hidden]{display:none}
+/* One refreshable identity, not a third header control competing with name
+   and member count. On narrow headers the same button uses two text lines. */
+.direct-presence-review-identity{display:flex;align-items:center;gap:.3rem;flex:0 1 auto;min-inline-size:0;min-block-size:2.75rem;padding:0;border:0;background:transparent;color:inherit;text-align:start;}
+.direct-presence-review-identity:is(:hover,:focus-visible){background:var(--raised);border-radius:.35rem;}
+.direct-presence-review-identity #messenger-channel-name{flex:0 1 auto;min-inline-size:0;}
+.direct-presence-review-description{flex:0 1 auto;min-inline-size:0;font-size:.72rem;color:var(--muted);max-inline-size:min(12rem,35vw);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.direct-presence-review-description[hidden]{display:none;}
+.direct-presence-review-refresh-icon{flex:none;color:var(--muted);font-size:.85rem;}
+.messenger-channel-heading:has(.direct-presence-review-identity) > :is(#messenger-back,#messenger-channel-icon,#messenger-channel-members){flex:none;}
+@media(max-width:780px){
+ .direct-presence-review-identity{display:grid;grid-template-columns:minmax(0,1fr);align-content:center;gap:.05rem;flex:1 1 0;}
+ .direct-presence-review-description{max-inline-size:none;}
+ .direct-presence-review-identity:has(.direct-presence-review-description:not([hidden])) .direct-presence-review-refresh-icon{display:none;}
+ .direct-presence-review-identity:has(.direct-presence-review-description[hidden]){grid-template-columns:minmax(0,1fr) auto;}
+}
+@container messenger-toolbar (max-width:560px){
+ .messenger-toolbar:has(.direct-presence-review-identity) .search-shortcut{inline-size:2.25rem;justify-content:center;padding:0;}
+ .messenger-toolbar:has(.direct-presence-review-identity) .search-shortcut :is(kbd,.header-search-label){display:none;}
+ .direct-presence-review-identity{display:grid;grid-template-columns:minmax(0,1fr);align-content:center;gap:.05rem;flex:1 1 0;}
+ .direct-presence-review-description{max-inline-size:none;}
+ .direct-presence-review-identity:has(.direct-presence-review-description:not([hidden])) .direct-presence-review-refresh-icon{display:none;}
+ .direct-presence-review-identity:has(.direct-presence-review-description[hidden]){grid-template-columns:minmax(0,1fr) auto;}
+}
 
 .messenger-member-presence-accessible{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.messenger-member-presence-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.messenger-members-presence-refresh{flex:none}
 .messenger-info-extra-metadata:not([hidden]){display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}.messenger-info-extra-metadata p{margin:0}.messenger-info-metadata-form:not([hidden]){display:grid;gap:8px;min-width:0}.messenger-info-metadata-form label{display:grid;gap:4px;min-width:0}.messenger-info-metadata-form input{width:100%;min-width:0;box-sizing:border-box}.messenger-info-metadata-form>div{display:flex;flex-wrap:wrap;gap:8px}
