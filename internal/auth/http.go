@@ -59,6 +59,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	s.registerSpaces(mux)
 	s.registerNavigation(mux)
 	s.registerLibrary(mux)
+	s.registerCalendar(mux)
 	if s.visualBoardReadEnabled {
 		s.registerVisualBoardRead(mux)
 	}

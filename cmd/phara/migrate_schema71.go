@@ -12,6 +12,7 @@ import (
 	"phara/internal/schema72"
 	"phara/internal/schema73"
 	"phara/internal/schema74"
+	"phara/internal/schema75"
 )
 
 //go:embed migrations/070_presence_status.sql
@@ -50,10 +51,29 @@ func requirePasswordPolicyApproval() error {
 	return nil
 }
 
-func migrateRegisteredSchema(ctx context.Context, tx pgx.Tx, version int) error {
-	if version == schema74.OwnerVersion {
-		return schema74.CheckOwnerTx(ctx, tx)
+func requireCalendarApproval() error {
+	if os.Getenv("PHARA_WORKSPACE_M075_APPROVAL") != schema75.MigrationPin {
+		return fmt.Errorf("M075 migration requires separately reviewed maintenance approval")
 	}
+	return nil
+}
+
+func migrateRegisteredSchema(ctx context.Context, tx pgx.Tx, version int) error {
+	if version == schema75.OwnerVersion {
+		return schema75.CheckOwnerTx(ctx, tx)
+	}
+	if err := requireCalendarApproval(); err != nil {
+		return err
+	}
+	if version != schema74.OwnerVersion {
+		if err := migrateThroughPasswordPolicy(ctx, tx, version); err != nil {
+			return err
+		}
+	}
+	return schema75.MigrateOwnerTx(ctx, tx, os.Getenv("PHARA_WORKSPACE_M075_APPROVAL"))
+}
+
+func migrateThroughPasswordPolicy(ctx context.Context, tx pgx.Tx, version int) error {
 	if err := requirePasswordPolicyApproval(); err != nil {return err}
 	if version == schema73.OwnerVersion {
 		return migratePasswordPolicy74(ctx, tx)
@@ -123,12 +143,12 @@ func migrateQuiet72(ctx context.Context, tx pgx.Tx) error {
 }
 func checkRegisteredSchema(ctx context.Context, db schemaReader) error {
 	if tx, ok := db.(pgx.Tx); ok {
-		return schema74.CheckOwnerTx(ctx, tx)
+		return schema75.CheckOwnerTx(ctx, tx)
 	}
 	if conn, ok := db.(interface {
 		BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
 	}); ok {
-		return schema74.CheckOwner(ctx, conn)
+		return schema75.CheckOwner(ctx, conn)
 	}
-	return fmt.Errorf("schema74 admission transaction unavailable")
+	return fmt.Errorf("schema75 admission transaction unavailable")
 }

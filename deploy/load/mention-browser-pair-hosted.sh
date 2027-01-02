@@ -17,19 +17,19 @@ assert original.count(split)==1
 source=original.split(split)[0]
 old='-e PHARA_WORKSPACE_M072_APPROVAL=31efc5fc5ad381626918c9e441429f1a5278702a377437ce55f1c92acbe3df02 migrate'
 assert source.count(old)==1
-source=source.replace(old,old[:-len(' migrate')]+' -e PHARA_WORKSPACE_M073_APPROVAL=be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78 -e PHARA_WORKSPACE_M074_APPROVAL=f99ed3ede4cff15890fb6576f29ca1abd47ea9ffb7f85c2e5620fc01e0fc3149 migrate')
+source=source.replace(old,old[:-len(' migrate')]+' -e PHARA_WORKSPACE_M073_APPROVAL=be31089e4528cadb32e32f4ade38bbe1215e8b8ad0bd01afa23720c26d36aa78 -e PHARA_WORKSPACE_M074_APPROVAL=f99ed3ede4cff15890fb6576f29ca1abd47ea9ffb7f85c2e5620fc01e0fc3149 -e PHARA_WORKSPACE_M075_APPROVAL=608fe516facfc63c2099f8f5aea195532e58029a8a4d96f6f6dc7d73cdc138df migrate')
 old='-e PHARA_MESSENGER_M011_APPROVAL=7ec3c13c692eea579dc85d47ed715b7b79893502ced8cbfde7efe5c1ee640882 messenger-migrate'
 assert source.count(old)==1
 source=source.replace(old,old[:-len(' messenger-migrate')]+' -e PHARA_MESSENGER_M012_APPROVAL=3ed7f0cb1394091b119568eeb7d6512fd94fc56a6960c55b3c2e325e7e714f85 -e PHARA_MESSENGER_M013_APPROVAL=247bf7cf436f70b45f22f029f5a27ae59af1c4e3c0222213aefc6070ada714dd messenger-migrate')
 source+=r'''
-# Exact registered 74/13 only, no extra table or manually fabricated ledger.
+# Exact registered 75/13 only, no extra table or manually fabricated ledger.
 workspace_owner_fixture_db
 dbid=$("${overlay[@]}" ps -q messenger-postgres)
 [[ "$dbid" =~ ^[a-f0-9]{64}$ ]]
 [[ $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}:{{index .Config.Labels "com.docker.compose.service"}}:{{len .HostConfig.PortBindings}}' "$dbid") == "$project:messenger-postgres:0" ]]
 owner(){ "${overlay[@]}" exec -T postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara -d phara "$@"; }
 writer(){ "${overlay[@]}" exec -T -e PGPASSWORD="$PHARA_MESSENGER_DB_PASSWORD" messenger-postgres psql -XAtq -v ON_ERROR_STOP=1 -U phara_messenger -d messenger "$@"; }
-[[ $(owner -c "SELECT max(version) FROM phara_schema_migrations") == 74 ]]
+[[ $(owner -c "SELECT max(version) FROM phara_schema_migrations") == 75 ]]
 [[ $(writer -c "SELECT max(version) FROM messenger_schema_migrations") == 13 ]]
 [[ $(owner -c "SELECT count(*) FROM phara_accounts") == 0 ]]
 [[ $(writer -c "SELECT count(*) FROM messenger_channels") == 0 ]]

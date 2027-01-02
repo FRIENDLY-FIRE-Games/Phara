@@ -30,7 +30,9 @@ import {mountWorkspaceBoardRead,completeBoardReadBundle} from "./visual-board/wo
 import {currentBoardModuleScope,boardRequestInView} from "./workspace-board-gate.js";
 import {BoardFailure,type Scope} from "./visual-board/structural-client.js";
 import {isLiveAdmissionBusy} from "./visual-board/live-client.js";
-import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
+import { launcherRequested, consoleRequested, calendarRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
+import { mountCalendarView } from "./calendar-view.js";
+import { setupOfflineCalendar } from "./calendar-offline.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
 import {androidTaskPagePort,readAndroidTaskPage,readAndroidTaskDetail} from "./android-task-page-cache.js";
@@ -69,6 +71,7 @@ const taskPageCache=createTaskPageCache(),folderPageCache=createFolderPageCache(
 const ranks=createRankClient(()=>verifiedSession&&confirmedAccount?{account:confirmedAccount,epoch:sessionEpoch}:undefined,()=>invalidateBoundSession());
 let booting = false;
 let bootRetryTimer = 0;
+const offlineCalendar = setupOfflineCalendar(() => void start());
 const message = document.querySelector<HTMLElement>("#auth-message")!;
 const login = document.querySelector<HTMLFormElement>("#login")!;
 const nativeAccountLink = document.querySelector<HTMLFormElement>("#native-account-link")!;
@@ -160,6 +163,7 @@ function show(view: HTMLElement) {
   bootShell.hidden = true;
   bootRetry.hidden = true;
   window.clearTimeout(bootRetryTimer);
+  offlineCalendar.close();
   nativeShell.setSignedIn(view === account, confirmedAccount);
   if(view===account&&verifiedSession)nativeTabWidth.show(confirmedAccount);else nativeTabWidth.clear();
   clientUpdates.setAccount(view === account ? confirmedAccount : undefined);
@@ -173,6 +177,7 @@ virginEpochOperator.clear();quietControl.clear();workspaceAlerts.clear();presenc
     confirmedAccount = undefined; profileDetailsScope = undefined;notificationServerScope=undefined; visualBoardReadEnabled=visualBoardCommentsEnabled=visualBoardLiveEnabled=visualBoardRootCreateEnabled=visualBoardRootLabelEnabled=visualBoardRootDeleteEnabled=visualBoardConnectorCreateEnabled=visualBoardConnectorMutationEnabled=visualBoardConnectorReanchorEnabled=visualBoardChildCreateEnabled=visualBoardLeafReparentEnabled=visualBoardLeafGroupEnabled=visualBoardLeafUngroupEnabled=visualBoardLeafInverseEnabled=visualBoardHistoryEnabled=false; boardRead.clear();
     verifiedSession = false; workspace.setBoardAvailable(false); verifiedAdmin = false;
     serviceLauncher.clear();
+    calendar.clear();
     restoringWorkspace = false;
     for (const dialog of account.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     liveSettings.clear();currentSessionSettings.clear();
@@ -425,10 +430,15 @@ function refreshBoardRead(){
  const key=JSON.stringify(a);
  void boardRead.update({scope,key,comments:visualBoardCommentsEnabled,live:visualBoardLiveEnabled,rootCreate:visualBoardRootCreateEnabled,rootLabel:visualBoardRootLabelEnabled,rootDelete:visualBoardRootDeleteEnabled,connectorCreate:visualBoardConnectorCreateEnabled,connectorMutation:visualBoardConnectorMutationEnabled,connectorReanchor:visualBoardConnectorReanchorEnabled,childCreate:visualBoardChildCreateEnabled,leafReparent:visualBoardLeafReparentEnabled,leafGroup:visualBoardLeafGroupEnabled,leafUngroup:visualBoardLeafUngroupEnabled,leafInverse:visualBoardLeafInverseEnabled,history:visualBoardHistoryEnabled,valid:()=>visualBoardReadEnabled&&account.dataset.activeView==="board"&&!!spaceView?.role&&JSON.stringify(mountedAuthority(state))===key});
 }
+const calendar = mountCalendarView(document.querySelector<HTMLElement>("#calendar-view")!, {
+  epoch: () => verifiedSession && confirmedAccount && !account.hidden ? sessionEpoch : undefined,
+  headers: nativeSessionHeaders,
+  expired: invalidateBoundSession,
+});
 const workspace = setupWorkspaceView(view => {
   trackDisplayedSpaceView(view);
   refreshBoardRead();
-  if(view==="system-console"||consoleRequested()){const url=new URL(location.href);writeServiceRoute(url,view==="system-console"?"system-console":view==="launcher"?"launcher":"workspace");history.replaceState(history.state,"",url);}
+  if(view==="system-console"||view==="calendar"||consoleRequested()||calendarRequested()){const url=new URL(location.href);writeServiceRoute(url,view==="system-console"||view==="calendar"||view==="launcher"?view:"workspace");history.replaceState(history.state,"",url);}
   nativeShell.setService(view === "launcher" || view === "system-console" ? view : "workspace");
   returnMessenger.hidden = !hasMessengerReturn(location.search) || !["profile","account-settings","appearance","system-console"].includes(view);
   if (view === "launcher") serviceLauncher.refresh(); else serviceLauncher.clear();
@@ -439,6 +449,7 @@ const workspace = setupWorkspaceView(view => {
 presenceAdmin.sync(currentPresenceReview,confirmedAccount,sessionEpoch,verifiedSession&&verifiedAdmin,view==="system-console");virginEpochOperator.setVisible();
   const warmTaskAuthority=view==="tasks"&&!restoringWorkspace&&spaceView?.loaded?mountedAuthority(spaceView):undefined;
   tasks.setActive(view === "tasks",warmTaskAuthority);
+  calendar.setActive(view === "calendar");
   taskNotifications.setActive(view === "notifications");
   if (view === "documents") void library.refreshTaskLinks();
   if(verifiedSession&&!restoringWorkspace&&spaceView?.loaded&&["overview","documents","tasks"].includes(view))void revalidateSession();
@@ -451,6 +462,7 @@ const serviceLauncher = setupServiceLauncher(
   () => location.assign(messengerRoute(location.search, nativeShell.available)),
   ()=>verifiedAdmin,
   ()=>{const epoch=sessionEpoch,actor=confirmedAccount;void api<{accountId:number;admin:boolean}>("session").then(fresh=>{if(!launcherActive()||epoch!==sessionEpoch)return;if(fresh.accountId!==actor||!serverConsoleAllowed(fresh)){invalidateVerifiedSession();return;}location.assign(consoleRoute(location.search,nativeShell.available));}).catch(()=>void revalidateSession());},
+  () => { workspace.open("calendar", true); rememberWorkspace(); },
 );
 const workspaceLinkForm = document.querySelector<HTMLFormElement>("#native-workspace-link")!;
 workspaceLinkForm.addEventListener("submit", event => {
@@ -468,6 +480,10 @@ window.addEventListener("focus", serviceLauncher.refresh);
 window.addEventListener("online", serviceLauncher.refresh);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) serviceLauncher.refresh(); });
 window.setInterval(() => { if (!document.hidden) serviceLauncher.refresh(); }, 60000);
+window.addEventListener("focus", calendar.refresh);
+window.addEventListener("online", calendar.refresh);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) calendar.refresh(); });
+window.setInterval(() => { if (!document.hidden) calendar.refresh(); }, 60000);
 document.querySelector<HTMLButtonElement>("#services-launcher-button")!.addEventListener("click", () => {
   const epoch = sessionEpoch;
   void prepareCurrentTab().then(allowed => {
@@ -505,7 +521,7 @@ const navigationCacheSettings=setupNavigationCacheSettings(accountPanels.cache,{
 const liveSettings=mountLiveAccountOverlay({panels:accountPanels,allowed:()=>verifiedSession&&!account.hidden,restoreHidden:id=>id!=="security"&&id!=="updates"&&account.dataset.activeView!==id,onLeaveSection:panel=>{if(panel==="cache")navigationCacheSettings.clear();if(panel==="appearance")panelLayoutReset.cancelTransfer();if(panel==="profile")profileDetails.clear();if(panel==="security"){cliApproval.pause();currentSessionSettings.clear();}if(panel==="voice"){voicePreferences.cancelExclusionReset();quietControl.pause();}},onClose:()=>{cliApproval.pause();profileDetails.clear();if(account.dataset.activeView==="profile"&&verifiedSession)void profileDetails.open();currentSessionSettings.clear();voicePreferences.cancelExclusionReset();quietControl.pause();personalCLI.cancel();chatPreferences.clear();callDevices.clear();shortcutSettings.cancelImport();settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();navigationCacheSettings.clear();},onSelect:panel=>{if(panel!=="cache")navigationCacheSettings.clear();if(panel!=="profile")profileDetails.clear();if(panel!=="voice"){voicePreferences.cancelExclusionReset();quietControl.pause();}if(panel!=="security"){cliApproval.pause();personalCLI.cancel();currentSessionSettings.clear();}if(panel!=="chat")chatPreferences.clear();if(panel!=="devices")callDevices.clear();if(panel!=="shortcuts")shortcutSettings.cancelImport();if(panel!=="appearance"){settingsPages.cancelAppearanceTransfer();panelLayoutReset.cancelTransfer();}if(panel==="profile"){profileIdentity.open();void profileDetails.open();}else if(panel==="appearance"){settingsPages.openAppearance();panelLayoutReset.open();}else if(panel==="shortcuts")shortcutSettings.open();else if(panel==="voice"){voicePreferences.open();inboxPreference.open();badgePreference.open();quietControl.open();}else if(panel==="updates")clientUpdates.openSettings();else if(panel==="chat")void chatPreferences.open();else if(panel==="devices")callDevices.open();else if(panel==="cache")navigationCacheSettings.open();else {personalCLI.open();currentSessionSettings.open();cliApproval.focusIfPending();}}});
 document.querySelector<HTMLButtonElement>("#personal-settings-button")!.addEventListener("click",event=>liveSettings.open("profile",event.currentTarget as HTMLElement));
 const sidebarLayout = setupSidebarLayout();
-const panelLayoutActor=()=>verifiedSession&&!account.hidden&&account.dataset.activeView!=="launcher"&&account.dataset.activeView!=="system-console"?confirmedAccount:undefined;
+const panelLayoutActor=()=>verifiedSession&&!account.hidden&&account.dataset.activeView!=="launcher"&&account.dataset.activeView!=="system-console"&&account.dataset.activeView!=="calendar"?confirmedAccount:undefined;
 const panelLayoutReset=setupPanelLayoutReset(accountPanels.appearance,"На этом устройстве: ширина и сворачивание боковой панели командного пространства. Документы, задачи и окно не сбрасываются.",()=>sidebarLayout.canReset(panelLayoutActor()),()=>sidebarLayout.reset(panelLayoutActor()),{module:"workspace",snapshot:()=>sidebarLayout.portableSnapshot(panelLayoutActor()),apply:(before,desired)=>sidebarLayout.applyPortable(panelLayoutActor(),before,desired)});
 const spaceNavigation = setupSpaceNavigation(api, (id, view) => void switchSpace(id, view), workspace.setSidebarTabs, space => nativeShell.setSpace(space));
 const taskNotifications = setupTaskNotifications(api, (space, task, comment, current) => openTaskFromView(account.dataset.activeView as View, space, task, comment, current),
@@ -619,7 +635,7 @@ const nativeShell = setupNativeShell({
 const nativeTabWidth=setupNativeTabWidthSettings(accountPanels.appearance,nativeShell);
 workspaceLinkForm.hidden = !nativeShell.available;
 const sessionCache = workspaceSession(nativeShell.available);
-const skeletonTitles = { board:"Доска", launcher: "Приложения", overview: "Обзор", documents: "Документы", tasks: "Задачи", notifications: "Уведомления", search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы", profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид", "system-console": "Настройки" };
+const skeletonTitles = { board:"Доска", launcher: "Приложения", overview: "Обзор", documents: "Документы", tasks: "Задачи", notifications: "Уведомления", search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы", profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид", "system-console": "Настройки", calendar: "Календарь" };
 const cachedView = sessionCache.hint();
 if (cachedView) document.querySelector<HTMLElement>("#boot-title")!.textContent = skeletonTitles[cachedView];
 function rememberSpaceLocation(authority:WorkspaceAuthority,view:View) {
@@ -658,7 +674,7 @@ function rememberWorkspace() {
   rememberCurrentSpaceView();
   if (!confirmedAccount || restoringWorkspace || account.hidden || !spaceView) return;
   const view = account.dataset.activeView as WorkspaceLocation["view"];
-  const space = view === "launcher" || view === "system-console" ? undefined : Number(spaceView.loaded ?? spaceView.selected) || undefined;
+  const space = view === "launcher" || view === "system-console" || view === "calendar" ? undefined : Number(spaceView.loaded ?? spaceView.selected) || undefined;
   // Avoid overwriting a valid location during an unresolved space transition.
   if (space && spaceView.selected && !spaceView.loaded && !spaceView.settings) return;
   const location: WorkspaceLocation = { view, space };
@@ -673,7 +689,7 @@ function rememberWorkspace() {
   // supplies the account-scoped module, task tab and folder/card selection.
   const url = new URL(window.location.href);
   const oldSpace=url.searchParams.get("space"), oldDocument=url.searchParams.get("document");
-  writeServiceRoute(url, view === "launcher" || view === "system-console" ? view : "workspace");
+  writeServiceRoute(url, view === "launcher" || view === "system-console" || view === "calendar" ? view : "workspace");
   writeAccountRoute(url,view);
   if (space) url.searchParams.set("space",String(space)); else url.searchParams.delete("space");
   if (location.document) url.searchParams.set("document",String(location.document)); else url.searchParams.delete("document");
@@ -806,9 +822,10 @@ sessionEpoch++;ranks.clear();taskPageCache.clear();folderPageCache.clear();docum
   const link = documentLocation();
   const explicitSpace = spaceLocation();
   const consoleEntry=consoleRequested(); const launcher = launcherRequested() || (consoleEntry&&!verifiedAdmin);
-  const requestedAccount = !link && !launcher ? (consoleEntry?"system-console":accountView(location.search)) : undefined;
+  const calendarEntry=calendarRequested();
+  const requestedAccount = !link && !launcher && !calendarEntry ? (consoleEntry?"system-console":accountView(location.search)) : undefined;
   const explicitAccount = requestedAccount === "system-console" && !verifiedAdmin ? undefined : requestedAccount;
-  const restore = !explicitAccount && !launcher && !link && !nativeShell.newTab && (!explicitSpace || explicitSpace === saved?.space) ? saved : undefined;
+  const restore = !explicitAccount && !launcher && !calendarEntry && !link && !nativeShell.newTab && (!explicitSpace || explicitSpace === saved?.space) ? saved : undefined;
   const restoredLauncher = restore?.view === "launcher" || (restore?.view==="system-console"&&!verifiedAdmin);
   restoringWorkspace = true;
   tasksEnabled = session.tasksEnabled !== false;
@@ -829,6 +846,7 @@ cliAccess.showAccount(session.admin);
   if (documentLocation()) workspace.open("documents");
   else if (explicitAccount) workspace.open(explicitAccount);
   else if (launcher || restoredLauncher) workspace.open("launcher");
+  else if (calendarEntry) workspace.open("calendar");
   else if (nativeShell.newTab) workspace.open("spaces-directory");
   else if (restore) workspace.open(restore.view);
   // Old account view remains a compatibility shell for explicit return URLs
@@ -857,7 +875,7 @@ cliAccess.showAccount(session.admin);
   spaceSelect.replaceChildren();
   // A restored directory without a selected space must not implicitly mount
   // the first option and overwrite a later search on its authority response.
-  void loadSpaces(spaces, explicitSpace ?? restore?.space, link, Boolean(explicitAccount || launcher || restoredLauncher || restore?.view==="system-console" || (restore?.view==="spaces-directory"&&!explicitSpace&&!restore.space) || nativeShell.newTab) && !link, restore).catch(error => {
+  void loadSpaces(spaces, explicitSpace ?? restore?.space, link, Boolean(explicitAccount || launcher || calendarEntry || restoredLauncher || restore?.view==="calendar" || restore?.view==="system-console" || (restore?.view==="spaces-directory"&&!explicitSpace&&!restore.space) || nativeShell.newTab) && !link, restore).catch(error => {
     if (spaceView === spaces) {
       settingsPages.setSpace(false);
       showError(error, "Не удалось загрузить пространства.");
@@ -1530,7 +1548,9 @@ async function start() {
   booting = true;
   window.clearTimeout(bootRetryTimer);
   try {
+    const offline = offlineCalendar.shown();
     await loadAccount();
+    if (offline && !account.hidden) workspace.open("calendar");
   } catch (error) {
     if (recoveryToken || activationToken) return;
     if (error instanceof APIError && [401,403].includes(error.status)) {
@@ -1541,6 +1561,7 @@ async function start() {
       // Do not turn a temporary connection failure into a logout.
       bootRetry.hidden = false;
       bootRetryTimer = window.setTimeout(() => void start(), 5000);
+      if (!bootShell.hidden) void offlineCalendar.open();
     }
   } finally { booting = false; }
 }

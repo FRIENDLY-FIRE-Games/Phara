@@ -1,0 +1,61 @@
+BEGIN READ ONLY;
+SET LOCAL search_path=pg_catalog;
+-- REVIEW ONLY. Current owner, exact ledger70 before M071 append or 75 after.
+-- Parameter $1 must be expected exact ledger (70 or 75); no generic newer admission.
+-- Run with SET LOCAL search_path=pg_catalog; separate exact catalog pin mandatory.
+WITH owner AS (
+ SELECT oid FROM pg_roles WHERE rolname=current_user AND NOT rolsuper AND NOT rolcreaterole
+   AND NOT rolcreatedb AND NOT rolreplication AND NOT rolbypassrls
+ ),
+ rel AS (
+ SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='public' AND c.relname IN (
+ 'phara_board_policy','phara_visual_boards','phara_board_objects','phara_board_references',
+ 'phara_board_operations','phara_board_operation_targets','phara_board_labels','phara_board_lines',
+ 'phara_board_policy_history','phara_board_comment_state','phara_board_comment_threads',
+ 'phara_board_comment_commands','phara_board_comment_messages','phara_board_runtime_authority')
+ ),
+ fn AS (
+ SELECT p.* FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+ WHERE n.nspname='public' AND p.proname IN ('phara_board_claim_sequence','phara_board_require_receipt_targets',
+ 'phara_board_presentation_guard','phara_board_policy_history_immutable',
+ 'phara_board_runtime_epoch_monotonic','phara_board_require_runtime_authority')
+ ),
+ domain_type AS (
+ SELECT t.* FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
+ WHERE n.nspname='public' AND t.typname='phara_board_uuid' AND t.typtype='d'
+ )
+SELECT current_setting('search_path')='pg_catalog' AND current_user=session_user
+ AND 75 IN(75)
+ AND (SELECT count(*) FROM owner)=1
+ AND EXISTS(SELECT 1 FROM pg_database d,owner o WHERE d.datname=current_database() AND d.datdba=o.oid)
+ AND (SELECT array_agg(version ORDER BY version) FROM public.phara_schema_migrations)
+     =ARRAY(SELECT generate_series(1,75))
+ AND (SELECT count(*) FROM rel)=14 AND (SELECT count(*) FROM fn)=6 AND (SELECT count(*) FROM domain_type)=1
+ AND NOT EXISTS(SELECT 1 FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a,owner o
+       WHERE d.defaclrole=o.oid AND d.defaclobjtype='r'
+         AND d.defaclnamespace IN(0,(SELECT oid FROM pg_namespace WHERE nspname='public'))
+         AND (a.grantee<>o.oid OR a.grantor<>o.oid))
+ AND NOT EXISTS(SELECT 1 FROM rel r,owner o WHERE r.relkind<>'r' OR r.relpersistence<>'p' OR r.relowner<>o.oid
+   OR r.relrowsecurity OR r.relforcerowsecurity OR r.relispartition
+   OR EXISTS(SELECT 1 FROM pg_inherits h WHERE h.inhrelid=r.oid OR h.inhparent=r.oid)
+   OR EXISTS(SELECT 1 FROM aclexplode(coalesce(r.relacl,acldefault('r',r.relowner))) a WHERE a.grantee<>o.oid OR a.grantor<>o.oid)
+   OR EXISTS(SELECT 1 FROM pg_attribute c CROSS JOIN LATERAL aclexplode(c.attacl) a
+       WHERE c.attrelid=r.oid AND c.attnum>0 AND NOT c.attisdropped AND (a.grantee<>o.oid OR a.grantor<>o.oid))
+   OR EXISTS(SELECT 1 FROM pg_roles u WHERE u.rolcanlogin AND NOT u.rolsuper AND u.oid<>o.oid
+       AND (pg_has_role(u.oid,o.oid,'MEMBER') OR has_table_privilege(u.oid,r.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR has_any_column_privilege(u.oid,r.oid,'SELECT,INSERT,UPDATE,REFERENCES'))))
+ AND NOT EXISTS(SELECT 1 FROM fn f,owner o WHERE f.proowner<>o.oid OR f.pronargs<>0 OR f.prokind<>'f'
+   OR f.prorettype<>'pg_catalog.trigger'::regtype OR f.prosecdef OR f.prolang<>(SELECT oid FROM pg_language WHERE lanname='plpgsql')
+   OR cardinality(f.proconfig) IS DISTINCT FROM 1 OR replace(f.proconfig[1],' ','') IS DISTINCT FROM 'search_path=public,pg_catalog'
+   OR EXISTS(SELECT 1 FROM aclexplode(coalesce(f.proacl,acldefault('f',f.proowner))) a
+       WHERE a.grantee<>o.oid OR a.grantor<>o.oid OR a.privilege_type<>'EXECUTE')
+   OR EXISTS(SELECT 1 FROM pg_roles u WHERE u.rolcanlogin AND NOT u.rolsuper AND u.oid<>o.oid
+       AND (pg_has_role(u.oid,o.oid,'MEMBER') OR has_function_privilege(u.oid,f.oid,'EXECUTE'))))
+ -- The exact reviewed domain retains PostgreSQL default PUBLIC USAGE;
+ -- usage of the type is not access to Board data. No foreign named grants.
+ AND NOT EXISTS(SELECT 1 FROM domain_type t,owner o WHERE t.typowner<>o.oid
+   OR EXISTS(SELECT 1 FROM aclexplode(coalesce(t.typacl,acldefault('T',t.typowner))) a
+       WHERE a.grantor<>o.oid OR a.grantee NOT IN(0,o.oid) OR a.privilege_type<>'USAGE'
+         OR (a.grantee=0 AND a.is_grantable)));
+COMMIT;

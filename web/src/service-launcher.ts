@@ -1,10 +1,11 @@
 // A local, closed registry: service IDs are presentation/routing metadata,
 // never authorization or arbitrary URL destinations.
-export type ServiceId = "workspace" | "messenger" | "system-console";
-export type ServiceSurface = "launcher" | "workspace" | "system-console";
+export type ServiceId = "workspace" | "calendar" | "messenger" | "system-console";
+export type ServiceSurface = "launcher" | "workspace" | "calendar" | "system-console";
 type Descriptor = { id: ServiceId; title: string; icon: string; available: boolean };
 const services: readonly Descriptor[] = [
   { id: "workspace", title: "Пространство команды", icon: "M3 5h18v14H3z M3 9h18 M9 9v10 M12 12h6 M12 15h4", available: true },
+  { id: "calendar", title: "Календарь", icon: "M4 5h16v15H4z M4 10h16 M8 3v4 M16 3v4", available: true },
   { id: "messenger", title: "Корпоративный мессенджер", icon: "M3 4h18v13H9l-6 4z M7 9h10 M7 13h7", available: false },
   { id: "system-console", title: "Системная консоль", icon: "M3 4h18v16H3z M7 9l3 3-3 3 M13 15h4", available: true },
 ];
@@ -16,11 +17,14 @@ export function serverConsoleAllowed(session:{accountId?:unknown;admin?:unknown}
 export function consoleRequested(search = location.search): boolean {
   const query = new URLSearchParams(search); return query.getAll("service").length === 1 && query.get("service") === "system-console" && !query.has("space") && !query.has("document");
 }
+export function calendarRequested(search = location.search): boolean {
+  const query = new URLSearchParams(search); return query.getAll("service").length === 1 && query.get("service") === "calendar" && !query.has("space") && !query.has("document");
+}
 export function consoleRoute(search:string,native:boolean):string {
   const tab=native?new URLSearchParams(search).getAll("nativeInstance"):[];return "/?service=system-console"+(tab.length===1&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(tab[0])?"&nativeInstance="+tab[0]:"");
 }
 export function writeServiceRoute(url: URL, surface: ServiceSurface): void {
-  if (surface === "launcher" || surface === "system-console") {
+  if (surface === "launcher" || surface === "calendar" || surface === "system-console") {
     url.searchParams.set("service", surface);
     for (const key of ["space", "document", "mention", "version", "revision", "nativeTab"]) url.searchParams.delete(key);
   } else url.searchParams.delete("service");
@@ -41,7 +45,7 @@ export function messengerRoute(search: string, native: boolean): string {
   const tab = native ? new URLSearchParams(search).get("nativeInstance") : null;
   return "/messenger/" + (tab && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(tab) ? "?nativeInstance=" + tab : "");
 }
-export function setupServiceLauncher(openWorkspace: () => void, loadRegistry: () => Promise<unknown>, active: () => boolean, openMessenger: () => void, consoleAllowed:()=>boolean=()=>false, openConsole:()=>void=()=>{}) {
+export function setupServiceLauncher(openWorkspace: () => void, loadRegistry: () => Promise<unknown>, active: () => boolean, openMessenger: () => void, consoleAllowed:()=>boolean=()=>false, openConsole:()=>void=()=>{}, openCalendar:()=>void=()=>{}) {
   let messenger!: HTMLButtonElement, systemConsole!: HTMLButtonElement, status!: HTMLElement;
   let generation = 0, pending = false;
   function display(state: ReturnType<typeof messengerAvailability> | "checking") {
@@ -80,6 +84,7 @@ export function setupServiceLauncher(openWorkspace: () => void, loadRegistry: ()
       tile.addEventListener("click", () => { if (!tile.disabled) void refresh(true); });
     }
     else if (service.id === "workspace") tile.addEventListener("click", openWorkspace);
+    else if (service.id === "calendar") tile.addEventListener("click", () => { if (active()) openCalendar(); });
     else {systemConsole=tile;tile.hidden=true;tile.addEventListener("click",()=>{if(active()&&consoleAllowed())openConsole();});}
     list.append(tile);
   }
