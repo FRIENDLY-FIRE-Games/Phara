@@ -30,7 +30,7 @@ func NewQuietPairFixture(ctx context.Context,db *pgxpool.Pool,host string,pin [3
     deny:=errors.New("not exact disposable quiet pair fixture")
     if os.Getenv("PHARA_QUIET_PAIR_FIXTURE")!="1"||os.Getenv("GITHUB_ACTIONS")!="true"||os.Getenv("RUNNER_ENVIRONMENT")!="github-hosted"||db==nil{return f,deny}
     var ready bool
-    if e:=db.QueryRow(ctx,`SELECT current_user='phara' AND current_database()='phara' AND current_user=session_user AND (SELECT max(version) FROM phara_schema_migrations)=74 AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')='phara-signed-fence-synthetic-fixture') AND to_regclass('public.quiet_owner_synthetic_fixture') IS NULL AND NOT EXISTS(SELECT 1 FROM phara_accounts) AND NOT EXISTS(SELECT 1 FROM phara_platform_config WHERE capture_enabled) AND NOT EXISTS(SELECT 1 FROM phara_quiet_prospective_epochs)`).Scan(&ready);e!=nil||!ready{return f,deny}
+    if e:=db.QueryRow(ctx,`SELECT current_user='phara' AND current_database()='phara' AND current_user=session_user AND (SELECT max(version) FROM phara_schema_migrations)=75 AND EXISTS(SELECT 1 FROM pg_database WHERE datname=current_database() AND shobj_description(oid,'pg_database')='phara-signed-fence-synthetic-fixture') AND to_regclass('public.quiet_owner_synthetic_fixture') IS NULL AND NOT EXISTS(SELECT 1 FROM phara_accounts) AND NOT EXISTS(SELECT 1 FROM phara_platform_config WHERE capture_enabled) AND NOT EXISTS(SELECT 1 FROM phara_quiet_prospective_epochs)`).Scan(&ready);e!=nil||!ready{return f,deny}
     if e:=schema75.CheckOwner(ctx,db);e!=nil{return f,e}
     f.Epoch,f.Session=platform.RandomID(),platform.RandomID()
     e:=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{
