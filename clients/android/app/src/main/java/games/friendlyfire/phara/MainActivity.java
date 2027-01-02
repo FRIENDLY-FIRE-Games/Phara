@@ -113,6 +113,7 @@ public final class MainActivity extends Activity {
     private PendingTaskPage pendingTaskPage;
     private PendingMessengerHistory pendingMessengerHistory;
     private PendingMessengerMemberList pendingMessengerMemberList;
+    private PendingMessengerDiscussionPage pendingMessengerDiscussionPage;
     private PendingWorkspacePersonalPage pendingWorkspacePersonalPage;
     private volatile boolean taskPageCacheFailed;
 
@@ -307,6 +308,69 @@ public final class MainActivity extends Activity {
             finally{if(pendingMessengerMemberList==this)pendingMessengerMemberList=null;}
         }
     }
+    /** Only an already validated visible native tab may request this fixed Messenger discussion first page. */
+    private final class PendingMessengerDiscussionPage implements MessengerDiscussionPageBroker.Host {
+        final LiveTab item;
+        final CookieManager manager;
+        final MessengerDiscussionPageBroker.Binding initial;
+        final String initialCookie;
+        final JavaScriptReplyProxy reply; final String requestId; final boolean unreadOnly;
+        volatile boolean cancelled;
+        PendingMessengerDiscussionPage(LiveTab item,JavaScriptReplyProxy reply,String requestId,boolean unreadOnly) throws Exception {
+            this.item=item;this.reply=reply;this.requestId=requestId;this.unreadOnly=unreadOnly;
+            manager=WebViewCompat.getProfile(item.view).getCookieManager();
+            initial=captureUI();
+            initialCookie=currentCookieUI();
+            if(initialCookie==null)throw new SecurityException("cache-cookie");
+        }
+        private MessengerDiscussionPageBroker.Binding captureUI() {
+            if(Looper.myLooper()!=Looper.getMainLooper()||cancelled||disposed||bundleFailed||bundledUI==null||badgePaused||preparing||installGuard||
+               !item.alive||item.failed||visible!=item||!item.signedIn||!item.knownContext||item.badgeAccountId<=0||
+               live.get(item.tab.id)!=item||registry.server(registry.active)!=item.server||item.server.tab(item.tab.id)!=item.tab||
+               !item.tab.id.equals(item.server.activeTab)||!validated.contains(item.server.id)||!multiProfile||
+               !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)||!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)||NativeRegistry.LEGACY.equals(item.server.profile)||
+               !item.tab.messenger||item.tab.launcher||item.tab.console)throw new SecurityException("cache-frame");
+            Profile current=WebViewCompat.getProfile(item.view);
+            if(!item.server.profile.equals(current.getName())||current.getCookieManager()!=manager||manager!=item.cookies)
+                throw new SecurityException("cache-profile");
+            String url=item.view.getUrl();
+            if(!MessengerDiscussionPageCrypto.frame(item.server.origin,item.tab.id,url))
+                throw new SecurityException("cache-route");
+            return new MessengerDiscussionPageBroker.Binding(item.server.origin,item.server.profile,item.tab.id,url,item.badgeAccountId,
+                item.generation,manager,unreadOnly);
+        }
+        private String currentCookieUI(){
+            if(!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))return null;
+            if(WebViewCompat.getProfile(item.view).getCookieManager()!=manager||manager!=item.cookies)return null;
+            String root=item.server.origin+"/";
+            return TaskPageCookieProof.current(item.server.origin,manager.getCookie(root),CookieManagerCompat.getCookieInfo(manager,root));
+        }
+        private <T> T ui(java.util.concurrent.Callable<T> action) throws Exception {
+            if(Looper.myLooper()==Looper.getMainLooper())return action.call();
+            java.util.concurrent.FutureTask<T> call=new java.util.concurrent.FutureTask<>(action);
+            if(cancelled||!handler.post(call))throw new SecurityException("cache-cancelled");
+            try{return call.get(2,java.util.concurrent.TimeUnit.SECONDS);}
+            finally{call.cancel(false);}
+        }
+        @Override public MessengerDiscussionPageBroker.Binding capture() throws Exception {
+            return ui(()->{if(pendingMessengerDiscussionPage!=this)throw new SecurityException("cache-stale");return captureUI();});
+        }
+        @Override public String cookie(MessengerDiscussionPageBroker.Binding binding) throws Exception {
+            return ui(()->{if(pendingMessengerDiscussionPage!=this||!binding.same(captureUI()))throw new SecurityException("cache-stale");
+                String cookie=currentCookieUI();
+                if(!initialCookie.equals(cookie))throw new SecurityException("cache-cookie");return cookie;});
+        }
+        void finish(MessengerDiscussionPageBroker.Result result) {
+            try {
+                if(pendingMessengerDiscussionPage!=this||!initial.same(captureUI())||!initialCookie.equals(cookie(initial)))return;
+                JSONObject message=newMessage("messengerDiscussionResult").put("id",requestId);
+                if(result!=null)message.put("page",result.page).put("source",result.source).put("serverScope",result.serverScope).put("accountId",result.accountId).put("unreadOnly",result.unreadOnly);
+                else message.put("page",JSONObject.NULL);
+                reply.postMessage(message.toString());
+            }catch(Exception denied){/* fail closed */}
+            finally{if(pendingMessengerDiscussionPage==this)pendingMessengerDiscussionPage=null;}
+        }
+    }
     /** Only an already validated visible native tab may request this fixed personal Workspace representation. */
     private final class PendingWorkspacePersonalPage implements WorkspacePersonalPageBroker.Host {
         final LiveTab item;
@@ -375,15 +439,16 @@ public final class MainActivity extends Activity {
         if(pendingTaskPage!=null&&(item==null||pendingTaskPage.item==item))pendingTaskPage.cancelled=true;
         if(pendingMessengerHistory!=null&&(item==null||pendingMessengerHistory.item==item))pendingMessengerHistory.cancelled=true;
         if(pendingMessengerMemberList!=null&&(item==null||pendingMessengerMemberList.item==item))pendingMessengerMemberList.cancelled=true;
+        if(pendingMessengerDiscussionPage!=null&&(item==null||pendingMessengerDiscussionPage.item==item))pendingMessengerDiscussionPage.cancelled=true;
         if(pendingWorkspacePersonalPage!=null&&(item==null||pendingWorkspacePersonalPage.item==item))pendingWorkspacePersonalPage.cancelled=true;
     }
     private void invalidateTaskPageCache(){
         invalidateLibraryPageCache();
         cancelTaskPage(null);if(taskPageExecutor==null)return;
-        try{taskPageExecutor.execute(()->{boolean tasks=false,history=false,olderHistory=false,list=false,personal=false;try{tasks=new AndroidTaskPageStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{history=new AndroidMessengerHistoryStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{olderHistory=new AndroidMessengerOlderHistoryStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{list=new AndroidMessengerMemberListStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{personal=new AndroidWorkspacePersonalPageStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}if(!tasks||!history||!olderHistory||!list||!personal)taskPageCacheFailed=true;});}catch(Exception denied){taskPageCacheFailed=true;}
+        try{taskPageExecutor.execute(()->{boolean tasks=false,history=false,olderHistory=false,list=false,personal=false,discussions=false;try{tasks=new AndroidTaskPageStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{history=new AndroidMessengerHistoryStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{olderHistory=new AndroidMessengerOlderHistoryStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{list=new AndroidMessengerMemberListStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{personal=new AndroidWorkspacePersonalPageStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}try{discussions=new AndroidMessengerDiscussionPageStore(getApplicationContext()).invalidateAll();}catch(Exception ignored){}if(!tasks||!history||!olderHistory||!list||!personal||!discussions)taskPageCacheFailed=true;});}catch(Exception denied){taskPageCacheFailed=true;}
     }
     private void handleTaskPage(LiveTab item,String data,JavaScriptReplyProxy reply){
-        if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null||pendingMessengerHistory!=null||pendingMessengerMemberList!=null||pendingWorkspacePersonalPage!=null)return;
+        if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null||pendingMessengerHistory!=null||pendingMessengerMemberList!=null||pendingMessengerDiscussionPage!=null||pendingWorkspacePersonalPage!=null)return;
         try{
             JSONObject request=new JSONObject(data);String id=request.optString("id");
             if(!TaskPageRepresentation.uuid(id))return;
@@ -402,7 +467,7 @@ public final class MainActivity extends Activity {
     }
 
     private void handleMessengerHistory(LiveTab item,String data,JavaScriptReplyProxy reply){
-        if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null||pendingMessengerHistory!=null||pendingMessengerMemberList!=null||pendingWorkspacePersonalPage!=null)return;
+        if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null||pendingMessengerHistory!=null||pendingMessengerMemberList!=null||pendingMessengerDiscussionPage!=null||pendingWorkspacePersonalPage!=null)return;
         try{
             JSONObject request=new JSONObject(data);String id=request.optString("id");
             if(!TaskPageRepresentation.uuid(id))return;
@@ -417,7 +482,7 @@ public final class MainActivity extends Activity {
     }
 
     private void handleMessengerMemberList(LiveTab item,String data,JavaScriptReplyProxy reply){
-        if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null||pendingMessengerHistory!=null||pendingMessengerMemberList!=null||pendingWorkspacePersonalPage!=null)return;
+        if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null||pendingMessengerHistory!=null||pendingMessengerMemberList!=null||pendingMessengerDiscussionPage!=null||pendingWorkspacePersonalPage!=null)return;
         try{
             JSONObject request=new JSONObject(data);String id=request.optString("id");
             if(request.length()!=2||!"read".equals(request.optString("action"))||!TaskPageRepresentation.uuid(id))return;
@@ -428,6 +493,21 @@ public final class MainActivity extends Activity {
                 MessengerMemberListBroker.Result completed=result;handler.post(()->pending.finish(completed));
             });
         }catch(Exception denied){if(pendingMessengerMemberList!=null&&pendingMessengerMemberList.item==item)pendingMessengerMemberList=null;}
+    }
+
+    private void handleMessengerDiscussionPage(LiveTab item,String data,JavaScriptReplyProxy reply){
+        if(data==null||data.length()>128)return;
+        try{
+            JSONObject request=new JSONObject(data);String id=request.optString("id");
+            if(request.length()!=3||!"read".equals(request.optString("action"))||!TaskPageRepresentation.uuid(id)||!(request.opt("unreadOnly") instanceof Boolean))return;
+            if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||pendingTaskPage!=null||pendingMessengerHistory!=null||pendingMessengerMemberList!=null||pendingMessengerDiscussionPage!=null||pendingWorkspacePersonalPage!=null){reply.postMessage(newMessage("messengerDiscussionResult").put("id",id).put("page",JSONObject.NULL).toString());return;}
+            PendingMessengerDiscussionPage pending=new PendingMessengerDiscussionPage(item,reply,id,request.getBoolean("unreadOnly"));pendingMessengerDiscussionPage=pending;
+            taskPageExecutor.execute(()->{
+                MessengerDiscussionPageBroker.Result result=null;
+                try{if(!pending.cancelled&&!taskPageCacheFailed)result=new MessengerDiscussionPageBroker(pending,new MessengerDiscussionPageHttpsTransport(),new AndroidMessengerDiscussionPageStore(getApplicationContext())).read();}catch(Exception denied){}
+                MessengerDiscussionPageBroker.Result completed=result;handler.post(()->pending.finish(completed));
+            });
+        }catch(Exception denied){if(pendingMessengerDiscussionPage!=null&&pendingMessengerDiscussionPage.item==item)pendingMessengerDiscussionPage=null;}
     }
 
     private final ExecutorService libraryPageExecutor=(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)?Executors.newSingleThreadExecutor():null;
@@ -528,7 +608,7 @@ public final class MainActivity extends Activity {
         try{
             JSONObject request=new JSONObject(data);id=request.optString("id");
             if(request.length()!=2||!"read".equals(request.optString("action"))||!TaskPageRepresentation.uuid(id))return;
-            if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||pendingTaskPage!=null||pendingMessengerHistory!=null||pendingMessengerMemberList!=null||pendingWorkspacePersonalPage!=null){
+            if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||pendingTaskPage!=null||pendingMessengerHistory!=null||pendingMessengerMemberList!=null||pendingMessengerDiscussionPage!=null||pendingWorkspacePersonalPage!=null){
                 reply.postMessage(newMessage("workspacePersonalPageResult").put("id",id).put("page",JSONObject.NULL).toString());return;
             }
             PendingWorkspacePersonalPage pending=new PendingWorkspacePersonalPage(item,reply,id,lane);pendingWorkspacePersonalPage=pending;
@@ -978,6 +1058,9 @@ public final class MainActivity extends Activity {
                 });
                 if((BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)&&bundledUI!=null&&!legacy&&multiProfile&&WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))WebViewCompat.addWebMessageListener(view,"pharaMessengerMemberListAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
                     if(validFrame(item,sender,origin,main))handleMessengerMemberList(item,message.getData(),reply);
+                });
+                if((BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)&&bundledUI!=null&&!legacy&&multiProfile&&WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))WebViewCompat.addWebMessageListener(view,"pharaMessengerDiscussionAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
+                    if(validFrame(item,sender,origin,main))handleMessengerDiscussionPage(item,message.getData(),reply);
                 });
                 if((BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)&&bundledUI!=null&&!legacy&&multiProfile&&WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))WebViewCompat.addWebMessageListener(view,"pharaLibraryPageAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
                     if(validFrame(item,sender,origin,main))handleLibraryPage(item,message.getData(),reply);
