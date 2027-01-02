@@ -1,0 +1,18 @@
+WITH rel AS (
+    SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND starts_with(c.relname,'phara_calendar_')
+), lines(line) AS (
+    SELECT concat_ws('|','relation',r.relname,r.relkind,r.relpersistence,r.relowner=current_user::regrole,r.relrowsecurity,r.relforcerowsecurity,r.relacl IS NULL) FROM rel r
+    UNION ALL
+    SELECT concat_ws('|','column',r.relname,a.attnum,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,a.attidentity,a.attgenerated,a.attacl IS NULL,COALESCE(pg_get_expr(d.adbin,d.adrelid),''))
+    FROM rel r JOIN pg_attribute a ON a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped
+    LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+    WHERE r.relkind='r'
+    UNION ALL
+    SELECT concat_ws('|','constraint',r.relname,k.conname,k.convalidated,k.condeferrable,pg_get_constraintdef(k.oid,false)) FROM rel r JOIN pg_constraint k ON k.conrelid=r.oid
+    UNION ALL
+    SELECT concat_ws('|','index',i.indisvalid,pg_get_indexdef(i.indexrelid)) FROM rel r JOIN pg_index i ON i.indrelid=r.oid
+    UNION ALL
+    SELECT concat_ws('|','trigger',r.relname,pg_get_triggerdef(t.oid,false)) FROM rel r JOIN pg_trigger t ON t.tgrelid=r.oid WHERE NOT t.tgisinternal
+)
+SELECT encode(sha256(convert_to(string_agg(line,chr(10) ORDER BY line COLLATE "C"),'UTF8')),'hex') FROM lines
