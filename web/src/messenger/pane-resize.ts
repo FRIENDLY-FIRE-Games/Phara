@@ -3,6 +3,8 @@ import {resetLayoutKey} from "../panel-layout-reset.js";
 import type {Session} from "./model.js";
 export type PaneWidths={left:number;right:number};
 const DEFAULTS:PaneWidths={left:240,right:360};
+// Each panel is separated by a gap; one of the two gaps is already in the limits below.
+const PANEL_GAP=8;
 const clamp=(value:number,min:number,max:number)=>Math.round(Math.max(min,Math.min(max,Number.isFinite(value)?value:min)));
 export function widthKey(identity:Pick<Session,"serverScope"|"accountId">|undefined){return identity&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(identity.serverScope)&&Number.isSafeInteger(identity.accountId)&&identity.accountId>0?`phara:messenger:panes:${identity.serverScope}:${identity.accountId}`:undefined;}
 export function readWidths(raw:string|null):PaneWidths{try{const value=JSON.parse(raw??"null");if(value&&Number.isFinite(value.left)&&Number.isFinite(value.right))return {left:clamp(value.left,180,460),right:clamp(value.right,220,640)};}catch{}return {...DEFAULTS};}
@@ -21,7 +23,7 @@ export function setupMessengerPaneResize(shell:HTMLElement,sidebar:HTMLElement,i
  const save=()=>{if(key)try{localStorage.setItem(key,JSON.stringify(preferred));}catch{}};
  const read=()=>{try{return readWidths(key?localStorage.getItem(key):null);}catch{return {...DEFAULTS};}};
  function apply(){
-  const total=shell.clientWidth||document.documentElement.clientWidth,voice=body.dataset.voice==="true",voiceOpen=voice&&body.dataset.voiceChat==="true"&&infoDesktop.matches&&info.hidden===true;
+  const total=(shell.clientWidth||document.documentElement.clientWidth)-PANEL_GAP,voice=body.dataset.voice==="true",voiceOpen=voice&&body.dataset.voiceChat==="true"&&infoDesktop.matches&&info.hidden===true;
   const showInfo=!!key&&!shell.hidden&&!info.hidden&&infoDesktop.matches,showThread=!!key&&!shell.hidden&&!thread.hidden&&!voice&&threadDesktop.matches;
   const showLeft=!!key&&!shell.hidden&&desktop.matches;
   // A direct peer identity needs a physically usable title/status area in the common header. Responsive only; preferred widths are not rewritten.
