@@ -30,13 +30,18 @@ public final class CalendarStoreTest {
         return new CalendarStore(temp.getRoot(),CIPHER,(origin,asked)->{during.run();return answer;},()->now);
     }
 
-    @Test public void copyOpensWithoutNetworkForSevenDaysAtMost() throws Exception {
+    @Test public void copyRequiresLiveSessionAndRejectsAbsentCookie() throws Exception {
         CalendarStore store=store();
         assertTrue(store.open(page).online);
         assertEquals(1,store.save(page,7,0,"события"));
         answer=null;cookie=null;now+=WEEK-1;
-        CalendarStore.Copy copy=store().open(page);
-        assertFalse(copy.online);assertEquals("события",copy.data);assertEquals(1,copy.revision);
+        assertNull(store().open(page));
+        assertThrows(IOException.class,()->store.load(page,7));
+        assertThrows(IOException.class,()->store.save(page,7,1,"no"));
+        answer=CalendarStore.Answer.account(7,"scope",3600);cookie="session-a";
+        CalendarStore.Copy copy=store.open(page);
+        assertTrue(copy.online);assertEquals("события",copy.data);assertEquals(1,copy.revision);
+        answer=null;
         now+=1;
         assertNull(store.open(page));
         assertThrows(IOException.class,()->store.load(page,7));
@@ -60,7 +65,18 @@ public final class CalendarStoreTest {
         assertNull(store.open(page));
         assertThrows(IOException.class,()->store.load(page,7));
         answer=CalendarStore.Answer.account(8,"scope",3600);
-        assertNull(store.open(page).data);
+        assertNull(store.open(page));
+        assertThrows(IOException.class,()->store.load(page,8));
+        answer=CalendarStore.Answer.account(7,"scope",3600);
+        assertEquals("private",store.open(page).data);
+    }
+
+    @Test public void directReadsAndWritesNeedCurrentServer() throws Exception {
+        CalendarStore store=store();store.open(page);store.save(page,7,0,"pending");
+        for(CalendarStore.Answer denied:new CalendarStore.Answer[]{null,CalendarStore.Answer.denied(),CalendarStore.Answer.unsupported(),CalendarStore.Answer.account(8,"scope",3600),CalendarStore.Answer.account(7,"different",3600)}){
+            answer=denied;assertThrows(IOException.class,()->store.load(page,7));assertThrows(IOException.class,()->store.save(page,7,1,"no"));
+        }
+        answer=CalendarStore.Answer.account(7,"scope",3600);assertEquals("pending",store.open(page).data);
     }
 
     @Test public void staleWritesAreRefusedAndPurgeRemovesTheCopy() throws Exception {

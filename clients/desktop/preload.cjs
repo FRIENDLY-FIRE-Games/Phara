@@ -64,11 +64,7 @@ if(expected && location.origin===expected && location.protocol==="https:" && pro
   });
   ipcRenderer.on("phara:session-invalidated",()=>{try{invalidated?.();}catch{}});
   ipcRenderer.on("phara:check-updates",()=>{try{checkUpdates?.();}catch{}});
-  contextBridge.exposeInMainWorld("pharaCalendar",Object.freeze({
-    open:()=>ipcRenderer.invoke("phara:calendar-open"),
-    load:accountId=>ipcRenderer.invoke("phara:calendar-load",accountId),
-    save:(accountId,revision,data)=>ipcRenderer.invoke("phara:calendar-save",accountId,revision,data),
-  }));
+  // Calendar uses ordinary live HTTP only. No private offline-store bridge is exposed.
   contextBridge.exposeInMainWorld("pharaShell",Object.freeze({
     refreshUnread:()=>ipcRenderer.send("phara:refresh-unread"),
     setPreferredTabWidth:(accountId,width)=>{if(Number.isSafeInteger(accountId)&&accountId>0&&Number.isSafeInteger(width)&&width>=100&&width<=240)ipcRenderer.send("phara:tab-width",accountId,width);},

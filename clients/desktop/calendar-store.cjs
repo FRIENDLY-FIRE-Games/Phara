@@ -43,11 +43,10 @@ function createCalendarStore({ root, safeStorage, capture, fetcher = fetch, now 
     fs.renameSync(`${file}.tmp`, file);
   }
 
-  // Readable for a limited time after the server last confirmed the account, also once the sign-in
-  // has expired and its cookie is gone, but never beside the cookie of another session.
+  // A record is never an offline authorization. Only after a fresh server check.
   function usable(record, cookie) {
     const time = now();
-    return Boolean(record?.session && (!cookie || record.session === digest(cookie)) &&
+    return Boolean(record?.session && cookie && record.session === digest(cookie) &&
       time >= record.seenAt - CLOCK_DRIFT && time - record.checkedAt < record.offlineMs);
   }
 
@@ -65,33 +64,31 @@ function createCalendarStore({ root, safeStorage, capture, fetcher = fetch, now 
 
   async function open() {
     const asked = await context(), { binding, cookie } = asked;
+    if (!cookie) return LOCKED;
     const server = await check(binding.origin, cookie);
     await context(asked);
-    let record = read(binding);
-    // Locked until the server confirms the same account again, so unsent changes survive a new sign-in.
-    if (server?.denied && record) write(binding, { ...record, session: "" });
-    if (server?.denied || server?.unsupported || server && !cookie) return LOCKED;
-    if (server) {
-      const { accountId, serverScope } = server;
-      const same = record?.accountId === accountId && record.serverScope === serverScope;
-      record = {
-        origin: binding.origin, profileId: binding.profileId, accountId, serverScope, session: digest(cookie),
-        checkedAt: now(), seenAt: now(), offlineMs: Math.min(server.offlineSeconds * 1000, MAX_OFFLINE),
-        revision: same ? record.revision : 0, data: same ? record.data : null,
-      };
-    } else {
-      if (!usable(record, cookie)) return LOCKED;
-      record = { ...record, seenAt: Math.max(record.seenAt, now()) };
-    }
+    if (!server || server.denied || server.unsupported) return LOCKED;
+    const previous = read(binding), { accountId, serverScope } = server;
+    // Never replace another account's encrypted pending data. Separate accounts
+    // need a separately reviewed storage namespace before any native enablement.
+    if (previous && (previous.accountId !== accountId || previous.serverScope !== serverScope)) return LOCKED;
+    const record = {
+      origin: binding.origin, profileId: binding.profileId, accountId, serverScope, session: digest(cookie),
+      checkedAt: now(), seenAt: now(), offlineMs: Math.min(server.offlineSeconds * 1000, MAX_OFFLINE),
+      revision: previous?.revision ?? 0, data: previous?.data ?? null,
+    };
     write(binding, record);
-    const { accountId, revision, data } = record;
-    return { state: server ? "online" : "offline", accountId, revision, data, until: record.checkedAt + record.offlineMs };
+    return { state: "online", accountId, revision: record.revision, data: record.data, until: record.checkedAt + record.offlineMs };
   }
 
   async function access(accountId) {
-    const { binding, cookie } = await context();
+    const asked = await context(), { binding, cookie } = asked;
+    if (!cookie || !positive(accountId)) throw Error("calendar-locked");
+    const server = await check(binding.origin, cookie);
+    await context(asked);
+    if (!server || server.denied || server.unsupported || server.accountId !== accountId) throw Error("calendar-locked");
     const record = read(binding);
-    if (!usable(record, cookie) || record.accountId !== accountId) throw Error("calendar-locked");
+    if (!usable(record, cookie) || record.accountId !== accountId || record.serverScope !== server.serverScope) throw Error("calendar-locked");
     return { binding, record };
   }
 
@@ -112,42 +109,9 @@ function createCalendarStore({ root, safeStorage, capture, fetcher = fetch, now 
   return Object.freeze({ open, load, save });
 }
 
-// The host derives the server, profile and session; the page cannot name them.
-function registerCalendarStore({ enabled, ipcMain, guest, profile, epoch, privateRoot, existingRoot, safeStorage, fetcher }) {
-  if (enabled !== true) return false;
-  let root;
-  const blocked = new Set();
-
-  function store(event) {
-    const assigned = guest(event), { server } = assigned, contents = assigned.view.webContents;
-    if (blocked.has(server.profileId)) throw Error("calendar-locked");
-    const capture = () => {
-      const session = profile(server);
-      if (guest(event) !== assigned || assigned.server !== server || contents.isDestroyed() || contents.session !== session) throw Error("calendar-stale");
-      return { origin: server.origin, profileId: server.profileId, documentGeneration: assigned.documentGeneration, serverEpoch: epoch(server), session };
-    };
-    capture();
-    root ??= privateRoot();
-    return createCalendarStore({ root, safeStorage, capture, fetcher });
-  }
-
-  function purge(server) {
-    if (server?.profileId === "legacy") return true;
-    try {
-      const dir = existingRoot();
-      if (dir !== undefined) purgeCalendar(dir, server);
-      blocked.delete(server.profileId);
-      return true;
-    } catch {
-      blocked.add(server.profileId);
-      return false;
-    }
-  }
-
-  ipcMain.handle("phara:calendar-open", async event => store(event).open());
-  ipcMain.handle("phara:calendar-load", async (event, accountId) => store(event).load(accountId));
-  ipcMain.handle("phara:calendar-save", async (event, accountId, revision, data) => store(event).save(accountId, revision, data));
-  return Object.freeze({ purge });
-}
+// Calendar provider admission is deliberately absent. Existing cache approvals
+// cannot enable it, including in signed mode1. The next reviewed implementation
+// must bind current selected route/profile/account/session and host-owned lease.
+function registerCalendarStore() { return false; }
 
 module.exports = { createCalendarStore, purgeCalendar, registerCalendarStore };

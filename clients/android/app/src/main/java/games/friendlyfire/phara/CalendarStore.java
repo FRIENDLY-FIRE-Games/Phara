@@ -50,36 +50,32 @@ final class CalendarStore {
     /** Null means that the copy is locked. */
     Copy open(Page page) throws Exception {
         String origin=page.origin(),id=id(origin,page.profile()),cookie=page.cookie();
+        if(cookie==null||cookie.isEmpty())return null;
         int asked;synchronized(this){asked=purges;}
         Answer answer=server.check(origin,cookie);
         synchronized(this){
             if(asked!=purges||!Objects.equals(cookie,page.cookie()))throw new IOException("calendar-stale");
             if(blocked.contains(id))throw new IOException("calendar-locked");
+            if(answer==null||answer.denied||answer.unsupported)return null;
             Record record=read(id);
-            // Locked until the server confirms the same account again, so unsent changes survive a new sign-in.
-            if(answer!=null&&answer.denied&&record!=null){record.session="";write(id,record);}
-            if(answer!=null&&(answer.denied||answer.unsupported||cookie==null))return null;
-            long now=clock.getAsLong();
-            if(answer!=null){
-                if(record==null||record.accountId!=answer.accountId||!record.serverScope.equals(answer.serverScope))record=new Record();
-                record.accountId=answer.accountId;record.serverScope=answer.serverScope;record.session=digest(cookie);
-                record.checkedAt=record.seenAt=now;record.offlineMs=Math.min(answer.offlineSeconds,MAX_OFFLINE/1000)*1000;
-            }else{
-                if(!usable(record,cookie))return null;
-                record.seenAt=Math.max(record.seenAt,now);
-            }
+            // Preserve a previous account/scope's encrypted pending data. A new
+            // scoped namespace is required before actual native enablement.
+            if(record!=null&&(record.accountId!=answer.accountId||!record.serverScope.equals(answer.serverScope)))return null;
+            if(record==null)record=new Record();
+            record.accountId=answer.accountId;record.serverScope=answer.serverScope;record.session=digest(cookie);
+            record.checkedAt=record.seenAt=clock.getAsLong();record.offlineMs=Math.min(answer.offlineSeconds,MAX_OFFLINE/1000)*1000;
             write(id,record);
-            return new Copy(answer!=null,record);
+            return new Copy(true,record);
         }
     }
 
-    synchronized Copy load(Page page,long accountId) throws Exception {return new Copy(false,access(id(page.origin(),page.profile()),page.cookie(),accountId));}
+    synchronized Copy load(Page page,long accountId) throws Exception {return new Copy(true,access(page,accountId));}
 
     /** Another tab may have saved meanwhile, so the caller names the copy that it changed. Returns -1 then. */
     synchronized long save(Page page,long accountId,long revision,String data) throws Exception {
         if(data==null||data.length()>MAX_DATA)throw new IOException("calendar-quota");
         String id=id(page.origin(),page.profile());
-        Record record=access(id,page.cookie(),accountId);
+        Record record=access(page,accountId);
         if(record.revision!=revision)return -1;
         record.revision++;record.seenAt=Math.max(record.seenAt,clock.getAsLong());record.data=data;
         write(id,record);
@@ -95,17 +91,21 @@ final class CalendarStore {
         }catch(Exception failed){if(id!=null)blocked.add(id);return false;}
     }
 
-    private Record access(String id,String cookie,long accountId) throws IOException {
+    private Record access(Page page,long accountId) throws Exception {
+        String id=id(page.origin(),page.profile()),cookie=page.cookie();int asked=purges;
+        if(cookie==null||cookie.isEmpty()||accountId<=0)throw new IOException("calendar-locked");
+        Answer answer=server.check(page.origin(),cookie);
+        if(asked!=purges||!Objects.equals(cookie,page.cookie()))throw new IOException("calendar-stale");
+        if(answer==null||answer.denied||answer.unsupported||answer.accountId!=accountId)throw new IOException("calendar-locked");
         Record record=blocked.contains(id)?null:read(id);
-        if(!usable(record,cookie)||record.accountId!=accountId)throw new IOException("calendar-locked");
+        if(!usable(record,cookie)||record.accountId!=accountId||!record.serverScope.equals(answer.serverScope))throw new IOException("calendar-locked");
         return record;
     }
 
-    // Readable for a limited time after the server last confirmed the account, also once the sign-in
-    // has expired and its cookie is gone, but never beside the cookie of another session.
+    // A record is never an offline authorization. Only after a fresh server check.
     private boolean usable(Record record,String cookie){
         long now=clock.getAsLong();
-        return record!=null&&!record.session.isEmpty()&&(cookie==null||record.session.equals(digest(cookie)))
+        return record!=null&&!record.session.isEmpty()&&cookie!=null&&!cookie.isEmpty()&&record.session.equals(digest(cookie))
             &&now>=record.seenAt-CLOCK_DRIFT&&now-record.checkedAt<record.offlineMs;
     }
 

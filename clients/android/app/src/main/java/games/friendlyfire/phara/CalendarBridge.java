@@ -24,6 +24,7 @@ import org.json.JSONObject;
 
 /** The device side of the calendar copy: the key, the account check and the page messages. */
 final class CalendarBridge {
+    private static final boolean CALENDAR_NATIVE_APPROVED=false;
     private static final String PREFIX="phara-calendar-v1-";
     private final Activity activity;
     private final ExecutorService executor=Executors.newFixedThreadPool(2);
@@ -35,7 +36,7 @@ final class CalendarBridge {
     void close(){executor.shutdown();}
 
     void handle(String origin,String profile,CookieManager cookies,BooleanSupplier alive,String data,JavaScriptReplyProxy reply){
-        if(executor.isShutdown()||data==null||data.length()>2*CalendarStore.MAX_DATA+256)return;
+        if(!CALENDAR_NATIVE_APPROVED||executor.isShutdown()||data==null||data.length()>2*CalendarStore.MAX_DATA+256)return;
         CalendarStore.Page page=new CalendarStore.Page(){
             @Override public String origin(){return origin;}
             @Override public String profile(){return profile;}
