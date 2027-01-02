@@ -26,8 +26,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
-          test "$(git rev-parse HEAD^)" = 04c04f721c486517ebfd2bbea350612a9055b9b69a5f8281bc395e6e18c7d7c0
-          test "$(git rev-parse HEAD^^{tree})" = f5e90931d5f0b01b7cd2ccd34d44284f81a2319a20368f9ae6f1d37b99acf13d
+          test "$(git rev-parse HEAD^)" = f27574106a5cff63c156a5290f34c6be05641699efc8dc74bfe21144a236b45e
+          test "$(git rev-parse HEAD^^{tree})" = 41beb99276168a615774a068545e1cd8eedba758246e5a2e771b10cc05cf6abc
           git diff --exit-code HEAD^ HEAD -- clients/android web .github/workflows/native-platform-release-workflow.yml
           curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
