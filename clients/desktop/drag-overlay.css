@@ -5,7 +5,7 @@
 #target,#ghost{position:absolute;pointer-events:none}
 #target{border:2px solid var(--accent);border-radius:14px;background:var(--target)}
 #target[data-kind="insert"]{border:0;border-radius:2px;background:var(--accent)}
-#ghost{display:flex;align-items:center;gap:6px;padding:0 9px;white-space:nowrap;overflow:hidden;background:var(--surface);color:var(--ink);border-radius:7px;box-shadow:0 5px 16px #0005;font-size:12.5px;font-weight:500;will-change:transform}
+#ghost{display:flex;align-items:center;gap:6px;padding:0 8px;white-space:nowrap;overflow:hidden;background:var(--surface);color:var(--ink);border:1px solid var(--accent);border-radius:7px;box-shadow:0 5px 16px #0005;font-size:12.5px;font-weight:500;will-change:transform}
 #ghost #caption{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 #ghost .close{opacity:.55}
 #ghost.returning{transition:left 180ms cubic-bezier(.2,.8,.2,1),top 180ms cubic-bezier(.2,.8,.2,1)}
