@@ -11,6 +11,10 @@ on:
         description: Explicit monotonically increasing platform build (>15601); owner creates exact platform tag
         type: string
         required: true
+      windows_bundled_ui:
+        description: Explicit Windows-only packaged UI/cache mode; requires exact hosted and live server proofs
+        type: boolean
+        default: false
       recover_windows15603:
         description: Mirror only the exact already-published Windows 15603 run; no build, signing or publication
         type: boolean
@@ -36,7 +40,7 @@ jobs:
       build: ${{ steps.prepare.outputs.build }}
       build_attempt: ${{ steps.prepare.outputs.build_attempt }}
       version: ${{ steps.prepare.outputs.version }}
-      bundled_ui: '0'
+      bundled_ui: ${{ steps.prepare.outputs.bundled_ui }}
       release_public_key: ${{ steps.prepare.outputs.release_public_key }}
       expected_cert: ${{ steps.prepare.outputs.expected_cert }}
       proof: ${{ steps.prepare.outputs.proof }}
@@ -46,7 +50,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Test release and selected platform contracts
-        run: node --test clients/release/manifest.test.cjs clients/release/platform-release.test.cjs clients/release/platform-mirror-assets.test.cjs clients/release/deployment-gate.test.cjs clients/release/native-only-release-review.test.cjs clients/release/change-gate.test.cjs clients/release/mirror-assets.test.cjs clients/release/native-only-admission.test.cjs clients/release/native-platform-workflow.test.cjs && python3 -B clients/release/publish-platform.test.py && python3 -B clients/release/test-platform-producer-proof.py
+        run: node --test clients/release/manifest.test.cjs clients/release/platform-release.test.cjs clients/release/platform-mirror-assets.test.cjs clients/release/deployment-gate.test.cjs clients/release/native-only-release-review.test.cjs clients/release/native-bundled-windows-review.test.cjs clients/release/change-gate.test.cjs clients/release/mirror-assets.test.cjs clients/release/native-only-admission.test.cjs clients/release/native-platform-workflow.test.cjs && python3 -B clients/release/publish-platform.test.py && python3 -B clients/release/test-platform-producer-proof.py
       - id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,17 +59,19 @@ jobs:
           PHARA_BUILD_NUMBER: ${{ inputs.build }}
           PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
           EXPECTED_CERT: ${{ vars.PHARA_ANDROID_CERT_PUBLIC_SHA256 }}
-          BUNDLED_UI: ${{ vars.PHARA_BUNDLED_UI_RELEASE || '0' }}
+          BUNDLED_UI: ${{ inputs.windows_bundled_ui && '1' || '0' }}
+          LEGACY_BUNDLED_UI: ${{ vars.PHARA_BUNDLED_UI_RELEASE || '0' }}
           NATIVE_ONLY: 'true'
         shell: bash
         run: |
           set -euo pipefail
           [[ "$PHARA_PLATFORM" == windows || "$PHARA_PLATFORM" == android ]]
-          [[ "$PHARA_BUILD_NUMBER" =~ ^[1-9][0-9]{0,9}$ && "$BUNDLED_UI" == 0 && "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ && "$PHARA_RELEASE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/=]+$ ]]
+          [[ "$PHARA_BUILD_NUMBER" =~ ^[1-9][0-9]{0,9}$ && "$LEGACY_BUNDLED_UI" == 0 && "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ && "$PHARA_RELEASE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/=]+$ ]]
+          case "$PHARA_PLATFORM:$BUNDLED_UI" in windows:0|windows:1|android:0) ;; *) exit 1;; esac
           test "$GITHUB_RUN_ATTEMPT" -lt 100
           tag=$(node clients/release/platform-release.cjs next)
           proof=$(node clients/release/native-only-admission.cjs)
-          printf 'sha=%s\nplatform=%s\nbuild=%s\nbuild_attempt=%s\nversion=1.0.%s\nrelease_public_key=%s\nexpected_cert=%s\nproof=%s\n' "$RELEASE_SHA" "$PHARA_PLATFORM" "$PHARA_BUILD_NUMBER" "$GITHUB_RUN_ATTEMPT" "$PHARA_BUILD_NUMBER" "$PHARA_RELEASE_PUBLIC_KEY" "$EXPECTED_CERT" "$proof" >> "$GITHUB_OUTPUT"
+          printf 'sha=%s\nplatform=%s\nbuild=%s\nbuild_attempt=%s\nversion=1.0.%s\nbundled_ui=%s\nrelease_public_key=%s\nexpected_cert=%s\nproof=%s\n' "$RELEASE_SHA" "$PHARA_PLATFORM" "$PHARA_BUILD_NUMBER" "$GITHUB_RUN_ATTEMPT" "$PHARA_BUILD_NUMBER" "$BUNDLED_UI" "$PHARA_RELEASE_PUBLIC_KEY" "$EXPECTED_CERT" "$proof" >> "$GITHUB_OUTPUT"
           printf 'Owner must create exact lightweight tag `%s` at `%s`; this workflow never creates, moves or deletes tags.\n' "$tag" "$RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
   windows:
     needs: prepare
@@ -230,6 +236,7 @@ jobs:
           PHARA_PLATFORM: ${{ needs.prepare.outputs.platform }}
           PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
           NATIVE_ONLY_PROOF: ${{ needs.prepare.outputs.proof }}
+          PHARA_BUNDLED_UI_RELEASE: ${{ needs.prepare.outputs.bundled_ui }}
           PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
           VPS_HOST: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
           VPS_USER: ${{ vars.VPS_USER || secrets.VPS_USER }}
@@ -393,7 +400,7 @@ jobs:
       PHARA_PLATFORM: ${{ needs.prepare.outputs.platform }}
       PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
       PHARA_VERSION: ${{ needs.prepare.outputs.version }}
-      PHARA_BUNDLED_UI_RELEASE: '0'
+      PHARA_BUNDLED_UI_RELEASE: ${{ needs.prepare.outputs.bundled_ui }}
       PHARA_RELEASE_PUBLIC_KEY: ${{ needs.prepare.outputs.release_public_key }}
       PHARA_ANDROID_CERT_SHA256: ${{ needs.prepare.outputs.expected_cert }}
     steps:
@@ -469,6 +476,7 @@ jobs:
       PHARA_PLATFORM: ${{ needs.prepare.outputs.platform }}
       PHARA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
       PHARA_VERSION: ${{ needs.prepare.outputs.version }}
+      PHARA_BUNDLED_UI_RELEASE: ${{ needs.prepare.outputs.bundled_ui }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -496,7 +504,7 @@ jobs:
           set -euo pipefail
           : "${VPS_HOST:?}" "${VPS_USER:?}" "${VPS_SSH_KEY:?}" "${VPS_KNOWN_HOSTS:?}"
           [[ "$RELEASE_SHA" =~ ^[a-f0-9]{64}$ && "$EXPECTED_NATIVE_ANCHORS" =~ ^[a-f0-9]{64}$ && "$PHARA_VERSION" =~ ^1[.]0[.][1-9][0-9]{0,9}$ ]]
-          case "$PHARA_PLATFORM" in windows) asset=Phara-Setup.exe;; android) asset=Phara.apk;; *) exit 1;; esac
+          case "$PHARA_PLATFORM:$PHARA_BUNDLED_UI_RELEASE" in windows:0|windows:1) asset=Phara-Setup.exe;; android:0) asset=Phara.apk;; *) exit 1;; esac
           nonce=$(openssl rand -hex 32)
           expected=$(sha256sum "release/$asset" | cut -d' ' -f1)
           umask 077
@@ -514,7 +522,7 @@ jobs:
           stage=$(mktemp -d /opt/phara/.client-release.XXXXXXXX)
           trap 'rm -rf -- "$stage"' EXIT
           tar -xf - -C "$stage"
-          observation=$(python3 -I "$stage/native-only-host-observe.py" "$source" "$nonce" inherited)
+          if [ "$mode" = 1 ]; then observation=$(python3 -I "$stage/native-only-host-observe.py" "$source" "$nonce" inherited 1); else observation=$(python3 -I "$stage/native-only-host-observe.py" "$source" "$nonce" inherited); fi
           printf '%s' "$observation" | python3 -I -c 'import json,sys;r=json.load(sys.stdin);assert r["anchors"]==sys.argv[1] and r["nonce"]==sys.argv[2] and r["source"]==sys.argv[3]' "$anchors" "$nonce" "$source"
           bash "$stage/publish-client-platform-release.sh" "$stage" "$platform" "$version" /opt/phara/client-releases
           python3 -I - "$stage/latest.json" /opt/phara/client-releases/latest.json "$platform" <<'PY'
@@ -529,6 +537,7 @@ jobs:
           nonce='$nonce'
           anchors='$EXPECTED_NATIVE_ANCHORS'
           platform='$PHARA_PLATFORM'
+          mode='$PHARA_BUNDLED_UI_RELEASE'
           version='$PHARA_VERSION'
           asset='$asset'
           $remote" | tail -n 1)
@@ -550,6 +559,8 @@ jobs:
       PHARA_BUILD_NUMBER: '15603'
       REQUESTED_PLATFORM: ${{ inputs.platform }}
       REQUESTED_BUILD: ${{ inputs.build }}
+      REQUESTED_BUNDLED: ${{ inputs.windows_bundled_ui }}
+      PHARA_BUNDLED_UI_RELEASE: '0'
       PHARA_VERSION: '1.0.15603'
       NATIVE_ONLY_PROOF: '{"format":1,"source":"47d6f728d77512f660c82523b525234486755707f6c47862f41372001db297a7","server":"e18d3d6276430d857f4da5ea544a117c699c8311bf9115a0125b35cc63cd0e06","mode":"0","platform":"windows","pr":243,"compatibilityRun":53146291245,"reviewDigest":"70ce03bf3689958469aca0dc29ee9737dfe62a053963925f53d61cbb43871c33"}'
       NATIVE_OBSERVATION_SHA: 09d8bfd5d36551dfa8acf0c92ef81228acf739ee7a1ddba45977dcdc8e93574e
@@ -568,7 +579,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true && "$BUNDLED_UI" == 0 && "$REQUESTED_PLATFORM" == windows && "$REQUESTED_BUILD" == 15603 ]]
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true && "$BUNDLED_UI" == 0 && "$REQUESTED_PLATFORM" == windows && "$REQUESTED_BUILD" == 15603 && "$REQUESTED_BUNDLED" == false ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           RELEASE_SHA="$GITHUB_SHA" node clients/release/native-only-admission.cjs >/dev/null
           git merge-base --is-ancestor "$RELEASE_SHA" "$GITHUB_SHA"
@@ -613,7 +624,7 @@ jobs:
           set -euo pipefail
           : "${VPS_HOST:?}" "${VPS_USER:?}" "${VPS_SSH_KEY:?}" "${VPS_KNOWN_HOSTS:?}"
           [[ "$RELEASE_SHA" =~ ^[a-f0-9]{64}$ && "$EXPECTED_NATIVE_ANCHORS" =~ ^[a-f0-9]{64}$ && "$PHARA_VERSION" =~ ^1[.]0[.][1-9][0-9]{0,9}$ ]]
-          case "$PHARA_PLATFORM" in windows) asset=Phara-Setup.exe;; android) asset=Phara.apk;; *) exit 1;; esac
+          case "$PHARA_PLATFORM:$PHARA_BUNDLED_UI_RELEASE" in windows:0|windows:1) asset=Phara-Setup.exe;; android:0) asset=Phara.apk;; *) exit 1;; esac
           nonce=$(openssl rand -hex 32)
           expected=$(sha256sum "release/$asset" | cut -d' ' -f1)
           umask 077
@@ -631,7 +642,7 @@ jobs:
           stage=$(mktemp -d /opt/phara/.client-release.XXXXXXXX)
           trap 'rm -rf -- "$stage"' EXIT
           tar -xf - -C "$stage"
-          observation=$(python3 -I "$stage/native-only-host-observe.py" "$source" "$nonce" inherited)
+          if [ "$mode" = 1 ]; then observation=$(python3 -I "$stage/native-only-host-observe.py" "$source" "$nonce" inherited 1); else observation=$(python3 -I "$stage/native-only-host-observe.py" "$source" "$nonce" inherited); fi
           printf '%s' "$observation" | python3 -I -c 'import json,sys;r=json.load(sys.stdin);assert r["anchors"]==sys.argv[1] and r["nonce"]==sys.argv[2] and r["source"]==sys.argv[3]' "$anchors" "$nonce" "$source"
           bash "$stage/publish-client-platform-release.sh" "$stage" "$platform" "$version" /opt/phara/client-releases
           python3 -I - "$stage/latest.json" /opt/phara/client-releases/latest.json "$platform" <<'PY'
@@ -646,6 +657,7 @@ jobs:
           nonce='$nonce'
           anchors='$EXPECTED_NATIVE_ANCHORS'
           platform='$PHARA_PLATFORM'
+          mode='$PHARA_BUNDLED_UI_RELEASE'
           version='$PHARA_VERSION'
           asset='$asset'
           $remote" | tail -n 1)
