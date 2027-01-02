@@ -65,10 +65,12 @@ function purgeHistoryProfile(root,b){
  for(const n of fs.readdirSync(d).filter(n=>n.startsWith(prefix+'.')||n.startsWith('.'+prefix+'.'))){if(n===prefix+'.purge')continue;need(nameOK.test(n)||tempOK.test(n));const p=path.join(d,n);exactFile(p);fs.unlinkSync(p);}
  fs.unlinkSync(marker);return true;
 }
+function cacheName(b,scope){return {ns:JSON.stringify([1,b.origin,scope,b.profileId,b.accountId,b.channelId]),prefix:profileHash(b)};}
+function purgeChannel(root,b,scope){const d=directory(root,false);if(!d)return;const {ns,prefix}=cacheName(b,scope),p=path.join(d,prefix+'.'+hash(ns)+'.mhc');if(fs.existsSync(p)){exactFile(p);fs.unlinkSync(p);}}
 function store(root,safe,b,scope,proof){
  need(safe?.isEncryptionAvailable?.()===true);const d=directory(root),prefix=profileHash(b);
  if(fs.existsSync(path.join(d,prefix+'.purge')))purgeHistoryProfile(root,b);
- const ns=JSON.stringify([1,b.origin,scope,b.profileId,b.accountId,b.channelId]),id=prefix+'.'+hash(ns),file=path.join(d,id+'.mhc');
+ const {ns}=cacheName(b,scope),id=prefix+'.'+hash(ns),file=path.join(d,id+'.mhc');
  const aad=Buffer.from('phara-messenger-history-v1\n'+ns+'\n'+proof);
  const remove=()=>{try{if(fs.existsSync(file)){exactFile(file);fs.unlinkSync(file);}}catch{}};
  function inventory(){exactDir(d);const out=[];for(const n of fs.readdirSync(d)){const p=path.join(d,n);if(tempOK.test(n)){exactFile(p);fs.unlinkSync(p);}else if(markerOK.test(n)){exactFile(p);need(fs.readFileSync(p).equals(PURGE));}else{need(nameOK.test(n));out.push({p,time:exactFile(p).mtimeMs});}}need(out.length<=MAXFILES);return out;}
@@ -89,7 +91,7 @@ function createHistoryBroker({privateRoot,safeStorage,capture,fetcher=fetch,onSe
   const session=await get('/session');need(session.accountId===b.accountId&&uuid(session.serverScope)&&Array.isArray(session.capabilities));
   const ch='/channels/'+b.channelId;
   async function access(ids){const a=await get(ch+'/cache-access'+(ids?.length?'?ids='+ids.join(','):''));need(a.accountId===b.accountId&&a.serverScope===session.serverScope&&a.channelId===b.channelId&&typeof a.membershipProof==='string'&&/^[a-zA-Z0-9_-]{43}$/.test(a.membershipProof)&&Array.isArray(a.statuses));return a;}
-  let grant;try{grant=await access();}catch(e){if([401,403,404].includes(e.status))try{purgeHistoryProfile(privateRoot,b);}catch{}throw e;}need(grant.statuses.length===0);
+  let grant;try{grant=await access();}catch(e){if([401,403,404].includes(e.status))try{purgeChannel(privateRoot,b,session.serverScope);}catch{}throw e;}need(grant.statuses.length===0);
   try{s=store(privateRoot,safeStorage,b,session.serverScope,grant.membershipProof);}catch{return;}
   const initial=s.read();let next,source='snapshot';
   if(initial){try{let cursor=initial.cursor,pages=[];for(let i=0;i<4;i++){const p=await get(ch+'/events?after='+cursor+'&limit=100');pages.push(p);cursor=p.cursor;if(!p.more)break;}next=replay(initial,pages,b.channelId);source='replay';}catch(e){if([401,403,404].includes(e.status))throw e;s.remove();}}
