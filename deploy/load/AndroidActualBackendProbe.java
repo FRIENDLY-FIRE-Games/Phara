@@ -25,12 +25,12 @@ import javax.crypto.SecretKey;
 public final class AndroidActualBackendProbe extends Instrumentation {
     private static final String ORIGIN="https://localhost:19443",WRONG="https://localhost:19444";
     private static final String WTAB="11111111-1111-4111-8111-111111111111",MTAB="22222222-2222-4222-8222-222222222222";
-    private Bundle args;private String stage="start",detail="none",portObservation="none",revokeProof="",discussionProof="";private Activity activity;private WebView view;private String readerRegistry;
+    private Bundle args;private String stage="start",detail="none",portObservation="none",revokeProof="",discussionProof="",boardProof="";private Activity activity;private WebView view;private String readerRegistry;
     private static void need(boolean b){if(!b)throw new IllegalStateException("actual-backend-fixture");}
     @Override public void onCreate(Bundle a){super.onCreate(a);args=a;start();}
     @Override public void onStart(){
         Bundle out=new Bundle();
-        try{run();out.putString("stream","\nPASS actual installed Android bundled selected renderer backend phase="+args.getString("phase")+"\n"+revokeProof+discussionProof);finish(Activity.RESULT_OK,out);}
+        try{run();out.putString("stream","\nPASS actual installed Android bundled selected renderer backend phase="+args.getString("phase")+"\n"+revokeProof+discussionProof+boardProof);finish(Activity.RESULT_OK,out);}
         catch(Throwable e){out.putString("stream","\nANDROID_ACTUAL_BACKEND_FAILED phase="+args.getString("phase")+" stage="+stage+" detail="+detail+" class="+e.getClass().getSimpleName()+"\n");finish(Activity.RESULT_CANCELED,out);}
     }
     private static WebView search(View root){
@@ -57,7 +57,7 @@ public final class AndroidActualBackendProbe extends Instrumentation {
     private JSONObject readPort(String port,String action)throws Exception{return readPort(port,action,null);}
     private JSONObject readPort(String port,String action,Boolean unreadOnly)throws Exception{
         need(("pharaMessengerDiscussionAndroid".equals(port))==(unreadOnly!=null));
-        need("read".equals(action)||"pharaLibraryPageAndroid".equals(port)&&Arrays.asList("readTree","readEditable").contains(action));
+        need("read".equals(action)||"pharaLibraryPageAndroid".equals(port)&&Arrays.asList("readTree","readEditable","readBoard").contains(action));
         need(Arrays.asList("pharaTaskPageAndroid","pharaLibraryPageAndroid","pharaWorkspaceNavigationAndroid","pharaWorkspaceInboxAndroid","pharaWorkspaceUnreadInboxAndroid","pharaMessengerHistoryAndroid","pharaMessengerMemberListAndroid","pharaMessengerDiscussionAndroid").contains(port));
         String id=UUID.randomUUID().toString();
         String boot="(()=>{const p=window["+JSONObject.quote(port)+"];if(!p||p.onmessage)return false;window.__pharaFixtureResult=null;"
@@ -286,6 +286,56 @@ public final class AndroidActualBackendProbe extends Instrumentation {
             if(r!=null){try{need(LibraryPageRepresentation.exact(s,r,new AndroidLibraryPageValidator()));nonexportable("phara-library-page-v1-"+s.id());}finally{r.clear();}}
         }
     }
+    private LibraryPageRepresentation.Scope boardScope(String profile,String scope,long account,long space){
+        String frame=ORIGIN+"/?space="+space+"&nativeInstance="+WTAB;
+        return new LibraryPageRepresentation.Scope(ORIGIN,scope,profile,account,space,LibraryPageRepresentation.selection(ORIGIN,WTAB,space,frame,LibraryPageRepresentation.Lane.BOARD));
+    }
+    private void boardPage(JSONObject p,long space,boolean changed)throws Exception{
+        JSONObject snapshot=p.getJSONObject("snapshot"),board=snapshot.getJSONObject("board");
+        need(board.getLong("spaceId")==space&&board.getLong("generation")==1&&board.getLong("revision")==(changed?2:1)&&!snapshot.getJSONObject("access").getBoolean("canEdit"));
+        JSONArray objects=snapshot.getJSONArray("objects"),labels=p.getJSONObject("labels").getJSONArray("labels");
+        need(objects.length()==1&&labels.length()==1&&p.getJSONObject("lines").getJSONArray("lines").length()==0);
+        need(objects.getJSONObject(0).getJSONObject("geometry").getDouble("x")== (changed?25:0));
+        need((changed?"Synthetic Board changed label":"Synthetic Board initial label").equals(labels.getJSONObject(0).getString("label")));
+    }
+    private String boardRecord(Context c,LibraryPageRepresentation.Scope scope,long space,boolean changed,boolean present)throws Exception{
+        LibraryPageRepresentation.Record r=new AndroidLibraryPageStore(c).read(scope);need((r!=null)==present);if(r==null)return null;
+        try{need(LibraryPageRepresentation.exact(scope,r,new AndroidLibraryPageValidator()));boardPage(new JSONObject(new String(r.body,StandardCharsets.UTF_8)),space,changed);nonexportable("phara-library-page-v1-"+scope.id());
+            File file=new File(new File(c.getNoBackupFilesDir(),"library-page-representation-v1"),scope.id()+".pcc");byte[] encrypted=java.nio.file.Files.readAllBytes(file.toPath());
+            need(encrypted.length>34&&encrypted.length<=LibraryPageRepresentation.MAX_FILE&&encrypted[0]=='P'&&encrypted[1]=='L'&&encrypted[2]=='A'&&encrypted[3]=='1');
+            String raw=new String(encrypted,StandardCharsets.ISO_8859_1);need(!raw.contains(args.getString("token"))&&!raw.contains(r.etag)&&!raw.contains("Synthetic Board initial label")&&!raw.contains("Synthetic Board changed label"));return r.etag;
+        }finally{r.clear();}
+    }
+    private void selectedBoard(Context c,String phase,String profile,String scope,long account,long space,String prior)throws Exception{
+        stage="selected-board-native";detail="current-exact-tab";clickVisible("button[data-view=board]");detail="current-exact-port";boolean changed=phase.endsWith("changed"),restart=phase.endsWith("restart");
+        JSONObject r=waitPort("pharaLibraryPageAndroid","readBoard",false);
+        need("libraryPageResult".equals(r.getString("action"))&&scope.equals(r.getString("serverScope"))&&("/api/spaces/"+space+"/board/cache-snapshot").equals(r.getString("route"))&&r.getBoolean("reused")==restart);
+        boardPage(r.getJSONObject("page"),space,changed);LibraryPageRepresentation.Scope bound=boardScope(profile,scope,account,space);String tag=boardRecord(c,bound,space,changed,true);
+        need(restart?tag.equals(prior):prior==null||!tag.equals(prior));
+        stage="selected-board-ordinary-ui";detail="open-read-only-view";clickVisible("#board-view-content>button");clickVisible(".visual-board-object-panel summary");
+        String label=changed?"Synthetic Board changed label":"Synthetic Board initial label";
+        Object search=eval("(()=>{const input=document.querySelector('.visual-board-search input');if(!input||!input.getClientRects().length)return false;input.value="+JSONObject.quote(label)+";input.dispatchEvent(new Event('input',{bubbles:true}));return true})()");need(Boolean.TRUE.equals(search));
+        boolean found=false;for(int i=0;i<60;i++){if(Boolean.TRUE.equals(eval("(()=>{const root=document.querySelector('.visual-board-prototype');return !!root&&!!root.getClientRects().length&&!!root.querySelector('[data-board-search-object]')&&root.textContent.includes("+JSONObject.quote(label)+")})()"))){found=true;break;}pause();}need(found);
+        clickVisible("button[data-view=overview]");need(Boolean.TRUE.equals(eval("!document.querySelector('.visual-board-prototype')")));
+        boardProof="PASS actual installed Android Board phase="+phase+"; exact native current "+(restart?"304":"200")+", encrypted record and ordinary read-only UI\n";detail="none";
+    }
+    private void boardDenied(String token,long account,long space)throws Exception{
+        HttpsURLConnection r=(HttpsURLConnection)new URL(ORIGIN+"/api/spaces/"+space+"/board/cache-snapshot").openConnection();r.setConnectTimeout(5000);r.setReadTimeout(5000);r.setInstanceFollowRedirects(false);r.setRequestProperty("Cookie","__Host-phara_session="+token);r.setRequestProperty("X-Phara-Account",Long.toString(account));r.setRequestProperty("X-Phara-Board-Page-Cache","1");
+        try{need(r.getResponseCode()==404&&r.getHeaderField("ETag")==null);}finally{r.disconnect();}
+    }
+    private void revokedBoard(Context c,String profile,String scope,long account,long space,String token)throws Exception{
+        stage="revoked-board";detail="actual-backend-denial";boardDenied(token,account,space);
+        LibraryPageRepresentation.Scope bound=boardScope(profile,scope,account,space);String id=bound.id();
+        detail="old-frame-authority";boolean before=oldLeaseRetired(true,account,space,"");need(ui(()->observed(activity,"pendingLibraryPage")==null));
+        detail="old-board-port-challenge";JSONObject reply=readPort("pharaLibraryPageAndroid","readBoard");
+        if(reply!=null)need("libraryPageResult".equals(reply.getString("action"))&&reply.isNull("page")&&reply.length()==3);
+        detail="old-frame-after";boolean retired=oldLeaseRetired(true,account,space,"");need(ui(()->observed(activity,"pendingLibraryPage")==null));
+        File file=new File(new File(c.getNoBackupFilesDir(),"library-page-representation-v1"),id+".pcc");KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);boolean removed=!file.exists()&&!new File(file.getPath()+".new").exists()&&!new File(file.getPath()+".bak").exists()&&!ks.containsAlias("phara-library-page-v1-"+id);
+        if(reply==null)need(before&&retired&&("no-correlated-reply".equals(portObservation)||"absent-or-busy".equals(portObservation)));else need(retired||removed);
+        need(Boolean.TRUE.equals(eval("(()=>!document.querySelector('.visual-board-prototype')&&!/Synthetic Board (?:initial|changed) label/.test(document.body?.textContent||''))()")));
+        boardDenied(token,account,space);
+        boardProof="PASS actual installed Android Board phase=workspace-revoked; actual backend denial, no stale scene, "+(retired?"retired native authority":"typed denial and exact namespace purge")+"; ciphertext "+(removed?"removed":"retained but not admitted")+"\n";detail="none";
+    }
     private void run()throws Exception{
         Context c=getTargetContext();need(c.getPackageName().equals("games.friendlyfire.phara")&&Build.VERSION.SDK_INT==36&&BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED&&(c.getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0);
         new NativeUIAssets(c.getAssets());stage="default-tls";verifyTLS();
@@ -301,6 +351,7 @@ public final class AndroidActualBackendProbe extends Instrumentation {
             else if(phase.startsWith("messenger"))cachedMessenger(c,server.profile,serverScope,account,channel,token,prior);
             else cachedLibrary(c,server.profile,serverScope,account,space,folder,document,version,true,prior);
         }
+        String boardPrior=null;if(phase.startsWith("workspace")){stage="preexisting-board-scope";boardPrior=boardRecord(c,boardScope(server.profile,serverScope,account,space),space,phase.endsWith("revoked"),!phase.endsWith("initial"));}
         String[] discussionPrior=new String[2];
         if(phase.startsWith("messenger")){
             stage="preexisting-discussion-scope";boolean prior=!phase.endsWith("initial");int priorReplies=phase.endsWith("revoked")?2:1;
@@ -315,6 +366,7 @@ public final class AndroidActualBackendProbe extends Instrumentation {
             if(phase.startsWith("workspace")){
                 TaskPageRepresentation.Scope old=new TaskPageRepresentation.Scope(ORIGIN,serverScope,server.profile,account,space);
                 revokedPage(c,expected,"pharaTaskPageAndroid","/api/spaces/"+space+"/tasks?board=1",token,account,space,channel,old.id());
+                revokedBoard(c,server.profile,serverScope,account,space,token);
                 stage="revoked-personal-current";JSONObject currentNav=waitPort("pharaWorkspaceNavigationAndroid",false);need(account==currentNav.getLong("accountId")&&serverScope.equals(currentNav.getString("serverScope")));JSONArray recent=currentNav.getJSONObject("page").getJSONArray("recentSpaces");for(int i=0;i<recent.length();i++)need(recent.getLong(i)!=space);
                 JSONObject currentInbox=waitPort("pharaWorkspaceInboxAndroid",false);need(account==currentInbox.getLong("accountId")&&serverScope.equals(currentInbox.getString("serverScope")));need(!currentInbox.getJSONObject("page").toString().contains("Synthetic changed cache task")&&!currentInbox.getJSONObject("page").toString().contains("Synthetic current cache task"));
             }else{
@@ -356,6 +408,7 @@ public final class AndroidActualBackendProbe extends Instrumentation {
                 detail="parent-selected";waitPage(base+"&folder="+folder);
                 detail="ordinary-folder-up";clickVisible("#workspace-folder-up");
                 detail="root-selected";waitPage(base);detail="none";
+                selectedBoard(c,phase,server.profile,serverScope,account,space,boardPrior);
             }else{
                 stage="selected-messenger-history";JSONObject history=waitPort("pharaMessengerHistoryAndroid",false);
                 need(history.getLong("accountId")==account&&serverScope.equals(history.getString("serverScope"))&&channel.equals(history.getString("channelId")));

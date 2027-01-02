@@ -23,6 +23,9 @@ fi
 image=$(docker image inspect --format '{{.Id}}' phara:ci)
 [[ "$image" == "$config" || "$image" == "$manifest" ]]
 cd "$server"
+[[ "${PHARA_MODE1_EXPECT_BOARD:-}" == 1 && "$source" == d989e0e113542c5d21bbdda0e2f3a493c2dbea39a7c3e96c28eef56921b1274d ]]
+# Only the disposable read-only Board runtime; all collab/optional alert paths remain OFF.
+export PHARA_VISUAL_BOARD_READ_ENABLED=1 PHARA_VISUAL_BOARD_COMMENTS_ENABLED=0 PHARA_VISUAL_BOARD_LIVE_ENABLED=0
 export PHARA_MODE1_ROOT="$root" PHARA_PLATFORM_COMPOSE_FIXTURE=1
 script=$(mktemp)
 trap 'rm -f -- "$script"' EXIT
@@ -66,6 +69,8 @@ folder=$(owner "INSERT INTO phara_folders(space_id,name) VALUES($space,'Syntheti
 document=$(owner "INSERT INTO phara_documents(space_id,folder_id,version) VALUES($space,$folder,1) RETURNING id")
 [[ "$document" =~ ^[1-9][0-9]*$ ]]
 owner "INSERT INTO phara_document_versions(document_id,version,title,body,author_id) VALUES($document,1,'Synthetic cached document','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic cached document\"}]}]}',$operator); INSERT INTO phara_task_notifications(account_id,task_id,kind,created_at) VALUES($account,$task,'status',clock_timestamp());" >/dev/null
+# Synthetic bounded complete Board fixture in exact current selected space.
+owner "INSERT INTO phara_board_policy(space_id,enabled,allow_view,allow_comment,allow_edit) VALUES($space,true,true,true,true); INSERT INTO phara_visual_boards(id,space_id,generation,revision) VALUES('10000000-0000-4000-8000-000000000001',$space,1,1); INSERT INTO phara_board_objects(board_id,id,kind,revision,x,y,width,height,rotation) VALUES('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002','sticky',1,0,0,100,50,0); INSERT INTO phara_board_labels(board_id,object_id,label,color) VALUES('10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002','Synthetic Board initial label','sky');" >/dev/null
 editorToken=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
 editorDigest=$(printf %s "$editorToken" | openssl dgst -sha256 -r | cut -d' ' -f1)
 owner "INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES(decode('$editorDigest','hex'),$operator,clock_timestamp()+interval '1 hour',false)" >/dev/null
@@ -108,6 +113,7 @@ run_phase(){ local phase="$1";if [[ "$PHARA_MODE1_PLATFORM" == windows ]];then
     timeout 45s "${fixture_env[@]}" node "$PHARA_MODE1_ROOT/clients/desktop/bundled-current-server-compat.cjs" "$phase"
     timeout 75s "${fixture_env[@]}" node "$PHARA_MODE1_ROOT/clients/desktop/bundled-successor-grouped-compat.cjs" "$phase"
     if [[ "$PHARA_MODE1_EXPECT_DISCUSSIONS" == 1 ]];then run_discussions "$phase";fi
+    timeout 75s "${fixture_env[@]}" node "$PHARA_MODE1_ROOT/deploy/load/windows-board-successor-compat.cjs" "$phase"
   else
     local seconds=600;if [[ "$phase" == initial ]];then seconds=1200;fi;timeout --signal=TERM --kill-after=5s "$seconds" "${fixture_env[@]}" bash "$PHARA_MODE1_ROOT/deploy/load/android-bundled-successor-runner.sh" "$phase"
   fi; }
@@ -147,6 +153,7 @@ newMessage=$(send_message 'Synthetic new cache message');[[ "$newMessage" =~ ^[a
 if [[ "$PHARA_MODE1_EXPECT_DISCUSSIONS" == 1 ]];then
   [[ $(discussion_send "$editorToken" "$operator" 'Synthetic author new reply' "$discussionRoot") =~ ^[a-f0-9-]{36}$ ]]
 fi
+owner "UPDATE phara_board_labels SET label='Synthetic Board changed label' WHERE board_id='10000000-0000-4000-8000-000000000001'; UPDATE phara_board_objects SET x=25,revision=2 WHERE board_id='10000000-0000-4000-8000-000000000001'; UPDATE phara_visual_boards SET revision=2 WHERE space_id=$space" >/dev/null
 run_phase changed
 api "$editorToken" "$operator" DELETE "/channels/$channel/members/$account" >/dev/null
 if [[ "$PHARA_MODE1_EXPECT_DISCUSSIONS" == 1 ]];then api "$editorToken" "$operator" DELETE "/channels/$discussionChannel/members/$account" >/dev/null;fi

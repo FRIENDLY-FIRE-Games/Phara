@@ -1,7 +1,7 @@
 name: Dev check - exact grouped successor and actual installed Android bundled cache
 on:
   push:
-    branches: [dev-check/native-android-bundled-discussion-a4313]
+    branches: [dev-check/native-android-bundled-board-d989]
 permissions:
   contents: read
   actions: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   android-bundled-current-server:
-    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-android-bundled-discussion-a4313'
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-android-bundled-board-d989'
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     env:
@@ -18,6 +18,7 @@ jobs:
       PHARA_ANDROID_TASK_CACHE: '1'
       PHARA_MODE1_CURRENT_FIXTURE: '1'
       PHARA_MODE1_EXPECT_DELTA: '1'
+      PHARA_MODE1_EXPECT_BOARD: '1'
       PHARA_MODE1_EXPECT_DISCUSSIONS: '1'
       PHARA_BUILD_NUMBER: '1'
     steps:
@@ -38,8 +39,8 @@ jobs:
           # The shared reviewed static successor pin is deliberately null until
           # actual official build/activation is independently verified. No
           # workflow inputs, fallback old 9f02, or green build imply deployment.
-          source=$(node -e 'const p=require("./clients/release/native-bundled-discussion-successor.cjs").requireServer();process.stdout.write(p.source)')
-          tree=$(node -e 'const p=require("./clients/release/native-bundled-discussion-successor.cjs").requireServer();process.stdout.write(p.tree)')
+          source=$(node -e 'const p=require("./clients/release/native-bundled-board-successor.cjs").requireServer();process.stdout.write(p.source)')
+          tree=$(node -e 'const p=require("./clients/release/native-bundled-board-successor.cjs").requireServer();process.stdout.write(p.tree)')
           [[ "$source" =~ ^[a-f0-9]{64}$ && "$tree" =~ ^[a-f0-9]{64}$ ]]
           test "$source" != 9f02f3c09421794f0db4c64edd5fd5f4aa9243e61c6a6b5b7925576c4aab7f0c
           git merge-base --is-ancestor "$source" "$GITHUB_SHA"
@@ -67,7 +68,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           # Exact current package sources must match the pinned deployed
           # source (except separate fixture files in this reviewed workflow).
-          git diff --exit-code "$SERVER_SOURCE" HEAD -- clients/android web
+          git diff --exit-code "$SERVER_SOURCE" HEAD -- clients/android web .github/workflows/native-android-ci.yml .github/workflows/native-platform-release-workflow.yml
           curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
@@ -125,4 +126,7 @@ jobs:
           done
           for phase in messenger-initial messenger-restart messenger-changed messenger-revoked; do
             grep -F "PASS actual installed Android discussion filters phase=$phase" "$log"
+          done
+          for phase in workspace-initial workspace-restart workspace-changed workspace-revoked; do
+            grep -F "PASS actual installed Android Board phase=$phase" "$log"
           done
