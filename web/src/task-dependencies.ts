@@ -1,4 +1,5 @@
 import type { Request } from "./library.js";
+import { withIcon } from "./ui-icon.js";
 import { setupTaskPicker, taskReferenceLabel, type RelatedTask, type TaskReference } from "./task-hierarchy.js";
 
 export type DependencyDirection = "blocks" | "blockedBy";
@@ -34,8 +35,9 @@ export function setupTaskDependencies(
       if (writable) {
         const remove = document.createElement("button");
         remove.type = "button";
-        remove.className = "button-quiet";
-        remove.textContent = "Убрать связь";
+        remove.className = "icon-button icon-button-danger";
+        remove.title = "Убрать связь";
+        withIcon(remove, "unlink");
         remove.setAttribute("aria-label", `Убрать зависимость с карточкой «${item.number} ${item.title}»`);
         remove.addEventListener("click", () => change(item.id, direction, false));
         row.append(remove);

@@ -1,3 +1,4 @@
+import { withIcon } from "../ui-icon.js";
 import {channelMentionContext,channelMentionKinds,channelMentionBodyAllowed} from "./channel-mention-client.js";
 import type { JSONContent } from "@tiptap/core";
 import {renderEmoji,type EmojiAPI} from "../emoji-picker.js";
@@ -42,7 +43,7 @@ export function setupMessengerChat(options:MessengerChatOptions){
   const anchors=new Map<string,{channel:Channel;anchor:ReturnType<MessageTimeline["captureAnchor"]>}>();
   const timeline=new MessageTimeline(renderRow,()=>{if(!tailDetached&&timeline.nearBottom()&&newBelow){newBelow=0;updateNewer();}});
   const mainPane=document.createElement("section"),threadHost=document.createElement("aside");mainPane.className="messenger-chat-main";
-  const voiceRailHeader=document.createElement("header"),voiceRailTitle=document.createElement("h2"),voiceRailClose=button("×",()=>document.getElementById("messenger-voice-chat-toggle")?.click());voiceRailHeader.className="messenger-voice-chat-heading";voiceRailClose.className="header-icon-button";voiceRailClose.setAttribute("aria-label","Скрыть чат канала");voiceRailClose.title="Скрыть чат канала";voiceRailHeader.append(voiceRailTitle,voiceRailClose);
+  const voiceRailHeader=document.createElement("header"),voiceRailTitle=document.createElement("h2"),voiceRailClose=withIcon(button("",()=>document.getElementById("messenger-voice-chat-toggle")?.click()), "close");voiceRailHeader.className="messenger-voice-chat-heading";voiceRailClose.className="header-icon-button";voiceRailClose.setAttribute("aria-label","Скрыть чат канала");voiceRailClose.title="Скрыть чат канала";voiceRailHeader.append(voiceRailTitle,voiceRailClose);
   let connected=false,mainReference:MessageReferenceInput|undefined,transitionRef:{reference:MessageReferenceInput;target:string}|undefined,transitionJump:{id:string;target:string}|undefined,referenceRevision=0;
   const removedIDs=new Set<string>(),hiddenRoots=new Set<string>();
   let uploadCapability=false,imageUploadCapability=false,attachmentRejected=false,imageRejected=false;const downloads=new Map<string,{ctrl:AbortController;messageId:string;threadRootId?:string}>(),objectURLs=new Set<string>();

@@ -56,6 +56,7 @@ function renderTab(server,group,tab){
   row.append(select);
   if(group.primary){const slot=document.createElement("span");slot.className="native-tab-unread-slot";slot.hidden=true;slot.append(badge);row.append(slot);}else row.append(badge);
   if(!group.primary){const back=button("↖","tab-undock",()=>moveBack(server,tab),`Вернуть ${caption} в верхние вкладки`);back.title="Вернуть в верхние вкладки";back.disabled=state.busy;row.append(back);}
+  row.addEventListener("auxclick",event=>{if(event.button===1&&!close.disabled){event.preventDefault();close.click();}});
   row.append(close);return row;
 }
 async function moveBack(server,tab){const primary=server.geometry.groups.find(group=>group.primary);await choosePanel(null);await api.moveTab(server.id,tab.id,primary.id,"center",primary.tabs.length);}
@@ -78,7 +79,7 @@ function layoutTopTabs(){
   const server=active(),group=server?.geometry?.groups.find(item=>item.primary),count=group?.tabs.length??0,wrap=$("top-tabs"),strip=$("tab-strip"),plus=$("add-tab");
   const desired=topWidths.desired(count,state.preferredTopTabWidth);wrap.style.setProperty("--top-tabs-desired",`${desired}px`);
   const available=Math.max(0,wrap.clientWidth-plus.getBoundingClientRect().width-3),layout=topWidths.layout(count,state.preferredTopTabWidth,available);
-  strip.style.setProperty("--top-tab-width",`${layout.width}px`);strip.style.setProperty("--top-tabs-viewport",`${layout.strip}px`);
+  strip.style.setProperty("--top-tab-width",`${layout.width}px`);strip.style.setProperty("--top-tabs-viewport",`${layout.strip}px`);strip.toggleAttribute("data-compact",Boolean(count)&&layout.width<topWidths.COMPACT);
   for(const title of strip.querySelectorAll(".top-tab-title"))title.toggleAttribute("data-clipped",title.scrollWidth>title.clientWidth+1);
   const key=JSON.stringify([server?.id,group?.activeTabId,count,layout.width,layout.strip]);
   if(key!==topGeometryKey){topGeometryKey=key;const row=group?.activeTabId&&[...strip.querySelectorAll(":scope > .tab")].find(el=>el.dataset.tabId===group.activeTabId);if(row){const r=row.getBoundingClientRect(),box=strip.getBoundingClientRect();if(r.left<box.left)strip.scrollLeft-=box.left-r.left;else if(r.right>box.right)strip.scrollLeft+=r.right-box.right;}}

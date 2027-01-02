@@ -30,7 +30,8 @@ test("panel import writes only exact authorized existing scope after preview; st
  const current=readPanelLayout(store,"messenger",messengerKey,messengerKey),refusing={...store,setItem(){throw Error("quota");}};assert.equal(applyPanelLayout(refusing,"messenger",messengerKey,messengerKey,current,{module:"messenger",values:{left:240,right:360}}),"storage");assert.equal(store.values.get(messengerKey),JSON.stringify(messenger.values));store.values.set(messengerKey,'{"left":240,"right":360,"message":"marker"}');assert.equal(readPanelLayout(store,"messenger",messengerKey,messengerKey),undefined);
 });
 
-test("only the visible desktop left split handle extends its active accent through the header",()=>{
+test("every desktop split handle shows a visible bar that turns to the accent while active",()=>{
  const css=readFileSync(new URL("./src/messenger/messenger.css",import.meta.url),"utf8");
- assert.match(css,/@media\(min-width:641px\)\{\.messenger-body:has\(\.messenger-pane-resize-left:not\(\[hidden\]\):is\(:hover,:focus-visible,\[data-resizing\]\)\) \.messenger-toolbar::before\{content:"";position:absolute;inset-block:0 -1px;inset-inline-start:-1px;inline-size:2px;background:var\(--accent\);pointer-events:none;\}\}/);
+ assert.match(css,/:is\(\.messenger-pane-resize,\.messenger-voice-chat-resize\)::after\{content:"";[^}]*width:4px;height:2\.75rem;/);
+ assert.match(css,/:is\(\.messenger-pane-resize,\.messenger-voice-chat-resize\):is\(:hover,:focus-visible,\[data-resizing\]\)::after\{background:var\(--accent\);\}/);
 });

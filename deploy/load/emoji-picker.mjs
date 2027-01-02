@@ -153,12 +153,12 @@ try{
   let own=await request(page,"GET","/api/emojis");
   assert.equal(own.tone,3);assert.ok(own.recent.some(entry=>entry.value==="🚀"));
   picker=await open(page);
-  await picker.getByRole("button",{name:"+ Категория",exact:true}).click();
+  await picker.getByRole("button",{name:"Категория",exact:true}).click();
   await picker.getByLabel("Название",{exact:true}).fill("Быстрые тесты");
   await picker.getByRole("button",{name:"Сохранить",exact:true}).click();
-  await picker.getByRole("button",{name:"+ Добавить",exact:true}).waitFor();
+  await picker.getByRole("button",{name:"Добавить",exact:true}).waitFor();
   category=(await request(page,"GET","/api/emojis")).categories.find(c=>c.name==="Быстрые тесты").id;
-  await picker.getByRole("button",{name:"+ Добавить",exact:true}).click();
+  await picker.getByRole("button",{name:"Добавить",exact:true}).click();
   search=picker.getByRole("searchbox",{name:"Поиск эмодзи"});
   await search.fill("rocket");await picker.locator('[data-emoji-value="🚀"]').click();
   await page.waitForFunction(()=>document.querySelector('[data-emoji-value="🚀"]')?.getAttribute("aria-pressed")==="true");

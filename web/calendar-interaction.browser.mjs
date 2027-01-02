@@ -38,7 +38,7 @@ const item=(page,key)=>page.locator(`.calendar-column [data-calendar-key="${key}
 const move=async(page,from,to)=>{await page.mouse.move(from.x,from.y);await page.mouse.down();await page.mouse.move(to.x,to.y,{steps:10});await page.mouse.up();};
 const scroll=async(page,min)=>page.locator(".calendar-hours").evaluate((h,m)=>{h.scrollTop=h.querySelector(".calendar-column").getBoundingClientRect().height*m/1440;},min);
 try{
- const f=await mount();const p=f.page;await p.getByRole("button",{name:"3 дня",exact:true}).click();await f.wait();await scroll(p,420);
+ const f=await mount();const p=f.page;await p.locator(".calendar-mode > summary").click();await p.getByRole("button",{name:"3 дня",exact:true}).click();await f.wait();await scroll(p,420);
  // Click opens editor, not drag; checkbox and read-only entry are protected.
  await item(p,"item:1").locator(".calendar-entry-title").click();await p.locator("dialog.calendar-editor[open]").waitFor();await p.keyboard.press("Escape");assert.equal(f.writes.length,0);
  const start=await center(item(p,"item:1").locator(".calendar-entry-title")),target=await point(p,tomorrow,600);await move(p,start,target);await p.waitForFunction(()=>document.querySelectorAll('.calendar-column[data-calendar-date="'+new Date(Date.parse(new Date().toISOString().slice(0,10)+"T00:00:00Z")+86400000).toISOString().slice(0,10)+'"] [data-calendar-key="item:1"]').length===1);

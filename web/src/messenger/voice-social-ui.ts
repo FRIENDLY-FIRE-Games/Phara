@@ -1,3 +1,4 @@
+import { withIcon } from "../ui-icon.js";
 import {openEmojiPicker,renderEmoji,type EmojiAPI} from "../emoji-picker.js";
 import {VoiceSocialClient,type VoiceSocialOptions} from "./voice-social.js";
 import {scopeKey,identityKey,permitsRing,type VoiceSocialIdentity,type VoiceSocialScope,type VoiceSocialParticipant,type VoiceReaction,type VoiceRing,type VoiceSocialPreferences} from "./voice-social-model.js";
@@ -36,7 +37,7 @@ export function setupVoiceSocialUI(options:Options){
  function clearRing(){window.clearTimeout(ringTimer);ringTimer=0;ring=undefined;tone.stop();noticeHost.replaceChildren();noticeHost.hidden=true;}
  function showRing(event:VoiceRing){
   if(disposed||event.expiresAt<=Date.now()||scope?.channelId!==event.channelId||client.preferences()?.version!==event.policyVersion||!permitsRing(client.preferences(),event.accountId))return false;clearRing();ring=event;
-  const text=document.createElement("span");text.textContent=`${options.label(event.accountId)} зовёт вас в голосовом канале`;const dismiss=button("×",clearRing);dismiss.setAttribute("aria-label","Закрыть вызов");noticeHost.append(text,dismiss);noticeHost.hidden=false;
+  const text=document.createElement("span");text.textContent=`${options.label(event.accountId)} зовёт вас в голосовом канале`;const dismiss=withIcon(button("",clearRing), "close");dismiss.setAttribute("aria-label","Закрыть вызов");noticeHost.append(text,dismiss);noticeHost.hidden=false;
   if(!options.deafened()&&document.visibilityState==="visible"&&document.hasFocus()&&tone.enabled())tone.play();
   ringTimer=window.setTimeout(()=>{if(ring===event)clearRing();},Math.max(0,event.expiresAt-Date.now()));return true;
  }

@@ -41,7 +41,7 @@ export function setupSidebarLayout() {
     const pixels = effectiveWidth();
     account.style.setProperty("--rail-expanded-width", `${pixels}px`);
     account.dataset.sidebarCollapsed = String(compact);
-    account.dataset.sidebarNarrowBody = String(desktop.matches && window.innerWidth - (compact ? 60 : pixels) < 680);
+    account.dataset.sidebarNarrowBody = String(desktop.matches && window.innerWidth - (compact ? 60 : pixels) - 24 < 680);
     toggle.hidden = !desktop.matches;
     divider.hidden = !desktop.matches || compact;
     toggle.setAttribute("aria-expanded", String(!compact));

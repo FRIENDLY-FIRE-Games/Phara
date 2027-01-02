@@ -1,3 +1,4 @@
+import { withIcon, type UIIcon } from "./ui-icon.js";
 import { setupUniversalDrag, type DragTarget } from "./universal-drag.js";
 import { setupTaskDock, normalizeTaskDock, moveTaskTab, taskGroups, type TaskDockLayout, type TaskGroup, type Placement } from "./task-dock.js";
 export type TaskWorkspaceTab = { id: string; label: string; icon: string; defaultVisible?: boolean };
@@ -43,12 +44,12 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void, onLayout:
     save();signature="";dock.invalidate();closeMenu();if(sameGroup)onLayout();else onSelect(id);return true;
   }
 
-  const button = (label: string, text?: string) => {
+  const button = (label: string, icon?: UIIcon, text?: string) => {
     const result = document.createElement("button");
     result.type = "button";
     result.title = label;
     result.setAttribute("aria-label", label);
-    if (text) result.textContent = text;
+    if (icon) withIcon(result, icon, text);
     return result;
   };
   function closeMenu(focus = false) {
@@ -118,7 +119,10 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void, onLayout:
       const icon = document.createElement("span");
       icon.className = "icon " + tab.icon;
       icon.setAttribute("aria-hidden", "true");
-      select.append(icon, document.createTextNode(tab.label));
+      const caption = document.createElement("span");
+      caption.className = "task-tab-label";
+      caption.textContent = tab.label;
+      select.append(icon, caption);
       select.addEventListener("click", () => { if(canChange()){
         const current=layout&&taskGroups(layout.root).find(item=>item.tabs.includes(tabId));
         if(current&&current.activeTabId!==tabId){current.activeTabId=tabId;preferences.dock=layout;save();}
@@ -133,13 +137,15 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void, onLayout:
           hide(tabId);
         }
       });
-      const close = button("Закрыть вкладку «" + tab.label + "»", "×");
+      const close = button("Закрыть вкладку «" + tab.label + "»", "close");
       close.className = "task-tab-close";
       close.disabled = context.disabled || visible.length === 1;
       close.addEventListener("click", () => hide(tabId));
       item.append(select);
-      if(!primary){const back=button("Вернуть вкладку "+tab.label+" в основную область","↖");back.className="task-tab-undock";back.disabled=context.disabled;back.addEventListener("click",()=>{const target=taskGroups(layout!.root).find(g=>g.id===layout!.primaryGroupId)!;dockMove(tabId,target.id,"center",target.tabs.length);});item.append(back);}
+      if(!primary){const back=button("Вернуть вкладку "+tab.label+" в основную область","back");back.className="task-tab-undock";back.disabled=context.disabled;back.addEventListener("click",()=>{const target=taskGroups(layout!.root).find(g=>g.id===layout!.primaryGroupId)!;dockMove(tabId,target.id,"center",target.tabs.length);});item.append(back);}
       item.append(close);
+      item.addEventListener("auxclick", event => { if (event.button === 1) { event.preventDefault(); hide(tabId); } });
+      item.addEventListener("mousedown", event => { if (event.button === 1) event.preventDefault(); });
       return item;
     });
     target.replaceChildren(...elements);
@@ -228,7 +234,7 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void, onLayout:
       label.textContent = tab.label;
       if (included) {
         row.append(label);
-        for (const [direction, offset, text] of [["Влево", -1, "←"], ["Вправо", 1, "→"]] as const) {
+        for (const [direction, offset, text] of [["Влево", -1, "chevron-left"], ["Вправо", 1, "chevron-right"]] as const) {
           const moveButton = button(direction + ": " + tab.label, text);
           moveButton.dataset.tabMove = id;
           const target = visible[visible.indexOf(id) + offset];
@@ -238,10 +244,10 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void, onLayout:
         }
         const target=layout&&taskGroups(layout.root).find(g=>g.tabs.includes(active));
         if(layout){const owner=taskGroups(layout.root).find(g=>g.tabs.includes(id)),primary=taskGroups(layout.root).find(g=>g.id===layout!.primaryGroupId);
-          if(owner&&primary&&owner!==primary){const back=button("Вернуть "+tab.label+" в основную область","↖");back.addEventListener("click",()=>dockMove(id,primary.id,"center",primary.tabs.length));row.append(back);}
+          if(owner&&primary&&owner!==primary){const back=button("Вернуть "+tab.label+" в основную область","back");back.addEventListener("click",()=>dockMove(id,primary.id,"center",primary.tabs.length));row.append(back);}
         }
         if(target&&layout&&!collapsed){
-          const placements:[Placement,string,string][]=[["left","Слева","←"],["right","Справа","→"],["top","Сверху","↑"],["bottom","Снизу","↓"]];
+          const placements:[Placement,string,UIIcon][]=[["left","Слева","back"],["right","Справа","forward"],["top","Сверху","up"],["bottom","Снизу","down"]];
           const directions=document.createElement("span");directions.className="task-tab-dock-directions";
           for(const [placement,label,glyph] of placements){
             const moveButton=button("Разместить "+tab.label+" "+label.toLowerCase(),glyph);moveButton.dataset.taskDockPlacement=placement;
@@ -252,7 +258,7 @@ export function setupTaskWorkspaceTabs(onSelect: (id: string) => void, onLayout:
           row.append(directions);
         }
       } else {
-        const open = button("Открыть вкладку «" + tab.label + "»", "＋ " + tab.label);
+        const open = button("Открыть вкладку «" + tab.label + "»", "plus", tab.label);
         open.dataset.taskTabOpen = id;
         open.addEventListener("click", () => {
           if(!canChange())return;

@@ -1,3 +1,4 @@
+import { uiIcon } from "./ui-icon.js";
 import {compactDisplayText,type RichBody} from "./compact-editor.js";
 import type {TaskMentionRef} from "./task-mentions.js";
 import { personLabel,personAvatar,type PersonRef } from "./person.js";
@@ -182,7 +183,7 @@ export function setupBoardCardFields(api:Request,save:(card:Card,change:BoardCha
       if(field.type==="checkbox")return taskCheckboxLabel(value);
       return value;
     }
-    if(canWrite)grid.append(chip("title","Название","✎",()=>textEditor(card.title)));
+    if(canWrite)grid.append(chip("title","Название",uiIcon("pencil"),()=>textEditor(card.title)));
     for(const key of visible){
       if(key.startsWith("field:")){
         const field=validFields.find(field=>fieldKey(field)===key);if(!field)continue;

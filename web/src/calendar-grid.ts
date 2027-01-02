@@ -81,7 +81,8 @@ export function renderCalendarGrid(root: HTMLElement, days: CalendarDay[], zone:
   allDay.append(element("span", "calendar-gutter", "Весь день"));
   hours.append(labels);
   for (const day of days) {
-    const title = element("h2", "calendar-day-title", heading.format(dayNumber(day.date) * DAY));
+    const title = element("h2", "calendar-day-title");
+    title.append(element("span", "", heading.format(dayNumber(day.date) * DAY)));
     const whole = element("div", "calendar-allday-cell");
     const column = element("div", "calendar-column");
     for (const node of [title, whole, column]) {

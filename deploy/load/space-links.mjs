@@ -18,7 +18,7 @@ async function open(user, width=1280) {
   page.setDefaultTimeout(20000);
   await page.goto(origin+"/?space=1");
   await page.locator('button[data-view="tasks"]').click();
-  await page.locator('[data-task-layout="links"]').click();
+  await page.locator('#task-links-toggle').click();
   await page.locator("#task-links").waitFor();
   return {context,page};
 }
@@ -26,8 +26,8 @@ let authorContext,createdID;
 try {
   const a=await open(author); authorContext=a.context; const page=a.page;
   await page.locator("#space-links-add").waitFor();
-  assert.equal(await page.locator("#task-table").isVisible(),false);
-  assert.equal(await page.locator("#task-filter-search").isVisible(),false);
+  assert.equal(await page.locator("#task-table").isVisible(),true,"the links menu opens over the current view");
+  assert.equal(await page.locator("#task-links-toggle").getAttribute("aria-expanded"),"true");
   await page.locator("#space-links-add").click();
   await page.locator("#space-link-dialog input[name=name]").fill(label);
   await page.locator("#space-link-dialog input[name=url]").fill("https://example.test/wiki?priority=1");
@@ -55,7 +55,7 @@ try {
   const [updated]=await Promise.all([page.waitForResponse(r=>r.url()===route+"/"+createdID&&r.request().method()==="PUT"),page.locator("#space-link-dialog button[type=submit]").click()]);
   assert.equal(updated.status(),200);
   await item.locator("a").filter({hasText:"Updated CI wiki"}).waitFor();
-  await page.reload();await page.locator('button[data-view="tasks"]').click();await page.locator('[data-task-layout="links"]').click();
+  await page.reload();await page.locator('button[data-view="tasks"]').click();await page.locator('#task-links-toggle').click();
   await item.locator("a").filter({hasText:"Updated CI wiki"}).waitFor();
   await item.getByRole("button",{name:"Удалить ссылку: Updated CI wiki"}).click();
   const [removed]=await Promise.all([page.waitForResponse(r=>r.url()===route+"/"+createdID&&r.request().method()==="DELETE"),page.locator("#space-link-dialog button[type=submit]").click()]);

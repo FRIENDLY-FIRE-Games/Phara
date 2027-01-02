@@ -1,5 +1,6 @@
 import {attachEmojiInput,emojiText} from "./emoji-picker.js";
 import type { Request } from "./library.js";
+import {withIcon, type UIIcon} from "./ui-icon.js";
 
 type SpaceLink = { id: number; name: string; url: string; version: number };
 type Catalog = { links: SpaceLink[]; canEdit: boolean };
@@ -19,6 +20,7 @@ function safeURL(raw: string): string | undefined {
 
 export function setupSpaceLinks(api: Request) {
   const panel = document.querySelector<HTMLElement>("#task-links")!;
+  const toggle = document.querySelector<HTMLButtonElement>("#task-links-toggle")!;
   const list = panel.querySelector<HTMLElement>("#space-links-list")!;
   const empty = panel.querySelector<HTMLElement>("#space-links-empty")!;
   const message = panel.querySelector<HTMLElement>("#space-links-message")!;
@@ -40,13 +42,21 @@ export function setupSpaceLinks(api: Request) {
   let selected: SpaceLink | undefined;
   let opener: HTMLElement | undefined;
 
-  function action(label: string, handler: (button: HTMLButtonElement) => void) {
+  function show(next: boolean, restoreFocus = false) {
+    const visible = next && Boolean(scope);
+    if (visible === !panel.hidden) return;
+    panel.hidden = !visible;
+    toggle.setAttribute("aria-expanded", String(visible));
+    if (visible) void load();
+    else if (restoreFocus) toggle.focus();
+  }
+  function action(label: string, icon: UIIcon, handler: (button: HTMLButtonElement) => void) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "button-quiet";
-    button.textContent = label;
+    button.className = "icon-button";
+    button.title = label;
     button.addEventListener("click", () => handler(button));
-    return button;
+    return withIcon(button, icon);
   }
   function render() {
     const catalog = scope?.catalog;
@@ -97,8 +107,8 @@ export function setupSpaceLinks(api: Request) {
       if (catalog?.canEdit) {
         const controls = document.createElement("div");
         controls.className = "space-link-actions";
-        const edit = action("Изменить", button => open("edit", link, button));
-        const remove = action("Удалить", button => open("delete", link, button));
+        const edit = action("Изменить", "pencil", button => open("edit", link, button));
+        const remove = action("Удалить", "trash", button => open("delete", link, button));
         edit.setAttribute("aria-label", "Изменить ссылку: " + link.name);
         remove.setAttribute("aria-label", "Удалить ссылку: " + link.name);
         edit.disabled = remove.disabled = Boolean(scope?.busy);
@@ -147,6 +157,14 @@ export function setupSpaceLinks(api: Request) {
     if (opener?.isConnected && !panel.hidden) opener.focus();
     opener = undefined;
   }
+  toggle.addEventListener("click", () => { if (!panel.hidden) { if (!dialog.open && !scope?.saving) show(false); } else show(true); });
+  document.addEventListener("click", event => {
+    if (panel.hidden || dialog.open || scope?.saving || !(event.target instanceof Element) || !event.target.isConnected) return;
+    if (!panel.contains(event.target) && !toggle.contains(event.target)) show(false);
+  });
+  panel.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !dialog.open) { event.stopPropagation(); show(false, true); }
+  });
   add.addEventListener("click", () => open("add", undefined, add));
   refresh.addEventListener("click", () => void load());
   url.addEventListener("input", () => url.setCustomValidity(""));
@@ -196,12 +214,13 @@ export function setupSpaceLinks(api: Request) {
       const route = id ? "/api/spaces/" + encodeURIComponent(id) + "/links" : undefined;
       if (scope?.route === route) return;
       close();
+      show(false);
       scope = route ? {route, busy: false} : undefined;
-      panel.hidden = !route;
+      toggle.hidden = !route;
       submit.disabled = cancel.disabled = false;
       message.textContent = "";
       render();
-      if (scope) void load();
     },
+    open: () => show(true),
   };
 }

@@ -1,3 +1,4 @@
+import { withIcon } from "../ui-icon.js";
 import {MessengerError} from "./api.js";
 import {channelName,personName,type Channel,type Person,type Session} from "./model.js";
 import {messageAvatar} from "./message-chrome.js";
@@ -21,7 +22,7 @@ export function setupDiscussions(options:Options){
  const nav=button("",()=>open(),"messenger-discussions-nav");nav.id="messenger-discussions-nav";nav.append(discussionIcon(),el("span","","Обсуждения"));nav.hidden=true;shortcuts.append(nav);
  const host=el("section","messenger-discussions-list"),header=el("header","messenger-discussions-list-header");host.hidden=true;host.id="messenger-discussions-list";host.setAttribute("aria-label","Обсуждения");
  const head=el("div","messenger-discussions-list-title");head.append(discussionIcon(),el("h2","","Обсуждения"));
- const refreshButton=button("↻",()=>void refresh(true),"header-icon-button messenger-discussions-refresh");refreshButton.setAttribute("aria-label","Обновить обсуждения");head.append(refreshButton);
+ const refreshButton=withIcon(button("",()=>void refresh(true),"header-icon-button messenger-discussions-refresh"), "refresh");refreshButton.setAttribute("aria-label","Обновить обсуждения");head.append(refreshButton);
  const tabs=el("div","messenger-discussions-tabs");tabs.setAttribute("role","group");tabs.setAttribute("aria-label","Фильтр обсуждений");
  const followed=button("Отслеживаемые обсуждения",()=>switchTab(false)),unread=button("Непрочитанное",()=>switchTab(true));tabs.append(followed,unread);header.append(head,tabs);
  const status=el("p","messenger-discussions-status");status.setAttribute("role","status");
@@ -45,14 +46,14 @@ export function setupDiscussions(options:Options){
   const author=row.authorId?people.get(row.authorId):undefined;
   const b=button("",()=>{if(!usable(row))return;selected=row;paintMode();paint();options.onOpen(row);},"messenger-discussion-preview");
   b.dataset.rootId=row.rootId;b.setAttribute("aria-current",String(selected?.rootId===row.rootId));if(row.unread)b.dataset.unread="true";
-  const avatar=row.rootDeleted?el("span","messenger-discussion-deleted-avatar","×"):messageAvatar(author,personName(author));
+  const avatar=row.rootDeleted?withIcon(el("span","messenger-discussion-deleted-avatar"),"trash"):messageAvatar(author,personName(author));
   const content=el("span","messenger-discussion-preview-content"),meta=el("span","messenger-discussion-preview-meta");const authorLabel=el("strong","",row.rootDeleted?"Исходное сообщение удалено":personName(author));authorLabel.title=authorLabel.textContent??"";const channel=el("small","messenger-discussion-channel",channelName(c!));channel.title=channel.textContent??"";meta.append(authorLabel,channel);
   const when=row.lastAt??row.rootAt;if(when){const time=el("time","",new Date(when).toLocaleString("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}));time.dateTime=when;time.title=new Date(when).toLocaleString("ru-RU");meta.append(time);}
   const excerpt=el("span","messenger-discussion-excerpt",row.rootDeleted?"Сообщение удалено":row.text||"Сообщение");const foot=el("span","messenger-discussion-preview-footer"),participants=el("span","messenger-thread-avatars");
   for(const id of row.participantIds??[]){const person=people.get(id);if(!person)continue;const avatar=messageAvatar(person,personName(person),"messenger-thread-avatar");avatar.title=personName(person);participants.append(avatar);}
   foot.append(participants,discussionIcon(),el("span","",discussionReplyCount(row.replyCount)));
   if(row.unread){const count=el("span","messenger-discussion-unread-count",row.unread>99?"99+":String(row.unread));count.setAttribute("aria-label","Непрочитанных ответов: "+row.unread);foot.append(count);}
-  content.append(meta,excerpt,foot);b.append(avatar,content);const wrapper=el("div","messenger-discussion-preview-wrapper");const remove=button("×",()=>void unfollow(row),"messenger-discussion-unfollow");remove.dataset.rootId=row.rootId;remove.dataset.discussionAction="unfollow";remove.title="Перестать отслеживать";remove.setAttribute("aria-label","Перестать отслеживать обсуждение");remove.disabled=mutations.has(row.rootId);wrapper.append(b,remove);return wrapper;
+  content.append(meta,excerpt,foot);b.append(avatar,content);const wrapper=el("div","messenger-discussion-preview-wrapper");const remove=withIcon(button("",()=>void unfollow(row),"messenger-discussion-unfollow"), "close");remove.dataset.rootId=row.rootId;remove.dataset.discussionAction="unfollow";remove.title="Перестать отслеживать";remove.setAttribute("aria-label","Перестать отслеживать обсуждение");remove.disabled=mutations.has(row.rootId);wrapper.append(b,remove);return wrapper;
  }
  async function unfollow(row:DiscussionRow){
   if(!usable(row)||mutations.has(row.rootId))return;
