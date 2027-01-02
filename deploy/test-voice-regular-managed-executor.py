@@ -106,7 +106,13 @@ class ManagedExecutor(unittest.TestCase):
         for pin in ({'workspace':72,'messenger':11},{'workspace':73,'messenger':13},{'workspace':74,'messenger':12},{'workspace':75,'messenger':13},{'workspace':74,'messenger':True},{'workspace':72,'messenger':10},{'workspace':72,'messenger':12},{'workspace':71,'messenger':9},{'workspace':72,'messenger':9},{'workspace':71,'messenger':10},{'workspace':73,'messenger':10}):
             with self.subTest(pin=pin):
                 raw=m.canonical(dict(self.old,schema=pin));enabled.write_bytes(raw);self.log.clear()
-                with self.assertRaisesRegex(m.Refusal,'numbered-schema-maintenance-required'):self.drain()
+                # A non-integer schema is rejected by the exact source gate
+                # before its mismatch predicate is reached. Both denial paths
+                # must preserve the marker and perform no host mutation.
+                if type(pin['messenger']) is not int:
+                    with self.assertRaisesRegex(ValueError,'invalid enabled schema pin'):self.drain()
+                else:
+                    with self.assertRaisesRegex(m.Refusal,'numbered-schema-maintenance-required'):self.drain()
                 self.assertEqual(m.markers(),['enabled']);self.assertEqual(m.smallfile(enabled,0o600),raw)
                 self.assertFalse(any(x in self.trace() for x in ('ledger','halt','recreate','docker','compose')))
     def test_exact_drain_and_new_voice_commit(self):
