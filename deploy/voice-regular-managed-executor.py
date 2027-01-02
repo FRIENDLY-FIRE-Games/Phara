@@ -161,7 +161,7 @@ def channel_info_setting():
     value=values[0] if values else 'false'
     if value=='true':
         need(not any(exists(n) for n in ('.schema-maintenance.transition','.schema-maintenance.recovery')),'channel-info-maintenance-off')
-        need(schema_gate().ordinary_pin()=={'workspace':72,'messenger':11},'channel-info-schema-pin')
+        need(schema_gate().ordinary_pin()=={'workspace':74,'messenger':13},'channel-info-schema-pin')
         ledger()
     return value
 
