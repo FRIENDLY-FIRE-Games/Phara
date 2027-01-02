@@ -41,6 +41,19 @@ func verifyNavigationPreferences(t *testing.T, ctx context.Context, db *pgxpool.
 		}
 		return p
 	}
+	conditional := func(actor int, tag string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:8080/api/auth/navigation", nil)
+		r.Header.Set("X-Phara-Personal-Page-Cache", "1")
+		r.Header.Set("If-None-Match", tag)
+		if actor >= 0 { r.AddCookie(&http.Cookie{Name:"phara_session",Value:tokens[actor]}) }
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w,r)
+		if w.Code!=status {t.Fatalf("conditional navigation: got %d want %d",w.Code,status)}
+		return w
+	}
+	initialTag:=conditional(1,"",200).Header().Get("ETag")
+	if initialTag==""||conditional(1,initialTag,304).Body.Len()!=0||conditional(2,initialTag,200).Header().Get("ETag")==initialTag||conditional(-1,initialTag,401).Header().Get("ETag")!="" {t.Fatal("navigation conditional ACL/account mismatch")}
 	req(-1, "GET", "/api/auth/navigation", "", 401)
 	req(-1, "PUT", "/api/auth/navigation/tabs", `{"visibleTabs":[]}`, 401)
 	if p := get(1); !reflect.DeepEqual(p.VisibleTabs, []string{"overview", "documents", "tasks"}) || len(p.RecentSpaces) != 0 {
@@ -117,9 +130,12 @@ func verifyNavigationPreferences(t *testing.T, ctx context.Context, db *pgxpool.
 	if p := get(0); !reflect.DeepEqual(p.RecentSpaces, []int64{10006, 10005, 10004, 10003, 10002}) {
 		t.Fatalf("recent limit: %+v", p)
 	}
+	spaceTag:=conditional(0,"",200).Header().Get("ETag")
+	if spaceTag==""||conditional(0,spaceTag,304).Body.Len()!=0 {t.Fatal("current recent spaces not conditionally reusable")}
 	if _, err := db.Exec(ctx, `DELETE FROM phara_spaces WHERE id=10006`); err != nil {
 		t.Fatal(err)
 	}
+	if conditional(0,spaceTag,200).Header().Get("ETag")==spaceTag {t.Fatal("deleted recent space retained old validator")}
 	if p := get(0); !reflect.DeepEqual(p.RecentSpaces, []int64{10005, 10004, 10003, 10002}) {
 		t.Fatalf("deleted space leaked: %+v", p)
 	}

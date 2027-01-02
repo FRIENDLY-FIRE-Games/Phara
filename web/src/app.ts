@@ -216,6 +216,23 @@ async function api<T>(route: string, body?: Record<string, unknown>, method = bo
   const publicRoute = sessionCheck || ["registration", "login", "totp", "activation", "activate", "register", "password-reset", "password-reset/complete", "password-policy", "totp-recovery/prepare", "totp-recovery/complete"].includes(route);
   const epoch = sessionEpoch;
   if (!publicRoute && !verifiedSession) throw new APIError(401,"auth",null);
+  // Dedicated zero-argument native selectors only. Badge summary and
+  // pagination stay on their ordinary routes; no arbitrary renderer body.
+  if(method==="GET"&&body===undefined&&!scopedPage&&verifiedSession&&confirmedAccount&&notificationServerScope){
+    const fixed=route==="navigation"?"/api/auth/navigation":route;
+    const native=(window as Window&{pharaPersonalPageCache?:{readNavigation:()=>Promise<unknown>;readInbox:()=>Promise<unknown>;readUnreadInbox:()=>Promise<unknown>}}).pharaPersonalPageCache;
+    const read=native&&(fixed==="/api/auth/navigation"?native.readNavigation:fixed==="/api/content-notifications"?native.readInbox:fixed==="/api/content-notifications?unread=1"?native.readUnreadInbox:undefined);
+    if(read){
+      const actor=confirmedAccount,server=notificationServerScope;let result:unknown;
+      try{result=await read();}catch{/* current ordinary route remains available */}
+      if(signal?.aborted)throw new DOMException("Request cancelled","AbortError");
+      if(!verifiedSession||epoch!==sessionEpoch||confirmedAccount!==actor||notificationServerScope!==server)throw new APIError(401,"auth",null);
+      if(result&&typeof result==="object"){
+        const value=result as {page?:unknown;route?:unknown;accountId?:unknown;serverScope?:unknown;source?:unknown};
+        if(value.route===fixed&&value.accountId===actor&&value.serverScope===server&&value.page&&typeof value.page==="object"&&(value.source==="live-304"||value.source==="live-200"))return value.page as T;
+      }
+    }
+  }
   if(method==="GET"&&body===undefined&&!scopedPage&&spaceView?.role&&notificationServerScope){
     const a=mountedAuthority(spaceView),server=notificationServerScope;
     if(a&&route===`/api/spaces/${a.space}/library/tree?kind=root`){

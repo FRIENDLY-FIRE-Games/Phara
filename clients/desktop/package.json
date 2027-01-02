@@ -79,6 +79,8 @@
       "messenger-member-list-cache-broker.cjs",
       "messenger-member-list-cache-native.cjs",
       "library-page-cache-broker.cjs",
+      "workspace-personal-page-cache-broker.cjs",
+      "workspace-personal-page-cache-native.cjs",
       "library-page-cache-native.cjs",
       "unread-badges.cjs",
       "voice-native.cjs",

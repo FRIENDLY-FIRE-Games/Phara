@@ -156,6 +156,20 @@ func TestDocumentPersonMentionsAPI(t *testing.T) {
 	if len(notes) != 1 || notes[0].Source != "document" || notes[0].DocumentID != manual.ID {
 		t.Fatalf("publication inbox %+v", notes)
 	}
+	conditionalInbox:=func(actor int,query,tag string,status int)*httptest.ResponseRecorder{
+		t.Helper()
+		r:=httptest.NewRequestWithContext(ctx,http.MethodGet,origin+"/api/content-notifications"+query,nil)
+		r.Header.Set("X-Phara-Personal-Page-Cache","1")
+		r.Header.Set("If-None-Match",tag)
+		if actor>0 {r.AddCookie(&http.Cookie{Name:"phara_session",Value:tokens[actor-1]})}
+		w:=httptest.NewRecorder();mux.ServeHTTP(w,r)
+		if w.Code!=status {t.Fatalf("conditional inbox actor %d: %d want %d",actor,w.Code,status)}
+		return w
+	}
+	inboxTag:=conditionalInbox(3,"","",200).Header().Get("ETag")
+	if inboxTag==""||conditionalInbox(3,"",inboxTag,304).Body.Len()!=0||conditionalInbox(4,"",inboxTag,200).Header().Get("ETag")==inboxTag||conditionalInbox(0,"",inboxTag,401).Header().Get("ETag")!="" {t.Fatal("conditional inbox identity mismatch")}
+	unreadTag:=conditionalInbox(3,"?unread=1",inboxTag,200).Header().Get("ETag")
+	if unreadTag==""||unreadTag==inboxTag||conditionalInbox(3,"?unread=1",unreadTag,304).Body.Len()!=0||conditionalInbox(3,"?summary=1",inboxTag,200).Header().Get("ETag")!="" {t.Fatal("unread filter and summary validator scope")}
 	n := notes[0]
 	request(4, "PUT", fmt.Sprintf("/api/content-notifications/document/%d/read", n.ID), "", 404)
 	result.People = nil
@@ -172,6 +186,7 @@ func TestDocumentPersonMentionsAPI(t *testing.T) {
 		t.Fatal("rename changed publication")
 	}
 	request(3, "PUT", "/api/content-notifications/read-all", "", 200)
+	if conditionalInbox(3,"",inboxTag,200).Header().Get("ETag")==inboxTag||conditionalInbox(3,"?unread=1",unreadTag,200).Header().Get("ETag")==unreadTag {t.Fatal("read mutation kept stale inbox validator")}
 	if inbox(3)[0].ReadAt == nil {
 		t.Fatal("mark all did not include documents")
 	}
@@ -224,9 +239,11 @@ func TestDocumentPersonMentionsAPI(t *testing.T) {
 	if len(inbox(3)) != 2 {
 		t.Fatal("coalesced checkpoint duplicated mention")
 	}
+	visibleTag:=conditionalInbox(3,"","",200).Header().Get("ETag")
 	if _, err = db.Exec(ctx, `DELETE FROM phara_team_members WHERE team_id=2 AND account_id=3`); err != nil {
 		t.Fatal(err)
 	}
+	if visibleTag==""||conditionalInbox(3,"",visibleTag,200).Header().Get("ETag")==visibleTag {t.Fatal("revoked visible item retained stale validator")}
 	if len(inbox(3)) != 0 {
 		t.Fatal("revoked membership still exposes notifications")
 	}

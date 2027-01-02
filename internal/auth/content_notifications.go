@@ -104,7 +104,7 @@ func (s *Service) listContentNotifications(w http.ResponseWriter, r *http.Reques
 		internalError(w, err)
 		return
 	}
-	respond(w, http.StatusOK, result)
+	respondAuthorizedPersonalPage(w, r, account.ID, result)
 }
 
 func (s *Service) markContentNotificationRead(w http.ResponseWriter, r *http.Request) {

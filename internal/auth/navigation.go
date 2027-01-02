@@ -63,7 +63,7 @@ func (s *Service) readNavigation(w http.ResponseWriter, r *http.Request) {
 	var ids []int64
 	err := s.db.QueryRow(ctx, `SELECT visible_tabs,recent_spaces FROM phara_navigation_preferences WHERE account_id=$1`, account.ID).Scan(&result.VisibleTabs, &ids)
 	if errors.Is(err, pgx.ErrNoRows) {
-		respond(w, http.StatusOK, result)
+		respondAuthorizedPersonalPage(w, r, account.ID, result)
 		return
 	}
 	if err != nil {
@@ -90,7 +90,7 @@ func (s *Service) readNavigation(w http.ResponseWriter, r *http.Request) {
 			result.RecentSpaces = []int64{}
 		}
 	}
-	respond(w, http.StatusOK, result)
+	respondAuthorizedPersonalPage(w, r, account.ID, result)
 }
 
 func (s *Service) setNavigationTabs(w http.ResponseWriter, r *http.Request) {
