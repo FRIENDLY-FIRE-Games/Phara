@@ -119,6 +119,19 @@ export class MessengerAPI {
     const current=()=>{if(!active())throw new DOMException("Aborted","AbortError");};
     const parse=(raw:string)=>{const list=JSON.parse(raw)?.channels,ids=new Set<string>();if(!Array.isArray(list)||list.length>1000)throw Error("messenger-channel-list");for(const c of list){if(!c||!UUID.test(c.id)||ids.has(c.id)||typeof c.member!=="boolean"||!validChannelAuthority(c))throw Error("messenger-channel-list");ids.add(c.id);}return list as Channel[];};
     try{
+      if(typeof window!=="undefined"){
+        const native=(window as Window&{pharaMessengerMemberListCache?:{read:()=>Promise<unknown>}}).pharaMessengerMemberListCache;
+        if(native&&typeof native.read==="function"){
+          let result:unknown;try{result=await native.read();}catch{/* ordinary authorized route remains available */}
+          current();
+          if(result&&typeof result==="object"){
+            const v=result as {accountId?:unknown;serverScope?:unknown;channels?:unknown;source?:unknown};
+            if(v.accountId===bound.accountId&&v.serverScope===bound.serverScope&&(v.source==="live-200"||v.source==="live-304")){
+              try{const list=parse(JSON.stringify({channels:v.channels}));if(list.every(c=>c.member)){current();return list;}}catch{/* malformed bridge result */}
+            }
+          }
+        }
+      }
       const r=await this.request(base+"/channels",{method:"GET",headers,credentials:"same-origin",cache:"no-store",redirect:"error",signal});current();
       const tag=r.headers.get("ETag");
       if(r.status===304){if(!cached||this.listMemory!==cached||tag!==cached.tag||r.headers.get("Cache-Control")!=="no-store")throw Error("invalid-channel-list-validator");const list=parse(cached.raw);current();return list;}

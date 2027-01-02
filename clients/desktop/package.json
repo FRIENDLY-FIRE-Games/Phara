@@ -75,6 +75,8 @@
       "task-page-cache-broker.cjs",
       "messenger-history-cache-broker.cjs",
       "messenger-history-cache-native.cjs",
+      "messenger-member-list-cache-broker.cjs",
+      "messenger-member-list-cache-native.cjs",
       "unread-badges.cjs",
       "voice-native.cjs",
       "voice-capture.cjs",
@@ -116,4 +118,3 @@
     "semver@>=7.0.0 <7.8.6": "7.8.6"
   }
 }
-
