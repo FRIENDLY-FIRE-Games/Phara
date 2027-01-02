@@ -1,0 +1,89 @@
+// Changes that wait for the server, sent in the order they were made.
+import { CalendarError, type CalendarSaved } from "./calendar-api.js";
+import type { CalendarRequest } from "./calendar-requests.js";
+
+type Kind = "items" | "blocks" | "categories" | "tasks";
+// `creates` is the temporary, negative ID of what this change adds.
+export type QueuedChange = { key: string; request: CalendarRequest; creates?: { kind: Kind; id: number } };
+export type QueueStore = {
+  read: () => Promise<QueuedChange[]>;
+  // Applies the edit to the latest queue, so that a change added meanwhile is kept.
+  update: (edit: (queue: QueuedChange[]) => QueuedChange[]) => Promise<void>;
+};
+export type QueueResult = { state: "sent" } | { state: "waiting" } | { state: "refused"; change: QueuedChange; status: number; code: string };
+
+function target(route: string) {
+  const [, , , kind, id] = route.split("?")[0].split("/");
+  return id === undefined ? undefined : { kind: kind as Kind, id: Number(id) };
+}
+
+function aims(change: QueuedChange, kind: Kind, id: number) {
+  const aim = target(change.request.route);
+  return aim?.kind === kind && aim.id === id;
+}
+
+function renamed(change: QueuedChange, kind: Kind, from: number, to: number): QueuedChange {
+  const { method, route, body } = change.request;
+  const field = kind === "categories" ? "categoryId" : kind === "tasks" ? "taskId" : undefined;
+  const values = body as Record<string, unknown> | undefined;
+  return {
+    ...change,
+    request: {
+      method,
+      route: aims(change, kind, from) ? route.replace(`/${kind}/${from}`, `/${kind}/${to}`) : route,
+      body: field && values?.[field] === from ? { ...values, [field]: to } : body,
+    },
+  };
+}
+
+function versioned(change: QueuedChange, version: number): QueuedChange {
+  const { method, route, body } = change.request;
+  if (method === "DELETE") {
+    const [path, query] = route.split("?");
+    const params = new URLSearchParams(query);
+    if (!params.has("version")) return change;
+    params.set("version", String(version));
+    return { ...change, request: { method, route: `${path}?${params}` } };
+  }
+  return body && "version" in body ? { ...change, request: { method, route, body: { ...body, version } } } : change;
+}
+
+function sent({ method, route, body }: CalendarRequest) {
+  const query = new URLSearchParams(route.split("?")[1]);
+  const values = body as { scope?: string; version?: number } | undefined;
+  return method === "DELETE" ? { scope: query.get("scope"), version: Number(query.get("version")) } : { scope: values?.scope, version: Number(values?.version) };
+}
+
+// The queue after the server has applied its first change.
+export function advanceQueue([done, ...rest]: QueuedChange[], saved: CalendarSaved): QueuedChange[] {
+  const created = done.creates;
+  const aim = target(done.request.route);
+  const kind = created?.kind ?? aim?.kind;
+  if (!kind) return rest;
+  const { scope, version } = sent(done.request);
+  // Ending a series before an occurrence raises its version by one, which the answer does not carry.
+  const ended = aim && scope === "following" && (done.request.method === "DELETE" || saved.id !== aim.id) ? aim.id : undefined;
+  return rest.map(change => {
+    const next = created ? renamed(change, kind, created.id, saved.id) : change;
+    if (ended !== undefined && aims(next, "items", ended)) return versioned(next, version + 1);
+    // A detached occurrence has its own ID, which says nothing about the version of its series.
+    return (created || aim?.id === saved.id) && aims(next, kind, saved.id) ? versioned(next, saved.version) : next;
+  });
+}
+
+// Only one call may run at a time for the same store.
+export async function sendQueue(store: QueueStore, send: (request: CalendarRequest, key: string) => Promise<CalendarSaved>): Promise<QueueResult> {
+  for (;;) {
+    const [change] = await store.read();
+    if (!change) return { state: "sent" };
+    let saved: CalendarSaved;
+    try {
+      saved = await send(change.request, change.key);
+    } catch (error) {
+      // A lost answer or a failing server keeps the change and its key for the next attempt.
+      if (!(error instanceof CalendarError) || error.status === 401 || error.status === 429 || error.status >= 500) return { state: "waiting" };
+      return { state: "refused", change, status: error.status, code: error.message };
+    }
+    await store.update(queue => queue[0]?.key === change.key ? advanceQueue(queue, saved) : queue);
+  }
+}
