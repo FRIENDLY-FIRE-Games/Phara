@@ -15,7 +15,7 @@ test('reject Android mode1, missing exact package job, build/deploy confusion, c
 
 test('registered Windows package pin is exact attempt2 and cannot supply missing backend compatibility',()=>{
  const f=fixture(),pin=W.REVIEW_PIN;
- assert.deepEqual(pin,{"attempt":2,"branch":"review/next-wave-discussion-layout-presence-20270102","event":"pull_request","reviewed":"0779f6cdc989aa1adc47e248bb42d74ded4ade96c59380b70c9a85dd227460af","run":53248029163,"tree":"78e165e426f0b332926c9d808db362b0b0f1ccbfd2d681c2e474e0231dc7e0cb"});
+ assert.deepEqual(pin,{"attempt":2,"branch":"review/cache-cohort-board-thread-93e81","event":"pull_request","reviewed":"8cc8e50fb5da1fafa3706cecf4ff2d27ac262be4cefcbf14c24c987a282c3044","run":53273565271,"tree":"8da8193b8d901a659e5f62f541778f182e3123b1ea29ef8fc11f27ea7b34905a"});
  assert.equal(Object.isFrozen(pin),true);
  const run={...f.native,id:pin.run,run_attempt:pin.attempt,head_sha:pin.reviewed,head_branch:pin.branch,event:pin.event};
  const job={...f.nativeJobs[0],run_id:pin.run,head_sha:pin.reviewed};
@@ -38,10 +38,10 @@ test('current backend review installs lock-pinned Electron before exact executab
  assert.ok(!W.PACKAGE_PATHS.some(p=>workflow===p||workflow.startsWith(p+'/')));assert.ok(text.includes('PASS actual official successor 74/13 backend, grouped authorized cache APIs, restart, delta and revoke'));
 });
 test('registered Windows current backend compatibility preserves the exact independent reviewed package and deploy',()=>{
- const p=W.COMPATIBILITY_PIN;assert.deepEqual(p,{"attempt":1,"branch":"dev-check/native-windows-bundled-current-server-successor","head":"10703de5106a84b2a1004837fc243eda3b982c9a1e1e68175b9f677904c7871d","mode":"1","path":".github/workflows/native-windows-bundled-current-server-successor.yml","platform":"windows","reviewed":"0779f6cdc989aa1adc47e248bb42d74ded4ade96c59380b70c9a85dd227460af","run":53261629065,"server":"a4313ce1efc8db8183962b00b9167ea1714288ef22536284f0edc28521fc4cd4","tree":"7b0534cfaf5adb164dcb56f4a5d374ab5dc906fef7d45b8afcec9e1e8a7b93ff"});assert.equal(Object.isFrozen(p),true);assert.equal(p.server,W.SERVER.source);assert.equal(p.reviewed,W.REVIEW_PIN.reviewed);
+ const p=W.COMPATIBILITY_PIN;assert.deepEqual(p,{"attempt":1,"branch":"dev-check/native-windows-bundled-board-d989","head":"b2c36172a14ed5cfaf9ede61bf2102baec0100c238a0e220f71ecbcb97aca9b3","mode":"1","path":".github/workflows/native-windows-bundled-current-server-successor.yml","platform":"windows","reviewed":"8cc8e50fb5da1fafa3706cecf4ff2d27ac262be4cefcbf14c24c987a282c3044","run":53276700684,"server":"d989e0e113542c5d21bbdda0e2f3a493c2dbea39a7c3e96c28eef56921b1274d","tree":"bf28d5789612b352a9c00d9ca61afa2d63047280aa2994f465b850ec8265b541"});assert.equal(Object.isFrozen(p),true);assert.equal(p.server,W.SERVER.source);assert.equal(p.reviewed,W.REVIEW_PIN.reviewed);
  const f=fixture(),run={...f.compatibility,id:p.run,run_attempt:p.attempt,head_sha:p.head,head_branch:p.branch,path:p.path},job={...f.compatJobs[0],run_id:p.run,head_sha:p.head};
  let attempts=[];const io={tree:sha=>sha===p.head?p.tree:null,ancestor:(a,b)=>[p.server,p.reviewed].includes(a)&&b===p.head,exactInputsMatch:(a,b,paths)=>a===p.reviewed&&b===p.head&&paths===W.PACKAGE_PATHS,run:id=>id===p.run?run:null,jobs:(id,attempt)=>{assert.equal(id,p.run);attempts.push(attempt);return {total_count:1,jobs:[job]};}};
- assert.equal(W.compatibility(f.i,io),p.run);assert.deepEqual(attempts,[p.attempt]);run.run_attempt=2;assert.throws(()=>W.compatibility(f.i,io),/compatibility proof absent/);run.run_attempt=1;job.steps[1].conclusion='skipped';assert.throws(()=>W.compatibility(f.i,io),/compatibility proof absent/);
+ assert.equal(W.compatibility(f.i,io),p.run);assert.deepEqual(attempts,[p.attempt]);run.run_attempt=p.attempt+1;assert.throws(()=>W.compatibility(f.i,io),/compatibility proof absent/);run.run_attempt=p.attempt;job.steps[1].conclusion='skipped';assert.throws(()=>W.compatibility(f.i,io),/compatibility proof absent/);
 });
 
 test('future Windows discussion backend receipt is additive, refuses the old deployed server, and never changes reviewed package inputs',()=>{
