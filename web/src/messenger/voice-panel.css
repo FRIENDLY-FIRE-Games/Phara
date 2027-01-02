@@ -12,7 +12,7 @@
 .messenger-voice-tile { display:grid; gap:.35rem; padding:.55rem; background:var(--raised); border-radius:var(--radius-m); min-width:0; }
 .messenger-voice-tile.is-speaking { outline:2px solid var(--accent); }
 .messenger-voice-tile-media { display:grid; place-items:center; min-height:7rem; overflow:hidden; border-radius:var(--radius-s); position:relative; background:var(--surface); }
-.messenger-voice-avatar { display:grid; place-items:center; width:3.75rem; height:3.75rem; border-radius:50%; background:var(--hover); color:var(--ink);font-size:1.75rem;font-weight:600; }
+.messenger-voice-avatar { display:grid; place-items:center; width:3.75rem; height:3.75rem; border-radius:var(--radius-avatar); background:var(--hover); color:var(--ink);font-size:1.75rem;font-weight:600; }
 .messenger-voice-tile-media:has(video) .messenger-voice-avatar { display:none; }
 .messenger-voice-video { width:100%; max-height:18rem; object-fit:contain; background:#141519; }
 .messenger-voice-tile-name { display:flex; align-items:center; gap:.4rem; min-height:2rem; }
@@ -83,7 +83,7 @@
 .messenger-voice-preview-people li{display:flex;align-items:center;gap:.6rem;min-width:0;padding:.4rem .6rem;border-radius:var(--radius-m);background:var(--field);text-align:left;}
 .messenger-voice-preview-people strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .messenger-voice-preview-people small{margin-inline-start:auto;color:var(--muted);font-size:.77rem;}
-.messenger-voice-preview-avatar{display:grid;place-items:center;flex:none;width:2rem;height:2rem;background:var(--hover);color:var(--ink);border-radius:50%;font-weight:600;overflow:hidden;}
+.messenger-voice-preview-avatar{display:grid;place-items:center;flex:none;width:2rem;height:2rem;background:var(--hover);color:var(--ink);border-radius:var(--radius-avatar);font-weight:600;overflow:hidden;}
 .messenger-voice-preview-avatar img{width:100%;height:100%;object-fit:cover;}
 .messenger-voice-preview-actions{display:flex;gap:.45rem;align-items:center;justify-content:center;flex-wrap:wrap;}
 .messenger-voice-preview-actions .messenger-voice-join{min-width:11rem;min-height:2.7rem;padding:.55rem 1rem;font-weight:600;}

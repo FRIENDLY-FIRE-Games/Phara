@@ -30,8 +30,8 @@
 
 .messenger-row-icon{display:inline-grid;place-items:center;flex:0 0 1.4rem;max-width:1.4rem;font-size:1.12rem;line-height:1;}
 .messenger-row-icon img{width:1.23rem;height:1.23rem;object-fit:contain;}
-.messenger-row-icon.messenger-avatar{background:var(--raised);border-radius:50%;width:1.5rem;height:1.5rem;font-size:.8rem;font-weight:600;color:var(--ink);}
-.messenger-avatar img{border-radius:50%;width:100%;height:100%;object-fit:cover;}
+.messenger-row-icon.messenger-avatar{background:var(--raised);border-radius:var(--radius-avatar);width:1.5rem;height:1.5rem;font-size:.8rem;font-weight:600;color:var(--ink);}
+.messenger-avatar img{border-radius:var(--radius-avatar);width:100%;height:100%;object-fit:cover;}
 button.messenger-quiet{border:0;background:transparent;color:inherit;min-width:1.8rem;min-height:2rem;padding:.15rem .3rem;border-radius:var(--radius-s);}
 button.messenger-quiet:hover{background:var(--raised);}
 /* With a mouse the row menu takes the counter's place on hover; on touch both stay visible. */
@@ -131,7 +131,7 @@ button.messenger-participant-row:is(:hover,:focus-visible){background:var(--rais
 .messenger-message-day::before,.messenger-message-day::after{content:"";flex:1;height:1px;background:var(--edge);}
 .messenger-message-line{display:flex;align-items:flex-start;gap:.62rem;min-width:0;padding:.2rem .25rem;border-radius:var(--radius-s);}
 .messenger-message-line:hover{background:color-mix(in srgb,var(--raised) 45%,transparent);}
-.messenger-message-avatar{display:grid;place-items:center;flex:0 0 2rem;width:2rem;height:2rem;margin-top:.18rem;border-radius:50%;background:var(--raised);font-size:.86rem;font-weight:600;color:var(--ink);}
+.messenger-message-avatar{display:grid;place-items:center;flex:0 0 2rem;width:2rem;height:2rem;margin-top:.18rem;border-radius:var(--radius-avatar);background:var(--raised);font-size:.86rem;font-weight:600;color:var(--ink);}
 .messenger-avatar-placeholder{visibility:hidden;}
 .messenger-message-content{min-width:0;flex:1;position:relative;}
 .messenger-message-meta{display:flex;align-items:baseline;gap:.48rem;flex-wrap:wrap;font-size:.81rem;min-height:1.25rem;color:var(--muted);}
@@ -484,3 +484,4 @@ button.messenger-attachment:disabled{opacity:.55;}
 .messenger-mention-rows{display:grid;gap:.3rem;max-height:min(65vh,36rem);overflow:auto;}
 .messenger-mention-rows .messenger-discussion-preview{text-align:start;width:100%;}
 .messenger-mention-rows time{font-size:.78rem;}
+:root[data-message-width="readable"] :is(.messenger-message-row, .messenger-message-group-header) { max-width: 54rem; }

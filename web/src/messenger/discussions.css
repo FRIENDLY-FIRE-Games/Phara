@@ -28,7 +28,7 @@
 .messenger-discussion-preview-footer{display:flex;align-items:center;gap:.28rem;color:var(--muted);font-size:.76rem;}
 .messenger-discussion-preview-footer>svg{width:.9rem;height:.9rem;}
 .messenger-discussion-unread-count{margin-inline-start:auto;border-radius:1rem;background:var(--accent);color:var(--action-ink);padding:.08rem .4rem;font-weight:600;font-variant-numeric:tabular-nums;}
-.messenger-discussion-deleted-avatar{display:grid;place-items:center;width:2rem;height:2rem;border-radius:50%;background:var(--raised);color:var(--muted);font-size:1rem;flex:none;}
+.messenger-discussion-deleted-avatar{display:grid;place-items:center;width:2rem;height:2rem;border-radius:var(--radius-avatar);background:var(--raised);color:var(--muted);font-size:1rem;flex:none;}
 .messenger-discussions-more{width:100%;margin-block-start:.45rem;font-size:.82rem;}
 .messenger-discussions-detail-empty{display:grid;align-content:center;justify-items:center;text-align:center;gap:.5rem;flex:1;min-width:0;padding:1.25rem;}
 .messenger-discussions-detail-empty svg{width:3rem;height:3rem;color:var(--muted);}

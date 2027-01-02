@@ -206,7 +206,7 @@
           <div id="app-feedback"></div>
           <div id="account-main" class="app-main" tabindex="-1">
             <section id="service-launcher" aria-labelledby="service-launcher-title" hidden>
-              <div class="service-launcher-content"><h1 id="service-launcher-title">Приложения</h1><div id="service-tiles" class="service-tiles"></div><form id="native-workspace-link" hidden><label>Открыть ссылку Phara<input name="link" type="url" placeholder="https://…" required maxlength="2048" autocomplete="off" spellcheck="false"></label><button type="submit">Открыть</button><p role="status" class="form-note"></p></form></div>
+              <div class="service-launcher-content"><div class="wordmark service-launcher-brand" role="img" aria-label="Phara"><span class="brand-mark" aria-hidden="true"></span>hara</div><h1 id="service-launcher-title">Приложения</h1><div id="service-tiles" class="service-tiles"></div><form id="native-workspace-link" hidden><label>Открыть ссылку Phara<input name="link" type="url" placeholder="https://…" required maxlength="2048" autocomplete="off" spellcheck="false"></label><button type="submit">Открыть</button><p role="status" class="form-note"></p></form></div>
             </section>
             <section id="spaces-directory" class="standalone-view" hidden>
               <div class="view-heading">
@@ -858,68 +858,70 @@
                   <div class="console-content" aria-label="Параметры сервиса">
                     <section class="console-panel" id="console-overview" data-console-panel="overview" aria-labelledby="console-overview-title" hidden>
                       <div class="section-heading"><h1 id="console-overview-title">Обзор</h1><button id="console-overview-refresh" class="button-quiet" type="button" aria-label="Обновить агрегаты и состояние сервисов" title="Обновить агрегаты и состояние сервисов"><svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
-                      <h2>Текущие данные</h2>
-                      <dl class="console-metrics" aria-label="Сводка текущих данных">
-                        <div hidden data-console-metric="spaces"><dt>Пространства</dt><dd></dd></div>
-                        <div hidden data-console-metric="teams"><dt>Команды</dt><dd></dd></div>
-                        <div hidden data-console-metric="domains"><dt>Домены регистрации в настройках</dt><dd></dd></div>
-                        <div hidden data-console-metric="rememberDays"><dt>Запоминание входа, дней</dt><dd></dd></div>
-                      </dl>
-                      <h2>Объём данных сервера</h2>
-                      <dl class="console-metrics" aria-label="Агрегированные данные сервера">
-                        <div hidden data-console-aggregate="accounts"><dt>Учётные записи пользователей</dt><dd></dd></div>
-                        <div hidden data-console-aggregate="activeAccounts"><dt>Активированные учётные записи</dt><dd></dd></div>
-                        <div hidden data-console-aggregate="tasks"><dt>Сохранённые задачи, включая архив</dt><dd></dd></div>
-                        <div hidden data-console-aggregate="documents"><dt>Сохранённые документы</dt><dd></dd></div>
-                        <div hidden data-console-aggregate="attachmentBytes"><dt>Учтённые вложения, байт</dt><dd></dd></div>
-                      </dl>
-                      <p id="console-aggregate-status" class="muted" role="status"></p>
-                      <section id="console-task-history" hidden aria-labelledby="console-task-history-title">
-                        <h2 id="console-task-history-title">Сохранённые задачи, созданные за период</h2>
-                        <p class="muted">Учитываются только задачи, которые существуют сейчас.</p>
-                        <dl class="console-history-chart">
-                          <div data-console-history="days7"><dt>7 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
-                          <div data-console-history="days30"><dt>30 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
-                          <div data-console-history="days90"><dt>90 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
-                        </dl>
-                      </section>
-                      <p id="console-history-status" class="muted" role="status"></p>
-                      <section id="console-account-history" hidden aria-labelledby="console-account-history-title">
-                        <h2 id="console-account-history-title">Текущие активированные учётные записи по дате активации</h2>
-                        <p class="muted">Только активированные сейчас учётные записи пользователей, без служебных записей. Это не онлайн-активность и не история входов.</p>
-                        <dl class="console-history-chart">
-                          <div data-console-history="days7"><dt>7 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
-                          <div data-console-history="days30"><dt>30 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
-                          <div data-console-history="days90"><dt>90 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
-                        </dl>
-                      </section>
-                      <p id="console-account-history-status" class="muted" role="status"></p>
-                      <section id="console-document-history" hidden aria-labelledby="console-document-history-title">
-                        <h2 id="console-document-history-title">Первые публикации сохранённых документов</h2>
-                        <p class="muted">Только существующие опубликованные документы, по дате первой публикации; без черновиков, последующих редакций и удалённых документов.</p>
-                        <dl class="console-history-chart">
-                          <div data-console-history="days7"><dt>7 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
-                          <div data-console-history="days30"><dt>30 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
-                          <div data-console-history="days90"><dt>90 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
-                        </dl>
-                      </section>
-                      <p id="console-document-history-status" class="muted" role="status"></p>
-                      <h2>Мессенджер</h2>
-                      <p class="muted">Агрегаты отдельного сервиса. Без текстов сообщений, названий каналов и данных участников. Удалённые сообщения не учитываются.</p>
-                      <dl class="console-metrics" aria-label="Агрегаты мессенджера">
-                        <div hidden data-messenger-overview="channels"><dt>Неархивированные каналы, всего</dt><dd></dd></div>
-                        <div hidden data-messenger-overview="messages"><dt>Сохранённые сообщения, всего</dt><dd></dd></div>
-                        <div hidden data-messenger-overview="days7"><dt>Из них за 7 дней</dt><dd></dd></div>
-                        <div hidden data-messenger-overview="days30"><dt>Из них за 30 дней</dt><dd></dd></div>
-                        <div hidden data-messenger-overview="days90"><dt>Из них за 90 дней</dt><dd></dd></div>
-                      </dl>
-                      <p id="console-messenger-overview-status" class="muted" role="status"></p>
                       <h2>Доступность сервисов</h2>
                       <dl class="console-service-status" aria-label="Доступность сервисов по реестру">
                         <div hidden data-console-service="workspace"><dt>Пространство команды</dt><dd></dd></div>
                         <div hidden data-console-service="messenger"><dt>Мессенджер</dt><dd></dd></div>
                       </dl>
                       <p id="console-overview-status" class="muted" role="status"></p>
+                      <h2>Настройки сервера</h2>
+                      <dl class="console-metrics" aria-label="Сводка текущих данных">
+                        <div hidden data-console-metric="spaces"><dt>Пространства</dt><dd></dd></div>
+                        <div hidden data-console-metric="teams"><dt>Команды</dt><dd></dd></div>
+                        <div hidden data-console-metric="domains"><dt>Домены регистрации</dt><dd></dd></div>
+                        <div hidden data-console-metric="rememberDays"><dt>Запоминание входа, дней</dt><dd></dd></div>
+                      </dl>
+                      <h2>Данные</h2>
+                      <dl class="console-metrics" aria-label="Агрегированные данные сервера">
+                        <div hidden data-console-aggregate="accounts"><dt>Пользователи</dt><dd></dd></div>
+                        <div hidden data-console-aggregate="activeAccounts"><dt>Активированы</dt><dd></dd></div>
+                        <div hidden data-console-aggregate="tasks"><dt>Задачи с архивом</dt><dd></dd></div>
+                        <div hidden data-console-aggregate="documents"><dt>Документы</dt><dd></dd></div>
+                        <div hidden data-console-aggregate="attachmentBytes"><dt>Вложения, байт</dt><dd></dd></div>
+                      </dl>
+                      <p id="console-aggregate-status" class="muted" role="status"></p>
+                      <div class="console-cards">
+                      <section id="console-task-history" hidden aria-labelledby="console-task-history-title">
+                        <h2 id="console-task-history-title">Новые задачи</h2>
+                        <p class="muted">Без удалённых задач.</p>
+                        <dl class="console-history-chart">
+                          <div data-console-history="days7"><dt>7 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days30"><dt>30 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days90"><dt>90 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                        </dl>
+                      </section>
+                      <section id="console-account-history" hidden aria-labelledby="console-account-history-title">
+                        <h2 id="console-account-history-title">Активации пользователей</h2>
+                        <p class="muted">Без служебных записей. Это не число входов.</p>
+                        <dl class="console-history-chart">
+                          <div data-console-history="days7"><dt>7 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days30"><dt>30 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days90"><dt>90 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                        </dl>
+                      </section>
+                      <section id="console-document-history" hidden aria-labelledby="console-document-history-title">
+                        <h2 id="console-document-history-title">Опубликованные документы</h2>
+                        <p class="muted">По первой публикации, без черновиков и удалённых.</p>
+                        <dl class="console-history-chart">
+                          <div data-console-history="days7"><dt>7 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days30"><dt>30 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                          <div data-console-history="days90"><dt>90 дней</dt><dd><span aria-hidden="true" class="console-history-bar"></span><strong></strong></dd></div>
+                        </dl>
+                      </section>
+                      </div>
+                      <p id="console-history-status" class="muted" role="status"></p>
+                      <p id="console-account-history-status" class="muted" role="status"></p>
+                      <p id="console-document-history-status" class="muted" role="status"></p>
+                      <h2>Мессенджер</h2>
+                      <p class="muted">Удалённые сообщения не учитываются.</p>
+                      <dl class="console-metrics" aria-label="Агрегаты мессенджера">
+                        <div hidden data-messenger-overview="channels"><dt>Активные каналы</dt><dd></dd></div>
+                        <div hidden data-messenger-overview="messages"><dt>Сообщения</dt><dd></dd></div>
+                        <div hidden data-messenger-overview="days7"><dt>За 7 дней</dt><dd></dd></div>
+                        <div hidden data-messenger-overview="days30"><dt>За 30 дней</dt><dd></dd></div>
+                        <div hidden data-messenger-overview="days90"><dt>За 90 дней</dt><dd></dd></div>
+                      </dl>
+                      <p id="console-messenger-overview-status" class="muted" role="status"></p>
                     </section>
                     <section class="surface console-panel" id="console-sessions" data-console-panel="sessions" aria-labelledby="console-sessions-title" hidden>
                       <h1 id="console-sessions-title">Вход и сеансы</h1>
@@ -971,13 +973,13 @@
                   </details>
                     </section>
                     <section class="console-panel" id="console-diagnostics" data-console-panel="diagnostics" aria-labelledby="console-diagnostics-title" hidden>
-                      <h1 id="console-diagnostics-title">Диагностика сервера</h1>
+                      <h1 id="console-diagnostics-title">Диагностика</h1>
                       <details class="console-data-details" id="admin-diagnostics">
                         <summary>Состояние экземпляра API</summary>
                       </details>
                     </section>
                     <section class="surface console-panel" id="console-audit" data-console-panel="audit" aria-labelledby="console-audit-title" hidden>
-                      <h1 id="console-audit-title">Журнал аудита сервера</h1>
+                      <h1 id="console-audit-title">Журнал аудита</h1>
                   <details class="console-data-details" id="server-audit">
                     <summary>Журнал аудита сервера</summary>
                   </details>

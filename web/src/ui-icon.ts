@@ -1,6 +1,6 @@
 // Line icons are CSS masks from design.css and inherit the text color.
 export type UIIcon = "plus" | "refresh" | "close" | "gear" | "more" | "swap" | "expand-all" | "collapse-all" | "file" | "send"
-  | "today" | "tray" | "mic-off" | "sound-off" | "pencil" | "trash" | "back" | "forward" | "up" | "down"
+  | "today" | "tray" | "mic-off" | "sound-off" | "undo" | "pencil" | "trash" | "back" | "forward" | "up" | "down"
   | "chevron-left" | "chevron-right" | "chevron-down" | "list" | "board" | "timeline" | "links" | "task-filter"
   | "calendar" | "history" | "comment" | "unlink" | "eye" | "user" | "users" | "lock" | "key" | "download" | "upload"
   | "archive" | "folder" | "copy" | "check" | "palette" | "keyboard" | "globe" | "shield" | "pulse" | "mic"

@@ -22,7 +22,7 @@ export function setupConsoleNavigation(surface:HTMLElement,loadRegistry:()=>Prom
  function select(value:ConsoleSection,focus=false){
   if(!authorized||!opened||!tabs.some(tab=>tab.dataset.consoleSection===value))return;
   if(section==="audit"&&value!=="audit")leaveAudit();section=value;clearHighlight();clearSearch();if(key)try{localStorage.setItem(key,section);}catch{}
-  for(const tab of tabs){if(tab.dataset.consoleSection===section){tab.setAttribute("aria-current","page");const group=tab.closest<HTMLDetailsElement>(".console-nav-group");if(group)group.open=true;}else tab.removeAttribute("aria-current");}
+  for(const tab of tabs){if(tab.dataset.consoleSection===section){tab.setAttribute("aria-current","page");const group=tab.closest<HTMLDetailsElement>(".console-nav-group");if(group)group.open=true;tab.scrollIntoView({block:"nearest",inline:"nearest"});}else tab.removeAttribute("aria-current");}
   let active:HTMLElement|undefined;
   for(const panel of panels){const visible=panel.dataset.consolePanel===section;panel.hidden=!visible;if(visible)active=panel;for(const details of panel.querySelectorAll<HTMLDetailsElement>(".console-data-details"))details.open=visible;}
   if(section==="overview")void refreshOverview();else {request++;refresh.disabled=false;paintMessenger();}
@@ -77,5 +77,5 @@ export function setupConsoleNavigation(surface:HTMLElement,loadRegistry:()=>Prom
  function metric(name:ConsoleMetric,value:unknown){if(!authorized)return;const row=metrics.find(item=>item.dataset.consoleMetric===name);if(!row)return;const valid=consoleMetric(name,value);row.hidden=valid===undefined;row.querySelector("dd")!.textContent=valid===undefined?"":String(valid);}
  function close(){if(section==="audit")leaveAudit();opened=false;request++;refresh.disabled=false;paintMessenger();clearSearch();clearHighlight();for(const panel of panels){panel.hidden=true;for(const details of panel.querySelectorAll<HTMLDetailsElement>(".console-data-details"))details.open=false;}}
  function clear(){close();authorized=false;key=undefined;section="overview";for(const row of metrics){row.hidden=true;row.querySelector("dd")!.textContent="";}paintServices(undefined);paintAggregate();status.textContent="";for(const tab of tabs)tab.removeAttribute("aria-current");}
- return {showAccount(isAdmin:boolean,accountId?:number){clear();key=consolePreferenceKey(accountId);authorized=isAdmin&&!!key;if(!authorized)return;try{section=consoleSection(localStorage.getItem(key!));}catch{}for(const group of groups)group.open=!matchMedia("(max-width:720px)").matches;},open(){if(!authorized)return;opened=true;select(section);},close,clear,metric};
+ return {showAccount(isAdmin:boolean,accountId?:number){clear();key=consolePreferenceKey(accountId);authorized=isAdmin&&!!key;if(!authorized)return;try{section=consoleSection(localStorage.getItem(key!));}catch{}for(const group of groups)group.open=true;},open(){if(!authorized)return;opened=true;select(section);},close,clear,metric};
 }
