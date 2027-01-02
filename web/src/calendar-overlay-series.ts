@@ -18,12 +18,12 @@ export const scheduleOf = ({ startDate, endDate, startsAt, endsAt, timeZone }: B
 const fieldsOf = (body: Body) => ({ categoryId: body.categoryId, title: body.title, note: body.note, priority: body.priority, ...scheduleOf(body), rule: body.rule as Rule | undefined });
 
 // The date that a schedule starts on in its own zone.
-function anchorDay({ startDate, startsAt, timeZone }: Schedule) {
+export function anchorDay({ startDate, startsAt, timeZone }: Schedule) {
   if (startDate) return dayNumber(startDate);
   if (startsAt && timeZone) return Math.floor(wallClock(Date.parse(startsAt), timeZone) / 86_400_000);
 }
 
-function movedBy(schedule: Schedule, days: number): Schedule {
+export function movedBy(schedule: Schedule, days: number): Schedule {
   const day = anchorDay(schedule);
   return (day !== undefined && scheduleAt(schedule, day + days)) || schedule;
 }

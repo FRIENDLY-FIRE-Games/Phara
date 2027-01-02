@@ -91,14 +91,17 @@ export function calendarDialog(label: string, send: CalendarSend, changed: () =>
   return { form, status, save, run, show };
 }
 
-// Resolves to nothing when the change is cancelled.
-export function askCalendarScope() {
+export const askCalendarScope = () => askCalendar("Повторяющаяся задача", "Что изменить?",
+  [["this", "Только это"], ["following", "Это и следующие"], ["all", "Все"], ["", "Отмена"]]) as Promise<CalendarScope | undefined>;
+
+// Resolves to nothing when the dialog is dismissed or the chosen value is empty.
+export function askCalendar(label: string, text: string, choices: [string, string][]) {
   const dialog = element("dialog", "form-dialog calendar-editor");
-  dialog.setAttribute("aria-label", "Повторяющаяся задача");
+  dialog.setAttribute("aria-label", label);
   const form = element("form", "calendar-form");
   form.method = "dialog";
-  form.append(element("p", "", "Что изменить?"));
-  for (const [value, name] of [["this", "Только это"], ["following", "Это и следующие"], ["all", "Все"], ["", "Отмена"]]) {
+  form.append(element("p", "", text));
+  for (const [value, name] of choices) {
     const choice = button(name, "submit");
     choice.value = value;
     form.append(choice);
@@ -106,8 +109,8 @@ export function askCalendarScope() {
   dialog.append(form);
   document.body.append(dialog);
   dialog.showModal();
-  return new Promise<CalendarScope | undefined>(resolve => dialog.addEventListener("close", () => {
+  return new Promise<string | undefined>(resolve => dialog.addEventListener("close", () => {
     dialog.remove();
-    resolve(dialog.returnValue as CalendarScope || undefined);
+    resolve(dialog.returnValue || undefined);
   }));
 }

@@ -4,12 +4,13 @@ import { CalendarError, createCalendarApi, type CalendarCategories, type Calenda
 import { coveringAnswer, createCalendarCache, type CalendarAnswer, type CalendarHost } from "./calendar-cache.js";
 import { queuedChange, withoutChange } from "./calendar-enqueue.js";
 import { overlayCategories, overlayRange } from "./calendar-overlay.js";
-import { sendQueue, type QueuedChange, type QueueResult } from "./calendar-queue.js";
+import { isOutdated, outdate, sendQueue, type QueuedChange, type QueueResult } from "./calendar-queue.js";
 import type { CalendarRequest } from "./calendar-requests.js";
 
 export type CalendarRefusal = Extract<QueueResult, { state: "refused" }>;
 // A request replaces the refused change, null discards it, and nothing keeps it for later.
-export type CalendarSettle = (refusal: CalendarRefusal) => Promise<CalendarRequest | null | undefined>;
+export type CalendarServer = Pick<ReturnType<typeof createCalendarApi>, "range" | "categories">;
+export type CalendarSettle = (refusal: CalendarRefusal, server: CalendarServer) => Promise<CalendarRequest | null | undefined>;
 type Cache = ReturnType<typeof createCalendarCache>;
 
 const CATEGORIES = "/api/calendar/categories";
@@ -23,6 +24,8 @@ export function createCalendarSync(session: CalendarSession, host?: CalendarHost
   let sending: Promise<unknown> = Promise.resolve();
   // Changes whose caller still waits for the answer, with the refusal of each.
   const waiting = new Map<string, CalendarRefusal | undefined>();
+  // Refused changes that the user left for later are not asked about again until a retry.
+  const later = new Set<string>();
   const overlays = new WeakMap<object, { queue: string; result: unknown }>();
 
   function store(): Promise<Cache | undefined> {
@@ -48,13 +51,17 @@ export function createCalendarSync(session: CalendarSession, host?: CalendarHost
       for (;;) {
         const result = await sendQueue(cache.queue, send);
         if (result.state !== "refused") return;
-        const { key } = result.change, direct = waiting.has(key);
+        const { key } = result.change, direct = waiting.has(key) && !isOutdated(result.change);
         if (direct) waiting.set(key, result);
-        const next = direct ? null : await settle?.(result);
-        if (next === undefined) return;
-        await cache.queue.update(queue => next
-          ? queue.map(change => change.key === key ? { ...change, key: crypto.randomUUID(), request: next } : change)
-          : withoutChange(queue, key));
+        if (later.has(key)) return;
+        const next = direct ? null : await settle?.(result, api);
+        if (next === undefined) return void later.add(key);
+        await cache.queue.update(queue => {
+          const rest = !direct && result.code === "calendar-conflict" ? outdate(queue, result.change) : queue;
+          return next
+            ? rest.map(change => change.key === key ? { ...change, key: crypto.randomUUID(), request: next } : change)
+            : withoutChange(rest, key);
+        });
       }
     });
     sending = run.catch(() => {});
@@ -124,6 +131,7 @@ export function createCalendarSync(session: CalendarSession, host?: CalendarHost
         waiting.delete(key);
       }
     },
+    retry: () => later.clear(),
     async pending() {
       const cache = await store();
       return cache ? (await cache.queue.read()).length : 0;

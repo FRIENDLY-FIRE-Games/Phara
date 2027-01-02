@@ -39,7 +39,18 @@ function renamed(change: QueuedChange, kind: Kind, from: number, to: number): Qu
   };
 }
 
+// A version that the server cannot have. Such a change is refused and then merged with what the server holds.
+const STALE = Number.MAX_SAFE_INTEGER;
+export const isOutdated = (change: QueuedChange) => sent(change.request).version === STALE;
+
+// After a conflict the later changes of the same entry were made without the other side's edit.
+export function outdate(queue: QueuedChange[], refused: QueuedChange): QueuedChange[] {
+  const aim = target(refused.request.route);
+  return queue.map(change => aim && change.key !== refused.key && aims(change, aim.kind, aim.id) ? versioned(change, STALE) : change);
+}
+
 function versioned(change: QueuedChange, version: number): QueuedChange {
+  if (isOutdated(change)) return change;
   const { method, route, body } = change.request;
   if (method === "DELETE") {
     const [path, query] = route.split("?");

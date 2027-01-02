@@ -2,7 +2,7 @@
 export type CalendarFields = Record<string, unknown>;
 
 // A schedule is one value: mixing the start of one side with the end of another could be invalid.
-const SCHEDULE = ["startDate", "endDate", "startsAt", "endsAt", "timeZone"];
+export const SCHEDULE = ["startDate", "endDate", "startsAt", "endsAt", "timeZone"];
 const GROUPS = [["title"], ["note"], ["priority"], ["categoryId"], ["rule"], ["completed"], SCHEDULE];
 
 function canonical(key: string, value: unknown) {
@@ -10,6 +10,8 @@ function canonical(key: string, value: unknown) {
   if (value && typeof value === "object") return JSON.stringify(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
   return JSON.stringify(value ?? "");
 }
+
+export const sameCalendarFields = (a: CalendarFields, b: CalendarFields) => GROUPS.flat().every(key => canonical(key, a[key]) === canonical(key, b[key]));
 
 // `merged` keeps my value for a conflicting field until the user chooses.
 export function mergeCalendarFields(base: CalendarFields, mine: CalendarFields, theirs: CalendarFields) {
