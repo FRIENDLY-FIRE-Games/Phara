@@ -322,6 +322,26 @@ for marker in .schema-maintenance.transition .schema-maintenance.recovery;do
 done
 : > "$MOCK_LOG";(messenger_compose_setup;[[ $PHARA_MESSENGER_CHANNEL_INFO_ENABLED == true ]]);grep -q 'exec .*generate_series(1,13)' "$MOCK_LOG";! grep -Eq 'stop |up |run ' "$MOCK_LOG"
 sed -i '/^PHARA_MESSENGER_CHANNEL_INFO_ENABLED=/d' .messenger.env
+# M013 Discussions is an independent private literal. It never trusts a
+# shell/ordinary .env value, enables optional delivery, or touches services.
+: > "$MOCK_LOG"
+(PHARA_MESSENGER_DISCUSSIONS_ENABLED=true;export PHARA_MESSENGER_DISCUSSIONS_ENABLED;messenger_compose_setup;[[ $PHARA_MESSENGER_DISCUSSIONS_ENABLED == false && $PHARA_MESSENGER_CHANNEL_INFO_ENABLED == false ]])
+[[ ! -s $MOCK_LOG ]]
+for value in TRUE '' 1;do
+  printf 'PHARA_MESSENGER_DISCUSSIONS_ENABLED=%s\n' "$value" >> .messenger.env
+  : > "$MOCK_LOG";if (messenger_compose_setup);then exit 1;fi;[[ ! -s $MOCK_LOG ]]
+  sed -i '/^PHARA_MESSENGER_DISCUSSIONS_ENABLED=/d' .messenger.env
+done
+printf 'PHARA_MESSENGER_DISCUSSIONS_ENABLED=true\n' >> .messenger.env
+for ledger in live10 live11 live12 partial future unreadable extra;do
+  : > "$MOCK_LOG";if (export MOCK_MESSENGER_LEDGER="$ledger";messenger_compose_setup);then exit 1;fi
+  grep -q 'exec .*generate_series(1,13)' "$MOCK_LOG";! grep -Eq 'stop |up |run ' "$MOCK_LOG"
+done
+for marker in .schema-maintenance.transition .schema-maintenance.recovery;do
+  touch "$marker";: > "$MOCK_LOG";if (messenger_compose_setup);then exit 1;fi;[[ ! -s $MOCK_LOG ]];rm -- "$marker"
+done
+: > "$MOCK_LOG";(messenger_compose_setup;[[ $PHARA_MESSENGER_DISCUSSIONS_ENABLED == true && $PHARA_MESSENGER_CHANNEL_INFO_ENABLED == false ]]);grep -q 'exec .*generate_series(1,13)' "$MOCK_LOG";! grep -Eq 'stop |up |run ' "$MOCK_LOG"
+sed -i '/^PHARA_MESSENGER_DISCUSSIONS_ENABLED=/d' .messenger.env
 # The exact same pre-stop refusal protects all three enabled writers, after
 # existing scope verification and before backup status or the ordinary migrator.
 for ledger in old partial future missing unreadable extra; do
