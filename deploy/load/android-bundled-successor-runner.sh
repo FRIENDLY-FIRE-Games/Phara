@@ -18,6 +18,7 @@ exact_emulator(){
 cleanup(){
  local code=0
  if [[ -d "$work" && ! -L "$work" ]];then
+   if [[ -f "$work/cleanup.done" && ! -L "$work/cleanup.done" ]];then [[ "$(cat "$work/cleanup.done")" == PHARA_ANDROID_CLEANUP_COMPLETE ]];return;fi
    if [[ -s "$work/pid" ]];then pid=$(cat "$work/pid");[[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
      if exact_emulator;then adb -s "$serial" emu kill >/dev/null 2>&1 || true;fi
      if kill -0 "$pid" 2>/dev/null;then [[ "$(tr '\0' '\n' </proc/"$pid"/cmdline | grep -Fx "$work/avd" | wc -l)" == 1 || "$(tr '\0' '\n' </proc/"$pid"/cmdline | grep -Fx phara-successor-actual | wc -l)" == 1 ]] || return 1;kill "$pid" || true;fi
@@ -29,6 +30,8 @@ cleanup(){
      [[ -c /dev/kvm && ! -L /dev/kvm && "$(stat -c '%d:%i:%t:%T' /dev/kvm)" == "$(cat "$work/kvm.identity")" ]]||return 1
      sudo -n setfacl --restore="$work/kvm.acl";getfacl -p -n /dev/kvm > "$work/kvm.restored";cmp "$work/kvm.acl" "$work/kvm.restored"||code=1
    fi
+   if [[ "$code" == 0 ]];then (set -C;printf '%s
+' PHARA_ANDROID_CLEANUP_COMPLETE > "$work/cleanup.done");fi
  fi
  return "$code"
 }
