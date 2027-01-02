@@ -1,0 +1,166 @@
+name: Test-only exact producer archive and failed-only retry fixture
+on:
+  push:
+    branches: [dev-check/release-efficiency-producer-retry-d989]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: release-efficiency-fixture-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  fixture-producer:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/dev-check/release-efficiency-producer-retry-d989' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      attempt: ${{ steps.make.outputs.attempt }}
+      app_sha: ${{ steps.make.outputs.app_sha }}
+      backup_sha: ${{ steps.make.outputs.backup_sha }}
+      native_sha: ${{ steps.make.outputs.native_sha }}
+      native_size: ${{ steps.make.outputs.native_size }}
+      image_id: ${{ steps.image.outputs.artifact-id }}
+      image_digest: ${{ steps.image.outputs.artifact-digest }}
+      native_id: ${{ steps.native.outputs.artifact-id }}
+      native_digest: ${{ steps.native.outputs.artifact-digest }}
+      receipt_id: ${{ steps.receipt.outputs.artifact-id }}
+      receipt_digest: ${{ steps.receipt.outputs.artifact-digest }}
+      receipt_sha: ${{ steps.derive.outputs.receipt_sha }}
+      native_receipt_id: ${{ steps.native-receipt.outputs.artifact-id }}
+      native_receipt_digest: ${{ steps.native-receipt.outputs.artifact-digest }}
+      native_receipt_sha: ${{ steps.derive.outputs.native_receipt_sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: make
+        name: Create inert fixture archive pair and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = d65c13180c72c14b952c81cd40dba8480d4d364010a327fd8e2128a7e82ca5dc
+          export FIXTURE_TREE="$(git rev-parse HEAD^{tree})"
+          python3 -B deploy/load/release-efficiency-producer-retry-fixture.py make "$RUNNER_TEMP/fixture"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - id: image
+        name: Upload original synthetic image artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fixture-image-1
+          path: |
+            ${{ runner.temp }}/fixture/phara-image.tar.gz
+            ${{ runner.temp }}/fixture/phara-backup-image.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - id: native
+        name: Upload original synthetic native artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fixture-native-1
+          path: ${{ runner.temp }}/fixture/fixture-native.bin
+          if-no-files-found: error
+          retention-days: 7
+      - id: derive
+        name: Derive original exact receipts
+        env:
+          IMAGE_ID: ${{ steps.image.outputs.artifact-id }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.artifact-digest }}
+          NATIVE_ID: ${{ steps.native.outputs.artifact-id }}
+          NATIVE_DIGEST: ${{ steps.native.outputs.artifact-digest }}
+          NATIVE_SHA: ${{ steps.make.outputs.native_sha }}
+          NATIVE_SIZE: ${{ steps.make.outputs.native_size }}
+          APP_SHA: ${{ steps.make.outputs.app_sha }}
+          BACKUP_SHA: ${{ steps.make.outputs.backup_sha }}
+        run: |
+          set -euo pipefail
+          export FIXTURE_TREE="$(git rev-parse HEAD^{tree})"
+          python3 -B deploy/load/release-efficiency-producer-retry-fixture.py derive "$RUNNER_TEMP/fixture"
+      - id: receipt
+        name: Upload original image receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fixture-image-receipt-1
+          path: ${{ runner.temp }}/fixture/phara-deploy-identities.json
+          if-no-files-found: error
+          retention-days: 7
+      - id: native-receipt
+        name: Upload original native attestation
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fixture-native-attestation-1
+          path: ${{ runner.temp }}/fixture/fixture-native-attestation.json
+          if-no-files-found: error
+          retention-days: 7
+  fixture-consumer:
+    needs: fixture-producer
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/dev-check/release-efficiency-producer-retry-d989' && github.event_name == 'push' && needs.fixture-producer.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify original immutable artifacts and attempt provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCER_ATTEMPT: ${{ needs.fixture-producer.outputs.attempt }}
+          APP_SHA: ${{ needs.fixture-producer.outputs.app_sha }}
+          BACKUP_SHA: ${{ needs.fixture-producer.outputs.backup_sha }}
+          NATIVE_SHA: ${{ needs.fixture-producer.outputs.native_sha }}
+          NATIVE_SIZE: ${{ needs.fixture-producer.outputs.native_size }}
+          IMAGE_ID: ${{ needs.fixture-producer.outputs.image_id }}
+          IMAGE_DIGEST: ${{ needs.fixture-producer.outputs.image_digest }}
+          NATIVE_ID: ${{ needs.fixture-producer.outputs.native_id }}
+          NATIVE_DIGEST: ${{ needs.fixture-producer.outputs.native_digest }}
+          RECEIPT_ID: ${{ needs.fixture-producer.outputs.receipt_id }}
+          RECEIPT_DIGEST: ${{ needs.fixture-producer.outputs.receipt_digest }}
+          RECEIPT_SHA: ${{ needs.fixture-producer.outputs.receipt_sha }}
+          NATIVE_RECEIPT_ID: ${{ needs.fixture-producer.outputs.native_receipt_id }}
+          NATIVE_RECEIPT_DIGEST: ${{ needs.fixture-producer.outputs.native_receipt_digest }}
+          NATIVE_RECEIPT_SHA: ${{ needs.fixture-producer.outputs.native_receipt_sha }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$PRODUCER_ATTEMPT" = 1
+          case "$GITHUB_RUN_ATTEMPT" in 1|2) ;; *) exit 1 ;; esac
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = d65c13180c72c14b952c81cd40dba8480d4d364010a327fd8e2128a7e82ca5dc
+          export FIXTURE_TREE="$(git rev-parse HEAD^{tree})"
+          umask 077
+          stage="$RUNNER_TEMP/fixture-consumer"
+          mkdir "$stage"
+          base="repos/$GITHUB_REPOSITORY/actions"
+          gh api "$base/runs/$GITHUB_RUN_ID/attempts/1" > "$stage/original-run.json"
+          gh api "$base/runs/$GITHUB_RUN_ID/attempts/1/jobs?per_page=100" > "$stage/original-jobs.json"
+          gh api "$base/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" > "$stage/current-run.json"
+          gh api "$base/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$stage/current-jobs.json"
+          for kind in IMAGE RECEIPT NATIVE NATIVE_RECEIPT; do
+            id_var="$kind"_ID
+            id="${!id_var}"
+            [[ "$id" =~ ^[1-9][0-9]{0,15}$ ]]
+            name="${kind,,}"
+            (ulimit -f 2048; gh api "$base/artifacts/$id" > "$stage/$name.json")
+            digest_var="$kind"_DIGEST
+            digest="${!digest_var}"
+            [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+            jq -e --argjson id "$id" --arg digest "sha256:$digest" --argjson run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" --argjson repo "$GITHUB_REPOSITORY_ID" '.id==$id and .digest==$digest and .expired==false and .size_in_bytes>0 and .size_in_bytes<=1048576 and .workflow_run.id==$run and .workflow_run.repository_id==$repo and .workflow_run.head_repository_id==$repo and .workflow_run.head_sha==$sha and .workflow_run.head_branch=="dev-check/release-efficiency-producer-retry-d989"' "$stage/$name.json" >/dev/null
+            (ulimit -f 2048; gh api "$base/artifacts/$id/zip" > "$stage/$name.zip")
+          done
+          python3 -B deploy/load/release-efficiency-producer-retry-fixture.py verify "$stage"
+      - name: Intentional first attempt failure after verified artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
+            echo "EXPECTED TEST FAILURE: rerun failed jobs only once; never rerun all jobs."
+            exit 1
+          fi
+          test "$GITHUB_RUN_ATTEMPT" = 2
+          echo "PASS actual test-only publication-consumer retry; no build, release, signing or deploy."
