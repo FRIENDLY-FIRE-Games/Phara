@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Strict host-key SSH caller only. Read-only exact remote 72/11 or Windows bundled 74/13 observation;
+"""Strict host-key SSH caller only. Read-only exact remote 72/11 or bundled Calendar 75/13 observation;
 no credentials, arbitrary commands, schema changes, or service operations."""
 import fcntl, hashlib, json, os, pathlib, re, stat, subprocess, sys, time
 ROOT=pathlib.Path('/opt/phara');LIVE='e18d3d6276430d857f4da5ea544a117c699c8311bf9115a0125b35cc63cd0e06';HEX=re.compile('[a-f0-9]{64}');PAIR={'workspace':72,'messenger':11}
@@ -7,9 +7,9 @@ ROOT=pathlib.Path('/opt/phara');LIVE='e18d3d6276430d857f4da5ea544a117c699c8311bf
 # not authority for the grouped new cache APIs. Fill this exact source/image/
 # marker pin only from the actual successful successor deploy and observation.
 # Mirrors must use the same protected source; no input supplies these values.
-BUNDLED_SUCCESSOR={"image":"sha256:ff637d4e3197165532b7f897b670cfec7486cef93ec01de7cca89341c91d5a4b","markers":{"presence":"3453fecdcebb0110451ed4ccc10fc9a8580db97b4bf7ddd12eb9b7865f9b57c6","voice":"f57263c4a840d96968cd79ee96c1e779a4c0970765b78060b4b772aafb01f5f2"},"source":"d989e0e113542c5d21bbdda0e2f3a493c2dbea39a7c3e96c28eef56921b1274d"}
+BUNDLED_SUCCESSOR={"image":"sha256:22905cb8d6653bf2b92c7d557f2812126c780e60ac27c0afab9b497f26ca4cf3","markers":{"presence":"875abc772fa552590fe110104f451978e1d26920b72c709ebdaf9ecf704ebad8","voice":"13d38fb9761170e25249ffb3ca9668407b78a404fb16eb549f8a08b433a8f1e7"},"source":"857dcb17fe3545ce129bf35602fbf53112ba79def47c2c9a2afd53d616a54bf3"}
 HISTORICAL_BUNDLED_LIVE='9f02f3c09421794f0db4c64edd5fd5f4aa9243e61c6a6b5b7925576c4aab7f0c'
-BUNDLED_PAIR={'workspace':74,'messenger':13}
+BUNDLED_PAIR={'workspace':75,'messenger':13}
 class Refused(ValueError):pass
 def need(ok):
     if not ok:raise Refused('native-only compatible server observation refused')
@@ -69,7 +69,11 @@ def observe(source,nonce,hold=False,inherited=False,mode="0"):
         # or any private credential; receiver verifies stable installed key.
         fields=('platform','version','build','size','sha256','signature');records={k:{f:v[f] for f in fields} for k,v in catalog.items()}
         need(all(type(r['size']) is int and 0<r['size']<=536870912 and HEX.fullmatch(r['sha256']) and type(r['signature']) is str and len(r['signature'])<=684 for r in records.values()))
-        print(json.dumps({'format':1,'release':live,'source':source,'nonce':nonce,'schema':pair,'anchors':hashlib.sha256(canonical(anchors)).hexdigest(),'builds':builds,'catalog':records,'observedAt':int(time.time()*1000)},sort_keys=True,separators=(',',':')),flush=True)
+        receipt={'format':2 if mode=='1' else 1,'release':live,'source':source,'nonce':nonce,'schema':pair,'anchors':hashlib.sha256(canonical(anchors)).hexdigest(),'builds':builds,'catalog':records,'observedAt':int(time.time()*1000)}
+        if mode=='1':
+            measured={'presence':hashlib.sha256(small('.presence-private.enabled')).hexdigest(),'voice':hashlib.sha256(small('.voice-regular.enabled')).hexdigest()}
+            need(anchors['app']['image']==pin['image'] and measured==pin['markers']);receipt.update(image=anchors['app']['image'],markerSHA256=measured)
+        print(json.dumps(receipt,sort_keys=True,separators=(',',':')),flush=True)
         if hold:
             # Keep the existing deployment mutex held across protected GitHub
             # publication; the authenticated caller must return the exact nonce.

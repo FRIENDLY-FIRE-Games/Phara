@@ -1,0 +1,102 @@
+name: Dev check - exact current server and Windows bundled cache inputs
+on:
+  push:
+    branches: [dev-check/native-windows-bundled-calendar-e852]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: phara-native-windows-bundled-current-server-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-bundled-calendar-current-server:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-windows-bundled-calendar-e852'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PHARA_BUNDLED_UI: '1'
+      PHARA_MODE1_CURRENT_FIXTURE: '1'
+      PHARA_MODE1_EXPECT_DELTA: '1'
+      PHARA_MODE1_EXPECT_BOARD: '1'
+      PHARA_MODE1_EXPECT_DISCUSSIONS: '1'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - id: pin
+        run: |
+          set -euo pipefail
+          source=$(node clients/release/native-calendar-m075-fixture-server.cjs | jq -er .source)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$source" "$GITHUB_SHA"
+          # A new discussion compatibility proof belongs only to a future
+          # actually deployed reviewed successor, never the existing 15605 pin.
+          test "$source" != ed4625f7241087312dcc606db9f1a3a976e0e2609631652a67f87aba6f217d8d
+          git merge-base --is-ancestor e85295970c0d34a220490d79a7c5c095db6e0d48109a014a2304857c4b26b532 "$source"
+          git diff --exit-code "$source" "$GITHUB_SHA" -- clients/desktop web .github/workflows/native-windows-ci.yml .github/workflows/native-platform-release-workflow.yml
+          git merge-base --is-ancestor abf9874fb8ce895d7174a0822018087c0af91b4dd14660bb188f8585a1850682 "$GITHUB_SHA"
+          git diff --exit-code abf9874fb8ce895d7174a0822018087c0af91b4dd14660bb188f8585a1850682 "$GITHUB_SHA" -- clients/desktop web .github/workflows/native-windows-ci.yml .github/workflows/native-platform-release-workflow.yml
+          printf 'source=%s\n' "$source" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ steps.pin.outputs.source }}
+          path: server-under-test
+          persist-credentials: false
+      - name: Actual deployed Calendar 75/13 artifact with exact bundled Windows inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash deploy/load/acquire-calendar-m075-artifact.sh
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix web run build
+          node web/stage-native-ui.mjs desktop
+          npm --prefix clients/desktop ci --no-audit --no-fund
+          npm --prefix deploy/load ci --no-audit --no-fund
+          # Electron 45 lazily downloads on require() and writes a progress
+          # line to stdout. Install the exact npm-ci-locked package first so
+          # the subsequent executable lookup returns only the actual path.
+          test "$(node -p 'require("./clients/desktop/node_modules/electron/package.json").version')" = 45.8.2
+          node clients/desktop/node_modules/electron/install.js
+          electron=$(node -p 'require("./clients/desktop/node_modules/electron")')
+          test "$electron" = "$GITHUB_WORKSPACE/clients/desktop/node_modules/electron/dist/electron"
+          test -x "$electron"
+          installed_version=$(cat clients/desktop/node_modules/electron/dist/version)
+          test "${installed_version#v}" = 45.8.2
+          echo 'PASS exact Electron 45.8.2 fixture executable installed'
+          sandbox="$(dirname "$electron")/chrome-sandbox"
+          if [[ -f "$sandbox" ]];then sudo chown root:root "$sandbox";sudo chmod 4755 "$sandbox";fi
+          if ! command -v certutil >/dev/null || ! command -v xvfb-run >/dev/null;then sudo apt-get update;sudo apt-get install -y --no-install-recommends libnss3-tools xvfb xauth;fi
+          runtime_version=$(xvfb-run -a "$electron" --version)
+          test "${runtime_version#v}" = 45.8.2
+          echo "PASS exact Electron runtime $runtime_version under Xvfb"
+      - name: Verify all grouped authorized cache APIs, restart, delta and revoke
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/calendar-windows-backend.log";test ! -e "$log"
+          bash deploy/load/native-calendar-m075-windows.sh windows | tee "$log"
+          grep -F 'PASS actual 74/13 Workspace and Messenger with exact bundled UI inputs; Linux no native cache bridge' "$log"
+          grep -F 'PASS real backend broker phase initial (Linux test provider, not DPAPI)' "$log"
+          grep -F 'PASS real backend broker phase restart (Linux test provider, not DPAPI)' "$log"
+          grep -F 'PASS real backend broker phase changed (Linux test provider, not DPAPI)' "$log"
+          grep -F 'PASS real backend broker phase revoked (Linux test provider, not DPAPI)' "$log"
+          for phase in initial restart changed revoked;do grep -F "PASS grouped successor real backend $phase" "$log";done
+          for phase in off initial restart changed revoked session-revoked;do grep -F "PASS actual discussion cache $phase (Linux test provider, not DPAPI)" "$log";done
+          grep -F 'PASS actual official Calendar 75/13 backend, grouped authorized cache APIs, restart, delta and revoke' "$log"
+          for phase in initial restart changed revoked; do
+            grep -F "PASS actual Windows Board backend phase=$phase" "$log"
+          done
+
+      - name: Verify selected Calendar ordinary online and old account isolation
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/calendar-windows-backend.log"
+          grep -F 'PASS exact ordinary Calendar workspace ledger 1..75' "$log"
+          grep -F 'PASS actual Calendar revoked session backend denied' "$log"
+          grep -F 'PASS actual Calendar private account API, cross-account isolation and foreign header denied' "$log"
+          grep -F 'PASS selected Calendar ordinary online reader projection and foreign denial; no offline bridge (Linux bundled renderer)' "$log"
+          grep -F 'PASS selected Calendar session-revoked ordinary sign-in/no stale private projection; no offline bridge (Linux bundled renderer)' "$log"
