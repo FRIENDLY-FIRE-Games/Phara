@@ -3,9 +3,13 @@
 no credentials, arbitrary commands, schema changes, or service operations."""
 import fcntl, hashlib, json, os, pathlib, re, stat, subprocess, sys, time
 ROOT=pathlib.Path('/opt/phara');LIVE='e18d3d6276430d857f4da5ea544a117c699c8311bf9115a0125b35cc63cd0e06';HEX=re.compile('[a-f0-9]{64}');PAIR={'workspace':72,'messenger':11}
-BUNDLED_LIVE='9f02f3c09421794f0db4c64edd5fd5f4aa9243e61c6a6b5b7925576c4aab7f0c';BUNDLED_PAIR={'workspace':74,'messenger':13}
-BUNDLED_IMAGE='sha256:9fcf9a58f058637a73b7b83d4c32a5b2f6349ad92975c19a0f9d7fe9fe439597'
-BUNDLED_MARKERS={'presence':'768fcc8b54c2575bb670eb53ce87d5be9572c95e42eed8b0741d3f2360f4ef15','voice':'d3f9504b0944a37071890827cbfdae6187fbc57edd565a7c30cf98ebe6479011'}
+# The old 9f02 observation came from a manual build-only activation and is
+# not authority for the grouped new cache APIs. Fill this exact source/image/
+# marker pin only from the actual successful successor deploy and observation.
+# Mirrors must use the same protected source; no input supplies these values.
+BUNDLED_SUCCESSOR=None
+HISTORICAL_BUNDLED_LIVE='9f02f3c09421794f0db4c64edd5fd5f4aa9243e61c6a6b5b7925576c4aab7f0c'
+BUNDLED_PAIR={'workspace':74,'messenger':13}
 class Refused(ValueError):pass
 def need(ok):
     if not ok:raise Refused('native-only compatible server observation refused')
@@ -28,7 +32,10 @@ def ledger(container,db,role,table,version):
     q=f"SELECT current_user='{role}' AND session_user='{role}' AND current_database()='{db}' AND (SELECT array_agg(version ORDER BY version)=ARRAY(SELECT generate_series(1,{version})) FROM public.{table});"
     return docker('exec','-e','PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000',container,'psql','-X','-w','-q','-At','-v','ON_ERROR_STOP=1','-U',role,'-d',db,'-c',q)=='t'
 def observe(source,nonce,hold=False,inherited=False,mode="0"):
-    need(mode in ("0","1"));live,pair=(BUNDLED_LIVE,BUNDLED_PAIR) if mode=="1" else (LIVE,PAIR)
+    need(mode in ("0","1"));live,pair=LIVE,PAIR
+    if mode=='1':
+        pin=BUNDLED_SUCCESSOR;need(type(pin) is dict and set(pin)=={'source','image','markers'} and HEX.fullmatch(pin['source']) and pin['source']!=HISTORICAL_BUNDLED_LIVE and re.fullmatch('sha256:[a-f0-9]{64}',pin['image']) and type(pin['markers']) is dict and set(pin['markers'])=={'presence','voice'} and all(HEX.fullmatch(v) for v in pin['markers'].values()))
+        live,pair=pin['source'],BUNDLED_PAIR
     need(HEX.fullmatch(source) and HEX.fullmatch(nonce) and sys.platform=='linux' and os.geteuid()>0 and pathlib.Path.cwd()==ROOT and ROOT.resolve(strict=True)==ROOT)
     lock=ROOT/'.deploy.lock';s=lock.lstat();need(stat.S_ISREG(s.st_mode) and s.st_uid==os.geteuid() and stat.S_IMODE(s.st_mode)==0o600 and s.st_nlink==1 and s.st_size==0)
     fd=os.dup(8) if inherited else os.open(lock,os.O_RDONLY|os.O_NOFOLLOW)
@@ -46,7 +53,7 @@ def observe(source,nonce,hold=False,inherited=False,mode="0"):
         need(small('.messenger.enabled')==b'text-v1\n')
         need(docker('context','inspect','default','--format','{{.Endpoints.docker.Host}}')=='unix:///var/run/docker.sock')
         presence=marker('.presence-private.enabled');voice=marker('.voice-regular.enabled');need(presence.get('release')==voice.get('release')==live and presence.get('schema')==voice.get('schema')==pair and presence.get('voiceSHA')==hashlib.sha256(small('.voice-regular.enabled')).hexdigest())
-        if mode=='1':need(presence.get('image')==BUNDLED_IMAGE and hashlib.sha256(small('.presence-private.enabled')).hexdigest()==BUNDLED_MARKERS['presence'] and hashlib.sha256(small('.voice-regular.enabled')).hexdigest()==BUNDLED_MARKERS['voice'])
+        if mode=='1':need(presence.get('image')==pin['image'] and hashlib.sha256(small('.presence-private.enabled')).hexdigest()==pin['markers']['presence'] and hashlib.sha256(small('.voice-regular.enabled')).hexdigest()==pin['markers']['voice'])
         anchors={k:service(k) for k in ('app','platform','messenger','caddy','livekit','messenger-postgres')};workspace='workspace-postgres' if os.path.lexists(ROOT/'.workspace-postgres-v2') else 'postgres';anchors['workspace']=service(workspace)
         for k in ('app','platform','messenger'):
             a=anchors[k];need(a['id']==presence['anchors'][k]['id'] and a['image']==presence['image'] and docker('container','inspect','--format','{{.Config.Image}}',a['id'])=='phara:'+live and docker('image','inspect','--format','{{index .Config.Labels "org.opencontainers.image.revision"}}',a['image'])==live);docker('exec',a['id'],'/usr/local/bin/phara','check','http://127.0.0.1:8080/readyz')

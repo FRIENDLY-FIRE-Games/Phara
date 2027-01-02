@@ -1,6 +1,6 @@
 "use strict";
-const {createHash}=require("node:crypto"),{REPO,REPO_ID,SHA,sameRepo,exactJob}=require("./deployment-gate.cjs"),W=require("./native-bundled-windows-review.cjs");
-const SERVER=W.SERVER;
+const {createHash}=require("node:crypto"),{REPO,REPO_ID,SHA,sameRepo,exactJob}=require("./deployment-gate.cjs"),S=require("./native-bundled-server-successor.cjs");
+const SERVER=S.SERVER;
 const PACKAGE_PATHS=Object.freeze(["clients/android","web",".github/workflows/native-android-ci.yml",".github/workflows/native-platform-release-workflow.yml"]);
 const PACKAGE_STEP="Verify exact installed bundled Android package, profile provider and actual KeyStore restart";
 const COMPAT_STEP="Verify selected bundled Android renderer against actual backend, authenticated restart 304 and revoke";
@@ -14,21 +14,21 @@ function actual(p,io,job,steps){
  const r=io.run(p.run),jobs=io.jobs(r.id,r.run_attempt);
  return r.id===p.run&&r.run_attempt===p.attempt&&r.head_sha===p.head&&r.head_branch===p.branch&&r.path===p.path&&sameRepo(r.repository)&&sameRepo(r.head_repository)&&r.event==="push"&&r.status==="completed"&&r.conclusion==="success"&&exactJob(jobs,r,job,steps);
 }
-function review(i,io,pin=REVIEW_PIN){
+function review(i,io,pin=REVIEW_PIN,serverPin=SERVER){
  need(i.repo===REPO&&i.repoId===String(REPO_ID)&&i.platform==="android"&&i.mode==="1"&&SHA.test(i.source)&&i.event==="workflow_dispatch"&&i.explicitNativeOnly===true,"explicit Android mode1 required");
  need(common(pin)&&pin.path===".github/workflows/native-android-bundled-package-review.yml","actual installed bundled package run not yet registered");
  need(io.main()===i.source&&io.head()===i.source,"current main");
  const c=io.commit(i.source);need(c.sha===i.source&&c.verification?.verified===true&&c.verification.reason==="valid","verified main");
- need(io.tree(SERVER.source)===SERVER.tree&&io.ancestor(SERVER.source,i.source)&&io.ancestor(pin.reviewed,pin.head)&&io.ancestor(pin.reviewed,i.source)&&io.tree(pin.head)===pin.tree&&io.exactInputsMatch(pin.reviewed,pin.head,PACKAGE_PATHS)&&io.exactInputsMatch(pin.reviewed,i.source,PACKAGE_PATHS),"exact package input drift");
- const build=io.run(SERVER.buildRun);need(W.exactBuild(build,io.jobs(build.id,build.run_attempt)),"official server build not independently verified");
+ const server=S.verifyActualDeployment(i,io,serverPin);need(io.ancestor(pin.reviewed,pin.head)&&io.ancestor(pin.reviewed,i.source)&&io.tree(pin.head)===pin.tree&&io.exactInputsMatch(pin.reviewed,pin.head,PACKAGE_PATHS)&&io.exactInputsMatch(pin.reviewed,i.source,PACKAGE_PATHS),"exact package input drift");
  need(actual(pin,io,"android-bundled-package",["Exact SDK36 and pinned Gradle","Build and sign exact bundled package and separate instrumentation",PACKAGE_STEP]),"actual exact signed Android package/restart proof absent");
- const evidence={source:i.source,server:SERVER.source,mode:"1",platform:"android",officialBuildRun:SERVER.buildRun,priorManualObservationSHA256:SERVER.observedReceipt,reviewedNativeTree:pin.tree,nativeTestRun:pin.run};
+ const evidence={source:i.source,server:server.source,mode:"1",platform:"android",actualDeployRun:server.deployRun,deployAttempt:server.attempt,officialArtifactSHA256:server.artifactSHA256,priorObservationSHA256:server.observationSHA256,reviewedNativeTree:pin.tree,nativeTestRun:pin.run};
  return {evidence,digest:createHash("sha256").update(JSON.stringify(evidence)).digest("hex"),publicationAllowed:false};
 }
-function compatibility(i,io,pin=COMPATIBILITY_PIN,reviewPin=REVIEW_PIN){
- need(i.platform==="android"&&i.mode==="1"&&common(reviewPin)&&common(pin)&&pin.reviewed===reviewPin.reviewed&&pin.server===SERVER.source&&/^\.github\/workflows\/native-android-bundled-current-server-[a-z0-9-]+\.yml$/.test(pin.path),"actual bundled Android backend compatibility not yet registered");
- need(io.tree(pin.head)===pin.tree&&io.ancestor(SERVER.source,pin.head)&&io.ancestor(pin.reviewed,pin.head)&&io.exactInputsMatch(pin.reviewed,pin.head,PACKAGE_PATHS),"backend fixture package drift");
- need(actual(pin,io,"android-bundled-current-server",["Actual deployed 74/13 backend artifact with exact bundled Android inputs",COMPAT_STEP]),"actual backend/renderer/restart proof absent");
+function compatibility(i,io,pin=COMPATIBILITY_PIN,reviewPin=REVIEW_PIN,serverPin=SERVER){
+ const server=S.requireServer(serverPin);
+ need(i.platform==="android"&&i.mode==="1"&&common(reviewPin)&&common(pin)&&pin.reviewed===reviewPin.reviewed&&pin.server===server.source&&pin.path===".github/workflows/native-android-bundled-current-server-successor.yml","actual bundled Android backend compatibility not yet registered");
+ need(io.tree(pin.head)===pin.tree&&io.ancestor(server.source,pin.head)&&io.ancestor(pin.reviewed,pin.head)&&io.exactInputsMatch(pin.reviewed,pin.head,PACKAGE_PATHS),"backend fixture package drift");
+ need(actual(pin,io,"android-bundled-current-server",["Actual deployed successor 74/13 artifact with exact bundled Android inputs",COMPAT_STEP]),"actual backend/renderer/restart proof absent");
  return pin.run;
 }
 module.exports={SERVER,PACKAGE_PATHS,PACKAGE_STEP,COMPAT_STEP,REVIEW_PIN,COMPATIBILITY_PIN,review,compatibility};

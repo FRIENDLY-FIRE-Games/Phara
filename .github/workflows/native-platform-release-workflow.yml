@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Test release and selected platform contracts
-        run: node --test clients/release/manifest.test.cjs clients/release/platform-release.test.cjs clients/release/platform-mirror-assets.test.cjs clients/release/deployment-gate.test.cjs clients/release/native-only-release-review.test.cjs clients/release/native-bundled-windows-review.test.cjs clients/release/native-bundled-android-review.test.cjs clients/release/change-gate.test.cjs clients/release/mirror-assets.test.cjs clients/release/native-only-admission.test.cjs clients/release/native-platform-workflow.test.cjs && python3 -B clients/release/publish-platform.test.py && python3 -B clients/release/test-platform-producer-proof.py
+        run: node --test clients/release/manifest.test.cjs clients/release/platform-release.test.cjs clients/release/platform-mirror-assets.test.cjs clients/release/deployment-gate.test.cjs clients/release/native-only-release-review.test.cjs clients/release/native-bundled-server-successor.test.cjs clients/release/native-bundled-windows-review.test.cjs clients/release/native-bundled-android-review.test.cjs clients/release/change-gate.test.cjs clients/release/mirror-assets.test.cjs clients/release/native-only-admission.test.cjs clients/release/native-platform-workflow.test.cjs && python3 -B clients/release/publish-platform.test.py && python3 -B clients/release/test-platform-producer-proof.py
       - id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
