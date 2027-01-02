@@ -14,7 +14,16 @@ function fixture(t){
  const fetcher=async(url,o)=>{const u=new URL(url);assert.equal(u.origin,origin);assert.equal(o.method,'GET');assert.equal(o.headers.Cookie,'__Host-phara_session='+cookie);list.push(u.pathname+u.search);if(hook)await hook(u);
   if(u.pathname===base+'/session')return json({accountId:7,serverScope:scope,capabilities:['receipts-v1']});
   if(u.pathname===ch+'/cache-access'){if(mode==='deny')return new Response(null,{status:403});if(mode==='old')return new Response(null,{status:404});let ids=u.searchParams.get('ids')?.split(',')??[];return json({accountId:7,serverScope:scope,channelId,membershipProof:proof,statuses:ids.map(messageId=>({messageId,receiptSummary:{expectedRecipientCount:1,deliveredCount:0,readCount:0,reactions:[]},receiptToken:token}))});}
-  if(u.pathname===ch+'/messages'){const before=u.searchParams.get('before');if(before!==null){const value={messages:snapshot.filter(m=>m.messageSeq<Number(before)),serverCursor:cursor,more:false};const etag='"phara-history-v1-'+crypto.createHash('sha256').update(before+JSON.stringify(value)).digest('hex')+'"';if(mode==='wrong304')return new Response(null,{status:304,headers:{etag:'"phara-history-v1-'+'f'.repeat(64)+'"','cache-control':'no-store'}});if(o.headers['If-None-Match']===etag)return new Response(null,{status:304,headers:{etag,'cache-control':'no-store'}});return new Response(JSON.stringify(value),{headers:{etag,'cache-control':'no-store'}});}return json({messages:snapshot,serverCursor:cursor,more:false});}
+  if(u.pathname===ch+'/messages'){const before=u.searchParams.get('before');if(before!==null){
+   assert.equal(o.headers['X-Phara-History-Body-Cache'],'1');
+   const value={messages:snapshot.filter(m=>m.messageSeq<Number(before)),serverCursor:cursor,more:false};
+   const old=mode==='oldValidator',body={messages:value.messages.map(({receiptToken,receiptSummary,...m})=>m),more:value.more};
+   const etag='"phara-history-'+(old?'':'body-')+'v1-'+crypto.createHash('sha256').update(before+JSON.stringify(old?value:body)).digest('hex')+'"';
+   const headers={etag,'cache-control':'no-store',...(old||mode==='missingCursor'?{}:{'x-phara-history-cursor':mode==='wrongCursor'?'01':String(cursor)})};
+   if(mode==='wrong304')return new Response(null,{status:304,headers:{...headers,etag:'"phara-history-body-v1-'+'f'.repeat(64)+'"'}});
+   if(o.headers['If-None-Match']===etag)return new Response(null,{status:304,headers});
+   return new Response(JSON.stringify(value),{headers});
+  }return json({messages:snapshot,serverCursor:cursor,more:false});}
   if(u.pathname===ch+'/events'){if(mode==='transient')return new Response(null,{status:503});if(mode==='reset')return new Response(null,{status:409});return json({events,cursor,more:false});}
   throw Error('unexpected route');
  };
@@ -66,4 +75,14 @@ test('older IPC admits one positive numeric before only, never URL, payload or a
  const older=handlers.get('phara:messenger-history-older-read'),recent=handlers.get('phara:messenger-history-read');
  for(const args of [[],[0],[-1],[1.5],['123'],[Number.NaN],[Number.MAX_SAFE_INTEGER+1],[5,'/api/foreign'],[{before:5}]])assert.equal(await older({},...args),undefined);
  assert.equal(await recent({},5),undefined);assert.equal(calls,0);assert.equal(await older({},5),undefined);assert.equal(calls,1);
+});
+
+test('unchanged older bodies after new traffic reuse exact 304 with current cursor and receipt refresh',async t=>{
+ const f=fixture(t);const first=await f.open(2).read();assert.equal(first.source,'older-200');assert.equal(first.page.serverCursor,1);
+ f.token('E'.repeat(43));f.update([msg(id,1,'private synthetic text'),msg(other,2,'newer than old page')],2,[]);
+ const second=await f.open(2).read();assert.equal(second.source,'older-304');assert.equal(second.page.serverCursor,2);assert.equal(second.page.messages[0].receiptToken,'E'.repeat(43));
+ const again=await f.open(2).read();assert.equal(again.source,'older-304');assert.equal(again.page.serverCursor,2);
+ f.mode('missingCursor');assert.equal(await f.open(2).read(),undefined);assert.equal(f.files().length,0);
+ f.mode('oldValidator');assert.equal((await f.open(2).read()).source,'older-200');assert.equal((await f.open(2).read()).source,'older-304');
+ f.mode('wrongCursor');assert.equal(await f.open(2).read(),undefined);assert.equal(f.files().length,0);
 });

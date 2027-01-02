@@ -9,7 +9,7 @@ const seq=(v,min=0)=>Number.isSafeInteger(v)&&v>=min;
 const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype;
 const shape=(v,req,opt=[])=>obj(v)&&req.every(k=>Object.hasOwn(v,k))&&Object.keys(v).every(k=>req.includes(k)||opt.includes(k));
 const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
-const nameOK=/^[a-f0-9]{64}\.[a-f0-9]{64}(?:\.[a-f0-9]{64})?\.mhc$/,tempOK=/^\.[a-f0-9]{64}\.[a-f0-9]{64}(?:\.[a-f0-9]{64})?\.[a-f0-9]{32}\.tmp$/,historyTag=/^"phara-history-v1-[a-f0-9]{64}"$/;
+const nameOK=/^[a-f0-9]{64}\.[a-f0-9]{64}(?:\.[a-f0-9]{64})?\.mhc$/,tempOK=/^\.[a-f0-9]{64}\.[a-f0-9]{64}(?:\.[a-f0-9]{64})?\.[a-f0-9]{32}\.tmp$/,historyTag=/^"phara-history-(?:body-)?v1-[a-f0-9]{64}"$/,bodyTag=/^"phara-history-body-v1-[a-f0-9]{64}"$/;
 const markerOK=/^[a-f0-9]{64}\.purge$/;
 const MAGIC=Buffer.from('PMH1'),PURGE=Buffer.from('PMH-PURGE-1');
 function need(v){if(!v)throw Error('history-cache');}
@@ -69,6 +69,7 @@ function cacheName(b,scope,before){const tuple=[1,b.origin,scope,b.profileId,b.a
  if(before===undefined)return {ns:tailNS,prefix,id:prefix+'.'+channel,channel};
  need(seq(before,1));const ns=JSON.stringify([...tuple,'older',before,50]);return {ns,prefix,id:prefix+'.'+channel+'.'+hash(ns),channel};
 }
+function cursorHeader(r,etag){const raw=r.headers.get('x-phara-history-cursor');if(!bodyTag.test(etag??'')){need(raw===null);return undefined;}need(typeof raw==='string'&&/^(0|[1-9][0-9]{0,15})$/.test(raw));const n=Number(raw);need(seq(n)&&String(n)===raw);return n;}
 function olderRecord(value,ch,before){need(shape(value,['etag','record'])&&typeof value.etag==='string'&&historyTag.test(value.etag));const r=record(value.record,ch);need(r.messages.every(m=>m.messageSeq<before));return {etag:value.etag,record:r};}
 function purgeChannel(root,b,scope){const d=directory(root,false);if(!d)return;const {id}=cacheName(b,scope);for(const n of fs.readdirSync(d)){if(n===id+'.mhc'||n.startsWith(id+'.')||n.startsWith('.'+id+'.')){need(nameOK.test(n)||tempOK.test(n));const p=path.join(d,n);exactFile(p);fs.unlinkSync(p);}}}
 function store(root,safe,b,scope,proof,before){
@@ -96,11 +97,11 @@ function createHistoryBroker({privateRoot,safeStorage,capture,fetcher=fetch,onSe
   let identity;
   function denyChannel(){if(identity)try{purgeChannel(privateRoot,b,identity.serverScope);}catch{}}
   async function get(route,conditional){
-   await check();const r=await fetcher(b.origin+BASE+route,{method:'GET',headers:{Cookie:'__Host-phara_session='+cookie.value,'X-Phara-Account':String(b.accountId),Accept:'application/json','Cache-Control':'no-store','Accept-Encoding':'identity',...(conditional?.tag?{'If-None-Match':conditional.tag}:{})},credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
+   await check();const r=await fetcher(b.origin+BASE+route,{method:'GET',headers:{Cookie:'__Host-phara_session='+cookie.value,'X-Phara-Account':String(b.accountId),Accept:'application/json','Cache-Control':'no-store','Accept-Encoding':'identity',...(conditional?{'X-Phara-History-Body-Cache':'1'}:{}),...(conditional?.tag?{'If-None-Match':conditional.tag}:{})},credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
    try{await check();
-    if(r.status===304&&conditional){let empty=!r.body;if(r.body){const reader=r.body.getReader();try{const x=await reader.read();empty=x.done===true&&(x.value===undefined||x.value.byteLength===0);}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}}await check();if(!conditional.tag||r.headers.get('etag')!==conditional.tag||r.headers.get('cache-control')!=='no-store'||!empty){s?.remove();throw Error('history-invalid-304');}return {unchanged:true,etag:conditional.tag};}
+    if(r.status===304&&conditional){let empty=!r.body;if(r.body){const reader=r.body.getReader();try{const x=await reader.read();empty=x.done===true&&(x.value===undefined||x.value.byteLength===0);}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}}await check();if(!conditional.tag||r.headers.get('etag')!==conditional.tag||r.headers.get('cache-control')!=='no-store'||!empty){s?.remove();throw Error('history-invalid-304');}let cursor;try{cursor=cursorHeader(r,conditional.tag);}catch(e){s?.remove();throw e;}return {unchanged:true,etag:conditional.tag,cursor};}
     if(r.status!==200){await r.body?.cancel().catch(()=>{});if(r.status===401)onSessionDenied();if([401,403,404].includes(r.status))denyChannel();throw Object.assign(Error('http'),{status:r.status});}
-    need(r.headers.get('cache-control')==='no-store');const result=await bounded(r);await check();return conditional?{value:result,etag:r.headers.get('etag')}:result;
+    need(r.headers.get('cache-control')==='no-store');const result=await bounded(r);await check();if(!conditional)return result;const etag=r.headers.get('etag');let cursor;try{cursor=cursorHeader(r,etag);}catch(e){s?.remove();throw e;}return {value:result,etag,cursor};
    }catch(e){await r.body?.cancel().catch(()=>{});throw e;}
   }
   const session=await get('/session');need(session.accountId===b.accountId&&uuid(session.serverScope)&&Array.isArray(session.capabilities));identity=session;
@@ -111,7 +112,7 @@ function createHistoryBroker({privateRoot,safeStorage,capture,fetcher=fetch,onSe
   const initial=s.read();let next,source='snapshot',oldTag;
   if(before!==undefined){
    const page=await get(ch+'/messages?before='+before+'&limit=50',{tag:initial?.etag});
-   if(page.unchanged){need(initial);next=initial.record;oldTag=initial.etag;source='older-304';}else{next=snapshot(page.value,b.channelId);need(next.messages.every(m=>m.messageSeq<before));oldTag=page.etag;source='older-200';if(typeof oldTag!=='string'||!historyTag.test(oldTag)){s.remove();return;}}
+   if(page.unchanged){need(initial);next=initial.record;oldTag=initial.etag;source='older-304';if(page.cursor!==undefined){if(page.cursor<next.cursor){s.remove();return;}next={...next,cursor:page.cursor};}}else{next=snapshot(page.value,b.channelId);need(next.messages.every(m=>m.messageSeq<before));oldTag=page.etag;source='older-200';if(typeof oldTag!=='string'||!historyTag.test(oldTag)||page.cursor!==undefined&&page.cursor!==next.cursor){s.remove();return;}}
   }else if(initial){
    let cursor=initial.cursor,pages=[],reset=false;
    for(let i=0;i<4;i++){
@@ -130,7 +131,7 @@ function createHistoryBroker({privateRoot,safeStorage,capture,fetcher=fetch,onSe
   const statuses=new Map();need(final.statuses.length===next.messages.length);
   for(const x of final.statuses){need(shape(x,['messageId','receiptSummary'],['receiptToken'])&&uuid(x.messageId)&&!statuses.has(x.messageId)&&summary(x.receiptSummary));if(x.receiptToken!==undefined)need(typeof x.receiptToken==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x.receiptToken));statuses.set(x.messageId,x);}
   const messages=next.messages.map(m=>{const x=statuses.get(m.id);need(x&&(m.authorId===b.accountId?x.receiptToken===undefined:typeof x.receiptToken==='string'));return {...m,receiptSummary:x.receiptSummary,...(x.receiptToken===undefined?{}:{receiptToken:x.receiptToken})};});
-  const finalSession=await get('/session');if(finalSession.accountId!==b.accountId||finalSession.serverScope!==session.serverScope){s.remove();return;}await check();if(before===undefined)s.write(next,current);else if(source==='older-304')s.touch(current);else s.write({etag:oldTag,record:next},current);await check();
+  const finalSession=await get('/session');if(finalSession.accountId!==b.accountId||finalSession.serverScope!==session.serverScope){s.remove();return;}await check();if(before===undefined)s.write(next,current);else if(source==='older-304'&&initial?.record.cursor===next.cursor)s.touch(current);else s.write({etag:oldTag,record:next},current);await check();
   return {page:{messages,serverCursor:next.cursor,more:next.more,...(next.more?{before:messages[0]?.messageSeq}:{})},source,serverScope:session.serverScope,accountId:b.accountId,channelId:b.channelId,...(before===undefined?{}:{before})};
  }catch{return undefined;}
  }});
