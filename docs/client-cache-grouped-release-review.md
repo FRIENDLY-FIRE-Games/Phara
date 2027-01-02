@@ -8,7 +8,8 @@ successful installer publication.
 
 - Store previously authorized task pages, detached task cards, selected library
   folders/documents and versions, eligible server-saved manual drafts, joined
-  channel lists and recent Messenger history in the native client, scoped to
+  channel lists and Messenger history, personal Workspace navigation and first
+  inbox/unread inbox pages in the native client, scoped to
   current server instance, HTTPS origin, profile and account.
 - Windows uses the application-private SID-only directory, DPAPI-wrapped
   encryption keys and bounded authenticated records. The native host derives
@@ -24,11 +25,12 @@ successful installer publication.
   installer-authenticated bundled page and real package proof. Remote mode0,
   unsupported providers, unknown authentication, and unsigned/development
   packages must not gain private persistence.
-- No offline authorization grant, unsaved/mounted editor snapshot, queued
+- Task board pages carry bounded changed-row hints and reconstruct the exact
+  current full ETag on both platforms. No offline authorization grant,
+  unsaved/mounted editor snapshot, queued
   offline mutation, credentials, receipt capability, attachment binary or
-  arbitrary service-worker private response cache. Notification/navigation
-  endpoints lacking authoritative conditional/delta contracts are not claimed
-  as durable yet. A full unchanged 304 is not a per-record incremental update.
+  arbitrary service-worker private response cache. Notification summary and pagination endpoints are ordinary live reads.
+  A full unchanged 304 is not a per-record incremental update.
 
 ## Release gates (all in one work window)
 
