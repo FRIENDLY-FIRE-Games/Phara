@@ -234,8 +234,8 @@ async function run(){
    assert.ok(replayRecords.some(r=>r.path===historyEndpoint+'/cache-access'&&r.query.includes(peerID)&&r.query.includes(newPeerID)),'fresh membership-bound receipt metadata');
    const historyRead=await evalGuest(aid,'window.pharaMessengerHistoryCache.read()');assert.equal(historyRead.source,'replay');assert.deepEqual(historyRead.page.messages.map(m=>m.id),[peerID,newPeerID]);assert.ok(historyRead.page.messages.every(m=>m.receiptToken===receiptAfter));
    const listAfter=await waitFor(()=>evalGuest(aid,'window.pharaMessengerMemberListCache.read()'),'actual member list cache after restart');assert.equal(listAfter.source,'live-304');assert.equal(records.filter(r=>r.listResponse===200).length,1);
-   listDenied=true;assert.equal(await evalGuest(aid,'window.pharaMessengerMemberListCache.read()'),undefined);assert.deepEqual(await fs.readdir(listDir),[]);listDenied=false;
-   historyDenied=true;assert.equal(await evalGuest(aid,'window.pharaMessengerHistoryCache.read()'),undefined);assert.deepEqual(await fs.readdir(historyDir),[]);historyDenied=false;historyPhase=false;
+   historyDenied=true;assert.equal(await evalGuest(aid,'window.pharaMessengerHistoryCache.read()'),undefined);assert.deepEqual(await fs.readdir(historyDir),[]);historyDenied=false;
+   listDenied=true;assert.equal(await evalGuest(aid,'window.pharaMessengerMemberListCache.read()'),undefined);assert.deepEqual(await fs.readdir(listDir),[]);listDenied=false;historyPhase=false;
    console.log('PASS ordinary packaged main+preload local encrypted Messenger history, actual restart delta-only, deletion, fresh receipt tokens and membership revocation purge');
    await selectCacheSpace(aid);const restart=await waitFor(()=>readCache(aid),'authorized cache IPC after actual process restart');assert.deepEqual(restart,{page:cachePage,source:'live-304',serverScope:scopeID});
    const restartedDetail=await waitFor(()=>readDetail(aid),'task detail IPC after actual process restart');assert.deepEqual(restartedDetail,{page:cacheDetail,source:'live-304',serverScope:scopeID,admittedRole:'reader'});

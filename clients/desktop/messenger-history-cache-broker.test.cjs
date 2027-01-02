@@ -15,7 +15,7 @@ function fixture(t){
   if(u.pathname===base+'/session')return json({accountId:7,serverScope:scope,capabilities:['receipts-v1']});
   if(u.pathname===ch+'/cache-access'){if(mode==='deny')return new Response(null,{status:403});if(mode==='old')return new Response(null,{status:404});let ids=u.searchParams.get('ids')?.split(',')??[];return json({accountId:7,serverScope:scope,channelId,membershipProof:proof,statuses:ids.map(messageId=>({messageId,receiptSummary:{expectedRecipientCount:1,deliveredCount:0,readCount:0,reactions:[]},receiptToken:token}))});}
   if(u.pathname===ch+'/messages')return json({messages:snapshot,serverCursor:cursor,more:false});
-  if(u.pathname===ch+'/events')return json({events,cursor,more:false});
+  if(u.pathname===ch+'/events'){if(mode==='transient')return new Response(null,{status:503});if(mode==='reset')return new Response(null,{status:409});return json({events,cursor,more:false});}
   throw Error('unexpected route');
  };
  return {root,list,open:()=>createHistoryBroker({privateRoot:root,safeStorage,capture:()=>b,fetcher}),proof:v=>proof=v,mode:v=>mode=v,cookie:v=>cookie=v,token:v=>token=v,update:(s,c,e)=>{snapshot=s;cursor=c;events=e;},bind:v=>b={...b,...v},hook:v=>hook=v,files(){const d=path.join(root,'messenger-history-v1');return fs.existsSync(d)?fs.readdirSync(d).map(n=>path.join(d,n)):[];}};
@@ -38,4 +38,11 @@ test('same profile changed membership proof forces snapshot; stale route and coo
 test('guest capture uses actual main frame and current active profile only',()=>{
  const session={},otherSession={},server={origin,profileId},tab={id:tabId},contents={mainFrame:{url:origin+'/messenger/?channel='+channelId},session,isDestroyed:()=>false};const e={server,tab,view:{webContents:contents},context:{signedIn:true,accountId:7,service:'messenger'},documentGeneration:1};let active=e;
  const capture=captureHistory({event:{},guest:()=>e,activeEntry:()=>active,profile:()=>session,epoch:()=>0,validated:()=>true,closing:()=>false});assert.equal(capture().channelId,channelId);contents.session=otherSession;assert.throws(capture);contents.session=session;active=undefined;assert.throws(capture);
+});
+
+test('transient replay preserves encrypted baseline and explicit reset fetches snapshot',async t=>{
+ const f=fixture(t);assert.equal((await f.open().read()).source,'snapshot');const file=f.files()[0],before=fs.readFileSync(file);
+ f.mode('transient');const start=f.list.length;assert.equal(await f.open().read(),undefined);assert.deepEqual(fs.readFileSync(file),before);assert.ok(!f.list.slice(start).includes(ch+'/messages?limit=50'));
+ f.mode('normal');assert.equal((await f.open().read()).source,'replay');
+ f.mode('reset');assert.equal((await f.open().read()).source,'snapshot');
 });

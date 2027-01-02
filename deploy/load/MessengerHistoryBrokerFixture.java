@@ -20,11 +20,11 @@ final class MessengerHistoryBrokerFixture {
         public String cookie(MessengerHistoryBroker.Binding b){return cookie;}
     }
     static final class Fixture implements MessengerHistoryBroker.Transport{
-        final Host h;int full,delta;boolean deny,stale,changeProof;
+        final Host h;int full,delta;boolean deny,stale,changeProof,transientFailure,cursorReset;
         Fixture(Host h){this.h=h;}
         public MessengerHistoryBroker.Reply get(MessengerHistoryBroker.Binding binding,String cookie,String route)throws Exception{
             need(COOKIE.equals(cookie)&&MessengerHistoryHttpsTransport.allowed(CHANNEL,route));JSONObject response;
-            if(deny)return new MessengerHistoryBroker.Reply(404,"no-store",null);
+            if(deny)return new MessengerHistoryBroker.Reply(404,"no-store",null);if(route.contains("events?")&&transientFailure)return new MessengerHistoryBroker.Reply(503,"no-store",null);if(route.contains("events?")&&cursorReset)return new MessengerHistoryBroker.Reply(409,"no-store",null);
             if("/session".equals(route))response=new JSONObject().put("accountId",7).put("serverScope",SERVER).put("capabilities",new JSONArray());
             else if(route.endsWith("/cache-access"))response=access(false,PROOF);
             else if(route.contains("/cache-access?ids=")){need(route.endsWith(MID));response=access(true,changeProof?"D".repeat(43):PROOF);}
@@ -47,7 +47,10 @@ final class MessengerHistoryBrokerFixture {
             String before=new String(store.read(scope),StandardCharsets.UTF_8);need(before.contains("initial")&&!before.contains(TOKEN));
             MessengerHistoryBroker.Result changed=broker.read();need(changed!=null&&"replay".equals(changed.source)&&fixture.full==0&&fixture.delta==1&&changed.page.getJSONArray("messages").getJSONObject(0).getString("plainText").equals("updated"));
             String disk=new String(store.read(scope),StandardCharsets.UTF_8);need(disk.contains("updated")&&!disk.contains(TOKEN));
+            fixture.transientFailure=true;need(broker.read()==null&&Arrays.equals(disk.getBytes(StandardCharsets.UTF_8),store.read(scope))&&fixture.full==0);fixture.transientFailure=false;
+            need("replay".equals(broker.read().source)&&fixture.full==0);
             fixture.stale=true;need(broker.read()==null);fixture.stale=false;
+            fixture.cursorReset=true;need("snapshot".equals(broker.read().source)&&fixture.full==1);fixture.cursorReset=false;
             fixture.changeProof=true;need(broker.read()==null&&store.read(scope)==null);fixture.changeProof=false;
             need(broker.read()!=null);fixture.deny=true;need(broker.read()==null&&store.read(scope)==null);need(store.invalidateAll());
         }else throw new AssertionError();

@@ -104,11 +104,25 @@ final class MessengerHistoryBroker {
             String server=session(b,cookie);JSONObject grant=access(b,cookie,server,"");need(array(grant,"statuses").length()==0);
             scope=new MessengerHistoryCrypto.Scope(b.origin,server,b.profile,b.account,b.channel,string(grant,"membershipProof"));
             current(b,cookie);priorBytes=store.read(scope);JSONObject next=null;String source="snapshot",ch="/channels/"+b.channel;
-            if(priorBytes!=null)try{
-                JSONObject initial=record(parse(priorBytes),b.channel);long cursor=number(initial,"cursor",0);List<JSONObject> pages=new ArrayList<>();
-                for(int i=0;i<4;i++){JSONObject page=get(b,cookie,ch+"/events?after="+cursor+"&limit=100");pages.add(page);cursor=number(page,"cursor",cursor);if(!bool(page,"more"))break;}
-                next=replay(initial,pages,b.channel);source="replay";
-            }catch(Exception e){if(accessDenied(e))throw e;current(b,cookie);store.remove(scope);}
+            if(priorBytes!=null){
+                JSONObject initial=null;
+                try{initial=record(parse(priorBytes),b.channel);}catch(Exception e){current(b,cookie);store.remove(scope);}
+                if(initial!=null){
+                    long cursor=number(initial,"cursor",0);List<JSONObject> pages=new ArrayList<>();boolean reset=false;
+                    for(int i=0;i<4;i++){
+                        JSONObject page;
+                        try{page=get(b,cookie,ch+"/events?after="+cursor+"&limit=100");}
+                        catch(Denied e){if(e.status!=409)throw e;reset=true;break;}
+                        try{long n=number(page,"cursor",cursor);boolean more=bool(page,"more");need(!more||n>cursor);pages.add(page);cursor=n;if(!more)break;}
+                        catch(Exception e){reset=true;break;}
+                    }
+                    if(!reset)try{next=replay(initial,pages,b.channel);source="replay";}catch(Exception e){reset=true;}
+                    // Transient network failure or canceled binding only stops
+                    // this read. No old rows are released, but the encrypted
+                    // baseline remains for the next current authorized replay.
+                    if(reset){current(b,cookie);store.remove(scope);}
+                }
+            }
             if(next==null)next=snapshot(get(b,cookie,ch+"/messages?limit=50"),b.channel);
             JSONArray messages=array(next,"messages");List<String> ids=new ArrayList<>();for(int i=0;i<messages.length();i++)ids.add(string(messages.getJSONObject(i),"id"));
             JSONObject end=access(b,cookie,server,String.join(",",ids));if(!scope.proof.equals(string(end,"membershipProof"))){store.remove(scope);return null;}
