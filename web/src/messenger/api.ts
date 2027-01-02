@@ -1,3 +1,4 @@
+import {androidMemberListPort,readAndroidMemberList} from "./android-member-list-cache.js";
 import {androidHistoryPort,readAndroidHistory} from "./android-history-cache.js";
 import {sameChannelAuthority,validChannelAuthority,type Channel,type Person,type Preferences,type Session} from "./model.js";
 import {historyPage,sequence,UUID,type HistoryPage} from "./message-model.js";
@@ -123,8 +124,9 @@ export class MessengerAPI {
     try{
       if(typeof window!=="undefined"){
         const native=(window as Window&{pharaMessengerMemberListCache?:{read:()=>Promise<unknown>}}).pharaMessengerMemberListCache;
-        if(native&&typeof native.read==="function"){
-          let result:unknown;try{result=await native.read();}catch{/* ordinary authorized route remains available */}
+        const android=androidMemberListPort();
+        if(native&&typeof native.read==="function"||android){
+          let result:unknown;try{result=await (native&&typeof native.read==="function"?native.read():readAndroidMemberList(android!,signal));}catch{/* ordinary authorized route remains available */}
           current();
           if(result&&typeof result==="object"){
             const v=result as {accountId?:unknown;serverScope?:unknown;channels?:unknown;source?:unknown};

@@ -88,3 +88,20 @@ session/access/snapshot/delta/receipt responses, stale generation and
 membership/access revocation. Its source compiles but the fixture was
 not run; no physical provider or actual selected-renderer backend proof
 is transferred from another package. Both release pins remain null.
+
+
+The same mode1 candidate also implements independent joined-channel list
+persistence: fixed GET /api/messenger/v1/channels only with a strong
+phara-member-list-v1 ETag; fresh live session and account/server/capabilities
+verified both before and after the allowed 200/304; joined channels only,
+strict peer DTO fields, no receipt token or generic HTTP body cached. Cold
+native context may have no account hint; host independently verifies the
+actual current authenticated account, and the renderer still requires the
+same verified account/server. Current profile, selected canonical Messenger
+frame and cookie remain bound; same generation cancellation/purge paths apply.
+Dedicated member-list AES-GCM keys/files are separate from task and history.
+Local SDK stub compile and actual JDK encrypted file reopen/strong-tag/scope/
+tamper proof passed, seven combined renderer correlation tests passed.
+Signed SDK36 two-process synthetic broker fixture prepared for actual
+AndroidKeyStore and 200/304, stale account/frame, mismatched validator,
+nonmember/denied access. No real device or deployed backend claim.

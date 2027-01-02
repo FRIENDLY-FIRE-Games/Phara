@@ -79,6 +79,8 @@ grep -F 'PASS actual AndroidKeyStore nonexportable AES-GCM, distinct nonce, opaq
 grep -F 'PASS actual process restart encrypted records, tamper and cross-profile ciphertext denied, stale write and exact namespace key/file removal' "$work/cache.log"
 grep -F 'PASS Messenger durable broker synthetic prepare with real AndroidKeyStore and no persisted receipt token' "$work/cache.log"
 grep -F 'PASS Messenger durable broker synthetic restart with real AndroidKeyStore and no persisted receipt token' "$work/cache.log"
+grep -F 'PASS Messenger joined-list synthetic prepare with real AndroidKeyStore conditional 200/304 and denial' "$work/cache.log"
+grep -F 'PASS Messenger joined-list synthetic restart with real AndroidKeyStore conditional 200/304 and denial' "$work/cache.log"
 echo 'ANDROID_CACHE_LOCAL_ONLY no remote authentication, no TLS trust change, no live 304, no microphone, no selected renderer/backend proof'
 '''
 Path(sys.argv[1]).write_text(source)
