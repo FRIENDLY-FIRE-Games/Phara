@@ -184,7 +184,7 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
         query.assert_not_called()
     def test_grouped_capture_schema_guard_precedes_dump_and_rechecks_snapshot(self):
         query_sql='SELECT max(version) FROM phara_schema_migrations'
-        for schema in ('48','70','75',''):
+        for schema in ('48','70','76',''):
             with self.subTest(schema=schema),patch.object(w.shared,'query',return_value=schema) as query,patch.object(w.common,'dump_snapshot') as legacy,patch.object(w.common,'process') as target,self.assertRaises(E):
                 w.m071_dump_snapshot(Path('unused'))
             query.assert_called_once_with(query_sql)
@@ -198,7 +198,7 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
         legacy.assert_called_once_with(Path('unused'))
         # Both registered target paths require the exported snapshot to match
         # the initial ledger observation exactly, before any catalog/dump.
-        for initial,captured in (('71',72),('72',71),('72',73),('72',70),('74',73),('73',74)):
+        for initial,captured in (('71',72),('72',71),('72',73),('72',70),('74',73),('73',74),('75',74),('74',75)):
             @contextmanager
             def process(*args,**kwargs):
                 yield types.SimpleNamespace(stdin=io.StringIO(),stdout=io.StringIO('{"schema":%d,"snapshot":"fixture"}\n'%captured))
@@ -247,6 +247,34 @@ class TestWorkspaceRestoreACLPolicy(unittest.TestCase):
         command.assert_not_called()
         for name,value in [('owner-catalog74.query',w.M074_CATALOG),('historical-target74-acl.query',w.M074_RANK_ACL),('voice-target74-acl.query',w.M074_VOICE_ACL),('board-target74-acl.query',w.M074_BOARD_ACL),('auth-settings74.query',w.M074_PASSWORD_POLICY)]:
             self.assertEqual((Path(__file__).resolve().parents[1]/'internal/schema74/sql'/name).read_text(encoding='utf-8'),value)
+
+    def test_m075_capture_and_restore_require_reviewed_calendar_catalog(self):
+        pins=w.m071_pins();pin='c'*64
+        with patch.object(w,'M075_CALENDAR_PIN',''),patch.object(w,'m071_query',return_value='') as query,self.assertRaises(E):
+            w.verify_m075_catalog()
+        query.assert_not_called()
+        expected=[pin,w.M073_PIN,pins['voice'],pins['board'],'t','t','t','t','t']
+        with patch.object(w,'M075_CALENDAR_PIN',pin):
+            for index in range(len(expected)):
+                bad=expected.copy();bad[index]='wrong'
+                with patch.object(w,'m071_query',side_effect=bad),self.assertRaises(E):
+                    w.verify_m075_catalog()
+            with patch.object(w,'m071_query',side_effect=expected) as query:
+                w.verify_m075_catalog()
+            self.assertEqual(query.call_count,len(expected))
+        with patch.object(w,'verify_m075_catalog') as verify,patch.object(w.subprocess,'run') as command:
+            w.restore_known_acl(75)
+        self.assertEqual([call.kwargs for call in verify.call_args_list],[{'acl':False},{}])
+        sql=command.call_args.kwargs['input'].decode()
+        self.assertIn('--set=workspace_schema=75',command.call_args.args[0])
+        self.assertIn('generate_series(1,75)',sql);self.assertNotIn('generate_series(1,74)',sql)
+        root=Path(__file__).resolve().parents[1]/'internal/schema75'
+        for name,value in [('owner-catalog75.query',w.M075_CATALOG),('historical-target75-acl.query',w.M075_RANK_ACL),('voice-target75-acl.query',w.M075_VOICE_ACL),('board-target75-acl.query',w.M075_BOARD_ACL),('auth-settings75.query',w.M074_PASSWORD_POLICY),('calendar-catalog75.query',w.M075_CALENDAR_CATALOG)]:
+            self.assertEqual((root/'sql'/name).read_text(encoding='utf-8').strip(),value.strip())
+        self.assertIn('const CatalogPin = "'+w.M075_CALENDAR_PIN+'"',(root/'schema.go').read_text(encoding='utf-8'))
+        migration=(root/'sql/075_calendar.sql').read_text(encoding='utf-8')
+        created=[line.split()[2].removeprefix('public.') for line in migration.splitlines() if line.startswith('CREATE TABLE ')]
+        self.assertEqual(sorted(created),sorted(w.M075_TABLES))
 
     def test_grouped_exact_restore_checks_before_and_after_transaction(self):
         with patch.object(w,'verify_m071_catalog') as verify,patch.object(w.subprocess,'run') as command:
