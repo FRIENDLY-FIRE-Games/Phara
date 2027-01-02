@@ -3,8 +3,9 @@ import { CalendarError, type CalendarSaved } from "./calendar-api.js";
 import type { CalendarRequest } from "./calendar-requests.js";
 
 type Kind = "items" | "blocks" | "categories" | "tasks";
-// `creates` is the temporary, negative ID of what this change adds.
-export type QueuedChange = { key: string; request: CalendarRequest; creates?: { kind: Kind; id: number } };
+// `creates` is the temporary, negative ID of what this change adds. `bumps` lists the detached
+// occurrences whose version the server raises when this change moves their series to another category.
+export type QueuedChange = { key: string; request: CalendarRequest; creates?: { kind: Kind; id: number }; bumps?: number[] };
 export type QueueStore = {
   read: () => Promise<QueuedChange[]>;
   // Applies the edit to the latest queue, so that a change added meanwhile is kept.
@@ -28,6 +29,7 @@ function renamed(change: QueuedChange, kind: Kind, from: number, to: number): Qu
   const values = body as Record<string, unknown> | undefined;
   return {
     ...change,
+    ...(kind === "items" && change.bumps ? { bumps: change.bumps.map(id => id === from ? to : id) } : {}),
     request: {
       method,
       route: aims(change, kind, from) ? route.replace(`/${kind}/${from}`, `/${kind}/${to}`) : route,
@@ -64,7 +66,9 @@ export function advanceQueue([done, ...rest]: QueuedChange[], saved: CalendarSav
   // Ending a series before an occurrence raises its version by one, which the answer does not carry.
   const ended = aim && scope === "following" && (done.request.method === "DELETE" || saved.id !== aim.id) ? aim.id : undefined;
   return rest.map(change => {
-    const next = created ? renamed(change, kind, created.id, saved.id) : change;
+    let next = created ? renamed(change, kind, created.id, saved.id) : change;
+    // A detached occurrence that moved with its series is now one version further.
+    if (done.bumps?.some(id => aims(next, "items", id))) next = versioned(next, sent(next.request).version + 1);
     if (ended !== undefined && aims(next, "items", ended)) return versioned(next, version + 1);
     // A detached occurrence has its own ID, which says nothing about the version of its series.
     return (created || aim?.id === saved.id) && aims(next, kind, saved.id) ? versioned(next, saved.version) : next;

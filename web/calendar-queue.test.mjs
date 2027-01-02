@@ -37,6 +37,22 @@ test("ending a series raises the version of later changes to it",()=>{
   assert.equal(advanceQueue([one,later],{id:13,version:1})[0].request.route,later.request.route);
 });
 
+test("moving a series to another category raises the versions of its detached occurrences",async()=>{
+  const queue = store([
+    change("a","PUT","/api/calendar/items/7/completion",{completed:true,version:3},{kind:"items",id:-1}),
+    {...change("b","PUT","/api/calendar/items/7",{categoryId:2,scope:"all",version:3}),bumps:[-1,9]},
+    change("c","PUT","/api/calendar/items/-1/completion",{completed:false,version:1}),
+    change("d","DELETE","/api/calendar/items/9?version=5"),
+  ]);
+  const answers = [{id:13,version:1},{id:7,version:4},{id:13,version:3},{id:9,version:6}];
+  const requests = [];
+  await sendQueue(queue,async request=>{requests.push(plain(request));return answers.shift();});
+  assert.deepEqual(requests.slice(2),[
+    {method:"PUT",route:"/api/calendar/items/13/completion",body:{completed:false,version:2}},
+    {method:"DELETE",route:"/api/calendar/items/9?version=6"},
+  ]);
+});
+
 test("a lost answer keeps the change and a refusal names it",async()=>{
   const first = change("a","PUT","/api/calendar/items/7",{version:1});
   const queue = store([first]);
