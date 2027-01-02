@@ -6,7 +6,7 @@ const PACKAGE_STEP="Verify exact installed bundled Android package, profile prov
 const COMPAT_STEP="Verify selected bundled Android renderer against actual backend, authenticated restart 304 and revoke";
 // No historical mode0 provider, Windows run or test fixture can fill these.
 // Pin only after reviewing exact completed same-repository jobs with real evidence.
-const REVIEW_PIN=null,COMPATIBILITY_PIN=null;
+const REVIEW_PIN=Object.freeze({platform:"android",mode:"1",reviewed:"e4b91be26c73fdbb2b875d81a11a6784d711f47a09b8a2477d5326eb87b2ce19",head:"e4b91be26c73fdbb2b875d81a11a6784d711f47a09b8a2477d5326eb87b2ce19",tree:"4f48da0e0f8184f3e4ccbb39816679ba4be342e0ae4fe9e8e2326f397d760180",run:53237291692,attempt:1,branch:"dev-check/android-bundled-package-review",path:".github/workflows/native-android-bundled-package-review.yml"}),COMPATIBILITY_PIN=null;
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 function need(value,reason){if(!value)throw Error("Bundled Android admission refused: "+reason);}
 function common(p){return p&&p.platform==="android"&&p.mode==="1"&&SHA.test(p.reviewed)&&SHA.test(p.head)&&SHA.test(p.tree)&&positive(p.run)&&positive(p.attempt)&&p.attempt<100&&typeof p.branch==="string"&&p.branch.startsWith("dev-check/");}
