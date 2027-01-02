@@ -68,7 +68,7 @@ export function cacheKeyID(value:unknown):string|undefined{
  const k=validateCacheKey(value);if(!k)return;return JSON.stringify([CACHE_SCHEMA,...scopeTuple(k.scope),k.tabId,k.subject]);
 }
 
-const workspaceViews=["launcher","overview","documents","tasks","notifications","search","settings","spaces-directory","profile","account-settings","appearance","system-console"] as const;
+const workspaceViews=["launcher","overview","documents","tasks","notifications","search","settings","spaces-directory","profile","account-settings","appearance","system-console","calendar"] as const;
 type WorkspaceView=typeof workspaceViews[number];
 export type PaneState={leftWidth:number;rightWidth?:number;leftCollapsed:boolean};
 export type DockNode={kind:"group";id:string;tabs:TaskLayout[];activeTabId:TaskLayout}|{kind:"split";id:string;axis:"x"|"y";ratio:number;first:DockNode;second:DockNode};
@@ -116,7 +116,7 @@ export function validateUIRestoration(value:unknown):UIRestoration|undefined{try
  const p=r.panes===undefined?undefined:panes(r.panes);if(r.panes!==undefined&&!p)return;
  if(r.type==="workspace"){
   if(!shape(value,["schema","type","view"],["spaceId","documentId","folderId","tasks","panes","scroll","expandedFolders"])||!oneOf(r.view,workspaceViews)||!validOptional(r.spaceId,integer)||!validOptional(r.documentId,integer)||!validOptional(r.folderId,integer))return;
-  const spaceView=["overview","documents","tasks","settings"].includes(r.view);if(spaceView&&!r.spaceId||r.view==="launcher"&&r.spaceId!==undefined||r.view!=="documents"&&(r.documentId!==undefined||r.folderId!==undefined||r.expandedFolders!==undefined)||r.view!=="tasks"&&r.tasks!==undefined)return;
+  const spaceView=["overview","documents","tasks","settings"].includes(r.view);if(spaceView&&!r.spaceId||(r.view==="launcher"||r.view==="calendar")&&r.spaceId!==undefined||r.view!=="documents"&&(r.documentId!==undefined||r.folderId!==undefined||r.expandedFolders!==undefined)||r.view!=="tasks"&&r.tasks!==undefined)return;
   const t=r.tasks===undefined?undefined:taskRestore(r.tasks),s=r.scroll===undefined?undefined:scroll(r.scroll,integer),expanded=r.expandedFolders===undefined?undefined:arrayOf(r.expandedFolders,integer,512);
   if(r.tasks!==undefined&&!t||r.scroll!==undefined&&!s||r.expandedFolders!==undefined&&!expanded)return;
   return {schema:1,type:r.type,view:r.view,spaceId:r.spaceId,documentId:r.documentId,folderId:r.folderId,tasks:t,panes:p,scroll:s,expandedFolders:expanded};

@@ -5,6 +5,7 @@ export type CalendarTask = { id: number; spaceId: number; code: string; title: s
 export type CalendarBlock = Schedule & { id: number; taskId: number; completed: boolean; version: number };
 export type CalendarRange = { items: CalendarItem[]; tasks: CalendarTask[]; blocks: CalendarBlock[] };
 export type CalendarCategory = { id: number; kind: string; name: string; color?: string; canEdit: boolean; canManage: boolean; version?: number; editors?: string[] };
+export type CalendarCategories = { categories: CalendarCategory[]; canCreateCommon: boolean };
 export type CalendarSaved = { id: number; version: number };
 
 export type CalendarSession = {
@@ -94,7 +95,7 @@ export function createCalendarApi(session: CalendarSession, request: typeof fetc
       current();
       return cache.get(rangeRoute(from, to))?.value as CalendarRange | undefined;
     },
-    categories: () => read<CalendarCategory[]>("/api/calendar/categories"),
+    categories: () => read<CalendarCategories>("/api/calendar/categories"),
     // The caller keeps the key, so that a retry of the same change is applied once.
     async write(method: "POST" | "PUT" | "DELETE", route: string, key: string, body?: object): Promise<CalendarSaved> {
       const epoch = current();

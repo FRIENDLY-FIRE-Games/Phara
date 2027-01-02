@@ -1,7 +1,7 @@
 import {validNativeTabWidth} from "./native-tab-width-model.js";
 import { emojiImageURL,isCustomEmoji } from "./emoji-picker.js";
 import { nativeSessionHeaders } from "./native-session.js";
-import { launcherRequested, consoleRequested, type ServiceSurface } from "./service-launcher.js";
+import { launcherRequested, consoleRequested, calendarRequested, type ServiceSurface } from "./service-launcher.js";
 
 // Optional, narrow bridge supplied by the sandboxed native shell. Plain browsers
 // and older installed clients continue to run without this integration.
@@ -88,7 +88,7 @@ export function setupNativeShell(callbacks: Callbacks, options:{reportContext?:b
   function restoreRoute(id: number) {
     // Update only our own origin, preserving an explicit document link if it
     // belongs to the selected space. Never send the URL or any account data.
-    if (!available) return;
+    if (!available || calendarRequested()) return;
     const url = new URL(location.href);
     const different = url.searchParams.get("space") !== String(id);
     if (!different && !url.searchParams.has("nativeTab")) return;
