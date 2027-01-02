@@ -67,11 +67,16 @@ func(c *RingReceiverV2ClientReview) RevalidateMentionPermit(ctx context.Context,
 func(c *RingReceiverV2ClientReview) FetchMentionAudience(ctx context.Context,key []byte,verifier platform.Verifier,ticket string,b presence.ChannelMentionAudienceBinding)(presence.ChannelMentionAudienceProof,error){
  var out presence.ChannelMentionAudienceProof
  endpoint,e:=c.mentionEndpoint(MentionAudiencePath);if e!=nil{return out,e}
+ return fetchMentionAudienceSource(ctx,c.client,endpoint,key,verifier,ticket,b)
+}
+func fetchMentionAudienceSource(ctx context.Context,client *http.Client,endpoint string,key []byte,verifier platform.Verifier,ticket string,b presence.ChannelMentionAudienceBinding)(presence.ChannelMentionAudienceProof,error){
+ var out presence.ChannelMentionAudienceProof
+ if client==nil{return out,ErrRingReceiverProof}
  now:=time.Now();cap,e:=verifier.Verify(ticket,now);if e!=nil{return out,e}
  _,body,mac,e:=presence.SignChannelMentionAudienceRequest(key,now,cap,ticket,b);if e!=nil{return out,e}
  req,e:=http.NewRequestWithContext(ctx,http.MethodPost,endpoint,bytes.NewReader(body));if e!=nil{return out,e}
  req.Header.Set("Content-Type","application/json");req.Header.Set("Cache-Control","no-store");req.Header.Set("X-Phara-Capability",ticket);req.Header.Set("X-Phara-Audience-MAC",base64.RawURLEncoding.EncodeToString(mac))
- res,e:=c.client.Do(req);if e!=nil{return out,e};defer res.Body.Close()
+ res,e:=client.Do(req);if e!=nil{return out,e};defer res.Body.Close()
  if !validMentionHTTPResponse(res){return out,ErrRingReceiverProof}
  sigs:=res.Header.Values("X-Phara-Audience-Signature");if len(sigs)!=1{return out,ErrRingReceiverProof}
  sig,e:=base64.RawURLEncoding.Strict().DecodeString(sigs[0]);if e!=nil||len(sig)!=ed25519.SignatureSize||base64.RawURLEncoding.EncodeToString(sig)!=sigs[0]{return out,ErrRingReceiverProof}

@@ -14,7 +14,7 @@ function registerLibraryPageRead({enabled,ipcMain,guest,activeEntry,profile,epoc
   blocked.add(key);
   try{const dir=existingRoot();if(dir!==undefined)purgeLibraryPageProfile(dir,server);blocked.delete(key);return true;}catch{return false;}
  };
- for(const [channel,lane] of [[CHANNEL,'selection'],['phara:library-tree-read','tree'],['phara:library-editable-read','editable']])ipcMain.handle(channel,async (event,...args)=>{
+ for(const [channel,lane] of [[CHANNEL,'selection'],['phara:library-tree-read','tree'],['phara:library-editable-read','editable'],['phara:board-page-read','board']])ipcMain.handle(channel,async (event,...args)=>{
   if(args.length)return undefined;
   let entry,broker;
   try{

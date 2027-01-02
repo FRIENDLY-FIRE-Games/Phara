@@ -8,7 +8,13 @@ import {mountBoardHistory} from "./history-panel.js";
 import {mountCanvasPrototype} from "./canvas-prototype.js";
 type Admission={scope:Scope;key:string;comments?:boolean;history?:boolean;live?:boolean;rootCreate?:boolean;rootLabel?:boolean;rootDelete?:boolean;connectorCreate?:boolean;connectorMutation?:boolean;connectorReanchor?:boolean;childCreate?:boolean;leafReparent?:boolean;leafGroup?:boolean;leafUngroup?:boolean;leafInverse?:boolean;valid:()=>boolean};
 type Read=(scope:Scope,q:SnapshotRequest,signal:AbortSignal)=>Promise<unknown>;
-export function mountWorkspaceBoardRead(host:HTMLElement,read:Read,presentation:PresentationTransport,extra?:{policy:PolicyTransport;comments:CommentTransport;history?:HistoryRead;live?:LiveTransport}){
+export type BoardReadBundle={snapshot:{board:{id:string;generation:number;revision:number};nextAfter?:unknown};labels:{nextAfter?:unknown};lines:{nextAfter?:unknown}};
+export function completeBoardReadBundle(raw:unknown):BoardReadBundle|undefined{
+ if(!raw||typeof raw!=="object"||Array.isArray(raw))return;const x=raw as BoardReadBundle;
+ if(!x.snapshot?.board||!x.labels||!x.lines||Object.keys(x).length!==3||x.snapshot.nextAfter!==undefined||x.labels.nextAfter!==undefined||x.lines.nextAfter!==undefined)return;
+ return x;
+}
+export function mountWorkspaceBoardRead(host:HTMLElement,read:Read,presentation:PresentationTransport,extra?:{policy:PolicyTransport;comments:CommentTransport;history?:HistoryRead;live?:LiveTransport;bundle?:(scope:Scope,signal:AbortSignal)=>Promise<BoardReadBundle|undefined>}){
  const button=document.createElement("button"),panel=document.createElement("section"),close=document.createElement("button"),surface=document.createElement("div"),status=document.createElement("output"),mode=document.createElement("button"),reconnect=document.createElement("button");
  button.type=close.type="button";button.textContent="Доска — просмотр";button.hidden=true;close.textContent="Закрыть доску";panel.hidden=true;panel.className="workspace-board-read-panel";panel.setAttribute("aria-label","Доска пространства — просмотр");status.setAttribute("aria-live","polite");surface.className="workspace-board-read-surface";mode.type=reconnect.type="button";mode.hidden=reconnect.hidden=true;mode.textContent="Совместный режим";reconnect.textContent="Переподключиться";panel.append(close,mode,reconnect,status,surface);host.append(button,panel);
  let admission:Admission|undefined,controller:AbortController|undefined,epoch=0,board:StructuralBoardClient|undefined,projection:PresentationProjection|undefined,mounted:ReturnType<typeof mountCanvasPrototype>|undefined,opened=false,disposePolicy:(()=>void)|undefined,live:LiveBoardClient|undefined,disposeProjection:(()=>void)|undefined,liveMode=false,resumeEpoch=0,history:ReturnType<typeof mountBoardHistory>|undefined,liveComments:CommentClient|undefined,liveCommentsAttached=false;
@@ -42,10 +48,15 @@ export function mountWorkspaceBoardRead(host:HTMLElement,read:Read,presentation:
     l.subscribe(v=>{if(!alive())return;syncLiveComments();if(v.status==="revoked"){opened=false;scrub();}else if(v.status==="offline"){detachLive();reconnect.hidden=false;status.textContent="Нет подтверждённого соединения с доской";}});
     status.textContent=next.rootCreate?"Совместный режим: создание объектов, перемещение и размер":"Совместный режим: перемещение и размер";button.hidden=false;return;
    }
-   const c=new StructuralBoardClient(next.scope,{read(s,q,signal){return read(s,q,AbortSignal.any([signal,current.signal]));},apply(){throw new BoardFailure("denied");}});board=c;
+   // Only the detached read-only path can request this one current complete
+   // native representation. Never use it to enter live collaboration.
+   let bundle=await extra?.bundle?.(next.scope,current.signal);if(!alive())return;
+   const c=new StructuralBoardClient(next.scope,{read(s,q,signal){if(bundle&&q.limit===200&&q.board===undefined&&q.after===undefined)return Promise.resolve(bundle.snapshot);return read(s,q,AbortSignal.any([signal,current.signal]));},apply(){throw new BoardFailure("denied");}});board=c;
    if(!await c.load()||!alive())throw Error("board unavailable");
-   const p=new PresentationProjection(c,(s,q,signal)=>presentation(s,q,AbortSignal.any([signal,current.signal])));projection=p;
+   const p=new PresentationProjection(c,(s,q,signal)=>{const b=bundle?.snapshot.board;if(bundle&&b&&q.limit===32&&q.after===undefined&&q.boardId===b.id&&q.generation===b.generation&&q.revision===b.revision)return Promise.resolve(bundle[q.kind]);return presentation(s,q,AbortSignal.any([signal,current.signal]));});projection=p;
    if(!await p.refresh()||!alive())throw Error("presentation unavailable");
+   // No indefinite renderer cache or second use after current load.
+   bundle=undefined;
    const scene=p.snapshot();if(!scene)throw Error("presentation unavailable");
    const meta=c.snapshot().board;const comments=next.comments&&extra&&meta?new CommentClient(next.scope,meta,{read:(s,q,signal)=>extra.comments.read(s,q,AbortSignal.any([signal,current.signal])),apply:(s,q,signal)=>extra.comments.apply(s,q,AbortSignal.any([signal,current.signal]))}):undefined;
    comments?.subscribe(v=>{if(v.status==="revoked"&&alive()){opened=false;scrub();}});

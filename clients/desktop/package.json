@@ -81,6 +81,7 @@
       "messenger-discussion-page-cache-broker.cjs",
       "messenger-discussion-page-cache-native.cjs",
       "library-page-cache-broker.cjs",
+      "board-page-cache-validator.cjs",
       "workspace-personal-page-cache-broker.cjs",
       "workspace-personal-page-cache-native.cjs",
       "library-page-cache-native.cjs",

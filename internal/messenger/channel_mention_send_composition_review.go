@@ -14,15 +14,16 @@ import (
 
 type mentionReviewSendComposition struct {
 	incarnation  string
+	inboxOnly    bool // terminal suppression, never queue any ordinary inbox intent for delivery
 	audienceKeys map[string]ed25519.PublicKey
 	// Internal service transport only. Ticket is exact sender capability;
 	// expected members come from a server transaction, never client input.
-	audience func(context.Context, string, mentionReviewAudienceBinding) (mentionReviewSignedOwner, error)
-	committed func(string,mentionReviewAudienceBinding,[]mentionCommittedTarget)
+	audience  func(context.Context, string, mentionReviewAudienceBinding) (mentionReviewSignedOwner, error)
+	committed func(string, mentionReviewAudienceBinding, []mentionCommittedTarget)
 }
 
 func (g *mentionReviewSendComposition) valid() bool {
-	if g == nil || !platform.ValidID(g.incarnation) || g.audience == nil || len(g.audienceKeys) == 0 || len(g.audienceKeys) > 8 {
+	if g == nil || g.inboxOnly && g.committed != nil || !platform.ValidID(g.incarnation) || g.audience == nil || len(g.audienceKeys) == 0 || len(g.audienceKeys) > 8 {
 		return false
 	}
 	for id, key := range g.audienceKeys {

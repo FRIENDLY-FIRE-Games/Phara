@@ -70,10 +70,26 @@ func TestMentionReviewActualM013SendPostgres(t *testing.T){
     var claim mentionReviewClaim
     if e=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{var ok bool;var er error;claim,ok,er=s.claimMentionReviewDispatch(ctx,tx,dispatch,"in-app",inc);if er!=nil{return er};if !ok{return errMentionReviewUnavailable};return nil});e!=nil{t.Fatal("claim",e)}
     review:=func(want bool){t.Helper();b:=captured;b.Challenge=platform.RandomID();proof,e:=proofFor(b);if e!=nil{t.Fatal(e)};var reasons int16;e=pgx.BeginFunc(ctx,db,func(tx pgx.Tx)error{var er error;reasons,er=s.recheckMentionReviewClaimWithAudience(ctx,tx,claim,inc,b,proof,composition.audienceKeys);return er});if want&&(e!=nil||reasons!=mentionReviewHere)||!want&&e==nil{t.Fatalf("current recipient check want=%t reasons=%d: %v",want,reasons,e)}}
+    recipient:=cap;recipient.Subject=2;recipient.SessionID=platform.RandomID()
+    inbox:=func(c platform.Capability,want []string){t.Helper();page,e:=s.mentionInbox(ctx,c,nil);if e!=nil||len(page.Rows)!=len(want){t.Fatalf("actual unread inbox %v: %v",page,e)};for j,id:=range want{if page.Rows[j].MessageID!=id{t.Fatal("wrong inbox identity",page)}}}
+    inbox(recipient,[]string{result.Message.ID});inbox(cap,nil)
+    preview:=result.Message;if e=projectChannelMentionRead(&preview,s.Scope,false);e!=nil||strings.Contains(string(preview.Body),`"channelMention"`)||!strings.Contains(string(preview.Body),"@here"){t.Fatal("old client literal",e,string(preview.Body))}
+    var membership int64;if e=db.QueryRow(ctx,`SELECT membership_id FROM messenger_channel_mention_review_intent WHERE message_id=$1::uuid AND recipient_id=$2`,result.Message.ID,recipient.Subject).Scan(&membership);e!=nil{t.Fatal(e)}
+    receiptKey:=make([]byte,32);receiptKey[0]=1
+    proof:=ReceiptProof{MessageID:result.Message.ID,Token:receiptToken(receiptKey,recipient,membership,hereRoom.ID,result.Message.ID,result.Message.Seq)}
+    if changed,e:=s.RecordReceipts(ctx,recipient,receiptKey,hereRoom.ID,[]ReceiptProof{proof},false);e!=nil||!changed{t.Fatal("delivery receipt",e)};inbox(recipient,[]string{result.Message.ID})
+    if changed,e:=s.RecordReceipts(ctx,recipient,receiptKey,hereRoom.ID,[]ReceiptProof{proof},true);e!=nil||!changed{t.Fatal("read receipt",e)};inbox(recipient,nil)
     review(true);online=false;review(false);online=true
     if e=s.ChangeMember(ctx,1,hereRoom.ID,2,false);e!=nil{t.Fatal(e)};if e=s.ChangeMember(ctx,1,hereRoom.ID,2,true);e!=nil{t.Fatal(e)};review(false)
-    all:=typed("all","");allResult,e:=s.sendMessageWithAttachmentsReview(ctx,cap,ticket,allRoom.ID,all,nil,auth,nil,nil,nil,composition);if e!=nil{t.Fatal(e)}
+    all:=typed("all","");inboxOnly:=*composition;inboxOnly.inboxOnly=os.Getenv("PHARA_MENTION_PERMIT_PG_FIXTURE")!="1";allResult,e:=s.sendMessageWithAttachmentsReview(ctx,cap,ticket,allRoom.ID,all,nil,auth,nil,nil,nil,&inboxOnly);if e!=nil{t.Fatal(e)}
     read(allResult.Message.ID);if len(ids)!=4||ids[0]!=2||ids[1]!=3||ids[2]!=4||ids[3]!=5{t.Fatalf("all wrong recipients %v",ids)};for _,mask:=range masks{if mask!=mentionReviewAll{t.Fatal("wrong all mask",masks)}}
+    if inboxOnly.inboxOnly {
+    inbox(recipient,[]string{allResult.Message.ID})
+    if _,e=s.sendMessageWithAttachmentsReview(ctx,cap,ticket,allRoom.ID,typed("all",""),nil,auth,nil,nil,nil,&inboxOnly);e==nil{t.Fatal("rate limit failed")}
+    if e=db.QueryRow(ctx,`SELECT count(*) FROM messenger_channel_mention_review_dispatch d JOIN messenger_channel_mention_review_intent i USING(dispatch_id) WHERE i.message_id=$1::uuid AND d.state='suppressed' AND d.lease_id IS NULL`,allResult.Message.ID).Scan(&count);e!=nil||count!=4{t.Fatal("source intents not terminally suppressed",e,count)}
+    if e=s.ChangeMember(ctx,1,allRoom.ID,2,false);e!=nil{t.Fatal(e)};inbox(recipient,nil);if e=s.ChangeMember(ctx,1,allRoom.ID,2,true);e!=nil{t.Fatal(e)};inbox(recipient,nil)
+    if _,e=db.Exec(ctx,`INSERT INTO messenger_session_revocations(session_id,account_id,session_epoch) VALUES($1,$2,$3)`,recipient.SessionID,recipient.Subject,recipient.SessionEpoch);e!=nil{t.Fatal(e)};if _,e=s.mentionInbox(ctx,recipient,nil);e==nil{t.Fatal("revoked session inbox")}
+    }
     if e=db.QueryRow(ctx,`SELECT count(*) FROM messenger_channel_mention_review_dispatch WHERE acknowledged_at IS NOT NULL OR permit_digest IS NOT NULL OR state IN ('consumed','app-accepted')`).Scan(&count);e!=nil||count!=0{t.Fatal("source test fabricated delivery",e,count)}
     if os.Getenv("PHARA_MENTION_PERMIT_PG_FIXTURE")=="1"{testMentionProspectiveAttempt(t,ctx,s,allResult.Message.ID,captured,proofFor,composition.audienceKeys)}
     if e=schema13.Check(ctx,db,s.Scope);e!=nil{t.Fatal("source changed registered M013 catalogue",e)}

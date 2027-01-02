@@ -145,17 +145,27 @@ func TestDiscussionReviewFollowReceiptsAndMembershipPostgres(t *testing.T) {
 	call:=func(account int64, tag string)*httptest.ResponseRecorder{r:=httptest.NewRequest(http.MethodGet,"/api/messenger/v1/discussions?unread=0&offset=0",nil);r.Header.Set("X-Phara-Capability",ticket);r.Header.Set("X-Phara-Account",fmt.Sprint(account));r.Header.Set("X-Phara-Discussion-Page-Cache","1");if tag!=""{r.Header.Set("If-None-Match",tag)};w:=httptest.NewRecorder();handler.ServeHTTP(w,r);return w}
 	firstPage:=call(2,"");var firstBody DiscussionPage;tag:=firstPage.Header().Get("ETag");if firstPage.Code!=200||tag==""||json.Unmarshal(firstPage.Body.Bytes(),&firstBody)!=nil||len(firstBody.Rows)!=1||len(firstBody.People)==0{t.Fatal("current discussion preview",firstPage.Code,firstPage.Body.String())}
 	if repeat:=call(2,tag);repeat.Code!=304||repeat.Body.Len()!=0{t.Fatal("current exact 304",repeat.Code)}
+ ownerTicket,e:=signer.Issue(owner,time.Now(),store.Scope,time.Now().Add(time.Hour));if e!=nil{t.Fatal(e)};httpIdentity.add(ownerTicket)
+ threadCall:=func(token string,account int64,rootID,validator string)*httptest.ResponseRecorder{r:=httptest.NewRequest(http.MethodGet,"/api/messenger/v1/channels/"+room.ID+"/threads/"+rootID+"/messages?limit=50",nil);r.Header.Set("X-Phara-Capability",token);r.Header.Set("X-Phara-Account",fmt.Sprint(account));r.Header.Set(threadCacheOpt,"1");if validator!=""{r.Header.Set("If-None-Match",validator)};w:=httptest.NewRecorder();handler.ServeHTTP(w,r);return w}
+ threadFirst:=threadCall(ticket,2,root.ID,"");threadTag:=threadFirst.Header().Get("ETag");var threadPage ThreadPage;if threadFirst.Code!=200||threadTag==""||json.Unmarshal(threadFirst.Body.Bytes(),&threadPage)!=nil||threadPage.Root==nil||len(threadPage.Messages)!=2{t.Fatal("thread first",threadFirst.Code,threadFirst.Body.String())}
+ if w:=threadCall(ticket,2,root.ID,threadTag);w.Code!=304||w.Body.Len()!=0{t.Fatal("thread conditional",w.Code)}
+ if w:=threadCall(ticket,3,root.ID,threadTag);w.Code!=401||w.Header().Get("ETag")!=""{t.Fatal("thread wrong account",w.Code)}
+ if w:=threadCall(ticket,2,first.ID,threadTag);w.Code==304||w.Code==200||w.Header().Get("ETag")!=""{t.Fatal("reply as root",w.Code)}
+ ownerThread:=threadCall(ownerTicket,1,root.ID,"");ownerThreadTag:=ownerThread.Header().Get("ETag");if ownerThread.Code!=200||ownerThreadTag==""||ownerThreadTag==threadTag||json.Unmarshal(ownerThread.Body.Bytes(),&threadPage)!=nil||len(threadPage.Messages)!=1{t.Fatal("thread per-viewer hide",ownerThread.Code)}
 	if wrong:=call(3,tag);wrong.Code!=401||wrong.Header().Get("ETag")!=""{t.Fatal("wrong account accepted",wrong.Code)}
 	if e=store.ChangeMember(ctx,1,room.ID,2,false);e!=nil{t.Fatal(e)}
 	check(member,false,0,0)
+	if w:=threadCall(ticket,2,root.ID,threadTag);w.Code==200||w.Code==304||w.Header().Get("ETag")!=""{t.Fatal("revoked thread",w.Code)}
 	removed:=call(2,tag);var removedBody DiscussionPage;removedTag:=removed.Header().Get("ETag");if removed.Code!=200||removedTag==tag||removedTag==""||json.Unmarshal(removed.Body.Bytes(),&removedBody)!=nil||len(removedBody.Rows)!=0||len(removedBody.People)!=0{t.Fatal("revoked membership reused",removed.Code,removed.Body.String())}
 	httpIdentity.mu.Lock();httpIdentity.tickets[ticket]=false;httpIdentity.mu.Unlock()
 	if revoked:=call(2,removedTag);revoked.Code!=401||revoked.Header().Get("ETag")!=""{t.Fatal("revoked session accepted",revoked.Code)}
 	if e=store.ChangeMember(ctx,1,room.ID,2,true);e!=nil{t.Fatal(e)}
 	check(member,false,0,0)
 	if _,e=db.Exec(ctx,`UPDATE messenger_messages SET deleted_at=clock_timestamp(),deleted_by=1 WHERE id=$1::uuid`,root.ID);e!=nil{t.Fatal(e)}
+	deletedThread:=threadCall(ownerTicket,1,root.ID,ownerThreadTag);threadPage=ThreadPage{};if deletedThread.Code!=200||deletedThread.Header().Get("ETag")==ownerThreadTag||json.Unmarshal(deletedThread.Body.Bytes(),&threadPage)!=nil||!threadPage.RootDeleted||threadPage.Root!=nil{t.Fatal("deleted root retained",deletedThread.Code)}
 	page,e:=store.discussionPage(ctx,owner,false,0)
 	if e!=nil||len(page.Rows)!=1||!page.Rows[0].RootDeleted||page.Rows[0].AuthorID!=0||page.Rows[0].RootAt!=nil||page.Rows[0].Text!=""{t.Fatal("deleted root leaked identity/body",page,e)}
 	if _,e=db.Exec(ctx,`INSERT INTO messenger_message_hides(message_id,account_id) VALUES($1::uuid,1)`,root.ID);e!=nil{t.Fatal(e)}
 	check(owner,false,0,0)
+	if w:=threadCall(ownerTicket,1,root.ID,ownerThreadTag);w.Code==200||w.Code==304||w.Header().Get("ETag")!=""{t.Fatal("hidden root",w.Code)}
 }
