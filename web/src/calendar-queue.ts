@@ -5,7 +5,8 @@ import type { CalendarRequest } from "./calendar-requests.js";
 type Kind = "items" | "blocks" | "categories" | "tasks";
 // `creates` is the temporary, negative ID of what this change adds. `bumps` lists the detached
 // occurrences whose version the server raises when this change moves their series to another category.
-export type QueuedChange = { key: string; request: CalendarRequest; creates?: { kind: Kind; id: number }; bumps?: number[] };
+// `base` is the entry as it was shown before the change, for merging after a conflict.
+export type QueuedChange = { key: string; request: CalendarRequest; creates?: { kind: Kind; id: number }; bumps?: number[]; base?: Record<string, unknown> };
 export type QueueStore = {
   read: () => Promise<QueuedChange[]>;
   // Applies the edit to the latest queue, so that a change added meanwhile is kept.

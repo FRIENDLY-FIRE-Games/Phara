@@ -26,8 +26,15 @@ export class CalendarError extends Error {
 const KEPT = 12;
 const rangeRoute = (from: string, to: string) => `/api/calendar/range?from=${from}&to=${to}`;
 
-// Responses stay in tab memory only, and every read is revalidated by the server.
-export function createCalendarApi(session: CalendarSession, request: typeof fetch = (...args) => fetch(...args)) {
+// The copy of the answers that an app keeps on the device.
+export type CalendarKept = {
+  get: (route: string) => Promise<{ tag: string; value: unknown } | undefined>;
+  set: (route: string, answer: { tag: string; value: unknown }) => Promise<unknown>;
+  drop: (route: string) => Promise<unknown>;
+};
+
+// Every read is revalidated by the server. Answers stay in tab memory unless an app passes its copy.
+export function createCalendarApi(session: CalendarSession, request: typeof fetch = (...args) => fetch(...args), kept?: CalendarKept) {
   const cache = new Map<string, { tag: string; value: unknown }>();
   let owner: number | undefined;
 
@@ -74,7 +81,8 @@ export function createCalendarApi(session: CalendarSession, request: typeof fetc
 
   async function read<T>(route: string): Promise<T> {
     const epoch = current();
-    const known = cache.get(route);
+    const known = cache.get(route) ?? await kept?.get(route).catch(() => undefined);
+    same(epoch);
     const response = await send(epoch, route, "GET", known ? { "If-None-Match": known.tag } : undefined);
     if (response.status === 304 && known) {
       remember(route, known);
@@ -82,9 +90,14 @@ export function createCalendarApi(session: CalendarSession, request: typeof fetc
     }
     // A refused or failed read must not leave the earlier answer on screen.
     cache.delete(route);
+    if (response.status === 403 || response.status === 404) await kept?.drop(route).catch(() => {});
     const value = await parse(epoch, response);
     const tag = response.headers.get("ETag");
-    if (tag) remember(route, { tag, value });
+    if (tag) {
+      remember(route, { tag, value });
+      await kept?.set(route, { tag, value }).catch(() => {});
+      same(epoch);
+    }
     return value as T;
   }
 

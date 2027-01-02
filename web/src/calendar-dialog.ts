@@ -11,6 +11,7 @@ const MESSAGES: Record<string, string> = {
   "calendar-not-found": "Задача или категория больше не доступна.",
   "calendar-schedule": "Проверьте даты, время и окончание повтора.",
   "calendar-editor": "Не найден активный пользователь с таким адресом.",
+  "calendar-unsent": "Эта запись ещё не отправлена на сервер. Повторите после отправки.",
 };
 export const calendarMessage = (error: unknown) => error instanceof Error && MESSAGES[error.message] || "Не удалось сохранить. Проверьте связь и повторите.";
 
