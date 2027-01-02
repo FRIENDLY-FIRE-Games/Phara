@@ -11,7 +11,7 @@ import (
 	"phara/internal/platform"
 )
 
-const DirectOwnerReleaseSchema = 74 // exact measured owner storage; delivery still separately gated
+const DirectOwnerReleaseSchema = 75 // exact measured owner storage; delivery still separately gated
 const DirectMessengerReleaseSchema = 13 // exact measured Messenger M013; reject older or unreviewed newer ledgers
 const DirectReadinessTTL = 2 * time.Second
 

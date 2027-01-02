@@ -20,6 +20,7 @@ import (
 	"phara/internal/auth"
 	"phara/internal/schema73"
 	"phara/internal/schema74"
+	"phara/internal/schema75"
 )
 
 func TestPasswordPolicyM074HostedReview(t *testing.T) {
@@ -71,6 +72,7 @@ func TestPasswordPolicyM074HostedReview(t *testing.T) {
 	oldPassword:="123456789012345";activate(token(1),oldPassword,200)
 	exec(`INSERT INTO phara_web_sessions(token_hash,account_id,expires_at,mfa_verified) VALUES($1,$2,now()+interval '1 hour',false)`,hash(memberToken),member)
 	if checkSchema(ctx,db)==nil {t.Fatal("new runtime admitted M073")}
+	t.Setenv("PHARA_WORKSPACE_M075_APPROVAL",schema75.MigrationPin)
 	for _,bad:=range []string{"","true",schema73.OwnerPin} {
 		t.Setenv("PHARA_WORKSPACE_M074_APPROVAL",bad)
 		if requireVoiceM069MigrationApproval(ctx,db)==nil || migrate(ctx,db)==nil {t.Fatal("unapproved migration succeeded")}
@@ -80,6 +82,7 @@ func TestPasswordPolicyM074HostedReview(t *testing.T) {
 	if err=requireVoiceM069MigrationApproval(ctx,db);err!=nil{t.Fatal("guarded M074 preflight",err)}
 	if err=migrate(ctx,db);err!=nil{t.Fatal("guarded ordinary M074 migration",err)}
 	t.Setenv("PHARA_WORKSPACE_M074_APPROVAL","")
+	t.Setenv("PHARA_WORKSPACE_M075_APPROVAL","")
 	if err=requireVoiceM069MigrationApproval(ctx,db);err!=nil{t.Fatal("idempotent M074 preflight",err)}
 	if err=migrate(ctx,db);err!=nil{t.Fatal("idempotent M074 migrate",err)}
 	if err=checkSchema(ctx,db);err!=nil{t.Fatal("ordinary current readiness",err)}
@@ -90,7 +93,7 @@ func TestPasswordPolicyM074HostedReview(t *testing.T) {
 	if err=app.EnableVisualBoardLive(ctx);err!=nil{t.Fatal("Board live",err)}
 	if err=app.ConfigureOrdinaryPresence(ctx,"1");err!=nil{t.Fatal("Presence current readiness",err)}
 
-	check:=func()error{return pgx.BeginTxFunc(ctx,db,pgx.TxOptions{AccessMode:pgx.ReadOnly},func(tx pgx.Tx)error{return schema74.CheckOwnerTx(ctx,tx)})}
+	check:=func()error{return pgx.BeginTxFunc(ctx,db,pgx.TxOptions{AccessMode:pgx.ReadOnly},func(tx pgx.Tx)error{return schema75.CheckOwnerTx(ctx,tx)})}
 	if err=check();err!=nil{t.Fatal(err)}
 	checkPolicy(request("GET",settings,"",adminToken,origin,200),15,&on)
 	request("GET",settings,"","",origin,401)

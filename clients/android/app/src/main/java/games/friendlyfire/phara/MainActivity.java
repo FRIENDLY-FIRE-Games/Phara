@@ -110,6 +110,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService saveExecutor=Executors.newSingleThreadExecutor();
     private PendingSave pendingSave; private boolean saveWriting;
     private final ExecutorService taskPageExecutor=(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)?Executors.newSingleThreadExecutor():null;
+    // Calendar stays online-only until a separately reviewed selected-frame/KeyStore proof.
     private PendingTaskPage pendingTaskPage;
     private PendingMessengerHistory pendingMessengerHistory;
     private PendingMessengerMemberList pendingMessengerMemberList;
@@ -1070,6 +1071,7 @@ public final class MainActivity extends Activity {
                     WebViewCompat.addWebMessageListener(view,"pharaWorkspaceInboxAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{if(validFrame(item,sender,origin,main))handleWorkspacePersonalPage(item,message.getData(),reply,WorkspacePersonalPageCrypto.Lane.INBOX);});
                     WebViewCompat.addWebMessageListener(view,"pharaWorkspaceUnreadInboxAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{if(validFrame(item,sender,origin,main))handleWorkspacePersonalPage(item,message.getData(),reply,WorkspacePersonalPageCrypto.Lane.UNREAD);});
                 }
+                // No Calendar WebMessage listener, including bundled and legacy providers.
                 WebViewCompat.addWebMessageListener(view,"pharaShellAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
                     if(validFrame(item,sender,origin,main))handleShell(item,message.getData(),reply);
                 });

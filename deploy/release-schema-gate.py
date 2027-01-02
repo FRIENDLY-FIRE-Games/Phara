@@ -8,7 +8,7 @@ import sys
 # infer desired versions from database MAX(), environment or marker inputs.
 # Promoted target: ordinary deployment must refuse live72/11 before stop.
 # This exact target source is installed only through separately reviewed paired maintenance.
-CURRENT={'workspace':74,'messenger':13}
+CURRENT={'workspace':75,'messenger':13}
 LEGACY_ENABLED={'workspace':69,'messenger':9}
 SERVICES={
     'workspace':('postgres','phara','phara','phara_schema_migrations'),

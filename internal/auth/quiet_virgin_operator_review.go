@@ -16,7 +16,7 @@ import (
  "github.com/jackc/pgx/v5"
  "phara/internal/platform"
  "phara/internal/quietdelivery"
- "phara/internal/schema74"
+ "phara/internal/schema75"
 )
 
 const ordinaryVirginEpochRoute="/api/auth/admin/quiet-virgin-epoch-review/"
@@ -69,7 +69,7 @@ func(s *Service) ConfigureOrdinaryVirginEpochOperator(parent context.Context,fla
  ctx,cancel:=context.WithTimeout(parent,2*time.Second);defer cancel()
  if !s.ordinaryPresenceCurrent(ctx){return nil,errProspectivePolicy}
  if e=pgx.BeginFunc(ctx,s.db,func(tx pgx.Tx)error{
-  if e:=schema74.CheckOwnerTx(ctx,tx);e!=nil{return e}
+  if e:=schema75.CheckOwnerTx(ctx,tx);e!=nil{return e}
   var scope,inc string
   if e:=tx.QueryRow(ctx,"SELECT p.server_scope::text,e.incarnation::text FROM phara_platform_config p CROSS JOIN phara_presence_review_epoch e WHERE p.singleton AND e.singleton AND e.phase='open'").Scan(&scope,&inc);e!=nil||scope!=input.Pin.Binding.Scope||inc!=input.Pin.Binding.Incarnation{return errProspectivePolicy};return nil
  });e!=nil{return nil,e}
@@ -86,7 +86,7 @@ func(s *Service) registerOrdinaryVirginEpochOperator(mux *http.ServeMux){
 func(s *Service) virginOperatorAuthority(parent context.Context,op *ordinaryVirginEpochOperator,actor int64,hash []byte,p *virginOwnerPending)error{
  ctx,cancel:=context.WithTimeout(parent,2*time.Second);defer cancel()
  return pgx.BeginFunc(ctx,s.db,func(tx pgx.Tx)error{
-  if e:=schema74.CheckOwnerTx(ctx,tx);e!=nil{return e}
+  if e:=schema75.CheckOwnerTx(ctx,tx);e!=nil{return e}
   f,e:=s.lockFreshOwnerIdentityForPurpose(ctx,tx,actor,hash,false,freshOwnerVirginQuietEpoch)
   if e!=nil||f.authority.scope!=op.pin.Binding.Scope||f.authority.incarnation!=op.pin.Binding.Incarnation{return errProspectivePolicy}
   if p!=nil{i:=p.prepared.Intent;if i.Actor!=actor||i.SessionHash!=f.authority.sessionDigest||i.SessionEpoch!=f.authority.epoch||i.AuthorityRevision!=f.authority.revision||!s.now().UTC().Before(i.ExpiresAt){return errProspectivePolicy}}

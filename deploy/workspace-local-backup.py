@@ -1088,7 +1088,7 @@ def m071_dump_snapshot(destination):
     # target71 uses explicit fixed table-data exclusions; prior schemas use the
     # original dump path byte-for-byte, never this wrapper.
     schema=shared.query('SELECT max(version) FROM phara_schema_migrations')
-    if schema not in ('71','72','73','74'):
+    if schema not in ('71','72','73','74','75'):
         require(schema.isdecimal() and 49<=int(schema)<=69,'M071 partial or future schema refused')
         snapshot,images=common.dump_snapshot(destination)
         require(type(snapshot.get('schema')) is int and 49<=snapshot['schema']<=69 and str(snapshot['schema'])==schema,'workspace schema changed during capture')
@@ -1098,7 +1098,7 @@ def m071_dump_snapshot(destination):
         child.stdin.write(common.SNAPSHOT);child.stdin.flush()
         first=child.stdout.readline();require(first,'could not export PostgreSQL snapshot')
         snapshot=json.loads(first);require(snapshot.get('schema')==int(schema),'workspace target changed inside snapshot')
-        snapshot_id=snapshot.get('snapshot');(verify_m074_catalog if schema=='74' else verify_m073_catalog if schema=='73' else verify_m072_catalog if schema=='72' else verify_m071_catalog)(snapshot_id)
+        snapshot_id=snapshot.get('snapshot');(verify_m075_catalog if schema=='75' else verify_m074_catalog if schema=='74' else verify_m073_catalog if schema=='73' else verify_m072_catalog if schema=='72' else verify_m071_catalog)(snapshot_id)
         images=[]
         for line in child.stdout:
             if line.strip()=='PHARA_SNAPSHOT_END':break
@@ -1107,9 +1107,9 @@ def m071_dump_snapshot(destination):
             images.append(image)
         else:raise common.BackupError('PostgreSQL attachment inventory is incomplete')
         subprocess.run(['pg_dump','--no-password','--format=custom','--no-owner','--no-privileges',
-                        '--snapshot='+snapshot.pop('snapshot'),*('--exclude-table-data=public.'+t for t in (M072_VOLATILE if schema in ('72','73','74') else M071_VOLATILE)),
+                        '--snapshot='+snapshot.pop('snapshot'),*('--exclude-table-data=public.'+t for t in (M072_VOLATILE if schema in ('72','73','74','75') else M071_VOLATILE)),
                         '--file='+str(destination)],check=True)
-        (verify_m074_dump_inventory if schema=='74' else verify_m073_dump_inventory if schema=='73' else verify_m072_dump_inventory if schema=='72' else verify_m071_dump_inventory)(destination)
+        (verify_m075_dump_inventory if schema=='75' else verify_m074_dump_inventory if schema=='74' else verify_m073_dump_inventory if schema=='73' else verify_m072_dump_inventory if schema=='72' else verify_m071_dump_inventory)(destination)
         child.stdin.write('ROLLBACK;\n\\q\n');child.stdin.close();common.checked(child,'PostgreSQL snapshot')
     return snapshot,images
 
@@ -1131,7 +1131,9 @@ def restore_m071_acl():
 
 def verify_voice_m069_capture(schema):
     require_reviewed_restore_schema(schema)
-    if schema==74:
+    if schema==75:
+        verify_m075_catalog()
+    elif schema==74:
         verify_m074_catalog()
     elif schema==73:
         verify_m073_catalog()
@@ -1144,7 +1146,7 @@ def verify_voice_m069_capture(schema):
                 "workspace M069 capture catalog or owner ACL mismatch")
 
 def require_reviewed_restore_schema(schema):
-    if type(schema) is int and schema in (72,73,74):
+    if type(schema) is int and schema in (72,73,74,75):
         return
     if type(schema) is int and schema==71:
         m071_pins();return
@@ -1154,6 +1156,8 @@ def require_reviewed_restore_schema(schema):
 
 def restore_known_acl(schema):
     require_reviewed_restore_schema(schema)
+    if schema==75:
+        restore_m075_acl();return
     if schema==74:
         restore_m074_acl();return
     if schema==73:
@@ -1189,7 +1193,8 @@ def restore(store,point,key):
         require(actual=={k:record[k] for k in ('sha256','size')},'workspace ciphertext checksum mismatch')
         files=common.unpack(encrypted,stage,'-',point,record)
         encrypted.unlink()
-        if record['schema']==74:verify_m074_dump_inventory(stage/common.DATABASE)
+        if record['schema']==75:verify_m075_dump_inventory(stage/common.DATABASE)
+        elif record['schema']==74:verify_m074_dump_inventory(stage/common.DATABASE)
         elif record['schema']==73:verify_m073_dump_inventory(stage/common.DATABASE)
         elif record['schema']==72:verify_m072_dump_inventory(stage/common.DATABASE)
         elif record['schema']==71:verify_m071_dump_inventory(stage/common.DATABASE)
@@ -1316,6 +1321,116 @@ def restore_m074_acl():
     sql+="\nREVOKE ALL ON "+','.join('public.'+t for t in M073_DURABLE)+" FROM PUBLIC;\n"
     subprocess.run(common.PSQL+['--dbname=phara','--single-transaction','--set=workspace_schema=74','--file=-'],input=sql.encode('utf-8'),check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     verify_m074_catalog()
+
+
+# M075 adds the calendar tables; the inherited M074 queries differ only by the ledger number.
+def m075_source(sql):
+    return re.sub(r'(?<![0-9a-f])74(?![0-9a-f])','75',sql)
+
+M075_CATALOG=m075_source(M074_CATALOG)
+M075_RANK_ACL=m075_source(M074_RANK_ACL)
+M075_VOICE_ACL=m075_source(M074_VOICE_ACL)
+M075_BOARD_ACL=m075_source(M074_BOARD_ACL)
+M075_TABLES=('phara_calendar_categories','phara_calendar_editors','phara_calendar_items','phara_calendar_skips','phara_calendar_blocks','phara_calendar_priorities','phara_calendar_operations')
+# Mirrors schema75.CatalogPin. Empty never admits.
+M075_CALENDAR_PIN='780d8f5dffd8eca600ed5e45ca3ee40b4ae26ed4d848b8cdc2d1aefff878c477'
+M075_CALENDAR_CATALOG=r"""WITH rel AS (
+    SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND starts_with(c.relname,'phara_calendar_')
+), lines(line) AS (
+    SELECT concat_ws('|','relation',r.relname,r.relkind,r.relpersistence,r.relowner=current_user::regrole,r.relrowsecurity,r.relforcerowsecurity,r.relacl IS NULL) FROM rel r
+    UNION ALL
+    SELECT concat_ws('|','column',r.relname,a.attnum,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,a.attidentity,a.attgenerated,a.attacl IS NULL,COALESCE(pg_get_expr(d.adbin,d.adrelid),''))
+    FROM rel r JOIN pg_attribute a ON a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped
+    LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+    WHERE r.relkind='r'
+    UNION ALL
+    SELECT concat_ws('|','constraint',r.relname,k.conname,k.convalidated,k.condeferrable,pg_get_constraintdef(k.oid,false)) FROM rel r JOIN pg_constraint k ON k.conrelid=r.oid
+    UNION ALL
+    SELECT concat_ws('|','index',i.indisvalid,pg_get_indexdef(i.indexrelid)) FROM rel r JOIN pg_index i ON i.indrelid=r.oid
+    UNION ALL
+    SELECT concat_ws('|','trigger',r.relname,pg_get_triggerdef(t.oid,false)) FROM rel r JOIN pg_trigger t ON t.tgrelid=r.oid WHERE NOT t.tgisinternal
+)
+SELECT encode(sha256(convert_to(string_agg(line,chr(10) ORDER BY line COLLATE "C"),'UTF8')),'hex') FROM lines"""
+
+M075_SEQUENCE_CATALOG=r"""-- Explicit semantic pin from GENERATED ALWAYS AS IDENTITY bigint in 075.
+-- Current last_value/is_called is durable data, deliberately not a schema pin.
+WITH expected_tables(name) AS (
+    VALUES ('phara_calendar_categories'),('phara_calendar_editors'),('phara_calendar_items'),
+           ('phara_calendar_skips'),('phara_calendar_blocks'),('phara_calendar_priorities'),
+           ('phara_calendar_operations')
+), expected_sequences(table_name,sequence_name) AS (
+    VALUES ('phara_calendar_categories','phara_calendar_categories_id_seq'),
+           ('phara_calendar_items','phara_calendar_items_id_seq'),
+           ('phara_calendar_blocks','phara_calendar_blocks_id_seq')
+), tables AS (
+    SELECT c.* FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND starts_with(c.relname,'phara_calendar_') AND c.relkind='r'
+), sequences AS (
+    SELECT c.*,q.seqtypid,q.seqstart,q.seqincrement,q.seqmax,q.seqmin,q.seqcache,q.seqcycle
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_sequence q ON q.seqrelid=c.oid
+    WHERE n.nspname='public' AND starts_with(c.relname,'phara_calendar_') AND c.relkind='S'
+), identities AS (
+    SELECT e.table_name,e.sequence_name,s.oid AS sequence_oid,t.oid AS table_oid,a.attnum AS column_num
+    FROM expected_sequences e JOIN sequences s ON s.relname=e.sequence_name
+    JOIN tables t ON t.relname=e.table_name
+    JOIN pg_depend d ON d.classid='pg_class'::regclass AND d.objid=s.oid AND d.objsubid=0
+        AND d.refclassid='pg_class'::regclass AND d.refobjid=t.oid AND d.deptype='i'
+    JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=d.refobjsubid
+        AND a.attname='id' AND a.attidentity='a' AND a.atttypid='int8'::regtype
+        AND a.attnotnull AND NOT a.attisdropped
+)
+SELECT current_database()='phara' AND current_user='phara' AND session_user='phara'
+    AND (SELECT array_agg(version ORDER BY version) FROM public.phara_schema_migrations)
+        =ARRAY(SELECT generate_series(1,75))
+    AND (SELECT count(*) FROM tables)=7
+    AND NOT EXISTS(SELECT 1 FROM expected_tables e WHERE NOT EXISTS(SELECT 1 FROM tables t WHERE t.relname=e.name))
+    AND NOT EXISTS(SELECT 1 FROM tables WHERE relowner<>current_user::regrole OR relpersistence<>'p'
+        OR relrowsecurity OR relforcerowsecurity OR relispartition OR relacl IS NOT NULL)
+    AND NOT EXISTS(SELECT 1 FROM tables t JOIN pg_attribute a ON a.attrelid=t.oid
+        WHERE a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL)
+    AND (SELECT count(*) FROM sequences)=3
+    AND NOT EXISTS(SELECT 1 FROM sequences WHERE relowner<>current_user::regrole OR relpersistence<>'p'
+        OR relacl IS NOT NULL OR seqtypid<>'int8'::regtype OR seqstart<>1 OR seqincrement<>1
+        OR seqmin<>1 OR seqmax<>9223372036854775807::bigint OR seqcache<>1 OR seqcycle)
+    AND (SELECT count(*) FROM identities)=3
+    AND (SELECT count(DISTINCT sequence_oid) FROM identities)=3
+    AND (SELECT count(DISTINCT table_oid) FROM identities)=3
+    AND NOT EXISTS(SELECT 1 FROM sequences s JOIN pg_depend d ON d.classid='pg_class'::regclass
+        AND d.objid=s.oid AND d.objsubid=0 AND d.refclassid='pg_class'::regclass AND d.deptype IN ('a','i')
+        WHERE NOT EXISTS(SELECT 1 FROM identities i WHERE i.sequence_oid=s.oid AND i.table_oid=d.refobjid
+            AND i.column_num=d.refobjsubid AND d.deptype='i'))"""
+M075_SEQUENCES=('phara_calendar_categories_id_seq','phara_calendar_items_id_seq','phara_calendar_blocks_id_seq')
+
+def verify_m075_catalog(snapshot=None,acl=True):
+    require(M075_CALENDAR_PIN and m071_query(M075_CALENDAR_CATALOG,snapshot)==M075_CALENDAR_PIN,'M075 calendar catalogue is unreviewed or mismatched')
+    require(m071_query(M075_SEQUENCE_CATALOG,snapshot)=='t','M075 calendar identity sequence configuration or dependency mismatch')
+    require(m071_query(M075_CATALOG,snapshot)==M073_PIN,'M075 exact inherited owner catalogue or private ACL mismatch')
+    pins=m071_pins()
+    require(m071_query(VOICE_M069_CATALOG_QUERY,snapshot,public=True)==pins['voice'] and m071_query(M071_BOARD_CATALOG,snapshot)==pins['board'],'M075 historical catalogue mismatch')
+    require(m071_query(M074_PASSWORD_POLICY,snapshot)=='t','M075 exact password settings mismatch')
+    if acl:
+        require(m071_query(M075_RANK_ACL,snapshot)=='t' and m071_query(M075_VOICE_ACL,snapshot,public=True)=='t' and m071_query(M075_BOARD_ACL,snapshot)=='t' and m071_query(M073_OWNER_EXPLICIT,snapshot)=='t','M075 exact ACL mismatch')
+
+def verify_m075_dump_inventory(path):
+    verify_m074_dump_inventory(path)
+    raw=subprocess.check_output(['pg_restore','--list',str(path)],text=True,encoding='utf-8',stderr=subprocess.DEVNULL)
+    tables=re.findall(r'^\d+; \d+ \d+ TABLE public ([a-z0-9_]+) [^\r\n]+$',raw,re.M)
+    data=re.findall(r'^\d+; \d+ \d+ TABLE DATA public ([a-z0-9_]+) [^\r\n]+$',raw,re.M)
+    require(all(tables.count(t)==1 and data.count(t)==1 for t in M075_TABLES),'M075 durable calendar archive missing')
+    sequences=re.findall(r'^\d+; \d+ \d+ SEQUENCE public ([a-z0-9_]+) [^\r\n]+$',raw,re.M)
+    sequence_data=re.findall(r'^\d+; \d+ \d+ SEQUENCE SET public ([a-z0-9_]+) [^\r\n]+$',raw,re.M)
+    require(all(sequences.count(s)==1 and sequence_data.count(s)==1 for s in M075_SEQUENCES),'M075 calendar identity sequence archive or state missing')
+
+def restore_m075_acl():
+    verify_m075_catalog(acl=False);sql=VOICE_M069_RESTORE
+    for old,new,count in (('expected <> 69','expected <> 75',1),('::integer <> 69','::integer <> 75',2),('migrations)<>69','migrations)<>75',1),('generate_series(1,69)','generate_series(1,75)',1)):
+        require(sql.count(old)==count,'M069 exact restore predecessor changed');sql=sql.replace(old,new)
+    require(M071_BOARD_RESTORE.count('generate_series(1,71)')==1 and M073_RETIRE.count('generate_series(1,73)')==1,'M075 exact restore predecessor changed')
+    sql+="\nSELECT set_config('phara.board_m071_restore_review','isolated-m071-recovery-only',true);\n"+M071_BOARD_RESTORE.replace('generate_series(1,71)','generate_series(1,75)')+M073_RETIRE.replace('generate_series(1,73)','generate_series(1,75)')
+    sql+="\nREVOKE ALL ON "+','.join('public.'+t for t in M073_DURABLE)+" FROM PUBLIC;\n"
+    subprocess.run(common.PSQL+['--dbname=phara','--single-transaction','--set=workspace_schema=75','--file=-'],input=sql.encode('utf-8'),check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    verify_m075_catalog()
 
 
 def main():

@@ -11,6 +11,7 @@ const {validateRelease,jsonResponse}=require("./release.cjs");
 const {downloadWithDelta,restoreInstallerCache,readSeedCatalog,cleanCacheStaging,verifyInstaller,assertInstallerIdentity,prepareInstallerHandoff,cleanInstallerHandoff}=require("./delta-update.cjs");
 const {getSessionCookie,authenticatedFetcher}=require("./update-source.cjs");
 const {nativeTaskPageEnabled,preparePrivateTaskPageRoot,registerTaskPageRead}=require("./task-page-cache-native.cjs");
+// Calendar offline host remains unregistered pending selected identity and signed provider proof.
 const Dock=require("./dock-layout.cjs");
 const TabDrag=require("./native-tab-drag.cjs");
 const {createNativeTabOverlay}=require("./native-tab-overlay.cjs");
@@ -509,7 +510,7 @@ ipcMain.handle("phara:prepare-session-end",async event=>{
   const allowed=await runExclusive(()=>prepareEntries([...entries.values()].filter(item=>item.server===entry.server&&item!==entry)));
   return allowed&&entry.documentGeneration===generation&&maybeGuest(event)===entry;
 });
-ipcMain.on("phara:session-ended",event=>{const entry=maybeGuest(event);if(entry)invalidateServer(entry.server,entry);});
+ipcMain.on("phara:session-ended",event=>{const entry=maybeGuest(event);if(!entry)return;invalidateServer(entry.server,entry);});
 let externalPrompt=false;
 ipcMain.handle("phara:open-external",async(event,raw)=>{
   const entry=guest(event),server=entry.server,url=externalHttpURL(raw),generation=entry.documentGeneration,startEpoch=epoch(server);
@@ -621,6 +622,7 @@ async function createWindow(){
   if(mode.bundled)bundledUI=await NativeUI.readBundle(path.join(__dirname,"build/native-ui"));
   // Register only once after real app readiness, verified bundled assets and
   // Windows encryption admission. The capability follows successful registration.
+  // Calendar remains online-only; existing separately approved cache lanes are unchanged.
   taskPageControl=registerTaskPageRead({enabled:nativeTaskPageEnabled({platform:process.platform,packaged:app.isPackaged,bundled:Boolean(bundledUI),safeStorage}),ipcMain,guest,activeEntry,profile,epoch,validated:server=>Boolean(bundledUI)&&validated.has(server.id)&&registry.get(server.id)===server,closing:()=>closing||busy||panelOpen||dragging||window?.isMinimized()===true,privateRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData")),existingRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData"),{create:false}),safeStorage});
   historyControl=registerHistoryRead({enabled:nativeTaskPageEnabled({platform:process.platform,packaged:app.isPackaged,bundled:Boolean(bundledUI),safeStorage}),ipcMain,guest,activeEntry,profile,epoch,validated:server=>Boolean(bundledUI)&&validated.has(server.id)&&registry.get(server.id)===server,closing:()=>closing||busy||panelOpen||dragging||window?.isMinimized()===true,privateRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData")),existingRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData"),{create:false}),safeStorage});
   memberListControl=registerMemberListRead({enabled:nativeTaskPageEnabled({platform:process.platform,packaged:app.isPackaged,bundled:Boolean(bundledUI),safeStorage}),ipcMain,guest,activeEntry,profile,epoch,validated:server=>Boolean(bundledUI)&&validated.has(server.id)&&registry.get(server.id)===server,closing:()=>closing||busy||panelOpen||dragging||window?.isMinimized()===true,privateRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData")),existingRoot:()=>preparePrivateTaskPageRoot(app.getPath("userData"),{create:false}),safeStorage});

@@ -35,7 +35,7 @@ def receipt(service,record,stack,scope=None):
     if service=='messenger':
         need(type(scope) is str and record['serverScope']==scope)
         out['scopeSHA256']=sha(scope.encode('ascii'))
-    elif record['schema'] in (71,72,73,74):
+    elif record['schema'] in (71,72,73,74,75):
         need(type(scope) is str and re.fullmatch('[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',scope) and scope!='00000000-0000-0000-0000-000000000000')
         out['scopeSHA256']=sha(scope.encode('ascii'))
     return out
@@ -60,7 +60,7 @@ def run(service,operation,expected,point=None):
                 need(out.getvalue().strip()==point)
             # Bind current authenticated source/independent restored scope for
             # both post-M070 pair sides, not a caller-supplied scope.
-            scope=m.shared.query('SELECT server_scope::text FROM public.phara_platform_config WHERE singleton') if record['schema'] in (71,72,73,74) else None
+            scope=m.shared.query('SELECT server_scope::text FROM public.phara_platform_config WHERE singleton') if record['schema'] in (71,72,73,74,75) else None
             result=receipt(service,record,expected,scope)
     else:
         scope=m.configuration();key=m.auth_key();m.scratch_dir()

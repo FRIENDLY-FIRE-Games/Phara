@@ -1,7 +1,7 @@
 import {setupAccountMenu,paintAccountHeader} from "./account-chrome.js";
 import {deviceShortcutMatches,setupShortcutHint} from "./device-shortcuts.js";
 export type SidebarTab = "overview" | "documents" | "tasks";
-export type View = SidebarTab | "board" | "launcher" | "notifications" | "search" | "settings" | "spaces-directory" | "profile" | "account-settings" | "appearance" | "system-console";
+export type View = SidebarTab | "board" | "launcher" | "notifications" | "search" | "settings" | "spaces-directory" | "profile" | "account-settings" | "appearance" | "system-console" | "calendar";
 export const defaultSidebarTabs: SidebarTab[] = ["overview", "documents", "tasks"];
 
 const viewNames: Record<View, string> = {
@@ -12,6 +12,7 @@ const viewNames: Record<View, string> = {
   search: "Поиск", settings: "Настройки пространства", "spaces-directory": "Все разделы",
   profile: "Профиль", "account-settings": "Настройки аккаунта", appearance: "Внешний вид",
   "system-console": "Системная консоль",
+  calendar: "Календарь",
 };
 
 export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersonalSettings?: (panel:"profile"|"appearance"|"security",from:HTMLElement)=>boolean) {
@@ -37,6 +38,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
     "account-settings": document.querySelector("#account-settings-view")!,
     appearance: document.querySelector("#appearance-view")!,
     "system-console": document.querySelector("#system-console-view")!,
+    calendar: document.querySelector("#calendar-view")!,
   };
   const buttons = Array.from(account.querySelectorAll<HTMLButtonElement>("[data-view], [data-sidebar-tab]"));
   const activeView = document.querySelector<HTMLElement>("#active-view-name")!;
@@ -81,7 +83,7 @@ export function setupWorkspaceView(onViewChanged: (view: View) => void,onPersona
     // Rich editor owns formatting shortcuts while focused; global search still
     // opens with Ctrl+F outside the editor.
     if (event.defaultPrevented||document.querySelector("dialog[open]")||event.target instanceof Element&&event.target.closest(".tiptap,[contenteditable=true]")) return;
-    if (account.hidden || account.dataset.activeView==="system-console" || account.dataset.activeView==="launcher" || !deviceShortcutMatches("shortcuts.workspace.search",event)) return;
+    if (account.hidden || account.dataset.activeView==="system-console" || account.dataset.activeView==="launcher" || account.dataset.activeView==="calendar" || !deviceShortcutMatches("shortcuts.workspace.search",event)) return;
     event.preventDefault();
     open("search", true);
   });
