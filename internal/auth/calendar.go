@@ -43,6 +43,9 @@ func (s *Service) registerCalendar(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/calendar/items/{item}", s.sameOrigin(s.editCalendarItem))
 	mux.HandleFunc("DELETE /api/calendar/items/{item}", s.sameOrigin(s.deleteCalendarItem))
 	mux.HandleFunc("PUT /api/calendar/items/{item}/completion", s.sameOrigin(s.completeCalendarItem))
+	if !s.tasksDisabled {
+		s.registerCalendarTasks(mux)
+	}
 }
 
 // calendarSaved carries no content, so replaying a stored result discloses nothing.
@@ -57,16 +60,17 @@ type calendarResult struct {
 }
 
 // calendarWrite applies one change. A repeated Idempotency-Key returns the first result.
-func (s *Service) calendarWrite(w http.ResponseWriter, r *http.Request, accountID int64, input any, change func(pgx.Tx) (int, calendarSaved, error)) {
+func (s *Service) calendarWrite(w http.ResponseWriter, r *http.Request, accountID int64, input any, change func(pgx.Tx) (int, calendarSaved, error)) error {
 	key := r.Header.Get("Idempotency-Key")
 	if key != "" && !calendarOperationKey.MatchString(key) {
-		calendarError(w, calendarInputError("calendar-key"))
-		return
+		err := calendarInputError("calendar-key")
+		calendarError(w, err)
+		return err
 	}
 	raw, err := json.Marshal(input)
 	if err != nil {
 		calendarError(w, err)
-		return
+		return err
 	}
 	hash := sha256.Sum256(append([]byte(r.Method+" "+r.URL.EscapedPath()+"\x00"), raw...))
 	ctx := r.Context()
@@ -106,16 +110,22 @@ func (s *Service) calendarWrite(w http.ResponseWriter, r *http.Request, accountI
 	})
 	if err != nil {
 		calendarError(w, err)
-		return
+		return err
 	}
 	respond(w, result.Status, result.Saved)
+	return nil
 }
 
 func calendarError(w http.ResponseWriter, err error) {
 	var input calendarInputError
+	var taskInput taskInputError
+	var field *taskFieldValidationError
 	switch {
 	case errors.As(err, &input):
 		respond(w, http.StatusBadRequest, map[string]string{"error": string(input)})
+	// Creating a space task keeps the error codes of the task API.
+	case errors.As(err, &taskInput), errors.As(err, &field), errors.Is(err, errTaskNotConfigured), errors.Is(err, errTaskAssignee), errors.Is(err, errTaskStatus):
+		taskError(w, err)
 	case errors.Is(err, pgx.ErrNoRows):
 		respond(w, http.StatusNotFound, map[string]string{"error": "calendar-not-found"})
 	case errors.Is(err, errCalendarForbidden):
