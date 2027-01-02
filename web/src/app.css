@@ -252,7 +252,7 @@ button[type="submit"]:hover, .button-primary:hover { background: var(--accent-ho
 .sidebar-settings-panel input[type="checkbox"] { inline-size: 1rem; block-size: 1rem; flex: none; margin: 0; }
 #sidebar-settings-status { color: var(--muted); font-size: .72rem; margin-block-start: .4rem; }
 #sidebar-settings-status:empty { display: none; }
-.workspace-sidebar:has(#space-access[hidden]):has(#library[hidden]) { display: none; }
+.workspace-sidebar:has(#space-access:is([hidden], .visually-hidden)):has(#library[hidden]) { display: none; }
 #account[data-active-view="spaces-directory"] .workspace-sidebar { display: none; }
 .space-directory-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; }
 .space-directory-tools label { flex: 1 1 15rem; max-inline-size: 26rem; min-inline-size: 0; }
@@ -382,7 +382,7 @@ html:has(#profile-menu[open][data-keep-gutter]) { scrollbar-gutter: stable; }
 }
 .sidebar-heading, .library-heading { display: flex; align-items: center; justify-content: space-between; gap: .4rem; }
 #space-select { inline-size: 100%; font-size: .88rem; font-weight: 600; }
-#space-access, .sidebar-empty, #library-empty { color: var(--muted); font-size: .82rem; padding: .45rem .22rem; }
+#space-access:not(.visually-hidden), .sidebar-empty, #library-empty { color: var(--muted); font-size: .82rem; padding: .45rem .22rem; }
 .workspace-sidebar details { border: 0; background: transparent; padding: .2rem; }
 .workspace-sidebar details summary { color: var(--accent-hover); font-size: .82rem; }
 #library { padding-block-start: .5rem; }
