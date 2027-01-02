@@ -6,8 +6,8 @@ const DEFAULTS:PaneWidths={left:240,right:360};
 const clamp=(value:number,min:number,max:number)=>Math.round(Math.max(min,Math.min(max,Number.isFinite(value)?value:min)));
 export function widthKey(identity:Pick<Session,"serverScope"|"accountId">|undefined){return identity&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(identity.serverScope)&&Number.isSafeInteger(identity.accountId)&&identity.accountId>0?`phara:messenger:panes:${identity.serverScope}:${identity.accountId}`:undefined;}
 export function readWidths(raw:string|null):PaneWidths{try{const value=JSON.parse(raw??"null");if(value&&Number.isFinite(value.left)&&Number.isFinite(value.right))return {left:clamp(value.left,180,460),right:clamp(value.right,220,640)};}catch{}return {...DEFAULTS};}
-export function paneLimits(total:number,rightOpen:boolean,voiceOpen:boolean){const reserve=rightOpen?300+220+8:voiceOpen?320+280+8:320;return {leftMax:clamp(total-reserve,180,460)};}
-export function rightLimit(total:number,left:number){return clamp(total-left-300-8,220,640);}
+export function paneLimits(total:number,rightOpen:boolean,voiceOpen:boolean,directPresence=false){const reserve=rightOpen?(directPresence?390:300)+220+8:voiceOpen?320+280+8:320;return {leftMax:clamp(total-reserve,180,460)};}
+export function rightLimit(total:number,left:number,directPresence=false){return clamp(total-left-(directPresence?390:300)-8,220,640);}
 
 /** CSS-only resize: the mounted timeline, editors and voice stage are never replaced. */
 export function setupMessengerPaneResize(shell:HTMLElement,sidebar:HTMLElement,info:HTMLElement,chat:HTMLElement,body:HTMLElement){
@@ -24,8 +24,10 @@ export function setupMessengerPaneResize(shell:HTMLElement,sidebar:HTMLElement,i
   const total=shell.clientWidth||document.documentElement.clientWidth,voice=body.dataset.voice==="true",voiceOpen=voice&&body.dataset.voiceChat==="true"&&infoDesktop.matches&&info.hidden===true;
   const showInfo=!!key&&!shell.hidden&&!info.hidden&&infoDesktop.matches,showThread=!!key&&!shell.hidden&&!thread.hidden&&!voice&&threadDesktop.matches;
   const showLeft=!!key&&!shell.hidden&&desktop.matches;
-  max.left=paneLimits(total,showInfo||showThread,voiceOpen).leftMax;actual.left=clamp(preferred.left,180,max.left);
-  max.right=rightLimit(total,actual.left);actual.right=clamp(preferred.right,220,max.right);
+  // A direct peer identity needs a physically usable title/status area in the common header. Responsive only; preferred widths are not rewritten.
+  const directPresence=root.dataset.directPresenceChrome==="true"&&(showInfo||showThread);
+  max.left=paneLimits(total,showInfo||showThread,voiceOpen,directPresence).leftMax;actual.left=clamp(preferred.left,180,max.left);
+  max.right=rightLimit(total,actual.left,directPresence);actual.right=clamp(preferred.right,220,max.right);
   root.style.setProperty("--messenger-rail-width",actual.left+"px");root.style.setProperty("--messenger-right-width",actual.right+"px");
   left.hidden=!showLeft;rightInfo.hidden=!showInfo;rightThread.hidden=!showThread;
   for(const [node,side] of [[left,"left"],[rightInfo,"right"],[rightThread,"right"]] as const){node.setAttribute("aria-valuemin",side==="left"?"180":"220");node.setAttribute("aria-valuemax",String(max[side]));node.setAttribute("aria-valuenow",String(actual[side]));node.setAttribute("aria-valuetext",actual[side]+" px");}
@@ -39,7 +41,7 @@ export function setupMessengerPaneResize(shell:HTMLElement,sidebar:HTMLElement,i
   node.addEventListener("keydown",e=>{if(e.key==="Escape"&&drag){e.preventDefault();stop(false);return;}if(!key||node.hidden||drag||!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;e.preventDefault();const min=side==="left"?180:220;const direction=(e.key==="ArrowRight"?1:-1)*(side==="left"?1:-1);preferred[side]=clamp(e.key==="Home"?min:e.key==="End"?max[side]:actual[side]+direction*(e.shiftKey?48:16),min,max[side]);apply();save();});
  }
  bind(left,"left");bind(rightInfo,"right");bind(rightThread,"right");
- const observer=new ResizeObserver(update);observer.observe(shell);const visibility=new MutationObserver(update);for(const node of [shell,info,thread,body])visibility.observe(node,{attributes:true,attributeFilter:["hidden","data-voice","data-voice-chat"]});for(const mq of [desktop,infoDesktop,threadDesktop])mq.addEventListener("change",update);
+ const observer=new ResizeObserver(update);observer.observe(shell);const visibility=new MutationObserver(update);for(const node of [shell,info,thread,body])visibility.observe(node,{attributes:true,attributeFilter:["hidden","data-voice","data-voice-chat","data-direct-presence-chrome"]});for(const mq of [desktop,infoDesktop,threadDesktop])mq.addEventListener("change",update);
  window.addEventListener("keydown",e=>{if(e.key==="Escape"&&drag){e.preventDefault();stop(false);}},true);
  window.addEventListener("storage",e=>{if(key&&e.key===key&&!drag){preferred=read();apply();}});
  return {canReset(identity?:Session){return !!key&&key===widthKey(identity);},portableSnapshot(identity?:Session){if(drag)return;try{return readPanelLayout(localStorage,"messenger",key,widthKey(identity));}catch{}},applyPortable(identity:Session|undefined,before:PanelLayoutSnapshot,desired:PanelLayout){if(drag)return "stale" as const;try{const error=applyPanelLayout(localStorage,"messenger",key,widthKey(identity),before,desired);if(error)return error;if(desired.module!=="messenger")return "invalid" as const;preferred={...desired.values};apply();}catch{return "storage" as const;}},reset(identity?:Session){return resetLayoutKey(key,widthKey(identity),k=>localStorage.removeItem(k),()=>{stop(false);preferred={...DEFAULTS};apply();});},setScope(identity?:Session){const next=widthKey(identity);if(next===key)return;stop(false);key=next;preferred=read();apply();}};
