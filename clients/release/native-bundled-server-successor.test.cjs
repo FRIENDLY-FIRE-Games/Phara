@@ -5,5 +5,5 @@ test('refuses skipped deploy, wrong artifact, wrong attempt, push, unsigned sour
 
 test('current discussion server and historical grouped fixture remain separately bound',()=>{
  const previous=require('./native-bundled-previous-server-fixture.cjs').SERVER,discussion=require('./native-bundled-discussion-successor.cjs').SERVER;
- assert.equal(previous.source,'ed4625f7241087312dcc606db9f1a3a976e0e2609631652a67f87aba6f217d8d');assert.equal(previous.deployRun,53248647267);assert.notEqual(previous.source,P.SERVER.source);assert.deepEqual(discussion,P.SERVER);
+ assert.equal(previous.source,'ed4625f7241087312dcc606db9f1a3a976e0e2609631652a67f87aba6f217d8d');assert.equal(previous.deployRun,53248647267);assert.notEqual(previous.source,P.SERVER.source);assert.equal(discussion.source,"a4313ce1efc8db8183962b00b9167ea1714288ef22536284f0edc28521fc4cd4");assert.equal(discussion.deployRun,53259180740);assert.notEqual(discussion.source,P.SERVER.source);assert.equal(P.SERVER.source,"d989e0e113542c5d21bbdda0e2f3a493c2dbea39a7c3e96c28eef56921b1274d");
 });

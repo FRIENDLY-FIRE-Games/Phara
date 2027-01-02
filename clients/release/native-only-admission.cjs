@@ -23,7 +23,7 @@ const COMPATIBILITY_PINS=Object.freeze({windows:Object.freeze({
 // jobs on the exact PR head. A successful merge alone does not establish those
 // jobs. Never move an owner tag or substitute a different head for a missing
 // check; wait for every actual required check before merging and tagging.
-// The discussion-wave successor registers a new actual backend and both
+// The Board-cache successor registers a new actual backend and both
 // independent package/compatibility receipts; the prior bundled release is
 // retained as historical fixture evidence, not a current-server grant.
 const HEX=/^[a-f0-9]{64}$/,REQUIRED=["checks","windows-installer","android-apk","dependencies","containerd-image-identity","workspace-restore-acl","rehearsal","voice (direct-audio)","voice (relay-audio)","voice (eight-peer-av)","test-catalog"];
