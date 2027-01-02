@@ -4,6 +4,16 @@ spec=importlib.util.spec_from_file_location('dnd_activation',pathlib.Path(__file
 class TestActivation(unittest.TestCase):
  def sample(self):
   return {'format':1,'intent':'enable-ordinary-workspace-dnd','bridge':m.BRIDGE,'target':'1'*64,'createdAt':1000,'artifactReceiptSHA256':'2'*64,'artifact':{'run':1,'buildAttempt':1,'id':2,'sha256':'3'*64},'envSHA256':'4'*64,'markerSHA256':{'presence':'5'*64,'voice':'6'*64},'backupImages':{k:{'tag':'phara-backup:'+'7'*64,'image':'sha256:'+'8'*64} for k in m.SCHEMA},'backupStatusSHA256':{k:'9'*64 for k in m.SCHEMA}}
+ def test_actual_bridge_receipt_integer_intent_strict_match(self):
+  actual={'run':'53259180740','buildAttempt':'1','id':'18449816946','sha256':'c03924686be5e67554cb6ed3802156d589cceaf07adf2df2cac6faef607d922f'};approved={'run':53259180740,'buildAttempt':1,'id':18449816946,'sha256':actual['sha256']}
+  self.assertTrue(m.artifact_matches(actual,approved))
+  for field in ('run','buildAttempt','id'):
+   for bad in (approved[field],True,1.0,'0'+actual[field],'+'+actual[field],actual[field]+' ','0',str(approved[field]+1),None):
+    wrong=dict(actual);wrong[field]=bad;self.assertFalse(m.artifact_matches(wrong,approved))
+   for bad in (True,False,str(approved[field]),1.0,0,-1,None):
+    wrong=dict(approved);wrong[field]=bad;self.assertFalse(m.artifact_matches(actual,wrong))
+  for wrong in ({**actual,'extra':0},{k:v for k,v in actual.items() if k!='id'},{**actual,'sha256':'0'*64},{**actual,'sha256':True},None,[]):self.assertFalse(m.artifact_matches(wrong,approved))
+  self.assertFalse(m.artifact_matches(actual,{**approved,'extra':0}))
  def test_exact_intent_digest_and_freshness(self):
   p=self.sample();raw=m.canon(p);self.assertEqual(m.plan(raw,m.sha(raw),1000),p)
   for key,val in [('intent','other'),('bridge','0'*64),('target',m.BRIDGE),('createdAt',99),('markerSHA256',{'voice':'a'*64}),('backupStatusSHA256',{'workspace':'a'*64})]:

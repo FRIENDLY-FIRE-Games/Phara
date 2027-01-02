@@ -171,6 +171,16 @@ def marker_guard(p):
         if k=='presence':need(r['sources']==exact_source_maps()[1])
     need(stable_file(ROOT/'.messenger.release')[1]==('phara:'+BRIDGE+'\n').encode())
 
+def artifact_matches(receipt,approved):
+    # Official format-2 receipt stores canonical decimal strings; the reviewed
+    # intent stores exact positive JSON integers. No other representation is
+    # accepted, and conversion cannot widen the authorized artifact identity.
+    fields=('run','buildAttempt','id')
+    if type(receipt) is not dict or type(approved) is not dict:return False
+    if set(receipt)!=set(approved) or set(receipt)!=set(fields)|{'sha256'}:return False
+    if type(receipt['sha256']) is not str or type(approved['sha256']) is not str or not HEX.fullmatch(receipt['sha256']) or receipt['sha256']!=approved['sha256']:return False
+    return all(type(receipt[k]) is str and type(approved[k]) is int and approved[k]>0 and receipt[k]==str(approved[k]) for k in fields)
+
 def source_guard(p):
     directory(STAGE,0o700);directory(STAGE/'deploy')
     for n,h in PINS.items():need(sha(stable_file(STAGE/n,limit=2*1024*1024)[1])==h)
@@ -185,7 +195,7 @@ def source_guard(p):
     for n,h in INSTALLED_BACKUP_PINS.items():need(sha(stable_file(ROOT/n,limit=2*1024*1024)[1])==h)
     # The backup container runs UID10001. Do not mount an owner-only adapter.
     need(stat.S_IMODE(stable_file(STAGE/'deploy/schema-backup-receipt.py')[0].st_mode)==0o644)
-    raw=stable_file(STAGE/'phara-deploy-identities.json',limit=262144)[1];need(sha(raw)==p['artifactReceiptSHA256'] and raw.endswith(b'\n'));r=strict(raw[:-1]);need(r['sourceSha']==BRIDGE and r['artifact']==p['artifact'])
+    raw=stable_file(STAGE/'phara-deploy-identities.json',limit=262144)[1];need(sha(raw)==p['artifactReceiptSHA256'] and raw.endswith(b'\n'));r=strict(raw[:-1]);need(r['sourceSha']==BRIDGE and artifact_matches(r['artifact'],p['artifact']))
     # Existing verifier rechecks both archive bytes and present exact tags;
     # the operator must separately retain them (not the ephemeral stage) for reimport.
     out=run_fixed(['/usr/bin/python3','-B','-I',str(STAGE/'deploy/presence-private-managed-adapter.py'),'verify-current',str(STAGE),BRIDGE,'https://phara.friendlyfire.games',p['artifactReceiptSHA256']],300)
