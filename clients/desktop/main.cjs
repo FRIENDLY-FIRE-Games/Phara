@@ -32,7 +32,7 @@ app.enableSandbox();
 protocol.registerSchemesAsPrivileged([{scheme:"phara-shell",privileges:{standard:true,secure:true}},{scheme:"phara-context",privileges:{standard:true,secure:true}}]);
 const currentVersion=app.getVersion(), currentBuild=Number(currentVersion.split(".").at(-1));
 const HEADER=46, LEAVE_TIMEOUT=60000;
-const OVERLAY={dark:{color:"#17191d",symbolColor:"#f4f1ed",height:HEADER},light:{color:"#f7f6f3",symbolColor:"#292621",height:HEADER}};
+const OVERLAY={dark:{color:"#0b0c0e",symbolColor:"#e9e9ec",height:HEADER},light:{color:"#e7e7ea",symbolColor:"#1c1d20",height:HEADER}};
 const profiles=new Map(), entries=new Map(), guestIds=new Map(), validated=new Set(), checkingRegistered=new Map(), epochs=new Map();
 let window,registry, panelOpen=false, busy=false, prepareFocus=false, closeAllowed=false, closing=false, errorCode="", pendingProbe, updater, dragging=false, dragToken=null, dragTimer, dragScope=null, liveResize=null, liveTab=null, shellTheme="dark", tabOverlay=null, contextMenu=null;
 
@@ -643,7 +643,7 @@ async function createWindow(){
     return new Response(body,{headers:{"Content-Type":type,"Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; frame-src 'none'; form-action 'none'; frame-ancestors 'none'","X-Content-Type-Options":"nosniff"}});
   });
   shellSession.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,callback)=>{const prefix="data:image/png;base64,";const icon=details.resourceType==="image"&&details.url.startsWith(prefix)&&validEmojiPNG(details.url.slice(prefix.length));callback({cancel:!details.url.startsWith("phara-shell://app/")&&!icon});});
-  window=new BrowserWindow({width:1280,height:850,minWidth:430,minHeight:540,backgroundColor:"#17191d",title:"Phara",
+  window=new BrowserWindow({width:1280,height:850,minWidth:430,minHeight:540,backgroundColor:"#0b0c0e",title:"Phara",
     ...(process.platform==="win32"?{titleBarStyle:"hidden",titleBarOverlay:OVERLAY.dark}:{}),
     webPreferences:{preload:path.join(__dirname,"shell-preload.cjs"),session:shellSession,contextIsolation:true,sandbox:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false}});
   Menu.setApplicationMenu(null);configureNavigation(window.webContents,url=>url===SHELL_URL);

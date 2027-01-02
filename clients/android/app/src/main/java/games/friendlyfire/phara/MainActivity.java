@@ -67,7 +67,7 @@ import java.util.function.Consumer;
 /** Trusted native chrome. Every WebView belongs to one validated server profile for its lifetime. */
 public final class MainActivity extends Activity {
     private static final int PICK_FILES=100,SAVE_ATTACHMENT=101,MAX_LIVE=12;
-    private static final int BACKGROUND=Color.rgb(17,19,23),BAR=Color.rgb(23,25,29),EDGE=Color.rgb(58,62,69),TEXT=Color.rgb(244,241,237),ACCENT=Color.rgb(255,145,77);
+    private static final int BACKGROUND=Color.rgb(11,12,14),BAR=BACKGROUND,SURFACE=Color.rgb(30,32,37),SELECTED=Color.rgb(40,42,49),EDGE=Color.rgb(44,46,53),TEXT=Color.rgb(233,233,236),MUTED=Color.rgb(152,154,163),ACCENT=Color.rgb(255,145,77);
     private final ExecutorService discovery=Executors.newSingleThreadExecutor();
     private final ExecutorService badgeExecutor=Executors.newSingleThreadExecutor();
     private String badgeScope="",badgeScopeCookie=""; private long badgeGeneration,badgeAccount;
@@ -680,7 +680,6 @@ public final class MainActivity extends Activity {
         tabScroll=new HorizontalScrollView(this);tabScroll.setHorizontalScrollBarEnabled(false);tabScroll.setHorizontalFadingEdgeEnabled(true);tabScroll.setFadingEdgeLength(dp(10));tabScroll.setBackgroundColor(BAR);tabScroll.addView(tabs,new FrameLayout.LayoutParams(-2,-2));
         tabBar=new LinearLayout(this);tabBar.setGravity(Gravity.CENTER_VERTICAL);tabBar.setBackgroundColor(BAR);tabBar.addView(appMenu,new LinearLayout.LayoutParams(dp(44),dp(44)));tabBar.addView(tabScroll,new LinearLayout.LayoutParams(0,dp(44)));tabBar.addView(plus,new LinearLayout.LayoutParams(dp(44),dp(44)));
         root.addView(tabBar,new LinearLayout.LayoutParams(-1,dp(44)));tabBar.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->{if(l!=oldL||t!=oldT||r!=oldR||b!=oldB)dismissContextPopup(false);if(r-l!=oldR-oldL)layoutTopTabs();});
-        View divider=new View(this);divider.setBackgroundColor(EDGE);root.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
         content=new FrameLayout(this);root.addView(content,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         // Taking touch-mode focus on ACTION_UP can consume the first Button click.
         // Take it on DOWN instead; keep standard press/cancel/click and Back/keyboard anchor focus.
@@ -744,12 +743,16 @@ public final class MainActivity extends Activity {
         return badgeCache.count(item.tab.messenger?UnreadBadges.MESSENGER:UnreadBadges.WORKSPACE,android.os.SystemClock.elapsedRealtime());
     }
     /** Reuse the native row and fixed-size blank badge slot on active/count changes. */
+    private android.graphics.drawable.Drawable tabBackground(boolean selected){
+        android.graphics.drawable.GradientDrawable shape=new android.graphics.drawable.GradientDrawable();shape.setColor(selected?SELECTED:Color.TRANSPARENT);shape.setCornerRadius(dp(8));
+        return new android.graphics.drawable.InsetDrawable(shape,dp(1),dp(5),dp(1),dp(5));
+    }
     private final class TabRow {
         final NativeRegistry.Tab tab;final LinearLayout row;final Button label,close;final TextView badge;
         Bitmap icon;String title="",description="",badgeText="",closeDescription="";boolean selected;
         TabRow(NativeRegistry.Server server,NativeRegistry.Tab tab){
-            this.tab=tab;row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setBackgroundColor(BAR);
-            label=new TopTabTitle(MainActivity.this,dp(9));label.setContentDescription("");label.setAllCaps(false);label.setTextColor(TEXT);label.setBackgroundColor(Color.TRANSPARENT);label.setPadding(dp(7),0,dp(7),0);label.setMinWidth(0);label.setMinimumWidth(0);label.setTextSize(13);label.setSingleLine(true);label.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);label.setEllipsize(null);
+            this.tab=tab;row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setBackground(tabBackground(false));
+            label=new TopTabTitle(MainActivity.this,dp(9));label.setContentDescription("");label.setAllCaps(false);label.setTextColor(MUTED);label.setBackgroundColor(Color.TRANSPARENT);label.setPadding(dp(7),0,dp(7),0);label.setMinWidth(0);label.setMinimumWidth(0);label.setTextSize(13);label.setSingleLine(true);label.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);label.setEllipsize(null);
             label.setOnClickListener(v->activate(server,tab));label.setOnTouchListener((v,event)->tabDragTouch(server,this,event));
             label.setAccessibilityDelegate(new View.AccessibilityDelegate(){@Override public void onInitializeAccessibilityNodeInfo(View host,AccessibilityNodeInfo info){super.onInitializeAccessibilityNodeInfo(host,info);if(!tabOrderAllowed(server))return;int index=server.tabs.indexOf(tab);if(index>0)info.addAction(new AccessibilityNodeInfo.AccessibilityAction(moveTabLeft,"Переместить вкладку влево"));if(index>=0&&index+1<server.tabs.size())info.addAction(new AccessibilityNodeInfo.AccessibilityAction(moveTabRight,"Переместить вкладку вправо"));}
                 @Override public boolean performAccessibilityAction(View host,int action,Bundle args){if(action!=moveTabLeft&&action!=moveTabRight)return super.performAccessibilityAction(host,action,args);if(!tabOrderAllowed(server)||tabDrag!=null||returningTabDrag!=null)return false;List<String> order=tabOrder(server);int index=order.indexOf(tab.id);if(index<0||action==moveTabLeft&&index==0||action==moveTabRight&&index+1>=order.size())return false;String before=action==moveTabLeft?order.get(index-1):index+2<order.size()?order.get(index+2):null;return commitTabOrder(server,order,tab.id,before);}});
@@ -757,11 +760,11 @@ public final class MainActivity extends Activity {
             badge=new TextView(MainActivity.this);badge.setTextSize(10);badge.setTextColor(Color.WHITE);badge.setGravity(Gravity.CENTER);badge.setPadding(dp(4),0,dp(4),0);badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             android.graphics.drawable.GradientDrawable pill=new android.graphics.drawable.GradientDrawable();pill.setCornerRadius(dp(9));pill.setColor(Color.rgb(177,37,66));badge.setBackground(pill);badge.setVisibility(View.GONE);
             row.addView(badge,new LinearLayout.LayoutParams(Math.max(dp(29),(int)Math.ceil(badge.getPaint().measureText("99+"))+dp(8)),dp(18)));
-            close=button("×","");close.setTextSize(17);close.setOnClickListener(v->closeTab(server,tab));row.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));
+            close=button("×","");close.setTextSize(17);close.setTextColor(MUTED);close.setVisibility(View.GONE);close.setOnClickListener(v->closeTab(server,tab));row.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));
         }
         void update(NativeRegistry.Server server){
             boolean active=tab.id.equals(server.activeTab),allowed=!preparing&&!probing&&!installGuard;
-            if(selected!=active){selected=active;row.setSelected(active);row.setBackgroundColor(active?Color.rgb(48,34,29):BAR);label.setTextColor(active?Color.rgb(255,176,128):TEXT);}
+            if(selected!=active){selected=active;row.setSelected(active);row.setBackground(tabBackground(active));label.setTextColor(active?TEXT:MUTED);close.setVisibility(active?View.VISIBLE:View.GONE);}
             if(label.isEnabled()!=allowed)label.setEnabled(allowed);if(close.isEnabled()!=allowed)close.setEnabled(allowed);
             LiveTab item=live.get(tab.id);Bitmap nextIcon=item!=null&&item.signedIn?item.emojiBitmap:null;
             String nextTitle=nextIcon!=null||tab.emoji.isEmpty()?tab.title:tab.emoji+" "+tab.title;
@@ -895,7 +898,7 @@ public final class MainActivity extends Activity {
         NativeRegistry.Server active=registry.server(registry.active);ArrayList<NativeRegistry.Server> entries=new ArrayList<>(registry.servers);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);ViewCompat.setAccessibilityPaneTitle(scroll,"Меню Phara");
         LinearLayout menu=new LinearLayout(this);menu.setOrientation(LinearLayout.VERTICAL);menu.setPadding(dp(6),dp(6),dp(6),dp(6));scroll.addView(menu,new ScrollView.LayoutParams(-1,-2));
-        android.graphics.drawable.GradientDrawable background=new android.graphics.drawable.GradientDrawable();background.setColor(BAR);background.setCornerRadius(dp(9));background.setStroke(dp(1),EDGE);
+        android.graphics.drawable.GradientDrawable background=new android.graphics.drawable.GradientDrawable();background.setColor(SURFACE);background.setCornerRadius(dp(11));background.setStroke(dp(1),EDGE);
         PopupWindow popup=new PopupWindow(scroll,width,dp(44),true);popup.setBackgroundDrawable(background);popup.setElevation(dp(8));popup.setOutsideTouchable(true);popup.setTouchable(true);popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);if(android.os.Build.VERSION.SDK_INT>=29)popup.setTouchModal(true);
         contextPopup=popup;popupServer=active;popupLive=visible;popupScope=currentPopupScope();popupRestoreFocus=true;
         popup.setOnDismissListener(()->{if(contextPopup!=popup)return;boolean restore=popupRestoreFocus;contextPopup=null;popupServer=null;popupLive=null;popupScope=null;if(restore&&!disposed&&appMenu.isAttachedToWindow()&&appMenu.isEnabled())appMenu.requestFocus();});

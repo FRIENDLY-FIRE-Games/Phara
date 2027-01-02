@@ -165,10 +165,10 @@
                   <span id="task-notification-count" class="task-notification-count" aria-hidden="true" hidden></span>
                 </button>
                 <section id="task-notification-popover" class="task-notification-popover" data-notification-surface="popup" aria-labelledby="task-notification-popup-title" role="dialog" aria-modal="false" hidden>
-                  <div class="task-notification-header"><h2 id="task-notification-popup-title">Уведомления</h2><button type="button" id="task-notification-open-page" class="notification-link" data-open-view="notifications">Все уведомления <span aria-hidden="true">↗</span></button></div>
+                  <div class="task-notification-header"><h2 id="task-notification-popup-title">Уведомления</h2><button type="button" id="task-notification-open-page" class="notification-link" data-open-view="notifications">Все уведомления</button></div>
                   <div class="task-notification-toolbar">
                     <label class="checkbox"><input id="task-notification-popup-filter" type="checkbox" data-notification-filter> Только непрочитанные</label>
-                    <div class="notification-actions"><button type="button" id="task-notification-popup-read-all" class="notification-link" data-notification-read-all>Прочитать все</button><button type="button" id="task-notification-popup-refresh" class="notification-link" data-notification-refresh aria-label="Обновить уведомления" title="Обновить"><span class="icon icon-refresh" aria-hidden="true"></span></button></div>
+                    <div class="notification-actions"><button type="button" id="task-notification-popup-read-all" class="notification-link" data-notification-read-all>Прочитать все</button><button type="button" id="task-notification-popup-refresh" class="icon-button" data-notification-refresh aria-label="Обновить уведомления" title="Обновить"><span class="icon icon-refresh" aria-hidden="true"></span></button></div>
                   </div>
                   <p id="task-notification-popup-feedback" class="notification-feedback" data-notification-feedback role="status"></p>
                   <div class="task-notification-scroller">
@@ -214,14 +214,14 @@
               </div>
               <section class="surface space-directory">
                 <div class="space-directory-tools">
-                  <label>Найти раздел <input id="space-directory-filter" type="search" placeholder="Название пространства" autocomplete="off"></label>
+                  <label><span class="visually-hidden">Найти раздел</span> <input id="space-directory-filter" type="search" placeholder="Найти раздел" autocomplete="off"></label>
                   <p id="space-directory-count" role="status"></p>
                 </div>
                 <ul id="space-directory-list" aria-label="Все пространства"></ul>
                 <p id="space-directory-empty" class="sidebar-empty" hidden>Нет подходящих пространств.</p>
               </section>
               <section class="surface space-create-surface" id="space-create-surface" hidden>
-                <h2>Создать пространство</h2>
+                <h2>Новое пространство</h2>
                 <form id="create-space" hidden>
                   <label>Название пространства <input name="name" maxlength="100" required></label>
                   <button type="submit">Создать пространство</button>
@@ -278,7 +278,7 @@
               <section class="task-notification-surface" aria-label="Уведомления о задачах">
                 <div class="task-notification-toolbar">
                   <label class="checkbox"><input id="task-notification-filter" type="checkbox" data-notification-filter> Только непрочитанные</label>
-                  <div class="notification-actions"><button id="task-notification-read-all" type="button" class="notification-link" data-notification-read-all>Прочитать все</button><button id="task-notification-refresh" type="button" class="notification-link" data-notification-refresh>Обновить</button></div>
+                  <div class="notification-actions"><button id="task-notification-read-all" type="button" class="notification-link" data-notification-read-all>Прочитать все</button><button id="task-notification-refresh" type="button" class="icon-button" data-notification-refresh aria-label="Обновить" title="Обновить"><span class="icon icon-refresh" aria-hidden="true"></span></button></div>
                 </div>
                 <p id="task-notification-feedback" class="notification-feedback" data-notification-feedback role="status"></p>
                 <p id="task-notification-empty" class="notification-empty" data-notification-empty hidden>Уведомлений пока нет.</p>
@@ -756,6 +756,7 @@
                 <section id="space-settings" class="surface" hidden>
                   <h3>Доступ и параметры</h3>
                   <p id="space-owner"></p>
+                  <div class="setting-list setting-disclosures">
                    <details class="secondary-group"><summary>Часовой пояс</summary>
                    <form id="space-time-zone">
                     <label>Часовой пояс пространства <input name="timeZone" list="space-time-zones" maxlength="100" placeholder="Asia/Vladivostok" autocomplete="off" spellcheck="false" required></label>
@@ -798,6 +799,7 @@
                     <button type="submit">Отправить ссылку для настройки TOTP</button>
                    </form>
                    </details>
+                  </div>
                  </section>
                 <div id="workspace-teams-slot">
                 <section id="teams" class="surface">

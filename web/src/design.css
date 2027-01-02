@@ -193,6 +193,16 @@ html[data-panel-resizing="y"], html[data-panel-resizing="y"] * { cursor: row-res
   .setting-row:has(> :is(select, input[type="range"])) > .icon-button { grid-row: 3; margin-block-start: .5rem; }
 }
 
+/* Rows that open in place: the title row is the whole target, the chevron sits at its end. */
+.setting-disclosures { border: 1px solid var(--edge); border-radius: var(--radius-m); overflow: clip; }
+.setting-disclosures > details { padding: 0; border-width: 0; border-radius: 0; background: transparent; }
+.setting-disclosures > details + details { border-block-start: 1px solid var(--edge); }
+.setting-disclosures > details > summary { display: flex; align-items: center; min-block-size: 2.9rem; margin: 0; padding-inline: .95rem; font-size: .9rem; font-weight: 500; }
+.setting-disclosures > details > summary::before { order: 1; margin-inline: auto 0 !important; color: var(--muted); }
+.setting-disclosures > details > summary:hover { background: color-mix(in srgb, var(--raised) 55%, transparent); }
+.setting-disclosures > details > :not(summary) { margin-inline: .95rem; }
+.setting-disclosures > details > :last-child:not(summary) { margin-block-end: .95rem; }
+
 /* A single on/off choice looks like a switch; lists of choices keep checkboxes. */
 @media (forced-colors: none) {
   :is(.setting-row > input[type="checkbox"], .personal-view .surface > label > input[type="checkbox"], .personal-settings-field-control > input[type="checkbox"]) {

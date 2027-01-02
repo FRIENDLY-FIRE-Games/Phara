@@ -185,7 +185,13 @@ export function setupTaskNotifications(api: API, openTask: (space: number, task:
     task.append(taskNumber, note.title);
     event.className = "notification-event";
     const label = note.deadlineDate ? labels[note.kind] + " (" + taskDateLabel(note.deadlineDate) + ")" : labels[note.kind];
-    event.textContent = note.readAt ? label : "Непрочитано. " + label;
+    if (!note.readAt) {
+      const unread = document.createElement("span");
+      unread.className = "visually-hidden";
+      unread.textContent = "Непрочитано. ";
+      event.append(unread);
+    }
+    event.append(label);
     time.dateTime = note.createdAt;
     time.textContent = dateFormat.format(new Date(note.createdAt));
     content.append(task, event, time);
