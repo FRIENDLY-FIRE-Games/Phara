@@ -46,8 +46,11 @@ test("installed acceptance is hosted-only and verifies exact artifact, profile a
  assert.match(trust,/certificate\.ca,false/);assert.match(trust,/DNS:localhost, IP Address:127\.0\.0\.1/);
  assert.match(trust,/if\(attempted\|\|present\(\)\)throw/);
  assert.match(trust,/raw\.equals\(certificate\.raw\)/);
- assert.match(trust,/invoke\(certutil,\['-f','-user','-Silent','-addstore','Root',certPath\]/);
- assert.match(trust,/if\(present\(\)\)invoke\(certutil,\['-f','-user','-Silent','-delstore','Root',thumb\]/);
+ assert.match(trust,/X509Store\]::new\('Root','CurrentUser'\)/);
+ assert.match(trust,/\$store\.Add\(\$cert\)/);assert.match(trust,/\$store\.Remove\(\$matches\[0\]\)/);
+ assert.match(trust,/AssertExact \$cert/);assert.match(trust,/AssertExact \$matches\[0\]/);
+ assert.match(trust,/PHARA_FIXTURE_SHA256/);assert.match(trust,/GITHUB_ACTIONS/);
+ assert.doesNotMatch(trust,/invoke\(certutil/);
  assert.match(trust,/if\(present\(\)\)throw Error\('fixture certificate remains after cleanup'\)/);
  assert.doesNotMatch(trust,/LocalMachine|CERT_SYSTEM_STORE_LOCAL_MACHINE|ignore-certificate-errors|NODE_TLS_REJECT_UNAUTHORIZED/);
  assert.match(emulator,/test -r \/dev\/kvm && test -w \/dev\/kvm/);assert.match(emulator,/ro\.kernel\.qemu/);assert.match(emulator,/test "\$\(adb devices/);assert.match(emulator,/installed\.apk/);
