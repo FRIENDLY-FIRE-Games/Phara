@@ -5,6 +5,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      same_schema_release:
+        description: Explicit ordinary 74/13 release only; live managed Presence/Voice and both ledgers must match before stop
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -113,12 +119,12 @@ jobs:
 
   deploy:
     needs: build
-    # Transitional product contains successor application schema but its
-    # staged ordinary controller still admits 72/11. Source-level unconditional
-    # hold: no variable, manual dispatch, retry, or environment setting can
-    # cause this transitional commit to begin SSH. Restore ordinary deployment
-    # only in a separately reviewed post-maintenance controller-source release.
-    if: ${{ false }}
+    # The reviewed four canonical controller files now exactly match the
+    # post-maintenance 74/13 promotion. Ordinary deployment can be explicitly
+    # requested on protected main, never from a push, variable alone, or
+    # unattended workflow_dispatch. The existing remote same-schema predicates,
+    # artifact receipt, lock, presence/voice topology and pre-stop checks remain.
+    if: ${{ github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.same_schema_release == true }}
     environment: production-deploy
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -130,6 +136,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify exact post-maintenance 74/13 controller sources before SSH
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B -I deploy/test-controller-alignment-74-13.py
       - name: Verify the exact deployment artifact on a fresh runner
         shell: bash
         env:
@@ -259,8 +271,8 @@ jobs:
 
   cleanup-deployment-artifact:
     needs: [build, deploy]
-    # Unconditional transitional hold, independent of job result or variables.
-    # Official image/receipt artifacts remain available for the reviewed operator.
+    # Keep official image/receipt artifacts for compatibility and recovery review.
+    # Never delete them automatically from the first aligned release lane.
     if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

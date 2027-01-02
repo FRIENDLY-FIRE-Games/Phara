@@ -25,4 +25,16 @@ class ExactPromotedController(unittest.TestCase):
         self.assertEqual(json.loads(read(OLD_GATE,'pin')),{'workspace':72,'messenger':11})
         self.assertNotEqual(subprocess.run([sys.executable,'-B','-I',str(gate),'future'],capture_output=True).returncode,0)
 
+    def test_explicit_same_schema_dispatch_keeps_protection_and_artifacts(self):
+        workflow=(ROOT/'.github/workflows/deploy-vps.yml').read_text()
+        trigger=workflow.split('permissions:',1)[0]
+        self.assertIn('same_schema_release:',trigger);self.assertIn('type: boolean',trigger);self.assertIn('default: false',trigger)
+        deploy=workflow.split('  deploy:\n',1)[1].split('  cleanup-deployment-artifact:',1)[0]
+        self.assertIn("github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.same_schema_release == true",deploy)
+        self.assertIn('environment: production-deploy',deploy)
+        self.assertLess(deploy.index('Verify exact post-maintenance 74/13 controller sources before SSH'),deploy.index('Verify the exact deployment artifact on a fresh runner'))
+        self.assertIn('python3 -B -I deploy/test-controller-alignment-74-13.py',deploy)
+        self.assertLess(deploy.index('Verify the exact deployment artifact on a fresh runner'),deploy.index('Deploy over SSH'))
+        cleanup=workflow.split('  cleanup-deployment-artifact:',1)[1];self.assertIn('if: ${{ false }}',cleanup)
+
 if __name__=='__main__':unittest.main()
