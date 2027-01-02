@@ -33,6 +33,7 @@ import { launcherRequested, consoleRequested, consoleRoute, serverConsoleAllowed
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
 import {androidTaskPagePort,readAndroidTaskPage} from "./android-task-page-cache.js";
+import {androidLibraryPagePort,readAndroidLibraryPage} from "./android-library-page-cache.js";
 import {createTaskPageCache,createFolderPageCache,createDocumentPageCache,createEditableDocumentPageCache,createDocumentVersionCache,createTaskDetailCache,assertEmptyScoped304,taskDetailPageRoute,versionPageRoute,taskPageRoute,folderPageRoute,documentPageRoute,type ScopedPageExchange} from "./task-page-cache.js";
 import { setupTaskNotifications } from "./task-notifications.js";
 import {setupWorkspaceQuietControl} from "./workspace-quiet-control.js";
@@ -308,12 +309,12 @@ async function taskPageRead<T>(route:string,signal?:AbortSignal):Promise<T>{
 // selector may match the ordinary read; unsupported navigation stays in web.
 async function nativeLibraryRead<T>(route:string,server:string,current:()=>boolean,tree=false,editable=false):Promise<T|undefined>{
   const native=(window as Window&{pharaLibraryPageCache?:{read():Promise<{page:T;route:string;source:"live-200"|"live-304";serverScope:string}|undefined>;readTree?():Promise<{page:T;route:string;source:"live-200"|"live-304";serverScope:string}|undefined>;readEditable?():Promise<{page:T;route:string;source:"live-200"|"live-304";serverScope:string}|undefined>}}).pharaLibraryPageCache;
-  if(!native||!current())return undefined;
+  const android=androidLibraryPagePort();if((!native&&!android)||!current())return undefined;
   const p=new URL(location.href).searchParams,space=p.get("space"),doc=p.get("document"),folder=p.get("folder"),version=p.get("version");
   if(!space||p.has("service")||p.has("mention")||p.has("revision")||p.has("returnService")||p.has("accountView"))return undefined;
   const base=`/api/spaces/${space}`,selected=tree?`${base}/library/tree?kind=root`:doc?(version?`${base}/documents/${doc}/versions/${version}`:`${base}/documents/${doc}`):folder?`${base}/library?folder=${folder}`:`${base}/library`;
   if(selected!==route)return undefined;
-  const result=await (tree?native.readTree?.():editable?native.readEditable?.():native.read())?.catch(()=>undefined);
+  const result=await (native?(tree?native.readTree?.():editable?native.readEditable?.():native.read()):android?readAndroidLibraryPage<T>(android,tree?"readTree":editable?"readEditable":"read"):undefined)?.catch(()=>undefined);
   if(!current())throw new DOMException("Request cancelled","AbortError");
   if(result&&result.route===route&&result.serverScope===server&&(result.source==="live-200"||result.source==="live-304"))return result.page;
   return undefined;
@@ -663,7 +664,7 @@ function rememberWorkspace() {
   writeAccountRoute(url,view);
   if (space) url.searchParams.set("space",String(space)); else url.searchParams.delete("space");
   if (location.document) url.searchParams.set("document",String(location.document)); else url.searchParams.delete("document");
-  if (location.folder&&!location.document&&(window as Window&{pharaLibraryPageCache?:unknown}).pharaLibraryPageCache) url.searchParams.set("folder",String(location.folder));else url.searchParams.delete("folder");
+  if (location.folder&&!location.document&&((window as Window&{pharaLibraryPageCache?:unknown}).pharaLibraryPageCache||androidLibraryPagePort())) url.searchParams.set("folder",String(location.folder));else url.searchParams.delete("folder");
   if (oldSpace !== (space ? String(space) : null) || oldDocument !== (location.document ? String(location.document) : null)) for (const key of ["mention","version","revision"]) url.searchParams.delete(key);
   if (url.href !== window.location.href || history.state?.pharaWorkspaceAccount !== confirmedAccount) history.replaceState({pharaWorkspaceAccount: confirmedAccount},"",url);
 }
