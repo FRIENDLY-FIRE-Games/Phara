@@ -7,7 +7,7 @@ import {fileURLToPath,pathToFileURL} from "node:url";
 import {build} from "esbuild";
 const {chromium}=await import(pathToFileURL(process.argv[2]).href);
 const src=new URL("./src/",import.meta.url),read=name=>readFile(new URL(name,src),"utf8");
-const {outputFiles}=await build({stdin:{contents:'export {setupDiscussions} from "./messenger/discussions.ts"; export {setupMessageActions} from "./messenger/message-actions.ts";',resolveDir:fileURLToPath(src)},bundle:true,format:"iife",globalName:"DiscussionFixture",platform:"browser",write:false});
+const {outputFiles}=await build({stdin:{contents:'export {setupDiscussions} from "./messenger/discussions.ts"; export {setupMessageActions} from "./messenger/message-actions.ts"; export {setupThreadPanel} from "./messenger/thread.ts";',resolveDir:fileURLToPath(src)},bundle:true,format:"iife",globalName:"DiscussionFixture",platform:"browser",write:false});
 const browser=await chromium.launch({executablePath:process.argv[3],headless:true});
 try{
  const page=await browser.newPage({viewport:{width:1440,height:850}});
@@ -20,10 +20,10 @@ try{
   $("messenger-unavailable").hidden=true;$("messenger-shell").hidden=false;$("messenger-no-channel").hidden=true;
   const chat=$("messenger-chat-host");chat.innerHTML='<section class="messenger-chat-main">channel content</section><aside class="messenger-thread-panel" hidden><header class="messenger-thread-header">Real thread host</header></aside>';
   const people=[{accountId:1,displayName:"Roman",handle:"roman"},{accountId:2,displayName:"Alice",handle:"alice"}],row={channelId:chan.id,rootId:root,rootDeleted:false,authorId:1,rootAt:"2026-12-30T12:00:00Z",text:"Discuss the design",replyCount:2,lastAt:"2026-12-31T12:00:00Z",participantIds:[2,1],unread:1,channelVersion:3},row2={...row,channelId:other.id,rootId:root2,text:"Second discussion",unread:0},rows=[row,row2];
-  let session={serverScope:id(90),accountId:1,capabilities:[]},opened="",requests=[];
-  const request=async(route,method="GET")=>{requests.push([route,method]);if(route.includes("/follow")){const target=route.split("/")[4];const index=rows.findIndex(r=>r.rootId===target);if(method==="DELETE"&&index>=0)rows.splice(index,1);return{followed:method==="PUT"};}return{rows:rows.filter(r=>!route.includes("unread=1")||r.unread),people,more:false};};
+  let session={serverScope:id(90),accountId:1,capabilities:[]},opened="",requests=[],holdUnread=false,releaseUnread;
+  const request=async(route,method="GET")=>{requests.push([route,method]);if(route.includes("/follow")){const target=route.split("/")[4];const index=rows.findIndex(r=>r.rootId===target);if(method==="DELETE"&&index>=0)rows.splice(index,1);return{followed:method==="PUT"};}if(holdUnread&&route.includes("unread=1"))await new Promise(resolve=>releaseUnread=resolve);return{rows:rows.filter(r=>!route.includes("unread=1")||r.unread),people,more:false};};
   const controller=DiscussionFixture.setupDiscussions({sidebar:$("messenger-sidebar"),body:$("messenger-channel-body"),chatHost:chat,session:()=>session,channel:i=>i===chan.id?chan:i===other.id?other:undefined,request,onEnter(){ $("messenger-channel-detail").hidden=false;},onOpen(row){opened=row.rootId;chat.querySelector(".messenger-thread-panel").hidden=false;},onCloseSelection(){opened="";chat.querySelector(".messenger-thread-panel").hidden=true;},onAuthLost(){}});
-  window.fixture={controller,chan,root,root2,rows,requests,enable(){session={...session,capabilities:["discussions-review-v1"]};controller.sync();},opened:()=>opened};
+  window.fixture={controller,chan,root,root2,rows,requests,enable(){session={...session,capabilities:["discussions-review-v1"]};controller.sync();},holdUnread(){holdUnread=true;},releaseUnread(){holdUnread=false;releaseUnread?.();},switchAccount(){session={...session,accountId:3};controller.sync();},opened:()=>opened};
   controller.sync();
  });
  assert.equal(await page.locator("#messenger-discussions-nav").isVisible(),false);
@@ -31,12 +31,17 @@ try{
  await page.locator("#messenger-discussions-nav").click();
  await page.locator(".messenger-discussion-preview").first().waitFor();
  assert.equal(await page.locator(".messenger-discussion-preview").count(),2);
+ assert.equal(await page.locator(".messenger-discussion-preview").first().locator(".messenger-discussion-channel").textContent(),"Team");
+ assert.equal(await page.locator(".messenger-discussion-preview-footer").first().locator(":scope > span:nth-child(3)").textContent(),"2 ответа");
  assert.equal(await page.locator(".messenger-discussion-preview").first().locator(".messenger-thread-avatar").count(),2);
  assert.equal(await page.locator(".messenger-discussions-detail-empty").isVisible(),true);
  assert.equal(await page.locator(".messenger-chat-main").isVisible(),false);
  const list=await page.locator("#messenger-discussions-list").boundingBox(),detail=await page.locator("#messenger-chat-host").boundingBox();
  assert.ok(list.x+list.width<=detail.x+.5&&list.width>250&&detail.width>350);
+ await page.evaluate(()=>window.fixture.holdUnread());
  await page.getByRole("button",{name:"Непрочитанное",exact:true}).click();
+ assert.equal(await page.locator(".messenger-discussion-preview").count(),0,"old followed previews must vanish while unread is loading");
+ await page.evaluate(()=>window.fixture.releaseUnread());
  await page.waitForFunction(()=>document.querySelectorAll(".messenger-discussion-preview").length===1);
  await page.locator(".messenger-discussion-preview").click();
  assert.equal(await page.evaluate(()=>window.fixture.opened()),await page.evaluate(()=>window.fixture.root));
@@ -54,7 +59,12 @@ try{
  await page.getByRole("button",{name:"Перестать отслеживать обсуждение"}).click();
  await page.waitForFunction(()=>document.querySelectorAll(".messenger-discussion-preview").length===0);
  assert.ok(await page.evaluate(()=>window.fixture.requests.some(([route,method])=>route.includes("/follow")&&method==="DELETE")));
- await page.evaluate(()=>window.fixture.controller.close());
+ await page.getByRole("button",{name:"Отслеживаемые обсуждения",exact:true}).click();
+ await page.locator(".messenger-discussion-preview").waitFor();await page.locator(".messenger-discussion-preview").click();
+ await page.evaluate(()=>window.fixture.holdUnread());await page.getByRole("button",{name:"Непрочитанное",exact:true}).click();
+ await page.evaluate(()=>{window.fixture.switchAccount();window.fixture.releaseUnread();});
+ assert.equal(await page.locator(".messenger-discussion-preview").count(),0,"prior account discussion previews must be cleared");
+ assert.equal(await page.locator(".messenger-thread-panel").isVisible(),false);
  assert.equal(await page.locator("#messenger-discussions-list").isVisible(),false);
  await page.evaluate(()=>{
   const id=n=>"10000000-0000-4000-8000-"+String(n).padStart(12,"0"),channel={id:id(2),member:true,kind:"text",version:1},session={serverScope:id(90),accountId:1,capabilities:["message-actions-v1","discussions-review-v1"]},message={id:id(7),channelId:channel.id,version:1,authorId:1,plainText:"Follow"};
@@ -71,6 +81,9 @@ try{
  await page.locator(".messenger-thread-follow").waitFor();
  const follow=page.locator(".messenger-thread-follow");
  assert.equal(await follow.getAttribute("aria-pressed"),"false");
+ await page.locator(".messenger-message-body").hover();assert.equal(await follow.evaluate(e=>getComputedStyle(e).opacity),"0","message body hover must not reveal follow");
+ await page.locator(".messenger-thread-count").hover();assert.equal(await follow.evaluate(e=>getComputedStyle(e).opacity),"1");
+ assert.equal(await page.locator(".messenger-thread-count").innerText(),"2 ответа");
  await follow.focus();
  assert.equal(await follow.evaluate(e=>getComputedStyle(e).opacity),"1");
  await follow.click();
@@ -80,5 +93,10 @@ try{
  assert.deepEqual(await page.evaluate(()=>window.followFixture.mutations()),["PUT","DELETE"]);
  assert.equal(await page.evaluate(()=>window.followFixture.changes()),2);
  await page.evaluate(()=>window.followFixture.actions.destroy());
+ await page.evaluate(async()=>{const id=n=>"10000000-0000-4000-8000-"+String(n).padStart(12,"0"),cid=id(2),root=id(4),host=document.createElement("aside");document.body.append(host);const longName="Very long discussion channel name with more text";const panel=DiscussionFixture.setupThreadPanel({host,request:async()=>({rootId:root,rootDeleted:true,messages:[],serverCursor:0,more:false}),session:()=>({serverScope:id(90),accountId:1,capabilities:[]}),channel:()=>cid,channelLabel:()=>longName,people:()=>new Map(),emojiAPI:async()=>({}),renderRow:()=>document.createElement("article"),pending:()=>[],onSend:()=>false,onOpen(){},onVisible(){},onReceived(){},onUnread(){},onAuthLost(){},onUnavailable(){},note(){}});window.headerFixture=panel;await panel.open(root);});
+ assert.equal(await page.locator(".messenger-thread-heading h2").textContent(),"Обсуждение");
+ assert.equal(await page.locator(".messenger-thread-channel").getAttribute("title"),"Very long discussion channel name with more text");
+ await page.evaluate(()=>window.headerFixture.close());assert.equal(await page.locator(".messenger-thread-channel").textContent(),"");
+ const touch=await browser.newPage({viewport:{width:390,height:780},isMobile:true,hasTouch:true});try{await touch.setContent('<div class="messenger-thread-action"><button class="messenger-thread-follow">Follow</button></div>');await touch.addStyleTag({content:await read("messenger/discussions.css")});assert.equal(await touch.locator(".messenger-thread-follow").evaluate(e=>getComputedStyle(e).opacity),"1");assert.equal(await touch.locator(".messenger-thread-follow").evaluate(e=>getComputedStyle(e).pointerEvents),"auto");}finally{await touch.close();}
  console.log("discussion navigation: capability gate, desktop split, actual preview authors, unread filter, mobile detail/back, explicit unfollow and confirmed message toggle passed");
 }finally{await browser.close();}

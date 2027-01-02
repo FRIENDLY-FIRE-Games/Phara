@@ -62,7 +62,7 @@ try{
  });
  await page.goto(origin);await page.waitForFunction(()=>window.fixture);
  const row=page.locator("article"),body=page.locator(".messenger-message-body"),menu=page.getByRole("menu");
- await page.getByText("Protected squid",{exact:true}).waitFor();await page.getByText("Pinned message",{exact:true}).waitFor();await page.getByRole("button",{name:"Обсуждение (2)"}).click();
+ await page.getByText("Protected squid",{exact:true}).waitFor();await page.getByText("Pinned message",{exact:true}).waitFor();await page.getByRole("button",{name:"Открыть обсуждение: 2 ответа"}).click();
  assert.ok(await page.evaluate(()=>fixture.log.some(x=>x.type==="thread")));
  await body.click({button:"right"});await menu.waitFor();assert.equal(await menu.getByRole("menuitem",{name:"Удалить для всех"}).count(),0);
  await page.keyboard.press("ArrowDown");await page.keyboard.press("Escape");await menu.waitFor({state:"detached"});
