@@ -15,14 +15,17 @@ function createFixtureCertificates(temp,openssl){
  const run=args=>execFileSync(openssl,args,{stdio:'pipe',windowsHide:true,timeout:15000});
  try{
   // Avoid the host OpenSSL default v3_ca section introducing duplicate
-  // basicConstraints or key usage extensions.
+  // basicConstraints or key usage extensions. Electron 45.8.2 BoringSSL
+  // rejects IP nameConstraints (unsupported name constraint type). Keep
+  // DNS localhost restriction, exact IP leaf SAN, pathlen:0, verified leaf
+  // and root fingerprints, and discard the signing key before launch.
   fs.writeFileSync(config,'[req]\ndistinguished_name=dn\n[dn]\n',{flag:'wx'});
-  run(['req','-config',config,'-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',rootKey,'-out',root,'-subj','/CN=Phara fixture local CA','-addext','basicConstraints=critical,CA:TRUE,pathlen:0','-addext','keyUsage=critical,keyCertSign,cRLSign','-addext','nameConstraints=critical,permitted;DNS:localhost,permitted;IP:127.0.0.1/255.255.255.255','-addext','subjectKeyIdentifier=hash']);
+  run(['req','-config',config,'-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',rootKey,'-out',root,'-subj','/CN=Phara fixture local CA','-addext','basicConstraints=critical,CA:TRUE,pathlen:0','-addext','keyUsage=critical,keyCertSign,cRLSign','-addext','nameConstraints=critical,permitted;DNS:localhost','-addext','subjectKeyIdentifier=hash']);
   run(['req','-config',config,'-new','-newkey','rsa:2048','-nodes','-keyout',key,'-out',csr,'-subj','/CN=localhost']);
   fs.writeFileSync(ext,'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n',{flag:'wx'});
   run(['x509','-req','-in',csr,'-CA',root,'-CAkey',rootKey,'-set_serial','0x'+randomBytes(16).toString('hex'),'-days','1','-extfile',ext,'-out',cert]);
   const description=run(['x509','-in',root,'-noout','-text']).toString();
-  assert.match(description,/CA:TRUE, pathlen:0/);assert.match(description,/Name Constraints: critical/);assert.match(description,/DNS:localhost/);assert.match(description,/IP:127\.0\.0\.1\/255\.255\.255\.255/);
+  assert.match(description,/CA:TRUE, pathlen:0/);assert.match(description,/Name Constraints: critical/);assert.match(description,/DNS:localhost/);
   run(['verify','-CAfile',root,'-verify_ip','127.0.0.1','-purpose','sslserver',cert]);
   return {root,cert,key};
  }finally{for(const p of [rootKey,csr,ext,config])if(fs.existsSync(p))fs.unlinkSync(p);}
