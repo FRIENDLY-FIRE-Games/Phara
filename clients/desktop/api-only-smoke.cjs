@@ -17,7 +17,7 @@ async function run(){
   const certBytes=await fs.readFile(cert),keyBytes=await fs.readFile(key),certificate=new X509Certificate(certBytes),fingerprint=certificate.fingerprint256.replaceAll(':','').toLowerCase();
   if(packagedPath){fixtureTrust=require('./fixture-windows-trust.cjs').createFixtureTrust(cert,certificate);console.log('Adding only the disposable TLS fixture certificate to hosted user trust.');fixtureTrust.install();console.log('Disposable TLS fixture certificate verified in hosted user trust.');}
   const bodyBytes=Buffer.alloc(2*1024*1024,0x71);
-  let otherOrigin='',cachePhase=false,cacheDenied=false,historyPhase=false,historyDenied=false,historyRestarted=false;
+  let otherOrigin='',cachePhase=false,cacheDenied=false,historyPhase=false,historyDenied=false,historyRestarted=false,libraryDenied=false,listDenied=false;
   const peerID='00000000-0000-4000-8000-000000000025',newPeerID='00000000-0000-4000-8000-000000000026',membershipProof='M'.repeat(43),receiptBefore='T'.repeat(43),receiptAfter='U'.repeat(43);
   const peerMessage=(id,seq,text)=>({id,channelId:channelID,messageSeq:seq,authorId:99,createdAt:'2026-01-01T00:00:00Z',version:1,schemaVersion:1,body:{type:'doc',content:[{type:'paragraph',content:[{type:'text',text}]}]},plainText:text});
   const peer=peerMessage(peerID,2,'Synthetic cached peer message'),newPeer=peerMessage(newPeerID,3,'Synthetic new delta message');
@@ -26,6 +26,10 @@ async function run(){
   const cacheRoute='/api/spaces/7/tasks?board=1',cacheTag='"phara-task-page-v1-'+createHash('sha256').update(['phara-task-page-v1','7','7','reader','/api/spaces/7/tasks','board=1',''].join('\0')).update(JSON.stringify(cachePage)).digest('hex')+'"';
   const cacheDetail={...cachePage.tasks[0],description:'Synthetic detail description',documents:[],parent:null,children:[],blockers:[],dependents:[],notificationsMuted:false,dateValues:[],textValues:[],numberValues:[],checkboxValues:[],listValues:[],employeeValues:[],descriptionMentions:[],statuses:[{id:1,name:'Open',start:true,completed:false}],history:[{version:1,title:cachePage.tasks[0].title,statusId:1,status:'Open',author:'synthetic@example.test',authorPerson:null,createdAt:'2027-01-02T00:00:00Z',assigneeEmail:null}],assignees:[],attachments:[],attachmentMaxBytes:1048576};
   const detailRoute='/api/spaces/7/tasks/7',detailTag='"phara-task-detail-v1-'+createHash('sha256').update(['phara-task-detail-v1','7','7','reader',detailRoute,'',''].join('\0')).update(JSON.stringify(cacheDetail)).digest('hex')+'"';
+  const libraryFolder={folder:null,folders:[{id:2,parentId:null,name:'Synthetic folder'}],documents:[{id:3,title:'Synthetic saved document',published:true}]};
+  const libraryTree={nodes:[{kind:'folder',id:2,title:'Synthetic folder',published:true,parentKind:'root',parentId:0,hasChildren:true}],next:null};
+  const libraryDoc={id:3,folderId:null,version:2,generation:1,canEdit:false,mode:'manual',published:{title:'Synthetic saved document',body:{type:'doc',content:[{type:'paragraph'}]}},draft:null};
+  const libraryPages=new Map([['/api/spaces/7/library',{ns:'phara-folder-page-v1',header:'x-phara-folder-page-cache',page:libraryFolder}],['/api/spaces/7/library/tree?kind=root',{ns:'phara-tree-page-v1',header:'x-phara-tree-page-cache',page:libraryTree}],['/api/spaces/7/documents/3',{ns:'phara-document-page-v1',header:'x-phara-document-page-cache',page:libraryDoc}]]);
   async function fixture(name,token,accountId){
    let origin='',message;const email=name.toLowerCase()+'@fixture.example.test';const server=https.createServer({key:keyBytes,cert:certBytes},async(req,res)=>{
     const requestURL=new URL(req.url,origin),p=requestURL.pathname;const record={name,path:p,query:requestURL.search,method:req.method,origin:req.headers.origin??'',cookie:req.headers.cookie??''};records.push(record);
@@ -49,7 +53,15 @@ async function run(){
      if(!authenticated){json({error:'auth'},401);return;}
      if(p==='/api/messenger/v1/session'){json({accountId,serverScope:scopeID,platformAdmin:false,capabilities:[]});return;}
      if(req.headers['x-phara-account']!==String(accountId)){json({error:'account'},403);return;}
-     if(p==='/api/messenger/v1/channels'){json({channels:[{id:channelID,kind:'text',visibility:'public',name:'Fixture channel',description:'Synthetic',emoji:'',creatorId:accountId,version:1,canManage:true,member:true,unread:0}]});return;}
+     if(p==='/api/messenger/v1/channels'){
+      const value={channels:[{id:channelID,kind:'text',visibility:'public',name:'Fixture channel',description:'Synthetic',emoji:'',creatorId:accountId,version:1,canManage:true,member:true,unread:0}]};
+      if(historyPhase&&name==='Alpha'){
+       if(listDenied){json({error:'channel-forbidden'},403);return;}
+       const tag='"phara-member-list-v1-'+createHash('sha256').update(JSON.stringify(value)).digest('hex')+'"',headers={'Content-Type':'application/json','Cache-Control':'no-store',ETag:tag};
+       record.listResponse=req.headers['if-none-match']===tag?304:200;res.writeHead(record.listResponse,headers).end(record.listResponse===304?undefined:JSON.stringify(value)+'\n');return;
+      }
+      json(value);return;
+     }
      if(p==='/api/messenger/v1/navigation/preferences'){json({version:1,categories:[{id:'default-text',name:'Text',collapsed:false,channelIds:[channelID]}],directOrder:[]});return;}
      if(p==='/api/messenger/v1/unread'){json({unread:0,channels:[{channelId:channelID,unread:0}]});return;}
      if(p==='/api/messenger/v1/unread/summary'){json({accountId,serverScope:scopeID,serviceId:'messenger',unread:0});return;}
@@ -84,6 +96,16 @@ async function run(){
      if(p==='/api/auth/navigation'){json({visibleTabs:['overview','documents','tasks'],recentSpaces:[7]});return;}
      if(p==='/api/spaces'){json([cacheSpace]);return;}
      if(p==='/api/spaces/7'){json({...cacheSpace,timeZone:'UTC'});return;}
+     if(libraryPages.has(req.url)&&req.method==='GET'){
+      const {ns,header,page}=libraryPages.get(req.url);
+      if(libraryDenied){json({error:'library-forbidden'},403);return;}
+      if(req.headers['x-phara-account']!==String(accountId)){json({error:'account'},403);return;}
+      if(req.headers[header]==='1'){
+       const tag='"'+ns+'-'+createHash('sha256').update([ns,'7','7','reader',requestURL.pathname,requestURL.search.slice(1),''].join('\0')).update(JSON.stringify(page)).digest('hex')+'"';
+       const headers={'Content-Type':'application/json','Cache-Control':'no-store',ETag:tag};record.libraryResponse=req.headers['if-none-match']===tag?304:200;res.writeHead(record.libraryResponse,headers).end(record.libraryResponse===304?undefined:JSON.stringify(page)+'\n');return;
+      }
+      json(page);return;
+     }
      if((req.url===cacheRoute||req.url===detailRoute)&&req.method==='GET'){
       const isDetail=req.url===detailRoute,expectedTag=isDetail?detailTag:cacheTag,expectedPage=isDetail?cacheDetail:cachePage;record.cacheDetail=isDetail;
       record.cacheTag=req.headers['if-none-match']??'';record.cacheOpt=req.headers[isDetail?'x-phara-task-detail-cache':'x-phara-task-page-cache']??'';
@@ -151,6 +173,13 @@ async function run(){
    const readDetail=id=>evalGuest(id,'window.pharaTaskPageCache.readDetail(7)');
    const initialDetail=await waitFor(()=>readDetail(aid),'initial authorized task detail IPC');assert.deepEqual(initialDetail,{page:cacheDetail,source:'live-200',serverScope:scopeID,admittedRole:'reader'});
    const dir=path.join(profile,'task-page-private-v1','task-page-representation-v1'),names=await fs.readdir(dir);assert.equal(names.length,2);for(const n of names){const disk=await fs.readFile(path.join(dir,n));for(const word of ['Synthetic durable cache task','Synthetic detail description','CACHE-7','__Host-phara_session','A'.repeat(43),a])assert.equal(disk.includes(Buffer.from(word)),false);}
+   const libraryDir=path.join(profile,'task-page-private-v1','library-page-representation-v1');
+   const readLibrary=id=>evalGuest(id,'window.pharaLibraryPageCache.read()'),readTree=id=>evalGuest(id,'window.pharaLibraryPageCache.readTree()');
+   const initialLibrary=await waitFor(()=>readLibrary(aid),'initial authorized library folder IPC');assert.deepEqual(initialLibrary.page,libraryFolder);
+   const initialTree=await waitFor(()=>readTree(aid),'initial authorized library root tree IPC');assert.deepEqual(initialTree.page,libraryTree);
+   const selectLibraryDoc=async id=>{await evalGuest(id,"location.assign('/?space=7&document=3');true");await waitFor(()=>evalGuest(id,"!!window.pharaLibraryPageCache&&new URLSearchParams(location.search).get('space')==='7'&&new URLSearchParams(location.search).get('document')==='3'&&!!document.querySelector('#space-access:not([hidden])')"),'actual selected library document route');};
+   await selectLibraryDoc(aid);const docBefore=await waitFor(()=>readLibrary(aid),'initial selected document native cache');assert.deepEqual(docBefore.page,libraryDoc);
+   const libraryNames=await fs.readdir(libraryDir);assert.ok(libraryNames.length>=3);for(const n of libraryNames){const bytes=await fs.readFile(path.join(libraryDir,n));assert.equal(bytes.includes(Buffer.from('Synthetic saved document')),false);assert.equal(bytes.includes(Buffer.from('Synthetic folder')),false);}
    phase='packaged Messenger durable history';historyPhase=true;
    const historyPath='/messenger/?channel='+channelID,historyEndpoint='/api/messenger/v1/channels/'+channelID,historyDir=path.join(profile,'task-page-private-v1','messenger-history-v1');
    const selectHistory=async id=>{if(!await evalGuest(id,`location.pathname==='/messenger/'&&location.search.includes('channel='+${JSON.stringify(channelID)})`))await evalGuest(id,`location.assign(${JSON.stringify(historyPath)});true`);await waitFor(()=>evalGuest(id,`!!window.pharaMessengerHistoryCache&&document.querySelector('#messenger-channel-name')?.textContent==='Fixture channel'&&location.search.includes('channel='+${JSON.stringify(channelID)})`),'actual selected authorized Messenger channel');};
@@ -158,6 +187,9 @@ async function run(){
    await waitFor(()=>evalGuest(aid,`!!document.querySelector('[data-message-id="${peerID}"]')&&document.querySelector('#messenger-chat-host')?.textContent.includes('Synthetic cached peer message')`),'actual initial Messenger body rendered');
    await waitFor(async()=>{try{return (await fs.readdir(historyDir)).length===1;}catch{return false;}},'actual packaged Messenger cache disk write');
    assert.equal(records.filter(r=>r.historyFull).length,1);
+   const listDir=path.join(profile,'task-page-private-v1','messenger-member-list-v1');
+   const list=await waitFor(()=>evalGuest(aid,'window.pharaMessengerMemberListCache.read()'),'actual packaged member list IPC');assert.equal(list.channels[0].name,'Fixture channel');
+   const listNames=await fs.readdir(listDir);assert.equal(listNames.length,1);assert.equal((await fs.readFile(path.join(listDir,listNames[0]))).includes(Buffer.from('Fixture channel')),false);assert.equal(records.filter(r=>r.listResponse===200).length,1);
    const historyNames=await fs.readdir(historyDir),historyDisk=await fs.readFile(path.join(historyDir,historyNames[0]));for(const word of ['Synthetic cached peer message','Synthetic local message',receiptBefore,membershipProof,'__Host-phara_session','A'.repeat(43),a])assert.equal(historyDisk.includes(Buffer.from(word)),false);
    // Inspect only this disposable fixture's own encrypted file. The actual
    // packaged Electron safeStorage must unwrap the key; test-only plaintext
@@ -183,11 +215,18 @@ async function run(){
    assert.ok(replayRecords.some(r=>r.path===historyEndpoint+'/events'&&r.query.includes('after=2')),'actual delta replay from durable cursor');
    assert.ok(replayRecords.some(r=>r.path===historyEndpoint+'/cache-access'&&r.query.includes(peerID)&&r.query.includes(newPeerID)),'fresh membership-bound receipt metadata');
    const historyRead=await evalGuest(aid,'window.pharaMessengerHistoryCache.read()');assert.equal(historyRead.source,'replay');assert.deepEqual(historyRead.page.messages.map(m=>m.id),[peerID,newPeerID]);assert.ok(historyRead.page.messages.every(m=>m.receiptToken===receiptAfter));
+   const listAfter=await waitFor(()=>evalGuest(aid,'window.pharaMessengerMemberListCache.read()'),'actual member list cache after restart');assert.equal(listAfter.source,'live-304');assert.equal(records.filter(r=>r.listResponse===200).length,1);
+   listDenied=true;assert.equal(await evalGuest(aid,'window.pharaMessengerMemberListCache.read()'),undefined);assert.deepEqual(await fs.readdir(listDir),[]);listDenied=false;
    historyDenied=true;assert.equal(await evalGuest(aid,'window.pharaMessengerHistoryCache.read()'),undefined);assert.deepEqual(await fs.readdir(historyDir),[]);historyDenied=false;historyPhase=false;
    console.log('PASS ordinary packaged main+preload local encrypted Messenger history, actual restart delta-only, deletion, fresh receipt tokens and membership revocation purge');
    await selectCacheSpace(aid);const restart=await waitFor(()=>readCache(aid),'authorized cache IPC after actual process restart');assert.deepEqual(restart,{page:cachePage,source:'live-304',serverScope:scopeID});
    const restartedDetail=await waitFor(()=>readDetail(aid),'task detail IPC after actual process restart');assert.deepEqual(restartedDetail,{page:cacheDetail,source:'live-304',serverScope:scopeID,admittedRole:'reader'});
    assert.equal(records.filter(r=>r.cacheResponse===200).length,2);assert.ok(records.some(r=>r.cacheResponse===304&&r.cacheTag===cacheTag));assert.ok(records.some(r=>r.cacheResponse===304&&r.cacheTag===detailTag));
+   const libraryAfter=await waitFor(()=>readLibrary(aid),'folder cache after restart'),treeAfter=await waitFor(()=>readTree(aid),'tree cache after restart');
+   assert.equal(libraryAfter.source,'live-304');assert.deepEqual(libraryAfter.page,libraryFolder);assert.equal(treeAfter.source,'live-304');assert.deepEqual(treeAfter.page,libraryTree);
+   await selectLibraryDoc(aid);const docAfter=await waitFor(()=>readLibrary(aid),'selected document cache after restart');assert.equal(docAfter.source,'live-304');assert.deepEqual(docAfter.page,libraryDoc);
+   libraryDenied=true;assert.equal(await readLibrary(aid),undefined);await selectCacheSpace(aid);assert.equal(await readLibrary(aid),undefined);assert.equal(await readTree(aid),undefined);assert.deepEqual(await fs.readdir(libraryDir),[]);libraryDenied=false;
+   console.log('PASS ordinary packaged main+preload authorized channel list, library folder and root tree encrypted restart 304, denial purge');
    cacheDenied=true;assert.equal(await readCache(aid),undefined);assert.equal(await readDetail(aid),undefined);assert.deepEqual(await fs.readdir(dir),[]);cacheDenied=false;cachePhase=false;
    console.log('PASS ordinary packaged main+preload authorized task cache, encrypted local file, process restart 304 without redownload, revoked representation purge');
   }
