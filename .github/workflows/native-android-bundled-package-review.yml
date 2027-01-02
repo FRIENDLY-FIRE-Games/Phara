@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           npm --prefix web ci --ignore-scripts --no-audit --no-fund
           npm --prefix web run build
-          node --test web/android-task-page-cache.test.mjs web/android-messenger-history-cache.test.mjs web/android-messenger-member-list-cache.test.mjs
+          (cd web && node --test android-task-page-cache.test.mjs android-messenger-history-cache.test.mjs android-messenger-member-list-cache.test.mjs)
           node web/stage-native-ui.mjs android
       - name: Build and sign exact bundled package and separate instrumentation
         run: |

@@ -99,8 +99,8 @@ async function run(){
      if(personalPages.has(req.url)&&req.method==='GET'){
       const value=personalPages.get(req.url);
       if(personalDenied){json({error:'personal-forbidden'},403);return;}
-      if(req.headers['x-phara-account']!==String(accountId)){json({error:'account'},403);return;}
       if(req.headers['x-phara-personal-page-cache']==='1'){
+       if(req.headers['x-phara-account']!==String(accountId)){json({error:'account'},403);return;}
        const tag='"phara-personal-page-v1-'+createHash('sha256').update(['phara-personal-page-v1','7',requestURL.pathname,requestURL.search.slice(1),''].join('\0')).update(JSON.stringify(value)).digest('hex')+'"';
        const headers={'Content-Type':'application/json','Cache-Control':'no-store',ETag:tag};record.personalResponse=req.headers['if-none-match']===tag?304:200;res.writeHead(record.personalResponse,headers).end(record.personalResponse===304?undefined:JSON.stringify(value)+'\n');return;
       }
@@ -112,8 +112,8 @@ async function run(){
      if(libraryPages.has(req.url)&&req.method==='GET'){
       const {ns,header,page}=libraryPages.get(req.url);
       if(libraryDenied){json({error:'library-forbidden'},403);return;}
-      if(req.headers['x-phara-account']!==String(accountId)){json({error:'account'},403);return;}
       if(req.headers[header]==='1'){
+       if(req.headers['x-phara-account']!==String(accountId)){json({error:'account'},403);return;}
        const tag='"'+ns+'-'+createHash('sha256').update([ns,'7','7','reader',requestURL.pathname,requestURL.search.slice(1),''].join('\0')).update(JSON.stringify(page)).digest('hex')+'"';
        const headers={'Content-Type':'application/json','Cache-Control':'no-store',ETag:tag};record.libraryResponse=req.headers['if-none-match']===tag?304:200;res.writeHead(record.libraryResponse,headers).end(record.libraryResponse===304?undefined:JSON.stringify(page)+'\n');return;
       }
