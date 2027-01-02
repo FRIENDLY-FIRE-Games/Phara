@@ -26,9 +26,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
-          test "$(git rev-parse HEAD^)" = f27574106a5cff63c156a5290f34c6be05641699efc8dc74bfe21144a236b45e
-          test "$(git rev-parse HEAD^^{tree})" = 41beb99276168a615774a068545e1cd8eedba758246e5a2e771b10cc05cf6abc
-          git diff --exit-code HEAD^ HEAD -- clients/android web .github/workflows/native-platform-release-workflow.yml
+          test "$(git rev-parse HEAD^)" = 0bd1203dde8552ed390397fd3857114b3a18b762f46e086c94b12dfe64ee85e1
+          test "$(git rev-parse HEAD^^{tree})" = 4483d41a1915be4e396f788a02bd6fb7036302fb5cc9c17f5e5bcd1f80d0cb92
+          git diff --exit-code HEAD^ HEAD -- clients/android web .github/workflows/native-platform-release-workflow.yml ':(exclude)clients/android/app/src/test/java/games/friendlyfire/phara/MessengerDiscussionPageDeviceReview.java'
           curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
           echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           npm --prefix web ci --ignore-scripts --no-audit --no-fund
           npm --prefix web run build
-          (cd web && node --test android-task-page-cache.test.mjs android-messenger-history-cache.test.mjs android-messenger-member-list-cache.test.mjs android-library-page-cache.test.mjs android-personal-page-cache.test.mjs)
+          (cd web && node --test android-task-page-cache.test.mjs android-messenger-history-cache.test.mjs android-messenger-member-list-cache.test.mjs android-library-page-cache.test.mjs android-personal-page-cache.test.mjs messenger-discussion-page-cache.test.mjs)
           node web/stage-native-ui.mjs android
       - name: Build and sign exact bundled package and separate instrumentation
         run: |
@@ -67,6 +67,7 @@ jobs:
           target.with_name('MessengerHistoryBrokerFixture.java').write_bytes(Path('deploy/load/MessengerHistoryBrokerFixture.java').read_bytes())
           target.with_name('MessengerMemberListBrokerFixture.java').write_bytes(Path('deploy/load/MessengerMemberListBrokerFixture.java').read_bytes())
           target.with_name('WorkspacePersonalPageBrokerFixture.java').write_bytes(Path('deploy/load/WorkspacePersonalPageBrokerFixture.java').read_bytes())
+          target.with_name('MessengerDiscussionPageDeviceReview.java').write_bytes(Path('clients/android/app/src/test/java/games/friendlyfire/phara/MessengerDiscussionPageDeviceReview.java').read_bytes())
           PY
           gradle --no-daemon -p clients/android assembleRelease assembleReleaseAndroidTest
           apk=clients/android/app/build/outputs/apk/release/app-release.apk
@@ -82,6 +83,24 @@ jobs:
           grep -R -F 'TASK_CACHE_APPROVED = true;' clients/android/app/build/generated/source/buildConfig/release
           cmp <(unzip -p "$apk" assets/native-ui/manifest.json) clients/android/app/build/generated/pharaNativeAssets/native-ui/manifest.json
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$testapk" | grep "package: name='games.friendlyfire.phara.test'"
+          dexdump="$ANDROID_HOME/build-tools/36.0.0/dexdump"
+          python3 - "$apk" "$testapk" "$dexdump" <<'PY'
+          import pathlib,re,subprocess,sys,tempfile,zipfile
+          descriptor="Lgames/friendlyfire/phara/MessengerDiscussionPageDeviceReview;"
+          for package,expected in [(sys.argv[1],False),(sys.argv[2],True)]:
+              found=False
+              with zipfile.ZipFile(package) as z, tempfile.TemporaryDirectory() as d:
+                  dex=[n for n in z.namelist() if re.fullmatch(r'classes(?:[2-9]|[1-9][0-9]+)?\.dex',n)]
+                  assert dex
+                  for n in dex:
+                      p=pathlib.Path(d,n);p.write_bytes(z.read(n))
+                      with subprocess.Popen([sys.argv[3],str(p)],stdout=subprocess.PIPE,text=True,errors='strict') as proc:
+                          for line in proc.stdout:
+                              if re.fullmatch(r"\s*Class descriptor\s*:\s*'"+re.escape(descriptor)+r"'\s*",line):
+                                  found=True
+                          assert proc.wait()==0
+              assert found==expected
+          PY
           echo 'PASS signed exact bundled APK, separate signature-matching test APK; no unrelated topbar test repeated'
       - name: Verify exact installed bundled Android package, profile provider and actual KeyStore restart
         timeout-minutes: 15
