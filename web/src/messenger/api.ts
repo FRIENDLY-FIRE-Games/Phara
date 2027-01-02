@@ -41,7 +41,23 @@ export class MessengerAPI {
     const current=()=>{if(!active())throw new DOMException("Aborted","AbortError");};
     const parse=(raw:string)=>{const page=historyPage(JSON.parse(raw),flight.channel.id);if(page.messages.some(m=>m.threadRootId||before!==undefined&&m.messageSeq>=before))throw Error("invalid-history-page");return page;};
     try{
-      this.historyFlights.add(flight);const r=await this.request(route,{method:"GET",headers,credentials:"same-origin",cache:"no-store",redirect:"error",signal});current();
+      this.historyFlights.add(flight);
+      // The packaged native bridge owns channel/identity/membership selection.
+      // No renderer-controlled route, cursor or body is passed to the broker.
+      if(before===undefined&&typeof window!=="undefined"){
+        const native=(window as Window&{pharaMessengerHistoryCache?:{read:()=>Promise<unknown>}}).pharaMessengerHistoryCache;
+        if(native&&typeof native.read==="function"){
+          let result:unknown;try{result=await native.read();}catch{/* ordinary authorized route remains available */}
+          current();
+          if(result&&typeof result==="object"){
+            const v=result as {accountId?:unknown;serverScope?:unknown;channelId?:unknown;source?:unknown;page?:unknown};
+            if(v.accountId===bound.accountId&&v.serverScope===bound.serverScope&&v.channelId===flight.channel.id&&(v.source==="snapshot"||v.source==="replay")){
+              try{const page=historyPage(v.page as HistoryPage,flight.channel.id);if(!page.messages.some(m=>m.threadRootId)){current();return page;}}catch{/* malformed bridge response: ordinary request */}
+            }
+          }
+        }
+      }
+      const r=await this.request(route,{method:"GET",headers,credentials:"same-origin",cache:"no-store",redirect:"error",signal});current();
       const tag=r.headers.get("ETag");
       if(r.status===304){if(!cached||tag!==cached.tag||this.historyMemory.get(key)!==cached||r.headers.get("Cache-Control")!=="no-store")throw Error("invalid-history-validator");const page=parse(cached.raw);current();this.historyMemory.delete(key);this.historyMemory.set(key,cached);return page;}
       if(!r.ok){let code="request";try{const error=await r.json();if(typeof error?.error==="string")code=error.error;}catch{}current();throw new MessengerError(r.status,code);}
