@@ -10,14 +10,17 @@ async function waitFor(fn,description){const until=Date.now()+15000;while(Date.n
 async function run(){
  const tempRoot=await fs.realpath(os.tmpdir()),temp=await fs.mkdtemp(path.join(tempRoot,'phara-api-only-smoke-'));let app,fixtureTrust;const servers=[],records=[],sockets=new Set();let phase='setup';
  function removeFixtureTrust(){fixtureTrust?.remove();}
- const hardDeadline=setTimeout(()=>{console.error('API-only smoke timeout: '+phase);try{app?.process().kill();}catch{};try{removeFixtureTrust();}catch(error){console.error('fixture trust cleanup failed',error.message);}process.exit(1);},100000);
+ const hardDeadline=setTimeout(()=>{console.error('API-only smoke timeout: '+phase);try{app?.process().kill();}catch{};try{removeFixtureTrust();}catch(error){console.error('fixture trust cleanup failed',error.message);}process.exit(1);},packagedPath?180000:100000);
  try{
   const cert=path.join(temp,'cert.pem'),key=path.join(temp,'key.pem');
   execFileSync(process.env.PHARA_SMOKE_OPENSSL||'C:/Program Files/Git/usr/bin/openssl.exe',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',key,'-out',cert,'-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1',...(packagedPath?['-addext','basicConstraints=critical,CA:FALSE','-addext','keyUsage=critical,digitalSignature,keyEncipherment','-addext','extendedKeyUsage=serverAuth']:[])],{stdio:'ignore',windowsHide:true,timeout:15000});
   const certBytes=await fs.readFile(cert),keyBytes=await fs.readFile(key),certificate=new X509Certificate(certBytes),fingerprint=certificate.fingerprint256.replaceAll(':','').toLowerCase();
   if(packagedPath){fixtureTrust=require('./fixture-windows-trust.cjs').createFixtureTrust(cert,certificate);console.log('Adding only the disposable TLS fixture certificate to hosted user trust.');fixtureTrust.install();console.log('Disposable TLS fixture certificate verified in hosted user trust.');}
   const bodyBytes=Buffer.alloc(2*1024*1024,0x71);
-  let otherOrigin='';
+  let otherOrigin='',cachePhase=false,cacheDenied=false;
+  const cacheSpace={id:7,name:'Synthetic cache space',role:'reader',canManage:false,emoji:''};
+  const cachePage={code:'CACHE',locked:true,canManage:false,role:'reader',tasks:[{id:7,number:'CACHE-7',title:'Synthetic durable cache task',statusId:1,status:'Open',completed:false,version:1,assigneeId:null,assigneeEmail:null,assigneePerson:null,archived:false,kind:'task',parentId:null,assignedToMe:false,createdByMe:true,watching:false,watchingManually:false,overdue:false}],next:null,workflow:null,dateFields:[],textFields:[],numberFields:[],checkboxFields:[],listFields:[],employeeFields:[],employeeOptions:[],board:{fields:['number'],version:1,assignees:[],cards:[]}};
+  const cacheRoute='/api/spaces/7/tasks?board=1',cacheTag='"phara-task-page-v1-'+createHash('sha256').update(['phara-task-page-v1','7','7','reader','/api/spaces/7/tasks','board=1',''].join('\0')).update(JSON.stringify(cachePage)).digest('hex')+'"';
   async function fixture(name,token,accountId){
    let origin='',message;const email=name.toLowerCase()+'@fixture.example.test';const server=https.createServer({key:keyBytes,cert:certBytes},async(req,res)=>{
     const p=new URL(req.url,origin).pathname;const record={name,path:p,method:req.method,origin:req.headers.origin??'',cookie:req.headers.cookie??''};records.push(record);
@@ -31,7 +34,7 @@ async function run(){
      record.body=JSON.parse(body);if(record.origin!==origin||record.body.email!==email||record.body.password!=='synthetic-fixture-only-password'){json({error:'auth'},403);return;}
      res.setHeader('Set-Cookie',`${cookieName}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600`);json({totpRequired:false});return;
     }
-    if(p==='/api/auth/session'){json(authenticated?{accountId,email,admin:false,tasksEnabled:false}:{error:'auth'},authenticated?200:401);return;}
+    if(p==='/api/auth/session'){json(authenticated?{accountId,email,admin:false,tasksEnabled:cachePhase&&name==='Alpha',...(cachePhase&&name==='Alpha'?{serverScope:scopeID}:{})}:{error:'auth'},authenticated?200:401);return;}
     if(p==='/api/auth/activation'){let body='';for await(const chunk of req)body+=chunk;record.body=JSON.parse(body);json({email,totpRequired:false});return;}
     if(p==='/api/fixture/echo'&&authenticated){let body='';for await(const chunk of req)body+=chunk;record.body=body;json({accountId,body,origin:record.origin});return;}
     if(p==='/api/fixture/stream'&&authenticated){const offset=req.headers.range?1024:0;const headers={'Content-Type':'application/octet-stream','Content-Length':String(bodyBytes.length-offset)};if(offset)headers['Content-Range']=`bytes ${offset}-${bodyBytes.length-1}/${bodyBytes.length}`;res.writeHead(offset?206:200,headers);res.end(bodyBytes.subarray(offset));return;}
@@ -58,6 +61,18 @@ async function run(){
       }
      }
     }
+    if(cachePhase&&name==='Alpha'&&authenticated){
+     if(p==='/api/auth/navigation'){json({visibleTabs:['overview','documents','tasks'],recentSpaces:[7]});return;}
+     if(p==='/api/spaces'){json([cacheSpace]);return;}
+     if(p==='/api/spaces/7'){json({...cacheSpace,timeZone:'UTC'});return;}
+     if(req.url===cacheRoute&&req.method==='GET'){
+      record.cacheTag=req.headers['if-none-match']??'';record.cacheOpt=req.headers['x-phara-task-page-cache']??'';
+      if(cacheDenied){res.writeHead(403,{'Cache-Control':'no-store'}).end('{}');return;}
+      if(req.headers['x-phara-account']!==String(accountId)){json({error:'account'},403);return;}
+      if(record.cacheOpt==='1'){const headers={'Content-Type':'application/json','Cache-Control':'no-store',ETag:cacheTag};if(record.cacheTag===cacheTag){record.cacheResponse=304;res.writeHead(304,headers).end();return;}record.cacheResponse=200;res.writeHead(200,headers).end(JSON.stringify(cachePage)+'\n');return;}
+      json(cachePage);return;
+     }
+    }
     if(p==='/api/spaces'||p==='/api/teams'){json([]);return;}
     if(p==='/api/content-notifications'){json({unread:0});return;}
     if(p==='/api/platform/services'){json({services:[]});return;}
@@ -77,13 +92,13 @@ async function run(){
   await fs.writeFile(harness,`const {app,dialog}=require('electron');app.setPath('userData',${JSON.stringify(profile)});app.setPath('sessionData',${JSON.stringify(profile)});app.on('browser-window-created',(_e,w)=>w.hide());app.on('session-created',ses=>{ses.setCertificateVerifyProc((request,callback)=>{const expected=request.hostname==='127.0.0.1'&&new (require('node:crypto').X509Certificate)(request.certificate.data).fingerprint256.replaceAll(':','').toLowerCase()===${JSON.stringify(fingerprint)};callback(expected?0:-3);});});app.on('certificate-error',(event,_contents,url,_error,certificate,callback)=>{const expected=${JSON.stringify([a,b])}.includes(new URL(url).origin)&&new (require('node:crypto').X509Certificate)(certificate.data).fingerprint256.replaceAll(':','').toLowerCase()===${JSON.stringify(fingerprint)};if(expected){event.preventDefault();callback(true);}else callback(false);});const oldDialog=dialog.showMessageBox;dialog.showMessageBox=(win,opts)=>opts?.title==='Добавить сервер?'?Promise.resolve({response:0}):oldDialog(win,opts);require(${JSON.stringify(mainPath)});`);
   phase='launch';app=await _electron.launch({executablePath:electronPath,args:packagedPath?[`--user-data-dir=${profile}`]:[harness],env:{...process.env,PHARA_BUNDLED_UI:'1',NODE_EXTRA_CA_CERTS:cert},timeout:20000});
   if(packagedPath){const identity=await app.evaluate(({app})=>({packaged:app.isPackaged,exe:app.getPath('exe'),userData:app.getPath('userData')}));assert.equal(identity.packaged,true);assert.equal(path.relative(path.resolve(packagedPath),path.resolve(identity.exe)),'');assert.equal(path.relative(path.resolve(profile),path.resolve(identity.userData)),'','packaged app must use disposable profile');}
-  const shell=await app.firstWindow();shell.setDefaultTimeout(10000);
+  let shell=await app.firstWindow();shell.setDefaultTimeout(10000);
   const guests=()=>app.evaluate(({webContents})=>webContents.getAllWebContents().filter(c=>c.getURL().startsWith('https://127.0.0.1:')).map(c=>({id:c.id,url:c.getURL()})));
   const evalGuest=(id,script)=>app.evaluate(({webContents},{id,script})=>webContents.fromId(id).executeJavaScript(script),{id,script});
-  const menu=require('./context-menu-fixture.cjs').contextFixture(app,shell,waitFor);
+  let menu=require('./context-menu-fixture.cjs').contextFixture(app,shell,waitFor);
   async function add(origin){if(!await shell.locator('#server-panel').isVisible()){await shell.locator('#server-menu').click();if(await menu.native()){await menu.click('#show-add');await shell.locator('#server-panel:not([hidden])').waitFor();}}await shell.locator('#show-add').click();await shell.locator('#address').fill(origin);await shell.locator('#probe').click();await shell.locator('#confirm-form:not([hidden])').waitFor();await shell.locator('#confirm').click();return (await waitFor(async()=> (await guests()).find(g=>g.url.startsWith(origin)), 'guest for '+origin)).id;}
   async function login(id,name){await waitFor(()=>evalGuest(id,`!!document.querySelector('#login:not([hidden])')&&!!window.pharaShell`),'local login');await evalGuest(id,`(()=>{const form=document.querySelector('#login');form.elements.email.value=${JSON.stringify(name.toLowerCase()+'@fixture.example.test')};form.elements.password.value='synthetic-fixture-only-password';form.requestSubmit();return true})()`);try{await waitFor(()=>evalGuest(id,`!!document.querySelector('#account:not([hidden])')`),'authenticated account '+name)}catch(e){console.error('login diagnostic',await evalGuest(id,`({valid:document.querySelector('#login').checkValidity(),message:document.querySelector('#message')?.textContent,invalid:Array.from(document.querySelectorAll('#login :invalid'),el=>el.name)})`),records.map(r=>({name:r.name,path:r.path,method:r.method,origin:r.origin,cookiePresent:!!r.cookie,bodyPresent:!!r.body})));throw e}}
-  phase='alpha boot';const aid=await add(a);try{await waitFor(()=>evalGuest(aid,`!!document.querySelector('#native-account-link:not([hidden])')`),'local native link form');}catch(e){console.error('guest diagnostic fetch',await evalGuest(aid,`fetch('/api/auth/session').then(async r=>({status:r.status,text:await r.text()})).catch(e=>({err:e.message}))`));console.error('guest diagnostic',await evalGuest(aid,`({url:location.href,title:document.title,ready:document.readyState,login:!!document.querySelector('#login'),loginHidden:document.querySelector('#login')?.hidden,link:!!document.querySelector('#native-account-link'),linkHidden:document.querySelector('#native-account-link')?.hidden,bridge:!!window.pharaShell,body:document.body?.textContent?.slice(0,200),scripts:Array.from(document.scripts,s=>s.src)})`),records.map(r=>({name:r.name,path:r.path,method:r.method})));throw e}assert.equal(records.filter(r=>!r.path.startsWith('/api/')).length,0,'local UI must never request remote assets');console.log('PASS actual built local login boot; remote root/HTML/JS/CSS not requested');
+  phase='alpha boot';let aid=await add(a);try{await waitFor(()=>evalGuest(aid,`!!document.querySelector('#native-account-link:not([hidden])')`),'local native link form');}catch(e){console.error('guest diagnostic fetch',await evalGuest(aid,`fetch('/api/auth/session').then(async r=>({status:r.status,text:await r.text()})).catch(e=>({err:e.message}))`));console.error('guest diagnostic',await evalGuest(aid,`({url:location.href,title:document.title,ready:document.readyState,login:!!document.querySelector('#login'),loginHidden:document.querySelector('#login')?.hidden,link:!!document.querySelector('#native-account-link'),linkHidden:document.querySelector('#native-account-link')?.hidden,bridge:!!window.pharaShell,body:document.body?.textContent?.slice(0,200),scripts:Array.from(document.scripts,s=>s.src)})`),records.map(r=>({name:r.name,path:r.path,method:r.method})));throw e}assert.equal(records.filter(r=>!r.path.startsWith('/api/')).length,0,'local UI must never request remote assets');console.log('PASS actual built local login boot; remote root/HTML/JS/CSS not requested');
   phase='activation link';const activationToken='R'.repeat(43);const pasteLink=value=>evalGuest(aid,`(()=>{const form=document.querySelector('#native-account-link');form.elements.link.value=${JSON.stringify(value)};form.requestSubmit();return form.elements.link.value})()`);
   assert.equal(await pasteLink(b+'/#activate='+activationToken),'');assert.equal(records.filter(r=>r.path==='/api/auth/activation').length,0);
   assert.equal(await pasteLink(a+'/#activate='+activationToken),'');await waitFor(()=>evalGuest(aid,`!!document.querySelector('#activation:not([hidden])')`),'activation form');const activations=records.filter(r=>r.path==='/api/auth/activation');assert.equal(activations.length,1);assert.equal(activations[0].name,'Alpha');assert.equal(activations[0].origin,a);assert.equal(activations[0].body.token,activationToken);assert.equal(await evalGuest(aid,`location.href.includes(${JSON.stringify(activationToken)})||[...Object.values(localStorage),...Object.values(sessionStorage)].some(v=>v.includes(${JSON.stringify(activationToken)}))`),false);
@@ -105,6 +120,24 @@ async function run(){
   await waitFor(()=>evalGuest(aid,`!!document.querySelector('[data-message-id="${messageID}"]')&&document.querySelector('#messenger-chat-host').textContent.includes('Synthetic local message')`),'confirmed text render');
   await evalGuest(aid,`location.assign('/');true`);await waitFor(()=>evalGuest(aid,`document.querySelector('#account')&&!document.querySelector('#account').hidden`),'workspace return');
   console.log('PASS actual bundled text messenger channel login and confirmed message send/render (synthetic API server)');
+  if(packagedPath){
+   // Ordinary signed-package-shaped app, actual main/preload/account and current
+   // route. No mocked eligibility, context, cookie, storage or IPC handler.
+   phase='packaged native durable cache';cachePhase=true;
+   const selectCacheSpace=async id=>{await evalGuest(id,`location.assign('/?space=7');true`);await waitFor(()=>evalGuest(id,`!!window.pharaTaskPageCache&&!!document.querySelector('[data-directory-space="7"]')`),'authorized space directory and ordinary packaged cache bridge');await evalGuest(id,`(()=>{if(document.querySelector('#space-access')?.hidden)document.querySelector('[data-directory-space="7"]')?.click();return true;})()`);await waitFor(()=>evalGuest(id,`location.search.includes('space=7')&&!!document.querySelector('#space-access:not([hidden])')`),'actual selected authorized space');};
+   await selectCacheSpace(aid);
+   const readCache=id=>evalGuest(id,'window.pharaTaskPageCache.read()');
+   const initial=await waitFor(()=>readCache(aid),'initial authorized cache IPC');assert.deepEqual(initial.page,cachePage);assert.equal(initial.serverScope,scopeID);assert.equal(records.filter(r=>r.cacheResponse===200).length,1);
+   const dir=path.join(profile,'task-page-private-v1','task-page-representation-v1'),names=await fs.readdir(dir);assert.equal(names.length,1);const disk=await fs.readFile(path.join(dir,names[0]));for(const word of ['Synthetic durable cache task','CACHE-7','__Host-phara_session','A'.repeat(43),a])assert.equal(disk.includes(Buffer.from(word)),false);
+   phase='packaged native cache restart';await app.close();app=undefined;
+   app=await _electron.launch({executablePath:electronPath,args:[`--user-data-dir=${profile}`],env:{...process.env,PHARA_BUNDLED_UI:'1',NODE_EXTRA_CA_CERTS:cert},timeout:20000});
+   shell=await app.firstWindow();shell.setDefaultTimeout(10000);menu=require('./context-menu-fixture.cjs').contextFixture(app,shell,waitFor);
+   aid=(await waitFor(async()=> (await guests()).find(g=>g.url.startsWith(a+'/')),'restored Alpha native tab')).id;
+   await selectCacheSpace(aid);const restart=await waitFor(()=>readCache(aid),'authorized cache IPC after actual process restart');assert.deepEqual(restart,{page:cachePage,source:'live-304',serverScope:scopeID});
+   assert.equal(records.filter(r=>r.cacheResponse===200).length,1);assert.ok(records.some(r=>r.cacheResponse===304&&r.cacheTag===cacheTag));
+   cacheDenied=true;assert.equal(await readCache(aid),undefined);assert.deepEqual(await fs.readdir(dir),[]);cacheDenied=false;cachePhase=false;
+   console.log('PASS ordinary packaged main+preload authorized task cache, encrypted local file, process restart 304 without redownload, revoked representation purge');
+  }
   phase='beta isolation';const bid=await add(b);await login(bid,'Beta');assert.ok(records.some(r=>r.name==='Beta'&&r.path==='/api/auth/session'&&r.cookie===`${cookieName}=${'B'.repeat(43)}`));assert.ok(!records.some(r=>(r.name==='Alpha'&&r.cookie.includes('B'.repeat(43)))||(r.name==='Beta'&&r.cookie.includes('A'.repeat(43)))));assert.equal(await evalGuest(bid,`fetch('/api/auth/session').then(r=>r.json()).then(j=>j.accountId)`),8);assert.equal(await evalGuest(aid,`fetch('/api/auth/session').then(r=>r.json()).then(j=>j.accountId)`),7);
   await evalGuest(bid,`(()=>{const script=document.createElement('script');script.src='/evil.js';document.head.append(script);return true})()`);await new Promise(r=>setTimeout(r,300));assert.equal(await evalGuest(bid,'Boolean(window.__remoteExecuted)'),false);assert.equal(records.filter(r=>!r.path.startsWith('/api/')).length,0);console.log('PASS distinct port profiles/cookies and blocked remote executable fallback');
   phase='done';console.log(packagedPath?'PASS installed rehearsal Windows runtime (synthetic HTTPS peers)':'PASS API-only opt-in runtime (not packaged or real server/device)');

@@ -92,3 +92,11 @@ jobs:
         if: runner.environment == 'github-hosted'
         timeout-minutes: 3
         run: node clients/desktop/task-page-cache-native-smoke.cjs
+      - name: Review ordinary packaged Windows main with durable cache across restart
+        if: runner.environment == 'github-hosted'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $env:PHARA_SMOKE_PACKAGED_PATH = (Resolve-Path clients/desktop/dist/win-unpacked/Phara.exe).Path
+          node clients/desktop/api-only-smoke.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'ordinary packaged Windows cache and local UI acceptance failed' }
