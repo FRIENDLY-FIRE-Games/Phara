@@ -17,7 +17,7 @@ async function run(){
   const certBytes=await fs.readFile(cert),keyBytes=await fs.readFile(key),certificate=new X509Certificate(certBytes),fingerprint=certificate.fingerprint256.replaceAll(':','').toLowerCase();
   if(packagedPath){fixtureTrust=require('./fixture-windows-trust.cjs').createFixtureTrust(cert,certificate);console.log('Adding only the disposable TLS fixture certificate to hosted user trust.');fixtureTrust.install();console.log('Disposable TLS fixture certificate verified in hosted user trust.');}
   const bodyBytes=Buffer.alloc(2*1024*1024,0x71);
-  let otherOrigin='',cachePhase=false,cacheDenied=false,historyPhase=false,historyDenied=false,historyRestarted=false,libraryDenied=false,listDenied=false;
+  let otherOrigin='',cachePhase=false,cacheDenied=false,historyPhase=false,historyDenied=false,historyRestarted=false,libraryDenied=false,listDenied=false,personalDenied=false;
   const peerID='00000000-0000-4000-8000-000000000025',newPeerID='00000000-0000-4000-8000-000000000026',membershipProof='M'.repeat(43),receiptBefore='T'.repeat(43),receiptAfter='U'.repeat(43);
   const peerMessage=(id,seq,text)=>({id,channelId:channelID,messageSeq:seq,authorId:99,createdAt:'2026-01-01T00:00:00Z',version:1,schemaVersion:1,body:{type:'doc',content:[{type:'paragraph',content:[{type:'text',text}]}]},plainText:text});
   const peer=peerMessage(peerID,2,'Synthetic cached peer message'),newPeer=peerMessage(newPeerID,3,'Synthetic new delta message');
@@ -30,6 +30,9 @@ async function run(){
   const libraryTree={nodes:[{kind:'folder',id:2,title:'Synthetic folder',published:true,parentKind:'root',parentId:0,hasChildren:true}],next:null};
   const libraryDoc={id:3,folderId:null,version:2,generation:1,canEdit:false,mode:'manual',published:{title:'Synthetic saved document',body:{type:'doc',content:[{type:'paragraph'}]}},draft:null};
   const libraryPages=new Map([['/api/spaces/7/library',{ns:'phara-folder-page-v1',header:'x-phara-folder-page-cache',page:libraryFolder}],['/api/spaces/7/library/tree?kind=root',{ns:'phara-tree-page-v1',header:'x-phara-tree-page-cache',page:libraryTree}],['/api/spaces/7/documents/3',{ns:'phara-document-page-v1',header:'x-phara-document-page-cache',page:libraryDoc}]]);
+  const personalNavigation={visibleTabs:['overview','documents','tasks'],recentSpaces:[7]};
+  const personalInbox={unread:1,notifications:[{id:1,source:'document',spaceId:7,documentId:3,title:'Synthetic private inbox',kind:'document-mention',createdAt:'2026-01-01T00:00:00Z',readAt:null}],next:null};
+  const personalPages=new Map([['/api/auth/navigation',personalNavigation],['/api/content-notifications',personalInbox],['/api/content-notifications?unread=1',personalInbox]]);
   async function fixture(name,token,accountId){
    let origin='',message;const email=name.toLowerCase()+'@fixture.example.test';const server=https.createServer({key:keyBytes,cert:certBytes},async(req,res)=>{
     const requestURL=new URL(req.url,origin),p=requestURL.pathname;const record={name,path:p,query:requestURL.search,method:req.method,origin:req.headers.origin??'',cookie:req.headers.cookie??''};records.push(record);
@@ -93,6 +96,16 @@ async function run(){
      }
     }
     if(cachePhase&&name==='Alpha'&&authenticated){
+     if(personalPages.has(req.url)&&req.method==='GET'){
+      const value=personalPages.get(req.url);
+      if(personalDenied){json({error:'personal-forbidden'},403);return;}
+      if(req.headers['x-phara-account']!==String(accountId)){json({error:'account'},403);return;}
+      if(req.headers['x-phara-personal-page-cache']==='1'){
+       const tag='"phara-personal-page-v1-'+createHash('sha256').update(['phara-personal-page-v1','7',requestURL.pathname,requestURL.search.slice(1),''].join('\0')).update(JSON.stringify(value)).digest('hex')+'"';
+       const headers={'Content-Type':'application/json','Cache-Control':'no-store',ETag:tag};record.personalResponse=req.headers['if-none-match']===tag?304:200;res.writeHead(record.personalResponse,headers).end(record.personalResponse===304?undefined:JSON.stringify(value)+'\n');return;
+      }
+      json(value);return;
+     }
      if(p==='/api/auth/navigation'){json({visibleTabs:['overview','documents','tasks'],recentSpaces:[7]});return;}
      if(p==='/api/spaces'){json([cacheSpace]);return;}
      if(p==='/api/spaces/7'){json({...cacheSpace,timeZone:'UTC'});return;}
@@ -173,6 +186,11 @@ async function run(){
    const readDetail=id=>evalGuest(id,'window.pharaTaskPageCache.readDetail(7)');
    const initialDetail=await waitFor(()=>readDetail(aid),'initial authorized task detail IPC');assert.deepEqual(initialDetail,{page:cacheDetail,source:'live-200',serverScope:scopeID,admittedRole:'reader'});
    const dir=path.join(profile,'task-page-private-v1','task-page-representation-v1'),names=await fs.readdir(dir);assert.equal(names.length,2);for(const n of names){const disk=await fs.readFile(path.join(dir,n));for(const word of ['Synthetic durable cache task','Synthetic detail description','CACHE-7','__Host-phara_session','A'.repeat(43),a])assert.equal(disk.includes(Buffer.from(word)),false);}
+   const personalDir=path.join(profile,'task-page-private-v1','workspace-personal-page-v1'),readPersonal=(id,lane)=>evalGuest(id,'window.pharaPersonalPageCache.'+lane+'()');
+   for(const [lane,value] of [['readNavigation',personalNavigation],['readInbox',personalInbox],['readUnreadInbox',personalInbox]]){
+    const first=await waitFor(()=>readPersonal(aid,lane),'initial authorized personal '+lane);assert.deepEqual(first.page,value);
+   }
+   const personalNames=await fs.readdir(personalDir);assert.equal(personalNames.length,3);for(const n of personalNames)assert.equal((await fs.readFile(path.join(personalDir,n))).includes(Buffer.from('Synthetic private inbox')),false);
    const libraryDir=path.join(profile,'task-page-private-v1','library-page-representation-v1');
    const readLibrary=id=>evalGuest(id,'window.pharaLibraryPageCache.read()'),readTree=id=>evalGuest(id,'window.pharaLibraryPageCache.readTree()');
    const initialLibrary=await waitFor(()=>readLibrary(aid),'initial authorized library folder IPC');assert.deepEqual(initialLibrary.page,libraryFolder);
@@ -222,6 +240,11 @@ async function run(){
    await selectCacheSpace(aid);const restart=await waitFor(()=>readCache(aid),'authorized cache IPC after actual process restart');assert.deepEqual(restart,{page:cachePage,source:'live-304',serverScope:scopeID});
    const restartedDetail=await waitFor(()=>readDetail(aid),'task detail IPC after actual process restart');assert.deepEqual(restartedDetail,{page:cacheDetail,source:'live-304',serverScope:scopeID,admittedRole:'reader'});
    assert.equal(records.filter(r=>r.cacheResponse===200).length,2);assert.ok(records.some(r=>r.cacheResponse===304&&r.cacheTag===cacheTag));assert.ok(records.some(r=>r.cacheResponse===304&&r.cacheTag===detailTag));
+   for(const [lane,value] of [['readNavigation',personalNavigation],['readInbox',personalInbox],['readUnreadInbox',personalInbox]]){
+    const back=await waitFor(()=>readPersonal(aid,lane),'actual personal cache after restart '+lane);assert.equal(back.source,'live-304');assert.deepEqual(back.page,value);
+   }
+   personalDenied=true;for(const lane of ['readNavigation','readInbox','readUnreadInbox'])assert.equal(await readPersonal(aid,lane),undefined);assert.deepEqual(await fs.readdir(personalDir),[]);personalDenied=false;
+   console.log('PASS ordinary packaged main+preload authorized navigation and inbox/unread inbox encrypted restart 304, denial purge');
    const libraryAfter=await waitFor(()=>readLibrary(aid),'folder cache after restart'),treeAfter=await waitFor(()=>readTree(aid),'tree cache after restart');
    assert.equal(libraryAfter.source,'live-304');assert.deepEqual(libraryAfter.page,libraryFolder);assert.equal(treeAfter.source,'live-304');assert.deepEqual(treeAfter.page,libraryTree);
    await selectLibraryDoc(aid);const docAfter=await waitFor(()=>readLibrary(aid),'selected document cache after restart');assert.equal(docAfter.source,'live-304');assert.deepEqual(docAfter.page,libraryDoc);
