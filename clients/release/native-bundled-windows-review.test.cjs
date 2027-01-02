@@ -29,3 +29,11 @@ test('registered Windows package pin is exact attempt2 and cannot supply missing
  run.run_attempt=1;assert.throws(()=>W.review(f.i,f.io,undefined,server),/actual exact Windows package/);
  run.run_attempt=2;job.steps.at(-1).conclusion='skipped';assert.throws(()=>W.review(f.i,f.io,undefined,server),/actual exact Windows package/);
 });
+test('current backend review installs lock-pinned Electron before exact executable lookup, without changing package evidence paths',()=>{
+ const fs=require('node:fs'),path=require('node:path'),repo=path.join(__dirname,'../..'),workflow='.github/workflows/native-windows-bundled-current-server-successor.yml';
+ const text=fs.readFileSync(path.join(repo,workflow),'utf8'),pkg=JSON.parse(fs.readFileSync(path.join(repo,'clients/desktop/package-lock.json'),'utf8')).packages['node_modules/electron'];
+ assert.equal(pkg.version,'45.8.2');assert.equal(pkg.integrity,'sha512-m8Nk0X0bvjDBzMiFaOAW55ZuL/Bd8E76RpWfKCLDnQSNck+pVjAVybLfSAd5ju6boPpZsetOKpTs/7/RND9mTQ==');
+ const install=text.indexOf('node clients/desktop/node_modules/electron/install.js'),lookup=text.indexOf('electron=$(node -p \'require("./clients/desktop/node_modules/electron")\')');
+ assert.ok(install>=0&&lookup>install);assert.ok(text.includes('test "$electron" = "$GITHUB_WORKSPACE/clients/desktop/node_modules/electron/dist/electron"'));assert.ok(text.includes('test -x "$electron"'));assert.ok(text.includes('test "${installed_version#v}" = 45.8.2'));assert.ok(text.includes('test "${runtime_version#v}" = 45.8.2'));
+ assert.ok(!W.PACKAGE_PATHS.some(p=>workflow===p||workflow.startsWith(p+'/')));assert.ok(text.includes('PASS actual official successor 74/13 backend, grouped authorized cache APIs, restart, delta and revoke'));
+});

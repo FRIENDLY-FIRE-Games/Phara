@@ -48,12 +48,23 @@ jobs:
           node web/stage-native-ui.mjs desktop
           npm --prefix clients/desktop ci --no-audit --no-fund
           npm --prefix deploy/load ci --no-audit --no-fund
+          # Electron 45 lazily downloads on require() and writes a progress
+          # line to stdout. Install the exact npm-ci-locked package first so
+          # the subsequent executable lookup returns only the actual path.
+          test "$(node -p 'require("./clients/desktop/node_modules/electron/package.json").version')" = 45.8.2
+          node clients/desktop/node_modules/electron/install.js
           electron=$(node -p 'require("./clients/desktop/node_modules/electron")')
+          test "$electron" = "$GITHUB_WORKSPACE/clients/desktop/node_modules/electron/dist/electron"
           test -x "$electron"
+          installed_version=$(cat clients/desktop/node_modules/electron/dist/version)
+          test "${installed_version#v}" = 45.8.2
+          echo 'PASS exact Electron 45.8.2 fixture executable installed'
           sandbox="$(dirname "$electron")/chrome-sandbox"
           if [[ -f "$sandbox" ]];then sudo chown root:root "$sandbox";sudo chmod 4755 "$sandbox";fi
           if ! command -v certutil >/dev/null || ! command -v xvfb-run >/dev/null;then sudo apt-get update;sudo apt-get install -y --no-install-recommends libnss3-tools xvfb xauth;fi
-          xvfb-run -a "$electron" --version
+          runtime_version=$(xvfb-run -a "$electron" --version)
+          test "${runtime_version#v}" = 45.8.2
+          echo "PASS exact Electron runtime $runtime_version under Xvfb"
       - name: Verify all grouped authorized cache APIs, restart, delta and revoke
         run: |
           set -euo pipefail
