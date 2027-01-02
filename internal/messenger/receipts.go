@@ -41,6 +41,9 @@ type ReceiptSummary struct {
 type MessageStatus struct {
 	MessageID      string         `json:"messageId"`
 	ReceiptSummary ReceiptSummary `json:"receiptSummary"`
+	ReceiptToken   string         `json:"receiptToken,omitempty"`
+	sequence       int64
+	authorID       int64
 }
 
 // Derive a separate domain key from the existing private service credential.
@@ -227,7 +230,7 @@ func (s Store) ReceiptStatus(ctx context.Context, account int64, channel string,
 		if expectedMembership != 0 && expectedMembership != membership {
 			return errChannelNotFound
 		}
-		rows, e := tx.Query(ctx, `SELECT m.id::text,
+		rows, e := tx.Query(ctx, `SELECT m.id::text,m.message_seq,m.author_id,
    count(cm.id),count(cm.id) FILTER(WHERE r.delivered @> m.message_seq),count(cm.id) FILTER(WHERE r.read_ranges @> m.message_seq)
    FROM messenger_messages m
    LEFT JOIN messenger_channel_members cm ON cm.channel_id=m.channel_id AND cm.left_at IS NULL AND cm.account_id<>m.author_id AND cm.joined_at<=m.created_at AND (NOT $3::boolean OR m.thread_root_id IS NULL OR EXISTS(SELECT 1 FROM messenger_messages root WHERE root.id=m.thread_root_id AND root.created_at>=cm.joined_at))
@@ -240,7 +243,7 @@ func (s Store) ReceiptStatus(ctx context.Context, account int64, channel string,
 		index := map[string]int{}
 		for rows.Next() {
 			v := MessageStatus{ReceiptSummary: ReceiptSummary{Reactions: []ReactionSummary{}}}
-			if e = rows.Scan(&v.MessageID, &v.ReceiptSummary.ExpectedRecipientCount, &v.ReceiptSummary.DeliveredCount, &v.ReceiptSummary.ReadCount); e != nil {
+			if e = rows.Scan(&v.MessageID, &v.sequence, &v.authorID, &v.ReceiptSummary.ExpectedRecipientCount, &v.ReceiptSummary.DeliveredCount, &v.ReceiptSummary.ReadCount); e != nil {
 				rows.Close()
 				return e
 			}
