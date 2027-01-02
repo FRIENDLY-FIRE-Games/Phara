@@ -63,6 +63,29 @@ func TestRuleValidate(t *testing.T) {
 	}
 }
 
+// The client expands series itself: web/calendar-recurrence.test.mjs expects the same instants.
+func TestOccurrenceAtClockChange(t *testing.T) {
+	for _, test := range []struct{ zone, start, day, want string }{
+		{"Europe/Berlin", "2027-03-27T08:00:00Z", "2027-03-29", "2027-03-29T07:00:00Z"},
+		{"Europe/Berlin", "2027-03-27T01:30:00Z", "2027-03-28", "2027-03-28T01:30:00Z"},
+		{"Europe/Berlin", "2027-10-30T00:30:00Z", "2027-10-31", "2027-10-31T01:30:00Z"},
+		{"America/New_York", "2027-11-06T05:30:00Z", "2027-11-07", "2027-11-07T05:30:00Z"},
+	} {
+		start, err := time.Parse(time.RFC3339, test.start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := start.Add(time.Hour)
+		got, err := Schedule{StartsAt: &start, EndsAt: &end, TimeZone: test.zone}.At(date(t, test.day))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if value := got.StartsAt.UTC().Format(time.RFC3339); value != test.want {
+			t.Errorf("%s %s: got %s, want %s", test.zone, test.day, value, test.want)
+		}
+	}
+}
+
 func TestInstantKeepsLocalTime(t *testing.T) {
 	zone, err := time.LoadLocation("Europe/Berlin")
 	if err != nil {
