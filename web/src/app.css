@@ -2117,6 +2117,11 @@ html[data-universal-dragging] * { user-select: none !important; cursor: grabbing
 #account[data-active-view="calendar"] :is(#active-space-name, #breadcrumb-divider) { display: none; }
 #account[data-active-view="calendar"] #account-main { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
 #account[data-active-view="calendar"] .calendar-view { flex: 1; }
+.calendar-offline { display: flex; flex-direction: column; block-size: 100svh; color: var(--ink); background: var(--surface); }
+.calendar-offline .calendar-view { flex: 1; }
+.calendar-offline-note { margin: 0; padding: .5rem 1rem; border-block-end: 1px solid var(--edge); }
+/* The boot screen stays unhidden underneath, so that the connection is still retried. */
+body:has(> .calendar-offline) :is(.boot-shell, #boot-retry) { display: none; }
 @media (min-width: 721px) {
   #account[data-active-view="calendar"] .app-body { display: flex; flex-direction: column; block-size: 100svh; }
 }

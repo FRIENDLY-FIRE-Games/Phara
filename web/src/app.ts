@@ -32,6 +32,7 @@ import {BoardFailure,type Scope} from "./visual-board/structural-client.js";
 import {isLiveAdmissionBusy} from "./visual-board/live-client.js";
 import { launcherRequested, consoleRequested, calendarRequested, consoleRoute, serverConsoleAllowed, messengerRoute, setupServiceLauncher, writeServiceRoute } from "./service-launcher.js";
 import { mountCalendarView } from "./calendar-view.js";
+import { setupOfflineCalendar } from "./calendar-offline.js";
 import { setupSpaceNavigation, type SpaceRole, type SpaceSummary as Space } from "./space-navigation.js";
 import { setupTaskView } from "./tasks.js";
 import {androidTaskPagePort,readAndroidTaskPage,readAndroidTaskDetail} from "./android-task-page-cache.js";
@@ -70,6 +71,7 @@ const taskPageCache=createTaskPageCache(),folderPageCache=createFolderPageCache(
 const ranks=createRankClient(()=>verifiedSession&&confirmedAccount?{account:confirmedAccount,epoch:sessionEpoch}:undefined,()=>invalidateBoundSession());
 let booting = false;
 let bootRetryTimer = 0;
+const offlineCalendar = setupOfflineCalendar(() => void start());
 const message = document.querySelector<HTMLElement>("#auth-message")!;
 const login = document.querySelector<HTMLFormElement>("#login")!;
 const nativeAccountLink = document.querySelector<HTMLFormElement>("#native-account-link")!;
@@ -161,6 +163,7 @@ function show(view: HTMLElement) {
   bootShell.hidden = true;
   bootRetry.hidden = true;
   window.clearTimeout(bootRetryTimer);
+  offlineCalendar.close();
   nativeShell.setSignedIn(view === account, confirmedAccount);
   if(view===account&&verifiedSession)nativeTabWidth.show(confirmedAccount);else nativeTabWidth.clear();
   clientUpdates.setAccount(view === account ? confirmedAccount : undefined);
@@ -1545,7 +1548,9 @@ async function start() {
   booting = true;
   window.clearTimeout(bootRetryTimer);
   try {
+    const offline = offlineCalendar.shown();
     await loadAccount();
+    if (offline && !account.hidden) workspace.open("calendar");
   } catch (error) {
     if (recoveryToken || activationToken) return;
     if (error instanceof APIError && [401,403].includes(error.status)) {
@@ -1556,6 +1561,7 @@ async function start() {
       // Do not turn a temporary connection failure into a logout.
       bootRetry.hidden = false;
       bootRetryTimer = window.setTimeout(() => void start(), 5000);
+      if (!bootShell.hidden) void offlineCalendar.open();
     }
   } finally { booting = false; }
 }
