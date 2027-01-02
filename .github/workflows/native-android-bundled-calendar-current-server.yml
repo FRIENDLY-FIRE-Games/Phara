@@ -1,0 +1,144 @@
+name: Dev check - exact grouped successor and actual installed Android bundled cache
+on:
+  push:
+    branches: [dev-check/native-android-bundled-calendar-e852]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: phara-android-actual-successor-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android-bundled-calendar-current-server:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/native-android-bundled-calendar-e852'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      PHARA_BUNDLED_UI: '1'
+      PHARA_ANDROID_TASK_CACHE: '1'
+      PHARA_MODE1_CURRENT_FIXTURE: '1'
+      PHARA_MODE1_EXPECT_DELTA: '1'
+      PHARA_MODE1_EXPECT_BOARD: '1'
+      PHARA_MODE1_EXPECT_DISCUSSIONS: '1'
+      PHARA_BUILD_NUMBER: '1'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - id: pin
+        name: Resolve immutable actual successor source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_ACTIONS" == true ]]
+          # The shared reviewed static successor pin is deliberately null until
+          # actual official build/activation is independently verified. No
+          # workflow inputs, fallback old 9f02, or green build imply deployment.
+          source=$(node -e 'const p=require("./clients/release/native-calendar-m075-fixture-server.cjs").requireServer();process.stdout.write(p.source)')
+          tree=$(node -e 'const p=require("./clients/release/native-calendar-m075-fixture-server.cjs").requireServer();process.stdout.write(p.tree)')
+          [[ "$source" =~ ^[a-f0-9]{64}$ && "$tree" =~ ^[a-f0-9]{64}$ ]]
+          test "$source" != 9f02f3c09421794f0db4c64edd5fd5f4aa9243e61c6a6b5b7925576c4aab7f0c
+          git merge-base --is-ancestor "$source" "$GITHUB_SHA"
+          git merge-base --is-ancestor e85295970c0d34a220490d79a7c5c095db6e0d48109a014a2304857c4b26b532 "$source"
+          git diff --exit-code e85295970c0d34a220490d79a7c5c095db6e0d48109a014a2304857c4b26b532 "$GITHUB_SHA" -- clients/android web .github/workflows/native-android-ci.yml .github/workflows/native-platform-release-workflow.yml
+          test "$(git rev-parse "$source^{tree}")" = "$tree"
+          printf 'source=%s\ntree=%s\n' "$source" "$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ steps.pin.outputs.source }}
+          path: server-under-test
+          persist-credentials: false
+      - name: Actual deployed Calendar 75/13 artifact with exact bundled Android inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash deploy/load/acquire-calendar-m075-artifact.sh
+      - name: Build exact signed bundled Android and separate backend instrumentation
+        env:
+          SERVER_SOURCE: ${{ steps.pin.outputs.source }}
+          SERVER_TREE: ${{ steps.pin.outputs.tree }}
+        run: |
+          set -euo pipefail
+          test "$(git -C server-under-test rev-parse HEAD)" = "$SERVER_SOURCE"
+          test "$(git -C server-under-test rev-parse 'HEAD^{tree}')" = "$SERVER_TREE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # Exact current package sources must match the pinned deployed
+          # source (except separate fixture files in this reviewed workflow).
+          git diff --exit-code "$SERVER_SOURCE" HEAD -- clients/android web .github/workflows/native-android-ci.yml .github/workflows/native-platform-release-workflow.yml
+          curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix web run build
+          node --test web/android-task-page-cache.test.mjs web/android-library-page-cache.test.mjs web/android-messenger-history-cache.test.mjs web/android-messenger-member-list-cache.test.mjs web/android-personal-page-cache.test.mjs web/messenger-discussion-page-cache.test.mjs
+          node web/stage-native-ui.mjs android
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          export PHARA_RELEASE_PUBLIC_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | openssl pkey -pubout -outform DER | base64 -w0)"
+          export PHARA_ANDROID_KEYSTORE="$RUNNER_TEMP/phara-actual-backend-test.p12"
+          export PHARA_ANDROID_STORE_PASSWORD=test-only-pass
+          export PHARA_ANDROID_KEY_ALIAS=phara-test PHARA_ANDROID_KEY_PASSWORD="$PHARA_ANDROID_STORE_PASSWORD"
+          keytool -genkeypair -storetype PKCS12 -keystore "$PHARA_ANDROID_KEYSTORE" -storepass:env PHARA_ANDROID_STORE_PASSWORD -keypass:env PHARA_ANDROID_KEY_PASSWORD -alias "$PHARA_ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Phara fixture only"
+          # Instrumentation-only Gradle runner selection and separate test
+          # source; no application Java/manifest/assets/trust changes.
+          python3 - <<'PY'
+          from pathlib import Path
+          file=Path('clients/android/app/build.gradle')
+          text=file.read_text()
+          assert text.count('    defaultConfig {')==1 and text.count('    compileSdk 36')==1
+          text=text.replace('    compileSdk 36','    testBuildType "release"\n    compileSdk 36').replace('    defaultConfig {','    defaultConfig {\n        testInstrumentationRunner "games.friendlyfire.phara.AndroidActualBackendProbe"')
+          file.write_text(text)
+          target=Path('clients/android/app/src/androidTest/java/games/friendlyfire/phara/AndroidActualBackendProbe.java')
+          assert not target.exists()
+          target.parent.mkdir(parents=True,exist_ok=True)
+          target.write_bytes(Path('deploy/load/AndroidCalendarActualBackendProbe.java').read_bytes())
+          PY
+          "$RUNNER_TEMP/gradle-8.13/bin/gradle" --no-daemon -p clients/android assembleRelease assembleReleaseAndroidTest
+          apk=clients/android/app/build/outputs/apk/release/app-release.apk
+          testapk=clients/android/app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/app-cert.txt"
+          "$signer" verify --print-certs "$testapk" > "$RUNNER_TEMP/test-cert.txt"
+          grep -F 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/app-cert.txt" > "$RUNNER_TEMP/app-digest.txt"
+          grep -F 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/test-cert.txt" > "$RUNNER_TEMP/test-digest.txt"
+          cmp "$RUNNER_TEMP/app-digest.txt" "$RUNNER_TEMP/test-digest.txt"
+          cmp <(unzip -p "$apk" assets/native-ui/manifest.json) clients/android/app/build/generated/pharaNativeAssets/native-ui/manifest.json
+          grep -R -F 'BUNDLED_UI = true;' clients/android/app/build/generated/source/buildConfig/release
+          grep -R -F 'TASK_CACHE_APPROVED = true;' clients/android/app/build/generated/source/buildConfig/release
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='1' versionName='1.0.1'"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$testapk" | grep "package: name='games.friendlyfire.phara.test'"
+          printf 'PHARA_ANDROID_ACTUAL_APK=%s\nPHARA_ANDROID_ACTUAL_TEST_APK=%s\n' "$(realpath "$apk")" "$(realpath "$testapk")" >> "$GITHUB_ENV"
+          rm -f -- "$PHARA_ANDROID_KEYSTORE"
+      - name: Verify selected bundled Android renderer against actual backend, authenticated restart 304 and revoke
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/calendar-android-backend.log";test ! -e "$log"
+          bash deploy/load/native-calendar-m075-android.sh android | tee "$log"
+          for phase in initial restart changed revoked; do
+            grep -F "PASS Android actual successor phase=$phase" "$log"
+          done
+          for phase in workspace-initial workspace-restart workspace-changed workspace-revoked messenger-initial messenger-restart messenger-changed messenger-revoked editor-initial editor-restart; do
+            grep -F "PASS actual installed Android bundled selected renderer backend phase=$phase" "$log"
+          done
+          for phase in messenger-initial messenger-restart messenger-changed messenger-revoked; do
+            grep -F "PASS actual installed Android discussion filters phase=$phase" "$log"
+          done
+          for phase in workspace-initial workspace-restart workspace-changed workspace-revoked; do
+            grep -F "PASS actual installed Android Board phase=$phase" "$log"
+          done
+
+      - name: Verify selected Calendar ordinary online and old account isolation
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/calendar-android-backend.log"
+          grep -F 'PASS exact ordinary Calendar workspace ledger 1..75' "$log"
+          grep -F 'PASS actual Calendar revoked session backend denied' "$log"
+          grep -F 'PASS actual Calendar private account API, cross-account isolation and foreign header denied' "$log"
+          for phase in workspace-initial workspace-restart workspace-changed editor-initial editor-restart;do grep -F "PASS actual installed Android Calendar online phase=$phase" "$log";done
+          grep -F 'PASS actual installed Android Calendar session-revoked; backend 401' "$log"

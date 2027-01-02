@@ -1,0 +1,122 @@
+name: Dev check - exact Calendar online-only bundled Android package and KeyStore restart
+on:
+  push:
+    branches: [dev-check/android-bundled-calendar-package-e852]
+permissions:
+  contents: read
+concurrency:
+  group: phara-native-bundled-package-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android-bundled-package:
+    if: github.repository == 'FRIENDLY-FIRE-Games/Phara' && github.event_name == 'push' && github.ref == 'refs/heads/dev-check/android-bundled-calendar-package-e852'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      PHARA_BUNDLED_UI: '1'
+      PHARA_ANDROID_TASK_CACHE: '1'
+      PHARA_MODE1_ANDROID_FIXTURE: '1'
+      PHARA_BUILD_NUMBER: '1'
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - name: Exact SDK36 and pinned Gradle
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          test "$(git rev-parse HEAD^)" = e85295970c0d34a220490d79a7c5c095db6e0d48109a014a2304857c4b26b532
+          test "$(git rev-parse HEAD^^{tree})" = b42ed3138fd3d60f87d4f3b9855cf0bb5b288a83ed9390448c798700d3aab342
+          git diff --exit-code HEAD^ HEAD -- clients/android web .github/workflows/native-android-ci.yml .github/workflows/native-platform-release-workflow.yml
+          curl --fail --silent --show-error --location --retry 3 https://services.gradle.org/distributions/gradle-8.13-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78  $RUNNER_TEMP/gradle.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Build exact local assets and run renderer correlation tests
+        run: |
+          set -euo pipefail
+          npm --prefix web ci --ignore-scripts --no-audit --no-fund
+          npm --prefix web run build
+          (cd web && node --test android-task-page-cache.test.mjs android-messenger-history-cache.test.mjs android-messenger-member-list-cache.test.mjs android-library-page-cache.test.mjs android-personal-page-cache.test.mjs messenger-discussion-page-cache.test.mjs)
+          node web/stage-native-ui.mjs android
+      - name: Build and sign exact bundled package and separate instrumentation
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          export PHARA_RELEASE_PUBLIC_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | openssl pkey -pubout -outform DER | base64 -w0)"
+          export PHARA_ANDROID_KEYSTORE="$RUNNER_TEMP/phara-mode1-test.p12"
+          export PHARA_ANDROID_STORE_PASSWORD=test-only-pass
+          export PHARA_ANDROID_KEY_ALIAS=phara-test PHARA_ANDROID_KEY_PASSWORD="$PHARA_ANDROID_STORE_PASSWORD"
+          keytool -genkeypair -storetype PKCS12 -keystore "$PHARA_ANDROID_KEYSTORE" -storepass:env PHARA_ANDROID_STORE_PASSWORD -keypass:env PHARA_ANDROID_KEY_PASSWORD -alias "$PHARA_ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Phara test only"
+          python3 - <<'PY'
+          from pathlib import Path
+          file=Path('clients/android/app/build.gradle')
+          text=file.read_text()
+          assert text.count('    defaultConfig {')==1 and text.count('    compileSdk 36')==1
+          text=text.replace('    compileSdk 36','    testBuildType "release"\n    compileSdk 36').replace('    defaultConfig {','    defaultConfig {\n        testInstrumentationRunner "games.friendlyfire.phara.TaskPageProviderStoreProbe"')
+          file.write_text(text)
+          target=Path('clients/android/app/src/androidTest/java/games/friendlyfire/phara/TaskPageProviderStoreProbe.java')
+          assert not target.exists()
+          target.parent.mkdir(parents=True,exist_ok=True)
+          target.write_bytes(Path('deploy/load/AndroidCalendarBundledProviderStoreProbe.java').read_bytes())
+          target.with_name('MessengerHistoryBrokerFixture.java').write_bytes(Path('deploy/load/MessengerHistoryBrokerFixture.java').read_bytes())
+          target.with_name('MessengerMemberListBrokerFixture.java').write_bytes(Path('deploy/load/MessengerMemberListBrokerFixture.java').read_bytes())
+          target.with_name('WorkspacePersonalPageBrokerFixture.java').write_bytes(Path('deploy/load/WorkspacePersonalPageBrokerFixture.java').read_bytes())
+          target.with_name('MessengerDiscussionPageDeviceReview.java').write_bytes(Path('clients/android/app/src/test/java/games/friendlyfire/phara/MessengerDiscussionPageDeviceReview.java').read_bytes())
+          PY
+          gradle --no-daemon -p clients/android assembleRelease assembleReleaseAndroidTest
+          apk=clients/android/app/build/outputs/apk/release/app-release.apk
+          testapk=clients/android/app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" verify --print-certs "$apk" > "$RUNNER_TEMP/phara-app-cert.txt"
+          "$signer" verify --print-certs "$testapk" > "$RUNNER_TEMP/phara-test-cert.txt"
+          grep -F 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/phara-app-cert.txt" > "$RUNNER_TEMP/app-digest.txt"
+          grep -F 'Signer #1 certificate SHA-256 digest:' "$RUNNER_TEMP/phara-test-cert.txt" > "$RUNNER_TEMP/test-digest.txt"
+          cmp "$RUNNER_TEMP/app-digest.txt" "$RUNNER_TEMP/test-digest.txt"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep "package: name='games.friendlyfire.phara' versionCode='1' versionName='1.0.1'"
+          grep -R -F 'BUNDLED_UI = true;' clients/android/app/build/generated/source/buildConfig/release
+          grep -R -F 'TASK_CACHE_APPROVED = true;' clients/android/app/build/generated/source/buildConfig/release
+          cmp <(unzip -p "$apk" assets/native-ui/manifest.json) clients/android/app/build/generated/pharaNativeAssets/native-ui/manifest.json
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$testapk" | grep "package: name='games.friendlyfire.phara.test'"
+          dexdump="$ANDROID_HOME/build-tools/36.0.0/dexdump"
+          python3 - "$apk" "$testapk" "$dexdump" <<'PY'
+          import pathlib,re,subprocess,sys,tempfile,zipfile
+          # DEX strings are modified UTF-8. Match only the ASCII class-definition
+          # line as bytes; unrelated string data need not be decodable.
+          descriptor=b"Lgames/friendlyfire/phara/MessengerDiscussionPageDeviceReview;"
+          class_line=re.compile(rb"\s*Class descriptor\s*:\s*'"+re.escape(descriptor)+rb"'\s*")
+          sample=b"  Class descriptor  : '"+descriptor+b"'\n"
+          non_utf8=b"  name : '\xed\xa0\x80'\n"
+          assert sum(bool(class_line.fullmatch(line)) for line in (non_utf8+sample+non_utf8).splitlines(keepends=True))==1
+          assert not any(class_line.fullmatch(line) for line in [non_utf8, b"  name : '"+descriptor+b"'\n", b"extra"+sample, sample.rstrip()+b"\xed\n", sample.replace(b"Review;",b"Review$Host;")])
+          for package,expected in [(sys.argv[1],False),(sys.argv[2],True)]:
+              found=False
+              with zipfile.ZipFile(package) as z, tempfile.TemporaryDirectory() as d:
+                  dex=[n for n in z.namelist() if re.fullmatch(r'classes(?:[2-9]|[1-9][0-9]+)?\.dex',n)]
+                  assert dex
+                  for n in dex:
+                      p=pathlib.Path(d,n);p.write_bytes(z.read(n))
+                      with subprocess.Popen([sys.argv[3],str(p)],stdout=subprocess.PIPE) as proc:
+                          for line in proc.stdout:
+                              if class_line.fullmatch(line):
+                                  found=True
+                          assert proc.wait()==0
+              assert found==expected
+          PY
+          echo 'PASS signed exact bundled APK, separate signature-matching test APK; no unrelated topbar test repeated'
+      - name: Verify exact installed bundled Android package, profile provider and actual KeyStore restart
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          bash deploy/load/native-mode1-android-cache-local-hosted.sh clients/android/app/build/outputs/apk/release/app-release.apk clients/android/app/build/outputs/apk/androidTest/release/app-release-androidTest.apk | tee "$RUNNER_TEMP/calendar-package-provider.log"
+      - name: Verify Calendar online-only and no offline bridge in exact installed package
+        run: |
+          set -euo pipefail
+          test "$(grep -Fxc 'PASS actual installed APK Calendar offline bridge/KeyStore absence phase=prepare' "$RUNNER_TEMP/calendar-package-provider.log")" = 1
+          test "$(grep -Fxc 'PASS actual installed APK Calendar offline bridge/KeyStore absence phase=restart' "$RUNNER_TEMP/calendar-package-provider.log")" = 1
+          echo 'PASS installed Calendar offline listener absent; selected renderer/online behavior requires actual backend acceptance'
