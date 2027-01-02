@@ -289,14 +289,14 @@ async function taskPageRead<T>(route:string,signal?:AbortSignal):Promise<T>{
 // fence still precede applying any detached previously received list.
 // No argument crosses the native boundary. Only the exact current frame
 // selector may match the ordinary read; unsupported navigation stays in web.
-async function nativeLibraryRead<T>(route:string,server:string,current:()=>boolean,tree=false):Promise<T|undefined>{
-  const native=(window as Window&{pharaLibraryPageCache?:{read():Promise<{page:T;route:string;source:"live-200"|"live-304";serverScope:string}|undefined>;readTree?():Promise<{page:T;route:string;source:"live-200"|"live-304";serverScope:string}|undefined>}}).pharaLibraryPageCache;
+async function nativeLibraryRead<T>(route:string,server:string,current:()=>boolean,tree=false,editable=false):Promise<T|undefined>{
+  const native=(window as Window&{pharaLibraryPageCache?:{read():Promise<{page:T;route:string;source:"live-200"|"live-304";serverScope:string}|undefined>;readTree?():Promise<{page:T;route:string;source:"live-200"|"live-304";serverScope:string}|undefined>;readEditable?():Promise<{page:T;route:string;source:"live-200"|"live-304";serverScope:string}|undefined>}}).pharaLibraryPageCache;
   if(!native||!current())return undefined;
   const p=new URL(location.href).searchParams,space=p.get("space"),doc=p.get("document"),folder=p.get("folder"),version=p.get("version");
   if(!space||p.has("service")||p.has("mention")||p.has("revision")||p.has("returnService")||p.has("accountView"))return undefined;
   const base=`/api/spaces/${space}`,selected=tree?`${base}/library/tree?kind=root`:doc?(version?`${base}/documents/${doc}/versions/${version}`:`${base}/documents/${doc}`):folder?`${base}/library?folder=${folder}`:`${base}/library`;
   if(selected!==route)return undefined;
-  const result=await (tree?native.readTree?.():native.read())?.catch(()=>undefined);
+  const result=await (tree?native.readTree?.():editable?native.readEditable?.():native.read())?.catch(()=>undefined);
   if(!current())throw new DOMException("Request cancelled","AbortError");
   if(result&&result.route===route&&result.serverScope===server&&(result.source==="live-200"||result.source==="live-304"))return result.page;
   return undefined;
@@ -324,7 +324,7 @@ async function documentPageRead<T>(route:string,signal?:AbortSignal,editable=fal
     const now=spaceView&&mountedAuthority(spaceView);
     return !signal?.aborted&&spaceView?.role===role&&notificationServerScope===server&&!!now&&sameWorkspaceAuthority(a,now);
   };
-  const native=!editable?await nativeLibraryRead<T>(route,server,current):undefined;if(native!==undefined)return native;
+  const native=await nativeLibraryRead<T>(route,server,current,false,editable);if(native!==undefined)return native;
   return cache.read<T>(bound,route,current,exchange=>api<T>(route,undefined,"GET",signal,exchange));
 }
 

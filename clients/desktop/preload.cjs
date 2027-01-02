@@ -19,7 +19,7 @@ if(expected && location.origin===expected && location.protocol==="https:" && pro
   if(process.argv?.includes("--phara-task-page-cache=1")===true)contextBridge.exposeInMainWorld("pharaTaskPageCache",Object.freeze({read:()=>ipcRenderer.invoke("phara:task-page-read")}));
   if(process.argv?.includes("--phara-messenger-history-cache=1")===true)contextBridge.exposeInMainWorld("pharaMessengerHistoryCache",Object.freeze({read:()=>ipcRenderer.invoke("phara:messenger-history-read")}));
   if(process.argv?.includes("--phara-messenger-member-list-cache=1")===true)contextBridge.exposeInMainWorld("pharaMessengerMemberListCache",Object.freeze({read:()=>ipcRenderer.invoke("phara:messenger-member-list-read")}));
-  if(process.argv?.includes("--phara-library-page-cache=1")===true)contextBridge.exposeInMainWorld("pharaLibraryPageCache",Object.freeze({read:()=>ipcRenderer.invoke("phara:library-page-read"),readTree:()=>ipcRenderer.invoke("phara:library-tree-read")}));
+  if(process.argv?.includes("--phara-library-page-cache=1")===true)contextBridge.exposeInMainWorld("pharaLibraryPageCache",Object.freeze({read:()=>ipcRenderer.invoke("phara:library-page-read"),readTree:()=>ipcRenderer.invoke("phara:library-tree-read"),readEditable:()=>ipcRenderer.invoke("phara:library-editable-read")}));
   contextBridge.exposeInMainWorld("pharaNative", Object.freeze({
     getInfo: () => ipcRenderer.invoke("phara:info"),
     restoreCache: () => navigator.userActivation?.isActive===true?ipcRenderer.invoke("phara:restore-cache"):Promise.resolve({status:"cancelled"}),
