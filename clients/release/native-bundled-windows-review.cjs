@@ -8,9 +8,9 @@ const HISTORICAL_BUILD=Object.freeze({source:'9f02f3c09421794f0db4c64edd5fd5f4aa
 const S=require('./native-bundled-server-successor.cjs'),SERVER=S.SERVER;
 const PACKAGE_PATHS=Object.freeze(['clients/desktop','web','.github/workflows/native-windows-ci.yml','.github/workflows/native-platform-release-workflow.yml']);
 const PACKAGED_STEP='Review ordinary packaged Windows main with durable cache across restart';
-// Add only after the actual exact package and actual 9f02 backend compatibility
-// jobs exist. Nothing from env, caller, PR input or release notes fills these.
-const REVIEW_PIN=null,COMPATIBILITY_PIN=null;
+// Register package evidence independently. Compatibility stays absent until actual backend
+// proof exists. Nothing from env, caller, PR input or release notes fills these.
+const REVIEW_PIN=Object.freeze({reviewed:"20fde73b462f05cd9ed71699fe10d25384038e4f37b2d8b67d58515d41aa6699",tree:"6aeba80c0a0df761ad494599628a1c2872ca440bd57c3bf21ee195ae1aaeb103",run:53241782563,attempt:2,event:"pull_request",branch:"review/durable-client-cache-grouped-20270102"}),COMPATIBILITY_PIN=null;
 const modeAllowed=(platform,mode)=>['windows','android'].includes(platform)&&(mode==='0'||mode==='1');
 function need(v,m){if(!v)throw Error(`Bundled Windows admission refused: ${m}`);}
 function exactBuild(run,jobs){return run?.id===HISTORICAL_BUILD.buildRun&&run.run_attempt===HISTORICAL_BUILD.buildAttempt&&run.path==='.github/workflows/deploy-vps.yml'&&sameRepo(run.repository)&&sameRepo(run.head_repository)&&run.head_sha===HISTORICAL_BUILD.source&&run.head_branch==='main'&&['push','workflow_dispatch'].includes(run.event)&&run.status==='completed'&&run.conclusion==='success'&&exactJob(jobs,run,'build',['Build release (no deployment credentials)','Build-only exact official artifact receipt (no deployment credentials)'])&&jobs.jobs.filter(j=>j.name==='deploy').length===1&&jobs.jobs.find(j=>j.name==='deploy').status==='completed'&&jobs.jobs.find(j=>j.name==='deploy').conclusion==='skipped'&&(jobs.jobs.find(j=>j.name==='deploy').steps??[]).length===0;}
