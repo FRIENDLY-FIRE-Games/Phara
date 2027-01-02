@@ -109,7 +109,7 @@ public final class MainActivity extends Activity {
     private final NativeProtocol.FilePickerGate saveGate=new NativeProtocol.FilePickerGate();
     private final ExecutorService saveExecutor=Executors.newSingleThreadExecutor();
     private PendingSave pendingSave; private boolean saveWriting;
-    private final ExecutorService taskPageExecutor=TaskPageLiveBroker.APPROVED?Executors.newSingleThreadExecutor():null;
+    private final ExecutorService taskPageExecutor=(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)?Executors.newSingleThreadExecutor():null;
     private PendingTaskPage pendingTaskPage;
     private volatile boolean taskPageCacheFailed;
 
@@ -184,7 +184,7 @@ public final class MainActivity extends Activity {
         try{taskPageExecutor.execute(()->{try{if(!new AndroidTaskPageStore(getApplicationContext()).invalidateAll())taskPageCacheFailed=true;}catch(Exception denied){taskPageCacheFailed=true;}});}catch(Exception denied){taskPageCacheFailed=true;}
     }
     private void handleTaskPage(LiveTab item,String data,JavaScriptReplyProxy reply){
-        if(!TaskPageLiveBroker.APPROVED||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null)return;
+        if(!(BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)||taskPageExecutor==null||taskPageCacheFailed||data==null||data.length()>128||pendingTaskPage!=null)return;
         try{
             JSONObject request=new JSONObject(data);String id=request.optString("id");
             if(request.length()!=2||!"read".equals(request.optString("action"))||!TaskPageRepresentation.uuid(id))return;
@@ -628,7 +628,7 @@ public final class MainActivity extends Activity {
                 WebViewCompat.addWebMessageListener(view,"pharaAttachmentAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
                     if(validFrame(item,sender,origin,main))handleAttachmentSave(item,message.getData(),reply);
                 });
-                if(TaskPageLiveBroker.APPROVED&&bundledUI!=null&&!legacy&&multiProfile&&WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))WebViewCompat.addWebMessageListener(view,"pharaTaskPageAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
+                if((BuildConfig.BUNDLED_UI&&BuildConfig.TASK_CACHE_APPROVED)&&bundledUI!=null&&!legacy&&multiProfile&&WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO))WebViewCompat.addWebMessageListener(view,"pharaTaskPageAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{
                     if(validFrame(item,sender,origin,main))handleTaskPage(item,message.getData(),reply);
                 });
                 WebViewCompat.addWebMessageListener(view,"pharaShellAndroid",Collections.singleton(server.origin),(sender,message,origin,main,reply)->{

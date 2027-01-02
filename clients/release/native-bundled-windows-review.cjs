@@ -10,7 +10,7 @@ const PACKAGED_STEP='Review ordinary packaged Windows main with durable cache ac
 // Add only after the actual exact package and actual 9f02 backend compatibility
 // jobs exist. Nothing from env, caller, PR input or release notes fills these.
 const REVIEW_PIN=null,COMPATIBILITY_PIN=null;
-const modeAllowed=(platform,mode)=>['windows','android'].includes(platform)&&(mode==='0'||platform==='windows'&&mode==='1');
+const modeAllowed=(platform,mode)=>['windows','android'].includes(platform)&&(mode==='0'||mode==='1');
 function need(v,m){if(!v)throw Error(`Bundled Windows admission refused: ${m}`);}
 function exactBuild(run,jobs){return run?.id===SERVER.buildRun&&run.run_attempt===SERVER.buildAttempt&&run.path==='.github/workflows/deploy-vps.yml'&&sameRepo(run.repository)&&sameRepo(run.head_repository)&&run.head_sha===SERVER.source&&run.head_branch==='main'&&['push','workflow_dispatch'].includes(run.event)&&run.status==='completed'&&run.conclusion==='success'&&exactJob(jobs,run,'build',['Build release (no deployment credentials)','Build-only exact official artifact receipt (no deployment credentials)'])&&jobs.jobs.filter(j=>j.name==='deploy').length===1&&jobs.jobs.find(j=>j.name==='deploy').status==='completed'&&jobs.jobs.find(j=>j.name==='deploy').conclusion==='skipped'&&(jobs.jobs.find(j=>j.name==='deploy').steps??[]).length===0;}
 function review(i,io,pin=REVIEW_PIN){

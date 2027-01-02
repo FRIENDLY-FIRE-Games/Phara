@@ -15,6 +15,10 @@ on:
         description: Explicit Windows-only packaged UI/cache mode; requires exact hosted and live server proofs
         type: boolean
         default: false
+      android_bundled_ui:
+        description: Explicit Android-only packaged UI/cache mode; requires exact hosted and live server proofs
+        type: boolean
+        default: false
       recover_windows15603:
         description: Mirror only the exact already-published Windows 15603 run; no build, signing or publication
         type: boolean
@@ -50,7 +54,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Test release and selected platform contracts
-        run: node --test clients/release/manifest.test.cjs clients/release/platform-release.test.cjs clients/release/platform-mirror-assets.test.cjs clients/release/deployment-gate.test.cjs clients/release/native-only-release-review.test.cjs clients/release/native-bundled-windows-review.test.cjs clients/release/change-gate.test.cjs clients/release/mirror-assets.test.cjs clients/release/native-only-admission.test.cjs clients/release/native-platform-workflow.test.cjs && python3 -B clients/release/publish-platform.test.py && python3 -B clients/release/test-platform-producer-proof.py
+        run: node --test clients/release/manifest.test.cjs clients/release/platform-release.test.cjs clients/release/platform-mirror-assets.test.cjs clients/release/deployment-gate.test.cjs clients/release/native-only-release-review.test.cjs clients/release/native-bundled-windows-review.test.cjs clients/release/native-bundled-android-review.test.cjs clients/release/change-gate.test.cjs clients/release/mirror-assets.test.cjs clients/release/native-only-admission.test.cjs clients/release/native-platform-workflow.test.cjs && python3 -B clients/release/publish-platform.test.py && python3 -B clients/release/test-platform-producer-proof.py
       - id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,7 +63,9 @@ jobs:
           PHARA_BUILD_NUMBER: ${{ inputs.build }}
           PHARA_RELEASE_PUBLIC_KEY: ${{ vars.PHARA_RELEASE_PUBLIC_KEY }}
           EXPECTED_CERT: ${{ vars.PHARA_ANDROID_CERT_PUBLIC_SHA256 }}
-          BUNDLED_UI: ${{ inputs.windows_bundled_ui && '1' || '0' }}
+          BUNDLED_UI: ${{ (inputs.windows_bundled_ui || inputs.android_bundled_ui) && '1' || '0' }}
+          WINDOWS_BUNDLED: ${{ inputs.windows_bundled_ui }}
+          ANDROID_BUNDLED: ${{ inputs.android_bundled_ui }}
           LEGACY_BUNDLED_UI: ${{ vars.PHARA_BUNDLED_UI_RELEASE || '0' }}
           NATIVE_ONLY: 'true'
         shell: bash
@@ -67,7 +73,7 @@ jobs:
           set -euo pipefail
           [[ "$PHARA_PLATFORM" == windows || "$PHARA_PLATFORM" == android ]]
           [[ "$PHARA_BUILD_NUMBER" =~ ^[1-9][0-9]{0,9}$ && "$LEGACY_BUNDLED_UI" == 0 && "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ && "$PHARA_RELEASE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/=]+$ ]]
-          case "$PHARA_PLATFORM:$BUNDLED_UI" in windows:0|windows:1|android:0) ;; *) exit 1;; esac
+          case "$PHARA_PLATFORM:$WINDOWS_BUNDLED:$ANDROID_BUNDLED:$BUNDLED_UI" in windows:false:false:0|windows:true:false:1|android:false:false:0|android:false:true:1) ;; *) exit 1;; esac
           test "$GITHUB_RUN_ATTEMPT" -lt 100
           tag=$(node clients/release/platform-release.cjs next)
           proof=$(node clients/release/native-only-admission.cjs)
@@ -192,6 +198,7 @@ jobs:
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
+          export PHARA_ANDROID_TASK_CACHE="$PHARA_BUNDLED_UI"
           "$RUNNER_TEMP/gradle-8.13/bin/gradle" --no-daemon -p clients/android testReleaseUnitTest assembleRelease
           apk=clients/android/app/build/outputs/apk/release/app-release-unsigned.apk
           test -f "$apk"
@@ -200,8 +207,13 @@ jobs:
           test "$(stat -c '%s' "$apk")" -le 536870912
           if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk" >/dev/null 2>&1; then echo 'Expected unsigned APK.' >&2; exit 1; fi
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='games.friendlyfire.phara' versionCode='$PHARA_BUILD_NUMBER' versionName='1.0.$PHARA_BUILD_NUMBER'"
-          test "$PHARA_BUNDLED_UI" = 0
-          if unzip -Z1 "$apk" | grep -q "^assets/native-ui/"; then echo "Remote mode package contains bundled UI" >&2; exit 1; fi
+          case "$PHARA_BUNDLED_UI" in
+            0) if unzip -Z1 "$apk" | grep -q "^assets/native-ui/"; then echo "Remote mode package contains bundled UI" >&2; exit 1; fi;;
+            1) cmp <(unzip -p "$apk" assets/native-ui/manifest.json) clients/android/app/build/generated/pharaNativeAssets/native-ui/manifest.json
+               grep -R -F 'BUNDLED_UI = true;' clients/android/app/build/generated/source/buildConfig/release
+               grep -R -F 'TASK_CACHE_APPROVED = true;' clients/android/app/build/generated/source/buildConfig/release;;
+            *) exit 1;;
+          esac
           install -m 0600 "$apk" "$RUNNER_TEMP/Phara-unsigned.apk"
           printf 'apk_sha=%s\nbuild_attempt=%s\n' "$(sha256sum "$RUNNER_TEMP/Phara-unsigned.apk" | cut -d' ' -f1)" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - id: upload
@@ -504,7 +516,7 @@ jobs:
           set -euo pipefail
           : "${VPS_HOST:?}" "${VPS_USER:?}" "${VPS_SSH_KEY:?}" "${VPS_KNOWN_HOSTS:?}"
           [[ "$RELEASE_SHA" =~ ^[a-f0-9]{64}$ && "$EXPECTED_NATIVE_ANCHORS" =~ ^[a-f0-9]{64}$ && "$PHARA_VERSION" =~ ^1[.]0[.][1-9][0-9]{0,9}$ ]]
-          case "$PHARA_PLATFORM:$PHARA_BUNDLED_UI_RELEASE" in windows:0|windows:1) asset=Phara-Setup.exe;; android:0) asset=Phara.apk;; *) exit 1;; esac
+          case "$PHARA_PLATFORM:$PHARA_BUNDLED_UI_RELEASE" in windows:0|windows:1) asset=Phara-Setup.exe;; android:0|android:1) asset=Phara.apk;; *) exit 1;; esac
           nonce=$(openssl rand -hex 32)
           expected=$(sha256sum "release/$asset" | cut -d' ' -f1)
           umask 077
@@ -559,7 +571,7 @@ jobs:
       PHARA_BUILD_NUMBER: '15603'
       REQUESTED_PLATFORM: ${{ inputs.platform }}
       REQUESTED_BUILD: ${{ inputs.build }}
-      REQUESTED_BUNDLED: ${{ inputs.windows_bundled_ui }}
+      REQUESTED_BUNDLED: ${{ inputs.windows_bundled_ui || inputs.android_bundled_ui }}
       PHARA_BUNDLED_UI_RELEASE: '0'
       PHARA_VERSION: '1.0.15603'
       NATIVE_ONLY_PROOF: '{"format":1,"source":"47d6f728d77512f660c82523b525234486755707f6c47862f41372001db297a7","server":"e18d3d6276430d857f4da5ea544a117c699c8311bf9115a0125b35cc63cd0e06","mode":"0","platform":"windows","pr":243,"compatibilityRun":53146291245,"reviewDigest":"70ce03bf3689958469aca0dc29ee9737dfe62a053963925f53d61cbb43871c33"}'
@@ -624,7 +636,7 @@ jobs:
           set -euo pipefail
           : "${VPS_HOST:?}" "${VPS_USER:?}" "${VPS_SSH_KEY:?}" "${VPS_KNOWN_HOSTS:?}"
           [[ "$RELEASE_SHA" =~ ^[a-f0-9]{64}$ && "$EXPECTED_NATIVE_ANCHORS" =~ ^[a-f0-9]{64}$ && "$PHARA_VERSION" =~ ^1[.]0[.][1-9][0-9]{0,9}$ ]]
-          case "$PHARA_PLATFORM:$PHARA_BUNDLED_UI_RELEASE" in windows:0|windows:1) asset=Phara-Setup.exe;; android:0) asset=Phara.apk;; *) exit 1;; esac
+          case "$PHARA_PLATFORM:$PHARA_BUNDLED_UI_RELEASE" in windows:0|windows:1) asset=Phara-Setup.exe;; android:0|android:1) asset=Phara.apk;; *) exit 1;; esac
           nonce=$(openssl rand -hex 32)
           expected=$(sha256sum "release/$asset" | cut -d' ' -f1)
           umask 077
